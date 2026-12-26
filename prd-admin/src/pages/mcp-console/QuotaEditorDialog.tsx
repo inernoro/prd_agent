@@ -6,6 +6,7 @@ import { toast } from '@/lib/toast';
 import { editableAuthorizationScopes, accessLabel, accessLevel, changeCapabilityAccess, type AccessLevel } from './editAuthorization';
 import { autoPicks, picksToScopes } from './scopePlan';
 import { clientSignal } from './signalEncoding';
+import { ClientRelief } from './McpRelief';
 
 const LIMITS = {
   image: { min: 1, max: 500, label: '每日生图张数' },
@@ -184,7 +185,8 @@ export function QuotaEditorDialog({
           <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>取消“跟随我的权限”后可逐项调整。“处理缺陷”可提交和更新缺陷，“使用任务台”可新增自己的任务及提交建议。分派任务、指派缺陷与项目管理需要额外权限。</p>
           {client && clientSignal(client, capabilities).extraScopes.length > 0 && <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>另有 {clientSignal(client, capabilities).extraScopes.length} 项独立接口授权。自定义调整平台能力时保留这些授权；切换为自动模式后按平台能力重新计算。</p>}
           <h3 className="border-t pt-3 text-[13px] font-semibold" style={{ borderColor: 'var(--border-subtle)' }}>使用额度</h3>
-          <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>此处编辑长期上限。每日额度在北京时间 08:00 重置。临时放行可从客户端列表操作。</p>
+          <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>此处编辑长期上限。每日额度在北京时间 08:00 重置，也可在此展开临时放行。</p>
+          {client && <ClientRelief client={client} onChanged={onSaved} />}
 
           {client?.limits?.filter(l => l.expiresAt).map(l => <p key={l.kind} className="text-xs">
             {LIMITS[l.kind].label}已临时放行至 {l.current}。修改这一项的长期上限将结束本次放行。

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Bot,
   Check,
   Clock3,
   Copy,
   Eye,
   KeyRound,
   Link2,
+  Plug,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -284,36 +286,64 @@ export function ConnectAgentDialog({
       contentClassName="mcp-mobile-dialog"
       open={open}
       onOpenChange={handleClose}
-      title={shareUrl ? '临时分享接入' : '接入新智能体'}
-      description={shareUrl
-        ? '仅限访问本次分享的缺陷，有效期 1 天。'
-        : '发给任意智能体即可自动完成配置，48 小时内有效。'}
-      maxWidth={540}
+      title={
+        <span className="inline-flex items-center gap-2.5">
+          <span
+            className="inline-grid size-7 place-items-center rounded-lg"
+            style={{ background: 'var(--accent-primary-soft)', color: 'var(--accent-primary)' }}
+          >
+            <Plug size={15} aria-hidden />
+          </span>
+          <span>{shareUrl ? '临时分享接入' : '接入智能体'}</span>
+        </span>
+      }
+      titleAction={
+        <span
+          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
+          style={{ background: 'var(--bg-secondary)', color: 'var(--text-secondary)' }}
+        >
+          <Clock3 size={11} aria-hidden />
+          {shareUrl ? '1 天内有效' : '2 天内有效 · 未连自动清理'}
+        </span>
+      }
+      maxWidth={520}
       content={
         <div className="flex flex-col gap-4">
           <label className="flex flex-col gap-1.5">
             <span className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>
               备注名称
             </span>
-            <input
-              value={clientName}
-              onChange={(e) => setClientName(e.target.value)}
-              placeholder="例如：我的办公智能体"
-              className="h-[38px] rounded-lg px-3 text-[13.5px]"
-              style={{
-                background: 'var(--bg-secondary)',
-                border: '1px solid transparent',
-                color: 'var(--text-primary)',
-              }}
-            />
+            <div
+              className="flex h-[40px] items-center gap-2 rounded-lg px-3"
+              style={{ background: 'var(--bg-secondary)' }}
+            >
+              <Bot size={15} aria-hidden style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+              <input
+                value={clientName}
+                onChange={(e) => setClientName(e.target.value)}
+                placeholder="例如：我的办公智能体"
+                className="min-w-0 flex-1 bg-transparent text-[13.5px] outline-none"
+                style={{ color: 'var(--text-primary)' }}
+              />
+            </div>
           </label>
 
           {!shareUrl && (
-            <div className="flex flex-col gap-2.5">
-              <span className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                权限与防破坏保护
-              </span>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="权限档位">
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2 text-[12px]">
+                <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  权限范围（防破坏保护）
+                </span>
+                <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  点「自选模块」可逐项开关
+                </span>
+              </div>
+              <div
+                className="grid grid-cols-2 gap-1 rounded-xl p-1 sm:grid-cols-4"
+                role="radiogroup"
+                aria-label="权限档位"
+                style={{ background: 'var(--bg-secondary)' }}
+              >
                 {PRESETS.map((item) => {
                   const Icon = item.icon;
                   const active = preset === item.key;
@@ -325,27 +355,39 @@ export function ConnectAgentDialog({
                       role="radio"
                       aria-checked={active}
                       onClick={() => setPreset(item.key)}
-                      className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium transition-colors"
+                      className="flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] font-medium transition-colors"
                       style={active
                         ? {
-                            background: isDanger ? 'var(--semantic-warning-soft)' : 'var(--accent-primary-soft)',
-                            color: isDanger ? 'var(--semantic-warning-text)' : 'var(--accent-primary)',
-                            boxShadow: `inset 0 0 0 1px ${isDanger ? 'var(--semantic-warning-border)' : 'var(--accent-primary)'}`,
+                            background: isDanger ? 'var(--semantic-warning-soft)' : 'var(--bg-card)',
+                            color: isDanger ? 'var(--semantic-warning-text)' : 'var(--text-primary)',
+                            boxShadow: isDanger
+                              ? 'inset 0 0 0 1px var(--semantic-warning-border)'
+                              : '0 1px 2px rgba(0,0,0,0.18)',
                           }
                         : {
-                            background: 'var(--bg-secondary)',
+                            background: 'transparent',
                             color: 'var(--text-secondary)',
                           }}
                     >
-                      <Icon size={14} aria-hidden />
+                      <Icon size={13} aria-hidden style={active && !isDanger ? { color: 'var(--accent-primary)' } : undefined} />
                       <span>{item.label}</span>
                     </button>
                   );
                 })}
               </div>
 
-              <p className="text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                {activePresetMeta.hint}
+              <p
+                className="flex items-center gap-1.5 text-[11.5px] leading-relaxed"
+                style={{
+                  color: preset === 'no-delete'
+                    ? 'var(--semantic-success-text)'
+                    : preset === 'full'
+                      ? 'var(--semantic-warning-text)'
+                      : 'var(--text-muted)',
+                }}
+              >
+                <activePresetMeta.icon size={13} aria-hidden style={{ flexShrink: 0 }} />
+                <span>{activePresetMeta.hint}</span>
               </p>
 
               {preset === 'custom' && (
@@ -388,23 +430,16 @@ export function ConnectAgentDialog({
             </div>
           )}
 
-          <div className="flex flex-col gap-2 pt-1">
-            <button
-              type="button"
-              disabled={creating}
-              onClick={() => void copyUnifiedPrompt()}
-              className="flex h-11 w-full items-center justify-center gap-2 rounded-lg text-[14px] font-semibold disabled:opacity-60"
-              style={{ background: 'var(--accent-primary-solid)', color: 'var(--accent-on-primary)' }}
-            >
-              {copiedWhat === 'prompt' ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
-              {creating ? '正在生成接入指令…' : copiedWhat === 'prompt' ? '已复制接入指令，发给智能体即可' : '复制接入指令'}
-            </button>
-
-            <div className="flex items-center justify-center gap-1.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-              <Clock3 size={12} aria-hidden />
-              <span>一次性配对 48 小时内有效，超时未接入将自动清理条目，不会留下垃圾数据。</span>
-            </div>
-          </div>
+          <button
+            type="button"
+            disabled={creating}
+            onClick={() => void copyUnifiedPrompt()}
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl text-[14px] font-semibold disabled:opacity-60"
+            style={{ background: 'var(--accent-primary-solid)', color: 'var(--accent-on-primary)' }}
+          >
+            {copiedWhat === 'prompt' ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
+            {creating ? '正在生成接入指令…' : copiedWhat === 'prompt' ? '已复制接入指令，发给智能体即可' : '复制接入指令'}
+          </button>
 
           {manualCopyText && (
             <label className="flex flex-col gap-1 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
@@ -434,7 +469,7 @@ export function ConnectAgentDialog({
               <button
                 type="button"
                 onClick={() => void copyEndpoint()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium"
                 style={{ background: 'var(--bg-secondary)', color: 'var(--text-secondary)' }}
               >
                 {copiedWhat === 'endpoint' ? <Check size={13} aria-hidden /> : <Link2 size={13} aria-hidden />}
@@ -444,7 +479,7 @@ export function ConnectAgentDialog({
                 type="button"
                 disabled={creating}
                 onClick={() => void copyApiKey()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium disabled:opacity-60"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium disabled:opacity-60"
                 style={{ background: 'var(--bg-secondary)', color: 'var(--text-secondary)' }}
               >
                 {copiedWhat === 'key' ? <Check size={13} aria-hidden /> : <KeyRound size={13} aria-hidden />}

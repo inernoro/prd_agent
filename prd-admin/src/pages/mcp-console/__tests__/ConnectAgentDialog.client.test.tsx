@@ -105,7 +105,7 @@ it('临时分享接入只授予分享权限且有效期 1 天，并将分享路�
     open onOpenChange={() => {}} onCreated={() => {}}
     endpointUrl="https://map.example.test/api/mcp" capabilities={[knowledge]} shareUrl={shareUrl}
   />));
-  expect(container.textContent).not.toContain('权限与防破坏保护');
+  expect(container.textContent).not.toContain('权限范围（防破坏保护）');
   await act(async () => button('复制接入指令').click());
   expect(createAgentApiKey).toHaveBeenCalledWith(expect.objectContaining({
     scopeMode: 'manual',

@@ -132,26 +132,71 @@ export function AudioAssetPlayer({ url, title, variant = 'native', actions, onMe
             onDurationChange={event => { const value = event.currentTarget.duration; if (Number.isFinite(value) && value > 0) setDuration(value); }}
             onTimeUpdate={event => setPosition(event.currentTarget.currentTime)} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
             onError={() => setError('当前浏览器未能播放音频，可下载后使用支持该格式的播放器。')} style={studio ? undefined : { width: '100%', height: 36 }} />
-          {studio && <div className="speech-audio-transport"><button type="button" className="speech-audio-play" aria-label={playing ? `暂停${title}` : `播放${title}`} onClick={() => void togglePlay()}>{playing ? <Pause size={18} /> : <Play size={18} />}</button><div className="speech-audio-timeline"><input className="speech-range" aria-label={`播放进度：${title}`} style={{ '--speech-progress': `${duration ? Math.min(100, Math.max(0, position / duration * 100)) : 0}%` } as CSSProperties} type="range" min={0} max={duration || 1} step={0.01} value={Math.min(position, duration || 1)} disabled={!duration} onChange={event => { const value = event.target.valueAsNumber; if (audio.current && Number.isFinite(value)) { audio.current.currentTime = value; setPosition(value); } }} /><div><span>{audioTime(position)}</span><span>{duration ? audioTime(duration) : '--:--'}</span></div></div></div>}
-          <div className={studio ? 'speech-audio-actions' : undefined}>
-            <a href={playableUrl} download={loaded?.fileName ?? title} className={studio ? 'speech-audio-download' : 'inline-flex items-center justify-center gap-1.5 text-xs'} style={studio ? undefined : { color: 'var(--text-secondary)' }}>
-              <Download size={studio ? 15 : 13} aria-hidden />下载音频
-            </a>
-            {actions}
-          </div>
+          {studio ? (
+            <>
+              <div className="speech-audio-timeline">
+                <input
+                  className="speech-range speech-progress-track"
+                  aria-label={`播放进度：${title}`}
+                  style={{ '--speech-progress': `${duration ? Math.min(100, Math.max(0, position / duration * 100)) : 0}%` } as CSSProperties}
+                  type="range"
+                  min={0}
+                  max={duration || 1}
+                  step={0.01}
+                  value={Math.min(position, duration || 1)}
+                  disabled={!duration}
+                  onChange={event => {
+                    const value = event.target.valueAsNumber;
+                    if (audio.current && Number.isFinite(value)) { audio.current.currentTime = value; setPosition(value); }
+                  }}
+                />
+                {duration > 0 && (
+                  <div className="speech-audio-times">
+                    <span>{audioTime(position)}</span>
+                    <span>{audioTime(duration)}</span>
+                  </div>
+                )}
+              </div>
+              <div className="speech-audio-actions">
+                <button
+                  type="button"
+                  className="speech-audio-load"
+                  aria-label={playing ? `暂停${title}` : `播放${title}`}
+                  onClick={() => void togglePlay()}
+                >
+                  {playing ? <Pause size={13} aria-hidden /> : <Play size={13} aria-hidden />}
+                  {playing ? '暂停' : '播放'}
+                </button>
+                <a href={playableUrl} download={loaded?.fileName ?? title} className="speech-audio-download">
+                  <Download size={13} aria-hidden />下载音频
+                </a>
+                {actions && <div className="speech-audio-extra">{actions}</div>}
+              </div>
+            </>
+          ) : (
+            <div className="flex items-center gap-2">
+              <a href={playableUrl} download={loaded?.fileName ?? title} className="inline-flex items-center justify-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                <Download size={13} aria-hidden />下载音频
+              </a>
+              {actions}
+            </div>
+          )}
         </>
       ) : (
-        <div className={studio ? 'speech-audio-actions' : 'flex flex-wrap items-center gap-2'}>
-          <button type="button" disabled={loadingPlay} onClick={() => void loadAndPlay()} className={studio ? 'speech-audio-load' : 'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-xs'} style={studio ? undefined : { background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}>
-            {loadingPlay ? <MapSpinner size={14} /> : <Play size={14} aria-hidden />}
-            {loadingPlay ? '正在加载…' : '播放'}
-          </button>
-          <button type="button" disabled={downloading} onClick={() => void downloadDirect()} className={studio ? 'speech-audio-download' : 'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-xs'} style={studio ? undefined : { background: 'var(--bg-secondary)', color: 'var(--text-secondary)' }}>
-            {downloading ? <MapSpinner size={14} /> : <Download size={14} aria-hidden />}
-            {downloading ? '正在下载…' : '下载音频'}
-          </button>
-          {actions}
-        </div>
+        <>
+          {studio && <div className="speech-audio-bar" aria-hidden />}
+          <div className={studio ? 'speech-audio-actions' : 'flex flex-wrap items-center gap-2'}>
+            <button type="button" disabled={loadingPlay} onClick={() => void loadAndPlay()} className={studio ? 'speech-audio-load' : 'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-xs'} style={studio ? undefined : { background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}>
+              {loadingPlay ? <MapSpinner size={13} /> : <Play size={13} aria-hidden />}
+              {loadingPlay ? '加载中…' : '播放'}
+            </button>
+            <button type="button" disabled={downloading} onClick={() => void downloadDirect()} className={studio ? 'speech-audio-download' : 'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-xs'} style={studio ? undefined : { background: 'var(--bg-secondary)', color: 'var(--text-secondary)' }}>
+              {downloading ? <MapSpinner size={13} /> : <Download size={13} aria-hidden />}
+              {downloading ? '下载中…' : '下载音频'}
+            </button>
+            {studio ? (actions && <div className="speech-audio-extra">{actions}</div>) : actions}
+          </div>
+        </>
       )}
       {error && <p role="alert" className="text-xs" style={{ color: 'var(--semantic-danger-text)' }}>{error}</p>}
     </div>

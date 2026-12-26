@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,7 +30,11 @@ vi.mock('@/components/UserSearchSelect', () => ({
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: (select: (state: unknown) => unknown) => select({ user: { userId: 'user-1', displayName: '小何' } }),
 }));
-vi.mock('@/components/assets/AudioAssetPlayer', () => ({ AudioAssetPlayer: ({ title }: { title: string }) => <div>音频：{title}</div> }));
+vi.mock('@/components/assets/AudioAssetPlayer', () => ({
+  AudioAssetPlayer: ({ title, actions }: { title: string; actions?: ReactNode }) => (
+    <div>音频：{title}{actions}</div>
+  ),
+}));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/ui/VideoLoader', () => ({ MapSectionLoader: ({ text }: { text: string }) => <div>{text}</div>, MapSpinner: () => <span aria-label="正在处理" /> }));
 vi.mock('@/components/ui/RelativeTime', () => ({ RelativeTime: () => <span>刚刚</span> }));
@@ -91,7 +95,9 @@ const editStudioText = async (text: string) => {
 };
 
 const clickStudioButton = async (prefix: string) => act(async () => {
-  const button = [...host.querySelectorAll('button')].find(item => item.textContent?.includes(prefix));
+  const button = [...host.querySelectorAll('button')].find(item =>
+    item.textContent?.includes(prefix) || item.getAttribute('aria-label')?.includes(prefix),
+  );
   expect(button, `按钮“${prefix}”应存在`).toBeTruthy();
   button!.click();
 });
@@ -104,7 +110,7 @@ describe('单页语音创作工作台', () => {
     expect(host.querySelector('aside[aria-label="生成结果"]')?.textContent).toContain('产品介绍');
     expect(host.textContent).toContain('音频：产品介绍');
     expect(host.querySelector('a[href="/my-assets?tab=audio"]')).not.toBeNull();
-    expect(host.textContent).not.toContain('环境配置');
+    expect(host.textContent).not.toContain('音色设置');
     expect(host.textContent).not.toContain('语音临时扩容');
   });
 
@@ -228,7 +234,8 @@ describe('单页语音创作工作台', () => {
     await render();
     await act(async () => vi.advanceTimersByTime(4000));
     expect(services.listSpeechRuns).toHaveBeenCalledTimes(2);
-    expect(host.textContent).toContain('已完成');
+    expect(host.textContent).toContain('音频：产品介绍');
+    expect(host.textContent).not.toContain('正在生成');
     await act(async () => vi.advanceTimersByTime(12000));
     expect(services.listSpeechRuns).toHaveBeenCalledTimes(2);
   });
@@ -280,14 +287,14 @@ describe('单页语音创作工作台', () => {
     expect(host.querySelector('textarea[aria-label="需要朗读的文字"]')).not.toBeNull();
   });
 
-  it('管理员在语音临时扩容与环境配置间往返保留原稿', async () => {
+  it('管理员在音色设置与语音临时扩容间往返保留原稿', async () => {
     services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 1, profiles: [profile], canManage: true }));
     await render();
     await editStudioText('保留我的配音原稿');
+    await clickStudioButton('音色设置');
+    expect(host.querySelector('.speech-settings')).toBeTruthy();
     await clickStudioButton('语音临时扩容');
     expect(openGateway).toHaveBeenCalledWith('/logs?speechRate=1', { newTab: true });
-    await clickStudioButton('环境配置');
-    expect(host.querySelector('.speech-settings')).toBeTruthy();
     await clickStudioButton('返回语音创作');
     expect(host.querySelector('textarea')?.value).toBe('保留我的配音原稿');
   });

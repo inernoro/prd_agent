@@ -207,13 +207,11 @@ export function BatchDeleteClientsDialog({
 
   const title = mode === 'unused'
     ? '一键清理未使用条目'
-    : action === 'delete'
-      ? '删除所选客户端条目'
-      : '停用所选客户端凭证';
+    : `确认移除已选的 ${clients.length} 个客户端`;
 
-  const description = action === 'delete'
+  const description = mode === 'unused'
     ? '从列表永久移除并作废密钥，保留历史调用记录。'
-    : '立即作废密钥，条目保留在「已停用」列表中。';
+    : '请确认要「彻底删除条目」还是「仅停用凭证」，两者效果不同：';
 
   return (
     <Dialog
@@ -222,53 +220,107 @@ export function BatchDeleteClientsDialog({
       title={title}
       tone="danger"
       description={description}
-      maxWidth={500}
+      maxWidth={520}
       content={
         <div className="flex flex-col gap-3">
           {mode !== 'unused' && (
-            <div className="grid grid-cols-2 gap-2">
+            <div className="flex flex-col gap-2" role="radiogroup" aria-label="批量处理方式">
               <button
                 type="button"
+                role="radio"
                 disabled={busy}
-                aria-pressed={action === 'delete'}
+                aria-checked={action === 'delete'}
                 onClick={() => setAction('delete')}
-                className="flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold"
+                className="flex items-start gap-2.5 rounded-xl p-3 text-left transition-colors"
                 style={action === 'delete'
-                  ? { background: 'var(--semantic-danger-soft)', color: 'var(--semantic-danger-text)' }
-                  : { background: 'var(--bg-secondary)', color: 'var(--text-secondary)' }}
+                  ? {
+                      background: 'var(--semantic-danger-soft)',
+                      boxShadow: 'inset 0 0 0 1px var(--semantic-danger-border)',
+                    }
+                  : {
+                      background: 'var(--bg-secondary)',
+                      boxShadow: 'inset 0 0 0 1px var(--border-subtle)',
+                    }}
               >
-                <Trash2 size={14} aria-hidden />彻底删除条目
+                <span
+                  className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full"
+                  style={{
+                    border: `2px solid ${action === 'delete' ? 'var(--semantic-danger-text)' : 'var(--text-muted)'}`,
+                  }}
+                >
+                  {action === 'delete' && (
+                    <span className="size-1.5 rounded-full" style={{ background: 'var(--semantic-danger-text)' }} />
+                  )}
+                </span>
+                <span className="flex flex-col gap-1">
+                  <strong className="text-[13px] font-semibold" style={{ color: action === 'delete' ? 'var(--semantic-danger-text)' : 'var(--text-primary)' }}>
+                    彻底删除条目（推荐清理无用项）
+                  </strong>
+                  <span className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    密钥立即永久作废，并从客户端列表中彻底移除条目，不会转入已停用列表残留。历史调用日志仍保留在「调用记录」中备查。
+                  </span>
+                </span>
               </button>
+
               <button
                 type="button"
+                role="radio"
                 disabled={busy}
-                aria-pressed={action === 'disable'}
+                aria-checked={action === 'disable'}
                 onClick={() => setAction('disable')}
-                className="flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold"
+                className="flex items-start gap-2.5 rounded-xl p-3 text-left transition-colors"
                 style={action === 'disable'
-                  ? { background: 'var(--bg-card-hover)', color: 'var(--text-primary)' }
-                  : { background: 'var(--bg-secondary)', color: 'var(--text-secondary)' }}
+                  ? {
+                      background: 'var(--bg-card-hover)',
+                      boxShadow: 'inset 0 0 0 1px var(--border-default)',
+                    }
+                  : {
+                      background: 'var(--bg-secondary)',
+                      boxShadow: 'inset 0 0 0 1px var(--border-subtle)',
+                    }}
               >
-                <Ban size={14} aria-hidden />仅停用凭证
+                <span
+                  className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full"
+                  style={{
+                    border: `2px solid ${action === 'disable' ? 'var(--text-primary)' : 'var(--text-muted)'}`,
+                  }}
+                >
+                  {action === 'disable' && (
+                    <span className="size-1.5 rounded-full" style={{ background: 'var(--text-primary)' }} />
+                  )}
+                </span>
+                <span className="flex flex-col gap-1">
+                  <strong className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    仅停用凭证（保留条目）
+                  </strong>
+                  <span className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    密钥立即作废、拒绝后续调用，但在「已停用」筛选下保留这些客户端记录供日后核对。
+                  </span>
+                </span>
               </button>
             </div>
           )}
-          <div className="max-h-60 overflow-y-auto rounded-lg p-2" style={{ background: 'var(--bg-secondary)' }}>
-            {clients.map(client => (
-              <label key={client.keyId} className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs hover:opacity-90">
-                <input
-                  type="checkbox"
-                  checked={checkedIds.has(client.keyId)}
-                  disabled={busy}
-                  onChange={() => toggleId(client.keyId)}
-                />
-                <span className="min-w-0 flex-1 truncate font-medium" style={{ color: 'var(--text-primary)' }}>{client.name}</span>
-                <code className="shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>{client.keyPrefix}…</code>
-                <span className="shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  {client.cleanupReason === 'unused' ? '未使用' : !client.isActive ? '已失效' : '已接入'}
-                </span>
-              </label>
-            ))}
+          <div className="flex flex-col gap-1.5 rounded-xl p-3" style={{ background: 'var(--bg-secondary)' }}>
+            <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              本次包含条目（可取消个别勾选）：
+            </span>
+            <div className="max-h-52 overflow-y-auto">
+              {clients.map(client => (
+                <label key={client.keyId} className="flex cursor-pointer items-center gap-2.5 rounded-md px-1.5 py-1.5 text-xs hover:opacity-90">
+                  <input
+                    type="checkbox"
+                    checked={checkedIds.has(client.keyId)}
+                    disabled={busy}
+                    onChange={() => toggleId(client.keyId)}
+                  />
+                  <span className="min-w-0 flex-1 truncate font-medium" style={{ color: 'var(--text-primary)' }}>{client.name}</span>
+                  <code className="shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>{client.keyPrefix}…</code>
+                  <span className="shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    {client.cleanupReason === 'unused' ? '未使用' : !client.isActive ? '已停用凭证' : '已接入'}
+                  </span>
+                </label>
+              ))}
+            </div>
           </div>
           {error && <p role="alert" className="mcp-action-error">{error}</p>}
         </div>
@@ -277,6 +329,7 @@ export function BatchDeleteClientsDialog({
         <>
           <Button size="sm" disabled={busy} onClick={onClose}>取消</Button>
           <Button size="sm" variant="danger" disabled={busy || selectedClients.length === 0} onClick={() => void confirm()}>
+            {action === 'delete' ? <Trash2 size={13} aria-hidden /> : <Ban size={13} aria-hidden />}
             {busy
               ? (action === 'delete' ? '正在删除…' : '正在停用…')
               : (action === 'delete'

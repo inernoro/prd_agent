@@ -20,15 +20,11 @@ import {
   Copy,
   Eye,
   Headphones,
-  History,
-  Image,
-  PenLine,
   Plug,
   Plus,
   RefreshCw,
   Search,
   Settings2,
-  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
@@ -373,15 +369,11 @@ export default function McpConsolePage() {
               <div ref={setSpeechTools} className="flex items-center gap-2" />
             ) : !mobile && (
               <>
-                <Button size="sm" aria-label={refreshing ? '正在刷新' : '刷新'} disabled={refreshing} onClick={() => void refresh()}>
+                <Button size="sm" variant="ghost" aria-label={refreshing ? '正在刷新' : '刷新'} title="刷新" disabled={refreshing} onClick={() => void refresh()}>
                   <RefreshCw size={14} aria-hidden className={refreshing ? 'animate-spin' : undefined} />
-                  <span className="hidden lg:inline">刷新</span>
-                </Button>
-                <Button size="sm" aria-label="接入指南" className="mcp-guide-button" onClick={() => setGuideOpen(true)}>
-                  <BookOpen size={14} aria-hidden />接入指南
                 </Button>
                 <Button size="sm" variant="primary" aria-label="接入客户端" onClick={() => setConnectOpen(true)}>
-                  <Plus size={14} aria-hidden /><span>接入<span className="hidden sm:inline">客户端</span></span>
+                  <Plus size={14} aria-hidden /><span>接入客户端</span>
                 </Button>
               </>
             )
@@ -496,21 +488,21 @@ export default function McpConsolePage() {
             {/* 单行极简状态条：取代冗余的四卡信息栏 */}
             <div className="mcp-status-strip">
               <div className="mcp-status-endpoint">
-                <Plug size={14} aria-hidden />
+                <span className="mcp-status-label">MCP 地址</span>
                 <code title={overview.endpointUrl}>{overview.endpointUrl}</code>
                 <button type="button" className="mcp-strip-copy" onClick={() => void copyEndpoint()}>
-                  {copiedEndpoint ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
-                  {copiedEndpoint ? '已复制' : '复制地址'}
+                  {copiedEndpoint ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+                  {copiedEndpoint ? '已复制' : '复制'}
                 </button>
               </div>
               <div className="mcp-status-metrics">
                 <button type="button" onClick={() => viewCalls('', '', true)}>
-                  <Activity size={13} aria-hidden />今日调用 <b>{today.calls}</b>
+                  今日调用 <b>{today.calls}</b> 次
                 </button>
-                <span><Image size={13} aria-hidden />生图 <b>{today.images}</b></span>
-                <span><PenLine size={13} aria-hidden />写入 <b>{today.writes}</b></span>
+                <span>生图 <b>{today.images}</b> 张</span>
+                <span>写入 <b>{today.writes}</b> 次</span>
                 <button type="button" data-alert={today.denied > 0 || undefined} onClick={() => viewCalls('denied', '', true)}>
-                  <ShieldAlert size={13} aria-hidden />拦截 <b>{today.denied}</b>
+                  {today.denied > 0 ? <><b>{today.denied}</b> 次被拦截 · 查看</> : <>拦截 <b>0</b></>}
                 </button>
               </div>
             </div>
@@ -731,7 +723,6 @@ export default function McpConsolePage() {
 }
 
 export function ClientRow({
-  mobile,
   client,
   capabilities,
   selected = false,
@@ -762,14 +753,20 @@ export function ClientRow({
   const identity = clientVisual(client.name);
   const IdentityIcon = identity.icon;
 
+  const permSummary = readOnly
+    ? '仅只读权限'
+    : client.blockDestructive
+      ? (signal.pinned ? `自定义授权（${grantedCount} 项 · 禁删除）` : '跟随账号权限 · 禁删除')
+      : (signal.pinned ? `自定义授权（${grantedCount} 项）` : '跟随账号全部权限');
+
   const permBadge = readOnly
     ? { label: '仅只读', icon: Eye, tone: 'neutral' as const }
     : client.blockDestructive
-      ? { label: signal.pinned ? `自定义 · 禁删除（${grantedCount}项）` : '禁删除', icon: ShieldCheck, tone: 'safe' as const }
+      ? { label: '禁删除', icon: ShieldCheck, tone: 'safe' as const }
       : signal.pinned
-        ? { label: `自定义授权（${grantedCount}项）`, icon: SlidersHorizontal, tone: 'neutral' as const }
-        : { label: '全部权限', icon: ShieldAlert, tone: 'warn' as const };
-  const PermIcon = permBadge.icon;
+        ? { label: '自定义授权', icon: SlidersHorizontal, tone: 'neutral' as const }
+        : null;
+  const PermIcon = permBadge?.icon;
 
   return (
     <div
@@ -780,88 +777,113 @@ export function ClientRow({
       role="listitem"
       style={{ flexShrink: 0 }}
     >
-      <div className="mcp-client-top">
-        {onToggleSelect && (
-          <input
-            type="checkbox"
-            className="mcp-row-checkbox"
-            checked={selected}
-            aria-label={`选择 ${client.name}`}
-            onChange={onToggleSelect}
-          />
-        )}
-        <div className="mcp-client-identity">
+      <div className="mcp-client-grid">
+        <div className="mcp-client-col-main">
+          {onToggleSelect && (
+            <input
+              type="checkbox"
+              className="mcp-row-checkbox"
+              checked={selected}
+              aria-label={`选择 ${client.name}`}
+              onChange={onToggleSelect}
+            />
+          )}
           <span className="mcp-client-avatar" style={{ color: identity.text, background: identity.soft }} title="客户端图标">
-            <IdentityIcon size={18} aria-hidden />
+            <IdentityIcon size={16} aria-hidden />
           </span>
-          <div className="mcp-client-heading">
-            <strong>{client.name}</strong>
-            <span className="mcp-perm-badge" data-tone={permBadge.tone}>
-              <PermIcon size={11} aria-hidden />
-              {permBadge.label}
-            </span>
-            {pendingHours !== null && (
-              <span className="mcp-pending-tag">
-                <Clock3 size={11} aria-hidden />待接入 · 剩余 {pendingHours} 小时自动清理
-              </span>
-            )}
-            {pendingHours === null && client.cleanupReason === 'unused' && client.isActive && (
-              <span className="mcp-pending-tag">未使用</span>
-            )}
-            {unavailable && <span className="mcp-unavailable">{unavailable}</span>}
+          <div className="mcp-client-text">
+            <div className="mcp-client-heading">
+              <strong>{client.name}</strong>
+              {client.isActive && permBadge && PermIcon && (
+                <span className="mcp-perm-badge" data-tone={permBadge.tone}>
+                  <PermIcon size={11} aria-hidden />
+                  {permBadge.label}
+                </span>
+              )}
+              {pendingHours !== null && (
+                <span className="mcp-pending-tag" data-tone="pending">
+                  <Clock3 size={11} aria-hidden />待接入 · 剩余 {pendingHours} 小时自动清理
+                </span>
+              )}
+              {pendingHours === null && client.cleanupReason === 'unused' && client.isActive && (
+                <span className="mcp-pending-tag" data-tone="unused">从未使用</span>
+              )}
+              {unavailable && <span className="mcp-unavailable">{unavailable}凭证</span>}
+            </div>
+            <div className="mcp-client-sub">
+              <code title="凭证前缀">{client.keyPrefix}…</code>
+              {!client.isActive
+                ? <span>已停用</span>
+                : pendingHours !== null
+                  ? <span>等待智能体连接</span>
+                  : client.cleanupReason === 'unused'
+                    ? <span>尚无调用记录</span>
+                    : null}
+            </div>
           </div>
         </div>
-        <code className="mcp-key-prefix" title="凭证前缀">{client.keyPrefix}…</code>
-        <div className="mcp-row-actions">
-          {client.unusableReason !== 'revoked' && (
-            <Button size="sm" onClick={onEditQuota} aria-label={`管理 ${client.name} ${client.keyPrefix}`}>
-              <Settings2 size={13} aria-hidden />管理
-            </Button>
-          )}
-          {onDelete && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={onDelete}
-              aria-label={`删除 ${client.name} ${client.keyPrefix}`}
-            >
-              <Trash2 size={13} aria-hidden />{!mobile && '删除'}
-            </Button>
+
+        <div className="mcp-client-col-scope">
+          {client.isActive ? (
+            <span className="mcp-client-usage">
+              <span>{permSummary}</span>
+              <span className="mcp-usage-dot" aria-hidden>·</span>
+              <span>生图 <b>{client.todayImages}</b> / {currentLimit(client, 'image')} 张</span>
+              <span className="mcp-usage-dot" aria-hidden>·</span>
+              <span>写入 <b>{client.todayWrites}</b> / {currentLimit(client, 'write')} 次</span>
+              {missing.length > 0 && (
+                <>
+                  <span className="mcp-usage-dot" aria-hidden>·</span>
+                  <span className="mcp-missing-inline">另有 {missing.length} 项可开放</span>
+                </>
+              )}
+            </span>
+          ) : (
+            <span className="mcp-client-usage">凭证已失效 · 历史调用日志已保留</span>
           )}
         </div>
-      </div>
 
-      <div className="mcp-client-bottom">
-        <div className="mcp-client-last">
-          {onHistory && (
+        <div className="mcp-client-col-right">
+          {onHistory ? (
             <button
               type="button"
-              className="mcp-client-history"
+              className="mcp-client-activity"
               onClick={onHistory}
               aria-label={`查看 ${client.name} ${client.keyPrefix} 的历史`}
             >
-              <History size={12} aria-hidden />调用记录
+              {client.lastUsedAt
+                ? <>今日 {client.todayCalls} 次 · <RelativeTime value={client.lastUsedAt} refreshIntervalMs={0} /></>
+                : client.isActive ? '尚未使用' : '查看记录'}
             </button>
+          ) : (
+            <span className="mcp-client-activity">
+              {client.lastUsedAt
+                ? <>今日 {client.todayCalls} 次 · <RelativeTime value={client.lastUsedAt} refreshIntervalMs={0} /></>
+                : '尚未使用'}
+            </span>
           )}
-          <Clock3 size={11} aria-hidden />
-          <span>
-            今日 {client.todayCalls} 次 · {client.lastUsedAt
-              ? <>最近使用 <RelativeTime value={client.lastUsedAt} refreshIntervalMs={0} /></>
-              : '尚未使用'}
-          </span>
-        </div>
-        {client.isActive && (
-          <div className="mcp-client-usage">
-            <span><Image size={12} aria-hidden />生图 <b>{client.todayImages}</b> / {currentLimit(client, 'image')} 张</span>
-            <span><PenLine size={12} aria-hidden />写入 <b>{client.todayWrites}</b> / {currentLimit(client, 'write')} 次</span>
+          <div className="mcp-row-actions">
+            {client.unusableReason !== 'revoked' && (
+              <Button size="sm" onClick={onEditQuota} aria-label={`管理 ${client.name} ${client.keyPrefix}`}>
+                管理
+              </Button>
+            )}
+            {onDelete && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={onDelete}
+                aria-label={`删除 ${client.name} ${client.keyPrefix}`}
+                title="删除条目"
+              >
+                {client.unusableReason === 'revoked' ? '删除条目' : <Trash2 size={13} aria-hidden />}
+              </Button>
+            )}
           </div>
-        )}
+        </div>
       </div>
 
-      <ClientRelief client={client} onChanged={onChanged} />
-      {missing.length > 0 && (
-        <p className="mcp-missing">另有 {missing.length} 项能力可在「管理」中开放。</p>
-      )}
+      <ClientRelief client={client} onChanged={onChanged} urgentOnly />
     </div>
   );
 }
