@@ -244,6 +244,14 @@ export function isBoardFrameFresh(
     sheet.lastChangedFrameCodes?.some(c => c.toLowerCase() === codeLower),
   );
   if (fresh?.unseen) {
+    const sheetEditedBySelfHuman =
+      Boolean(currentActorId) &&
+      sheet.updatedBy?.id === currentActorId &&
+      sheet.updatedBy?.kind !== 'agent';
+    if (inChangedCodes && !sheetEditedBySelfHuman) {
+      return true;
+    }
+
     const isSelfHumanFrameEdit =
       Boolean(currentActorId) &&
       frame.updatedBy?.id === currentActorId &&

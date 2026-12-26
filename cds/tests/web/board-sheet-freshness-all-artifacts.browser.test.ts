@@ -254,6 +254,23 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
     expect(isBoardFrameFresh(s2SeqFinal, s2SeqFinal.frames.find(f => f.code === 'seq-b')!, s2SeqMeta, humanActor.id)).toBe(true);
     expect(isBoardFrameFresh(s2SeqFinal, s2SeqFinal.frames.find(f => f.code === 'imp-01')!, s2SeqMeta, humanActor.id)).toBe(false);
     expect(collectUnseenSheetFrameCodes(s2SeqFinal, s2SeqMeta, humanActor.id)).toEqual(['seq-a', 'seq-b']);
+
+    // Regression (Bugbot 5062948024 + 5062948032): collaborator review (vote/comment) on viewer's own authored frame still surfaces as unread
+    const seenAfterSeq = markSheetSeenInState(seenAtBeforeSeq, 'sheet-1', sheet1UpdatedAtBefore);
+    await new Promise(resolve => setTimeout(resolve, 15));
+    const afterCollabVote = await svc.decideFrame(projectId, collaboratorActor, 'BRD-FRESH1', '01-home', {
+      action: 'vote',
+    });
+    const reviewEval = evaluateBoardSheetsFreshness(
+      afterCollabVote.board.sheets!,
+      s2Created.sheet.id,
+      seenAfterSeq,
+      humanActor.id,
+    );
+    const s1Reviewed = afterCollabVote.board.sheets!.find(s => s.id === 'sheet-1')!;
+    const s1Meta = reviewEval.byId['sheet-1']!;
+    expect(s1Meta.unseen).toBe(true);
+    expect(isBoardFrameFresh(s1Reviewed, s1Reviewed.frames[0]!, s1Meta, humanActor.id)).toBe(true);
   });
 
   it('真实 Chromium E2E：独立草稿静默标题改名、后台 Agent 改其他稿纸实时提示与闭环消点、富稿纸浮层排序与「全部稿件」全景总览（含 680x900 / 375x812）', async () => {

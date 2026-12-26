@@ -4510,6 +4510,11 @@ export class DesignBoardService {
             ? (idRemap.get(clonedSrc.winnerFrameId) ?? clonedSrc.winnerFrameId)
             : undefined;
           const mergeActorBrief = toBoardActorBrief(actor);
+          const stampedMergedFrames = remappedFrames.map(f => ({
+            ...f,
+            updatedAt: now,
+            updatedBy: mergeActorBrief,
+          }));
           accumulatedSheets.push({
             ...clonedSrc,
             id: newId,
@@ -4517,14 +4522,14 @@ export class DesignBoardService {
             order: accumulatedSheets.length + 1,
             updatedAt: now,
             updatedBy: mergeActorBrief,
-            lastChangeSummary: `${boardActorPrefix(actor)}从 ${sourceBoardId} 归并导入 ${remappedFrames.length} 屏`,
-            ...(remappedFrames.length
-              ? { lastChangedFrameCodes: remappedFrames.map(f => f.code) }
+            lastChangeSummary: `${boardActorPrefix(actor)}从 ${sourceBoardId} 归并导入 ${stampedMergedFrames.length} 屏`,
+            ...(stampedMergedFrames.length
+              ? { lastChangedFrameCodes: stampedMergedFrames.map(f => f.code) }
               : {}),
             ...(remappedWinner ? { winnerFrameId: remappedWinner } : { winnerFrameId: undefined }),
             ...(remappedNotes?.length ? { notes: remappedNotes } : { notes: undefined }),
             ...(remappedEdges?.length ? { edges: remappedEdges } : { edges: undefined }),
-            frames: remappedFrames,
+            frames: stampedMergedFrames,
           });
         }
         const nextActive =
