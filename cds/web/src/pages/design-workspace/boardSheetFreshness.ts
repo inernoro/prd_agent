@@ -26,12 +26,13 @@ export interface BackgroundSheetUpdateNotice {
   updatedAt: string;
 }
 
-const SHEET_SEEN_KEY_PREFIX = 'cds:board-sheet-seen:v1:';
+const SHEET_SEEN_KEY_PREFIX = 'cds:board-sheet-seen:v2:';
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 
-function storageKey(projectId: string, boardId: string): string {
-  return `${SHEET_SEEN_KEY_PREFIX}${projectId}:${boardId}`;
+function storageKey(projectId: string, boardId: string, actorId?: string): string {
+  const viewer = (actorId || 'anon').trim() || 'anon';
+  return `${SHEET_SEEN_KEY_PREFIX}${viewer}:${projectId}:${boardId}`;
 }
 
 function toTimestampMs(iso?: string): number {
@@ -51,13 +52,14 @@ export function readBoardSheetSeenState(
   projectId: string,
   boardId: string,
   fallbackBaselineIso?: string,
+  actorId?: string,
 ): BoardSheetSeenState {
-  const defaultBaseline = fallbackBaselineIso || new Date().toISOString();
+  const defaultBaseline = fallbackBaselineIso || '';
   if (typeof window === 'undefined' || !window.localStorage) {
     return { baselineAt: defaultBaseline, seenBySheet: {} };
   }
   try {
-    const raw = window.localStorage.getItem(storageKey(projectId, boardId));
+    const raw = window.localStorage.getItem(storageKey(projectId, boardId, actorId));
     if (!raw) return { baselineAt: defaultBaseline, seenBySheet: {} };
     const parsed = JSON.parse(raw) as Partial<BoardSheetSeenState>;
     const seenBySheet: Record<string, string> = {};
@@ -82,10 +84,11 @@ export function writeBoardSheetSeenState(
   projectId: string,
   boardId: string,
   state: BoardSheetSeenState,
+  actorId?: string,
 ): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
-    window.localStorage.setItem(storageKey(projectId, boardId), JSON.stringify(state));
+    window.localStorage.setItem(storageKey(projectId, boardId, actorId), JSON.stringify(state));
   } catch {
     // ignore quota / privacy mode storage errors
   }
@@ -112,16 +115,21 @@ export function markSheetSeenInState(
 export function markAllSheetsSeenInState(
   state: BoardSheetSeenState,
   sheets: readonly DesignBoardSheet[],
-  nowIso = new Date().toISOString(),
 ): BoardSheetSeenState {
   const nextSeen = { ...state.seenBySheet };
+  let maxServerIso = state.baselineAt;
+  let maxServerMs = toTimestampMs(state.baselineAt);
   for (const sheet of sheets) {
     const prevMs = toTimestampMs(nextSeen[sheet.id]);
     const sheetMs = toTimestampMs(sheet.updatedAt);
     nextSeen[sheet.id] = sheetMs >= prevMs ? sheet.updatedAt : nextSeen[sheet.id]!;
+    if (sheetMs > maxServerMs) {
+      maxServerMs = sheetMs;
+      maxServerIso = sheet.updatedAt;
+    }
   }
   return {
-    baselineAt: toTimestampMs(nowIso) > toTimestampMs(state.baselineAt) ? nowIso : state.baselineAt,
+    baselineAt: maxServerIso,
     seenBySheet: nextSeen,
   };
 }
@@ -172,8 +180,6 @@ export function evaluateBoardSheetsFreshness(
     }
   }
 
-  const activeSheet = sheets.find(s => s.id === activeSheetId);
-  const activeUpdatedMs = toTimestampMs(activeSheet?.updatedAt);
   const baselineMs = toTimestampMs(seenState.baselineAt);
   const byId: Record<string, SheetFreshnessMeta> = {};
   let unseenOtherCount = 0;
@@ -182,43 +188,27 @@ export function evaluateBoardSheetsFreshness(
     const updatedMs = toTimestampMs(sheet.updatedAt);
     const isSelfHumanEdit = isSelfHumanActor(sheet.updatedBy, currentActorId);
     const seenIso = seenState.seenBySheet[sheet.id];
-    const seenMs = toTimestampMs(seenIso);
+    const cutoffMs = seenIso ? toTimestampMs(seenIso) : baselineMs;
     const isOtherSheet = sheet.id !== activeSheetId;
 
     // Frame-level unseen external updates survive even if the viewer later renames the background
     // sheet from the popover without opening it (which overwrites sheet.updatedBy to the viewer).
-    const unseenExternalFrames = isOtherSheet
-      ? sheet.frames.filter(frame => {
-          const frameMs = toTimestampMs(frame.updatedAt);
-          if (frameMs <= 0 || isSelfHumanActor(frame.updatedBy, currentActorId)) return false;
-          if (seenIso) return frameMs > seenMs;
-          const frameAfterBaseline = baselineMs > 0 && frameMs > baselineMs;
-          const frameAgentAheadOfActive =
-            frame.updatedBy?.kind === 'agent' &&
-            activeUpdatedMs > 0 &&
-            frameMs > activeUpdatedMs &&
-            nowMs - frameMs <= TWENTY_FOUR_HOURS_MS;
-          return frameAfterBaseline || frameAgentAheadOfActive;
-        })
-      : [];
+    const unseenExternalFrames =
+      isOtherSheet && cutoffMs > 0
+        ? sheet.frames.filter(frame => {
+            const frameMs = toTimestampMs(frame.updatedAt);
+            return frameMs > cutoffMs && !isSelfHumanActor(frame.updatedBy, currentActorId);
+          })
+        : [];
     const hasUnseenExternalFrame = unseenExternalFrames.length > 0;
     const hasUnseenAgentFrame = unseenExternalFrames.some(f => f.updatedBy?.kind === 'agent');
     const byAgent = sheet.updatedBy?.kind === 'agent' || hasUnseenAgentFrame;
 
-    let unseen = false;
-    if (isOtherSheet && updatedMs > 0) {
-      if (seenIso) {
-        unseen = hasUnseenExternalFrame || (!isSelfHumanEdit && updatedMs > seenMs);
-      } else {
-        const newerThanBaseline = baselineMs > 0 && updatedMs > baselineMs;
-        const freshAgentAheadOfActive =
-          byAgent &&
-          activeUpdatedMs > 0 &&
-          updatedMs > activeUpdatedMs &&
-          nowMs - updatedMs <= TWENTY_FOUR_HOURS_MS;
-        unseen = hasUnseenExternalFrame || (!isSelfHumanEdit && (newerThanBaseline || freshAgentAheadOfActive));
-      }
-    }
+    const unseen =
+      isOtherSheet &&
+      updatedMs > 0 &&
+      cutoffMs > 0 &&
+      (hasUnseenExternalFrame || (!isSelfHumanEdit && updatedMs > cutoffMs));
     if (unseen) unseenOtherCount += 1;
 
     const ageMs = updatedMs > 0 ? Math.max(0, nowMs - updatedMs) : Number.MAX_SAFE_INTEGER;
@@ -245,9 +235,8 @@ export function evaluateBoardSheetsFreshness(
 
 /**
  * Determine whether a specific frame should be treated as newly updated ("刚更新") for the viewer.
- * Because every frame mutation (create/upsert/replace/import/merge/vote/comment/winner) stamps
- * frame.updatedAt and frame.updatedBy, checking membership in fresh.unseenFrameIds guarantees one
- * single source of truth without reviving pre-arrival frames or stale change codes.
+ * Strictly honors the viewer's seen cursor: once a sheet is seen or marked all-read, its frames
+ * immediately clear from "刚更新" without lingering behind a fixed time window.
  */
 export function isBoardFrameFresh(
   sheet: DesignBoardSheet,
@@ -255,25 +244,19 @@ export function isBoardFrameFresh(
   fresh: SheetFreshnessMeta | undefined,
   currentActorId?: string,
 ): boolean {
+  if (!fresh?.unseen) return false;
+  if (isSelfHumanActor(frame.updatedBy, currentActorId)) return false;
+
+  const frameMs = toTimestampMs(frame.updatedAt);
+  if (frameMs > 0) {
+    return fresh.unseenFrameIds.includes(frame.id);
+  }
   const codeLower = frame.code.toLowerCase();
   const hasExplicitCodes = Boolean(sheet.lastChangedFrameCodes?.length);
-  const inChangedCodes = Boolean(
-    sheet.lastChangedFrameCodes?.some(c => c.toLowerCase() === codeLower),
-  );
-  if (fresh?.unseen) {
-    if (isSelfHumanActor(frame.updatedBy, currentActorId)) return false;
-
-    const frameMs = toTimestampMs(frame.updatedAt);
-    if (frameMs > 0) {
-      return fresh.unseenFrameIds.includes(frame.id);
-    }
-    if (hasExplicitCodes) return inChangedCodes;
-    return !sheet.lastChangeSummary;
+  if (hasExplicitCodes) {
+    return Boolean(sheet.lastChangedFrameCodes?.some(c => c.toLowerCase() === codeLower));
   }
-  if (fresh?.freshLevel === 'hot' && inChangedCodes && sheet.updatedBy?.kind === 'agent') {
-    return true;
-  }
-  return false;
+  return !sheet.lastChangeSummary;
 }
 
 export function collectUnseenSheetFrameCodes(

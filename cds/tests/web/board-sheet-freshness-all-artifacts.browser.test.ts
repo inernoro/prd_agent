@@ -133,6 +133,16 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
     );
     expect(evalAfterClear.unseenOtherCount).toBe(0);
     expect(evalAfterClear.byId[s2Created.sheet.id]?.unseen).toBe(false);
+    expect(
+      isBoardFrameFresh(
+        s2After,
+        s2After.frames.find(f => f.code === '02-rel-after')!,
+        evalAfterClear.byId[s2Created.sheet.id],
+        humanActor.id,
+      ),
+    ).toBe(false);
+    // Mark-all baseline uses server sheet timestamp rather than client wall clock
+    expect(clearedSeen.baselineAt).toBe(s2After.updatedAt);
 
     // Regression (Codex 5062811205): bulk update > 8 frames preserves ALL changed codes & stamps all frames
     await new Promise(resolve => setTimeout(resolve, 15));

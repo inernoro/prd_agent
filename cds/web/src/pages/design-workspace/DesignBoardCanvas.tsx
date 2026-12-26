@@ -818,8 +818,21 @@ export function DesignBoardCanvas({
   const [agentUpdateToast, setAgentUpdateToast] = useState<BackgroundSheetUpdateNotice | null>(null);
   const [pulsingFrameCodes, setPulsingFrameCodes] = useState<string[]>([]);
   const pulseTimerRef = useRef<number | null>(null);
+  const resolveInitialBaselineIso = (board: DesignBoardEntry, preferredSheetId?: string): string => {
+    const sheets = ensureBoardSheets(board);
+    const active =
+      (preferredSheetId ? sheets.find(s => s.id === preferredSheetId) : undefined) ??
+      sheets.find(s => s.id === board.activeSheetId) ??
+      sheets[0];
+    return active?.updatedAt || board.updatedAt;
+  };
   const [sheetSeenState, setSheetSeenState] = useState<BoardSheetSeenState>(() =>
-    readBoardSheetSeenState(projectId, rawActiveBoard.id, rawActiveBoard.updatedAt),
+    readBoardSheetSeenState(
+      projectId,
+      rawActiveBoard.id,
+      resolveInitialBaselineIso(rawActiveBoard, rawDisplayedSheetId),
+      actorId,
+    ),
   );
   const prevBoardSyncRef = useRef<{
     boardId: string;
@@ -838,13 +851,20 @@ export function DesignBoardCanvas({
     setAllArtifactsOpen(false);
     setAgentUpdateToast(null);
     setPulsingFrameCodes([]);
-    setSheetSeenState(readBoardSheetSeenState(projectId, rawActiveBoard.id, rawActiveBoard.updatedAt));
+    setSheetSeenState(
+      readBoardSheetSeenState(
+        projectId,
+        rawActiveBoard.id,
+        resolveInitialBaselineIso(rawActiveBoard, rawDisplayedSheetId),
+        actorId,
+      ),
+    );
     prevBoardSyncRef.current = {
       boardId: rawActiveBoard.id,
       revision: rawActiveBoard.revision ?? 1,
       sheets: ensureBoardSheets(rawActiveBoard),
     };
-  }, [projectId, rawActiveBoard.id]);
+  }, [projectId, rawActiveBoard.id, actorId]);
 
   const [isMobile, setIsMobile] = useState(isMobileBoardViewport);
   const [mobileStageWidth, setMobileStageWidth] = useState<number>(() =>
@@ -4371,11 +4391,11 @@ export function DesignBoardCanvas({
     setSheetSeenState(prev => {
       const next = markSheetSeenInState(prev, activeSheet.id, activeSheet.updatedAt);
       if (next !== prev) {
-        writeBoardSheetSeenState(projectId, activeBoard.id, next);
+        writeBoardSheetSeenState(projectId, activeBoard.id, next, actorId);
       }
       return next;
     });
-  }, [projectId, activeBoard.id, activeSheet?.id, activeSheet?.updatedAt, allArtifactsOpen]);
+  }, [projectId, activeBoard.id, activeSheet?.id, activeSheet?.updatedAt, allArtifactsOpen, actorId]);
 
   useEffect(() => {
     const prev = prevBoardSyncRef.current;
@@ -4490,12 +4510,12 @@ export function DesignBoardCanvas({
   const handleMarkAllSheetsRead = useCallback(() => {
     setSheetSeenState(prev => {
       const next = markAllSheetsSeenInState(prev, boardSheets);
-      writeBoardSheetSeenState(projectId, activeBoard.id, next);
+      writeBoardSheetSeenState(projectId, activeBoard.id, next, actorId);
       return next;
     });
     setAgentUpdateToast(null);
     announce('已将本草稿所有稿纸标为已读');
-  }, [boardSheets, projectId, activeBoard.id, announce]);
+  }, [boardSheets, projectId, activeBoard.id, actorId, announce]);
 
   const commitInlineDraftTitle = useCallback(() => {
     if (inlineTitleHandledRef.current) return;
@@ -4538,7 +4558,7 @@ export function DesignBoardCanvas({
       if (!targetSheet) return;
       setSheetSeenState(prev => {
         const next = markSheetSeenInState(prev, targetSheet.id, targetSheet.updatedAt);
-        writeBoardSheetSeenState(projectId, activeBoard.id, next);
+        writeBoardSheetSeenState(projectId, activeBoard.id, next, actorId);
         return next;
       });
       if (agentUpdateToast?.sheetId === targetSheet.id) {
@@ -4645,7 +4665,7 @@ export function DesignBoardCanvas({
         if (targetBefore) {
           setSheetSeenState(prev => {
             const next = markSheetSeenInState(prev, targetBefore.id, targetBefore.updatedAt);
-            writeBoardSheetSeenState(projectId, activeBoard.id, next);
+            writeBoardSheetSeenState(projectId, activeBoard.id, next, actorId);
             return next;
           });
           if (agentUpdateToast?.sheetId === targetBefore.id) {
