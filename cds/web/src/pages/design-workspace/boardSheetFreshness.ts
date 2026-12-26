@@ -12,8 +12,8 @@ export interface SheetFreshnessMeta {
   byAgent: boolean;
   relativeTime: string;
   freshLevel: 'hot' | 'recent' | 'older';
-  /** ISO watermark before which edits on this sheet were already seen by the viewer. */
-  seenCutoffIso?: string;
+  /** Frame IDs on this sheet whose own timestamp/actor qualify as unseen for the viewer. */
+  unseenFrameIds: string[];
 }
 
 export interface BackgroundSheetUpdateNotice {
@@ -206,11 +206,9 @@ export function evaluateBoardSheetsFreshness(
     const byAgent = sheet.updatedBy?.kind === 'agent' || hasUnseenAgentFrame;
 
     let unseen = false;
-    let seenCutoffIso: string | undefined = seenIso || undefined;
     if (isOtherSheet && updatedMs > 0) {
       if (seenIso) {
         unseen = hasUnseenExternalFrame || (!isSelfHumanEdit && updatedMs > seenMs);
-        seenCutoffIso = seenIso;
       } else {
         const newerThanBaseline = baselineMs > 0 && updatedMs > baselineMs;
         const freshAgentAheadOfActive =
@@ -219,18 +217,6 @@ export function evaluateBoardSheetsFreshness(
           updatedMs > activeUpdatedMs &&
           nowMs - updatedMs <= TWENTY_FOUR_HOURS_MS;
         unseen = hasUnseenExternalFrame || (!isSelfHumanEdit && (newerThanBaseline || freshAgentAheadOfActive));
-        if (
-          hasUnseenExternalFrame &&
-          activeUpdatedMs > 0 &&
-          activeUpdatedMs < baselineMs &&
-          unseenExternalFrames.some(f => toTimestampMs(f.updatedAt) <= baselineMs)
-        ) {
-          seenCutoffIso = activeSheet?.updatedAt;
-        } else if (newerThanBaseline) {
-          seenCutoffIso = seenState.baselineAt;
-        } else if (freshAgentAheadOfActive) {
-          seenCutoffIso = activeSheet?.updatedAt;
-        }
       }
     }
     if (unseen) unseenOtherCount += 1;
@@ -250,7 +236,7 @@ export function evaluateBoardSheetsFreshness(
       byAgent,
       relativeTime: formatRelativeSheetTime(sheet.updatedAt, nowMs),
       freshLevel,
-      ...(seenCutoffIso ? { seenCutoffIso } : {}),
+      unseenFrameIds: unseenExternalFrames.map(f => f.id),
     };
   }
 
@@ -260,8 +246,8 @@ export function evaluateBoardSheetsFreshness(
 /**
  * Determine whether a specific frame should be treated as newly updated ("刚更新") for the viewer.
  * Because every frame mutation (create/upsert/replace/import/merge/vote/comment/winner) stamps
- * frame.updatedAt and frame.updatedBy, comparing directly against the viewer's per-sheet seen
- * cutoff handles sequential updates and reviews without letting stale sheet codes revive old frames.
+ * frame.updatedAt and frame.updatedBy, checking membership in fresh.unseenFrameIds guarantees one
+ * single source of truth without reviving pre-arrival frames or stale change codes.
  */
 export function isBoardFrameFresh(
   sheet: DesignBoardSheet,
@@ -278,12 +264,10 @@ export function isBoardFrameFresh(
     if (isSelfHumanActor(frame.updatedBy, currentActorId)) return false;
 
     const frameMs = toTimestampMs(frame.updatedAt);
-    const cutoffMs = toTimestampMs(fresh.seenCutoffIso);
-    if (frameMs > 0 && cutoffMs > 0) {
-      return frameMs > cutoffMs;
+    if (frameMs > 0) {
+      return fresh.unseenFrameIds.includes(frame.id);
     }
     if (hasExplicitCodes) return inChangedCodes;
-    if (frameMs > 0 && toTimestampMs(sheet.updatedAt) === frameMs) return true;
     return !sheet.lastChangeSummary;
   }
   if (fresh?.freshLevel === 'hot' && inChangedCodes && sheet.updatedBy?.kind === 'agent') {
@@ -298,10 +282,9 @@ export function collectUnseenSheetFrameCodes(
   currentActorId?: string,
 ): string[] {
   if (!fresh?.unseen) return [];
-  const codes = sheet.frames
+  return sheet.frames
     .filter(frame => isBoardFrameFresh(sheet, frame, fresh, currentActorId))
     .map(frame => frame.code);
-  return codes.length > 0 ? codes : (sheet.lastChangedFrameCodes ?? []);
 }
 
 export function detectBackgroundSheetUpdates(
