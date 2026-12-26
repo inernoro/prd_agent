@@ -40,7 +40,9 @@ public interface IAgentApiKeyService
         IEnumerable<string> scopes,
         int ttlDays,
         CancellationToken ct = default,
-        AgentApiKeyScopeMode scopeMode = AgentApiKeyScopeMode.Manual);
+        AgentApiKeyScopeMode scopeMode = AgentApiKeyScopeMode.Manual,
+        bool blockDestructive = false,
+        DateTime? pendingPairExpiresAt = null);
 
     /// <summary>
     /// 通过明文 Key 查找（鉴权路径；返回 null 表示无效/未启用/已撤销/已超宽限期）。
@@ -77,7 +79,14 @@ public interface IAgentApiKeyService
         AgentApiKeyQuotaPatch? quota = null,
         AgentApiKeyScopeMode? scopeMode = null,
         AgentApiKeyLiteraryImageModelPatch? literaryImageModel = null,
-        bool? webPublicExposureAllowed = null);
+        bool? webPublicExposureAllowed = null,
+        bool? blockDestructive = null);
+
+    /// <summary>标记一次性配对已完成（或转手动配置），清除配对过期自动销毁截止时间</summary>
+    Task MarkPairedAsync(string id, CancellationToken ct = default);
+
+    /// <summary>硬删除指定用户（或全部用户）已过配对有效期且从未使用的待接入条目</summary>
+    Task<long> PurgeExpiredPendingPairKeysAsync(string? ownerUserId, DateTime nowUtc, CancellationToken ct = default);
 
     /// <summary>删除 Key（硬删除；撤销用 RevokeAsync）</summary>
     Task<bool> DeleteAsync(string id, CancellationToken ct = default);

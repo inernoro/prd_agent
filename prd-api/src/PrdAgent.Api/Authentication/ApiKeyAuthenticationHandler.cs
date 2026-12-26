@@ -18,6 +18,7 @@ namespace PrdAgent.Api.Authentication;
 public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthenticationOptions>
 {
     internal const string DesignWriteClaim = "agentWebDesignWrite";
+    internal const string BlockDestructiveClaim = "agentBlockDestructive";
 
     private readonly IOpenPlatformService _openPlatformService;
     private readonly IAgentApiKeyService _agentApiKeyService;
@@ -176,6 +177,8 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
             foreach (var scope in declaredScopes) keyClaims.Add(new Claim("scope", scope));
             if (AllowsDesignWrite(isAutoScope, storedScopes, declaredScopes, ownerPermissions))
                 keyClaims.Add(new Claim(DesignWriteClaim, "1"));
+            if (key.BlockDestructive)
+                keyClaims.Add(new Claim(BlockDestructiveClaim, "1"));
 
 
             // 若处于宽限期，通过响应头提示续期（不阻断请求）

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   buildConnectionPrompt,
   buildSkillPrompt,
+  buildSpeechTaskPrompt,
+  buildUnifiedConnectionPrompt,
   CLIENT_KINDS,
   CLIENT_REGISTRY,
   DEFAULT_CLIENT,
@@ -56,5 +58,20 @@ describe('统一 MAP 短口令', () => {
     expect(prompt).toContain('/api/official-skills/map-agent/SKILL.md\n');
     expect(prompt).toContain('复用已有 MCP 并自检');
     expect(prompt).not.toMatch(/Bearer|配对码/);
+  });
+
+  it('统一零代码接入指令将一次性配对码注入 SKILL.md 查询参数，不包含长期密钥', () => {
+    const code = 'a'.repeat(43);
+    const prompt = buildUnifiedConnectionPrompt(endpoint, code);
+    expect(prompt).toBe(`read https://map.example.test/prefix/api/official-skills/map-agent/SKILL.md?code=${code}`);
+    expect(prompt).not.toMatch(/Bearer|sk-ak-/);
+    expect(() => buildUnifiedConnectionPrompt(endpoint, 'sk-ak-invalid')).toThrow();
+  });
+
+  it('智能体配音快捷指令携带 task 与可选音色参数，不含代码片段', () => {
+    const prompt = buildSpeechTaskPrompt(endpoint, 'tts', '湾湾小何');
+    expect(prompt).toContain('read https://map.example.test/prefix/api/official-skills/map-agent/SKILL.md?task=tts&voice=');
+    expect(decodeURIComponent(prompt)).toContain('voice=湾湾小何');
+    expect(prompt).not.toMatch(/Bearer|sk-ak-|curl/);
   });
 });

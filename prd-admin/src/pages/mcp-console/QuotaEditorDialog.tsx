@@ -35,6 +35,7 @@ export function QuotaEditorDialog({
   onRevoke: () => void;
 }) {
   const [scopeMode, setScopeMode] = useState<'auto' | 'manual'>('auto');
+  const [blockDestructive, setBlockDestructive] = useState(false);
   const [scopes, setScopes] = useState<string[]>([]);
   const [scopeDirty, setScopeDirty] = useState(false);
   const [capabilityChanges, setCapabilityChanges] = useState<Record<string, AccessLevel>>({});
@@ -62,6 +63,7 @@ export function QuotaEditorDialog({
   useEffect(() => {
     if (!client || !open) return;
     setScopeMode(client.scopeMode);
+    setBlockDestructive(Boolean(client.blockDestructive));
     setScopes(editableAuthorizationScopes(client.scopes));
     setScopeDirty(false);
     setCapabilityChanges({});
@@ -118,6 +120,7 @@ export function QuotaEditorDialog({
         return;
       }
     }
+    const blockDestructiveChanged = blockDestructive !== Boolean(client.blockDestructive);
     const modelSettingsChanged = modelMode !== (client.mcpLiteraryImageModelMode ?? 'follow-user-panel')
       || (modelMode === 'fixed' && fixedModel !== (client.mcpLiteraryImageModelPublicId ?? ''));
     if (modelSettingsChanged && modelMode === 'fixed' && !fixedModel) {
@@ -132,6 +135,7 @@ export function QuotaEditorDialog({
         id: client.keyId,
         ...parsed,
         ...(scopeDirty ? { scopeMode, ...(scopeMode === 'manual' ? { mcpCapabilityAccess: capabilityChanges } : {}) } : {}),
+        ...(blockDestructiveChanged ? { blockDestructive } : {}),
         ...(modelSettingsChanged ? {
           mcpLiteraryImageModelMode: modelMode,
           mcpLiteraryImageModelPublicId: modelMode === 'fixed' ? fixedModel : undefined,
@@ -167,6 +171,7 @@ export function QuotaEditorDialog({
           <h3 className="text-[13px] font-semibold">平台能力</h3>
           {client && !client.isActive && <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>凭证已停用或过期，恢复可用后再调整授权。修改额度或模型设置不会覆盖原有授权。</p>}
           <label className="mcp-scope-mode"><input type="checkbox" checked={scopeMode === 'auto'} disabled={saving || !client?.isActive} onChange={(e) => { setScopeMode(e.target.checked ? 'auto' : 'manual'); setScopeDirty(true); }} />跟随我的权限（自动包含平台新增能力）</label>
+          <label className="mcp-scope-mode"><input type="checkbox" checked={blockDestructive} disabled={saving || !client?.isActive} onChange={(e) => setBlockDestructive(e.target.checked)} />开启防破坏保护（拦截删除、撤销分享与公开覆盖）</label>
           <div className="mcp-permission-table">{capabilities.map(cap => {
             const shown = scopeMode === 'auto' ? picksToScopes(capabilities, autoPicks(capabilities)) : scopes;
             const current = accessLevel(cap, shown);

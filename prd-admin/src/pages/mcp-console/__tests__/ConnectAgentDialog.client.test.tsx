@@ -12,10 +12,19 @@ vi.mock('@/services', () => ({
   createAgentApiKey: vi.fn().mockResolvedValue({
     success: true, data: { apiKey: 'sk-private-test', pairingCode: 't'.repeat(43), item: { id: 'key-test' } }, error: null,
   }),
-  getMcpVisibleTools: vi.fn().mockResolvedValue({ success: true, data: { toolCount: 0, tools: [], isActive: true }, error: null }),
 }));
 vi.mock('../clipboard', () => ({ copyToClipboard: vi.fn().mockResolvedValue(true) }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const knowledge: McpCapabilityDto = {
+  key: 'knowledge', title: '知识库', summary: '读写知识',
+  readScope: 'document-store:read', writeScope: 'document-store:write',
+  availableToMe: true, writeAvailableToMe: true, writeNeedsApproval: false,
+  granted: false, todayCalls: 0, tools: [],
+};
+const speech: McpCapabilityDto = {
+  ...knowledge, key: 'speech', title: '语音配音', readScope: 'mcp-speech:read', writeScope: 'mcp-speech:generate',
+};
 
 let container: HTMLDivElement;
 let root: Root;
@@ -27,83 +36,90 @@ beforeEach(async () => {
   vi.clearAllMocks();
   await act(async () => root.render(<ConnectAgentDialog
     open onOpenChange={() => {}} onCreated={() => {}}
-    endpointUrl="https://map.example.test/api/mcp" capabilities={[]}
+    endpointUrl="https://map.example.test/api/mcp" capabilities={[knowledge, speech]}
   />));
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
 
 function button(text: string) {
-  const result = [...container.querySelectorAll('button')].find((item) => item.textContent === text);
+  const result = [...container.querySelectorAll('button')].find((item) => item.textContent?.includes(text));
   expect(result, `按钮“${text}”应可见`).toBeDefined();
   return result as HTMLButtonElement;
 }
 
-it('发钥匙前即可选择 WorkBuddy，名称随客户端切换，复制内容同时带上技能', async () => {
-  expect(container.querySelector('input')?.value).toBe('我的 Codex');
-  expect(button('Codex').getAttribute('aria-pressed')).toBe('true');
-  await act(async () => button('WorkBuddy').click());
-  expect(container.querySelector('input')?.value).toBe('我的 WorkBuddy');
-  await act(async () => button('生成接入配置').click());
+it('默认开启「禁删除」防破坏保护，一步复制参数化接入指令，无客户端页签与代码块', async () => {
+  expect(container.querySelector('pre')).toBeNull();
+  expect(button('禁删除').getAttribute('aria-checked')).toBe('true');
+  await act(async () => button('复制接入指令').click());
   expect(createAgentApiKey).toHaveBeenCalledWith(expect.objectContaining({
-    name: '我的 WorkBuddy', scopeMode: 'auto', scopes: [], includePairingCode: true,
+    name: '我的办公智能体',
+    scopeMode: 'auto',
+    scopes: [],
+    blockDestructive: true,
+    includePairingCode: true,
   }));
-  expect(container.querySelector('details')?.open).toBe(false);
-  expect(container.textContent).toContain('streamableHttp');
-  await act(async () => button('复制接入短口令').click());
   const copied = vi.mocked(copyToClipboard).mock.calls[0][0];
-  expect(copied).toContain('read https://map.example.test/api/official-skills/map-agent/SKILL.md');
-  expect(copied).toContain('WorkBuddy');
-  expect(copied).toContain('t'.repeat(43));
+  expect(copied).toBe(`read https://map.example.test/api/official-skills/map-agent/SKILL.md?code=${'t'.repeat(43)}`);
   expect(copied).not.toContain('sk-private-test');
+
+  // 未改动设置时重复点击不重复创建密钥
+  await act(async () => button('已复制接入指令').click());
+  expect(createAgentApiKey).toHaveBeenCalledTimes(1);
 });
 
-it('临时接入只授予分享权限，并把目标随口令带给客户端', async () => {
-  const shareUrl = '/api/defect-agent/share/view/abc';
-  await act(async () => root.render(<ConnectAgentDialog open onOpenChange={() => {}} onCreated={() => {}}
-    endpointUrl="https://map.example.test/api/mcp" capabilities={[]} shareUrl={shareUrl} />));
-  expect(container.textContent).not.toContain('高级设置');
-  await act(async () => button('生成接入配置').click());
+it('切换「仅只读」只授予只读 scope 并保持禁删除保护', async () => {
+  await act(async () => button('仅只读').click());
+  await act(async () => button('复制接入指令').click());
   expect(createAgentApiKey).toHaveBeenCalledWith(expect.objectContaining({
-    scopeMode: 'manual', scopes: ['defect-agent:share'], ttlDays: 1, includePairingCode: true,
+    scopeMode: 'manual',
+    scopes: ['document-store:read', 'mcp-speech:read'],
+    blockDestructive: true,
   }));
-  await act(async () => button('复制接入短口令').click());
-  expect(vi.mocked(copyToClipboard).mock.calls[0][0]).toContain(shareUrl);
 });
 
-it('用户自定义名称后切换客户端不会覆盖名称', async () => {
-  const input = container.querySelector('input') as HTMLInputElement;
-  await act(async () => {
-    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-    setValue?.call(input, '产品团队的助手');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  await act(async () => button('WorkBuddy').click());
-  expect(input.value).toBe('产品团队的助手');
-});
-
-it('勾选一个菜单时默认授权账号可用的读取和写入操作', async () => {
-  const knowledge: McpCapabilityDto = {
-    key: 'knowledge', title: '知识库', summary: '读写知识',
-    readScope: 'document-store:read', writeScope: 'document-store:write',
-    availableToMe: true, writeAvailableToMe: true, writeNeedsApproval: false,
-    granted: false, todayCalls: 0, tools: [],
-  };
-  const marketplace: McpCapabilityDto = {
-    ...knowledge, key: 'marketplace', title: '技能市场', readScope: 'marketplace.skills:read', writeScope: null,
-  };
-  await act(async () => root.render(<ConnectAgentDialog
-    open onOpenChange={() => {}} onCreated={() => {}}
-    endpointUrl="https://map.example.test/api/mcp" capabilities={[knowledge, marketplace]}
-  />));
-  await act(async () => button('高级设置').click());
-  const toggles = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
-  const menu = (title: string) => toggles.find(input => input.closest('label')?.textContent?.includes(title))!;
-  await act(async () => menu('知识库').click());
-  await act(async () => menu('技能市场').click());
-  await act(async () => menu('知识库').click());
-  await act(async () => button('生成接入配置').click());
+it('切换「自选模块」仅授予勾选模块，并默认叠加防破坏保护', async () => {
+  await act(async () => button('自选模块').click());
+  // 默认全部勾选，取消语音配音后仅保留知识库
+  await act(async () => button('语音配音').click());
+  await act(async () => button('复制接入指令').click());
   expect(createAgentApiKey).toHaveBeenCalledWith(expect.objectContaining({
     scopeMode: 'manual',
     scopes: ['document-store:read', 'document-store:write'],
+    blockDestructive: true,
   }));
+});
+
+it('切换「全部权限」关闭防破坏保护', async () => {
+  await act(async () => button('全部权限').click());
+  await act(async () => button('复制接入指令').click());
+  expect(createAgentApiKey).toHaveBeenCalledWith(expect.objectContaining({
+    scopeMode: 'auto',
+    scopes: [],
+    blockDestructive: false,
+  }));
+});
+
+it('临时分享接入只授予分享权限且有效期 1 天，并将分享路径附在指令里', async () => {
+  const shareUrl = '/api/defect-agent/share/view/abc';
+  await act(async () => root.render(<ConnectAgentDialog
+    open onOpenChange={() => {}} onCreated={() => {}}
+    endpointUrl="https://map.example.test/api/mcp" capabilities={[knowledge]} shareUrl={shareUrl}
+  />));
+  expect(container.textContent).not.toContain('权限与防破坏保护');
+  await act(async () => button('复制接入指令').click());
+  expect(createAgentApiKey).toHaveBeenCalledWith(expect.objectContaining({
+    scopeMode: 'manual',
+    scopes: ['defect-agent:share'],
+    ttlDays: 1,
+    blockDestructive: true,
+    includePairingCode: true,
+  }));
+  expect(vi.mocked(copyToClipboard).mock.calls[0][0]).toContain(shareUrl);
+});
+
+it('手动填表兜底按钮直接复制服务地址和密钥，无需展示原始代码', async () => {
+  await act(async () => button('复制服务地址').click());
+  expect(vi.mocked(copyToClipboard)).toHaveBeenLastCalledWith('https://map.example.test/api/mcp');
+  await act(async () => button('复制密钥').click());
+  expect(vi.mocked(copyToClipboard)).toHaveBeenLastCalledWith('sk-private-test');
 });

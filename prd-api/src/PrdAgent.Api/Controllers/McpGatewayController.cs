@@ -169,11 +169,14 @@ public class McpGatewayController : ControllerBase
     {
         var scopes = OwnedScopes();
         var boundUserId = User.FindFirst("boundUserId")?.Value;
+        var blockDestructive = IsBlockDestructive();
         var tools = new JsonArray();
 
-        // 内置工具：持有对应固定 scope（含写隐含读）才可见
+        // 内置工具：持有对应固定 scope（含写隐含读）才可见；开启防破坏保护时隐藏删除与不可逆工具
         foreach (var t in McpBuiltinTools.All)
         {
+            if (blockDestructive && McpDestructiveActions.IsBlockedUnderNoDelete(t.Method, t.PathTemplate))
+                continue;
             if (ScopeSatisfies(scopes, t.RequiredScope))
                 tools.Add(BuiltinToolToJson(t));
         }
@@ -182,7 +185,7 @@ public class McpGatewayController : ControllerBase
         var endpoints = await _db.AgentOpenEndpoints.Find(e => e.IsActive).ToListAsync(ct);
         foreach (var e in endpoints)
         {
-            if (!DynamicToolVisible(e, scopes, boundUserId)) continue;
+            if (!DynamicToolVisible(e, scopes, boundUserId, blockDestructive)) continue;
             tools.Add(DynamicToolToJson(e));
         }
 
@@ -195,11 +198,12 @@ public class McpGatewayController : ControllerBase
     /// 判据只此一处：接入台的「这把钥匙能看到什么」自检要跟 tools/list 报同一份清单，
     /// 各写一份必然漂 —— 自检说 0 个工具、实际连上去有一堆，或者反过来。
     /// </summary>
-    internal static bool DynamicToolVisible(AgentOpenEndpoint e, HashSet<string> scopes, string? boundUserId)
+    internal static bool DynamicToolVisible(AgentOpenEndpoint e, HashSet<string> scopes, string? boundUserId, bool blockDestructive = false)
     {
         if (!e.IsActive) return false;
         // 通用登记接口与托管内置工具采用不同的注册路径。
         if (IsDestructiveEndpoint(e)) return false;
+        if (blockDestructive && McpDestructiveActions.IsBlockedUnderNoDelete(e.HttpMethod, e.Path)) return false;
         var reqScopes = e.RequiredScopes ?? new List<string>();
         if (!reqScopes.Any(scopes.Contains)) return false;
         if (e.AllowedCallerUserIds is { Count: > 0 } wl && (boundUserId == null || !wl.Contains(boundUserId)))
@@ -313,6 +317,7 @@ public class McpGatewayController : ControllerBase
 
         var scopes = OwnedScopes();
         var boundUserId = User.FindFirst("boundUserId")?.Value;
+        var blockDestructive = IsBlockDestructive();
         var startedAt = DateTime.UtcNow;
 
         // 每一次工具调用都记一笔：接入台「刚刚发生了什么」要能回答「谁、用什么、做了什么、产出在哪」。
@@ -352,6 +357,12 @@ public class McpGatewayController : ControllerBase
             log.ImageCount = bt.Name == "map_literary_generate_image" ? ReadLiteraryImageCount(args)
                 : McpUsageService.IsImageTool(bt) ? ReadRequestedImageCount(args) : 0;
 
+            if (blockDestructive && McpDestructiveActions.IsBlockedUnderNoDelete(bt.Method, bt.PathTemplate))
+            {
+                return await DeniedAsync(id, log,
+                    "当前客户端已开启防破坏保护（禁删除），已拦截此删除、撤销或公开覆盖操作。如需放行，请在智能体接入台调整权限。", ct);
+            }
+
             if (!ScopeSatisfies(scopes, bt.RequiredScope))
             {
                 log.ScopeDenied = true;
@@ -389,13 +400,16 @@ public class McpGatewayController : ControllerBase
         if (IsDestructiveEndpoint(match))
             return await DeniedAsync(id, log,
                 "这个登记接口不开放该操作，请使用 MAP 对应页面或内置工具。", ct);
+        if (blockDestructive && McpDestructiveActions.IsBlockedUnderNoDelete(match.HttpMethod, match.Path))
+            return await DeniedAsync(id, log,
+                "当前客户端已开启防破坏保护（禁删除），已拦截此删除、撤销或公开覆盖操作。", ct);
         var ms = match.RequiredScopes ?? new List<string>();
         if (!ms.Any(scopes.Contains))
             return await DeniedAsync(id, log, "权限不足：当前密钥未授权此工具所需 scope。", ct);
         if (match.AllowedCallerUserIds is { Count: > 0 } wl &&
             (boundUserId == null || !wl.Contains(boundUserId)))
             return await DeniedAsync(id, log, "调用方不在此接口的白名单内。", ct);
-        if (!DynamicToolVisible(match, scopes, boundUserId))
+        if (!DynamicToolVisible(match, scopes, boundUserId, blockDestructive))
             return await DeniedAsync(id, log, $"工具不存在或不可用: {name}", ct);
 
         var isGetDyn = string.Equals(match.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase);
@@ -706,6 +720,9 @@ public class McpGatewayController : ControllerBase
 
     private HashSet<string> OwnedScopes() =>
         User.FindAll("scope").Select(c => c.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private bool IsBlockDestructive() =>
+        User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1");
 
     /// <summary>非抛出式把 JsonNode 读成 string；非字符串 / 缺失返回 null（防畸形 JSON-RPC 字段抛 500）。</summary>
     internal static string? AsString(JsonNode? n) =>

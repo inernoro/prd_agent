@@ -232,4 +232,26 @@ public class McpDestructiveActionsTests
             customMessage: $"{relative} 只看 HTTP 方法 —— 登记表与业务路由都收任意 POST 路径，"
                 + "POST /api/web-pages/batch-delete 会从这里漏过去");
     }
+
+    [Theory]
+    [InlineData("DELETE", "/api/open/web-pages/pages/s1")]
+    [InlineData("DELETE", "/api/open/marketplace/skills/k1")]
+    [InlineData("DELETE", "/api/open/document-store/publisher/stores/s1/nodes/n1")]
+    [InlineData("POST", "/api/open/web-pages/shares/sh1/revoke")]
+    [InlineData("POST", "/api/open/document-store/publisher/stores/s1/tutorial-link-graph/publish")]
+    [InlineData("POST", "/api/open/document-store/publisher/stores/s1/tutorial-link-graph/rollback")]
+    [InlineData("PATCH", "/api/open/web-pages/pages/s1/visibility")]
+    public void 防破坏保护开启时_连开放层删除撤销与公开覆盖一并拦截(string method, string path)
+        => McpDestructiveActions.IsBlockedUnderNoDelete(method, path).ShouldBeTrue();
+
+    [Theory]
+    [InlineData("GET", "/api/defect-agent/defects/trash")]
+    [InlineData("GET", "/api/open/web-pages/shares")]
+    [InlineData("POST", "/api/open/speech/runs")]
+    [InlineData("POST", "/api/open/web-pages/pages")]
+    [InlineData("POST", "/api/open/web-pages/pages/s1/share")]
+    [InlineData("PUT", "/api/open/document-store/entries/e1/content")]
+    [InlineData("POST", "/api/open/visual/images")]
+    public void 防破坏保护开启时_正常读写与生成不误拦(string method, string path)
+        => McpDestructiveActions.IsBlockedUnderNoDelete(method, path).ShouldBeFalse();
 }

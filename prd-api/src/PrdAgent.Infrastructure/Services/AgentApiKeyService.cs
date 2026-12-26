@@ -33,7 +33,9 @@ public class AgentApiKeyService : IAgentApiKeyService
         IEnumerable<string> scopes,
         int ttlDays,
         CancellationToken ct = default,
-        AgentApiKeyScopeMode scopeMode = AgentApiKeyScopeMode.Manual)
+        AgentApiKeyScopeMode scopeMode = AgentApiKeyScopeMode.Manual,
+        bool blockDestructive = false,
+        DateTime? pendingPairExpiresAt = null)
     {
         var plaintext = GenerateApiKey();
         var hash = ComputeSha256(plaintext);
@@ -54,6 +56,8 @@ public class AgentApiKeyService : IAgentApiKeyService
                 ? new List<string>()
                 : scopes?.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).Distinct().ToList() ?? new List<string>(),
             ScopeMode = scopeMode,
+            BlockDestructive = blockDestructive,
+            PendingPairExpiresAt = pendingPairExpiresAt,
             IsActive = true,
             CreatedAt = DateTime.UtcNow,
             ExpiresAt = ttlDays > 0 ? DateTime.UtcNow.AddDays(ttlDays) : null
@@ -75,19 +79,56 @@ public class AgentApiKeyService : IAgentApiKeyService
         var key = await _db.AgentApiKeys.Find(k => k.ApiKeyHash == hash).FirstOrDefaultAsync(ct);
         if (key == null) return null;
 
+        var nowUtc = DateTime.UtcNow;
+        if (key.IsPendingPairExpiredAt(nowUtc))
+        {
+            try
+            {
+                await _db.AgentApiKeys.DeleteOneAsync(
+                    k => k.Id == key.Id && k.LastUsedAt == null && k.TotalRequests == 0 && k.PendingPairExpiresAt < nowUtc,
+                    ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Auto-destroy expired pending-pair AgentApiKey failed id={Id}", key.Id);
+            }
+            return null;
+        }
+
         // 停用 / 撤销 / 过了宽限期 —— 判据在 AgentApiKey.IsUsableAt 一处，
         // 接入台面板读的也是它，免得面板说「已连接」而这里在拒。
-        if (!AgentApiKey.IsUsableAt(key, DateTime.UtcNow, out var inGrace)) return null;
+        if (!AgentApiKey.IsUsableAt(key, nowUtc, out var inGrace)) return null;
 
         return new AgentApiKeyLookupResult(key, inGrace);
     }
 
-    public Task<List<AgentApiKey>> ListByOwnerAsync(string ownerUserId, CancellationToken ct = default)
+    public async Task<List<AgentApiKey>> ListByOwnerAsync(string ownerUserId, CancellationToken ct = default)
     {
-        return _db.AgentApiKeys
+        await PurgeExpiredPendingPairKeysAsync(ownerUserId, DateTime.UtcNow, ct);
+        return await _db.AgentApiKeys
             .Find(k => k.OwnerUserId == ownerUserId)
             .SortByDescending(k => k.CreatedAt)
             .ToListAsync(ct);
+    }
+
+    public async Task MarkPairedAsync(string id, CancellationToken ct = default)
+    {
+        var update = Builders<AgentApiKey>.Update.Unset(k => k.PendingPairExpiresAt);
+        await _db.AgentApiKeys.UpdateOneAsync(k => k.Id == id, update, cancellationToken: ct);
+    }
+
+    public async Task<long> PurgeExpiredPendingPairKeysAsync(string? ownerUserId, DateTime nowUtc, CancellationToken ct = default)
+    {
+        var f = Builders<AgentApiKey>.Filter;
+        var filter = f.And(
+            f.Ne(k => k.PendingPairExpiresAt, null),
+            f.Lt(k => k.PendingPairExpiresAt, nowUtc),
+            f.Eq(k => k.LastUsedAt, null),
+            f.Or(f.Eq(k => k.TotalRequests, 0), f.Exists(k => k.TotalRequests, false)));
+        if (!string.IsNullOrWhiteSpace(ownerUserId))
+            filter = f.And(f.Eq(k => k.OwnerUserId, ownerUserId), filter);
+        var result = await _db.AgentApiKeys.DeleteManyAsync(filter, ct);
+        return result.DeletedCount;
     }
 
     public async Task<AgentApiKey?> GetByIdAsync(string id, CancellationToken ct = default)
@@ -133,7 +174,8 @@ public class AgentApiKeyService : IAgentApiKeyService
         AgentApiKeyQuotaPatch? quota = null,
         AgentApiKeyScopeMode? scopeMode = null,
         AgentApiKeyLiteraryImageModelPatch? literaryImageModel = null,
-        bool? webPublicExposureAllowed = null)
+        bool? webPublicExposureAllowed = null,
+        bool? blockDestructive = null)
     {
         var updates = new List<UpdateDefinition<AgentApiKey>>();
         if (name != null) updates.Add(Builders<AgentApiKey>.Update.Set(k => k.Name, name.Trim()));
@@ -159,6 +201,8 @@ public class AgentApiKeyService : IAgentApiKeyService
             updates.Add(Builders<AgentApiKey>.Update.Set(k => k.IsActive, isActive.Value));
         if (webPublicExposureAllowed.HasValue)
             updates.Add(Builders<AgentApiKey>.Update.Set(k => k.WebPublicExposureAllowed, webPublicExposureAllowed.Value));
+        if (blockDestructive.HasValue)
+            updates.Add(Builders<AgentApiKey>.Update.Set(k => k.BlockDestructive, blockDestructive.Value));
 
         // 配额与元数据必须落在同一次写里：分两次写时第二次失败，调用方收到的是「更新失败」，
         // 而名字/scope 已经改了 —— 用户照报错重试，状态和提示对不上。
@@ -210,7 +254,8 @@ public class AgentApiKeyService : IAgentApiKeyService
         {
             var update = Builders<AgentApiKey>.Update
                 .Set(k => k.LastUsedAt, DateTime.UtcNow)
-                .Inc(k => k.TotalRequests, 1);
+                .Inc(k => k.TotalRequests, 1)
+                .Unset(k => k.PendingPairExpiresAt);
             await _db.AgentApiKeys.UpdateOneAsync(k => k.Id == id, update, cancellationToken: ct);
         }
         catch (Exception ex)

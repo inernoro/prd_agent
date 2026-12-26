@@ -167,3 +167,19 @@ it('studio基于真实媒体事件更新metadata与seek，播放下载复用同�
     expect(download).toHaveBeenCalledTimes(1);
   } finally { play.mockRestore(); }
 });
+
+it('无需先加载音频，点击下载音频即可一步鉴权下载到本地', async () => {
+  const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    await act(async () => root.render(<AudioAssetPlayer url={path} title="产品旁白.mp3" variant="studio" />));
+    expect(download).not.toHaveBeenCalled();
+    const dlBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.includes('下载音频'));
+    expect(dlBtn).toBeDefined();
+    await act(async () => dlBtn!.click());
+    expect(download).toHaveBeenCalledWith(path, '产品旁白.mp3');
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('a[download]')?.getAttribute('href')).toBe('blob:private-audio');
+  } finally {
+    clickSpy.mockRestore();
+  }
+});

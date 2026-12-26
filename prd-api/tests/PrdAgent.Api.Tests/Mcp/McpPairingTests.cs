@@ -22,7 +22,7 @@ public sealed class McpPairingTests
     {
         var db = new Mock<IDatabase>(MockBehavior.Strict);
         db.Setup(d => d.StringSetAsync(It.IsAny<RedisKey>(), It.IsAny<RedisValue>(),
-                TimeSpan.FromMinutes(10), false, When.Always, CommandFlags.None))
+                TimeSpan.FromHours(48), false, When.Always, CommandFlags.None))
             .Returns((RedisKey key, RedisValue value, TimeSpan? _, bool _, When _, CommandFlags _) =>
                 Task.FromResult(_cache.TryAdd(key, value)));
         db.Setup(d => d.StringGetDeleteAsync(It.IsAny<RedisKey>(), CommandFlags.None))
@@ -35,7 +35,8 @@ public sealed class McpPairingTests
     public async Task OnlyOneRedemption_AndNoReusableSecretInCache()
     {
         _keys.Setup(k => k.LookupByPlaintextAsync(TestKey, default))
-            .ReturnsAsync(new AgentApiKeyLookupResult(new AgentApiKey { OwnerUserId = "only-owner" }, false));
+            .ReturnsAsync(new AgentApiKeyLookupResult(new AgentApiKey { Id = "key-pair-1", OwnerUserId = "only-owner" }, false));
+        _keys.Setup(k => k.MarkPairedAsync("key-pair-1", default)).Returns(Task.CompletedTask);
         var code = await _service.IssueAsync(TestKey);
         code.Length.ShouldBe(43);
         var record = _cache.Single();
@@ -45,6 +46,7 @@ public sealed class McpPairingTests
             Task.Run(() => _service.RedeemAsync(code, default))));
         results.OfType<string>().Single().ShouldBe(TestKey);
         _keys.Verify(k => k.LookupByPlaintextAsync(TestKey, default), Times.Once);
+        _keys.Verify(k => k.MarkPairedAsync("key-pair-1", default), Times.Once);
         _cache.ShouldBeEmpty();
     }
 

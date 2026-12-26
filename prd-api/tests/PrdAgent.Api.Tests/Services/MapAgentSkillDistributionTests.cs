@@ -145,4 +145,26 @@ public class MapAgentSkillDistributionTests
         Assert.Equal(expected, Encoding.UTF8.GetString(files["findmapskills/SKILL.md"]));
         Assert.DoesNotContain("map-agent/SKILL.md", files.Keys);
     }
+
+    [Fact]
+    public void MapAgentGuideInjectsPairingAndSpeechTaskWhenParametersProvided()
+    {
+        var controller = Controller();
+        var validCode = new string('a', 43);
+        var paired = Assert.IsType<ContentResult>(controller.MapAgentGuide(code: validCode));
+        Assert.Contains($"\"code\":\"{validCode}\"", paired.Content);
+        Assert.Contains("https://map.example.test/api/mcp/pair", paired.Content);
+        Assert.Contains("~/.gemini/config/mcp_config.json", paired.Content);
+        Assert.Contains("~/.cursor/mcp.json", paired.Content);
+        Assert.Contains("~/.codex/config.toml", paired.Content);
+
+        var invalid = Assert.IsType<ContentResult>(controller.MapAgentGuide(code: "<script>bad</script>"));
+        Assert.DoesNotContain("<script>", invalid.Content);
+        Assert.Contains("配对码格式无效", invalid.Content);
+
+        var speech = Assert.IsType<ContentResult>(controller.MapAgentGuide(task: "tts", voice: "湾湾小何"));
+        Assert.Contains("本次语音配音快捷任务：文字转语音配音", speech.Content);
+        Assert.Contains("湾湾小何", speech.Content);
+        Assert.Contains("map_speech_generate", speech.Content);
+    }
 }

@@ -69,6 +69,12 @@ export interface McpClientDto {
   scopes: string[];
   /** auto = 跟着主人的权限走，平台新增的能力自动进来；manual = 按当初存的清单钉死 */
   scopeMode: 'auto' | 'manual';
+  /** 防破坏保护：开启后拦截所有删除、撤销分享与公开覆盖动作 */
+  blockDestructive?: boolean;
+  /** 一次性配对等待截止时间；超期仍未使用将自动彻底销毁 */
+  pendingPairExpiresAt?: string | null;
+  createdAt?: string | null;
+  totalRequests?: number;
   /** 文学配图模型与网页偏好的关系；存量后端缺省按跟随处理 */
   mcpLiteraryImageModelMode?: 'follow-user-panel' | 'fixed';
   mcpLiteraryImageModelPublicId?: string | null;
@@ -168,6 +174,7 @@ export interface McpVisibleToolsDto {
   keyName: string;
   keyPrefix: string;
   isActive: boolean;
+  blockDestructive?: boolean;
   expiresAt?: string | null;
   /** 不可用（或宽限期）时的一句大白话原因；可用且不在宽限期时为 null。 */
   unusableReason?: string | null;

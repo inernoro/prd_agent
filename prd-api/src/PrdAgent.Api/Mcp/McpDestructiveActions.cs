@@ -107,4 +107,38 @@ public static class McpDestructiveActions
                 return true;
         return false;
     }
+
+    private static readonly string[] NoDeleteLastSegments =
+    {
+        "delete", "revoke", "rollback", "trash", "batch-delete", "bulk-delete", "delete-all", "purge", "visibility",
+    };
+
+    /// <summary>
+    /// 密钥开启防破坏保护（BlockDestructive=true）时的严格拦截判据。
+    /// 与通用规则的区别：连开放层（/api/open/）内的 DELETE、撤销分享、公开可见性修改、发布与回滚一并拦下，
+    /// 只放行读取和非破坏性写入（创建、编辑、生图、配音等）。
+    /// </summary>
+    public static bool IsBlockedUnderNoDelete(string? httpMethod, string? path)
+    {
+        if (IsDestructiveMethod(httpMethod)) return true;
+        if (string.Equals(httpMethod?.Trim(), "GET", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(httpMethod?.Trim(), "HEAD", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(httpMethod?.Trim(), "OPTIONS", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (IsDestructiveRequest(httpMethod, path)) return true;
+        if (string.IsNullOrWhiteSpace(path)) return false;
+
+        var normalized = path;
+        var cut = normalized.IndexOfAny(new[] { '?', '#' });
+        if (cut >= 0) normalized = normalized[..cut];
+        normalized = normalized.TrimEnd('/');
+        var slash = normalized.LastIndexOf('/');
+        var last = slash >= 0 ? normalized[(slash + 1)..] : normalized;
+
+        if (IsPublicPublishSegment(last)) return true;
+        foreach (var seg in NoDeleteLastSegments)
+            if (string.Equals(last, seg, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
+    }
 }

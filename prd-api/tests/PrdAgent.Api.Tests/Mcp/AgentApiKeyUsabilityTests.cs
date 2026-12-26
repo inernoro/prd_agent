@@ -53,4 +53,43 @@ public class AgentApiKeyUsabilityTests
     {
         AgentApiKey.IsUsableAt(Key(expiresAt: Now.AddMinutes(-1), grace: 0), Now, out _).ShouldBeFalse();
     }
+
+    [Fact]
+    public void 待配对超时且未使用_不可用且标记自动销毁()
+    {
+        var pendingExpired = new AgentApiKey
+        {
+            IsActive = true,
+            ExpiresAt = Now.AddDays(365),
+            PendingPairExpiresAt = Now.AddMinutes(-1),
+            LastUsedAt = null,
+            TotalRequests = 0,
+        };
+        pendingExpired.IsPendingPairExpiredAt(Now).ShouldBeTrue();
+        AgentApiKey.IsUsableAt(pendingExpired, Now, out _).ShouldBeFalse();
+
+        // 配对窗口内仍可用
+        var pendingActive = new AgentApiKey
+        {
+            IsActive = true,
+            ExpiresAt = Now.AddDays(365),
+            PendingPairExpiresAt = Now.AddHours(47),
+            LastUsedAt = null,
+            TotalRequests = 0,
+        };
+        pendingActive.IsPendingPairExpiredAt(Now).ShouldBeFalse();
+        AgentApiKey.IsUsableAt(pendingActive, Now, out _).ShouldBeTrue();
+
+        // 已使用过的条目即使保留了旧时间戳也不判为待销毁
+        var usedKey = new AgentApiKey
+        {
+            IsActive = true,
+            ExpiresAt = Now.AddDays(365),
+            PendingPairExpiresAt = Now.AddMinutes(-10),
+            LastUsedAt = Now.AddMinutes(-20),
+            TotalRequests = 1,
+        };
+        usedKey.IsPendingPairExpiredAt(Now).ShouldBeFalse();
+        AgentApiKey.IsUsableAt(usedKey, Now, out _).ShouldBeTrue();
+    }
 }

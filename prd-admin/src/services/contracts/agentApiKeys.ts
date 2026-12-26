@@ -30,6 +30,10 @@ export interface AgentApiKeyDto {
   scopes: string[];
   /** auto = 能力跟着主人的权限走，不存清单；manual = 按存的这份清单钉死 */
   scopeMode: 'auto' | 'manual';
+  /** 防破坏保护：拦截所有删除、撤销分享与公开覆盖动作 */
+  blockDestructive?: boolean;
+  /** 一次性配对等待截止时间；超期未使用将自动销毁 */
+  pendingPairExpiresAt?: string | null;
   /** 跟随用户面板，或由这把密钥固定一个文学配图逻辑模型 */
   mcpLiteraryImageModelMode: 'follow-user-panel' | 'fixed';
   mcpLiteraryImageModelPublicId?: string | null;
@@ -59,6 +63,8 @@ export type CreateAgentApiKeyContract = (input: {
   scopes: string[];
   ttlDays?: number;
   includePairingCode?: boolean;
+  /** 防破坏保护开关：接入台默认开启，拦截删除与不可逆覆盖 */
+  blockDestructive?: boolean;
   /**
    * 缺省 = manual，跟老路径（密钥管理页）语义一致。
    * 接入台默认走 'auto'：用户没动过高级设置，能力就跟着他的权限走。
@@ -70,6 +76,7 @@ export type CreateAgentApiKeyContract = (input: {
     /** 明文 Key —— 仅此一次返回，丢了只能重新生成 */
     apiKey: string;
     pairingCode?: string | null;
+    pairingExpiresAt?: string | null;
     warning: string;
   }>
 >;
@@ -83,6 +90,8 @@ export type UpdateAgentApiKeyContract = (input: {
   mcpCapabilityAccess?: Record<string, 'none' | 'read' | 'write'>;
   /** 显式切模式。不传时：**存了 scopes 就自动钉成 manual**（存清单那一刻就是动过高级设置那一刻） */
   scopeMode?: 'auto' | 'manual';
+  /** 防破坏保护开关；不传表示不改 */
+  blockDestructive?: boolean;
   isActive?: boolean;
   /** 接入台配额上限（每日生图张数，1-500） */
   mcpDailyImageQuota?: number;

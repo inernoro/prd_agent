@@ -85,4 +85,49 @@ public sealed class McpSpeechContractTests
             """{"text":"朗读稿","endpoint":"https://untrusted.example","apiKey":"do-not-accept"}""",
             new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
+
+    [Fact]
+    public void CrossProfileVoiceLookupResolvesByVoiceIdOrNameWithoutSilentSubstitution()
+    {
+        var settings = new SpeechSettings
+        {
+            Profiles =
+            [
+                new SpeechProfile
+                {
+                    Id = "xiaohe-3", Name = "小何3.0", Enabled = true, IsDefault = true, DefaultVoiceId = "saturn_zh_female_xiaohe_3",
+                    Voices = [new() { Id = "saturn_zh_female_xiaohe_3", Name = "小何3.0" }],
+                },
+                new SpeechProfile
+                {
+                    Id = "doubao-1", Name = "豆包配音", Enabled = true, IsDefault = false, DefaultVoiceId = "zh_female_wanwanxiaohe_moon_bigtts",
+                    Voices =
+                    [
+                        new() { Id = "zh_female_wanwanxiaohe_moon_bigtts", Name = "湾湾小何" },
+                        new() { Id = "zh_male_yuanboxiaoshu_moon_bigtts", Name = "渊博小叔" },
+                    ],
+                },
+            ],
+        };
+
+        // 省略 profileId 与 voiceId 时走默认能力
+        var def = PrdAgent.Api.Services.Speech.SpeechGenerationService.SelectProfileAndVoice(settings, null, null);
+        Assert.Equal("xiaohe-3", def.Profile.Id);
+        Assert.Null(def.VoiceId);
+
+        // 按音色名称跨能力精确匹配
+        var byName = PrdAgent.Api.Services.Speech.SpeechGenerationService.SelectProfileAndVoice(settings, null, "渊博小叔");
+        Assert.Equal("doubao-1", byName.Profile.Id);
+        Assert.Equal("zh_male_yuanboxiaoshu_moon_bigtts", byName.VoiceId);
+
+        // 按音色 ID 跨能力精确匹配
+        var byId = PrdAgent.Api.Services.Speech.SpeechGenerationService.SelectProfileAndVoice(settings, null, "zh_female_wanwanxiaohe_moon_bigtts");
+        Assert.Equal("doubao-1", byId.Profile.Id);
+        Assert.Equal("zh_female_wanwanxiaohe_moon_bigtts", byId.VoiceId);
+
+        // 不存在的音色保持原值，让 ResolveOptions 明确报错，绝不静默替换
+        var unknown = PrdAgent.Api.Services.Speech.SpeechGenerationService.SelectProfileAndVoice(settings, null, "不存在的音色");
+        Assert.Equal("xiaohe-3", unknown.Profile.Id);
+        Assert.Equal("不存在的音色", unknown.VoiceId);
+    }
 }

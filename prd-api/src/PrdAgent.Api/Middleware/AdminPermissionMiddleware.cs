@@ -190,6 +190,21 @@ public sealed class AdminPermissionMiddleware
             return;
         }
 
+        if (isAgentKey
+            && context.User!.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+            && McpDestructiveActions.IsBlockedUnderNoDelete(method, path))
+        {
+            var ndip = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            _logger.LogWarning("[403] AgentApiKey 防破坏保护拦截 - Path: {Path}, Method: {Method}, IP: {IP}",
+                path, method, ndip);
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            context.Response.ContentType = "application/json; charset=utf-8";
+            var blocked = ApiResponse<object>.Fail(ErrorCodes.PERMISSION_DENIED,
+                "当前客户端已开启防破坏保护（禁删除），已拦截此删除、撤销或公开覆盖操作。如需放行，请在智能体接入台调整该客户端权限。");
+            await context.Response.WriteAsync(JsonSerializer.Serialize(blocked, _jsonOptions));
+            return;
+        }
+
         if (isAgentKey && UsesNativeShareSettings(context.Request.Path, method))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
