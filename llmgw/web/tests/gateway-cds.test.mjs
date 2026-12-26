@@ -224,3 +224,85 @@ test('api.expireSession distinguishes natural expiry from early server revocatio
     Object.assign(globalThis, before);
   }
 });
+
+test('AuthProvider chunks 30-day session timers past the 32-bit setTimeout limit without premature logout', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: consoleUrl + '/models', pretendToBeVisual: true });
+  const keys = ['window', 'document', 'localStorage', 'sessionStorage', 'BroadcastChannel', 'IS_REACT_ACT_ENVIRONMENT'];
+  const before = Object.fromEntries(keys.map(k => [k, globalThis[k]]));
+  let fakeNow = Date.parse('2026-12-27T00:00:00.000Z');
+  const realDateNow = Date.now;
+  Date.now = () => fakeNow;
+  const maxDelay = 2 ** 31 - 1;
+  const scheduled = [];
+  dom.window.setTimeout = (fn, ms) => {
+    const item = { id: scheduled.length + 1, fn, ms, cleared: false };
+    scheduled.push(item);
+    return item.id;
+  };
+  dom.window.clearTimeout = id => {
+    const hit = scheduled.find(x => x.id === id);
+    if (hit) hit.cleared = true;
+  };
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    localStorage: dom.window.localStorage,
+    sessionStorage: dom.window.sessionStorage,
+    BroadcastChannel: undefined,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const server = await createServer({
+    root: fileURLToPath(new URL('../', import.meta.url)),
+    cacheDir: 'node_modules/.vite-gateway-cds-timer-test',
+    server: { middlewareMode: true, hmr: false },
+    appType: 'custom',
+    logLevel: 'silent',
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  let root;
+  try {
+    const { createRoot } = await import('react-dom/client');
+    const api = await server.ssrLoadModule('/src/lib/api.ts');
+    const { AuthProvider, useAuth } = await server.ssrLoadModule('/src/lib/auth.tsx');
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    api.setSession({
+      token: 'preview-30d-jwt',
+      username: 'alice',
+      displayName: 'Alice',
+      identityProvider: 'map',
+      expiresAt: new Date(fakeNow + thirtyDaysMs).toISOString(),
+      tenant: { id: 't1', name: 'T1', role: 'admin', teamIds: [] },
+    });
+    function Probe() {
+      const { authed } = useAuth();
+      return React.createElement('span', { 'data-authed': String(authed) });
+    }
+    root = createRoot(document.getElementById('root'));
+    await act(async () => root.render(React.createElement(AuthProvider, null, React.createElement(Probe))));
+    const firstChunk = scheduled.find(x => !x.cleared && x.ms === maxDelay);
+    assert.ok(firstChunk, '首段排程使用 32 位最大延迟上限');
+
+    // 推进到第 24.85 天首段回调触发：此时尚未满 30 天，不得提前登出，并应续排剩余约 5.15 天
+    fakeNow += maxDelay;
+    await act(async () => firstChunk.fn());
+    assert.equal(document.querySelector('[data-authed]').getAttribute('data-authed'), 'true');
+    assert.equal(api.getToken(), 'preview-30d-jwt');
+    const remainingMs = thirtyDaysMs - maxDelay;
+    const secondChunk = scheduled.find(x => !x.cleared && x.id !== firstChunk.id && x.ms === remainingMs);
+    assert.ok(secondChunk, '应按剩余毫秒数续排第二段定时器');
+
+    // 推进到满 30 天第二段回调触发：准时过期并写入自然过期无感续签标记
+    fakeNow += remainingMs;
+    await act(async () => secondChunk.fn());
+    assert.equal(document.querySelector('[data-authed]').getAttribute('data-authed'), 'false');
+    assert.equal(api.getToken(), null);
+    assert.equal(dom.window.localStorage.getItem('llmgw.mapNaturalExpiry'), '1');
+    assert.equal(shouldAutoRenewCdsGateway('', null, fakeNow), true);
+  } finally {
+    Date.now = realDateNow;
+    if (root) await act(async () => root.unmount());
+    await server.close();
+    dom.window.close();
+    Object.assign(globalThis, before);
+  }
+});
