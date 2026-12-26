@@ -152,6 +152,14 @@ async function journey(page, session, mobile) {
   const run = (await res.json()).data;
   assert.ok(run.isOwner && run.bundleUrl && run.status === 'done');
   session.film = { duration: run.durationSec, title: run.title, template: run.templateId };
+  if (mobile) {
+    const preview = page.getByRole('tablist', {name:'对话与预览'}).getByRole('tab', {name:/预览/});
+    await preview.waitFor();
+    await record('chat', '手机对话上方显示预览和成片标记', preview);
+    if (await preview.getAttribute('aria-selected') !== 'true') {
+      await action('点预览切到成片', () => press(preview));
+    }
+  }
   if (mode === 'recovery' && !mobile) {
     const again = button('重新读取预览');
     await again.waitFor({ timeout: 27500 });
