@@ -53,12 +53,20 @@ public sealed record TaskExecutionAttempt(TaskExecutionLease? Lease, bool Should
 /// <summary>租约由后台独立续期，HTTP 被动断开不取消。失效后永久停止续期，不能复活旧代次。</summary>
 public sealed class TaskExecutionLease : IAsyncDisposable
 {
+    private static readonly TimeSpan DefaultRenewInterval = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan DefaultTransientRetryInterval = TimeSpan.FromSeconds(2);
+    // TaskExecutionCoordinator.LeaseMilliseconds = 45_000；预留 5 秒安全余量，超过 40 秒未确认续期则按失锁停机。
+    private static readonly TimeSpan DefaultMaxUnrenewedWindow = TimeSpan.FromSeconds(40);
+
     private readonly ITaskExecutionCoordinator _coordinator;
     private readonly CancellationTokenSource _stop = new();
     private readonly CancellationTokenSource _lost = new();
     private readonly Task _renewal;
     private readonly bool _borrowed;
     private readonly VideoReceiptTarget? _videoReceipt;
+    private readonly TimeSpan _renewInterval;
+    private readonly TimeSpan _transientRetryInterval;
+    private readonly TimeSpan _maxUnrenewedWindow;
     private int _disposed;
     private int _awaitRecovery;
 
@@ -67,28 +75,79 @@ public sealed class TaskExecutionLease : IAsyncDisposable
     public CancellationToken LostToken => _lost.Token;
     public bool IsLost => _lost.IsCancellationRequested;
 
-    public TaskExecutionLease(ITaskExecutionCoordinator coordinator, TaskExecutionLeaseProof proof, bool borrowed = false, VideoReceiptTarget? videoReceipt = null)
+    public TaskExecutionLease(
+        ITaskExecutionCoordinator coordinator,
+        TaskExecutionLeaseProof proof,
+        bool borrowed = false,
+        VideoReceiptTarget? videoReceipt = null,
+        TimeSpan? renewInterval = null,
+        TimeSpan? transientRetryInterval = null,
+        TimeSpan? maxUnrenewedWindow = null)
     {
         _coordinator = coordinator;
         Proof = proof;
         _borrowed = borrowed;
         _videoReceipt = videoReceipt;
+        _renewInterval = renewInterval is { TotalMilliseconds: > 0 } ri ? ri : DefaultRenewInterval;
+        _transientRetryInterval = transientRetryInterval is { TotalMilliseconds: > 0 } tri ? tri : DefaultTransientRetryInterval;
+        _maxUnrenewedWindow = maxUnrenewedWindow is { TotalMilliseconds: > 0 } mw ? mw : DefaultMaxUnrenewedWindow;
         _renewal = borrowed ? Task.CompletedTask : RenewAsync();
     }
 
     private async Task RenewAsync()
     {
+        var lastConfirmedTicks = Environment.TickCount64;
+        var nextDelay = _renewInterval;
         try
         {
             while (!_stop.IsCancellationRequested)
             {
-                await Task.Delay(TimeSpan.FromSeconds(10), _stop.Token);
-                if (!await (_videoReceipt is null ? _coordinator.RenewAsync(Proof, _stop.Token)
-                    : _coordinator.RenewVideoReceiptAsync(Proof, _videoReceipt, _stop.Token)))
+                await Task.Delay(nextDelay, _stop.Token);
+                if (TimeSpan.FromMilliseconds(Environment.TickCount64 - lastConfirmedTicks) >= _maxUnrenewedWindow)
                 {
                     _lost.Cancel();
                     return;
                 }
+
+                bool renewed;
+                try
+                {
+                    renewed = await (_videoReceipt is null
+                        ? _coordinator.RenewAsync(Proof, _stop.Token)
+                        : _coordinator.RenewVideoReceiptAsync(Proof, _videoReceipt, _stop.Token));
+                }
+                catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (TaskExecutionAdmissionException ex) when (ex.StatusCode is >= 400 and < 500)
+                {
+                    // 4xx（如账号或触发凭据被停用 TASK_TRIGGER_REVOKED）属于确定性撤销，立即终止续期
+                    _lost.Cancel();
+                    return;
+                }
+                catch (Exception)
+                {
+                    // 瞬时数据库抖动或网络超时（如 503 TASK_EXECUTION_UNAVAILABLE）：在剩余有效租约窗口内快速重试，避免误杀长时生成任务
+                    var elapsed = TimeSpan.FromMilliseconds(Environment.TickCount64 - lastConfirmedTicks);
+                    if (elapsed >= _maxUnrenewedWindow)
+                    {
+                        _lost.Cancel();
+                        return;
+                    }
+                    var remaining = _maxUnrenewedWindow - elapsed;
+                    nextDelay = remaining < _transientRetryInterval ? remaining : _transientRetryInterval;
+                    continue;
+                }
+
+                if (!renewed)
+                {
+                    _lost.Cancel();
+                    return;
+                }
+
+                lastConfirmedTicks = Environment.TickCount64;
+                nextDelay = _renewInterval;
             }
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }

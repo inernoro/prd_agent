@@ -519,6 +519,7 @@ export class DesignTaskExecutor {
         'Task-scoped model gateway credential is missing or malformed',
       );
     }
+    let activeRunId: string | undefined;
     let relay: EgressRelay;
     try {
       relay = await this.startRelay({
@@ -531,6 +532,9 @@ export class DesignTaskExecutor {
         userId: model.userId,
         runId: model.runId,
         allowPrivateTarget: model.baseUrl.replace(/\/$/, '') === this.options.llmgwBaseUrl.replace(/\/$/, ''),
+        onTerminalGatewayRejection: () => {
+          if (activeRunId) void client.cancelRun(activeRunId);
+        },
       });
     } catch (error) {
       throw new AgentWorkspaceRuntimeError(
@@ -560,7 +564,6 @@ export class DesignTaskExecutor {
       }
       return checkArtifactQuality(outputHtml.toString('utf8'), files.map((file) => file.path));
     };
-    let activeRunId: string | undefined;
     let closeFilmNotes: (() => void) | undefined;
     let previewPusher: PreviewPusher | undefined;
     try {

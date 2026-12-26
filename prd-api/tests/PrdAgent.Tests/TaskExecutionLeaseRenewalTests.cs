@@ -1,0 +1,134 @@
+using PrdAgent.Core.Interfaces;
+using PrdAgent.Core.LlmGateway;
+using PrdAgent.Core.Security;
+using Xunit;
+
+namespace PrdAgent.Tests;
+
+public class TaskExecutionLeaseRenewalTests
+{
+    private static readonly TaskExecutionLeaseProof SampleProof = new("permit-1", "run-1", "owner-token-1", 1);
+
+    [Fact]
+    public async Task TransientExceptionDuringRenewal_RetriesWithinWindowAndKeepsLeaseAlive()
+    {
+        var callCount = 0;
+        var thirdRenewReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new StubTaskExecutionCoordinator(proof =>
+        {
+            Assert.Equal(SampleProof, proof);
+            var current = Interlocked.Increment(ref callCount);
+            if (current == 1)
+                throw new TaskExecutionAdmissionException("TASK_EXECUTION_UNAVAILABLE", "Mongo transient blip", 503);
+            if (current == 2)
+                throw new TimeoutException("Transient socket timeout");
+            thirdRenewReached.TrySetResult();
+            return Task.FromResult(true);
+        });
+
+        await using var lease = new TaskExecutionLease(
+            coordinator,
+            SampleProof,
+            renewInterval: TimeSpan.FromMilliseconds(30),
+            transientRetryInterval: TimeSpan.FromMilliseconds(15),
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(600));
+
+        await thirdRenewReached.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.False(lease.IsLost);
+        Assert.False(lease.LostToken.IsCancellationRequested);
+        Assert.True(Volatile.Read(ref callCount) >= 3);
+    }
+
+    [Fact]
+    public async Task Deterministic4xxRevocation_CancelsLostTokenImmediatelyWithoutRetry()
+    {
+        var callCount = 0;
+        var lostObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new StubTaskExecutionCoordinator(_ =>
+        {
+            Interlocked.Increment(ref callCount);
+            throw new TaskExecutionAdmissionException("TASK_TRIGGER_REVOKED", "任务触发身份或凭据已失效", 403);
+        });
+
+        await using var lease = new TaskExecutionLease(
+            coordinator,
+            SampleProof,
+            renewInterval: TimeSpan.FromMilliseconds(25),
+            transientRetryInterval: TimeSpan.FromMilliseconds(15),
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(600));
+
+        using var reg = lease.LostToken.Register(() => lostObserved.TrySetResult());
+        await lostObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+        await Task.Delay(60);
+        Assert.True(lease.IsLost);
+        Assert.Equal(1, Volatile.Read(ref callCount));
+    }
+
+    [Fact]
+    public async Task CoordinatorReturnsFalse_CancelsLostTokenImmediately()
+    {
+        var callCount = 0;
+        var lostObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new StubTaskExecutionCoordinator(_ =>
+        {
+            Interlocked.Increment(ref callCount);
+            return Task.FromResult(false);
+        });
+
+        await using var lease = new TaskExecutionLease(
+            coordinator,
+            SampleProof,
+            renewInterval: TimeSpan.FromMilliseconds(25),
+            transientRetryInterval: TimeSpan.FromMilliseconds(15),
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(600));
+
+        using var reg = lease.LostToken.Register(() => lostObserved.TrySetResult());
+        await lostObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.True(lease.IsLost);
+        Assert.Equal(1, Volatile.Read(ref callCount));
+    }
+
+    [Fact]
+    public async Task ContinuousTransientFailuresExceedingMaxWindow_FailsClosed()
+    {
+        var callCount = 0;
+        var lostObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new StubTaskExecutionCoordinator(_ =>
+        {
+            Interlocked.Increment(ref callCount);
+            throw new TimeoutException("Persistent storage outage");
+        });
+
+        await using var lease = new TaskExecutionLease(
+            coordinator,
+            SampleProof,
+            renewInterval: TimeSpan.FromMilliseconds(20),
+            transientRetryInterval: TimeSpan.FromMilliseconds(15),
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(110));
+
+        using var reg = lease.LostToken.Register(() => lostObserved.TrySetResult());
+        await lostObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.True(lease.IsLost);
+        Assert.True(Volatile.Read(ref callCount) >= 2);
+    }
+
+    private sealed class StubTaskExecutionCoordinator(Func<TaskExecutionLeaseProof, Task<bool>> onRenew) : ITaskExecutionCoordinator
+    {
+        public Task<bool> RenewAsync(TaskExecutionLeaseProof proof, CancellationToken ct) => onRenew(proof);
+        public Task<bool> CompleteAsync(TaskExecutionLeaseProof proof, CancellationToken ct) => Task.FromResult(true);
+        public Task<TaskExecutionAdmission> RegisterAsync(GatewayTaskPermitRecord permit, bool inline, CancellationToken ct) => throw new NotSupportedException();
+        public Task<TaskExecutionLease> AcquireAsync(string permitId, string? runId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<bool> ValidateAsync(TaskExecutionLeaseProof proof, bool beforeDispatch, CancellationToken ct) => throw new NotSupportedException();
+        public Task<bool> ValidateHashAsync(string permitId, string? runId, string ownerHash, long fence, bool beforeDispatch, CancellationToken ct, string? businessRunId = null) => throw new NotSupportedException();
+        public Task<bool> TryReleaseForRetryAsync(TaskExecutionLeaseProof proof, CancellationToken ct) => Task.FromResult(false);
+        public Task RevokeAsync(string permitId, string? runId, CancellationToken ct) => Task.CompletedTask;
+        public Task ChangeActorAuthorizationAsync(string tenantId, string actorId, bool enabled, CancellationToken ct) => Task.CompletedTask;
+        public Task ChangeCredentialAuthorizationAsync(string tenantId, string credentialId, bool enabled, CancellationToken ct) => Task.CompletedTask;
+        public Task RevokeCredentialAsync(string tenantId, string credentialId, CancellationToken ct) => Task.CompletedTask;
+        public Task<(long Actor, long Credential)> ReadAuthorizationVersionsAsync(string tenantId, string actorId, string credentialId, CancellationToken ct) => Task.FromResult((0L, 0L));
+        public Task SaveAcceptedResponseAsync(string permitId, int status, string contentType, string? body, CancellationToken ct) => Task.CompletedTask;
+    }
+}
