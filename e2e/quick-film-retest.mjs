@@ -1,4 +1,4 @@
-// 只从 CDS 选择已有成片。不得生成、发布或改写作品，不上传未加密的证据。
+// 仅在修复预览上按授权新建一部影片。其余场次只读取本次作品，所有证据加密上传。
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -12,10 +12,10 @@ import {
 
 const mode = process.env.FILM_CASE;
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
-assert.ok(['main', 'candidate', 'recovery', 'retry-export', 'mobile'].includes(mode));
+assert.ok(['generate', 'inspect', 'download', 'touch'].includes(mode));
 assert.ok(process.env.E2E_USER && process.env.E2E_PASSWORD);
-const origin = 'https://main-prd-agent.miduo.org';
-const candidate = 'https://hosted-source-downloads-fix-prd-agent.miduo.org';
+const title = '雨后的小纸船';
+const origin = 'https://hosted-source-downloads-fix-prd-agent.miduo.org';
 const fixed = 'f3369d314af09898341e2a4ff2ebcdae3e3d586b';
 const out = join(process.env.RUNNER_TEMP, 'film');
 const cfg = loadConfig('.claude/skills/create-visual-test-to-kb/acceptance.config.json');
@@ -32,30 +32,7 @@ async function version(page, host) {
 }
 async function open(page, session, mobile) {
   session.revision = await version(page, origin);
-  if (mode !== 'main') {
-    // 单独对照组。只从已部署的修复分支取静态前端文件，不代理任何业务请求或身份凭据。
-    assert.equal(await version(page, candidate), fixed);
-    session.staticSource = candidate;
-    session.assets = [];
-    await page.route(url => url.origin === origin && !url.pathname.startsWith('/api/'), async route => {
-      const req = route.request();
-      const url = new URL(req.url());
-      const document = req.resourceType() === 'document' && req.frame() === page.mainFrame();
-      const asset = url.pathname.startsWith('/assets/') && ['script','stylesheet','font','image'].includes(req.resourceType());
-      if (req.method() !== 'GET' || !(document || asset)) {
-        await route.continue();
-        return;
-      }
-      const response = await fetch(candidate + (document ? '/' : url.pathname), { redirect: 'error' });
-      const body = Buffer.from(await response.arrayBuffer());
-      const contentType = response.headers.get('content-type');
-      session.assets.push([url.pathname, response.status, digest(body), contentType]);
-      if (asset && req.resourceType() === 'script' && body.includes(Buffer.from('影片画面和配音没有下载完成'))) {
-        session.fixedClient = url.pathname;
-      }
-      await route.fulfill({ status: response.status, contentType, body });
-    });
-  }
+  assert.equal(session.revision, fixed);
   const root = await page.goto(origin, { waitUntil: 'domcontentloaded' });
   assert.ok(root.ok());
   const press = locator => mobile ? locator.tap() : locator.click();
@@ -135,13 +112,73 @@ async function journey(page, session, mobile) {
   assert.equal(new URL(page.url()).pathname, '/quick-creation-agent');
   const items = (await works.json()).data.items;
   session.count = items.length;
-  const done = items.filter(item => item.kind === 'video' && item.status === 'done');
-  const chosen = done.find(item => item.templateId === 'tilt-shift') ?? done.find(item => item.templateId === 'watercolor') ?? done[0];
+  const mine = items.filter(item => item.kind === 'video' && item.title?.includes(title));
+  session.match = mine.map(item => [item.runId,item.status]);
+  await persist();
+  if (mode === 'generate') {
+    assert.equal(process.env.GITHUB_RUN_ATTEMPT, '1');
+    assert.ok(!mine.length, '已有同名任务，只能查询进度');
+    await page.locator('[data-qc-ready=compose]').waitFor();
+    const source = '# 雨后的小纸船\n\n雨停了，石板路上流着一条细细的小河。一张旧日历，沿着折痕变成一艘小纸船。\n\n纸船在两个小水洼之间打了个转，船头卡在一片黄叶下面。风吹过来，黄叶翻了个身，像一扇小闸门，给它让出一条路。\n\n纸船经过一座用树枝搭成的桥，穿过云朵的倒影，最后停在一丛青草旁。夕阳落下来，小小的白帆变成了金色。';
+    const input = page.locator('[data-qc=file-input]');
+    const [file] = await action('添加原创短稿《雨后的小纸船》',()=>Promise.all([
+      page.waitForResponse(endpoint('/api/quick-creation/attachments')),
+      input.setInputFiles({name:title+'.md',mimeType:'text/markdown',buffer:Buffer.from(source)}),
+    ]));
+    const attachment = await file.json();
+    assert.ok(attachment.success && attachment.data.id);
+    const chip = page.locator('[data-qc=output-chip]');
+    await record('script','稿件已添加，打开产出设置',chip);
+    await action('选择视频，时长一分钟以内',async()=>{
+      await chip.click();
+      const menu=page.locator('[data-qc=output-popover]');
+      if (await chip.getAttribute('data-output') !== 'video') {
+        await menu.getByRole('radio',{name:'视频',exact:true}).click();
+      }
+      const length=menu.locator('[data-qc=duration-option][data-value="60"]');
+      await length.click();
+      await menu.locator('[data-qc=trial-toggle][aria-checked="false"]').waitFor();
+      await page.keyboard.press('Escape');
+    });
+    const submit=page.locator('[data-qc=submit]:enabled');
+    await record('settings','一分钟以内，直接生成完整视频',submit);
+    assert.equal(await chip.getAttribute('data-output'),'video');
+    assert.equal(await chip.getAttribute('data-duration'),'60');
+    const path='/api/quick-creation/runs';
+    let sent=false;
+    await page.route(u=>u.origin===origin && u.pathname===path,async route=>{
+      const req=route.request();
+      if(req.method()!=='POST') return route.continue();
+      const body=req.postDataJSON();
+      if(sent || body.kind!=='video' || body.duration!==60 || body.trial || body.attachmentIds?.length!==1
+        || body.attachmentIds[0]!==attachment.data.id) return route.abort('blockedbyclient');
+      sent=true;
+      session.submission={at:new Date().toISOString(),template:body.templateId,duration:body.duration};
+      await persist();
+      return route.continue({headers:{...req.headers(),'idempotency-key':'a07b5540-2120-4b71-9e7b-6dcb21e11212'}});
+    });
+    const [receipt]=await action('点击生成，只提交一次',()=>Promise.all([
+      page.waitForResponse(res=>endpoint(path)(res) && res.request().method()==='POST',{timeout:65000}),submit.click(),
+    ]));
+    const result=await receipt.json();
+    session.admission={code:receipt.status(),status:result.data?.status,error:result.error?.code,reason:result.error?.message?.slice(0,150)};
+    session.id=result.data?.id;
+    await persist();
+    assert.ok(sent && result.success && session.id && result.data.kind==='video');
+    const progress=page.locator('[data-qc=run-progress]:visible,[data-qc=run-stage]:visible').first();
+    await progress.waitFor({timeout:40000});
+    await record('submitted','已提交，观察真实任务状态',progress);
+    await holdStatic(page,4000);
+    session.progress=await progress.innerText().catch(()=>'');
+    return;
+  }
+  assert.equal(mine.length,1,'需要核对刚提交的任务');
+  const chosen=mine[0];
   assert.ok(chosen, 'No existing completed film on this CDS preview');
   session.id = chosen.runId;
   const work = page.locator('button[data-work="' + session.id + '"],button[data-run-id="' + session.id + '"]').first();
   await work.scrollIntoViewIfNeeded();
-  await record('works', '我的作品中已有完成的视频', work);
+  await record('works', '从我的作品选择本次生成的影片', work);
   const player = page.locator('[data-qc=browser-player]');
   const frame = player.frameLocator('iframe');
   const runPath = '/api/quick-creation/runs/' + session.id;
@@ -155,6 +192,16 @@ async function journey(page, session, mobile) {
   }
   const [res] = await action('打开这部成片', () => Promise.all([page.waitForResponse(endpoint(runPath)), press(work)]));
   const run = (await res.json()).data;
+  session.state={status:run.status,stage:run.stage,error:run.failure?.message,hasBundle:!!run.bundleUrl};
+  await persist();
+  if(mode==='inspect') {
+    assert.ok(run.isOwner);
+    await page.waitForTimeout(5200);
+    const stage=page.locator('[data-qc=run-stage]:visible,[data-qc=run-progress]:visible,[data-qc=browser-player]:visible').first();
+    session.screen=(await page.locator('body').innerText()).slice(-1400);
+    if(await stage.isVisible()) await record('state','查看作品当前状态',stage);
+    return;
+  }
   assert.ok(run.isOwner && run.bundleUrl && run.status === 'done');
   session.film = { duration: run.durationSec, title: run.title, template: run.templateId };
   if (mobile) {
@@ -345,7 +392,7 @@ async function capture({page,ctx}, mobile) {
   }
 }
 try {
-  if (mode !== 'mobile') await capture(desktop, false);
+  if (mode !== 'touch') await capture(desktop, false);
   else {
     await desktop.ctx.close();
     const phone = await createMobileContext(desktop.browser,cfg, {

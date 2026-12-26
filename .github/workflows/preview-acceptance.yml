@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       film_retest:
-        description: '只读验证 CDS 现有成片，不触发生成或发布'
+        description: 'CDS 成片复验。仅 generate 模式提交一部测试影片，其他模式不触发生成'
         type: choice
-        options: ['off', 'main', 'candidate', 'recovery', 'retry-export', 'mobile', 'report']
+        options: ['off', 'generate', 'inspect', 'download', 'timeout', 'touch', 'report']
         default: 'off'
       film_report:
         description: '已归档的 CDS 验收报告编号，仅用于线上回读'
@@ -96,7 +96,7 @@ jobs:
             sudo apt-get -qq update
             sudo apt-get -qq install -y ffmpeg fonts-noto-cjk
           fi
-      - name: 在 CDS 核对已有视频
+      - name: 在修复分支生成或核对同一部视频
         id: capture
         if: inputs.film_retest != 'report'
         timeout-minutes: 9
@@ -129,28 +129,28 @@ jobs:
           set -eo pipefail
           cat > "$RUNNER_TEMP/reviewer.pem" <<'PEM'
           -----BEGIN CERTIFICATE-----
-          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
+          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
           -----END CERTIFICATE-----
           PEM
           tar -C "$RUNNER_TEMP/film" -czf - . | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$RUNNER_TEMP/film.cms" "$RUNNER_TEMP/reviewer.pem"
