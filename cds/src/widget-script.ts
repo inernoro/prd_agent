@@ -1462,10 +1462,11 @@ ${previewSetupScript}
               var position=getComputedStyle(node).position;
               if(position!=='sticky'&&position!=='fixed')continue;
               var bounds=visibleObstacle(node);
-              // An app shell provides positioning, not the dimensions of the notice.
-              var shell=node.matches('body,html,main,[role="main"],[role="application"]')||
-                (bounds&&bounds.right-bounds.left>=window.innerWidth-1&&bounds.bottom-bounds.top>=window.innerHeight-1);
-              return shell?region:bounds;
+              // A landmark can also be a small floating panel. Only shrink
+              // the obstacle to its notice when it covers the entire viewport.
+              var fullScreen=bounds&&bounds.left<=1&&bounds.top<=1&&
+                bounds.right>=window.innerWidth-1&&bounds.bottom>=window.innerHeight-1;
+              return fullScreen||!bounds?region:bounds;
             }
             return null;
           }

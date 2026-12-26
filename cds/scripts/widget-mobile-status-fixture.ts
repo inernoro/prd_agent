@@ -672,6 +672,18 @@ try {
     assert.equal(measured.overlap, false);
     assert.equal(measured.inside, true);
   });
+  for (const role of ['main', 'application']) await check('v13-partial-' + role + '-status', async page => {
+    await page.evaluate(role => {
+      const panel = document.createElement('div');
+      panel.setAttribute('role', role);
+      panel.id = 'fixture-status';
+      panel.style.cssText = 'position:fixed;bottom:0;left:0;right:0;height:96px;';
+      panel.innerHTML = '<span role="status" style="float:right">等待确认</span>';
+      document.body.append(panel);
+    }, role);
+    await settle(page);
+    assert.equal((await geometry(page)).overlap, false);
+  });
   await check('v13-native-safe-area', async page => {
     const session = await page.context().newCDPSession(page);
     await session.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } });
