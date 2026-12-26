@@ -7,8 +7,10 @@ import { DesignBoardService, InMemoryBoardRevisionStore } from '../../src/servic
 import { toPortableDcHtml } from '../../src/shared/design-board.js';
 import type { DesignActor } from '../../src/services/design-workspace.js';
 import {
+  collectUnseenSheetFrameCodes,
   detectBackgroundSheetUpdates,
   evaluateBoardSheetsFreshness,
+  isBoardFrameFresh,
   markAllSheetsSeenInState,
   markSheetSeenInState,
 } from '../../web/src/pages/design-workspace/boardSheetFreshness.js';
@@ -202,6 +204,56 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
     expect(s2AfterBundle.lastChangedFrameCodes).toContain('imp-01');
     const impFrame = s2AfterBundle.frames.find(f => f.code === 'imp-01')!;
     expect(impFrame.updatedBy?.kind).toBe('agent');
+
+    // Regression (Codex 5062923398): sequential upserts A then B followed by note-only edit keep BOTH A and B unseen against viewer's seen cursor, while older already-seen frames stay quiet
+    const seenAtBeforeSeq = markSheetSeenInState(
+      { baselineAt: sheet1UpdatedAtBefore, seenBySheet: {} },
+      s2Created.sheet.id,
+      s2AfterBundle.updatedAt,
+    );
+    await new Promise(resolve => setTimeout(resolve, 15));
+    await svc.upsertFrame(projectId, agentActor, 'BRD-FRESH1', {
+      sheetId: s2Created.sheet.id,
+      activateSheet: false,
+      code: 'seq-a',
+      title: '连续更新 A',
+      width: 1440,
+      height: 900,
+      html: '<!doctype html><html><body><h1>Seq A</h1></body></html>',
+    });
+    await new Promise(resolve => setTimeout(resolve, 15));
+    const afterSeqB = await svc.upsertFrame(projectId, agentActor, 'BRD-FRESH1', {
+      sheetId: s2Created.sheet.id,
+      activateSheet: false,
+      code: 'seq-b',
+      title: '连续更新 B',
+      width: 1440,
+      height: 900,
+      html: '<!doctype html><html><body><h1>Seq B</h1></body></html>',
+    });
+    await new Promise(resolve => setTimeout(resolve, 15));
+    const s2BeforeTrailingNote = afterSeqB.board.sheets!.find(s => s.id === s2Created.sheet.id)!;
+    const afterTrailingNote = await svc.replaceFrames(projectId, collaboratorActor, 'BRD-FRESH1', {
+      sheetId: s2Created.sheet.id,
+      activateSheet: false,
+      sheetTitle: '发布中心（连续更新后补便签）',
+      frames: s2BeforeTrailingNote.frames.map((f, idx) =>
+        idx === 0 ? { ...f, note: { title: '补充说明', text: '不改动任何画面' } } : f,
+      ),
+    });
+    const seqEval = evaluateBoardSheetsFreshness(
+      afterTrailingNote.board.sheets!,
+      'sheet-1',
+      seenAtBeforeSeq,
+      humanActor.id,
+    );
+    const s2SeqFinal = afterTrailingNote.board.sheets!.find(s => s.id === s2Created.sheet.id)!;
+    const s2SeqMeta = seqEval.byId[s2Created.sheet.id]!;
+    expect(s2SeqMeta.unseen).toBe(true);
+    expect(isBoardFrameFresh(s2SeqFinal, s2SeqFinal.frames.find(f => f.code === 'seq-a')!, s2SeqMeta, humanActor.id)).toBe(true);
+    expect(isBoardFrameFresh(s2SeqFinal, s2SeqFinal.frames.find(f => f.code === 'seq-b')!, s2SeqMeta, humanActor.id)).toBe(true);
+    expect(isBoardFrameFresh(s2SeqFinal, s2SeqFinal.frames.find(f => f.code === 'imp-01')!, s2SeqMeta, humanActor.id)).toBe(false);
+    expect(collectUnseenSheetFrameCodes(s2SeqFinal, s2SeqMeta, humanActor.id)).toEqual(['seq-a', 'seq-b']);
   });
 
   it('真实 Chromium E2E：独立草稿静默标题改名、后台 Agent 改其他稿纸实时提示与闭环消点、富稿纸浮层排序与「全部稿件」全景总览（含 680x900 / 375x812）', async () => {

@@ -19,7 +19,7 @@ import {
   type DesignBoardNote,
   type DesignBoardSheet,
 } from '../../../../src/shared/design-board';
-import type { SheetFreshnessMeta } from './boardSheetFreshness';
+import { isBoardFrameFresh, type SheetFreshnessMeta } from './boardSheetFreshness';
 
 export interface LinkedDesignBriefItem {
   id: string;
@@ -51,6 +51,7 @@ export function BoardAllArtifactsView({
   board,
   sheets,
   activeSheetId,
+  currentActorId,
   freshnessById,
   linkedDesigns = [],
   linkedRequirement,
@@ -64,6 +65,7 @@ export function BoardAllArtifactsView({
   board: DesignBoardEntry;
   sheets: DesignBoardSheet[];
   activeSheetId: string;
+  currentActorId?: string;
   freshnessById: Record<string, SheetFreshnessMeta>;
   linkedDesigns?: LinkedDesignBriefItem[];
   linkedRequirement?: LinkedRequirementBriefItem;
@@ -98,23 +100,8 @@ export function BoardAllArtifactsView({
     return list;
   }, [sheets, freshnessById, sortMode]);
 
-  const frameMatchesFresh = (sheet: DesignBoardSheet, frame: DesignBoardFrame): boolean => {
-    const fresh = freshnessById[sheet.id];
-    const codeLower = frame.code.toLowerCase();
-    const hasExplicitCodes = Boolean(sheet.lastChangedFrameCodes?.length);
-    const inChangedCodes = Boolean(
-      sheet.lastChangedFrameCodes?.some(c => c.toLowerCase() === codeLower),
-    );
-    if (fresh?.unseen) {
-      if (hasExplicitCodes) return inChangedCodes;
-      if (frame.updatedAt && sheet.updatedAt && frame.updatedAt === sheet.updatedAt) return true;
-      return !sheet.lastChangeSummary;
-    }
-    if (fresh?.freshLevel === 'hot' && inChangedCodes && sheet.updatedBy?.kind === 'agent') {
-      return true;
-    }
-    return false;
-  };
+  const frameMatchesFresh = (sheet: DesignBoardSheet, frame: DesignBoardFrame): boolean =>
+    isBoardFrameFresh(sheet, frame, freshnessById[sheet.id], currentActorId);
 
   const frameFreshBadge = (
     sheet: DesignBoardSheet,
@@ -195,7 +182,7 @@ export function BoardAllArtifactsView({
       resolvedReq,
       linkedCount,
     };
-  }, [board, sheets, freshnessById, linkedDesigns, linkedRequirement]);
+  }, [board, sheets, freshnessById, currentActorId, linkedDesigns, linkedRequirement]);
 
   const filteredSections = useMemo(() => {
     return sortedSheets
@@ -223,7 +210,7 @@ export function BoardAllArtifactsView({
         return { ...entry, frames };
       })
       .filter(sec => sec.frames.length > 0);
-  }, [sortedSheets, activeTab, normalizedQuery, freshnessById]);
+  }, [sortedSheets, activeTab, normalizedQuery, freshnessById, currentActorId]);
 
   const filteredNotes = useMemo(() => {
     if (!normalizedQuery) return stats.allNotes;

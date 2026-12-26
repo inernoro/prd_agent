@@ -53,6 +53,7 @@ import {
   type LinkedRequirementBriefItem,
 } from './BoardAllArtifactsView';
 import {
+  collectUnseenSheetFrameCodes,
   detectBackgroundSheetUpdates,
   evaluateBoardSheetsFreshness,
   markAllSheetsSeenInState,
@@ -4550,12 +4551,14 @@ export function DesignBoardCanvas({
       if (agentUpdateToast?.sheetId === targetSheet.id) {
         setAgentUpdateToast(null);
       }
-      const codesToPulse =
-        opts?.pulseCodes && opts.pulseCodes.length > 0
-          ? opts.pulseCodes
-          : sheetFreshness.byId[targetSheet.id]?.unseen
-            ? (targetSheet.lastChangedFrameCodes ?? [])
-            : [];
+      const unseenCodes = collectUnseenSheetFrameCodes(
+        targetSheet,
+        sheetFreshness.byId[targetSheet.id],
+        actorId,
+      );
+      const codesToPulse = Array.from(
+        new Set([...(opts?.pulseCodes ?? []), ...unseenCodes]),
+      );
       if (codesToPulse.length > 0) {
         triggerFramePulse(codesToPulse);
       }
@@ -5770,6 +5773,7 @@ export function DesignBoardCanvas({
           board={activeBoard}
           sheets={boardSheets}
           activeSheetId={activeSheet?.id ?? ''}
+          currentActorId={actorId}
           freshnessById={sheetFreshness.byId}
           linkedDesigns={linkedDesigns}
           linkedRequirement={linkedRequirement}

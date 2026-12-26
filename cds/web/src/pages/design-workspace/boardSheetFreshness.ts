@@ -1,4 +1,4 @@
-import type { DesignBoardSheet } from '../../../../src/shared/design-board';
+import type { DesignBoardFrame, DesignBoardSheet } from '../../../../src/shared/design-board';
 
 export interface BoardSheetSeenState {
   baselineAt: string;
@@ -12,6 +12,8 @@ export interface SheetFreshnessMeta {
   byAgent: boolean;
   relativeTime: string;
   freshLevel: 'hot' | 'recent' | 'older';
+  /** ISO watermark before which edits on this sheet were already seen by the viewer. */
+  seenCutoffIso?: string;
 }
 
 export interface BackgroundSheetUpdateNotice {
@@ -180,9 +182,11 @@ export function evaluateBoardSheetsFreshness(
     const seenMs = toTimestampMs(seenIso);
 
     let unseen = false;
+    let seenCutoffIso: string | undefined = seenIso || undefined;
     if (sheet.id !== activeSheetId && !isSelfHumanEdit && updatedMs > 0) {
       if (seenIso) {
         unseen = updatedMs > seenMs;
+        seenCutoffIso = seenIso;
       } else {
         const newerThanBaseline = baselineMs > 0 && updatedMs > baselineMs;
         const freshAgentAheadOfActive =
@@ -191,6 +195,11 @@ export function evaluateBoardSheetsFreshness(
           updatedMs > activeUpdatedMs &&
           nowMs - updatedMs <= TWENTY_FOUR_HOURS_MS;
         unseen = newerThanBaseline || freshAgentAheadOfActive;
+        if (newerThanBaseline) {
+          seenCutoffIso = seenState.baselineAt;
+        } else if (freshAgentAheadOfActive) {
+          seenCutoffIso = activeSheet?.updatedAt;
+        }
       }
     }
     if (unseen) unseenOtherCount += 1;
@@ -210,10 +219,62 @@ export function evaluateBoardSheetsFreshness(
       byAgent,
       relativeTime: formatRelativeSheetTime(sheet.updatedAt, nowMs),
       freshLevel,
+      ...(seenCutoffIso ? { seenCutoffIso } : {}),
     };
   }
 
   return { newestSheetId, byId, unseenOtherCount };
+}
+
+/**
+ * Determine whether a specific frame should be treated as newly updated ("刚更新") for the viewer.
+ * When the sheet is unseen and the frame carries its own updatedAt timestamp, compare directly
+ * against the viewer's per-sheet seen cutoff so sequential single-frame upserts (A then B) or a
+ * subsequent note-only edit never hide earlier unread frames, while already-reviewed frames stay quiet.
+ */
+export function isBoardFrameFresh(
+  sheet: DesignBoardSheet,
+  frame: DesignBoardFrame,
+  fresh: SheetFreshnessMeta | undefined,
+  currentActorId?: string,
+): boolean {
+  const codeLower = frame.code.toLowerCase();
+  const hasExplicitCodes = Boolean(sheet.lastChangedFrameCodes?.length);
+  const inChangedCodes = Boolean(
+    sheet.lastChangedFrameCodes?.some(c => c.toLowerCase() === codeLower),
+  );
+  if (fresh?.unseen) {
+    const isSelfHumanFrameEdit =
+      Boolean(currentActorId) &&
+      frame.updatedBy?.id === currentActorId &&
+      frame.updatedBy?.kind !== 'agent';
+    if (isSelfHumanFrameEdit) return false;
+
+    const frameMs = toTimestampMs(frame.updatedAt);
+    const cutoffMs = toTimestampMs(fresh.seenCutoffIso);
+    if (frameMs > 0 && cutoffMs > 0) {
+      return frameMs > cutoffMs;
+    }
+    if (hasExplicitCodes) return inChangedCodes;
+    if (frameMs > 0 && toTimestampMs(sheet.updatedAt) === frameMs) return true;
+    return !sheet.lastChangeSummary;
+  }
+  if (fresh?.freshLevel === 'hot' && inChangedCodes && sheet.updatedBy?.kind === 'agent') {
+    return true;
+  }
+  return false;
+}
+
+export function collectUnseenSheetFrameCodes(
+  sheet: DesignBoardSheet,
+  fresh: SheetFreshnessMeta | undefined,
+  currentActorId?: string,
+): string[] {
+  if (!fresh?.unseen) return [];
+  const codes = sheet.frames
+    .filter(frame => isBoardFrameFresh(sheet, frame, fresh, currentActorId))
+    .map(frame => frame.code);
+  return codes.length > 0 ? codes : (sheet.lastChangedFrameCodes ?? []);
 }
 
 export function detectBackgroundSheetUpdates(
