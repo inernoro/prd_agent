@@ -362,7 +362,7 @@ export function ConnectAgentDialog({
                             color: isDanger ? 'var(--semantic-warning-text)' : 'var(--text-primary)',
                             boxShadow: isDanger
                               ? 'inset 0 0 0 1px var(--semantic-warning-border)'
-                              : '0 1px 2px rgba(0,0,0,0.18)',
+                              : 'var(--paper-lift-1)',
                           }
                         : {
                             background: 'transparent',

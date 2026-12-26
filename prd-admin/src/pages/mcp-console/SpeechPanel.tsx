@@ -699,8 +699,9 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
                           <Popover.Content
                             side="bottom"
                             align="start"
+                            alignOffset={-12}
                             sideOffset={8}
-                            collisionPadding={12}
+                            collisionPadding={16}
                             onCloseAutoFocus={event => event.preventDefault()}
                             className="speech-popover-surface speech-voice-popover"
                             aria-label="全部音色目录"
@@ -839,7 +840,7 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
                               side="bottom"
                               align="start"
                               sideOffset={8}
-                              collisionPadding={12}
+                              collisionPadding={16}
                               onCloseAutoFocus={event => event.preventDefault()}
                               className="speech-popover-surface speech-params-popover"
                               aria-label="朗读参数"
