@@ -60,6 +60,68 @@ async function mountWidget(page: Page, requests: string[] = [],
 }
 
 describe('预览浮窗的登录接入引导', () => {
+  it('分支拒绝、失联、缺少版本和恢复只挂载一个 V13，拒绝时不开放登录和部署', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 700 } });
+    const errors: string[] = [], writes: string[] = [];
+    const sha = 'a'.repeat(40);
+    const branch = { id: 'example-main', projectId: 'example', branch: 'main', status: 'running' };
+    let status = 403;
+    try {
+      page.on('pageerror', error => errors.push(error.message));
+      await page.route('**/*', route => {
+        const req = route.request();
+        const path = new URL(req.url()).pathname;
+        if (req.method() !== 'GET') writes.push(path);
+        if (path === '/login') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main></main>' });
+        if (path === '/_cds/api/branches') {
+          if (status >= 400) return route.fulfill({ status });
+          const version = status === 200 ? { runningCommitSha: sha, githubCommitSha: sha, targetCommitSha: sha } : {};
+          return route.fulfill({ json: { branches: [{ ...branch, ...version }] } });
+        }
+        if (path === '/_cds/api/build-profiles') return route.fulfill({ json: { profiles: [] } });
+        return route.fulfill({ json: { enabled: false } });
+      });
+      await page.goto('https://gateway.example.test/login');
+      await page.addScriptTag({ content: `
+        window.EventSource=class extends EventTarget { close(){} };
+        HTMLCanvasElement.prototype.getContext=()=>null;
+      ` });
+      const script = buildWidgetScript(branch.id, 'main', sha)
+        .replace(/^\s*<script data-cds-widget>/, '').replace(/<\/script>\s*$/, '');
+      await page.addScriptTag({ content: script });
+      const widget = page.locator('#cds-v13-widget');
+      const fold = widget.locator('.cds-fold');
+      const loaded = await widget.elementHandle();
+      await page.locator('[data-cds-connection="forbidden"] .cds-fold').waitFor();
+      expect(await fold.getAttribute('aria-label')).toContain('无权读取状态');
+      expect(await fold.evaluate(el => getComputedStyle(el).backgroundImage.startsWith('url('))).toBe(true);
+      await fold.click();
+      expect(await widget.locator('.cds-head').textContent()).toBe('无权读取状态');
+      expect(await widget.locator('.cds-login').isVisible()).toBe(false);
+      expect(await widget.locator('[data-act="redeploy"]').isDisabled()).toBe(true);
+      expect(await widget.locator('.cds-foot').isVisible()).toBe(false);
+      status = 503;
+      const retry = widget.getByRole('button', { name: '重新读取状态' });
+      await retry.click();
+      await page.locator('[data-cds-connection="unavailable"] .cds-fold').waitFor();
+      status = 202;
+      await retry.click();
+      await page.locator('[data-cds-connection="connected"] .cds-fold').waitFor();
+      expect(await widget.locator('.cds-head').textContent()).toBe('运行中');
+      expect(await widget.locator('.cds-rail').isVisible()).toBe(false);
+      status = 200;
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.locator('[data-cds-stage="deployed"] .cds-fold').waitFor();
+      expect(await widget.locator('.cds-head').textContent()).toBe('部署完成');
+      await page.addScriptTag({ content: script });
+      expect(await widget.count()).toBe(1);
+      expect(await loaded?.evaluate(node => node.isConnected)).toBe(true);
+      expect(await page.locator('.cds-badge-main,.cds-login-button,.cds-ring-button').count()).toBe(0);
+      expect(writes).toEqual([]);
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  }, 15000);
+
   it('登录页预读暂时失败后，当前接入引导仍按原策略读取，不等下一轮刷新', async () => {
     const page = await browser.newPage();
     try {
@@ -135,7 +197,7 @@ describe('预览浮窗的登录接入引导', () => {
       finishBinding();
       await login.waitFor({ timeout: 3000 });
       expect(await login.isEnabled()).toBe(true);
-      expect(await badge.isVisible()).toBe(!slowBranch);
+      expect(await badge.isVisible()).toBe(true);
       expect(history).toEqual(['public', 'session', 'binding']);
       showBranch();
       await badge.waitFor({ timeout: 3000 });

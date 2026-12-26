@@ -22,7 +22,7 @@
 */
 function mountCdsPanel(host, on = {}) {
   const STAGE = {            // [状态名, 进度 0–1]
-    pushed: ['已推送', .1], ci_wait: ['等待 CI', .25], building: ['构建中', .5],
+    status: ['正在核对状态', 0], pushed: ['已推送', .1], ci_wait: ['等待 CI', .25], building: ['构建中', .5],
     build_failed: ['构建失败', .5], deploying: ['部署中', .75], deployed: ['部署完成', 1]
   };
   const RING = 'A11.9 11.9 0 0 1 ';
@@ -196,14 +196,14 @@ function mountCdsPanel(host, on = {}) {
     const t = s.target.sha, r = s.running.sha;
     // 复用同一镜像时，补齐部署确认不会改变已加载的页面内容。
     const revision = s.running.revision || r;
-    if (loaded === undefined) loaded = revision;
+    if (loaded === undefined && (s.stage !== 'status' || s.running.revision)) loaded = revision;
     // 新版本确认在运行之前，「部署完成」仍按部署中显示，运行版本也不动
     const confirmed = r === t, confirming = s.stage === 'deployed' && !confirmed;
     const stage = confirming ? 'deploying' : s.stage;
     const stale = stage === 'deployed' && revision !== loaded;
-    const first = !root.dataset.stage, changed = root.dataset.stage !== stage;
+    const first = !root.dataset.stage || root.dataset.stage === 'status', changed = root.dataset.stage !== stage;
     const f = confirming ? .88 : STAGE[stage][1];
-    label = stale ? '新版本已上线' : STAGE[stage][0];
+    label = stale ? '新版本已上线' : s.statusLabel || STAGE[stage][0];
 
     root.dataset.stage = stage;
     root.toggleAttribute('data-live', /ci_wait|building|deploying/.test(stage));
@@ -213,6 +213,7 @@ function mountCdsPanel(host, on = {}) {
 
     set('.cds-head', label);
     set('.cds-sub', ...{
+      status:       [s.statusHint || ''],
       pushed:       [code(t), ' 已推送，等 CI 接手'],
       ci_wait:      [code(t), ' 在排队等 CI'],
       building:     [code(t), ' 正在构建，预览仍是 ', code(r)],
@@ -251,7 +252,7 @@ function mountCdsPanel(host, on = {}) {
     if (changed) {
       clearTimeout(timer);
       if (/pushed|build_failed|deployed/.test(stage)) userFolded = false;       // 新一轮、失败、完成：忘掉上次的手动收起
-      folded = first ? stage === 'deployed' : userFolded;
+      folded = !open && (stage === 'status' || (first ? stage === 'deployed' : userFolded));
       if (stage === 'deployed' && !first && !stale)                             // 完成且页面不旧：亮一会儿，再自己收成圆环
         timer = setTimeout(() => { if (!open) { folded = true; sync(); } }, 2600);
     }
