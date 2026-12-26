@@ -45,7 +45,7 @@ public class CodeReviewUserKeysTests
         inner.Setup(x => x.MarkPocketExhaustedAsync("tenant-1", "pg-1", 1, "QUOTA", "depleted", Moq.It.IsAny<CancellationToken>(), "••••••••", "kv-slot-1"))
             .Returns(Task.FromResult<DateTime?>(null));
         inner.Setup(x => x.MarkPocketRecoveredAsync("tenant-1", "pg-1", 2, Moq.It.IsAny<CancellationToken>(), "••••••••", "kv-slot-2"))
-            .Returns(Task.CompletedTask);
+            .Returns(Task.FromResult(true));
         inner.Setup(x => x.BindAsyncTaskPocketAsync("tenant-1", "provider-task-1", "off-1", "pg-1", 2, "fp-slot-2", Moq.It.IsAny<CancellationToken>(), "sha256-key-2"))
             .Returns(Task.CompletedTask);
 

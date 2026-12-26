@@ -130,14 +130,28 @@ public partial class LlmGateway
 
         var testedFingerprint = resolution.PocketKeyFingerprint;
         var testedKeyVersion = resolution.PocketKeyVersion;
+        var slot = resolution.PocketSlot.Value;
+        var tenantId = EffectiveTenantId(requestTenantId);
         resolution.PocketIsRefillTrial = false;
-        await _modelResolver.MarkPocketRecoveredAsync(
-            EffectiveTenantId(requestTenantId),
+        var recovered = await _modelResolver.MarkPocketRecoveredAsync(
+            tenantId,
             resolution.PocketGroupId,
-            resolution.PocketSlot.Value,
+            slot,
             ct,
             expectedKeyFingerprint: testedFingerprint,
             expectedKeyVersion: testedKeyVersion);
+
+        if (recovered)
+        {
+            var platformName = resolution.ActualPlatformName ?? resolution.ActualPlatformId ?? "上游";
+            var groupName = resolution.PocketGroupName ?? "默认口袋组";
+            BarkEventObserverForTest?.Invoke("refill_recovered", $"{platformName}:{groupName}:{slot}", 200);
+            ResolveBarkAlerts()?.QueuePocketRefillRecoveredAlert(
+                tenantId,
+                platformName,
+                groupName,
+                slot);
+        }
     }
 
     private async Task TryBindSubmittedAsyncTaskPocketAsync(

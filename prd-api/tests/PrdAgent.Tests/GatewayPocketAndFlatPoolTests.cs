@@ -652,6 +652,57 @@ public sealed class GatewayPocketAndFlatPoolTests
         Assert.Equal(["kv-slot2-verB"], resolver.RecoveredKeyVersions);
     }
 
+    [Fact]
+    public async Task RefillTrialRecovery_NotifiesBarkOnlyWhenAtomicRecoveryMatched_AndSuppressesWhenStale()
+    {
+        var handler = new SequenceHttpHandler(_ =>
+            JsonResponse(HttpStatusCode.OK, "{\"id\":\"chatcmpl-refill\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"recovered\"},\"finish_reason\":\"stop\"}]}"));
+
+        var resolver = new PocketStubModelResolver(() =>
+        {
+            var r = BuildPocketResolution();
+            r.PocketIsRefillTrial = true;
+            r.PocketKeyVersion = "kv-slot-1";
+            return r;
+        });
+
+        var barkEvents = new List<(string Kind, string Target, int Status)>();
+        var gateway = new LlmGateway(
+            resolver,
+            new SingleHandlerHttpClientFactory(handler),
+            NullLogger<LlmGateway>.Instance,
+            configuration: new ConfigurationBuilder().Build())
+        {
+            BarkEventObserverForTest = (kind, target, status) => barkEvents.Add((kind, target, status)),
+        };
+
+        var req = new GatewayRequest
+        {
+            AppCallerCode = "prd-agent.chat::chat",
+            ModelType = "chat",
+            RequestBody = new System.Text.Json.Nodes.JsonObject
+            {
+                ["messages"] = new System.Text.Json.Nodes.JsonArray
+                {
+                    new System.Text.Json.Nodes.JsonObject { ["role"] = "user", ["content"] = "trial" },
+                },
+            },
+        };
+
+        resolver.NextRecoverResult = true;
+        var resp1 = await gateway.SendAsync(req);
+        Assert.True(resp1.Success);
+        Assert.Single(barkEvents);
+        Assert.Equal(("refill_recovered", "OpenAI:主力对话口袋组:1", 200), barkEvents[0]);
+
+        // 若并发请求已先行恢复或管理员已更换密钥导致原子更新未命中（MatchedCount == 0），不重复或误发恢复通知
+        barkEvents.Clear();
+        resolver.NextRecoverResult = false;
+        var resp2 = await gateway.SendAsync(req);
+        Assert.True(resp2.Success);
+        Assert.Empty(barkEvents);
+    }
+
     private static ModelResolutionResult BuildPocketResolution(bool isRefillTrialOnSlot2 = false, string? pocketKeyFingerprint = null) => new()
     {
         Success = true,
@@ -739,12 +790,14 @@ public sealed class GatewayPocketAndFlatPoolTests
             return Task.FromResult<DateTime?>(new DateTime(2026, 12, 23, 10, 0, 0, DateTimeKind.Utc));
         }
 
-        public Task MarkPocketRecoveredAsync(string tenantId, string pocketGroupId, int slot, CancellationToken ct = default, string? expectedKeyFingerprint = null, string? expectedKeyVersion = null)
+        public bool NextRecoverResult { get; set; } = true;
+
+        public Task<bool> MarkPocketRecoveredAsync(string tenantId, string pocketGroupId, int slot, CancellationToken ct = default, string? expectedKeyFingerprint = null, string? expectedKeyVersion = null)
         {
             RecoveredSlots.Add(slot);
             RecoveredFingerprints.Add(expectedKeyFingerprint);
             RecoveredKeyVersions.Add(expectedKeyVersion);
-            return Task.CompletedTask;
+            return Task.FromResult(NextRecoverResult);
         }
 
         public Task BindAsyncTaskPocketAsync(

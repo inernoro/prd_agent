@@ -2488,7 +2488,7 @@ public class ModelResolver : IModelResolver
         }
     }
 
-    public async Task MarkPocketRecoveredAsync(
+    public async Task<bool> MarkPocketRecoveredAsync(
         string tenantId,
         string pocketGroupId,
         int slot,
@@ -2497,7 +2497,7 @@ public class ModelResolver : IModelResolver
         string? expectedKeyVersion = null)
     {
         if (_gatewayDb is null || string.IsNullOrWhiteSpace(pocketGroupId))
-            return;
+            return false;
 
         try
         {
@@ -2510,7 +2510,7 @@ public class ModelResolver : IModelResolver
                 .FirstOrDefaultAsync(ct);
             var pocket = group?.Pockets.FirstOrDefault(p => p.Slot == slot);
             if (group is null || pocket is null || !string.Equals(pocket.State, "exhausted", StringComparison.OrdinalIgnoreCase))
-                return;
+                return false;
 
             if (hasExpectedVer && !string.Equals(ComputeSlotCredentialVersion(pocket), expectedKeyVersion, StringComparison.Ordinal))
             {
@@ -2518,7 +2518,7 @@ public class ModelResolver : IModelResolver
                     "[ModelResolver] 跳过旧凭据版本恢复写回（槽位密钥已更新）group={GroupId} slot={Slot}",
                     pocketGroupId,
                     slot);
-                return;
+                return false;
             }
 
             var expectedCiphertext = pocket.ApiKeyEncrypted;
@@ -2543,15 +2543,20 @@ public class ModelResolver : IModelResolver
                 .Set("Pockets.$.State", "ready")
                 .Set("Pockets.$.ExhaustedAt", (DateTime?)null)
                 .Set("Pockets.$.NextRefillAt", (DateTime?)null)
+                .Unset("Pockets.$.RefillWorkerNextProbeAt")
+                .Set("Pockets.$.LastErrorCode", (string?)null)
+                .Set("Pockets.$.LastErrorReason", (string?)null)
                 .Set("Pockets.$.LastRecoveredAt", now)
                 .Set("Pockets.$.LastUsedAt", now)
                 .Set(x => x.UpdatedAt, now);
 
-            await coll.UpdateOneAsync(filter, update, cancellationToken: ct);
+            var result = await coll.UpdateOneAsync(filter, update, cancellationToken: ct);
+            return result.MatchedCount > 0;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "[ModelResolver] 标记口袋充值恢复失败 group={GroupId} slot={Slot}", pocketGroupId, slot);
+            return false;
         }
     }
 

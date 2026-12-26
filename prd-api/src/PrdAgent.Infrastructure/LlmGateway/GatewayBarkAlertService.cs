@@ -132,6 +132,37 @@ public sealed class GatewayBarkAlertService
         });
     }
 
+    public void QueuePocketRefillRecoveredAlert(
+        string tenantId,
+        string platformName,
+        string pocketGroupName,
+        int slot,
+        string? correlationId = null)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var title = $"[额度已恢复] {platformName} · {slot} 号口袋已归位";
+                var body = $"{pocketGroupName} 的 {slot} 号口袋（财务充值时间到点真实请求试探通过），后续请求已自动恢复优先走主力口袋。";
+                await TrySendEventAsync(
+                    tenantId,
+                    triggerKind: "refill_recovered",
+                    dedupKey: $"refill-recovered:{tenantId}:{platformName}:{pocketGroupName}:{slot}",
+                    title: title,
+                    body: body,
+                    level: "active",
+                    continuousCall: false,
+                    deepLinkPath: "/platforms",
+                    correlationId: correlationId ?? ("bark-refill-" + Guid.NewGuid().ToString("N")[..16]));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[GatewayBarkAlert] 异步发送口袋充值恢复 Bark 通知失败（不阻断数据面）");
+            }
+        });
+    }
+
     public void QueueUpstreamFailoverAlert(
         string tenantId,
         string? poolPublicId,

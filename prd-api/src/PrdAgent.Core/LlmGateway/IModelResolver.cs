@@ -89,15 +89,15 @@ public interface IModelResolver
         string? expectedKeyVersion = null)
         => Task.FromResult<DateTime?>(null);
 
-    /// <summary>到达财务充值时间的回血试探调用成功后，将口袋状态正式切回 ready（核验凭据版本/密钥指纹与耗尽态）。</summary>
-    Task MarkPocketRecoveredAsync(
+    /// <summary>到达财务充值时间的回血试探调用成功后，将口袋状态正式切回 ready（核验凭据版本/密钥指纹与耗尽态），返回本次原子更新是否实际命中恢复。</summary>
+    Task<bool> MarkPocketRecoveredAsync(
         string tenantId,
         string pocketGroupId,
         int slot,
         CancellationToken ct = default,
         string? expectedKeyFingerprint = null,
         string? expectedKeyVersion = null)
-        => Task.CompletedTask;
+        => Task.FromResult(false);
 
     /// <summary>为异步任务（如视频生成）绑定提交成功时实际使用的口袋，供后续状态查询与下载精确回到原账号密钥。</summary>
     Task BindAsyncTaskPocketAsync(
