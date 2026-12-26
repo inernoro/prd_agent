@@ -2049,16 +2049,28 @@ def _collect_problem_items(markdown, manifest):
     id_index = column_index(defect_headers, r"^(?:id|编号|缺陷号)$")
     symptom_index = column_index(defect_headers, r"现象|问题|异常")
     page_index = column_index(defect_headers, r"页面|路径|模块|位置")
-    _NO_DEFECT_SENTINEL_RE = re.compile(
-        r"^(?:无|暂无|没有|未发现|0|-|—|none|null)$|均未发现\s*P0|未观察到阻止|无缺陷|0\s*项",
+    _SENTINEL_CELL_RE = re.compile(r"^(?:无|暂无|没有|未发现|0|-|—|none|null)$", re.I)
+    _WHOLE_NO_DEFECT_RE = re.compile(
+        r"^(?:"
+        r"(?:无|暂无|没有|未发现|0|-|—|none|null)"
+        r"|(?:(?:本轮|本次|本册|当前|全部)[^。；\n]{0,24})?(?:均未发现|未发现|未观察到|没有发现|未见|无)(?:任何)?(?:阻止[^。；\n]{0,12}|明显|新增)?(?:P0[-~至]P[1-3]|P[0-3])?(?:产品|功能|视觉)?缺陷"
+        r"|(?:(?:共|合计|总计|缺陷总数)\s*)?(?:P[0-3]\s*)?0\s*[项个条次](?:缺陷)?"
+        r")[。.]?$",
         re.I,
     )
+
+    def _is_no_defect_statement(text):
+        cleaned = re.sub(r"\s+", " ", (text or "")).strip()
+        if not cleaned:
+            return True
+        return bool(_WHOLE_NO_DEFECT_RE.fullmatch(cleaned))
+
     for cells in defect_rows:
         if len(cells) < 2:
             continue
         plain_cells = [_plain_cell_text(c) for c in cells]
-        joined_plain = "；".join(c for c in plain_cells if c)
-        if not joined_plain or _NO_DEFECT_SENTINEL_RE.search(joined_plain):
+        non_empty_cells = [c for c in plain_cells if c]
+        if not non_empty_cells or all(_SENTINEL_CELL_RE.fullmatch(c) for c in non_empty_cells):
             continue
         severity = ""
         if 0 <= severity_index < len(cells):
@@ -2068,10 +2080,24 @@ def _collect_problem_items(markdown, manifest):
                 (cell.strip() for cell in cells if re.fullmatch(r"P[0-3]", cell.strip(), re.I)),
                 "",
             )
+        joined_plain = "；".join(non_empty_cells)
         if not severity:
+            # 仅对无显式 P0-P3 级别的行做整句无缺陷哨兵拦截，避免「丢失 10 项记录」等真实缺陷被误杀
+            if any(_is_no_defect_statement(c) for c in non_empty_cells) and all(
+                _SENTINEL_CELL_RE.fullmatch(c)
+                or _is_no_defect_statement(c)
+                or re.match(r"^(?:https?://|图\d+)", c)
+                for c in non_empty_cells
+            ):
+                continue
             # 兜底：无严重级列（如「问题 | 观察结果 | 处理状态」）时按文本语义推断，绝不静默丢弃真实缺陷行（VR-01）
             inferred = _severity_from_text(joined_plain)
             severity = inferred if inferred in {"P0", "P1", "P2", "P3"} else "P2"
+        else:
+            # 有显式 P0-P3 级别时，仅在其余全部单元格都是空/「无」占位时跳过
+            other_cells = [c for c in non_empty_cells if not re.fullmatch(r"P[0-3]", c, re.I)]
+            if not other_cells or all(_SENTINEL_CELL_RE.fullmatch(c) for c in other_cells):
+                continue
         defect_id = cells[id_index].strip() if 0 <= id_index < len(cells) else ""
         symptom = cells[symptom_index].strip() if 0 <= symptom_index < len(cells) else ""
         page = cells[page_index].strip() if 0 <= page_index < len(cells) else ""
@@ -2103,7 +2129,8 @@ def _collect_problem_items(markdown, manifest):
         if in_defect_sec and st_line.startswith("## "):
             break
         if in_defect_sec and st_line and not st_line.startswith("|"):
-            if _NO_DEFECT_SENTINEL_RE.search(_plain_cell_text(st_line)):
+            plain_line = _plain_cell_text(st_line)
+            if _is_no_defect_statement(plain_line):
                 continue
             bm = re.match(r"^(?:[-*]\s+)?\*{0,2}(P[0-3])\*{0,2}\s*[:：·\-]\s*(.+)$", st_line, re.I)
             if bm:
@@ -2111,15 +2138,15 @@ def _collect_problem_items(markdown, manifest):
                 body_txt = bm.group(2).strip()
                 anc_m = re.search(r"#(fig-[a-z0-9-]+)", body_txt, re.I)
                 clean_txt = _plain_cell_text(body_txt)
-                if clean_txt and not _NO_DEFECT_SENTINEL_RE.search(clean_txt):
+                if clean_txt and not _is_no_defect_statement(clean_txt):
                     add(sev_u, clean_txt[:56] or f"{sev_u} 缺陷", clean_txt, anc_m.group(1) if anc_m else "", sev_u)
                 continue
             # 捕获段内按句书写的 P0/P1/P2 说明（如「P1 见 00:50，预览挂件会话检查 5 次被浏览器拦截」）
             for seg in re.split(r"[。\n]+", st_line):
                 seg_clean = _plain_cell_text(seg)
-                if not seg_clean or _NO_DEFECT_SENTINEL_RE.search(seg_clean):
+                if not seg_clean or _is_no_defect_statement(seg_clean):
                     continue
-                if re.search(r"共\s*0\s*[项个次]|无\s*P[0-2]|P[0-2]\s*[=:：为]\s*0", seg_clean, re.I):
+                if re.search(r"(?:^|\D)共\s*0\s*[项个次]|无\s*P[0-2]|P[0-2]\s*[=:：为]\s*0(?:\D|$)", seg_clean, re.I):
                     continue
                 sm = re.match(r"^(?:[-*]\s+)?(P[0-2])\s*(?:[:：·\-]|见\b)\s*(.+)$", seg_clean, re.I)
                 if sm:
@@ -2161,8 +2188,19 @@ def _collect_problem_items(markdown, manifest):
         add("P3", f"{gap_id} · {gap_title}", row_text, badge=gap_id)
         extracted_gap_count += 1
 
-    # 兜底：若《覆盖缺口》/《总缺口账本》写成了自然段或列表（无 G1/GAP-01 表格），抽取核心边界说明避免空重点卡（VR-01）
-    if extracted_gap_count == 0:
+    # 兜底：仅当《总缺口账本》/《覆盖缺口》完全不含表格且自然段中明确陈述了真实未覆盖边界时，
+    # 才抽取核心边界说明避免空重点卡（VR-01），绝不把引导语或「无未覆盖边界」误当成缺口。
+    _PROSE_ZERO_GAP_RE = re.compile(
+        r"^(?:无|暂无|无缺口|无覆盖缺口|无未覆盖|没有未覆盖|已全部覆盖|覆盖完整|不存在未覆盖)[。.]?$"
+        r"|无未覆盖(?:边界|项|内容|范围)|没有未覆盖(?:边界|项|内容|范围)|已全部覆盖|覆盖缺口\s*(?:为\s*)?0(?:\D|$)|本轮无(?:覆盖)?缺口|暂无(?:覆盖)?缺口",
+        re.I,
+    )
+    _PROSE_REAL_GAP_CUE_RE = re.compile(
+        r"未覆盖|未验证|尚未|缺少|没有实体|不能保证|不能据此|受控模拟|触控模拟|浏览器模拟|"
+        r"仅覆盖|未测试|未接入|无法确认|保留限制|局限|not-run|未在真机|未核验|未执行",
+        re.I,
+    )
+    if extracted_gap_count == 0 and not gap_rows:
         prose_gap_text = _section_text(markdown or "", "总缺口账本") or _section_text(markdown or "", "覆盖缺口")
         if prose_gap_text:
             gap_candidates = []
@@ -2170,7 +2208,12 @@ def _collect_problem_items(markdown, manifest):
                 line_t = _plain_cell_text(re.sub(r"^[-*•]\s+|\d+\.\s+", "", raw_l.strip()))
                 if not line_t or line_t.startswith("|"):
                     continue
-                if re.fullmatch(r"(?:无|暂无|无缺口|无覆盖缺口|已全部覆盖|无未覆盖项)[。.]?", line_t):
+                if line_t.endswith(("：", ":")) or re.search(r"^(?:见下表|详见|如下|以下说明)", line_t):
+                    continue
+                if _PROSE_ZERO_GAP_RE.search(line_t):
+                    continue
+                positive_probe = _strip_zero_coverage_gap_phrases(line_t)
+                if not _PROSE_REAL_GAP_CUE_RE.search(positive_probe):
                     continue
                 gap_candidates.append(line_t)
             for g_idx, g_txt in enumerate(gap_candidates[:3], start=1):

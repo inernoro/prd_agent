@@ -694,16 +694,17 @@ def _extract_target_links(markdown_content: str) -> tuple[str, str]:
     urls = re.findall(r"https?://[^\s<>)\]`\"']+", text)
     target_url = next((u for u in urls if "/api/reports/assets/" not in u), "")
 
-    # 优先从结构化 acceptance-meta 注释读取权威 branch，杜绝正文标题中的「双分支 V13」被误抓为分支名
+    # 优先从结构化 acceptance-meta 注释读取权威 branch，杜绝正文标题中的「双分支 V13」被误抓为分支名，
+    # 且严格使用行内空白 [ \t]*，防止空的 `branch:` 跨换行吞掉下一行的 `commit: ...`
     branch = ""
     meta_m = re.search(r"<!--\s*acceptance-meta(.*?)-->", text, re.S)
     if meta_m:
-        bm = re.search(r"^branch:\s*([^\n]+)", meta_m.group(1), re.M)
+        bm = re.search(r"^branch:[ \t]*([^\r\n]*)", meta_m.group(1), re.M)
         if bm:
             branch = bm.group(1).strip()
     if not branch:
         line_bm = re.search(
-            r"^(?:[-*]\s*|\|\s*)?(?:\*\*)?(?:分支|branch)(?:\*\*)?\s*(?:\||[：:])\s*`?([A-Za-z0-9._/-]+)`?",
+            r"^(?:[-*][ \t]*|\|[ \t]*)?(?:\*\*)?(?:分支|branch)(?:\*\*)?[ \t]*(?:\||[：:])[ \t]*`?([A-Za-z0-9._/-]+)`?",
             text,
             re.M | re.I,
         )

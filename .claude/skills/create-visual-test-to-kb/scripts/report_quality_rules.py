@@ -392,11 +392,14 @@ def audit_report_html(
                 f"账本展示分支「{displayed_branch}」与 acceptance-meta 真实分支「{meta_branch}」不一致（常见原因：正则误抓标题中的修饰词）。",
                 "从 acceptance-meta 的 branch 字段读取真实分支名，严禁从标题或散文正则猜分支。",
             )
-        elif not meta_branch and re.fullmatch(r"V\d+(?:\.\d+)?", displayed_branch, re.I):
+        elif not meta_branch and (
+            re.fullmatch(r"V\d+(?:\.\d+)?", displayed_branch, re.I)
+            or re.match(r"^(?:commit|verdict|tier|date|target_ref|preview_url|report_id)\s*:", displayed_branch, re.I)
+        ):
             add_finding(
                 "VR-03",
-                f"账本展示的分支名「{displayed_branch}」疑似版本号而非 Git 分支名。",
-                "通过 --branch 传入真实 Git 分支名并写入 acceptance-meta。",
+                f"账本展示的分支名「{displayed_branch}」为版本号或跨行误抓的元数据键，而非真实 Git 分支名。",
+                "通过 --branch 传入真实 Git 分支名并在解析 acceptance-meta 时限定行内空白防止跨行。",
             )
 
     # ── VR-04 (P2, warn): 移动端业务流程不得一刀切归为对照图 ──────────────────

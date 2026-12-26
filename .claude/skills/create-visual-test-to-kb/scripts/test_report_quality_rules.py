@@ -359,6 +359,57 @@ class EndToEndWeek1FixRegressionTests(unittest.TestCase):
         self.assertTrue(res["ok"], f"expected ok, got errors={res['errors']}")
         self.assertGreaterEqual(res["metrics"]["chapterCount"], 1)
 
+    def test_defect_row_containing_10_items_not_dropped_by_sentinel(self):
+        """PR #2639 A类评审修复：包含「10 项」或「0 项」子串的真实缺陷行绝不能被无缺陷哨兵误删。"""
+        md = (
+            "## 缺陷清单\n\n"
+            "| 编号 | 严重级 | 现象 |\n"
+            "|---|---|---|\n"
+            "| D01 | P1 | 列表加载后丢失 10 项记录 |\n\n"
+            "P1: 导出任务少写了 20 项历史记录。\n"
+        )
+        items = archive_report._collect_problem_items(md, [])
+        titles = [it["title"] for it in items]
+        self.assertEqual(len(items), 2, f"expected both P1 defects preserved, got {items}")
+        self.assertTrue(any("10 项" in t for t in titles))
+        self.assertTrue(any("20 项" in t for t in titles))
+
+    def test_prose_gap_fallback_does_not_invent_gaps_from_intro_or_zero_gap_text(self):
+        """PR #2639 A类评审修复：引导语或「无未覆盖边界」说明绝不能被虚构为 GAP-01。"""
+        md_zero = (
+            "## 覆盖缺口\n\n"
+            "以下说明本轮验收边界：\n\n"
+            "本轮无未覆盖边界，所有核心场景均已完整覆盖。\n"
+        )
+        self.assertEqual(archive_report._collect_problem_items(md_zero, []), [])
+
+        md_with_table = (
+            "## 覆盖缺口\n\n"
+            "见下表说明本轮范围。\n\n"
+            "| 模块 | 说明 |\n"
+            "|---|---|\n"
+            "| 首页 | 全部完成 |\n"
+        )
+        self.assertEqual(archive_report._collect_problem_items(md_with_table, []), [])
+
+    def test_empty_branch_meta_never_swallows_next_commit_line(self):
+        """PR #2639 A类评审修复：空 branch: 不得跨换行吞掉下一行 commit: abc123。"""
+        now = datetime.datetime(2026, 12, 27, 4, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+        meta = archive_report.build_meta("acc-empty-br", now, "cds", _make_args(branch="", commit="abc123"), "")
+        _, branch = design_ledger_view._extract_target_links(f"# 标题\n\n## 正文\n\n内容{meta}")
+        self.assertEqual(branch, "")
+
+        # VR-03 同样应拦截跨行泄露的元数据键
+        leaked_html = """<!doctype html><html><head><title>测试</title></head><body>
+        <section id="design-acceptance-ledger"><small class="dc-round">实走新测 · 分支 commit: abc123 · 2026-12-27</small></section>
+        <article id="reportBody"><h1>测试</h1><!-- acceptance-meta
+branch: 
+commit: abc123
+--></article></body></html>"""
+        res = qr.audit_report_html(leaked_html, verdict="pass")
+        self.assertFalse(res["ok"])
+        self.assertIn("VR-03", {f["ruleId"] for f in res["errors"]})
+
 
 if __name__ == "__main__":
     unittest.main()
