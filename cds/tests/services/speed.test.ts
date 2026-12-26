@@ -101,13 +101,13 @@ describe('从转发记录到页面', () => {
   function setup() {
     let t = T0;
     const store = new MemorySpeedStore();
-    const branches = [{ id: 'imp-main', projectId: 'imp', branch: 'main', commit: 'aaaaaaaa1111' }, { id: 'imp-fix', projectId: 'imp', branch: 'fix', commit: 'bbbbbbbb2222' }];
+    const branches: ({ id: string; deployedAt?: number } & Record<'projectId' | 'branch' | 'commit', string>)[] = [{ id: 'imp-main', projectId: 'imp', branch: 'main', commit: 'aaaaaaaa1111' }, { id: 'imp-fix', projectId: 'imp', branch: 'fix', commit: 'bbbbbbbb2222' }];
     store.branchInfo = id => branches.find(b => b.id === id);
     const recorder = new SpeedRecorder(store, () => t);
     const service = new SpeedService(store, () => branches, () => t);
     const hit = (path: string, ms: number, n = 6, branchId = 'imp-main', extra = {}) => { for (let i = 0; i < n; i++) recorder.observe({ layer: 'master-proxy', method: 'GET', path, status: 200, durationMs: ms, branchId,
       response: { headers: { 'content-type': json }, bodyBytes: 100 }, ...extra }); };
-    return { store, recorder, service, hit, at: (v: number) => { t = v; } };
+    return { store, recorder, service, hit, deploy: (id: string, at: number) => { branches.find(b => b.id === id)!.deployedAt = at; }, at: (v: number) => { t = v; } };
   }
   const P = { id: 'imp', name: '标识中台' };
 
@@ -140,6 +140,24 @@ describe('从转发记录到页面', () => {
     expect(o.items[0].was).toBeGreaterThan(1600);
     expect(o.curve.map(okPercent)).toEqual([100, 50, 100]);
     expect((await s.service.detail(P, 'GET /Order/List', true, '')).branches.map(b => [b.branch, b.p75 > 500])).toEqual([['fix', false], ['main', true]]);
+    await s.recorder.close();
+  });
+
+  it('同一小时里改快：重新部署后有 5 次新访问就算改好，不等一小时，也不被旧访问拖住', async () => {
+    const s = setup();
+    const see = async (t: number) => { await s.recorder.flush(); s.at(t); return (await s.service.overview([P], true)).items[0]; };
+    s.hit('/Order/List', 900, 300);
+    expect((await see(T0 + 60_000)).state).toBe('slow');
+    s.deploy('imp-main', T0 + 60_000);
+    s.hit('/Order/List', 90, 4);
+    expect((await see(T0 + 120_000)).state).toBe('slow');
+    s.hit('/Order/List', 90, 1);
+    expect(await see(T0 + 180_000)).toMatchObject({ state: 'fixed', now: { n: 5, p75: 90 } });
+    expect((await s.service.detail(P, 'GET /Order/List', true, '')).days.at(-1)!.r!.p75).toBe(90);
+    // 别的分支还在跑旧代码而且有人用，整体就还是慢；分支对比里能看到这条分支已经快了。
+    s.hit('/Order/List', 900, 12, 'imp-fix');
+    expect((await see(T0 + 240_000)).state).toBe('slow');
+    expect((await s.service.detail(P, 'GET /Order/List', true, '')).branches.map(b => [b.branch, b.p75])).toEqual([['main', 90], ['fix', 900]]);
     await s.recorder.close();
   });
 

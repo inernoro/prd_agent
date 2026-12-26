@@ -55,7 +55,7 @@ export function SpeedDetailDialog({ projectId, projectName, endpoint, reload, on
         </>}
       </div>
       {item?.state === 'slow' && <div className="sp-d-foot">
-        <span>{failed || '改完推送，有 5 次访问后这里自动更新'}</span>
+        <span>{failed || '改完部署，新版本有 5 次访问后这里自动更新'}</span>
         <Button onClick={() => void copy()}>{copied ? <Check aria-hidden /> : <Copy aria-hidden />}{copied ? '已复制，粘贴给智能体' : '交给智能体改'}</Button>
       </div>}
       {item && item.state !== 'slow' && failed && <div className="sp-d-foot"><span role="alert">{failed}</span></div>}

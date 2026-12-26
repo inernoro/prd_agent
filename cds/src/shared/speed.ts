@@ -174,11 +174,21 @@ export interface SpeedItem {
   since?: string;
 }
 
-/** 从最近往回取，凑够 NOW_SAMPLES 次就停；近两天不足 MIN_SAMPLES 次时返回 null。hours 由新到旧。 */
-export function recentStat(hours: readonly SpeedStat[]): SpeedStat | null {
-  const sum = emptyStat();
-  for (const h of hours) { addStat(sum, h); if (sum.n >= NOW_SAMPLES) break; }
-  return sum.n >= MIN_SAMPLES ? sum : null;
+/** 一次访问：什么时候、多少毫秒。 */
+export type Sample = [at: number, ms: number];
+/**
+ * 「现在」只看最近 NOW_SAMPLES 次真实访问；近两天不足 MIN_SAMPLES 次时返回 null。
+ * 分支重新部署后有了 MIN_SAMPLES 次新访问，就不再看旧版本的，刚改快的接口不会被旧数据拖着。
+ */
+export function recentReading(branches: readonly { samples: readonly Sample[]; deployedAt?: number }[]): (Reading & { at: number }) | null {
+  const picked = branches.flatMap(({ samples, deployedAt = 0 }) => {
+    const current = samples.filter(s => s[0] >= deployedAt);
+    return current.length >= MIN_SAMPLES ? current : samples;
+  }).sort((a, b) => b[0] - a[0]).slice(0, NOW_SAMPLES);
+  if (picked.length < MIN_SAMPLES) return null;
+  const ms = picked.map(s => s[1]).sort((a, b) => a - b);
+  const q = (v: number) => ms[Math.ceil(v * ms.length) - 1];
+  return { n: ms.length, p50: q(0.5), p75: q(SLOW_QUANTILE), p95: q(0.95), at: picked[0][0] };
 }
 
 function lastIndex<T>(rows: readonly T[], hit: (row: T, i: number) => boolean): number {
@@ -287,7 +297,7 @@ export function agentBrief(project: { id: string; name: string }, cases: readonl
     for (const f of diagnose(c)) lines.push(`   - ${f.fact}。${f.todo}`);
   });
   lines.push('', '做法：先在代码里找到接口，确认真正耗时的一步再改，不要只加缓存盖住。功能和返回内容保持不变。',
-    `改完推送到分支。分支被访问 ${MIN_SAMPLES} 次以上后，CDS 会自动给出新的耗时，不用上传数据。`,
+    `改完推送到分支。新版本部署后被访问 ${MIN_SAMPLES} 次，这条分支的新耗时就会出现在页面上，不用上传数据。`,
     `查看结果：${host}/perf?project=${encodeURIComponent(project.id)}`);
   return lines.join('\n');
 }

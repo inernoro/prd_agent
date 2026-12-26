@@ -1,8 +1,8 @@
 /** 持续优化 · 汇总。把直方图变成「哪些慢、哪些改好了、整体有没有变好」。 */
 import {
   CARRY_DAYS, CURVE_DAYS, MIN_SAMPLES, STANDARD_MAX_MS, STANDARD_MIN_MS, addStat, agentBrief, curve, defaultStandards, diagnose, emptyStat,
-  isSpeedKind, judge, reading, recentStat, speedKinds,
-  type BranchReading, type DayReading, type SpeedCase, type SpeedDetail, type SpeedItem, type SpeedKind, type SpeedOverview, type SpeedProject,
+  isSpeedKind, judge, reading, recentReading, speedKinds,
+  type BranchReading, type DayReading, type Sample, type SpeedCase, type SpeedDetail, type SpeedItem, type SpeedKind, type SpeedOverview, type SpeedProject,
   type SpeedStandards, type SpeedStat,
 } from '../shared/speed.js';
 import { dayName, dayStart, type BranchInfo, type SpeedDoc, type SpeedStore } from './speed-store.js';
@@ -18,7 +18,7 @@ export class SpeedInputError extends Error {
 }
 
 type Day = Map<string, DayReading & { kind?: SpeedKind }>;
-interface Snapshot { at: number; days: Day[]; names: string[]; hours: Map<string, SpeedStat[]>; kinds: Map<string, SpeedKind>; from?: string }
+interface Snapshot { at: number; days: Day[]; names: string[]; recent: Map<string, ReturnType<typeof recentReading>>; kinds: Map<string, SpeedKind>; from?: string }
 interface Row { item: SpeedItem; autoKind: SpeedKind; days: (DayReading | null)[] }
 
 export class SpeedService {
@@ -45,9 +45,17 @@ export class SpeedService {
     return new Map([...sums].map(([id, s]) => { const r = reading(s); return [id, { n: r.n, p50: r.p50, p75: r.p75, ...(s.kind ? { kind: s.kind } : {}) }]; }));
   }
 
+  /** 最近几次访问的耗时，按分支只看当前部署的版本。 */
+  private nowOf(docs: readonly SpeedDoc[], deployed: Map<string, number | undefined>): ReturnType<typeof recentReading> {
+    const groups = new Map<string, Sample[]>();
+    for (const d of docs) groups.set(d.b, [...(groups.get(d.b) ?? []), ...(d.last ?? [])]);
+    return recentReading([...groups].map(([b, samples]) => ({ samples, deployedAt: deployed.get(b) })));
+  }
+
   private async load(): Promise<Snapshot> {
     const now = this.now(), today = dayStart(now), first = today - (CURVE_DAYS - 1) * DAY;
-    const byBranch = new Map(this.branches().map(b => [b.id, b.projectId]));
+    const live = this.branches();
+    const byBranch = new Map(live.map(b => [b.id, b.projectId])), deployed = new Map(live.map(b => [b.id, b.deployedAt]));
     // 刚过零点时昨天最后一批可能还没写完，晚 10 分钟再定稿。
     const settled = now - today > 10 * 60_000 ? today : today - DAY;
     const starts = Array.from({ length: CURVE_DAYS }, (_, i) => first + i * DAY);
@@ -63,24 +71,21 @@ export class SpeedService {
     }
     const days = starts.map(s => this.past.get(s)!);
     for (const s of this.past.keys()) if (s >= settled || s < first) this.past.delete(s);
-    const hours = new Map<string, SpeedStat[]>();
     const kinds = new Map<string, SpeedKind>();
     for (const day of days) for (const [id, r] of day) if (r.kind) kinds.set(id, r.kind);
     const recent = await this.store.read('h', Math.floor(now / HOUR) * HOUR - (RECENT_HOURS - 1) * HOUR, now + HOUR);
-    const slots = new Map<string, Map<number, SpeedStat>>();
+    const visits = new Map<string, SpeedDoc[]>();
     for (const d of recent) {
       const p = this.project(d, byBranch);
       if (!p) continue;
       const id = p + SEP + d.k;
       if (d.kind) kinds.set(id, d.kind);
-      let m = slots.get(id);
-      if (!m) { m = new Map(); slots.set(id, m); }
-      m.set(+d.at, addStat(m.get(+d.at) ?? emptyStat(), d));
+      const list = visits.get(id);
+      if (list) list.push(d); else visits.set(id, [d]);
     }
-    for (const [id, m] of slots) hours.set(id, [...m].sort((a, b) => b[0] - a[0]).map(r => r[1]));
     const names = starts.map(dayName);
     const from = days.findIndex(d => d.size > 0);
-    return { at: now, days, names, hours, kinds, ...(from >= 0 ? { from: names[from] } : {}) };
+    return { at: now, days, names, recent: new Map([...visits].map(([id, docs]) => [id, this.nowOf(docs, deployed)])), kinds, ...(from >= 0 ? { from: names[from] } : {}) };
   }
 
   private snapshot(): Promise<Snapshot> {
@@ -107,8 +112,9 @@ export class SpeedService {
       const kind = overrides.get(projectId)?.[key] ?? autoKind;
       const std = standards[kind];
       const days = snap.days.map(d => d.get(id) ?? null);
-      const now = recentStat(snap.hours.get(id) ?? []);
-      const verdict = judge(now && reading(now), days, snap.names, std);
+      const last = snap.recent.get(id);
+      const now = last ? { n: last.n, p50: last.p50, p75: last.p75, p95: last.p95 } : null;
+      const verdict = judge(now, days, snap.names, std);
       if (verdict) out.push({ item: { projectId, key, kind, std, ...verdict }, autoKind, days });
     }
     const rank = { slow: 0, fixed: 1, ok: 2, few: 3 } as const;
@@ -129,7 +135,7 @@ export class SpeedService {
   private async cases(project: SpeedProject, rows: readonly Row[], snap: Snapshot): Promise<SpeedCase[]> {
     if (!rows.length) return [];
     const info = this.branches();
-    const byBranch = new Map(info.map(b => [b.id, b]));
+    const byBranch = new Map(info.map(b => [b.id, b])), deployed = new Map(info.map(b => [b.id, b.deployedAt]));
     const wanted = new Set(rows.map(r => r.item.key));
     const from = dayStart(this.now()) - (CARRY_DAYS - 1) * DAY;
     const since = rows.map(r => r.item.since).filter((d): d is string => !!d).map(d => snap.names.indexOf(d)).filter(i => i >= 0);
@@ -147,8 +153,7 @@ export class SpeedService {
       const perBranch = new Map<string, SpeedDoc[]>();
       for (const d of source) { const name = d.bn ?? byBranch.get(d.b)?.branch ?? d.b; perBranch.set(name, [...(perBranch.get(name) ?? []), d]); }
       const branches: BranchReading[] = [...perBranch].map(([branch, docs]) => {
-        const recentFirst = [...docs].sort((a, b) => +b.at - +a.at);
-        const r = reading(recentStat(recentFirst) ?? docs.reduce((s, d) => addStat(s, d), emptyStat()));
+        const r = this.nowOf(docs, deployed) ?? reading(docs.reduce((s, d) => addStat(s, d), emptyStat()));
         return { branch, n: docs.reduce((n, d) => n + d.n, 0), p75: r.p75 };
       }).filter(b => b.n > 0).sort((a, b) => b.n - a.n).slice(0, 8);
       const at = item.since ? snap.names.indexOf(item.since) : -1;
@@ -164,6 +169,10 @@ export class SpeedService {
     const row = (await this.rows([project], snap, standards)).find(r => r.item.key === key);
     if (!row) throw new SpeedInputError(404, 'not_found', '这个接口近 7 天没有人访问');
     const [c] = await this.cases(project, [row], snap);
+    // 今天的最后一点用「现在」的数，图和上面的大字一致。
+    const last = snap.recent.get(project.id + SEP + key);
+    const today = row.days.length - 1;
+    if (last && dayName(last.at) === snap.names[today]) row.days[today] = { n: Math.max(last.n, row.days[today]?.n ?? 0), p50: last.p50, p75: last.p75 };
     return { item: row.item, autoKind: row.autoKind, canEdit, days: snap.names.map((day, i) => ({ day, r: row.days[i] && { n: row.days[i]!.n, p50: row.days[i]!.p50, p75: row.days[i]!.p75 } })),
       branches: c.branches, findings: diagnose(c), brief: agentBrief(project, [c], host) };
   }

@@ -4,7 +4,7 @@
  */
 import type { Collection, Db } from 'mongodb';
 import { mongoReadMeter } from './mongo-read-meter.js';
-import { emptyStat, isSpeedKind, type SpeedKind, type SpeedStat } from '../shared/speed.js';
+import { NOW_SAMPLES, emptyStat, isSpeedKind, type Sample, type SpeedKind, type SpeedStat } from '../shared/speed.js';
 import type { SpeedRow, SpeedSink } from './speed-recorder.js';
 
 const HOUR = 3_600_000;
@@ -26,10 +26,12 @@ export interface SpeedDoc extends SpeedStat {
   p?: string;
   k: string;
   kind?: SpeedKind;
+  /** 小时行：最近几次访问。多个进程交错写入，读的时候按时间排。 */
+  last?: Sample[];
   /** 那天最后一次访问时运行的提交。 */
   c?: string;
 }
-export interface BranchInfo { projectId: string; branch: string; commit?: string }
+export interface BranchInfo { projectId: string; branch: string; commit?: string; /** 当前版本部署完成的时间。 */ deployedAt?: number }
 export interface SpeedConfig { standards?: Partial<Record<SpeedKind, number>>; kinds?: Record<string, SpeedKind> }
 
 export interface SpeedStore extends SpeedSink {
@@ -76,7 +78,7 @@ export class MongoSpeedStore implements SpeedStore {
       for (const k of ['n', 'err', 'bytes', 'ttfb', 'kb', 'reqs'] as const) inc[k] = r[k];
       for (const [i, c] of Object.entries(r.h)) inc[`h.${i}`] = c;
       const set = { ...(r.kind ? { kind: r.kind } : {}), ...(b ? { p: b.projectId, bn: b.branch, ...(b.commit ? { c: b.commit } : {}) } : {}) };
-      return { updateOne: { filter: { _id: id }, upsert: true, update: { $inc: inc, $setOnInsert: { g, at, exp, b: r.branchId, k: r.key },
+      return { updateOne: { filter: { _id: id }, upsert: true, update: { $inc: inc, ...(g === 'h' && r.last.length ? { $push: { last: { $each: r.last, $sort: 1, $slice: -NOW_SAMPLES } } } : {}), $setOnInsert: { g, at, exp, b: r.branchId, k: r.key },
         ...(Object.keys(set).length ? { $set: set } : {}) } } };
     });
     // 同一批内每行只出现一次，乱序执行即可。
@@ -127,6 +129,7 @@ export class MemorySpeedStore implements SpeedStore {
       const doc = this.docs.get(id) ?? { _id: id, g, at, exp, b: r.branchId, k: r.key, ...emptyStat() };
       for (const k of ['n', 'err', 'bytes', 'ttfb', 'kb', 'reqs'] as const) doc[k] += r[k];
       for (const [i, c] of Object.entries(r.h)) doc.h[i] = (doc.h[i] ?? 0) + c;
+      if (g === 'h') doc.last = [...doc.last ?? [], ...r.last].sort((a, b) => a[0] - b[0]).slice(-NOW_SAMPLES);
       if (r.kind) doc.kind = r.kind;
       if (b) Object.assign(doc, { p: b.projectId, bn: b.branch, ...(b.commit ? { c: b.commit } : {}) });
       this.docs.set(id, doc);

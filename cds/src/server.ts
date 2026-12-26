@@ -6511,7 +6511,8 @@ export function createServer(deps: ServerDeps): express.Express {
   // 持续优化：转发时自动计时，所有项目、所有分支默认都有，不需要任何配置。
   const speedStore = deps.speedStore ?? new MemorySpeedStore(false);
   const speedBranches = () => deps.stateService.getAllBranches().filter(b => !b.mirror)
-    .map(b => ({ id: b.id, projectId: b.projectId || 'default', branch: b.branch, ...(b.githubCommitSha ? { commit: b.githubCommitSha } : {}) }));
+    .map(b => ({ id: b.id, projectId: b.projectId || 'default', branch: b.branch, ...(b.githubCommitSha ? { commit: b.githubCommitSha } : {}),
+      ...(b.lastDeployAt ? { deployedAt: Date.parse(b.lastDeployAt) || 0 } : {}) }));
   speedStore.branchInfo = id => {
     const b = deps.stateService.getBranch(id);
     return b && !b.mirror ? { projectId: b.projectId || 'default', branch: b.branch, ...(b.githubCommitSha ? { commit: b.githubCommitSha } : {}) } : undefined;

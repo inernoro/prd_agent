@@ -371,6 +371,10 @@ describe.skipIf(!uri)('读写记录存进真实 MongoDB', () => {
     }
     const day = await master.read('d', at - 86_400_000, at + 86_400_000);
     expect(day.map(d => [d.k, d.n, Object.values(d.h).reduce((a, b) => a + b, 0)]).sort()).toEqual([['GET /only/forwarder', 2, 2], ['GET /v1.0/List', 20, 20]]);
+    const hour = (await master.read('h', at - 86_400_000, at + 86_400_000)).find(d => d.k === 'GET /v1.0/List')!;
+    expect(hour.last).toHaveLength(20);
+    expect(hour.last!.every(([t], i, all) => i === 0 || t >= all[i - 1][0])).toBe(true);
+    recorders[0].observe({ layer: 'forwarder', method: 'GET', path: '/v1.0/List', status: 200, durationMs: 7, branchId: 'main', response: { headers: { 'content-type': 'application/json' } } } as never);
     expect(day.find(d => d.k === 'GET /only/forwarder')!.p).toBeUndefined();
     await master.adopt([{ id: 'main', projectId: 'imp', branch: 'main' }]);
     expect((await master.read('d', at - 86_400_000, at + 86_400_000)).map(d => d.p)).toEqual(['imp', 'imp']);

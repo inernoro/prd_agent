@@ -2,7 +2,7 @@
  * 持续优化 · 计时。CDS 转发的每一条请求都在这里归到接口、并进直方图，不抽样、不落原始请求。
  * 内存里攒 30 秒合并写一次，所以访问再多，写库次数也只跟接口数有关。
  */
-import { bucketOf, emptyStat, parsePageReport, requestTarget, type SpeedKind, type SpeedStat } from '../shared/speed.js';
+import { NOW_SAMPLES, bucketOf, emptyStat, parsePageReport, requestTarget, type Sample, type SpeedKind, type SpeedStat } from '../shared/speed.js';
 import type { HttpLogRecord } from './http-log-store.js';
 
 export interface SpeedRow extends SpeedStat {
@@ -11,6 +11,8 @@ export interface SpeedRow extends SpeedStat {
   branchId: string;
   key: string;
   kind?: SpeedKind;
+  /** 最近几次访问，由旧到新，用来看「现在」。 */
+  last: Sample[];
 }
 export interface SpeedSink { write(rows: SpeedRow[]): Promise<void> }
 
@@ -75,6 +77,8 @@ export class SpeedRecorder {
     row.n++;
     const b = bucketOf(ms);
     row.h[b] = (row.h[b] ?? 0) + 1;
+    row.last.push([this.now(), Math.round(ms)]);
+    if (row.last.length > NOW_SAMPLES) row.last.shift();
   }
 
   private row(branchId: string, key: string): SpeedRow | null {
@@ -88,7 +92,7 @@ export class SpeedRecorder {
     if (!known.has(key) && known.size >= MAX_KEYS_PER_BRANCH) return null;
     if (this.rows.size >= MAX_ROWS) return null;
     known.add(key);
-    const row: SpeedRow = { hour, branchId, key, ...emptyStat() };
+    const row: SpeedRow = { hour, branchId, key, ...emptyStat(), last: [] };
     this.rows.set(id, row);
     return row;
   }
@@ -105,6 +109,7 @@ export class SpeedRecorder {
           if (!cur) { this.rows.set(id, old); continue; }
           for (const k of ['n', 'err', 'bytes', 'ttfb', 'kb', 'reqs'] as const) cur[k] += old[k];
           for (const [b, c] of Object.entries(old.h)) cur.h[b] = (cur.h[b] ?? 0) + c;
+          cur.last = [...old.last, ...cur.last].slice(-NOW_SAMPLES);
           cur.kind ??= old.kind;
         }
         if (this.now() - this.warnedAt > 600_000) {
