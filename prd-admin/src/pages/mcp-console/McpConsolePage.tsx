@@ -19,6 +19,7 @@ import { getMcpConsoleOverview } from '@/services';
 import type { McpCapabilityDto, McpClientDto, McpConsoleOverviewDto } from '@/services/contracts/mcpConsole';
 import { toast } from '@/lib/toast';
 import { ConnectAgentDialog } from './ConnectAgentDialog';
+import { pairingCodeNotice } from './clientRegistry';
 import { McpCallsPanel } from './McpCallsPanel';
 import { MapAgentSkillPanel, useMapAgentSkillManifest } from './MapAgentSkillPanel';
 import { QuotaEditorDialog } from './QuotaEditorDialog';
@@ -244,8 +245,9 @@ export default function McpConsolePage() {
     <ConnectAgentDialog shareUrl={shareUrl} open={connectOpen || !!shareUrl} onOpenChange={open => {
       if (!open && shareRequest) closeShare();
       setConnectOpen(open);
-    }} capabilities={capabilities} endpointUrl={overview.endpointUrl} onCreated={() => void load()} />
-    <Dialog open={guideOpen} onOpenChange={setGuideOpen} title="接入 AI 客户端" maxWidth={520} content={<div className="mcp-guide"><p>让 Codex、Claude Code 等 AI 客户端通过 MCP 使用你在平台上的能力。</p>{[{ title: '选择客户端，复制接入口令', text: '选择客户端并填写名称。默认授权账号可用的全部操作，高级设置可缩小范围。' }, { title: '粘贴到对应的智能体', text: '口令含一次性配对码，10 分钟内有效。智能体读取 MAP 技能后完成连接和自检。请勿公开口令。' }, { title: '发起任务，查看执行结果', text: '在客户端中发起任务，返回“调用记录”检查结果。失败或被拦截的调用会显示原因和后续操作。' }].map((step, index) => <div className="mcp-guide-step" key={step.title}><span>{index + 1}</span><div><h3>{step.title}</h3><p>{step.text}</p></div></div>)}<button className="mcp-button mcp-primary" onClick={() => { setGuideOpen(false); setConnectOpen(true); }}>接入客户端<ArrowRight size={14} aria-hidden /></button></div>} />
+    }} capabilities={capabilities} endpointUrl={overview.endpointUrl}
+      pairingCodeLifetimeMinutes={overview.pairingCodeLifetimeMinutes} onCreated={() => void load()} />
+    <Dialog open={guideOpen} onOpenChange={setGuideOpen} title="接入 AI 客户端" maxWidth={520} content={<div className="mcp-guide"><p>让 Codex、Claude Code 等 AI 客户端通过 MCP 使用你在平台上的能力。</p>{[{ title: '选择客户端，复制接入口令', text: '选择客户端并填写名称。默认授权账号可用的全部操作，高级设置可缩小范围。' }, { title: '粘贴到对应的智能体', text: `口令中的${pairingCodeNotice(overview.pairingCodeLifetimeMinutes)}智能体读取 MAP 技能后完成连接和自检。请勿公开口令。` }, { title: '发起任务，查看执行结果', text: '在客户端中发起任务，返回“调用记录”检查结果。失败或被拦截的调用会显示原因和后续操作。' }].map((step, index) => <div className="mcp-guide-step" key={step.title}><span>{index + 1}</span><div><h3>{step.title}</h3><p>{step.text}</p></div></div>)}<button className="mcp-button mcp-primary" onClick={() => { setGuideOpen(false); setConnectOpen(true); }}>接入客户端<ArrowRight size={14} aria-hidden /></button></div>} />
   </div>;
 }
 

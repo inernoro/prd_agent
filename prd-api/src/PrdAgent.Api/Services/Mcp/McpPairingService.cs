@@ -13,7 +13,7 @@ namespace PrdAgent.Api.Services.Mcp;
 /// </summary>
 public sealed class McpPairingService(IDatabase cache, IAgentApiKeyService keys)
 {
-    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(30);
     private static string CacheKey(byte[] secret) =>
         $"map:pair:v1:{DeploymentScope.Current}:{Convert.ToHexString(SHA256.HashData(secret))}";
 

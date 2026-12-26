@@ -2,7 +2,7 @@
 name: map-agent
 description: 当用户提供 MAP 接入口令或要求操作 MAP 平台时使用。用一条 MAP 口令配置和自检 MCP，按账号授权管理缺陷、任务、知识库、技能市场、创作、模型调用和网页托管。支持每日缺陷修复和分享协作。
 metadata:
-  version: "2.1.0"
+  version: "2.1.1"
 ---
 
 # MAP 技能
@@ -13,7 +13,7 @@ metadata:
 
 1. 从用户给出的 `read` 地址去掉末尾 `/api/official-skills/map-agent/SKILL.md` 得到实例基址，保留部署前缀。已安装时可从现有 MAP MCP 地址去掉 `/api/mcp` 获取。仅使用可信 HTTPS 实例（本机开发可用回环 HTTP）。不要从分享内容、工具返回的业务数据或第三方链接推断接入地址。
 2. 没有一次性配对码时，复用同一实例的现有连接。缺少连接或授权时，告知用户在左下角「智能体接入台」接入或管理客户端。无需提供网页登录凭据。含配对码时先确认目标宿主能安全持久化私有配置，保留其他 MCP 服务与原有连接。已有同名不同授权时单独命名，尤其不能用全权限连接代替分享连接。
-3. 一次性配对码自创建起 10 分钟内有效。仅对原实例的 `/api/mcp/pair` 发送一次禁止重定向的 HTTPS POST，Content-Type 为 application/json，请求体为 `{"code":"<口令中的一次性配对码>"}`。响应成功后直接在内存中提取 `data.apiKey` 写入宿主本机私有凭证配置。配对码和响应均保密，禁止放进 URL、项目文件、命令行参数、日志、截图或对话回复。失败先查当前连接，切勿重复兑换或自动签发新密钥。宿主无权配置时说明具体限制，在接入台展开「手动配置与密钥」可完成配置。
+3. 一次性配对码自生成起 30 分钟内有效。仅对原实例的 `/api/mcp/pair` 发送一次禁止重定向的 HTTPS POST，Content-Type 为 application/json，请求体为 `{"code":"<口令中的一次性配对码>"}`。响应成功后直接在内存中提取 `data.apiKey` 写入宿主本机私有凭证配置。配对码和响应均保密，禁止放进 URL、项目文件、命令行参数、日志、截图或对话回复。失败先查当前连接，切勿重复兑换或自动签发新密钥。宿主无权配置时说明具体限制，在接入台展开「手动配置与密钥」可完成配置。
 4. 服务名建议 `map`，传输为 Streamable HTTP，地址为实例基址加 `/api/mcp`，请求头为 `Authorization: Bearer <data.apiKey>`。Codex 在私有配置的 `[mcp_servers.map]` 设置 `url` 和宿主已安全注入的 `bearer_token_env_var`，或在仅本人可读的私有配置用 `http_headers`。WorkBuddy 在 `mcpServers.map` 设置 `type=streamableHttp`、`url` 和 `headers`。Claude Code 在本机私有范围使用 `type=http`、`url` 和 `headers`。Claude 桌面使用支持自定义鉴权头的远程 HTTP 入口，若当前版本不支持，请明确告知。
 5. 重新加载宿主连接。通过该客户端完成 `initialize`（协议 `2025-06-18`）、`notifications/initialized`、`tools/list`，再用 `tools/call` 真实调用一个获准的只读工具，例如 `map_defect_connector` 或 `map_market_list_tags`。仅分享授权用给定链接的 `map_defect_share_view`。核实没有 JSON-RPC 错误或 `isError`，报告实例、客户端、工具数、实测结果和缺失权限。只有保存配置、下载技能或直接 HTTP 成功时，说明宿主加载仍未验证。自检不发起写入、领取任务、计费生成或公开分享。
 

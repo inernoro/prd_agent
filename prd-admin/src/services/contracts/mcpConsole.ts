@@ -139,6 +139,8 @@ export interface McpConsoleOverviewDto {
   /** 服务端完整日志聚合；旧服务缺字段时显示不可用，不伪造零值。 */
   callTrend?: McpCallTrendDto;
   endpointUrl: string;
+  /** 新签发的一次性配对码有效期，旧版服务未返回时不展示具体时长。 */
+  pairingCodeLifetimeMinutes?: number;
   /**
    * 这个人**有没有过**任何一次调用 —— 不带时间下界，与下面所有「今天」的数字不同源。
    *

@@ -16,7 +16,7 @@ import { copyToClipboard } from './clipboard';
 import { accessLabel, hasManagementTier } from './editAuthorization';
 import { capabilityVisual } from './capabilityRegistry';
 import { autoPicks, picksToScopes, samePicks, type CapabilityPicks } from './scopePlan';
-import { buildConnectionPrompt, CLIENT_KINDS, CLIENT_REGISTRY, DEFAULT_CLIENT, type ClientKind } from './clientRegistry';
+import { buildConnectionPrompt, CLIENT_KINDS, CLIENT_REGISTRY, DEFAULT_CLIENT, pairingCodeNotice, type ClientKind } from './clientRegistry';
 
 /** 只有两屏：填名字 / 拿配置。中间那道「选能力」被收进高级设置了。 */
 type Step = 'form' | 'connect';
@@ -60,6 +60,7 @@ export function ConnectAgentDialog({
   onOpenChange,
   capabilities,
   endpointUrl,
+  pairingCodeLifetimeMinutes,
   onCreated,
   shareUrl,
 }: {
@@ -67,6 +68,7 @@ export function ConnectAgentDialog({
   onOpenChange: (open: boolean) => void;
   capabilities: McpCapabilityDto[];
   endpointUrl: string;
+  pairingCodeLifetimeMinutes?: number;
   onCreated: () => void;
   shareUrl?: string;
 }) {
@@ -272,7 +274,7 @@ export function ConnectAgentDialog({
                 <>
                   <p className="text-sm text-token-primary">把短口令发给受信任的 {CLIENT_REGISTRY[configTab].label}，无需另发密钥。</p>
                   <pre className="whitespace-pre-wrap break-all rounded-lg bg-token-nested p-3 text-xs text-token-primary">{connectionPrompt}</pre>
-                  <p className="text-xs text-token-secondary">配对码 10 分钟内有效，仅能使用一次。调用记录会归到你的账号和这个客户端，请勿公开。</p>
+                  <p className="text-xs text-token-secondary">{pairingCodeNotice(pairingCodeLifetimeMinutes)}调用记录会归到你的账号和这个客户端，请勿公开。</p>
                   <CopyPrimaryButton key={configTab} text={connectionPrompt} />
                 </>
               ) : (

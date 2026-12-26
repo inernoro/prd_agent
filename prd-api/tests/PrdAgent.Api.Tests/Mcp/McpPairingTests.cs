@@ -22,7 +22,7 @@ public sealed class McpPairingTests
     {
         var db = new Mock<IDatabase>(MockBehavior.Strict);
         db.Setup(d => d.StringSetAsync(It.IsAny<RedisKey>(), It.IsAny<RedisValue>(),
-                TimeSpan.FromMinutes(10), false, When.Always, CommandFlags.None))
+                TimeSpan.FromMinutes(30), false, When.Always, CommandFlags.None))
             .Returns((RedisKey key, RedisValue value, TimeSpan? _, bool _, When _, CommandFlags _) =>
                 Task.FromResult(_cache.TryAdd(key, value)));
         db.Setup(d => d.StringGetDeleteAsync(It.IsAny<RedisKey>(), CommandFlags.None))

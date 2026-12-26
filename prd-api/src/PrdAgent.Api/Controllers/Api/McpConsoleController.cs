@@ -200,6 +200,7 @@ public class McpConsoleController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new
         {
             endpointUrl = BuildEndpointUrl(),
+            pairingCodeLifetimeMinutes = McpPairingService.Lifetime.TotalMinutes,
             capabilities,
             clients = clientRows.Where(client => client.unusableReason != "revoked"),
             revokedClients = clientRows.Where(client => client.unusableReason == "revoked"),

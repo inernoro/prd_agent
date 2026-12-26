@@ -59,6 +59,12 @@ export function buildSkillPrompt(client: ClientKind, endpointUrl: string, action
   return mapTaskPrompt(`${SKILL_ACTION_LABELS[action]} ${CLIENT_REGISTRY[client].label} 的 MAP 技能，复用已有 MCP 并自检。`, endpointUrl);
 }
 
+export function pairingCodeNotice(minutes?: number): string {
+  return minutes && minutes > 0
+    ? `配对码自生成起 ${minutes} 分钟内有效，仅能使用一次。`
+    : '配对码仅能使用一次，请尽快完成配对。';
+}
+
 export function buildConnectionPrompt(
   client: ClientKind,
   endpointUrl: string,
