@@ -4,6 +4,11 @@ on:
   # 选定目标环境和 perf_ref 后显式运行性能对比。
   workflow_dispatch:
     inputs:
+      film_retest:
+        description: '只读验证 CDS 现有成片，不触发生成或发布'
+        type: choice
+        options: ['off', 'main', 'candidate', 'report']
+        default: 'off'
       smoke_host:
         description: '冒烟测试目标 URL；留空则跳过 smoke'
         required: false
@@ -61,6 +66,78 @@ env:
   PNPM_VERSION: '9'
 
 jobs:
+  quick-film-retest:
+    name: 快速创作 CDS 成片复测
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/cds-film-retest-0211-0212' && inputs.film_retest != '' && inputs.film_retest != 'off'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 准备云端浏览器和媒体解码器
+        run: |
+          pnpm -C e2e install --frozen-lockfile
+          pnpm -C e2e exec playwright install chromium
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y ffmpeg fonts-noto-cjk
+      - name: 在 CDS 核对已有视频
+        id: capture
+        timeout-minutes: 8
+        env:
+          E2E_USER: ${{ secrets.E2E_USER }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+          FILM_CASE: ${{ inputs.film_retest }}
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/film"
+          node e2e/quick-film-retest.mjs > "$RUNNER_TEMP/film/driver.log" 2>&1
+      - name: 仅为本次验收加密证据，禁止公开截图与影片
+        if: always() && steps.capture.outcome != 'skipped'
+        run: |
+          set -eo pipefail
+          cat > "$RUNNER_TEMP/reviewer.pem" <<'PEM'
+          -----BEGIN CERTIFICATE-----
+          MIIEDjCCAnagAwIBAgIUAqv6qZeh3cXYOU2Rn84AfElgHdUwDQYJKoZIhvcNAQEL
+          BQAwJzElMCMGA1UEAwwcTUFQIENEUyBhY2NlcHRhbmNlIHRyYW5zcG9ydDAeFw0y
+          NjEyMjYyMDI5MjJaFw0yNjEyMjgyMDI5MjJaMCcxJTAjBgNVBAMMHE1BUCBDRFMg
+          YWNjZXB0YW5jZSB0cmFuc3BvcnQwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGK
+          AoIBgQC8DNnIr5iCtHkalLQa6Jig12hTRq8tmLbpnSiESSLcxv11AypbmlhPlcxD
+          PRf8vj9J4+/D39otl+OzT5C/WrPkNE+ukukocX0zWrewh9hxKK3ZTiHYapU/T4lm
+          mYXr50Q3sQNYC0qnkdzDIzjpBrv1DsSJjg5H3vwVtYFaKQcUiYCmRUJeufdL8+E5
+          lPzJMSZZgt21GQdfIf9lb+V4PLHVmpKg0tBF3pOJNqEqVRmXmOzASR1DaBngPG57
+          0i61g8tYVqIuDTztqQbuAu6LbWWd05u8O/MW3w71fd8V+PUOT5mu2p2CJOOXrcJ3
+          97MQ9+32QURql12fFleYD+48FRovpcuajjHbXVQve7KLYhdsf/m+eI4XMg57VSGl
+          Znf+Ol2qKVzUJ91AdnGbZUM3Ae6jyuDyLg29QL2QvEjLFmmDJxAdTnETFKjqo57H
+          EUMKIhhhs8STbfeWcsOuIAmikOGu3AoxzsWjNFsZJawxttBrtCpbfM3ifuHAmirZ
+          pZUDFHkCAwEAAaMyMDAwHQYDVR0OBBYEFETo5jXYL0ZAuK5F+jWP1z4erMgcMA8G
+          A1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBAJl9wrJdgi8WoxHKkXzi
+          QQDHD/tUEXdbKbSL3D/7XJXVQ1SartvcCzYnfy2TIUkKa7cyk9xpjPzc+TZEe1Hg
+          h4f69htVpgstRf69ZbbGzW2rCOk0sky/jXp704FGtYDOsXlQjPLEAvjqDeJz5Gls
+          /HdhIEoHvLBbMjwqy/Zim4Y9+isHFQnnh0X04Vi3hbE10oPR/67qBK3D58HJWS9w
+          gLgwfBm40ySF5XIrOKz8lrhxaabJktqCqemtUuMDwo4Bs4+dNiQIGg8bAwqRCtJB
+          s1ZwZBM/hOLQ4t5C9h4oMZ/S90e3zCxOYcVQVfLqUEft1zZ8G0OBf55VwiJvfbBi
+          jZ0XeK+Mqeh4/kmTRNX4rMT6SHZnfYeSZbxe4mev3fcQRbg7cbpDm+plyF9kvJVx
+          tX6wNh+Rl8aftHcCPtcnLI4WDDDVBS5fjAZZZyv6px9vpfc/FbnbWHaHO9TXyAVA
+          iO8HdnAsE2Xi6H7nrAlCJ5JkEuNydqAy/o3OGBc1bvsueQ==
+          -----END CERTIFICATE-----
+          PEM
+          tar -C "$RUNNER_TEMP/film" -czf - . | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$RUNNER_TEMP/film.cms" "$RUNNER_TEMP/reviewer.pem"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.capture.outcome != 'skipped'
+        with:
+          name: film-evidence
+          path: ${{ runner.temp }}/film.cms
+          if-no-files-found: error
+          retention-days: 1
+
   performance-isolated:
     name: MAP Performance (Isolated)
     if: inputs.perf_ref != ''
