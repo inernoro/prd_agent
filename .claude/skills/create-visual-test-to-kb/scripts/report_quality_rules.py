@@ -217,6 +217,8 @@ def _extract_provenance(
         cohort = "force-bypassed"
     elif gate_mode == "diagnostic-failed":
         cohort = "diagnostic-failed"
+    elif gate_mode == "not-applicable":
+        cohort = "not-applicable"
     elif gate_mode != "enforced":
         cohort = "unknown"
     elif parsed_expected is not None and parsed_ver >= parsed_expected:
@@ -905,6 +907,7 @@ def main(argv: list[str] | None = None) -> int:
                     "outdated-enforced": "旧带指纹版 · 正常过门禁",
                     "force-bypassed": "新版技能 · --force 绕过门禁",
                     "diagnostic-failed": "新版技能 · 本地诊断未过门禁",
+                    "not-applicable": "非 HTML 格式 · 未走 HTML 门禁",
                     "legacy": "旧分支 / 未升级技能（无版本指纹）",
                     "unknown": "异常版本标记",
                 }

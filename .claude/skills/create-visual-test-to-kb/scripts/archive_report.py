@@ -5131,9 +5131,14 @@ def run_cds(
 
     # 先构建并校验最终交互报告与 VR-01..VR-10 质量门禁，再执行远端设计任务回填，
     # 防止门禁拒收时已把半成品结果写入远端 AcceptanceTask。
-    gate_mode = "force-bypassed" if getattr(a, "_preflight_force_bypassed", False) else "enforced"
     skill_ver = get_skill_version()
     fmt = report_format(cfg, "cds")
+    if getattr(a, "_preflight_force_bypassed", False):
+        gate_mode = "force-bypassed"
+    elif fmt != "html":
+        gate_mode = "not-applicable"
+    else:
+        gate_mode = "enforced"
 
     def _render_cds_payload(cur_gate_mode):
         meta_txt = build_meta(
@@ -5328,9 +5333,14 @@ def run_local(
         img_md[m["name"]] = f"![{m['caption']}]({rel})"
         figure_srcs[_figure_anchor(_figure_key(m["name"]))] = rel
         print(f"  拷贝截图 {m['name']} -> {dst}")
-    gate_mode = "force-bypassed" if getattr(a, "_preflight_force_bypassed", False) else "enforced"
     skill_ver = get_skill_version()
     fmt = report_format(cfg, "local")
+    if getattr(a, "_preflight_force_bypassed", False):
+        gate_mode = "force-bypassed"
+    elif fmt != "html":
+        gate_mode = "not-applicable"
+    else:
+        gate_mode = "enforced"
 
     def _render_local_payload(cur_gate_mode):
         meta_txt = build_meta(
@@ -5467,7 +5477,8 @@ def run_doc_store(cfg, a, title, report_id, body, manifest, now, preview, tags=N
         })
         print(f"  准备一次性图片资产 {m['name']} ({os.path.getsize(m['path'])}B)")
 
-    meta = build_meta(report_id, now, imp, a, preview)
+    doc_store_gate_mode = "force-bypassed" if getattr(a, "_preflight_force_bypassed", False) else "not-applicable"
+    meta = build_meta(report_id, now, imp, a, preview, quality_gate_mode=doc_store_gate_mode)
     content = assemble(title, body, evidence, meta, manifest_names=[m["name"] for m in manifest])
 
     # metadata：结论可视(前端按 verdict 渲染绿/琥珀/红徽章) + 跨环境同步幂等(reportId 去重)。

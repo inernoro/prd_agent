@@ -776,6 +776,64 @@ class SkillVersionBindingAndCohortAuditTests(unittest.TestCase):
             res = qr.audit_report_html(html_out, verdict="conditional", metadata={"branch": "main"})
             self.assertEqual(res["provenance"]["cohort"], "diagnostic-failed")
 
+    def test_markdown_format_stamps_not_applicable_instead_of_enforced(self):
+        """PR #2644 评审修复：Markdown 格式未跑 HTML VR 门禁，必须标注 not-applicable 而非 enforced。"""
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            shot_path = Path(tmp) / "01-step.png"
+            shot_path.write_bytes(b"\x89PNG\r\n\x1a\n")
+            manifest = [{"name": "01-step", "caption": "步骤 1 · 打开首页", "path": str(shot_path)}]
+            args = _make_args(verdict="pass", force=False)
+            now = datetime.datetime(2026, 12, 27, 5, 10, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+
+            # 1) run_cds with format=md
+            cds_cfg = {"project": "prd-agent", "report": {"mode": "cds", "format": "md"}}
+            captured_payloads = []
+
+            def fake_cds_call(method, path, payload=None):
+                captured_payloads.append(payload)
+                return {"report": {"id": "rep_md", "projectId": "defd4695ab5f", "folderId": "f1"}}
+
+            with mock.patch.object(
+                archive_report,
+                "_cds_upload_asset",
+                return_value=("https://assets.example.test/01-step.png", {"sizeBytes": 8, "name": "01-step.png"}),
+            ), mock.patch.object(archive_report, "_cds_call", side_effect=fake_cds_call), mock.patch.object(
+                archive_report, "_cds_base", return_value="https://cds.example.test"
+            ):
+                archive_report.run_cds(
+                    cds_cfg,
+                    args,
+                    "功能验收 · Markdown 归档 · 2026-12-27",
+                    "acc-md-cds",
+                    "## 步骤 1\n\n{{IMG:01-step}}\n",
+                    manifest,
+                    now,
+                )
+            md_cds = captured_payloads[0]["content"]
+            self.assertIn("quality_gate: vr-1.0:not-applicable", md_cds)
+            self.assertNotIn("quality_gate: vr-1.0:enforced", md_cds)
+
+            # 2) run_local with format=md
+            out_dir = Path(tmp) / "out_md"
+            local_cfg = {"project": "prd-agent", "report": {"mode": "local", "format": "md", "localOutDir": str(out_dir)}}
+            archive_report.run_local(
+                local_cfg,
+                args,
+                "功能验收 · Markdown 本地 · 2026-12-27",
+                "acc-md-local",
+                "## 步骤 1\n\n{{IMG:01-step}}\n",
+                manifest,
+                now,
+            )
+            md_local = (out_dir / "acc-md-local.md").read_text(encoding="utf-8")
+            self.assertIn("quality_gate: vr-1.0:not-applicable", md_local)
+            res = qr.audit_report_html(md_local, verdict="pass", metadata={"branch": "main"})
+            self.assertEqual(res["provenance"]["gateMode"], "not-applicable")
+            self.assertEqual(res["provenance"]["cohort"], "not-applicable")
+
     def test_cds_recent_groups_reports_by_skill_version_cohort(self):
         """批量巡检必须把旧分支无指纹、旧带指纹版、当前新版、强绕门禁与无门禁标记清晰分流统计。"""
         import sys
