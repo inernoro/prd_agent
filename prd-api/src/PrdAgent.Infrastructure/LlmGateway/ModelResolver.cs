@@ -2400,7 +2400,7 @@ public class ModelResolver : IModelResolver
             var group = await coll.Find(x => x.TenantId == effectiveTenant && x.Id == pocketGroupId)
                 .FirstOrDefaultAsync(ct);
             var pocket = group?.Pockets.FirstOrDefault(p => p.Slot == slot);
-            if (group is null || pocket is null)
+            if (group is null || pocket is null || string.Equals(pocket.State, "disabled", StringComparison.OrdinalIgnoreCase))
                 return null;
 
             var hasExpectedFp = !string.IsNullOrWhiteSpace(expectedKeyFingerprint);
@@ -2422,10 +2422,10 @@ public class ModelResolver : IModelResolver
             var elemFilter = hasExpectedFp
                 ? Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(
                     x => x.Pockets,
-                    p => p.Slot == slot && p.KeyFingerprint == expectedKeyFingerprint)
+                    p => p.Slot == slot && p.State != "disabled" && p.KeyFingerprint == expectedKeyFingerprint)
                 : Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(
                     x => x.Pockets,
-                    p => p.Slot == slot);
+                    p => p.Slot == slot && p.State != "disabled");
 
             var filter = Builders<GatewayKeyPocketGroup>.Filter.And(
                 Builders<GatewayKeyPocketGroup>.Filter.Eq(x => x.TenantId, effectiveTenant),
