@@ -580,6 +580,56 @@ commit: abc123
         self.assertEqual(summary["reports"][0]["id"], "rep_canonical")
         self.assertIn(("GET", "/api/reports?projectId=prd-agent"), seen_paths)
 
+    def test_resolve_project_tokens_catches_system_exit_and_skips_when_direct_match_exists(self):
+        """PR #2639 第四轮修复：/api/projects 兜底触发 SystemExit 时降级不中止，且已有直接命中时不发多余请求。"""
+        calls = []
+
+        def dying_request(method, path, timeout=15):
+            calls.append((method, path))
+            raise SystemExit(1)
+
+        # 1) 列表已有目标项目直接匹配时，无关无 slug 项不得触发多余 /api/projects 查询
+        mixed_items = [
+            {"id": "rep_ok", "projectId": "defd4695ab5f", "projectSlug": "prd-agent"},
+            {"id": "rep_deleted_proj", "projectId": "old_deleted", "projectSlug": None},
+        ]
+        tokens_direct = qr._resolve_project_tokens(dying_request, "prd-agent", mixed_items)
+        self.assertEqual(calls, [])
+        self.assertEqual(tokens_direct, {"prd-agent"})
+
+        # 2) 无直接命中且回退请求通过 die()/SystemExit 失败时，安全降级返回原 token 集合
+        legacy_items = [{"id": "rep_legacy", "projectId": "defd4695ab5f"}]
+        tokens_fallback = qr._resolve_project_tokens(dying_request, "prd-agent", legacy_items)
+        self.assertEqual(calls, [("GET", "/api/projects/prd-agent")])
+        self.assertEqual(tokens_fallback, {"prd-agent"})
+
+    def test_cds_recent_strict_returns_nonzero_when_report_has_warnings(self):
+        """PR #2639 第四轮修复：--cds-recent 配合 --strict 时，仅含 warn 级告警也必须返回非零退出码。"""
+        from unittest import mock
+
+        warn_summary = {
+            "days": 7,
+            "totalMatched": 1,
+            "audited": 1,
+            "passedErrorGate": 1,
+            "ruleHits": {"VR-06": 1},
+            "reports": [
+                {
+                    "id": "rep_warn_only",
+                    "createdAt": "2026-12-27T01:00:00",
+                    "verdict": "pass",
+                    "title": "告警样例",
+                    "ok": True,
+                    "errors": [],
+                    "warnings": [{"ruleId": "VR-06", "severity": "warn"}],
+                    "findings": [{"ruleId": "VR-06", "severity": "warn"}],
+                }
+            ],
+        }
+        with mock.patch.object(qr, "_audit_cds_recent", return_value=warn_summary):
+            self.assertEqual(qr.main(["--cds-recent", "7", "--json"]), 0)
+            self.assertEqual(qr.main(["--cds-recent", "7", "--strict", "--json"]), 2)
+
     def test_run_cds_blocks_quality_gate_before_mutating_design_task_backfill(self):
         """PR #2639 第二轮修复：VR 质量门禁拒收时绝不能先向远端 AcceptanceTask 回填结果。"""
         import tempfile

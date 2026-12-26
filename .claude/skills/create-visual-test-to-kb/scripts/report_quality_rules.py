@@ -614,7 +614,12 @@ def _resolve_project_tokens(request_fn: Any, project: str, items: list[dict[str,
     if not proj:
         return set()
     tokens: set[str] = {proj}
-    needs_lookup = any(
+    has_direct_match = any(
+        isinstance(r, dict)
+        and (str(r.get("projectId") or "").strip() in tokens or str(r.get("projectSlug") or "").strip() in tokens)
+        for r in (items or [])
+    )
+    needs_lookup = not has_direct_match and any(
         isinstance(r, dict)
         and str(r.get("projectId") or "").strip()
         and str(r.get("projectId") or "").strip() not in tokens
@@ -632,7 +637,7 @@ def _resolve_project_tokens(request_fn: Any, project: str, items: list[dict[str,
                     val = str(proj_obj.get(key) or "").strip()
                     if val:
                         tokens.add(val)
-        except Exception:
+        except (Exception, SystemExit):
             pass
     return tokens
 
@@ -751,12 +756,15 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  [ERR] {r['id'][:8]} {r['error']}")
                     continue
                 tags = sorted({f["ruleId"] for f in r.get("findings") or []})
-                status = "OK" if r["ok"] else "FAIL"
+                status = "OK" if (r["ok"] and not (args.strict and r.get("warnings"))) else "FAIL"
                 print(
                     f"  [{status:4s}] {r['createdAt']} {r['id'][:8]} | {r['verdict']:11s} | "
                     f"rules={','.join(tags) or '-'} | {r['title']}"
                 )
-        return 0 if summary["passedErrorGate"] == summary["audited"] else 2
+        has_strict_warn = args.strict and any(
+            bool(r.get("warnings")) for r in summary["reports"] if not r.get("error")
+        )
+        return 0 if (summary["passedErrorGate"] == summary["audited"] and not has_strict_warn) else 2
 
     if not args.html:
         ap.error("请提供 --html <文件...>、--cds-recent <天数> 或 --list-rules")
