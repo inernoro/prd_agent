@@ -101,16 +101,33 @@ export function BoardAllArtifactsView({
   const frameMatchesFresh = (sheet: DesignBoardSheet, frame: DesignBoardFrame): boolean => {
     const fresh = freshnessById[sheet.id];
     const codeLower = frame.code.toLowerCase();
+    const hasExplicitCodes = Boolean(sheet.lastChangedFrameCodes?.length);
     const inChangedCodes = Boolean(
       sheet.lastChangedFrameCodes?.some(c => c.toLowerCase() === codeLower),
     );
     if (fresh?.unseen) {
-      return sheet.lastChangedFrameCodes?.length ? inChangedCodes : true;
+      if (hasExplicitCodes) return inChangedCodes;
+      if (frame.updatedAt && sheet.updatedAt && frame.updatedAt === sheet.updatedAt) return true;
+      return !sheet.lastChangeSummary;
     }
     if (fresh?.freshLevel === 'hot' && inChangedCodes && sheet.updatedBy?.kind === 'agent') {
       return true;
     }
     return false;
+  };
+
+  const frameFreshBadge = (
+    sheet: DesignBoardSheet,
+    frame: DesignBoardFrame,
+  ): { label: string; byAgent: boolean } | null => {
+    if (!frameMatchesFresh(sheet, frame)) return null;
+    const byAgent =
+      frame.updatedBy?.kind === 'agent' ||
+      (!frame.updatedBy && sheet.updatedBy?.kind === 'agent');
+    return {
+      label: byAgent ? 'Agent 刚改' : '刚更新',
+      byAgent,
+    };
   };
 
   const frameIsDecided = (sheet: DesignBoardSheet, frame: DesignBoardFrame): boolean =>
@@ -183,11 +200,22 @@ export function BoardAllArtifactsView({
   const filteredSections = useMemo(() => {
     return sortedSheets
       .map(entry => {
+        const notesByFrameId = new Map<string, string[]>();
+        if (normalizedQuery && entry.sheet.notes?.length) {
+          for (const note of entry.sheet.notes) {
+            if (!note.linkedFrameId) continue;
+            const noteText = `${note.title} ${note.definition ?? ''} ${note.approach ?? ''} ${note.tradeoff ?? ''} ${note.text ?? ''}`;
+            const bucket = notesByFrameId.get(note.linkedFrameId) ?? [];
+            bucket.push(noteText);
+            notesByFrameId.set(note.linkedFrameId, bucket);
+          }
+        }
         const frames = entry.sheet.frames.filter(frame => {
           if (activeTab === 'fresh' && !frameMatchesFresh(entry.sheet, frame)) return false;
           if (activeTab === 'decided' && !frameIsDecided(entry.sheet, frame)) return false;
           if (normalizedQuery) {
-            const haystack = `${entry.displayTitle} ${frame.code} ${frame.title}`.toLowerCase();
+            const linkedNoteText = (notesByFrameId.get(frame.id) ?? []).join(' ');
+            const haystack = `${entry.displayTitle} ${frame.code} ${frame.title} ${linkedNoteText}`.toLowerCase();
             if (!haystack.includes(normalizedQuery)) return false;
           }
           return true;
@@ -530,12 +558,12 @@ export function BoardAllArtifactsView({
         {/* Tab Content: Sheet-Grouped All-Frames Matrix ('all' / 'fresh' / 'decided') */}
         {(activeTab === 'all' || activeTab === 'fresh' || activeTab === 'decided') && (
           <div className="db-all-sections" data-testid="all-artifacts-frame-sections">
-            {filteredSections.length === 0 ? (
+            {filteredSections.length === 0 && !(activeTab === 'all' && normalizedQuery && filteredNotes.length > 0) ? (
               <div className="db-all-empty">
                 <Layers size={20} />
                 <p>
                   {normalizedQuery
-                    ? `未找到包含「${searchQuery}」的画面`
+                    ? `未找到包含「${searchQuery}」的画面或便签`
                     : activeTab === 'fresh'
                       ? '所有稿纸均已查看完毕，暂无未读新更新'
                       : '当前草稿尚未有已拍板或带评审记录的画面'}
@@ -552,130 +580,193 @@ export function BoardAllArtifactsView({
                 </button>
               </div>
             ) : (
-              filteredSections.map(({ sheet, displayTitle, freshness, frames }) => (
-                <section
-                  key={sheet.id}
-                  className="db-all-sheet-sec"
-                  data-testid={`all-artifacts-sheet-${sheet.id}`}
-                >
-                  <header className="db-all-sheet-head">
-                    <div className="db-all-sheet-head-left">
-                      {freshness?.unseen && <i className="db-dot-orange" aria-hidden="true" />}
-                      <h3 className="db-all-sheet-title">{displayTitle}</h3>
-                      {freshness?.isNewest && <span className="db-pill-new">最新</span>}
-                      {freshness?.unseen && freshness.byAgent && (
-                        <span className="db-pill-agent">Agent 刚改</span>
-                      )}
-                      {sheet.id === activeSheetId && <span className="db-pill-muted">当前</span>}
-                      <span className="db-all-sheet-meta">
-                        {sheet.lastChangeSummary
-                          ? `${sheet.lastChangeSummary} · ${freshness?.relativeTime ?? ''}`
-                          : `${freshness?.relativeTime ?? ''} · 共 ${sheet.frames.length} 屏`}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="db-all-sheet-open-btn"
-                      data-testid={`all-artifacts-open-sheet-${sheet.id}`}
-                      onClick={() => onOpenSheet(sheet.id)}
-                    >
-                      <span>{`打开此纸画布 (${sheet.frames.length} 屏)`}</span>
-                      <ArrowUpRight size={14} />
-                    </button>
-                  </header>
+              <>
+                {filteredSections.map(({ sheet, displayTitle, freshness, frames }) => (
+                  <section
+                    key={sheet.id}
+                    className="db-all-sheet-sec"
+                    data-testid={`all-artifacts-sheet-${sheet.id}`}
+                  >
+                    <header className="db-all-sheet-head">
+                      <div className="db-all-sheet-head-left">
+                        {freshness?.unseen && <i className="db-dot-orange" aria-hidden="true" />}
+                        <h3 className="db-all-sheet-title">{displayTitle}</h3>
+                        {freshness?.isNewest && <span className="db-pill-new">最新</span>}
+                        {freshness?.unseen && freshness.byAgent && (
+                          <span className="db-pill-agent">Agent 刚改</span>
+                        )}
+                        {freshness?.unseen && !freshness.byAgent && (
+                          <span className="db-pill-new">有新更新</span>
+                        )}
+                        {sheet.id === activeSheetId && <span className="db-pill-muted">当前</span>}
+                        <span className="db-all-sheet-meta">
+                          {sheet.lastChangeSummary
+                            ? `${sheet.lastChangeSummary} · ${freshness?.relativeTime ?? ''}`
+                            : `${freshness?.relativeTime ?? ''} · 共 ${sheet.frames.length} 屏`}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="db-all-sheet-open-btn"
+                        data-testid={`all-artifacts-open-sheet-${sheet.id}`}
+                        onClick={() => onOpenSheet(sheet.id)}
+                      >
+                        <span>{`打开此纸画布 (${sheet.frames.length} 屏)`}</span>
+                        <ArrowUpRight size={14} />
+                      </button>
+                    </header>
 
-                  <div className="db-all-frames-grid">
-                    {frames.map(frame => {
-                      const meta = extractBoardFramePreviewMeta(frame);
-                      const isFresh = frameMatchesFresh(sheet, frame);
-                      const isWin = sheet.winnerFrameId === frame.id;
-                      const votes = frame.votes?.length ?? 0;
-                      const comments = frame.comments?.length ?? 0;
-                      const isPortrait = frame.width <= 440 && frame.height >= 620;
-                      const label = cleanFrameLabel(frame.code, frame.title);
-                      return (
-                        <article
-                          key={`${sheet.id}:${frame.id}`}
-                          className="db-all-frame-card"
-                          data-testid={`all-artifacts-card-${sheet.id}-${frame.code}`}
-                          onClick={() => onOpenSheet(sheet.id, frame.code)}
-                        >
-                          <div
-                            className="db-all-frame-thumb"
-                            data-dark={meta.dark ? 'true' : undefined}
-                            data-portrait={isPortrait ? 'true' : undefined}
-                            style={{ background: meta.bg }}
+                    <div className="db-all-frames-grid">
+                      {frames.map(frame => {
+                        const meta = extractBoardFramePreviewMeta(frame);
+                        const freshBadge = frameFreshBadge(sheet, frame);
+                        const isWin = sheet.winnerFrameId === frame.id;
+                        const votes = frame.votes?.length ?? 0;
+                        const comments = frame.comments?.length ?? 0;
+                        const isPortrait = frame.width <= 440 && frame.height >= 620;
+                        const label = cleanFrameLabel(frame.code, frame.title);
+                        return (
+                          <article
+                            key={`${sheet.id}:${frame.id}`}
+                            className="db-all-frame-card"
+                            data-testid={`all-artifacts-card-${sheet.id}-${frame.code}`}
+                            onClick={() => onOpenSheet(sheet.id, frame.code)}
                           >
                             <div
-                              className="db-all-mini-chrome"
-                              style={{ background: meta.surface }}
+                              className="db-all-frame-thumb"
+                              data-dark={meta.dark ? 'true' : undefined}
+                              data-portrait={isPortrait ? 'true' : undefined}
+                              style={{ background: meta.bg }}
                             >
-                              <span
-                                className="db-all-mini-dot"
-                                style={{ background: meta.accent }}
-                              />
-                              <span
-                                className="db-all-mini-line"
-                                style={{ background: meta.ink, opacity: 0.24, width: '48%' }}
-                              />
-                            </div>
-                            <div className="db-all-mini-body">
                               <div
-                                className="db-all-mini-card"
+                                className="db-all-mini-chrome"
                                 style={{ background: meta.surface }}
                               >
                                 <span
-                                  className="db-all-mini-heading"
-                                  style={{ color: meta.ink }}
-                                >
-                                  {meta.headings?.[0] || label}
-                                </span>
+                                  className="db-all-mini-dot"
+                                  style={{ background: meta.accent }}
+                                />
                                 <span
-                                  className="db-all-mini-bar"
-                                  style={{ background: meta.accent, opacity: 0.78 }}
+                                  className="db-all-mini-line"
+                                  style={{ background: meta.ink, opacity: 0.24, width: '48%' }}
                                 />
                               </div>
+                              <div className="db-all-mini-body">
+                                <div
+                                  className="db-all-mini-card"
+                                  style={{ background: meta.surface }}
+                                >
+                                  <span
+                                    className="db-all-mini-heading"
+                                    style={{ color: meta.ink }}
+                                  >
+                                    {meta.headings?.[0] || label}
+                                  </span>
+                                  <span
+                                    className="db-all-mini-bar"
+                                    style={{ background: meta.accent, opacity: 0.78 }}
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="db-all-frame-badges">
+                                {freshBadge && (
+                                  <span
+                                    className={freshBadge.byAgent ? 'db-pill-agent' : 'db-pill-new'}
+                                    data-testid={`all-artifacts-fresh-badge-${sheet.id}-${frame.code}`}
+                                  >
+                                    {freshBadge.label}
+                                  </span>
+                                )}
+                                {isWin && <span className="db-pill-new">已定版</span>}
+                              </div>
+
+                              <button
+                                type="button"
+                                className="db-all-frame-present-btn"
+                                data-testid={`all-artifacts-present-${sheet.id}-${frame.code}`}
+                                title="全屏演示查看此画面"
+                                onClick={event => {
+                                  event.stopPropagation();
+                                  onPresentFrame(sheet.id, frame.code);
+                                }}
+                              >
+                                <Maximize2 size={13} />
+                                <span>全屏</span>
+                              </button>
                             </div>
 
-                            <div className="db-all-frame-badges">
-                              {isFresh && <span className="db-pill-agent">Agent 刚改</span>}
-                              {isWin && <span className="db-pill-new">已定版</span>}
-                            </div>
+                            <footer className="db-all-frame-foot">
+                              <div className="db-all-frame-name" title={frame.title}>
+                                {label}
+                              </div>
+                              <div className="db-all-frame-meta">
+                                <code>{frame.code}</code>
+                                <span>
+                                  {votes > 0 || comments > 0
+                                    ? `${votes > 0 ? `${votes} 赞同` : ''}${votes > 0 && comments > 0 ? ' · ' : ''}${comments > 0 ? `${comments} 评` : ''}`
+                                    : `${frame.width}×${frame.height}`}
+                                </span>
+                              </div>
+                            </footer>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))}
 
-                            <button
-                              type="button"
-                              className="db-all-frame-present-btn"
-                              data-testid={`all-artifacts-present-${sheet.id}-${frame.code}`}
-                              title="全屏演示查看此画面"
-                              onClick={event => {
-                                event.stopPropagation();
-                                onPresentFrame(sheet.id, frame.code);
-                              }}
-                            >
-                              <Maximize2 size={13} />
-                              <span>全屏</span>
-                            </button>
+                {activeTab === 'all' && normalizedQuery && filteredNotes.length > 0 && (
+                  <section
+                    className="db-all-sheet-sec"
+                    data-testid="all-artifacts-search-notes-sec"
+                  >
+                    <header className="db-all-sheet-head">
+                      <div className="db-all-sheet-head-left">
+                        <h3 className="db-all-sheet-title">{`匹配的方案便签 (${filteredNotes.length})`}</h3>
+                        <span className="db-all-sheet-meta">点击跳转到所在稿纸画布</span>
+                      </div>
+                    </header>
+                    <div className="db-all-notes-grid">
+                      {filteredNotes.map(({ sheetId, sheetTitle, note }) => (
+                        <article
+                          key={`search-note:${sheetId}:${note.id}`}
+                          className="db-all-note-card"
+                          onClick={() => onOpenSheet(sheetId)}
+                        >
+                          <div className="db-all-note-card-top">
+                            <span className="db-pill-muted">
+                              <Layers size={12} />
+                              <span>{sheetTitle}</span>
+                            </span>
+                            <span className="db-all-note-jump">前往稿纸</span>
                           </div>
-
-                          <footer className="db-all-frame-foot">
-                            <div className="db-all-frame-name" title={frame.title}>
-                              {label}
-                            </div>
-                            <div className="db-all-frame-meta">
-                              <code>{frame.code}</code>
-                              <span>
-                                {votes > 0 || comments > 0
-                                  ? `${votes > 0 ? `${votes} 赞同` : ''}${votes > 0 && comments > 0 ? ' · ' : ''}${comments > 0 ? `${comments} 评` : ''}`
-                                  : `${frame.width}×${frame.height}`}
-                              </span>
-                            </div>
-                          </footer>
+                          <h4>{note.title}</h4>
+                          {note.definition && (
+                            <p>
+                              <strong>定义：</strong>
+                              {note.definition}
+                            </p>
+                          )}
+                          {note.approach && (
+                            <p>
+                              <strong>做法：</strong>
+                              {note.approach}
+                            </p>
+                          )}
+                          {note.tradeoff && (
+                            <p>
+                              <strong>代价：</strong>
+                              {note.tradeoff}
+                            </p>
+                          )}
+                          {note.text && !note.definition && <p>{note.text}</p>}
                         </article>
-                      );
-                    })}
-                  </div>
-                </section>
-              ))
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </>
             )}
           </div>
         )}

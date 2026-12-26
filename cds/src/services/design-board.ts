@@ -387,7 +387,7 @@ function summarizeSheetFrameDelta(
 ): { changed: boolean; summary?: string; changedCodes: string[] } {
   const prefix = boardActorPrefix(actor);
   if (!prevSheet) {
-    const codes = nextFrames.slice(0, 8).map(f => f.code);
+    const codes = nextFrames.map(f => f.code);
     return {
       changed: true,
       summary: nextFrames.length > 0 ? `${prefix}新建稿纸并写入 ${nextFrames.length} 屏` : `${prefix}新建空白稿纸`,
@@ -419,7 +419,7 @@ function summarizeSheetFrameDelta(
   const notesChanged = JSON.stringify(prevSheet.notes ?? []) !== JSON.stringify(nextNotes ?? []);
   const layoutChanged = prevSheet.defaultLayout !== nextLayout;
   const titleChanged = prevSheet.title !== nextTitle;
-  const allTouched = [...addedCodes, ...contentChangedCodes].slice(0, 8);
+  const allTouched = [...addedCodes, ...contentChangedCodes];
 
   if (addedCodes.length > 0 && contentChangedCodes.length === 0) {
     return {
@@ -1857,7 +1857,7 @@ export class DesignBoardService {
                 ? `${boardActorPrefix(actor)}新建稿纸并写入 ${stampedReuseFrames.length} 屏`
                 : `${boardActorPrefix(actor)}新建空白稿纸`,
             ...(stampedReuseFrames.length > 0
-              ? { lastChangedFrameCodes: stampedReuseFrames.slice(0, 8).map(f => f.code) }
+              ? { lastChangedFrameCodes: stampedReuseFrames.map(f => f.code) }
               : {}),
             defaultLayout: defaultLayoutForReuse,
             deviceHint: summarizeBoardDeviceHint(stampedReuseFrames),
@@ -2011,7 +2011,7 @@ export class DesignBoardService {
             ? `${boardActorPrefix(actor)}创建草稿并写入 ${stampedInitialFrames.length} 屏`
             : `${boardActorPrefix(actor)}创建空白草稿`,
         ...(stampedInitialFrames.length > 0
-          ? { lastChangedFrameCodes: stampedInitialFrames.slice(0, 8).map(f => f.code) }
+          ? { lastChangedFrameCodes: stampedInitialFrames.map(f => f.code) }
           : {}),
         defaultLayout,
         deviceHint,
@@ -3154,14 +3154,45 @@ export class DesignBoardService {
             nextEdges = sanitizeEdges([...nextEdges, ...remappedEdges]) ?? [];
           }
         }
+        const bundleActorBrief = toBoardActorBrief(actor);
+        const bundleDelta = summarizeSheetFrameDelta(
+          targetSheet,
+          nextFrames,
+          nextNotes.length ? nextNotes : undefined,
+          targetSheet.defaultLayout,
+          targetSheet.title,
+          actor,
+        );
+        const bundleWinnerChanged = (targetSheet.winnerFrameId ?? undefined) !== nextWinnerFrameId;
+        const bundleEdgesChanged = JSON.stringify(targetSheet.edges ?? []) !== JSON.stringify(nextEdges);
+        const bundleTouchedSet = new Set(bundleDelta.changedCodes.map(c => c.toLowerCase()));
+        const stampedBundleFrames = bundleTouchedSet.size > 0
+          ? nextFrames.map(f =>
+              bundleTouchedSet.has(f.code.toLowerCase())
+                ? { ...f, updatedAt: now, updatedBy: bundleActorBrief }
+                : f,
+            )
+          : nextFrames;
+        const bundleSummary =
+          bundleDelta.summary ??
+          (bundleWinnerChanged
+            ? `${boardActorPrefix(actor)}更新了定版拍板`
+            : bundleEdgesChanged
+              ? `${boardActorPrefix(actor)}更新了连线`
+              : `${boardActorPrefix(actor)}导入了便携画板包`);
         sheets[targetSheetIdx] = {
           ...targetSheet,
           updatedAt: now,
-          deviceHint: summarizeBoardDeviceHint(nextFrames),
+          updatedBy: bundleActorBrief,
+          lastChangeSummary: bundleSummary,
+          ...(bundleDelta.changedCodes.length
+            ? { lastChangedFrameCodes: bundleDelta.changedCodes }
+            : { lastChangedFrameCodes: undefined }),
+          deviceHint: summarizeBoardDeviceHint(stampedBundleFrames),
           ...(nextWinnerFrameId ? { winnerFrameId: nextWinnerFrameId } : { winnerFrameId: undefined }),
           ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
           ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
-          frames: nextFrames,
+          frames: stampedBundleFrames,
         };
         const updated: DesignBoardEntry = materializeBoardWithSheets(
           {
@@ -3345,7 +3376,7 @@ export class DesignBoardService {
           ...(targetSheet.lastChangedFrameCodes ?? []).filter(
             c => c.toLowerCase() !== targetFrame.code.toLowerCase(),
           ),
-        ].slice(0, 6),
+        ].slice(0, MAX_BOARD_FRAMES),
         deviceHint: summarizeBoardDeviceHint(stampedUpsertFrames),
         ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
         ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
@@ -3570,25 +3601,44 @@ export class DesignBoardService {
           nextSheetTitle,
           actor,
         );
-        const replaceCodes = replaceDelta.changedCodes.length
-          ? replaceDelta.changedCodes
-          : nextFrames.slice(0, 8).map(f => f.code);
+        const replaceWinnerChanged = (targetSheet.winnerFrameId ?? undefined) !== nextWinner;
+        const replaceEdgesChanged =
+          JSON.stringify(targetSheet.edges ?? []) !== JSON.stringify(nextEdges);
+        const replaceMutated = replaceDelta.changed || replaceWinnerChanged || replaceEdgesChanged;
+        const replaceCodes = replaceDelta.changedCodes;
         const replaceTouchedSet = new Set(replaceCodes.map(c => c.toLowerCase()));
-        const stampedReplaceFrames = nextFrames.map(f =>
-          replaceTouchedSet.has(f.code.toLowerCase())
-            ? { ...f, updatedAt: now, updatedBy: replaceActorBrief }
-            : f,
-        );
+        const stampedReplaceFrames =
+          replaceMutated && replaceTouchedSet.size > 0
+            ? nextFrames.map(f =>
+                replaceTouchedSet.has(f.code.toLowerCase())
+                  ? { ...f, updatedAt: now, updatedBy: replaceActorBrief }
+                  : f,
+              )
+            : nextFrames;
         sheets[targetSheetIdx] = {
           ...targetSheet,
           title: nextSheetTitle,
           defaultLayout: nextLayout,
-          updatedAt: now,
-          updatedBy: replaceActorBrief,
-          lastChangeSummary:
-            replaceDelta.summary ??
-            `${boardActorPrefix(actor)}整体更新了 ${stampedReplaceFrames.length} 屏`,
-          ...(replaceCodes.length ? { lastChangedFrameCodes: replaceCodes } : { lastChangedFrameCodes: undefined }),
+          updatedAt: replaceMutated ? now : targetSheet.updatedAt,
+          ...(replaceMutated
+            ? {
+                updatedBy: replaceActorBrief,
+                lastChangeSummary:
+                  replaceDelta.summary ??
+                  (replaceWinnerChanged
+                    ? `${boardActorPrefix(actor)}更新了定版拍板`
+                    : `${boardActorPrefix(actor)}更新了连线`),
+                ...(replaceCodes.length
+                  ? { lastChangedFrameCodes: replaceCodes }
+                  : { lastChangedFrameCodes: undefined }),
+              }
+            : {
+                ...(targetSheet.updatedBy ? { updatedBy: targetSheet.updatedBy } : {}),
+                ...(targetSheet.lastChangeSummary ? { lastChangeSummary: targetSheet.lastChangeSummary } : {}),
+                ...(targetSheet.lastChangedFrameCodes?.length
+                  ? { lastChangedFrameCodes: targetSheet.lastChangedFrameCodes }
+                  : { lastChangedFrameCodes: undefined }),
+              }),
           deviceHint: summarizeBoardDeviceHint(stampedReplaceFrames),
           ...(nextWinner ? { winnerFrameId: nextWinner } : { winnerFrameId: undefined }),
           ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
@@ -4151,7 +4201,7 @@ export class DesignBoardService {
               ? `${boardActorPrefix(actor)}新建稿纸并写入 ${stampedCreatedFrames.length} 屏`
               : `${boardActorPrefix(actor)}新建空白稿纸`,
           ...(stampedCreatedFrames.length > 0
-            ? { lastChangedFrameCodes: stampedCreatedFrames.slice(0, 8).map(f => f.code) }
+            ? { lastChangedFrameCodes: stampedCreatedFrames.map(f => f.code) }
             : {}),
           defaultLayout,
           deviceHint: summarizeBoardDeviceHint(stampedCreatedFrames),
@@ -4474,7 +4524,7 @@ export class DesignBoardService {
             updatedBy: mergeActorBrief,
             lastChangeSummary: `${boardActorPrefix(actor)}从 ${sourceBoardId} 归并导入 ${remappedFrames.length} 屏`,
             ...(remappedFrames.length
-              ? { lastChangedFrameCodes: remappedFrames.slice(0, 8).map(f => f.code) }
+              ? { lastChangedFrameCodes: remappedFrames.map(f => f.code) }
               : {}),
             ...(remappedWinner ? { winnerFrameId: remappedWinner } : { winnerFrameId: undefined }),
             ...(remappedNotes?.length ? { notes: remappedNotes } : { notes: undefined }),

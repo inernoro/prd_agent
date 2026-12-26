@@ -815,7 +815,7 @@ export function DesignBoardCanvas({
   const [inlineTitleDraft, setInlineTitleDraft] = useState(rawActiveBoard.title);
   const inlineTitleComposingRef = useRef(false);
   const sheetPopoverRef = useRef<HTMLDivElement>(null);
-  const pendingFocusFrameCodeRef = useRef<string | null>(null);
+  const pendingFocusTargetRef = useRef<{ sheetId: string; frameCode: string } | null>(null);
   const [agentUpdateToast, setAgentUpdateToast] = useState<BackgroundSheetUpdateNotice | null>(null);
   const [pulsingFrameCodes, setPulsingFrameCodes] = useState<string[]>([]);
   const pulseTimerRef = useRef<number | null>(null);
@@ -4370,9 +4370,9 @@ export function DesignBoardCanvas({
     [boardSheets],
   );
 
-  // Sync per-sheet seen cursor when active sheet mounts or updates, and detect external Agent changes on other sheets
+  // Sync per-sheet seen cursor only when the active sheet canvas is actually visible
   useEffect(() => {
-    if (!activeSheet) return;
+    if (!activeSheet || allArtifactsOpen) return;
     setSheetSeenState(prev => {
       const next = markSheetSeenInState(prev, activeSheet.id, activeSheet.updatedAt);
       if (next !== prev) {
@@ -4380,16 +4380,17 @@ export function DesignBoardCanvas({
       }
       return next;
     });
-  }, [projectId, activeBoard.id, activeSheet?.id, activeSheet?.updatedAt]);
+  }, [projectId, activeBoard.id, activeSheet?.id, activeSheet?.updatedAt, allArtifactsOpen]);
 
   useEffect(() => {
     const prev = prevBoardSyncRef.current;
     const nextRev = activeBoard.revision ?? 1;
     if (prev.boardId === activeBoard.id && nextRev > prev.revision) {
+      const visibleActiveSheetId = allArtifactsOpen ? '' : (activeSheet?.id ?? '');
       const notices = detectBackgroundSheetUpdates(
         prev.sheets,
         boardSheets,
-        activeSheet?.id ?? '',
+        visibleActiveSheetId,
         actorId,
       );
       if (notices.length > 0) {
@@ -4401,7 +4402,7 @@ export function DesignBoardCanvas({
       revision: nextRev,
       sheets: boardSheets,
     };
-  }, [activeBoard.id, activeBoard.revision, boardSheets, activeSheet?.id, actorId]);
+  }, [activeBoard.id, activeBoard.revision, boardSheets, activeSheet?.id, actorId, allArtifactsOpen]);
 
   const triggerFramePulse = useCallback((codes: readonly string[]) => {
     if (!codes.length) return;
@@ -4441,15 +4442,17 @@ export function DesignBoardCanvas({
     };
   }, [sheetPopoverOpen]);
 
-  // Execute pending cross-sheet frame focus after sheet switches from All-Artifacts Overview
+  // Execute pending cross-sheet frame focus only after the target sheet is actually displayed
   useEffect(() => {
-    const pendingCode = pendingFocusFrameCodeRef.current;
-    if (!pendingCode || allArtifactsOpen) return;
+    const pending = pendingFocusTargetRef.current;
+    if (!pending || allArtifactsOpen || displayedSheetId !== pending.sheetId) return;
     const hit = activeBoard.frames.find(
-      f => f.code.toLowerCase() === pendingCode.toLowerCase() || f.id === pendingCode,
+      f =>
+        f.code.toLowerCase() === pending.frameCode.toLowerCase() ||
+        f.id === pending.frameCode,
     );
     if (!hit) return;
-    pendingFocusFrameCodeRef.current = null;
+    pendingFocusTargetRef.current = null;
     window.requestAnimationFrame(() => {
       focusSingleFrameRef.current(hit.id, true);
     });
@@ -4459,11 +4462,11 @@ export function DesignBoardCanvas({
     () =>
       evaluateBoardSheetsFreshness(
         boardSheets,
-        activeSheet?.id ?? '',
+        allArtifactsOpen ? '' : (activeSheet?.id ?? ''),
         sheetSeenState,
         actorId,
       ),
-    [boardSheets, activeSheet?.id, sheetSeenState, actorId],
+    [boardSheets, activeSheet?.id, sheetSeenState, actorId, allArtifactsOpen],
   );
 
   const orderedPopoverSheets = useMemo(() => {
@@ -4522,80 +4525,115 @@ export function DesignBoardCanvas({
   const handleActivateSheet = async (
     targetSheetId: string,
     opts?: { focusFrameCode?: string; pulseCodes?: string[] },
-  ) => {
-    setSheetPopoverOpen(false);
-    setAllArtifactsOpen(false);
-    if (opts?.focusFrameCode) {
-      pendingFocusFrameCodeRef.current = opts.focusFrameCode;
+  ): Promise<boolean> => {
+    if (!targetSheetId) return false;
+    const isSameSheet = targetSheetId === activeSheet?.id;
+    if (!isSameSheet && sheetBusy) {
+      return false;
     }
-    const targetBefore = boardSheets.find(s => s.id === targetSheetId);
-    if (targetBefore) {
+
+    const commitSeenAndPulse = (targetSheet: DesignBoardSheet | undefined) => {
+      if (!targetSheet) return;
       setSheetSeenState(prev => {
-        const next = markSheetSeenInState(prev, targetBefore.id, targetBefore.updatedAt);
+        const next = markSheetSeenInState(prev, targetSheet.id, targetSheet.updatedAt);
         writeBoardSheetSeenState(projectId, activeBoard.id, next);
         return next;
       });
-      if (agentUpdateToast?.sheetId === targetBefore.id) {
+      if (agentUpdateToast?.sheetId === targetSheet.id) {
         setAgentUpdateToast(null);
       }
       const codesToPulse =
         opts?.pulseCodes && opts.pulseCodes.length > 0
           ? opts.pulseCodes
-          : sheetFreshness.byId[targetBefore.id]?.unseen
-            ? (targetBefore.lastChangedFrameCodes ?? [])
+          : sheetFreshness.byId[targetSheet.id]?.unseen
+            ? (targetSheet.lastChangedFrameCodes ?? [])
             : [];
       if (codesToPulse.length > 0) {
         triggerFramePulse(codesToPulse);
       }
-    }
-    if (!targetSheetId || targetSheetId === activeSheet?.id || sheetBusy) {
-      if (opts?.focusFrameCode && targetSheetId === activeSheet?.id) {
+    };
+
+    const targetBefore = boardSheets.find(s => s.id === targetSheetId);
+
+    if (isSameSheet) {
+      setSheetPopoverOpen(false);
+      setAllArtifactsOpen(false);
+      commitSeenAndPulse(targetBefore);
+      if (opts?.focusFrameCode) {
         const hit = activeBoard.frames.find(
           f =>
             f.code.toLowerCase() === opts.focusFrameCode!.toLowerCase() ||
             f.id === opts.focusFrameCode,
         );
+        pendingFocusTargetRef.current = null;
         if (hit) {
-          pendingFocusFrameCodeRef.current = null;
           window.requestAnimationFrame(() => focusSingleFrameRef.current(hit.id, true));
         }
       }
-      return;
+      return true;
     }
+
     setSheetError('');
     if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
       setSheetBusy(true);
       try {
         const updated = await onUpdateSheet(targetSheetId, { activate: true });
-        if (updated) {
-          const targetMeta = ensureBoardSheets(updated).find(s => s.id === targetSheetId);
-          announce(`已切换至纸张「${targetMeta?.title ?? targetSheetId}」`);
-          flashHud('纸张', `已切换至 ${targetMeta?.title ?? targetSheetId}`);
+        if (!updated) {
+          pendingFocusTargetRef.current = null;
+          return false;
         }
+        const targetMeta = ensureBoardSheets(updated).find(s => s.id === targetSheetId) ?? targetBefore;
+        pendingFocusTargetRef.current = opts?.focusFrameCode
+          ? { sheetId: targetSheetId, frameCode: opts.focusFrameCode }
+          : null;
+        setSheetPopoverOpen(false);
+        setAllArtifactsOpen(false);
+        commitSeenAndPulse(targetMeta);
+        announce(`已切换至纸张「${targetMeta?.title ?? targetSheetId}」`);
+        flashHud('纸张', `已切换至 ${targetMeta?.title ?? targetSheetId}`);
+        return true;
       } catch (err) {
+        pendingFocusTargetRef.current = null;
         setSheetError(err instanceof Error ? err.message : '切换纸张失败，请稍后重试');
+        return false;
       } finally {
         setSheetBusy(false);
       }
-      return;
     }
+
     if (onSelectSheetUrl && !isOfflineSandboxHost()) {
+      pendingFocusTargetRef.current = opts?.focusFrameCode
+        ? { sheetId: targetSheetId, frameCode: opts.focusFrameCode }
+        : null;
+      setSheetPopoverOpen(false);
+      setAllArtifactsOpen(false);
+      commitSeenAndPulse(targetBefore);
       onSelectSheetUrl(targetSheetId);
-      const targetMeta = boardSheets.find(s => s.id === targetSheetId);
-      announce(`已切换至纸张「${targetMeta?.title ?? targetSheetId}」`);
-      return;
+      announce(`已切换至纸张「${targetBefore?.title ?? targetSheetId}」`);
+      return true;
     }
+
     const localSwitched = activateBoardSheet(activeBoard, targetSheetId);
-    if (localSwitched) {
-      rawOnUpdateBoard(localSwitched);
-      const targetMeta = ensureBoardSheets(localSwitched).find(s => s.id === targetSheetId);
-      announce(`已切换至纸张「${targetMeta?.title ?? targetSheetId}」`);
+    if (!localSwitched) {
+      pendingFocusTargetRef.current = null;
+      return false;
     }
+    const targetMeta = ensureBoardSheets(localSwitched).find(s => s.id === targetSheetId) ?? targetBefore;
+    pendingFocusTargetRef.current = opts?.focusFrameCode
+      ? { sheetId: targetSheetId, frameCode: opts.focusFrameCode }
+      : null;
+    setSheetPopoverOpen(false);
+    setAllArtifactsOpen(false);
+    commitSeenAndPulse(targetMeta);
+    rawOnUpdateBoard(localSwitched);
+    announce(`已切换至纸张「${targetMeta?.title ?? targetSheetId}」`);
+    return true;
   };
 
   const handlePresentFromOverview = async (sheetId: string, frameCode: string) => {
     if (sheetId !== activeSheet?.id) {
-      await handleActivateSheet(sheetId);
+      const switched = await handleActivateSheet(sheetId);
+      if (!switched) return;
     } else {
       setAllArtifactsOpen(false);
     }
@@ -5448,10 +5486,21 @@ export function DesignBoardCanvas({
                 type="button"
                 className={`db-sheet-trigger${!allArtifactsOpen ? ' db-sheet-trigger--active' : ''}`}
                 data-testid="board-sheet-switcher"
-                aria-expanded={sheetPopoverOpen}
-                aria-haspopup="listbox"
-                onClick={() => setSheetPopoverOpen(v => !v)}
-                title={`切换稿纸、查看新旧与 Agent 改动或管理纸张（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`}
+                aria-expanded={allArtifactsOpen ? undefined : sheetPopoverOpen}
+                aria-haspopup={allArtifactsOpen ? undefined : 'listbox'}
+                onClick={() => {
+                  if (allArtifactsOpen) {
+                    setAllArtifactsOpen(false);
+                    setSheetPopoverOpen(false);
+                    return;
+                  }
+                  setSheetPopoverOpen(v => !v);
+                }}
+                title={
+                  allArtifactsOpen
+                    ? `返回当前稿纸画布：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}`
+                    : `切换稿纸、查看新旧与 Agent 改动或管理纸张（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`
+                }
               >
                 <Layers size={15} className="shrink-0" />
                 <span className="db-sheet-trigger-title">
@@ -5469,9 +5518,9 @@ export function DesignBoardCanvas({
                     <span>{`${sheetFreshness.unseenOtherCount} 页有更新`}</span>
                   </span>
                 )}
-                <ChevronDown size={14} className="db-board-select-arrow" />
+                {!allArtifactsOpen && <ChevronDown size={14} className="db-board-select-arrow" />}
               </button>
-              {renderRichSheetPopover()}
+              {!allArtifactsOpen && renderRichSheetPopover()}
             </div>
 
             <button
@@ -6518,42 +6567,6 @@ export function DesignBoardCanvas({
           </div>
         )}
 
-        {agentUpdateToast && !embedMode && (
-          <div
-            className="db-agent-update-toast"
-            data-testid="board-agent-update-toast"
-            role="status"
-            aria-live="polite"
-          >
-            <i className="db-dot-orange" aria-hidden="true" />
-            <span className="db-agent-update-copy">
-              <strong>{agentUpdateToast.actorLabel}</strong>
-              {` 刚更新了「${cleanBoardSheetTitle(agentUpdateToast.sheetTitle, 0)}」`}
-              {agentUpdateToast.summary ? ` · ${agentUpdateToast.summary}` : ''}
-            </span>
-            <button
-              type="button"
-              className="db-agent-toast-cta"
-              data-testid="agent-update-toast-jump"
-              onClick={() =>
-                void handleActivateSheet(agentUpdateToast.sheetId, {
-                  pulseCodes: agentUpdateToast.changedCodes,
-                })
-              }
-            >
-              去查看
-            </button>
-            <button
-              type="button"
-              className="db-agent-toast-dismiss"
-              data-testid="agent-update-toast-dismiss"
-              onClick={() => setAgentUpdateToast(null)}
-            >
-              忽略
-            </button>
-          </div>
-        )}
-
         {!isMobile && (
           /* Bottom Floating Row: FigJam Tool & Zoom Capsule + Collapsible Radar Minimap */
           <div className="db-float-bottom-row">
@@ -6817,6 +6830,43 @@ export function DesignBoardCanvas({
           </div>
         )}
       </div>
+
+      {/* Floating Agent/Collaborator Background Update Toast (mounted outside hidden .db-canvas-stage so it stays visible over All-Artifacts Overview too) */}
+      {agentUpdateToast && !embedMode && (
+        <div
+          className="db-agent-update-toast"
+          data-testid="board-agent-update-toast"
+          role="status"
+          aria-live="polite"
+        >
+          <i className="db-dot-orange" aria-hidden="true" />
+          <span className="db-agent-update-copy">
+            <strong>{agentUpdateToast.actorLabel}</strong>
+            {` 刚更新了「${cleanBoardSheetTitle(agentUpdateToast.sheetTitle, 0)}」`}
+            {agentUpdateToast.summary ? ` · ${agentUpdateToast.summary}` : ''}
+          </span>
+          <button
+            type="button"
+            className="db-agent-toast-cta"
+            data-testid="agent-update-toast-jump"
+            onClick={() =>
+              void handleActivateSheet(agentUpdateToast.sheetId, {
+                pulseCodes: agentUpdateToast.changedCodes,
+              })
+            }
+          >
+            去查看
+          </button>
+          <button
+            type="button"
+            className="db-agent-toast-dismiss"
+            data-testid="agent-update-toast-dismiss"
+            onClick={() => setAgentUpdateToast(null)}
+          >
+            忽略
+          </button>
+        </div>
+      )}
 
       {/* Dialog 1: 4-Tier International Real Export & MCP / CLI Handoff */}
       {panel === 'export' && (

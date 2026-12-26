@@ -4,6 +4,7 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { DesignBoardService, InMemoryBoardRevisionStore } from '../../src/services/design-board.js';
+import { toPortableDcHtml } from '../../src/shared/design-board.js';
 import type { DesignActor } from '../../src/services/design-workspace.js';
 import {
   detectBackgroundSheetUpdates,
@@ -26,6 +27,13 @@ const agentActor: DesignActor = {
   kind: 'agent',
   steward: false,
   permissions: ['read', 'write', 'propose'],
+};
+const collaboratorActor: DesignActor = {
+  id: 'basic:alice',
+  label: '产品小明',
+  kind: 'human',
+  steward: false,
+  permissions: ['read', 'write', 'propose', 'review', 'feedback'],
 };
 
 describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及「全部稿件」全景总览回归验证', () => {
@@ -123,6 +131,77 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
     );
     expect(evalAfterClear.unseenOtherCount).toBe(0);
     expect(evalAfterClear.byId[s2Created.sheet.id]?.unseen).toBe(false);
+
+    // Regression (Codex 5062811205): bulk update > 8 frames preserves ALL changed codes & stamps all frames
+    await new Promise(resolve => setTimeout(resolve, 15));
+    const bulkFrames = Array.from({ length: 10 }, (_, i) => ({
+      code: `f-${String(i + 1).padStart(2, '0')}`,
+      title: `批量画面 ${i + 1}`,
+      width: 1440,
+      height: 900,
+      html: `<!doctype html><html><body><h1>Bulk ${i + 1}</h1></body></html>`,
+    }));
+    const bulkRes = await svc.replaceFrames(projectId, agentActor, 'BRD-FRESH1', {
+      sheetId: s2Created.sheet.id,
+      activateSheet: false,
+      frames: bulkFrames,
+    });
+    const s2Bulk = bulkRes.board.sheets!.find(s => s.id === s2Created.sheet.id)!;
+    expect(s2Bulk.lastChangedFrameCodes).toHaveLength(10);
+    expect(s2Bulk.lastChangedFrameCodes).toContain('f-10');
+    expect(s2Bulk.frames.every(f => f.updatedBy?.kind === 'agent')).toBe(true);
+    const s2SummaryBulk = (await svc.listSheets(projectId, humanActor, 'BRD-FRESH1')).sheets.find(
+      s => s.id === s2Created.sheet.id,
+    )!;
+    expect(s2SummaryBulk.lastChangedFrameCodes).toHaveLength(10);
+
+    // Regression (Bugbot 5062812376): replaceFrames with per-frame note / sheetTitle change does NOT stamp unchanged frames
+    const frameUpdatedAtBeforeNoteEdit = s2Bulk.frames[0]!.updatedAt;
+    await new Promise(resolve => setTimeout(resolve, 15));
+    const noteOnlyRes = await svc.replaceFrames(projectId, collaboratorActor, 'BRD-FRESH1', {
+      sheetId: s2Created.sheet.id,
+      activateSheet: false,
+      sheetTitle: '发布中心去横线对照（补便签）',
+      frames: s2Bulk.frames.map((f, idx) =>
+        idx === 0 ? { ...f, note: { title: '仅改便签', text: '不动任何画框内容' } } : f,
+      ),
+    });
+    const s2AfterNoteOnly = noteOnlyRes.board.sheets!.find(s => s.id === s2Created.sheet.id)!;
+    expect(s2AfterNoteOnly.updatedBy?.id).toBe(collaboratorActor.id);
+    expect(s2AfterNoteOnly.lastChangedFrameCodes).toBeUndefined();
+    expect(s2AfterNoteOnly.frames[0]!.updatedAt).toBe(frameUpdatedAtBeforeNoteEdit);
+    expect(s2AfterNoteOnly.frames[0]!.updatedBy?.kind).toBe('agent');
+
+    // Regression (Codex 5062811208): dcHtml bundle import stamps sheet & frame freshness provenance
+    await new Promise(resolve => setTimeout(resolve, 15));
+    const portableBundle = toPortableDcHtml({
+      ...noteOnlyRes.board,
+      id: 'BRD-EXT99',
+      frames: [
+        {
+          id: 'imp-1',
+          code: 'imp-01',
+          title: '导入画面',
+          file: 'imp-01.html',
+          x: 0,
+          y: 0,
+          width: 1440,
+          height: 900,
+          html: '<!doctype html><html><body><h1>Imported</h1></body></html>',
+        },
+      ],
+    });
+    const bundleImportRes = await svc.upsertFrame(projectId, agentActor, 'BRD-FRESH1', {
+      sheetId: s2Created.sheet.id,
+      activateSheet: false,
+      mode: 'append',
+      dcHtml: portableBundle,
+    });
+    const s2AfterBundle = bundleImportRes.board.sheets!.find(s => s.id === s2Created.sheet.id)!;
+    expect(s2AfterBundle.updatedBy?.kind).toBe('agent');
+    expect(s2AfterBundle.lastChangedFrameCodes).toContain('imp-01');
+    const impFrame = s2AfterBundle.frames.find(f => f.code === 'imp-01')!;
+    expect(impFrame.updatedBy?.kind).toBe('agent');
   });
 
   it('真实 Chromium E2E：独立草稿静默标题改名、后台 Agent 改其他稿纸实时提示与闭环消点、富稿纸浮层排序与「全部稿件」全景总览（含 680x900 / 375x812）', async () => {
@@ -396,6 +475,59 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       expect(await page.getByTestId('all-artifacts-linked-strip').textContent()).toContain('DSN-9662CF0F');
       expect(await page.getByTestId('all-artifacts-linked-strip').textContent()).toContain('对外只读分享');
       expect(await page.locator('[data-testid^="all-artifacts-card-"]').count()).toBe(6);
+
+      // Regression (Bugbot 5062812358): clicking "返回当前稿纸" closes overview instead of opening popover
+      expect(await page.getByTestId('board-sheet-switcher').textContent()).toContain('返回当前稿纸');
+      await page.getByTestId('board-sheet-switcher').click();
+      expect(await page.getByTestId('board-all-artifacts-view').count()).toBe(0);
+      expect(await page.getByTestId('board-sheet-popover').count()).toBe(0);
+
+      // Re-open overview for remaining checks
+      await page.getByTestId('board-all-artifacts-btn').click();
+      await page.getByTestId('board-all-artifacts-view').waitFor();
+
+      // Regression (Bugbot 5062812364): searching note text on default "全部画面" tab surfaces matching notes
+      await page.getByTestId('all-artifacts-search').fill('去掉左轨通高竖线');
+      await page.getByTestId('all-artifacts-search-notes-sec').waitFor();
+      expect(await page.getByTestId('all-artifacts-search-notes-sec').textContent()).toContain('首轮减法原则');
+      await page.getByTestId('all-artifacts-search').fill('');
+
+      // Regression (Bugbot 5062812379 + 5062812385): while overview hides current sheet-2, Agent updating sheet-2
+      // shows visible toast over overview AND keeps sheet-2 marked unseen instead of silently clearing it!
+      await new Promise(resolve => setTimeout(resolve, 25));
+      await svc.upsertFrame(projectId, agentActor, 'BRD-NAV99', {
+        sheetId: sheet2.sheet.id,
+        activateSheet: false,
+        code: '04-rel-hidden-agent',
+        title: '总览期间后台补画',
+        width: 1440,
+        height: 900,
+        html: '<!doctype html><html><body><h1>Hidden Active Update</h1></body></html>',
+      });
+      // Also simulate human collaborator updating sheet-3 -> badge must NOT claim "Agent 刚改" (Bugbot 5062812360)
+      await new Promise(resolve => setTimeout(resolve, 25));
+      const latestForCollab = await svc.get(projectId, collaboratorActor, 'BRD-NAV99');
+      await svc.upsertFrame(projectId, collaboratorActor, 'BRD-NAV99', {
+        sheetId: sheet3.sheet.id,
+        activateSheet: false,
+        expectedRevision: latestForCollab.revision,
+        code: '01-mob',
+        title: '移动端首屏（协作者更新）',
+        width: 375,
+        height: 812,
+        html: '<!doctype html><html><body><h1>Mobile Updated By Alice</h1></body></html>',
+      });
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+
+      await page.getByTestId('board-agent-update-toast').waitFor({ state: 'visible' });
+      expect(await page.getByTestId('board-sheet-unread-badge').textContent()).toContain('2 页有更新');
+      expect(
+        await page.getByTestId(`all-artifacts-fresh-badge-${sheet3.sheet.id}-01-mob`).textContent(),
+      ).toBe('刚更新');
+      expect(
+        await page.getByTestId(`all-artifacts-fresh-badge-${sheet2.sheet.id}-04-rel-hidden-agent`).textContent(),
+      ).toBe('Agent 刚改');
+      await page.getByTestId('agent-update-toast-dismiss').click();
 
       // Filter by Notes tab (cross-sheet notes)
       await page.getByTestId('all-artifacts-tab-notes').click();

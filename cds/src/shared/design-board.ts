@@ -5351,7 +5351,7 @@ export function buildBoardSheetSummaries(sheets: readonly DesignBoardSheet[]): D
       ...(sheet.updatedBy ? { updatedBy: { ...sheet.updatedBy } } : {}),
       ...(sheet.lastChangeSummary ? { lastChangeSummary: sheet.lastChangeSummary } : {}),
       ...(sheet.lastChangedFrameCodes?.length
-        ? { lastChangedFrameCodes: sheet.lastChangedFrameCodes.slice(0, 8) }
+        ? { lastChangedFrameCodes: [...sheet.lastChangedFrameCodes] }
         : {}),
       ...(hasPalette ? { previewPalette: palette } : {}),
     };
