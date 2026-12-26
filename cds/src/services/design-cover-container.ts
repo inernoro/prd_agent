@@ -32,12 +32,14 @@ async function findCachedDesignBrowserImage(shell: Shell, exactImage: string): P
     { timeout: 5000 },
   ).catch(() => undefined);
   if (!listed || listed.exitCode !== 0) return undefined;
-  const candidates = listed.stdout
+  const refs = listed.stdout
     .split(/\r?\n/)
     .map(line => line.trim())
-    .filter(ref => ref && ref !== exactImage && ref.startsWith(repo + ':') && !ref.endsWith(':<none>'));
-  return candidates.find(ref => /:sha-[0-9a-f]{40}$/.test(ref))
-    ?? candidates.find(ref => /:layers-[0-9a-f]{40}$/.test(ref));
+    .filter(ref => ref && ref.startsWith(repo + ':') && !ref.endsWith(':<none>'));
+  // Exact image is already cached locally — do not downgrade on transient non-image create errors.
+  if (refs.includes(exactImage)) return undefined;
+  return refs.find(ref => /:sha-[0-9a-f]{40}$/.test(ref))
+    ?? refs.find(ref => /:layers-[0-9a-f]{40}$/.test(ref));
 }
 
 async function runDesignBrowserContainer(
@@ -74,9 +76,16 @@ async function runDesignBrowserContainer(
       '--tmpfs /tmp:rw,noexec,nosuid,nodev,size=160m,mode=1777 --log-driver=none',
       '--name', name, shellQuoteArg(targetImage),
     ].join(' ');
-    let created = await shell.exec(buildCreateCommand(image, 'missing'), { timeout: 120_000 });
-    let id = created.stdout.trim();
-    if ((created.exitCode !== 0 || !/^[0-9a-f]{64}$/.test(id)) && options.fallbackCachedImage) {
+    let created: { stdout: string; stderr: string; exitCode: number } | undefined;
+    let createError: unknown;
+    try {
+      created = await shell.exec(buildCreateCommand(image, 'missing'), { timeout: 120_000 });
+    } catch (error) {
+      createError = error;
+    }
+    let id = created?.stdout.trim() ?? '';
+    const exactCreateFailed = createError !== undefined || !created || created.exitCode !== 0 || !/^[0-9a-f]{64}$/.test(id);
+    if (exactCreateFailed && options.fallbackCachedImage) {
       const cached = await findCachedDesignBrowserImage(shell, image);
       if (cached) {
         console.warn('[design-browser] exact image unavailable, falling back to cached image', {
@@ -84,10 +93,12 @@ async function runDesignBrowserContainer(
           cachedTag: cached.split(':').at(-1),
         });
         created = await shell.exec(buildCreateCommand(cached, 'never'), { timeout: 30_000 });
+        createError = undefined;
         id = created.stdout.trim();
       }
     }
-    if (created.exitCode !== 0 || !/^[0-9a-f]{64}$/.test(id)) return incomplete('container-create', created.exitCode);
+    if (createError !== undefined) throw createError;
+    if (!created || created.exitCode !== 0 || !/^[0-9a-f]{64}$/.test(id)) return incomplete('container-create', created?.exitCode);
     createdId = id;
     stage = 'run';
     const result = await shell.exec('docker start --attach --interactive ' + id, { timeout, stdin: JSON.stringify(input) + '\n' });
