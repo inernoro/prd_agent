@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 SOURCE_DOCS = [
     "doc/rule.acceptance.map-enterprise.md",
+    "doc/rule.acceptance.report-quality.md",
     "doc/rule.acceptance.ssot.md",
     "doc/guide.acceptance.daily-sop.md",
     "doc/guide.acceptance.report-evidence.md",
@@ -33,6 +34,7 @@ GENERIC_SKILLS = ["acceptance-test-design"]
 
 SNAPSHOTS = [
     "rule.acceptance.map-enterprise.md",
+    "rule.acceptance.report-quality.md",
     "rule.acceptance.ssot.md",
     "guide.acceptance.daily-sop.md",
     "guide.acceptance.report-evidence.md",
