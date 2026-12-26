@@ -403,6 +403,150 @@ public sealed class GatewayPocketAndFlatPoolTests
             poolRoute, statusCode: 400, errorBodyOrReason: "invalid parameter", allCandidatesExhausted: true));
     }
 
+    [Fact]
+    public async Task Raw语音请求HTTP200但返回非音频错误正文时_不误提交回血口袋恢复()
+    {
+        var call = 0;
+        var handler = new SequenceHttpHandler(_ =>
+        {
+            call++;
+            if (call == 1)
+            {
+                return JsonResponse(HttpStatusCode.OK, "{\"error\":\"tts frame broken\"}");
+            }
+            var audioResp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent([0x49, 0x44, 0x33, 0x04, 0x00, 0x00]),
+            };
+            audioResp.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/mpeg");
+            return audioResp;
+        });
+
+        ModelResolutionResult BuildSpeechTrial()
+        {
+            var r = BuildPocketResolution(pocketKeyFingerprint: "sk-p…et-1");
+            r.PocketIsRefillTrial = true;
+            return r;
+        }
+
+        var resolver = new PocketStubModelResolver(BuildSpeechTrial);
+        var gateway = new LlmGateway(
+            resolver,
+            new SingleHandlerHttpClientFactory(handler),
+            NullLogger<LlmGateway>.Instance,
+            configuration: new ConfigurationBuilder().Build());
+
+        var failedSpeech = await gateway.SendRawWithResolutionAsync(
+            new GatewayRawRequest
+            {
+                AppCallerCode = "prd-agent.speech::tts",
+                ModelType = "tts",
+                EndpointPath = "/v1/audio/speech",
+                ExpectBinaryResponse = true,
+                RequestBody = new System.Text.Json.Nodes.JsonObject { ["input"] = "你好" },
+            },
+            (await gateway.ResolveModelAsync("prd-agent.speech::tts", "tts")));
+
+        Assert.False(failedSpeech.Success);
+        Assert.Equal("TTS_RESPONSE_NOT_AUDIO", failedSpeech.ErrorCode);
+        Assert.Empty(resolver.RecoveredSlots);
+
+        var okSpeech = await gateway.SendRawWithResolutionAsync(
+            new GatewayRawRequest
+            {
+                AppCallerCode = "prd-agent.speech::tts",
+                ModelType = "tts",
+                EndpointPath = "/v1/audio/speech",
+                ExpectBinaryResponse = true,
+                RequestBody = new System.Text.Json.Nodes.JsonObject { ["input"] = "你好" },
+            },
+            (await gateway.ResolveModelAsync("prd-agent.speech::tts", "tts")));
+
+        Assert.True(okSpeech.Success);
+        Assert.Equal([1], resolver.RecoveredSlots);
+        Assert.Equal(["sk-p…et-1"], resolver.RecoveredFingerprints);
+    }
+
+    [Fact]
+    public async Task Raw请求多候选切换与全池耗尽_同步触发Bark上游切换与全池瘫痪通知()
+    {
+        var handler = new SequenceHttpHandler(req =>
+        {
+            var host = req.RequestUri?.Host ?? "";
+            return host == "api.openai.com"
+                ? JsonResponse(HttpStatusCode.TooManyRequests, "{\"error\":{\"type\":\"rate_limit_exceeded\",\"message\":\"RPM limit\"}}")
+                : JsonResponse(HttpStatusCode.Unauthorized, "{\"error\":{\"code\":\"invalid_api_key\",\"message\":\"bad key\"}}");
+        });
+
+        ModelResolutionResult BuildTwoCandidatePool()
+        {
+            var primary = new ModelResolutionResult
+            {
+                Success = true,
+                ResolutionType = "LogicalModel",
+                LogicalModelId = "lm-img",
+                LogicalModelPublicId = "default-generation",
+                OfferingId = "off-a",
+                OfferingTargetKind = "model",
+                ActualModel = "gpt-image-1",
+                ActualPlatformId = "plat-openai",
+                ActualPlatformName = "OpenAI",
+                ApiUrl = "https://api.openai.com",
+                ApiKey = "sk-a",
+                PlatformType = "openai",
+                Protocol = "openai",
+                RetryCandidates =
+                [
+                    new ModelResolutionResult
+                    {
+                        Success = true,
+                        ResolutionType = "LogicalModel",
+                        LogicalModelId = "lm-img",
+                        LogicalModelPublicId = "default-generation",
+                        OfferingId = "off-b",
+                        OfferingTargetKind = "model",
+                        ActualModel = "flux-pro",
+                        ActualPlatformId = "plat-backup",
+                        ActualPlatformName = "BackupCloud",
+                        ApiUrl = "https://api.backup.example.com",
+                        ApiKey = "sk-b",
+                        PlatformType = "openai",
+                        Protocol = "openai",
+                    }
+                ]
+            };
+            return primary;
+        }
+
+        var resolver = new PocketStubModelResolver(BuildTwoCandidatePool);
+        var gateway = new LlmGateway(
+            resolver,
+            new SingleHandlerHttpClientFactory(handler),
+            NullLogger<LlmGateway>.Instance,
+            configuration: new ConfigurationBuilder().Build());
+        var barkEvents = new List<(string Kind, string Target, int Status)>();
+        gateway.BarkEventObserverForTest = (kind, target, status) => barkEvents.Add((kind, target, status));
+
+        var preResolved = await gateway.ResolveModelAsync("prd-agent.image::generation", "generation");
+        var rawResp = await gateway.SendRawWithResolutionAsync(
+            new GatewayRawRequest
+            {
+                AppCallerCode = "prd-agent.image::generation",
+                ModelType = "generation",
+                EndpointPath = "/v1/images/generations",
+                RequestBody = new System.Text.Json.Nodes.JsonObject { ["prompt"] = "mountain" },
+            },
+            preResolved);
+
+        Assert.False(rawResp.Success);
+        Assert.Equal(
+            [
+                ("upstream_failover", "OpenAI->BackupCloud", 429),
+                ("all_unavailable", "default-generation", 401),
+            ],
+            barkEvents);
+    }
+
     private static ModelResolutionResult BuildPocketResolution(bool isRefillTrialOnSlot2 = false, string? pocketKeyFingerprint = null) => new()
     {
         Success = true,

@@ -3181,12 +3181,6 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                         response.Headers.ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase),
                         request.Context?.ProviderTaskId, request.ModelType == ModelTypes.VideoGen);
                 }
-
-                if (response.IsSuccessStatusCode)
-                {
-                    await CommitPocketRefillTrialIfNeededAsync(resolution, request.Context?.TenantId, ct);
-                    await _modelResolver.RecordOfferingLatencyAsync(resolution.OfferingId, submitDurationMs, ct);
-                }
             }
 
             await RunRawPocketFailoverAndCommitAsync();
@@ -3196,6 +3190,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     submitDurationMs, responseBody!);
             ExcludeRateLimitedProvider(retryResolutions, 0, (int)response.StatusCode);
 
+            var lastCandidateIndex = 0;
             for (var attemptIndex = 1;
                  !response.IsSuccessStatusCode
                  && !ct.IsCancellationRequested
@@ -3204,6 +3199,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                      : ShouldRetryRawProviderResponse((int)response.StatusCode, responseBody, request));
                  attemptIndex++)
             {
+                lastCandidateIndex = attemptIndex;
                 if (HasTrackedHealthRoute(resolution))
                 {
                     await RecordRawProviderFailureAsync(
@@ -3215,6 +3211,12 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 }
 
                 var nextResolution = retryResolutions[attemptIndex];
+                NotifyUpstreamFailoverViaBark(
+                    request.Context?.TenantId,
+                    resolution,
+                    nextResolution,
+                    (int)response.StatusCode,
+                    logId);
                 _logger.LogWarning(
                     "[LlmGateway.SendRaw] 原始请求失败，切换下一个 Provider candidate: status={StatusCode}, model={Model}, nextModel={NextModel}",
                     (int)response.StatusCode,
@@ -3243,6 +3245,17 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
                     var dur = (long)(DateTime.UtcNow - startedAt).TotalMilliseconds;
                     await FinishRawLogAsync(logId, buildStatusCode, buildMessage, dur, resolution, request, gatewayTransport, ct, rawProviderAttempts);
+                    if (!ct.IsCancellationRequested)
+                    {
+                        NotifyPoolAllUnavailableViaBarkIfApplicable(
+                            request.Context?.TenantId,
+                            resolution,
+                            request.AppCallerCode,
+                            buildStatusCode,
+                            buildMessage,
+                            logId,
+                            allCandidatesExhausted: true);
+                    }
                     return new GatewayRawResponse
                     {
                         Success = false,
@@ -3272,6 +3285,17 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                         continue;
                     }
                     await FinishRawLogAsync(logId, 429, message, dur, resolution, request, gatewayTransport, ct, rawProviderAttempts);
+                    if (!ct.IsCancellationRequested)
+                    {
+                        NotifyPoolAllUnavailableViaBarkIfApplicable(
+                            request.Context?.TenantId,
+                            resolution,
+                            request.AppCallerCode,
+                            429,
+                            message,
+                            logId,
+                            allCandidatesExhausted: true);
+                    }
                     return GatewayRawResponse.Fail(retryConcurrency.ErrorCode, message, 429);
                 }
                 providerLease = retryConcurrency.Lease;
@@ -3386,6 +3410,17 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     if (billing != null)
                         await GatewayQuotaAlertPolicy.NotifyIfNeededAsync(_failoverNotifier, billing.Code, billing.UserMessage,
                             resolution.ActualPlatformName ?? resolution.ActualPlatformId, resolution.ActualModel, _logger);
+                    if (!ct.IsCancellationRequested)
+                    {
+                        NotifyPoolAllUnavailableViaBarkIfApplicable(
+                            request.Context?.TenantId,
+                            resolution,
+                            request.AppCallerCode,
+                            response.IsSuccessStatusCode ? 502 : (int)response.StatusCode,
+                            submitError ?? responseBody,
+                            logId,
+                            allCandidatesExhausted: lastCandidateIndex >= retryResolutions.Count - 1);
+                    }
                     return new GatewayRawResponse
                     {
                         Success = false, StatusCode = (int)response.StatusCode,
@@ -3518,6 +3553,17 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                             if (billing != null)
                                 await GatewayQuotaAlertPolicy.NotifyIfNeededAsync(_failoverNotifier, billing.Code, billing.UserMessage,
                                     resolution.ActualPlatformName ?? resolution.ActualPlatformId, resolution.ActualModel, _logger);
+                            if (!ct.IsCancellationRequested)
+                            {
+                                NotifyPoolAllUnavailableViaBarkIfApplicable(
+                                    request.Context?.TenantId,
+                                    resolution,
+                                    request.AppCallerCode,
+                                    queryResp.IsSuccessStatusCode ? 502 : (int)queryResp.StatusCode,
+                                    queryError ?? responseBody,
+                                    logId,
+                                    allCandidatesExhausted: lastCandidateIndex >= retryResolutions.Count - 1);
+                            }
                             return new GatewayRawResponse
                             {
                                 Success = false, StatusCode = (int)queryResp.StatusCode,
@@ -3561,6 +3607,17 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                             error: "轮询超时",
                             reason: $"exchange async poll timeout after {pollAttempt} attempts");
                         await FinishRawLogAsync(logId, 408, "轮询超时", dur, resolution, request, gatewayTransport, ct, rawProviderAttempts);
+                        if (!ct.IsCancellationRequested)
+                        {
+                            NotifyPoolAllUnavailableViaBarkIfApplicable(
+                                request.Context?.TenantId,
+                                resolution,
+                                request.AppCallerCode,
+                                408,
+                                "轮询超时",
+                                logId,
+                                allCandidatesExhausted: lastCandidateIndex >= retryResolutions.Count - 1);
+                        }
                         return GatewayRawResponse.Fail("EXCHANGE_ASYNC_TIMEOUT",
                             $"异步任务超时，已轮询 {pollAttempt} 次 ({pollAttempt * asyncTransformer.PollIntervalMs / 1000}秒)", 408);
                     }
@@ -3578,6 +3635,17 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 await FinishRawLogAsync(logId, (int)response.StatusCode, audit, durationMs,
                     resolution, request, gatewayTransport, ct, rawProviderAttempts,
                     LlmCostEvidence.BuildSafeResponseHeaders(response, contentType), failureCode: code);
+                if (!ct.IsCancellationRequested)
+                {
+                    NotifyPoolAllUnavailableViaBarkIfApplicable(
+                        request.Context?.TenantId,
+                        resolution,
+                        request.AppCallerCode,
+                        response.IsSuccessStatusCode ? 502 : (int)response.StatusCode,
+                        audit,
+                        logId,
+                        allCandidatesExhausted: lastCandidateIndex >= retryResolutions.Count - 1);
+                }
                 return new GatewayRawResponse
                 {
                     Success = false,
@@ -3706,6 +3774,17 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             if (!response.IsSuccessStatusCode)
             {
                 var errorMsg = TryExtractErrorMessage(responseBody!) ?? $"HTTP {(int)response.StatusCode}";
+                if (!ct.IsCancellationRequested)
+                {
+                    NotifyPoolAllUnavailableViaBarkIfApplicable(
+                        request.Context?.TenantId,
+                        resolution,
+                        request.AppCallerCode,
+                        (int)response.StatusCode,
+                        errorMsg,
+                        logId,
+                        allCandidatesExhausted: lastCandidateIndex >= retryResolutions.Count - 1);
+                }
                 var (rawCode, rawMsg) = IsBillingFailure((int)response.StatusCode, responseBody)
                     ? await HandleBillingFailureAsync(
                         resolution.ActualPlatformName ?? resolution.ActualPlatformId,
@@ -3729,6 +3808,9 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 };
             }
 
+            // 全部媒体/协议/异步轮询校验均通过后，再正式提交口袋充值回血恢复与耗时观测
+            await CommitPocketRefillTrialIfNeededAsync(resolution, request.Context?.TenantId, ct);
+            await _modelResolver.RecordOfferingLatencyAsync(resolution.OfferingId, submitDurationMs, ct);
             await TryBindSubmittedAsyncTaskPocketAsync(resolution, request, finalResponseBody);
             gatewayResolution = resolution.ToGatewayResolution(billingAlerts);
 

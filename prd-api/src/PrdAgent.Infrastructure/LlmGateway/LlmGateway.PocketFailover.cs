@@ -6,6 +6,8 @@ namespace PrdAgent.Infrastructure.LlmGateway;
 
 public partial class LlmGateway
 {
+    public Action<string, string, int>? BarkEventObserverForTest { get; set; }
+
     private GatewayBarkAlertService? ResolveBarkAlerts()
     {
         if (_barkAlerts is not null) return _barkAlerts;
@@ -169,6 +171,7 @@ public partial class LlmGateway
     {
         var fromName = current.ActualPlatformName ?? current.ActualPlatformId ?? current.ActualModel ?? "当前上游";
         var toName = next.ActualPlatformName ?? next.ActualPlatformId ?? next.ActualModel ?? "备用上游";
+        BarkEventObserverForTest?.Invoke("upstream_failover", $"{fromName}->{toName}", statusCode);
         ResolveBarkAlerts()?.QueueUpstreamFailoverAlert(
             EffectiveTenantId(requestTenantId),
             current.LogicalModelPublicId ?? current.ModelGroupCode ?? current.ModelGroupName,
@@ -206,6 +209,8 @@ public partial class LlmGateway
         if (!ShouldEmitPoolAllUnavailableBarkAlert(lastResolution, statusCode, errorBodyOrReason, allCandidatesExhausted))
             return;
 
+        var targetPool = lastResolution.LogicalModelPublicId ?? lastResolution.ModelGroupName ?? lastResolution.ModelGroupId ?? "";
+        BarkEventObserverForTest?.Invoke("all_unavailable", targetPool, statusCode);
         ResolveBarkAlerts()?.QueuePoolAllUnavailableAlert(
             EffectiveTenantId(requestTenantId),
             lastResolution.LogicalModelPublicId ?? lastResolution.ModelGroupName ?? lastResolution.ModelGroupId,
