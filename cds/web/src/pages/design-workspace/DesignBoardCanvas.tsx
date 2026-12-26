@@ -655,6 +655,14 @@ const MemoBoardFrameIframe = memo(
   },
 );
 
+function isMobileBoardViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia('(max-width: 767px)').matches;
+  }
+  return window.innerWidth < 768;
+}
+
 export function DesignBoardCanvas({
   projectId,
   boards,
@@ -782,21 +790,14 @@ export function DesignBoardCanvas({
   const presentSpotlightRef = useRef<HTMLDivElement>(null);
   const activePresentTabRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const readIsMobileViewport = () => {
-    if (typeof window === 'undefined') return false;
-    if (typeof window.matchMedia === 'function') {
-      return window.matchMedia('(max-width: 767px)').matches;
-    }
-    return window.innerWidth < 768;
-  };
-  const [isMobile, setIsMobile] = useState(readIsMobileViewport);
+  const [isMobile, setIsMobile] = useState(isMobileBoardViewport);
   const [mobileStageWidth, setMobileStageWidth] = useState<number>(() =>
     typeof window !== 'undefined'
       ? Math.max(180, Math.floor((document.documentElement?.clientWidth || window.innerWidth) - 28))
       : 347,
   );
   useEffect(() => {
-    const syncMobile = () => setIsMobile(readIsMobileViewport());
+    const syncMobile = () => setIsMobile(isMobileBoardViewport());
     syncMobile();
     const mq =
       typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 767px)') : null;
@@ -1717,7 +1718,7 @@ export function DesignBoardCanvas({
     ) => {
       const el = stageRef.current;
       const includeNotes = notesVisibleRef.current && (notes?.length ?? 0) > 0;
-      if (!el || (!frames.length && !includeNotes) || window.innerWidth < 768) return;
+      if (!el || (!frames.length && !includeNotes) || isMobileBoardViewport()) return;
       // 使用未受 RouteMotion 卡片展开缩放影响的本地布局宽高，防止首帧 getBoundingClientRect 被缩窄导致多列偏右
       const stageW = el.clientWidth || el.getBoundingClientRect().width;
       const stageH = el.clientHeight || el.getBoundingClientRect().height;
@@ -1771,7 +1772,7 @@ export function DesignBoardCanvas({
     ) => {
       const el = stageRef.current;
       const includeNotes = notesVisibleRef.current && (notes?.length ?? 0) > 0;
-      if (!el || (!frames.length && !includeNotes) || window.innerWidth < 768) return;
+      if (!el || (!frames.length && !includeNotes) || isMobileBoardViewport()) return;
       if (!frames.length) {
         fitAllFrames(frames, notes, immediate);
         return;
@@ -1839,7 +1840,7 @@ export function DesignBoardCanvas({
       const target = board.frames.find(f => f.id === frameId);
       if (!target) return;
       setSelectedFrameId(frameId);
-      if (!el || window.innerWidth < 768) return;
+      if (!el || isMobileBoardViewport()) return;
       const stageW = el.clientWidth || el.getBoundingClientRect().width;
       const stageH = el.clientHeight || el.getBoundingClientRect().height;
       const linkedNote = notesVisibleRef.current
@@ -2016,7 +2017,7 @@ export function DesignBoardCanvas({
     };
 
     const preventNativeDragOrSelect = (event: Event) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('input, textarea, [contenteditable="true"]')) return;
       event.preventDefault();
@@ -2048,7 +2049,7 @@ export function DesignBoardCanvas({
     };
 
     const onDown = (event: PointerEvent) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       if (dragStateRef.current) return;
       // On macOS, Control + Left Click opens native contextmenu without reliable pointerup.
       if (
@@ -2419,7 +2420,7 @@ export function DesignBoardCanvas({
     let safariCooldownUntil = 0;
 
     const onSafariGestureStart = (rawEvent: Event) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       const event = rawEvent as WebKitGestureEvent;
       event.preventDefault();
       stopCameraAnim();
@@ -2429,7 +2430,7 @@ export function DesignBoardCanvas({
     };
 
     const onSafariGestureChange = (rawEvent: Event) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       const event = rawEvent as WebKitGestureEvent;
       event.preventDefault();
       if (!safariPinchActive) return;
@@ -2450,7 +2451,7 @@ export function DesignBoardCanvas({
     };
 
     const onSafariGestureEnd = (rawEvent: Event) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       rawEvent.preventDefault();
       safariPinchActive = false;
       safariLastScale = 1;
@@ -2465,7 +2466,7 @@ export function DesignBoardCanvas({
     };
 
     const onWheel = (event: WheelEvent) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       event.preventDefault();
       const now = performance.now();
       const isPinchOrMod = event.ctrlKey || event.metaKey;
@@ -2511,7 +2512,7 @@ export function DesignBoardCanvas({
 
     const rootEl = boardRootRef.current;
     const onRootHorizontalOverscrollGuard = (event: WheelEvent) => {
-      if (window.innerWidth < 768 || event.defaultPrevented) return;
+      if (isMobileBoardViewport() || event.defaultPrevented) return;
       if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) || Math.abs(event.deltaX) === 0) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('[role="dialog"]')) return;
@@ -5838,76 +5839,71 @@ export function DesignBoardCanvas({
                   </div>
                 </header>
 
-                {isMobile ? (
+                <div
+                  className={`db-frame-viewport${isMobile ? ' db-frame-viewport--mobile-scaled' : ''}`}
+                  data-mobile-scale={isMobile ? mobileScale.toFixed(4) : undefined}
+                  data-mobile-scrollable={mobileNeedsScroll ? 'true' : undefined}
+                  style={{
+                    width: `${isMobile ? mobileViewportW : frame.width}px`,
+                    height: `${isMobile ? mobileViewportH : frame.height}px`,
+                    borderRadius: frameRadius,
+                  }}
+                >
                   <div
-                    className="db-frame-viewport db-frame-viewport--mobile-scaled"
-                    data-mobile-scale={mobileScale.toFixed(4)}
-                    data-mobile-scrollable={mobileNeedsScroll ? 'true' : undefined}
-                    style={{
-                      width: `${mobileViewportW}px`,
-                      height: `${mobileViewportH}px`,
-                      borderRadius: frameRadius,
-                    }}
+                    className={isMobile ? 'db-frame-mobile-scale-box' : 'db-frame-desktop-fill'}
+                    style={
+                      isMobile
+                        ? {
+                            width: `${mobileScaledW}px`,
+                            height: `${mobileScaledH}px`,
+                          }
+                        : undefined
+                    }
                   >
                     <div
-                      className="db-frame-mobile-scale-box"
-                      style={{
-                        width: `${mobileScaledW}px`,
-                        height: `${mobileScaledH}px`,
-                      }}
+                      className={isMobile ? 'db-frame-mobile-scale-inner' : 'db-frame-desktop-fill'}
+                      style={
+                        isMobile
+                          ? {
+                              width: `${frameW}px`,
+                              height: `${frameH}px`,
+                              transform: mobileIsScaled ? `scale(${mobileScale})` : undefined,
+                            }
+                          : undefined
+                      }
                     >
-                      <div
-                        className="db-frame-mobile-scale-inner"
-                        style={{
-                          width: `${frameW}px`,
-                          height: `${frameH}px`,
-                          transform: mobileIsScaled ? `scale(${mobileScale})` : undefined,
-                        }}
-                      >
-                        <MemoBoardFrameIframe frame={frame} interactive={isFrameViewportInteractive} />
-                      </div>
+                      <MemoBoardFrameIframe frame={frame} interactive={isFrameViewportInteractive} />
                     </div>
                   </div>
-                ) : (
-                  <div
-                    className="db-frame-viewport"
-                    style={{
-                      width: `${frame.width}px`,
-                      height: `${frame.height}px`,
-                      borderRadius: frameRadius,
-                    }}
-                  >
-                    <MemoBoardFrameIframe frame={frame} interactive={isThisFrameInteractive} />
-                    {!isThisFrameInteractive && (
-                      <div
-                        className="db-frame-hit-shield"
-                        data-frame-shield={frame.id}
-                        onDoubleClick={event => {
-                          event.stopPropagation();
-                          setSelectedFrameId(frame.id);
-                          setInteractiveFrameId(frame.id);
-                          announce(
-                            `已开启「${frame.code}」帧内交互模式，可直接点击画面内部按钮（按 Esc 返回画布平移）`,
-                          );
-                        }}
-                        title="拖拽或滚轮可自由平移缩放画布；双击进入画面内部点击交互"
-                      />
-                    )}
-                    {!embedMode && canWrite && (
-                      <span
-                        className="db-frame-resizer"
-                        data-frame-resize={frame.id}
-                        data-testid={`frame-resizer-${frame.code}`}
-                        title="拖拽自由无级调整画框宽高"
-                        aria-hidden="true"
-                      >
-                        <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-                          <path d="M9 2L2 9M9 6L6 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                        </svg>
-                      </span>
-                    )}
-                  </div>
-                )}
+                  {!isMobile && !isThisFrameInteractive && (
+                    <div
+                      className="db-frame-hit-shield"
+                      data-frame-shield={frame.id}
+                      onDoubleClick={event => {
+                        event.stopPropagation();
+                        setSelectedFrameId(frame.id);
+                        setInteractiveFrameId(frame.id);
+                        announce(
+                          `已开启「${frame.code}」帧内交互模式，可直接点击画面内部按钮（按 Esc 返回画布平移）`,
+                        );
+                      }}
+                      title="拖拽或滚轮可自由平移缩放画布；双击进入画面内部点击交互"
+                    />
+                  )}
+                  {!isMobile && !embedMode && canWrite && (
+                    <span
+                      className="db-frame-resizer"
+                      data-frame-resize={frame.id}
+                      data-testid={`frame-resizer-${frame.code}`}
+                      title="拖拽自由无级调整画框宽高"
+                      aria-hidden="true"
+                    >
+                      <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                        <path d="M9 2L2 9M9 6L6 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                      </svg>
+                    </span>
+                  )}
+                </div>
 
                 {/* Frame-Level Voting, 1-Line Review Comment & Winner -> Formal Requirement Bar */}
                 {!embedMode && (

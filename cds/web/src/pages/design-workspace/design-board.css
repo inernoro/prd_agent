@@ -2569,6 +2569,11 @@ main.cds-main {
   white-space: nowrap;
 }
 
+.db-frame-desktop-fill {
+  width: 100%;
+  height: 100%;
+}
+
 .db-frame-viewport--mobile-scaled {
   margin-inline: auto;
   overflow: hidden;

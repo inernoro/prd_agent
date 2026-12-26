@@ -576,9 +576,20 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
       expect(visibleAfterExtremePan).toBeGreaterThan(0);
 
       // 6. Folded narrow desktop window (680x900) & mobile phone (375x812) proportional scaling + unfold recovery
+      // Tag 5a's iframe DOM node before crossing the 768px breakpoint to verify React preserves the exact iframe instance!
+      await page.evaluate(() => {
+        const el = document.querySelector<HTMLIFrameElement>('[data-testid="board-frame-5a"] iframe.db-frame-iframe');
+        if (el) el.dataset.preservedInstance = 'yes';
+      });
       await page.setViewportSize({ width: 680, height: 900 });
       await page.getByTestId('board-mobile-topbar').waitFor();
       await page.waitForTimeout(160);
+      const preservedOnFold = await page.evaluate(
+        () =>
+          document.querySelector<HTMLIFrameElement>('[data-testid="board-frame-5a"] iframe.db-frame-iframe')
+            ?.dataset.preservedInstance,
+      );
+      expect(preservedOnFold).toBe('yes');
 
       const foldedAudit = await page.evaluate(() => {
         const bar = document.querySelector<HTMLElement>('[data-testid="board-mobile-topbar"]')!;
@@ -711,12 +722,22 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
       expect(phoneAudit.f5pVpW).toBeLessThanOrEqual(355);
       expect(Math.abs(phoneAudit.f5pRatio - 1440 / 2560)).toBeLessThan(0.025);
 
-      // 6d. Unfolding back to desktop (1440x900) seamlessly restores 2D studio canvas with visible frames
+      // 6d. Unfolding back to desktop (1440x900) seamlessly restores 2D studio canvas with visible frames and preserves iframe instance
+      await page.evaluate(() => {
+        const el = document.querySelector<HTMLIFrameElement>('[data-testid="board-frame-5a"] iframe.db-frame-iframe');
+        if (el) el.dataset.preservedUnfold = 'yes';
+      });
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.getByTestId('board-canvas-topbar').waitFor();
       await page.waitForTimeout(160);
       const desktopAfterUnfold = await countFramesInViewport();
       expect(desktopAfterUnfold).toBeGreaterThan(0);
+      const preservedOnUnfold = await page.evaluate(
+        () =>
+          document.querySelector<HTMLIFrameElement>('[data-testid="board-frame-5a"] iframe.db-frame-iframe')
+            ?.dataset.preservedUnfold,
+      );
+      expect(preservedOnUnfold).toBe('yes');
 
       expect(pageErrors).toEqual([]);
 
