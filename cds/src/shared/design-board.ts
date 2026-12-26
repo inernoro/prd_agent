@@ -19,6 +19,12 @@ export type DesignBoardTemplateKind =
   | 'cds-table'
   | 'cds-lanes';
 
+export interface DesignBoardActorBrief {
+  id: string;
+  label: string;
+  kind?: 'human' | 'agent';
+}
+
 export interface DesignBoardFrameVote {
   actorId: string;
   label: string;
@@ -79,6 +85,9 @@ export interface DesignBoardFrame {
   votes?: DesignBoardFrameVote[];
   /** 画框级一句话评审简评 */
   comments?: DesignBoardFrameComment[];
+  /** 单帧最近内容更新时间戳与更新人（用于跨稿纸与画布内标出刚改过的画面） */
+  updatedAt?: string;
+  updatedBy?: DesignBoardActorBrief;
 }
 
 export type DesignBoardNoteColor = 'neutral' | 'violet' | 'amber' | 'emerald';
@@ -185,6 +194,10 @@ export interface DesignBoardSheetSummary {
   noteCount?: number;
   winnerFrameId?: string;
   updatedAt: string;
+  updatedBy?: DesignBoardActorBrief;
+  lastChangeSummary?: string;
+  lastChangedFrameCodes?: string[];
+  previewPalette?: Array<{ bg?: string; accent?: string; dark?: boolean }>;
 }
 
 export interface DesignBoardSheet {
@@ -193,6 +206,9 @@ export interface DesignBoardSheet {
   order: number;
   createdAt: string;
   updatedAt: string;
+  updatedBy?: DesignBoardActorBrief;
+  lastChangeSummary?: string;
+  lastChangedFrameCodes?: string[];
   defaultLayout: DesignBoardLayoutMode;
   deviceHint: string;
   winnerFrameId?: string;
@@ -5317,15 +5333,29 @@ export function ensureBoardSheets(
 }
 
 export function buildBoardSheetSummaries(sheets: readonly DesignBoardSheet[]): DesignBoardSheetSummary[] {
-  return sheets.map((sheet, idx) => ({
-    id: sheet.id,
-    title: cleanBoardSheetTitle(sheet.title, idx),
-    order: idx + 1,
-    frameCount: sheet.frames.length,
-    ...(sheet.notes?.length ? { noteCount: sheet.notes.length } : {}),
-    ...(sheet.winnerFrameId ? { winnerFrameId: sheet.winnerFrameId } : {}),
-    updatedAt: sheet.updatedAt,
-  }));
+  return sheets.map((sheet, idx) => {
+    const palette = sheet.frames.slice(0, 4).map(f => ({
+      ...(f.previewMeta?.bg ? { bg: f.previewMeta.bg } : {}),
+      ...(f.previewMeta?.accent ? { accent: f.previewMeta.accent } : {}),
+      ...(f.previewMeta?.dark ? { dark: true } : {}),
+    }));
+    const hasPalette = palette.some(p => p.bg || p.accent || p.dark);
+    return {
+      id: sheet.id,
+      title: cleanBoardSheetTitle(sheet.title, idx),
+      order: idx + 1,
+      frameCount: sheet.frames.length,
+      ...(sheet.notes?.length ? { noteCount: sheet.notes.length } : {}),
+      ...(sheet.winnerFrameId ? { winnerFrameId: sheet.winnerFrameId } : {}),
+      updatedAt: sheet.updatedAt,
+      ...(sheet.updatedBy ? { updatedBy: { ...sheet.updatedBy } } : {}),
+      ...(sheet.lastChangeSummary ? { lastChangeSummary: sheet.lastChangeSummary } : {}),
+      ...(sheet.lastChangedFrameCodes?.length
+        ? { lastChangedFrameCodes: sheet.lastChangedFrameCodes.slice(0, 8) }
+        : {}),
+      ...(hasPalette ? { previewPalette: palette } : {}),
+    };
+  });
 }
 
 export function materializeBoardWithSheets(

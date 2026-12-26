@@ -1232,7 +1232,10 @@ export function DesignWorkspacePage() {
     if (demo || !effectiveBoardProject || !activeBoard || isIsolatedOfflineCapture()) return undefined;
     const targetProject = effectiveBoardProject;
     const activeKey = boardStateKey(targetProject, activeBoard.id);
-    const timer = window.setInterval(() => {
+    const pollOnce = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
       if (
         boardSaveTimersRef.current[activeKey] ||
         boardSaveInFlightRef.current[activeKey] ||
@@ -1261,8 +1264,16 @@ export function DesignWorkspacePage() {
           }
         })
         .catch(() => {});
-    }, 6000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(pollOnce, 6000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') pollOnce();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [demo, activeBoard?.id, activeBoard?.revision, activeBoard?.updatedAt, effectiveBoardProject]);
   useExperienceReady('design', `${params.get('project') ?? ''}:${draftId ?? (boardId || 'workspace')}`,
     Boolean(workspace || activeBoardReady) && !boardDeepLinkLoading && panels.ready, panels.failed);
@@ -2522,6 +2533,28 @@ export function DesignWorkspacePage() {
       );
     }
 
+    const linkedDesignIds = new Set<string>([
+      ...(activeBoard.referencedByDesignIds ?? []),
+      ...(activeBoard.referencedByDesignId ? [activeBoard.referencedByDesignId] : []),
+    ]);
+    const linkedDesigns = (workspace?.designs ?? [])
+      .filter(d => linkedDesignIds.has(d.id))
+      .map(d => {
+        const latest = latestDesign(d);
+        return {
+          id: d.id,
+          title: latest.title || d.designKey || d.id,
+          status: statusNames[designStatus(d)] ?? designStatus(d),
+          version: latest.version,
+        };
+      });
+    const matchedReq = activeBoard.promotedDesignKey
+      ? workspace?.requirements?.find(r => r.designKey === activeBoard.promotedDesignKey)
+      : undefined;
+    const linkedRequirement = matchedReq
+      ? { designKey: matchedReq.designKey, title: matchedReq.title || matchedReq.designKey }
+      : undefined;
+
     const studioNode = (
       <main
         className="cds-main db-studio-shell"
@@ -2537,6 +2570,8 @@ export function DesignWorkspacePage() {
           activeBoard={activeBoard}
           frameworks={workspace?.frameworks}
           teams={workspace?.libraryOrganization?.teams}
+          linkedDesigns={linkedDesigns}
+          linkedRequirement={linkedRequirement}
           initialFrameCode={params.get('frame') ?? undefined}
           initialNoteId={params.get('note') ?? undefined}
           initialMinimapOpen={params.get('minimap') === '1'}
