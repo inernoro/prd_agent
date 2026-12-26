@@ -205,9 +205,36 @@ def slugify(s):
     return s[:40] or "report"
 
 
-def build_meta(report_id, now, reviewer, a, preview, design_ctx=None):
+QUALITY_GATE_VERSION = "vr-1.0"
+_SKILL_VERSION_CACHE = None
+
+
+def get_skill_version(skill_md_path=None):
+    """单一事实源：从同级 SKILL.md frontmatter 读取当前视觉验收技能版本（X.Y.Z）。"""
+    global _SKILL_VERSION_CACHE
+    if skill_md_path is None and _SKILL_VERSION_CACHE is not None:
+        return _SKILL_VERSION_CACHE
+    path = Path(skill_md_path) if skill_md_path is not None else (Path(__file__).resolve().parent.parent / "SKILL.md")
+    version = "0.0.0-unknown"
+    try:
+        text = path.read_text(encoding="utf-8")
+        fm = re.match(r"^---\r?\n(.*?)\r?\n---", text, re.S)
+        if fm:
+            vm = re.search(r'(?m)^\s*version:\s*["\']?(\d+\.\d+\.\d+)["\']?\s*$', fm.group(1))
+            if vm:
+                version = vm.group(1)
+    except OSError:
+        pass
+    if skill_md_path is None:
+        _SKILL_VERSION_CACHE = version
+    return version
+
+
+def build_meta(report_id, now, reviewer, a, preview, design_ctx=None, skill_version=None, quality_gate_mode="enforced"):
     generated_at = now.isoformat(timespec="seconds")
     report_version = (getattr(a, "report_version", "") or "v0.9").strip()
+    resolved_skill_version = (skill_version or get_skill_version()).strip()
+    resolved_gate_mode = (quality_gate_mode or "enforced").strip()
     task_id = ((design_ctx or {}).get("taskId") or getattr(a, "task_id", "") or "").strip()
     design_id = ((design_ctx or {}).get("designId") or getattr(a, "design", "") or "").strip()
     extra = ""
@@ -223,6 +250,8 @@ def build_meta(report_id, now, reviewer, a, preview, design_ctx=None):
         f"report_kind: {getattr(a, 'report_kind', '')}\n"
         f"report_date: {getattr(a, 'report_date', '')}\n"
         f"report_version: {report_version}\n"
+        f"skill_version: {resolved_skill_version}\n"
+        f"quality_gate: {QUALITY_GATE_VERSION}:{resolved_gate_mode}\n"
         f"target_ref: {a.target}\npreview_url: {preview}\n"
         f"branch: {a.branch}\ncommit: {a.commit}\n"
         f"{extra}-->\n"
@@ -2745,6 +2774,7 @@ img{max-width:100%;height:auto;display:block}
 .empty-note{max-width:none;color:var(--fail)}
 .colophon{margin-top:auto;padding:20px 0 32px;color:var(--ink-3);font-size:12px}
 .edition-version{margin-left:6px;font-size:12px;font-weight:400;color:var(--ink-3)}
+.skill-version{margin-left:8px;padding:1px 6px;border-radius:4px;background:var(--soft);font-size:11px;font-weight:500;color:var(--ink-3)}
 .to-top{position:fixed;right:24px;bottom:20px;z-index:20;display:none;background:var(--surface);box-shadow:var(--shade)}
 .to-top.is-on{display:block}
 /* 看结论：只留结论、操作入口、问题和大图 */
@@ -2965,6 +2995,8 @@ def build_interactive_html(
     video_fallback_note="",
     video_scene_switches=None,
     video_subtitles=None,
+    skill_version=None,
+    quality_gate_mode="enforced",
 ):
     """交互式验收 HTML（模板契约 interactive-html-v2 不变，首屏是结论加一张大图）。
 
@@ -2976,6 +3008,16 @@ def build_interactive_html(
     report_version = (report_version or "v0.9").strip()
     if not re.fullmatch(r"v\d+\.\d+", report_version):
         raise RuntimeError(f"报告版本号格式非法：{report_version!r}，应为 v<主版本>.<次版本>")
+    resolved_skill_version = (skill_version or get_skill_version()).strip()
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[a-z0-9.]+)?", resolved_skill_version):
+        raise RuntimeError(f"技能模板版本号格式非法：{resolved_skill_version!r}，应为 X.Y.Z")
+    resolved_gate_mode = (quality_gate_mode or "enforced").strip()
+    resolved_gate_stamp = f"{QUALITY_GATE_VERSION}:{resolved_gate_mode}"
+    generator_meta = {
+        "skillVersion": resolved_skill_version,
+        "qualityGate": QUALITY_GATE_VERSION,
+        "gateMode": resolved_gate_mode,
+    }
     manifest_errors = _manifest_figure_errors(manifest)
     if manifest_errors:
         raise RuntimeError("交互报告证据关系门禁未通过：\n- " + "\n- ".join(manifest_errors))
@@ -3763,17 +3805,22 @@ def build_interactive_html(
         evidence_caption_fn=_evidence_caption,
         ssot=report_ssot,
         row_gap_count=row_gap_count,
+        generator_meta=generator_meta,
     )
     dossier_open_attr = "" if design_ledger_html else " open"
     ledger_css = _ledger_view.DESIGN_LEDGER_CSS
     ledger_js = _ledger_view.DESIGN_LEDGER_JS
+    skill_ver_esc = html.escape(resolved_skill_version, quote=True)
+    gate_stamp_esc = html.escape(resolved_gate_stamp, quote=True)
     result = f"""<!doctype html>
 <!-- map-acceptance-template: interactive-html-v2 -->
-<html lang="zh-CN" data-template="map-acceptance-interactive-html-v2" data-skin="picture-first">
+<html lang="zh-CN" data-template="map-acceptance-interactive-html-v2" data-skin="picture-first" data-skill-version="{skill_ver_esc}" data-quality-gate="{gate_stamp_esc}">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <meta name="map-acceptance-template" content="interactive-html-v2"/>
+<meta name="acceptance-skill-version" content="{skill_ver_esc}"/>
+<meta name="acceptance-quality-gate" content="{gate_stamp_esc}"/>
 <title>{html.escape(title)}</title>
 <style>{_REPORT_CSS}
 {ledger_css}</style>
@@ -3797,7 +3844,7 @@ def build_interactive_html(
 </aside>
 <main>
   <header class="hero">
-    <div class="hero-top"><span class="badge {verdict_class}">{html.escape(verdict_cn)}</span><span class="hero-kind">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small></span>{report_time_html}<button class="theme-toggle" type="button" data-theme-toggle>切换深浅色</button>{view_switch_html}</div>
+    <div class="hero-top"><span class="badge {verdict_class}">{html.escape(verdict_cn)}</span><span class="hero-kind">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small><small class="skill-version" data-skill-version="{skill_ver_esc}">模板 v{skill_ver_esc}</small></span>{report_time_html}<button class="theme-toggle" type="button" data-theme-toggle>切换深浅色</button>{view_switch_html}</div>
     <h1 class="title">{html.escape(title)}</h1>
     {lead_html}
     <div class="metric-grid">{summary_html}</div>
@@ -3822,7 +3869,7 @@ def build_interactive_html(
       <section id="evidence-gallery" class="evidence-gallery-wrap"><h2>全部截图</h2><div class="evidence-gallery">{gallery_html}</div></section>
     </div>
   </details>
-  <footer class="colophon">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small> · 截图 {evidence_count} 张 · 归档于 CDS 验收中心</footer>
+  <footer class="colophon">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small> · <small class="skill-version" data-skill-version="{skill_ver_esc}">技能模板 v{skill_ver_esc}</small> · 截图 {evidence_count} 张 · 归档于 CDS 验收中心</footer>
 </main>
 </div>
 <button class="to-top" type="button" data-to-top>回到顶部</button>
@@ -5084,24 +5131,48 @@ def run_cds(
 
     # 先构建并校验最终交互报告与 VR-01..VR-10 质量门禁，再执行远端设计任务回填，
     # 防止门禁拒收时已把半成品结果写入远端 AcceptanceTask。
-    meta = build_meta(report_id, now, "cds", a, "", design_ctx=design_ctx)
-    content_md = assemble(title, body, "\n\n".join(evid_parts), meta, img_md)
+    skill_ver = get_skill_version()
     fmt = report_format(cfg, "cds")
-    content = build_interactive_html(
-        title,
-        a.verdict,
-        content_md,
-        manifest,
-        flavor=_report_flavor(a, body),
-        figure_srcs=figure_srcs,
-        report_version=a.report_version,
-        video_src=video_src,
-        video_note=video_note or getattr(a, "video_note", ""),
-        video_chapters=video_chapters,
-        video_fallback_note=video_fallback_note,
-        video_scene_switches=video_scene_switches,
-        video_subtitles=video_subtitles,
-    ) if fmt == "html" else content_md
+    if getattr(a, "_preflight_force_bypassed", False):
+        gate_mode = "force-bypassed"
+    elif fmt != "html":
+        gate_mode = "not-applicable"
+    else:
+        gate_mode = "enforced"
+
+    def _render_cds_payload(cur_gate_mode):
+        meta_txt = build_meta(
+            report_id,
+            now,
+            "cds",
+            a,
+            "",
+            design_ctx=design_ctx,
+            skill_version=skill_ver,
+            quality_gate_mode=cur_gate_mode,
+        )
+        assembled_md = assemble(title, body, "\n\n".join(evid_parts), meta_txt, img_md)
+        if fmt != "html":
+            return assembled_md
+        return build_interactive_html(
+            title,
+            a.verdict,
+            assembled_md,
+            manifest,
+            flavor=_report_flavor(a, body),
+            figure_srcs=figure_srcs,
+            report_version=a.report_version,
+            video_src=video_src,
+            video_note=video_note or getattr(a, "video_note", ""),
+            video_chapters=video_chapters,
+            video_fallback_note=video_fallback_note,
+            video_scene_switches=video_scene_switches,
+            video_subtitles=video_subtitles,
+            skill_version=skill_ver,
+            quality_gate_mode=cur_gate_mode,
+        )
+
+    content = _render_cds_payload(gate_mode)
     if fmt == "html":
         qr = _quality_rules.audit_report_html(
             content,
@@ -5115,6 +5186,9 @@ def run_cds(
             if getattr(a, "force", False):
                 for e_line in q_errs:
                     print(f"  [质量门禁已 --force 放行] {e_line}")
+                if gate_mode != "force-bypassed":
+                    gate_mode = "force-bypassed"
+                    content = _render_cds_payload(gate_mode)
             else:
                 raise RuntimeError(
                     "验收报告质量标准门禁未通过（见 doc/rule.acceptance.report-quality.md）：\n- "
@@ -5207,6 +5281,7 @@ def run_cds(
         "mode": "cds", "title": title, "report_id": report_id, "cdsReportId": rid,
         "projectId": link_project, "folderId": link_folder, "folderPath": folder_path or None,
         "format": fmt, "verdict": a.verdict, "deeplink": deeplink,
+        "skillVersion": skill_ver, "qualityGateMode": gate_mode,
     }
     if design_ctx:
         summary_obj["taskId"] = design_ctx.get("taskId")
@@ -5258,24 +5333,47 @@ def run_local(
         img_md[m["name"]] = f"![{m['caption']}]({rel})"
         figure_srcs[_figure_anchor(_figure_key(m["name"]))] = rel
         print(f"  拷贝截图 {m['name']} -> {dst}")
-    meta = build_meta(report_id, now, "local-diagnostic", a, "")
-    content_md = assemble(title, body, "\n\n".join(evid_parts), meta, img_md)
+    skill_ver = get_skill_version()
     fmt = report_format(cfg, "local")
-    content = build_interactive_html(
-        title,
-        a.verdict,
-        content_md,
-        manifest,
-        flavor=_report_flavor(a, body),
-        figure_srcs=figure_srcs,
-        report_version=a.report_version,
-        video_src=video_src,
-        video_note=video_note,
-        video_chapters=video_chapters,
-        video_fallback_note=video_fallback_note,
-        video_scene_switches=video_scene_switches,
-        video_subtitles=video_subtitles,
-    ) if fmt == "html" else content_md
+    if getattr(a, "_preflight_force_bypassed", False):
+        gate_mode = "force-bypassed"
+    elif fmt != "html":
+        gate_mode = "not-applicable"
+    else:
+        gate_mode = "enforced"
+
+    def _render_local_payload(cur_gate_mode):
+        meta_txt = build_meta(
+            report_id,
+            now,
+            "local-diagnostic",
+            a,
+            "",
+            skill_version=skill_ver,
+            quality_gate_mode=cur_gate_mode,
+        )
+        assembled_md = assemble(title, body, "\n\n".join(evid_parts), meta_txt, img_md)
+        if fmt != "html":
+            return assembled_md
+        return build_interactive_html(
+            title,
+            a.verdict,
+            assembled_md,
+            manifest,
+            flavor=_report_flavor(a, body),
+            figure_srcs=figure_srcs,
+            report_version=a.report_version,
+            video_src=video_src,
+            video_note=video_note,
+            video_chapters=video_chapters,
+            video_fallback_note=video_fallback_note,
+            video_scene_switches=video_scene_switches,
+            video_subtitles=video_subtitles,
+            skill_version=skill_ver,
+            quality_gate_mode=cur_gate_mode,
+        )
+
+    content = _render_local_payload(gate_mode)
     if fmt == "html":
         qr = _quality_rules.audit_report_html(
             content,
@@ -5287,12 +5385,18 @@ def run_local(
             print(f"  [质量提醒] {w_line}")
         for e_line in q_errs:
             print(f"  [本地诊断质量告警] {e_line}")
+        if q_errs:
+            next_mode = "force-bypassed" if getattr(a, "force", False) else "diagnostic-failed"
+            if next_mode != gate_mode:
+                gate_mode = next_mode
+                content = _render_local_payload(gate_mode)
     ext = "html" if fmt == "html" else "md"
     report_path = os.path.join(out_dir, f"{report_id}.{ext}")
     with open(report_path, "w", encoding="utf-8") as f:
         f.write(content)
     print(json.dumps({"mode": "local", "title": title, "report_id": report_id,
-                      "format": fmt, "reportPath": report_path, "shotsDir": shot_dir}, ensure_ascii=False))
+                      "format": fmt, "reportPath": report_path, "shotsDir": shot_dir,
+                      "skillVersion": skill_ver, "qualityGateMode": gate_mode}, ensure_ascii=False))
 
 
 def run_doc_store(cfg, a, title, report_id, body, manifest, now, preview, tags=None):
@@ -5373,7 +5477,8 @@ def run_doc_store(cfg, a, title, report_id, body, manifest, now, preview, tags=N
         })
         print(f"  准备一次性图片资产 {m['name']} ({os.path.getsize(m['path'])}B)")
 
-    meta = build_meta(report_id, now, imp, a, preview)
+    doc_store_gate_mode = "force-bypassed" if getattr(a, "_preflight_force_bypassed", False) else "not-applicable"
+    meta = build_meta(report_id, now, imp, a, preview, quality_gate_mode=doc_store_gate_mode)
     content = assemble(title, body, evidence, meta, manifest_names=[m["name"] for m in manifest])
 
     # metadata：结论可视(前端按 verdict 渲染绿/琥珀/红徽章) + 跨环境同步幂等(reportId 去重)。
@@ -6269,6 +6374,7 @@ def main():
             print("  - " + e)
         if not a.force:
             import sys as _sys; _sys.exit(2)
+        setattr(a, "_preflight_force_bypassed", True)
 
     preview = (cfg.get("previewUrlOverride") or "").strip()
 
