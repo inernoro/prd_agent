@@ -2,7 +2,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type { BranchEntry, CdsConfig, InfraService, IShellExecutor } from '../types.js';
+import type { BranchEntry, BuildProfile, CdsConfig, InfraService, IShellExecutor } from '../types.js';
+import { isRemoteExecutorOwned } from './executor-ownership.js';
 import { detectInfraKind } from './infra-exposure-audit.js';
 import { cdsEnvPrefix } from './infra-credential-env.js';
 import { resolveBranchEnvLayers } from './branch-env-layers.js';
@@ -30,6 +31,13 @@ const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 const privateDir = (s: StateService) => path.join(path.dirname(s.getCacheBase()), 'sqlserver-preview');
 const recordFile = (s: StateService, branch: BranchEntry, profileId: string) =>
   path.join(privateDir(s), digest(JSON.stringify([branch.projectId, branch.id, profileId])) + '.json');
+
+// Only the master can verify the bound SQL container and run the post-start grants.
+// Use the actual deployment profiles, including replayed versions and overrides.
+export function requiresLocalSqlServerPreview(state: StateService, branch: BranchEntry, profiles: BuildProfile[], env?: Env) {
+  return profiles.some(profile => (profile.env?.[enabled] ?? env?.[enabled]) !== 'false'
+    && fs.existsSync(recordFile(state, branch, profile.id)));
+}
 
 function service(state: StateService, projectId: string, resource: string) {
   const s = state.getInfraServiceForProjectAndId(projectId, resource.slice('infra:'.length));
@@ -66,6 +74,7 @@ function snapshot(deps: Dependencies, a: Args, deploying: boolean) {
   const { stateService: state, config } = deps;
   const b = state.getBranch(a.branchId);
   if (isPreviewInstance() || !b || b.mirror || b.archive || b.deleting || b.projectId !== a.projectId) throw configError();
+  if (isRemoteExecutorOwned(b.executorId)) throw new DatabaseApprovalError('sqlserver_preview_local_only');
   const sql = service(state, a.projectId, a.resourceId);
   const appConfig = service(state, a.projectId, a.configResourceId);
   const redis = service(state, a.projectId, a.redisResourceId);

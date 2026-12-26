@@ -1690,6 +1690,7 @@ _OPERATOR_REASONS = {
     "database_engine_unsupported": "当前站点不支持该数据库操作。SQL Server 建库需要支持此能力的控制面。",
     "sqlserver_preview_invalid": "只提交结构化预览库参数，核对库名、登录名、归属属性和 dbo 表名，勿提交凭据或 SQL。",
     "sqlserver_preview_config": "核对 CdsPreview 分支配置、提交镜像、迁移开关、业务配置和 Redis 资源。",
+    "sqlserver_preview_local_only": "预览库初始化和迁移仅支持主控本机。请核对分支所在的执行器。",
     "sqlserver_preview_shared": "请先隔离共用业务配置或目标库的其他分支，包括停机分支。",
     "sqlserver_preview_conflict": "核实目标为空且独占，检查已有账号和归属。请勿覆盖账号或清库。",
     "sqlserver_preview_unknown": "初始化结果未知，请核实数据库、账号和授权记录，不得自动重试。",

@@ -7,7 +7,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { DatabasePassService } from '../../src/services/database-pass.js';
 import { createBranchRouter } from '../../src/routes/branches.js';
-import { attachSqlServerPreview } from '../../src/services/sqlserver-preview.js';
+import { attachSqlServerPreview, requiresLocalSqlServerPreview } from '../../src/services/sqlserver-preview.js';
+import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import { createOperatorConsoleRouter } from '../../src/routes/operator-console.js';
 import { cdsEventsBus } from '../../src/services/cds-events-bus.js';
 import { StateService } from '../../src/services/state.js';
@@ -138,7 +139,8 @@ function makeHarness(): {
     }
     next();
   });
-  app.use('/api', createBranchRouter({ stateService, worktreeService, containerService, shell, config, sqlConsoleExecutor: sqlExecutor }));
+  app.use('/api', createBranchRouter({ stateService, worktreeService, containerService, shell, config, sqlConsoleExecutor: sqlExecutor,
+    registry: new ExecutorRegistry(stateService) }));
   return { tmpDir, config, stateService, shell, app, sqlExecutor };
 }
 
@@ -987,7 +989,7 @@ describe('resource database access', () => {
       const submitPreview = (overrides = {}, headers = project) =>
         request(server!, 'POST', endpoint, { opId, args: { ...args, ...overrides } }, headers);
 
-      async function scenario() {
+      async function scenario(localArtifact = false) {
         const h = await start();
         const entry = h.stateService.getBranch(args.branchId)!;
         const env = {
@@ -998,7 +1000,7 @@ describe('resource database access', () => {
         };
         h.stateService.addBuildProfile({
           id: args.profileId, projectId: args.projectId, dockerImage: 'registry/api:sha-' + sha, name: 'preview',
-          env, prebuiltImage: true, workDir: '.', containerPort: 8080, cacheMounts: [],
+          env, prebuiltImage: true, localArtifact, workDir: '.', containerPort: 8080, cacheMounts: [],
         });
         h.stateService.addInfraService({
           id: 'config', projectId: args.projectId, name: 'config', dockerImage: 'registry/config:1', containerPort: 8080,
@@ -1081,6 +1083,40 @@ describe('resource database access', () => {
         }
         expect(h.stored()).not.toContain('private-sql');
         expect(h.create).not.toHaveBeenCalled();
+      });
+
+      it('远端分支不能申请，待审时迁至远端也不会创建登录', async () => {
+        const h = await scenario();
+        h.entry.executorId = 'remote-1';
+        expect((await submitPreview()).body.receipt.code).toBe('sqlserver_preview_local_only');
+        expect(h.create).not.toHaveBeenCalled();
+        h.entry.executorId = 'master-1';
+        const submitted = await submitPreview();
+        expect(submitted.body.receipt.status).toBe('pending');
+        h.entry.executorId = 'remote-2';
+        expect((await approve(submitted.body.request.id)).receipt.code).toBe('sqlserver_preview_local_only');
+        expect(h.sql()).not.toContain('CREATE LOGIN');
+      });
+
+      it.each(['explicit', 'auto'])('审批后 %s 调度到远端时在交接前拒绝迁移', async placement => {
+        // A locally available image reaches dispatch without a registry wait queue.
+        const h = await scenario(true);
+        const submitted = await submitPreview();
+        expect((await approve(submitted.body.request.id)).receipt.status).toBe('completed');
+        const profiles = h.stateService.getEffectiveProfilesForBranch(h.entry);
+        expect(requiresLocalSqlServerPreview(h.stateService, h.entry, profiles)).toBe(false);
+        h.env.DatabaseMigration__Enabled = 'true';
+        expect(requiresLocalSqlServerPreview(h.stateService, { ...h.entry, id: 'other' }, profiles)).toBe(false);
+        new ExecutorRegistry(h.stateService).register({ id: 'remote-1', host: '127.0.0.1', port: 1,
+          capacity: { maxBranches: 8, memoryMB: 4096, cpuCores: 2 } });
+        const remote = vi.fn().mockRejectedValue(new Error('unexpected executor request'));
+        vi.stubGlobal('fetch', remote);
+        const result = await request(server!, 'POST', `/api/branches/${args.branchId}/deploy`,
+          { commitSha: sha, ...(placement === 'explicit' ? { targetExecutorId: 'remote-1' } : {}) }, project);
+        expect(result.body).toMatchObject({ error: 'sqlserver_preview_local_only' });
+        expect(result.status).toBe(409);
+        expect(h.entry.executorId).toBeUndefined();
+        expect(remote).not.toHaveBeenCalled();
       });
 
       it('共用配置的休眠分支、提前开启迁移、缺少资源或非空库均不进入待审', async () => {

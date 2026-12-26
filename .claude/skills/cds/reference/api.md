@@ -161,6 +161,8 @@ HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全
 
 本入口面向使用 Apollo 业务配置、Redis 迁移锁和 EF Core 的 CdsPreview 服务。普通服务类型也可能是受管 SQL Server。控制面核对官方镜像、运行容器、项目及分支。数据面板的通用 SQL 浏览、任意脚本导入与本入口分开。
 
+初始化和迁移部署仅支持主控本机。分支归属远端执行器时不能申请。审批后若迁移部署被调度至远端，CDS 会在交接前拒绝，请选择主控本机重新部署同一提交。不要向执行器手动转交连接配置。
+
 1. 项目方核对分支独占配置与目标库、备份、所有消费者和休眠分支的唤醒路径，确认 Apollo 中的业务主从、登录和数据库与申请一致。共享时先隔离。CDS 检查其他分支生效环境中的配置服务地址和显式数据库绑定，无法发现外部消费者或代读 Apollo 的业务路由。
 2. 项目方准备本机已有 `:sha-<完整提交>` 镜像的服务，使用镜像默认启动命令。两项 .NET 环境为 `CdsPreview`，`current_env=cds`，`CDS_PROJECT_ID`、`CDS_BRANCH`、`CDS_SQL_RESOURCE` 对应项目、分支 ID 和资源 ID。`DatabaseMigration__Server` 为资源 ID 去掉 `infra:` 后加 `,1433`，`DatabaseMigration__TargetDatabase` 为库名，`DatabaseMigration__Enabled` 和 `DatabaseMigration__SeedEnabled` 均为 `false`。`apollo__MetaServer` 或 `apollo:MetaServer` 指向该项目的配置服务。服务现有 `DB_PASSWORD` 须满足 SQL Server 口令策略且为 8 至 128 个可打印 ASCII 字符。Redis 使用项目内 6379 端口与逻辑库 0。
 3. 项目 Agent 用 `operator capabilities` 核对 `requestable`。仅通过 `operator request database.sqlserver-preview --args-file preview.json --wait 60` 提交一次。系统所有者复核提交、空库、业务登录、归属、服务与表清单后只批准本次。`existing` 要求现有独占空库，`create` 要求库不存在。登录已存在、有用户对象、其他会话或库级扩展属性时停止，禁止自动清库、重置登录或重复建库。

@@ -15,6 +15,7 @@ export function isDatabaseOp(id: string) {
 const databaseMessages = {
   sqlserver_preview_invalid: '请检查预览库、登录名、归属属性与 dbo 表名。仅接受结构化参数，禁止提交 SQL 或凭据。',
   sqlserver_preview_config: '请核对预览分支、提交镜像、迁移开关、业务配置与项目 Redis 资源。',
+  sqlserver_preview_local_only: '预览库初始化和迁移仅支持主控本机。请先核对分支所在的执行器。',
   sqlserver_preview_shared: '其他分支仍引用同一配置服务或目标库。请先隔离，停机不能解除共享。',
   sqlserver_preview_conflict: '未确认空库、独占访问或新账号可用。请核实库状态、已有对象、归属和登录名，勿清库或覆盖。',
   sqlserver_preview_unknown: '初始化结果未确认。请先核查库、账号和授权记录，禁止自动重放。',
