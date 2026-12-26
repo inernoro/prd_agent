@@ -349,6 +349,211 @@ describe('model egress relay', () => {
       expect(isDeniedEgressAddress(address), address).toBe(false);
     }
   });
+
+  it('latches deterministic gateway task/lease 403 rejections and short-circuits SDK retry bursts locally', async () => {
+    const seen: string[] = [];
+    const terminalBody = JSON.stringify({
+      error: {
+        code: 'TASK_EXECUTION_LEASE_INVALID',
+        message: '当前任务执行租约已失效或属于其他执行实例。',
+      },
+    });
+    upstream = http.createServer((req, res) => {
+      seen.push(req.url || '');
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(terminalBody);
+    });
+    await new Promise<void>((resolve) => upstream!.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+
+    const notifications: Array<{ statusCode: number; errorCode: string }> = [];
+    relay = await startEgressRelay({
+      modelBaseUrl: `${origin}/llm/v1`,
+      modelGatewayCredential: 'expired-lease-ticket',
+      relayClientToken: 'placeholder',
+      port: 0,
+      isDeniedAddress: () => false,
+      onTerminalGatewayRejection: (info) => notifications.push(info),
+    });
+
+    for (let attempt = 1; attempt <= 6; attempt++) {
+      const response = await fetch(`${relay.proxiedBaseUrl}/responses`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer placeholder', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ input: `attempt-${attempt}` }),
+      });
+      expect(response.status).toBe(403);
+      expect(await response.text()).toBe(terminalBody);
+      if (attempt === 1) {
+        expect(response.headers.get('x-egress-terminal-shortcircuit')).toBeNull();
+      } else {
+        expect(response.headers.get('x-egress-terminal-shortcircuit')).toBe('TASK_EXECUTION_LEASE_INVALID');
+      }
+    }
+
+    expect(seen).toHaveLength(1);
+    expect(notifications).toEqual([{ statusCode: 403, errorCode: 'TASK_EXECUTION_LEASE_INVALID' }]);
+  });
+
+  it('latches deterministic 403 GATEWAY_RUNTIME_GRANT_* rejections while passing 429 and 503 runtime grant responses through', async () => {
+    let calls = 0;
+    const terminalGrantBody = JSON.stringify({
+      error: {
+        code: 'GATEWAY_RUNTIME_GRANT_SCOPE_DENIED',
+        message: 'runtime grant does not allow this request',
+      },
+    });
+    upstream = http.createServer((_req, res) => {
+      calls += 1;
+      if (calls === 1) {
+        res.writeHead(429, { 'Content-Type': 'application/json' });
+        res.end('{"error":{"code":"GATEWAY_RUNTIME_GRANT_EXHAUSTED","message":"runtime grant call limit exceeded"}}');
+        return;
+      }
+      if (calls === 2) {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end('{"error":{"code":"GATEWAY_RUNTIME_GRANT_ADMISSION_UNAVAILABLE","message":"temporarily unavailable"}}');
+        return;
+      }
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(terminalGrantBody);
+    });
+    await new Promise<void>((resolve) => upstream!.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+
+    const notifications: Array<{ statusCode: number; errorCode: string }> = [];
+    relay = await startEgressRelay({
+      modelBaseUrl: `${origin}/llm/v1`,
+      modelGatewayCredential: 'runtime-grant-ticket',
+      relayClientToken: 'placeholder',
+      port: 0,
+      isDeniedAddress: () => false,
+      onTerminalGatewayRejection: (info) => notifications.push(info),
+    });
+
+    const r429 = await fetch(`${relay.proxiedBaseUrl}/responses`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer placeholder', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(r429.status).toBe(429);
+    expect(r429.headers.get('x-egress-terminal-shortcircuit')).toBeNull();
+
+    const r503 = await fetch(`${relay.proxiedBaseUrl}/responses`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer placeholder', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(r503.status).toBe(503);
+    expect(r503.headers.get('x-egress-terminal-shortcircuit')).toBeNull();
+    expect(notifications).toEqual([]);
+
+    const r403First = await fetch(`${relay.proxiedBaseUrl}/responses`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer placeholder', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(r403First.status).toBe(403);
+    expect(await r403First.text()).toBe(terminalGrantBody);
+    expect(r403First.headers.get('x-egress-terminal-shortcircuit')).toBeNull();
+
+    const r403Replay = await fetch(`${relay.proxiedBaseUrl}/responses`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer placeholder', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(r403Replay.status).toBe(403);
+    expect(await r403Replay.text()).toBe(terminalGrantBody);
+    expect(r403Replay.headers.get('x-egress-terminal-shortcircuit')).toBe('GATEWAY_RUNTIME_GRANT_SCOPE_DENIED');
+
+    expect(calls).toBe(3);
+    expect(notifications).toEqual([{ statusCode: 403, errorCode: 'GATEWAY_RUNTIME_GRANT_SCOPE_DENIED' }]);
+  });
+
+  it('does not latch non-terminal 403 responses without a gateway terminal auth code', async () => {
+    let calls = 0;
+    upstream = http.createServer((_req, res) => {
+      calls += 1;
+      if (calls === 1) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end('{"error":{"code":"CONTENT_FILTER_DENIED","message":"policy"}}');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+    await new Promise<void>((resolve) => upstream!.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+
+    const notifications: Array<{ statusCode: number; errorCode: string }> = [];
+    relay = await startEgressRelay({
+      modelBaseUrl: `${origin}/llm/v1`,
+      modelGatewayCredential: 'real-map-ticket',
+      relayClientToken: 'placeholder',
+      port: 0,
+      isDeniedAddress: () => false,
+      onTerminalGatewayRejection: (info) => notifications.push(info),
+    });
+
+    const first = await fetch(`${relay.proxiedBaseUrl}/responses`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer placeholder', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(first.status).toBe(403);
+
+    const second = await fetch(`${relay.proxiedBaseUrl}/responses`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer placeholder', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(second.status).toBe(200);
+    expect(calls).toBe(2);
+    expect(notifications).toEqual([]);
+  });
+
+  it('streams oversized (> 16 KiB) non-terminal 403 responses intact without truncating or hanging Content-Length', async () => {
+    const largeDetail = 'x'.repeat(24 * 1024);
+    const largePayload = JSON.stringify({
+      error: {
+        code: 'UPSTREAM_VERBOSE_POLICY_REJECTION',
+        detail: largeDetail,
+      },
+    });
+    const payloadBuf = Buffer.from(largePayload, 'utf8');
+    expect(payloadBuf.length).toBeGreaterThan(16 * 1024);
+
+    upstream = http.createServer((_req, res) => {
+      res.writeHead(403, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': String(payloadBuf.length),
+      });
+      res.write(payloadBuf.subarray(0, 8192));
+      res.write(payloadBuf.subarray(8192, 18000));
+      res.end(payloadBuf.subarray(18000));
+    });
+    await new Promise<void>((resolve) => upstream!.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+
+    const notifications: Array<{ statusCode: number; errorCode: string }> = [];
+    relay = await startEgressRelay({
+      modelBaseUrl: `${origin}/llm/v1`,
+      modelGatewayCredential: 'real-map-ticket',
+      relayClientToken: 'placeholder',
+      port: 0,
+      isDeniedAddress: () => false,
+      onTerminalGatewayRejection: (info) => notifications.push(info),
+    });
+
+    const resp = await fetch(`${relay.proxiedBaseUrl}/responses`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer placeholder', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(resp.status).toBe(403);
+    expect(await resp.text()).toBe(largePayload);
+    expect(notifications).toEqual([]);
+  });
 });
 
 describe('web-prototype template preparation', () => {

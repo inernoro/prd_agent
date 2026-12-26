@@ -202,9 +202,7 @@ public class OpenRouterVideoClient : IOpenRouterVideoClient
                                 && (string.IsNullOrWhiteSpace(offeringId)
                                     || string.Equals(_submitResolution.OfferingId, offeringId, StringComparison.Ordinal)))
             ? _submitResolution
-            : !string.IsNullOrWhiteSpace(offeringId)
-                ? await _gateway.ResolveOfferingAsync(appCallerCode, ModelTypes.VideoGen, offeringId, ct)
-                : await _gateway.ResolveModelAsync(appCallerCode, ModelTypes.VideoGen, expectedModel, ct: ct);
+            : await ResolveVideoRouteForJobAsync(appCallerCode, jobId, expectedModel, offeringId, ct);
         if (!statusResolution.Success)
             throw new InvalidOperationException(VideoGenerationUserError.ServiceUnavailable());
 
@@ -287,9 +285,7 @@ public class OpenRouterVideoClient : IOpenRouterVideoClient
                           && (string.IsNullOrWhiteSpace(offeringId)
                               || string.Equals(_submitResolution.OfferingId, offeringId, StringComparison.Ordinal)))
             ? _submitResolution
-            : !string.IsNullOrWhiteSpace(offeringId)
-                ? await _gateway.ResolveOfferingAsync(appCallerCode, ModelTypes.VideoGen, offeringId, ct)
-                : await _gateway.ResolveModelAsync(appCallerCode, ModelTypes.VideoGen, expectedModel, ct: ct);
+            : await ResolveVideoRouteForJobAsync(appCallerCode, jobId, expectedModel, offeringId, ct);
         if (!resolution.Success)
             return new OpenRouterVideoDownload { Success = false, ErrorMessage = VideoGenerationUserError.DownloadUnavailable() };
 
@@ -380,9 +376,7 @@ public class OpenRouterVideoClient : IOpenRouterVideoClient
                           && (string.IsNullOrWhiteSpace(offeringId)
                               || string.Equals(_submitResolution.OfferingId, offeringId, StringComparison.Ordinal)))
             ? _submitResolution
-            : !string.IsNullOrWhiteSpace(offeringId)
-                ? await _gateway.ResolveOfferingAsync(appCallerCode, ModelTypes.VideoGen, offeringId, ct)
-                : await _gateway.ResolveModelAsync(appCallerCode, ModelTypes.VideoGen, expectedModel, ct: ct);
+            : await ResolveVideoRouteForJobAsync(appCallerCode, jobId, expectedModel, offeringId, ct);
         if (!resolution.Success)
             return OpenRouterVideoStream.Fail(VideoGenerationUserError.DownloadUnavailable());
 
@@ -640,6 +634,42 @@ public class OpenRouterVideoClient : IOpenRouterVideoClient
             IsHealthProbe = current?.IsHealthProbe,
         };
     }
+    private async Task<GatewayModelResolution> ResolveVideoRouteForJobAsync(
+        string appCallerCode,
+        string jobId,
+        string? expectedModel,
+        string? offeringId,
+        CancellationToken ct)
+    {
+        Task<GatewayModelResolution> InvokeResolveAsync()
+            => !string.IsNullOrWhiteSpace(offeringId)
+                ? _gateway.ResolveOfferingAsync(appCallerCode, ModelTypes.VideoGen, offeringId, ct)
+                : _gateway.ResolveModelAsync(appCallerCode, ModelTypes.VideoGen, expectedModel, ct: ct);
+
+        if (_contextAccessor is null || !string.IsNullOrWhiteSpace(_contextAccessor.Current?.ProviderTaskId))
+        {
+            return await InvokeResolveAsync();
+        }
+
+        var prev = _contextAccessor.Current;
+        var scoped = prev is not null
+            ? prev with { ProviderTaskId = jobId }
+            : new LlmRequestContext(
+                RequestId: Guid.NewGuid().ToString("N"),
+                GroupId: null,
+                SessionId: null,
+                UserId: null,
+                ViewRole: null,
+                DocumentChars: null,
+                DocumentHash: null,
+                SystemPromptRedacted: null,
+                RequestType: ModelTypes.VideoGen,
+                AppCallerCode: appCallerCode,
+                ProviderTaskId: jobId);
+        using var _ = _contextAccessor.BeginScope(scoped);
+        return await InvokeResolveAsync();
+    }
+
     private static bool IsVolcengineVideoResolution(GatewayModelResolution resolution)
         => resolution.IsExchange
            && string.Equals(resolution.ExchangeTransformerType, "volcengine-video", StringComparison.OrdinalIgnoreCase);

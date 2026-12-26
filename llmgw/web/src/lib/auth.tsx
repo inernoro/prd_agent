@@ -157,13 +157,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // 旧 token 的回调可能在本 effect 清理之前跑到，不带 token 就会把新会话一并清掉。
     const scheduledToken = getToken();
     const fire = () => expireSession('expired', scheduledToken);
-    const delay = expiresAt - Date.now();
-    if (delay <= 0) {
+    if (expiresAt <= Date.now()) {
       fire();
       return undefined;
     }
 
-    const timer = window.setTimeout(fire, Math.min(delay, 2 ** 31 - 1));
+    // setTimeout 最大延迟为 32 位有符号整数（约 24.85 天）；30 天长会话需分段排程，首段回调未到期时仅续排下一段。
+    let timer = 0;
+    const schedule = () => {
+      const remaining = expiresAt - Date.now();
+      if (remaining <= 0) {
+        fire();
+        return;
+      }
+      timer = window.setTimeout(schedule, Math.min(remaining, 2 ** 31 - 1));
+    };
+    schedule();
     const recheck = () => {
       if (document.visibilityState === 'visible' && Date.now() >= expiresAt) fire();
     };
@@ -279,4 +288,8 @@ export function useAuth(): AuthState {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth 必须在 AuthProvider 内使用');
   return ctx;
+}
+
+export function useOptionalAuth(): AuthState | null {
+  return useContext(AuthContext);
 }

@@ -124,7 +124,7 @@ public sealed record CdsSsoSettings(Uri? Issuer, string ClientId, Uri? RedirectU
 
 public sealed class CdsSsoClient
 {
-    private static readonly TimeSpan MaxLifetime = TimeSpan.FromHours(8);
+    internal static readonly TimeSpan MaxLifetime = TimeSpan.FromDays(30);
     private readonly CdsSsoSettings _settings;
     private readonly IHttpClientFactory _clients;
     private readonly ConfigurationManager<OpenIdConnectConfiguration>? _metadata;

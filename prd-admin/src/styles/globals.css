@@ -9,12 +9,12 @@
 @import './hosted-review.css';
 
 /* CDS preview compatibility: this used to reserve 52px at the bottom of the sidebar
-   account block, back when the injected branch badge sat in the lower-LEFT corner.
-   cds/src/widget-script.ts `defaultWidgetLeft()` now anchors the desktop badge in the
-   right-side safe area (innerWidth-492), so that reserve no longer avoids anything —
-   it just floated the avatar 52px off the bottom of the rail. Removed 2026-08-25.
-   If the widget ever goes back to a left-rail anchor, bring the reserve back; the
-   guard in AppShell.cdsCompatibility.test.ts watches that anchor and will go red. */
+   account block, back when the legacy injected branch badge sat fixed in the lower-LEFT corner.
+   cds/src/widget-script.ts `fitV13Panel()` now treats `[data-app-sidebar-account]` as an
+   obstacle and shifts the V13 widget horizontally (`r.right + 12`), so that reserve is not
+   needed and the avatar stays flush with the bottom of the rail.
+   If V13 ever stops avoiding `[data-app-sidebar-account]`, bring the reserve back; the
+   guard in AppShell.cdsCompatibility.test.ts watches that wiring and will go red. */
 
 /* ===== 页面渐晕：视觉创作首页背景里唯一的程序元素（见 components/effects/PageBackdrop.tsx）
    一层、单向、不重复、不动。

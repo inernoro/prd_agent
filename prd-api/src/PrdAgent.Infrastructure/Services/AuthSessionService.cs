@@ -35,13 +35,15 @@ public class AuthSessionService : IAuthSessionService
         _hmacSecret = string.IsNullOrWhiteSpace(hmacSecret) ? "default-secret" : hmacSecret;
         _sessionTtl = TimeSpan.FromDays(AuthTokenLifetimes.NormalizeSessionSlidingDays(slidingDays));
 
-        // tokenVersion 是撤销台账，**必须活得比它要撤销的 access token 久**：
-        // 会话窗口与 access token 时长是两个独立配置（窗口可配到 1 天，token 可配到 7 天），
+        // tokenVersion 是撤销台账，**必须活得比它要撤销的 access token 及 30 天预览网关委托会话久**：
+        // 会话窗口与 access token 时长是两个独立配置（窗口可配到 1 天，token 可配到 7 天，预览网关委托最长 30 天），
         // 一旦 tv 键先过期，GetTokenVersionAsync 退回默认值 1，
-        // 已被撤销的 v1 token 就会在剩余寿命里重新被放行。故取两者较大值再加时钟余量。
+        // 已被撤销的 v1 token 就会在剩余寿命里重新被放行。故取三者较大值再加时钟余量。
         var accessMinutes = AuthTokenLifetimes.NormalizeAccessTokenMinutes(accessTokenMinutes);
         var accessTokenTtl = TimeSpan.FromMinutes(accessMinutes) + TokenVersionSkew;
-        _tokenVersionTtl = accessTokenTtl > _sessionTtl ? accessTokenTtl : _sessionTtl;
+        var minDelegatedRevocationTtl = TimeSpan.FromDays(30) + TokenVersionSkew;
+        var maxTokenTtl = accessTokenTtl > minDelegatedRevocationTtl ? accessTokenTtl : minDelegatedRevocationTtl;
+        _tokenVersionTtl = maxTokenTtl > _sessionTtl ? maxTokenTtl : _sessionTtl;
     }
 
     public TimeSpan SlidingTtl => _sessionTtl;
