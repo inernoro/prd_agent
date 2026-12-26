@@ -34,6 +34,7 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 import design_acceptance_bridge as _design_bridge
 import design_ledger_view as _ledger_view
+import report_quality_rules as _quality_rules
 
 LOCAL_DEFAULT_OUT_DIR = "/tmp/map-acceptance-local"
 REPORT_KINDS = (
@@ -204,9 +205,16 @@ def slugify(s):
     return s[:40] or "report"
 
 
-def build_meta(report_id, now, reviewer, a, preview):
+def build_meta(report_id, now, reviewer, a, preview, design_ctx=None):
     generated_at = now.isoformat(timespec="seconds")
     report_version = (getattr(a, "report_version", "") or "v0.9").strip()
+    task_id = ((design_ctx or {}).get("taskId") or getattr(a, "task_id", "") or "").strip()
+    design_id = ((design_ctx or {}).get("designId") or getattr(a, "design", "") or "").strip()
+    extra = ""
+    if task_id:
+        extra += f"acceptance_task_id: {task_id}\n"
+    if design_id:
+        extra += f"design_id: {design_id}\n"
     return (
         "\n\n<!-- acceptance-meta\n"
         "type: acceptance-report\nstandard: MAP-Acceptance-v2\n"
@@ -216,7 +224,8 @@ def build_meta(report_id, now, reviewer, a, preview):
         f"report_date: {getattr(a, 'report_date', '')}\n"
         f"report_version: {report_version}\n"
         f"target_ref: {a.target}\npreview_url: {preview}\n"
-        f"branch: {a.branch}\ncommit: {a.commit}\n-->\n"
+        f"branch: {a.branch}\ncommit: {a.commit}\n"
+        f"{extra}-->\n"
     )
 
 
@@ -231,6 +240,11 @@ def ensure_report_time(body, generated_at):
         return text
     if re.search(r"\|\s*(验收时间|报告时间|生成时间)\s*\|", text):
         return text
+    # 若正文以一级标题打头，将「## 验收时间」放在一级标题之后，避免前置 H2 再叠加重复 H1
+    h1_m = re.match(r"^(#\s+[^\n]+)\n+", text)
+    if h1_m:
+        rest = text[h1_m.end():]
+        return f"{h1_m.group(1)}\n\n## 验收时间\n\n{generated_at}\n\n{rest}"
     return f"## 验收时间\n\n{generated_at}\n\n" + text
 
 
@@ -329,11 +343,16 @@ def _evidence_action(shot):
     }
 
 
+_ROBOTIC_CAPTION_TAIL_RE = re.compile(r"\s*看整体布局[，,]\s*无单点[。.]?\s*")
+
+
 def _evidence_caption(shot, fallback="截图"):
     action = _evidence_action(shot)
     if action:
         return action["caption"]
-    return shot.get("caption") or shot.get("name") or fallback
+    raw = str(shot.get("caption") or shot.get("name") or fallback)
+    cleaned = _ROBOTIC_CAPTION_TAIL_RE.sub(" ", raw).strip()
+    return cleaned or raw
 
 
 def _figure_number(name):
@@ -464,6 +483,19 @@ def assemble(title, body, evidence, meta, img_md=None, manifest_names=None):
                 + "\n\n".join(supplemental)
                 + "\n"
             )
+    # 剥离写作源内重复的一级标题（代码块外），确保 assemble 产出的正文仅保留单个权威 H1（VR-07）
+    dedup_lines = []
+    in_fence = False
+    for raw_line in content.splitlines():
+        st = raw_line.strip()
+        if st.startswith("```"):
+            in_fence = not in_fence
+            dedup_lines.append(raw_line)
+            continue
+        if not in_fence and re.match(r"^#\s+\S", st):
+            continue
+        dedup_lines.append(raw_line)
+    content = "\n".join(dedup_lines).lstrip("\n")
     return f"# {title}\n\n" + content + meta
 
 
@@ -560,22 +592,9 @@ METHOD_SECTION_DOCS = {
 
 
 def _method_note(text):
-    title = re.sub(r"\s+", " ", text or "").strip()
-    info = METHOD_SECTION_DOCS.get(title)
-    if not info:
-        return ""
-    desc, url = info
-    doc_links = "、".join(
-        f'<a href="{html.escape(link, quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(label)}</a>'
-        for label, link in METHOD_DOCS
-    )
-    return (
-        '<div class="method-note">'
-        f'<strong>这是什么测试：</strong>{html.escape(desc)} '
-        f'<span>基础知识：{doc_links}。</span> '
-        f'<a href="{html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">了解这种测试的设计根因</a>'
-        '</div>'
-    )
+    """依据 doc/rule.acceptance.ssot.md §7 与 doc/rule.acceptance.report-quality.md VR-07，
+    不再向正文自动注入重复的「基础知识：MAP 自动化测试规范」科普条。"""
+    return ""
 
 
 def _render_inline(text):
@@ -2030,8 +2049,28 @@ def _collect_problem_items(markdown, manifest):
     id_index = column_index(defect_headers, r"^(?:id|编号|缺陷号)$")
     symptom_index = column_index(defect_headers, r"现象|问题|异常")
     page_index = column_index(defect_headers, r"页面|路径|模块|位置")
+    _SENTINEL_CELL_RE = re.compile(r"^(?:无|暂无|没有|未发现|0|-|—|none|null)$", re.I)
+    _WHOLE_NO_DEFECT_RE = re.compile(
+        r"^(?:"
+        r"(?:无|暂无|没有|未发现|0|-|—|none|null)"
+        r"|(?:(?:本轮|本次|本册|当前|全部)[^。；\n]{0,24})?(?:均未发现|未发现|未观察到|没有发现|未见|无)(?:任何)?(?:阻止[^。；\n]{0,12}|明显|新增)?(?:P0[-~至]P[1-3]|P[0-3])?(?:产品|功能|视觉)?缺陷"
+        r"|(?:(?:共|合计|总计|缺陷总数)\s*)?(?:P[0-3]\s*)?0\s*[项个条次](?:缺陷)?"
+        r")[。.]?$",
+        re.I,
+    )
+
+    def _is_no_defect_statement(text):
+        cleaned = re.sub(r"\s+", " ", (text or "")).strip()
+        if not cleaned:
+            return True
+        return bool(_WHOLE_NO_DEFECT_RE.fullmatch(cleaned))
+
     for cells in defect_rows:
         if len(cells) < 2:
+            continue
+        plain_cells = [_plain_cell_text(c) for c in cells]
+        non_empty_cells = [c for c in plain_cells if c]
+        if not non_empty_cells or all(_SENTINEL_CELL_RE.fullmatch(c) for c in non_empty_cells):
             continue
         severity = ""
         if 0 <= severity_index < len(cells):
@@ -2041,12 +2080,29 @@ def _collect_problem_items(markdown, manifest):
                 (cell.strip() for cell in cells if re.fullmatch(r"P[0-3]", cell.strip(), re.I)),
                 "",
             )
+        joined_plain = "；".join(non_empty_cells)
         if not severity:
-            continue
+            # 仅对无显式 P0-P3 级别的行做整句无缺陷哨兵拦截，避免「丢失 10 项记录」等真实缺陷被误杀
+            if any(_is_no_defect_statement(c) for c in non_empty_cells) and all(
+                _SENTINEL_CELL_RE.fullmatch(c)
+                or _is_no_defect_statement(c)
+                or re.match(r"^(?:https?://|图\d+)", c)
+                for c in non_empty_cells
+            ):
+                continue
+            # 兜底：无严重级列（如「问题 | 观察结果 | 处理状态」）时按文本语义推断，绝不静默丢弃真实缺陷行（VR-01）
+            inferred = _severity_from_text(joined_plain)
+            severity = inferred if inferred in {"P0", "P1", "P2", "P3"} else "P2"
+        else:
+            # 有显式 P0-P3 级别时，仅在其余全部单元格都是空/「无」占位时跳过
+            other_cells = [c for c in non_empty_cells if not re.fullmatch(r"P[0-3]", c, re.I)]
+            if not other_cells or all(_SENTINEL_CELL_RE.fullmatch(c) for c in other_cells):
+                continue
         defect_id = cells[id_index].strip() if 0 <= id_index < len(cells) else ""
         symptom = cells[symptom_index].strip() if 0 <= symptom_index < len(cells) else ""
         page = cells[page_index].strip() if 0 <= page_index < len(cells) else ""
-        title_parts = [part for part in (defect_id, symptom or page or "缺陷") if part]
+        fallback_title = next((c for c in plain_cells if c and not re.fullmatch(r"P[0-3]", c, re.I)), "缺陷")
+        title_parts = [part for part in (defect_id, symptom or page or fallback_title) if part]
         anchor_m = re.search(r"#(fig-[a-z0-9-]+)", "；".join(cells), re.I)
         # 标题已经带上编号和现象，明细里再重复一遍只是噪声；同时压平 markdown 语法。
         skip = {defect_id.strip(), severity.strip(), (symptom or "").strip()}
@@ -2063,23 +2119,40 @@ def _collect_problem_items(markdown, manifest):
             severity.upper(),
         )
 
-    if not defect_rows:
-        in_defect_sec = False
-        for raw_line in (markdown or "").splitlines():
-            st_line = raw_line.strip()
-            if re.match(r"^##\s+(?:\d+\.\s*)?缺陷清单(?:[（(]P0-P3[）)])?\s*$", st_line, re.I):
-                in_defect_sec = True
+    # 同时扫描《缺陷清单》中的非表格行（无论前面是否存在表格），防止作者把 P0/P1 写在表格下方自然段而被漏抽（VR-01/VR-08）
+    in_defect_sec = False
+    for raw_line in (markdown or "").splitlines():
+        st_line = raw_line.strip()
+        if re.match(r"^##\s+(?:\d+\.\s*)?缺陷清单(?:[（(]P0-P3[）)])?\s*$", st_line, re.I):
+            in_defect_sec = True
+            continue
+        if in_defect_sec and st_line.startswith("## "):
+            break
+        if in_defect_sec and st_line and not st_line.startswith("|"):
+            plain_line = _plain_cell_text(st_line)
+            if _is_no_defect_statement(plain_line):
                 continue
-            if in_defect_sec and st_line.startswith("## "):
-                break
-            if in_defect_sec and not st_line.startswith("|"):
-                bm = re.match(r"^(?:[-*]\s+)?(P[0-3])\s*[:：·\-]\s*(.+)$", st_line, re.I)
-                if bm:
-                    sev_u = bm.group(1).upper()
-                    body_txt = bm.group(2).strip()
-                    anc_m = re.search(r"#(fig-[a-z0-9-]+)", body_txt, re.I)
-                    clean_txt = _plain_cell_text(body_txt)
+            bm = re.match(r"^(?:[-*]\s+)?\*{0,2}(P[0-3])\*{0,2}\s*[:：·\-]\s*(.+)$", st_line, re.I)
+            if bm:
+                sev_u = bm.group(1).upper()
+                body_txt = bm.group(2).strip()
+                anc_m = re.search(r"#(fig-[a-z0-9-]+)", body_txt, re.I)
+                clean_txt = _plain_cell_text(body_txt)
+                if clean_txt and not _is_no_defect_statement(clean_txt):
                     add(sev_u, clean_txt[:56] or f"{sev_u} 缺陷", clean_txt, anc_m.group(1) if anc_m else "", sev_u)
+                continue
+            # 捕获段内按句书写的 P0/P1/P2 说明（如「P1 见 00:50，预览挂件会话检查 5 次被浏览器拦截」）
+            for seg in re.split(r"[。\n]+", st_line):
+                seg_clean = _plain_cell_text(seg)
+                if not seg_clean or _is_no_defect_statement(seg_clean):
+                    continue
+                if re.search(r"(?:^|\D)共\s*0\s*[项个次]|无\s*P[0-2]|P[0-2]\s*[=:：为]\s*0(?:\D|$)", seg_clean, re.I):
+                    continue
+                sm = re.match(r"^(?:[-*]\s+)?(P[0-2])\s*(?:[:：·\-]|见\b)\s*(.+)$", seg_clean, re.I)
+                if sm:
+                    sev_u = sm.group(1).upper()
+                    anc_m = re.search(r"#(fig-[a-z0-9-]+)", seg, re.I)
+                    add(sev_u, seg_clean[:56], seg_clean, anc_m.group(1) if anc_m else "", sev_u)
 
     # `有条件通过` 的重点不仅是已确认缺陷，也包括明确未覆盖的条件。优先读取
     # 总缺口账本，缺失时回退覆盖缺口，并以 P3 展示层级渲染但保留 G1/GAP-01 徽标。
@@ -2088,6 +2161,7 @@ def _collect_problem_items(markdown, manifest):
         gap_headers, gap_rows = section_table_rows("覆盖缺口")
     gap_id_index = column_index(gap_headers, r"^(?:id|编号|缺口|缺口编号)$")
     gap_title_index = column_index(gap_headers, r"未覆盖|缺口|内容|事项|项目")
+    extracted_gap_count = 0
     for cells in gap_rows:
         gap_id = cells[gap_id_index].strip() if 0 <= gap_id_index < len(cells) else ""
         if not re.fullmatch(r"(?:G\d+|GAP[-_ ]?\d+)", gap_id, re.I):
@@ -2112,6 +2186,61 @@ def _collect_problem_items(markdown, manifest):
             if cell.strip() and cell.strip() not in {gap_id, gap_title} and _plain_cell_text(cell)
         )
         add("P3", f"{gap_id} · {gap_title}", row_text, badge=gap_id)
+        extracted_gap_count += 1
+
+    # 兜底：仅当《总缺口账本》/《覆盖缺口》完全不含表格且自然段中明确陈述了真实未覆盖边界时，
+    # 才抽取核心边界说明避免空重点卡（VR-01），绝不把引导语或「无未覆盖边界」误当成缺口。
+    _PROSE_ZERO_GAP_RE = re.compile(
+        r"^(?:无|暂无|无缺口|无覆盖缺口|无未覆盖|没有未覆盖|已全部覆盖|覆盖完整|不存在未覆盖)[。.]?$"
+        r"|无未覆盖(?:边界|项|内容|范围)|没有未覆盖(?:边界|项|内容|范围)|已全部覆盖|覆盖缺口\s*(?:为\s*)?0(?:\D|$)|本轮无(?:覆盖)?缺口|暂无(?:覆盖)?缺口",
+        re.I,
+    )
+    _PROSE_REAL_GAP_CUE_RE = re.compile(
+        r"未覆盖|未验证|尚未|缺少|没有实体|不能保证|不能据此|受控模拟|触控模拟|浏览器模拟|"
+        r"仅覆盖|未测试|未接入|无法确认|保留限制|局限|not-run|未在真机|未核验|未执行",
+        re.I,
+    )
+    def _numbered_section_text(section_name):
+        in_sec = False
+        buf = []
+        pat = rf"^##\s+(?:\d+\.\s*)?{re.escape(section_name)}\s*$"
+        for ln in (markdown or "").splitlines():
+            st_ln = ln.strip()
+            if re.match(pat, st_ln, re.I):
+                in_sec = True
+                continue
+            if in_sec and st_ln.startswith("## "):
+                break
+            if in_sec:
+                buf.append(ln)
+        return "\n".join(buf).strip()
+
+    if extracted_gap_count == 0 and not gap_rows:
+        prose_gap_text = _numbered_section_text("总缺口账本") or _numbered_section_text("覆盖缺口")
+        if prose_gap_text:
+            gap_candidates = []
+            for raw_l in prose_gap_text.splitlines():
+                line_t = _plain_cell_text(re.sub(r"^[-*•]\s+|\d+\.\s+", "", raw_l.strip()))
+                if not line_t or line_t.startswith("|"):
+                    continue
+                if line_t.endswith(("：", ":")) or re.search(r"^(?:见下表|详见|如下|以下说明)", line_t):
+                    continue
+                # 按句拆分判定，避免同一行前半句是真实缺口、后半句写「其余已全部覆盖」而被整行误丢
+                real_sents = []
+                for sent in re.split(r"[。；;]+", line_t):
+                    st_sent = sent.strip()
+                    if not st_sent or _PROSE_ZERO_GAP_RE.search(st_sent):
+                        continue
+                    positive_probe = _strip_zero_coverage_gap_phrases(st_sent)
+                    if _PROSE_REAL_GAP_CUE_RE.search(positive_probe):
+                        real_sents.append(st_sent)
+                if not real_sents:
+                    continue
+                gap_candidates.append("。".join(real_sents) + "。")
+            for g_idx, g_txt in enumerate(gap_candidates[:3], start=1):
+                gid = f"GAP-{g_idx:02d}"
+                short_title = g_txt.split("。", 1)[0][:42].strip() or "未覆盖边界"
+                add("P3", f"{gid} · {short_title}", g_txt, badge=gid)
 
     for shot in manifest or []:
         key = _figure_key(shot.get("name"))
@@ -2911,8 +3040,44 @@ def build_interactive_html(
         total_s = max(0, int(round(float(sec or 0))))
         return f"{total_s // 60}:{total_s % 60:02d}"
 
+    normalized_subtitles = _normalize_video_subtitles(video_subtitles, video_chapters, manifest) if video_src else []
+    subtitles_json = json.dumps(normalized_subtitles, ensure_ascii=False).replace("</", "<\\/")
+
+    # 统一在此处解析最终章节跳点（若未显式传 video_chapters 但有字幕轨，提前派生），
+    # 确保缩略图秒数、结构化账本 seekSec、sceneSwitches 与顶部跳点按钮共用同一份跳点真源。
+    effective_chapters = list(video_chapters or [])
+    if video_src and not effective_chapters and normalized_subtitles:
+        derived = []
+        for cue in normalized_subtitles:
+            badge = str(cue.get("badge") or "")
+            if badge == "验收范围" and len(normalized_subtitles) > 1:
+                continue
+            if cue.get("phase") == "intent" or cue.get("status") == "fail" or cue.get("shotName"):
+                txt = str(cue.get("text") or "").strip()
+                if not txt:
+                    continue
+                t_val = float(cue.get("startSec") or 0.0)
+                if derived and abs(t_val - derived[-1]["timeSec"]) < 1.5 and derived[-1]["label"] == txt:
+                    continue
+                derived.append({
+                    "timeSec": t_val,
+                    "label": txt,
+                    "name": str(cue.get("shotName") or ""),
+                })
+                if len(derived) >= 16:
+                    break
+        if not derived:
+            derived = [
+                {
+                    "timeSec": float(normalized_subtitles[0].get("startSec") or 0.0),
+                    "label": str(normalized_subtitles[0].get("text") or "全程实走").strip(),
+                    "name": str(normalized_subtitles[0].get("shotName") or ""),
+                }
+            ]
+        effective_chapters = derived
+
     chapter_time_by_name = {}
-    for ch in video_chapters or []:
+    for ch in effective_chapters:
         ch_name = str(ch.get("name") or "").strip()
         if ch_name and ch_name not in chapter_time_by_name:
             chapter_time_by_name[ch_name] = float(ch.get("timeSec") or 0.0)
@@ -2967,9 +3132,6 @@ def build_interactive_html(
             f'{thumb}<strong>{label}</strong><span>{cap}</span></a>'
         )
 
-    normalized_subtitles = _normalize_video_subtitles(video_subtitles, video_chapters, manifest) if video_src else []
-    subtitles_json = json.dumps(normalized_subtitles, ensure_ascii=False).replace("</", "<\\/")
-
     # 统一视觉验收首屏：左主舞台支持「带双态讲解字幕的实走视频 <-> 高清圈注大图」原位切换，
     # 右侧保留验收图片列表；无视频时优雅降级为关键帧大图并给出轻量提示。
     viewer_html = ""
@@ -2998,12 +3160,36 @@ def build_interactive_html(
             '<button type="button" data-vw-zoom>放大</button></div>'
         )
     if video_src:
-        default_vnote = f"{len(video_chapters)} 步连播 · 已跳过空白等待" if video_chapters else "连播 · 已跳过空白等待"
+        # 双端重名跳点自动补齐「桌面 · / 手机 ·」前缀，杜绝电脑与手机跳点名称完全相同（VR-05）
+        shots_by_name_ch = {str(s.get("name") or "").strip(): s for s in (manifest or []) if s.get("name")}
+        raw_labels = [
+            str(ch.get("label") or ch.get("name") or f"步骤 {idx + 1}").strip()
+            for idx, ch in enumerate(effective_chapters)
+        ]
+        dup_labels = {lbl for lbl in raw_labels if raw_labels.count(lbl) >= 2}
+
+        def _chapter_viewport_prefix(ch_obj, raw_lbl):
+            if re.match(r"^(?:桌面|电脑|手机|触控|窄屏|移动)", raw_lbl):
+                return ""
+            ch_name = str(ch_obj.get("name") or "").strip()
+            shot_obj = shots_by_name_ch.get(ch_name) or {}
+            probe = f"{ch_name} {shot_obj.get('caption') or ''}"
+            if shot_obj.get("isMobile") or shot_obj.get("viewportClass") == "mobile" or re.search(r"mobile|phone|窄屏|手机|触控|\d+M\b", probe, re.I):
+                return "手机 · "
+            if shot_obj or re.search(r"desktop|pc|桌面|电脑", probe, re.I):
+                return "桌面 · "
+            return ""
+
+        default_vnote = f"{len(effective_chapters)} 步连播 · 已跳过空白等待" if effective_chapters else "连播 · 已跳过空白等待"
         note_text = html.escape(video_note or default_vnote)
         chapter_btns = []
-        for idx, ch in enumerate(video_chapters or []):
+        for idx, ch in enumerate(effective_chapters):
             t_sec = float(ch.get("timeSec") or 0.0)
-            raw_lbl = str(ch.get("label") or ch.get("name") or f"步骤 {idx + 1}").strip()
+            raw_lbl = raw_labels[idx]
+            if raw_lbl in dup_labels:
+                prefix = _chapter_viewport_prefix(ch, raw_lbl)
+                if prefix:
+                    raw_lbl = prefix + raw_lbl
             short_lbl = html.escape(raw_lbl[:36] + ("..." if len(raw_lbl) > 36 else ""))
             ch_shot_attr = (
                 f' data-vw-shot="{html.escape(str(ch.get("name") or ""), quote=True)}"'
@@ -3117,7 +3303,7 @@ def build_interactive_html(
         markdown_content=render_markdown,
         manifest=manifest or [],
         figure_srcs=figure_srcs,
-        video_chapters=video_chapters,
+        video_chapters=effective_chapters,
         problem_items=problem_items,
         row_gap_count=row_gap_count,
         figure_key_fn=_figure_key,
@@ -3561,7 +3747,7 @@ def build_interactive_html(
         [PLAIN_SUMMARY_SECTION, "操作入口", "验收地址与操作入口", "验收地址", "执行覆盖账本", "昨日工作总结", "缺陷清单"],
         ensure_ascii=False,
     ).replace("</", "<\\/")
-    merged_scene_switches = _ledger_view.build_scene_switches(manifest, video_chapters, video_scene_switches)
+    merged_scene_switches = _ledger_view.build_scene_switches(manifest, effective_chapters, video_scene_switches)
     scene_switches_json = json.dumps(merged_scene_switches, ensure_ascii=False).replace("</", "<\\/")
     design_ledger_html = _ledger_view.build_design_ledger_html(
         title=title,
@@ -3569,7 +3755,7 @@ def build_interactive_html(
         markdown_content=render_markdown,
         manifest=manifest or [],
         figure_srcs=figure_srcs,
-        video_chapters=video_chapters,
+        video_chapters=effective_chapters,
         report_time=report_time,
         problem_items=problem_items,
         figure_key_fn=_figure_key,
@@ -4896,6 +5082,50 @@ def run_cds(
             asset_urls[m["path"]] = uri
         print(f"  上传截图 {m['name']} ({asset.get('sizeBytes', os.path.getsize(m['path']))}B) -> {asset.get('name', uri)}")
 
+    # 先构建并校验最终交互报告与 VR-01..VR-10 质量门禁，再执行远端设计任务回填，
+    # 防止门禁拒收时已把半成品结果写入远端 AcceptanceTask。
+    meta = build_meta(report_id, now, "cds", a, "", design_ctx=design_ctx)
+    content_md = assemble(title, body, "\n\n".join(evid_parts), meta, img_md)
+    fmt = report_format(cfg, "cds")
+    content = build_interactive_html(
+        title,
+        a.verdict,
+        content_md,
+        manifest,
+        flavor=_report_flavor(a, body),
+        figure_srcs=figure_srcs,
+        report_version=a.report_version,
+        video_src=video_src,
+        video_note=video_note or getattr(a, "video_note", ""),
+        video_chapters=video_chapters,
+        video_fallback_note=video_fallback_note,
+        video_scene_switches=video_scene_switches,
+        video_subtitles=video_subtitles,
+    ) if fmt == "html" else content_md
+    if fmt == "html":
+        qr = _quality_rules.audit_report_html(
+            content,
+            verdict=a.verdict,
+            metadata={"title": title, "branch": getattr(a, "branch", "")},
+        )
+        q_errs, q_warns = _quality_rules.format_audit_messages(qr)
+        for w_line in q_warns:
+            print(f"  [质量提醒] {w_line}")
+        if q_errs:
+            if getattr(a, "force", False):
+                for e_line in q_errs:
+                    print(f"  [质量门禁已 --force 放行] {e_line}")
+            else:
+                raise RuntimeError(
+                    "验收报告质量标准门禁未通过（见 doc/rule.acceptance.report-quality.md）：\n- "
+                    + "\n- ".join(q_errs)
+                )
+    size = len(content.encode("utf-8"))
+    if size > CDS_REPORT_CAP:
+        raise RuntimeError(
+            f"报告文本正文 {size/1048576:.1f}MB 超 CDS 10MB 上限。"
+            "截图已独立存储，因此无需减少证据图；请拆分过长文字或日志附件后重跑。")
+
     backfill_summary = None
     if design_ctx and not getattr(a, "skip_design_backfill", False):
         if cds_runner is None:
@@ -4916,30 +5146,6 @@ def run_cds(
         if backfill_summary["errors"]:
             err_lines = "; ".join(f"{e['caseId']}({e['code']}): {e['message']}" for e in backfill_summary["errors"][:5])
             raise RuntimeError(f"设计验收逐项回填失败：{err_lines}")
-
-    meta = build_meta(report_id, now, "cds", a, "")
-    content_md = assemble(title, body, "\n\n".join(evid_parts), meta, img_md)
-    fmt = report_format(cfg, "cds")
-    content = build_interactive_html(
-        title,
-        a.verdict,
-        content_md,
-        manifest,
-        flavor=_report_flavor(a, body),
-        figure_srcs=figure_srcs,
-        report_version=a.report_version,
-        video_src=video_src,
-        video_note=video_note or getattr(a, "video_note", ""),
-        video_chapters=video_chapters,
-        video_fallback_note=video_fallback_note,
-        video_scene_switches=video_scene_switches,
-        video_subtitles=video_subtitles,
-    ) if fmt == "html" else content_md
-    size = len(content.encode("utf-8"))
-    if size > CDS_REPORT_CAP:
-        raise RuntimeError(
-            f"报告文本正文 {size/1048576:.1f}MB 超 CDS 10MB 上限。"
-            "截图已独立存储，因此无需减少证据图；请拆分过长文字或日志附件后重跑。")
 
     payload = {
         "title": title, "format": fmt, "content": content,
@@ -5070,6 +5276,17 @@ def run_local(
         video_scene_switches=video_scene_switches,
         video_subtitles=video_subtitles,
     ) if fmt == "html" else content_md
+    if fmt == "html":
+        qr = _quality_rules.audit_report_html(
+            content,
+            verdict=a.verdict,
+            metadata={"title": title, "branch": getattr(a, "branch", "")},
+        )
+        q_errs, q_warns = _quality_rules.format_audit_messages(qr)
+        for w_line in q_warns:
+            print(f"  [质量提醒] {w_line}")
+        for e_line in q_errs:
+            print(f"  [本地诊断质量告警] {e_line}")
     ext = "html" if fmt == "html" else "md"
     report_path = os.path.join(out_dir, f"{report_id}.{ext}")
     with open(report_path, "w", encoding="utf-8") as f:
