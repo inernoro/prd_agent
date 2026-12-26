@@ -40,6 +40,13 @@ function toTimestampMs(iso?: string): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+function isSelfHumanActor(
+  actor: { id?: string; kind?: 'human' | 'agent' } | undefined,
+  currentActorId?: string,
+): boolean {
+  return Boolean(currentActorId) && actor?.id === currentActorId && actor?.kind !== 'agent';
+}
+
 export function readBoardSheetSeenState(
   projectId: string,
   boardId: string,
@@ -173,19 +180,36 @@ export function evaluateBoardSheetsFreshness(
 
   for (const sheet of sheets) {
     const updatedMs = toTimestampMs(sheet.updatedAt);
-    const byAgent = sheet.updatedBy?.kind === 'agent';
-    const isSelfHumanEdit =
-      Boolean(currentActorId) &&
-      sheet.updatedBy?.id === currentActorId &&
-      sheet.updatedBy?.kind !== 'agent';
+    const isSelfHumanEdit = isSelfHumanActor(sheet.updatedBy, currentActorId);
     const seenIso = seenState.seenBySheet[sheet.id];
     const seenMs = toTimestampMs(seenIso);
+    const isOtherSheet = sheet.id !== activeSheetId;
+
+    // Frame-level unseen external updates survive even if the viewer later renames the background
+    // sheet from the popover without opening it (which overwrites sheet.updatedBy to the viewer).
+    const unseenExternalFrames = isOtherSheet
+      ? sheet.frames.filter(frame => {
+          const frameMs = toTimestampMs(frame.updatedAt);
+          if (frameMs <= 0 || isSelfHumanActor(frame.updatedBy, currentActorId)) return false;
+          if (seenIso) return frameMs > seenMs;
+          const frameAfterBaseline = baselineMs > 0 && frameMs > baselineMs;
+          const frameAgentAheadOfActive =
+            frame.updatedBy?.kind === 'agent' &&
+            activeUpdatedMs > 0 &&
+            frameMs > activeUpdatedMs &&
+            nowMs - frameMs <= TWENTY_FOUR_HOURS_MS;
+          return frameAfterBaseline || frameAgentAheadOfActive;
+        })
+      : [];
+    const hasUnseenExternalFrame = unseenExternalFrames.length > 0;
+    const hasUnseenAgentFrame = unseenExternalFrames.some(f => f.updatedBy?.kind === 'agent');
+    const byAgent = sheet.updatedBy?.kind === 'agent' || hasUnseenAgentFrame;
 
     let unseen = false;
     let seenCutoffIso: string | undefined = seenIso || undefined;
-    if (sheet.id !== activeSheetId && !isSelfHumanEdit && updatedMs > 0) {
+    if (isOtherSheet && updatedMs > 0) {
       if (seenIso) {
-        unseen = updatedMs > seenMs;
+        unseen = hasUnseenExternalFrame || (!isSelfHumanEdit && updatedMs > seenMs);
         seenCutoffIso = seenIso;
       } else {
         const newerThanBaseline = baselineMs > 0 && updatedMs > baselineMs;
@@ -194,8 +218,15 @@ export function evaluateBoardSheetsFreshness(
           activeUpdatedMs > 0 &&
           updatedMs > activeUpdatedMs &&
           nowMs - updatedMs <= TWENTY_FOUR_HOURS_MS;
-        unseen = newerThanBaseline || freshAgentAheadOfActive;
-        if (newerThanBaseline) {
+        unseen = hasUnseenExternalFrame || (!isSelfHumanEdit && (newerThanBaseline || freshAgentAheadOfActive));
+        if (
+          hasUnseenExternalFrame &&
+          activeUpdatedMs > 0 &&
+          activeUpdatedMs < baselineMs &&
+          unseenExternalFrames.some(f => toTimestampMs(f.updatedAt) <= baselineMs)
+        ) {
+          seenCutoffIso = activeSheet?.updatedAt;
+        } else if (newerThanBaseline) {
           seenCutoffIso = seenState.baselineAt;
         } else if (freshAgentAheadOfActive) {
           seenCutoffIso = activeSheet?.updatedAt;
@@ -228,9 +259,9 @@ export function evaluateBoardSheetsFreshness(
 
 /**
  * Determine whether a specific frame should be treated as newly updated ("刚更新") for the viewer.
- * When the sheet is unseen and the frame carries its own updatedAt timestamp, compare directly
- * against the viewer's per-sheet seen cutoff so sequential single-frame upserts (A then B) or a
- * subsequent note-only edit never hide earlier unread frames, while already-reviewed frames stay quiet.
+ * Because every frame mutation (create/upsert/replace/import/merge/vote/comment/winner) stamps
+ * frame.updatedAt and frame.updatedBy, comparing directly against the viewer's per-sheet seen
+ * cutoff handles sequential updates and reviews without letting stale sheet codes revive old frames.
  */
 export function isBoardFrameFresh(
   sheet: DesignBoardSheet,
@@ -244,19 +275,7 @@ export function isBoardFrameFresh(
     sheet.lastChangedFrameCodes?.some(c => c.toLowerCase() === codeLower),
   );
   if (fresh?.unseen) {
-    const sheetEditedBySelfHuman =
-      Boolean(currentActorId) &&
-      sheet.updatedBy?.id === currentActorId &&
-      sheet.updatedBy?.kind !== 'agent';
-    if (inChangedCodes && !sheetEditedBySelfHuman) {
-      return true;
-    }
-
-    const isSelfHumanFrameEdit =
-      Boolean(currentActorId) &&
-      frame.updatedBy?.id === currentActorId &&
-      frame.updatedBy?.kind !== 'agent';
-    if (isSelfHumanFrameEdit) return false;
+    if (isSelfHumanActor(frame.updatedBy, currentActorId)) return false;
 
     const frameMs = toTimestampMs(frame.updatedAt);
     const cutoffMs = toTimestampMs(fresh.seenCutoffIso);

@@ -3754,15 +3754,12 @@ export class DesignBoardService {
           }
         }
         const nextWinner = targetSheet.winnerFrameId === target!.id ? undefined : targetSheet.winnerFrameId;
-        const delRemainingCodes = (targetSheet.lastChangedFrameCodes ?? []).filter(
-          c => c.toLowerCase() !== target!.code.toLowerCase(),
-        );
         sheets[targetSheetIdx] = {
           ...targetSheet,
           updatedAt: now,
           updatedBy: toBoardActorBrief(actor),
           lastChangeSummary: `${boardActorPrefix(actor)}移除了画面 ${target!.code}`,
-          ...(delRemainingCodes.length ? { lastChangedFrameCodes: delRemainingCodes } : { lastChangedFrameCodes: undefined }),
+          lastChangedFrameCodes: undefined,
           deviceHint: summarizeBoardDeviceHint(nextFrames),
           ...(nextWinner ? { winnerFrameId: nextWinner } : { winnerFrameId: undefined }),
           ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
@@ -3927,8 +3924,11 @@ export class DesignBoardService {
           current.promotedDesignKey = designKey;
         }
 
+        const decideActorBrief = toBoardActorBrief(actor);
+        target.updatedAt = now;
+        target.updatedBy = decideActorBrief;
         targetSheet.updatedAt = now;
-        targetSheet.updatedBy = toBoardActorBrief(actor);
+        targetSheet.updatedBy = decideActorBrief;
         targetSheet.lastChangeSummary =
           action === 'promote-requirement'
             ? `${boardActorPrefix(actor)}已将 ${target.code} 转为正式需求`
@@ -4302,6 +4302,7 @@ export class DesignBoardService {
                   nextTitle !== target.title
                     ? `${boardActorPrefix(actor)}重命名为「${nextTitle}」`
                     : `${boardActorPrefix(actor)}调整了排布方式`,
+                lastChangedFrameCodes: undefined,
               }
             : {}),
           deviceHint: summarizeBoardDeviceHint(nextFrames),

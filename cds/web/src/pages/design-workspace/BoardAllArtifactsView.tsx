@@ -108,14 +108,9 @@ export function BoardAllArtifactsView({
     frame: DesignBoardFrame,
   ): { label: string; byAgent: boolean } | null => {
     if (!frameMatchesFresh(sheet, frame)) return null;
-    const fresh = freshnessById[sheet.id];
-    const frameMs = frame.updatedAt ? Date.parse(frame.updatedAt) : 0;
-    const cutoffMs = fresh?.seenCutoffIso ? Date.parse(fresh.seenCutoffIso) : 0;
-    const contentEditedSinceSeen =
-      Number.isFinite(frameMs) && Number.isFinite(cutoffMs) && frameMs > 0 && cutoffMs > 0 && frameMs > cutoffMs;
-    const byAgent = contentEditedSinceSeen
-      ? frame.updatedBy?.kind === 'agent'
-      : sheet.updatedBy?.kind === 'agent';
+    const byAgent =
+      frame.updatedBy?.kind === 'agent' ||
+      (!frame.updatedBy && sheet.updatedBy?.kind === 'agent');
     return {
       label: byAgent ? 'Agent 刚改' : '刚更新',
       byAgent,

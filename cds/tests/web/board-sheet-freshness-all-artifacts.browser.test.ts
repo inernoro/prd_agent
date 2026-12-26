@@ -255,22 +255,56 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
     expect(isBoardFrameFresh(s2SeqFinal, s2SeqFinal.frames.find(f => f.code === 'imp-01')!, s2SeqMeta, humanActor.id)).toBe(false);
     expect(collectUnseenSheetFrameCodes(s2SeqFinal, s2SeqMeta, humanActor.id)).toEqual(['seq-a', 'seq-b']);
 
-    // Regression (Bugbot 5062948024 + 5062948032): collaborator review (vote/comment) on viewer's own authored frame still surfaces as unread
+    // Regression (Bugbot 5062948024 + 5062948032 + Codex 5062970204): sequential collaborator reviews on two frames keep BOTH unread
     const seenAfterSeq = markSheetSeenInState(seenAtBeforeSeq, 'sheet-1', sheet1UpdatedAtBefore);
     await new Promise(resolve => setTimeout(resolve, 15));
-    const afterCollabVote = await svc.decideFrame(projectId, collaboratorActor, 'BRD-FRESH1', '01-home', {
+    await svc.upsertFrame(projectId, humanActor, 'BRD-FRESH1', {
+      sheetId: 'sheet-1',
+      activateSheet: false,
+      code: '02-home-second',
+      title: '首页次屏',
+      width: 1440,
+      height: 900,
+      html: '<!doctype html><html><body><h1>Home 2</h1></body></html>',
+    });
+    const s1AfterSecond = (await svc.get(projectId, humanActor, 'BRD-FRESH1')).sheets!.find(s => s.id === 'sheet-1')!;
+    const seenS1Both = markSheetSeenInState(seenAfterSeq, 'sheet-1', s1AfterSecond.updatedAt);
+    await new Promise(resolve => setTimeout(resolve, 15));
+    await svc.decideFrame(projectId, collaboratorActor, 'BRD-FRESH1', '01-home', { action: 'vote' });
+    await new Promise(resolve => setTimeout(resolve, 15));
+    const afterSecondVote = await svc.decideFrame(projectId, collaboratorActor, 'BRD-FRESH1', '02-home-second', {
       action: 'vote',
     });
     const reviewEval = evaluateBoardSheetsFreshness(
-      afterCollabVote.board.sheets!,
+      afterSecondVote.board.sheets!,
       s2Created.sheet.id,
-      seenAfterSeq,
+      seenS1Both,
       humanActor.id,
     );
-    const s1Reviewed = afterCollabVote.board.sheets!.find(s => s.id === 'sheet-1')!;
+    const s1Reviewed = afterSecondVote.board.sheets!.find(s => s.id === 'sheet-1')!;
     const s1Meta = reviewEval.byId['sheet-1']!;
     expect(s1Meta.unseen).toBe(true);
-    expect(isBoardFrameFresh(s1Reviewed, s1Reviewed.frames[0]!, s1Meta, humanActor.id)).toBe(true);
+    expect(isBoardFrameFresh(s1Reviewed, s1Reviewed.frames.find(f => f.code === '01-home')!, s1Meta, humanActor.id)).toBe(true);
+    expect(isBoardFrameFresh(s1Reviewed, s1Reviewed.frames.find(f => f.code === '02-home-second')!, s1Meta, humanActor.id)).toBe(true);
+
+    // Regression (Codex 5062970201): viewer renames unread background sheet from popover without opening it -> Agent's unseen frames stay unread!
+    await new Promise(resolve => setTimeout(resolve, 15));
+    const renamedWhileUnread = await svc.updateSheet(projectId, humanActor, 'BRD-FRESH1', s2Created.sheet.id, {
+      title: '发布中心（后台改名未点开）',
+      activate: false,
+    });
+    const evalAfterSelfRename = evaluateBoardSheetsFreshness(
+      renamedWhileUnread.board.sheets!,
+      'sheet-1',
+      seenAtBeforeSeq,
+      humanActor.id,
+    );
+    const s2Renamed = renamedWhileUnread.board.sheets!.find(s => s.id === s2Created.sheet.id)!;
+    const s2RenamedMeta = evalAfterSelfRename.byId[s2Created.sheet.id]!;
+    expect(s2RenamedMeta.unseen).toBe(true);
+    expect(s2RenamedMeta.byAgent).toBe(true);
+    expect(isBoardFrameFresh(s2Renamed, s2Renamed.frames.find(f => f.code === 'seq-a')!, s2RenamedMeta, humanActor.id)).toBe(true);
+    expect(isBoardFrameFresh(s2Renamed, s2Renamed.frames.find(f => f.code === 'imp-01')!, s2RenamedMeta, humanActor.id)).toBe(false);
   });
 
   it('真实 Chromium E2E：独立草稿静默标题改名、后台 Agent 改其他稿纸实时提示与闭环消点、富稿纸浮层排序与「全部稿件」全景总览（含 680x900 / 375x812）', async () => {
