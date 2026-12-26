@@ -1,0 +1,312 @@
+import type { DesignBoardFrame, DesignBoardSheet } from '../../../../src/shared/design-board';
+
+export interface BoardSheetSeenState {
+  baselineAt: string;
+  seenBySheet: Record<string, string>;
+}
+
+export interface SheetFreshnessMeta {
+  sheetId: string;
+  unseen: boolean;
+  isNewest: boolean;
+  byAgent: boolean;
+  relativeTime: string;
+  freshLevel: 'hot' | 'recent' | 'older';
+  /** Frame IDs on this sheet whose own timestamp/actor qualify as unseen for the viewer. */
+  unseenFrameIds: string[];
+}
+
+export interface BackgroundSheetUpdateNotice {
+  sheetId: string;
+  sheetTitle: string;
+  actorLabel: string;
+  byAgent: boolean;
+  summary: string;
+  changedCodes: string[];
+  updatedAt: string;
+}
+
+const SHEET_SEEN_KEY_PREFIX = 'cds:board-sheet-seen:v2:';
+const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+
+function storageKey(projectId: string, boardId: string, actorId?: string): string {
+  const viewer = (actorId || 'anon').trim() || 'anon';
+  return `${SHEET_SEEN_KEY_PREFIX}${viewer}:${projectId}:${boardId}`;
+}
+
+function toTimestampMs(iso?: string): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function isSelfHumanActor(
+  actor: { id?: string; kind?: 'human' | 'agent' } | undefined,
+  currentActorId?: string,
+): boolean {
+  return Boolean(currentActorId) && actor?.id === currentActorId && actor?.kind !== 'agent';
+}
+
+export function readBoardSheetSeenState(
+  projectId: string,
+  boardId: string,
+  fallbackBaselineIso?: string,
+  actorId?: string,
+): BoardSheetSeenState {
+  const defaultBaseline = fallbackBaselineIso || '';
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return { baselineAt: defaultBaseline, seenBySheet: {} };
+  }
+  try {
+    const raw = window.localStorage.getItem(storageKey(projectId, boardId, actorId));
+    if (!raw) return { baselineAt: defaultBaseline, seenBySheet: {} };
+    const parsed = JSON.parse(raw) as Partial<BoardSheetSeenState>;
+    const seenBySheet: Record<string, string> = {};
+    if (parsed.seenBySheet && typeof parsed.seenBySheet === 'object') {
+      for (const [k, v] of Object.entries(parsed.seenBySheet)) {
+        if (typeof v === 'string' && v.trim()) seenBySheet[k] = v;
+      }
+    }
+    return {
+      baselineAt:
+        typeof parsed.baselineAt === 'string' && parsed.baselineAt.trim()
+          ? parsed.baselineAt
+          : defaultBaseline,
+      seenBySheet,
+    };
+  } catch {
+    return { baselineAt: defaultBaseline, seenBySheet: {} };
+  }
+}
+
+export function writeBoardSheetSeenState(
+  projectId: string,
+  boardId: string,
+  state: BoardSheetSeenState,
+  actorId?: string,
+): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(storageKey(projectId, boardId, actorId), JSON.stringify(state));
+  } catch {
+    // ignore quota / privacy mode storage errors
+  }
+}
+
+export function markSheetSeenInState(
+  state: BoardSheetSeenState,
+  sheetId: string,
+  updatedAt: string,
+): BoardSheetSeenState {
+  const prevSeen = state.seenBySheet[sheetId];
+  if (prevSeen && toTimestampMs(prevSeen) >= toTimestampMs(updatedAt)) {
+    return state;
+  }
+  return {
+    ...state,
+    seenBySheet: {
+      ...state.seenBySheet,
+      [sheetId]: updatedAt,
+    },
+  };
+}
+
+export function markAllSheetsSeenInState(
+  state: BoardSheetSeenState,
+  sheets: readonly DesignBoardSheet[],
+): BoardSheetSeenState {
+  const nextSeen = { ...state.seenBySheet };
+  let maxServerIso = state.baselineAt;
+  let maxServerMs = toTimestampMs(state.baselineAt);
+  for (const sheet of sheets) {
+    const prevMs = toTimestampMs(nextSeen[sheet.id]);
+    const sheetMs = toTimestampMs(sheet.updatedAt);
+    nextSeen[sheet.id] = sheetMs >= prevMs ? sheet.updatedAt : nextSeen[sheet.id]!;
+    if (sheetMs > maxServerMs) {
+      maxServerMs = sheetMs;
+      maxServerIso = sheet.updatedAt;
+    }
+  }
+  return {
+    baselineAt: maxServerIso,
+    seenBySheet: nextSeen,
+  };
+}
+
+export function formatRelativeSheetTime(iso?: string, nowMs = Date.now()): string {
+  const ts = toTimestampMs(iso);
+  if (!ts) return '未知时间';
+  const diffMs = Math.max(0, nowMs - ts);
+  const diffMin = Math.floor(diffMs / 60_000);
+  if (diffMin < 1) return '刚刚';
+  if (diffMin < 60) return `${diffMin} 分钟前`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} 小时前`;
+  const target = new Date(ts);
+  const nowDate = new Date(nowMs);
+  const startOfToday = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
+  const startOfYesterday = startOfToday - TWENTY_FOUR_HOURS_MS;
+  const hh = String(target.getHours()).padStart(2, '0');
+  const mm = String(target.getMinutes()).padStart(2, '0');
+  if (ts >= startOfYesterday && ts < startOfToday) {
+    return `昨天 ${hh}:${mm}`;
+  }
+  const diffDays = Math.floor(diffMs / TWENTY_FOUR_HOURS_MS);
+  if (diffDays <= 6) return `${diffDays} 天前`;
+  return `${target.getMonth() + 1}月${target.getDate()}日`;
+}
+
+export function evaluateBoardSheetsFreshness(
+  sheets: readonly DesignBoardSheet[],
+  activeSheetId: string,
+  seenState: BoardSheetSeenState,
+  currentActorId?: string,
+  nowMs = Date.now(),
+): {
+  newestSheetId: string | null;
+  byId: Record<string, SheetFreshnessMeta>;
+  unseenOtherCount: number;
+} {
+  let newestSheetId: string | null = null;
+  let maxUpdatedMs = -1;
+  if (sheets.length > 1) {
+    for (const sheet of sheets) {
+      const ms = toTimestampMs(sheet.updatedAt);
+      if (ms > maxUpdatedMs) {
+        maxUpdatedMs = ms;
+        newestSheetId = sheet.id;
+      }
+    }
+  }
+
+  const baselineMs = toTimestampMs(seenState.baselineAt);
+  const byId: Record<string, SheetFreshnessMeta> = {};
+  let unseenOtherCount = 0;
+
+  for (const sheet of sheets) {
+    const updatedMs = toTimestampMs(sheet.updatedAt);
+    const isSelfHumanEdit = isSelfHumanActor(sheet.updatedBy, currentActorId);
+    const seenIso = seenState.seenBySheet[sheet.id];
+    const cutoffMs = seenIso ? toTimestampMs(seenIso) : baselineMs;
+    const isOtherSheet = sheet.id !== activeSheetId;
+
+    // Frame-level unseen external updates survive even if the viewer later renames the background
+    // sheet from the popover without opening it (which overwrites sheet.updatedBy to the viewer).
+    const unseenExternalFrames =
+      isOtherSheet && cutoffMs > 0
+        ? sheet.frames.filter(frame => {
+            const frameMs = toTimestampMs(frame.updatedAt);
+            return frameMs > cutoffMs && !isSelfHumanActor(frame.updatedBy, currentActorId);
+          })
+        : [];
+    const hasUnseenExternalFrame = unseenExternalFrames.length > 0;
+    const hasUnseenAgentFrame = unseenExternalFrames.some(f => f.updatedBy?.kind === 'agent');
+    const byAgent = sheet.updatedBy?.kind === 'agent' || hasUnseenAgentFrame;
+
+    const unseen =
+      isOtherSheet &&
+      updatedMs > 0 &&
+      cutoffMs > 0 &&
+      (hasUnseenExternalFrame || (!isSelfHumanEdit && updatedMs > cutoffMs));
+    if (unseen) unseenOtherCount += 1;
+
+    const ageMs = updatedMs > 0 ? Math.max(0, nowMs - updatedMs) : Number.MAX_SAFE_INTEGER;
+    const freshLevel: 'hot' | 'recent' | 'older' =
+      unseen || ageMs <= TWO_HOURS_MS
+        ? 'hot'
+        : ageMs <= TWENTY_FOUR_HOURS_MS
+          ? 'recent'
+          : 'older';
+
+    byId[sheet.id] = {
+      sheetId: sheet.id,
+      unseen,
+      isNewest: newestSheetId === sheet.id,
+      byAgent,
+      relativeTime: formatRelativeSheetTime(sheet.updatedAt, nowMs),
+      freshLevel,
+      unseenFrameIds: unseenExternalFrames.map(f => f.id),
+    };
+  }
+
+  return { newestSheetId, byId, unseenOtherCount };
+}
+
+/**
+ * Determine whether a specific frame should be treated as newly updated ("刚更新") for the viewer.
+ * Strictly honors the viewer's seen cursor: once a sheet is seen or marked all-read, its frames
+ * immediately clear from "刚更新" without lingering behind a fixed time window.
+ */
+export function isBoardFrameFresh(
+  sheet: DesignBoardSheet,
+  frame: DesignBoardFrame,
+  fresh: SheetFreshnessMeta | undefined,
+  currentActorId?: string,
+): boolean {
+  if (!fresh?.unseen) return false;
+  if (isSelfHumanActor(frame.updatedBy, currentActorId)) return false;
+
+  const frameMs = toTimestampMs(frame.updatedAt);
+  if (frameMs > 0) {
+    return fresh.unseenFrameIds.includes(frame.id);
+  }
+  const codeLower = frame.code.toLowerCase();
+  const hasExplicitCodes = Boolean(sheet.lastChangedFrameCodes?.length);
+  if (hasExplicitCodes) {
+    return Boolean(sheet.lastChangedFrameCodes?.some(c => c.toLowerCase() === codeLower));
+  }
+  return !sheet.lastChangeSummary;
+}
+
+export function collectUnseenSheetFrameCodes(
+  sheet: DesignBoardSheet,
+  fresh: SheetFreshnessMeta | undefined,
+  currentActorId?: string,
+): string[] {
+  if (!fresh?.unseen) return [];
+  return sheet.frames
+    .filter(frame => isBoardFrameFresh(sheet, frame, fresh, currentActorId))
+    .map(frame => frame.code);
+}
+
+export function detectBackgroundSheetUpdates(
+  prevSheets: readonly DesignBoardSheet[],
+  nextSheets: readonly DesignBoardSheet[],
+  activeSheetId: string,
+  currentActorId?: string,
+): BackgroundSheetUpdateNotice[] {
+  const prevById = new Map(prevSheets.map(s => [s.id, s]));
+  const notices: BackgroundSheetUpdateNotice[] = [];
+
+  for (const next of nextSheets) {
+    if (next.id === activeSheetId) continue;
+    const prev = prevById.get(next.id);
+    const isNewSheet = !prev;
+    const prevMs = toTimestampMs(prev?.updatedAt);
+    const nextMs = toTimestampMs(next.updatedAt);
+    const updated = isNewSheet || nextMs > prevMs;
+    if (!updated) continue;
+
+    const byAgent = next.updatedBy?.kind === 'agent';
+    const isSelfHuman =
+      Boolean(currentActorId) &&
+      next.updatedBy?.id === currentActorId &&
+      !byAgent;
+    if (isSelfHuman) continue;
+
+    notices.push({
+      sheetId: next.id,
+      sheetTitle: next.title,
+      actorLabel: byAgent ? 'Agent' : next.updatedBy?.label || '协作者',
+      byAgent,
+      summary:
+        next.lastChangeSummary ||
+        (isNewSheet ? `新增稿纸（${next.frames.length} 屏）` : `更新了内容（${next.frames.length} 屏）`),
+      changedCodes: next.lastChangedFrameCodes ?? [],
+      updatedAt: next.updatedAt,
+    });
+  }
+
+  return notices.sort((a, b) => toTimestampMs(b.updatedAt) - toTimestampMs(a.updatedAt));
+}

@@ -925,7 +925,10 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(canvasHtml).not.toContain('class="db-board-editorial-head"');
     expect(canvasHtml).not.toContain('class="db-float-top-row"');
     expect(canvasHtml).toContain('data-testid="board-back-library-btn"');
-    expect(canvasHtml).toContain('data-testid="board-open-sheets-btn"');
+    expect(canvasHtml).toContain('data-testid="board-static-title"');
+    expect(canvasHtml).toContain('data-testid="board-sheet-switcher"');
+    expect(canvasHtml).toContain('data-testid="board-all-artifacts-btn"');
+    expect(canvasHtml).not.toContain('data-testid="board-switcher"');
     expect(canvasHtml).not.toContain('data-testid="board-open-versions-btn"');
     expect(canvasHtml).toContain('data-testid="layout-preset-grid"');
     expect(canvasHtml).toContain('data-testid="board-import-html-btn"');
@@ -4942,9 +4945,10 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         }),
       ),
     );
+    expect(sheetsDialogHtml).toContain('data-testid="board-static-title"');
     expect(sheetsDialogHtml).toContain('data-testid="board-sheet-switcher"');
-    expect(sheetsDialogHtml).toContain('data-testid="board-open-sheets-btn"');
-    expect(sheetsDialogHtml).toContain('data-testid="board-quick-add-sheet-btn"');
+    expect(sheetsDialogHtml).toContain('data-testid="board-all-artifacts-btn"');
+    expect(sheetsDialogHtml).not.toContain('data-testid="board-switcher"');
     expect(sheetsDialogHtml).toContain('data-testid="board-sheets-dialog"');
     expect(sheetsDialogHtml).toContain('初稿方案');
     expect(sheetsDialogHtml).toContain('双栏优化方案');
