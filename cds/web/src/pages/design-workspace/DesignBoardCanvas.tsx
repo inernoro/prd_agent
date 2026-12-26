@@ -4434,6 +4434,7 @@ export function DesignBoardCanvas({
       if (event.key === 'Escape') {
         const target = event.target as HTMLElement | null;
         if (target && target.closest('.db-sp-rename-row')) {
+          setRenamingSheetId(null);
           return;
         }
         setSheetPopoverOpen(false);
@@ -5071,7 +5072,7 @@ export function DesignBoardCanvas({
                     const listEl = event.currentTarget.closest('[role="listbox"]');
                     if (!listEl) return;
                     const options = Array.from(
-                      listEl.querySelectorAll<HTMLElement>('[role="option"]'),
+                      listEl.querySelectorAll<HTMLElement>('[role="option"][tabindex="0"]'),
                     );
                     const idx = options.indexOf(event.currentTarget);
                     if (idx < 0 || options.length === 0) return;
