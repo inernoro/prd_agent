@@ -925,6 +925,11 @@ ${portalLoginScript}
       siteAccountAction=portal?.action||(!status?'retry':'');
       siteAccountLogin=siteAccountAction==='portal-bind'?portal.origin+'/':'';
       render();
+      if(siteSignInEnabled&&portalAutoRenewed!==portal.form&&portal.form.getAttribute('data-cds-auto-renew')==='1'){
+        portalAutoRenewed=portal.form;
+        if(typeof portal.form.removeAttribute==='function')portal.form.removeAttribute('data-cds-auto-renew');
+        if(typeof signInToPreview==='function')void signInToPreview();
+      }
       return;
     }
     if(entry==='bind')previewSetup?.acceptStatus(status);

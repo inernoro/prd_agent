@@ -4,7 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
 import React, { act } from 'react';
-import { gatewayLoginAction, cdsLoginError, cdsRetryPath, gatewayReturnPath } from '../src/lib/gatewayCds.ts';
+import {
+  gatewayLoginAction,
+  cdsLoginError,
+  cdsRetryPath,
+  gatewayReturnPath,
+  shouldAutoRenewCdsGateway,
+  consumeCdsGatewayAutoRenew,
+} from '../src/lib/gatewayCds.ts';
 
 const map = 'https://map.shared.test';
 const consoleUrl = 'https://gateway.shared.test';
@@ -113,6 +120,33 @@ test('the gateway keeps only tenant login visible and exposes a single destinati
     assert.match(portal().dataset.cdsLoginNotice, /没有模型网关权限/);
     assert.equal(cdsLoginError('?cdsSso=unknown'), null);
     assert.deepEqual(checks, []);
+
+    // 被动过期的 MAP 联合会话才声明 data-cds-auto-renew，主动退出、吊销、回调报错或租户本地账号均不声明。
+    dom.window.sessionStorage.clear();
+    globalThis.__cdsLoginFixture.location = { state: { from: '/models' }, search: '' };
+    assert.equal(shouldAutoRenewCdsGateway(''), false);
+    dom.window.localStorage.setItem('llmgw.token', 'expired-local-jwt');
+    dom.window.localStorage.setItem('llmgw.expiresAt', new Date(Date.now() - 60_000).toISOString());
+    dom.window.localStorage.setItem('llmgw.user', JSON.stringify({ username: 'tenant-admin' }));
+    assert.equal(shouldAutoRenewCdsGateway(''), false, '本地租户账号过期不得自动发起 CDS 续签');
+
+    dom.window.localStorage.setItem('llmgw.user', JSON.stringify({ username: 'alice', identityProvider: 'map' }));
+    assert.equal(shouldAutoRenewCdsGateway('?cdsSso=expired'), false, 'SSO 回调失败返回登录页时禁止循环自动提交');
+    assert.equal(shouldAutoRenewCdsGateway('', 'revoked'), false, '权限吊销禁止自动续签');
+    assert.equal(shouldAutoRenewCdsGateway(''), true, '冷启动发现 MAP 会话自然过期时允许单次无感续签');
+
+    await act(async () => root.render(React.createElement(LoginPage, { key: 'auto-renew' })));
+    checkCard();
+    const renewForm = portal();
+    assert.equal(renewForm.dataset.cdsAutoRenew, '1');
+    await act(async () => {
+      assert.equal(renewForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })), true);
+    });
+    assert.equal(dom.window.localStorage.getItem('llmgw.token'), null, '提交续签后清理已过期旧 token');
+    assert.equal(shouldAutoRenewCdsGateway(''), false, '60 秒冷却期内禁止重复自动提交');
+    consumeCdsGatewayAutoRenew(Date.now() - 120_000);
+    dom.window.sessionStorage.setItem('llmgw.mapExpired', '1');
+    assert.equal(shouldAutoRenewCdsGateway(''), true, '在线超时触发被动过期标记时允许单次续签');
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();

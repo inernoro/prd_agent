@@ -2,6 +2,9 @@ import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import type { Collection } from 'mongodb';
 import type { Adapter, AdapterPayload } from 'oidc-provider';
 
+/** OIDC 站点授权与访问令牌默认有效期：30 天（与 BROWSER_TTL 及网关默认一个月会话对齐；每次在线校验仍实时复核底层 CDS 会话与项目授权，吊销零延迟）。 */
+export const OIDC_SESSION_SECONDS = 30 * 24 * 60 * 60;
+
 export interface OidcArtifact {
   _id: string;
   model?: string;
@@ -45,7 +48,7 @@ export function mongoOidcAdapter(store: Collection<OidcArtifact>, client: (id: s
     const live = () => ({ expiresAt: { $gt: new Date() } });
     return {
       async upsert(id, payload, expiresIn) {
-        const row = { model, payload, expiresAt: new Date(Date.now() + (expiresIn ?? 8 * 60 * 60) * 1000) };
+        const row = { model, payload, expiresAt: new Date(Date.now() + (expiresIn ?? OIDC_SESSION_SECONDS) * 1000) };
         await store.updateOne({ _id: key(id) }, { $set: row }, { upsert: true });
         if (Date.now() >= nextSweep) {
           nextSweep = Date.now() + 60_000;

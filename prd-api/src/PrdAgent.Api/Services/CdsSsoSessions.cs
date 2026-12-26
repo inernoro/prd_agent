@@ -84,10 +84,17 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
         catch (CryptographicException) { return false; }
         if (check is null || check.Version < 1 || check.Login.ExpiresAt <= DateTime.UtcNow) return false;
         var login = check.Login;
-        if (await localSessions.GetTokenVersionAsync(login.UserId, "admin", ct) != check.Version
-            || await VerifyByIdAsync(login.Id, login.UserId, check.Role, login.ExpiresAt, ct) is null) return false;
-        return LlmGatewayConsoleAccessPolicy.HasPermission(
-            await permissions.GetEffectivePermissionsAsync(login.UserId, false, ct));
+        if (await localSessions.GetTokenVersionAsync(login.UserId, "admin", ct) != check.Version)
+        {
+            await _sessions.DeleteOneAsync(x => x.Id == login.Id, ct);
+            return false;
+        }
+        if (await VerifyByIdAsync(login.Id, login.UserId, check.Role, login.ExpiresAt, ct) is null) return false;
+        if (!LlmGatewayConsoleAccessPolicy.HasPermission(
+            await permissions.GetEffectivePermissionsAsync(login.UserId, false, ct)))
+            return false;
+        await localSessions.TouchAsync(login.UserId, "admin", login.Id, ct);
+        return true;
     }
 
     internal Task<VerifiedLogin?> VerifyCurrentAsync(string sessionKey, string userId, string? role,

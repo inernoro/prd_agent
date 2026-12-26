@@ -366,8 +366,8 @@ export class HostedSso {
     }
   }
 
-  async authorized(site: Site, token: string | null): Promise<Identity | null> {
-    const identity = await this.auth.validateSession(token, { renew: false });
+  async authorized(site: Site, token: string | null, options?: { renew?: boolean }): Promise<Identity | null> {
+    const identity = await this.auth.validateSession(token, { renew: options?.renew === true });
     return this.authorizedIdentity(site, identity);
   }
 
@@ -492,7 +492,10 @@ export class HostedSso {
     if (!accounts.sessions.has(userId) && accounts.sessions.size >= 16) return undefined;
     if (accounts.id && accounts.sessions.get(userId) !== current.session.token) {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(userId)) return undefined;
-      await this.persistence?.updateOne({ _id: accounts.id }, { $set: { [`browser.sessions.${userId}`]: current.session.token } });
+      await this.persistence?.updateOne(
+        { _id: accounts.id },
+        { $set: { [`browser.sessions.${userId}`]: current.session.token, expiresAt: new Date(Date.now() + BROWSER_TTL) } },
+      );
     }
     accounts.sessions.set(userId, current.session.token);
     return userId;
@@ -501,7 +504,12 @@ export class HostedSso {
   async rememberSelection(accounts: BrowserAccounts, site: Site, userId: string): Promise<void> {
     const key = preferenceKey(site);
     if (accounts.preferences.get(key) === userId) return;
-    if (accounts.id) await this.persistence?.updateOne({ _id: accounts.id }, { $set: { [`browser.preferences.${key}`]: userId } });
+    if (accounts.id) {
+      await this.persistence?.updateOne(
+        { _id: accounts.id },
+        { $set: { [`browser.preferences.${key}`]: userId, expiresAt: new Date(Date.now() + BROWSER_TTL) } },
+      );
+    }
     accounts.preferences.set(key, userId);
   }
 

@@ -133,6 +133,7 @@ const TENANT_KEY = 'llmgw.tenant';
 const MCP_KEY = 'llmgw.mustChangePwd';
 // 会话到期时间（后端签发的 expiresAt），用于主动过期而不是干等下一次 401。
 const EXPIRES_KEY = 'llmgw.expiresAt';
+const MAP_EXPIRED_SESSION_KEY = 'llmgw.mapExpired';
 const SESSION_KEYS = [TOKEN_KEY, USER_KEY, TENANT_KEY, MCP_KEY, EXPIRES_KEY];
 // 滑动续期：服务端在会话被自动延长时用这两个响应头下发新 token 与新的到期时间
 // （见 GwSessionHeaders）。到期时间必须跟着换，否则主动过期定时器会按旧时间把人踢下线。
@@ -204,7 +205,11 @@ export function expireSession(reason: SessionExpiredReason = 'expired', failedTo
   // 注意 failedToken 为 null（请求发出时本标签页还没登录）同样算不一致：
   // 会话现在共享 localStorage，别的标签页刚登录成功的会话不能被这条 401 清掉。
   if (failedToken !== undefined && token !== failedToken) return;
+  const wasMapExpired = reason === 'expired' && !!token && getStoredUser()?.identityProvider === 'map';
   clearSession();
+  if (wasMapExpired) {
+    try { sessionStorage.setItem(MAP_EXPIRED_SESSION_KEY, '1'); } catch { /* 存储不可用时忽略 */ }
+  }
   if (!token || sessionExpiredNotified) return;
   sessionExpiredNotified = true;
   for (const listener of [...sessionExpiredListeners]) listener({ reason, token });
@@ -304,6 +309,7 @@ function writeExpiresAt(expiresAt?: string | null) {
 
 export function setSession(result: LoginResult) {
   sessionExpiredNotified = false;
+  try { sessionStorage.removeItem(MAP_EXPIRED_SESSION_KEY); } catch { /* 存储不可用时忽略 */ }
   sessionStore.setItem(TOKEN_KEY, result.token);
   sessionStore.setItem(
     USER_KEY,
@@ -338,6 +344,7 @@ export function applyChangePasswordResult(result: ChangePasswordResult) {
 }
 
 export function clearSession() {
+  try { sessionStorage.removeItem(MAP_EXPIRED_SESSION_KEY); } catch { /* 存储不可用时忽略 */ }
   for (const key of SESSION_KEYS) {
     sessionStore.removeItem(key);
     // 双保险：迁移逻辑已删过 sessionStorage 原件，这里再清一次，
@@ -370,6 +377,7 @@ export function importSessionSnapshot(snapshot: SessionSnapshot): boolean {
     if (Number.isFinite(ts) && Date.now() >= ts) return false;
   }
   sessionExpiredNotified = false;
+  try { sessionStorage.removeItem(MAP_EXPIRED_SESSION_KEY); } catch { /* 存储不可用时忽略 */ }
   sessionStore.setItem(TOKEN_KEY, snapshot.token);
   writeExpiresAt(snapshot.expiresAt);
   if (snapshot.user) sessionStore.setItem(USER_KEY, JSON.stringify(snapshot.user));
@@ -430,8 +438,11 @@ function buildQuery(query?: RequestOptions['query']): string {
   return parts.length ? `?${parts.join('&')}` : '';
 }
 
-async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<ApiResponse<T>> {
+const PREVIEW_CHECK_UNAVAILABLE_CODE = 'PREVIEW_SESSION_CHECK_UNAVAILABLE';
+
+async function apiRequest<T>(path: string, options: RequestOptions = {}, retryAttempt = 0): Promise<ApiResponse<T>> {
   const url = `${API_BASE}${path}${buildQuery(options.query)}`;
+  const method = options.method || 'GET';
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const token = getToken();
   const anonymous = ANONYMOUS_PATHS.some((p) => path === p || path.startsWith(`${p}?`));
@@ -446,7 +457,7 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
   let res: Response;
   try {
     res = await fetch(url, {
-      method: options.method || 'GET',
+      method,
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
@@ -481,6 +492,17 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
   const envelope = payload && typeof payload === 'object' && 'success' in (payload as Record<string, unknown>)
     ? (payload as ApiResponse<T>)
     : null;
+
+  // 预览源站滚动部署或瞬时抖动导致在线会话核验返回 503 时，不清空本地登录态；只读请求自动退避重试一次。
+  if (
+    res.status === 503
+    && envelope?.error?.code === PREVIEW_CHECK_UNAVAILABLE_CODE
+    && retryAttempt < 1
+    && (method.toUpperCase() === 'GET' || method.toUpperCase() === 'HEAD')
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    return apiRequest<T>(path, options, retryAttempt + 1);
+  }
 
   if (res.status === 401) {
     // 带着会话去调业务接口却被 401 → 会话确实失效：清会话 + 广播，路由守卫会把用户送回登录页。

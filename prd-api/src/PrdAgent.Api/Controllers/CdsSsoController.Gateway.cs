@@ -115,7 +115,7 @@ public sealed partial class CdsSsoController
 
         var version = await localSessions.GetTokenVersionAsync(user.UserId, "admin", ct);
         var now = DateTime.UtcNow;
-        var minutes = Math.Min((int)(authorization.ExpiresAt - now).TotalMinutes, AccessLimitMinutes());
+        var minutes = Math.Min((int)(authorization.ExpiresAt - now).TotalMinutes, GatewayAccessLimitMinutes());
         if (version < 1 || minutes < 1) return GatewayError(origin, "expired", flow.ReturnUrl);
 
         // Keep the same revocable source session as MAP -> Gateway, without
@@ -133,5 +133,15 @@ public sealed partial class CdsSsoController
             sessions.ProtectGatewayCheck(verified, role, version), ct);
         var target = QueryHelpers.AddQueryString(origin + "/auth/map?via=cds", "returnTo", flow.ReturnUrl);
         return Redirect(target + "#code=" + code);
+    }
+
+    internal int GatewayAccessLimitMinutes()
+    {
+        var maxDays = (int)CdsSsoClient.MaxLifetime.TotalDays;
+        var configuredDays = config.GetValue<int>("LlmGwJwt:LifetimeDays", maxDays);
+        var days = configuredDays <= 0 ? maxDays : Math.Clamp(configuredDays, 1, maxDays);
+        var minutes = days * 24 * 60;
+        var mapSsoMinutes = config.GetValue<int>("LlmGwJwt:MapSsoLifetimeMinutes", 0);
+        return mapSsoMinutes > 0 ? Math.Min(minutes, mapSsoMinutes) : minutes;
     }
 }

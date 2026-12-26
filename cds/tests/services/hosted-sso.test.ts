@@ -4,7 +4,9 @@ import { buildPreviewWidgetTag, previewLoginDocument } from '../../src/services/
 import http, { type IncomingMessage } from 'node:http';
 import { EventEmitter } from 'node:events';
 import { AuthService } from '../../src/services/auth-service.js';
-import { MemoryAuthStore } from '../../src/infra/auth-store/memory-store.js';
+import { MemoryAuthStore, DEFAULT_SESSION_TTL_MS } from '../../src/infra/auth-store/memory-store.js';
+import { OIDC_SESSION_SECONDS } from '../../src/infra/auth-store/oidc-store.js';
+import { OIDC_SESSION_MS } from '../../src/routes/hosted-sso.js';
 import { HostedSso, hostedProjectDeploymentEnv, isCommonSite, isApplicationPath, previewLoginHint, siteReturnPath, type HostedSsoConfig } from '../../src/services/hosted-sso.js';
 import type { BranchEntry } from '../../src/types.js';
 import type { RouteRecord } from '../../src/forwarder/types.js';
@@ -285,5 +287,38 @@ describe('CDS hosted SSO', () => {
     const browser = (await sso.browser(undefined))!;
     expect(await sso.rememberCurrent(browser.accounts, 'cds_gh_session=' + session.token)).toBeUndefined();
     expect(await sso.rememberCurrent(browser.accounts, '__Host-cds_gh_session=' + session.token)).toBe(user.id);
+  });
+
+  it('uses a 30-day OIDC session window and slides the CDS session only on active authorization', async () => {
+    expect(OIDC_SESSION_SECONDS).toBe(30 * 24 * 60 * 60);
+    expect(OIDC_SESSION_MS).toBe(30 * 24 * 60 * 60 * 1000);
+    const store = new MemoryAuthStore();
+    const auth = new AuthService({ store, github: null, config: { sessionTtlMs: DEFAULT_SESSION_TTL_MS } });
+    const user = await auth.createLocalUser({ username: 'sliding-preview-user', password: 'isolated-test-password' });
+    const started = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000);
+    const session = await store.createSession({ userId: user.id, ttlMs: DEFAULT_SESSION_TTL_MS, userAgent: null, ipAddress: null }, started);
+    const initialExpiry = Date.parse(session.expiresAt);
+    const branch = { id: 'map', projectId: 'map', branch: 'main',
+      hostedSso: { origin: origin.origin, revision: 'rev-1', deniedUserIds: [], application } };
+    const routes = [{ _id: 'route-map', host: origin.host, branchId: branch.id, upstreamPort: 9000, weight: 100 }];
+    const state = {
+      getBranch: (id: string) => id === branch.id ? branch : undefined,
+      getProject: (id: string) => ({ id, kind: 'git' }),
+      getProjectGrants: () => [{ principalId: 'human:' + user.id, projectId: branch.projectId }],
+      getHumanAccessRecoveries: () => ({}),
+      getPrincipal: () => undefined,
+    } as unknown as StateService;
+    const sso = new HostedSso(authority, state, auth, () => routes);
+    const site = sso.site(branch.id)!;
+
+    // 登录页被动探测不得延长即将到期的会话
+    expect(await sso.panelSession(site, session.token, () => false)).toEqual({ ready: true });
+    expect(await sso.authorized(site, session.token)).not.toBeNull();
+    expect(Date.parse((await store.findSessionByToken(session.token))!.expiresAt)).toBe(initialExpiry);
+
+    // 活跃登录或预览在线核验（renew: true）应把底层 CDS 会话滑回完整有效期
+    const renewed = await sso.authorized(site, session.token, { renew: true });
+    expect(renewed?.user.id).toBe(user.id);
+    expect(Date.parse((await store.findSessionByToken(session.token))!.expiresAt)).toBeGreaterThan(initialExpiry + 4 * 24 * 60 * 60 * 1000);
   });
 });
