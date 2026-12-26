@@ -4,7 +4,20 @@ import { RESTORE_LOGS } from './release-log-repair.js';
 import type { PendingRequest } from './operator-approval.js';
 import { hostProbeNames, operatorOpRegistry } from './operator-console.js';
 
+export const SQLSERVER_PREVIEW = 'database.sqlserver-preview';
+export const sqlServerPreviewArgs = ['projectId', 'branchId', 'profileId', 'resourceId', 'configResourceId',
+  'redisResourceId', 'database', 'mode', 'login', 'ownerProperty', 'readTables'] as const;
+
+export function isDatabaseOp(id: string) {
+  return id === 'database.sql' || id === 'database.mongo' || id === SQLSERVER_PREVIEW;
+}
+
 const databaseMessages = {
+  sqlserver_preview_invalid: '请检查预览库、登录名、归属属性与 dbo 表名。仅接受结构化参数，禁止提交 SQL 或凭据。',
+  sqlserver_preview_config: '请核对预览分支、提交镜像、迁移开关、业务配置与项目 Redis 资源。',
+  sqlserver_preview_shared: '其他分支仍引用同一配置服务或目标库。请先隔离，停机不能解除共享。',
+  sqlserver_preview_conflict: '未确认空库、独占访问或新账号可用。请核实库状态、已有对象、归属和登录名，勿清库或覆盖。',
+  sqlserver_preview_unknown: '初始化结果未确认。请先核查库、账号和授权记录，禁止自动重放。',
   sqlserver_create_only: 'SQL Server 仅支持单条 CREATE DATABASE 建库申请。请核对库名，移除其他语句。',
   sqlserver_target_unavailable: '无法确认 SQL Server 实例。请检查资源、容器和运行状态。',
   sqlserver_client_unavailable: 'SQL Server 客户端不可用。请检查实例中的 sqlcmd。',
@@ -81,6 +94,9 @@ export function unreadableReceipt(code: 'request_not_found' | 'forbidden' | 'una
 function verification(req: PendingRequest) {
   if (req.status !== 'completed' && req.status !== 'failed') return;
   const details = req.result?.details;
+  if (req.opId === SQLSERVER_PREVIEW && req.status === 'completed' && details?.prepared === true) {
+    return { kind: 'sqlserver_preview', prepared: true } as const;
+  }
   if (req.opId === RESTORE_LOGS && req.status === 'completed' && details?.verified === true &&
     typeof details.runs === 'number' && Number.isSafeInteger(details.runs) && details.runs > 0 &&
     typeof details.lines === 'number' && Number.isSafeInteger(details.lines) && details.lines > 0 &&
@@ -107,7 +123,8 @@ function requestOutcome(req: PendingRequest, proof: ReturnType<typeof verificati
     case 'pending':
     case 'approved': return outcome(req.status, req.status, 'poll');
     case 'completed': {
-      if (req.opId === RESTORE_LOGS && proof?.kind !== 'release_log_window') {
+      if ((req.opId === RESTORE_LOGS && proof?.kind !== 'release_log_window') ||
+          (req.opId === SQLSERVER_PREVIEW && proof?.kind !== 'sqlserver_preview')) {
         return outcome('unknown', 'execution_unknown', 'verify_result');
       }
       // Older controllers reported success on any shell exit, including nonzero.
@@ -131,7 +148,7 @@ function requestOutcome(req: PendingRequest, proof: ReturnType<typeof verificati
       return outcome('rejected', req.approvedBy ? 'rejected' : 'rejection_unknown', 'stop');
     case 'failed': {
       const code = req.executionReason;
-      if (code === 'sqlserver_execution_failed') return outcome('unknown', code, 'verify_result');
+      if (code === 'sqlserver_execution_failed' || code === 'sqlserver_preview_unknown') return outcome('unknown', code, 'verify_result');
       if (code === 'execution_unknown' || req.error === interruptedMessage) {
         return outcome('unknown', 'execution_unknown', 'verify_result');
       }

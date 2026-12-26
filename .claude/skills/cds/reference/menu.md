@@ -82,7 +82,7 @@
 2. 查询 CDS 当前项目可用资源与连接元数据
 3. 按 cds-project-scan 声明依赖和隔离范围，确认同项目信任边界后才可使用项目私网专属依赖，预览用分支覆盖，禁止自动改动生产配置
 4. 选择复用、创建或外部接入方案，运行 cdscli verify
-5. 数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 仅支持一次一库的 CREATE DATABASE，建表和写入数据需单独核实授权和执行能力。
+5. 数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 的 db execute 只支持单条 CREATE DATABASE。独占空库的 EF Core 预览服务可查 database.sqlserver-preview，按 api.md 的 SQL Server 预览库初始化合同申请，迁移与样本由应用执行。
 6. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。用户已授权的操作用 operator request <opId> --args-file <私有文件> --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
 7. 固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本
 

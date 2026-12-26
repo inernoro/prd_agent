@@ -108,6 +108,7 @@ import { RESOURCE_TCP_PROXY_SCRIPT, resourceTcpAccessConfig } from '../services/
 import { databaseApprovalBinding } from '../services/database-approval-binding.js';
 import { UnsupportedDatabaseApproval } from '../services/operator-approval.js';
 import { DatabaseApprovalError } from '../services/operator-receipt.js';
+import { attachSqlServerPreview, sqlServerPreviewOperation } from '../services/sqlserver-preview.js';
 import { createSqlServerDatabase, resolveSqlServerCreation } from '../services/sqlserver-database-approval.js';
 import { operatorOpRegistry } from '../services/operator-console.js';
 import { explainMissingTable, foreignSchemaRefusal } from '../services/db-error-explain.js';
@@ -1882,6 +1883,7 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
         options.service.pendingRuntime = runtimeRef(target);
         options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush();
       }
+      let grantReads: (() => Promise<void>) | undefined;
       await options.containerService.runService(
         replacing ? replacementLaunchEntry(options.entry) : options.entry,
         options.profile,
@@ -1911,8 +1913,16 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
           latestCommitSha: options.latestCommitSha,
           onLatestCommitImage: options.onLatestCommitImage,
           artifactCommitSha: options.artifactCommitSha,
+          prepareMigration: async runtime => {
+            grantReads = await attachSqlServerPreview(options, options.profile.id, runtime);
+          },
         },
       );
+      if (grantReads) {
+        options.onOutput?.('正在核对 SQL Server 预览库迁移历史和业务表。\n');
+        await grantReads();
+        options.onOutput?.('已授予审批清单中的业务表查询权限。\n');
+      }
       options.assertCurrent?.(`after candidate start ${options.profile.id}`);
       if (replacing) {
         Object.assign(options.service, target); options.service.pendingRuntime = undefined;
@@ -11029,6 +11039,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
       throw new Error('数据库目标或连接凭据已变化，本次未执行。请重新提交并审批。');
     }
   }
+
+  operatorOpRegistry.register(sqlServerPreviewOperation({ shell, config, stateService }));
 
   operatorOpRegistry.register({
     id: 'database.sql',
