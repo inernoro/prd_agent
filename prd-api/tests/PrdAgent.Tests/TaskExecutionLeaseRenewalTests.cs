@@ -238,6 +238,67 @@ public class TaskExecutionLeaseRenewalTests
         Assert.True(Volatile.Read(ref callCount) >= 3);
     }
 
+    [Fact]
+    public async Task SlowInitialAcquisitionFollowedByOutage_AnchorsFirstSafetyWindowToAcquireStart()
+    {
+        var callCount = 0;
+        var lostObserved = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new StubTaskExecutionCoordinator((_, _) =>
+        {
+            Interlocked.Increment(ref callCount);
+            throw new TimeoutException("Outage after slow FindOneAndUpdateAsync return");
+        });
+
+        var constructedTicks = Environment.TickCount64;
+        // 模拟持久层在 210ms 前已评估 $$NOW 并授予租约，但响应延迟到此刻才返回并构造 TaskExecutionLease
+        var acquireStartedTicks = constructedTicks - 210;
+
+        await using var lease = new TaskExecutionLease(
+            coordinator,
+            SampleProof,
+            renewInterval: TimeSpan.FromMilliseconds(100),
+            transientRetryInterval: TimeSpan.FromMilliseconds(20),
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(360),
+            initialConfirmedTicks: acquireStartedTicks);
+
+        using var reg = lease.LostToken.Register(() => lostObserved.TrySetResult(Environment.TickCount64));
+        var lostAtTicks = await lostObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+        // 首次安全窗口以获取发起时刻为锚点：剩余窗口约 150ms，构造后应在远早于 360ms 处触发 LostToken
+        var elapsedSinceConstructMs = lostAtTicks - constructedTicks;
+        Assert.True(
+            elapsedSinceConstructMs < 260,
+            $"Expected LostToken within remaining initial window (< 260ms after delayed construct), actual={elapsedSinceConstructMs}ms");
+        Assert.True(Volatile.Read(ref callCount) >= 1);
+    }
+
+    [Fact]
+    public async Task SlowInitialAcquisitionWhenStoreHealthy_RenewsImmediatelyWithoutWaitingFullInterval()
+    {
+        var firstRenewTicks = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new StubTaskExecutionCoordinator((_, _) =>
+        {
+            firstRenewTicks.TrySetResult(Environment.TickCount64);
+            return Task.FromResult(true);
+        });
+
+        var constructedTicks = Environment.TickCount64;
+        // 获取耗时 250ms 已超过常规续期间隔 200ms，但仍在 500ms 安全窗口内：构造后应立即发起首次续期
+        await using var lease = new TaskExecutionLease(
+            coordinator,
+            SampleProof,
+            renewInterval: TimeSpan.FromMilliseconds(200),
+            transientRetryInterval: TimeSpan.FromMilliseconds(20),
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(500),
+            initialConfirmedTicks: constructedTicks - 250);
+
+        var renewedAt = await firstRenewTicks.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.False(lease.IsLost);
+        Assert.True(
+            renewedAt - constructedTicks < 140,
+            $"Expected immediate renewal after slow acquisition (< 140ms), actual={renewedAt - constructedTicks}ms");
+    }
+
     private sealed class StubTaskExecutionCoordinator(Func<TaskExecutionLeaseProof, CancellationToken, Task<bool>> onRenew) : ITaskExecutionCoordinator
     {
         public StubTaskExecutionCoordinator(Func<TaskExecutionLeaseProof, Task<bool>> simpleOnRenew)

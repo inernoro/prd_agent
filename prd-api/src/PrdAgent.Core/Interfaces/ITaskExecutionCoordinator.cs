@@ -67,6 +67,7 @@ public sealed class TaskExecutionLease : IAsyncDisposable
     private readonly TimeSpan _renewInterval;
     private readonly TimeSpan _transientRetryInterval;
     private readonly TimeSpan _maxUnrenewedWindow;
+    private readonly long _initialConfirmedTicks;
     private int _disposed;
     private int _awaitRecovery;
 
@@ -82,7 +83,8 @@ public sealed class TaskExecutionLease : IAsyncDisposable
         VideoReceiptTarget? videoReceipt = null,
         TimeSpan? renewInterval = null,
         TimeSpan? transientRetryInterval = null,
-        TimeSpan? maxUnrenewedWindow = null)
+        TimeSpan? maxUnrenewedWindow = null,
+        long? initialConfirmedTicks = null)
     {
         _coordinator = coordinator;
         Proof = proof;
@@ -91,13 +93,24 @@ public sealed class TaskExecutionLease : IAsyncDisposable
         _renewInterval = renewInterval is { TotalMilliseconds: > 0 } ri ? ri : DefaultRenewInterval;
         _transientRetryInterval = transientRetryInterval is { TotalMilliseconds: > 0 } tri ? tri : DefaultTransientRetryInterval;
         _maxUnrenewedWindow = maxUnrenewedWindow is { TotalMilliseconds: > 0 } mw ? mw : DefaultMaxUnrenewedWindow;
+        _initialConfirmedTicks = initialConfirmedTicks ?? Environment.TickCount64;
         _renewal = borrowed ? Task.CompletedTask : RenewAsync();
     }
 
     private async Task RenewAsync()
     {
-        var lastConfirmedTicks = Environment.TickCount64;
-        var nextDelay = _renewInterval;
+        var lastConfirmedTicks = _initialConfirmedTicks;
+        var initialElapsed = TimeSpan.FromMilliseconds(Math.Max(0, Environment.TickCount64 - lastConfirmedTicks));
+        if (initialElapsed >= _maxUnrenewedWindow)
+        {
+            _lost.Cancel();
+            return;
+        }
+        var initialRemaining = _maxUnrenewedWindow - initialElapsed;
+        var desiredInitialDelay = _renewInterval - initialElapsed;
+        var nextDelay = desiredInitialDelay <= TimeSpan.Zero || desiredInitialDelay >= initialRemaining
+            ? TimeSpan.Zero
+            : desiredInitialDelay;
         try
         {
             while (!_stop.IsCancellationRequested)

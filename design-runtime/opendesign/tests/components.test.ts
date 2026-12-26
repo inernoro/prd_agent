@@ -395,6 +395,81 @@ describe('model egress relay', () => {
     expect(notifications).toEqual([{ statusCode: 403, errorCode: 'TASK_EXECUTION_LEASE_INVALID' }]);
   });
 
+  it('latches deterministic 403 GATEWAY_RUNTIME_GRANT_* rejections while passing 429 and 503 runtime grant responses through', async () => {
+    let calls = 0;
+    const terminalGrantBody = JSON.stringify({
+      error: {
+        code: 'GATEWAY_RUNTIME_GRANT_SCOPE_DENIED',
+        message: 'runtime grant does not allow this request',
+      },
+    });
+    upstream = http.createServer((_req, res) => {
+      calls += 1;
+      if (calls === 1) {
+        res.writeHead(429, { 'Content-Type': 'application/json' });
+        res.end('{"error":{"code":"GATEWAY_RUNTIME_GRANT_EXHAUSTED","message":"runtime grant call limit exceeded"}}');
+        return;
+      }
+      if (calls === 2) {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end('{"error":{"code":"GATEWAY_RUNTIME_GRANT_ADMISSION_UNAVAILABLE","message":"temporarily unavailable"}}');
+        return;
+      }
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(terminalGrantBody);
+    });
+    await new Promise<void>((resolve) => upstream!.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+
+    const notifications: Array<{ statusCode: number; errorCode: string }> = [];
+    relay = await startEgressRelay({
+      modelBaseUrl: `${origin}/llm/v1`,
+      modelGatewayCredential: 'runtime-grant-ticket',
+      relayClientToken: 'placeholder',
+      port: 0,
+      isDeniedAddress: () => false,
+      onTerminalGatewayRejection: (info) => notifications.push(info),
+    });
+
+    const r429 = await fetch(`${relay.proxiedBaseUrl}/responses`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer placeholder', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(r429.status).toBe(429);
+    expect(r429.headers.get('x-egress-terminal-shortcircuit')).toBeNull();
+
+    const r503 = await fetch(`${relay.proxiedBaseUrl}/responses`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer placeholder', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(r503.status).toBe(503);
+    expect(r503.headers.get('x-egress-terminal-shortcircuit')).toBeNull();
+    expect(notifications).toEqual([]);
+
+    const r403First = await fetch(`${relay.proxiedBaseUrl}/responses`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer placeholder', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(r403First.status).toBe(403);
+    expect(await r403First.text()).toBe(terminalGrantBody);
+    expect(r403First.headers.get('x-egress-terminal-shortcircuit')).toBeNull();
+
+    const r403Replay = await fetch(`${relay.proxiedBaseUrl}/responses`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer placeholder', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(r403Replay.status).toBe(403);
+    expect(await r403Replay.text()).toBe(terminalGrantBody);
+    expect(r403Replay.headers.get('x-egress-terminal-shortcircuit')).toBe('GATEWAY_RUNTIME_GRANT_SCOPE_DENIED');
+
+    expect(calls).toBe(3);
+    expect(notifications).toEqual([{ statusCode: 403, errorCode: 'GATEWAY_RUNTIME_GRANT_SCOPE_DENIED' }]);
+  });
+
   it('does not latch non-terminal 403 responses without a gateway terminal auth code', async () => {
     let calls = 0;
     upstream = http.createServer((_req, res) => {

@@ -56,6 +56,7 @@ public sealed partial class TaskExecutionCoordinator
                 ReceiptMatches(runId, null, null, target),
                 new BsonDocument("$lte", new BsonArray { "$$e.LeaseUntil", "$$NOW" })
             });
+            var claimStartedTicks = Environment.TickCount64;
             var claimed = await Permits.FindOneAndUpdateAsync(LivePermit(permitId) & AnyExecution(condition),
                 MapExecutions(condition, new BsonDocument { ["State"] = TaskExecutionLeaseStates.VideoReceipt, ["OwnerHash"] = OwnerHash(token),
                     ["Fence"] = new BsonDocument("$add", new BsonArray { "$$e.Fence", 1L }),
@@ -65,7 +66,7 @@ public sealed partial class TaskExecutionCoordinator
             if (current is null || current.OwnerHash != OwnerHash(token))
                 throw Denied("TASK_VIDEO_RECEIPT_UNAVAILABLE", "原作业正在由其它执行者核账，未重复查询。", 409);
             // 独立只读状态永不回到 Running；此 token 的普通生成/下载授权永远校验失败。
-            return new TaskExecutionLease(this, new(permitId, runId, token, current.Fence), videoReceipt: target);
+            return new TaskExecutionLease(this, new(permitId, runId, token, current.Fence), videoReceipt: target, initialConfirmedTicks: claimStartedTicks);
         });
 
     public Task<bool> ValidateVideoReceiptAsync(TaskExecutionLeaseProof proof, VideoReceiptTarget target, bool beforeDispatch, CancellationToken ct)
