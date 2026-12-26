@@ -128,6 +128,9 @@ jobs:
               - '.claude/rules/admin-surface-hierarchy.md'
               # 录音链路的接线守卫（recordingWriteAndPollWiring.test.ts）读 e2e 下的用例。
               - 'e2e/**'
+              # AppShell.cdsCompatibility.test.ts 直接读取 CDS 预览注入浮窗源码校验侧栏账户区避让接线。
+              - 'cds/src/widget-script.ts'
+              - 'cds/src/widget-v13/**'
               - '.github/workflows/ci.yml'
             # 设计执行服务（design-runtime/opendesign）：tsc + vitest。移植过来的纯函数测试读
             # 仓库根 scripts/fixtures 下的三份共享夹具，夹具改了也要跑。
