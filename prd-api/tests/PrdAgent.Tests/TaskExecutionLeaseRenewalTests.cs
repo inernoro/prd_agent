@@ -167,6 +167,44 @@ public class TaskExecutionLeaseRenewalTests
         Assert.False(lease.IsLost);
     }
 
+    [Fact]
+    public async Task SlowSuccessfulRenewalFollowedByOutage_AnchorsSafetyWindowToRenewalStartNotReturn()
+    {
+        var callCount = 0;
+        long call1ReturnedTicks = 0;
+        var lostObserved = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new StubTaskExecutionCoordinator(async (_, ct) =>
+        {
+            var current = Interlocked.Increment(ref callCount);
+            if (current == 1)
+            {
+                // 模拟服务端早已完成续期但响应在回程延迟 220ms 才到达客户端
+                await Task.Delay(220, ct);
+                Volatile.Write(ref call1ReturnedTicks, Environment.TickCount64);
+                return true;
+            }
+            throw new TimeoutException("Outage immediately after slow renewal return");
+        });
+
+        await using var lease = new TaskExecutionLease(
+            coordinator,
+            SampleProof,
+            renewInterval: TimeSpan.FromMilliseconds(30),
+            transientRetryInterval: TimeSpan.FromMilliseconds(20),
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(360));
+
+        using var reg = lease.LostToken.Register(() => lostObserved.TrySetResult(Environment.TickCount64));
+        var lostAtTicks = await lostObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var returnedAt = Volatile.Read(ref call1ReturnedTicks);
+
+        Assert.True(returnedAt > 0);
+        // 从第 1 次续期发起起算窗口共 360ms，回程已消耗 220ms，返回后剩余安全窗口仅约 140ms（远小于从返回重算的 360ms）
+        var elapsedAfterSlowReturnMs = lostAtTicks - returnedAt;
+        Assert.True(
+            elapsedAfterSlowReturnMs < 280,
+            $"Expected LostToken to fire within remaining window from call start (< 280ms after slow return), actual={elapsedAfterSlowReturnMs}ms");
+    }
+
     private sealed class StubTaskExecutionCoordinator(Func<TaskExecutionLeaseProof, CancellationToken, Task<bool>> onRenew) : ITaskExecutionCoordinator
     {
         public StubTaskExecutionCoordinator(Func<TaskExecutionLeaseProof, Task<bool>> simpleOnRenew)

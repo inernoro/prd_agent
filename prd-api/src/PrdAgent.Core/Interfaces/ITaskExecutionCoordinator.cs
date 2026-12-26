@@ -111,6 +111,9 @@ public sealed class TaskExecutionLease : IAsyncDisposable
                 }
 
                 bool renewed;
+                // Mongo 端以服务端处理时刻的 $$NOW + 45s 刷新租约；取调用发起前时刻作为下界锚点，
+                // 即使本次续期响应在网络回程延迟数秒，后续 40s 安全窗口也严格早于持久租约到期时刻。
+                var callStartedTicks = Environment.TickCount64;
                 using var callCts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
                 callCts.CancelAfter(remainingBeforeCall);
                 try
@@ -159,8 +162,14 @@ public sealed class TaskExecutionLease : IAsyncDisposable
                     return;
                 }
 
-                lastConfirmedTicks = Environment.TickCount64;
-                nextDelay = _renewInterval;
+                lastConfirmedTicks = callStartedTicks;
+                var remainingFromCallStart = _maxUnrenewedWindow - TimeSpan.FromMilliseconds(Environment.TickCount64 - lastConfirmedTicks);
+                if (remainingFromCallStart <= TimeSpan.Zero)
+                {
+                    _lost.Cancel();
+                    return;
+                }
+                nextDelay = remainingFromCallStart < _renewInterval ? remainingFromCallStart : _renewInterval;
             }
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
