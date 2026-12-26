@@ -242,9 +242,9 @@ button.mcp-client-activity:hover { color: var(--accent-primary); text-decoration
   .mcp-client-list { gap: 0; }
   .mcp-client-row { padding: 12px 4px; border-radius: 0; }
   .mcp-client-row[data-selected=true] { padding-inline: 8px; border-radius: var(--radius-item); }
-  .mcp-client-grid { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; }
-  .mcp-client-col-scope { grid-column: 1 / 3; padding-left: 26px; }
-  .mcp-client-col-right { grid-column: 1 / 3; justify-content: space-between; padding-left: 26px; }
+  .mcp-client-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .mcp-client-col-scope { grid-column: 1; padding-left: 26px; }
+  .mcp-client-col-right { grid-column: 1; grid-row: auto; justify-content: space-between; padding-left: 26px; }
   .mcp-row-actions button { min-height: 36px; font-size: 13px; }
   .mcp-client-heading strong { font-size: 14.5px; line-height: 1.4; }
   .mcp-bulk-bar { flex-direction: column; align-items: stretch; }
