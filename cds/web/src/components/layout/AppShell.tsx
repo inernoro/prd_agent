@@ -752,7 +752,7 @@ function RailNav({
         </Link>
         </> : null}
         {(status?.user?.id || status?.improvementAccess) && <Link to={projectDestination('perf', projectId)} className="cds-rail-item" onClick={onNavigate}
-          data-active={active === 'improvements' ? 'true' : 'false'} aria-label="持续优化" title="持续优化（项目性能：速度标准、CDS 复测与优化轮次）">
+          data-active={active === 'improvements' ? 'true' : 'false'} aria-label="持续优化" title="持续优化（哪些接口慢、怎么改、改了有没有变快）">
           <ChartNoAxesCombined />
           <span className="cds-rail-full">持续优化</span>
           <span className="cds-rail-short">优化</span>

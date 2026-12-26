@@ -55,6 +55,9 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
     // Review handlers resolve task/report ownership after their bounded upload parser.
     // They apply canHumanAccessProject to every read, mutation and report body.
     if (kind?.toLowerCase() === 'code-reviews') { next(); return; }
+    // 接口快慢按成员能看的项目过滤；改标准由路由限定系统所有者。
+    if (!device && !quarantine && path === '/api/speed' && method === 'GET'
+      && (req.query.project === undefined || (typeof req.query.project === 'string'))) { next(); return; }
     const checkProject = (value: unknown): boolean => {
       if (typeof value !== 'string' || !value) return false;
       const project = state.getProject(value);
@@ -196,6 +199,8 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
         res.status(404).json({ error: 'design_not_found', message: '没有可访问的设计项目' }); return;
       }
       if (!id && method === 'GET') { next(); return; }
+      if (!device && !quarantine && action?.toLowerCase() === 'speed' && segments.length === 4 && checkProject(id)
+        && ((method === 'GET' && /^(endpoint|report)$/i.test(segments[3])) || (method === 'PUT' && /^kind$/i.test(segments[3])))) { next(); return; }
       // Credentials and cross-project migration remain system-owner actions.
       if (!id || /^(agent-keys|migration|migrate|github)$/i.test(action || '') || !checkProject(id)) { deny(); return; }
       // Project settings/creation/deletion require the owner; members operate its branches.
