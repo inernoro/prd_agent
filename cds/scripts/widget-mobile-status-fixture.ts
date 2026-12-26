@@ -139,6 +139,18 @@ async function settle(page: Page) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
+async function settleEntry(page: Page) {
+  // V13 keeps its shape transitions under reduced motion. Two frames can
+  // still catch the keycap mid-transition, especially during a resize.
+  await settle(page);
+  await page.locator('#cds-v13-widget .cds-entry').evaluate(async entry => {
+    await Promise.allSettled(entry.getAnimations({ subtree: true })
+      .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime))
+      .map(animation => animation.finished));
+  });
+  await settle(page);
+}
+
 async function addFloat(page: Page, semantic: string, position = 'fixed') {
   await page.evaluate(({ semantic, position }) => {
     const box = document.createElement('section');
@@ -161,15 +173,25 @@ async function geometry(page: Page) {
     const button = shadow.querySelector('.cds-fold')!;
     const rect = button.getBoundingClientRect();
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-    const hits = (x: number, y: number) => document.elementFromPoint(x, y) === host && button.contains(shadow.elementFromPoint(x, y));
+    // The callback is serialized into Chromium. A named local arrow would
+    // capture tsx's module-scoped __name helper, which the page cannot use.
+    const [visible, ...edges] = [[x, y], [x - 21, y], [x + 21, y], [x, y - 21], [x, y + 21]]
+      .map(([px, py]) => document.elementFromPoint(px, py) === host && button.contains(shadow.elementFromPoint(px, py)));
     const overlap = [...document.querySelectorAll('#fixture-status, #fixture-cta, #fixture-header, h1')].some(el => {
       const other = el.getBoundingClientRect();
       return rect.left < other.right && rect.right > other.left && rect.top < other.bottom && rect.bottom > other.top;
     });
     return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, overlap,
       inside: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight,
-      touch: [-21, 21].every(d => hits(x + d, y) && hits(x, y + d)), visible: hits(x, y) };
+      touch: edges.every(Boolean), visible };
   });
+}
+
+async function expectStatusOnly(page: Page) {
+  const widget = page.locator('#cds-v13-widget[data-cds-stage="status"][data-cds-connection="connected"]');
+  await widget.locator('.cds-fold').waitFor({ state: 'visible', timeout: 4000 });
+  assert.equal(await widget.locator('.cds-head').textContent(), '运行中');
+  assert.equal(await widget.locator('.cds-account-tip').isVisible(), false);
 }
 
 async function check(name: string, run: (page: Page) => Promise<void>, hosted = false, width = 390, tags: string[] = [], profileCount = 0, finish?: (page: Page) => Promise<void>, firstLogin = false) {
@@ -340,7 +362,7 @@ try {
       document.dispatchEvent(new CustomEvent('cds:account-link-state', { detail: { state: 'hidden' } }));
       window.widgetFixture.updateDelivery({ githubCommitSha: null, targetCommitSha: null });
     });
-    await widget.waitFor({ state: 'detached' });
+    await expectStatusOnly(page);
   });
   await check('v13-project-account-link-requires-project-and-cds-session', async page => {
     await page.evaluate(() => {
@@ -500,7 +522,7 @@ try {
     })));
     await bind.waitFor({ state: 'hidden' });
     await page.evaluate(() => window.widgetFixture.updateDelivery({ githubCommitSha: null, targetCommitSha: null }));
-    await widget.waitFor({ state: 'detached' });
+    await expectStatusOnly(page);
   }, false, 660, [], 4);
 
   await check('v13-linked-account-keeps-menu-accessible', async page => {
@@ -544,7 +566,7 @@ try {
       document.dispatchEvent(new CustomEvent('cds:account-link-state', { detail: { state: 'hidden' } }));
       window.widgetFixture.updateDelivery({ githubCommitSha: null, targetCommitSha: null });
     });
-    await widget.waitFor({ state: 'detached' });
+    await expectStatusOnly(page);
   }, false, 1280);
   await check('v13-delivery-with-previous-running-version', async page => {
     const target = 'b'.repeat(40);
@@ -594,7 +616,7 @@ try {
     await page.locator('#cds-v13-widget[data-cds-stage="deployed"]').waitFor({ state: 'attached' });
     assert.equal(await panel.locator('.cds-from').innerText(), 'bbbbbbb');
     await update({ githubCommitSha: null, targetCommitSha: null, ciTargetSha: null, ciImageStatus: null, ciRunTiming: null, previewDeployment: null });
-    await widget.waitFor({ state: 'detached' });
+    await expectStatusOnly(page);
   }, false, 390, [], 4);
   await check('v13-missed-deployment-completion', async page => {
     const target = 'b'.repeat(40);
@@ -624,6 +646,7 @@ try {
     await check(`v13-fold-${hosted}-${width}`, async page => {
       await page.emulateMedia({ reducedMotion: 'reduce' });
       const widget = page.locator('#cds-v13-widget');
+      await settleEntry(page);
       const before = await geometry(page);
       if (width <= 640) assert.equal(before.touch, true);
       const fold = widget.locator('.cds-fold');
@@ -634,16 +657,18 @@ try {
       assert.equal(await panel.getByText('服务日志').isVisible(), true);
       if (hosted) assert.equal(await panel.getByText(/部署 .*已禁用/).isVisible(), true);
       await page.setViewportSize({ width, height: 360 });
-      await settle(page);
+      await settleEntry(page);
       const bounds = (await panel.boundingBox())!;
-      assert.ok(bounds.y >= 0 && bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
+      assert.ok(bounds.y >= 0 && bounds.x >= 0 && bounds.x + bounds.width <= width + 1,
+        '展开面板应在视口内 ' + JSON.stringify(bounds));
       await page.setViewportSize({ width, height: 664 });
       await fold.press('Enter');
       await page.waitForFunction(() => !document.querySelector('#cds-v13-widget')?.shadowRoot?.querySelector('.cds.x'));
-      await settle(page);
+      await settleEntry(page);
       assert.equal(await fold.evaluate(el => getComputedStyle(el).animationName), 'none');
       const after = await geometry(page);
-      assert.ok(Math.abs(before.x - after.x) < 1 && Math.abs(before.y - after.y) < 1);
+      assert.ok(Math.abs(before.x - after.x) < 1 && Math.abs(before.y - after.y) < 1,
+        '收起后应回到原位 ' + JSON.stringify({ before, after }));
     }, hosted, width, ['开发', '构建', '回归'], 4);
   }
 
