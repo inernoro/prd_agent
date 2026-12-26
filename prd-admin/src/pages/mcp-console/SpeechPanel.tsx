@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
+import * as Popover from '@radix-ui/react-popover';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -14,8 +15,6 @@ import {
   FileAudio,
   FileText,
   Folder,
-  Gauge,
-  Headphones,
   MessageSquareText,
   MoreHorizontal,
   RefreshCw,
@@ -24,9 +23,9 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
-  Smile,
   Sparkles,
   Volume2,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
@@ -132,10 +131,10 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
   const [toolsOpen, setToolsOpen] = useState(false);
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
   const [copiedTask, setCopiedTask] = useState<SpeechQuickTask | null>(null);
-  const [voiceCatalogOpen, setVoiceCatalogOpen] = useState(false);
+  const [voicePopoverOpen, setVoicePopoverOpen] = useState(false);
   const [voiceCategory, setVoiceCategory] = useState<VoiceCategory>('all');
   const [voiceSearch, setVoiceSearch] = useState('');
-  const [paramsOpen, setParamsOpen] = useState(false);
+  const [paramsPopoverOpen, setParamsPopoverOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const focusedRunId = searchParams.get('run') || '';
@@ -165,6 +164,7 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
   const generation = useRef(0);
   const submitIdentity = useRef<{ payload: string; key: string } | null>(null);
   const agentMenuRef = useRef<HTMLDivElement | null>(null);
+  const [studioEl, setStudioEl] = useState<HTMLElement | null>(null);
   const invalidate = useCallback(() => { generation.current++; }, []);
 
   const resolvedEndpoint = endpointUrl || `${window.location.origin}/api/mcp`;
@@ -296,31 +296,12 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
     return items;
   }, [capabilities]);
 
-  const pinnedVoices = useMemo(() => {
-    const picked: UnifiedVoiceItem[] = [];
-    const seen = new Set<string>();
-    const add = (item?: UnifiedVoiceItem) => {
-      if (!item || seen.has(item.key)) return;
-      seen.add(item.key);
-      picked.push(item);
-    };
-    const current = unifiedVoices.find(item => item.profile.id === draft.profileId && item.voice.id === draft.voiceId);
-    add(current);
-    // 优先展示小何 3.0 / 湾湾小何 / 渊博小叔等代表音色
-    for (const preferredName of ['小何3.0', '湾湾小何', '渊博小叔', '小何2.0']) {
-      if (picked.length >= 3) break;
-      add(unifiedVoices.find(item => item.voice.name === preferredName));
-    }
-    for (const item of unifiedVoices) {
-      if (picked.length >= 3) break;
-      if (item.recommended) add(item);
-    }
-    for (const item of unifiedVoices) {
-      if (picked.length >= 3) break;
-      add(item);
-    }
-    return picked;
-  }, [draft.profileId, draft.voiceId, unifiedVoices]);
+  const voiceCounts = useMemo(() => ({
+    all: unifiedVoices.length,
+    expressive: unifiedVoices.filter(v => v.expressive).length,
+    bilingual: unifiedVoices.filter(v => v.bilingual).length,
+    dialect: unifiedVoices.filter(v => v.dialect).length,
+  }), [unifiedVoices]);
 
   const filteredCatalogVoices = useMemo(() => {
     const q = voiceSearch.trim().toLocaleLowerCase();
@@ -346,6 +327,7 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
 
   const selectedPreset = presets.find(item => item.id === presetId);
   const selectedVoice = profile?.voices.find(voice => voice.id === draft.voiceId);
+  const selectedVoiceItem = unifiedVoices.find(item => item.profile.id === draft.profileId && item.voice.id === draft.voiceId);
   const staleProfile = !!profile && draft.profileRevision !== undefined && draft.profileRevision !== profile.revision;
   const issue = speechDraftIssue(draft, profile);
 
@@ -475,12 +457,17 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
     return inRange.length > 0 ? inRange : [1];
   }, [profile, draft.speed]);
 
+  const activeEmotionLabel = useMemo(() => {
+    if (!draft.emotion || !profile) return '';
+    return profile.voices.find(v => v.id === draft.voiceId)?.styles?.find(s => s.id === draft.emotion)?.name ?? draft.emotion;
+  }, [draft.emotion, draft.voiceId, profile]);
+
   if (loading) return <MapSectionLoader text="正在读取当前环境的语音能力" />;
 
   const environment = capabilities?.environment || settings?.environment || '暂未读取';
   const overQuota = quota && characterCount > quota.remaining;
+  const popoverContainer = studioEl ?? undefined;
 
-  // 头部精简锚定气泡：对齐审批稿 06-speech-mobile-after，不透明实底且贴紧触发按钮下方
   const agentPopover = (
     <div className="speech-agent-anchor" ref={agentMenuRef}>
       <Button
@@ -531,7 +518,6 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
     </div>
   );
 
-  // 顶栏严格收拢为 2 个核心动作（对齐审批稿 04-speech-onepage-after）：「让智能体配音」+「音色设置」
   const tools = showSettings ? (
     <>
       {(!mobile || !toolsHost) && (
@@ -588,8 +574,16 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
     </Button>
   ) : tools;
 
+  const voiceCategories: Array<{ key: VoiceCategory; label: string; count: number }> = [
+    { key: 'all', label: '全部', count: voiceCounts.all },
+    ...(voiceCounts.expressive > 0 ? [{ key: 'expressive' as const, label: '情绪演绎', count: voiceCounts.expressive }] : []),
+    ...(voiceCounts.bilingual > 0 ? [{ key: 'bilingual' as const, label: '中英双语', count: voiceCounts.bilingual }] : []),
+    ...(voiceCounts.dialect > 0 ? [{ key: 'dialect' as const, label: '方言特色', count: voiceCounts.dialect }] : []),
+    ...(presets.length > 0 ? [{ key: 'presets' as const, label: '我的预设', count: presets.length }] : []),
+  ];
+
   return (
-    <section className="speech-studio" aria-label="语音创作" data-testid="speech-studio">
+    <section ref={setStudioEl} className="speech-studio" aria-label="语音创作" data-testid="speech-studio">
       <span className="sr-only">当前环境：{environment}</span>
       {toolsHost ? createPortal(toolbar, toolsHost) : <div className="flex flex-wrap justify-end gap-2">{toolbar}</div>}
       {mobile && (
@@ -648,7 +642,7 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
         </div>
       ) : (
         <div className="speech-onepage">
-          {/* 左侧唯一整卡创作区：音色与参数在上方 -> 文案输入在中间 -> 字数与生成按钮在卡片底部 */}
+          {/* 固定不动的输入创作盒：参考快速创作选模板体验，音色与参数在输入区底部左侧就地弹出，绝不挤动文本框 */}
           <section className="speech-composer" aria-label="朗读稿">
             {!capabilities?.profiles.length ? (
               <EmptyState
@@ -659,285 +653,369 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
                   : '请联系管理员配置语音模型与音色。已有历史和音频资产仍可查阅。'}
               />
             ) : (
-              <div className="speech-composer-card">
-                {/* 顶部单行音色与紧凑参数条 */}
-                <div className="speech-toolbar" aria-label="音色选择">
-                  <div className="speech-voice-chips" role="radiogroup" aria-label="常用推荐音色">
-                    {pinnedVoices.map(item => {
-                      const active = item.profile.id === draft.profileId && item.voice.id === draft.voiceId;
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          className="speech-pill-btn"
-                          data-active={active || undefined}
-                          onClick={() => pickUnifiedVoice(item)}
-                        >
-                          {item.expressive ? <Sparkles size={12} aria-hidden /> : <Volume2 size={12} aria-hidden />}
-                          <span>{item.voice.name}</span>
-                        </button>
-                      );
-                    })}
-                    {presets.slice(0, 1).map(preset => (
-                      <button
-                        key={`preset-chip-${preset.id}`}
-                        type="button"
-                        className="speech-pill-btn"
-                        data-active={presetId === preset.id || undefined}
-                        onClick={() => selectPreset(preset.id)}
-                      >
-                        <Sparkles size={12} aria-hidden />
-                        <span>{preset.name}</span>
-                      </button>
-                    ))}
-                  </div>
+              <>
+                <div className="speech-composer-box">
+                  <textarea
+                    className="speech-composer-textarea"
+                    aria-label="需要朗读的文字"
+                    value={draft.text}
+                    onChange={event => setDraft(current => ({ ...current, text: event.target.value }))}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+                        event.preventDefault();
+                        if (!submitting && !issue && !overQuota) void generate();
+                      }
+                    }}
+                    placeholder="输入或粘贴要朗读的文字，点生成即可同屏试听与下载（Ctrl / ⌘ + Enter 快速生成）…"
+                  />
 
-                  <button
-                    type="button"
-                    className="speech-pill-btn speech-catalog-trigger"
-                    data-open={voiceCatalogOpen || undefined}
-                    aria-expanded={voiceCatalogOpen}
-                    onClick={() => setVoiceCatalogOpen(open => !open)}
-                  >
-                    <SlidersHorizontal size={12} aria-hidden />
-                    <span>全部音色（{unifiedVoices.length}）</span>
-                    <ChevronDown size={12} aria-hidden className={voiceCatalogOpen ? 'rotate-180' : undefined} />
-                  </button>
-
-                  {profile?.supportsEmotion && (
-                    <label className="speech-pill-select" title="语气与情绪">
-                      <Smile size={12} aria-hidden />
-                      <select
-                        aria-label="情绪（可选）"
-                        value={draft.emotion}
-                        onChange={event => setDraft(current => ({ ...current, emotion: event.target.value }))}
-                      >
-                        <option value="">{profile.protocol === 'doubao-tts' && profile.supportsInstructions ? '自动语气' : '默认语气'}</option>
-                        {profile.emotions.map(emotion => (
-                          <option key={emotion} value={emotion}>
-                            {profile.voices.find(v => v.id === draft.voiceId)?.styles?.find(style => style.id === emotion)?.name ?? emotion}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-
-                  {profile && (
-                    <label className="speech-pill-select" title="朗读语速">
-                      <Gauge size={12} aria-hidden />
-                      <select
-                        aria-label="语速"
-                        value={String(draft.speed)}
-                        onChange={event => setDraft(current => ({ ...current, speed: Number(event.target.value) }))}
-                      >
-                        {speedChoices.map(val => (
-                          <option key={val} value={String(val)}>{val.toFixed(val % 1 === 0 ? 1 : 2)}×</option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-
-                  {profile && (
-                    profile.formats.length > 1 ? (
-                      <label className="speech-pill-select" title="输出音频格式">
-                        <Headphones size={12} aria-hidden />
-                        <select
-                          aria-label="输出格式"
-                          value={draft.format}
-                          onChange={event => setDraft(current => ({ ...current, format: event.target.value }))}
-                        >
-                          {!profile.formats.includes(draft.format) && <option value={draft.format}>选择格式</option>}
-                          {profile.formats.map(format => <option key={format} value={format}>{format.toUpperCase()}</option>)}
-                        </select>
-                      </label>
-                    ) : (
-                      <span className="speech-pill-static">
-                        <Headphones size={12} aria-hidden />
-                        {draft.format.toUpperCase()}
-                      </span>
-                    )
-                  )}
-
-                  <button
-                    type="button"
-                    className="speech-pill-btn speech-more-btn"
-                    data-open={paramsOpen || undefined}
-                    aria-expanded={paramsOpen}
-                    onClick={() => setParamsOpen(open => !open)}
-                  >
-                    <span>{paramsOpen ? '收起' : '更多'}</span>
-                  </button>
-                </div>
-
-                {/* 展开态：3 列全量音色目录（原位展开在输入框正上方，选完自动收起） */}
-                {voiceCatalogOpen && (
-                  <div className="speech-voice-catalog" aria-label="全部音色目录">
-                    <div className="speech-catalog-controls">
-                      <div className="speech-catalog-search">
-                        <Search size={13} aria-hidden />
-                        <input
-                          aria-label="搜索音色"
-                          placeholder={`搜索 ${unifiedVoices.length} 个音色（如 小何 / 川妹 / 京腔）`}
-                          value={voiceSearch}
-                          onChange={e => setVoiceSearch(e.target.value)}
-                        />
-                      </div>
-                      <div className="speech-catalog-tabs" role="tablist" aria-label="音色分类">
-                        {([
-                          { key: 'all', label: `全部 ${unifiedVoices.length}` },
-                          { key: 'expressive', label: '情绪演绎' },
-                          { key: 'bilingual', label: '中英双语' },
-                          { key: 'dialect', label: '方言特色' },
-                          ...(presets.length > 0 ? [{ key: 'presets' as const, label: `预设 ${presets.length}` }] : []),
-                        ] as Array<{ key: VoiceCategory; label: string }>).map(cat => (
+                  {/* 输入框底部工具条：左置音色与参数弹窗选项，右置字数与生成按钮 */}
+                  <div className="speech-composer-tools">
+                    <div className="speech-composer-pickers">
+                      {/* 音色选择器：参考快速创作 StylePickerChip，就地浮动弹出，输入框完全不动 */}
+                      <Popover.Root open={voicePopoverOpen} onOpenChange={setVoicePopoverOpen}>
+                        <Popover.Trigger asChild>
                           <button
-                            key={cat.key}
                             type="button"
-                            role="tab"
-                            aria-selected={voiceCategory === cat.key}
-                            className="speech-catalog-tab"
-                            data-active={voiceCategory === cat.key || undefined}
-                            onClick={() => setVoiceCategory(cat.key)}
+                            className="speech-picker-chip"
+                            data-open={voicePopoverOpen || undefined}
+                            aria-label={`音色：${selectedVoice?.name ?? '选择音色'}，全部音色（${unifiedVoices.length}），点此更换`}
                           >
-                            {cat.label}
+                            <span className="speech-picker-badge" data-expressive={selectedVoiceItem?.expressive || undefined}>
+                              {selectedVoiceItem?.expressive
+                                ? <Sparkles size={13} aria-hidden />
+                                : <Volume2 size={13} aria-hidden />}
+                            </span>
+                            <span className="speech-picker-name">
+                              {selectedPreset ? selectedPreset.name : (selectedVoice?.name ?? '选音色')}
+                            </span>
+                            <span className="speech-picker-count tabular-nums">
+                              {unifiedVoices.length} 音色
+                            </span>
+                            <ChevronDown size={13} aria-hidden className={voicePopoverOpen ? 'rotate-180' : undefined} />
                           </button>
-                        ))}
-                      </div>
-                    </div>
+                        </Popover.Trigger>
+                        <Popover.Portal container={popoverContainer}>
+                          <Popover.Content
+                            side="bottom"
+                            align="start"
+                            sideOffset={8}
+                            collisionPadding={12}
+                            onCloseAutoFocus={event => event.preventDefault()}
+                            className="speech-popover-surface speech-voice-popover"
+                            aria-label="全部音色目录"
+                          >
+                            <div className="speech-popover-head">
+                              <strong>选音色</strong>
+                              <span className="tabular-nums">全部音色（{unifiedVoices.length}）</span>
+                            </div>
 
-                    {voiceCategory === 'presets' ? (
-                      <div className="speech-catalog-grid">
-                        {presets.map(preset => (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            className="speech-catalog-item"
-                            data-active={presetId === preset.id || undefined}
-                            onClick={() => { selectPreset(preset.id); setVoiceCatalogOpen(false); }}
-                          >
-                            <strong>{preset.name}</strong>
-                            <p>{preset.speed}× · {preset.format.toUpperCase()}</p>
-                          </button>
-                        ))}
-                        {presets.length === 0 && <p className="speech-muted">暂无保存的声音预设</p>}
-                      </div>
-                    ) : (
-                      <div className="speech-catalog-grid">
-                        {filteredCatalogVoices.map(item => {
-                          const active = item.profile.id === draft.profileId && item.voice.id === draft.voiceId;
-                          return (
-                            <button
-                              key={item.key}
-                              type="button"
-                              className="speech-catalog-item"
-                              data-active={active || undefined}
-                              onClick={() => { pickUnifiedVoice(item); setVoiceCatalogOpen(false); }}
-                            >
-                              <div className="speech-catalog-item-head">
-                                <strong>{item.voice.name}</strong>
-                                {item.voice.languages.includes('en') && <span>双语</span>}
+                            <div className="speech-popover-search">
+                              <Search size={14} aria-hidden />
+                              <input
+                                aria-label="搜索音色"
+                                placeholder={`搜音色名、风格或方言，如：小何、川妹、京腔`}
+                                value={voiceSearch}
+                                onChange={event => setVoiceSearch(event.target.value)}
+                              />
+                              {voiceSearch && (
+                                <button
+                                  type="button"
+                                  className="speech-search-clear"
+                                  aria-label="清空搜索"
+                                  onClick={() => setVoiceSearch('')}
+                                >
+                                  <X size={13} aria-hidden />
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="speech-popover-cats" role="radiogroup" aria-label="音色分类">
+                              {voiceCategories.map(cat => (
+                                <button
+                                  key={cat.key}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={voiceCategory === cat.key}
+                                  className="speech-popover-cat"
+                                  data-active={voiceCategory === cat.key || undefined}
+                                  onClick={() => setVoiceCategory(cat.key)}
+                                >
+                                  <span>{cat.label}</span>
+                                  <span className="tabular-nums">{cat.count}</span>
+                                </button>
+                              ))}
+                            </div>
+
+                            {voiceCategory === 'presets' ? (
+                              <div className="speech-popover-grid" role="radiogroup" aria-label="选择声音预设">
+                                {presets.map(preset => {
+                                  const on = presetId === preset.id;
+                                  return (
+                                    <button
+                                      key={preset.id}
+                                      type="button"
+                                      role="radio"
+                                      aria-checked={on}
+                                      className="speech-popover-item"
+                                      data-active={on || undefined}
+                                      onClick={() => { selectPreset(preset.id); setVoicePopoverOpen(false); }}
+                                    >
+                                      <span className="speech-popover-item-icon" data-expressive="true">
+                                        <Sparkles size={14} aria-hidden />
+                                      </span>
+                                      <span className="speech-popover-item-text">
+                                        <strong>{preset.name}</strong>
+                                        <span>{preset.speed}× · {preset.format.toUpperCase()}</span>
+                                      </span>
+                                      {on && <Check size={14} aria-hidden className="speech-popover-check" />}
+                                    </button>
+                                  );
+                                })}
+                                {presets.length === 0 && (
+                                  <div className="speech-popover-empty">暂无保存的声音预设</div>
+                                )}
                               </div>
-                              <p>{item.voice.description || item.profile.name}</p>
+                            ) : (
+                              <div className="speech-popover-grid" role="radiogroup" aria-label="选择音色">
+                                {filteredCatalogVoices.map(item => {
+                                  const on = !presetId && item.profile.id === draft.profileId && item.voice.id === draft.voiceId;
+                                  return (
+                                    <button
+                                      key={item.key}
+                                      type="button"
+                                      role="radio"
+                                      aria-checked={on}
+                                      className="speech-popover-item"
+                                      data-active={on || undefined}
+                                      onClick={() => { pickUnifiedVoice(item); setVoicePopoverOpen(false); }}
+                                    >
+                                      <span className="speech-popover-item-icon" data-expressive={item.expressive || undefined}>
+                                        {item.expressive ? <Sparkles size={14} aria-hidden /> : <Volume2 size={14} aria-hidden />}
+                                      </span>
+                                      <span className="speech-popover-item-text">
+                                        <strong>{item.voice.name}</strong>
+                                        <span>{item.voice.description || item.profile.name}</span>
+                                      </span>
+                                      {on && <Check size={14} aria-hidden className="speech-popover-check" />}
+                                    </button>
+                                  );
+                                })}
+                                {filteredCatalogVoices.length === 0 && (
+                                  <div className="speech-popover-empty">没有匹配的音色，换个词或选「全部」</div>
+                                )}
+                              </div>
+                            )}
+
+                            <div className="speech-popover-foot">
+                              已汇总全部已启用语音能力，点选即自动切换对应模型。
+                            </div>
+                          </Popover.Content>
+                        </Popover.Portal>
+                      </Popover.Root>
+
+                      {/* 朗读参数浮层：语速、格式、情绪、指令与预设，同样就地浮动不挤动输入框 */}
+                      {profile && (
+                        <Popover.Root open={paramsPopoverOpen} onOpenChange={setParamsPopoverOpen}>
+                          <Popover.Trigger asChild>
+                            <button
+                              type="button"
+                              className="speech-picker-chip speech-params-chip"
+                              data-open={paramsPopoverOpen || undefined}
+                              aria-label="朗读参数设置"
+                            >
+                              <SlidersHorizontal size={13} aria-hidden />
+                              <span className="tabular-nums">
+                                {Number.isFinite(draft.speed) ? draft.speed.toFixed(draft.speed % 1 === 0 ? 1 : 2) : '1.0'}×
+                                {' · '}
+                                {draft.format.toUpperCase()}
+                                {activeEmotionLabel ? ` · ${activeEmotionLabel}` : ''}
+                              </span>
+                              <ChevronDown size={13} aria-hidden className={paramsPopoverOpen ? 'rotate-180' : undefined} />
                             </button>
-                          );
-                        })}
-                        {filteredCatalogVoices.length === 0 && (
-                          <p className="speech-muted">没有匹配的音色，换个关键词试试。</p>
-                        )}
-                      </div>
-                    )}
+                          </Popover.Trigger>
+                          <Popover.Portal container={popoverContainer}>
+                            <Popover.Content
+                              side="bottom"
+                              align="start"
+                              sideOffset={8}
+                              collisionPadding={12}
+                              onCloseAutoFocus={event => event.preventDefault()}
+                              className="speech-popover-surface speech-params-popover"
+                              aria-label="朗读参数"
+                            >
+                              <div className="speech-popover-head">
+                                <strong>朗读参数</strong>
+                                <span>{profile.name}</span>
+                              </div>
 
-                    <div className="speech-catalog-foot">
-                      已汇总全部已启用语音能力，选中即自动切换对应模型。
-                    </div>
-                  </div>
-                )}
+                              <div className="speech-param-section">
+                                <span className="speech-param-label">语速</span>
+                                <div className="speech-speed-pills" role="radiogroup" aria-label="语速">
+                                  {speedChoices.map(val => (
+                                    <button
+                                      key={val}
+                                      type="button"
+                                      role="radio"
+                                      aria-checked={draft.speed === val}
+                                      className="speech-speed-pill tabular-nums"
+                                      data-active={draft.speed === val || undefined}
+                                      onClick={() => setDraft(current => ({ ...current, speed: val }))}
+                                    >
+                                      {val.toFixed(val % 1 === 0 ? 1 : 2)}×
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
 
-                {/* 按需折叠的高级项：自定义标题、声音指令、预设管理 */}
-                {paramsOpen && (
-                  <div className="speech-advanced-params">
-                    <div className="speech-advanced-grid">
-                      <Field label="成品名称（选填）">
-                        <input
-                          aria-label="成品名称（选填）"
-                          className="speech-input toolbar-fill"
-                          placeholder="留空自动取正文开头"
-                          value={draft.title}
-                          onChange={event => setDraft(current => ({ ...current, title: event.target.value }))}
-                        />
-                      </Field>
-                      <Field label="语音能力">
-                        <select
-                          aria-label="语音能力"
-                          className="speech-input toolbar-fill"
-                          value={draft.profileId}
-                          onChange={event => changeProfile(event.target.value)}
-                        >
-                          <option value="">选择语音能力</option>
-                          {!profile && draft.profileId && <option value={draft.profileId}>原语音能力已不可用</option>}
-                          {capabilities.profiles.map(item => (
-                            <option key={item.id} value={item.id}>
-                              {item.name}{!item.available ? '（暂不可用）' : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                    </div>
+                              {profile.formats.length > 1 && (
+                                <div className="speech-param-section">
+                                  <span className="speech-param-label">输出格式</span>
+                                  <div className="speech-speed-pills" role="radiogroup" aria-label="输出格式">
+                                    {profile.formats.map(format => (
+                                      <button
+                                        key={format}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={draft.format === format}
+                                        className="speech-speed-pill"
+                                        data-active={draft.format === format || undefined}
+                                        onClick={() => setDraft(current => ({ ...current, format }))}
+                                      >
+                                        {format.toUpperCase()}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
 
-                    {profile?.supportsInstructions && (
-                      <Field label="声音指令（可选）">
-                        <textarea
-                          aria-label="声音指令（可选）"
-                          rows={2}
-                          className="speech-input toolbar-fill"
-                          value={draft.instructions}
-                          onChange={event => setDraft(current => ({ ...current, instructions: event.target.value }))}
-                          placeholder={profile.protocol === 'doubao-tts' ? '留空时按文案自动调整语气' : '描述希望的朗读方式'}
-                        />
-                      </Field>
-                    )}
+                              {profile.supportsEmotion && (
+                                <Field label="语气与情绪">
+                                  <select
+                                    aria-label="情绪（可选）"
+                                    className="speech-input toolbar-fill"
+                                    value={draft.emotion}
+                                    onChange={event => setDraft(current => ({ ...current, emotion: event.target.value }))}
+                                  >
+                                    <option value="">{profile.protocol === 'doubao-tts' && profile.supportsInstructions ? '自动把握语气' : '默认语气'}</option>
+                                    {profile.emotions.map(emotion => (
+                                      <option key={emotion} value={emotion}>
+                                        {profile.voices.find(v => v.id === draft.voiceId)?.styles?.find(style => style.id === emotion)?.name ?? emotion}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </Field>
+                              )}
 
-                    <div className="speech-preset-settings">
-                      {presets.length > 0 && (
-                        <Field label="我的声音预设">
-                          <select
-                            aria-label="我的声音预设"
-                            className="speech-input toolbar-fill"
-                            value={presetId}
-                            onChange={event => selectPreset(event.target.value)}
-                          >
-                            <option value="">自定义声音配置</option>
-                            {presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
-                          </select>
-                        </Field>
+                              {profile.supportsInstructions && (
+                                <Field label="声音指令（可选）">
+                                  <textarea
+                                    aria-label="声音指令（可选）"
+                                    rows={2}
+                                    className="speech-input toolbar-fill"
+                                    value={draft.instructions}
+                                    onChange={event => setDraft(current => ({ ...current, instructions: event.target.value }))}
+                                    placeholder={profile.protocol === 'doubao-tts' ? '留空时按文案自动调整语气' : '描述希望的朗读方式'}
+                                  />
+                                </Field>
+                              )}
+
+                              <Field label="成品名称（选填）">
+                                <input
+                                  aria-label="成品名称（选填）"
+                                  className="speech-input toolbar-fill"
+                                  placeholder="留空自动取正文开头"
+                                  value={draft.title}
+                                  onChange={event => setDraft(current => ({ ...current, title: event.target.value }))}
+                                />
+                              </Field>
+
+                              <div className="speech-preset-settings">
+                                {presets.length > 0 && (
+                                  <Field label="我的声音预设">
+                                    <select
+                                      aria-label="我的声音预设"
+                                      className="speech-input toolbar-fill"
+                                      value={presetId}
+                                      onChange={event => selectPreset(event.target.value)}
+                                    >
+                                      <option value="">自定义声音配置</option>
+                                      {presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+                                    </select>
+                                  </Field>
+                                )}
+                                {!showPresetEditor ? (
+                                  <Button variant="ghost" size="sm" onClick={() => setShowPresetEditor(true)}>
+                                    <Save size={13} aria-hidden />{selectedPreset ? '编辑当前预设' : '将当前配置存为预设'}
+                                  </Button>
+                                ) : (
+                                  <div className="speech-preset-editor">
+                                    <input
+                                      aria-label="声音预设名称"
+                                      className="speech-input toolbar-fill"
+                                      value={presetName}
+                                      onChange={event => setPresetName(event.target.value)}
+                                      placeholder="预设名称"
+                                    />
+                                    <Button size="sm" disabled={savingPreset} onClick={() => void savePreset()}>
+                                      {savingPreset ? <MapSpinner size={13} /> : <Save size={13} />}
+                                      {selectedPreset ? '更新' : '保存'}
+                                    </Button>
+                                    {selectedPreset && <Button size="sm" onClick={() => selectPreset('')}>另存</Button>}
+                                    <Button variant="ghost" size="sm" onClick={() => setShowPresetEditor(false)}>取消</Button>
+                                  </div>
+                                )}
+                                {presetError && <SpeechAlert>{presetError}</SpeechAlert>}
+                              </div>
+                            </Popover.Content>
+                          </Popover.Portal>
+                        </Popover.Root>
                       )}
-                      {!showPresetEditor ? (
-                        <Button variant="ghost" size="sm" disabled={!profile} onClick={() => setShowPresetEditor(true)}>
-                          <Save size={13} aria-hidden />{selectedPreset ? '编辑声音预设' : '保存为预设'}
+                    </div>
+
+                    <div className="speech-composer-submit">
+                      <span className="speech-char-stat tabular-nums">
+                        {characterCount} 字{estSeconds > 0 ? ` · 约 ${estSeconds} 秒` : ''}
+                      </span>
+                      {overQuota && !issue ? (
+                        <Button size="sm" disabled={refreshing} onClick={() => void refresh()}>
+                          <RefreshCw size={14} />刷新额度
                         </Button>
                       ) : (
-                        <div className="speech-preset-editor">
-                          <input
-                            aria-label="声音预设名称"
-                            className="speech-input toolbar-fill"
-                            value={presetName}
-                            onChange={event => setPresetName(event.target.value)}
-                            placeholder="预设名称"
-                          />
-                          <Button size="sm" disabled={savingPreset || !profile} onClick={() => void savePreset()}>
-                            {savingPreset ? <MapSpinner size={13} /> : <Save size={13} />}
-                            {selectedPreset ? '更新预设' : '保存预设'}
-                          </Button>
-                          {selectedPreset && <Button size="sm" onClick={() => selectPreset('')}>另存为</Button>}
-                          <Button variant="ghost" size="sm" onClick={() => setShowPresetEditor(false)}>取消</Button>
-                        </div>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          className="speech-generate-button"
+                          disabled={submitting || !!issue}
+                          onClick={() => void generate()}
+                        >
+                          {submitting ? <MapSpinner size={15} /> : <AudioLines size={15} />}
+                          {submitting ? '正在生成…' : '生成语音'}
+                        </Button>
                       )}
-                      {presetError && <SpeechAlert>{presetError}</SpeechAlert>}
                     </div>
                   </div>
-                )}
+                </div>
+
+                {/* 输入框下方的安静状态与提示区（不改变上方输入盒尺寸与位置） */}
+                <div className="speech-composer-sub">
+                  {quota && (
+                    <span className="speech-meta-note" title={speechQuotaSummary(quota)}>
+                      今日已用 {quota.used.toLocaleString()} 字 · 剩余 {quota.remaining.toLocaleString()} 字
+                    </span>
+                  )}
+                  {partCount > 1 && (
+                    <span className="speech-meta-note">自动分 {partCount} 段</span>
+                  )}
+                  {overQuota && (
+                    <span role="status" className="speech-warning">
+                      还差 {(characterCount - quota.remaining).toLocaleString()} 字，可联系管理员扩容。
+                    </span>
+                  )}
+                  {issue && (!profile || (draft.text.trim() && profile.available && !staleProfile)) && (
+                    <span className="speech-warning" role="status">{issue}</span>
+                  )}
+                </div>
 
                 {selectedVoice?.previewUrl && (
                   <audio controls preload="none" className="w-full" src={selectedVoice.previewUrl} aria-label="音色试听" />
@@ -953,59 +1031,7 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
                     <Button size="sm" onClick={() => changeProfile(profile.id)}>载入最新声音配置</Button>
                   </div>
                 )}
-
-                {/* 纯净正文输入区 */}
-                <div className="speech-textarea-wrap">
-                  <textarea
-                    aria-label="需要朗读的文字"
-                    value={draft.text}
-                    onChange={event => setDraft(current => ({ ...current, text: event.target.value }))}
-                    placeholder="输入或粘贴要朗读的文字，点击「生成语音」后同屏即可试听或下载…"
-                  />
-                </div>
-
-                {/* 卡片底部同行：字数与预计时长 + 生成语音主按钮 */}
-                <div className="speech-composer-footer">
-                  <div className="speech-composer-meta">
-                    <span className="speech-char-stat tabular-nums">
-                      <Clock3 size={13} aria-hidden />
-                      {characterCount} 字{estSeconds > 0 ? ` · 约 ${estSeconds} 秒` : ''}
-                    </span>
-                    {partCount > 1 && (
-                      <span className="speech-meta-note">自动分 {partCount} 段</span>
-                    )}
-                    {quota && (
-                      <span className="speech-meta-note" title={speechQuotaSummary(quota)}>
-                        今日已用 {quota.used.toLocaleString()} 字 · 剩余 {quota.remaining.toLocaleString()} 字
-                      </span>
-                    )}
-                    {overQuota && (
-                      <span role="status" className="speech-warning">
-                        还差 {(characterCount - quota.remaining).toLocaleString()} 字，可联系管理员扩容。
-                      </span>
-                    )}
-                  </div>
-                  {overQuota && !issue ? (
-                    <Button disabled={refreshing} onClick={() => void refresh()}>
-                      <RefreshCw size={15} />刷新额度
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="primary"
-                      className="speech-generate-button"
-                      disabled={submitting || !!issue}
-                      onClick={() => void generate()}
-                    >
-                      {submitting ? <MapSpinner size={16} /> : <AudioLines size={16} />}
-                      {submitting ? '正在生成…' : '生成语音'}
-                    </Button>
-                  )}
-                </div>
-
-                {issue && (!profile || (draft.text.trim() && profile.available && !staleProfile)) && (
-                  <p className="speech-warning" role="status">{issue}</p>
-                )}
-              </div>
+              </>
             )}
           </section>
 

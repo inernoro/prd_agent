@@ -69,6 +69,13 @@ let host: HTMLDivElement;
 beforeEach(() => {
   Object.values(services).forEach(mock => mock.mockReset());
   vi.mocked(copyToClipboard).mockClear();
+  if (typeof globalThis.ResizeObserver === 'undefined') {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  }
   services.getSpeechCapabilities.mockResolvedValue(ok({ environment: 'preview', profiles: [profile] }));
   services.listSpeechRuns.mockResolvedValue(ok({ items: [completed] }));
   services.listSpeechPresets.mockResolvedValue(ok({ items: [] }));
@@ -118,7 +125,7 @@ describe('单页语音创作工作台', () => {
     services.getSpeechCapabilities.mockResolvedValue(ok({ environment: 'preview', profiles: [profile, doubaoProfile] }));
     await render();
     await editStudioText('保持我的朗读稿不动');
-    expect(host.textContent).toContain('全部音色（4）');
+    expect(host.textContent).toContain('4 音色');
     await clickStudioButton('全部音色（4）');
     const searchInput = host.querySelector<HTMLInputElement>('input[aria-label="搜索音色"]')!;
     await act(async () => {
@@ -128,7 +135,8 @@ describe('单页语音创作工作台', () => {
     expect(host.textContent).toContain('渊博小叔');
     expect(host.textContent).not.toContain('爽快思思');
     await clickStudioButton('渊博小叔');
-    // 自动切到 doubaoProfile，显示情绪下拉框，保留原稿
+    // 自动切到 doubaoProfile，打开朗读参数浮层可见情绪下拉框，保留原稿
+    await clickStudioButton('朗读参数设置');
     expect(host.querySelector('select[aria-label="情绪（可选）"]')).not.toBeNull();
     expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="需要朗读的文字"]')?.value).toBe('保持我的朗读稿不动');
   });
@@ -245,6 +253,8 @@ describe('单页语音创作工作台', () => {
       items: [{ id: 'old-preset', name: '旧声音', profileId: profile.id, profileRevision: 0, revision: 1, voiceId: 'a', format: 'mp3', speed: 1 }],
     }));
     await render();
+    await clickStudioButton('全部音色（1）');
+    await clickStudioButton('我的预设');
     await clickStudioButton('旧声音');
     expect(host.textContent).toContain('原声音配置已更新');
     await clickStudioButton('载入最新声音配置');
