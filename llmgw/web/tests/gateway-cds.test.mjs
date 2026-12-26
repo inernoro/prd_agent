@@ -154,3 +154,53 @@ test('the gateway keeps only tenant login visible and exposes a single destinati
     Object.assign(globalThis, before);
   }
 });
+
+test('api.expireSession records one-shot auto-renew marker only for passively expired MAP sessions', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: consoleUrl + '/models', pretendToBeVisual: true });
+  const keys = ['window', 'document', 'localStorage', 'sessionStorage', 'fetch'];
+  const before = Object.fromEntries(keys.map(k => [k, globalThis[k]]));
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    localStorage: dom.window.localStorage,
+    sessionStorage: dom.window.sessionStorage,
+  });
+  const server = await createServer({
+    root: fileURLToPath(new URL('../', import.meta.url)),
+    cacheDir: 'node_modules/.vite-gateway-cds-api-test',
+    server: { middlewareMode: true, hmr: false },
+    appType: 'custom',
+    logLevel: 'silent',
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  try {
+    const api = await server.ssrLoadModule('/src/lib/api.ts');
+    api.setSession({
+      token: 'preview-map-jwt',
+      username: 'alice',
+      displayName: 'Alice',
+      identityProvider: 'map',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      tenant: { id: 't1', name: 'T1', role: 'admin', teamIds: [] },
+    });
+    api.expireSession('expired', 'preview-map-jwt');
+    assert.equal(dom.window.sessionStorage.getItem('llmgw.mapExpired'), '1');
+    api.clearSession();
+    assert.equal(dom.window.sessionStorage.getItem('llmgw.mapExpired'), null);
+
+    api.setSession({
+      token: 'preview-map-jwt-2',
+      username: 'alice',
+      displayName: 'Alice',
+      identityProvider: 'map',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      tenant: { id: 't1', name: 'T1', role: 'admin', teamIds: [] },
+    });
+    api.expireSession('revoked', 'preview-map-jwt-2');
+    assert.equal(dom.window.sessionStorage.getItem('llmgw.mapExpired'), null, '权限吊销不得记录自动续签标记');
+  } finally {
+    await server.close();
+    dom.window.close();
+    Object.assign(globalThis, before);
+  }
+});

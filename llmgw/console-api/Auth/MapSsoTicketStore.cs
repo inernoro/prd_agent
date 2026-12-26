@@ -100,7 +100,7 @@ public static class MapSsoTicketStore
     /// 在线核验预览源站会话状态：
     /// 1. 严格 fail-closed：只有明确返回 204 才算 Active；
     /// 2. 区分明确吊销/过期（401/403 或票据失效 → Rejected → 401 清会话）与上游瞬时不可用（5xx/429/网络抖动/超时 → 重试 1 次仍失败 → Unavailable → 503 不误清会话）；
-    /// 3. 同一票据并发请求共享在途核验（核验结束即移出字典，不做过期缓存），避免单页多并发接口同时击穿源站与 OIDC UserInfo。
+    /// 3. 同一票据并发请求共享在途核验（核验结束即移出字典，不做过期缓存），避免单页 10 个并发接口同时击穿源站与 OIDC UserInfo。
     /// </summary>
     public static async Task<PreviewSourceCheckOutcome> VerifySourceStateAsync(
         IMongoCollection<BsonDocument> tickets,
@@ -152,7 +152,8 @@ public static class MapSsoTicketStore
         Uri target,
         Func<BsonDocument, Task> audit)
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        // 单次探测上限 8s，重试间隔 200ms，外层留足两次完整探测加余量（18s），避免首次慢超时挤占第二次重试预算
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(18));
         try
         {
             return await ProbeSourceWithRetryAsync(ticket, target, cts.Token, audit, client: null);
