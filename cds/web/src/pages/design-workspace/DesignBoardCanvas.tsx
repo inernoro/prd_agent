@@ -655,6 +655,14 @@ const MemoBoardFrameIframe = memo(
   },
 );
 
+function isMobileBoardViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia('(max-width: 767px)').matches;
+  }
+  return window.innerWidth < 768;
+}
+
 export function DesignBoardCanvas({
   projectId,
   boards,
@@ -782,15 +790,52 @@ export function DesignBoardCanvas({
   const presentSpotlightRef = useRef<HTMLDivElement>(null);
   const activePresentTabRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [isMobile, setIsMobile] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth < 768,
+  const [isMobile, setIsMobile] = useState(isMobileBoardViewport);
+  const [mobileStageWidth, setMobileStageWidth] = useState<number>(() =>
+    typeof window !== 'undefined'
+      ? Math.max(180, Math.floor((document.documentElement?.clientWidth || window.innerWidth) - 28))
+      : 347,
   );
   useEffect(() => {
-    const syncMobile = () => setIsMobile(window.innerWidth < 768);
+    const syncMobile = () => setIsMobile(isMobileBoardViewport());
     syncMobile();
+    const mq =
+      typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 767px)') : null;
     window.addEventListener('resize', syncMobile);
-    return () => window.removeEventListener('resize', syncMobile);
+    mq?.addEventListener?.('change', syncMobile);
+    return () => {
+      window.removeEventListener('resize', syncMobile);
+      mq?.removeEventListener?.('change', syncMobile);
+    };
   }, []);
+  useEffect(() => {
+    if (!isMobile || presentMode) return undefined;
+    const measureMobileStage = () => {
+      const el = stageRef.current;
+      if (el && el.clientWidth >= 180) {
+        const cs = window.getComputedStyle(el);
+        const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+        const avail = Math.max(180, Math.floor(el.clientWidth - padX));
+        setMobileStageWidth(prev => (prev === avail ? prev : avail));
+        return;
+      }
+      const docW = document.documentElement?.clientWidth || window.innerWidth;
+      const fallback = Math.max(180, Math.floor(docW - 28));
+      setMobileStageWidth(prev => (prev === fallback ? prev : fallback));
+    };
+    measureMobileStage();
+    window.addEventListener('resize', measureMobileStage);
+    const el = stageRef.current;
+    const ro =
+      el && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => measureMobileStage())
+        : null;
+    if (el && ro) ro.observe(el);
+    return () => {
+      window.removeEventListener('resize', measureMobileStage);
+      ro?.disconnect();
+    };
+  }, [isMobile, presentMode]);
 
   const [layoutMode, setLayoutMode] = useState<DesignBoardLayoutMode>(() =>
     activeBoard.defaultLayout || readPreferredBoardLayout('grid'),
@@ -1673,7 +1718,7 @@ export function DesignBoardCanvas({
     ) => {
       const el = stageRef.current;
       const includeNotes = notesVisibleRef.current && (notes?.length ?? 0) > 0;
-      if (!el || (!frames.length && !includeNotes) || window.innerWidth < 768) return;
+      if (!el || (!frames.length && !includeNotes) || isMobileBoardViewport()) return;
       // 使用未受 RouteMotion 卡片展开缩放影响的本地布局宽高，防止首帧 getBoundingClientRect 被缩窄导致多列偏右
       const stageW = el.clientWidth || el.getBoundingClientRect().width;
       const stageH = el.clientHeight || el.getBoundingClientRect().height;
@@ -1727,7 +1772,7 @@ export function DesignBoardCanvas({
     ) => {
       const el = stageRef.current;
       const includeNotes = notesVisibleRef.current && (notes?.length ?? 0) > 0;
-      if (!el || (!frames.length && !includeNotes) || window.innerWidth < 768) return;
+      if (!el || (!frames.length && !includeNotes) || isMobileBoardViewport()) return;
       if (!frames.length) {
         fitAllFrames(frames, notes, immediate);
         return;
@@ -1795,7 +1840,7 @@ export function DesignBoardCanvas({
       const target = board.frames.find(f => f.id === frameId);
       if (!target) return;
       setSelectedFrameId(frameId);
-      if (!el || window.innerWidth < 768) return;
+      if (!el || isMobileBoardViewport()) return;
       const stageW = el.clientWidth || el.getBoundingClientRect().width;
       const stageH = el.clientHeight || el.getBoundingClientRect().height;
       const linkedNote = notesVisibleRef.current
@@ -1830,7 +1875,7 @@ export function DesignBoardCanvas({
   focusSingleFrameRef.current = focusSingleFrame;
 
   useEffect(() => {
-    if (presentMode) return undefined;
+    if (presentMode || isMobile) return undefined;
     userMovedCameraRef.current = false;
     const currentBoard = gestureCtxRef.current.activeBoard;
     if (initialFrameCode) {
@@ -1901,7 +1946,7 @@ export function DesignBoardCanvas({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [activeBoard.id, displayedSheetId, projectId, embedMode, isFullscreen, presentMode, initialFrameCode, applyCameraDom, fitAllFrames, focusSingleFrame]);
+  }, [activeBoard.id, displayedSheetId, projectId, embedMode, isFullscreen, isMobile, presentMode, initialFrameCode, applyCameraDom, fitAllFrames, focusSingleFrame]);
 
   // 异步水合对齐守卫：仅针对从主页截断摘要（frames.length < totalFrameCount 或 0 -> N）首次水合完整帧的那一次自动重算居中镜头；正常拖拽摆位、调宽或增删画框绝不干扰镜头
   const boardSheetKey = `${activeBoard.id}:${displayedSheetId}`;
@@ -1921,7 +1966,7 @@ export function DesignBoardCanvas({
   useEffect(() => {
     if (!pendingHydrationFitRef.current.armed || isSummaryProjection) return;
     pendingHydrationFitRef.current.armed = false;
-    if (presentMode || initialFrameCode) return;
+    if (presentMode || isMobile || initialFrameCode) return;
     const currentBoard = gestureCtxRef.current.activeBoard;
     const sheetKeyForCam =
       currentBoard.viewedSheetId ?? currentBoard.sheetId ?? currentBoard.activeSheetId;
@@ -1954,7 +1999,7 @@ export function DesignBoardCanvas({
     }
     if (userMovedCameraRef.current) return;
     fitAllFrames(currentBoard.frames, currentBoard.notes, true);
-  }, [boardSheetKey, isSummaryProjection, activeBoard.frames.length, presentMode, initialFrameCode, embedMode, projectId, applyCameraDom, fitAllFrames]);
+  }, [boardSheetKey, isSummaryProjection, activeBoard.frames.length, presentMode, isMobile, initialFrameCode, embedMode, projectId, applyCameraDom, fitAllFrames]);
 
   // 120fps GPU Pan/Zoom, Canvas-First Hit Shield, Local-Draft Node Drag (single commit on mouseup), and Smooth Exponential Pinch/Wheel
   useEffect(() => {
@@ -1972,7 +2017,7 @@ export function DesignBoardCanvas({
     };
 
     const preventNativeDragOrSelect = (event: Event) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('input, textarea, [contenteditable="true"]')) return;
       event.preventDefault();
@@ -2004,7 +2049,7 @@ export function DesignBoardCanvas({
     };
 
     const onDown = (event: PointerEvent) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       if (dragStateRef.current) return;
       // On macOS, Control + Left Click opens native contextmenu without reliable pointerup.
       if (
@@ -2375,7 +2420,7 @@ export function DesignBoardCanvas({
     let safariCooldownUntil = 0;
 
     const onSafariGestureStart = (rawEvent: Event) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       const event = rawEvent as WebKitGestureEvent;
       event.preventDefault();
       stopCameraAnim();
@@ -2385,7 +2430,7 @@ export function DesignBoardCanvas({
     };
 
     const onSafariGestureChange = (rawEvent: Event) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       const event = rawEvent as WebKitGestureEvent;
       event.preventDefault();
       if (!safariPinchActive) return;
@@ -2406,7 +2451,7 @@ export function DesignBoardCanvas({
     };
 
     const onSafariGestureEnd = (rawEvent: Event) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       rawEvent.preventDefault();
       safariPinchActive = false;
       safariLastScale = 1;
@@ -2421,7 +2466,7 @@ export function DesignBoardCanvas({
     };
 
     const onWheel = (event: WheelEvent) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       event.preventDefault();
       const now = performance.now();
       const isPinchOrMod = event.ctrlKey || event.metaKey;
@@ -2467,7 +2512,7 @@ export function DesignBoardCanvas({
 
     const rootEl = boardRootRef.current;
     const onRootHorizontalOverscrollGuard = (event: WheelEvent) => {
-      if (window.innerWidth < 768 || event.defaultPrevented) return;
+      if (isMobileBoardViewport() || event.defaultPrevented) return;
       if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) || Math.abs(event.deltaX) === 0) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('[role="dialog"]')) return;
@@ -4657,98 +4702,158 @@ export function DesignBoardCanvas({
 
       {/* Mobile-only compact header (< 768px) */}
       {isMobile && embedMode && (
-        <header className="db-mobile-flow-bar">
-          <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
-          <strong className="truncate">{activeBoard.id} · {activeBoard.title}</strong>
-          <button
-            type="button"
-            className="db-dock-btn db-dock-btn--outline"
-            data-testid="embed-open-present-btn"
-            onClick={() => onTogglePresent(true, selectedFrame?.code)}
-          >
-            <Play size={13} />
-            演示
-          </button>
+        <header className="db-mobile-flow-bar db-mobile-flow-bar--embed" data-testid="board-mobile-topbar">
+          <div className="db-mobile-flow-row db-mobile-flow-row--primary">
+            <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
+            <strong className="db-mobile-embed-title truncate">{activeBoard.id} · {activeBoard.title}</strong>
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl"
+              data-testid="embed-open-present-btn"
+              onClick={() => onTogglePresent(true, selectedFrame?.code)}
+            >
+              <Play size={15} />
+              <span>演示</span>
+            </button>
+          </div>
+          {boardSheets.length > 1 && (
+            <div className="db-mobile-flow-row db-mobile-flow-row--secondary">
+              <span
+                className="db-board-select-wrap db-sheet-select-wrap db-mobile-select-fill"
+                title={`切换页面（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`}
+              >
+                <span className="db-board-select-display" aria-hidden="true">
+                  <Layers size={14} className="shrink-0" />
+                  <span className="db-board-select-title">
+                    {cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
+                  </span>
+                  <small className="db-sheet-index-hint">{activeSheetIndex + 1}/{boardSheets.length}</small>
+                  <ChevronDown size={13} className="db-board-select-arrow" />
+                </span>
+                <select
+                  aria-label="切换纸张"
+                  data-testid="embed-sheet-switcher"
+                  className="db-board-select"
+                  value={activeSheet?.id ?? ''}
+                  onChange={event => void handleActivateSheet(event.target.value)}
+                >
+                  {boardSheets.map((sheet, idx) => (
+                    <option key={sheet.id} value={sheet.id}>
+                      {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{boardSheets.length} · {sheet.frames.length} 屏）
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </div>
+          )}
         </header>
       )}
       {isMobile && !embedMode && (
-        <header className="db-mobile-flow-bar">
-          {onBackToLibrary && (
-            <button
-              type="button"
-              className="db-topbar-back"
-              data-testid="board-back-library-btn"
-              onClick={onBackToLibrary}
+        <header className="db-mobile-flow-bar" data-testid="board-mobile-topbar">
+          <div className="db-mobile-flow-row db-mobile-flow-row--primary">
+            {onBackToLibrary && (
+              <button
+                type="button"
+                className="db-topbar-back db-mobile-fill-ctrl"
+                data-testid="board-back-library-btn"
+                onClick={onBackToLibrary}
+              >
+                <ChevronLeft size={16} />
+                <span>返回</span>
+              </button>
+            )}
+            <span
+              className="db-board-select-wrap db-mobile-select-fill"
+              title={`${activeBoard.id} · ${activeBoard.title}`}
             >
-              <ChevronLeft size={16} />
-              返回
-            </button>
-          )}
-          <span className="db-board-select-wrap">
-            <span className="db-board-select-display" aria-hidden="true">
-              <code className="db-board-select-id">{activeBoard.id}</code>
-              <span className="db-board-select-sep">·</span>
-              <span className="db-board-select-title">{activeBoard.title}</span>
-              <ChevronDown size={14} className="db-board-select-arrow" />
+              <span className="db-board-select-display" aria-hidden="true">
+                <code className="db-board-select-id">{activeBoard.id}</code>
+                <span className="db-board-select-sep">·</span>
+                <span className="db-board-select-title">{activeBoard.title}</span>
+                <ChevronDown size={14} className="db-board-select-arrow" />
+              </span>
+              <select
+                aria-label="切换草稿"
+                data-testid="board-switcher"
+                className="db-board-select"
+                value={activeBoard.id}
+                onChange={event => onSelectBoard(event.target.value)}
+              >
+                {boards.map(item => (
+                  <option key={item.id} value={item.id}>
+                    {item.id} · {item.title}
+                  </option>
+                ))}
+              </select>
             </span>
-            <select
-              aria-label="切换草稿"
-              data-testid="board-switcher"
-              className="db-board-select"
-              value={activeBoard.id}
-              onChange={event => onSelectBoard(event.target.value)}
-            >
-              {boards.map(item => (
-                <option key={item.id} value={item.id}>
-                  {item.id} · {item.title}
-                </option>
-              ))}
-            </select>
-          </span>
-          {boardSheets.length > 1 && (
-            <select
-              aria-label="切换纸张"
-              data-testid="board-mobile-sheet-switcher"
-              className="ep-select"
-              value={activeSheet?.id ?? ''}
-              onChange={event => void handleActivateSheet(event.target.value)}
-            >
-              {boardSheets.map((sheet, idx) => (
-                <option key={sheet.id} value={sheet.id}>
-                  {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{boardSheets.length}）
-                </option>
-              ))}
-            </select>
-          )}
-          {canWrite && (
-            <button
-              type="button"
-              className="db-dock-btn db-dock-btn--outline"
-              data-testid="board-import-html-btn"
-              onClick={handleImportClick}
-            >
-              <Upload size={16} />
-              导入
-            </button>
-          )}
-          <button
-            type="button"
-            className="db-dock-btn db-dock-btn--outline"
-            data-testid="board-open-present-btn"
-            onClick={() => onTogglePresent(true, selectedFrame?.code)}
-          >
-            <Play size={16} />
-            演示
-          </button>
-          <button
-            type="button"
-            className="db-dock-btn db-dock-btn--primary"
-            data-testid="board-open-export-btn"
-            onClick={() => onOpenPanel('export')}
-          >
-            <Download size={16} />
-            导出
-          </button>
+          </div>
+
+          <div className="db-mobile-flow-row db-mobile-flow-row--secondary">
+            {boardSheets.length > 1 ? (
+              <span
+                className="db-board-select-wrap db-sheet-select-wrap db-mobile-select-fill"
+                title={`切换当前草稿内的页面（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`}
+              >
+                <span className="db-board-select-display" aria-hidden="true">
+                  <Layers size={14} className="shrink-0" />
+                  <span className="db-board-select-title">
+                    {cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
+                  </span>
+                  <small className="db-sheet-index-hint">{activeSheetIndex + 1}/{boardSheets.length}</small>
+                  <ChevronDown size={13} className="db-board-select-arrow" />
+                </span>
+                <select
+                  aria-label="切换纸张"
+                  data-testid="board-mobile-sheet-switcher"
+                  className="db-board-select"
+                  value={activeSheet?.id ?? ''}
+                  onChange={event => void handleActivateSheet(event.target.value)}
+                >
+                  {boardSheets.map((sheet, idx) => (
+                    <option key={sheet.id} value={sheet.id}>
+                      {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{boardSheets.length} · {sheet.frames.length} 屏）
+                    </option>
+                  ))}
+                </select>
+              </span>
+            ) : (
+              <span className="db-mobile-sheet-summary">
+                {`${cleanBoardSheetTitle(activeSheet?.title, 0)} · ${effectiveFrames.length} 屏`}
+              </span>
+            )}
+
+            <div className="db-mobile-flow-actions" role="toolbar" aria-label="窄屏草稿操作">
+              {canWrite && (
+                <button
+                  type="button"
+                  className="db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl"
+                  data-testid="board-import-html-btn"
+                  onClick={handleImportClick}
+                >
+                  <Upload size={15} />
+                  <span>导入</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl"
+                data-testid="board-open-present-btn"
+                onClick={() => onTogglePresent(true, selectedFrame?.code)}
+              >
+                <Play size={15} />
+                <span>演示</span>
+              </button>
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--primary"
+                data-testid="board-open-export-btn"
+                onClick={() => onOpenPanel('export')}
+              >
+                <Download size={15} />
+                <span>导出</span>
+              </button>
+            </div>
+          </div>
         </header>
       )}
 
@@ -5565,6 +5670,34 @@ export function DesignBoardCanvas({
             const frameTweaks = tweaksByFrame[frame.id] ?? [];
             const maxHs = computeFrameMaxHeaderScale(frame.width);
             const maxHbs = frame.width >= 720 ? 3.45 : 2.25;
+            const frameW = Math.max(1, frame.width);
+            const frameH = Math.max(1, frame.height);
+            const rawMobileScale = isMobile
+              ? Math.min(1, Math.max(0.05, mobileStageWidth / frameW))
+              : 1;
+            const mobileNeedsScroll = isMobile && Math.round(frameH * rawMobileScale) > 880;
+            const scrollbarGutter = mobileNeedsScroll ? 16 : 0;
+            const mobileAvailW = Math.max(160, mobileStageWidth - scrollbarGutter);
+            const mobileScale = isMobile
+              ? Math.min(1, Math.max(0.05, mobileAvailW / frameW))
+              : 1;
+            const mobileScaledW = isMobile
+              ? Math.max(1, Math.min(mobileAvailW, Math.round(frameW * mobileScale)))
+              : frameW;
+            const mobileViewportW = isMobile
+              ? Math.min(mobileStageWidth, mobileScaledW + scrollbarGutter)
+              : frameW;
+            const mobileScaledH = isMobile ? Math.max(1, Math.round(frameH * mobileScale)) : frameH;
+            const mobileViewportH = mobileNeedsScroll ? 820 : mobileScaledH;
+            const mobileIsScaled = isMobile && mobileScale < 0.999;
+            const isFrameViewportInteractive = mobileNeedsScroll ? false : isThisFrameInteractive;
+            const frameRadius = isMobile
+              ? frameW <= 440 && frameH >= 620
+                ? '1.375rem'
+                : '0.75rem'
+              : frameW <= 440 && frameH >= 620
+                ? '1.75rem'
+                : '1.125rem';
 
             return (
               <article
@@ -5591,8 +5724,10 @@ export function DesignBoardCanvas({
                 <header
                   className="db-frame-handle"
                   data-frame-drag={frame.id}
-                  onDoubleClick={() => focusSingleFrame(frame.id)}
-                  title="按住顶栏拖拽摆位，双击居中聚焦"
+                  onDoubleClick={() =>
+                    isMobile ? onTogglePresent(true, frame.code) : focusSingleFrame(frame.id)
+                  }
+                  title={isMobile ? '双击全屏查看该画面' : '按住顶栏拖拽摆位，双击居中聚焦'}
                 >
                   <div className="dw-row min-w-0 gap-1.5">
                     <span className="db-frame-dot" aria-hidden="true" />
@@ -5610,95 +5745,137 @@ export function DesignBoardCanvas({
                     )}
                   </div>
                   <div className="dw-row db-frame-handle-actions flex-none gap-1">
-                    {!embedMode && canWrite ? (
-                      <button
-                        type="button"
-                        data-testid={`frame-viewport-btn-${frame.code}`}
-                        className="db-frame-mini-btn"
-                        onClick={() => cycleViewportWidth(frame)}
-                        title="切换标准响应式视口断点宽度"
-                      >
-                        {frame.width}×{frame.height}
-                      </button>
+                    {isMobile ? (
+                      <>
+                        <span className="db-frame-mobile-dims" aria-label={`原始尺寸 ${frameW}×${frameH}`}>
+                          {frameW}×{frameH}
+                        </span>
+                        <button
+                          type="button"
+                          data-testid={`frame-present-btn-${frame.code}`}
+                          className="db-frame-mini-btn"
+                          onClick={() => onTogglePresent(true, frame.code)}
+                          title="全屏演示查看该画面"
+                        >
+                          全屏
+                        </button>
+                      </>
                     ) : (
-                      <code>
-                        {frame.width}×{frame.height}
-                      </code>
-                    )}
-                    {!isMobile && (
-                      <button
-                        type="button"
-                        data-testid={`frame-tweak-btn-${frame.code}`}
-                        className="db-frame-mini-btn"
-                        data-active={tweakFrameId === frame.id ? 'true' : undefined}
-                        onClick={() =>
-                          toggleFrameTweakMode(tweakFrameId === frame.id ? null : frame.id)
-                        }
-                        title="点选画面内任意元素进行 200% 精修微调并生成智能体补丁"
-                      >
-                        {tweakFrameId === frame.id ? '退出微调' : '微调'}
-                      </button>
-                    )}
-                    {!isMobile && (
-                      <button
-                        type="button"
-                        data-testid={`frame-interact-btn-${frame.code}`}
-                        className="db-frame-mini-btn"
-                        data-active={
-                          interactiveFrameId === frame.id && tweakFrameId !== frame.id
-                            ? 'true'
-                            : undefined
-                        }
-                        onClick={() => {
-                          if (interactiveFrameId === frame.id && tweakFrameId !== frame.id) {
-                            exitInteractiveAndTweak();
-                          } else {
-                            clearTweakSession(false);
-                            setSelectedFrameId(frame.id);
-                            setInteractiveFrameId(frame.id);
-                            announce(
-                              `已开启「${frame.code}」帧内交互模式，可直接点击画面内部按钮（按 Esc 返回画布平移）`,
-                            );
+                      <>
+                        {!embedMode && canWrite ? (
+                          <button
+                            type="button"
+                            data-testid={`frame-viewport-btn-${frame.code}`}
+                            className="db-frame-mini-btn"
+                            onClick={() => cycleViewportWidth(frame)}
+                            title="切换标准响应式视口断点宽度"
+                          >
+                            {frame.width}×{frame.height}
+                          </button>
+                        ) : (
+                          <code>
+                            {frame.width}×{frame.height}
+                          </code>
+                        )}
+                        <button
+                          type="button"
+                          data-testid={`frame-tweak-btn-${frame.code}`}
+                          className="db-frame-mini-btn"
+                          data-active={tweakFrameId === frame.id ? 'true' : undefined}
+                          onClick={() =>
+                            toggleFrameTweakMode(tweakFrameId === frame.id ? null : frame.id)
                           }
-                        }}
-                        title="开启或退出画面内部 DOM 交互（亦可直接双击画面）"
-                      >
-                        {interactiveFrameId === frame.id && tweakFrameId !== frame.id
-                          ? '退出交互'
-                          : '交互'}
-                      </button>
+                          title="点选画面内任意元素进行 200% 精修微调并生成智能体补丁"
+                        >
+                          {tweakFrameId === frame.id ? '退出微调' : '微调'}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`frame-interact-btn-${frame.code}`}
+                          className="db-frame-mini-btn"
+                          data-active={
+                            interactiveFrameId === frame.id && tweakFrameId !== frame.id
+                              ? 'true'
+                              : undefined
+                          }
+                          onClick={() => {
+                            if (interactiveFrameId === frame.id && tweakFrameId !== frame.id) {
+                              exitInteractiveAndTweak();
+                            } else {
+                              clearTweakSession(false);
+                              setSelectedFrameId(frame.id);
+                              setInteractiveFrameId(frame.id);
+                              announce(
+                                `已开启「${frame.code}」帧内交互模式，可直接点击画面内部按钮（按 Esc 返回画布平移）`,
+                              );
+                            }
+                          }}
+                          title="开启或退出画面内部 DOM 交互（亦可直接双击画面）"
+                        >
+                          {interactiveFrameId === frame.id && tweakFrameId !== frame.id
+                            ? '退出交互'
+                            : '交互'}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`frame-link-btn-${frame.code}`}
+                          className="db-frame-mini-btn"
+                          onClick={() => copyFrameDeepLink(frame)}
+                          title="复制该画框直达深链 (Ctrl+L)"
+                        >
+                          深链
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`frame-focus-btn-${frame.code}`}
+                          className="db-frame-mini-btn"
+                          onClick={() => focusSingleFrame(frame.id)}
+                          title="居中聚焦该画框 (Shift+2)"
+                        >
+                          聚焦
+                        </button>
+                      </>
                     )}
-                    <button
-                      type="button"
-                      data-testid={`frame-link-btn-${frame.code}`}
-                      className="db-frame-mini-btn"
-                      onClick={() => copyFrameDeepLink(frame)}
-                      title="复制该画框直达深链 (Ctrl+L)"
-                    >
-                      深链
-                    </button>
-                    <button
-                      type="button"
-                      data-testid={`frame-focus-btn-${frame.code}`}
-                      className="db-frame-mini-btn"
-                      onClick={() => focusSingleFrame(frame.id)}
-                      title="居中聚焦该画框 (Shift+2)"
-                    >
-                      聚焦
-                    </button>
                   </div>
                 </header>
 
                 <div
-                  className="db-frame-viewport"
+                  className={`db-frame-viewport${isMobile ? ' db-frame-viewport--mobile-scaled' : ''}`}
+                  data-mobile-scale={isMobile ? mobileScale.toFixed(4) : undefined}
+                  data-mobile-scrollable={mobileNeedsScroll ? 'true' : undefined}
                   style={{
-                    width: `${frame.width}px`,
-                    height: `${frame.height}px`,
-                    borderRadius: frame.width <= 440 && frame.height >= 620 ? '1.75rem' : '1.125rem',
+                    width: `${isMobile ? mobileViewportW : frame.width}px`,
+                    height: `${isMobile ? mobileViewportH : frame.height}px`,
+                    borderRadius: frameRadius,
                   }}
                 >
-                  <MemoBoardFrameIframe frame={frame} interactive={isThisFrameInteractive} />
-                  {!isThisFrameInteractive && !isMobile && (
+                  <div
+                    className={isMobile ? 'db-frame-mobile-scale-box' : 'db-frame-desktop-fill'}
+                    style={
+                      isMobile
+                        ? {
+                            width: `${mobileScaledW}px`,
+                            height: `${mobileScaledH}px`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <div
+                      className={isMobile ? 'db-frame-mobile-scale-inner' : 'db-frame-desktop-fill'}
+                      style={
+                        isMobile
+                          ? {
+                              width: `${frameW}px`,
+                              height: `${frameH}px`,
+                              transform: mobileIsScaled ? `scale(${mobileScale})` : undefined,
+                            }
+                          : undefined
+                      }
+                    >
+                      <MemoBoardFrameIframe frame={frame} interactive={isFrameViewportInteractive} />
+                    </div>
+                  </div>
+                  {!isMobile && !isThisFrameInteractive && (
                     <div
                       className="db-frame-hit-shield"
                       data-frame-shield={frame.id}
@@ -5713,7 +5890,7 @@ export function DesignBoardCanvas({
                       title="拖拽或滚轮可自由平移缩放画布；双击进入画面内部点击交互"
                     />
                   )}
-                  {!embedMode && canWrite && !isMobile && (
+                  {!isMobile && !embedMode && canWrite && (
                     <span
                       className="db-frame-resizer"
                       data-frame-resize={frame.id}
