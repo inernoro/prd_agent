@@ -5672,9 +5672,11 @@ export function DesignBoardCanvas({
             const frameW = Math.max(1, frame.width);
             const frameH = Math.max(1, frame.height);
             const mobileScale = isMobile
-              ? Math.min(1, Math.max(0.15, mobileStageWidth / frameW))
+              ? Math.min(1, Math.max(0.05, mobileStageWidth / frameW))
               : 1;
-            const mobileScaledW = isMobile ? Math.max(1, Math.round(frameW * mobileScale)) : frameW;
+            const mobileScaledW = isMobile
+              ? Math.max(1, Math.min(mobileStageWidth, Math.round(frameW * mobileScale)))
+              : frameW;
             const mobileScaledH = isMobile ? Math.max(1, Math.round(frameH * mobileScale)) : frameH;
             const mobileNeedsScroll = isMobile && mobileScaledH > 880;
             const mobileViewportH = mobileNeedsScroll ? 820 : mobileScaledH;

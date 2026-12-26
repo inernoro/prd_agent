@@ -267,6 +267,7 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
       ...Array.from({ length: 15 }, (_, idx) => {
         const code = `5${String.fromCharCode(98 + idx)}`;
         const isMob = idx >= 11 && idx <= 13;
+        const isUltraWide = idx === 14;
         return {
           id: `frame-${16 + idx}-${code}`,
           code,
@@ -274,8 +275,8 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
           file: `${code}.html`,
           x: idx === 14 ? 21999 : 40 + idx * 1656,
           y: 3142,
-          width: isMob ? 375 : 1600,
-          height: isMob ? 2400 : 1000,
+          width: isMob ? 375 : isUltraWide ? 2560 : 1600,
+          height: isMob ? 2400 : isUltraWide ? 1440 : 1000,
           html: `<!doctype html><html><body><h1>${code}</h1>${bigHtmlPadding}</body></html>`,
         };
       }),
@@ -666,6 +667,9 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
         const f5mVp = document
           .querySelector<HTMLElement>('[data-testid="board-frame-5m"] .db-frame-viewport--mobile-scaled')!
           .getBoundingClientRect();
+        const f5pVp = document
+          .querySelector<HTMLElement>('[data-testid="board-frame-5p"] .db-frame-viewport--mobile-scaled')!
+          .getBoundingClientRect();
         return {
           docOverflowX: document.documentElement.scrollWidth > window.innerWidth,
           actionsSameRow:
@@ -675,6 +679,8 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
           f5aRatio: f5aVp.height / Math.max(1, f5aVp.width),
           f5mVpW: Math.round(f5mVp.width),
           f5mVpH: Math.round(f5mVp.height),
+          f5pVpW: Math.round(f5pVp.width),
+          f5pRatio: f5pVp.height / Math.max(1, f5pVp.width),
         };
       });
       expect(phoneAudit.docOverflowX).toBe(false);
@@ -684,6 +690,9 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
       expect(Math.abs(phoneAudit.f5aRatio - 1000 / 1600)).toBeLessThan(0.025);
       expect(phoneAudit.f5mVpW).toBeLessThanOrEqual(355);
       expect(phoneAudit.f5mVpH).toBe(820);
+      // 2560x1440 ultra-wide artboard must also scale cleanly below 0.15 into 375px phone without clipping
+      expect(phoneAudit.f5pVpW).toBeLessThanOrEqual(355);
+      expect(Math.abs(phoneAudit.f5pRatio - 1440 / 2560)).toBeLessThan(0.025);
 
       // 6d. Unfolding back to desktop (1440x900) seamlessly restores 2D studio canvas with visible frames
       await page.setViewportSize({ width: 1440, height: 900 });
