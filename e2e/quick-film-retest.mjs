@@ -1,4 +1,4 @@
-// 仅在修复预览上按授权新建一部影片。其余场次只读取本次作品，所有证据加密上传。
+// 只读取本次修复预览中已经生成的同一部作品，所有证据加密上传。
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -12,11 +12,12 @@ import {
 
 const mode = process.env.FILM_CASE;
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
-assert.ok(['generate', 'inspect', 'download', 'touch'].includes(mode));
+assert.ok(['inspect','watch','download','timeout','export-timeout','touch'].includes(mode));
 assert.ok(process.env.E2E_USER && process.env.E2E_PASSWORD);
 const title = '雨后的小纸船';
 const origin = 'https://hosted-source-downloads-fix-prd-agent.miduo.org';
-const fixed = 'f3369d314af09898341e2a4ff2ebcdae3e3d586b';
+const fixed = process.env.FILM_REVISION || 'f3369d314af09898341e2a4ff2ebcdae3e3d586b';
+assert.match(fixed,/^[a-f0-9]{40}$/);
 const out = join(process.env.RUNNER_TEMP, 'film');
 const cfg = loadConfig('.claude/skills/create-visual-test-to-kb/acceptance.config.json');
 const notes = { mode, origin, fixed, sessions: [] };
@@ -115,85 +116,58 @@ async function journey(page, session, mobile) {
   const mine = items.filter(item => item.kind === 'video' && item.title?.includes(title));
   session.match = mine.map(item => [item.runId,item.status]);
   await persist();
-  if (mode === 'generate') {
-    assert.equal(process.env.GITHUB_RUN_ATTEMPT, '1');
-    assert.ok(!mine.length, '已有同名任务，只能查询进度');
-    await page.locator('[data-qc-ready=compose]').waitFor();
-    const source = '# 雨后的小纸船\n\n雨停了，石板路上流着一条细细的小河。一张旧日历，沿着折痕变成一艘小纸船。\n\n纸船在两个小水洼之间打了个转，船头卡在一片黄叶下面。风吹过来，黄叶翻了个身，像一扇小闸门，给它让出一条路。\n\n纸船经过一座用树枝搭成的桥，穿过云朵的倒影，最后停在一丛青草旁。夕阳落下来，小小的白帆变成了金色。';
-    const input = page.locator('[data-qc=file-input]');
-    const [file] = await action('添加原创短稿《雨后的小纸船》',()=>Promise.all([
-      page.waitForResponse(endpoint('/api/quick-creation/attachments')),
-      input.setInputFiles({name:title+'.md',mimeType:'text/markdown',buffer:Buffer.from(source)}),
-    ]));
-    const attachment = await file.json();
-    assert.ok(attachment.success && attachment.data.id);
-    const chip = page.locator('[data-qc=output-chip]');
-    await record('script','稿件已添加，打开产出设置',chip);
-    await action('选择视频，时长一分钟以内',async()=>{
-      await chip.click();
-      const menu=page.locator('[data-qc=output-popover]');
-      if (await chip.getAttribute('data-output') !== 'video') {
-        await menu.getByRole('radio',{name:'视频',exact:true}).click();
-      }
-      const length=menu.locator('[data-qc=duration-option][data-value="60"]');
-      await length.click();
-      await menu.locator('[data-qc=trial-toggle][aria-checked="false"]').waitFor();
-      await page.keyboard.press('Escape');
-    });
-    const submit=page.locator('[data-qc=submit]:enabled');
-    await record('settings','一分钟以内，直接生成完整视频',submit);
-    assert.equal(await chip.getAttribute('data-output'),'video');
-    assert.equal(await chip.getAttribute('data-duration'),'60');
-    const path='/api/quick-creation/runs';
-    let sent=false;
-    await page.route(u=>u.origin===origin && u.pathname===path,async route=>{
-      const req=route.request();
-      if(req.method()!=='POST') return route.continue();
-      const body=req.postDataJSON();
-      if(sent || body.kind!=='video' || body.duration!==60 || body.trial || body.attachmentIds?.length!==1
-        || body.attachmentIds[0]!==attachment.data.id) return route.abort('blockedbyclient');
-      sent=true;
-      session.submission={at:new Date().toISOString(),template:body.templateId,duration:body.duration};
-      await persist();
-      return route.continue({headers:{...req.headers(),'idempotency-key':'a07b5540-2120-4b71-9e7b-6dcb21e11212'}});
-    });
-    const [receipt]=await action('点击生成，只提交一次',()=>Promise.all([
-      page.waitForResponse(res=>endpoint(path)(res) && res.request().method()==='POST',{timeout:65000}),submit.click(),
-    ]));
-    const result=await receipt.json();
-    session.admission={code:receipt.status(),status:result.data?.status,error:result.error?.code,reason:result.error?.message?.slice(0,150)};
-    session.id=result.data?.id;
-    await persist();
-    assert.ok(sent && result.success && session.id && result.data.kind==='video');
-    const progress=page.locator('[data-qc=run-progress]:visible,[data-qc=run-stage]:visible').first();
-    await progress.waitFor({timeout:40000});
-    await record('submitted','已提交，观察真实任务状态',progress);
-    await holdStatic(page,4000);
-    session.progress=await progress.innerText().catch(()=>'');
-    return;
-  }
   assert.equal(mine.length,1,'需要核对刚提交的任务');
   const chosen=mine[0];
   assert.ok(chosen, 'No existing completed film on this CDS preview');
   session.id = chosen.runId;
+  assert.equal(digest(session.id),'333750a779c10c708db8f075f12b550b7ec2e0ef3bc08315a2a474a834b732b2');
   const work = page.locator('button[data-work="' + session.id + '"],button[data-run-id="' + session.id + '"]').first();
   await work.scrollIntoViewIfNeeded();
   await record('works', '从我的作品选择本次生成的影片', work);
   const player = page.locator('[data-qc=browser-player]');
   const frame = player.frameLocator('iframe');
   const runPath = '/api/quick-creation/runs/' + session.id;
-  if (mode === 'recovery' && !mobile) {
-    // 只延迟这个浏览器的第一次预览读取。重试和后续数据仍由原 CDS 服务提供。
-    await page.route(u => u.origin === origin && u.pathname === runPath + '/film-bundle', async route => {
-      session.pendingAt = Date.now();
-      await new Promise(resolve => setTimeout(resolve, 36500));
-      await route.continue().catch(() => {});
-    }, { times: 1 });
+  if (mode === 'timeout' || mode === 'export-timeout') {
+    assert.ok(process.env.FILM_REVISION);
+    session.storage=[];
+    // 首次仅附测试标记。慢读发生在修复预览真实 R2 对象流中，浏览器不伪造响应或改变时钟。
+    await page.route(u => u.origin===origin && u.pathname===runPath+'/film-bundle', async route => {
+      const req=route.request();
+      const preview=new URL(req.url()).searchParams.get('player')==='true';
+      if (preview !== (mode==='timeout')) return route.continue();
+      const label=session.storage.length?'retry':'slow';
+      session.storage.push({at:Date.now(),preview,label});
+      return route.continue({headers:{...req.headers(),'x-qc-storage-check':label}});
+    });
   }
   const [res] = await action('打开这部成片', () => Promise.all([page.waitForResponse(endpoint(runPath)), press(work)]));
   const run = (await res.json()).data;
   session.state={status:run.status,stage:run.stage,error:run.failure?.message,hasBundle:!!run.bundleUrl};
   await persist();
+  if(mode==='watch'){
+    assert.ok(run.isOwner);
+    const reading=async()=> {
+      const body=await page.locator('body').innerText();
+      return body.slice(-800);
+    };
+    session.states=[];
+    while(Date.now()-started < 386000) {
+      await page.waitForTimeout(6500);
+      session.screen=await reading();
+      const progress=page.locator('[data-qc=run-stage]:visible,[data-qc=run-progress]:visible,[data-qc=browser-player]:visible').first();
+      const visible=await progress.isVisible();
+      const stage=session.screen.match(/\d+\s*\/\s*\d+\s*幕已完成/)?.[0];
+      if (visible && stage && !session.states.some(s=>s.stage===stage)){
+        session.states.push({stage,at:Date.now()});
+        await record('making'+session.states.length,'查看已完成的分幕数量',progress);
+      }
+      await persist();
+      if (await player.isVisible() || /生成失败|创作失败|未能完成|没有做完|重试当前|重做这一幕|需要处理|已暂停|重新生成|已完成全部/.test(session.screen))break;
+    }
+    session.screen=await reading();
+    if(await player.isVisible()) await record('complete','制作结束，播放器已显示',player);
+    return;
+  }
   if(mode==='inspect') {
     assert.ok(run.isOwner);
     await page.waitForTimeout(5200);
@@ -212,12 +186,19 @@ async function journey(page, session, mobile) {
       await action('点预览切到成片', () => press(preview));
     }
   }
-  if (mode === 'recovery' && !mobile) {
-    const again = button('重新读取预览');
-    await again.waitFor({ timeout: 27500 });
-    session.slowNoticeMs = Date.now() - session.pendingAt;
-    await record('delay', '测试延迟时可主动重新读取预览', player);
-    await action('重新读取同一部影片', () => press(again));
+  if (mode==='timeout'){
+    const again=player.getByRole('button',{name:'重新打开',exact:true});
+    const slow=player.getByRole('button',{name:'重新读取预览',exact:true});
+    await slow.waitFor({timeout:26000});
+    session.slowNoticeMs=Date.now()-session.storage[0].at;
+    await record('delay','素材仍在读取，出现主动重新读取入口',player);
+    await again.waitFor({timeout:80000});
+    session.timeoutMs=Date.now()-session.storage[0].at;
+    session.expectedNotice=await player.innerText();
+    await persist();
+    assert.ok(session.timeoutMs>=64000 && /超时/.test(session.expectedNotice));
+    await record('timeout','超过等候时限后可以重新打开，作品仍在',player);
+    await action('重新打开同一部影片',()=>again.click());
   }
   const play = frame.locator('#play-film:visible, #playback-toggle:visible').first();
   const audio = frame.locator('audio');
@@ -237,22 +218,11 @@ async function journey(page, session, mobile) {
     const { pixels, ...data } = await sample();
     return { ...data, frame: digest(pixels) };
   };
-  if (mode === 'retry-export') {
-    // 单项复查导出重试，从真实封面点播后暂停，预览延迟在 recovery 场次单独覆盖。
-    await action('点播放核对时间', () => press(play));
-    await audio.evaluate(a => new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('未开始播放')), 12000);
-      a.addEventListener('timeupdate', () => {
-        if (!a.paused && a.currentTime > 0) { clearTimeout(timeout); resolve(); }
-      });
-    }));
-    session.begin = await observe();
-    await record('playing','播放时间已前进，画面可以观看',player);
-    await action('点击画面暂停', () => press(frame.locator('canvas').first()));
-    session.paused = await observe();
-    assert.ok(session.paused.paused && session.paused.time > session.begin.time);
-    await record('pause', '暂停后保留已播放画面', player);
-    return exportMovie(page, session, action, record, run);
+  if(mode==='timeout') assert.equal(session.storage.length,2);
+  if(mode==='export-timeout') {
+    // 让生产代码中的 120 秒单片缓存自然到期，确保重新取回真实对象。
+    await holdStatic(page,126000);
+    return exportMovie(page,session,action,record,run);
   }
   await action('点播放并观察画面', () => press(play));
   await page.waitForTimeout(1400);
@@ -282,7 +252,7 @@ async function journey(page, session, mobile) {
     await record('theme', '切换外观后影片仍停在原位置', player);
     assert.ok(Math.abs((await observe()).time - session.paused.time) < .2);
   }
-  if (mobile) return;
+  if (mobile || mode==='timeout') return;
   await exportMovie(page, session, action, record, run);
 }
 
@@ -293,19 +263,14 @@ async function exportMovie(page, session, action, record, run) {
   const kind = /MP4/i.test(await start.innerText()) ? 'mp4' : 'webm';
   const link = section.getByRole('link', { name: '下载文件' });
   const err = section.locator(':scope > [role=alert]');
-  if (mode === 'recovery' || mode === 'retry-export') {
-    // 主动断开一次导出读取，验证原始网络错误与用户重试。不得改变其他请求或伪造成功响应。
-    const bundle = '/api/quick-creation/runs/' + run.id + '/film-bundle';
-    await page.route(u => u.origin === origin && u.pathname === bundle, async route => {
-      session.interrupted = true;
-      await route.abort('failed');
-    }, { times:1 });
-    await action('仅中断一次导出取片', () => start.click());
-    await err.waitFor();
-    session.expectedNotice = await err.innerText();
-    assert.ok(session.interrupted && /重试/.test(session.expectedNotice) && !/Failed to fetch/i.test(session.expectedNotice));
-    await section.getByRole('button', { name:/服务器导出|下载云端导出的 MP4/ }).first().waitFor();
-    await record('recovery', '主动中断后提示重试，并保留服务器导出', section);
+  if (mode==='export-timeout') {
+    await action('导出同一部影片，观察慢读提示',()=>start.click());
+    await err.waitFor({timeout:85000});
+    session.timeoutMs=Date.now()-session.storage[0].at;
+    session.expectedNotice=await err.innerText();
+    await persist();
+    assert.ok(session.timeoutMs>=64000 && /超时/.test(session.expectedNotice));
+    await record('timeout','导出读取超时，作品仍可重新导出',section);
   }
   await action('导出 ' + kind.toUpperCase() + ' 文件', () => start.click());
   const status = section.getByRole('status').first();
@@ -321,7 +286,8 @@ async function exportMovie(page, session, action, record, run) {
     session.progress = await status.innerText();
     await persist();
   }
-  await link.or(err).first().waitFor({ timeout: Math.max(35000, (mode === 'retry-export' ? 487000 : 456000) - (Date.now()-started)) });
+  if (mode==='export-timeout') assert.equal(session.storage.length,2);
+  await link.or(err).first().waitFor({timeout:Math.max(35000,483000-(Date.now()-started))});
   if (await err.isVisible()) {
     session.retryError = await err.innerText();
     await record('retry-error', '重试后仍未得到文件', err, true);
@@ -331,7 +297,7 @@ async function exportMovie(page, session, action, record, run) {
   await record('export', '合成完成，出现下载文件入口', status);
   const [download] = await action('下载已导出的文件', () => Promise.all([page.waitForEvent('download'), link.click()]));
   assert.ok(download.suggestedFilename().endsWith('.' + kind));
-  const file = join(process.env.RUNNER_TEMP, 'export.' + kind);
+  const file = join(out, 'export.' + kind);
   await download.saveAs(file);
   assert.equal(await download.failure(), null);
   const probe = JSON.parse(execFileSync('ffprobe', ['-v','error','-show_entries',
@@ -379,7 +345,7 @@ async function capture({page,ctx}, mobile) {
     await journey(page, session, mobile);
     session.finished = true;
   } catch (err) {
-    session.failure = String(err.message).slice(0,370);
+    session.failure = String(err.message).replace(/https?:\/\/\S+/g,'[站点]').slice(0,370);
     if (session.auth) {
       await page.screenshot({path:join(out,device+'-diagnostic.png')}).catch(()=>{});
       session.current = await page.locator('body').innerText({timeout:2000}).then(t=>t.slice(-1100)).catch(()=>'');
