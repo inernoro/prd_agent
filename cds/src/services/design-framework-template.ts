@@ -2875,14 +2875,13 @@ html, body {
 .a3-dot.is-ok { background: var(--ok); }
 .a3-dot.is-warn { background: var(--warn); }
 .a3-dot.is-err { background: var(--err); }
-.lg-mobile-nav-btn {
+.lg-mobile-nav-btn, .lg-mobile-search-btn {
   display: none; align-items: center; justify-content: center; width: 32px; height: 32px; flex-shrink: 0;
   border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); cursor: pointer;
 }
-.lg-mobile-search { display: none; }
 @media (max-width: 860px) {
   .lg-console-header { padding: 0 12px; gap: 8px; }
-  .lg-mobile-nav-btn { display: inline-flex; }
+  .lg-mobile-nav-btn, .lg-mobile-search-btn { display: inline-flex; }
   .lg-console-brand { flex: 0 1 auto; min-width: 0; font-size: 13px; }
   .lg-tenant-btn, .lg-global-search, .lg-header-link { display: none; }
   .lg-console-body { position: relative; }
@@ -2891,10 +2890,6 @@ html, body {
     width: min(260px, 82vw); box-shadow: 8px 0 24px rgba(0, 0, 0, 0.16);
   }
   .lg-console-sidebar.is-open { display: flex; }
-  .lg-mobile-search {
-    display: flex; align-items: center; gap: 6px; height: 34px; margin-bottom: 10px; padding: 0 10px;
-    border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-input); color: var(--text-muted); font-size: 12px;
-  }
   .a3-head { padding: 16px 16px 0; flex-direction: column; }
   .a3-notice, .a3-kpis { margin-left: 16px; margin-right: 16px; }
   .a3-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; }
@@ -2906,6 +2901,7 @@ html, body {
   const safeSub = escapeHtmlText(opts.featureSubtitle);
   const pulseSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:16px;height:16px"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>`;
   const menuSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:16px;height:16px"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>`;
+  const searchSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:15px;height:15px"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
 
   const htmlPrototypeTemplate = `<!doctype html>
 <html lang="zh-CN" data-theme="light">
@@ -2926,6 +2922,7 @@ html, body {
       <div class="lg-tenant-btn"><small>组织</small><strong>MAP Internal</strong></div>
       <div class="lg-global-search"><span>按 requestId 定位请求</span><kbd>Enter</kbd></div>
       <div class="lg-header-actions">
+        <button type="button" class="lg-mobile-search-btn" aria-label="按 requestId 定位请求">${searchSvg}</button>
         <span class="lg-header-link">相关教程</span>
         <span class="lg-header-link">文档</span>
         <button type="button" class="lg-header-btn" id="fw-theme-btn">切换主题</button>
@@ -2934,7 +2931,6 @@ html, body {
     </header>
     <div class="lg-console-body">
       <aside class="lg-console-sidebar" id="fw-sidebar" aria-label="主导航">
-        <div class="lg-mobile-search"><span>按 requestId 定位请求</span></div>
         <div class="lg-nav-group-label">工作区</div>
         <a class="lg-nav-link is-active" href="#">${safeTitle}</a>
         <a class="lg-nav-link" href="#">请求记录</a>
