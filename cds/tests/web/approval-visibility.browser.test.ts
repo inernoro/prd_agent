@@ -59,8 +59,14 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
         }
         if (url.pathname.endsWith('/operator/requests')) {
           if (first !== 'operator') await second;
-          return route.fulfill({ json: { pending: [{ id: 'operation', status: 'pending', opId: 'host.stats',
-            opName: '主机概览', opDanger: 'safe', requestedBy: 'fixture', requestedAt: new Date().toISOString() }] } });
+          const op = first === 'operator' ? {
+            opId: 'database.sqlserver-preview', opName: '初始化 SQL Server 预览库', opDanger: 'destructive',
+            args: { mode: 'existing', login: 'app_ro', readTables: ['dbo.Activity', 'dbo.Extend'],
+              databaseTarget: { runtime: 'sqlserver', database: 'demo', migrationLogin: 'cds_migrate_demo',
+                owner: 'demo|feature-branch|infra:sql', commitSha: 'a'.repeat(40), binding: 'private-fixture' } },
+          } : { opId: 'host.stats', opName: '主机概览', opDanger: 'safe' };
+          return route.fulfill({ json: { pending: [{ id: 'operation', status: 'pending', ...op,
+            requestedBy: 'fixture', requestedAt: new Date().toISOString() }] } });
         }
         return route.fulfill({ json: {} });
       });
@@ -84,6 +90,16 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
         if (first === 'center') {
           await center.waitFor({ state: 'attached' });
           expect(await center.isVisible()).toBe(false);
+        }
+        if (first === 'operator') {
+          const text = await modal.innerText();
+          expect(text).toContain('使用现有空库');
+          expect(text).toContain('demo|feature-branch|infra:sql');
+          expect(text).toContain('dbo.Activity、dbo.Extend');
+          expect(text).not.toContain('private-fixture');
+          expect(text).not.toContain('授权 7 天');
+          expect(await modal.getByRole('button', { name: '允许本次' }).count()).toBe(1);
+          expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
         }
         await later.tap();
         await modal.waitFor({ state: 'hidden' });
