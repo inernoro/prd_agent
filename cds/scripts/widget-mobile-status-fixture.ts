@@ -139,6 +139,18 @@ async function settle(page: Page) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
+async function settleEntry(page: Page) {
+  // V13 keeps its shape transitions under reduced motion. Two frames can
+  // still catch the keycap mid-transition, especially during a resize.
+  await settle(page);
+  await page.locator('#cds-v13-widget .cds-entry').evaluate(async entry => {
+    await Promise.allSettled(entry.getAnimations({ subtree: true })
+      .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime))
+      .map(animation => animation.finished));
+  });
+  await settle(page);
+}
+
 async function addFloat(page: Page, semantic: string, position = 'fixed') {
   await page.evaluate(({ semantic, position }) => {
     const box = document.createElement('section');
@@ -634,6 +646,7 @@ try {
     await check(`v13-fold-${hosted}-${width}`, async page => {
       await page.emulateMedia({ reducedMotion: 'reduce' });
       const widget = page.locator('#cds-v13-widget');
+      await settleEntry(page);
       const before = await geometry(page);
       if (width <= 640) assert.equal(before.touch, true);
       const fold = widget.locator('.cds-fold');
@@ -644,16 +657,18 @@ try {
       assert.equal(await panel.getByText('服务日志').isVisible(), true);
       if (hosted) assert.equal(await panel.getByText(/部署 .*已禁用/).isVisible(), true);
       await page.setViewportSize({ width, height: 360 });
-      await settle(page);
+      await settleEntry(page);
       const bounds = (await panel.boundingBox())!;
-      assert.ok(bounds.y >= 0 && bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
+      assert.ok(bounds.y >= 0 && bounds.x >= 0 && bounds.x + bounds.width <= width + 1,
+        '展开面板应在视口内 ' + JSON.stringify(bounds));
       await page.setViewportSize({ width, height: 664 });
       await fold.press('Enter');
       await page.waitForFunction(() => !document.querySelector('#cds-v13-widget')?.shadowRoot?.querySelector('.cds.x'));
-      await settle(page);
+      await settleEntry(page);
       assert.equal(await fold.evaluate(el => getComputedStyle(el).animationName), 'none');
       const after = await geometry(page);
-      assert.ok(Math.abs(before.x - after.x) < 1 && Math.abs(before.y - after.y) < 1);
+      assert.ok(Math.abs(before.x - after.x) < 1 && Math.abs(before.y - after.y) < 1,
+        '收起后应回到原位 ' + JSON.stringify({ before, after }));
     }, hosted, width, ['开发', '构建', '回归'], 4);
   }
 
