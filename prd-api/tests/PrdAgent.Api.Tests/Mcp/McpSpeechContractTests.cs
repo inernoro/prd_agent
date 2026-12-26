@@ -130,4 +130,33 @@ public sealed class McpSpeechContractTests
         Assert.Equal("xiaohe-3", unknown.Profile.Id);
         Assert.Equal("不存在的音色", unknown.VoiceId);
     }
+
+    [Fact]
+    public void StarterSelectionPrioritizesFullVoiceCatalogAndKeepsAllVerifiedPoolsInAdditionalStarters()
+    {
+        var xiaohe2 = PrdAgent.Api.Services.Speech.SpeechVoiceCatalog.StarterForResource("doubao-tts-2.0", PrdAgent.Core.Services.DoubaoSpeech.Resource2);
+        var doubao1 = PrdAgent.Api.Services.Speech.SpeechVoiceCatalog.StarterForResource("doubao-tts-1.0", null);
+        var xiaohe3 = PrdAgent.Api.Services.Speech.SpeechVoiceCatalog.StarterForResource("doubao-tts-3.0", PrdAgent.Core.Services.DoubaoSpeech.Resource3);
+
+        // 全新环境：默认首选 32 音色的豆包配音，且其余线路都在 additionalStarters 中可一键添加
+        var fresh = PrdAgent.Api.Controllers.Api.McpSpeechController.SelectStarters([], [xiaohe2, doubao1, xiaohe3]);
+        Assert.NotNull(fresh.Starter);
+        Assert.Equal("doubao-tts-1.0", fresh.Starter!.ModelPoolId);
+        Assert.True(fresh.Starter.Voices.Count >= 30);
+        Assert.Equal(3, fresh.AdditionalStarters.Count);
+        Assert.True(fresh.Starter.IsDefault);
+        Assert.False(fresh.AdditionalStarters.Single(s => s.ModelPoolId == "doubao-tts-2.0").IsDefault);
+
+        // 仅配了单音色小何2.0 的存量环境：additionalStarters 保留 32 音色豆包配音与小何3.0
+        var existing = new[] { PrdAgent.Api.Services.Speech.SpeechVoiceCatalog.StarterForResource("doubao-tts-2.0", PrdAgent.Core.Services.DoubaoSpeech.Resource2) };
+        var partial = PrdAgent.Api.Controllers.Api.McpSpeechController.SelectStarters(existing,
+        [
+            PrdAgent.Api.Services.Speech.SpeechVoiceCatalog.StarterForResource("doubao-tts-2.0", PrdAgent.Core.Services.DoubaoSpeech.Resource2),
+            PrdAgent.Api.Services.Speech.SpeechVoiceCatalog.StarterForResource("doubao-tts-1.0", null),
+            PrdAgent.Api.Services.Speech.SpeechVoiceCatalog.StarterForResource("doubao-tts-3.0", PrdAgent.Core.Services.DoubaoSpeech.Resource3),
+        ]);
+        Assert.Null(partial.Starter);
+        Assert.Equal(["doubao-tts-1.0", "doubao-tts-3.0"], partial.AdditionalStarters.Select(s => s.ModelPoolId).ToArray());
+        Assert.All(partial.AdditionalStarters, s => Assert.False(s.IsDefault));
+    }
 }

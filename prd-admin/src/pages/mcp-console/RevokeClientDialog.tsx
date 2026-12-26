@@ -212,8 +212,8 @@ export function BatchDeleteClientsDialog({
       : '停用所选客户端凭证';
 
   const description = action === 'delete'
-    ? '彻底删除后，所选条目将从列表永久移除且密钥立即作废；历史调用记录仍会保留。'
-    : '仅停用凭证后，密钥立即失效，条目保留在「已停用」列表中供查阅。';
+    ? '从列表永久移除并作废密钥，保留历史调用记录。'
+    : '立即作废密钥，条目保留在「已停用」列表中。';
 
   return (
     <Dialog

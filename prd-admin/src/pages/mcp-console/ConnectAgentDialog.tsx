@@ -86,6 +86,7 @@ export function ConnectAgentDialog({
   const [creating, setCreating] = useState(false);
   const [issued, setIssued] = useState<IssuedCredential | null>(null);
   const [copiedWhat, setCopiedWhat] = useState<'prompt' | 'endpoint' | 'key' | null>(null);
+  const [manualCopyText, setManualCopyText] = useState<string | null>(null);
   const [pairingUnavailable, setPairingUnavailable] = useState(false);
 
   const availableCapabilities = useMemo(
@@ -114,6 +115,7 @@ export function ConnectAgentDialog({
     setCreating(false);
     setIssued(null);
     setCopiedWhat(null);
+    setManualCopyText(null);
     setPairingUnavailable(false);
   }, [availableCapabilities]);
 
@@ -240,10 +242,12 @@ export function ConnectAgentDialog({
       return;
     }
     if (await copyToClipboard(prompt)) {
+      setManualCopyText(null);
       markCopied('prompt');
       toast.success('接入指令已复制，直接发送给任意智能体即可');
     } else {
-      toast.error('复制失败，请检查浏览器剪贴板权限');
+      setManualCopyText(prompt);
+      toast.error('剪贴板受限，请在下方输入框直接复制指令');
     }
   };
 
@@ -283,7 +287,7 @@ export function ConnectAgentDialog({
       title={shareUrl ? '临时分享接入' : '接入新智能体'}
       description={shareUrl
         ? '仅限访问本次分享的缺陷，有效期 1 天。'
-        : '复制接入指令发给任意智能体（Antigravity / Cursor / Codex / Claude / WorkBuddy），自动完成配置。'}
+        : '发给任意智能体即可自动完成配置，48 小时内有效。'}
       maxWidth={540}
       content={
         <div className="flex flex-col gap-4">
@@ -401,6 +405,19 @@ export function ConnectAgentDialog({
               <span>一次性配对 48 小时内有效，超时未接入将自动清理条目，不会留下垃圾数据。</span>
             </div>
           </div>
+
+          {manualCopyText && (
+            <label className="flex flex-col gap-1 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+              <span>浏览器限制了自动复制，请选中下方指令手动复制：</span>
+              <input
+                readOnly
+                value={manualCopyText}
+                onFocus={(e) => e.currentTarget.select()}
+                className="h-9 rounded-lg px-2.5 text-[12px]"
+                style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}
+              />
+            </label>
+          )}
 
           {pairingUnavailable && (
             <p role="alert" className="rounded-lg px-3 py-2 text-[12px]" style={{ background: 'var(--semantic-warning-soft)', color: 'var(--semantic-warning-text)' }}>
