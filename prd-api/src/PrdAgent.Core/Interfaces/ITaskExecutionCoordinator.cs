@@ -163,13 +163,17 @@ public sealed class TaskExecutionLease : IAsyncDisposable
                 }
 
                 lastConfirmedTicks = callStartedTicks;
-                var remainingFromCallStart = _maxUnrenewedWindow - TimeSpan.FromMilliseconds(Environment.TickCount64 - lastConfirmedTicks);
+                var callElapsed = TimeSpan.FromMilliseconds(Environment.TickCount64 - lastConfirmedTicks);
+                var remainingFromCallStart = _maxUnrenewedWindow - callElapsed;
                 if (remainingFromCallStart <= TimeSpan.Zero)
                 {
                     _lost.Cancel();
                     return;
                 }
-                nextDelay = remainingFromCallStart < _renewInterval ? remainingFromCallStart : _renewInterval;
+                var desiredDelay = _renewInterval - callElapsed;
+                nextDelay = desiredDelay <= TimeSpan.Zero || desiredDelay >= remainingFromCallStart
+                    ? TimeSpan.Zero
+                    : desiredDelay;
             }
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }

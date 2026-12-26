@@ -205,6 +205,39 @@ public class TaskExecutionLeaseRenewalTests
             $"Expected LostToken to fire within remaining window from call start (< 280ms after slow return), actual={elapsedAfterSlowReturnMs}ms");
     }
 
+    [Fact]
+    public async Task SlowSuccessfulRenewalWhenStoreRemainsHealthy_ImmediatelyRenewsWithoutFalseLeaseLoss()
+    {
+        var callCount = 0;
+        var thirdRenewReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new StubTaskExecutionCoordinator(async (_, ct) =>
+        {
+            var current = Interlocked.Increment(ref callCount);
+            if (current == 1)
+            {
+                // 第 1 次续期在 ~100ms 发起、耗时 160ms（超过一个 100ms 常规间隔但仍在剩余窗口内），存储已恢复健康
+                await Task.Delay(160, ct);
+                return true;
+            }
+            if (current >= 3)
+            {
+                thirdRenewReached.TrySetResult();
+            }
+            return true;
+        });
+
+        await using var lease = new TaskExecutionLease(
+            coordinator,
+            SampleProof,
+            renewInterval: TimeSpan.FromMilliseconds(100),
+            transientRetryInterval: TimeSpan.FromMilliseconds(20),
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(360));
+
+        await thirdRenewReached.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.False(lease.IsLost);
+        Assert.True(Volatile.Read(ref callCount) >= 3);
+    }
+
     private sealed class StubTaskExecutionCoordinator(Func<TaskExecutionLeaseProof, CancellationToken, Task<bool>> onRenew) : ITaskExecutionCoordinator
     {
         public StubTaskExecutionCoordinator(Func<TaskExecutionLeaseProof, Task<bool>> simpleOnRenew)
