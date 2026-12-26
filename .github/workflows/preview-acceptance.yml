@@ -7,7 +7,7 @@ on:
       film_retest:
         description: '只读验证 CDS 现有成片，不触发生成或发布'
         type: choice
-        options: ['off', 'main', 'candidate', 'recovery', 'mobile', 'report']
+        options: ['off', 'main', 'candidate', 'recovery', 'retry-export', 'mobile', 'report']
         default: 'off'
       film_report:
         description: '已归档的 CDS 验收报告编号，仅用于线上回读'
@@ -91,7 +91,7 @@ jobs:
         run: |
           pnpm -C e2e install --frozen-lockfile
           pnpm -C e2e exec playwright install chromium
-          # 与浏览器安装并行准备的镜像已提供 apt 索引，失效时再刷新。
+          # 优先使用云端镜像自带的索引，失效时再刷新。
           if ! sudo apt-get -qq install -y ffmpeg fonts-noto-cjk; then
             sudo apt-get -qq update
             sudo apt-get -qq install -y ffmpeg fonts-noto-cjk

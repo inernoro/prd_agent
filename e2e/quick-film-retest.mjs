@@ -12,7 +12,7 @@ import {
 
 const mode = process.env.FILM_CASE;
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
-assert.ok(['main', 'candidate', 'recovery', 'mobile'].includes(mode));
+assert.ok(['main', 'candidate', 'recovery', 'retry-export', 'mobile'].includes(mode));
 assert.ok(process.env.E2E_USER && process.env.E2E_PASSWORD);
 const origin = 'https://main-prd-agent.miduo.org';
 const candidate = 'https://hosted-source-downloads-fix-prd-agent.miduo.org';
@@ -185,6 +185,23 @@ async function journey(page, session, mobile) {
     const { pixels, ...data } = await sample();
     return { ...data, frame: digest(pixels) };
   };
+  if (mode === 'retry-export') {
+    // 单项复查导出重试，从真实封面点播后暂停，预览延迟在 recovery 场次单独覆盖。
+    await action('点播放核对时间', () => press(play));
+    await audio.evaluate(a => new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('未开始播放')), 12000);
+      a.addEventListener('timeupdate', () => {
+        if (!a.paused && a.currentTime > 0) { clearTimeout(timeout); resolve(); }
+      });
+    }));
+    session.begin = await observe();
+    await record('playing','播放时间已前进，画面可以观看',player);
+    await action('点击画面暂停', () => press(frame.locator('canvas').first()));
+    session.paused = await observe();
+    assert.ok(session.paused.paused && session.paused.time > session.begin.time);
+    await record('pause', '暂停后保留已播放画面', player);
+    return exportMovie(page, session, action, record, run);
+  }
   await action('点播放并观察画面', () => press(play));
   await page.waitForTimeout(1400);
   session.begin = await observe();
@@ -224,7 +241,7 @@ async function exportMovie(page, session, action, record, run) {
   const kind = /MP4/i.test(await start.innerText()) ? 'mp4' : 'webm';
   const link = section.getByRole('link', { name: '下载文件' });
   const err = section.locator(':scope > [role=alert]');
-  if (mode === 'recovery') {
+  if (mode === 'recovery' || mode === 'retry-export') {
     // 主动断开一次导出读取，验证原始网络错误与用户重试。不得改变其他请求或伪造成功响应。
     const bundle = '/api/quick-creation/runs/' + run.id + '/film-bundle';
     await page.route(u => u.origin === origin && u.pathname === bundle, async route => {
@@ -252,7 +269,7 @@ async function exportMovie(page, session, action, record, run) {
     session.progress = await status.innerText();
     await persist();
   }
-  await link.or(err).first().waitFor({ timeout: Math.max(35000, 456000 - (Date.now()-started)) });
+  await link.or(err).first().waitFor({ timeout: Math.max(35000, (mode === 'retry-export' ? 487000 : 456000) - (Date.now()-started)) });
   if (await err.isVisible()) {
     session.retryError = await err.innerText();
     await record('retry-error', '重试后仍未得到文件', err, true);
