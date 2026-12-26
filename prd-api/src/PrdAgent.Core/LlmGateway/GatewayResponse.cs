@@ -441,6 +441,9 @@ public class GatewayModelResolution
     public string? PocketKeyFingerprint { get; init; }
 
     [JsonIgnore]
+    public string? PocketKeyVersion { get; init; }
+
+    [JsonIgnore]
     public bool PocketIsRefillTrial { get; init; }
 
     [JsonIgnore]

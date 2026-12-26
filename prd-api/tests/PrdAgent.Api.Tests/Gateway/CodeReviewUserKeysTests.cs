@@ -42,7 +42,9 @@ public class CodeReviewUserKeysTests
         }
 
         var inner = new Moq.Mock<IModelResolver>(Moq.MockBehavior.Strict);
-        inner.Setup(x => x.MarkPocketRecoveredAsync("tenant-1", "pg-1", 2, Moq.It.IsAny<CancellationToken>(), "fp-slot-2"))
+        inner.Setup(x => x.MarkPocketExhaustedAsync("tenant-1", "pg-1", 1, "QUOTA", "depleted", Moq.It.IsAny<CancellationToken>(), "••••••••", "kv-slot-1"))
+            .Returns(Task.FromResult<DateTime?>(null));
+        inner.Setup(x => x.MarkPocketRecoveredAsync("tenant-1", "pg-1", 2, Moq.It.IsAny<CancellationToken>(), "••••••••", "kv-slot-2"))
             .Returns(Task.CompletedTask);
         inner.Setup(x => x.BindAsyncTaskPocketAsync("tenant-1", "provider-task-1", "off-1", "pg-1", 2, "fp-slot-2", Moq.It.IsAny<CancellationToken>(), "sha256-key-2"))
             .Returns(Task.CompletedTask);
@@ -50,15 +52,18 @@ public class CodeReviewUserKeysTests
         var http = new DefaultHttpContext();
         IModelResolver resolver = CodeReviewUserKeyResolver.WrapForTest(inner.Object, new HttpContextAccessor { HttpContext = http });
 
-        await resolver.MarkPocketRecoveredAsync("tenant-1", "pg-1", 2, CancellationToken.None, "fp-slot-2");
+        await resolver.MarkPocketExhaustedAsync("tenant-1", "pg-1", 1, "QUOTA", "depleted", CancellationToken.None, "••••••••", "kv-slot-1");
+        await resolver.MarkPocketRecoveredAsync("tenant-1", "pg-1", 2, CancellationToken.None, "••••••••", "kv-slot-2");
         await resolver.BindAsyncTaskPocketAsync("tenant-1", "provider-task-1", "off-1", "pg-1", 2, "fp-slot-2", CancellationToken.None, "sha256-key-2");
 
-        inner.Verify(x => x.MarkPocketRecoveredAsync("tenant-1", "pg-1", 2, Moq.It.IsAny<CancellationToken>(), "fp-slot-2"), Moq.Times.Once);
+        inner.Verify(x => x.MarkPocketExhaustedAsync("tenant-1", "pg-1", 1, "QUOTA", "depleted", Moq.It.IsAny<CancellationToken>(), "••••••••", "kv-slot-1"), Moq.Times.Once);
+        inner.Verify(x => x.MarkPocketRecoveredAsync("tenant-1", "pg-1", 2, Moq.It.IsAny<CancellationToken>(), "••••••••", "kv-slot-2"), Moq.Times.Once);
         inner.Verify(x => x.BindAsyncTaskPocketAsync("tenant-1", "provider-task-1", "off-1", "pg-1", 2, "fp-slot-2", Moq.It.IsAny<CancellationToken>(), "sha256-key-2"), Moq.Times.Once);
 
         // 用户自带 Key 请求（Bound != null）必须跳过平台口袋写回与绑定，不触碰底层 ModelResolver
         http.Items[CodeReviewUserKeys.ResolutionItem] = new ModelResolutionResult { Success = true, ActualPlatformId = "user-key:one", ActualModel = "chosen" };
-        await resolver.MarkPocketRecoveredAsync("tenant-1", "pg-1", 2, CancellationToken.None, "fp-slot-2");
+        await resolver.MarkPocketExhaustedAsync("tenant-1", "pg-1", 1, "QUOTA", "depleted", CancellationToken.None, "••••••••", "kv-slot-1");
+        await resolver.MarkPocketRecoveredAsync("tenant-1", "pg-1", 2, CancellationToken.None, "••••••••", "kv-slot-2");
         await resolver.BindAsyncTaskPocketAsync("tenant-1", "provider-task-1", "off-1", "pg-1", 2, "fp-slot-2", CancellationToken.None, "sha256-key-2");
         inner.VerifyNoOtherCalls();
     }

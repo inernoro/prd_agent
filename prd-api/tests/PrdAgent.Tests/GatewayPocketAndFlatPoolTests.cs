@@ -547,6 +547,111 @@ public sealed class GatewayPocketAndFlatPoolTests
             barkEvents);
     }
 
+    [Fact]
+    public async Task 非流式对话HTTP200但正文含业务error或非协议载荷时_不误提交回血口袋恢复()
+    {
+        var call = 0;
+        var handler = new SequenceHttpHandler(_ =>
+        {
+            call++;
+            return call switch
+            {
+                1 => JsonResponse(HttpStatusCode.OK, "{\"error\":{\"message\":\"quota still frozen\"}}"),
+                2 => JsonResponse(HttpStatusCode.OK, "{\"status\":\"gateway_warmup\"}"),
+                _ => JsonResponse(HttpStatusCode.OK, "{\"id\":\"chatcmpl-1\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"恢复正常\"},\"finish_reason\":\"stop\"}]}"),
+            };
+        });
+
+        ModelResolutionResult BuildTrialSlot1()
+        {
+            var r = BuildPocketResolution(pocketKeyFingerprint: "••••••••");
+            r.PocketKeyVersion = "kv-short-1";
+            r.PocketIsRefillTrial = true;
+            return r;
+        }
+
+        var resolver = new PocketStubModelResolver(BuildTrialSlot1);
+        var gateway = new LlmGateway(
+            resolver,
+            new SingleHandlerHttpClientFactory(handler),
+            NullLogger<LlmGateway>.Instance,
+            configuration: new ConfigurationBuilder().Build());
+
+        GatewayRequest MakeReq() => new()
+        {
+            AppCallerCode = "prd-agent.chat::chat",
+            ModelType = "chat",
+            RequestBody = new System.Text.Json.Nodes.JsonObject
+            {
+                ["messages"] = new System.Text.Json.Nodes.JsonArray
+                {
+                    new System.Text.Json.Nodes.JsonObject { ["role"] = "user", ["content"] = "ping" },
+                },
+            },
+        };
+
+        await gateway.SendAsync(MakeReq());
+        Assert.Empty(resolver.RecoveredSlots);
+
+        await gateway.SendAsync(MakeReq());
+        Assert.Empty(resolver.RecoveredSlots);
+
+        var ok = await gateway.SendAsync(MakeReq());
+        Assert.True(ok.Success);
+        Assert.Equal("恢复正常", ok.Content);
+        Assert.Equal([1], resolver.RecoveredSlots);
+        Assert.Equal(["kv-short-1"], resolver.RecoveredKeyVersions);
+    }
+
+    [Fact]
+    public async Task 短密钥展示指纹均为圆点时_当次接力仍按独立凭据版本隔离耗尽与恢复写回()
+    {
+        var handler = new SequenceHttpHandler(req =>
+        {
+            var auth = req.Headers.Authorization?.Parameter ?? "";
+            return auth == "sk-short-1"
+                ? JsonResponse(HttpStatusCode.PaymentRequired, "{\"error\":{\"code\":\"insufficient_quota\",\"message\":\"exhausted\"}}")
+                : JsonResponse(HttpStatusCode.OK, "{\"id\":\"chatcmpl-2\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}");
+        });
+
+        var resolver = new PocketStubModelResolver(() =>
+        {
+            var r = BuildPocketResolution(isRefillTrialOnSlot2: true, pocketKeyFingerprint: "••••••••");
+            r.ApiKey = "sk-short-1";
+            r.PocketKeyVersion = "kv-slot1-verA";
+            r.BackupPockets =
+            [
+                new GatewayResolvedPocket(2, "短钥超限卡", "sk-short-2", "••••••••", IsRefillTrial: true, KeyVersion: "kv-slot2-verB"),
+            ];
+            return r;
+        });
+
+        var gateway = new LlmGateway(
+            resolver,
+            new SingleHandlerHttpClientFactory(handler),
+            NullLogger<LlmGateway>.Instance,
+            configuration: new ConfigurationBuilder().Build());
+
+        var resp = await gateway.SendAsync(new GatewayRequest
+        {
+            AppCallerCode = "prd-agent.chat::chat",
+            ModelType = "chat",
+            RequestBody = new System.Text.Json.Nodes.JsonObject
+            {
+                ["messages"] = new System.Text.Json.Nodes.JsonArray
+                {
+                    new System.Text.Json.Nodes.JsonObject { ["role"] = "user", ["content"] = "test short key" },
+                },
+            },
+        });
+
+        Assert.True(resp.Success);
+        Assert.Equal([1], resolver.ExhaustedSlots);
+        Assert.Equal(["kv-slot1-verA"], resolver.ExhaustedKeyVersions);
+        Assert.Equal([2], resolver.RecoveredSlots);
+        Assert.Equal(["kv-slot2-verB"], resolver.RecoveredKeyVersions);
+    }
+
     private static ModelResolutionResult BuildPocketResolution(bool isRefillTrialOnSlot2 = false, string? pocketKeyFingerprint = null) => new()
     {
         Success = true,
@@ -566,10 +671,11 @@ public sealed class GatewayPocketAndFlatPoolTests
         PocketGroupName = "主力对话口袋组",
         PocketSlot = 1,
         PocketKeyFingerprint = pocketKeyFingerprint,
+        PocketKeyVersion = "kv-slot-1",
         BackupPockets =
         [
-            new GatewayResolvedPocket(2, "超限卡", "sk-pocket-2", "sk-p…et-2", isRefillTrialOnSlot2),
-            new GatewayResolvedPocket(3, "兜底卡", "sk-pocket-3", "sk-p…et-3", false),
+            new GatewayResolvedPocket(2, "超限卡", "sk-pocket-2", "sk-p…et-2", isRefillTrialOnSlot2, "kv-slot-2"),
+            new GatewayResolvedPocket(3, "兜底卡", "sk-pocket-3", "sk-p…et-3", false, "kv-slot-3"),
         ],
     };
 
@@ -593,8 +699,10 @@ public sealed class GatewayPocketAndFlatPoolTests
     {
         public List<int> ExhaustedSlots { get; } = [];
         public List<string?> ExhaustedFingerprints { get; } = [];
+        public List<string?> ExhaustedKeyVersions { get; } = [];
         public List<int> RecoveredSlots { get; } = [];
         public List<string?> RecoveredFingerprints { get; } = [];
+        public List<string?> RecoveredKeyVersions { get; } = [];
         public List<(string TaskId, string? OfferingId, string GroupId, int Slot, string? Fingerprint)> BoundAsyncTasks { get; } = [];
         public int SuccessCount { get; private set; }
         public int FailureCount { get; private set; }
@@ -623,17 +731,19 @@ public sealed class GatewayPocketAndFlatPoolTests
             => Task.CompletedTask;
 
         public Task<DateTime?> MarkPocketExhaustedAsync(
-            string tenantId, string pocketGroupId, int slot, string errorCode, string reason, CancellationToken ct = default, string? expectedKeyFingerprint = null)
+            string tenantId, string pocketGroupId, int slot, string errorCode, string reason, CancellationToken ct = default, string? expectedKeyFingerprint = null, string? expectedKeyVersion = null)
         {
             ExhaustedSlots.Add(slot);
             ExhaustedFingerprints.Add(expectedKeyFingerprint);
+            ExhaustedKeyVersions.Add(expectedKeyVersion);
             return Task.FromResult<DateTime?>(new DateTime(2026, 12, 23, 10, 0, 0, DateTimeKind.Utc));
         }
 
-        public Task MarkPocketRecoveredAsync(string tenantId, string pocketGroupId, int slot, CancellationToken ct = default, string? expectedKeyFingerprint = null)
+        public Task MarkPocketRecoveredAsync(string tenantId, string pocketGroupId, int slot, CancellationToken ct = default, string? expectedKeyFingerprint = null, string? expectedKeyVersion = null)
         {
             RecoveredSlots.Add(slot);
             RecoveredFingerprints.Add(expectedKeyFingerprint);
+            RecoveredKeyVersions.Add(expectedKeyVersion);
             return Task.CompletedTask;
         }
 

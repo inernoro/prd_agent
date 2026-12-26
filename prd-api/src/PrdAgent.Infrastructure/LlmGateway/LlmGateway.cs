@@ -714,7 +714,6 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
                 if (response.IsSuccessStatusCode)
                 {
-                    await CommitPocketRefillTrialIfNeededAsync(activeResolution, request.Context?.TenantId, ct);
                     await _modelResolver.RecordOfferingLatencyAsync(activeResolution.OfferingId, attemptDurationMs, ct);
                     tokenUsage = activeAdapter.ParseTokenUsage(responseBody);
                     // 协议保真：提取工具调用（函数调用），归一为 OpenAI 形状（无则 null，不影响纯文本响应）
@@ -831,6 +830,10 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             // 从原始响应中提取消息文本内容
             // 纯工具响应允许没有正文；协议封套保留在 RawResponseBody，不伪造为助手文本。
             var messageContent = activeAdapter!.ParseMessageContent(responseBody);
+            if (IsValidNonStreamingInferencePayload(responseBody, messageContent, toolCalls is { Count: > 0 }))
+            {
+                await CommitPocketRefillTrialIfNeededAsync(activeResolution, request.Context?.TenantId, ct);
+            }
 
             return new GatewayResponse
             {
@@ -1773,6 +1776,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             PocketGroupName = resolution.PocketGroupName,
             PocketSlot = resolution.PocketSlot,
             PocketKeyFingerprint = resolution.PocketKeyFingerprint,
+            PocketKeyVersion = resolution.PocketKeyVersion,
             PocketIsRefillTrial = resolution.PocketIsRefillTrial,
             BackupPockets = resolution.BackupPockets is { Count: > 0 } ? [.. resolution.BackupPockets] : null
         };

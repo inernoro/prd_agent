@@ -85,16 +85,18 @@ public interface IModelResolver
         string errorCode,
         string reason,
         CancellationToken ct = default,
-        string? expectedKeyFingerprint = null)
+        string? expectedKeyFingerprint = null,
+        string? expectedKeyVersion = null)
         => Task.FromResult<DateTime?>(null);
 
-    /// <summary>到达财务充值时间的回血试探调用成功后，将口袋状态正式切回 ready（核验密钥指纹与耗尽态）。</summary>
+    /// <summary>到达财务充值时间的回血试探调用成功后，将口袋状态正式切回 ready（核验凭据版本/密钥指纹与耗尽态）。</summary>
     Task MarkPocketRecoveredAsync(
         string tenantId,
         string pocketGroupId,
         int slot,
         CancellationToken ct = default,
-        string? expectedKeyFingerprint = null)
+        string? expectedKeyFingerprint = null,
+        string? expectedKeyVersion = null)
         => Task.CompletedTask;
 
     /// <summary>为异步任务（如视频生成）绑定提交成功时实际使用的口袋，供后续状态查询与下载精确回到原账号密钥。</summary>
@@ -255,8 +257,12 @@ public class ModelResolutionResult
     /// <summary>当前使用的口袋槽位（1=主力，2=超限，3=兜底）。</summary>
     public int? PocketSlot { get; set; }
 
-    /// <summary>当前使用的口袋密钥安全指纹（用于写回耗尽状态时防止并发换钥匙误标新钥匙）。</summary>
+    /// <summary>当前使用的口袋密钥安全指纹（展示脱敏摘要）。</summary>
     public string? PocketKeyFingerprint { get; set; }
+
+    /// <summary>当前使用的口袋独立凭据版本令牌（每次换密钥即刷新，防止短密钥展示指纹碰撞导致旧请求误写回新密钥状态）。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? PocketKeyVersion { get; set; }
 
     /// <summary>当前口袋是否处于到达财务充值时间后的自动回血试探态。</summary>
     public bool PocketIsRefillTrial { get; set; }
@@ -503,6 +509,7 @@ public class ModelResolutionResult
             PocketGroupName = PocketGroupName,
             PocketSlot = PocketSlot,
             PocketKeyFingerprint = PocketKeyFingerprint,
+            PocketKeyVersion = PocketKeyVersion,
             PocketIsRefillTrial = PocketIsRefillTrial,
             BackupPockets = BackupPockets is { Count: > 0 } ? [.. BackupPockets] : null
         };
@@ -1043,7 +1050,8 @@ public sealed record GatewayResolvedPocket(
     string? Label,
     string ApiKey,
     string? KeyFingerprint,
-    bool IsRefillTrial);
+    bool IsRefillTrial,
+    string? KeyVersion = null);
 
 /// <summary>
 /// 原始配置的模型信息（用于展示降级前的状态）

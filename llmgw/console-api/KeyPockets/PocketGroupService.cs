@@ -783,6 +783,18 @@ public sealed class PocketGroupService
         }
     }
 
+    private static string NewPocketKeyVersion()
+        => "kv-" + Guid.NewGuid().ToString("N")[..16];
+
+    private static string? ComputeFallbackKeyVersion(string? encrypted)
+    {
+        if (string.IsNullOrWhiteSpace(encrypted))
+            return null;
+        var hash = System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(encrypted));
+        return "enc:" + Convert.ToHexString(hash).ToLowerInvariant()[..24];
+    }
+
     private BsonArray BuildPocketSlotsArray(
         List<UpsertPocketSlotInputDto>? inputs,
         Dictionary<int, BsonDocument>? existingPocketsBySlot,
@@ -802,6 +814,7 @@ public sealed class PocketGroupService
                     { "Label", "主力结算卡" },
                     { "ApiKeyEncrypted", inheritPlatformEncryptedKey },
                     { "KeyFingerprint", fp is not null ? (BsonValue)fp : BsonNull.Value },
+                    { "KeyVersion", NewPocketKeyVersion() },
                     { "RefillSchedule", "daily:10:00,18:00" },
                     { "TimezoneOffsetMinutes", 480 },
                     { "State", "ready" },
@@ -827,6 +840,7 @@ public sealed class PocketGroupService
 
             string? encrypted = null;
             string? fingerprint = null;
+            string? keyVersion = null;
             string state = input.Enabled ? "ready" : "disabled";
             DateTime? exhaustedAt = null;
             DateTime? nextRefillAt = null;
@@ -846,6 +860,7 @@ public sealed class PocketGroupService
                     throw new KeyLoopException("API_KEY_CRYPTO_NOT_READY", ex.Message, 500);
                 }
                 fingerprint = KeyLoopPolicy.ComputeSafeFingerprint(rawKey);
+                keyVersion = NewPocketKeyVersion();
                 // 换入新卡密钥后若启用则立即进入 ready 状态
                 state = input.Enabled ? "ready" : "disabled";
             }
@@ -857,6 +872,7 @@ public sealed class PocketGroupService
                 fingerprint = dec.Success
                     ? KeyLoopPolicy.ComputeSafeFingerprint(dec.PlainText)
                     : prev.AsNullableString("KeyFingerprint");
+                keyVersion = prev.AsNullableString("KeyVersion") ?? ComputeFallbackKeyVersion(encrypted);
                 var prevState = (prev.AsNullableString("State") ?? "ready").Trim().ToLowerInvariant();
                 if (!input.Enabled)
                 {
@@ -889,6 +905,7 @@ public sealed class PocketGroupService
                 encrypted = inheritPlatformEncryptedKey;
                 var dec = GwApiKeyCrypto.Decrypt(encrypted, _config);
                 fingerprint = dec.Success ? KeyLoopPolicy.ComputeSafeFingerprint(dec.PlainText) : null;
+                keyVersion = NewPocketKeyVersion();
                 state = input.Enabled ? "ready" : "disabled";
             }
 
@@ -901,6 +918,7 @@ public sealed class PocketGroupService
                 { "Label", string.IsNullOrWhiteSpace(input.Label) ? BsonNull.Value : input.Label.Trim() },
                 { "ApiKeyEncrypted", encrypted },
                 { "KeyFingerprint", fingerprint is not null ? (BsonValue)fingerprint : BsonNull.Value },
+                { "KeyVersion", keyVersion is not null ? (BsonValue)keyVersion : BsonNull.Value },
                 { "RefillSchedule", schedule },
                 { "TimezoneOffsetMinutes", tzOffset },
                 { "State", state },

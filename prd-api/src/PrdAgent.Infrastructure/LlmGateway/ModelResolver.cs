@@ -1660,6 +1660,7 @@ public class ModelResolver : IModelResolver
         modelResolution.PocketGroupName = pocketResult.PocketGroupName;
         modelResolution.PocketSlot = pocketResult.PocketSlot;
         modelResolution.PocketKeyFingerprint = pocketResult.PocketKeyFingerprint;
+        modelResolution.PocketKeyVersion = pocketResult.PocketKeyVersion;
         modelResolution.PocketIsRefillTrial = pocketResult.IsRefillTrial;
         modelResolution.BackupPockets = pocketResult.BackupPockets;
         return modelResolution;
@@ -1843,6 +1844,7 @@ public class ModelResolver : IModelResolver
         pinnedResolution.PocketGroupName = pocketResult.PocketGroupName;
         pinnedResolution.PocketSlot = pocketResult.PocketSlot;
         pinnedResolution.PocketKeyFingerprint = pocketResult.PocketKeyFingerprint;
+        pinnedResolution.PocketKeyVersion = pocketResult.PocketKeyVersion;
         pinnedResolution.PocketIsRefillTrial = pocketResult.IsRefillTrial;
         pinnedResolution.BackupPockets = pocketResult.BackupPockets;
         return pinnedResolution;
@@ -2263,7 +2265,21 @@ public class ModelResolver : IModelResolver
         bool IsRefillTrial = false,
         List<GatewayResolvedPocket>? BackupPockets = null,
         bool ExhaustedOrDisabled = false,
-        string? PocketKeyFingerprint = null);
+        string? PocketKeyFingerprint = null,
+        string? PocketKeyVersion = null);
+
+    private static string ComputeSlotCredentialVersion(GatewayKeyPocketSlot slot)
+    {
+        if (!string.IsNullOrWhiteSpace(slot.KeyVersion))
+            return slot.KeyVersion.Trim();
+        if (!string.IsNullOrWhiteSpace(slot.ApiKeyEncrypted))
+        {
+            var hash = System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(slot.ApiKeyEncrypted));
+            return "enc:" + Convert.ToHexString(hash).ToLowerInvariant()[..24];
+        }
+        return string.Empty;
+    }
 
     private async Task<ResolvedPocketSelection> ResolveModelPocketOrKeyAsync(
         LLMPlatform platform,
@@ -2331,7 +2347,8 @@ public class ModelResolver : IModelResolver
                             slotDoc.Label,
                             plain!,
                             slotDoc.KeyFingerprint,
-                            isTrial));
+                            isTrial,
+                            ComputeSlotCredentialVersion(slotDoc)));
                     }
                 }
 
@@ -2346,7 +2363,8 @@ public class ModelResolver : IModelResolver
                         primary.Slot,
                         primary.IsRefillTrial,
                         backups,
-                        PocketKeyFingerprint: primary.KeyFingerprint);
+                        PocketKeyFingerprint: primary.KeyFingerprint,
+                        PocketKeyVersion: primary.KeyVersion);
                 }
 
                 if (requireEnabled)
@@ -2369,7 +2387,8 @@ public class ModelResolver : IModelResolver
                             pocketGroup.Id,
                             pocketGroup.Name,
                             fallbackSlot.Slot,
-                            PocketKeyFingerprint: fallbackSlot.KeyFingerprint);
+                            PocketKeyFingerprint: fallbackSlot.KeyFingerprint,
+                            PocketKeyVersion: ComputeSlotCredentialVersion(fallbackSlot));
                     }
                 }
             }
@@ -2388,7 +2407,8 @@ public class ModelResolver : IModelResolver
         string errorCode,
         string reason,
         CancellationToken ct = default,
-        string? expectedKeyFingerprint = null)
+        string? expectedKeyFingerprint = null,
+        string? expectedKeyVersion = null)
     {
         if (_gatewayDb is null || string.IsNullOrWhiteSpace(pocketGroupId))
             return null;
@@ -2403,8 +2423,20 @@ public class ModelResolver : IModelResolver
             if (group is null || pocket is null || string.Equals(pocket.State, "disabled", StringComparison.OrdinalIgnoreCase))
                 return null;
 
+            var hasExpectedVer = !string.IsNullOrWhiteSpace(expectedKeyVersion);
             var hasExpectedFp = !string.IsNullOrWhiteSpace(expectedKeyFingerprint);
-            if (hasExpectedFp && !string.Equals(pocket.KeyFingerprint, expectedKeyFingerprint, StringComparison.Ordinal))
+            if (hasExpectedVer)
+            {
+                if (!string.Equals(ComputeSlotCredentialVersion(pocket), expectedKeyVersion, StringComparison.Ordinal))
+                {
+                    _logger.LogInformation(
+                        "[ModelResolver] 跳过旧凭据版本耗尽写回（槽位密钥已更新）group={GroupId} slot={Slot}",
+                        pocketGroupId,
+                        slot);
+                    return null;
+                }
+            }
+            else if (hasExpectedFp && !string.Equals(pocket.KeyFingerprint, expectedKeyFingerprint, StringComparison.Ordinal))
             {
                 _logger.LogInformation(
                     "[ModelResolver] 跳过旧密钥耗尽写回（槽位密钥已更新）group={GroupId} slot={Slot}",
@@ -2419,13 +2451,19 @@ public class ModelResolver : IModelResolver
                 pocket.TimezoneOffsetMinutes,
                 now);
 
-            var elemFilter = hasExpectedFp
+            var expectedCiphertext = pocket.ApiKeyEncrypted;
+            var expectedStoredVersion = pocket.KeyVersion;
+            var elemFilter = hasExpectedVer
                 ? Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(
                     x => x.Pockets,
-                    p => p.Slot == slot && p.State != "disabled" && p.KeyFingerprint == expectedKeyFingerprint)
-                : Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(
-                    x => x.Pockets,
-                    p => p.Slot == slot && p.State != "disabled");
+                    p => p.Slot == slot && p.State != "disabled" && p.ApiKeyEncrypted == expectedCiphertext && p.KeyVersion == expectedStoredVersion)
+                : hasExpectedFp
+                    ? Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(
+                        x => x.Pockets,
+                        p => p.Slot == slot && p.State != "disabled" && p.KeyFingerprint == expectedKeyFingerprint)
+                    : Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(
+                        x => x.Pockets,
+                        p => p.Slot == slot && p.State != "disabled");
 
             var filter = Builders<GatewayKeyPocketGroup>.Filter.And(
                 Builders<GatewayKeyPocketGroup>.Filter.Eq(x => x.TenantId, effectiveTenant),
@@ -2455,7 +2493,8 @@ public class ModelResolver : IModelResolver
         string pocketGroupId,
         int slot,
         CancellationToken ct = default,
-        string? expectedKeyFingerprint = null)
+        string? expectedKeyFingerprint = null,
+        string? expectedKeyVersion = null)
     {
         if (_gatewayDb is null || string.IsNullOrWhiteSpace(pocketGroupId))
             return;
@@ -2464,15 +2503,37 @@ public class ModelResolver : IModelResolver
         {
             var effectiveTenant = string.IsNullOrWhiteSpace(tenantId) ? CurrentTenantId : tenantId;
             var now = DateTime.UtcNow;
+            var hasExpectedVer = !string.IsNullOrWhiteSpace(expectedKeyVersion);
             var hasExpectedFp = !string.IsNullOrWhiteSpace(expectedKeyFingerprint);
             var coll = _gatewayDb.Context.Database.GetCollection<GatewayKeyPocketGroup>(GatewayKeyPocketGroup.CollectionName);
-            var elemFilter = hasExpectedFp
+            var group = await coll.Find(x => x.TenantId == effectiveTenant && x.Id == pocketGroupId)
+                .FirstOrDefaultAsync(ct);
+            var pocket = group?.Pockets.FirstOrDefault(p => p.Slot == slot);
+            if (group is null || pocket is null || !string.Equals(pocket.State, "exhausted", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            if (hasExpectedVer && !string.Equals(ComputeSlotCredentialVersion(pocket), expectedKeyVersion, StringComparison.Ordinal))
+            {
+                _logger.LogInformation(
+                    "[ModelResolver] 跳过旧凭据版本恢复写回（槽位密钥已更新）group={GroupId} slot={Slot}",
+                    pocketGroupId,
+                    slot);
+                return;
+            }
+
+            var expectedCiphertext = pocket.ApiKeyEncrypted;
+            var expectedStoredVersion = pocket.KeyVersion;
+            var elemFilter = hasExpectedVer
                 ? Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(
                     x => x.Pockets,
-                    p => p.Slot == slot && p.State == "exhausted" && p.KeyFingerprint == expectedKeyFingerprint)
-                : Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(
-                    x => x.Pockets,
-                    p => p.Slot == slot && p.State == "exhausted");
+                    p => p.Slot == slot && p.State == "exhausted" && p.ApiKeyEncrypted == expectedCiphertext && p.KeyVersion == expectedStoredVersion)
+                : hasExpectedFp
+                    ? Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(
+                        x => x.Pockets,
+                        p => p.Slot == slot && p.State == "exhausted" && p.KeyFingerprint == expectedKeyFingerprint)
+                    : Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(
+                        x => x.Pockets,
+                        p => p.Slot == slot && p.State == "exhausted");
             var filter = Builders<GatewayKeyPocketGroup>.Filter.And(
                 Builders<GatewayKeyPocketGroup>.Filter.Eq(x => x.TenantId, effectiveTenant),
                 Builders<GatewayKeyPocketGroup>.Filter.Eq(x => x.Id, pocketGroupId),
@@ -2639,7 +2700,8 @@ public class ModelResolver : IModelResolver
                 matched.Pocket.Slot,
                 IsRefillTrial: false,
                 BackupPockets: null,
-                PocketKeyFingerprint: matched.Pocket.KeyFingerprint);
+                PocketKeyFingerprint: matched.Pocket.KeyFingerprint,
+                PocketKeyVersion: ComputeSlotCredentialVersion(matched.Pocket));
         }
         catch (Exception ex)
         {

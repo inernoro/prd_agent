@@ -39,6 +39,8 @@ public sealed class GatewayKeyPocketSlot
     public string? Label { get; set; }
     public string ApiKeyEncrypted { get; set; } = string.Empty;
     public string? KeyFingerprint { get; set; }
+    /// <summary>每次写入/替换槽位密钥时生成的独立凭据版本令牌（避免不足 20 字符的短密钥因展示指纹相同而发生并发旧写回串槽）。</summary>
+    public string? KeyVersion { get; set; }
 
     /// <summary>
     /// 财务自动充值时间表达式（默认按 TimezoneOffsetMinutes 本地时区计算）：

@@ -240,10 +240,10 @@ public sealed class CodeReviewUserKeyResolver : IModelResolver
     public Task RecordSuccessAsync(ModelResolutionResult r, CancellationToken ct = default) => Bound is not null ? Task.CompletedTask : _inner.RecordSuccessAsync(r, ct);
     public Task RecordFailureAsync(ModelResolutionResult r, CancellationToken ct = default) => Bound is not null ? Task.CompletedTask : _inner.RecordFailureAsync(r, ct);
     public Task RecordUnavailableAsync(ModelResolutionResult r, CancellationToken ct = default) => Bound is not null ? Task.CompletedTask : _inner.RecordUnavailableAsync(r, ct);
-    public Task<DateTime?> MarkPocketExhaustedAsync(string tenantId, string pocketGroupId, int slot, string errorCode, string reason, CancellationToken ct = default, string? expectedKeyFingerprint = null)
-        => Bound is not null ? Task.FromResult<DateTime?>(null) : _inner.MarkPocketExhaustedAsync(tenantId, pocketGroupId, slot, errorCode, reason, ct, expectedKeyFingerprint);
-    public Task MarkPocketRecoveredAsync(string tenantId, string pocketGroupId, int slot, CancellationToken ct = default, string? expectedKeyFingerprint = null)
-        => Bound is not null ? Task.CompletedTask : _inner.MarkPocketRecoveredAsync(tenantId, pocketGroupId, slot, ct, expectedKeyFingerprint);
+    public Task<DateTime?> MarkPocketExhaustedAsync(string tenantId, string pocketGroupId, int slot, string errorCode, string reason, CancellationToken ct = default, string? expectedKeyFingerprint = null, string? expectedKeyVersion = null)
+        => Bound is not null ? Task.FromResult<DateTime?>(null) : _inner.MarkPocketExhaustedAsync(tenantId, pocketGroupId, slot, errorCode, reason, ct, expectedKeyFingerprint, expectedKeyVersion);
+    public Task MarkPocketRecoveredAsync(string tenantId, string pocketGroupId, int slot, CancellationToken ct = default, string? expectedKeyFingerprint = null, string? expectedKeyVersion = null)
+        => Bound is not null ? Task.CompletedTask : _inner.MarkPocketRecoveredAsync(tenantId, pocketGroupId, slot, ct, expectedKeyFingerprint, expectedKeyVersion);
     public Task BindAsyncTaskPocketAsync(string tenantId, string providerTaskId, string? offeringId, string pocketGroupId, int pocketSlot, string? pocketKeyFingerprint, CancellationToken ct = default, string? pocketKeyIdentityHash = null)
         => Bound is not null ? Task.CompletedTask : _inner.BindAsyncTaskPocketAsync(tenantId, providerTaskId, offeringId, pocketGroupId, pocketSlot, pocketKeyFingerprint, ct, pocketKeyIdentityHash);
     public Task RecordOfferingLatencyAsync(string? offeringId, long durationMs, CancellationToken ct = default)

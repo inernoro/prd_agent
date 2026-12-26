@@ -53,7 +53,8 @@ public partial class LlmGateway
             billing.Code,
             billing.Reason,
             ct,
-            resolution.PocketKeyFingerprint);
+            resolution.PocketKeyFingerprint,
+            resolution.PocketKeyVersion);
 
         var nextPocket = resolution.BackupPockets is { Count: > 0 } ? resolution.BackupPockets[0] : null;
         var refillText = nextRefillAt.HasValue
@@ -76,6 +77,7 @@ public partial class LlmGateway
         resolution.ApiKey = nextPocket.ApiKey;
         resolution.PocketSlot = nextPocket.Slot;
         resolution.PocketKeyFingerprint = nextPocket.KeyFingerprint;
+        resolution.PocketKeyVersion = nextPocket.KeyVersion;
         resolution.PocketIsRefillTrial = nextPocket.IsRefillTrial;
 
         _logger.LogInformation(
@@ -86,6 +88,34 @@ public partial class LlmGateway
             billing.Code,
             nextPocket.Slot);
         return true;
+    }
+
+    internal static bool IsValidNonStreamingInferencePayload(
+        string? responseBody,
+        string? parsedMessageContent,
+        bool hasParsedToolCalls)
+    {
+        if (string.IsNullOrWhiteSpace(responseBody))
+            return false;
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(responseBody);
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+                return false;
+
+            if (doc.RootElement.TryGetProperty("error", out var errProp)
+                && errProp.ValueKind is not (System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Undefined))
+            {
+                return false;
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+
+        return parsedMessageContent is not null || hasParsedToolCalls;
     }
 
     private async Task CommitPocketRefillTrialIfNeededAsync(
@@ -99,13 +129,15 @@ public partial class LlmGateway
             return;
 
         var testedFingerprint = resolution.PocketKeyFingerprint;
+        var testedKeyVersion = resolution.PocketKeyVersion;
         resolution.PocketIsRefillTrial = false;
         await _modelResolver.MarkPocketRecoveredAsync(
             EffectiveTenantId(requestTenantId),
             resolution.PocketGroupId,
             resolution.PocketSlot.Value,
             ct,
-            expectedKeyFingerprint: testedFingerprint);
+            expectedKeyFingerprint: testedFingerprint,
+            expectedKeyVersion: testedKeyVersion);
     }
 
     private async Task TryBindSubmittedAsyncTaskPocketAsync(
