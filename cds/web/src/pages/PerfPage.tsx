@@ -39,8 +39,8 @@ export function PerfPage() {
     for (const [k, v] of Object.entries(next)) if (v) q.set(k, v); else q.delete(k);
     return q;
   });
-  const names = useMemo(() => new Map(data?.projects.map(p => [p.id, p.name])), [data]);
-  const by = (state: SpeedItem['state']) => data?.items.filter(i => i.state === state) ?? [];
+  const names = useMemo(() => new Map((Array.isArray(data?.projects) ? data.projects : []).map(p => [p.id, p.name])), [data]);
+  const by = (state: SpeedItem['state']) => (Array.isArray(data?.items) ? data.items : []).filter(i => i.state === state);
   const slow = by('slow'), fixed = by('fixed'), ok = by('ok'), few = data?.few ?? 0;
   const counted = slow.length + fixed.length + ok.length;
   const percent = okPercent({ ok: counted - slow.length, slow: slow.length });
@@ -79,7 +79,7 @@ export function PerfPage() {
     </>}
     {openKey && <SpeedDetailDialog projectId={openProject} projectName={names.get(openProject) ?? ''} endpoint={openKey} reload={reload}
       onClose={() => go({ api: '', of: '' })} onChanged={() => setReload(n => n + 1)} />}
-    {data && <StandardsDialog open={standards} onOpenChange={setStandards} value={data.standards} canEdit={data.canEditStandards} onSaved={() => setReload(n => n + 1)} />}
+    {data?.standards && <StandardsDialog open={standards} onOpenChange={setStandards} value={data.standards} canEdit={data.canEditStandards} onSaved={() => setReload(n => n + 1)} />}
   </div>);
 }
 
