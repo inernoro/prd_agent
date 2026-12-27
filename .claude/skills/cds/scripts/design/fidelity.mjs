@@ -904,16 +904,17 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
     }
 
     // 独立检测浏览器原生未样式化灰底按钮（rgb(240,240,240) + outset），用于精准捕获壳样式表缺失
-    let unstyledUaButtonCount = 0;
-    for (const btn of document.querySelectorAll('button')) {
-      if (!isVisible(btn)) continue;
-      const s = getComputedStyle(btn);
-      if (
+    const isUaDefaultButton = el => {
+      if (el.tagName !== 'BUTTON') return false;
+      const s = getComputedStyle(el);
+      return (
         s.backgroundColor === 'rgb(240, 240, 240)' &&
         (s.borderTopStyle === 'outset' || s.borderTopColor === 'rgb(118, 118, 118)' || s.appearance === 'auto')
-      ) {
-        unstyledUaButtonCount += 1;
-      }
+      );
+    };
+    let unstyledUaButtonCount = 0;
+    for (const btn of document.querySelectorAll('button')) {
+      if (isVisible(btn) && isUaDefaultButton(btn)) unstyledUaButtonCount += 1;
     }
 
     // 检测重复柱状图柱条密度（兼容 div 柱状图与 svg rect 柱状图）
@@ -969,8 +970,17 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
     const htmlStyle = getComputedStyle(document.documentElement);
     const bgRaw = bodyStyle.backgroundColor !== 'rgba(0, 0, 0, 0)' ? bodyStyle.backgroundColor : htmlStyle.backgroundColor;
 
-    // 主强调色提取：同时支持 <button> 与 <a class="...is-primary..."> 等 React Router Link CTA，
-    // 排除灰度/浏览器默认灰底，兜底读取根节点 CSS 变量，杜绝误退回硬编码橙色造成误伤。
+    // 主强调色提取：同时支持 <button> 与 <a class="...is-primary..."> 等 React Router Link CTA；
+    // 对显式标记为 primary 的主按钮保留合法黑/灰实底色（仅排除透明与浏览器默认灰底），
+    // 仅在启发式扫描普通控件时要求高饱和度，兜底读取根节点 CSS 变量。
+    const isOpaqueNonWhiteBg = colorStr => {
+      const m = String(colorStr || '').match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+      if (!m) return false;
+      const alpha = m[4] === undefined ? 1 : parseFloat(m[4]);
+      if (alpha < 0.5) return false;
+      const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+      return !(r >= 252 && g >= 252 && b >= 252);
+    };
     const isChromaticBg = colorStr => {
       const m = String(colorStr || '').match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
       if (!m) return false;
@@ -983,12 +993,14 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       ...document.querySelectorAll('button.is-primary, a.is-primary, [class*="primary"][class*="btn"], [class*="btn-primary"], [data-variant="primary"], button[type="submit"]'),
     ];
     let accentRaw = '';
-    const explicitPrimary = primaryCandidates.find(el => isVisible(el) && isChromaticBg(getComputedStyle(el).backgroundColor));
+    const explicitPrimary = primaryCandidates.find(
+      el => isVisible(el) && !isUaDefaultButton(el) && isOpaqueNonWhiteBg(getComputedStyle(el).backgroundColor),
+    );
     if (explicitPrimary) {
       accentRaw = getComputedStyle(explicitPrimary).backgroundColor;
     } else {
       const anyChromaticCta = [...document.querySelectorAll('button, a, [role="button"]')].find(
-        el => isVisible(el) && isChromaticBg(getComputedStyle(el).backgroundColor),
+        el => isVisible(el) && !isUaDefaultButton(el) && isChromaticBg(getComputedStyle(el).backgroundColor),
       );
       if (anyChromaticCta) {
         accentRaw = getComputedStyle(anyChromaticCta).backgroundColor;

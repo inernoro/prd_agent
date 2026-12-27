@@ -838,5 +838,49 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
     expect(driftIds).toContain('nav-items-missing');
     expect(driftIds).toContain('layout-unstyled-controls');
     expect(driftIds).toContain('layout-chart-density-drift');
+
+    // (c) 显式标记的黑色主按钮（无根强调色变量）改为浅灰时，不得退回默认橙色掩盖漂移
+    const monoSrcHtml = `<!doctype html><html data-theme="light"><head><style>body{margin:0;background:#fff;color:#111}.a3-btn.is-primary{background:#111111;color:#fff;border:0;padding:8px 14px}</style></head><body><main><h1>极简控制台</h1><button class="a3-btn is-primary" type="button">立即执行</button></main></body></html>`;
+    const monoCandHtml = monoSrcHtml.replace('#111111', '#bbbbbb');
+    const monoAnchor = buildDesignSourceAnchor({
+      boardId: 'BRD-MONO',
+      sheetId: 'sheet-1',
+      frameId: 'm1',
+      frameCode: '01-mono',
+      frameTitle: '极简黑按钮',
+      boardRevision: 1,
+      handoffRevision: 0,
+      capturedAt: '2026-12-27T12:00:00.000Z',
+      width: 1280,
+      height: 800,
+      html: monoSrcHtml,
+    });
+    const monoDir = path.join(dir, 'mono');
+    await fs.mkdir(path.join(monoDir, 'dist'), { recursive: true });
+    await fs.writeFile(path.join(monoDir, 'design.json'), JSON.stringify(manifest), 'utf8');
+    await fs.writeFile(path.join(monoDir, 'dist', 'index.html'), monoCandHtml, 'utf8');
+    const monoAnchorFile = path.join(dir, 'mono-anchor.json');
+    await fs.writeFile(
+      monoAnchorFile,
+      JSON.stringify({
+        boardId: 'BRD-MONO',
+        primaryAnchor: monoAnchor,
+        pairs: [{ screenId: 'overview', frameCode: '01-mono', frameTitle: '极简黑按钮', anchor: monoAnchor, sourceHtml: monoSrcHtml }],
+      }),
+      'utf8',
+    );
+    let monoFailed = false;
+    try {
+      execFileSync(
+        process.execPath,
+        [fidelityScript, '--dir', monoDir, '--anchor-file', monoAnchorFile, '--render', '--checkout', repoRoot],
+        { encoding: 'utf8', stdio: 'pipe' },
+      );
+    } catch (err: unknown) {
+      monoFailed = (err as { status?: number })?.status === 1;
+    }
+    expect(monoFailed).toBe(true);
+    const monoReceipt = JSON.parse(await fs.readFile(path.join(monoDir, 'checks', 'fidelity.json'), 'utf8'));
+    expect(monoReceipt.unexplainedDrifts.some((d: { id: string; expected: string; actual: string }) => d.id === 'palette-accent-drift' && d.expected === '#111111' && d.actual === '#bbbbbb')).toBe(true);
   }, 30_000);
 });
