@@ -175,9 +175,10 @@ function extractPalette(html) {
   const styleBlocks = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map(m => m[1]).join('\n');
   const darkBlockRe = /(?:\[data-theme=["']dark["']\]|\.dark)\s*\{[^}]*\}/gi;
   const darkOnlyCss = [...styleBlocks.matchAll(darkBlockRe)].map(m => m[0]).join('\n');
+  const htmlWithoutStyle = html.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
   const scopedCss = darkAttr
-    ? `${darkOnlyCss}\n${styleBlocks}\n${html}`
-    : `${styleBlocks.replace(darkBlockRe, ' ')}\n${html}`;
+    ? `${darkOnlyCss}\n${styleBlocks}\n${htmlWithoutStyle}`
+    : `${styleBlocks.replace(darkBlockRe, ' ')}\n${htmlWithoutStyle}`;
   const readVar = names => {
     for (const name of names) {
       const re = new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*([^;}\\n]+)`, 'i');
@@ -246,10 +247,14 @@ function extractStaticFingerprint(html, opts = {}) {
     ...src.matchAll(/<a[^>]+class=["'][^"']*(?:btn|button|cta|primary)[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi),
     ...src.matchAll(/<[^>]+role=["']button["'][^>]*>([\s\S]*?)<\/[a-z0-9-]+>/gi),
   ], 24, 40);
+  const nonNavAttrRe = /(?:class|id|role|aria-label)=["'][^"']*(?:drawer|modal|dialog|detail|sheet|tablist|tab-bar|tabs|breadcrumb|pagination)[^"']*["']|aria-modal=["']true["']/i;
   const navBlocks = [
-    ...src.matchAll(/<aside\b[^>]*>([\s\S]*?)<\/aside>/gi),
-    ...src.matchAll(/<nav\b[^>]*>([\s\S]*?)<\/nav>/gi),
-  ].map(m => m[1]).join('\n');
+    ...src.matchAll(/<aside\b([^>]*)>([\s\S]*?)<\/aside>/gi),
+    ...src.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/gi),
+  ]
+    .filter(m => !nonNavAttrRe.test(m[1] ?? ''))
+    .map(m => m[2])
+    .join('\n');
   const navItems = navBlocks
     ? extractUniqueTexts([
         ...navBlocks.matchAll(/<(?:a|button|li)[^>]*>([\s\S]*?)<\/(?:a|button|li)>/gi),
@@ -360,7 +365,7 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
       actual: `${candFp.unstyledUaButtonCount} 个原生灰底按钮`,
     });
   }
-  if (typeof srcFp.chartBarCount === 'number' && srcFp.chartBarCount >= 12 && typeof candFp.chartBarCount === 'number' && candFp.chartBarCount > 0) {
+  if (typeof srcFp.chartBarCount === 'number' && srcFp.chartBarCount >= 12 && typeof candFp.chartBarCount === 'number') {
     const barDiffRatio = Math.abs(srcFp.chartBarCount - candFp.chartBarCount) / srcFp.chartBarCount;
     if (barDiffRatio >= 0.35) {
       structureScore -= 12;
@@ -368,7 +373,9 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
         id: 'layout-chart-density-drift',
         dimension: 'layout',
         severity: 'warning',
-        summary: `柱状图密度明显偏离源草稿（源草稿 ${srcFp.chartBarCount} 根柱条，候选仅 ${candFp.chartBarCount} 根）`,
+        summary: candFp.chartBarCount === 0
+          ? `源草稿包含 ${srcFp.chartBarCount} 根柱状图，候选画面中未检测到对应柱状图`
+          : `柱状图密度明显偏离源草稿（源草稿 ${srcFp.chartBarCount} 根柱条，候选仅 ${candFp.chartBarCount} 根）`,
         expected: `约 ${srcFp.chartBarCount} 根柱条`,
         actual: `${candFp.chartBarCount} 根柱条`,
       });
@@ -971,8 +978,13 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
     const bgRaw = bodyStyle.backgroundColor !== 'rgba(0, 0, 0, 0)' ? bodyStyle.backgroundColor : htmlStyle.backgroundColor;
 
     // 主强调色提取：同时支持 <button> 与 <a class="...is-primary..."> 等 React Router Link CTA；
-    // 对显式标记为 primary 的主按钮保留合法黑/灰实底色（仅排除透明与浏览器默认灰底），
-    // 仅在启发式扫描普通控件时要求高饱和度，兜底读取根节点 CSS 变量。
+    // 排除禁用态与非交互容器，优先级：显式高饱和 primary > 显式纯黑/深灰 primary（仅限显式 primary 语义类，排除裸 submit）> 其他高饱和 CTA > 根节点 CSS 变量。
+    const isEnabledCta = el => {
+      if (!isVisible(el) || isUaDefaultButton(el)) return false;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      const tag = el.tagName;
+      return tag === 'BUTTON' || tag === 'A' || el.getAttribute('role') === 'button';
+    };
     const isOpaqueNonWhiteBg = colorStr => {
       const m = String(colorStr || '').match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
       if (!m) return false;
@@ -989,27 +1001,32 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
       return Math.max(r, g, b) - Math.min(r, g, b) >= 35;
     };
-    const primaryCandidates = [
-      ...document.querySelectorAll('button.is-primary, a.is-primary, [class*="primary"][class*="btn"], [class*="btn-primary"], [data-variant="primary"], button[type="submit"]'),
-    ];
+    const strictPrimaryEls = [
+      ...document.querySelectorAll('button.is-primary, a.is-primary, [role="button"].is-primary, button[class*="btn-primary"], a[class*="btn-primary"], [data-variant="primary"]'),
+    ].filter(isEnabledCta);
+    const submitEls = [...document.querySelectorAll('button[type="submit"]')].filter(isEnabledCta);
+    const primaryCandidates = [...strictPrimaryEls, ...submitEls];
     let accentRaw = '';
-    const explicitPrimary = primaryCandidates.find(
-      el => isVisible(el) && !isUaDefaultButton(el) && isOpaqueNonWhiteBg(getComputedStyle(el).backgroundColor),
-    );
-    if (explicitPrimary) {
-      accentRaw = getComputedStyle(explicitPrimary).backgroundColor;
+    const chromaticPrimary = primaryCandidates.find(el => isChromaticBg(getComputedStyle(el).backgroundColor));
+    if (chromaticPrimary) {
+      accentRaw = getComputedStyle(chromaticPrimary).backgroundColor;
     } else {
-      const anyChromaticCta = [...document.querySelectorAll('button, a, [role="button"]')].find(
-        el => isVisible(el) && !isUaDefaultButton(el) && isChromaticBg(getComputedStyle(el).backgroundColor),
-      );
-      if (anyChromaticCta) {
-        accentRaw = getComputedStyle(anyChromaticCta).backgroundColor;
+      const monoPrimary = strictPrimaryEls.find(el => isOpaqueNonWhiteBg(getComputedStyle(el).backgroundColor));
+      if (monoPrimary) {
+        accentRaw = getComputedStyle(monoPrimary).backgroundColor;
       } else {
-        for (const varName of ['--accent-fill', '--accent-primary', '--primary', '--accent', '--brand', '--cds-accent', '--dw-accent']) {
-          const val = htmlStyle.getPropertyValue(varName).trim();
-          if (val) {
-            accentRaw = val;
-            break;
+        const anyChromaticCta = [...document.querySelectorAll('button, a, [role="button"]')].find(
+          el => isEnabledCta(el) && isChromaticBg(getComputedStyle(el).backgroundColor),
+        );
+        if (anyChromaticCta) {
+          accentRaw = getComputedStyle(anyChromaticCta).backgroundColor;
+        } else {
+          for (const varName of ['--accent-fill', '--accent-primary', '--primary', '--accent', '--brand', '--cds-accent', '--dw-accent']) {
+            const val = htmlStyle.getPropertyValue(varName).trim();
+            if (val) {
+              accentRaw = val;
+              break;
+            }
           }
         }
       }
@@ -1058,7 +1075,7 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       ...(live.navItems.length > 0 ? { navItems: live.navItems } : {}),
       ...(live.hasBackdropScrim ? { hasBackdropScrim: true } : {}),
       unstyledUaButtonCount: live.unstyledUaButtonCount,
-      ...(live.chartBarCount > 0 ? { chartBarCount: live.chartBarCount } : {}),
+      chartBarCount: live.chartBarCount,
       sectionCount: live.sectionCount,
       columnEstimate: live.columnEstimate,
       borderLineCount: live.borderLineCount,

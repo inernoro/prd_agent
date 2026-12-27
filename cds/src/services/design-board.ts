@@ -5725,6 +5725,7 @@ export class DesignBoardService {
         const dim = typeof row.dimension === 'string' ? row.dimension.trim() : '';
         if (!validDims.has(dim as DesignFidelityDimension)) continue;
         deviations.push({
+          ...(typeof row.screenId === 'string' && row.screenId.trim() ? { screenId: row.screenId.trim().slice(0, 64) } : {}),
           ...(typeof row.driftId === 'string' && row.driftId.trim() ? { driftId: row.driftId.trim().slice(0, 64) } : {}),
           dimension: dim as DesignFidelityDimension,
           what: typeof row.what === 'string' ? row.what.trim().slice(0, 240) : '',

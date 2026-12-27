@@ -746,6 +746,12 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
     expect(fpLight.palette.accent).toBe('#7c3aed');
     expect(computeDesignHtmlSha256(dualThemeLight)).toBe(computeDesignHtmlSha256(dualThemeLight.replace(/\r\n/g, '\n').trim()));
 
+    // 1b. 仅定义在 [data-theme='dark'] 中的变量不得回流到浅色帧；详情抽屉 <aside class="a3-drawer"> 不混入导航清单
+    const darkOnlyVarHtml = `<!doctype html><html data-theme="light"><head><style>[data-theme='dark'] { --surface-base: #010203; --primary: #00ff00; }</style></head><body><aside class="sb"><a href="#/a">概览</a><a href="#/b">设置</a></aside><aside class="a3-drawer"><button>关闭抽屉</button><button>再测一次</button></aside><main><h1>页</h1></main></body></html>`;
+    const fpScoped = extractDesignHtmlFingerprint(darkOnlyVarHtml);
+    expect(fpScoped.palette.bg).not.toBe('#010203');
+    expect(fpScoped.navItems).toEqual(['概览', '设置']);
+
     // 2. 服务端静态对账：15 项侧栏丢 2 项（13/15 = 86.7%）必须作为 error 拦下，且 h1 同名不能掩盖侧栏缺失
     const anchor = buildDesignSourceAnchor({
       boardId: 'BRD-LLMGW',
@@ -767,6 +773,12 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
     const serverMissingNav = compareDesignHtmlAgainstAnchor(anchor, missingNavHtml);
     expect(serverMissingNav.status).toBe('failed');
     expect(serverMissingNav.unexplainedDrifts.some(d => d.id === 'nav-items-missing' && d.severity === 'error')).toBe(true);
+    // 2b. 其他 screenId 的偏离声明不得豁免当前画面
+    const wrongScreenScope = compareDesignHtmlAgainstAnchor(anchor, missingNavHtml, {
+      screenId: 'overview',
+      deviations: [{ screenId: 'other-screen', driftId: 'nav-items-missing', dimension: 'layout', what: '仅其他页收起侧栏', why: '另一页为全屏模式' }],
+    });
+    expect(wrongScreenScope.unexplainedDrifts.some(d => d.id === 'nav-items-missing')).toBe(true);
 
     // 3. fidelity.mjs --render 真机对账：
     //    (a) 合法 React <a class="a3-btn is-primary"> 主按钮不误报 #f26d0d，直接通过；

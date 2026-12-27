@@ -311,13 +311,14 @@ function extractPaletteFromHtml(html: string): DesignAnchorPalette {
   const explicitDarkAttr = /\bdata-theme=["']dark["']|\bclass=["'][^"']*\bdark\b/i.test(rootOpenTags);
   const explicitLightAttr = /\bdata-theme=["']light["']/i.test(rootOpenTags);
 
-  // 避免双主题样式表中的 [data-theme="dark"] 块污染浅色帧，或反之
+  // 避免双主题样式表中的 [data-theme="dark"] 块污染浅色帧，或反之；拼接正文前剥离原始 <style> 防止已移除块回流
   const darkBlockRe = /(?:\[data-theme=["']dark["']\]|\.dark)\s*\{[^}]*\}/gi;
   const darkOnlyCss = [...styleBlocks.matchAll(darkBlockRe)].map(m => m[0]).join('\n');
   const lightScopedStyle = styleBlocks.replace(darkBlockRe, ' ');
+  const htmlWithoutStyle = html.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
   const cssScope = explicitDarkAttr
-    ? `${darkOnlyCss}\n${styleBlocks}\n${html}`
-    : `${lightScopedStyle}\n${html}`;
+    ? `${darkOnlyCss}\n${styleBlocks}\n${htmlWithoutStyle}`
+    : `${lightScopedStyle}\n${htmlWithoutStyle}`;
 
   const bg =
     extractCssVar(cssScope, ['--surface-base', '--background', '--bg-page', '--bg-base', '--dw-bg', '--bg', '--cds-bg', '--db-bg', '--surface-bg', '--canvas-bg']) ??
@@ -430,10 +431,15 @@ export function extractDesignHtmlFingerprint(
   ];
   const ctaTexts = extractUniqueTexts(ctaMatches, 24, 40);
 
+  // 仅提取导航区 <aside>/<nav>，排除详情抽屉/弹窗/页内页签等非主导航语义块
+  const nonNavAttrRe = /(?:class|id|role|aria-label)=["'][^"']*(?:drawer|modal|dialog|detail|sheet|tablist|tab-bar|tabs|breadcrumb|pagination)[^"']*["']|aria-modal=["']true["']/i;
   const navBlocks = [
-    ...src.matchAll(/<aside\b[^>]*>([\s\S]*?)<\/aside>/gi),
-    ...src.matchAll(/<nav\b[^>]*>([\s\S]*?)<\/nav>/gi),
-  ].map(m => m[1]).join('\n');
+    ...src.matchAll(/<aside\b([^>]*)>([\s\S]*?)<\/aside>/gi),
+    ...src.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/gi),
+  ]
+    .filter(m => !nonNavAttrRe.test(m[1] ?? ''))
+    .map(m => m[2])
+    .join('\n');
   const navItemMatches = navBlocks
     ? [
         ...navBlocks.matchAll(/<(?:a|button|li)[^>]*>([\s\S]*?)<\/(?:a|button|li)>/gi),
@@ -543,6 +549,7 @@ export function compareDesignHtmlAgainstAnchor(
     width?: number;
     height?: number;
     title?: string;
+    screenId?: string;
     deviations?: readonly DesignFidelityDeviation[];
     visualSimilarity?: number;
     minScore?: number;
@@ -766,7 +773,12 @@ export function compareDesignHtmlAgainstAnchor(
     }
   }
 
-  // Match valid declared deviations
+  // Match valid declared deviations (respecting optional screenId scope)
+  const targetScreenKeys = new Set(
+    [opts?.screenId, anchor.frameCode]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map(v => v.trim()),
+  );
   const validDeviations = (opts?.deviations ?? []).filter(
     dev =>
       dev &&
@@ -774,13 +786,18 @@ export function compareDesignHtmlAgainstAnchor(
       !isVagueDeviationText(dev.what) &&
       !isVagueDeviationText(dev.why),
   );
+  const scopedDeviations = validDeviations.filter(
+    dev => !dev.screenId || targetScreenKeys.has(dev.screenId.trim()),
+  );
   const unexplainedDrifts: DesignFidelityDrift[] = [];
   const usedDeviations = new Set<DesignFidelityDeviation>();
 
   for (const drift of rawDrifts) {
-    const matched = validDeviations.find(
+    const matched = scopedDeviations.find(
       dev =>
-        (dev.driftId && dev.driftId === drift.id) ||
+        (dev.driftId &&
+          (dev.driftId === drift.id ||
+            (opts?.screenId && dev.driftId === `${opts.screenId}:${drift.id}`))) ||
         (!dev.driftId && dev.dimension === drift.dimension),
     );
     if (matched) {
@@ -793,7 +810,7 @@ export function compareDesignHtmlAgainstAnchor(
   // Soften penalty ONLY for dimensions where every detected drift was explicitly explained
   const unexplainedDims = new Set(unexplainedDrifts.map(d => d.dimension));
   const fullyDeclaredDim = (dim: DesignFidelityDimension) =>
-    !unexplainedDims.has(dim) && validDeviations.some(d => d.dimension === dim);
+    !unexplainedDims.has(dim) && scopedDeviations.some(d => d.dimension === dim);
   const effStructure = fullyDeclaredDim('layout') ? Math.max(structureScore, 85) : structureScore;
   const effCopy = fullyDeclaredDim('copy') ? Math.max(copyScore, 85) : copyScore;
   const effPalette = fullyDeclaredDim('palette') ? Math.max(paletteScore, 85) : paletteScore;
