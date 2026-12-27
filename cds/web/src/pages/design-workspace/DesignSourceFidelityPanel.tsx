@@ -25,18 +25,14 @@ const DIMENSION_LABELS: Record<DesignFidelityDimension, string> = {
 
 type CompareMode = 'swipe' | 'overlay' | 'pair';
 
-function ScaledDraftFrame({
-  html,
+function ScaledFrameContainer({
   width,
   height,
-  title,
-  interactive = false,
+  children,
 }: {
-  html: string;
   width: number;
   height: number;
-  title: string;
-  interactive?: boolean;
+  children: (scale: number) => JSX.Element;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [scale, setScale] = useState(1);
@@ -61,19 +57,41 @@ function ScaledDraftFrame({
       className="dw-fid-scaled-host"
       style={{ aspectRatio: `${width} / ${height}` }}
     >
-      <iframe
-        title={title}
-        sandbox="allow-scripts"
-        srcDoc={html}
-        className="dw-fid-scaled-iframe"
-        style={{
-          width: `${width}px`,
-          height: `${height}px`,
-          transform: `scale(${scale})`,
-          pointerEvents: interactive ? 'auto' : 'none',
-        }}
-      />
+      {children(scale)}
     </div>
+  );
+}
+
+function ScaledDraftFrame({
+  html,
+  width,
+  height,
+  title,
+  interactive = false,
+}: {
+  html: string;
+  width: number;
+  height: number;
+  title: string;
+  interactive?: boolean;
+}) {
+  return (
+    <ScaledFrameContainer width={width} height={height}>
+      {scale => (
+        <iframe
+          title={title}
+          sandbox="allow-scripts"
+          srcDoc={html}
+          className="dw-fid-scaled-iframe"
+          style={{
+            width: `${width}px`,
+            height: `${height}px`,
+            transform: `scale(${scale})`,
+            pointerEvents: interactive ? 'auto' : 'none',
+          }}
+        />
+      )}
+    </ScaledFrameContainer>
   );
 }
 
@@ -121,15 +139,22 @@ function CandidateSurface({
   }
   if (prototypeSrc) {
     return (
-      <div className="dw-fid-scaled-host" style={{ aspectRatio: `${width} / ${height}` }}>
-        <iframe
-          title={title}
-          src={prototypeSrc}
-          sandbox="allow-scripts allow-same-origin"
-          className="dw-fid-proto-iframe"
-          style={{ pointerEvents: interactive ? 'auto' : 'none' }}
-        />
-      </div>
+      <ScaledFrameContainer width={width} height={height}>
+        {scale => (
+          <iframe
+            title={title}
+            src={prototypeSrc}
+            sandbox="allow-scripts allow-same-origin"
+            className="dw-fid-scaled-iframe"
+            style={{
+              width: `${width}px`,
+              height: `${height}px`,
+              transform: `scale(${scale})`,
+              pointerEvents: interactive ? 'auto' : 'none',
+            }}
+          />
+        )}
+      </ScaledFrameContainer>
     );
   }
   return (
@@ -195,13 +220,11 @@ export function DesignSourceFidelityPanel({
     if (candidateRenderSrc) return candidateRenderSrc;
     const preferredTheme = theme === 'dark' ? 'dark' : 'light';
     const fallbackTheme = preferredTheme === 'dark' ? 'light' : 'dark';
-    const orderedScreens = activeScreenId
-      ? [
-          ...version.screens.filter(s => s.id === activeScreenId),
-          ...version.screens.filter(s => s.id !== activeScreenId),
-        ]
-      : version.screens;
-    for (const screen of orderedScreens) {
+    if (activeScreenId) {
+      const hit = version.renders?.[activeScreenId]?.[preferredTheme] ?? version.renders?.[activeScreenId]?.[fallbackTheme];
+      return hit?.id ? designArtifact(entry.projectId, hit.id) : undefined;
+    }
+    for (const screen of version.screens) {
       const hit = version.renders?.[screen.id]?.[preferredTheme] ?? version.renders?.[screen.id]?.[fallbackTheme];
       if (hit?.id) return designArtifact(entry.projectId, hit.id);
     }

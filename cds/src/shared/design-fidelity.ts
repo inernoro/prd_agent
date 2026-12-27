@@ -297,7 +297,7 @@ function extractCssVar(cssText: string, names: readonly string[]): string | unde
 }
 
 function extractBodyBg(html: string, cssText: string): string | undefined {
-  const bodyRule = /(?:html|body|\.cds-shell|\.app-shell|\.page)\s*\{[^}]*background(?:-color)?\s*:\s*([^;}{\\n]+)/i.exec(cssText);
+  const bodyRule = /(?:html|body|\.cds-shell|\.app-shell|\.page)\s*\{[^}]*background(?:-color)?\s*:\s*([^;}\n]+)/i.exec(cssText);
   const fromRule = normalizeHexColor(bodyRule?.[1]);
   if (fromRule) return fromRule;
   const inlineBody = /<body[^>]*style=["'][^"']*background(?:-color)?\s*:\s*([^;"']+)/i.exec(html);
