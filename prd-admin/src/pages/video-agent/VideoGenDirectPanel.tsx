@@ -311,7 +311,7 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
             placeholder="例：一只金毛犬在落日的海滩上奔跑追逐海浪，电影级光影，慢动作镜头……"
             rows={3}
             disabled={isActive || isSubmitting}
-            className="w-full resize-none rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-500/40"
+            className="w-full resize-none rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-inset focus:ring-pink-500/40"
             style={{
               background: 'var(--bg-base)',
               border: '1px solid var(--border-default)',

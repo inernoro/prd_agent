@@ -11,7 +11,7 @@
 .ask-answer-followup > svg { color: var(--text-muted); }
 .ask-answer-followup:hover:not(:disabled), .ask-answer-followup:hover:not(:disabled) > svg { color: var(--text-primary); }
 .ask-answer-footer button:disabled { opacity: 0.45; cursor: default; }
-.ask-answer-footer button:focus-visible { outline: 1px solid var(--border-focus); outline-offset: 2px; border-radius: var(--radius-tag); }
+.ask-answer-footer button:focus-visible { outline: 1px solid var(--border-focus); outline-offset: -2px; border-radius: var(--radius-tag); }
 @media (pointer: coarse) {
   .ask-answer-toolbar button { width: 36px; height: 36px; }
   .ask-answer-followup { min-height: 44px; }

@@ -49,7 +49,7 @@
 .quick-rail__drop[data-state='idle'] { cursor: pointer; }
 .quick-rail__drop[data-state='idle']:hover { box-shadow: var(--paper-lift-2); transform: translateY(-1px); }
 .quick-rail__drop[data-over] { border-style: dashed; border-color: var(--accent-primary); background: var(--selection-bg); color: var(--text-primary); }
-.quick-rail__drop:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.quick-rail__drop:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 .quick-rail__drop-icon {
   display: grid; place-items: center; width: 36px; height: 36px; margin-bottom: 2px;
   border-radius: var(--radius-control); background: var(--accent-primary-solid); color: var(--accent-on-solid);

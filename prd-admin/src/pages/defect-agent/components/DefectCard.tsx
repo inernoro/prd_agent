@@ -259,7 +259,7 @@ export function DefectCard({ defect }: DefectCardProps) {
           className={[
             'group relative cursor-pointer select-none',
             'transition-colors',
-            'focus:outline-none focus-visible:ring-2 focus-visible:ring-white/15',
+            'focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/15',
             'flex h-full',
           ].join(' ')}
           onClick={() => setSelectedDefectId(isSelected ? null : defect.id)}

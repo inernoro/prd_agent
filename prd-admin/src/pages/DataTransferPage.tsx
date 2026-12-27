@@ -521,7 +521,7 @@ function CreateTransferDialog({
               </div>
               <input
                 type="text"
-                className="w-full rounded-lg px-3.5 py-2.5 text-[13px] outline-none transition-all duration-200 focus:ring-1 bg-token-input border border-token-nested text-token-primary"
+                className="w-full rounded-lg px-3.5 py-2.5 text-[13px] outline-none transition-all duration-200 focus:ring-1 focus:ring-inset bg-token-input border border-token-nested text-token-primary"
                 placeholder="例如：我要换账号了，数据给你"
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
@@ -537,7 +537,7 @@ function CreateTransferDialog({
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
                 <input
                   type="text"
-                  className="w-full rounded-lg pl-9 pr-3.5 py-2 text-[13px] outline-none transition-all duration-200 focus:ring-1 bg-token-input border border-token-nested text-token-primary"
+                  className="w-full rounded-lg pl-9 pr-3.5 py-2 text-[13px] outline-none transition-all duration-200 focus:ring-1 focus:ring-inset bg-token-input border border-token-nested text-token-primary"
                   placeholder="搜索工作区、提示词、参考图..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}

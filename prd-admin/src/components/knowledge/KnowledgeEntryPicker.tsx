@@ -298,7 +298,7 @@ export default function KnowledgeEntryPicker({
                 aria-label={`取消引用 ${entry.storeName} / ${entry.title}`}
                 disabled={disabled}
                 onClick={() => toggleCommitted(entry)}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-token-secondary transition-colors hover-bg-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-token-secondary transition-colors hover-bg-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
               >
                 <X size={14} />
               </button>
@@ -339,7 +339,7 @@ export default function KnowledgeEntryPicker({
                 disabled={disabled || (!selected && selectedEntries.length >= MAX_KNOWLEDGE_ENTRY_SELECTIONS)}
                 onClick={() => toggleCommitted(entry)}
                 title={`${item.storeName} / ${item.title}`}
-                className={`flex min-h-11 max-w-56 shrink-0 items-center gap-1 rounded-md border px-2 text-xs transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${selected ? 'border-blue-500 bg-blue-500/10 text-blue-500' : 'border-token-subtle text-token-secondary hover-bg-soft'}`}
+                className={`flex min-h-11 max-w-56 shrink-0 items-center gap-1 rounded-md border px-2 text-xs transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${selected ? 'border-blue-500 bg-blue-500/10 text-blue-500' : 'border-token-subtle text-token-secondary hover-bg-soft'}`}
               >
                 <span className="truncate">{item.storeName} / {item.title}</span>
                 {selected && <Check size={12} className="shrink-0" />}
@@ -373,7 +373,7 @@ export default function KnowledgeEntryPicker({
                   type="button"
                   aria-pressed={scope === value}
                   onClick={() => selectScope(value)}
-                  className={`min-h-11 shrink-0 rounded-lg border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${scope === value ? 'border-blue-500 bg-blue-500/10 text-blue-500' : 'border-token-subtle text-token-secondary hover-bg-soft'}`}
+                  className={`min-h-11 shrink-0 rounded-lg border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${scope === value ? 'border-blue-500 bg-blue-500/10 text-blue-500' : 'border-token-subtle text-token-secondary hover-bg-soft'}`}
                 >
                   {label}
                 </button>
@@ -389,7 +389,7 @@ export default function KnowledgeEntryPicker({
                     type="button"
                     onClick={() => toggleDraft(entry)}
                     title={`取消选择 ${entry.storeName} / ${entry.title}`}
-                    className="flex min-h-11 max-w-60 shrink-0 items-center gap-1.5 rounded-lg bg-blue-500/10 px-2.5 text-xs text-token-primary transition-colors hover:bg-blue-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                    className="flex min-h-11 max-w-60 shrink-0 items-center gap-1.5 rounded-lg bg-blue-500/10 px-2.5 text-xs text-token-primary transition-colors hover:bg-blue-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                   >
                     <span className="truncate">{entry.storeName} / {entry.title}</span>
                     <X size={12} className="shrink-0" />
@@ -424,7 +424,7 @@ export default function KnowledgeEntryPicker({
                           type="button"
                           aria-pressed={selectedStore?.id === store.id}
                           onClick={() => chooseStore(store)}
-                          className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${selectedStore?.id === store.id ? 'bg-blue-500/10 text-blue-500' : 'text-token-secondary hover-bg-soft'}`}
+                          className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${selectedStore?.id === store.id ? 'bg-blue-500/10 text-blue-500' : 'text-token-secondary hover-bg-soft'}`}
                         >
                           <span className="min-w-0 truncate text-xs font-medium">{store.name}</span>
                           <span className="shrink-0 text-[10px] text-token-muted">{store.documentCount} 篇</span>
@@ -457,7 +457,7 @@ export default function KnowledgeEntryPicker({
                           value={entryKeywordInput}
                           onChange={(event) => setEntryKeywordInput(event.target.value)}
                           placeholder={`搜索 ${selectedStore.name}`}
-                          className="min-h-11 w-full rounded-lg border border-token-subtle bg-token-card pl-9 pr-3 text-base text-token-primary outline-none focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500 sm:text-xs"
+                          className="min-h-11 w-full rounded-lg border border-token-subtle bg-token-card pl-9 pr-3 text-base text-token-primary outline-none focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 sm:text-xs"
                         />
                       </div>
                       <Button type="submit" size="xs" variant="secondary" className="min-h-11 shrink-0" disabled={entriesLoading}>
@@ -497,7 +497,7 @@ export default function KnowledgeEntryPicker({
                                 disabled={selectionDisabled}
                                 onClick={() => toggleDraft(selection)}
                                 title={`${selectedStore.name} / ${entry.title}`}
-                                className={`flex min-h-11 w-full items-center gap-2 rounded-lg border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${selected ? 'border-blue-500 bg-blue-500/10' : 'border-transparent text-token-secondary hover-bg-soft'}`}
+                                className={`flex min-h-11 w-full items-center gap-2 rounded-lg border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${selected ? 'border-blue-500 bg-blue-500/10' : 'border-transparent text-token-secondary hover-bg-soft'}`}
                               >
                                 <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${selected ? 'border-blue-500 button-primary ' : 'border-token-subtle'}`}>
                                   {selected && <Check size={13} />}
@@ -572,7 +572,7 @@ function Pagination({
         aria-label={`上一页${label}`}
         disabled={loading || page <= 1}
         onClick={() => onPageChange(page - 1)}
-        className="flex h-11 w-11 items-center justify-center rounded-lg text-token-secondary transition-colors hover-bg-soft disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        className="flex h-11 w-11 items-center justify-center rounded-lg text-token-secondary transition-colors hover-bg-soft disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
       >
         <ChevronLeft size={16} />
       </button>
@@ -582,7 +582,7 @@ function Pagination({
         aria-label={`下一页${label}`}
         disabled={loading || page >= pageCount}
         onClick={() => onPageChange(page + 1)}
-        className="flex h-11 w-11 items-center justify-center rounded-lg text-token-secondary transition-colors hover-bg-soft disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        className="flex h-11 w-11 items-center justify-center rounded-lg text-token-secondary transition-colors hover-bg-soft disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
       >
         <ChevronRight size={16} />
       </button>

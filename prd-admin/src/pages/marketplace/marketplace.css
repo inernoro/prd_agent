@@ -82,7 +82,7 @@
 .mkt-tile:hover .skill-glyph .ink { opacity: 1; }
 .mkt-tile-title { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; font-size: 15px; font-weight: 500; line-height: 22px; }
 .mkt-tile-name { min-width: 0; overflow: hidden; color: var(--text-primary); font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: inherit; }
-.mkt-tile-name:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; border-radius: var(--radius-tag); }
+.mkt-tile-name:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; border-radius: var(--radius-tag); }
 .mkt-tile-mark { flex-shrink: 0; font-size: 12px; font-weight: 500; }
 .mkt-tile-mark[data-kind='new'] { color: var(--accent-fg-blue); }
 .mkt-tile-mark[data-kind='hot'] { color: var(--accent-fg-amber); }
@@ -132,7 +132,7 @@
 .mkt-activity-status { margin: 6px 0; color: var(--text-secondary); font-size: 13px; }
 .mkt-pick { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; height: 32px; padding: 0 6px; border-radius: var(--radius-item); text-align: left; cursor: pointer; }
 .mkt-pick:hover { background: var(--bg-card-hover); }
-.mkt-pick:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--selection-bg); }
+.mkt-pick:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; box-shadow: none; }
 .mkt-pick-icon { display: grid; flex-shrink: 0; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-item); background: var(--skill-glyph-tile); color: var(--skill-glyph-ink); }
 .mkt-pick-icon :is(.skill-glyph-wrap, .skill-glyph) { width: 18px; height: 18px; }
 .mkt-pick-text { display: flex; flex: 1; gap: 10px; min-width: 0; font-size: 13px; white-space: nowrap; }

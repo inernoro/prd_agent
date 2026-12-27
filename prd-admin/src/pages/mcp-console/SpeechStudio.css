@@ -42,17 +42,18 @@
   gap: 10px;
 }
 
-/* 左侧固定输入盒：参考快速创作 .qc-composer，选音色/调参数均浮动弹出，绝不晃动文本框 */
+/* 左侧固定输入盒：参考快速创作 .qc-composer，选音色/调参数均浮动弹出，绝不晃动文本框；
+   采用纯内收 inset 描边（R-11/R-14），在任何滚动容器内四边零裁切 */
 .speech-composer-box {
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-dialog, 18px);
   background: var(--bg-card);
-  box-shadow: 0 0 0 1px var(--border-subtle), var(--paper-lift-1);
+  box-shadow: inset 0 0 0 1px var(--border-subtle), var(--paper-lift-1);
   transition: box-shadow .2s ease;
 }
 .speech-composer-box:focus-within {
-  box-shadow: 0 0 0 1.5px var(--accent-primary), var(--paper-lift-1);
+  box-shadow: inset 0 0 0 1px var(--border-strong), var(--paper-lift-1);
 }
 .speech-composer-textarea {
   display: block;
@@ -229,8 +230,9 @@
   transition: border-color .15s ease, box-shadow .15s ease;
 }
 .speech-popover-search:focus-within {
-  border-color: var(--accent-primary);
-  box-shadow: var(--ring-focus);
+  border-color: var(--border-strong);
+  background: var(--panel-solid);
+  box-shadow: none;
 }
 .speech-popover-search input {
   width: 100%;
@@ -685,7 +687,7 @@
   padding: 16px;
   border-radius: var(--radius-panel);
   background: linear-gradient(var(--panel-solid), var(--panel-solid)), var(--bg-base);
-  box-shadow: var(--paper-lift-2), 0 0 0 1px var(--border-default);
+  box-shadow: inset 0 0 0 1px var(--border-default), var(--paper-lift-2);
   display: flex;
   flex-direction: column;
   gap: 12px;

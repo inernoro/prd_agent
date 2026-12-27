@@ -742,7 +742,7 @@
 }
 
 .create-fab:hover { background: var(--button-primary-bg-hover); }
-.create-fab:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 3px; }
+.create-fab:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 .create-fab > svg { transition: transform 160ms ease; }
 .create-fab[aria-expanded='true'] > svg { transform: rotate(45deg); }
 
@@ -905,7 +905,7 @@
 }
 
 .filter-chip:hover { color: var(--text-primary); }
-.filter-chip:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.filter-chip:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 .filter-chip[aria-pressed='true'] { background: var(--selection-bg); color: var(--selection-text); }
 
 .doc-source-line:hover {
@@ -1070,15 +1070,16 @@ button.list-row:focus-visible {
 }
 
 .toolbar-fill.toolbar-fill:is(input, select):focus-visible {
-  border-color: var(--border-focus);
-  box-shadow: 0 0 0 2px var(--selection-bg);
+  border-color: var(--border-strong);
+  background: var(--panel-solid);
+  box-shadow: none;
   outline: none;
 }
 
 .surface-search-field:focus-within {
-  border-color: var(--border-focus);
+  border-color: var(--border-strong);
   background: var(--panel-solid);
-  box-shadow: 0 0 0 2px var(--selection-bg);
+  box-shadow: none;
 }
 
 .surface-search-icon {
@@ -2247,7 +2248,7 @@ button.list-row:focus-visible {
    键盘导航时优先显示焦点。 */
 .kb-card-flash:not(:focus-visible) {
   outline: 2px solid transparent;
-  outline-offset: 3px;
+  outline-offset: -2px;
   animation: kbCardFlash 1.6s ease-out 1;
 }
 

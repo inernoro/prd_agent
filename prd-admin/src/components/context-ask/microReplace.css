@@ -50,7 +50,7 @@
 .micro-summary[aria-expanded=true] svg { transform:rotate(180deg); }
 .micro-result .micro-undo { color:var(--text-primary); font-weight:600; flex:none; }
 .micro-detail { width:100%; max-height:18dvh; overflow:auto; overscroll-behavior:contain; }
-.micro-edit button:focus-visible,.micro-result button:focus-visible { outline:2px solid var(--accent-primary); outline-offset:1px; }
+.micro-edit button:focus-visible,.micro-result button:focus-visible { outline:2px solid var(--accent-primary); outline-offset: -2px; }
 [data-edit-empty]+.micro-edit { max-height:100%; }
 [data-edit-empty]+.micro-edit .micro-review { max-height:48dvh; }
 .micro-edit [role=alert],.micro-result [role=alert] { color:var(--semantic-danger-text); font-size:13px; overflow-wrap:anywhere; flex-basis:auto; }

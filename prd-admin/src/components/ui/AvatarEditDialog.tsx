@@ -343,7 +343,7 @@ export function AvatarEditDialog(props: {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploading || generating}
-                    className="group relative h-12 w-12 shrink-0 cursor-pointer overflow-hidden rounded-lg border transition-colors hover:border-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60"
+                    className="group relative h-12 w-12 shrink-0 cursor-pointer overflow-hidden rounded-lg border transition-colors hover:border-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60"
                     style={{ borderColor: 'var(--border-subtle)', background: 'var(--nested-block-bg)' }}
                     aria-label="点击当前头像上传图片"
                     title="点击上传新头像"
@@ -383,7 +383,7 @@ export function AvatarEditDialog(props: {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploading || generating}
-                    className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-token-muted transition-colors hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-token-muted transition-colors hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-50"
                     aria-label="上传头像图片"
                     title="上传头像图片"
                   >
@@ -447,7 +447,7 @@ export function AvatarEditDialog(props: {
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploading || (!props.onUpload && !props.userId)}
-                className="group relative h-36 w-36 cursor-pointer overflow-hidden rounded-3xl border transition-colors hover:border-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60"
+                className="group relative h-36 w-36 cursor-pointer overflow-hidden rounded-3xl border transition-colors hover:border-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60"
                 style={{ borderColor: 'var(--border-subtle)', background: 'var(--nested-block-bg)' }}
                 aria-label="点击头像上传图片"
               >

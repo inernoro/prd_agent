@@ -13,7 +13,7 @@
 [data-theme="dark"] .hcol-read .btn.pri:hover{color:var(--writing-bg)}
 .hcol-read .btn.ghost{border-color:transparent;background:transparent;color:var(--writing-ink2)}
 .hcol-read .btn.ghost:hover{background:var(--writing-sf2)}
-.hcol-read .btn:focus-visible,.hcol-read .row:focus-visible,.hcol-read .seg button:focus-visible,.hcol-read input:focus-visible{outline:2px solid var(--writing-ac);outline-offset:1px}
+.hcol-read .btn:focus-visible,.hcol-read .row:focus-visible,.hcol-read .seg button:focus-visible,.hcol-read input:focus-visible{outline:2px solid var(--writing-ac);outline-offset: -2px}
 .hcol-read .seg{display:inline-flex;border:1px solid var(--writing-ln2);border-radius:var(--radius-tag);overflow:hidden;background:var(--writing-sf)}
 .hcol-read .seg button{height:30px;min-width:38px;padding:0 10px;border:0;border-right:1px solid var(--writing-ln);background:transparent;color:var(--writing-ink2);font:500 12px 'JetBrains Mono',monospace;cursor:pointer}
 .hcol-read .seg button:last-child{border-right:0}
@@ -64,7 +64,7 @@
 .hcol-manage .btn.pri:disabled{opacity:.45;cursor:not-allowed}
 .hcol-manage .btn.ghost{border-color:transparent;background:transparent;color:var(--writing-ink2)}
 .hcol-manage .btn.ghost:hover{background:var(--writing-sf2)}
-.hcol-manage .btn:focus-visible,.hcol-manage .ib:focus-visible,.hcol-manage input:focus-visible,.hcol-manage textarea:focus-visible{outline:2px solid var(--writing-ac);outline-offset:1px}
+.hcol-manage .btn:focus-visible,.hcol-manage .ib:focus-visible,.hcol-manage input:focus-visible,.hcol-manage textarea:focus-visible{outline:2px solid var(--writing-ac);outline-offset: -2px}
 .hcol-manage .ib{width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:var(--radius-tag);background:transparent;color:var(--writing-ink3);cursor:pointer}
 .hcol-manage .ib:hover{background:var(--writing-sf2);color:var(--writing-ink)}
 .hcol-manage .ib:disabled{opacity:.3;cursor:default;background:transparent}
@@ -119,7 +119,7 @@
 .hcol-share .btn.ghost{border-color:transparent;background:transparent;color:var(--writing-ink2)}
 .hcol-share .btn.ghost:hover{background:var(--writing-sf2)}
 .hcol-share .btn.sm{height:28px;font-size:12px;padding:0 10px}
-.hcol-share .btn:focus-visible,.hcol-share input:focus-visible,.hcol-share .opt:focus-visible{outline:2px solid var(--writing-ac);outline-offset:1px}
+.hcol-share .btn:focus-visible,.hcol-share input:focus-visible,.hcol-share .opt:focus-visible{outline:2px solid var(--writing-ac);outline-offset: -2px}
 .hcol-share .panel{background:var(--writing-sf);border:1px solid var(--writing-ln);border-radius:var(--radius-control)}
 .hcol-share .tag{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:var(--radius-tag);font-size:11px;font-weight:500;white-space:nowrap}
 .hcol-share .t-m{background:var(--writing-acs);color:var(--writing-ac)}.hcol-share .t-c{background:var(--writing-ams);color:var(--writing-am)}.hcol-share .t-x{background:var(--writing-dgs);color:var(--writing-dg)}.hcol-share .t-o{background:var(--writing-oks);color:var(--writing-ok)}.hcol-share .t-l{background:var(--writing-sf2);color:var(--writing-ink2);border:1px solid var(--writing-ln)}
