@@ -62,6 +62,7 @@ const SENSITIVE_KEY_PATTERNS: RegExp[] = [
   /(?:^|_)ACCESS_?KEYS?(?:_|$)/i, // R2_ACCESS_KEY, AWS_ACCESS_KEY
   /(?:^|_)SECRET_?KEYS?(?:_|$)/i,
   /(?:^|_)KEYS?(?:_|$)/i, // last fallback (catches lone XYZ_KEY)
+  /^DatabaseMigration(?:__|:)(?:ConnectionString|Redis)$/i,
   // Passwords / credentials
   /(?:^|_)PASSWORDS?(?:_|$)/i,
   /(?:^|_)PWD(?:_|$)/i,

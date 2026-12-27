@@ -7,6 +7,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { DatabasePassService } from '../../src/services/database-pass.js';
 import { createBranchRouter } from '../../src/routes/branches.js';
+import { attachSqlServerPreview, requiresLocalSqlServerPreview } from '../../src/services/sqlserver-preview.js';
+import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import { createOperatorConsoleRouter } from '../../src/routes/operator-console.js';
 import { cdsEventsBus } from '../../src/services/cds-events-bus.js';
 import { StateService } from '../../src/services/state.js';
@@ -137,7 +139,8 @@ function makeHarness(): {
     }
     next();
   });
-  app.use('/api', createBranchRouter({ stateService, worktreeService, containerService, shell, config, sqlConsoleExecutor: sqlExecutor }));
+  app.use('/api', createBranchRouter({ stateService, worktreeService, containerService, shell, config, sqlConsoleExecutor: sqlExecutor,
+    registry: new ExecutorRegistry(stateService) }));
   return { tmpDir, config, stateService, shell, app, sqlExecutor };
 }
 
@@ -972,6 +975,234 @@ describe('resource database access', () => {
       }
       throw new Error('未收到终态回执');
     }
+
+    describe('预览库一次性初始化', () => {
+      const opId = 'database.sqlserver-preview';
+      const sha = 'd'.repeat(40);
+      const imageId = 'sha256:' + 'e'.repeat(64);
+      const guid = '00000000-1111-2222-3333-444444444444';
+      const args = {
+        projectId: 'prd-agent', branchId: 'main-branch', profileId: 'preview-api', resourceId: 'infra:sales',
+        database: 'preview_db', mode: 'existing', configResourceId: 'infra:config', redisResourceId: 'infra:locks',
+        login: 'preview_ro', ownerProperty: 'PreviewOwner', readTables: ['dbo.Activity', 'dbo.Extend'],
+      };
+      const submitPreview = (overrides = {}, headers = project) =>
+        request(server!, 'POST', endpoint, { opId, args: { ...args, ...overrides } }, headers);
+
+      async function scenario(localArtifact = false) {
+        const h = await start();
+        const entry = h.stateService.getBranch(args.branchId)!;
+        const env = {
+          ASPNETCORE_ENVIRONMENT: 'CdsPreview', DOTNET_ENVIRONMENT: 'CdsPreview', current_env: 'cds',
+          CDS_PROJECT_ID: args.projectId, CDS_BRANCH: args.branchId, CDS_SQL_RESOURCE: args.resourceId,
+          DatabaseMigration__Server: 'sales,1433', DatabaseMigration__TargetDatabase: args.database,
+          DatabaseMigration__Enabled: 'false', DatabaseMigration__SeedEnabled: 'false', apollo__MetaServer: 'http://config:8080',
+        };
+        h.stateService.addBuildProfile({
+          id: args.profileId, projectId: args.projectId, dockerImage: 'registry/api:sha-' + sha, name: 'preview',
+          env, prebuiltImage: true, localArtifact, workDir: '.', containerPort: 8080, cacheMounts: [],
+        });
+        h.stateService.addInfraService({
+          id: 'config', projectId: args.projectId, name: 'config', dockerImage: 'registry/config:1', containerPort: 8080,
+          hostPort: 21234, containerName: 'config', status: 'running', env: { DB_PASSWORD: "O'Brien9!$(client)" }, volumes: [],
+        });
+        h.stateService.addInfraService({
+          id: 'locks', projectId: args.projectId, name: 'redis', dockerImage: 'redis:7', containerPort: 6379, hostPort: 21235,
+          containerName: 'locks', status: 'running', env: {}, command: ['redis-server','--requirepass','lock-private'], volumes: [],
+        });
+        h.shell.addResponsePattern(/^docker image inspect .* 'registry\/api:sha-d{40}'$/, () =>
+          ({ exitCode: 0, stdout: imageId, stderr: '' }));
+        const result = (stdout: string) => ({ exitCode: 0, stdout, stderr: '' });
+        h.create.mockImplementation(sql => {
+          if (sql.includes('CDS_EMPTY:')) return result('CDS_EMPTY:' + (sql.includes('CDS_EMPTY:absent') ? 'absent' : guid));
+          if (sql.includes('CDS_PREPARED:')) return result(`CDS_PREPARED:${guid}:${'1'.repeat(32)}:${'2'.repeat(32)}`);
+          if (sql.includes('CDS_EF_READY')) return result('CDS_EF_READY');
+          if (sql.includes('CDS_READS_GRANTED')) return result('CDS_READS_GRANTED');
+          if (sql.includes('CDS_BOUND')) return result('CDS_BOUND');
+          return { exitCode: 1, stdout: '', stderr: 'unexpected' };
+        });
+        const runtime = (image = imageId) => ({
+          env: { ...env } as Record<string, string>, imageId: image, commitSha: sha, defaultEntrypoint: true,
+        });
+        const attach = (run: ReturnType<typeof runtime>) => attachSqlServerPreview({ ...h, entry }, args.profileId, run);
+        const sql = () => h.create.mock.calls.map(([input]) => input).join('\n');
+        return { ...h, entry, env, runtime, attach, sql };
+      }
+
+      it.each(['existing', 'create'])('仅按批准的提交交付，迁移后再授予指定表的查询，模式 %s', async mode => {
+        const h = await scenario();
+        const res = await submitPreview({ mode });
+        expect(res.body.receipt).toMatchObject({ status: 'pending' });
+        expect(h.sql()).not.toMatch(/CREATE (DATABASE|LOGIN)|GRANT /);
+        h.restore();
+        const done = await approve(res.body.request.id, 'session');
+        expect(done.receipt).toMatchObject({ status: 'completed', verification: { kind: 'sqlserver_preview', prepared: true } });
+        expect(done.request.approvedScope).toBe('once');
+        expect(h.sql().includes('CREATE DATABASE [preview_db]')).toBe(mode === 'create');
+        expect(h.sql()).toContain("O''Brien9!$(client)");
+        expect(h.sql()).toContain('CREATE USER [preview_ro] FOR LOGIN [preview_ro]');
+        expect(h.sql()).not.toMatch(/GRANT .* TO \[preview_ro\]|db_owner|db_datareader|ALTER LOGIN/);
+        expect(await h.attach(h.runtime())).toBeUndefined();
+        h.env.DatabaseMigration__Enabled = 'true';
+        await expect(h.attach(h.runtime('sha256:' + '0'.repeat(64)))).rejects.toMatchObject({ code: 'sqlserver_target_changed' });
+        const stale = h.runtime();
+        stale.env.apollo__MetaServer = 'http://other:8080';
+        await expect(h.attach(stale)).rejects.toMatchObject({ code: 'sqlserver_target_changed' });
+        const runtime = h.runtime();
+        const afterStart = await h.attach(runtime);
+        expect(runtime.env.DatabaseMigration__Owner).toBe('prd-agent|main-branch|infra:sales');
+        expect(runtime.env.DatabaseMigration__Redis).toContain('lock-private');
+        expect(runtime.env.DatabaseMigration__ConnectionString).toContain('User ID=cds_migrate_');
+        expect(runtime.env.DatabaseMigration__ConnectionString).not.toContain('private-secret');
+        expect(h.sql()).not.toContain('GRANT SELECT ON OBJECT');
+        await afterStart!();
+        expect(h.sql().match(/GRANT SELECT ON OBJECT::.*TO \[preview_ro\]/g)).toEqual([
+          'GRANT SELECT ON OBJECT::[dbo].[Activity] TO [preview_ro]', 'GRANT SELECT ON OBJECT::[dbo].[Extend] TO [preview_ro]',
+        ]);
+        expect(await h.attach(h.runtime())).toBeUndefined();
+        const privatePart = runtime.env.DatabaseMigration__ConnectionString.split('Password=')[1].split(';')[0];
+        const record = path.join(path.dirname(h.stateService.getCacheBase()), 'sqlserver-preview');
+        const manifest = path.join(record, fs.readdirSync(record).find(n => n.endsWith('.json'))!);
+        expect(fs.statSync(manifest).mode & 0o077).toBe(0);
+        const publicState = JSON.stringify([done, h.env, res.body]) + h.stored() + fs.readFileSync(manifest, 'utf8');
+        for (const secret of [privatePart, 'private-secret', 'lock-private', "O'Brien"]) expect(publicState).not.toContain(secret);
+        expect((await submitPreview()).body.receipt.code).toBe('sqlserver_preview_conflict');
+      });
+
+      it('项目凭据与单次批准不能被直接运行、伪造目标、自由 SQL 或危险表名绕过', async () => {
+        const h = await scenario();
+        expect((await submitPreview({}, {})).status).toBe(401);
+        expect((await submitPreview({}, { 'x-test-ai-session': '1' })).status).toBe(403);
+        expect((await submitPreview({}, badProject)).status).toBe(403);
+        const direct = await request(server!, 'POST', endpoint.replace('/request', '/run'), { opId, args }, owner);
+        expect(direct.status).toBe(403);
+        for (const input of [{ sql: 'private-sql' }, { databaseTarget: { binding: 'forged' } }, { database: 'master' },
+          { login: 'sa' }, { readTables: ['dbo.__EFMigrationsHistory'] }, { readTables: ['dbo.x];DROP TABLE t'] },
+          { ownerProperty: 'x\nGO' }, { mode: 'replace' }, { resourceId: 'infra:config' }]) {
+          expect((await submitPreview(input)).body.receipt.code).toBe('sqlserver_preview_invalid');
+        }
+        expect(h.stored()).not.toContain('private-sql');
+        expect(h.create).not.toHaveBeenCalled();
+      });
+
+      it('远端分支不能申请，待审时迁至远端也不会创建登录', async () => {
+        const h = await scenario();
+        h.entry.executorId = 'remote-1';
+        expect((await submitPreview()).body.receipt.code).toBe('sqlserver_preview_local_only');
+        expect(h.create).not.toHaveBeenCalled();
+        h.entry.executorId = 'master-1';
+        const submitted = await submitPreview();
+        expect(submitted.body.receipt.status).toBe('pending');
+        h.entry.executorId = 'remote-2';
+        expect((await approve(submitted.body.request.id)).receipt.code).toBe('sqlserver_preview_local_only');
+        expect(h.sql()).not.toContain('CREATE LOGIN');
+      });
+
+      it('切回主控本机时允许旧远端归属，仍复核实际镜像并在迁移后授权', async () => {
+        const h = await scenario();
+        const submitted = await submitPreview();
+        expect((await approve(submitted.body.request.id)).receipt.status).toBe('completed');
+        h.entry.executorId = 'remote-1';
+        h.env.DatabaseMigration__Enabled = 'true';
+        await expect(h.attach(h.runtime('sha256:' + '0'.repeat(64)))).rejects.toMatchObject({ code: 'sqlserver_target_changed' });
+        const runtime = h.runtime();
+        const grant = await h.attach(runtime);
+        expect(runtime.env.DatabaseMigration__Owner).toBe([args.projectId, args.branchId, args.resourceId].join('|'));
+        expect(h.sql()).not.toContain('GRANT SELECT ON OBJECT');
+        await grant!();
+        expect(h.sql()).toContain('GRANT SELECT ON OBJECT::[dbo].[Activity] TO [preview_ro]');
+      });
+
+      it.each(['explicit', 'auto', 'sticky'])('审批后 %s 调度到远端时在交接前拒绝迁移', async placement => {
+        // A locally available image reaches dispatch without a registry wait queue.
+        const h = await scenario(true);
+        const submitted = await submitPreview();
+        expect((await approve(submitted.body.request.id)).receipt.status).toBe('completed');
+        const profiles = h.stateService.getEffectiveProfilesForBranch(h.entry);
+        expect(requiresLocalSqlServerPreview(h.stateService, h.entry, profiles)).toBe(false);
+        h.env.DatabaseMigration__Enabled = 'true';
+        expect(requiresLocalSqlServerPreview(h.stateService, { ...h.entry, id: 'other' }, profiles)).toBe(false);
+        new ExecutorRegistry(h.stateService).register({ id: 'remote-1', host: '127.0.0.1', port: 1,
+          capacity: { maxBranches: 8, memoryMB: 4096, cpuCores: 2 } });
+        const previousExecutor = placement === 'sticky' ? 'remote-1' : undefined;
+        h.entry.executorId = previousExecutor;
+        const remote = vi.fn().mockRejectedValue(new Error('unexpected executor request'));
+        vi.stubGlobal('fetch', remote);
+        const result = await request(server!, 'POST', `/api/branches/${args.branchId}/deploy`,
+          { commitSha: sha, ...(placement === 'explicit' ? { targetExecutorId: 'remote-1' } : {}) }, project);
+        expect(result.body).toMatchObject({ error: 'sqlserver_preview_local_only' });
+        expect(result.status).toBe(409);
+        expect(h.entry.executorId).toBe(previousExecutor);
+        expect(remote).not.toHaveBeenCalled();
+      });
+
+      it('共用配置的休眠分支、提前开启迁移、缺少资源或非空库均不进入待审', async () => {
+        const h = await scenario();
+        expect((await submitPreview({ redisResourceId: 'infra:missing' })).body.receipt.code).toBe('sqlserver_preview_config');
+        h.env.DatabaseMigration__Enabled = 'true';
+        expect((await submitPreview()).body.receipt.code).toBe('sqlserver_preview_config');
+        h.env.DatabaseMigration__Enabled = 'false';
+        h.create.mockReturnValueOnce({ stdout: '', stderr: 'db-private-failure', exitCode: 1 });
+        expect((await submitPreview()).body.receipt.code).toBe('sqlserver_preview_conflict');
+        expect(h.stored()).not.toContain('db-private-failure');
+        h.stateService.addBranch({ ...h.entry, id: 'older', branch: 'feature/earlier', status: 'idle' });
+        expect((await submitPreview()).body.receipt.code).toBe('sqlserver_preview_shared');
+        expect(h.sql()).not.toContain('CREATE LOGIN');
+      });
+
+      it('配置地址漂移、已过交付窗口或绑定文件被改动时不向容器交付凭据', async () => {
+        const h = await scenario();
+        const submitted = await submitPreview();
+        expect((await approve(submitted.body.request.id)).receipt.status).toBe('completed');
+        h.env.DatabaseMigration__Enabled = 'true';
+        const config = h.stateService.getInfraServiceForProjectAndId(args.projectId, 'config')!;
+        config.env.DB_SERVER = 'other';
+        const r = h.runtime();
+        await expect(h.attach(r)).rejects.toMatchObject({ code: 'sqlserver_target_changed' });
+        delete config.env.DB_SERVER;
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_500);
+        try { await expect(h.attach(r)).rejects.toMatchObject({ code: 'sqlserver_target_changed' }); }
+        finally { clock.mockRestore(); }
+        const dir = path.join(path.dirname(h.stateService.getCacheBase()), 'sqlserver-preview');
+        const file = path.join(dir, fs.readdirSync(dir).find(name => name.endsWith('.json'))!);
+        const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+        saved.data.args.readTables.push('dbo.Unrelated');
+        fs.writeFileSync(file, JSON.stringify(saved));
+        await expect(h.attach(r)).rejects.toMatchObject({ code: 'sqlserver_target_changed' });
+        expect(r.env).not.toHaveProperty('DatabaseMigration__ConnectionString');
+        expect(r.env).not.toHaveProperty('DatabaseMigration__Redis');
+      });
+
+      it('等待 EF 期间其他分支重新接入配置服务时不会授予业务查询权限', async () => {
+        const h = await scenario();
+        const prepared = await submitPreview();
+        expect((await approve(prepared.body.request.id)).receipt.status).toBe('completed');
+        h.env.DatabaseMigration__Enabled = 'true';
+        const afterStart = await h.attach(h.runtime());
+        h.create.mockImplementationOnce(() => {
+          h.stateService.addBranch({ ...h.entry, id: 'rejoined', branch: 'feature/rejoined', status: 'idle' });
+          return { exitCode: 0, stdout: 'CDS_EF_READY', stderr: '' };
+        });
+        await expect(afterStart!()).rejects.toThrow('业务授权未确认');
+        expect(h.sql()).not.toContain('GRANT SELECT ON OBJECT');
+      });
+
+      it('审批中替换空库或轮换业务口令均不执行，丢失成功标记返回未知', async () => {
+        const h = await scenario();
+        const first = await submitPreview();
+        h.create.mockReturnValueOnce({ exitCode: 0, stderr: '', stdout: 'CDS_EMPTY:' + guid.replace('1111','AAAA') });
+        expect((await approve(first.body.request.id)).receipt.code).toBe('sqlserver_target_changed');
+        const second = await submitPreview();
+        h.stateService.getInfraServiceForProjectAndId(args.projectId, 'config')!.env.DB_PASSWORD = 'new-private';
+        expect((await approve(second.body.request.id)).receipt.code).toBe('sqlserver_target_changed');
+        expect(h.sql()).not.toContain('CREATE LOGIN');
+        const third = await submitPreview();
+        h.create.mockReturnValueOnce({ exitCode: 0, stdout: 'CDS_EMPTY:' + guid, stderr: '' })
+          .mockReturnValueOnce({ exitCode: 0, stdout: '', stderr: 'new-private' });
+        expect((await approve(third.body.request.id)).receipt).toMatchObject({ status: 'unknown', code: 'sqlserver_preview_unknown' });
+        expect(h.stored()).not.toContain('new-private');
+      });
+    });
 
     it.each([true, false])('专属项目建库仅批准一次，跨重启恢复绑定并确认上线，预设=%s', async preset => {
       const h = await start(preset);

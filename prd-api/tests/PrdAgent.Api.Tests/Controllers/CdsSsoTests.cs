@@ -75,6 +75,27 @@ public sealed class CdsSsoTests
     }
 
     [Fact]
+    public void GatewayPreviewLifetimeDefaultsToThirtyDaysAndRespectsConfiguredBounds()
+    {
+        Assert.Equal(TimeSpan.FromDays(30), CdsSsoClient.MaxLifetime);
+
+        var defaultConfig = GatewayPreview();
+        Assert.Equal(30 * 24 * 60, GatewayController(defaultConfig).GatewayAccessLimitMinutes());
+
+        var customDays = GatewayPreview();
+        customDays["LlmGwJwt:LifetimeDays"] = "14";
+        Assert.Equal(14 * 24 * 60, GatewayController(customDays).GatewayAccessLimitMinutes());
+
+        var clampedDays = GatewayPreview();
+        clampedDays["LlmGwJwt:LifetimeDays"] = "90";
+        Assert.Equal(30 * 24 * 60, GatewayController(clampedDays).GatewayAccessLimitMinutes());
+
+        var shortenedFederation = GatewayPreview();
+        shortenedFederation["LlmGwJwt:MapSsoLifetimeMinutes"] = "45";
+        Assert.Equal(45, GatewayController(shortenedFederation).GatewayAccessLimitMinutes());
+    }
+
+    [Fact]
     public async Task GatewayOnlyAcceptsTheExplicitPreviewPair()
     {
         foreach (var (key, value) in new[] {

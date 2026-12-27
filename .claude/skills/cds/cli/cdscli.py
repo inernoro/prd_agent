@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.36"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.37"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1667,7 +1667,7 @@ def cmd_branch_status(args: argparse.Namespace) -> None:
 
 
 _OPERATOR_BASE = "/api/cds-system/operator"
-_DB_OPS = ("database.sql", "database.mongo")
+_DB_OPS = ("database.sql", "database.mongo", "database.sqlserver-preview")
 _REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _OP_ID = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)+")
 # 旧站的 error、args、result 可能包含 SQL、凭据和原始输出。只解释已知的结构化状态。
@@ -1688,6 +1688,12 @@ _OPERATOR_REASONS = {
     "unknown_operation": "请用 operator capabilities 核对当前站点支持的操作。",
     "operator_queue_full": "审批队列已满，请等待队列释放。",
     "database_engine_unsupported": "当前站点不支持该数据库操作。SQL Server 建库需要支持此能力的控制面。",
+    "sqlserver_preview_invalid": "只提交结构化预览库参数，核对库名、登录名、归属属性和 dbo 表名，勿提交凭据或 SQL。",
+    "sqlserver_preview_config": "核对 CdsPreview 分支配置、提交镜像、迁移开关、业务配置和 Redis 资源。",
+    "sqlserver_preview_local_only": "预览库初始化和迁移仅支持主控本机。请核对分支所在的执行器。",
+    "sqlserver_preview_shared": "请先隔离共用业务配置或目标库的其他分支，包括停机分支。",
+    "sqlserver_preview_conflict": "核实目标为空且独占，检查已有账号和归属。请勿覆盖账号或清库。",
+    "sqlserver_preview_unknown": "初始化结果未知，请核实数据库、账号和授权记录，不得自动重试。",
     "sqlserver_create_only": "SQL Server 仅允许单条 CREATE DATABASE 和合法的非系统库名，请修正申请内容。",
     "sqlserver_target_unavailable": "请核实 SQL Server 资源绑定及实例是否已就绪。",
     "sqlserver_client_unavailable": "请由管理员核对 SQL Server 实例中的管理客户端。",
@@ -1763,6 +1769,9 @@ def _operator_verification(raw, status, code):
     proof = raw.get("verification")
     if not isinstance(proof, dict) or status not in ("completed", "failed"):
         return None
+    if (raw["opId"] == "database.sqlserver-preview" and status == "completed"
+            and proof.get("kind") == "sqlserver_preview" and proof.get("prepared") is True):
+        return {"kind": "sqlserver_preview", "prepared": True}
     if raw["opId"] == "shell.run" and proof.get("kind") == "process_exit":
         value = proof.get("exitCode")
         if type(value) is int and abs(value) < 2 ** 53 and (value == 0) == (status == "completed"):
@@ -1836,7 +1845,7 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
             "nextAction": action, "message": message,
             "retryable": modern and raw.get("retryable") is True and status in ("expired", "not_accepted")}
     if ((modern and "verification" in raw and op in ("shell.run", "host.stats") and status in ("completed", "failed"))
-            or (op == "release.restore-logs" and status == "completed")):
+            or (op in ("release.restore-logs", "database.sqlserver-preview") and status == "completed")):
         proof = _operator_verification(raw, status, code)
         if proof is not None and op == "shell.run" and "result" in legacy:
             result = legacy["result"]
@@ -1846,6 +1855,8 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
                 proof = None
         if proof is not None:
             data["verification"] = proof
+            if proof["kind"] == "sqlserver_preview":
+                data["message"] = "预览库与账号已准备。请在授权窗口内按批准的提交部署，核实迁移、授权和业务结果。"
         elif status == "completed":
             data.update(status="unknown", code="execution_unknown", nextAction="verify_result",
                         message="回执与执行证据不一致，请核实结果，禁止重放。", retryable=False)

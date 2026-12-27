@@ -1,7 +1,7 @@
 {
   "kind": "acceptance-rule-snapshots",
-  "sourceCommit": "1d7d30f09201ceed30a5d26986f43b395c668d88+worktree",
-  "generatedAt": "2026-12-19T00:33:05.392608+00:00",
+  "sourceCommit": "40a8cd3d886630cfb02ec0c780f0f7680068065c+worktree",
+  "generatedAt": "2026-12-26T21:00:53.295963+00:00",
   "sources": [
     {
       "sourceId": "acceptance.rule.enterprise",
@@ -13,7 +13,13 @@
       "sourceId": "acceptance.rule.ssot",
       "sourcePath": "doc/rule.acceptance.ssot.md",
       "snapshotPath": "references/rules/rule.acceptance.ssot.md",
-      "contentHash": "sha256:037b1e65ec7ecced986aacdc01641505b4c3e798c1fc291d9cbd9dc356a13cbe"
+      "contentHash": "sha256:a5e78a8900053be11fac3703e1708aff20d67fbcf86dea584a56a06d2361bceb"
+    },
+    {
+      "sourceId": "acceptance.rule.report-quality",
+      "sourcePath": "doc/rule.acceptance.report-quality.md",
+      "snapshotPath": "references/rules/rule.acceptance.report-quality.md",
+      "contentHash": "sha256:1328cece319dcb04a4ecc477aef7b70a3c29361f60045aa3cff9b0cdacb4c67a"
     },
     {
       "sourceId": "acceptance.guide.daily-sop",

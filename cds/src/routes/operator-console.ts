@@ -16,7 +16,7 @@ import { resolveActorFromRequest } from '../services/actor-resolver.js';
 import { operatorApprovalService, OperatorQueueFull } from '../services/operator-approval.js';
 import { isAuthenticatedHuman, isHumanSystemOwner } from '../services/human-auth.js';
 import { trustedClusterIdentity } from '../services/cluster-identity-context.js';
-import { messages, noRequestReceipt, operatorReceipt, unreadableReceipt } from '../services/operator-receipt.js';
+import { isDatabaseOp, SQLSERVER_PREVIEW, sqlServerPreviewArgs, messages, noRequestReceipt, operatorReceipt, unreadableReceipt } from '../services/operator-receipt.js';
 import { assertProjectAccess } from './projects.js';
 
 type OperatorCaller = Request & {
@@ -56,10 +56,6 @@ function callerKeyFor(req: OperatorCaller): string | null {
   return raw ? crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16) : null;
 }
 
-function isDatabaseOp(opId: string) {
-  return opId === 'database.sql' || opId === 'database.mongo';
-}
-
 function canRequestLogRestore(req: OperatorCaller): boolean {
   // A deployment permission or access to a project's logs does not grant historical import rights.
   return isHumanSystemOwner(req) || (!trustedClusterIdentity(req) && !req.cdsProjectKey && !req.cdsAccess &&
@@ -93,7 +89,8 @@ function agentCapabilities(req: OperatorCaller) {
   const createOnly = access?.canCreateProjects && Array.isArray(access.projects) && !access.projects.length;
   return operatorOpRegistry.list().map(({ id, name, danger }) => {
     const requiresProjectKey = isDatabaseOp(id);
-    const requiredArgs = requiresProjectKey ? ['projectId', 'branchId', 'resourceId', id === 'database.sql' ? 'sql' : 'write']
+    const requiredArgs = id === SQLSERVER_PREVIEW ? [...sqlServerPreviewArgs]
+      : requiresProjectKey ? ['projectId', 'branchId', 'resourceId', id === 'database.sql' ? 'sql' : 'write']
       : id === RESTORE_LOGS ? ['projectId', 'windows'] : id === 'shell.run' ? ['command'] : [];
     return { id, name: name.split(/[（(]/, 1)[0].trim(), danger, requiredArgs, optionalArgs: [], requiresProjectKey,
       requestable: !createOnly && (id !== RESTORE_LOGS || canRequestLogRestore(req)) && (!requiresProjectKey || !!req.cdsProjectKey || isHumanSystemOwner(req)) };
@@ -315,7 +312,7 @@ export function createOperatorConsoleRouter(deps: {
       res.status(400).json({ ok: false, error: 'opId is required' });
       return;
     }
-    if (opId === RESTORE_LOGS) {
+    if (opId === RESTORE_LOGS || opId === SQLSERVER_PREVIEW) {
       res.status(403).json({ ok: false, error: 'separate_approval_required' });
       return;
     }

@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, Volume2, VolumeX } from 'lucide-react';
 import { getHealth } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { resolveMapHomeHref, usePlatformMapHome } from '@/lib/mapNavigation';
-import { cdsLoginError, cdsRetryPath, gatewayLoginAction, gatewayReturnPath } from '@/lib/gatewayCds';
+import { cdsLoginError, cdsRetryPath, consumeCdsGatewayAutoRenew, gatewayLoginAction, gatewayReturnPath, shouldAutoRenewCdsGateway } from '@/lib/gatewayCds';
 import { ConsciousnessScene } from '@/components/entry/ConsciousnessScene';
 import { EntryAudio } from '@/components/entry/entryAudio';
 import { gatewayLoginDestination, markQuickstartArrival } from '@/components/entry/quickstartArrival';
@@ -19,6 +19,7 @@ export function LoginPage() {
   const candidate = (location.state as { from?: string } | null)?.from;
   const callbackError = cdsLoginError(location.search);
   const destination = candidate ? gatewayReturnPath(candidate) : callbackError ? cdsRetryPath(location.search) : '/';
+  const autoRenew = Boolean(portalAction) && shouldAutoRenewCdsGateway(location.search, sessionExpiredReason);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -50,6 +51,7 @@ export function LoginPage() {
       return;
     }
     pending.current = true;
+    consumeCdsGatewayAutoRenew();
     setError(null);
     setCdsBusy(true);
   };
@@ -111,7 +113,9 @@ export function LoginPage() {
       <p className="gateway-login-service" role="status">{busy ? '正在验证账号…' : ''}</p>
     </main>
     {portalAction && !busy && (
-      <form key={portalAction} hidden data-cds-portal-login="map.gateway.cds" data-cds-login-notice={callbackError ?? undefined}
+      <form key={portalAction} hidden data-cds-portal-login="map.gateway.cds"
+        data-cds-auto-renew={autoRenew ? '1' : undefined}
+        data-cds-login-notice={callbackError ?? undefined}
         method="post" target="_self" action={portalAction} onSubmit={submitCds}>
         <input type="hidden" name="returnTo" value={destination} />
       </form>

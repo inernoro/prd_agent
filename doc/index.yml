@@ -286,6 +286,7 @@ docs:
 
   # 四、规范与规则
   rule.acceptance.map-enterprise: "MAP 企业级自动化验收规范 · 规则"
+  rule.acceptance.report-quality: "视觉验收报告质量标准与问题发现规则 · 规则"
   rule.acceptance.ssot: "MAP 验收规范 SSOT · 规则"
   rule.cds.mongo-migration: "CDS state.json → MongoDB 迁移与回滚 · 规则"
   rule.cds.project-isolation-audit: "CDS 多项目隔离审计规则 · 规则"

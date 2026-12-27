@@ -1763,6 +1763,7 @@ export class ContainerService {
       assertCurrent?: (step: string) => void;
       preserveContainerNames?: readonly string[];
       onRuntimeCreated?: (service: ServiceState) => Promise<void>;
+      prepareMigration?: (runtime: import('./sqlserver-preview.js').MigrationRuntime) => Promise<void>;
       sourceCheckout?: { path: string; commitSha: string };
       /**
        * 极速版镜像拉取失败、即将回退**源码编译**前调用。极速版部署不占全局
@@ -2294,6 +2295,10 @@ export class ContainerService {
       customEnv,
     );
 
+    await context.prepareMigration?.({
+      env: resolvedEnv, imageId: profile.dockerImage, commitSha: runCommitSha,
+      defaultEntrypoint: usePrebuiltEntrypoint && profile.entrypoint === undefined,
+    });
     const envFilePath = this.writeEnvFile(resolvedEnv);
     const envFlag = `--env-file "${envFilePath}"`;
 
@@ -3725,9 +3730,10 @@ export class ContainerService {
       `docker inspect ${containerName} --format='{{range .Config.Env}}{{println .}}{{end}}'`,
     );
     if (result.exitCode !== 0) {
-      throw new Error(`获取环境变量失败:\n${combinedOutput(result)}`);
+      throw new Error('获取容器环境变量失败，请核实容器状态。');
     }
-    return result.stdout;
+    // Runtime-only migration credentials must not leave through the container inspector.
+    return result.stdout.replace(/^(DatabaseMigration__(?:ConnectionString|Redis))=.*$/gim, '$1=***');
   }
 
   // ── Container labels & discovery ──

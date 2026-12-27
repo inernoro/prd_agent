@@ -17,7 +17,6 @@ import {
   Hand,
   Layers,
   LayoutGrid,
-  Link2,
   Map as MapIcon,
   Maximize2,
   MessageSquare,
@@ -48,6 +47,22 @@ import {
 import { createPortal } from 'react-dom';
 import { CdsGem } from '@/components/brand/CdsGem';
 import { AgentAssistBar } from './AgentAssistBar';
+import {
+  BoardAllArtifactsView,
+  type LinkedDesignBriefItem,
+  type LinkedRequirementBriefItem,
+} from './BoardAllArtifactsView';
+import {
+  collectUnseenSheetFrameCodes,
+  detectBackgroundSheetUpdates,
+  evaluateBoardSheetsFreshness,
+  markAllSheetsSeenInState,
+  markSheetSeenInState,
+  readBoardSheetSeenState,
+  writeBoardSheetSeenState,
+  type BackgroundSheetUpdateNotice,
+  type BoardSheetSeenState,
+} from './boardSheetFreshness';
 import { RouteMotionCommit } from '@/components/layout/RouteMotion';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 
@@ -655,12 +670,19 @@ const MemoBoardFrameIframe = memo(
   },
 );
 
+function isMobileBoardViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.innerWidth < 768;
+}
+
 export function DesignBoardCanvas({
   projectId,
   boards,
   activeBoard: rawActiveBoard,
   frameworks = [],
   teams = [],
+  linkedDesigns = [],
+  linkedRequirement,
   initialFrameCode,
   initialNoteId,
   initialMinimapOpen = false,
@@ -699,6 +721,8 @@ export function DesignBoardCanvas({
   activeBoard: DesignBoardEntry;
   frameworks?: DesignFramework[];
   teams?: DesignTeamGroup[];
+  linkedDesigns?: LinkedDesignBriefItem[];
+  linkedRequirement?: LinkedRequirementBriefItem;
   initialFrameCode?: string;
   initialNoteId?: string;
   initialMinimapOpen?: boolean;
@@ -713,7 +737,7 @@ export function DesignBoardCanvas({
   panel: BoardPanelKind;
   onSelectBoard: (boardId: string) => void;
   onOpenPanel: (next: BoardPanelKind) => void;
-  onTogglePresent: (present: boolean, frameCode?: string) => void;
+  onTogglePresent: (present: boolean, frameCode?: string, sheetId?: string) => void;
   onToggleFullscreen?: (fullscreen: boolean) => void;
   onBackToLibrary?: () => void;
   onOpenDesign: (designId: string) => void;
@@ -782,15 +806,108 @@ export function DesignBoardCanvas({
   const presentSpotlightRef = useRef<HTMLDivElement>(null);
   const activePresentTabRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [isMobile, setIsMobile] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth < 768,
+  const [sheetPopoverOpen, setSheetPopoverOpen] = useState(false);
+  const [sheetPopoverSort, setSheetPopoverSort] = useState<'recent' | 'order'>('recent');
+  const [allArtifactsOpen, setAllArtifactsOpen] = useState(false);
+  const [inlineTitleEditing, setInlineTitleEditing] = useState(false);
+  const [inlineTitleDraft, setInlineTitleDraft] = useState(rawActiveBoard.title);
+  const inlineTitleComposingRef = useRef(false);
+  const inlineTitleHandledRef = useRef(false);
+  const sheetPopoverRef = useRef<HTMLDivElement>(null);
+  const pendingFocusTargetRef = useRef<{ sheetId: string; frameCode: string } | null>(null);
+  const [agentUpdateToast, setAgentUpdateToast] = useState<BackgroundSheetUpdateNotice | null>(null);
+  const [pulsingFrameCodes, setPulsingFrameCodes] = useState<string[]>([]);
+  const pulseTimerRef = useRef<number | null>(null);
+  const resolveInitialBaselineIso = (board: DesignBoardEntry, preferredSheetId?: string): string => {
+    const sheets = ensureBoardSheets(board);
+    const active =
+      (preferredSheetId ? sheets.find(s => s.id === preferredSheetId) : undefined) ??
+      sheets.find(s => s.id === board.activeSheetId) ??
+      sheets[0];
+    return active?.updatedAt || board.updatedAt;
+  };
+  const [sheetSeenState, setSheetSeenState] = useState<BoardSheetSeenState>(() =>
+    readBoardSheetSeenState(
+      projectId,
+      rawActiveBoard.id,
+      resolveInitialBaselineIso(rawActiveBoard, rawDisplayedSheetId),
+      actorId,
+    ),
+  );
+  const prevBoardSyncRef = useRef<{
+    boardId: string;
+    revision: number;
+    sheets: DesignBoardSheet[];
+  }>({
+    boardId: rawActiveBoard.id,
+    revision: rawActiveBoard.revision ?? 1,
+    sheets: ensureBoardSheets(rawActiveBoard),
+  });
+
+  useEffect(() => {
+    setInlineTitleDraft(rawActiveBoard.title);
+    setInlineTitleEditing(false);
+    setSheetPopoverOpen(false);
+    setAllArtifactsOpen(false);
+    setAgentUpdateToast(null);
+    setPulsingFrameCodes([]);
+    setSheetSeenState(
+      readBoardSheetSeenState(
+        projectId,
+        rawActiveBoard.id,
+        resolveInitialBaselineIso(rawActiveBoard, rawDisplayedSheetId),
+        actorId,
+      ),
+    );
+    prevBoardSyncRef.current = {
+      boardId: rawActiveBoard.id,
+      revision: rawActiveBoard.revision ?? 1,
+      sheets: ensureBoardSheets(rawActiveBoard),
+    };
+  }, [projectId, rawActiveBoard.id, actorId]);
+
+  const [isMobile, setIsMobile] = useState(isMobileBoardViewport);
+  const [mobileStageWidth, setMobileStageWidth] = useState<number>(() =>
+    typeof window !== 'undefined'
+      ? Math.max(180, Math.floor((document.documentElement?.clientWidth || window.innerWidth) - 28))
+      : 347,
   );
   useEffect(() => {
-    const syncMobile = () => setIsMobile(window.innerWidth < 768);
+    const syncMobile = () => setIsMobile(isMobileBoardViewport());
     syncMobile();
     window.addEventListener('resize', syncMobile);
-    return () => window.removeEventListener('resize', syncMobile);
+    return () => {
+      window.removeEventListener('resize', syncMobile);
+    };
   }, []);
+  useEffect(() => {
+    if (!isMobile || presentMode) return undefined;
+    const measureMobileStage = () => {
+      const el = stageRef.current;
+      if (el && el.clientWidth >= 180) {
+        const cs = window.getComputedStyle(el);
+        const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+        const avail = Math.max(180, Math.floor(el.clientWidth - padX));
+        setMobileStageWidth(prev => (prev === avail ? prev : avail));
+        return;
+      }
+      const docW = document.documentElement?.clientWidth || window.innerWidth;
+      const fallback = Math.max(180, Math.floor(docW - 28));
+      setMobileStageWidth(prev => (prev === fallback ? prev : fallback));
+    };
+    measureMobileStage();
+    window.addEventListener('resize', measureMobileStage);
+    const el = stageRef.current;
+    const ro =
+      el && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => measureMobileStage())
+        : null;
+    if (el && ro) ro.observe(el);
+    return () => {
+      window.removeEventListener('resize', measureMobileStage);
+      ro?.disconnect();
+    };
+  }, [isMobile, presentMode]);
 
   const [layoutMode, setLayoutMode] = useState<DesignBoardLayoutMode>(() =>
     activeBoard.defaultLayout || readPreferredBoardLayout('grid'),
@@ -1673,7 +1790,7 @@ export function DesignBoardCanvas({
     ) => {
       const el = stageRef.current;
       const includeNotes = notesVisibleRef.current && (notes?.length ?? 0) > 0;
-      if (!el || (!frames.length && !includeNotes) || window.innerWidth < 768) return;
+      if (!el || (!frames.length && !includeNotes) || isMobileBoardViewport()) return;
       // 使用未受 RouteMotion 卡片展开缩放影响的本地布局宽高，防止首帧 getBoundingClientRect 被缩窄导致多列偏右
       const stageW = el.clientWidth || el.getBoundingClientRect().width;
       const stageH = el.clientHeight || el.getBoundingClientRect().height;
@@ -1727,7 +1844,7 @@ export function DesignBoardCanvas({
     ) => {
       const el = stageRef.current;
       const includeNotes = notesVisibleRef.current && (notes?.length ?? 0) > 0;
-      if (!el || (!frames.length && !includeNotes) || window.innerWidth < 768) return;
+      if (!el || (!frames.length && !includeNotes) || isMobileBoardViewport()) return;
       if (!frames.length) {
         fitAllFrames(frames, notes, immediate);
         return;
@@ -1795,7 +1912,7 @@ export function DesignBoardCanvas({
       const target = board.frames.find(f => f.id === frameId);
       if (!target) return;
       setSelectedFrameId(frameId);
-      if (!el || window.innerWidth < 768) return;
+      if (!el || isMobileBoardViewport()) return;
       const stageW = el.clientWidth || el.getBoundingClientRect().width;
       const stageH = el.clientHeight || el.getBoundingClientRect().height;
       const linkedNote = notesVisibleRef.current
@@ -1830,7 +1947,7 @@ export function DesignBoardCanvas({
   focusSingleFrameRef.current = focusSingleFrame;
 
   useEffect(() => {
-    if (presentMode) return undefined;
+    if (presentMode || isMobile) return undefined;
     userMovedCameraRef.current = false;
     const currentBoard = gestureCtxRef.current.activeBoard;
     if (initialFrameCode) {
@@ -1901,7 +2018,7 @@ export function DesignBoardCanvas({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [activeBoard.id, displayedSheetId, projectId, embedMode, isFullscreen, presentMode, initialFrameCode, applyCameraDom, fitAllFrames, focusSingleFrame]);
+  }, [activeBoard.id, displayedSheetId, projectId, embedMode, isFullscreen, isMobile, presentMode, initialFrameCode, applyCameraDom, fitAllFrames, focusSingleFrame]);
 
   // 异步水合对齐守卫：仅针对从主页截断摘要（frames.length < totalFrameCount 或 0 -> N）首次水合完整帧的那一次自动重算居中镜头；正常拖拽摆位、调宽或增删画框绝不干扰镜头
   const boardSheetKey = `${activeBoard.id}:${displayedSheetId}`;
@@ -1921,7 +2038,7 @@ export function DesignBoardCanvas({
   useEffect(() => {
     if (!pendingHydrationFitRef.current.armed || isSummaryProjection) return;
     pendingHydrationFitRef.current.armed = false;
-    if (presentMode || initialFrameCode) return;
+    if (presentMode || isMobile || initialFrameCode) return;
     const currentBoard = gestureCtxRef.current.activeBoard;
     const sheetKeyForCam =
       currentBoard.viewedSheetId ?? currentBoard.sheetId ?? currentBoard.activeSheetId;
@@ -1954,7 +2071,7 @@ export function DesignBoardCanvas({
     }
     if (userMovedCameraRef.current) return;
     fitAllFrames(currentBoard.frames, currentBoard.notes, true);
-  }, [boardSheetKey, isSummaryProjection, activeBoard.frames.length, presentMode, initialFrameCode, embedMode, projectId, applyCameraDom, fitAllFrames]);
+  }, [boardSheetKey, isSummaryProjection, activeBoard.frames.length, presentMode, isMobile, initialFrameCode, embedMode, projectId, applyCameraDom, fitAllFrames]);
 
   // 120fps GPU Pan/Zoom, Canvas-First Hit Shield, Local-Draft Node Drag (single commit on mouseup), and Smooth Exponential Pinch/Wheel
   useEffect(() => {
@@ -1972,7 +2089,7 @@ export function DesignBoardCanvas({
     };
 
     const preventNativeDragOrSelect = (event: Event) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('input, textarea, [contenteditable="true"]')) return;
       event.preventDefault();
@@ -2004,7 +2121,7 @@ export function DesignBoardCanvas({
     };
 
     const onDown = (event: PointerEvent) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       if (dragStateRef.current) return;
       // On macOS, Control + Left Click opens native contextmenu without reliable pointerup.
       if (
@@ -2375,7 +2492,7 @@ export function DesignBoardCanvas({
     let safariCooldownUntil = 0;
 
     const onSafariGestureStart = (rawEvent: Event) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       const event = rawEvent as WebKitGestureEvent;
       event.preventDefault();
       stopCameraAnim();
@@ -2385,7 +2502,7 @@ export function DesignBoardCanvas({
     };
 
     const onSafariGestureChange = (rawEvent: Event) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       const event = rawEvent as WebKitGestureEvent;
       event.preventDefault();
       if (!safariPinchActive) return;
@@ -2406,7 +2523,7 @@ export function DesignBoardCanvas({
     };
 
     const onSafariGestureEnd = (rawEvent: Event) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       rawEvent.preventDefault();
       safariPinchActive = false;
       safariLastScale = 1;
@@ -2421,7 +2538,7 @@ export function DesignBoardCanvas({
     };
 
     const onWheel = (event: WheelEvent) => {
-      if (window.innerWidth < 768) return;
+      if (isMobileBoardViewport()) return;
       event.preventDefault();
       const now = performance.now();
       const isPinchOrMod = event.ctrlKey || event.metaKey;
@@ -2467,7 +2584,7 @@ export function DesignBoardCanvas({
 
     const rootEl = boardRootRef.current;
     const onRootHorizontalOverscrollGuard = (event: WheelEvent) => {
-      if (window.innerWidth < 768 || event.defaultPrevented) return;
+      if (isMobileBoardViewport() || event.defaultPrevented) return;
       if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) || Math.abs(event.deltaX) === 0) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('[role="dialog"]')) return;
@@ -4263,43 +4380,309 @@ export function DesignBoardCanvas({
     0,
     boardSheets.findIndex(s => s.id === activeSheet?.id),
   );
+  const totalBoardFrameCount = useMemo(
+    () => boardSheets.reduce((sum, s) => sum + s.frames.length, 0),
+    [boardSheets],
+  );
+
+  // Sync per-sheet seen cursor only when the active sheet canvas is actually visible
+  useEffect(() => {
+    if (!activeSheet || allArtifactsOpen) return;
+    setSheetSeenState(prev => {
+      const next = markSheetSeenInState(prev, activeSheet.id, activeSheet.updatedAt);
+      if (next !== prev) {
+        writeBoardSheetSeenState(projectId, activeBoard.id, next, actorId);
+      }
+      return next;
+    });
+  }, [projectId, activeBoard.id, activeSheet?.id, activeSheet?.updatedAt, allArtifactsOpen, actorId]);
+
+  useEffect(() => {
+    const prev = prevBoardSyncRef.current;
+    const nextRev = activeBoard.revision ?? 1;
+    if (prev.boardId === activeBoard.id && nextRev > prev.revision) {
+      const visibleActiveSheetId = allArtifactsOpen ? '' : (activeSheet?.id ?? '');
+      const notices = detectBackgroundSheetUpdates(
+        prev.sheets,
+        boardSheets,
+        visibleActiveSheetId,
+        actorId,
+      );
+      if (notices.length > 0) {
+        setAgentUpdateToast(notices[0]!);
+      }
+    }
+    prevBoardSyncRef.current = {
+      boardId: activeBoard.id,
+      revision: nextRev,
+      sheets: boardSheets,
+    };
+  }, [activeBoard.id, activeBoard.revision, boardSheets, activeSheet?.id, actorId, allArtifactsOpen]);
+
+  const triggerFramePulse = useCallback((codes: readonly string[]) => {
+    if (!codes.length) return;
+    if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+    setPulsingFrameCodes(codes.map(c => c.toLowerCase()));
+    pulseTimerRef.current = window.setTimeout(() => {
+      setPulsingFrameCodes([]);
+      pulseTimerRef.current = null;
+    }, 4200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+    };
+  }, []);
+
+  // Close sheet popover on outside click or Escape
+  useEffect(() => {
+    if (!sheetPopoverOpen) return undefined;
+    const onPointerDown = (event: MouseEvent) => {
+      const el = sheetPopoverRef.current;
+      if (el && !el.contains(event.target as Node)) {
+        setSheetPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        const target = event.target as HTMLElement | null;
+        if (target && target.closest('.db-sp-rename-row')) {
+          setRenamingSheetId(null);
+          return;
+        }
+        setSheetPopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sheetPopoverOpen]);
+
+  // Execute pending cross-sheet frame focus only after the target sheet is actually displayed
+  useEffect(() => {
+    const pending = pendingFocusTargetRef.current;
+    if (!pending || allArtifactsOpen || displayedSheetId !== pending.sheetId) return;
+    const hit = activeBoard.frames.find(
+      f =>
+        f.code.toLowerCase() === pending.frameCode.toLowerCase() ||
+        f.id === pending.frameCode,
+    );
+    if (!hit) return;
+    pendingFocusTargetRef.current = null;
+    window.requestAnimationFrame(() => {
+      focusSingleFrameRef.current(hit.id, true);
+    });
+  }, [displayedSheetId, activeBoard.frames, allArtifactsOpen]);
+
+  const sheetFreshness = useMemo(
+    () =>
+      evaluateBoardSheetsFreshness(
+        boardSheets,
+        allArtifactsOpen ? '' : (activeSheet?.id ?? ''),
+        sheetSeenState,
+        actorId,
+      ),
+    [boardSheets, activeSheet?.id, sheetSeenState, actorId, allArtifactsOpen],
+  );
+
+  const orderedPopoverSheets = useMemo(() => {
+    const list = boardSheets.map((sheet, idx) => ({
+      sheet,
+      idx,
+      displayTitle: cleanBoardSheetTitle(sheet.title, idx),
+      freshness: sheetFreshness.byId[sheet.id],
+    }));
+    if (sheetPopoverSort === 'recent') {
+      list.sort((a, b) => {
+        const aUnseen = a.freshness?.unseen ? 1 : 0;
+        const bUnseen = b.freshness?.unseen ? 1 : 0;
+        if (aUnseen !== bUnseen) return bUnseen - aUnseen;
+        return b.sheet.updatedAt.localeCompare(a.sheet.updatedAt);
+      });
+    }
+    return list;
+  }, [boardSheets, sheetFreshness.byId, sheetPopoverSort]);
+
+  const handleMarkAllSheetsRead = useCallback(() => {
+    setSheetSeenState(prev => {
+      const next = markAllSheetsSeenInState(prev, boardSheets);
+      writeBoardSheetSeenState(projectId, activeBoard.id, next, actorId);
+      return next;
+    });
+    setAgentUpdateToast(null);
+    announce('已将本草稿所有稿纸标为已读');
+  }, [boardSheets, projectId, activeBoard.id, actorId, announce]);
+
+  const commitInlineDraftTitle = useCallback(() => {
+    if (inlineTitleHandledRef.current) return;
+    inlineTitleHandledRef.current = true;
+    const clean = inlineTitleDraft.trim();
+    setInlineTitleEditing(false);
+    if (!canWrite || !clean || clean === activeBoard.title) {
+      setInlineTitleDraft(activeBoard.title);
+      return;
+    }
+    onUpdateBoard(
+      {
+        ...activeBoard,
+        title: clean,
+        updatedAt: new Date().toISOString(),
+      },
+      { immediate: true },
+    );
+    announce(`已更新草稿标题为「${clean}」`);
+    flashHud('已保存', clean);
+  }, [inlineTitleDraft, canWrite, activeBoard, onUpdateBoard, announce, flashHud]);
+
   const otherMergeableDrafts = useMemo(
     () => boards.filter(item => item.id !== activeBoard.id),
     [boards, activeBoard.id],
   );
   const isSheetsDialogOpen = panel === 'sheets' || panel === 'versions';
 
-  const handleActivateSheet = async (targetSheetId: string) => {
-    if (!targetSheetId || targetSheetId === activeSheet?.id || sheetBusy) return;
+  const handleActivateSheet = async (
+    targetSheetId: string,
+    opts?: { focusFrameCode?: string; pulseCodes?: string[] },
+  ): Promise<boolean> => {
+    if (!targetSheetId) return false;
+    const isSameSheet = targetSheetId === activeSheet?.id;
+    if (!isSameSheet && sheetBusy) {
+      return false;
+    }
+
+    const commitSeenAndPulse = (targetSheet: DesignBoardSheet | undefined) => {
+      if (!targetSheet) return;
+      setSheetSeenState(prev => {
+        const next = markSheetSeenInState(prev, targetSheet.id, targetSheet.updatedAt);
+        writeBoardSheetSeenState(projectId, activeBoard.id, next, actorId);
+        return next;
+      });
+      if (agentUpdateToast?.sheetId === targetSheet.id) {
+        setAgentUpdateToast(null);
+      }
+      const unseenCodes = collectUnseenSheetFrameCodes(
+        targetSheet,
+        sheetFreshness.byId[targetSheet.id],
+        actorId,
+      );
+      const codesToPulse = Array.from(
+        new Set([...(opts?.pulseCodes ?? []), ...unseenCodes]),
+      );
+      if (codesToPulse.length > 0) {
+        triggerFramePulse(codesToPulse);
+      }
+    };
+
+    const targetBefore = boardSheets.find(s => s.id === targetSheetId);
+
+    if (isSameSheet) {
+      setSheetPopoverOpen(false);
+      setAllArtifactsOpen(false);
+      commitSeenAndPulse(targetBefore);
+      if (opts?.focusFrameCode) {
+        const hit = activeBoard.frames.find(
+          f =>
+            f.code.toLowerCase() === opts.focusFrameCode!.toLowerCase() ||
+            f.id === opts.focusFrameCode,
+        );
+        pendingFocusTargetRef.current = null;
+        if (hit) {
+          window.requestAnimationFrame(() => focusSingleFrameRef.current(hit.id, true));
+        }
+      }
+      return true;
+    }
+
     setSheetError('');
     if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
       setSheetBusy(true);
       try {
         const updated = await onUpdateSheet(targetSheetId, { activate: true });
-        if (updated) {
-          const targetMeta = ensureBoardSheets(updated).find(s => s.id === targetSheetId);
-          announce(`已切换至纸张「${targetMeta?.title ?? targetSheetId}」`);
-          flashHud('纸张', `已切换至 ${targetMeta?.title ?? targetSheetId}`);
+        if (!updated) {
+          pendingFocusTargetRef.current = null;
+          return false;
         }
+        const targetMeta = ensureBoardSheets(updated).find(s => s.id === targetSheetId) ?? targetBefore;
+        pendingFocusTargetRef.current = opts?.focusFrameCode
+          ? { sheetId: targetSheetId, frameCode: opts.focusFrameCode }
+          : null;
+        setSheetPopoverOpen(false);
+        setAllArtifactsOpen(false);
+        commitSeenAndPulse(targetMeta);
+        announce(`已切换至纸张「${targetMeta?.title ?? targetSheetId}」`);
+        flashHud('纸张', `已切换至 ${targetMeta?.title ?? targetSheetId}`);
+        return true;
       } catch (err) {
+        pendingFocusTargetRef.current = null;
         setSheetError(err instanceof Error ? err.message : '切换纸张失败，请稍后重试');
+        return false;
       } finally {
         setSheetBusy(false);
       }
-      return;
     }
+
     if (onSelectSheetUrl && !isOfflineSandboxHost()) {
+      pendingFocusTargetRef.current = opts?.focusFrameCode
+        ? { sheetId: targetSheetId, frameCode: opts.focusFrameCode }
+        : null;
+      setSheetPopoverOpen(false);
+      setAllArtifactsOpen(false);
+      commitSeenAndPulse(targetBefore);
       onSelectSheetUrl(targetSheetId);
-      const targetMeta = boardSheets.find(s => s.id === targetSheetId);
-      announce(`已切换至纸张「${targetMeta?.title ?? targetSheetId}」`);
-      return;
+      announce(`已切换至纸张「${targetBefore?.title ?? targetSheetId}」`);
+      return true;
     }
+
     const localSwitched = activateBoardSheet(activeBoard, targetSheetId);
-    if (localSwitched) {
-      rawOnUpdateBoard(localSwitched);
-      const targetMeta = ensureBoardSheets(localSwitched).find(s => s.id === targetSheetId);
-      announce(`已切换至纸张「${targetMeta?.title ?? targetSheetId}」`);
+    if (!localSwitched) {
+      pendingFocusTargetRef.current = null;
+      return false;
     }
+    const targetMeta = ensureBoardSheets(localSwitched).find(s => s.id === targetSheetId) ?? targetBefore;
+    pendingFocusTargetRef.current = opts?.focusFrameCode
+      ? { sheetId: targetSheetId, frameCode: opts.focusFrameCode }
+      : null;
+    setSheetPopoverOpen(false);
+    setAllArtifactsOpen(false);
+    commitSeenAndPulse(targetMeta);
+    rawOnUpdateBoard(localSwitched);
+    announce(`已切换至纸张「${targetMeta?.title ?? targetSheetId}」`);
+    return true;
+  };
+
+  const handlePresentFromOverview = async (sheetId: string, frameCode: string) => {
+    if (sheetId !== activeSheet?.id) {
+      const usesReadOnlyUrlSwitch =
+        !(canWrite && onUpdateSheet && !isOfflineSandboxHost()) &&
+        Boolean(onSelectSheetUrl) &&
+        !isOfflineSandboxHost();
+      if (usesReadOnlyUrlSwitch) {
+        const targetBefore = boardSheets.find(s => s.id === sheetId);
+        if (targetBefore) {
+          setSheetSeenState(prev => {
+            const next = markSheetSeenInState(prev, targetBefore.id, targetBefore.updatedAt);
+            writeBoardSheetSeenState(projectId, activeBoard.id, next, actorId);
+            return next;
+          });
+          if (agentUpdateToast?.sheetId === targetBefore.id) {
+            setAgentUpdateToast(null);
+          }
+        }
+        setSheetPopoverOpen(false);
+        setAllArtifactsOpen(false);
+        onTogglePresent(true, frameCode, sheetId);
+        return;
+      }
+      const switched = await handleActivateSheet(sheetId);
+      if (!switched) return;
+    } else {
+      setAllArtifactsOpen(false);
+    }
+    onTogglePresent(true, frameCode);
   };
 
   const handleCreateSheet = async (fromSheetId?: string, explicitTitle?: string) => {
@@ -4421,11 +4804,14 @@ export function DesignBoardCanvas({
   const handleSaveDraftTitle = () => {
     const clean = draftTitleInput.trim();
     if (!canWrite || !clean || clean === activeBoard.title) return;
-    onUpdateBoard({
-      ...activeBoard,
-      title: clean,
-      updatedAt: new Date().toISOString(),
-    });
+    onUpdateBoard(
+      {
+        ...activeBoard,
+        title: clean,
+        updatedAt: new Date().toISOString(),
+      },
+      { immediate: true },
+    );
     announce(`已更新草稿标题为「${clean}」`);
     flashHud('已保存', clean);
   };
@@ -4628,6 +5014,265 @@ export function DesignBoardCanvas({
     }
   }, [announce, flashHud]);
 
+  const renderRichSheetPopover = () => {
+    if (!sheetPopoverOpen) return null;
+    return (
+      <section
+        className="db-sheet-popover"
+        data-testid="board-sheet-popover"
+        aria-label="稿纸切换与新旧状态管理"
+      >
+        <div className="db-sp-head">
+          <span className="db-sp-summary">{`${boardSheets.length} 张稿纸 · 共 ${totalBoardFrameCount} 屏`}</span>
+          <div className="db-sp-head-controls">
+            <div className="db-sp-sort-seg" role="group" aria-label="稿纸列表排序">
+              <button
+                type="button"
+                data-testid="sheet-popover-sort-recent"
+                className={`db-sp-sort-btn${sheetPopoverSort === 'recent' ? ' db-sp-sort-btn--on' : ''}`}
+                onClick={() => setSheetPopoverSort('recent')}
+              >
+                按最近更新
+              </button>
+              <button
+                type="button"
+                data-testid="sheet-popover-sort-order"
+                className={`db-sp-sort-btn${sheetPopoverSort === 'order' ? ' db-sp-sort-btn--on' : ''}`}
+                onClick={() => setSheetPopoverSort('order')}
+              >
+                按稿纸顺序
+              </button>
+            </div>
+            {sheetFreshness.unseenOtherCount > 0 && (
+              <button
+                type="button"
+                className="db-sp-mark-read"
+                data-testid="sheet-popover-mark-all-read"
+                onClick={handleMarkAllSheetsRead}
+              >
+                全部已读
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="db-sp-list" role="listbox" aria-label="本草稿全部稿纸">
+          {orderedPopoverSheets.map(({ sheet, displayTitle, freshness }) => {
+            const isCurrent = sheet.id === activeSheet?.id && !allArtifactsOpen;
+            const isRenaming = renamingSheetId === sheet.id;
+            const swatches = Array.from({ length: 4 }, (_, i) => {
+              const f = sheet.frames[i];
+              return f ? extractBoardFramePreviewMeta(f) : null;
+            });
+            return (
+              <div
+                key={sheet.id}
+                role="option"
+                tabIndex={isRenaming ? -1 : 0}
+                aria-selected={isCurrent}
+                data-testid={`sheet-popover-item-${sheet.id}`}
+                data-unseen={freshness?.unseen ? 'true' : undefined}
+                className={`db-sp-row${isCurrent ? ' db-sp-row--active' : ''}`}
+                onClick={() => {
+                  if (!isRenaming) void handleActivateSheet(sheet.id);
+                }}
+                onKeyDown={event => {
+                  if (isRenaming || event.target !== event.currentTarget) return;
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    void handleActivateSheet(sheet.id);
+                    return;
+                  }
+                  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    const listEl = event.currentTarget.closest('[role="listbox"]');
+                    if (!listEl) return;
+                    const options = Array.from(
+                      listEl.querySelectorAll<HTMLElement>('[role="option"][tabindex="0"]'),
+                    );
+                    const idx = options.indexOf(event.currentTarget);
+                    if (idx < 0 || options.length === 0) return;
+                    const nextIdx =
+                      event.key === 'ArrowDown'
+                        ? (idx + 1) % options.length
+                        : (idx - 1 + options.length) % options.length;
+                    options[nextIdx]?.focus();
+                  }
+                }}
+              >
+                <span className="db-sp-dot-slot" aria-hidden="true">
+                  {freshness?.unseen && <i className="db-dot-orange" />}
+                </span>
+                <span className="db-sp-thumb" aria-hidden="true">
+                  {swatches.map((sw, swIdx) => (
+                    <i
+                      key={swIdx}
+                      style={
+                        sw
+                          ? { background: sw.dark ? '#1f2430' : sw.accent, opacity: sw.dark ? 0.85 : 0.28 }
+                          : undefined
+                      }
+                    />
+                  ))}
+                </span>
+                <div className="db-sp-main">
+                  {isRenaming ? (
+                    <div
+                      className="db-sp-rename-row"
+                      onClick={event => event.stopPropagation()}
+                    >
+                      <input
+                        type="text"
+                        className="db-sp-rename-input"
+                        data-testid={`sheet-popover-rename-input-${sheet.id}`}
+                        value={renameSheetDraft}
+                        autoFocus
+                        onChange={event => setRenameSheetDraft(event.target.value)}
+                        onKeyDown={event => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            void handleRenameSheet(sheet.id);
+                          }
+                          if (event.key === 'Escape') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setRenamingSheetId(null);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="db-sp-micro-btn"
+                        disabled={sheetBusy}
+                        onClick={() => void handleRenameSheet(sheet.id)}
+                      >
+                        <Check size={13} />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="db-sp-name-line">
+                        <span className="db-sp-name">{displayTitle}</span>
+                        {freshness?.isNewest && <span className="db-pill-new">最新</span>}
+                        {freshness?.unseen && freshness.byAgent && (
+                          <span className="db-pill-agent">Agent 刚改</span>
+                        )}
+                        {sheet.winnerFrameId && <span className="db-pill-muted">已定版</span>}
+                      </div>
+                      <div
+                        className={`db-sp-sub${freshness?.unseen ? ' db-sp-sub--fresh' : ''}`}
+                      >
+                        {sheet.lastChangeSummary || `${sheet.frames.length} 屏 · ${sheet.deviceHint}`}
+                      </div>
+                    </>
+                  )}
+                </div>
+                <div className="db-sp-right">
+                  <span
+                    className={`db-sp-time${freshness?.freshLevel === 'hot' ? ' db-sp-time--fresh' : ''}`}
+                  >
+                    {freshness?.relativeTime ?? ''}
+                  </span>
+                  <span className="db-sp-count">{`${sheet.frames.length} 屏`}</span>
+                </div>
+                {canWrite && !isRenaming && (
+                  <div
+                    className="db-sp-row-actions"
+                    onClick={event => event.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      className="db-sp-micro-btn"
+                      title="重命名此稿纸"
+                      aria-label={`重命名 ${displayTitle}`}
+                      onClick={() => {
+                        setRenamingSheetId(sheet.id);
+                        setRenameSheetDraft(displayTitle);
+                      }}
+                    >
+                      <Edit3 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="db-sp-micro-btn"
+                      title="复制一份新稿纸"
+                      aria-label={`复制 ${displayTitle}`}
+                      disabled={sheetBusy}
+                      onClick={() => {
+                        setSheetPopoverOpen(false);
+                        void handleCreateSheet(sheet.id, `${displayTitle} 副本`);
+                      }}
+                    >
+                      <Copy size={13} />
+                    </button>
+                    {boardSheets.length > 1 && (
+                      <button
+                        type="button"
+                        className="db-sp-micro-btn db-sp-micro-btn--danger"
+                        title="删除此稿纸"
+                        aria-label={`删除 ${displayTitle}`}
+                        disabled={sheetBusy}
+                        onClick={() => void handleDeleteSheetById(sheet.id)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <footer className="db-sp-foot">
+          <div className="db-sp-foot-left">
+            {canWrite && (
+              <button
+                type="button"
+                className="db-sp-foot-btn"
+                data-testid="board-quick-add-sheet-btn"
+                disabled={sheetBusy}
+                onClick={() => {
+                  setSheetPopoverOpen(false);
+                  void handleCreateSheet();
+                }}
+              >
+                <Plus size={14} />
+                <span>新建空白稿纸</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="db-sp-foot-btn"
+              data-testid="board-open-sheets-btn"
+              onClick={() => {
+                setSheetPopoverOpen(false);
+                onOpenPanel('sheets');
+              }}
+            >
+              <Layers size={14} />
+              <span>管理与归并</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            className="db-sp-foot-btn db-sp-foot-btn--accent"
+            data-testid="sheet-popover-open-all-btn"
+            onClick={() => {
+              setSheetPopoverOpen(false);
+              setAllArtifactsOpen(true);
+            }}
+          >
+            <span>{`全部稿件 ${totalBoardFrameCount}`}</span>
+          </button>
+        </footer>
+      </section>
+    );
+  };
+
+  void onSelectBoard;
+
   const boardSectionNode = (
     <section
       ref={boardRootRef}
@@ -4657,98 +5302,163 @@ export function DesignBoardCanvas({
 
       {/* Mobile-only compact header (< 768px) */}
       {isMobile && embedMode && (
-        <header className="db-mobile-flow-bar">
-          <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
-          <strong className="truncate">{activeBoard.id} · {activeBoard.title}</strong>
-          <button
-            type="button"
-            className="db-dock-btn db-dock-btn--outline"
-            data-testid="embed-open-present-btn"
-            onClick={() => onTogglePresent(true, selectedFrame?.code)}
-          >
-            <Play size={13} />
-            演示
-          </button>
+        <header className="db-mobile-flow-bar db-mobile-flow-bar--embed" data-testid="board-mobile-topbar">
+          <div className="db-mobile-flow-row db-mobile-flow-row--primary">
+            <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
+            <strong className="db-mobile-embed-title truncate">{activeBoard.id} · {activeBoard.title}</strong>
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl"
+              data-testid="embed-open-present-btn"
+              onClick={() => onTogglePresent(true, selectedFrame?.code)}
+            >
+              <Play size={15} />
+              <span>演示</span>
+            </button>
+          </div>
+          {boardSheets.length > 1 && (
+            <div className="db-mobile-flow-row db-mobile-flow-row--secondary">
+              <span
+                className="db-board-select-wrap db-sheet-select-wrap db-mobile-select-fill"
+                title={`切换页面（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`}
+              >
+                <span className="db-board-select-display" aria-hidden="true">
+                  <Layers size={14} className="shrink-0" />
+                  <span className="db-board-select-title">
+                    {cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
+                  </span>
+                  <small className="db-sheet-index-hint">{activeSheetIndex + 1}/{boardSheets.length}</small>
+                  <ChevronDown size={13} className="db-board-select-arrow" />
+                </span>
+                <select
+                  aria-label="切换纸张"
+                  data-testid="embed-sheet-switcher"
+                  className="db-board-select"
+                  value={activeSheet?.id ?? ''}
+                  onChange={event => void handleActivateSheet(event.target.value)}
+                >
+                  {boardSheets.map((sheet, idx) => (
+                    <option key={sheet.id} value={sheet.id}>
+                      {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{boardSheets.length} · {sheet.frames.length} 屏）
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </div>
+          )}
         </header>
       )}
       {isMobile && !embedMode && (
-        <header className="db-mobile-flow-bar">
-          {onBackToLibrary && (
+        <header className="db-mobile-flow-bar" data-testid="board-mobile-topbar">
+          <div className="db-mobile-flow-row db-mobile-flow-row--primary">
+            {onBackToLibrary && (
+              <button
+                type="button"
+                className="db-topbar-back db-mobile-fill-ctrl"
+                data-testid="board-back-library-btn"
+                onClick={onBackToLibrary}
+              >
+                <ChevronLeft size={16} />
+                <span>返回</span>
+              </button>
+            )}
+            <div
+              className="db-static-draft-title db-static-draft-title--mobile"
+              data-testid="board-static-title"
+              title={`${activeBoard.id} · ${activeBoard.title}`}
+            >
+              <span className="db-static-draft-name">{activeBoard.title}</span>
+            </div>
             <button
               type="button"
-              className="db-topbar-back"
-              data-testid="board-back-library-btn"
-              onClick={onBackToLibrary}
+              className={`db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl${allArtifactsOpen ? ' db-dock-btn--active-pill' : ''}`}
+              data-testid="board-all-artifacts-btn"
+              aria-pressed={allArtifactsOpen}
+              onClick={() => {
+                setSheetPopoverOpen(false);
+                setAllArtifactsOpen(v => !v);
+              }}
             >
-              <ChevronLeft size={16} />
-              返回
+              <LayoutGrid size={15} />
+              <span>{`全部 ${totalBoardFrameCount}`}</span>
             </button>
-          )}
-          <span className="db-board-select-wrap">
-            <span className="db-board-select-display" aria-hidden="true">
-              <code className="db-board-select-id">{activeBoard.id}</code>
-              <span className="db-board-select-sep">·</span>
-              <span className="db-board-select-title">{activeBoard.title}</span>
-              <ChevronDown size={14} className="db-board-select-arrow" />
-            </span>
-            <select
-              aria-label="切换草稿"
-              data-testid="board-switcher"
-              className="db-board-select"
-              value={activeBoard.id}
-              onChange={event => onSelectBoard(event.target.value)}
-            >
-              {boards.map(item => (
-                <option key={item.id} value={item.id}>
-                  {item.id} · {item.title}
-                </option>
-              ))}
-            </select>
-          </span>
-          {boardSheets.length > 1 && (
-            <select
-              aria-label="切换纸张"
-              data-testid="board-mobile-sheet-switcher"
-              className="ep-select"
-              value={activeSheet?.id ?? ''}
-              onChange={event => void handleActivateSheet(event.target.value)}
-            >
-              {boardSheets.map((sheet, idx) => (
-                <option key={sheet.id} value={sheet.id}>
-                  {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{boardSheets.length}）
-                </option>
-              ))}
-            </select>
-          )}
-          {canWrite && (
-            <button
-              type="button"
-              className="db-dock-btn db-dock-btn--outline"
-              data-testid="board-import-html-btn"
-              onClick={handleImportClick}
-            >
-              <Upload size={16} />
-              导入
-            </button>
-          )}
-          <button
-            type="button"
-            className="db-dock-btn db-dock-btn--outline"
-            data-testid="board-open-present-btn"
-            onClick={() => onTogglePresent(true, selectedFrame?.code)}
-          >
-            <Play size={16} />
-            演示
-          </button>
-          <button
-            type="button"
-            className="db-dock-btn db-dock-btn--primary"
-            data-testid="board-open-export-btn"
-            onClick={() => onOpenPanel('export')}
-          >
-            <Download size={16} />
-            导出
-          </button>
+          </div>
+
+          <div className="db-mobile-flow-row db-mobile-flow-row--secondary">
+            <div className="db-sheet-popover-anchor db-sheet-popover-anchor--mobile" ref={isMobile ? sheetPopoverRef : undefined}>
+              <button
+                type="button"
+                className="db-sheet-trigger db-mobile-select-fill"
+                data-testid="board-sheet-switcher"
+                aria-expanded={allArtifactsOpen ? undefined : sheetPopoverOpen}
+                aria-haspopup={allArtifactsOpen ? undefined : 'listbox'}
+                onClick={() => {
+                  if (allArtifactsOpen) {
+                    setAllArtifactsOpen(false);
+                    setSheetPopoverOpen(false);
+                    return;
+                  }
+                  setSheetPopoverOpen(v => !v);
+                }}
+                title={
+                  allArtifactsOpen
+                    ? `返回当前稿纸画布：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}`
+                    : `切换或管理稿纸（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`
+                }
+              >
+                <Layers size={14} className="shrink-0" />
+                <span className="db-sheet-trigger-title">
+                  {allArtifactsOpen
+                    ? '返回当前稿纸'
+                    : cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
+                </span>
+                <small className="db-sheet-index-hint">{`${activeSheetIndex + 1}/${boardSheets.length}`}</small>
+                {sheetFreshness.unseenOtherCount > 0 && (
+                  <span
+                    className="db-sheet-unread-dot-only"
+                    data-testid="board-sheet-unread-badge"
+                    title={`${sheetFreshness.unseenOtherCount} 页有新更新`}
+                  >
+                    <i className="db-dot-orange" />
+                  </span>
+                )}
+                {!allArtifactsOpen && <ChevronDown size={13} className="db-board-select-arrow" />}
+              </button>
+              {!allArtifactsOpen && renderRichSheetPopover()}
+            </div>
+
+            <div className="db-mobile-flow-actions" role="toolbar" aria-label="窄屏草稿操作">
+              {canWrite && (
+                <button
+                  type="button"
+                  className="db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl"
+                  data-testid="board-import-html-btn"
+                  onClick={handleImportClick}
+                >
+                  <Upload size={15} />
+                  <span>导入</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl"
+                data-testid="board-open-present-btn"
+                onClick={() => onTogglePresent(true, selectedFrame?.code)}
+              >
+                <Play size={15} />
+                <span>演示</span>
+              </button>
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--primary"
+                data-testid="board-open-export-btn"
+                onClick={() => onOpenPanel('export')}
+              >
+                <Download size={15} />
+                <span>导出</span>
+              </button>
+            </div>
+          </div>
         </header>
       )}
 
@@ -4801,12 +5511,12 @@ export function DesignBoardCanvas({
 
       {!isMobile && !embedMode && (
         <header className="db-canvas-topbar db-canvas-topbar--studio" data-testid="board-canvas-topbar">
-          <div className="db-canvas-topbar-group" role="navigation" aria-label="草稿与纸张导航">
+          <div className="db-canvas-topbar-group db-canvas-topbar-group--lead" role="navigation" aria-label="草稿与纸张导航">
             <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
             {onBackToLibrary && (
               <button
                 type="button"
-                className="db-topbar-back"
+                className="db-topbar-back db-mobile-fill-ctrl"
                 data-testid="board-back-library-btn"
                 onClick={onBackToLibrary}
                 title="返回《设计》主页（亦支持鼠标侧键返回）"
@@ -4816,103 +5526,114 @@ export function DesignBoardCanvas({
               </button>
             )}
 
-            <span className="db-board-select-wrap" title={`${activeBoard.id} · ${activeBoard.title}`}>
-              <span className="db-board-select-display" aria-hidden="true">
-                <code className="db-board-select-id">{activeBoard.id}</code>
-                <span className="db-board-select-sep">·</span>
-                <span className="db-board-select-title">{activeBoard.title}</span>
-                <ChevronDown size={14} className="db-board-select-arrow" />
-              </span>
-              <select
-                aria-label="切换草稿"
-                data-testid="board-switcher"
-                className="db-board-select"
-                value={activeBoard.id}
-                onChange={event => onSelectBoard(event.target.value)}
+            {inlineTitleEditing && canWrite ? (
+              <input
+                type="text"
+                className="db-static-title-input"
+                data-testid="board-static-title-input"
+                value={inlineTitleDraft}
+                autoFocus
+                maxLength={180}
+                onChange={event => setInlineTitleDraft(event.target.value)}
+                onCompositionStart={() => {
+                  inlineTitleComposingRef.current = true;
+                }}
+                onCompositionEnd={() => {
+                  inlineTitleComposingRef.current = false;
+                }}
+                onBlur={commitInlineDraftTitle}
+                onKeyDown={event => {
+                  if (inlineTitleComposingRef.current) return;
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    commitInlineDraftTitle();
+                  }
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    inlineTitleHandledRef.current = true;
+                    setInlineTitleDraft(activeBoard.title);
+                    setInlineTitleEditing(false);
+                  }
+                }}
+              />
+            ) : (
+              <div
+                className="db-static-draft-title"
+                data-testid="board-static-title"
+                title={
+                  canWrite
+                    ? `${activeBoard.title}（${activeBoard.id} · 双击原地改名）`
+                    : `${activeBoard.title}（${activeBoard.id}）`
+                }
+                onDoubleClick={() => {
+                  if (!canWrite) return;
+                  inlineTitleHandledRef.current = false;
+                  setInlineTitleDraft(activeBoard.title);
+                  setInlineTitleEditing(true);
+                }}
               >
-                {boards.map(item => (
-                  <option key={item.id} value={item.id}>
-                    {item.id} · {item.title}
-                  </option>
-                ))}
-              </select>
-            </span>
-
-            {boardSheets.length > 1 && (
-              <span
-                className="db-board-select-wrap db-sheet-select-wrap"
-                title={`切换当前草稿内的页面（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`}
-              >
-                <span className="db-board-select-display" aria-hidden="true">
-                  <Layers size={14} className="shrink-0" />
-                  <span className="db-board-select-title">
-                    {cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
-                  </span>
-                  <small className="db-sheet-index-hint">{activeSheetIndex + 1}/{boardSheets.length}</small>
-                  <ChevronDown size={13} className="db-board-select-arrow" />
-                </span>
-                <select
-                  aria-label="切换纸张"
-                  data-testid="board-sheet-switcher"
-                  className="db-board-select"
-                  value={activeSheet?.id ?? ''}
-                  onChange={event => void handleActivateSheet(event.target.value)}
-                >
-                  {boardSheets.map((sheet, idx) => (
-                    <option key={sheet.id} value={sheet.id}>
-                      {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{boardSheets.length} · {sheet.frames.length} 屏）
-                    </option>
-                  ))}
-                </select>
-              </span>
+                <span className="db-static-draft-name">{activeBoard.title}</span>
+                <code className="db-static-draft-id">{activeBoard.id}</code>
+              </div>
             )}
+
+            <div className="db-sheet-popover-anchor" ref={!isMobile ? sheetPopoverRef : undefined}>
+              <button
+                type="button"
+                className={`db-sheet-trigger${!allArtifactsOpen ? ' db-sheet-trigger--active' : ''}`}
+                data-testid="board-sheet-switcher"
+                aria-expanded={allArtifactsOpen ? undefined : sheetPopoverOpen}
+                aria-haspopup={allArtifactsOpen ? undefined : 'listbox'}
+                onClick={() => {
+                  if (allArtifactsOpen) {
+                    setAllArtifactsOpen(false);
+                    setSheetPopoverOpen(false);
+                    return;
+                  }
+                  setSheetPopoverOpen(v => !v);
+                }}
+                title={
+                  allArtifactsOpen
+                    ? `返回当前稿纸画布：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}`
+                    : `切换稿纸、查看新旧与 Agent 改动或管理纸张（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`
+                }
+              >
+                <Layers size={15} className="shrink-0" />
+                <span className="db-sheet-trigger-title">
+                  {allArtifactsOpen
+                    ? '返回当前稿纸'
+                    : cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
+                </span>
+                <small className="db-sheet-index-hint">{`${activeSheetIndex + 1}/${boardSheets.length}`}</small>
+                {sheetFreshness.unseenOtherCount > 0 && (
+                  <span
+                    className="db-sheet-unread-pill"
+                    data-testid="board-sheet-unread-badge"
+                  >
+                    <i className="db-dot-orange" aria-hidden="true" />
+                    <span>{`${sheetFreshness.unseenOtherCount} 页有更新`}</span>
+                  </span>
+                )}
+                {!allArtifactsOpen && <ChevronDown size={14} className="db-board-select-arrow" />}
+              </button>
+              {!allArtifactsOpen && renderRichSheetPopover()}
+            </div>
 
             <button
               type="button"
-              className="db-dock-btn db-dock-btn--outline"
-              data-testid="board-open-sheets-btn"
-              onClick={() => onOpenPanel('sheets')}
-              title="管理草稿内的页面（新增、改名、复制、删除）或将重复草稿归并为新页面"
+              className={`db-dock-btn db-dock-btn--outline db-mobile-fill-ctrl db-all-trigger-btn${allArtifactsOpen ? ' db-dock-btn--active-pill' : ''}`}
+              data-testid="board-all-artifacts-btn"
+              aria-pressed={allArtifactsOpen}
+              onClick={() => {
+                setSheetPopoverOpen(false);
+                setAllArtifactsOpen(v => !v);
+              }}
+              title="查看本草稿全部稿件（覆盖全部稿纸画面、便签评审与关联正式稿）"
             >
-              <Layers size={16} />
-              <span>
-                {boardSheets.length > 1
-                  ? `管理 (${boardSheets.length})`
-                  : cleanBoardSheetTitle(activeSheet?.title, 0)}
-              </span>
+              <LayoutGrid size={15} />
+              <span>全部稿件</span>
+              <small className="db-sheet-index-hint">{totalBoardFrameCount}</small>
             </button>
-
-            {canWrite && (
-              <button
-                type="button"
-                className="db-dock-btn db-dock-btn--icon db-dock-btn--outline"
-                data-testid="board-quick-add-sheet-btn"
-                aria-label="新增纸张"
-                disabled={sheetBusy}
-                onClick={() => void handleCreateSheet()}
-                title="在此草稿内新增一张空白纸张（同一对话演进方案直接加纸张，无需新建重复草稿）"
-              >
-                <Plus size={17} />
-              </button>
-            )}
-
-            {activeBoard.referencedByDesignId && (
-              <button
-                type="button"
-                data-testid="board-referenced-by-chip"
-                className="db-topbar-ref"
-                onClick={() => onOpenDesign(activeBoard.referencedByDesignId!)}
-                title={`已被正式设计稿 ${activeBoard.referencedByDesignId} 引用`}
-              >
-                <Link2 size={14} />
-                <span>{activeBoard.referencedByDesignId}</span>
-              </button>
-            )}
-            {activeBoard.promotedDesignKey && !activeBoard.referencedByDesignId && (
-              <span data-testid="board-promoted-brief-chip" className="db-topbar-ref">
-                已转需求 {activeBoard.promotedDesignKey}
-              </span>
-            )}
           </div>
 
           <div className="db-canvas-topbar-group" role="toolbar" aria-label="草稿排布与操作">
@@ -4930,59 +5651,61 @@ export function DesignBoardCanvas({
                     : '已保存'}
               </span>
             )}
-            <div className="db-studio-seg" role="group" aria-label="画面排布预设">
-              <button
-                type="button"
-                className="db-dock-btn db-dock-btn--preset"
-                data-testid="layout-preset-compare-2"
-                aria-label="2×2 双列对比排布"
-                aria-pressed={!hasManualPins && layoutMode === 'compare-2'}
-                title="2×2 双列对比排布（固定 2 列，适合前后对照或双方案并排审阅）"
-                onClick={() => applyPresetLayout('compare-2')}
-              >
-                <Grid2X2 size={15} />
-                <span>2×2</span>
-              </button>
-              <button
-                type="button"
-                className="db-dock-btn db-dock-btn--preset"
-                data-testid="layout-preset-grid-4"
-                aria-label="4×4 四列矩阵排布"
-                aria-pressed={!hasManualPins && layoutMode === 'grid-4'}
-                title="4×4 四列矩阵排布（固定 4 列，适合 8–16+ 屏完整业务流全览）"
-                onClick={() => applyPresetLayout('grid-4')}
-              >
-                <LayoutGrid size={15} />
-                <span>4×4</span>
-              </button>
-              <button
-                type="button"
-                className="db-dock-btn db-dock-btn--preset"
-                data-testid="layout-preset-grid"
-                aria-label="适屏智能排布"
-                aria-pressed={
-                  !hasManualPins &&
-                  (layoutMode === 'autofit' || layoutMode === 'grid' || layoutMode === 'freeform')
-                }
-                title="适屏智能排布（按当前屏幕比例与画框尺寸自动求解最优列数铺满）"
-                onClick={() => applyPresetLayout('autofit')}
-              >
-                <Maximize2 size={15} />
-                <span>适屏</span>
-              </button>
-              <button
-                type="button"
-                className="db-dock-btn db-dock-btn--preset"
-                data-testid="layout-preset-row"
-                aria-label="单行流程排布"
-                aria-pressed={!hasManualPins && layoutMode === 'row'}
-                title="单行横向流程排布（适合 2–5 步连续交互流）"
-                onClick={() => applyPresetLayout('row')}
-              >
-                <Rows3 size={15} />
-                <span>单行</span>
-              </button>
-            </div>
+            {!allArtifactsOpen && (
+              <div className="db-studio-seg" role="group" aria-label="画面排布预设">
+                <button
+                  type="button"
+                  className="db-dock-btn db-dock-btn--preset"
+                  data-testid="layout-preset-compare-2"
+                  aria-label="2×2 双列对比排布"
+                  aria-pressed={!hasManualPins && layoutMode === 'compare-2'}
+                  title="2×2 双列对比排布（固定 2 列，适合前后对照或双方案并排审阅）"
+                  onClick={() => applyPresetLayout('compare-2')}
+                >
+                  <Grid2X2 size={15} />
+                  <span>2×2</span>
+                </button>
+                <button
+                  type="button"
+                  className="db-dock-btn db-dock-btn--preset"
+                  data-testid="layout-preset-grid-4"
+                  aria-label="4×4 四列矩阵排布"
+                  aria-pressed={!hasManualPins && layoutMode === 'grid-4'}
+                  title="4×4 四列矩阵排布（固定 4 列，适合 8–16+ 屏完整业务流全览）"
+                  onClick={() => applyPresetLayout('grid-4')}
+                >
+                  <LayoutGrid size={15} />
+                  <span>4×4</span>
+                </button>
+                <button
+                  type="button"
+                  className="db-dock-btn db-dock-btn--preset"
+                  data-testid="layout-preset-grid"
+                  aria-label="适屏智能排布"
+                  aria-pressed={
+                    !hasManualPins &&
+                    (layoutMode === 'autofit' || layoutMode === 'grid' || layoutMode === 'freeform')
+                  }
+                  title="适屏智能排布（按当前屏幕比例与画框尺寸自动求解最优列数铺满）"
+                  onClick={() => applyPresetLayout('autofit')}
+                >
+                  <Maximize2 size={15} />
+                  <span>适屏</span>
+                </button>
+                <button
+                  type="button"
+                  className="db-dock-btn db-dock-btn--preset"
+                  data-testid="layout-preset-row"
+                  aria-label="单行流程排布"
+                  aria-pressed={!hasManualPins && layoutMode === 'row'}
+                  title="单行横向流程排布（适合 2–5 步连续交互流）"
+                  onClick={() => applyPresetLayout('row')}
+                >
+                  <Rows3 size={15} />
+                  <span>单行</span>
+                </button>
+              </div>
+            )}
 
             {!canWrite && onForkBoard && (
               <button
@@ -5057,10 +5780,32 @@ export function DesignBoardCanvas({
         </header>
       )}
 
-      {/* Borderless 2D Pannable Studio Canvas (Zoom-LOD Dot Grid: tranquil gallery at <=88%, alignment dots on zoom-in) */}
+      {/* All-Artifacts Draft Overview (all sheets, notes, decisions, linked formal designs & shares) */}
+      {!embedMode && allArtifactsOpen && (
+        <BoardAllArtifactsView
+          board={activeBoard}
+          sheets={boardSheets}
+          activeSheetId={activeSheet?.id ?? ''}
+          currentActorId={actorId}
+          freshnessById={sheetFreshness.byId}
+          linkedDesigns={linkedDesigns}
+          linkedRequirement={linkedRequirement}
+          onOpenSheet={(sheetId, focusCode) =>
+            void handleActivateSheet(sheetId, focusCode ? { focusFrameCode: focusCode } : undefined)
+          }
+          onPresentFrame={(sheetId, frameCode) => void handlePresentFromOverview(sheetId, frameCode)}
+          onOpenDesign={onOpenDesign}
+          onOpenBrief={onOpenBrief}
+          onOpenSharePanel={() => onOpenPanel('share')}
+          onCloseOverview={() => setAllArtifactsOpen(false)}
+        />
+      )}
+
+      {/* Borderless 2D Pannable Studio Canvas (kept mounted via hidden when viewing All-Artifacts Overview so iframe state survives) */}
       <div
         ref={stageRef}
         className="db-canvas-stage"
+        hidden={allArtifactsOpen}
         data-pannable={isMobile ? undefined : 'true'}
         data-hand={toolMode === 'hand' || spaceHeld || undefined}
         data-panning={panning || undefined}
@@ -5565,6 +6310,34 @@ export function DesignBoardCanvas({
             const frameTweaks = tweaksByFrame[frame.id] ?? [];
             const maxHs = computeFrameMaxHeaderScale(frame.width);
             const maxHbs = frame.width >= 720 ? 3.45 : 2.25;
+            const frameW = Math.max(1, frame.width);
+            const frameH = Math.max(1, frame.height);
+            const rawMobileScale = isMobile
+              ? Math.min(1, Math.max(0.05, mobileStageWidth / frameW))
+              : 1;
+            const mobileNeedsScroll = isMobile && Math.round(frameH * rawMobileScale) > 880;
+            const scrollbarGutter = mobileNeedsScroll ? 16 : 0;
+            const mobileAvailW = Math.max(160, mobileStageWidth - scrollbarGutter);
+            const mobileScale = isMobile
+              ? Math.min(1, Math.max(0.05, mobileAvailW / frameW))
+              : 1;
+            const mobileScaledW = isMobile
+              ? Math.max(1, Math.min(mobileAvailW, Math.round(frameW * mobileScale)))
+              : frameW;
+            const mobileViewportW = isMobile
+              ? Math.min(mobileStageWidth, mobileScaledW + scrollbarGutter)
+              : frameW;
+            const mobileScaledH = isMobile ? Math.max(1, Math.round(frameH * mobileScale)) : frameH;
+            const mobileViewportH = mobileNeedsScroll ? 820 : mobileScaledH;
+            const mobileIsScaled = isMobile && mobileScale < 0.999;
+            const isFrameViewportInteractive = mobileNeedsScroll ? false : isThisFrameInteractive;
+            const frameRadius = isMobile
+              ? frameW <= 440 && frameH >= 620
+                ? '1.375rem'
+                : '0.75rem'
+              : frameW <= 440 && frameH >= 620
+                ? '1.75rem'
+                : '1.125rem';
 
             return (
               <article
@@ -5579,6 +6352,9 @@ export function DesignBoardCanvas({
                 data-tweaking={tweakFrameId === frame.id ? 'true' : undefined}
                 data-multi-selected={multiSelectedIds.includes(frame.id) ? 'true' : undefined}
                 data-winner={isWinner ? 'true' : undefined}
+                data-just-updated={
+                  pulsingFrameCodes.includes(frame.code.toLowerCase()) ? 'true' : undefined
+                }
                 style={{
                   left: `${frame.x}px`,
                   top: `${frame.y}px`,
@@ -5591,8 +6367,10 @@ export function DesignBoardCanvas({
                 <header
                   className="db-frame-handle"
                   data-frame-drag={frame.id}
-                  onDoubleClick={() => focusSingleFrame(frame.id)}
-                  title="按住顶栏拖拽摆位，双击居中聚焦"
+                  onDoubleClick={() =>
+                    isMobile ? onTogglePresent(true, frame.code) : focusSingleFrame(frame.id)
+                  }
+                  title={isMobile ? '双击全屏查看该画面' : '按住顶栏拖拽摆位，双击居中聚焦'}
                 >
                   <div className="dw-row min-w-0 gap-1.5">
                     <span className="db-frame-dot" aria-hidden="true" />
@@ -5610,95 +6388,137 @@ export function DesignBoardCanvas({
                     )}
                   </div>
                   <div className="dw-row db-frame-handle-actions flex-none gap-1">
-                    {!embedMode && canWrite ? (
-                      <button
-                        type="button"
-                        data-testid={`frame-viewport-btn-${frame.code}`}
-                        className="db-frame-mini-btn"
-                        onClick={() => cycleViewportWidth(frame)}
-                        title="切换标准响应式视口断点宽度"
-                      >
-                        {frame.width}×{frame.height}
-                      </button>
+                    {isMobile ? (
+                      <>
+                        <span className="db-frame-mobile-dims" aria-label={`原始尺寸 ${frameW}×${frameH}`}>
+                          {frameW}×{frameH}
+                        </span>
+                        <button
+                          type="button"
+                          data-testid={`frame-present-btn-${frame.code}`}
+                          className="db-frame-mini-btn"
+                          onClick={() => onTogglePresent(true, frame.code)}
+                          title="全屏演示查看该画面"
+                        >
+                          全屏
+                        </button>
+                      </>
                     ) : (
-                      <code>
-                        {frame.width}×{frame.height}
-                      </code>
-                    )}
-                    {!isMobile && (
-                      <button
-                        type="button"
-                        data-testid={`frame-tweak-btn-${frame.code}`}
-                        className="db-frame-mini-btn"
-                        data-active={tweakFrameId === frame.id ? 'true' : undefined}
-                        onClick={() =>
-                          toggleFrameTweakMode(tweakFrameId === frame.id ? null : frame.id)
-                        }
-                        title="点选画面内任意元素进行 200% 精修微调并生成智能体补丁"
-                      >
-                        {tweakFrameId === frame.id ? '退出微调' : '微调'}
-                      </button>
-                    )}
-                    {!isMobile && (
-                      <button
-                        type="button"
-                        data-testid={`frame-interact-btn-${frame.code}`}
-                        className="db-frame-mini-btn"
-                        data-active={
-                          interactiveFrameId === frame.id && tweakFrameId !== frame.id
-                            ? 'true'
-                            : undefined
-                        }
-                        onClick={() => {
-                          if (interactiveFrameId === frame.id && tweakFrameId !== frame.id) {
-                            exitInteractiveAndTweak();
-                          } else {
-                            clearTweakSession(false);
-                            setSelectedFrameId(frame.id);
-                            setInteractiveFrameId(frame.id);
-                            announce(
-                              `已开启「${frame.code}」帧内交互模式，可直接点击画面内部按钮（按 Esc 返回画布平移）`,
-                            );
+                      <>
+                        {!embedMode && canWrite ? (
+                          <button
+                            type="button"
+                            data-testid={`frame-viewport-btn-${frame.code}`}
+                            className="db-frame-mini-btn"
+                            onClick={() => cycleViewportWidth(frame)}
+                            title="切换标准响应式视口断点宽度"
+                          >
+                            {frame.width}×{frame.height}
+                          </button>
+                        ) : (
+                          <code>
+                            {frame.width}×{frame.height}
+                          </code>
+                        )}
+                        <button
+                          type="button"
+                          data-testid={`frame-tweak-btn-${frame.code}`}
+                          className="db-frame-mini-btn"
+                          data-active={tweakFrameId === frame.id ? 'true' : undefined}
+                          onClick={() =>
+                            toggleFrameTweakMode(tweakFrameId === frame.id ? null : frame.id)
                           }
-                        }}
-                        title="开启或退出画面内部 DOM 交互（亦可直接双击画面）"
-                      >
-                        {interactiveFrameId === frame.id && tweakFrameId !== frame.id
-                          ? '退出交互'
-                          : '交互'}
-                      </button>
+                          title="点选画面内任意元素进行 200% 精修微调并生成智能体补丁"
+                        >
+                          {tweakFrameId === frame.id ? '退出微调' : '微调'}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`frame-interact-btn-${frame.code}`}
+                          className="db-frame-mini-btn"
+                          data-active={
+                            interactiveFrameId === frame.id && tweakFrameId !== frame.id
+                              ? 'true'
+                              : undefined
+                          }
+                          onClick={() => {
+                            if (interactiveFrameId === frame.id && tweakFrameId !== frame.id) {
+                              exitInteractiveAndTweak();
+                            } else {
+                              clearTweakSession(false);
+                              setSelectedFrameId(frame.id);
+                              setInteractiveFrameId(frame.id);
+                              announce(
+                                `已开启「${frame.code}」帧内交互模式，可直接点击画面内部按钮（按 Esc 返回画布平移）`,
+                              );
+                            }
+                          }}
+                          title="开启或退出画面内部 DOM 交互（亦可直接双击画面）"
+                        >
+                          {interactiveFrameId === frame.id && tweakFrameId !== frame.id
+                            ? '退出交互'
+                            : '交互'}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`frame-link-btn-${frame.code}`}
+                          className="db-frame-mini-btn"
+                          onClick={() => copyFrameDeepLink(frame)}
+                          title="复制该画框直达深链 (Ctrl+L)"
+                        >
+                          深链
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`frame-focus-btn-${frame.code}`}
+                          className="db-frame-mini-btn"
+                          onClick={() => focusSingleFrame(frame.id)}
+                          title="居中聚焦该画框 (Shift+2)"
+                        >
+                          聚焦
+                        </button>
+                      </>
                     )}
-                    <button
-                      type="button"
-                      data-testid={`frame-link-btn-${frame.code}`}
-                      className="db-frame-mini-btn"
-                      onClick={() => copyFrameDeepLink(frame)}
-                      title="复制该画框直达深链 (Ctrl+L)"
-                    >
-                      深链
-                    </button>
-                    <button
-                      type="button"
-                      data-testid={`frame-focus-btn-${frame.code}`}
-                      className="db-frame-mini-btn"
-                      onClick={() => focusSingleFrame(frame.id)}
-                      title="居中聚焦该画框 (Shift+2)"
-                    >
-                      聚焦
-                    </button>
                   </div>
                 </header>
 
                 <div
-                  className="db-frame-viewport"
+                  className={`db-frame-viewport${isMobile ? ' db-frame-viewport--mobile-scaled' : ''}`}
+                  data-mobile-scale={isMobile ? mobileScale.toFixed(4) : undefined}
+                  data-mobile-scrollable={mobileNeedsScroll ? 'true' : undefined}
                   style={{
-                    width: `${frame.width}px`,
-                    height: `${frame.height}px`,
-                    borderRadius: frame.width <= 440 && frame.height >= 620 ? '1.75rem' : '1.125rem',
+                    width: `${isMobile ? mobileViewportW : frame.width}px`,
+                    height: `${isMobile ? mobileViewportH : frame.height}px`,
+                    borderRadius: frameRadius,
                   }}
                 >
-                  <MemoBoardFrameIframe frame={frame} interactive={isThisFrameInteractive} />
-                  {!isThisFrameInteractive && !isMobile && (
+                  <div
+                    className={isMobile ? 'db-frame-mobile-scale-box' : 'db-frame-desktop-fill'}
+                    style={
+                      isMobile
+                        ? {
+                            width: `${mobileScaledW}px`,
+                            height: `${mobileScaledH}px`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <div
+                      className={isMobile ? 'db-frame-mobile-scale-inner' : 'db-frame-desktop-fill'}
+                      style={
+                        isMobile
+                          ? {
+                              width: `${frameW}px`,
+                              height: `${frameH}px`,
+                              transform: mobileIsScaled ? `scale(${mobileScale})` : undefined,
+                            }
+                          : undefined
+                      }
+                    >
+                      <MemoBoardFrameIframe frame={frame} interactive={isFrameViewportInteractive} />
+                    </div>
+                  </div>
+                  {!isMobile && !isThisFrameInteractive && (
                     <div
                       className="db-frame-hit-shield"
                       data-frame-shield={frame.id}
@@ -5713,7 +6533,7 @@ export function DesignBoardCanvas({
                       title="拖拽或滚轮可自由平移缩放画布；双击进入画面内部点击交互"
                     />
                   )}
-                  {!embedMode && canWrite && !isMobile && (
+                  {!isMobile && !embedMode && canWrite && (
                     <span
                       className="db-frame-resizer"
                       data-frame-resize={frame.id}
@@ -6107,6 +6927,43 @@ export function DesignBoardCanvas({
           </div>
         )}
       </div>
+
+      {/* Floating Agent/Collaborator Background Update Toast (mounted outside hidden .db-canvas-stage so it stays visible over All-Artifacts Overview too) */}
+      {agentUpdateToast && !embedMode && (
+        <div
+          className="db-agent-update-toast"
+          data-testid="board-agent-update-toast"
+          role="status"
+          aria-live="polite"
+        >
+          <i className="db-dot-orange" aria-hidden="true" />
+          <span className="db-agent-update-copy">
+            <strong>{agentUpdateToast.actorLabel}</strong>
+            {` 刚更新了「${cleanBoardSheetTitle(agentUpdateToast.sheetTitle, 0)}」`}
+            {agentUpdateToast.summary ? ` · ${agentUpdateToast.summary}` : ''}
+          </span>
+          <button
+            type="button"
+            className="db-agent-toast-cta"
+            data-testid="agent-update-toast-jump"
+            onClick={() =>
+              void handleActivateSheet(agentUpdateToast.sheetId, {
+                pulseCodes: agentUpdateToast.changedCodes,
+              })
+            }
+          >
+            去查看
+          </button>
+          <button
+            type="button"
+            className="db-agent-toast-dismiss"
+            data-testid="agent-update-toast-dismiss"
+            onClick={() => setAgentUpdateToast(null)}
+          >
+            忽略
+          </button>
+        </div>
+      )}
 
       {/* Dialog 1: 4-Tier International Real Export & MCP / CLI Handoff */}
       {panel === 'export' && (
