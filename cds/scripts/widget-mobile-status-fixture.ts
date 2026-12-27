@@ -42,7 +42,15 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
   const context = sibling?.context() ?? await browser.newContext({ viewport: { width, height: 664 } });
   const page = await context.newPage();
   page.on('pageerror', error => { pageErrors.push(error.message); });
-  await page.route('**/*', route => { externalRequests.push(route.request().url()); return route.abort(); });
+  await page.route('**/*', route => {
+    const request = route.request();
+    // 徽标脚本每次打开页面报一次耗时，只许报到预览自己的域名，且只带约定的五个字段。
+    if (request.method() === 'POST' && request.url() === 'https://preview.example.test/_cds/speed') {
+      assert.deepEqual(Object.keys(JSON.parse(request.postData() ?? '{}')).sort(), ['kb', 'ms', 'path', 'reqs', 'ttfb'], '耗时上报不得带其他内容');
+      return route.fulfill({ status: 204 });
+    }
+    externalRequests.push(request.url()); return route.abort();
+  });
   const pageHtml = '<html><head><meta charset="utf-8"><title>deterministic-fixture</title></head><body style="margin:0;min-height:1200px;background:#faf9f6"><h1 style="margin:16px;font:20px sans-serif">业务主任务</h1>';
   if (firstLogin) {
     await page.route(fixtureLoginUrl, route => route.fulfill({ contentType: 'text/html', body:
