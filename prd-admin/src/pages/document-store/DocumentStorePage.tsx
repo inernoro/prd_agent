@@ -241,13 +241,13 @@ import { TutorialLinkGraphDrawer, TutorialLinkedPages } from './TutorialLinkGrap
 import { openLlmGateway as openGatewayRoute } from '@/lib/openLlmGateway';
 import { getSharedQuickCaptureRequest, type QuickCaptureRequestHolder } from './quickCaptureRequest';
 
-// 上传白名单：文档 + 音频 + 视频 + 图片（音频进库后可转录/生成字幕；后端 InferMime 已支持这些扩展名）。
-// 2026-07-13 用户反馈"上传录音文件上传不了"——旧白名单只有文档类，音频被文件选择器直接过滤。
-const ACCEPT_TYPES = '.md,.mdc,.txt,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.json,.yaml,.yml,.csv,.xml,.html,'
-  + '.mp3,.m4a,.wav,.aac,.ogg,.flac,.weba,.webm,.mp4,.mov,.png,.jpg,.jpeg,.gif,.webp';
+// 上传白名单：文档 + 结构化数据 + 音视频 + 图片 + 压缩归档与设计图（> 20MB 自动切换分片流式上传）。
+const ACCEPT_TYPES = '.md,.mdc,.txt,.rtf,.epub,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.json,.jsonl,.ndjson,.yaml,.yml,.csv,.tsv,.parquet,.xml,.html,'
+  + '.mp3,.m4a,.wav,.aac,.ogg,.flac,.opus,.weba,.webm,.mp4,.mov,.mkv,.png,.jpg,.jpeg,.gif,.webp,.svg,.bmp,.ico,.avif,'
+  + '.zip,.tar,.gz,.tgz,.7z,.drawio,.xmind';
 
-/** 后端单文件上限（DocumentStoreController.MaxUploadBytes = 20MB），前端预检即时报错，不让用户白等 */
-const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+/** 网页端单文件上限提升至 2GB（超过 20MB 自动切换开放协议分片流式上传，单用户受服务端配额保护） */
+const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 
 export type DocumentStoreEmptyActionKey = 'create' | 'upload' | 'emergence';
 
@@ -690,7 +690,11 @@ export function ShareDialog({ storeId, storeName, isPublic, entryId, entryTitle,
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [expiresInDays, setExpiresInDays] = useState(0);
+  const [newAccessLevel, setNewAccessLevel] = useState<'public' | 'authenticated' | 'team'>('public');
+  const [newAccessCode, setNewAccessCode] = useState('');
+  const [newAllowDownload, setNewAllowDownload] = useState(true);
   const [shortLinkBusy, setShortLinkBusy] = useState(false);
+  const [securityBusy, setSecurityBusy] = useState(false);
 
   const loadLinks = useCallback(async () => {
     setLoading(true);
@@ -708,17 +712,56 @@ export function ShareDialog({ storeId, storeName, isPublic, entryId, entryTitle,
   const liveStoreLinks = useMemo(() => links.filter(l => isLiveShareLink(l) && !l.entryId), [links]);
 
   const handleCreate = async () => {
+    const trimmedCode = newAccessCode.trim();
+    if (trimmedCode.length > 0 && (trimmedCode.length < 4 || trimmedCode.length > 32)) {
+      toast.error('提取码长度不符', '提取码长度须在 4–32 个字符之间');
+      return;
+    }
     setCreating(true);
-    const res = await createDocStoreShareLink(storeId, { expiresInDays, entryId: targetEntryId });
+    const res = await createDocStoreShareLink(storeId, {
+      expiresInDays,
+      entryId: targetEntryId,
+      accessLevel: newAccessLevel,
+      accessCode: trimmedCode || undefined,
+      allowDownload: newAllowDownload,
+    });
     if (res.success) {
       // 按 id 去重：后端复用旧链接时返回的就是已在列表里的那条，不能再 prepend 一行
       const created = res.data;
       setLinks(prev => upsertShareLink(prev, created));
+      setNewAccessCode('');
       toast.success('链接已生成', '复制后发给别人就能打开');
     } else {
       toast.error('生成失败', res.error?.message);
     }
     setCreating(false);
+  };
+
+  const handleUpdateSecurity = async (
+    link: DocumentStoreShareLink,
+    patch: { accessLevel?: 'public' | 'authenticated' | 'team'; allowDownload?: boolean; accessCode?: string; clearAccessCode?: boolean },
+  ) => {
+    setSecurityBusy(true);
+    const remainingDays = link.expiresAt
+      ? Math.max(1, Math.ceil((new Date(link.expiresAt).getTime() - Date.now()) / (24 * 3600 * 1000)))
+      : 0;
+    const res = await createDocStoreShareLink(storeId, {
+      expiresInDays: remainingDays,
+      entryId: link.entryId,
+      title: link.title,
+      description: link.description,
+      accessLevel: patch.accessLevel ?? link.accessLevel ?? 'public',
+      allowDownload: patch.allowDownload ?? link.allowDownload ?? true,
+      accessCode: patch.accessCode,
+      clearAccessCode: patch.clearAccessCode,
+    });
+    if (res.success) {
+      setLinks(prev => upsertShareLink(prev, res.data));
+      toast.success('安全设置已更新');
+    } else {
+      toast.error('更新失败', res.error?.message);
+    }
+    setSecurityBusy(false);
   };
 
   const handleRevoke = async (linkId: string) => {
@@ -787,14 +830,16 @@ export function ShareDialog({ storeId, storeName, isPublic, entryId, entryTitle,
               entryTitle={pickedEntryTitle}
               canPickEntry={Boolean(pickedEntryId)}
               shortLinkBusy={shortLinkBusy}
+              securityBusy={securityBusy}
               onCopy={copyText}
               onSelectScope={setScope}
               onShortLink={() => handleMakeShortLink(activeLink)}
               onRevoke={() => handleRevoke(activeLink.id)}
+              onUpdateSecurity={(patch) => handleUpdateSecurity(activeLink, patch)}
             />
           ) : (
             <div className="surface-inset rounded-lg p-4">
-              {/* 还没链接：范围 + 有效期 摆在一起，一次点完 */}
+              {/* 还没链接：范围 + 门槛 + 提取码 + 下载控制 + 有效期 摆在一起，一次点完 */}
               <div className="mb-2 flex gap-1">
                 <button type="button" onClick={() => setScope('entry')} disabled={!pickedEntryId}
                   title={pickedEntryId ? `只分享《${pickedEntryTitle ?? ''}》` : '先打开一篇文档，才能单独分享它'}
@@ -806,6 +851,32 @@ export function ShareDialog({ storeId, storeName, isPublic, entryId, entryTitle,
                   <Library size={12} /> 整个知识库
                 </button>
               </div>
+              <div className="mb-2 flex gap-2">
+                <select
+                  value={newAccessLevel}
+                  onChange={e => setNewAccessLevel(e.target.value as 'public' | 'authenticated' | 'team')}
+                  className="prd-field h-9 flex-1 cursor-pointer rounded-md px-3 text-[12px] outline-none"
+                >
+                  <option value="public">持链接可看</option>
+                  <option value="authenticated">仅登录用户可见</option>
+                  <option value="team">仅共享团队可见</option>
+                </select>
+                <input
+                  type="password"
+                  value={newAccessCode}
+                  onChange={e => setNewAccessCode(e.target.value)}
+                  placeholder="提取码（可选 4-32 位）"
+                  className="prd-field h-9 flex-1 rounded-md px-3 text-[12px] outline-none"
+                />
+              </div>
+              <label className="mb-2.5 flex cursor-pointer items-center gap-2 text-[12px] text-token-secondary">
+                <input
+                  type="checkbox"
+                  checked={newAllowDownload}
+                  onChange={e => setNewAllowDownload(e.target.checked)}
+                />
+                <span>允许访客下载原始附件（关闭则仅可在线阅读正文）</span>
+              </label>
               <div className="flex gap-2">
                 <select value={expiresInDays} onChange={e => setExpiresInDays(Number(e.target.value))}
                   className="prd-field h-9 flex-1 cursor-pointer rounded-md px-3 text-[12px] outline-none">
@@ -1860,10 +1931,10 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     for (const f of empty) {
       toast.error(`文件为空: ${f.name}`, '请选择非空文件后重新上传');
     }
-    // 前端预检 20MB 上限：超限文件即时报错，不进入上传白等
+    // 前端预检 2GB 上限：超限文件即时报错，20MB–2GB 自动走分片流式上传
     const oversized = files.filter(f => f.size > MAX_UPLOAD_BYTES);
     for (const f of oversized) {
-      toast.error(`文件过大: ${f.name}`, `单文件上限 20MB（该文件 ${(f.size / 1024 / 1024).toFixed(1)}MB）`);
+      toast.error(`文件过大: ${f.name}`, `单文件上限 2GB（该文件 ${(f.size / 1024 / 1024).toFixed(1)}MB）`);
     }
     const accepted = files.filter(f => f.size > 0 && f.size <= MAX_UPLOAD_BYTES);
     if (accepted.length === 0) return;

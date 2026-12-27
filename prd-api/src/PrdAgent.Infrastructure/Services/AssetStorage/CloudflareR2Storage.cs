@@ -367,6 +367,13 @@ public sealed class CloudflareR2Storage : IAssetStorage, IDisposable
         return $"{_prefix}/{rel}";
     }
 
+    public string BuildScopedKey(string logicalRelativePath)
+    {
+        var rel = (logicalRelativePath ?? string.Empty).Trim().Replace('\\', '/').TrimStart('/');
+        if (string.IsNullOrWhiteSpace(rel)) throw new ArgumentException("logicalRelativePath empty", nameof(logicalRelativePath));
+        return string.IsNullOrWhiteSpace(_prefix) ? rel : $"{_prefix}/{rel}";
+    }
+
     // ========================== Private ==========================
 
     private async Task UploadBytesInternalAsync(string key, byte[] bytes, string? contentType, CancellationToken ct, string? cacheControl = null)
@@ -673,6 +680,11 @@ public sealed class CloudflareR2Storage : IAssetStorage, IDisposable
         if (AssetStorageDeletePolicy.IsHostedSiteOptimizationTemporaryKey(normalizedKey, _prefix))
         {
             reason = "owned_hosted_site_optimization_temp";
+            return true;
+        }
+        if (AssetStorageDeletePolicy.IsDocumentStoreUploadTemporaryKey(normalizedKey, _prefix))
+        {
+            reason = "owned_document_store_upload_temp";
             return true;
         }
         if (!_enableSafeDelete) { reason = "disabled"; return false; }

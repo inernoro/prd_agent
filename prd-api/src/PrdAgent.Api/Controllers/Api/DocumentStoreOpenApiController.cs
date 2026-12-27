@@ -31,7 +31,7 @@ namespace PrdAgent.Api.Controllers.Api;
 [ApiController]
 [Route("api/open/document-store")]
 [Authorize(AuthenticationSchemes = "ApiKey")]
-public class DocumentStoreOpenApiController : ControllerBase
+public partial class DocumentStoreOpenApiController : ControllerBase
 {
     public const string ScopeRead = "document-store:read";
     public const string ScopeWrite = "document-store:write";
@@ -42,6 +42,9 @@ public class DocumentStoreOpenApiController : ControllerBase
     private readonly Services.EntryContentWriteService _entryContentWriter;
     private readonly DocStoreServices.MentionService _mentions;
     private readonly ILogger<DocumentStoreOpenApiController> _logger;
+    private readonly Services.DocumentStoreAssetProtocolService? _assetProtocol;
+    private readonly PrdAgent.Infrastructure.Services.KnowledgeRetrievalService? _knowledgeRetrieval;
+    private readonly Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? _uploadProtection;
 
     public DocumentStoreOpenApiController(
         MongoDbContext db,
@@ -49,7 +52,10 @@ public class DocumentStoreOpenApiController : ControllerBase
         IDocumentService documentService,
         Services.EntryContentWriteService entryContentWriter,
         DocStoreServices.MentionService mentions,
-        ILogger<DocumentStoreOpenApiController> logger)
+        ILogger<DocumentStoreOpenApiController> logger,
+        Services.DocumentStoreAssetProtocolService? assetProtocol = null,
+        PrdAgent.Infrastructure.Services.KnowledgeRetrievalService? knowledgeRetrieval = null,
+        Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? uploadProtection = null)
     {
         _db = db;
         _teams = teams;
@@ -57,6 +63,9 @@ public class DocumentStoreOpenApiController : ControllerBase
         _entryContentWriter = entryContentWriter;
         _mentions = mentions;
         _logger = logger;
+        _assetProtocol = assetProtocol;
+        _knowledgeRetrieval = knowledgeRetrieval;
+        _uploadProtection = uploadProtection;
     }
 
     /// <summary>从 AgentApiKey 鉴权结果取绑定用户。失败抛 401。</summary>
@@ -192,7 +201,8 @@ public class DocumentStoreOpenApiController : ControllerBase
             if (att != null)
             {
                 if (string.IsNullOrEmpty(content)) { content = att.ExtractedText; title ??= att.FileName; }
-                fileUrl = string.IsNullOrEmpty(att.Url) ? null : Request.ResolveAbsoluteUrl(att.Url);
+                // 不再直接外泄底层对象存储静态裸链：统一返回经受控鉴权与沙箱头保护的流式下载地址
+                fileUrl = Request.ResolveAbsoluteUrl($"/api/open/document-store/entries/{entry.Id}/download");
             }
         }
         return Ok(ApiResponse<object>.Ok(new

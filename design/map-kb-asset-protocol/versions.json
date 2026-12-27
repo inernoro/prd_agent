@@ -9,6 +9,13 @@
    "tag": "design/DSN-A6E43709/v1",
    "committedAt": "2026-12-26T12:41:39-08:00",
    "subject": "docs(design): 新增知识库开放协议与安全资产空间正式设计稿 V1"
+  },
+  {
+   "version": 2,
+   "commit": "9f8a092c4fe0ab2a080f3f082c71c6bec62d78fa",
+   "tag": "design/DSN-A6E43709/v2",
+   "committedAt": "2026-12-26T13:28:15-08:00",
+   "subject": "docs(design): 续版知识库开放协议与安全资产空间正式设计稿 V2（去除对比图对齐纯净草稿）"
   }
  ]
 }

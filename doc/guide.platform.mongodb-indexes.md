@@ -45,6 +45,12 @@ DBA 必须按脚本说明设置 `PRD_GATEWAY_DB=1` 后执行清单。API 和 LLM
 两条读法都以 `OwnerUserId` 为前导；集合很小（每人最多 20 套），缺索引只会让打开风格画廊变慢，
 不影响正确性。同样只通过 DBA 清单创建。
 
+知识库开放协议分片上传与同户秒传新增四项人工维护索引：`document_store_upload_sessions` 的
+`idx_doc_store_upload_sessions_owner_active`（核对单用户并发活跃上传会话与在途预占配额）、
+`idx_doc_store_upload_sessions_idempotency`（按幂等键复用会话）、
+`idx_doc_store_upload_sessions_store_created`（按知识库追溯上传任务），以及 `attachments` 的
+`idx_attachments_uploader_sha_size`（仅在同一上传人资产范围内按摘要与字节数匹配秒传）。同样只通过 DBA 清单创建。
+
 ## 2. 执行
 
 ### 2.0 默认方式：在 CDS 点确定

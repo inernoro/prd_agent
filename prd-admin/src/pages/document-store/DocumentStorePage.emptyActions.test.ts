@@ -34,9 +34,9 @@ function actualUploadHandler() {
     ts.forEachChild(node, visit);
   };
   visit(tree);
-  if (!callback || !limitExpression) throw new Error('实际上传回调或20MB上限缺失');
+  if (!callback || !limitExpression) throw new Error('实际上传回调或2GB上限缺失');
   const maxBytes = new Function(`return (${limitExpression.getText(tree)});`)() as number;
-  expect(maxBytes).toBe(20 * 1024 * 1024);
+  expect(maxBytes).toBe(2 * 1024 * 1024 * 1024);
   const upload = vi.fn(async (_storeId: string, file: SelectedFile) => ({ success: true, data: { entry: { id: file.name } } }));
   const toast = { error: vi.fn(), success: vi.fn() };
   const setUploading = vi.fn();
@@ -66,25 +66,28 @@ describe('document store actual upload callback preflight', () => {
     expect(h.setSelectedEntryId).not.toHaveBeenCalled();
   });
 
-  it('filters only zero bytes and oversized files, keeping valid order and the inclusive 20MB boundary', async () => {
+  it('filters only zero bytes and oversized files, keeping valid order, large chunked files, and the inclusive 2GB boundary', async () => {
     const h = actualUploadHandler();
-    const boundary = { name: '边界.txt', size: 20 * 1024 * 1024 };
+    const boundary = { name: '边界.zip', size: 2 * 1024 * 1024 * 1024 };
+    const largeChunked = { name: '大视频.mp4', size: 50 * 1024 * 1024 };
     const oneByte = { name: '一个字节.txt', size: 1 };
-    await h.handleFiles([{ name: '空.txt', size: 0 }, boundary, { name: '超限.txt', size: boundary.size + 1 }, oneByte]);
-    expect(h.upload.mock.calls.map(call => call[1])).toEqual([boundary, oneByte]);
+    const oversized = { name: '超限.zip', size: 2 * 1024 * 1024 * 1024 + 10 * 1024 * 1024 };
+    await h.handleFiles([{ name: '空.txt', size: 0 }, boundary, oversized, largeChunked, oneByte]);
+    expect(h.upload.mock.calls.map(call => call[1])).toEqual([boundary, largeChunked, oneByte]);
     expect(h.toast.error).toHaveBeenCalledWith('文件为空: 空.txt', '请选择非空文件后重新上传');
-    expect(h.toast.error).toHaveBeenCalledWith('文件过大: 超限.txt', '单文件上限 20MB（该文件 20.0MB）');
-    expect(h.setUploadProgress.mock.calls[0][0]).toMatchObject({ name: boundary.name, index: 1, total: 2 });
-    expect(h.setUploadProgress.mock.calls[1][0]).toMatchObject({ name: oneByte.name, index: 2, total: 2 });
-    expect(h.toast.success).toHaveBeenCalledWith('上传完成', '2 个文件已存储');
+    expect(h.toast.error).toHaveBeenCalledWith('文件过大: 超限.zip', '单文件上限 2GB（该文件 2058.0MB）');
+    expect(h.setUploadProgress.mock.calls[0][0]).toMatchObject({ name: boundary.name, index: 1, total: 3 });
+    expect(h.setUploadProgress.mock.calls[1][0]).toMatchObject({ name: largeChunked.name, index: 2, total: 3 });
+    expect(h.setUploadProgress.mock.calls[2][0]).toMatchObject({ name: oneByte.name, index: 3, total: 3 });
+    expect(h.toast.success).toHaveBeenCalledWith('上传完成', '3 个文件已存储');
     expect(h.setSelectedEntryId).toHaveBeenCalledWith(boundary.name);
   });
 
   it('preserves the oversized-only rejection without entering upload state', async () => {
     const h = actualUploadHandler();
-    await h.handleFiles([{ name: '大文件.txt', size: 21 * 1024 * 1024 }]);
+    await h.handleFiles([{ name: '超大文件.zip', size: 2100 * 1024 * 1024 }]);
     expect(h.upload).not.toHaveBeenCalled();
-    expect(h.toast.error).toHaveBeenCalledWith('文件过大: 大文件.txt', '单文件上限 20MB（该文件 21.0MB）');
+    expect(h.toast.error).toHaveBeenCalledWith('文件过大: 超大文件.zip', '单文件上限 2GB（该文件 2100.0MB）');
     expect(h.setUploading).not.toHaveBeenCalled();
   });
 

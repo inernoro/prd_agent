@@ -653,6 +653,13 @@ public sealed partial class TencentCosStorage : IAssetStorage, IDisposable
         return $"{_prefix}/{rel}";
     }
 
+    public string BuildScopedKey(string logicalRelativePath)
+    {
+        var rel = (logicalRelativePath ?? string.Empty).Trim().Replace('\\', '/').TrimStart('/');
+        if (string.IsNullOrWhiteSpace(rel)) throw new ArgumentException("logicalRelativePath empty", nameof(logicalRelativePath));
+        return string.IsNullOrWhiteSpace(_prefix) ? rel : $"{_prefix}/{rel}";
+    }
+
     private static bool LooksLikeNotFound(CosServerException ex)
     {
         // SDK 版本差异较大：避免引用不确定的 statusCode 属性名，退化为字符串判断，确保可编译/可运行。
@@ -992,6 +999,12 @@ public sealed partial class TencentCosStorage : IAssetStorage, IDisposable
         if (AssetStorageDeletePolicy.IsHostedSiteOptimizationTemporaryKey(normalizedKey, _prefix))
         {
             reason = "owned_hosted_site_optimization_temp";
+            return true;
+        }
+
+        if (AssetStorageDeletePolicy.IsDocumentStoreUploadTemporaryKey(normalizedKey, _prefix))
+        {
+            reason = "owned_document_store_upload_temp";
             return true;
         }
 

@@ -30,6 +30,7 @@ docs:
 
   guide.platform.capacity: "MAP 与 CDS 磁盘容量治理 · 指南"
   plan.emergence.workbench: "涌现工作台 · 计划"
+  plan.knowledge-base.asset-protocol: "知识库开放协议与安全资产空间 · 计划"
   plan.knowledge-base.information-delivery: "知识库信息高效传递与复刻验收计划"
   guide.cds.automation-health: "CDS 自动化任务健康与安全恢复 · 指南"
   plan.llmgw.official-upstreams: "官方上游迁移与管理简化 · 计划"
@@ -44,6 +45,7 @@ docs:
   spec.defect-agent.automation-protocol: "缺陷自动化协议 · 规格"
   spec.defect-agent: "缺陷管理 Agent 产品 · 规格"
   spec.front-end-agent: "前端搭档智能体产品规格 · 规格"
+  spec.knowledge-base.protocol: "MAP 知识库开放协议（MAP-KBP v1） · 规格"
   spec.knowledge-base.transfer-protocol: "MAP 知识库传输协议（MAP-KBTP v1） · 规格"
   spec.marketplace: "海鲜市场产品规格 · 规格"
   spec.platform.app-registry: "应用注册中心协议 · 规格"

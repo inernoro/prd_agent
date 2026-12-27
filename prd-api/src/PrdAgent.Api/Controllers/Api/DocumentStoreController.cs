@@ -139,7 +139,8 @@ public partial class DocumentStoreController : ControllerBase
         EntryContentWriteService entryContentWriter,
         GitHubUserConnectionService githubConnections,
         ILogger<DocumentStoreController> logger,
-        KnowledgeIndexRefreshQueue? knowledgeIndexRefresh = null)
+        KnowledgeIndexRefreshQueue? knowledgeIndexRefresh = null,
+        DocumentStoreAssetProtocolService? assetProtocol = null)
     {
         _db = db;
         _assetStorage = assetStorage;
@@ -165,10 +166,12 @@ public partial class DocumentStoreController : ControllerBase
         _githubConnections = githubConnections;
         _logger = logger;
         _knowledgeIndexRefresh = knowledgeIndexRefresh ?? new KnowledgeIndexRefreshQueue(db, config);
+        _assetProtocol = assetProtocol;
     }
 
     private readonly EntryContentWriteService _entryContentWriter;
     private readonly KnowledgeIndexRefreshQueue _knowledgeIndexRefresh;
+    private readonly DocumentStoreAssetProtocolService? _assetProtocol;
 
     private readonly IConfiguration _config;
 
@@ -3639,6 +3642,7 @@ public partial class DocumentStoreController : ControllerBase
             Url = stored.Url,
             // `_it/` 那条受控路径自己带 key（它还牵着回收账），其余走存储回填的真实 key。
             StorageKey = storedUpload.StorageKey ?? storedUpload.Asset.Key,
+            Sha256 = stored.Sha256?.ToLowerInvariant(),
             Type = AttachmentType.Document,
             UploadedAt = DateTime.UtcNow,
             ExtractedText = extractedText?.Length > 50000 ? extractedText[..50000] : extractedText,
@@ -3855,6 +3859,7 @@ public partial class DocumentStoreController : ControllerBase
             Url = stored.Url,
             // `_it/` 那条受控路径自己带 key（它还牵着回收账），其余走存储回填的真实 key。
             StorageKey = storedUpload.StorageKey ?? storedUpload.Asset.Key,
+            Sha256 = stored.Sha256?.ToLowerInvariant(),
             Type = AttachmentType.Document,
             UploadedAt = DateTime.UtcNow,
             ExtractedText = extractedText?.Length > 50000 ? extractedText[..50000] : extractedText,
@@ -4039,7 +4044,7 @@ public partial class DocumentStoreController : ControllerBase
         }));
     }
 
-    /// <summary>下载条目原始附件，并以原始文件名返回。</summary>
+    /// <summary>下载条目原始附件（顺序流式传输 + 范围请求支持 + 防嗅探与脚本沙箱头）。</summary>
     [HttpGet("entries/{entryId}/download")]
     public async Task<IActionResult> DownloadEntryAttachment(string entryId, CancellationToken ct)
     {
@@ -4049,56 +4054,54 @@ public partial class DocumentStoreController : ControllerBase
         if (entry is null || string.IsNullOrWhiteSpace(entry.AttachmentId))
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "该文档没有可下载的原始文件"));
 
+        if (_assetProtocol != null)
+        {
+            var outcome = await _assetProtocol.OpenEntryDownloadStreamAsync(entry, ct);
+            if (!outcome.Success || outcome.Stream == null)
+            {
+                return StatusCode(outcome.HttpStatus,
+                    ApiResponse<object>.Fail(outcome.ErrorCode ?? ErrorCodes.NOT_FOUND, outcome.ErrorMessage ?? "原始文件不可用"));
+            }
+
+            DocumentStoreAssetProtocolService.ApplySafeDownloadHeaders(Response);
+            return File(outcome.Stream, outcome.MimeType, outcome.SafeFileName, enableRangeProcessing: true);
+        }
+
+        // 单元测试直接 new 控制器且未注入 _assetProtocol 时的兼容路径（同样优先走顺序读取流 + 安全头）
         var attachment = await _db.Attachments
             .Find(item => item.AttachmentId == entry.AttachmentId)
             .FirstOrDefaultAsync(ct);
         if (attachment == null)
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "该文档没有可下载的原始文件"));
 
-        byte[]? bytes = null;
-        if (!string.IsNullOrWhiteSpace(attachment.StorageKey))
+        var safeName = DocumentStoreAssetProtocolService.SanitizeFileName(attachment.FileName);
+        if (string.IsNullOrWhiteSpace(safeName)) safeName = "document.bin";
+        var rawMime = string.IsNullOrWhiteSpace(attachment.MimeType) ? "application/octet-stream" : attachment.MimeType;
+        var respMime = DocumentStoreAssetProtocolService.IsActiveScriptMime(rawMime) ? "application/octet-stream" : rawMime;
+        var key = !string.IsNullOrWhiteSpace(attachment.StorageKey)
+            ? attachment.StorageKey
+            : TryGetLocalAssetStorageKey(attachment.Url);
+
+        if (!string.IsNullOrWhiteSpace(key))
         {
-            bytes = await _assetStorage.TryDownloadBytesAsync(attachment.StorageKey, ct);
-        }
-        else if (!string.IsNullOrWhiteSpace(attachment.Url))
-        {
-            try
+            var handle = await _assetStorage.TryOpenReadByKeyAsync(key, ct);
+            if (handle != null)
             {
-                var localStorageKey = TryGetLocalAssetStorageKey(attachment.Url);
-                if (!string.IsNullOrWhiteSpace(localStorageKey))
-                {
-                    bytes = await _assetStorage.TryDownloadBytesAsync(localStorageKey, ct);
-                }
-                else
-                {
-                    var safeUri = await _urlValidator.EnsureSafeHttpUrlAsync(attachment.Url, "文档附件地址", ct);
-                    var client = _httpClientFactory.CreateClient("SafeOutbound");
-                    using var response = await client.GetAsync(safeUri, HttpCompletionOption.ResponseHeadersRead, ct);
-                    if (response.IsSuccessStatusCode)
-                        bytes = await response.Content.ReadAsByteArrayAsync(ct);
-                }
+                DocumentStoreAssetProtocolService.ApplySafeDownloadHeaders(Response);
+                return File(handle.Content, respMime, safeName, enableRangeProcessing: true);
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            if (attachment.Size <= DocumentStoreAssetProtocolService.MaxLegacyByteFallbackBytes)
             {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "[document-store] Attachment download failed: entry={EntryId}", entryId);
+                var fallback = await _assetStorage.TryDownloadBytesAsync(key, ct);
+                if (fallback is { Length: > 0 })
+                {
+                    DocumentStoreAssetProtocolService.ApplySafeDownloadHeaders(Response);
+                    return File(fallback, respMime, safeName);
+                }
             }
         }
 
-        if (bytes == null || bytes.Length == 0)
-            return NotFound(ApiResponse<object>.Fail(
-                "ASSET_NOT_FOUND",
-                "原始文件已不可用，请重新上传该文件后再下载"));
-
-        var fileName = Path.GetFileName(attachment.FileName);
-        if (string.IsNullOrWhiteSpace(fileName)) fileName = "document.bin";
-        var mime = string.IsNullOrWhiteSpace(attachment.MimeType)
-            ? "application/octet-stream"
-            : attachment.MimeType;
-        return File(bytes, mime, fileName);
+        return NotFound(ApiResponse<object>.Fail("ASSET_NOT_FOUND", "原始文件已不可用，请重新上传该文件后再下载"));
     }
 
     /// <summary>把知识库条目一键生成海报/教程/文案 HTML，并发布到网页托管。</summary>
@@ -7017,6 +7020,15 @@ public partial class DocumentStoreController : ControllerBase
         if (store == null)
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "知识库不存在"));
 
+        if (!DocumentStoreShareAccessLevels.IsValid(request.AccessLevel))
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "accessLevel 仅支持 public、authenticated 或 team"));
+
+        if (!string.IsNullOrWhiteSpace(request.AccessCode) && request.AccessCode.Trim().Length is < 4 or > 32)
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "提取码长度须在 4–32 个字符之间"));
+
+        var normalizedAccessLevel = DocumentStoreShareAccessLevels.Normalize(request.AccessLevel);
+        var allowDownload = request.AllowDownload ?? true;
+
         // 单篇文档分享：校验 entry 属于本知识库，快照标题
         string? entryId = null;
         string? entryTitle = null;
@@ -7049,6 +7061,15 @@ public partial class DocumentStoreController : ControllerBase
 
         if (reusable != null)
         {
+            if (request.ClearAccessCode)
+            {
+                reusable.SetAccessCode(null);
+            }
+            else if (!string.IsNullOrWhiteSpace(request.AccessCode))
+            {
+                reusable.SetAccessCode(request.AccessCode);
+            }
+
             var updates = new List<UpdateDefinition<DocumentStoreShareLink>>
             {
                 Builders<DocumentStoreShareLink>.Update.Set(l => l.StoreName, store.Name),
@@ -7056,6 +7077,10 @@ public partial class DocumentStoreController : ControllerBase
                 Builders<DocumentStoreShareLink>.Update.Set(l => l.Title, title),
                 Builders<DocumentStoreShareLink>.Update.Set(l => l.Description, description),
                 Builders<DocumentStoreShareLink>.Update.Set(l => l.ExpiresAt, expiresAt),
+                Builders<DocumentStoreShareLink>.Update.Set(l => l.AccessLevel, normalizedAccessLevel),
+                Builders<DocumentStoreShareLink>.Update.Set(l => l.AllowDownload, allowDownload),
+                Builders<DocumentStoreShareLink>.Update.Set(l => l.AccessCodeHash, reusable.AccessCodeHash),
+                Builders<DocumentStoreShareLink>.Update.Set(l => l.AccessCodeSalt, reusable.AccessCodeSalt),
             };
             await _db.DocumentStoreShareLinks.UpdateOneAsync(
                 l => l.Id == reusable.Id,
@@ -7066,6 +7091,8 @@ public partial class DocumentStoreController : ControllerBase
             reusable.Title = title;
             reusable.Description = description;
             reusable.ExpiresAt = expiresAt;
+            reusable.AccessLevel = normalizedAccessLevel;
+            reusable.AllowDownload = allowDownload;
             // 复用旧分享时，只有本次显式要数字短链才补分配（AllocateAsync 幂等，不会重复占号）
             if (request.AllocateShortLink && reusable.ShortSeq <= 0)
                 await TryAllocateDocumentStoreShortSeqAsync(reusable);
@@ -7081,10 +7108,15 @@ public partial class DocumentStoreController : ControllerBase
             EntryTitle = entryTitle,
             Title = request.Title?.Trim(),
             Description = request.Description?.Trim(),
+            AccessLevel = normalizedAccessLevel,
+            AllowDownload = allowDownload,
             CreatedBy = userId,
             CreatedByName = user?.DisplayName,
             ExpiresAt = expiresAt,
         };
+        if (!string.IsNullOrWhiteSpace(request.AccessCode))
+            link.SetAccessCode(request.AccessCode);
+
         await _db.DocumentStoreShareLinks.InsertOneAsync(link, cancellationToken: CancellationToken.None);
         // 数字短链 /s/{seq} 按需懒分配（与网页托管 2026-06-11 同口径）：默认 ShortSeq=0，
         // 对外只给不可枚举的 /s/lib/{token}。无条件分配会让 short_links 集合被每条分享污染，
@@ -7174,42 +7206,37 @@ public partial class DocumentStoreController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { revoked = true }));
     }
 
-    /// <summary>通过 token 访问分享链接（匿名可访问）</summary>
+    /// <summary>通过 token 访问分享链接（统一经过访问门槛与提取码准入校验）</summary>
     [HttpGet("public/share/{token}")]
     [AllowAnonymous]
     public async Task<IActionResult> AccessShareLink(string token)
     {
-        var link = await _db.DocumentStoreShareLinks.Find(l => l.Token == token).FirstOrDefaultAsync();
-        if (link == null || link.IsRevoked)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享链接不存在或已撤销"));
+        var (link, store, gateError) = await EvaluateShareAccessGateAsync(token);
+        if (gateError != null) return gateError;
 
-        if (link.ExpiresAt.HasValue && link.ExpiresAt.Value < DateTime.UtcNow)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享链接已过期"));
-
-        // 异步累加查看数
+        // 异步累加查看数（仅在通过准入校验后才累加）
         _ = _db.DocumentStoreShareLinks.UpdateOneAsync(
-            l => l.Id == link.Id,
+            l => l.Id == link!.Id,
             Builders<DocumentStoreShareLink>.Update
                 .Inc(l => l.ViewCount, 1)
                 .Set(l => l.LastViewedAt, DateTime.UtcNow),
             cancellationToken: CancellationToken.None);
 
-        var store = await _db.DocumentStores.Find(s => s.Id == link.StoreId).FirstOrDefaultAsync();
-        if (store == null)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "关联知识库已删除"));
-
         return Ok(ApiResponse<object>.Ok(new
         {
-            link.Token,
+            link!.Token,
             link.Title,
             link.Description,
             link.CreatedByName,
+            accessLevel = DocumentStoreShareAccessLevels.Normalize(link.AccessLevel),
+            allowDownload = link.AllowDownload,
+            hasAccessCode = link.HasAccessCode,
             // 单篇文档分享时非 null，前端据此只展示该篇而非整库
             entryId = link.EntryId,
             entryTitle = link.EntryTitle,
             store = new
             {
-                store.Id,
+                store!.Id,
                 store.Name,
                 store.Description,
                 store.PrimaryEntryId,
@@ -7221,16 +7248,16 @@ public partial class DocumentStoreController : ControllerBase
         }));
     }
 
-    /// <summary>列出分享链接对应知识库的文档（匿名，token 门禁；单篇分享只返回该篇）</summary>
+    /// <summary>列出分享链接对应知识库的文档（统一准入门禁；单篇分享只返回该篇）</summary>
     [HttpGet("public/share/{token}/entries")]
     [AllowAnonymous]
     public async Task<IActionResult> ListShareEntries(string token,
         [FromQuery] int pageSize = 500, [FromQuery] string? cursor = null,
         [FromQuery] string? keyword = null, [FromQuery] bool searchContent = false)
     {
-        var link = await ResolveActiveShareLinkAsync(token);
-        if (link == null)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享链接不存在或已撤销"));
+        var (link, _, gateError) = await EvaluateShareAccessGateAsync(token);
+        if (gateError != null || link == null)
+            return gateError ?? NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享链接不存在或已撤销"));
 
         var scope = Builders<DocumentEntry>.Filter.Eq(e => e.StoreId, link.StoreId);
         scope &= Builders<DocumentEntry>.Filter.Where(e => e.Writing == null || e.Writing.Published != null);
@@ -7242,14 +7269,14 @@ public partial class DocumentStoreController : ControllerBase
             : Ok(ApiResponse<object>.Ok(page));
     }
 
-    /// <summary>读取分享链接内某篇文档的正文（匿名，token 门禁 + entry 必须属于该库/单篇）</summary>
+    /// <summary>读取分享链接内某篇文档的正文（统一准入门禁 + allowDownload=false 时屏蔽原件地址）</summary>
     [HttpGet("public/share/{token}/entries/{entryId}/content")]
     [AllowAnonymous]
     public async Task<IActionResult> GetShareEntryContent(string token, string entryId)
     {
-        var link = await ResolveActiveShareLinkAsync(token);
-        if (link == null)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享链接不存在或已撤销"));
+        var (link, _, gateError) = await EvaluateShareAccessGateAsync(token);
+        if (gateError != null || link == null)
+            return gateError ?? NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享链接不存在或已撤销"));
 
         // 单篇分享只能读那一篇；整库分享必须是该库内的条目
         if (!string.IsNullOrEmpty(link.EntryId) && entryId != link.EntryId)
@@ -7259,23 +7286,56 @@ public partial class DocumentStoreController : ControllerBase
         if (entry == null || (entry.Writing != null && entry.Writing.Published == null))
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "文档不存在"));
 
-        return Ok(ApiResponse<object>.Ok(await BuildEntryContentPayloadAsync(entry)));
+        var controlledDownloadUrl = link.AllowDownload && !string.IsNullOrEmpty(entry.AttachmentId)
+            ? Request.ResolveAbsoluteUrl($"/api/document-store/public/share/{Uri.EscapeDataString(link.Token)}/entries/{Uri.EscapeDataString(entry.Id)}/download")
+            : null;
+        return Ok(ApiResponse<object>.Ok(await BuildEntryContentPayloadAsync(entry, overrideFileUrl: controlledDownloadUrl, forceOverrideFileUrl: true)));
     }
 
-    /// <summary>读取分享范围内的整库图谱（匿名，token 门禁；单篇分享不暴露整库结构）</summary>
+    /// <summary>通过分享链接受控流式下载原始附件（实时复核分享有效、访问门槛、提取码及 allowDownload 开关）</summary>
+    [HttpGet("public/share/{token}/entries/{entryId}/download")]
+    [AllowAnonymous]
+    public async Task<IActionResult> DownloadShareEntryAttachment(string token, string entryId, CancellationToken ct)
+    {
+        var (link, _, gateError) = await EvaluateShareAccessGateAsync(token);
+        if (gateError != null || link == null)
+            return gateError ?? NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享链接不存在或已撤销"));
+
+        if (!link.AllowDownload)
+            return StatusCode(StatusCodes.Status403Forbidden,
+                ApiResponse<object>.Fail("SHARE_DOWNLOAD_DISABLED", "分享创建者已关闭原始文件下载，仅允许在线阅读"));
+
+        if (!string.IsNullOrEmpty(link.EntryId) && entryId != link.EntryId)
+            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "该文档不在分享范围内"));
+
+        var entry = await _db.DocumentEntries.Find(e => e.Id == entryId && e.StoreId == link.StoreId).FirstOrDefaultAsync(ct);
+        if (entry == null || entry.IsFolder || (entry.Writing != null && entry.Writing.Published == null))
+            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "文档不存在"));
+
+        if (_assetProtocol != null)
+        {
+            var outcome = await _assetProtocol.OpenEntryDownloadStreamAsync(entry, ct);
+            if (!outcome.Success || outcome.Stream == null)
+                return StatusCode(outcome.HttpStatus,
+                    ApiResponse<object>.Fail(outcome.ErrorCode ?? ErrorCodes.NOT_FOUND, outcome.ErrorMessage ?? "原始文件不可用"));
+
+            DocumentStoreAssetProtocolService.ApplySafeDownloadHeaders(Response);
+            return File(outcome.Stream, outcome.MimeType, outcome.SafeFileName, enableRangeProcessing: true);
+        }
+
+        return StatusCode(503, ApiResponse<object>.Fail(ErrorCodes.INTERNAL_ERROR, "知识库下载服务未就绪"));
+    }
+
+    /// <summary>读取分享范围内的整库图谱（统一准入门禁；单篇分享不暴露整库结构）</summary>
     [HttpGet("public/share/{token}/graph")]
     [AllowAnonymous]
     public async Task<IActionResult> GetShareGraph(string token)
     {
-        var link = await ResolveActiveShareLinkAsync(token);
-        if (link == null)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享链接不存在或已撤销"));
+        var (link, store, gateError) = await EvaluateShareAccessGateAsync(token);
+        if (gateError != null || link == null || store == null)
+            return gateError ?? NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享链接不存在或已撤销"));
         if (!string.IsNullOrEmpty(link.EntryId))
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "单篇文档分享不支持整库图谱"));
-
-        var store = await _db.DocumentStores.Find(s => s.Id == link.StoreId).FirstOrDefaultAsync();
-        if (store == null)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "关联知识库已删除"));
 
         var entries = await _db.DocumentEntries
             .Find(e => e.StoreId == link.StoreId && !e.IsFolder)
@@ -7319,13 +7379,72 @@ public partial class DocumentStoreController : ControllerBase
         }));
     }
 
-    /// <summary>解析有效（未撤销/未过期）的分享链接，找不到返回 null</summary>
-    private async Task<DocumentStoreShareLink?> ResolveActiveShareLinkAsync(string token)
+    /// <summary>
+    /// 分享链接唯一准入校验源（SSOT）：
+    /// 覆盖元数据、目录、正文、图谱、行内评论与附件下载全部 6 个入口，避免任何一处遗漏门槛或提取码校验。
+    /// </summary>
+    private async Task<(DocumentStoreShareLink? Link, DocumentStore? Store, IActionResult? Error)> EvaluateShareAccessGateAsync(string token)
     {
         var link = await _db.DocumentStoreShareLinks.Find(l => l.Token == token).FirstOrDefaultAsync();
-        if (link == null || link.IsRevoked) return null;
-        if (link.ExpiresAt.HasValue && link.ExpiresAt.Value < DateTime.UtcNow) return null;
-        return link;
+        if (link == null || link.IsRevoked)
+            return (null, null, NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享链接不存在或已撤销")));
+
+        if (link.ExpiresAt.HasValue && link.ExpiresAt.Value < DateTime.UtcNow)
+            return (null, null, NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享链接已过期")));
+
+        var store = await _db.DocumentStores.Find(s => s.Id == link.StoreId).FirstOrDefaultAsync();
+        if (store == null || store.Trash != null)
+            return (null, null, NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "关联知识库已删除")));
+
+        string? viewerUserId = null;
+        try { viewerUserId = this.GetRequiredUserId(); } catch { }
+
+        var level = DocumentStoreShareAccessLevels.Normalize(link.AccessLevel);
+        if (level == DocumentStoreShareAccessLevels.Authenticated)
+        {
+            if (string.IsNullOrWhiteSpace(viewerUserId))
+            {
+                return (null, null, StatusCode(StatusCodes.Status401Unauthorized,
+                    ApiResponse<object>.Fail("SHARE_LOGIN_REQUIRED", "该分享仅限登录用户访问，请先登录账号")));
+            }
+        }
+        else if (level == DocumentStoreShareAccessLevels.Team)
+        {
+            if (string.IsNullOrWhiteSpace(viewerUserId))
+            {
+                return (null, null, StatusCode(StatusCodes.Status401Unauthorized,
+                    ApiResponse<object>.Fail("SHARE_LOGIN_REQUIRED", "该分享仅限团队成员访问，请先登录账号")));
+            }
+
+            if (store.OwnerId != viewerUserId)
+            {
+                var viewerTeams = await _teams.GetMyTeamIdsAsync(viewerUserId);
+                var inTeam = store.SharedTeamIds != null && store.SharedTeamIds.Any(viewerTeams.Contains);
+                if (!inTeam)
+                {
+                    return (null, null, StatusCode(StatusCodes.Status403Forbidden,
+                        ApiResponse<object>.Fail("SHARE_TEAM_RESTRICTED", "该分享仅限知识库所属团队成员访问，当前账号不在授权团队中")));
+                }
+            }
+        }
+
+        if (link.HasAccessCode)
+        {
+            var providedCode = Request?.Headers["X-Share-Access-Code"].FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(providedCode))
+                providedCode = Request?.Query["code"].FirstOrDefault();
+
+            if (!link.VerifyAccessCode(providedCode))
+            {
+                var msg = string.IsNullOrWhiteSpace(providedCode)
+                    ? "该分享受提取码保护，请输入提取码后查看"
+                    : "提取码错误，请核对后重试";
+                return (null, null, StatusCode(StatusCodes.Status403Forbidden,
+                    ApiResponse<object>.Fail("SHARE_CODE_REQUIRED", msg)));
+            }
+        }
+
+        return (link, store, null);
     }
 
     /// <summary>构造单篇文档正文 payload（公开库 / 分享 token 两条路径共用）</summary>
@@ -7443,7 +7562,10 @@ public partial class DocumentStoreController : ControllerBase
         return (title ?? entry.Title, content);
     }
 
-    private async Task<object> BuildEntryContentPayloadAsync(DocumentEntry entry)
+    private async Task<object> BuildEntryContentPayloadAsync(
+        DocumentEntry entry,
+        string? overrideFileUrl = null,
+        bool forceOverrideFileUrl = false)
     {
         string? content = null;
         string? title = null;
@@ -7459,7 +7581,11 @@ public partial class DocumentStoreController : ControllerBase
         }
 
         string? fileUrl = null;
-        if (!string.IsNullOrEmpty(entry.AttachmentId))
+        if (forceOverrideFileUrl)
+        {
+            fileUrl = overrideFileUrl;
+        }
+        else if (!string.IsNullOrEmpty(entry.AttachmentId))
         {
             var att = await _db.Attachments.Find(a => a.AttachmentId == entry.AttachmentId).FirstOrDefaultAsync();
             fileUrl = att?.Url;
@@ -8192,14 +8318,12 @@ public partial class DocumentStoreController : ControllerBase
         var hasValidShareContext = false;
         if (!string.IsNullOrWhiteSpace(shareToken))
         {
-            var nowUtc = DateTime.UtcNow;
-            hasValidShareContext = await _db.DocumentStoreShareLinks
-                .Find(s => s.Token == shareToken
-                    && s.StoreId == store.Id
-                    && (s.EntryId == null || s.EntryId == entryId)
-                    && !s.IsRevoked
-                    && (s.ExpiresAt == null || s.ExpiresAt > nowUtc))
-                .AnyAsync();
+            // 与分享阅读走同一个唯一准入函数（包含未撤销、未过期、访问门槛与提取码校验）
+            var (shareLink, _, shareErr) = await EvaluateShareAccessGateAsync(shareToken);
+            hasValidShareContext = shareErr == null
+                && shareLink != null
+                && shareLink.StoreId == store.Id
+                && (shareLink.EntryId == null || shareLink.EntryId == entryId);
         }
 
         var canRead = isOwner || store.IsPublic || hasValidShareContext;
@@ -8673,6 +8797,18 @@ public class CreateShareLinkRequest
 
     /// <summary>单篇文档分享：DocumentEntry.Id；不传 = 分享整个知识库</summary>
     public string? EntryId { get; set; }
+
+    /// <summary>访问门槛：public（默认）/ authenticated（仅登录可见）/ team（仅所属共享团队可见）</summary>
+    public string? AccessLevel { get; set; }
+
+    /// <summary>可选提取码（4–32 字符；服务端仅存盐值哈希，绝不明文落库）</summary>
+    public string? AccessCode { get; set; }
+
+    /// <summary>复用更新既有分享链时是否清除原有提取码</summary>
+    public bool ClearAccessCode { get; set; }
+
+    /// <summary>是否允许访客下载原始文件（缺省 true）</summary>
+    public bool? AllowDownload { get; set; }
 
     /// <summary>
     /// 是否同时分配数字短链 /s/{seq}。默认 false —— 数字短链全局自增、可被从 1 逐个枚举，

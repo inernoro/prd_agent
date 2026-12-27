@@ -143,6 +143,26 @@ public static class AssetStorageDeletePolicy
             | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     }
 
+    /// <summary>
+    /// 知识库开放协议大文件上传只允许回收属于 32 位十六进制会话 ID 的临时分片对象；
+    /// 正式知识库附件对象永远不命中此规则。
+    /// </summary>
+    public static bool IsDocumentStoreUploadTemporaryKey(string? key, string? configuredPrefix = null)
+    {
+        var normalized = StripConfiguredPrefix(key, configuredPrefix);
+        if (normalized.Contains("/../", StringComparison.Ordinal)
+            || normalized.EndsWith("/..", StringComparison.Ordinal)
+            || normalized.Contains("/./", StringComparison.Ordinal)
+            || normalized.EndsWith("/.", StringComparison.Ordinal))
+            return false;
+
+        return System.Text.RegularExpressions.Regex.IsMatch(
+            normalized,
+            @"^document-store/uploads/[0-9a-f]{32}/__chunks/[0-9]{6}\.part$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase
+            | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    }
+
     private static string StripConfiguredPrefix(string? key, string? configuredPrefix)
     {
         var normalized = (key ?? string.Empty).Trim().Replace('\\', '/').TrimStart('/');
@@ -307,4 +327,15 @@ public interface IAssetStorage
     /// 构建站点托管文件的 COS key（含 prefix），格式：{prefix}/web-hosting/sites/{siteId}/{filePath}
     /// </summary>
     string BuildSiteKey(string siteId, string filePath);
+
+    /// <summary>
+    /// 构建带当前存储前缀的作用域对象 Key（如 {prefix}/document-store/uploads/{sessionId}/...）。
+    /// </summary>
+    string BuildScopedKey(string logicalRelativePath)
+    {
+        var rel = (logicalRelativePath ?? string.Empty).Trim().Replace('\\', '/').TrimStart('/');
+        if (string.IsNullOrWhiteSpace(rel))
+            throw new ArgumentException("logicalRelativePath empty", nameof(logicalRelativePath));
+        return rel;
+    }
 }

@@ -1,8 +1,35 @@
 import { useState } from 'react';
-import { Calendar, Check, Copy, Eye, FileText, Library, Link as LinkIcon, QrCode, Trash2, ChevronRight } from 'lucide-react';
+import {
+  Calendar,
+  Check,
+  Copy,
+  Download,
+  Eye,
+  FileText,
+  KeyRound,
+  Library,
+  Link as LinkIcon,
+  Lock,
+  QrCode,
+  Trash2,
+  ChevronRight,
+} from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import type { DocumentStoreShareLink } from '@/services/contracts/documentStore';
+import type { DocumentStoreShareLink, ShareAccessLevel } from '@/services/contracts/documentStore';
 import { shareLinkUrl, shareShortUrl, type ShareScope } from './shareScope';
+
+export interface ShareSecurityPatch {
+  accessLevel?: ShareAccessLevel;
+  allowDownload?: boolean;
+  accessCode?: string;
+  clearAccessCode?: boolean;
+}
+
+const ACCESS_LEVEL_LABELS: Record<ShareAccessLevel, string> = {
+  public: '持链接可看',
+  authenticated: '仅登录用户',
+  team: '仅共享团队',
+};
 
 /**
  * 分享面板（已有链接时的形态）—— 清单式版式，参照语雀分享面板（2026-07-31 用户指定）：
@@ -13,7 +40,8 @@ import { shareLinkUrl, shareShortUrl, type ShareScope } from './shareScope';
  */
 export function ShareLinkPanel({
   link, activeScope, storeName, entryTitle, canPickEntry, shortLinkBusy,
-  onCopy, onSelectScope, onShortLink, onRevoke,
+  securityBusy = false,
+  onCopy, onSelectScope, onShortLink, onRevoke, onUpdateSecurity,
 }: {
   link: DocumentStoreShareLink;
   activeScope: ShareScope;
@@ -22,16 +50,25 @@ export function ShareLinkPanel({
   entryTitle?: string;
   canPickEntry: boolean;
   shortLinkBusy: boolean;
+  securityBusy?: boolean;
   onCopy: (url: string) => void;
   onSelectScope: (scope: ShareScope) => void;
   onShortLink: () => void;
   onRevoke: () => void;
+  onUpdateSecurity?: (patch: ShareSecurityPatch) => void;
 }) {
   const [scopeOpen, setScopeOpen] = useState(false);
+  const [levelOpen, setLevelOpen] = useState(false);
+  const [codeOpen, setCodeOpen] = useState(false);
+  const [draftCode, setDraftCode] = useState('');
   const [showQr, setShowQr] = useState(false);
+
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const mainUrl = shareLinkUrl(origin, link);
   const shortUrl = shareShortUrl(origin, link);
+  const currentLevel: ShareAccessLevel = link.accessLevel ?? 'public';
+  const allowDownload = link.allowDownload ?? true;
+  const hasCode = Boolean(link.hasAccessCode);
 
   return (
     <>
@@ -86,6 +123,108 @@ export function ShareLinkPanel({
             </button>
           </div>
         )}
+
+        {/* 访问门槛 */}
+        <button
+          type="button"
+          disabled={!onUpdateSecurity || securityBusy}
+          onClick={() => onUpdateSecurity && setLevelOpen(v => !v)}
+          className="hover-bg-soft flex h-11 w-full cursor-pointer items-center gap-2 px-3.5 text-left transition-colors disabled:cursor-default"
+          style={{ borderTop: '1px solid var(--border-subtle)' }}
+        >
+          <Lock size={13} className="text-token-muted" />
+          <span className="text-[12px] font-semibold text-token-primary">访问门槛</span>
+          <span className="ml-auto text-[12px] text-token-muted">{ACCESS_LEVEL_LABELS[currentLevel]}</span>
+          {onUpdateSecurity && (
+            <ChevronRight size={13} className={`flex-shrink-0 text-token-muted transition-transform ${levelOpen ? 'rotate-90' : ''}`} />
+          )}
+        </button>
+        {levelOpen && onUpdateSecurity && (
+          <div className="px-3.5 pb-3" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+            {(['public', 'authenticated', 'team'] as ShareAccessLevel[]).map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                disabled={securityBusy}
+                onClick={() => {
+                  onUpdateSecurity({ accessLevel: lvl, allowDownload });
+                  setLevelOpen(false);
+                }}
+                className="hover-bg-soft flex h-9 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 text-[12px] text-token-primary"
+              >
+                <span>{ACCESS_LEVEL_LABELS[lvl]}</span>
+                {currentLevel === lvl && <Check size={12} className="ml-auto text-token-accent" />}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* 提取码保护 */}
+        <button
+          type="button"
+          disabled={!onUpdateSecurity || securityBusy}
+          onClick={() => onUpdateSecurity && setCodeOpen(v => !v)}
+          className="hover-bg-soft flex h-11 w-full cursor-pointer items-center gap-2 px-3.5 text-left transition-colors disabled:cursor-default"
+          style={{ borderTop: '1px solid var(--border-subtle)' }}
+        >
+          <KeyRound size={13} className="text-token-muted" />
+          <span className="text-[12px] font-semibold text-token-primary">提取码</span>
+          <span className="ml-auto text-[12px] text-token-muted">{hasCode ? '已启用' : '未设置'}</span>
+          {onUpdateSecurity && (
+            <ChevronRight size={13} className={`flex-shrink-0 text-token-muted transition-transform ${codeOpen ? 'rotate-90' : ''}`} />
+          )}
+        </button>
+        {codeOpen && onUpdateSecurity && (
+          <div className="flex items-center gap-2 px-3.5 py-2.5" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+            <input
+              type="password"
+              value={draftCode}
+              onChange={(e) => setDraftCode(e.target.value)}
+              placeholder={hasCode ? '输入新提取码（4-32 位）' : '设置提取码（4-32 位）'}
+              className="prd-field h-8 min-w-0 flex-1 rounded-md px-2.5 text-[12px] outline-none"
+            />
+            <button
+              type="button"
+              disabled={securityBusy || draftCode.trim().length < 4}
+              onClick={() => {
+                onUpdateSecurity({ accessLevel: currentLevel, allowDownload, accessCode: draftCode.trim() });
+                setDraftCode('');
+                setCodeOpen(false);
+              }}
+              className="surface-action-accent h-8 flex-shrink-0 cursor-pointer rounded-md px-2.5 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              保存
+            </button>
+            {hasCode && (
+              <button
+                type="button"
+                disabled={securityBusy}
+                onClick={() => {
+                  onUpdateSecurity({ accessLevel: currentLevel, allowDownload, clearAccessCode: true });
+                  setDraftCode('');
+                  setCodeOpen(false);
+                }}
+                className="surface-action h-8 flex-shrink-0 cursor-pointer rounded-md px-2.5 text-[11px] text-token-secondary"
+              >
+                清除
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* 原件下载控制 */}
+        <button
+          type="button"
+          disabled={!onUpdateSecurity || securityBusy}
+          onClick={() => onUpdateSecurity && onUpdateSecurity({ accessLevel: currentLevel, allowDownload: !allowDownload })}
+          className="hover-bg-soft flex h-11 w-full cursor-pointer items-center gap-2 px-3.5 text-left transition-colors disabled:cursor-default"
+          style={{ borderTop: '1px solid var(--border-subtle)' }}
+          title="关闭后访客只能在线阅读提取正文，不能下载原始附件"
+        >
+          <Download size={13} className="text-token-muted" />
+          <span className="text-[12px] font-semibold text-token-primary">原件下载</span>
+          <span className="ml-auto text-[12px] text-token-muted">{allowDownload ? '允许下载' : '仅在线阅读'}</span>
+        </button>
 
         <div className="flex h-11 items-center gap-2 px-3.5" style={{ borderTop: '1px solid var(--border-subtle)' }}>
           <Calendar size={13} className="text-token-muted" />

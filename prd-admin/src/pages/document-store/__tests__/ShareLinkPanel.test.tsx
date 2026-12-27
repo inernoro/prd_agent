@@ -50,15 +50,38 @@ describe('ShareLinkPanel', () => {
     expect(html).toContain('/s/100 · 点击复制');
   });
 
-  it('设置行显示当前范围/有效期/打开次数，撤销放在最后', () => {
+  it('设置行显示当前范围/访问门槛/提取码/原件下载/有效期/打开次数，撤销放在最后', () => {
     const html = renderToStaticMarkup(
       <ShareLinkPanel {...base} link={link({ viewCount: 7 })} />,
     );
 
     expect(html).toContain('分享范围');
     expect(html).toContain('只分享当前这篇');
+    expect(html).toContain('访问门槛');
+    expect(html).toContain('持链接可看');
+    expect(html).toContain('提取码');
+    expect(html).toContain('未设置');
+    expect(html).toContain('原件下载');
+    expect(html).toContain('允许下载');
     expect(html).toContain('永不过期');
     expect(html).toContain('7 次');
     expect(html.indexOf('撤销这条链接')).toBeGreaterThan(html.indexOf('数字短链'));
+  });
+
+  it('受控分享策略开启后真实展示团队可见、提取码已启用与仅在线阅读', () => {
+    const html = renderToStaticMarkup(
+      <ShareLinkPanel
+        {...base}
+        link={link({
+          accessLevel: 'team',
+          hasAccessCode: true,
+          allowDownload: false,
+        })}
+      />,
+    );
+
+    expect(html).toContain('仅共享团队');
+    expect(html).toContain('已启用');
+    expect(html).toContain('仅在线阅读');
   });
 });

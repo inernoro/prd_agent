@@ -2152,3 +2152,23 @@ db.design_artifact_runs_v2.createIndex({ EmergenceWorkId: 1 }, { name: "idx_desi
 db.review_submissions.createIndex({ EmergenceWorkId: 1 }, { name: "idx_review_submission_emergence_work", sparse: true });
 db.image_gen_runs.createIndex({ OwnerAdminId: 1, WorkspaceId: 1, CreatedAt: -1 }, { name: "idx_image_gen_runs_owner_workspace" });
 // end collection: emergence_*
+
+// collection: document_store_upload_sessions
+// 知识库开放协议：按用户统计活跃在途分片会话与配额、按幂等键复用会话、按库查看上传任务；以及同户附件哈希秒传查询。仅 DBA 手动执行。
+db.document_store_upload_sessions.createIndex(
+  { OwnerUserId: 1, Status: 1, ExpiresAt: 1 },
+  { name: "idx_doc_store_upload_sessions_owner_active" }
+);
+db.document_store_upload_sessions.createIndex(
+  { OwnerUserId: 1, IdempotencyKey: 1 },
+  { name: "idx_doc_store_upload_sessions_idempotency", sparse: true }
+);
+db.document_store_upload_sessions.createIndex(
+  { StoreId: 1, CreatedAt: -1 },
+  { name: "idx_doc_store_upload_sessions_store_created" }
+);
+db.attachments.createIndex(
+  { UploaderId: 1, Sha256: 1, Size: 1 },
+  { name: "idx_attachments_uploader_sha_size", sparse: true }
+);
+// end collection: document_store_upload_sessions

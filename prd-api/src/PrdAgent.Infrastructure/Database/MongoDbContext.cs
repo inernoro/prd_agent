@@ -464,6 +464,9 @@ public class MongoDbContext
     // 知识库语义检索：文档切块向量
     public IMongoCollection<DocumentEmbedding> DocumentEmbeddings => _database.GetCollection<DocumentEmbedding>("document_embeddings");
 
+    // 知识库开放协议：大文件分片流式上传会话
+    public IMongoCollection<DocumentStoreUploadSession> DocumentStoreUploadSessions => _database.GetCollection<DocumentStoreUploadSession>("document_store_upload_sessions");
+
     // 网页托管「向我提问」
     public IMongoCollection<ReaderQuestion> ReaderQuestions => _database.GetCollection<ReaderQuestion>("reader_questions");
     public IMongoCollection<HostedSiteAskSession> HostedSiteAskSessions => _database.GetCollection<HostedSiteAskSession>("hosted_site_ask_sessions");
