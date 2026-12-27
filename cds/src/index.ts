@@ -5823,6 +5823,7 @@ const serverDeps: ServerDeps = {
   gracefulShutdown: gracefulShutdownController,
   registerResourceShutdown: close => resourceShutdownTasks.add(close),
   httpLogStore: activeHttpLogStore,
+  speedStore: activeHttpLogStore?.speedStore,
   agentActivityStore,
   serverEventLogStore: activeServerEventLogStore,
   branchOperationCoordinator,

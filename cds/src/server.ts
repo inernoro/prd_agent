@@ -96,9 +96,9 @@ import { createDesignAcceptanceBrowser } from './services/design-acceptance-brow
 import { createDesignCaptureCache } from './services/design-capture-cache.js';
 import { createDesignPreviewBuild } from './services/design-preview-build.js';
 import { computePublishedBranchWebEntries, publicPreviewHost } from './services/branch-web-entrypoints.js';
-import { PerfService, parsePerfProbeHeader, perfDefaultBranchName, type PerfCommit, type PerfFetch, type PerfPageProbe, type PerfTrafficSource } from './services/perf.js';
-import { createPerfPageProbe } from './services/perf-page-probe.js';
-import { createPerfRouter, type PerfAccess } from './routes/perf.js';
+import { SpeedService } from './services/speed.js';
+import { MemorySpeedStore, type SpeedStore } from './services/speed-store.js';
+import { createSpeedRouter } from './routes/speed.js';
 import { servingRuntime } from './services/service-runtime.js';
 import { designShareHandoffConfig } from './services/design-share-handoff.js';
 import { readDesignSourceZip } from './services/design-package.js';
@@ -676,12 +676,8 @@ export interface ServerDeps {
   /** P4 Part 18 (D.3): path to the json state file, used for rollback. */
   stateFile?: string;
   engineeringPlanningStore?: EngineeringPlanningStore;
-  /** 性能复测的请求函数；默认用 fetch 请求分支预览，测试与本地演示可替换。 */
-  perfFetch?: PerfFetch;
-  /** 页面实测；null 表示这台 CDS 不做页面实测（测试用）。缺省时探测本机浏览器。 */
-  perfPageProbe?: PerfPageProbe | null;
-  /** 持续监控定时器；测试传 false 不启动。 */
-  perfMonitor?: boolean;
+  /** 接口耗时的存储；不传时没有数据，页面会说明这台 CDS 没有开启记录。 */
+  speedStore?: SpeedStore;
   /**
    * FU-02: Optional pre-initialised AuthStore backend. When provided (by
    * index.ts after calling initAuthStore()), it is used instead of the
@@ -1055,7 +1051,8 @@ const { staticMap, patterns } = buildApiLabelIndex();
 function buildApiLabelIndex() {
   // Static exact matches
   const staticMap: Record<string, string> = {
-    'GET /perf/platform': '查看平台性能',
+    'GET /speed': '查看接口快慢',
+    'PUT /speed/standards': '修改速度标准',
     'GET /dts/capabilities': '查看同步能力',
     'GET /dts/connections': '列出数据连接',
     'POST /dts/connections': '登记数据连接',
@@ -1576,14 +1573,9 @@ function buildApiLabelIndex() {
     [/^GET \/uptime\/incidents\/[^/]+$/, '查看故障通知上下文'],
     [/^GET \/code-reviews\/[^/]+\/usage$/, '查询审查用量'],
     [/^GET \/projects\/[^/]+\/planning$/, '查看工程规划'],
-    [/^GET \/projects\/[^/]+\/perf$/, '查看项目性能'],
-    [/^POST \/projects\/[^/]+\/perf\/snapshots$/, '上传性能快照'],
-    [/^POST \/projects\/[^/]+\/perf\/rulings$/, '裁决接口分类'],
-    [/^GET \/projects\/[^/]+\/perf\/remeasure$/, '查看复测进度'],
-    [/^POST \/projects\/[^/]+\/perf\/remeasure$/, '发起性能复测'],
-    [/^POST \/projects\/[^/]+\/perf\/remeasure\/cancel$/, '停止性能复测'],
-    [/^POST \/projects\/[^/]+\/perf\/rounds$/, '登记优化轮次'],
-    [/^PUT \/projects\/[^/]+\/perf\/monitor$/, '设置性能监控'],
+    [/^GET \/projects\/[^/]+\/speed\/endpoint$/, '查看接口慢因'],
+    [/^GET \/projects\/[^/]+\/speed\/report$/, '读取提速建议'],
+    [/^PUT \/projects\/[^/]+\/speed\/kind$/, '修改接口归类'],
     [/^GET \/projects\/[^/]+\/planning\/capabilities$/, '查看规划权限'],
     [/^GET \/projects\/[^/]+\/planning\/decisions$/, '检索决策'],
     [/^GET \/projects\/[^/]+\/planning\/debts$/, '查询债务'],
@@ -2306,6 +2298,8 @@ export function projectKeyAllowsRequest(
     return key.projectAccess === 'admin' && (read || method === 'DELETE');
   }
   if (suffix === '' && method === 'DELETE') return key.projectAccess === 'admin';
+  // 提速建议是给智能体读的，任何绑定本项目的凭据都能读。
+  if (read && isSameBoundProject && /^\/speed\/(?:endpoint|report)$/.test(suffix)) return true;
   return hasProjectAccess;
 }
 
@@ -6514,81 +6508,33 @@ export function createServer(deps: ServerDeps): express.Express {
       && session.user.isSystemOwner === isHumanSystemOwner(req);
   }));
 
-  // 持续优化 · 项目性能：智能体上传为自报，CDS 自己向分支预览复测才计入。
-  const perfStore: ProjectRevisionStore<PerfCommit> = planningMongoUri
-    ? new MongoProjectRevisionStore<PerfCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_perf_events')
-    : new FileProjectRevisionStore<PerfCommit>(path.join(workspaceStateDirectory, 'perf'));
-  const perfService = new PerfService(perfStore, deps.perfFetch, undefined,
-    deps.perfPageProbe === null ? undefined : deps.perfPageProbe ?? createPerfPageProbe(process.env.CDS_DESIGN_BROWSER_EXECUTABLE));
-  const perfAccess = (req: express.Request, projectId: string): PerfAccess | null => {
-    const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId);
-    if (!actor?.permissions.includes('read')) return null;
-    // 项目级 Agent Key 进到这里已过 projectAccess 校验；它能上传自报、发起复测，不能裁决。
-    return { kind: actor.kind, id: actor.id, label: actor.label,
-      permissions: actor.kind === 'human' ? ['read', 'write', 'approve'] : ['read', 'write'] };
+  // 持续优化：转发时自动计时，所有项目、所有分支默认都有，不需要任何配置。
+  const speedStore = deps.speedStore ?? new MemorySpeedStore(false);
+  const speedBranches = () => deps.stateService.getAllBranches().filter(b => !b.mirror)
+    .map(b => ({ id: b.id, projectId: b.projectId || 'default', branch: b.branch, ...(b.githubCommitSha ? { commit: b.githubCommitSha } : {}),
+      ...(b.lastDeployAt ? { deployedAt: Date.parse(b.lastDeployAt) || 0 } : {}) }));
+  speedStore.branchInfo = id => {
+    const b = deps.stateService.getBranch(id);
+    return b && !b.mirror ? { projectId: b.projectId || 'default', branch: b.branch, ...(b.githubCommitSha ? { commit: b.githubCommitSha } : {}) } : undefined;
   };
-  const perfDefaultBranch = (projectId: string) => perfDefaultBranchName(deps.stateService, projectId);
-  const perfTargets = (projectId: string) => {
-    const host = publicPreviewHost(deps.config);
-    const defaultBranch = perfDefaultBranch(projectId);
-    if (!host) return [];
-    return deps.stateService.getAllBranches()
-      .filter(b => (b.projectId || 'default') === projectId && !b.deleting && !b.archive && !b.mirror && !b.executorId && b.status === 'running'
-        && computePublishedBranchWebEntries(deps.stateService, b, host).length > 0)
-      .map(b => ({ branch: b.branch, isDefault: b.branch === defaultBranch }))
-      .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.branch.localeCompare(b.branch));
-  };
-  const resolvePerfTarget = (projectId: string, requested: string | undefined) => {
-    const host = publicPreviewHost(deps.config);
-    if (!host) return { error: '这台 CDS 没有配置预览域名，无法访问分支预览' };
-    const defaultBranch = perfDefaultBranch(projectId);
-    const branchName = requested ?? defaultBranch;
-    if (!branchName) return { error: '项目还没有设置默认分支，请选择要复测的分支' };
-    const branch = deps.stateService.findBranchByProjectAndName(projectId, branchName);
-    if (!branch || branch.deleting || branch.archive || branch.mirror) return { error: `没有找到分支 ${branchName}` };
-    if (branch.executorId) return { error: '该分支运行在远端执行器上，暂不支持复测' };
-    if (branch.status !== 'running') return { error: `分支 ${branchName} 当前未运行，部署完成后再复测` };
-    const entry = computePublishedBranchWebEntries(deps.stateService, branch, host)[0];
-    if (!entry?.url) return { error: `分支 ${branchName} 没有公开预览入口` };
-    return {
-      baseUrl: entry.url, branch: branch.branch, isDefault: branch.branch === defaultBranch,
-      ...(branch.githubCommitSha ? { commitSha: branch.githubCommitSha } : {}),
-      headers: parsePerfProbeHeader(deps.stateService.getCustomEnv(projectId).CDS_PERF_PROBE_HEADER),
-    };
-  };
-  const resolvePerfTraffic = (projectId: string): PerfTrafficSource | { error: string } => {
-    const store = deps.httpLogStore;
-    const reader = store?.findPerfSamples;
-    if (!store || !reader) return { error: '这台 CDS 没有开启访问日志（需要 Mongo 存储），无法汇总真实访问' };
-    const name = perfDefaultBranch(projectId);
-    if (!name) return { error: '项目还没有默认分支（也没有 main / master），无法汇总真实访问' };
-    const branch = deps.stateService.findBranchByProjectAndName(projectId, name);
-    if (!branch || branch.mirror) return { error: `没有找到默认分支 ${name}` };
-    return { branch: branch.branch, read: since => reader.call(store, branch.id, since) };
-  };
-  // 持续监控：项目成员开启后，CDS 按间隔复测默认分支，结果记为 L4。集群成员节点不跑，避免重复测量。
-  if (deps.perfMonitor !== false && clusterIdentity.getConfig()?.role !== 'member') {
-    const stopPerfMonitor = perfService.startMonitor({
-      projects: () => deps.stateService.getProjects().filter(p => !p.mirror).map(p => p.id),
-      target: projectId => resolvePerfTarget(projectId, undefined),
-    });
-    app.once('close', stopPerfMonitor);
-    deps.registerResourceShutdown?.(async () => stopPerfMonitor());
-    // 真实访问：每个项目默认开启，不需要任何配置。CDS 从默认分支的转发日志汇总近 24 小时的接口耗时，记为 L4。
-    const stopTraffic = perfService.startTrafficObserver({
-      projects: () => deps.stateService.getProjects().filter(p => !p.mirror).map(p => p.id),
-      source: projectId => resolvePerfTraffic(projectId),
-    });
-    app.once('close', stopTraffic);
-    deps.registerResourceShutdown?.(async () => stopTraffic());
+  const speedService = new SpeedService(speedStore, speedBranches);
+  if (deps.speedStore && clusterIdentity.getConfig()?.role !== 'member') {
+    const stopAdoption = speedService.startAdoption();
+    app.once('close', stopAdoption);
+    deps.registerResourceShutdown?.(async () => stopAdoption());
   }
-  app.use('/api', createPerfRouter({
-    service: perfService,
-    resolveAccess: perfAccess,
-    listProjects: req => deps.stateService.getProjects().filter(p => !p.mirror && perfAccess(req, p.id))
-      .map(p => ({ id: p.id, name: p.aliasName || p.name })),
-    listTargets: perfTargets,
-    resolveTarget: (projectId, requested) => resolvePerfTarget(projectId, requested),
+  const speedAccess = (req: express.Request, projectId: string) => {
+    const project = deps.stateService.getProject(projectId);
+    const actor = authMode === 'disabled' ? undefined : resolveEngineeringPlanningAccess(req, deps.stateService, projectId);
+    if (!project || project.mirror || (authMode !== 'disabled' && !actor?.permissions.includes('read'))) return { read: null, write: false };
+    return { read: { id: project.id, name: project.aliasName || project.name }, write: authMode === 'disabled' || actor?.kind === 'human' };
+  };
+  app.use('/api', createSpeedRouter({
+    service: speedService,
+    projects: req => deps.stateService.getProjects().flatMap(p => speedAccess(req, p.id).read ?? []),
+    access: speedAccess,
+    canEditStandards: req => authMode === 'disabled' || isHumanSystemOwner(req),
+    host: req => deps.config.publicBaseUrl || process.env.CDS_PUBLIC_BASE_URL || `${req.protocol}://${req.get('host') ?? 'localhost'}`,
   }));
 
   const planningStore: EngineeringPlanningStore = deps.engineeringPlanningStore ?? (planningMongoUri
