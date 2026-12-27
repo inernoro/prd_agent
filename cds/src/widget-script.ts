@@ -2993,6 +2993,25 @@ ${previewSetupScript}
   setBranchFavicon();
   setInterval(setBranchFavicon, 3000);
 
+  // ── 页面打开耗时：每次打开报一次，供「持续优化」判断快慢。只报路径和耗时，不带查询串。──
+  (function(){
+    try{
+      var nav=performance.getEntriesByType('navigation')[0];
+      if(!nav||nav.type==='back_forward'||!navigator.sendBeacon||document.visibilityState!=='visible')return;
+      var lcp=0,sent=false,hidden=false,path=location.pathname;
+      try{ new PerformanceObserver(function(l){ l.getEntries().forEach(function(e){ if(!hidden)lcp=e.startTime; }); }).observe({type:'largest-contentful-paint',buffered:true}); }catch(e){}
+      var send=function(){
+        if(sent)return; sent=true;
+        var ms=lcp||nav.domContentLoadedEventEnd; if(!ms)return;
+        var bytes=nav.transferSize||0,reqs=1;
+        performance.getEntriesByType('resource').forEach(function(r){ if(r.startTime<=ms){ reqs++; bytes+=r.transferSize||0; } });
+        navigator.sendBeacon('/_cds/speed',JSON.stringify({path:path,ms:Math.round(ms),ttfb:Math.round(nav.responseStart),kb:Math.round(bytes/1024),reqs:reqs}));
+      };
+      document.addEventListener('visibilitychange',function(){ if(document.visibilityState==='hidden'){ hidden=true; send(); } });
+      setTimeout(send,8000);
+    }catch(e){}
+  })();
+
   // ── Initial: a single V13 instance for the whole preview lifetime ──
   render();
   initBranchStream();
