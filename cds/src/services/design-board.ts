@@ -5725,6 +5725,7 @@ export class DesignBoardService {
         const dim = typeof row.dimension === 'string' ? row.dimension.trim() : '';
         if (!validDims.has(dim as DesignFidelityDimension)) continue;
         deviations.push({
+          ...(typeof row.screenId === 'string' && row.screenId.trim() ? { screenId: row.screenId.trim().slice(0, 64) } : {}),
           ...(typeof row.driftId === 'string' && row.driftId.trim() ? { driftId: row.driftId.trim().slice(0, 64) } : {}),
           dimension: dim as DesignFidelityDimension,
           what: typeof row.what === 'string' ? row.what.trim().slice(0, 240) : '',
@@ -5748,11 +5749,13 @@ export class DesignBoardService {
     const width = typeof body.width === 'number' && Number.isFinite(body.width) ? body.width : undefined;
     const height = typeof body.height === 'number' && Number.isFinite(body.height) ? body.height : undefined;
     const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 120) : undefined;
+    const screenId = typeof body.screenId === 'string' && body.screenId.trim() ? body.screenId.trim().slice(0, 64) : undefined;
 
     const report = compareDesignHtmlAgainstAnchor(anchor, candidateHtml, {
       width,
       height,
       title,
+      screenId,
       deviations,
       visualSimilarity,
       minScore,

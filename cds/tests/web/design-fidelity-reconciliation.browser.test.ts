@@ -710,4 +710,189 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
       await browser.close();
     }
   }, 30_000);
+
+  it('LLMGW 实测回归：双主题浅色页不误判深色、HTML 哈希与服务端 trim 一致、识别 Link 主按钮且精准拦下缺失导航与原生灰底按钮', async () => {
+    // 1. 双主题浅色页含 [data-theme="dark"] CSS 块时，服务端不能误判为 dark，且 CRLF / 尾随换行哈希一致
+    const dualThemeLight = `<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head><style>
+  :root, [data-theme='light'] { --bg-page: #f8fafc; --bg-surface: #ffffff; --text-primary: #111827; --accent-fill: #7c3aed; }
+  [data-theme='dark'] { --bg-page: #03080a; --bg-surface: #0c1114; --text-primary: #fcfcfe; --accent-fill: #7c3aed; }
+  body { margin: 0; background: var(--bg-page); color: var(--text-primary); display: flex; min-height: 100vh; }
+  aside.sb { width: 220px; min-height: 100vh; display: flex; flex-direction: column; }
+  main { flex: 1; padding: 24px; }
+  .a3-btn.is-primary { display: inline-block; background: #7c3aed; color: #fff; padding: 8px 14px; border: 0; text-decoration: none; }
+  .bars { display: flex; gap: 4px; align-items: flex-end; height: 80px; }
+  .bar { width: 24px; height: 48px; background: #cbd5e1; }
+</style></head>
+<body>
+  <aside class="sb">
+    <a href="#/1">对话</a><a href="#/2">概览</a><a href="#/3">请求记录</a><a href="#/4">调用方</a><a href="#/5">公开模型</a>
+    <a href="#/6">上游</a><a href="#/7">接入密钥</a><a href="#/8">学习中心</a><a href="#/9">团队与成员</a><a href="#/10">预算与用量</a>
+    <a href="#/11">审计</a><a href="#/12">防中断检查</a><a href="#/13">服务网关设置</a><a href="#/14">提醒与控制台</a><a href="#/15">提交缺陷</a>
+  </aside>
+  <main>
+    <h1>概览</h1>
+    <button class="a3-btn is-primary" type="button">排查失败请求</button>
+    <div class="bars">${'<div class="bar"></div>'.repeat(24)}</div>
+  </main>
+</body>
+</html>\r\n`;
+
+    const fpLight = extractDesignHtmlFingerprint(dualThemeLight);
+    expect(fpLight.theme).toBe('light');
+    expect(fpLight.palette.dark).toBe(false);
+    expect(fpLight.palette.bg).toBe('#f8fafc');
+    expect(fpLight.palette.accent).toBe('#7c3aed');
+    expect(computeDesignHtmlSha256(dualThemeLight)).toBe(computeDesignHtmlSha256(dualThemeLight.replace(/\r\n/g, '\n').trim()));
+
+    // 1b. 仅定义在 [data-theme='dark'] 中的变量不得回流到浅色帧；详情抽屉 <aside class="a3-drawer"> 不混入导航清单
+    const darkOnlyVarHtml = `<!doctype html><html data-theme="light"><head><style>[data-theme='dark'] { --surface-base: #010203; --primary: #00ff00; }</style></head><body><aside class="sb"><a href="#/a">概览</a><a href="#/b">设置</a></aside><aside class="a3-drawer"><button>关闭抽屉</button><button>再测一次</button></aside><main><h1>页</h1></main></body></html>`;
+    const fpScoped = extractDesignHtmlFingerprint(darkOnlyVarHtml);
+    expect(fpScoped.palette.bg).not.toBe('#010203');
+    expect(fpScoped.navItems).toEqual(['概览', '设置']);
+
+    // 2. 服务端静态对账：15 项侧栏丢 2 项（13/15 = 86.7%）必须作为 error 拦下，且 h1 同名不能掩盖侧栏缺失
+    const anchor = buildDesignSourceAnchor({
+      boardId: 'BRD-LLMGW',
+      sheetId: 'sheet-6',
+      frameId: 'f1',
+      frameCode: '01-overview-quiet',
+      frameTitle: '01 · 概览',
+      boardRevision: 1,
+      handoffRevision: 0,
+      capturedAt: '2026-12-27T12:00:00.000Z',
+      width: 1440,
+      height: 900,
+      html: dualThemeLight,
+    });
+    const missingNavHtml = dualThemeLight
+      .replace('<a href="#/12">防中断检查</a>', '')
+      .replace('<a href="#/14">提醒与控制台</a>', '')
+      .replace('<h1>概览</h1>', '<h1>防中断检查</h1>');
+    const serverMissingNav = compareDesignHtmlAgainstAnchor(anchor, missingNavHtml);
+    expect(serverMissingNav.status).toBe('failed');
+    expect(serverMissingNav.unexplainedDrifts.some(d => d.id === 'nav-items-missing' && d.severity === 'error')).toBe(true);
+    // 2b. 其他 screenId 的偏离声明不得豁免当前画面
+    const wrongScreenScope = compareDesignHtmlAgainstAnchor(anchor, missingNavHtml, {
+      screenId: 'overview',
+      deviations: [{ screenId: 'other-screen', driftId: 'nav-items-missing', dimension: 'layout', what: '仅其他页收起侧栏', why: '另一页为全屏模式' }],
+    });
+    expect(wrongScreenScope.unexplainedDrifts.some(d => d.id === 'nav-items-missing')).toBe(true);
+
+    // 3. fidelity.mjs --render 真机对账：
+    //    (a) 合法 React <a class="a3-btn is-primary"> 主按钮不误报 #f26d0d，直接通过；
+    //    (b) 漂移版（丢 2 项侧栏 + 浏览器原生灰底按钮 + 12 粗柱条）被阻断并命中全部真实根因
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cds-fidelity-llmgw-reg-'));
+    tmpDirs.push(dir);
+    const alignedDir = path.join(dir, 'aligned');
+    const driftedDir = path.join(dir, 'drifted');
+    await fs.mkdir(path.join(alignedDir, 'dist'), { recursive: true });
+    await fs.mkdir(path.join(driftedDir, 'dist'), { recursive: true });
+
+    const manifest = {
+      project: 'prd-agent',
+      title: 'LLMGW 回归测试',
+      prototype: 'dist/index.html',
+      screens: [{ id: 'overview', name: '概览', route: '#/', viewport: 'desktop', themes: ['light'], entryReadySelector: 'main' }],
+    };
+    const anchorPayload = {
+      boardId: 'BRD-LLMGW',
+      sheetId: 'sheet-6',
+      primaryAnchor: anchor,
+      pairs: [{ screenId: 'overview', frameCode: '01-overview-quiet', frameTitle: '01 · 概览', anchor, sourceHtml: dualThemeLight }],
+    };
+    const anchorFile = path.join(dir, 'anchor.json');
+    await fs.writeFile(anchorFile, JSON.stringify(anchorPayload), 'utf8');
+
+    // (a) Aligned candidate uses <a class="a3-btn is-primary"> instead of <button>
+    const alignedHtml = dualThemeLight.replace(
+      '<button class="a3-btn is-primary" type="button">排查失败请求</button>',
+      '<a class="a3-btn is-primary" href="#/logs">排查失败请求</a>',
+    );
+    await fs.writeFile(path.join(alignedDir, 'design.json'), JSON.stringify(manifest), 'utf8');
+    await fs.writeFile(path.join(alignedDir, 'dist', 'index.html'), alignedHtml, 'utf8');
+
+    const repoRoot = path.resolve(process.cwd(), '..');
+    const fidelityScript = path.join(repoRoot, '.claude', 'skills', 'cds', 'scripts', 'design', 'fidelity.mjs');
+    const alignedOut = execFileSync(
+      process.execPath,
+      [fidelityScript, '--dir', alignedDir, '--anchor-file', anchorFile, '--render', '--checkout', repoRoot],
+      { encoding: 'utf8' },
+    );
+    const alignedSummary = JSON.parse(alignedOut.trim().split('\n').pop()!);
+    expect(alignedSummary.fidelity).toBe('passed');
+    expect(alignedSummary.scores.palette).toBe(100);
+    expect(alignedSummary.overallScore).toBeGreaterThanOrEqual(95);
+
+    // (b) Drifted candidate: missing 2 nav items + unstyled UA button + 12 fat bars
+    const driftedHtml = dualThemeLight
+      .replace('<a href="#/12">防中断检查</a>', '')
+      .replace('<a href="#/14">提醒与控制台</a>', '')
+      .replace('<h1>概览</h1>', '<h1>概览</h1><button type="button">未样式化原生按钮</button>')
+      .replace('<div class="bar"></div>'.repeat(24), '<div class="bar" style="width:55px"></div>'.repeat(12));
+    await fs.writeFile(path.join(driftedDir, 'design.json'), JSON.stringify(manifest), 'utf8');
+    await fs.writeFile(path.join(driftedDir, 'dist', 'index.html'), driftedHtml, 'utf8');
+
+    let driftedFailed = false;
+    try {
+      execFileSync(
+        process.execPath,
+        [fidelityScript, '--dir', driftedDir, '--anchor-file', anchorFile, '--render', '--checkout', repoRoot],
+        { encoding: 'utf8', stdio: 'pipe' },
+      );
+    } catch (err: unknown) {
+      driftedFailed = (err as { status?: number })?.status === 1;
+    }
+    expect(driftedFailed).toBe(true);
+    const driftedReceipt = JSON.parse(await fs.readFile(path.join(driftedDir, 'checks', 'fidelity.json'), 'utf8'));
+    const driftIds = driftedReceipt.unexplainedDrifts.map((d: { id: string }) => d.id);
+    expect(driftIds).toContain('nav-items-missing');
+    expect(driftIds).toContain('layout-unstyled-controls');
+    expect(driftIds).toContain('layout-chart-density-drift');
+
+    // (c) 显式标记的黑色主按钮（无根强调色变量）改为浅灰时，不得退回默认橙色掩盖漂移
+    const monoSrcHtml = `<!doctype html><html data-theme="light"><head><style>body{margin:0;background:#fff;color:#111}.a3-btn.is-primary{background:#111111;color:#fff;border:0;padding:8px 14px}</style></head><body><main><h1>极简控制台</h1><button class="a3-btn is-primary" type="button">立即执行</button></main></body></html>`;
+    const monoCandHtml = monoSrcHtml.replace('#111111', '#bbbbbb');
+    const monoAnchor = buildDesignSourceAnchor({
+      boardId: 'BRD-MONO',
+      sheetId: 'sheet-1',
+      frameId: 'm1',
+      frameCode: '01-mono',
+      frameTitle: '极简黑按钮',
+      boardRevision: 1,
+      handoffRevision: 0,
+      capturedAt: '2026-12-27T12:00:00.000Z',
+      width: 1280,
+      height: 800,
+      html: monoSrcHtml,
+    });
+    const monoDir = path.join(dir, 'mono');
+    await fs.mkdir(path.join(monoDir, 'dist'), { recursive: true });
+    await fs.writeFile(path.join(monoDir, 'design.json'), JSON.stringify(manifest), 'utf8');
+    await fs.writeFile(path.join(monoDir, 'dist', 'index.html'), monoCandHtml, 'utf8');
+    const monoAnchorFile = path.join(dir, 'mono-anchor.json');
+    await fs.writeFile(
+      monoAnchorFile,
+      JSON.stringify({
+        boardId: 'BRD-MONO',
+        primaryAnchor: monoAnchor,
+        pairs: [{ screenId: 'overview', frameCode: '01-mono', frameTitle: '极简黑按钮', anchor: monoAnchor, sourceHtml: monoSrcHtml }],
+      }),
+      'utf8',
+    );
+    let monoFailed = false;
+    try {
+      execFileSync(
+        process.execPath,
+        [fidelityScript, '--dir', monoDir, '--anchor-file', monoAnchorFile, '--render', '--checkout', repoRoot],
+        { encoding: 'utf8', stdio: 'pipe' },
+      );
+    } catch (err: unknown) {
+      monoFailed = (err as { status?: number })?.status === 1;
+    }
+    expect(monoFailed).toBe(true);
+    const monoReceipt = JSON.parse(await fs.readFile(path.join(monoDir, 'checks', 'fidelity.json'), 'utf8'));
+    expect(monoReceipt.unexplainedDrifts.some((d: { id: string; expected: string; actual: string }) => d.id === 'palette-accent-drift' && d.expected === '#111111' && d.actual === '#bbbbbb')).toBe(true);
+  }, 30_000);
 });

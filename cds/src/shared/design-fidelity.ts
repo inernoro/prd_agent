@@ -50,6 +50,7 @@ export interface DesignSourceAnchor {
 }
 
 export interface DesignFidelityDeviation {
+  screenId?: string;
   driftId?: string;
   dimension: DesignFidelityDimension;
   what: string;
@@ -125,7 +126,7 @@ const SHA256_K = new Uint32Array([
 ]);
 
 export function computeDesignHtmlSha256(html: string): string {
-  const normalized = String(html ?? '').replace(/\r\n/g, '\n');
+  const normalized = String(html ?? '').replace(/\r\n/g, '\n').trim();
   const bytes = new TextEncoder().encode(normalized);
   const bitLenHi = Math.floor((bytes.length * 8) / 0x100000000);
   const bitLenLo = (bytes.length * 8) >>> 0;
@@ -304,15 +305,40 @@ function extractBodyBg(html: string, cssText: string): string | undefined {
   return normalizeHexColor(inlineBody?.[1]);
 }
 
+function splitDarkScopedCss(styleBlocks: string): { lightCss: string; darkCss: string } {
+  const darkParts: string[] = [];
+  const isDarkSel = (sel: string) =>
+    /\[data-theme=["']dark["']\]/i.test(sel) || /(?:^|[\s>+~:(])\.dark(?=$|[\s>+~:.\[,])/i.test(sel);
+  const lightCss = styleBlocks.replace(/([^{}]+)\{([^{}]*)\}/g, (full, rawSel: string) => {
+    const selectors = rawSel
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (selectors.length > 0 && selectors.every(isDarkSel)) {
+      darkParts.push(full);
+      return ' ';
+    }
+    return full;
+  });
+  return { lightCss, darkCss: darkParts.join('\n') };
+}
+
 function extractPaletteFromHtml(html: string): DesignAnchorPalette {
   const styleBlocks = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map(m => m[1]).join('\n');
-  const cssScope = `${styleBlocks}\n${html}`;
-  const explicitDarkAttr = /data-theme=["']dark["']|class=["'][^"']*\bdark\b/i.test(html);
-  const explicitLightAttr = /data-theme=["']light["']/i.test(html);
+  const rootOpenTags = `${html.match(/<html\b[^>]*>/i)?.[0] ?? ''} ${html.match(/<body\b[^>]*>/i)?.[0] ?? ''}`;
+  const explicitDarkAttr = /\bdata-theme=["']dark["']|\bclass=["'][^"']*\bdark\b/i.test(rootOpenTags);
+  const explicitLightAttr = /\bdata-theme=["']light["']/i.test(rootOpenTags);
+
+  // 仅当样式规则组中全部选择器都针对 dark 时才从浅色作用域剔除，保留 `:root, [data-theme="dark"]` 等生效声明
+  const { lightCss: lightScopedStyle, darkCss: darkOnlyCss } = splitDarkScopedCss(styleBlocks);
+  const htmlWithoutStyle = html.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
+  const cssScope = explicitDarkAttr
+    ? `${darkOnlyCss}\n${styleBlocks}\n${htmlWithoutStyle}`
+    : `${lightScopedStyle}\n${htmlWithoutStyle}`;
 
   const bg =
     extractCssVar(cssScope, ['--surface-base', '--background', '--bg-page', '--bg-base', '--dw-bg', '--bg', '--cds-bg', '--db-bg', '--surface-bg', '--canvas-bg']) ??
-    extractBodyBg(html, styleBlocks) ??
+    extractBodyBg(html, explicitDarkAttr ? styleBlocks : lightScopedStyle) ??
     (explicitDarkAttr ? '#111318' : '#f7f5f0');
 
   const dark = explicitDarkAttr ? true : explicitLightAttr ? false : hexLuminance(bg) < 0.42;
@@ -421,10 +447,15 @@ export function extractDesignHtmlFingerprint(
   ];
   const ctaTexts = extractUniqueTexts(ctaMatches, 24, 40);
 
+  // 仅提取导航区 <aside>/<nav>，排除详情抽屉/弹窗/页内页签等非主导航语义块
+  const nonNavAttrRe = /(?:class|id|role|aria-label)=["'][^"']*(?:drawer|modal|dialog|detail|sheet|tablist|tab-bar|tabs|breadcrumb|pagination)[^"']*["']|aria-modal=["']true["']/i;
   const navBlocks = [
-    ...src.matchAll(/<aside\b[^>]*>([\s\S]*?)<\/aside>/gi),
-    ...src.matchAll(/<nav\b[^>]*>([\s\S]*?)<\/nav>/gi),
-  ].map(m => m[1]).join('\n');
+    ...src.matchAll(/<aside\b([^>]*)>([\s\S]*?)<\/aside>/gi),
+    ...src.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/gi),
+  ]
+    .filter(m => !nonNavAttrRe.test(m[1] ?? ''))
+    .map(m => m[2])
+    .join('\n');
   const navItemMatches = navBlocks
     ? [
         ...navBlocks.matchAll(/<(?:a|button|li)[^>]*>([\s\S]*?)<\/(?:a|button|li)>/gi),
@@ -534,6 +565,7 @@ export function compareDesignHtmlAgainstAnchor(
     width?: number;
     height?: number;
     title?: string;
+    screenId?: string;
     deviations?: readonly DesignFidelityDeviation[];
     visualSimilarity?: number;
     minScore?: number;
@@ -591,8 +623,16 @@ export function compareDesignHtmlAgainstAnchor(
       expected: `约 ${srcFp.sectionCount} 个区块`,
       actual: `${candFp.sectionCount} 个区块`,
     });
-  } else if (secRatio < 0.7 && Math.abs(srcFp.sectionCount - candFp.sectionCount) >= 2) {
+  } else if (secRatio < 0.55 && Math.abs(srcFp.sectionCount - candFp.sectionCount) >= 3) {
     structureScore -= 10;
+    rawDrifts.push({
+      id: 'layout-sections-minor',
+      dimension: 'layout',
+      severity: 'warning',
+      summary: `页面区块数量略有变化（源草稿 ${srcFp.sectionCount} 个区块，候选画面 ${candFp.sectionCount} 个）`,
+      expected: `约 ${srcFp.sectionCount} 个区块`,
+      actual: `${candFp.sectionCount} 个区块`,
+    });
   }
   if (!srcFp.hasBackdropScrim && candFp.hasBackdropScrim) {
     structureScore -= 28;
@@ -606,17 +646,14 @@ export function compareDesignHtmlAgainstAnchor(
     });
   }
   if (srcFp.navItems && srcFp.navItems.length >= 2) {
-    const navCov = computeLabelCoverage(srcFp.navItems, [
-      ...(candFp.navItems ?? []),
-      ...candFp.headingTexts,
-      ...candFp.ctaTexts,
-    ]);
-    if (navCov.missing.length > 0 && navCov.ratio < 0.8) {
-      structureScore -= navCov.ratio < 0.6 ? 25 : 12;
+    const navCov = computeLabelCoverage(srcFp.navItems, candFp.navItems ?? []);
+    if (navCov.missing.length > 0) {
+      const severe = navCov.missing.length >= 2 || navCov.ratio < 0.85;
+      structureScore -= severe ? 25 : 10;
       rawDrifts.push({
         id: 'nav-items-missing',
         dimension: 'layout',
-        severity: navCov.ratio < 0.65 || navCov.missing.length >= 2 ? 'error' : 'warning',
+        severity: severe ? 'error' : 'warning',
         summary: `导航栏缺少源草稿入口：${navCov.missing.slice(0, 4).join('、')}`,
         expected: srcFp.navItems.slice(0, 6).join(' / '),
         actual: (candFp.navItems ?? []).slice(0, 6).join(' / ') || '未检测到导航项',
@@ -752,7 +789,12 @@ export function compareDesignHtmlAgainstAnchor(
     }
   }
 
-  // Match valid declared deviations
+  // Match valid declared deviations (respecting optional screenId scope)
+  const targetScreenKeys = new Set(
+    [opts?.screenId, anchor.frameCode]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map(v => v.trim()),
+  );
   const validDeviations = (opts?.deviations ?? []).filter(
     dev =>
       dev &&
@@ -760,13 +802,18 @@ export function compareDesignHtmlAgainstAnchor(
       !isVagueDeviationText(dev.what) &&
       !isVagueDeviationText(dev.why),
   );
+  const scopedDeviations = validDeviations.filter(
+    dev => !dev.screenId || targetScreenKeys.has(dev.screenId.trim()),
+  );
   const unexplainedDrifts: DesignFidelityDrift[] = [];
   const usedDeviations = new Set<DesignFidelityDeviation>();
 
   for (const drift of rawDrifts) {
-    const matched = validDeviations.find(
+    const matched = scopedDeviations.find(
       dev =>
-        (dev.driftId && dev.driftId === drift.id) ||
+        (dev.driftId &&
+          (dev.driftId === drift.id ||
+            (opts?.screenId && dev.driftId === `${opts.screenId}:${drift.id}`))) ||
         (!dev.driftId && dev.dimension === drift.dimension),
     );
     if (matched) {
@@ -779,7 +826,7 @@ export function compareDesignHtmlAgainstAnchor(
   // Soften penalty ONLY for dimensions where every detected drift was explicitly explained
   const unexplainedDims = new Set(unexplainedDrifts.map(d => d.dimension));
   const fullyDeclaredDim = (dim: DesignFidelityDimension) =>
-    !unexplainedDims.has(dim) && validDeviations.some(d => d.dimension === dim);
+    !unexplainedDims.has(dim) && scopedDeviations.some(d => d.dimension === dim);
   const effStructure = fullyDeclaredDim('layout') ? Math.max(structureScore, 85) : structureScore;
   const effCopy = fullyDeclaredDim('copy') ? Math.max(copyScore, 85) : copyScore;
   const effPalette = fullyDeclaredDim('palette') ? Math.max(paletteScore, 85) : paletteScore;

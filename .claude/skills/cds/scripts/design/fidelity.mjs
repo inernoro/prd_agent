@@ -52,6 +52,12 @@ const prototypeDigest = designContentDigest(protoBytes);
 const VAGUE_DEVIATION_RE = /^(?:整体微调|全页重写|全部重写|略作调整|适当优化|样式调整|其他|无|待定|按需调整|微调|优化|调整)$/i;
 const VALID_DIMS = new Set(['layout', 'copy', 'palette', 'borders', 'visual']);
 
+// 与服务端 computeDesignHtmlSha256 / resolveBoardFrameSrcDoc 保持一致：规范化 LF 并去除首尾空白
+function htmlDigest(src) {
+  const normalized = String(src ?? '').replace(/\r\n/g, '\n').trim();
+  return designContentDigest(Buffer.from(normalized, 'utf8'));
+}
+
 function stripHtmlTags(html) {
   return String(html ?? '')
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
@@ -163,14 +169,28 @@ function hexColorDistance(hexA, hexB) {
 }
 
 function extractPalette(html) {
-  const darkAttr =
-    /<html[^>]*data-theme=["']dark["']/i.test(html) ||
-    /<body[^>]*class=["'][^"']*\bdark\b[^"']*["']/i.test(html) ||
-    /<html[^>]*class=["'][^"']*\bdark\b[^"']*["']/i.test(html);
+  const rootOpenTags = `${html.match(/<html\b[^>]*>/i)?.[0] ?? ''} ${html.match(/<body\b[^>]*>/i)?.[0] ?? ''}`;
+  const darkAttr = /\bdata-theme=["']dark["']|\bclass=["'][^"']*\bdark\b/i.test(rootOpenTags);
+  const lightAttr = /\bdata-theme=["']light["']/i.test(rootOpenTags);
+  const styleBlocks = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map(m => m[1]).join('\n');
+  const isDarkSel = sel => /\[data-theme=["']dark["']\]/i.test(sel) || /(?:^|[\s>+~:(])\.dark(?=$|[\s>+~:.\[,])/i.test(sel);
+  const darkParts = [];
+  const lightStyle = styleBlocks.replace(/([^{}]+)\{([^{}]*)\}/g, (full, rawSel) => {
+    const selectors = rawSel.split(',').map(s => s.trim()).filter(Boolean);
+    if (selectors.length > 0 && selectors.every(isDarkSel)) {
+      darkParts.push(full);
+      return ' ';
+    }
+    return full;
+  });
+  const htmlWithoutStyle = html.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
+  const scopedCss = darkAttr
+    ? `${darkParts.join('\n')}\n${styleBlocks}\n${htmlWithoutStyle}`
+    : `${lightStyle}\n${htmlWithoutStyle}`;
   const readVar = names => {
     for (const name of names) {
       const re = new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*([^;}\\n]+)`, 'i');
-      const m = html.match(re);
+      const m = scopedCss.match(re);
       if (m) {
         const hex = parseColorHex(m[1]);
         if (hex) return hex;
@@ -180,10 +200,10 @@ function extractPalette(html) {
   };
   let bg = readVar(['--surface-base', '--bg-base', '--bg-page', '--dw-bg', '--background', '--bg']);
   if (!bg) {
-    const bodyBg = html.match(/(?:body|html)\s*\{[^}]*background(?:-color)?\s*:\s*([^;}\n]+)/i);
+    const bodyBg = scopedCss.match(/(?:body|html)\s*\{[^}]*background(?:-color)?\s*:\s*([^;}\n]+)/i);
     if (bodyBg) bg = parseColorHex(bodyBg[1]);
   }
-  const dark = bg ? relativeLuminance(bg) < 0.24 : darkAttr;
+  const dark = darkAttr ? true : lightAttr ? false : (bg ? relativeLuminance(bg) < 0.24 : false);
   bg = bg ?? (dark ? '#141413' : '#f7f5f0');
   const surface = readVar(['--surface-raised', '--card', '--bg-card', '--bg-surface', '--dw-pane', '--surface']) ?? (dark ? '#1c1c1a' : '#ffffff');
   const ink = readVar(['--foreground', '--text-primary', '--dw-ink', '--ink']) ?? (dark ? '#f4f3ef' : '#1f1d1a');
@@ -235,10 +255,14 @@ function extractStaticFingerprint(html, opts = {}) {
     ...src.matchAll(/<a[^>]+class=["'][^"']*(?:btn|button|cta|primary)[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi),
     ...src.matchAll(/<[^>]+role=["']button["'][^>]*>([\s\S]*?)<\/[a-z0-9-]+>/gi),
   ], 24, 40);
+  const nonNavAttrRe = /(?:class|id|role|aria-label)=["'][^"']*(?:drawer|modal|dialog|detail|sheet|tablist|tab-bar|tabs|breadcrumb|pagination)[^"']*["']|aria-modal=["']true["']/i;
   const navBlocks = [
-    ...src.matchAll(/<aside\b[^>]*>([\s\S]*?)<\/aside>/gi),
-    ...src.matchAll(/<nav\b[^>]*>([\s\S]*?)<\/nav>/gi),
-  ].map(m => m[1]).join('\n');
+    ...src.matchAll(/<aside\b([^>]*)>([\s\S]*?)<\/aside>/gi),
+    ...src.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/gi),
+  ]
+    .filter(m => !nonNavAttrRe.test(m[1] ?? ''))
+    .map(m => m[2])
+    .join('\n');
   const navItems = navBlocks
     ? extractUniqueTexts([
         ...navBlocks.matchAll(/<(?:a|button|li)[^>]*>([\s\S]*?)<\/(?:a|button|li)>/gi),
@@ -259,7 +283,7 @@ function extractStaticFingerprint(html, opts = {}) {
     columnEstimate: estimateColumns(src),
     borderLineCount: countBorderLines(src),
     palette,
-    htmlSha256: designContentDigest(Buffer.from(src, 'utf8')),
+    htmlSha256: htmlDigest(src),
   };
 }
 
@@ -316,8 +340,16 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
       expected: `约 ${srcFp.sectionCount} 个区块`,
       actual: `${candFp.sectionCount} 个区块`,
     });
-  } else if (secRatio < 0.7 && Math.abs(srcFp.sectionCount - candFp.sectionCount) >= 2) {
+  } else if (secRatio < 0.55 && Math.abs(srcFp.sectionCount - candFp.sectionCount) >= 3) {
     structureScore -= 10;
+    rawDrifts.push({
+      id: 'layout-sections-minor',
+      dimension: 'layout',
+      severity: 'warning',
+      summary: `页面区块数量略有变化（源草稿 ${srcFp.sectionCount} 个区块，候选画面 ${candFp.sectionCount} 个）`,
+      expected: `约 ${srcFp.sectionCount} 个区块`,
+      actual: `${candFp.sectionCount} 个区块`,
+    });
   }
   if (!srcFp.hasBackdropScrim && candFp.hasBackdropScrim) {
     structureScore -= 28;
@@ -330,18 +362,42 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
       actual: '检测到全屏暗色遮罩层',
     });
   }
+  if ((srcFp.unstyledUaButtonCount ?? 0) === 0 && (candFp.unstyledUaButtonCount ?? 0) >= 1) {
+    structureScore -= 25;
+    rawDrifts.push({
+      id: 'layout-unstyled-controls',
+      dimension: 'layout',
+      severity: 'error',
+      summary: `候选页面出现 ${candFp.unstyledUaButtonCount} 个未加载样式的浏览器原生灰底按钮（疑似公共壳 CSS 未生效）`,
+      expected: '0 个浏览器原生未样式化按钮',
+      actual: `${candFp.unstyledUaButtonCount} 个原生灰底按钮`,
+    });
+  }
+  if (typeof srcFp.chartBarCount === 'number' && srcFp.chartBarCount >= 12 && typeof candFp.chartBarCount === 'number') {
+    const barDiffRatio = Math.abs(srcFp.chartBarCount - candFp.chartBarCount) / srcFp.chartBarCount;
+    if (barDiffRatio >= 0.35) {
+      structureScore -= 12;
+      rawDrifts.push({
+        id: 'layout-chart-density-drift',
+        dimension: 'layout',
+        severity: 'warning',
+        summary: candFp.chartBarCount === 0
+          ? `源草稿包含 ${srcFp.chartBarCount} 根柱状图，候选画面中未检测到对应柱状图`
+          : `柱状图密度明显偏离源草稿（源草稿 ${srcFp.chartBarCount} 根柱条，候选仅 ${candFp.chartBarCount} 根）`,
+        expected: `约 ${srcFp.chartBarCount} 根柱条`,
+        actual: `${candFp.chartBarCount} 根柱条`,
+      });
+    }
+  }
   if (Array.isArray(srcFp.navItems) && srcFp.navItems.length >= 2) {
-    const navCov = labelCoverage(srcFp.navItems, [
-      ...(candFp.navItems ?? []),
-      ...(candFp.headingTexts ?? []),
-      ...(candFp.ctaTexts ?? []),
-    ]);
-    if (navCov.missing.length > 0 && navCov.ratio < 0.8) {
-      structureScore -= navCov.ratio < 0.6 ? 25 : 12;
+    const navCov = labelCoverage(srcFp.navItems, candFp.navItems ?? []);
+    if (navCov.missing.length > 0) {
+      const severe = navCov.missing.length >= 2 || navCov.ratio < 0.85;
+      structureScore -= severe ? 25 : 10;
       rawDrifts.push({
         id: 'nav-items-missing',
         dimension: 'layout',
-        severity: navCov.ratio < 0.65 || navCov.missing.length >= 2 ? 'error' : 'warning',
+        severity: severe ? 'error' : 'warning',
         summary: `导航栏缺少源草稿入口：${navCov.missing.slice(0, 4).join('、')}`,
         expected: srcFp.navItems.slice(0, 6).join(' / '),
         actual: (candFp.navItems ?? []).slice(0, 6).join(' / ') || '未检测到导航项',
@@ -467,14 +523,20 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
     }
   }
 
+  const screenId = opts.screenId;
+  const scopedDeviations = declaredDeviations.filter(d => !d.screenId || !screenId || d.screenId === screenId);
   const unexplainedDrifts = [];
   for (const drift of rawDrifts) {
-    const covered = declaredDeviations.some(d => (d.driftId && d.driftId === drift.id) || (!d.driftId && d.dimension === drift.dimension));
+    const covered = scopedDeviations.some(
+      d =>
+        (d.driftId && (d.driftId === drift.id || (screenId && d.driftId === `${screenId}:${drift.id}`))) ||
+        (!d.driftId && d.dimension === drift.dimension),
+    );
     if (!covered) unexplainedDrifts.push(drift);
   }
 
   const unexplainedDims = new Set(unexplainedDrifts.map(d => d.dimension));
-  const fullyDeclaredDim = dim => !unexplainedDims.has(dim) && declaredDeviations.some(d => d.dimension === dim);
+  const fullyDeclaredDim = dim => !unexplainedDims.has(dim) && scopedDeviations.some(d => d.dimension === dim);
   const effStructure = fullyDeclaredDim('layout') ? Math.max(structureScore, 85) : structureScore;
   const effCopy = fullyDeclaredDim('copy') ? Math.max(copyScore, 85) : copyScore;
   const effPalette = fullyDeclaredDim('palette') ? Math.max(paletteScore, 85) : paletteScore;
@@ -506,12 +568,24 @@ function callCdsCli(args) {
   const toolsDir = path.dirname(fileURLToPath(import.meta.url));
   const cliPath = process.env.CDS_DESIGN_CLI ?? path.join(toolsDir, '..', '..', 'cli', 'cdscli.py');
   const python = process.env.CDSCLI_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
+  const extraProject =
+    typeof manifest.project === 'string' && manifest.project.trim() && !args.includes('--project')
+      ? ['--project', manifest.project.trim()]
+      : [];
   const cliArgs = [
     '-I', '-X', 'utf8', cliPath,
     ...(argv.includes('--workspace-credential') ? ['--workspace-credential'] : []),
     ...args,
+    ...extraProject,
   ];
-  const res = spawnSync(python, cliArgs, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 });
+  // 优先在 --checkout 或包含 .cds 凭据的工作目录执行，避免 --dir 在外部沙箱目录时丢失 .cds 绑定
+  const checkoutOpt = opt('checkout');
+  const cliCwd = checkoutOpt
+    ? path.resolve(checkoutOpt)
+    : existsSync(path.join(root, '.cds'))
+      ? root
+      : process.cwd();
+  const res = spawnSync(python, cliArgs, { cwd: cliCwd, encoding: 'utf8', maxBuffer: 1 << 26 });
   if (res.status !== 0) {
     fail(`执行 cdscli ${args.join(' ')} 失败（退出码 ${res.status}）：${(res.stderr || res.stdout || '').trim()}`);
   }
@@ -584,12 +658,17 @@ function resolveSources() {
   if (anchorFile) {
     const parsed = JSON.parse(readFileSync(path.resolve(anchorFile), 'utf8'));
     if (Array.isArray(parsed?.pairs) && parsed.pairs.length > 0) {
+      const mergedPairs = parsed.pairs.map(p => {
+        const sid = p?.screen?.id ?? p?.screenId;
+        const manifestScreen = sid ? (manifest.screens ?? []).find(s => s.id === sid) : undefined;
+        return manifestScreen ? { ...p, screen: { ...manifestScreen, ...(p.screen ?? {}) } } : p;
+      });
       return {
-        boardId: parsed.boardId ?? parsed.pairs[0].boardId ?? 'BRD-LOCAL',
+        boardId: parsed.boardId ?? mergedPairs[0].boardId ?? 'BRD-LOCAL',
         sheetId: parsed.sheetId,
         handoffRevision: parsed.handoffRevision ?? 0,
-        primaryAnchor: parsed.primaryAnchor ?? parsed.sourceAnchor ?? parsed.pairs[0].anchor,
-        pairs: parsed.pairs,
+        primaryAnchor: parsed.primaryAnchor ?? parsed.sourceAnchor ?? mergedPairs[0].anchor,
+        pairs: mergedPairs,
       };
     }
     const anchor = parsed?.sourceAnchor?.fingerprint
@@ -607,7 +686,7 @@ function resolveSources() {
               boardRevision: parsed.boardRevision ?? 1,
               handoffRevision: parsed.revision ?? 0,
               capturedAt: new Date().toISOString(),
-              htmlSha256: designContentDigest(Buffer.from(parsed.frame.html, 'utf8')),
+              htmlSha256: htmlDigest(parsed.frame.html),
               fingerprint: extractStaticFingerprint(parsed.frame.html, parsed.frame),
             }
           : null;
@@ -714,7 +793,7 @@ function resolveSources() {
         const board = showRes?.board ?? showRes;
         const sel = String(primaryFromManifest.frameCode ?? '').trim().toLowerCase();
         const hit = (board?.frames ?? []).find(f => String(f.code ?? '').toLowerCase() === sel || String(f.id ?? '').toLowerCase() === sel);
-        if (hit?.html && designContentDigest(Buffer.from(hit.html, 'utf8')) === primaryFromManifest.htmlSha256) {
+        if (hit?.html && htmlDigest(hit.html) === primaryFromManifest.htmlSha256) {
           sourceHtml = hit.html;
         }
       } catch { /* 无网络或离线环境回退静态对比 */ }
@@ -802,12 +881,28 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
     const headingTexts = dedup([...document.querySelectorAll('h1, h2, h3, [role="heading"]')], 16, 64);
     if (!headingTexts.length && fallbackTitle) headingTexts.push(fallbackTitle);
     const ctaTexts = dedup([...document.querySelectorAll('button, a[class*="btn"], a[class*="cta"], [role="button"]')], 24, 40);
-    const navItems = dedup([...document.querySelectorAll('aside a, aside button, nav a, nav button')], 20, 32);
+
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    // 严格锁定左侧主导航栏，避免把右侧详情抽屉 <aside> 按钮或页内 tab <nav> 混入导航清单
+    const leftSidebars = [...document.querySelectorAll('aside, nav')].filter(el => {
+      if (!isVisible(el)) return false;
+      const r = el.getBoundingClientRect();
+      return r.left < 100 && r.width <= 360 && r.height >= vh * 0.45;
+    });
+    let navEls = [];
+    if (leftSidebars.length > 0) {
+      for (const sb of leftSidebars) {
+        navEls.push(...sb.querySelectorAll('a, button, [role="menuitem"]'));
+      }
+    } else {
+      const topNav = [...document.querySelectorAll('header nav, nav')].find(isVisible);
+      if (topNav) navEls = [...topNav.querySelectorAll('a, button, [role="menuitem"]')];
+    }
+    const navItems = dedup(navEls, 24, 32);
 
     // Detect unexpected full-screen dark backdrop scrim blocking page content
     let hasBackdropScrim = false;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
     for (const el of document.querySelectorAll('div, section, aside')) {
       const s = getComputedStyle(el);
       if (s.position !== 'fixed' || s.display === 'none' || s.visibility === 'hidden') continue;
@@ -820,6 +915,53 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       if (alpha >= 0.14 && alpha < 0.98 && avg < 80 && el.children.length <= 2) {
         hasBackdropScrim = true;
         break;
+      }
+    }
+
+    // 独立检测浏览器原生未样式化灰底按钮（rgb(240,240,240) + outset），用于精准捕获壳样式表缺失
+    const isUaDefaultButton = el => {
+      if (el.tagName !== 'BUTTON') return false;
+      const s = getComputedStyle(el);
+      return (
+        s.backgroundColor === 'rgb(240, 240, 240)' &&
+        (s.borderTopStyle === 'outset' || s.borderTopColor === 'rgb(118, 118, 118)' || s.appearance === 'auto')
+      );
+    };
+    let unstyledUaButtonCount = 0;
+    for (const btn of document.querySelectorAll('button')) {
+      if (isVisible(btn) && isUaDefaultButton(btn)) unstyledUaButtonCount += 1;
+    }
+
+    // 检测重复柱状图柱条密度（兼容 div 柱状图与 svg rect 柱状图）
+    let chartBarCount = 0;
+    for (const el of [...document.querySelectorAll('div, section, svg')].slice(0, 240)) {
+      if (!isVisible(el)) continue;
+      if (el.tagName.toLowerCase() === 'svg') {
+        const rects = [...el.querySelectorAll('rect')].filter(r => {
+          const b = r.getBoundingClientRect();
+          return b.width >= 3 && b.width <= 80 && b.height >= 4;
+        });
+        if (rects.length >= 6) chartBarCount = Math.max(chartBarCount, rects.length);
+        continue;
+      }
+      const s = getComputedStyle(el);
+      if (s.display !== 'flex' && s.display !== 'grid') continue;
+      const kids = [...el.children].filter(k => {
+        if (!isVisible(k)) return false;
+        const r = k.getBoundingClientRect();
+        return r.width >= 4 && r.width <= 80 && r.height >= 8 && cleanText(k).length <= 8;
+      });
+      if (kids.length >= 8) {
+        const widths = kids.map(k => Math.round(k.getBoundingClientRect().width));
+        const uniform = Math.max(...widths) - Math.min(...widths) <= 6;
+        const hasStyledBars = kids.some(k => {
+          const ks = getComputedStyle(k);
+          if (ks.backgroundColor && ks.backgroundColor !== 'rgba(0, 0, 0, 0)') return true;
+          return [...k.children].some(c => getComputedStyle(c).backgroundColor !== 'rgba(0, 0, 0, 0)');
+        });
+        if (uniform && hasStyledBars) {
+          chartBarCount = Math.max(chartBarCount, kids.length);
+        }
       }
     }
 
@@ -842,12 +984,58 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
     const bodyStyle = getComputedStyle(document.body);
     const htmlStyle = getComputedStyle(document.documentElement);
     const bgRaw = bodyStyle.backgroundColor !== 'rgba(0, 0, 0, 0)' ? bodyStyle.backgroundColor : htmlStyle.backgroundColor;
-    const primaryBtn = [...document.querySelectorAll('button')].find(el => {
-      if (!isVisible(el)) return false;
-      const bg = getComputedStyle(el).backgroundColor;
-      return bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'rgb(255, 255, 255)' && bg !== 'transparent';
-    });
-    const accentRaw = primaryBtn ? getComputedStyle(primaryBtn).backgroundColor : '';
+
+    // 主强调色提取：同时支持 <button> 与 <a class="...is-primary..."> 等 React Router Link CTA；
+    // 排除禁用态与非交互容器，优先级：显式高饱和 primary > 显式纯黑/深灰 primary（仅限显式 primary 语义类，排除裸 submit）> 其他高饱和 CTA > 根节点 CSS 变量。
+    const isEnabledCta = el => {
+      if (!isVisible(el) || isUaDefaultButton(el)) return false;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      const tag = el.tagName;
+      return tag === 'BUTTON' || tag === 'A' || el.getAttribute('role') === 'button';
+    };
+    const isOpaqueNonWhiteBg = colorStr => {
+      const m = String(colorStr || '').match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+      if (!m) return false;
+      const alpha = m[4] === undefined ? 1 : parseFloat(m[4]);
+      if (alpha < 0.5) return false;
+      const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+      return !(r >= 252 && g >= 252 && b >= 252);
+    };
+    const isChromaticBg = colorStr => {
+      const m = String(colorStr || '').match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+      if (!m) return false;
+      const alpha = m[4] === undefined ? 1 : parseFloat(m[4]);
+      if (alpha < 0.5) return false;
+      const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+      return Math.max(r, g, b) - Math.min(r, g, b) >= 35;
+    };
+    const strictPrimaryEls = [
+      ...document.querySelectorAll('button[class*="primary"], a[class*="primary"], [role="button"][class*="primary"], [data-variant="primary"]'),
+    ].filter(isEnabledCta);
+    const submitEls = [...document.querySelectorAll('button[type="submit"]')].filter(isEnabledCta);
+    let accentRaw = '';
+    const chromaticStrict = strictPrimaryEls.find(el => isChromaticBg(getComputedStyle(el).backgroundColor));
+    const monoStrict = !chromaticStrict ? strictPrimaryEls.find(el => isOpaqueNonWhiteBg(getComputedStyle(el).backgroundColor)) : null;
+    const chromaticSubmit = !chromaticStrict && !monoStrict ? submitEls.find(el => isChromaticBg(getComputedStyle(el).backgroundColor)) : null;
+    const chosenPrimary = chromaticStrict ?? monoStrict ?? chromaticSubmit;
+    if (chosenPrimary) {
+      accentRaw = getComputedStyle(chosenPrimary).backgroundColor;
+    } else {
+      const anyChromaticCta = [...document.querySelectorAll('button, a, [role="button"]')].find(
+        el => isEnabledCta(el) && isChromaticBg(getComputedStyle(el).backgroundColor),
+      );
+      if (anyChromaticCta) {
+        accentRaw = getComputedStyle(anyChromaticCta).backgroundColor;
+      } else {
+        for (const varName of ['--accent-fill', '--accent-primary', '--primary', '--accent', '--brand', '--cds-accent', '--dw-accent']) {
+          const val = htmlStyle.getPropertyValue(varName).trim();
+          if (val) {
+            accentRaw = val;
+            break;
+          }
+        }
+      }
+    }
     const semanticBlocks = [...document.querySelectorAll('header, nav, main, aside, section, article, footer')].filter(isVisible).length;
 
     let maxCols = 1;
@@ -867,6 +1055,8 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       ctaTexts,
       navItems,
       hasBackdropScrim,
+      unstyledUaButtonCount,
+      chartBarCount,
       borderLineCount,
       sectionCount: Math.max(1, semanticBlocks),
       columnEstimate: maxCols,
@@ -889,6 +1079,8 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       ctaTexts: live.ctaTexts,
       ...(live.navItems.length > 0 ? { navItems: live.navItems } : {}),
       ...(live.hasBackdropScrim ? { hasBackdropScrim: true } : {}),
+      unstyledUaButtonCount: live.unstyledUaButtonCount,
+      chartBarCount: live.chartBarCount,
       sectionCount: live.sectionCount,
       columnEstimate: live.columnEstimate,
       borderLineCount: live.borderLineCount,
@@ -910,8 +1102,8 @@ async function computeCanvasVisualSimilarity(page, pngBufA, pngBufB) {
       img.src = src;
     });
     const [imgA, imgB] = await Promise.all([loadImg(srcA), loadImg(srcB)]);
-    const W = 360;
-    const H = 225;
+    const W = 480;
+    const H = 300;
     const draw = img => {
       const c = document.createElement('canvas');
       c.width = W;
@@ -923,14 +1115,18 @@ async function computeCanvasVisualSimilarity(page, pngBufA, pngBufB) {
     const dA = draw(imgA);
     const dB = draw(imgB);
     let totalDiff = 0;
+    let changedPixels = 0;
     const pixels = W * H;
     for (let i = 0; i < dA.length; i += 4) {
       const dr = Math.abs(dA[i] - dB[i]);
       const dg = Math.abs(dA[i + 1] - dB[i + 1]);
       const db = Math.abs(dA[i + 2] - dB[i + 2]);
       totalDiff += (dr + dg + db) / (3 * 255);
+      if (Math.max(dr, dg, db) > 24) changedPixels += 1;
     }
-    return Math.max(0, Math.min(100, Math.round((1 - totalDiff / pixels) * 100)));
+    const globalSim = (1 - totalDiff / pixels) * 100;
+    const unchangedPct = (1 - changedPixels / pixels) * 100;
+    return Math.max(0, Math.min(100, Math.round(globalSim * 0.55 + unchangedPct * 0.45)));
   }, [b64A, b64B]);
 }
 
@@ -959,7 +1155,13 @@ async function main() {
         actual: `${what || '空'} / ${why || '空'}`,
       });
     } else {
-      declaredDeviations.push({ ...(dev.driftId ? { driftId: String(dev.driftId).trim() } : {}), dimension: dim, what, why });
+      declaredDeviations.push({
+        ...(dev.screenId ? { screenId: String(dev.screenId).trim() } : {}),
+        ...(dev.driftId ? { driftId: String(dev.driftId).trim() } : {}),
+        dimension: dim,
+        what,
+        why,
+      });
     }
   }
 
@@ -1026,7 +1228,7 @@ async function main() {
           await srcPage.setContent(pair.sourceHtml, { waitUntil: 'load', timeout: 12_000 });
           await srcPage.waitForTimeout(180);
           const extracted = await extractLiveDomFingerprint(srcPage, width, height, pair.frameTitle);
-          srcFp = { ...extracted.fingerprint, htmlSha256: pair.anchor?.htmlSha256 ?? designContentDigest(Buffer.from(pair.sourceHtml, 'utf8')) };
+          srcFp = { ...extracted.fingerprint, htmlSha256: pair.anchor?.htmlSha256 ?? htmlDigest(pair.sourceHtml) };
           srcPng = await srcPage.screenshot({ type: 'png' });
           await srcPage.close();
         }
@@ -1056,7 +1258,7 @@ async function main() {
           writeFileSync(path.join(saveDiffsDir, `${screen.id}-candidate.png`), candPng);
         }
 
-        const evaluated = compareFingerprints(srcFp, candExtracted.fingerprint, candExtracted.plainText, declaredDeviations, { minScore, visualSimilarity });
+        const evaluated = compareFingerprints(srcFp, candExtracted.fingerprint, candExtracted.plainText, declaredDeviations, { minScore, visualSimilarity, screenId: screen.id });
         screenReports.push({
           screenId: screen.id,
           screenName: screen.name,
@@ -1091,6 +1293,7 @@ async function main() {
       const evaluated = compareFingerprints(pair.anchor.fingerprint, candFp, stripHtmlTags(protoHtml), declaredDeviations, {
         minScore,
         visualSimilarity: cliVisualSim,
+        screenId: screen.id,
       });
       screenReports.push({
         screenId: screen.id,
