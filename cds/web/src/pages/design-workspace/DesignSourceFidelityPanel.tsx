@@ -63,7 +63,7 @@ function ScaledDraftFrame({
     >
       <iframe
         title={title}
-        sandbox=""
+        sandbox="allow-scripts"
         srcDoc={html}
         className="dw-fid-scaled-iframe"
         style={{
@@ -234,15 +234,19 @@ export function DesignSourceFidelityPanel({
 
     const loadFrozenSource = async () => {
       try {
-        const useHandoff = handoffRev > 0 && (!activeScreenReport || activeScreenIdx === 0);
+        const anchorCode = (anchor?.frameCode ?? report?.anchor.frameCode ?? '').trim().toLowerCase();
+        const currentCode = activeFrameCode.trim().toLowerCase();
+        const useHandoff = handoffRev > 0 && (!activeScreenReport || !currentCode || currentCode === anchorCode);
         if (useHandoff) {
           try {
             const res = await apiRequest<{ content?: string }>(
               `${designPath(entry.projectId)}/boards/${encodeURIComponent(boardId)}/export?handoff=${handoffRev}`,
             );
             if (res?.content) {
-              const parsed = JSON.parse(res.content) as { frame?: { html?: string; width?: number; height?: number } };
-              if (parsed?.frame?.html && !cancelled) {
+              const parsed = JSON.parse(res.content) as { frame?: { code?: string; html?: string; width?: number; height?: number } };
+              const snapCode = (parsed?.frame?.code ?? '').trim().toLowerCase();
+              const matchesFrame = !currentCode || !snapCode || snapCode === currentCode;
+              if (parsed?.frame?.html && matchesFrame && !cancelled) {
                 setSourceHtml(parsed.frame.html);
                 if (parsed.frame.width && parsed.frame.height) {
                   setLoadedViewport({ width: parsed.frame.width, height: parsed.frame.height });
@@ -289,7 +293,7 @@ export function DesignSourceFidelityPanel({
     return () => {
       cancelled = true;
     };
-  }, [activeFrameCode, activeScreenIdx, activeScreenReport, boardId, entry.projectId, handoffRev, initialSourceHtml, sheetId]);
+  }, [activeFrameCode, activeScreenReport, anchor?.frameCode, boardId, entry.projectId, handoffRev, initialSourceHtml, report?.anchor.frameCode, sheetId]);
 
   const updateSplitFromPointer = (clientX: number) => {
     const stage = stageRef.current;

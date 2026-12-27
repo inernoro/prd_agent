@@ -1016,13 +1016,13 @@ async function main() {
         const theme = screen.themes?.[0] ?? srcFp?.theme ?? 'light';
         const route = screen.route && screen.route.startsWith('#') ? screen.route : '';
         await candPage.goto(`http://127.0.0.1:${port}/index.html?theme=${theme}${route}`, { waitUntil: 'load', timeout: 15_000 });
-        if (screen.entryReadySelector) {
-          await candPage.waitForSelector(screen.entryReadySelector, { timeout: screen.entryTimeoutMs ?? 8000 }).catch(() => {});
-        }
         if (Array.isArray(screen.entryActions)) {
           for (const sel of screen.entryActions) {
-            await candPage.locator(sel).first().click({ timeout: 4000 }).catch(() => {});
+            await candPage.locator(sel).first().click({ timeout: screen.entryTimeoutMs ?? 6000 });
           }
+        }
+        if (screen.entryReadySelector) {
+          await candPage.waitForSelector(screen.entryReadySelector, { timeout: screen.entryTimeoutMs ?? 8000 });
         }
         await candPage.waitForTimeout(250);
         const candExtracted = await extractLiveDomFingerprint(candPage, width, height, screen.name);
