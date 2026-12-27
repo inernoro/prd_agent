@@ -1813,7 +1813,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
     const scrollAndHighlight = (el: HTMLElement) => {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       el.style.outline = '2px solid rgba(245, 158, 11, 0.8)';
-      el.style.outlineOffset = '2px';
+      el.style.outlineOffset = '-2px';
       setTimeout(() => { el.style.outline = ''; el.style.outlineOffset = ''; }, 1500);
     };
 
@@ -4571,7 +4571,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                         className="p-0 overflow-hidden"
                         style={isPromptSelected ? {
                           border: '2px solid rgba(34, 197, 94, 0.8)',
-                          boxShadow: '0 0 16px rgba(34, 197, 94, 0.3)',
+                          boxShadow: 'var(--edge-selected)',
                         } : undefined}
                       >
                         <div className="group relative flex flex-col h-full">
@@ -4786,7 +4786,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                         className="p-0 overflow-hidden"
                         style={config.isActive ? {
                           border: '2px solid rgba(34, 197, 94, 0.8)',
-                          boxShadow: '0 0 16px rgba(34, 197, 94, 0.3)',
+                          boxShadow: 'var(--edge-selected)',
                         } : undefined}
                       >
                         <div className="flex flex-col">

@@ -385,7 +385,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
             rows={2}
             onChange={(event) => setRejectionReason(event.target.value)}
             placeholder="例如：版式方向不符合本次要求"
-            className="mt-1 w-full resize-y rounded-lg border border-token-subtle bg-token-card px-3 py-2 text-xs text-token-primary outline-none placeholder:text-token-muted focus:border-rose-500"
+            className="mt-1 w-full resize-y rounded-lg border border-token-subtle bg-token-card px-3 py-2 text-xs text-token-primary outline-none placeholder:text-token-muted focus:border-[var(--border-strong)]"
           />
           <div className="mt-2 flex flex-wrap gap-2">
             <button
@@ -469,7 +469,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
             maxLength={4000}
             rows={4}
             placeholder="例如：把首屏标题改得更直接，主按钮换成“立即体验”，保留其余内容不变。"
-            className="mt-1.5 w-full resize-none rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-base leading-relaxed text-token-primary outline-none focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 disabled:opacity-60 sm:text-xs"
+            className="mt-1.5 w-full resize-none rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-base leading-relaxed text-token-primary outline-none focus:border-[var(--border-strong)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 disabled:opacity-60 sm:text-xs"
           />
           <div className="mt-3 rounded-lg border border-token-subtle bg-token-nested p-2.5">
             <KnowledgeEntryPicker
@@ -836,7 +836,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                 const statusClass = item.isCurrent
                   ? 'border-emerald-500/60 bg-emerald-500/5'
                   : selected
-                    ? 'border-blue-500/70 bg-blue-500/5 ring-1 ring-blue-500/30'
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] ring-1 ring-inset ring-[var(--accent-primary)]/40'
                     : item.status === 'draft' || item.status === 'publishing'
                       ? 'border-amber-500/40 bg-amber-500/5'
                       : item.status === 'rejected'

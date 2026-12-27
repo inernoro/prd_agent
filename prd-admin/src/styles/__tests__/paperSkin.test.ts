@@ -90,23 +90,51 @@ describe('纸张皮肤', () => {
     expect(art, '插画提亮后会和白纸糊在一起').toBeLessThan(1);
   });
 
-  it('焦点与选中边线一律向内绘制，全仓禁止外扩 box-shadow 焦点环与正值 outline-offset（R-11、R-14）', () => {
+  it('框架交互原语完整定义，全仓六类语法零外扩环与越界悬停高亮（R-11、R-14）', () => {
     const tokens = readFileSync(resolve(SRC, 'styles/tokens.css'), 'utf8');
+    // 1. 权威内收边线原语 token 在明暗两套主题完整定义且全部使用 inset
+    for (const edgeToken of ['--edge-subtle', '--edge-focus', '--edge-selected', '--edge-selected-soft']) {
+      const defs = [...tokens.matchAll(new RegExp(`${edgeToken}:\\s*([^;]+);`, 'g'))].map((m) => m[1].trim());
+      expect(defs.length, `${edgeToken} 必须在明暗两套主题分别定义`).toBeGreaterThanOrEqual(2);
+      for (const def of defs) {
+        expect(def, `${edgeToken} 必须向内绘制，禁止外扩环`).toContain('inset');
+      }
+    }
     const ringDefs = [...tokens.matchAll(/--ring-focus:\s*([^;]+);/g)].map((m) => m[1].trim());
     expect(ringDefs.length).toBeGreaterThanOrEqual(2);
     for (const def of ringDefs) {
-      expect(def, '--ring-focus 必须向内绘制，禁止外扩环').toContain('inset');
+      expect(
+        def.includes('inset') || def.includes('var(--edge-focus)'),
+        `--ring-focus 必须向内绘制或复用 var(--edge-focus)，当前为：${def}`,
+      ).toBe(true);
     }
 
+    // 2. surface.css 必须提供统一交互原语类（.surface-composer / .surface-selectable / .surface-thumb-hover）
+    const surface = readFileSync(resolve(SRC, 'styles/surface.css'), 'utf8');
+    expect(surface).toContain('.surface-composer');
+    expect(surface).toContain('.surface-selectable');
+    expect(surface).toContain('.surface-selectable--soft');
+    expect(surface).toContain('.surface-thumb-hover');
+    expect(surface).toMatch(/\.surface-selectable\[data-selected='true'\]::after[\s\S]*?\{[\s\S]*?var\(--edge-selected\)/);
+
+    // 3. base.css 必须按输入模态隔离焦点环，且键盘焦点内收 -2px
     const base = readFileSync(resolve(SRC, 'styles/base.css'), 'utf8');
     expect(base).toContain('html[data-focus-modality="keyboard"] :focus-visible');
     expect(base).toContain('outline-offset: -2px;');
     expect(base).toContain('html[data-focus-modality="pointer"] :not(input):not(textarea):not(select):not([contenteditable]):focus-visible');
 
-    const outwardFocusShadows: string[] = [];
+    const outwardCssRings: string[] = [];
     const positiveFocusOffsets: string[] = [];
-    const outwardTailwindRings: string[] = [];
+    const outwardTwShadows: string[] = [];
+    const outwardTwRings: string[] = [];
+    const positiveTwOffsets: string[] = [];
+    const inlineOutwardStateRings: string[] = [];
+    const inlinePositiveOffsets: string[] = [];
+    const jarringHoverBorders: string[] = [];
     let scanned = 0;
+
+    // 仅允许明确的非表单交互画布装饰点（如涌现星体节点、数据散点气泡、步骤圆点）
+    const CANVAS_DECORATION_SELECTOR = /(?:\.op-plot-point|\.video-demo__stages\s+li\.is-active\s+i|\.video-storyboard-progress__summary\s+li\.is-active\s+i|\.writing-tutorial\s+\.hl\.on)/;
 
     for (const file of sourceFiles(SRC)) {
       const name = relative(SRC, file).split(sep).join('/');
@@ -114,18 +142,20 @@ describe('纸张皮肤', () => {
       scanned += 1;
       const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
+      // Class 1 & 4a: CSS 交互态外扩 box-shadow 环与正值 outline-offset
       if (name.endsWith('.css') || name.endsWith('.tsx')) {
-        for (const match of source.matchAll(/([^{}@]+:focus[^{}@]*)\{([^{}]+)\}/g)) {
+        for (const match of source.matchAll(/([^{}@]+(?::focus|:hover|\[data-active|\[data-selected|\[aria-selected|\[aria-pressed|\[aria-checked|\.is-active|\.is-current|\.pa\.on|\.pa\.focus|\.tg\.on)[^{}@]*)\{([^{}]+)\}/g)) {
           const selector = match[1].trim().replace(/\s+/g, ' ');
           const body = match[2];
-          if (/\boutline-offset\s*:\s*[1-9]\d*(?:\.\d+)?px/.test(body)) {
+          if (/:focus/.test(selector) && /\boutline-offset\s*:\s*[1-9]\d*(?:\.\d+)?px/.test(body)) {
             positiveFocusOffsets.push(`${name}: ${selector}`);
           }
+          if (CANVAS_DECORATION_SELECTOR.test(selector)) continue;
           for (const shadowDecl of body.matchAll(/box-shadow\s*:([^;]+)/g)) {
             const layers = shadowDecl[1].split(/,(?![^(]*\))/);
             for (const layer of layers) {
               if (!/\binset\b/.test(layer) && /\b0(?:px)?\s+0(?:px)?\s+0(?:px)?\s+[1-9]/.test(layer)) {
-                outwardFocusShadows.push(`${name}: ${selector} -> ${layer.trim()}`);
+                outwardCssRings.push(`${name}: ${selector} -> ${layer.trim()}`);
               }
             }
           }
@@ -133,17 +163,57 @@ describe('纸张皮肤', () => {
       }
 
       if (name.endsWith('.tsx') || name.endsWith('.ts')) {
-        for (const [idx, line] of source.split('\n').entries()) {
-          if (/\bfocus(?:-visible|-within)?:ring-[1-9]\d*\b/.test(line) && !line.includes('ring-inset')) {
-            outwardTailwindRings.push(`${name}:${idx + 1}`);
+        const lines = source.split('\n');
+        for (const [idx, line] of lines.entries()) {
+          const loc = `${name}:${idx + 1}`;
+          // Class 2: Tailwind 任意外扩 shadow-[0_0_0_Npx_...]（无 inset_）
+          if (/\bshadow-\[0_0_0_[1-9]/.test(line)) {
+            outwardTwShadows.push(`${loc}: ${line.trim().slice(0, 100)}`);
+          }
+          // Class 3: Tailwind 外扩 ring-[12]（无 ring-inset）
+          if (
+            (/(?:^|[\s"'`])(?:(?:hover|group-hover|focus|focus-visible|focus-within|peer-focus[^:]*|data-\[[^\]]+\]):)?ring-[1-9]\d*(?=[\s"'`]|$)/.test(line))
+            && !line.includes('ring-inset')
+          ) {
+            outwardTwRings.push(`${loc}: ${line.trim().slice(0, 100)}`);
+          }
+          // Class 4b: Tailwind 正值 outline-offset-[1-9]（排除负值 -outline-offset-*）
+          if (/(?:^|[\s"'`])(?:(?:focus-visible|peer-focus-visible):)?outline-offset-[1-9]\d*(?=[\s"'`]|$)/.test(line)) {
+            positiveTwOffsets.push(`${loc}: ${line.trim().slice(0, 100)}`);
+          }
+          // Class 4c: React 行内正值 outlineOffset
+          if (/\boutlineOffset\s*:\s*(?:['"]?[1-9])/.test(line)) {
+            inlinePositiveOffsets.push(`${loc}: ${line.trim().slice(0, 100)}`);
+          }
+          // Class 5: React 行内交互态条件外扩 boxShadow（选态/聚焦/闪烁，排除非画布/拓扑装饰节点）
+          if (
+            /\bboxShadow\s*:/.test(line)
+            && /\?/.test(line)
+            && /\b0\s+0\s+0\s+[1-9]/.test(line)
+            && !/\binset\b/.test(line)
+            && !/(AcceptanceEvidenceGraph|ProductGraphCanvas|TeamInsightsPanel|SendToPeerDialog|SyncCenterDialog)\.tsx$/.test(name)
+          ) {
+            inlineOutwardStateRings.push(`${loc}: ${line.trim().slice(0, 100)}`);
+          }
+          // Class 6: 刺眼的彩色 hover 边框高亮（R-11）
+          if (
+            /(?:hover|group-hover):border-\[(?:color:)?var\(--(?:border-focus|accent-primary|accent-gold)\)\]/.test(line)
+            || /\.style\.borderColor\s*=\s*['"]var\(--(?:border-focus|accent-primary)/.test(line)
+          ) {
+            jarringHoverBorders.push(`${loc}: ${line.trim().slice(0, 100)}`);
           }
         }
       }
     }
 
     expect(scanned).toBeGreaterThan(300);
-    expect(positiveFocusOffsets, '焦点环禁止使用正值 outline-offset，改为 -2px 或内收边框').toEqual([]);
-    expect(outwardFocusShadows, '焦点/选中态禁止使用无 inset 的外扩 box-shadow 环').toEqual([]);
-    expect(outwardTailwindRings, 'Tailwind focus*:ring-* 必须配套 ring-inset 防止边缘裁切').toEqual([]);
+    expect(positiveFocusOffsets, 'CSS 焦点环禁止正值 outline-offset，改为 -2px 或内收边框').toEqual([]);
+    expect(outwardCssRings, 'CSS 交互/选态禁止无 inset 外扩 box-shadow 环，改用 .surface-selectable 或 var(--edge-*)').toEqual([]);
+    expect(outwardTwShadows, 'Tailwind 禁止外扩 shadow-[0_0_0_Npx]，改用 .surface-selectable 或 shadow-[inset_...]').toEqual([]);
+    expect(outwardTwRings, 'Tailwind ring-* 必须带 ring-inset 或改用 .surface-selectable / .surface-thumb-hover').toEqual([]);
+    expect(positiveTwOffsets, 'Tailwind 禁止正值 outline-offset-[1-9]，改用 -outline-offset-2').toEqual([]);
+    expect(inlinePositiveOffsets, 'React 行内禁止正值 outlineOffset，改用负值或内收 inset boxShadow').toEqual([]);
+    expect(inlineOutwardStateRings, 'React 行内交互态禁止外扩 boxShadow 环，改用 .surface-selectable 或 inset').toEqual([]);
+    expect(jarringHoverBorders, '悬停禁止切到焦点色/主色边框（R-11），仅切换背景或使用 .surface-thumb-hover').toEqual([]);
   });
 });

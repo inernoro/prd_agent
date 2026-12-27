@@ -16,6 +16,7 @@ export function highlightReturnedSite(element: HTMLElement): () => void {
   element.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
   const previous = element.style.outline;
   element.style.outline = '2px solid var(--accent-primary)';
+  element.style.outlineOffset = '-2px';
   const animation = !reduced && element.animate?.([
     { boxShadow: '0 0 0 0 var(--accent-primary)' },
     { boxShadow: '0 0 0 7px transparent' },

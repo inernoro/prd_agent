@@ -86,7 +86,7 @@
   color: var(--text-primary); font-size: 12.5px; font-weight: 500; cursor: pointer;
   transition: background 150ms ease, border-color 150ms ease, box-shadow 150ms ease, color 150ms ease, transform 150ms ease;
 }
-.quick-rail__slot:hover { box-shadow: var(--paper-lift-2); transform: translateY(-1px); }
+.quick-rail__slot:hover { background: var(--bg-card-hover); }
 .quick-rail__slot[data-danger]:hover { color: var(--accent-fg-danger); }
 .quick-rail__slot[data-armed] { border-style: dashed; border-color: var(--border-default); box-shadow: none; }
 .quick-rail__slot[data-dock-hover='true'] { border-style: solid; border-color: var(--accent-primary); background: var(--selection-bg); color: var(--selection-text); transform: scale(1.03); }

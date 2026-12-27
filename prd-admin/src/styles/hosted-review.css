@@ -379,7 +379,7 @@ body:has(.review-document-stage > .annotation-mobile-dock) { --share-assistant-c
   padding: 9px 10px 8px; margin: 8px 0; border: 1px solid var(--border-subtle);
   border-radius: var(--radius-item); background: var(--bg-card);
 }
-.review-b-surface .review-thread.is-active { border-color: var(--accent-fg-info); box-shadow: 0 0 0 1px var(--accent-fg-info); }
+.review-b-surface .review-thread.is-active { border-color: var(--accent-fg-info); box-shadow: inset 0 0 0 1px var(--accent-fg-info); }
 .review-b-surface .review-thread.is-active::before { display: none; }
 .review-b-surface .review-anchor-quote, .review-thread-context {
   display: flex; align-items: center; gap: 7px; max-width: 100%; margin-bottom: 3px;

@@ -35,7 +35,7 @@ function GoalNodeInner({ data, selected }: NodeProps & { data: GoalNodeData }) {
         width: 248,
         background: 'var(--bg-card)',
         borderColor: selected ? accent : 'var(--border-subtle)',
-        boxShadow: selected ? `0 0 0 2px ${accent}44` : '0 4px 12px -6px rgba(0,0,0,0.35)',
+        boxShadow: selected ? `inset 0 0 0 1.5px ${accent}` : '0 4px 12px -6px rgba(0,0,0,0.35)',
         borderLeft: `3px solid ${accent}`,
       }}
     >

@@ -138,10 +138,10 @@
 .qc-composer {
   background: var(--bg-input);
   border-radius: var(--radius-dialog);
-  box-shadow: inset 0 0 0 1px var(--border-subtle), 0 16px 40px -24px var(--border-default);
+  box-shadow: var(--edge-subtle), 0 16px 40px -24px var(--border-default);
   transition: box-shadow .2s;
 }
-.qc-composer:focus-within { box-shadow: inset 0 0 0 1px var(--border-strong), 0 16px 40px -24px var(--border-default); }
+.qc-composer:focus-within { box-shadow: var(--edge-focus), 0 16px 40px -24px var(--border-default); }
 
 /* 与 MAP 外壳共用明暗配色，输入框和菜单保持实色。 */
 :root {
@@ -173,7 +173,7 @@
 .qc-menu-surface { background: var(--qc-surface); }
 .qc-scope [data-workbench-pane="preview"] { background: var(--qc-bg); }
 .qc-scope .qc-composer, .qc-composer { background: var(--qc-surface); box-shadow: inset 0 0 0 1px var(--qc-border), 0 24px 48px -28px var(--qc-scrim); }
-.qc-scope .qc-composer:focus-within, .qc-composer:focus-within { box-shadow: inset 0 0 0 1px var(--border-strong), 0 24px 48px -28px var(--qc-scrim); }
+.qc-scope .qc-composer:focus-within, .qc-composer:focus-within { box-shadow: var(--edge-focus), 0 24px 48px -28px var(--qc-scrim); }
 
 .qc-landing-background {
   height: clamp(10rem, 24vw, 20rem);

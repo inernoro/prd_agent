@@ -68,7 +68,7 @@ export function QuickActionsCard({ productId, gotoTab }: { productId: string; go
               <button
                 key={a.id}
                 onClick={() => a.run(ctx)}
-                className="pa-row flex items-center gap-2 px-2.5 py-2 rounded-lg border border-token-subtle bg-token-nested hover:bg-cyan-500/10 hover:border-cyan-500/30 text-left"
+                className="pa-row flex items-center gap-2 px-2.5 py-2 rounded-lg border border-token-subtle bg-token-nested hover-bg-soft text-left transition-colors"
               >
                 <Icon size={14} className={a.group === 'create' ? 'text-cyan-300 shrink-0' : 'text-token-secondary shrink-0'} />
                 <span className="text-[12px] text-token-primary truncate">{a.label}</span>
@@ -181,7 +181,7 @@ function QuickActionsConfigDialog({
                       <button
                         key={a.id}
                         onClick={() => setSelected((p) => [...p, a.id])}
-                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-token-subtle bg-token-nested hover:bg-cyan-500/10 hover:border-cyan-500/30 text-left"
+                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-token-subtle bg-token-nested hover-bg-soft text-left transition-colors"
                       >
                         <Icon size={14} className="text-token-muted shrink-0" />
                         <span className="text-[12px] text-token-secondary flex-1 truncate">{a.label}</span>

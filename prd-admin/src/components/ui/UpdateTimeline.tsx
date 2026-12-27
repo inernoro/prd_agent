@@ -129,13 +129,10 @@ const TIMELINE_CSS = `
   background:color-mix(in srgb, var(--tl-accent,#a855f7) 5%, transparent);
   border-radius:8px;
   padding:10px 12px;
-  transition:transform .14s ease, border-color .14s ease, background .14s ease, box-shadow .14s ease;
+  transition:background .14s ease;
 }
 .upd-tl-card:hover{
-  transform:translateY(-2px);
-  border-color:color-mix(in srgb, var(--tl-accent,#a855f7) 45%, var(--border-faint));
-  background:color-mix(in srgb, var(--tl-accent,#a855f7) 9%, transparent);
-  box-shadow:0 8px 20px -10px color-mix(in srgb, var(--tl-accent,#a855f7) 60%, transparent);
+  background:color-mix(in srgb, var(--tl-accent,#a855f7) 10%, transparent);
 }
 @media (max-width: 640px){
   .upd-tl-title{

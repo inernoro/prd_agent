@@ -548,7 +548,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
                   {imageAttachments.map((att) => (
                     <div
                       key={att.id}
-                      className="surface-inset flex-shrink-0 w-[100px] h-[70px] rounded-lg overflow-hidden cursor-pointer transition-all hover:ring-2 hover:ring-white/30"
+                      className="surface-inset flex-shrink-0 w-[100px] h-[70px] rounded-lg overflow-hidden cursor-pointer transition-all surface-thumb-hover"
                       onClick={() => att.url && setLightboxImage(att.url)}
                       title="点击查看大图"
                     >
@@ -583,7 +583,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
                       href={att.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="surface-row surface-inset flex items-center gap-2 px-3 py-2 rounded-lg text-[12px] text-token-secondary transition-all hover:ring-2 hover:ring-white/30"
+                      className="surface-row surface-inset flex items-center gap-2 px-3 py-2 rounded-lg text-[12px] text-token-secondary transition-all surface-thumb-hover"
                     >
                       <FileText size={12} />
                       <span className="max-w-[150px] truncate">{att.fileName}</span>
@@ -608,7 +608,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
                       href={att.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className={`flex items-center gap-2 px-3 py-2 rounded-lg text-[12px] text-token-secondary transition-all hover:ring-2 hover:ring-white/30 ${
+                      className={`flex items-center gap-2 px-3 py-2 rounded-lg text-[12px] text-token-secondary transition-all surface-thumb-hover ${
                         att.type === DefectAttachmentType.LogError ? 'surface-state-danger' : 'surface-action-accent'
                       }`}
                       title="点击查看系统日志"
@@ -651,7 +651,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
                       <button
                         key={idx}
                         type="button"
-                        className="surface-inset inline-block h-[70px] w-[100px] align-middle mx-1 rounded-lg overflow-hidden hover:ring-2 hover:ring-white/30 transition-all"
+                        className="surface-inset inline-block h-[70px] w-[100px] align-middle mx-1 rounded-lg overflow-hidden surface-thumb-hover transition-all"
                         onClick={() => setLightboxImage(seg.content)}
                         title={seg.name || '点击查看大图'}
                       >
@@ -906,7 +906,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
                   </Button>
                   <button
                     type="button"
-                    className="h-7 px-2.5 rounded-full flex items-center gap-1 text-[12px] transition-all hover:ring-2 hover:ring-white/20"
+                    className="h-7 px-2.5 rounded-full flex items-center gap-1 text-[12px] transition-all surface-thumb-hover"
                     style={{
                       border: '1px solid rgba(255, 160, 60, 0.55)',
                       color: 'rgba(255, 160, 60, 0.95)',
@@ -922,7 +922,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
               {canReject && (
                 <button
                   type="button"
-                  className="h-7 w-7 rounded-full flex items-center justify-center transition-all hover:ring-2 hover:ring-white/20"
+                  className="h-7 w-7 rounded-full flex items-center justify-center transition-all surface-thumb-hover"
                   style={{
                     border: '1px solid rgba(255, 100, 100, 0.55)',
                     color: 'rgba(255, 100, 100, 0.95)',
@@ -936,7 +936,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
               {canClose && (
                 <button
                   type="button"
-                  className="h-7 w-7 rounded-full flex items-center justify-center transition-all hover:ring-2 hover:ring-white/20"
+                  className="h-7 w-7 rounded-full flex items-center justify-center transition-all surface-thumb-hover"
                   style={{
                     border: '1px solid rgba(120, 220, 180, 0.45)',
                     color: 'rgba(120, 220, 180, 0.95)',
@@ -1051,7 +1051,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
                               <button
                                 key={idx}
                                 type="button"
-                                className="surface-inset mt-2 block w-full max-w-[180px] rounded-lg overflow-hidden hover:ring-2 hover:ring-white/30 transition-all"
+                                className="surface-inset mt-2 block w-full max-w-[180px] rounded-lg overflow-hidden surface-thumb-hover transition-all"
                                 onClick={() => setLightboxImage(seg.content)}
                                 title={seg.name || '点击查看大图'}
                               >
@@ -1073,7 +1073,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
                               <button
                                 key={att.id}
                                 type="button"
-                                className="surface-inset flex items-center gap-2 rounded-lg px-2 py-1 text-[11px] text-token-secondary hover:ring-2 hover:ring-white/30 transition-all"
+                                className="surface-inset flex items-center gap-2 rounded-lg px-2 py-1 text-[11px] text-token-secondary surface-thumb-hover transition-all"
                                 onClick={() => att.url && setLightboxImage(att.url)}
                               >
                                 <img
@@ -1089,7 +1089,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
                                 href={att.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="surface-inset flex items-center gap-2 rounded-lg px-2 py-1 text-[11px] text-token-secondary hover:ring-2 hover:ring-white/30 transition-all"
+                                className="surface-inset flex items-center gap-2 rounded-lg px-2 py-1 text-[11px] text-token-secondary surface-thumb-hover transition-all"
                               >
                                 <FileText size={14} className="text-token-muted" />
                                 <span className="max-w-[160px] truncate">{att.fileName}</span>
@@ -1144,7 +1144,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
                   </div>
                 )}
                 <div
-                  className={`prd-field flex items-center gap-2 rounded-lg px-3 py-2 transition-all duration-200 ${commentFocused ? 'ring-2 ring-white/10' : ''}`}
+                  className={`prd-field flex items-center gap-2 rounded-lg px-3 py-2 transition-all duration-200 ${commentFocused ? 'border-[var(--border-strong)]' : ''}`}
                   onDrop={handleCommentDrop}
                   onDragOver={handleCommentDragOver}
                 >

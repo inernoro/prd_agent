@@ -587,7 +587,7 @@ export function NotificationSubscriptionsPanel() {
                   role="button"
                   aria-pressed={draft.enabled}
                   tabIndex={0}
-                  className="hover-bg-soft grid min-h-[86px] min-w-0 cursor-pointer grid-cols-[40px_minmax(0,1fr)] items-center gap-3 rounded-lg border px-3 py-3 text-left outline-none transition-all hover:border-indigo-300/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-300/50 active:scale-[0.995]"
+                  className="hover-bg-soft grid min-h-[86px] min-w-0 cursor-pointer grid-cols-[40px_minmax(0,1fr)] items-center gap-3 rounded-lg border px-3 py-3 text-left outline-none transition-colors active:scale-[0.995]"
                   style={{
                     borderColor: selected ? 'var(--semantic-info-border)' : advancedSelected ? 'var(--border-default)' : 'var(--border-subtle)',
                     background: selected ? 'var(--semantic-info-soft)' : 'var(--bg-nested)',

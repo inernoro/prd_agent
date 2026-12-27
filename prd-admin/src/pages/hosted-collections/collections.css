@@ -100,7 +100,7 @@
 .hcol-manage .err{color:var(--writing-dg)}
 .hcol-manage input{accent-color:var(--writing-ac)}
 .hcol-manage .n{color:var(--writing-ink3)}.hcol-manage .n-p{color:var(--writing-ac)}
-.hcol-manage .ring{box-shadow:0 0 0 3px var(--writing-acs),0 0 0 4px var(--writing-ac)}
+.hcol-manage .ring{box-shadow:inset 0 0 0 2px var(--writing-ac)}
 
 
 .hcol-share a{color:var(--writing-link-static)}.hcol-share a:hover{color:var(--writing-link-hover)}

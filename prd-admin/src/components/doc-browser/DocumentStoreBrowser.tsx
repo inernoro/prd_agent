@@ -472,7 +472,7 @@ function ListManagerDialog({
                     value={editValue}
                     onChange={(e) => setEditValue(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') { void onRename(it.name, editValue).then(() => setEditing(null)); } if (e.key === 'Escape') setEditing(null); }}
-                    className="flex-1 bg-token-nested border border-token-subtle rounded px-2 py-1 text-sm text-token-primary outline-none focus:border-cyan-500/40"
+                    className="flex-1 bg-token-nested border border-token-subtle rounded px-2 py-1 text-sm text-token-primary outline-none focus:border-[var(--border-strong)]"
                   />
                   <button onClick={() => void onRename(it.name, editValue).then(() => setEditing(null))} className="text-[12px] text-cyan-300 hover:text-cyan-200 px-1.5">保存</button>
                   <button onClick={() => setEditing(null)} className="text-[12px] text-token-muted hover-text-primary px-1">取消</button>
@@ -495,7 +495,7 @@ function ListManagerDialog({
               onChange={(e) => setAdding(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && adding.trim()) { void onAdd(adding.trim()).then(() => setAdding('')); } }}
               placeholder={addPlaceholder}
-              className="flex-1 bg-token-nested border border-token-subtle rounded-lg px-3 py-1.5 text-sm text-token-primary outline-none focus:border-cyan-500/40 placeholder-token-muted"
+              className="flex-1 bg-token-nested border border-token-subtle rounded-lg px-3 py-1.5 text-sm text-token-primary outline-none focus:border-[var(--border-strong)] placeholder-token-muted"
             />
             <button
               onClick={() => { if (adding.trim()) void onAdd(adding.trim()).then(() => setAdding('')); }}

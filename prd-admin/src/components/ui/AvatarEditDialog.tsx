@@ -343,7 +343,7 @@ export function AvatarEditDialog(props: {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploading || generating}
-                    className="group relative h-12 w-12 shrink-0 cursor-pointer overflow-hidden rounded-lg border transition-colors hover:border-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60"
+                    className="group surface-thumb-hover relative h-12 w-12 shrink-0 cursor-pointer overflow-hidden rounded-lg border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60"
                     style={{ borderColor: 'var(--border-subtle)', background: 'var(--nested-block-bg)' }}
                     aria-label="点击当前头像上传图片"
                     title="点击上传新头像"
@@ -447,7 +447,7 @@ export function AvatarEditDialog(props: {
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploading || (!props.onUpload && !props.userId)}
-                className="group relative h-36 w-36 cursor-pointer overflow-hidden rounded-3xl border transition-colors hover:border-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60"
+                className="group surface-thumb-hover relative h-36 w-36 cursor-pointer overflow-hidden rounded-3xl border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60"
                 style={{ borderColor: 'var(--border-subtle)', background: 'var(--nested-block-bg)' }}
                 aria-label="点击头像上传图片"
               >

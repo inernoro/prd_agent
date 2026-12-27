@@ -700,8 +700,12 @@
   /* 站点缩略图的假页面渐变 */
   --thumb-gradient: linear-gradient(160deg, #20222b, #141620);
 
-  /* 焦点/选中内收边与输入内凹（R-11：禁止外扩环，向内绘制永不裁边） */
-  --ring-focus: inset 0 0 0 1px var(--border-strong);
+  /* 交互边线原语（R-11 / R-14 框架唯一事实源，全部向内绘制，永不越界裁切） */
+  --edge-subtle: inset 0 0 0 1px var(--border-subtle);
+  --edge-focus: inset 0 0 0 1px var(--border-strong);
+  --edge-selected: inset 0 0 0 2px var(--accent-primary);
+  --edge-selected-soft: inset 0 0 0 1px color-mix(in srgb, var(--accent-primary) 60%, transparent);
+  --ring-focus: var(--edge-focus);
   --shadow-input-inset: none;
   --shadow-site-card: var(--paper-lift-1);
 
@@ -928,7 +932,11 @@
   --avatar-bg-warm: #ECE9E7;
   --avatar-bg-cool: #DCE2EA;
   --thumb-gradient: linear-gradient(160deg, #FFFFFF, #F8F7F5);
-  --ring-focus: inset 0 0 0 1px var(--border-strong);
+  --edge-subtle: inset 0 0 0 1px var(--border-subtle);
+  --edge-focus: inset 0 0 0 1px var(--border-strong);
+  --edge-selected: inset 0 0 0 2px var(--accent-primary);
+  --edge-selected-soft: inset 0 0 0 1px color-mix(in srgb, var(--accent-primary) 60%, transparent);
+  --ring-focus: var(--edge-focus);
   --shadow-input-inset: inset 0 1px 2px rgba(26, 26, 31, 0.05);
 
   --paper-lift-1: 0 1px 2px rgba(28, 28, 30, 0.05), 0 2px 8px -2px rgba(28, 28, 30, 0.06);
@@ -1398,7 +1406,7 @@ html[data-theme="light"]:has(.map-home) {
   /* 涌现的弹窗算进暗岛时，弹窗的底和边也要是深色档 */
   --dialog-surface: #1E1E24;
   --dialog-border: rgba(255, 255, 255, 0.12);
-  --shadow-card-active: 0 1px 2px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-card-active: 0 1px 2px rgba(0, 0, 0, 0.15), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   --segment-selected-bg: rgba(255, 255, 255, 0.18);
   /* 与 :root 同批新增：岛内也要有值，否则浅色页里的暗岛会退回浅色档的描边 */
   --border-strong: rgba(255, 255, 255, 0.24);

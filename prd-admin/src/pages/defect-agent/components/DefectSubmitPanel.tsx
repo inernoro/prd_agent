@@ -498,7 +498,7 @@ export function DefectSubmitPanel() {
           <div
             className={cn(
               'surface-inset flex-1 flex flex-col rounded-xl overflow-hidden transition-all duration-200',
-              focused && 'border-[var(--accent-primary)]/50 ring-2 ring-[var(--accent-primary)]/15'
+              focused && 'border-[var(--border-strong)]'
             )}
             style={{ minHeight: 0 }}
           >

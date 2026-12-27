@@ -68,7 +68,7 @@ export function PmQuickActionsCard({ ctx }: { ctx: PmQuickActionContext }) {
               <button
                 key={a.id}
                 onClick={() => a.run(ctx)}
-                className="pa-row flex items-center gap-2 px-2.5 py-2 rounded-lg border border-token-subtle bg-token-nested hover:bg-blue-500/10 hover:border-blue-500/30 text-left"
+                className="pa-row flex items-center gap-2 px-2.5 py-2 rounded-lg border border-token-subtle bg-token-nested hover-bg-soft text-left transition-colors"
               >
                 <Icon size={14} className="shrink-0 text-token-secondary" />
                 <span className="text-[12px] text-token-primary truncate">{a.label}</span>
@@ -184,7 +184,7 @@ function PmQuickActionsConfigDialog({
                       <button
                         key={a.id}
                         onClick={() => setSelected((p) => [...p, a.id])}
-                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-token-subtle bg-token-nested hover:bg-blue-500/10 hover:border-blue-500/30 text-left"
+                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-token-subtle bg-token-nested hover-bg-soft text-left transition-colors"
                       >
                         <Icon size={14} className="text-token-muted shrink-0" />
                         <span className="text-[12px] text-token-secondary flex-1 truncate">{a.label}</span>

@@ -457,7 +457,7 @@ export default function KnowledgeEntryPicker({
                           value={entryKeywordInput}
                           onChange={(event) => setEntryKeywordInput(event.target.value)}
                           placeholder={`搜索 ${selectedStore.name}`}
-                          className="min-h-11 w-full rounded-lg border border-token-subtle bg-token-card pl-9 pr-3 text-base text-token-primary outline-none focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 sm:text-xs"
+                          className="min-h-11 w-full rounded-lg border border-token-subtle bg-token-card pl-9 pr-3 text-base text-token-primary outline-none focus:border-[var(--border-strong)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 sm:text-xs"
                         />
                       </div>
                       <Button type="submit" size="xs" variant="secondary" className="min-h-11 shrink-0" disabled={entriesLoading}>

@@ -1709,9 +1709,6 @@ button.list-row:focus-visible {
 
 .open-api-option-card:hover {
   background: var(--bg-card-hover);
-  border-color: var(--border-focus);
-  transform: translateY(-1px);
-  box-shadow: 0 12px 26px -20px rgba(0, 0, 0, 0.75);
 }
 
 .open-api-option-card[data-featured="true"] {
@@ -2205,9 +2202,6 @@ button.list-row:focus-visible {
 
 .surface-row:hover {
   background: var(--bg-card-hover, rgba(255, 255, 255, 0.05)) !important;
-  box-shadow:
-    0 2px 12px -4px rgba(0, 0, 0, 0.25),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.04);
 }
 
 /* ── .surface-row 选中态 — 优先级高于 hover，用 data-active 驱动 ── */
@@ -2219,6 +2213,68 @@ button.list-row:focus-visible {
 .surface-row[data-active="true"]:hover {
   background: var(--bg-card-hover, rgba(255, 255, 255, 0.11)) !important;
   border-left: 2px solid hsl(var(--primary));
+}
+
+/* ── 全站交互状态原语（R-11 / R-14 框架层唯一实现） ──
+   1) .surface-interactive：内容卡悬停与按下只换底色
+   2) .surface-composer：多段创作输入盒（--edge-subtle -> --edge-focus，零外扩永不裁边）
+   3) .surface-selectable：可选卡片/选项/缩略图（选中态用 ::after 覆盖式内边 --edge-selected，
+      不被内部全铺图片遮挡，且在 overflow 滚动容器内永不裁切）
+   4) .surface-thumb-hover：可点击缩略图/附件芯片（悬停柔和明度变化，替代 hover:ring-2） */
+
+.surface-composer {
+  background: var(--bg-card);
+  border-radius: var(--radius-dialog);
+  box-shadow: var(--edge-subtle), var(--paper-lift-1);
+  transition: box-shadow 180ms ease, background-color 180ms ease;
+}
+
+.surface-composer:focus-within {
+  box-shadow: var(--edge-focus), var(--paper-lift-1);
+}
+
+.surface-selectable {
+  position: relative;
+  transition: background-color 140ms ease;
+}
+
+.surface-selectable::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: box-shadow 140ms ease;
+}
+
+.surface-selectable[data-selected='true']::after,
+.surface-selectable[aria-selected='true']::after,
+.surface-selectable[aria-pressed='true']::after,
+.surface-selectable[aria-checked='true']::after,
+.surface-selectable.is-selected::after {
+  box-shadow: var(--edge-selected);
+}
+
+.surface-selectable--soft[data-selected='true']::after,
+.surface-selectable--soft[aria-selected='true']::after,
+.surface-selectable--soft[aria-pressed='true']::after,
+.surface-selectable--soft[aria-checked='true']::after,
+.surface-selectable--soft.is-selected::after {
+  box-shadow: var(--edge-selected-soft);
+}
+
+.surface-thumb-hover {
+  transition: background-color 140ms ease, opacity 140ms ease, filter 140ms ease;
+}
+
+.surface-thumb-hover:hover {
+  filter: brightness(1.06);
+}
+
+[data-theme='light'] .surface-thumb-hover:hover {
+  filter: brightness(0.96);
 }
 
 /* 山野：内容卡用明度和留白分组。透明边保留原有尺寸，给选中和拖放留出位置。 */
@@ -2317,9 +2373,7 @@ button.list-row:focus-visible {
 
 .toolbox-recent-chip:hover {
   background: var(--bg-card-hover);
-  border-color: var(--border-focus);
   color: var(--text-primary);
-  transform: translateY(-1px);
 }
 
 .toolbox-recent-chip-name {
@@ -2368,7 +2422,6 @@ button.list-row:focus-visible {
 
 [data-theme="light"] .toolbox-recent-chip:hover {
   background: var(--bg-card-hover);
-  border-color: var(--border-focus);
   color: var(--text-primary);
 }
 

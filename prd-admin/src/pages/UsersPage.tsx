@@ -1159,7 +1159,7 @@ export default function UsersPage() {
                               role={u.role}
                               onChangeAvatar={() => openChangeAvatar(u)}
                             >
-                              <div className="relative h-8 w-8 rounded-md overflow-hidden shrink-0 cursor-pointer ring-1 ring-white/8 hover:ring-[var(--accent-gold)]/40 transition-all">
+                              <div className="surface-thumb-hover relative h-8 w-8 rounded-md overflow-hidden shrink-0 cursor-pointer border border-token-subtle transition-colors">
                                 <UserAvatar
                                   src={resolveAvatarUrl({
                                     username: u.username,

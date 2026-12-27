@@ -511,7 +511,7 @@ export function DefectCard({ defect }: DefectCardProps) {
                     {imageAttachments.slice(0, 3).map((att) => (
                       <div
                         key={att.id}
-                        className="surface-inset w-10 h-10 rounded overflow-hidden flex-shrink-0 cursor-pointer hover:ring-2 hover:ring-white/30 transition-all"
+                        className="surface-inset w-10 h-10 rounded overflow-hidden flex-shrink-0 cursor-pointer surface-thumb-hover transition-all"
                         onClick={(e) => att.url && handleImageClick(e, att.url)}
                         title="点击查看大图"
                       >
@@ -541,7 +541,7 @@ export function DefectCard({ defect }: DefectCardProps) {
                       href={otherAttachments[0].url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="surface-row text-token-muted inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[10px] hover:ring-2 hover:ring-white/30 transition-all"
+                      className="surface-row text-token-muted inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[10px] surface-thumb-hover transition-all"
                       title={`打开附件 ${otherAttachments[0].fileName}`}
                       onClick={(e) => e.stopPropagation()}
                     >
@@ -551,7 +551,7 @@ export function DefectCard({ defect }: DefectCardProps) {
                   ) : (
                     <button
                       type="button"
-                      className="surface-row text-token-muted inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[10px] hover:ring-2 hover:ring-white/30 transition-all"
+                      className="surface-row text-token-muted inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[10px] surface-thumb-hover transition-all"
                       title={`查看附件 ${otherAttachments.length} 个`}
                       onClick={(e) => {
                         e.stopPropagation();

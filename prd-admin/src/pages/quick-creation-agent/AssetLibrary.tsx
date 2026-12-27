@@ -104,8 +104,7 @@ export function AssetLibrary({ assets, loading, scope, onScopeChange, templates,
           const on = a.id === selected?.id;
           return (
             <button key={a.id} type="button" role="radio" aria-checked={on} onClick={() => setSelectedId(a.id)} data-asset={a.id}
-              className={cn('flex flex-col overflow-hidden rounded-lg border bg-[var(--bg-input)] text-left transition-[border-color,box-shadow]',
-                on ? 'border-[color:var(--accent-primary)] shadow-[0_0_0_1px_var(--accent-primary)]' : 'border-token-subtle hover:border-[var(--border-default)]')}>
+              className="surface-selectable flex flex-col overflow-hidden rounded-lg border border-token-subtle bg-[var(--bg-input)] text-left transition-colors hover:bg-[var(--bg-card-hover)]">
               <span className="block">
                 {st ? <StyleFrame template={st} scene={2} /> : <span className="block aspect-video bg-[var(--bg-secondary)]" />}
               </span>
