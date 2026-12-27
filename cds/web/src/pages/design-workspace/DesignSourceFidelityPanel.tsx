@@ -212,7 +212,8 @@ export function DesignSourceFidelityPanel({
     if (!version.prototypeId) return undefined;
     const base = designArtifact(entry.projectId, version.prototypeId);
     const matchedScreen = activeScreenId ? version.screens.find(s => s.id === activeScreenId) : undefined;
-    const hash = matchedScreen?.route?.startsWith('#') ? matchedScreen.route : '';
+    const rawRoute = matchedScreen?.route?.trim() ?? '';
+    const hash = rawRoute ? (rawRoute.startsWith('#') ? rawRoute : `#${rawRoute}`) : '';
     return `${base}?theme=${theme === 'dark' ? 'dark' : 'light'}${hash}`;
   }, [activeScreenId, entry.projectId, theme, version.prototypeId, version.screens]);
 

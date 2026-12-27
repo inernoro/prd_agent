@@ -562,6 +562,23 @@ function parsePulledHandoffPayload(rawPayload, fallbackBoardId, fallbackHandoff)
   return null;
 }
 
+function resolveFrameHtml(boardId, sheetId, frame) {
+  if (typeof frame?.html === 'string' && frame.html.trim()) return frame.html;
+  // 内置 template 画框未内联 html 字段时，通过 draft pull --frame 获取服务端 resolveBoardFrameSrcDoc 渲染后的 HTML
+  const code = frame?.code || frame?.id;
+  if (!code) return undefined;
+  try {
+    const exported = callCdsCli([
+      'design', 'draft', 'pull', String(boardId),
+      '--frame', String(code),
+      ...(sheetId ? ['--sheet', String(sheetId)] : []),
+    ]);
+    const content = typeof exported?.content === 'string' ? exported.content : '';
+    if (content && /<html\b|<!doctype\b/i.test(content)) return content;
+  } catch { /* 回退 */ }
+  return undefined;
+}
+
 function resolveSources() {
   const anchorFile = opt('anchor-file');
   if (anchorFile) {
@@ -643,8 +660,9 @@ function resolveSources() {
         continue;
       }
       const frame = frames.find(f => String(f.code ?? '').toLowerCase() === sel || String(f.id ?? '').toLowerCase() === sel);
-      if (!frame?.html) fail(`草稿 ${boardId} 中未找到映射画框 ${mapping.frameCode}`);
-      const fp = extractStaticFingerprint(frame.html, { width: frame.width, height: frame.height, title: frame.title });
+      const frameHtml = resolveFrameHtml(boardId, sheetId, frame);
+      if (!frame || !frameHtml) fail(`草稿 ${boardId} 中未找到映射画框 ${mapping.frameCode}`);
+      const fp = extractStaticFingerprint(frameHtml, { width: frame.width, height: frame.height, title: frame.title });
       const anchor = {
         policy: 'anchor-v1',
         boardId: String(boardId),
@@ -658,7 +676,7 @@ function resolveSources() {
         htmlSha256: fp.htmlSha256,
         fingerprint: fp,
       };
-      pairs.push({ screen, frameCode: frame.code, frameTitle: frame.title, anchor, sourceHtml: frame.html, width: frame.width, height: frame.height });
+      pairs.push({ screen, frameCode: frame.code, frameTitle: frame.title, anchor, sourceHtml: frameHtml, width: frame.width, height: frame.height });
     }
     const primaryAnchor = frozenPrimary?.anchor ?? primaryFromManifest ?? pairs[0].anchor;
     return {
@@ -731,8 +749,9 @@ function resolveSources() {
   const target = (sel ? frames.find(f => String(f.code ?? '').toLowerCase() === sel || String(f.id ?? '').toLowerCase() === sel) : null)
     ?? frames.find(f => f.id === board?.winnerFrameId)
     ?? frames[0];
-  if (!target?.html) fail(`草稿 ${boardId} 中未找到匹配画框 HTML`);
-  const fp = extractStaticFingerprint(target.html, target);
+  const targetHtml = resolveFrameHtml(boardId, sheetId, target);
+  if (!target || !targetHtml) fail(`草稿 ${boardId} 中未找到匹配画框 HTML`);
+  const fp = extractStaticFingerprint(targetHtml, target);
   const anchor = {
     policy: 'anchor-v1',
     boardId: String(boardId),
@@ -751,7 +770,7 @@ function resolveSources() {
     sheetId: anchor.sheetId,
     handoffRevision: 0,
     primaryAnchor: anchor,
-    pairs: [{ screen: (manifest.screens ?? [])[0], frameCode: anchor.frameCode, frameTitle: anchor.frameTitle, anchor, sourceHtml: target.html, width: target.width, height: target.height }],
+    pairs: [{ screen: (manifest.screens ?? [])[0], frameCode: anchor.frameCode, frameTitle: anchor.frameTitle, anchor, sourceHtml: targetHtml, width: target.width, height: target.height }],
   };
 }
 
@@ -1014,7 +1033,9 @@ async function main() {
 
         const candPage = await browser.newPage({ viewport: { width, height } });
         const theme = screen.themes?.[0] ?? srcFp?.theme ?? 'light';
-        const route = screen.route && screen.route.startsWith('#') ? screen.route : '';
+        const route = typeof screen.route === 'string' && screen.route.trim()
+          ? (screen.route.startsWith('#') ? screen.route : `#${screen.route}`)
+          : '';
         await candPage.goto(`http://127.0.0.1:${port}/index.html?theme=${theme}${route}`, { waitUntil: 'load', timeout: 15_000 });
         if (Array.isArray(screen.entryActions)) {
           for (const sel of screen.entryActions) {
