@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { projectDestination, projectDestinations } from '../../web/src/lib/projectNavigation';
 import { barScale, nameOf } from '../../web/src/pages/perf/speed-view';
+import { resolveFixture } from '../../scripts/fixtures/mobile-layout-fixtures.mjs';
 
 const CDS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const read = (file: string) => fs.readFileSync(path.join(CDS, file), 'utf8');
@@ -26,6 +27,18 @@ describe('持续优化入口', () => {
 
   it('线上真的把存储交给了页面：少了这一行，页面永远显示没在记录', () => {
     expect(read('src/index.ts')).toContain('speedStore: activeHttpLogStore?.speedStore');
+  });
+
+  it('离线验收夹具提供完整的 /api/speed 空态，页面也对缺字段响应做数组兜底', () => {
+    const fixture = resolveFixture('/api/speed') as { projects?: unknown; items?: unknown; curve?: unknown; standards?: unknown } | null;
+    expect(fixture).not.toBeNull();
+    expect(Array.isArray(fixture?.projects)).toBe(true);
+    expect(Array.isArray(fixture?.items)).toBe(true);
+    expect(Array.isArray(fixture?.curve)).toBe(true);
+    expect(fixture?.standards).toBeTruthy();
+    const perfPage = read('web/src/pages/PerfPage.tsx');
+    expect(perfPage).toContain('Array.isArray(data?.projects)');
+    expect(perfPage).toContain('Array.isArray(data?.items)');
   });
 });
 

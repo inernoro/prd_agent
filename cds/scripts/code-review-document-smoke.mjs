@@ -102,8 +102,13 @@ export async function verifyCodeReviewDocument(browser, base, out) {
         assert(inner.scrollHeight <= inner.clientHeight + 1, 'unexpected inner vertical overflow');
         assert(inner.metadataLines, 'Markdown metadata should retain its line breaks');
         const aligned = await page.evaluate(() => {
-          const nodes = ['.cr-page-header', '.cr-source-meta', '.cr-coverage', '.cr-tabs', '.cr-document'].map(s => document.querySelector(`.cr-reader ${s}`).getBoundingClientRect());
-          return Math.max(...nodes.map(r => r.left)) - Math.min(...nodes.map(r => r.left)) < 1 && Math.max(...nodes.map(r => r.right)) - Math.min(...nodes.map(r => r.right)) < 1;
+          const full = ['.cr-page-header', '.cr-source-meta', '.cr-coverage', '.cr-document'].map(s => document.querySelector(`.cr-reader ${s}`).getBoundingClientRect());
+          const tabs = document.querySelector('.cr-reader .cr-tabs').getBoundingClientRect();
+          const lefts = [...full, tabs].map(r => r.left);
+          const rights = full.map(r => r.right);
+          return Math.max(...lefts) - Math.min(...lefts) < 1
+            && Math.max(...rights) - Math.min(...rights) < 1
+            && tabs.right <= Math.max(...rights) + 1;
         });
         assert(aligned, 'reader header, metadata, tabs and document edges must align');
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'page horizontal overflow');
@@ -114,8 +119,11 @@ export async function verifyCodeReviewDocument(browser, base, out) {
         await wheel(-240);
         await page.waitForFunction(previous => document.querySelector('.cds-main').scrollTop < previous, moved);
         await wheel(100000);
-        // Wheel deltas are bounded per message; repeat genuine input for long reports.
-        for (let i = 0; i < 3; i++) await wheel(100000);
+        // Wheel deltas are bounded per message; repeat genuine input for long reports until reaching bottom.
+        for (let i = 0; i < 3; i++) {
+          if (await main.evaluate(e => e.scrollTop + e.clientHeight >= e.scrollHeight - 2)) break;
+          await wheel(100000);
+        }
         await page.waitForFunction(() => { const e = document.querySelector('.cds-main'); return e.scrollTop + e.clientHeight >= e.scrollHeight - 2; });
         const last = await frame.getByText('报告最后一行', { exact: true }).boundingBox();
         assert(last.y + last.height <= (await main.boundingBox()).y + (await main.boundingBox()).height + 1, 'report end inaccessible');

@@ -219,6 +219,15 @@ const EXACT = {
   '/api/global-agent-keys': { keys: [] },
   '/api/global-agent-keys/catalog': { canIssueRestrictedPermissions: true, keys: [] },
   '/api/perf/overview': { routes: [], totals: {} },
+  '/api/speed': {
+    recording: false,
+    projects: [],
+    standards: { page: 2500, login: 1500, read: 500, write: 1000, doc: 800, heavy: 10000 },
+    canEditStandards: false,
+    items: [],
+    few: 0,
+    curve: [],
+  },
   // 下面这批是 2026-09-04 靠「未登记路径」判据扫出来的：此前它们静默回 {}，
   // 页面走空态，而冒烟照常绿。
   '/api/infra': { services: [] },
