@@ -255,7 +255,12 @@ export function inspectDesignFidelity(input, context, add) {
         : text(firstFrameBoard)
           ? firstFrameBoard.trim()
           : undefined;
-  if (!declaredBoardId) return;
+  if (!declaredBoardId) {
+    if (sourceFrames.length > 0) {
+      return add('G-15', 'design.json 声明了 sourceFrames 映射，须同时声明 sourceBoard 或 sourceAnchor 并通过保真对账');
+    }
+    return;
+  }
 
   const expectedHash = text(ctxAnchor?.htmlSha256)
     ? ctxAnchor.htmlSha256.trim()
@@ -288,6 +293,39 @@ export function inspectDesignFidelity(input, context, add) {
   const unexplained = Array.isArray(receipt.unexplainedDrifts) ? receipt.unexplainedDrifts : [];
   const blocking = unexplained.filter(item => object(item)?.severity === 'error');
   const screenReports = Array.isArray(receipt.screenReports) ? receipt.screenReports : [];
+
+  // 声明了多屏 sourceFrames 映射时，必须逐屏完整、唯一覆盖每一个 (screenId, frameCode)
+  if (sourceFrames.length > 0) {
+    const expectedPairs = [];
+    const expectedKeys = new Set();
+    for (const rawMap of sourceFrames) {
+      const m = object(rawMap);
+      const sId = text(m?.screenId) ? m.screenId.trim() : '';
+      const fCode = text(m?.frameCode) ? m.frameCode.trim() : '';
+      if (!sId || !fCode) return add('G-15', 'sourceFrames 每条映射须同时提供 screenId 和 frameCode');
+      const key = `${sId}::${fCode.toLowerCase()}`;
+      if (expectedKeys.has(key)) return add('G-15', `sourceFrames 存在重复映射：${sId} -> ${fCode}`);
+      expectedKeys.add(key);
+      expectedPairs.push({ screenId: sId, frameCode: fCode, key });
+    }
+    if (sourceFrames.length > 1 || screenReports.length > 0) {
+      if (screenReports.length !== expectedPairs.length) {
+        return add('G-15', `保真对账回执的逐屏结果数量（${screenReports.length}）与 sourceFrames 映射数量（${expectedPairs.length}）不符`);
+      }
+      const seenKeys = new Set();
+      for (const rawSr of screenReports) {
+        const sr = object(rawSr);
+        const sId = text(sr?.screenId) ? sr.screenId.trim() : '';
+        const fCode = text(sr?.frameCode) ? sr.frameCode.trim() : '';
+        const key = `${sId}::${fCode.toLowerCase()}`;
+        if (!sId || !fCode || !expectedKeys.has(key) || seenKeys.has(key)) {
+          return add('G-15', `保真对账逐屏结果未准确匹配 sourceFrames 映射（异常项：${sId || '?'} -> ${fCode || '?'}）`);
+        }
+        seenKeys.add(key);
+      }
+    }
+  }
+
   const failedScreens = screenReports.filter(row => {
     const item = object(row);
     if (!item) return true;

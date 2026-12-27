@@ -169,8 +169,16 @@ export function DesignSourceFidelityPanel({
   const activeScreenId = activeScreenReport?.screenId;
   const handoffRev = anchor?.handoffRevision ?? report?.anchor.handoffRevision ?? 0;
   const sheetId = anchor?.sheetId ?? report?.anchor.sheetId;
-  const viewportWidth = anchor?.fingerprint?.viewport?.width ?? 1280;
-  const viewportHeight = anchor?.fingerprint?.viewport?.height ?? 800;
+  const matchedDesignScreen = activeScreenId ? version.screens.find(s => s.id === activeScreenId) : version.screens[0];
+  const defaultViewport = matchedDesignScreen?.viewport === 'phone'
+    ? { width: 375, height: 812 }
+    : {
+        width: anchor?.fingerprint?.viewport?.width ?? 1280,
+        height: anchor?.fingerprint?.viewport?.height ?? 800,
+      };
+  const [loadedViewport, setLoadedViewport] = useState<{ width: number; height: number } | undefined>(undefined);
+  const viewportWidth = loadedViewport?.width ?? defaultViewport.width;
+  const viewportHeight = loadedViewport?.height ?? defaultViewport.height;
 
   const [compareMode, setCompareMode] = useState<CompareMode>('swipe');
   const [split, setSplit] = useState(50);
@@ -213,6 +221,7 @@ export function DesignSourceFidelityPanel({
   );
 
   useEffect(() => {
+    setLoadedViewport(undefined);
     if (initialSourceHtml !== undefined) {
       setSourceHtml(initialSourceHtml);
       setSourceState('ready');
@@ -227,16 +236,23 @@ export function DesignSourceFidelityPanel({
       try {
         const useHandoff = handoffRev > 0 && (!activeScreenReport || activeScreenIdx === 0);
         if (useHandoff) {
-          const res = await apiRequest<{ content?: string }>(
-            `${designPath(entry.projectId)}/boards/${encodeURIComponent(boardId)}/export?handoff=${handoffRev}`,
-          );
-          if (res?.content) {
-            const parsed = JSON.parse(res.content) as { frame?: { html?: string } };
-            if (parsed?.frame?.html && !cancelled) {
-              setSourceHtml(parsed.frame.html);
-              setSourceState('ready');
-              return;
+          try {
+            const res = await apiRequest<{ content?: string }>(
+              `${designPath(entry.projectId)}/boards/${encodeURIComponent(boardId)}/export?handoff=${handoffRev}`,
+            );
+            if (res?.content) {
+              const parsed = JSON.parse(res.content) as { frame?: { html?: string; width?: number; height?: number } };
+              if (parsed?.frame?.html && !cancelled) {
+                setSourceHtml(parsed.frame.html);
+                if (parsed.frame.width && parsed.frame.height) {
+                  setLoadedViewport({ width: parsed.frame.width, height: parsed.frame.height });
+                }
+                setSourceState('ready');
+                return;
+              }
             }
+          } catch {
+            // Handoff 快照读取失败时自动回退读取草稿当前画框
           }
         }
         const boardRes = await apiRequest<{ board?: DesignBoardEntry }>(
@@ -251,6 +267,9 @@ export function DesignSourceFidelityPanel({
             board.frames[0];
           if (hit) {
             setSourceHtml(resolveBoardFrameSrcDoc(hit));
+            if (hit.width && hit.height) {
+              setLoadedViewport({ width: hit.width, height: hit.height });
+            }
             setSourceState('ready');
             return;
           }

@@ -200,21 +200,45 @@ export function computeDesignHtmlSha256(html: string): string {
 
 /* ── 色彩解析与感知距离工具 ── */
 
+function hslToHex(h: number, s: number, l: number): string {
+  const sn = Math.max(0, Math.min(100, s)) / 100;
+  const ln = Math.max(0, Math.min(100, l)) / 100;
+  const c = (1 - Math.abs(2 * ln - 1)) * sn;
+  const hp = (((h % 360) + 360) % 360) / 60;
+  const x = c * (1 - Math.abs((hp % 2) - 1));
+  let r1 = 0;
+  let g1 = 0;
+  let b1 = 0;
+  if (hp < 1) [r1, g1, b1] = [c, x, 0];
+  else if (hp < 2) [r1, g1, b1] = [x, c, 0];
+  else if (hp < 3) [r1, g1, b1] = [0, c, x];
+  else if (hp < 4) [r1, g1, b1] = [0, x, c];
+  else if (hp < 5) [r1, g1, b1] = [x, 0, c];
+  else [r1, g1, b1] = [c, 0, x];
+  const m = ln - c / 2;
+  const hex = (n: number) => Math.max(0, Math.min(255, Math.round(n * 255))).toString(16).padStart(2, '0');
+  return `#${hex(r1 + m)}${hex(g1 + m)}${hex(b1 + m)}`;
+}
+
 function normalizeHexColor(raw?: string): string | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim().toLowerCase();
-  const hex6 = /^#([0-9a-f]{6})$/.exec(trimmed);
+  const hex6 = /#([0-9a-f]{6})\b/.exec(trimmed);
   if (hex6) return `#${hex6[1]}`;
-  const hex3 = /^#([0-9a-f]{3})$/.exec(trimmed);
+  const hex3 = /#([0-9a-f]{3})\b/.exec(trimmed);
   if (hex3) {
     const [r, g, b] = hex3[1].split('');
     return `#${r}${r}${g}${g}${b}${b}`;
   }
-  const rgb = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/.exec(trimmed);
+  const rgb = /rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})/.exec(trimmed);
   if (rgb) {
     const clamp = (n: number) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0');
     return `#${clamp(Number(rgb[1]))}${clamp(Number(rgb[2]))}${clamp(Number(rgb[3]))}`;
   }
+  const hsl = /hsla?\(\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(\d+(?:\.\d+)?)%\s*[,\s]\s*(\d+(?:\.\d+)?)%/.exec(trimmed);
+  if (hsl) return hslToHex(Number(hsl[1]), Number(hsl[2]), Number(hsl[3]));
+  const bareHsl = /^(-?\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)%\s+(\d+(?:\.\d+)?)%$/.exec(trimmed);
+  if (bareHsl) return hslToHex(Number(bareHsl[1]), Number(bareHsl[2]), Number(bareHsl[3]));
   return undefined;
 }
 
@@ -287,22 +311,22 @@ function extractPaletteFromHtml(html: string): DesignAnchorPalette {
   const explicitLightAttr = /data-theme=["']light["']/i.test(html);
 
   const bg =
-    extractCssVar(cssScope, ['--bg', '--cds-bg', '--db-bg', '--surface-bg', '--canvas-bg', '--bg-base']) ??
+    extractCssVar(cssScope, ['--surface-base', '--background', '--bg-page', '--bg-base', '--dw-bg', '--bg', '--cds-bg', '--db-bg', '--surface-bg', '--canvas-bg']) ??
     extractBodyBg(html, styleBlocks) ??
     (explicitDarkAttr ? '#111318' : '#f7f5f0');
 
   const dark = explicitDarkAttr ? true : explicitLightAttr ? false : hexLuminance(bg) < 0.42;
 
   const surface =
-    extractCssVar(cssScope, ['--surface', '--card', '--cds-surface', '--db-surface', '--panel-bg', '--bg-surface']) ??
+    extractCssVar(cssScope, ['--surface-raised', '--card', '--bg-surface', '--bg-card', '--dw-pane', '--surface', '--cds-surface', '--db-surface', '--panel-bg']) ??
     (dark ? '#181b22' : '#ffffff');
 
   const ink =
-    extractCssVar(cssScope, ['--ink', '--text', '--cds-ink', '--db-ink', '--fg', '--text-primary']) ??
+    extractCssVar(cssScope, ['--foreground', '--text-primary', '--dw-ink', '--ink', '--text', '--cds-ink', '--db-ink', '--fg']) ??
     (dark ? '#f3f1ec' : '#1c1917');
 
   const accent =
-    extractCssVar(cssScope, ['--accent', '--primary', '--brand', '--cds-accent', '--db-accent', '--color-primary']) ??
+    extractCssVar(cssScope, ['--primary', '--accent-fill', '--accent-primary', '--dw-accent', '--accent', '--brand', '--cds-accent', '--db-accent', '--color-primary']) ??
     (() => {
       const hexMatches = [...cssScope.matchAll(/#[0-9a-f]{6}\b/gi)].map(m => m[0].toLowerCase());
       for (const h of hexMatches) {
@@ -752,16 +776,18 @@ export function compareDesignHtmlAgainstAnchor(
     }
   }
 
-  // Soften penalty for explicitly declared deviations (author took ownership with concrete reason)
-  const declaredDims = new Set(validDeviations.map(d => d.dimension));
-  const effStructure = declaredDims.has('layout') ? Math.max(structureScore, 85) : structureScore;
-  const effCopy = declaredDims.has('copy') ? Math.max(copyScore, 85) : copyScore;
-  const effPalette = declaredDims.has('palette') ? Math.max(paletteScore, 85) : paletteScore;
-  const effBorders = declaredDims.has('borders') ? Math.max(bordersScore, 85) : bordersScore;
+  // Soften penalty ONLY for dimensions where every detected drift was explicitly explained
+  const unexplainedDims = new Set(unexplainedDrifts.map(d => d.dimension));
+  const fullyDeclaredDim = (dim: DesignFidelityDimension) =>
+    !unexplainedDims.has(dim) && validDeviations.some(d => d.dimension === dim);
+  const effStructure = fullyDeclaredDim('layout') ? Math.max(structureScore, 85) : structureScore;
+  const effCopy = fullyDeclaredDim('copy') ? Math.max(copyScore, 85) : copyScore;
+  const effPalette = fullyDeclaredDim('palette') ? Math.max(paletteScore, 85) : paletteScore;
+  const effBorders = fullyDeclaredDim('borders') ? Math.max(bordersScore, 85) : bordersScore;
   const effVisual =
     visualScore === undefined
       ? undefined
-      : declaredDims.has('visual')
+      : fullyDeclaredDim('visual')
         ? Math.max(visualScore, 85)
         : visualScore;
 

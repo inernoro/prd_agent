@@ -473,12 +473,13 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
     if (!covered) unexplainedDrifts.push(drift);
   }
 
-  const declaredDims = new Set(declaredDeviations.map(d => d.dimension));
-  const effStructure = declaredDims.has('layout') ? Math.max(structureScore, 85) : structureScore;
-  const effCopy = declaredDims.has('copy') ? Math.max(copyScore, 85) : copyScore;
-  const effPalette = declaredDims.has('palette') ? Math.max(paletteScore, 85) : paletteScore;
-  const effBorders = declaredDims.has('borders') ? Math.max(bordersScore, 85) : bordersScore;
-  const effVisual = visualScore === undefined ? undefined : declaredDims.has('visual') ? Math.max(visualScore, 85) : visualScore;
+  const unexplainedDims = new Set(unexplainedDrifts.map(d => d.dimension));
+  const fullyDeclaredDim = dim => !unexplainedDims.has(dim) && declaredDeviations.some(d => d.dimension === dim);
+  const effStructure = fullyDeclaredDim('layout') ? Math.max(structureScore, 85) : structureScore;
+  const effCopy = fullyDeclaredDim('copy') ? Math.max(copyScore, 85) : copyScore;
+  const effPalette = fullyDeclaredDim('palette') ? Math.max(paletteScore, 85) : paletteScore;
+  const effBorders = fullyDeclaredDim('borders') ? Math.max(bordersScore, 85) : bordersScore;
+  const effVisual = visualScore === undefined ? undefined : fullyDeclaredDim('visual') ? Math.max(visualScore, 85) : visualScore;
 
   const overallScore =
     effVisual !== undefined
@@ -518,6 +519,49 @@ function callCdsCli(args) {
   return parsed?.data ?? parsed;
 }
 
+function parsePulledHandoffPayload(rawPayload, fallbackBoardId, fallbackHandoff) {
+  let inner = rawPayload;
+  if (rawPayload && typeof rawPayload.content === 'string') {
+    if (rawPayload.format === 'handoff' || rawPayload.content.trim().startsWith('{')) {
+      try {
+        inner = JSON.parse(rawPayload.content);
+      } catch {
+        inner = rawPayload;
+      }
+    }
+  }
+  if (inner?.sourceAnchor?.fingerprint) {
+    return {
+      anchor: inner.sourceAnchor,
+      sourceHtml: inner?.frame?.html,
+      width: inner?.frame?.width ?? inner.sourceAnchor.fingerprint?.viewport?.width,
+      height: inner?.frame?.height ?? inner.sourceAnchor.fingerprint?.viewport?.height,
+    };
+  }
+  if (inner?.frame?.html) {
+    const fp = extractStaticFingerprint(inner.frame.html, inner.frame);
+    return {
+      anchor: {
+        policy: 'anchor-v1',
+        boardId: inner.boardId ?? String(fallbackBoardId),
+        sheetId: inner.sheetId ?? 'sheet-1',
+        frameId: inner.frame.id ?? inner.frame.code,
+        frameCode: inner.frame.code ?? 'frame',
+        frameTitle: inner.frame.title ?? inner.frame.code ?? '源画框',
+        boardRevision: inner.boardRevision ?? 1,
+        handoffRevision: inner.revision ?? (fallbackHandoff ? Number(fallbackHandoff) : 0),
+        capturedAt: new Date().toISOString(),
+        htmlSha256: fp.htmlSha256,
+        fingerprint: fp,
+      },
+      sourceHtml: inner.frame.html,
+      width: inner.frame.width,
+      height: inner.frame.height,
+    };
+  }
+  return null;
+}
+
 function resolveSources() {
   const anchorFile = opt('anchor-file');
   if (anchorFile) {
@@ -527,6 +571,7 @@ function resolveSources() {
         boardId: parsed.boardId ?? parsed.pairs[0].boardId ?? 'BRD-LOCAL',
         sheetId: parsed.sheetId,
         handoffRevision: parsed.handoffRevision ?? 0,
+        primaryAnchor: parsed.primaryAnchor ?? parsed.sourceAnchor ?? parsed.pairs[0].anchor,
         pairs: parsed.pairs,
       };
     }
@@ -559,9 +604,23 @@ function resolveSources() {
     };
   }
 
-  // Multi-screen sourceFrames[] in design.json or --sheet
   const boardId = opt('board') ?? manifest.sourceAnchor?.boardId ?? manifest.sourceBoard ?? manifest.sourceFrames?.[0]?.boardId;
   const sheetId = opt('sheet') ?? manifest.sourceSheet ?? manifest.sourceAnchor?.sheetId ?? manifest.sourceFrames?.[0]?.sheetId;
+  const handoff = opt('handoff') ?? manifest.sourceHandoff ?? manifest.sourceAnchor?.handoffRevision;
+
+  // 若存在冻结 handoff 编号且关联草稿，先拉取不可变冻结快照作为权威主锚点（防止草稿后续编辑或首屏非胜出帧导致 G-15 哈希不匹配）
+  let frozenPrimary = null;
+  if (boardId && handoff && Number(handoff) > 0) {
+    try {
+      const pulledHandoff = callCdsCli(['design', 'draft', 'pull', String(boardId), '--handoff', String(handoff)]);
+      frozenPrimary = parsePulledHandoffPayload(pulledHandoff, boardId, handoff);
+    } catch {
+      frozenPrimary = null;
+    }
+  }
+  const primaryFromManifest = manifest.sourceAnchor?.fingerprint && manifest.sourceAnchor?.boardId ? manifest.sourceAnchor : null;
+
+  // Multi-screen sourceFrames[] in design.json
   if (Array.isArray(manifest.sourceFrames) && manifest.sourceFrames.length > 0 && boardId) {
     const boardData = callCdsCli(['design', 'draft', 'show', String(boardId), ...(sheetId ? ['--sheet', String(sheetId)] : [])]);
     const board = boardData?.board ?? boardData;
@@ -570,6 +629,19 @@ function resolveSources() {
     for (const mapping of manifest.sourceFrames) {
       const screen = (manifest.screens ?? []).find(s => s.id === mapping.screenId) ?? { id: mapping.screenId, name: mapping.screenId, route: '#/', viewport: 'desktop', themes: ['light'] };
       const sel = String(mapping.frameCode ?? '').trim().toLowerCase();
+      // 若该映射正是已冻结的胜出画框，优先沿用冻结快照 HTML 与锚点，不受草稿后续编辑污染
+      if (frozenPrimary && String(frozenPrimary.anchor.frameCode ?? '').trim().toLowerCase() === sel) {
+        pairs.push({
+          screen,
+          frameCode: frozenPrimary.anchor.frameCode,
+          frameTitle: frozenPrimary.anchor.frameTitle,
+          anchor: frozenPrimary.anchor,
+          sourceHtml: frozenPrimary.sourceHtml,
+          width: frozenPrimary.width,
+          height: frozenPrimary.height,
+        });
+        continue;
+      }
       const frame = frames.find(f => String(f.code ?? '').toLowerCase() === sel || String(f.id ?? '').toLowerCase() === sel);
       if (!frame?.html) fail(`草稿 ${boardId} 中未找到映射画框 ${mapping.frameCode}`);
       const fp = extractStaticFingerprint(frame.html, { width: frame.width, height: frame.height, title: frame.title });
@@ -588,51 +660,98 @@ function resolveSources() {
       };
       pairs.push({ screen, frameCode: frame.code, frameTitle: frame.title, anchor, sourceHtml: frame.html, width: frame.width, height: frame.height });
     }
-    return { boardId: String(boardId), sheetId, handoffRevision: 0, primaryAnchor: pairs[0].anchor, pairs };
+    const primaryAnchor = frozenPrimary?.anchor ?? primaryFromManifest ?? pairs[0].anchor;
+    return {
+      boardId: String(boardId),
+      sheetId: primaryAnchor.sheetId ?? sheetId,
+      handoffRevision: primaryAnchor.handoffRevision ?? (handoff ? Number(handoff) : 0),
+      primaryAnchor,
+      pairs,
+    };
   }
 
-  if (manifest.sourceAnchor?.fingerprint && manifest.sourceAnchor?.boardId) {
-    const anchor = manifest.sourceAnchor;
+  if (frozenPrimary) {
     return {
-      boardId: anchor.boardId,
-      sheetId: anchor.sheetId,
-      handoffRevision: anchor.handoffRevision ?? 0,
-      primaryAnchor: anchor,
-      pairs: [{ screen: (manifest.screens ?? [])[0], frameCode: anchor.frameCode, frameTitle: anchor.frameTitle, anchor }],
+      boardId: frozenPrimary.anchor.boardId,
+      sheetId: frozenPrimary.anchor.sheetId,
+      handoffRevision: frozenPrimary.anchor.handoffRevision ?? Number(handoff),
+      primaryAnchor: frozenPrimary.anchor,
+      pairs: [{
+        screen: (manifest.screens ?? [])[0],
+        frameCode: frozenPrimary.anchor.frameCode,
+        frameTitle: frozenPrimary.anchor.frameTitle,
+        anchor: frozenPrimary.anchor,
+        sourceHtml: frozenPrimary.sourceHtml,
+        width: frozenPrimary.width,
+        height: frozenPrimary.height,
+      }],
+    };
+  }
+
+  if (primaryFromManifest) {
+    let sourceHtml;
+    if (argv.includes('--workspace-credential') && primaryFromManifest.boardId) {
+      try {
+        const showRes = callCdsCli(['design', 'draft', 'show', String(primaryFromManifest.boardId), ...(primaryFromManifest.sheetId ? ['--sheet', String(primaryFromManifest.sheetId)] : [])]);
+        const board = showRes?.board ?? showRes;
+        const sel = String(primaryFromManifest.frameCode ?? '').trim().toLowerCase();
+        const hit = (board?.frames ?? []).find(f => String(f.code ?? '').toLowerCase() === sel || String(f.id ?? '').toLowerCase() === sel);
+        if (hit?.html && designContentDigest(Buffer.from(hit.html, 'utf8')) === primaryFromManifest.htmlSha256) {
+          sourceHtml = hit.html;
+        }
+      } catch { /* 无网络或离线环境回退静态对比 */ }
+    }
+    return {
+      boardId: primaryFromManifest.boardId,
+      sheetId: primaryFromManifest.sheetId,
+      handoffRevision: primaryFromManifest.handoffRevision ?? 0,
+      primaryAnchor: primaryFromManifest,
+      pairs: [{ screen: (manifest.screens ?? [])[0], frameCode: primaryFromManifest.frameCode, frameTitle: primaryFromManifest.frameTitle, anchor: primaryFromManifest, sourceHtml }],
     };
   }
 
   if (!boardId) fail('请提供 --board <BRD-XXXX>、--anchor-file <json> 或在 design.json 中声明 sourceAnchor / sourceBoard / sourceFrames');
-  const handoff = opt('handoff') ?? manifest.sourceHandoff ?? manifest.sourceAnchor?.handoffRevision;
   const frameCode = opt('frame') ?? manifest.sourceFrame ?? manifest.sourceAnchor?.frameCode;
-  const pulled = callCdsCli([
-    'design', 'draft', 'pull', String(boardId),
-    ...(handoff ? ['--handoff', String(handoff)] : frameCode ? ['--frame', String(frameCode)] : []),
-  ]);
-  const anchor = pulled?.sourceAnchor?.fingerprint
-    ? pulled.sourceAnchor
-    : pulled?.frame?.html
-      ? {
-          policy: 'anchor-v1',
-          boardId: pulled.boardId ?? String(boardId),
-          sheetId: pulled.sheetId ?? 'sheet-1',
-          frameId: pulled.frame.id ?? pulled.frame.code,
-          frameCode: pulled.frame.code ?? 'frame',
-          frameTitle: pulled.frame.title ?? pulled.frame.code ?? '源画框',
-          boardRevision: pulled.boardRevision ?? 1,
-          handoffRevision: pulled.revision ?? (handoff ? Number(handoff) : 0),
-          capturedAt: new Date().toISOString(),
-          htmlSha256: designContentDigest(Buffer.from(pulled.frame.html, 'utf8')),
-          fingerprint: extractStaticFingerprint(pulled.frame.html, pulled.frame),
-        }
-      : null;
-  if (!anchor) fail(`拉取源草稿 ${boardId} 未返回可用的锚点或画框 HTML`);
+  if (handoff && Number(handoff) > 0) {
+    const pulled = callCdsCli(['design', 'draft', 'pull', String(boardId), '--handoff', String(handoff)]);
+    const parsedHandoff = parsePulledHandoffPayload(pulled, boardId, handoff);
+    if (!parsedHandoff) fail(`拉取源草稿 ${boardId} 冻结快照 R${handoff} 未返回可用画框 HTML`);
+    return {
+      boardId: parsedHandoff.anchor.boardId,
+      sheetId: parsedHandoff.anchor.sheetId,
+      handoffRevision: parsedHandoff.anchor.handoffRevision ?? Number(handoff),
+      primaryAnchor: parsedHandoff.anchor,
+      pairs: [{ screen: (manifest.screens ?? [])[0], frameCode: parsedHandoff.anchor.frameCode, frameTitle: parsedHandoff.anchor.frameTitle, anchor: parsedHandoff.anchor, sourceHtml: parsedHandoff.sourceHtml, width: parsedHandoff.width, height: parsedHandoff.height }],
+    };
+  }
+  const boardData = callCdsCli(['design', 'draft', 'show', String(boardId), ...(sheetId ? ['--sheet', String(sheetId)] : [])]);
+  const board = boardData?.board ?? boardData;
+  const frames = Array.isArray(board?.frames) ? board.frames : [];
+  const sel = String(frameCode ?? '').trim().toLowerCase();
+  const target = (sel ? frames.find(f => String(f.code ?? '').toLowerCase() === sel || String(f.id ?? '').toLowerCase() === sel) : null)
+    ?? frames.find(f => f.id === board?.winnerFrameId)
+    ?? frames[0];
+  if (!target?.html) fail(`草稿 ${boardId} 中未找到匹配画框 HTML`);
+  const fp = extractStaticFingerprint(target.html, target);
+  const anchor = {
+    policy: 'anchor-v1',
+    boardId: String(boardId),
+    sheetId: sheetId ?? board?.activeSheetId ?? 'sheet-1',
+    frameId: target.id ?? target.code,
+    frameCode: target.code ?? 'frame',
+    frameTitle: target.title ?? target.code ?? '源画框',
+    boardRevision: board?.revision ?? 1,
+    handoffRevision: 0,
+    capturedAt: board?.updatedAt ?? new Date().toISOString(),
+    htmlSha256: fp.htmlSha256,
+    fingerprint: fp,
+  };
   return {
     boardId: anchor.boardId,
     sheetId: anchor.sheetId,
-    handoffRevision: anchor.handoffRevision ?? 0,
+    handoffRevision: 0,
     primaryAnchor: anchor,
-    pairs: [{ screen: (manifest.screens ?? [])[0], frameCode: anchor.frameCode, frameTitle: anchor.frameTitle, anchor, sourceHtml: pulled?.frame?.html, width: pulled?.frame?.width, height: pulled?.frame?.height }],
+    pairs: [{ screen: (manifest.screens ?? [])[0], frameCode: anchor.frameCode, frameTitle: anchor.frameTitle, anchor, sourceHtml: target.html, width: target.width, height: target.height }],
   };
 }
 
@@ -836,12 +955,18 @@ async function main() {
     /<script\b/i.test(protoHtml) &&
     !/<h[1-3][^>]*>[^<]{2,}<\/h[1-3]>/i.test(protoHtml) &&
     /(?:id=["'](?:root|app)["']|type=["']module["'])/i.test(protoHtml);
-  const wantRender = argv.includes('--render') || (!argv.includes('--no-render') && (isJsSpaShell || resolved.pairs.length > 1));
+  const allHaveSourceHtml = resolved.pairs.every(p => typeof p.sourceHtml === 'string' && p.sourceHtml.trim().length > 0);
+  const wantRender =
+    argv.includes('--render') ||
+    (!argv.includes('--no-render') && allHaveSourceHtml && (isJsSpaShell || resolved.pairs.length > 1));
 
   let renderMode = 'static';
   const screenReports = [];
 
   if (wantRender) {
+    if (!allHaveSourceHtml) {
+      fail('启用 --render 真机渲染对账时必须提供源草稿 HTML（请传 --workspace-credential、--board 或在 --anchor-file 中附带 sourceHtml），避免静态指纹与实时 DOM 混比');
+    }
     let browser;
     let server;
     try {
@@ -921,6 +1046,8 @@ async function main() {
       }
       await diffPage.close();
     } catch (err) {
+      // 渲染中途抛错时必须丢弃已写入的部分 screenReports，严禁带着残缺列表直接判定通过
+      screenReports.length = 0;
       if (argv.includes('--render')) {
         fail(`Playwright 真机保真渲染失败：${err instanceof Error ? err.message : String(err)}`);
       }

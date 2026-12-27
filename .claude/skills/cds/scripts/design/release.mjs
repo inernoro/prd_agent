@@ -25,7 +25,7 @@
 // 退出码：0 成功；1 门禁驳回或核对不一致；2 参数错误。
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -76,8 +76,12 @@ if (command === 'sync') {
   }
   /* 三项检查各写回执，过没过由门禁一次说全。画面检查量处理器占用，不和别的一起跑 */
   if (Array.isArray(manifest.modelOutputs)) run('model-run.mjs', ['--dir', dir]);
-  if (manifest.sourceAnchor || manifest.sourceBoard) {
-    run('fidelity.mjs', ['--dir', dir, ...(argv.includes('--workspace-credential') ? ['--workspace-credential'] : [])]);
+  if (manifest.sourceAnchor || manifest.sourceBoard || (Array.isArray(manifest.sourceFrames) && manifest.sourceFrames.length > 0)) {
+    const staleFidelity = path.join(dir, 'checks/fidelity.json');
+    if (existsSync(staleFidelity)) rmSync(staleFidelity, { force: true });
+    if (run('fidelity.mjs', ['--dir', dir, ...(argv.includes('--workspace-credential') ? ['--workspace-credential'] : [])])) {
+      process.exit(1);
+    }
   }
   run('states.mjs', ['--dir', dir]);
   if (run('gate.mjs', ['--dir', dir, '--expect', String(version)])) process.exit(1);

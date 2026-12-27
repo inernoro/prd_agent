@@ -18,9 +18,11 @@ import {
   buildDesignSourceAnchor,
   compareDesignHtmlAgainstAnchor,
   computeDesignHtmlSha256,
+  extractDesignHtmlFingerprint,
   DESIGN_ANCHOR_POLICY,
   DESIGN_FIDELITY_POLICY,
 } from '../../src/shared/design-fidelity.js';
+import { projectKeyAllowsRequest } from '../../src/server.js';
 import { designContentDigest, inspectDesignPublication } from '../../src/shared/design-publication-rules.mjs';
 import { normalizedDesignPath } from '../../src/routes/design-workspace.js';
 
@@ -360,7 +362,53 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
       { manifest: msPkg.manifest, archiveBytes: 12000, files: msPkg.files, indexedFiles: [], screens: msPkg.manifest.screens, acceptance: msPkg.manifest.acceptance },
       { history: [], privateHosts: [], sourceAnchor: anchor },
     );
-    expect(msIssues.some(i => i.rule === 'G-15')).toBe(true);
+    // 6. 回归：裸 HSL CDS 令牌解析 + sourceFrames 逐屏完整唯一覆盖 + 项目凭据 POST fidelity-check 路由放行
+    const cdsHslHtml = `<!doctype html><html data-theme="light"><head><style>:root{--surface-base:30 28% 96%;--primary:24 90% 50%;--foreground:24 20% 15%;}</style></head><body><main><h1>CDS 页面</h1></main></body></html>`;
+    const cdsHslFp = extractDesignHtmlFingerprint(cdsHslHtml);
+    expect(cdsHslFp.palette.bg).toBe('#f8f5f2');
+    expect(cdsHslFp.palette.accent).toBe('#f2690d');
+
+    const partialMultiManifest = {
+      ...okPkg.manifest,
+      sourceBoard: 'BRD-ANCHOR',
+      sourceFrames: [
+        { screenId: 'home', frameCode: '01-release' },
+        { screenId: 'detail', frameCode: '02-detail' },
+      ],
+    };
+    const missingScreenReportsIssues = inspectDesignPublication(
+      { manifest: partialMultiManifest, archiveBytes: 12000, files: okPkg.files, indexedFiles: [], screens: okPkg.manifest.screens, acceptance: okPkg.manifest.acceptance },
+      { history: [], privateHosts: [], sourceAnchor: anchor },
+    );
+    expect(missingScreenReportsIssues.some(i => i.rule === 'G-15' && i.message.includes('逐屏结果数量'))).toBe(true);
+
+    const noBoardFramesManifest = {
+      ...okPkg.manifest,
+      sourceFrames: [{ screenId: 'home', frameCode: '01-release' }],
+    };
+    const noBoardIssues = inspectDesignPublication(
+      { manifest: noBoardFramesManifest, archiveBytes: 12000, files: okPkg.files, indexedFiles: [], screens: okPkg.manifest.screens, acceptance: okPkg.manifest.acceptance },
+      { history: [], privateHosts: [] },
+    );
+    expect(noBoardIssues.some(i => i.rule === 'G-15' && i.message.includes('sourceFrames'))).toBe(true);
+
+    const mockReq = {
+      method: 'POST',
+      path: '/api/projects/prd-agent/design/boards/BRD-TEST/fidelity-check',
+      get: () => undefined,
+      query: {},
+    } as unknown as Parameters<typeof projectKeyAllowsRequest>[0];
+    const mockKey = {
+      id: 'pk-1',
+      projectId: 'prd-agent',
+      scopes: ['read', 'write'],
+      agentKeyCollaboration: false,
+    } as unknown as Parameters<typeof projectKeyAllowsRequest>[1];
+    const mockState = {
+      getProject: (id: string) => ({ id, mirror: false, gitRepoUrl: 'https://example.com/repo.git' }),
+      getProjects: () => [{ id: 'prd-agent', mirror: false, gitRepoUrl: 'https://example.com/repo.git' }],
+    } as unknown as Parameters<typeof projectKeyAllowsRequest>[2];
+    expect(projectKeyAllowsRequest(mockReq, mockKey, mockState)).toBe(true);
   });
 
   it('Phase 3：模板直读项目真实 CSS Token 且通过 strict 校验，fidelity.mjs CLI 端到端产出合法 checks/fidelity.json', async () => {
