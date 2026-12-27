@@ -50,6 +50,7 @@ export interface DesignSourceAnchor {
 }
 
 export interface DesignFidelityDeviation {
+  screenId?: string;
   driftId?: string;
   dimension: DesignFidelityDimension;
   what: string;
@@ -125,7 +126,7 @@ const SHA256_K = new Uint32Array([
 ]);
 
 export function computeDesignHtmlSha256(html: string): string {
-  const normalized = String(html ?? '').replace(/\r\n/g, '\n');
+  const normalized = String(html ?? '').replace(/\r\n/g, '\n').trim();
   const bytes = new TextEncoder().encode(normalized);
   const bitLenHi = Math.floor((bytes.length * 8) / 0x100000000);
   const bitLenLo = (bytes.length * 8) >>> 0;
@@ -306,13 +307,21 @@ function extractBodyBg(html: string, cssText: string): string | undefined {
 
 function extractPaletteFromHtml(html: string): DesignAnchorPalette {
   const styleBlocks = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map(m => m[1]).join('\n');
-  const cssScope = `${styleBlocks}\n${html}`;
-  const explicitDarkAttr = /data-theme=["']dark["']|class=["'][^"']*\bdark\b/i.test(html);
-  const explicitLightAttr = /data-theme=["']light["']/i.test(html);
+  const rootOpenTags = `${html.match(/<html\b[^>]*>/i)?.[0] ?? ''} ${html.match(/<body\b[^>]*>/i)?.[0] ?? ''}`;
+  const explicitDarkAttr = /\bdata-theme=["']dark["']|\bclass=["'][^"']*\bdark\b/i.test(rootOpenTags);
+  const explicitLightAttr = /\bdata-theme=["']light["']/i.test(rootOpenTags);
+
+  // 避免双主题样式表中的 [data-theme="dark"] 块污染浅色帧，或反之
+  const darkBlockRe = /(?:\[data-theme=["']dark["']\]|\.dark)\s*\{[^}]*\}/gi;
+  const darkOnlyCss = [...styleBlocks.matchAll(darkBlockRe)].map(m => m[0]).join('\n');
+  const lightScopedStyle = styleBlocks.replace(darkBlockRe, ' ');
+  const cssScope = explicitDarkAttr
+    ? `${darkOnlyCss}\n${styleBlocks}\n${html}`
+    : `${lightScopedStyle}\n${html}`;
 
   const bg =
     extractCssVar(cssScope, ['--surface-base', '--background', '--bg-page', '--bg-base', '--dw-bg', '--bg', '--cds-bg', '--db-bg', '--surface-bg', '--canvas-bg']) ??
-    extractBodyBg(html, styleBlocks) ??
+    extractBodyBg(html, explicitDarkAttr ? styleBlocks : lightScopedStyle) ??
     (explicitDarkAttr ? '#111318' : '#f7f5f0');
 
   const dark = explicitDarkAttr ? true : explicitLightAttr ? false : hexLuminance(bg) < 0.42;
@@ -591,8 +600,16 @@ export function compareDesignHtmlAgainstAnchor(
       expected: `约 ${srcFp.sectionCount} 个区块`,
       actual: `${candFp.sectionCount} 个区块`,
     });
-  } else if (secRatio < 0.7 && Math.abs(srcFp.sectionCount - candFp.sectionCount) >= 2) {
+  } else if (secRatio < 0.55 && Math.abs(srcFp.sectionCount - candFp.sectionCount) >= 3) {
     structureScore -= 10;
+    rawDrifts.push({
+      id: 'layout-sections-minor',
+      dimension: 'layout',
+      severity: 'warning',
+      summary: `页面区块数量略有变化（源草稿 ${srcFp.sectionCount} 个区块，候选画面 ${candFp.sectionCount} 个）`,
+      expected: `约 ${srcFp.sectionCount} 个区块`,
+      actual: `${candFp.sectionCount} 个区块`,
+    });
   }
   if (!srcFp.hasBackdropScrim && candFp.hasBackdropScrim) {
     structureScore -= 28;
@@ -606,17 +623,14 @@ export function compareDesignHtmlAgainstAnchor(
     });
   }
   if (srcFp.navItems && srcFp.navItems.length >= 2) {
-    const navCov = computeLabelCoverage(srcFp.navItems, [
-      ...(candFp.navItems ?? []),
-      ...candFp.headingTexts,
-      ...candFp.ctaTexts,
-    ]);
-    if (navCov.missing.length > 0 && navCov.ratio < 0.8) {
-      structureScore -= navCov.ratio < 0.6 ? 25 : 12;
+    const navCov = computeLabelCoverage(srcFp.navItems, candFp.navItems ?? []);
+    if (navCov.missing.length > 0) {
+      const severe = navCov.missing.length >= 2 || navCov.ratio < 0.85;
+      structureScore -= severe ? 25 : 10;
       rawDrifts.push({
         id: 'nav-items-missing',
         dimension: 'layout',
-        severity: navCov.ratio < 0.65 || navCov.missing.length >= 2 ? 'error' : 'warning',
+        severity: severe ? 'error' : 'warning',
         summary: `导航栏缺少源草稿入口：${navCov.missing.slice(0, 4).join('、')}`,
         expected: srcFp.navItems.slice(0, 6).join(' / '),
         actual: (candFp.navItems ?? []).slice(0, 6).join(' / ') || '未检测到导航项',
