@@ -186,6 +186,8 @@ public sealed class HostedSiteExportControllerTests
         var html = "<link rel=stylesheet href='css/app.css'><img src='img/封面.png'>"u8.ToArray();
         var css = "h1{color:red}"u8.ToArray();
         var image = new byte[16 * 1024 * 1024];
+        const string reportPath = "data/报告 #1?.json";
+        var report = "{}"u8.ToArray();
         site.Files[0].Size = html.Length;
         site.Files[1].Size = css.Length;
         site.Files.Add(new HostedSiteFile
@@ -193,8 +195,13 @@ public sealed class HostedSiteExportControllerTests
             Path = "img/封面.png", CosKey = $"web-hosting/sites/{site.Id}/v2/img/封面.png",
             Size = image.Length, MimeType = "image/png",
         });
+        site.Files.Add(new HostedSiteFile
+        {
+            Path = reportPath, CosKey = $"web-hosting/sites/{site.Id}/v2/{reportPath}",
+            Size = report.Length, MimeType = "application/json",
+        });
         storage.Setup(x => x.BuildSiteKey(site.Id, "index.html")).Returns(site.Files[0].CosKey);
-        foreach (var (file, bytes) in site.Files.Zip(new[] { html, css, image }))
+        foreach (var (file, bytes) in site.Files.Zip(new[] { html, css, image, report }))
             storage.Setup(x => x.TryDownloadBytesAsync(file.CosKey, It.IsAny<CancellationToken>())).ReturnsAsync(bytes);
         sites.Setup(x => x.ResolveShareSiteAsync("tok", site.Id, null, UserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ShareSiteResolveResult { Site = site });
@@ -211,6 +218,7 @@ public sealed class HostedSiteExportControllerTests
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
         Assert.Equal(site.Files.Select(f => f.Path), archive.Entries.Select(e => e.FullName));
         Assert.Equal(image.LongLength, archive.GetEntry("img/封面.png")!.Length);
+        Assert.Equal(report.LongLength, archive.GetEntry(reportPath)!.Length);
         using var reader = new StreamReader(archive.GetEntry("index.html")!.Open());
         Assert.Equal(Encoding.UTF8.GetString(html), await reader.ReadToEndAsync());
     }

@@ -101,6 +101,10 @@ public sealed class HostedSiteOfflineExportService : IHostedSiteOfflineExportSer
         };
     }
 
+    // 与托管 ZIP 首页下载一致，校验时将 # 和 ? 视为普通字符，入包时保留原名。
+    private static bool IsSafeZipPath(string? path) =>
+        HostedSitePdfFiles.IsSafePath(path?.Replace('#', '_').Replace('?', '_'));
+
     public async Task<HostedSiteOfflineExportResult> ExportSourceZipAsync(HostedSite site, CancellationToken ct)
     {
         var files = site.Files;
@@ -114,9 +118,9 @@ public sealed class HostedSiteOfflineExportService : IHostedSiteOfflineExportSer
         long total = 0;
         foreach (var file in files)
         {
-            if (!HostedSitePdfFiles.IsSafePath(file.Path) || !paths.Add(file.Path)
+            if (!IsSafeZipPath(file.Path) || !paths.Add(file.Path)
                 || string.IsNullOrEmpty(file.CosKey) || !file.CosKey.StartsWith(prefix, StringComparison.Ordinal)
-                || !HostedSitePdfFiles.IsSafePath(file.CosKey[prefix.Length..]) || file.Size < 0)
+                || !IsSafeZipPath(file.CosKey[prefix.Length..]) || file.Size < 0)
                 return Fail(HostedSiteOfflineExportFailure.SourceZipUnavailable);
             if (file.Size > MaxSourceBytes - total)
                 return Fail(HostedSiteOfflineExportFailure.SourceZipTooLarge);
