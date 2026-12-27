@@ -305,16 +305,32 @@ function extractBodyBg(html: string, cssText: string): string | undefined {
   return normalizeHexColor(inlineBody?.[1]);
 }
 
+function splitDarkScopedCss(styleBlocks: string): { lightCss: string; darkCss: string } {
+  const darkParts: string[] = [];
+  const isDarkSel = (sel: string) =>
+    /\[data-theme=["']dark["']\]/i.test(sel) || /(?:^|[\s>+~:(])\.dark(?=$|[\s>+~:.\[,])/i.test(sel);
+  const lightCss = styleBlocks.replace(/([^{}]+)\{([^{}]*)\}/g, (full, rawSel: string) => {
+    const selectors = rawSel
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (selectors.length > 0 && selectors.every(isDarkSel)) {
+      darkParts.push(full);
+      return ' ';
+    }
+    return full;
+  });
+  return { lightCss, darkCss: darkParts.join('\n') };
+}
+
 function extractPaletteFromHtml(html: string): DesignAnchorPalette {
   const styleBlocks = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map(m => m[1]).join('\n');
   const rootOpenTags = `${html.match(/<html\b[^>]*>/i)?.[0] ?? ''} ${html.match(/<body\b[^>]*>/i)?.[0] ?? ''}`;
   const explicitDarkAttr = /\bdata-theme=["']dark["']|\bclass=["'][^"']*\bdark\b/i.test(rootOpenTags);
   const explicitLightAttr = /\bdata-theme=["']light["']/i.test(rootOpenTags);
 
-  // 避免双主题样式表中的 [data-theme="dark"] 块污染浅色帧，或反之；拼接正文前剥离原始 <style> 防止已移除块回流
-  const darkBlockRe = /(?:\[data-theme=["']dark["']\]|\.dark)\s*\{[^}]*\}/gi;
-  const darkOnlyCss = [...styleBlocks.matchAll(darkBlockRe)].map(m => m[0]).join('\n');
-  const lightScopedStyle = styleBlocks.replace(darkBlockRe, ' ');
+  // 仅当样式规则组中全部选择器都针对 dark 时才从浅色作用域剔除，保留 `:root, [data-theme="dark"]` 等生效声明
+  const { lightCss: lightScopedStyle, darkCss: darkOnlyCss } = splitDarkScopedCss(styleBlocks);
   const htmlWithoutStyle = html.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
   const cssScope = explicitDarkAttr
     ? `${darkOnlyCss}\n${styleBlocks}\n${htmlWithoutStyle}`

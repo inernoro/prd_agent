@@ -5749,11 +5749,13 @@ export class DesignBoardService {
     const width = typeof body.width === 'number' && Number.isFinite(body.width) ? body.width : undefined;
     const height = typeof body.height === 'number' && Number.isFinite(body.height) ? body.height : undefined;
     const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 120) : undefined;
+    const screenId = typeof body.screenId === 'string' && body.screenId.trim() ? body.screenId.trim().slice(0, 64) : undefined;
 
     const report = compareDesignHtmlAgainstAnchor(anchor, candidateHtml, {
       width,
       height,
       title,
+      screenId,
       deviations,
       visualSimilarity,
       minScore,

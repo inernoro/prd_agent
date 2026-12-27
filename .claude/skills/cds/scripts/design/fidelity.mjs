@@ -173,12 +173,20 @@ function extractPalette(html) {
   const darkAttr = /\bdata-theme=["']dark["']|\bclass=["'][^"']*\bdark\b/i.test(rootOpenTags);
   const lightAttr = /\bdata-theme=["']light["']/i.test(rootOpenTags);
   const styleBlocks = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map(m => m[1]).join('\n');
-  const darkBlockRe = /(?:\[data-theme=["']dark["']\]|\.dark)\s*\{[^}]*\}/gi;
-  const darkOnlyCss = [...styleBlocks.matchAll(darkBlockRe)].map(m => m[0]).join('\n');
+  const isDarkSel = sel => /\[data-theme=["']dark["']\]/i.test(sel) || /(?:^|[\s>+~:(])\.dark(?=$|[\s>+~:.\[,])/i.test(sel);
+  const darkParts = [];
+  const lightStyle = styleBlocks.replace(/([^{}]+)\{([^{}]*)\}/g, (full, rawSel) => {
+    const selectors = rawSel.split(',').map(s => s.trim()).filter(Boolean);
+    if (selectors.length > 0 && selectors.every(isDarkSel)) {
+      darkParts.push(full);
+      return ' ';
+    }
+    return full;
+  });
   const htmlWithoutStyle = html.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
   const scopedCss = darkAttr
-    ? `${darkOnlyCss}\n${styleBlocks}\n${htmlWithoutStyle}`
-    : `${styleBlocks.replace(darkBlockRe, ' ')}\n${htmlWithoutStyle}`;
+    ? `${darkParts.join('\n')}\n${styleBlocks}\n${htmlWithoutStyle}`
+    : `${lightStyle}\n${htmlWithoutStyle}`;
   const readVar = names => {
     for (const name of names) {
       const re = new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*([^;}\\n]+)`, 'i');
@@ -1002,31 +1010,28 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       return Math.max(r, g, b) - Math.min(r, g, b) >= 35;
     };
     const strictPrimaryEls = [
-      ...document.querySelectorAll('button.is-primary, a.is-primary, [role="button"].is-primary, button[class*="btn-primary"], a[class*="btn-primary"], [data-variant="primary"]'),
+      ...document.querySelectorAll('button[class*="primary"], a[class*="primary"], [role="button"][class*="primary"], [data-variant="primary"]'),
     ].filter(isEnabledCta);
     const submitEls = [...document.querySelectorAll('button[type="submit"]')].filter(isEnabledCta);
-    const primaryCandidates = [...strictPrimaryEls, ...submitEls];
     let accentRaw = '';
-    const chromaticPrimary = primaryCandidates.find(el => isChromaticBg(getComputedStyle(el).backgroundColor));
-    if (chromaticPrimary) {
-      accentRaw = getComputedStyle(chromaticPrimary).backgroundColor;
+    const chromaticStrict = strictPrimaryEls.find(el => isChromaticBg(getComputedStyle(el).backgroundColor));
+    const monoStrict = !chromaticStrict ? strictPrimaryEls.find(el => isOpaqueNonWhiteBg(getComputedStyle(el).backgroundColor)) : null;
+    const chromaticSubmit = !chromaticStrict && !monoStrict ? submitEls.find(el => isChromaticBg(getComputedStyle(el).backgroundColor)) : null;
+    const chosenPrimary = chromaticStrict ?? monoStrict ?? chromaticSubmit;
+    if (chosenPrimary) {
+      accentRaw = getComputedStyle(chosenPrimary).backgroundColor;
     } else {
-      const monoPrimary = strictPrimaryEls.find(el => isOpaqueNonWhiteBg(getComputedStyle(el).backgroundColor));
-      if (monoPrimary) {
-        accentRaw = getComputedStyle(monoPrimary).backgroundColor;
+      const anyChromaticCta = [...document.querySelectorAll('button, a, [role="button"]')].find(
+        el => isEnabledCta(el) && isChromaticBg(getComputedStyle(el).backgroundColor),
+      );
+      if (anyChromaticCta) {
+        accentRaw = getComputedStyle(anyChromaticCta).backgroundColor;
       } else {
-        const anyChromaticCta = [...document.querySelectorAll('button, a, [role="button"]')].find(
-          el => isEnabledCta(el) && isChromaticBg(getComputedStyle(el).backgroundColor),
-        );
-        if (anyChromaticCta) {
-          accentRaw = getComputedStyle(anyChromaticCta).backgroundColor;
-        } else {
-          for (const varName of ['--accent-fill', '--accent-primary', '--primary', '--accent', '--brand', '--cds-accent', '--dw-accent']) {
-            const val = htmlStyle.getPropertyValue(varName).trim();
-            if (val) {
-              accentRaw = val;
-              break;
-            }
+        for (const varName of ['--accent-fill', '--accent-primary', '--primary', '--accent', '--brand', '--cds-accent', '--dw-accent']) {
+          const val = htmlStyle.getPropertyValue(varName).trim();
+          if (val) {
+            accentRaw = val;
+            break;
           }
         }
       }
