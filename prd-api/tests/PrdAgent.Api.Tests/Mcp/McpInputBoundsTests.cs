@@ -60,6 +60,44 @@ public class McpInputBoundsTests
         // 版本令牌：要能被解析成时间戳才生效，解析不了直接 400
         ["UpdateEntryContentRequest.ExpectedUpdatedAt"] = Bound.FiniteShape,
 
+        // 知识库开放协议（MAP-KBP v1）：分片上传 / 血缘比对 / 节点同步 / 双模安全检索 / 受控分享
+        ["OpenInitUploadRequest.FileName"] = Bound.Metadata,
+        ["OpenInitUploadRequest.ContentType"] = Bound.Metadata,
+        ["OpenInitUploadRequest.Sha256"] = Bound.FiniteShape,
+        ["OpenInitUploadRequest.ParentId"] = Bound.MustExist,
+        ["OpenInitUploadRequest.Title"] = Bound.Metadata,
+        ["OpenInitUploadRequest.Summary"] = Bound.Metadata,
+        ["OpenInitUploadRequest.Tags"] = Bound.Metadata,
+        ["OpenInitUploadRequest.LineageId"] = Bound.Metadata,
+        ["OpenInitUploadRequest.SourcePlatform"] = Bound.Metadata,
+        ["OpenInitUploadRequest.ClientRequestId"] = Bound.Hashed,
+
+        ["SyncDiffRequest.SourcePlatform"] = Bound.NotPersisted,
+
+        ["UpsertProtocolNodeBodyRequest.LineageId"] = Bound.Metadata,
+        ["UpsertProtocolNodeBodyRequest.ParentLineageId"] = Bound.MustExist,
+        ["UpsertProtocolNodeBodyRequest.Kind"] = Bound.FiniteShape,
+        ["UpsertProtocolNodeBodyRequest.Title"] = Bound.Metadata,
+        ["UpsertProtocolNodeBodyRequest.Summary"] = Bound.Metadata,
+        ["UpsertProtocolNodeBodyRequest.Content"] = Bound.OwnContentCap,
+        ["UpsertProtocolNodeBodyRequest.ContentType"] = Bound.Metadata,
+        ["UpsertProtocolNodeBodyRequest.Tags"] = Bound.Metadata,
+        ["UpsertProtocolNodeBodyRequest.AttachmentId"] = Bound.MustExist,
+        ["UpsertProtocolNodeBodyRequest.AttachmentSha256"] = Bound.FiniteShape,
+        ["UpsertProtocolNodeBodyRequest.SourcePlatform"] = Bound.Metadata,
+        ["UpsertProtocolNodeBodyRequest.ExpectedUpdatedAt"] = Bound.FiniteShape,
+
+        ["OpenKnowledgeSearchRequest.Query"] = Bound.NotPersisted,
+        ["OpenKnowledgeSearchRequest.StoreId"] = Bound.NotPersisted,
+        ["OpenKnowledgeSearchRequest.Mode"] = Bound.FiniteShape,
+
+        ["OpenCreateShareRequest.EntryId"] = Bound.MustExist,
+        ["OpenCreateShareRequest.Title"] = Bound.Metadata,
+        ["OpenCreateShareRequest.Description"] = Bound.Metadata,
+        ["OpenCreateShareRequest.AccessLevel"] = Bound.FiniteShape,
+        ["OpenCreateShareRequest.AccessCode"] = Bound.Hashed,
+        ["OpenCreateShareRequest.ClientRequestId"] = Bound.Hashed,
+
         ["CreateWorkspaceRequest.Title"] = Bound.Metadata,
         ["CreateWorkspaceRequest.Content"] = Bound.OwnContentCap,
         ["CreateWorkspaceRequest.MarkedContent"] = Bound.OwnContentCap,
@@ -128,6 +166,7 @@ public class McpInputBoundsTests
         ["PublishPageRequest.HtmlContent"] = ContentKind.Create,
         ["GenerateImageRequest.Prompt"] = ContentKind.Create,
         ["UpdateEntryContentRequest.Content"] = ContentKind.Overwrite,
+        ["UpsertProtocolNodeBodyRequest.Content"] = ContentKind.Overwrite,
         ["WriteContentRequest.Content"] = ContentKind.Overwrite,
         ["WriteContentRequest.MarkedContent"] = ContentKind.Overwrite,
         ["UpdateIllustrationRequest.Prompt"] = ContentKind.Overwrite,

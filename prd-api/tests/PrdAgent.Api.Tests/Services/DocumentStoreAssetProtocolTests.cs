@@ -98,13 +98,13 @@ public sealed class DocumentStoreAssetProtocolTests
         DocumentStoreAssetProtocolService.ValidateFirstChunkMagicBytes(
             ReadOnlySpan<byte>.Empty, "text/plain", "empty.txt").ShouldNotBeNull();
         DocumentStoreAssetProtocolService.ValidateFirstChunkMagicBytes(
-            spoofedHtml, "application/pdf", "fake.pdf").ShouldContain("PDF");
+            spoofedHtml, "application/pdf", "fake.pdf").ShouldNotBeNull().ShouldContain("PDF");
         DocumentStoreAssetProtocolService.ValidateFirstChunkMagicBytes(
-            spoofedHtml, "image/png", "fake.png").ShouldContain("PNG");
+            spoofedHtml, "image/png", "fake.png").ShouldNotBeNull().ShouldContain("PNG");
         DocumentStoreAssetProtocolService.ValidateFirstChunkMagicBytes(
-            spoofedHtml, "application/zip", "fake.zip").ShouldContain("ZIP");
+            spoofedHtml, "application/zip", "fake.zip").ShouldNotBeNull().ShouldContain("ZIP");
         DocumentStoreAssetProtocolService.ValidateFirstChunkMagicBytes(
-            spoofedHtml, "application/vnd.xmind.workbook", "fake.xmind").ShouldContain("ZIP");
+            spoofedHtml, "application/vnd.xmind.workbook", "fake.xmind").ShouldNotBeNull().ShouldContain("ZIP");
     }
 
     [Fact]

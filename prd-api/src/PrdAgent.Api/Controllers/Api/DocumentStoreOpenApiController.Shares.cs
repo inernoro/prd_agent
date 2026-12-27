@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using PrdAgent.Api.Authorization;
 using PrdAgent.Api.Extensions;
+using PrdAgent.Api.Mcp;
 using PrdAgent.Core.Models;
 
 namespace PrdAgent.Api.Controllers.Api;
@@ -58,6 +59,11 @@ public partial class DocumentStoreOpenApiController
                 ApiResponse<object>.Fail("CONFIRMATION_REQUIRED",
                     "创建匿名公开（public）知识库分享前，需取得用户明确授权并传 confirmedPublicExposure=true；默认建议使用 authenticated 或加设提取码。"));
         }
+
+        var metaErr = McpInputBounds.Text(request?.Title, McpInputBounds.TitleBytes, "title")
+            ?? McpInputBounds.Text(request?.Description, McpInputBounds.DescriptionBytes, "description");
+        if (metaErr != null)
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, metaErr));
 
         if (!string.IsNullOrWhiteSpace(request?.AccessCode) && request!.AccessCode!.Trim().Length is < 4 or > 32)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "提取码长度须在 4–32 个字符之间"));

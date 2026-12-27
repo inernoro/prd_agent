@@ -75,12 +75,25 @@ public class DocumentTextlessUploadContractTests
             StringComparison.Ordinal);
         var endpoint = controller[endpointStart..endpointEnd];
 
+        Assert.Contains("OpenEntryDownloadStreamAsync", endpoint);
         Assert.Contains("TryGetLocalAssetStorageKey", endpoint);
-        Assert.Contains("_assetStorage.TryDownloadBytesAsync(localStorageKey", endpoint);
-        Assert.Contains("EnsureSafeHttpUrlAsync", endpoint);
+        Assert.Contains("_assetStorage.TryOpenReadByKeyAsync", endpoint);
+        Assert.Contains("_assetStorage.TryDownloadBytesAsync", endpoint);
+
+        var protocolService = File.ReadAllText(LocateRepoFile(
+            "prd-api/src/PrdAgent.Api/Services/DocumentStoreAssetProtocolService.cs"));
+        var streamStart = protocolService.IndexOf(
+            "public async Task<SafeDownloadOutcome> OpenEntryDownloadStreamAsync",
+            StringComparison.Ordinal);
+        var streamMethod = protocolService[streamStart..];
+
+        Assert.Contains("TryExtractLocalAssetKey", streamMethod);
+        Assert.Contains("_assetStorage.TryOpenReadByKeyAsync(storageKey", streamMethod);
+        Assert.Contains("_assetStorage.TryDownloadBytesAsync(storageKey", streamMethod);
+        Assert.Contains("EnsureSafeHttpUrlAsync", streamMethod);
         Assert.True(
-            endpoint.IndexOf("TryGetLocalAssetStorageKey", StringComparison.Ordinal)
-            < endpoint.IndexOf("EnsureSafeHttpUrlAsync", StringComparison.Ordinal));
+            streamMethod.IndexOf("TryExtractLocalAssetKey", StringComparison.Ordinal)
+            < streamMethod.IndexOf("EnsureSafeHttpUrlAsync", StringComparison.Ordinal));
     }
 
     [Fact]

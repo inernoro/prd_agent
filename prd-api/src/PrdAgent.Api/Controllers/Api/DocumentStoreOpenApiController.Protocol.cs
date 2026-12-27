@@ -65,6 +65,16 @@ public partial class DocumentStoreOpenApiController
         if (_assetProtocol == null)
             return StatusCode(503, ApiResponse<object>.Fail(ErrorCodes.INTERNAL_ERROR, "知识库开放协议服务未注册"));
 
+        var metaErr = McpInputBounds.Text(request?.FileName, McpInputBounds.TitleBytes, "fileName")
+            ?? McpInputBounds.Text(request?.ContentType, McpInputBounds.FolderBytes, "contentType")
+            ?? McpInputBounds.Text(request?.Title, McpInputBounds.TitleBytes, "title")
+            ?? McpInputBounds.Text(request?.Summary, McpInputBounds.DescriptionBytes, "summary")
+            ?? McpInputBounds.Tags(request?.Tags)
+            ?? McpInputBounds.Text(request?.LineageId, McpInputBounds.TitleBytes, "lineageId")
+            ?? McpInputBounds.Text(request?.SourcePlatform, McpInputBounds.FolderBytes, "sourcePlatform");
+        if (metaErr != null)
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, metaErr));
+
         var (userId, displayName) = await GetActorAsync(ct);
         var (store, error) = await LoadWritableStoreAsync(storeId, userId, ct);
         if (error != null) return error;
@@ -312,6 +322,10 @@ public partial class DocumentStoreOpenApiController
         if (store == null || !IsGenericStore(store) || !CanRead(store, userId, myTeamIds))
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "知识库不存在"));
 
+        var sourceErr = McpInputBounds.Text(request?.SourcePlatform, McpInputBounds.FolderBytes, "sourcePlatform");
+        if (sourceErr != null)
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, sourceErr));
+
         var (diff, err) = await _assetProtocol.ComputeSyncDiffAsync(
             store, userId, request?.SourcePlatform, request?.Nodes, ct);
         if (err != null)
@@ -347,6 +361,15 @@ public partial class DocumentStoreOpenApiController
     {
         if (_assetProtocol == null)
             return StatusCode(503, ApiResponse<object>.Fail(ErrorCodes.INTERNAL_ERROR, "知识库开放协议服务未注册"));
+
+        var metaErr = McpInputBounds.Text(request?.LineageId, McpInputBounds.TitleBytes, "lineageId")
+            ?? McpInputBounds.Text(request?.Title, McpInputBounds.TitleBytes, "title")
+            ?? McpInputBounds.Text(request?.Summary, McpInputBounds.DescriptionBytes, "summary")
+            ?? McpInputBounds.Text(request?.ContentType, McpInputBounds.FolderBytes, "contentType")
+            ?? McpInputBounds.Tags(request?.Tags)
+            ?? McpInputBounds.Text(request?.SourcePlatform, McpInputBounds.FolderBytes, "sourcePlatform");
+        if (metaErr != null)
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, metaErr));
 
         var (userId, displayName) = await GetActorAsync(ct);
         var (store, error) = await LoadWritableStoreAsync(storeId, userId, ct);
