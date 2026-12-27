@@ -1,5 +1,5 @@
 /* 持续优化。只用主题令牌，不画分割线，靠留白分层。 */
-.sp-page { display: flex; flex-direction: column; gap: 2rem; width: 100%; max-width: 76rem; margin: 0 auto; padding: 1.75rem 2rem 4rem; }
+.sp-page { display: flex; flex-direction: column; gap: 2rem; width: 100%; --sp-cols: minmax(0, 1fr) minmax(0, 1.5fr) 18rem; }
 .sp-page code, .sp-dialog code { font-family: var(--font-mono, ui-monospace, monospace); }
 .sp-page small, .sp-dialog small { color: hsl(var(--muted-foreground)); }
 
@@ -9,7 +9,9 @@
 .sp-pick select option { font-size: 1rem; background: hsl(var(--surface-raised)); color: hsl(var(--foreground)); }
 .sp-btn { flex: none; padding: 0 0.875rem; font-size: 0.875rem; white-space: nowrap; }
 
-.sp-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 3rem; }
+/* 和下面的列表同一套列：曲线左边对齐长条，铺满到右边。 */
+.sp-hero { display: grid; grid-template-columns: var(--sp-cols); align-items: center; gap: 1.5rem; }
+.sp-hero .sp-curve { grid-column: 2 / -1; }
 .sp-score { display: flex; flex-direction: column; gap: 0.5rem; }
 .sp-score strong { font-size: 5.25rem; font-weight: 700; line-height: 0.95; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .sp-score strong i { margin-left: 0.125rem; font-size: 2.25rem; font-style: normal; letter-spacing: 0; color: hsl(var(--muted-foreground)); }
@@ -40,7 +42,7 @@
 .sp-group h2 svg { width: 1.125rem; height: 1.125rem; margin-left: 0.25rem; color: hsl(var(--muted-foreground)); transition: transform 160ms ease; }
 .sp-group h2 button[aria-expanded='true'] svg { transform: rotate(180deg); }
 .sp-rows { display: flex; flex-direction: column; margin: 0 -0.75rem; padding: 0; list-style: none; }
-.sp-row { display: grid; grid-template-columns: minmax(0, 26rem) minmax(0, 1fr) 17rem; align-items: center; gap: 1.5rem; width: 100%; min-height: 3.25rem; border: 0; border-radius: 0.625rem; padding: 0.375rem 0.75rem; background: transparent; color: hsl(var(--foreground)); text-align: start; cursor: pointer; transition: background-color 120ms ease; }
+.sp-row { display: grid; grid-template-columns: var(--sp-cols); align-items: center; gap: 1.5rem; width: 100%; min-height: 3.25rem; border: 0; border-radius: 0.625rem; padding: 0.375rem 0.75rem; background: transparent; color: hsl(var(--foreground)); text-align: start; cursor: pointer; transition: background-color 120ms ease; }
 .sp-row:hover { background: hsl(var(--foreground) / 0.045); }
 .sp-row:focus-visible, .sp-group h2 button:focus-visible, .sp-pick select:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 2px; }
 .sp-name { display: flex; flex-direction: column; min-width: 0; }
@@ -101,10 +103,11 @@
 .sp-stds input:focus-visible { outline: none; border-color: hsl(var(--primary)); }
 
 @media (max-width: 767px) {
-  .sp-page { gap: 1.5rem; padding: 1rem 1rem 3rem; }
+  .sp-page { gap: 1.5rem; }
   .sp-pick select { font-size: 1.25rem; min-height: 2.75rem; }
   .sp-btn { min-height: 2.75rem; }
   .sp-hero { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .sp-hero .sp-curve { grid-column: 1; }
   .sp-score { flex-direction: row; align-items: baseline; gap: 0.75rem; }
   .sp-score strong { font-size: 3.75rem; }
   .sp-score strong i { font-size: 1.75rem; }
