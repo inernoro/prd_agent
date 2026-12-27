@@ -23,6 +23,7 @@ export interface OfflineMissingItem {
 }
 
 export interface OfflineExportSummary {
+  sourceZip?: boolean;
   /** 没装进去的引用总数（头里的明细最多 20 条，总数以这个为准） */
   missingCount: number;
   missing: OfflineMissingItem[];
@@ -77,6 +78,7 @@ export function readOfflineExportSummary(headers?: Headers | null): OfflineExpor
   const missing = parseMissingHeader(headers?.get(OFFLINE_EXPORT_MISSING_HEADER));
   const externalHosts = parseExternalHostsHeader(headers?.get(OFFLINE_EXPORT_EXTERNAL_HEADER));
   return {
+    ...(headers?.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/zip' && { sourceZip: true }),
     missingCount: readCount(headers, OFFLINE_EXPORT_MISSING_COUNT_HEADER, missing.length),
     missing,
     externalCount: readCount(headers, OFFLINE_EXPORT_EXTERNAL_COUNT_HEADER, externalHosts.length),
@@ -94,7 +96,13 @@ const REASON_LABEL: Record<OfflineMissingReason, string> = {
  * 下载成功后给用户的那句话。只有「一处没缺、也不依赖外部网络」才说断网能打开；
  * 有缺口就说清缺了几处、为什么、会怎样；仍有外部依赖就说清几处、在哪些主机、断网时会怎样。
  */
-export function describeOfflineExportResult(summary: OfflineExportSummary): { text: string; tone: 'info' | 'warning' } {
+export function describeOfflineExportResult(summary: OfflineExportSummary, entryFile?: string): { text: string; tone: 'info' | 'warning' } {
+  if (summary.sourceZip) {
+    return {
+      text: `单个 HTML 超过 20 MB，已改为下载源文件 ZIP。请完整解压后打开${entryFile ? `「${entryFile}」` : '入口网页'}，外部资源仍需联网。`,
+      tone: 'info',
+    };
+  }
   if (summary.missingCount === 0 && summary.externalCount === 0) {
     return { text: '已下载离线版网页：样式、脚本和图片都装在这一个文件里，断网也能打开。', tone: 'info' };
   }
@@ -125,6 +133,10 @@ export function describeOfflineExportResult(summary: OfflineExportSummary): { te
  * 表里没有的码退回下载器已经净化过的原文。
  */
 const FAILURE_BY_CODE: Record<string, string> = {
+  OFFLINE_EXPORT_ZIP_TOO_LARGE:
+    '网页源文件总量超过 200 MB，无法打包。请压缩较大的资源或使用在线分享链接。',
+  OFFLINE_EXPORT_ZIP_UNAVAILABLE:
+    '未能取得完整的网页源文件，已停止打包。请刷新网页后重试，仍然失败时请联系管理员。',
   OFFLINE_EXPORT_TOO_LARGE:
     '这个网页把图片、字体和脚本都装进一个文件后会超过 20MB，所以这次没有生成下载。线上网页不受影响；请先压缩或删掉大图片、视频后再试，或用「新窗口打开」在浏览器里另存。',
   OFFLINE_EXPORT_WRAPPED_ASSET:

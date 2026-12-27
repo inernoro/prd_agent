@@ -31,7 +31,7 @@ import { HostStatsIncomplete, operatorOpRegistry, type OperatorOpContext } from 
 import type { IShellExecutor } from '../types.js';
 import type { StateService } from './state.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
-import { DatabaseApprovalError, interruptedMessage, messages, operatorReceipt, type ExecutionReason, type PreflightReason } from './operator-receipt.js';
+import { SQLSERVER_PREVIEW, isDatabaseOp, DatabaseApprovalError, interruptedMessage, messages, operatorReceipt, type ExecutionReason, type PreflightReason } from './operator-receipt.js';
 export { DatabaseApprovalError } from './operator-receipt.js';
 
 /**
@@ -51,7 +51,7 @@ function argsHashFor(args: Record<string, unknown> | undefined): string {
 }
 
 function onceOnly(req: PendingRequest): boolean {
-  if (req.opId === RESTORE_LOGS) return true;
+  if (req.opId === RESTORE_LOGS || req.opId === SQLSERVER_PREVIEW) return true;
   const target = req.args?.databaseTarget as { runtime?: string } | undefined;
   return req.opId === 'database.sql' && target?.runtime === 'sqlserver';
 }
@@ -303,7 +303,7 @@ export class OperatorApprovalService {
         : status === 'expired' ? 'expired'
         : status === 'failed' || status === 'unknown' ? 'execution_failed' : null;
       if (!reason || !(Date.parse(eventAt) >= since)) return [];
-      const projectId = (req.opId === 'database.sql' || req.opId === 'database.mongo') ? req.args?.projectId : undefined;
+      const projectId = isDatabaseOp(req.opId) ? req.args?.projectId : undefined;
       const projectName = typeof projectId === 'string' ? this.stateService?.getProject?.(projectId)?.name : undefined;
       return [{ id: req.id, requestedAt: req.requestedAt, eventAt, projectName, reason,
         opName: operatorOpRegistry.get(req.opId)?.name ?? '未注册的运维操作', message }];
@@ -425,7 +425,7 @@ export class OperatorApprovalService {
     req.preflightReason = reason;
     req.error ||= messages[reason];
     // There is no executable request to approve. Persist only the verified project association.
-    req.args = (req.opId === 'database.sql' || req.opId === 'database.mongo') && typeof req.args?.projectId === 'string'
+    req.args = isDatabaseOp(req.opId) && typeof req.args?.projectId === 'string'
       ? { projectId: req.args.projectId } : undefined;
     this.persist(req);
     publishOperatorEvent('operator.request.rejected', { requestId: req.id, reason });

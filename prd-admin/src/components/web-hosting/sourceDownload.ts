@@ -16,6 +16,7 @@ export interface SourceDownloadSite {
   fileCount?: number;
   /** 入口文件**自己**的字节数（后端 SharedSiteInfo.EntrySize）。取不到时为 0 / undefined */
   entrySize?: number;
+  viewerCanEdit?: boolean;
   pdfAssetUrl?: string;
   wrappedAssetType?: string | null;
 }
@@ -125,7 +126,8 @@ export function planSourceDownload(site: SourceDownloadSite): SourceDownloadPlan
    * 后端取不到入口条目时给 0：那就不拦，失败时仍有受控文案兜底。
    */
   const entrySize = site.entrySize ?? 0;
-  if (entrySize > OFFLINE_EXPORT_MAX_BYTES) {
+  // 编辑者还能在超限时下载当前版本的完整 ZIP。实际权限由服务端复核。
+  if (entrySize > OFFLINE_EXPORT_MAX_BYTES && !site.viewerCanEdit) {
     return {
       kind: 'unavailable',
       reason: `这份网页的入口文件就有 ${formatBytes(entrySize)}，超过离线打包 20MB 的上限，装不进一个文件。`

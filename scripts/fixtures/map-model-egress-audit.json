@@ -625,6 +625,13 @@
       },
       "purpose": "网关 serving 复用的既有供应商发送源；新增代理 WebSocket 握手只消费网关确定的配置，仍经原发送授权，外部租户保留公网目标校验并固定代理对端。MAP 未注册底层 executor；保留既有 ffmpeg 转码用途，所有连接与子进程逐调用审计。 文件与实时 ASR 共用同一个代理连接器，逐候选消费解析快照；只有服务端确认的内部组织可连接私网代理，实时目标保持原公网校验，发送授权与审计边界不变。"
     },
+    "prd-api/src/PrdAgent.Infrastructure/LlmGateway/GatewayBarkAlertService.cs": {
+      "calls": {
+        "call:CreateClient:86be3be12ce50e82474c5315": 1,
+        "call:SendAsync:20efd046b3e9ef31699800f9": 1
+      },
+      "purpose": "网关租户级 Bark 手机告警推送（非模型推理请求），仅经 SafeOutbound 命名客户端向已校验公网 HTTPS Bark 端点发送脱敏状态摘要，禁止自动重定向并在建连时核验公网 IP，响应脱敏持久化至 llmgw_bark_deliveries；逐调用指纹锁定。"
+    },
     "prd-api/src/PrdAgent.Infrastructure/LlmGateway/HttpLlmClient.cs": {
       "calls": {
         "call:CreateClient:c938026b58555fe381e97e2d": 1,

@@ -34,6 +34,7 @@
 |---|---|---|
 | `acceptance.rule.enterprise` | [doc/rule.acceptance.map-enterprise.md](./rule.acceptance.map-enterprise.md) | 企业级验收主契约、场景、证明力、门禁、比例原则 |
 | `acceptance.rule.ssot` | [doc/rule.acceptance.ssot.md](./rule.acceptance.ssot.md) | 本文件，定义规范同步和引用治理 |
+| `acceptance.rule.report-quality` | [doc/rule.acceptance.report-quality.md](./rule.acceptance.report-quality.md) | 视觉验收报告六条标准原则与 VR-01 至 VR-10 问题发现规则 |
 | `acceptance.guide.daily-sop` | [doc/guide.acceptance.daily-sop.md](./guide.acceptance.daily-sop.md) | 每日自动化验收生命周期和通知契约 |
 | `acceptance.guide.report-evidence` | [doc/guide.acceptance.report-evidence.md](./guide.acceptance.report-evidence.md) | 报告交互、截图、链接、失败红标和证据对象 |
 | `acceptance.design.knowledge-governance` | [doc/design.acceptance.knowledge-governance.md](./design.acceptance.knowledge-governance.md) | 规范、报告、知识库和引用关系治理 |
@@ -84,6 +85,7 @@
 .claude/skills/<skill>/references/rules/
 ├── manifest.json
 ├── rule.acceptance.map-enterprise.md
+├── rule.acceptance.report-quality.md
 ├── rule.acceptance.ssot.md
 ├── guide.acceptance.daily-sop.md
 ├── guide.acceptance.report-evidence.md

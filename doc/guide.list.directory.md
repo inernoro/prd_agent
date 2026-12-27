@@ -301,6 +301,7 @@
 ### 四、规范与规则
 
 - [MAP 企业级自动化验收规范 · 规则](./rule.acceptance.map-enterprise.md) `rule.acceptance.map-enterprise`
+- [视觉验收报告质量标准与问题发现规则 · 规则](./rule.acceptance.report-quality.md) `rule.acceptance.report-quality`
 - [MAP 验收规范 SSOT · 规则](./rule.acceptance.ssot.md) `rule.acceptance.ssot`
 - [CDS state.json → MongoDB 迁移与回滚 · 规则](./rule.cds.mongo-migration.md) `rule.cds.mongo-migration`
 - [CDS 多项目隔离审计规则 · 规则](./rule.cds.project-isolation-audit.md) `rule.cds.project-isolation-audit`
