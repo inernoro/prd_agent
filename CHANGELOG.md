@@ -3,11 +3,11 @@
 > 版本说明由发布工具生成。普通变更按 Git 和 PR 查询，历史表格保留供追溯。
 > [关键决策与证据](doc/guide.platform.decision-practice.md)
 
-<!-- changelog-base: 6fd5164cc633bfb7765b3ce9bae333a8b4e050da -->
+<!-- changelog-base: 935ea232094e7ca89b470fc2ea2ba3ae08c5af8d -->
 
 ## [未发布]
 
-<!-- changelog-archive: 6edd247443e960c0e04ec2123ad0ad2ccce7200d778ca1c9dbe3aeeb53d443bc -->
+<!-- changelog-archive: 587560edb30860e3ff9cf331bd516f6cdd14de090070d055724e66228d26ff27 -->
 ### 2026-12-28
 
 | 类型 | 模块 | 描述 |
@@ -59,6 +59,7 @@
 | feat | cds | 框架代码模板直读并注入项目真实 CSS 根令牌（data-cds-token-source=canonical），新增无横线分割线告警、fidelity.mjs 本地核验脚本与双轨防漂移技能纪律 |
 | feat | cds | 独立草稿顶栏去掉冗余切换草稿下拉并改为静默可改名标题，合并稿纸下拉与管理为统一富浮层（支持按最近更新排序、Agent 改动未读橙点与后台轻提示闭环），新增「全部稿件」全景总览覆盖所有稿纸画面、跨纸便签评审及关联正式稿与交付 |
 | fix | cds | 根据 LLMGW 真实草稿对账试跑结果校准保真对账器：修复双主题浅色页误判深色、HTML 哈希与服务端 trim 一致性、Link 主强调色误报、独立检测未样式化原生按钮、严格左侧栏导航缺失拦截、柱状图密度变化与像素变动率混合评分及按屏声明偏离 |
+| feat | cds | 为 FW-LLMGW 补充 A3 安静精密专属 HTML/TSX 脚手架与外壳校验，并建立 .design/llmgw-console/rules.md 网关设计规范 |
 | docs | cds | 沉淀 CDS 无横线表面模块规则、2D 无限画布持久化与防越界铁律、破坏性对抗自测纪律，并同步升级 cds-demo 与 cds-contrast 官方技能包 |
 | feat | cds | 增加 SQL Server 独占预览库的单次初始化审批，按分支和提交交付迁移配置，并在 EF 建表后授予业务账号指定表的查询权限 |
 | fix | prd-admin | 将侧栏账户区锚点接入 CDS V13 预览浮窗避让障碍物，同步 AppShell 跨模块兼容守卫并补齐 CI 路径触发过滤 |

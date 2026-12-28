@@ -2850,6 +2850,360 @@ ${mobileNavButtons}
 }
 
 /* -------------------------------------------------------------------------- */
+/*  FW-LLMGW 专属代码框架模板（1:1 真实 ConsoleLayout 56px 顶栏 + A3 纯平风格） */
+/* -------------------------------------------------------------------------- */
+
+function buildLlmgwFrameworkTemplates(
+  profile: DesignFrameworkProfile,
+  opts: { componentName: string; featureTitle: string; featureSubtitle: string; featureRoute: string },
+) {
+  const findColor = (cssVar: string, fallbackLight: string, fallbackDark: string) => {
+    const all = [
+      ...(profile.palettes?.primary ?? profile.primaryColors ?? []),
+      ...(profile.palettes?.neutral ?? profile.neutralColors ?? []),
+      ...(profile.palettes?.semantic ?? profile.semanticColors ?? []),
+      ...(profile.palettes?.dedicated ?? profile.specialColors ?? []),
+    ];
+    const hit = all.find(c => c.cssVar === cssVar);
+    return {
+      light: hit?.lightHex ?? fallbackLight,
+      dark: hit?.darkHex ?? fallbackDark,
+      softLight: hit?.softLightHex,
+      softDark: hit?.softDarkHex,
+    };
+  };
+
+  const accentFill = findColor('--accent-fill', '#7C3AED', '#7C3AED');
+  const accentHover = findColor('--accent-fill-hover', '#6D28D9', '#6D28D9');
+  const accentText = findColor('--accent', '#7C3AED', '#A78BFA');
+  const accentSoft = findColor('--accent-soft', '#F3EEFE', '#1B172A');
+  const bgPage = findColor('--bg-page', '#F8FAFC', '#03080A');
+  const bgSurface = findColor('--bg-surface', '#FFFFFF', '#0C1114');
+  const bgElevated = findColor('--bg-elevated', '#FFFFFF', '#11181D');
+  const bgInput = findColor('--bg-input', '#FFFFFF', '#091014');
+  const bgBase = findColor('--bg-base', '#F1F5F9', '#030608');
+  const borderSubtle = findColor('--border-subtle', '#E5E7EB', '#252A2D');
+  const borderStrong = findColor('--border-strong', '#D1D5DB', '#34393C');
+  const textPrimary = findColor('--text-primary', '#111827', '#FCFCFE');
+  const textSecondary = findColor('--text-secondary', '#374151', '#C4C4CC');
+  const textMuted = findColor('--text-muted', '#4B5563', '#A1A1AA');
+  const ok = findColor('--ok', '#16A34A', '#22C55E');
+  const warnText = findColor('--warn-text', '#A16207', '#FACC15');
+  const warnDot = findColor('--warn', '#EAB308', '#EAB308');
+  const err = findColor('--err', '#DC2626', '#EF4444');
+
+  const tokensCss = `/* FW-LLMGW (LLMGW 统一模型网关 · A3 安静精密) 权威代码框架样式表
+ * 权威源：llmgw/web/src/theme.css + llmgw/web/src/components/a3/a3.css + ConsoleLayout.tsx
+ * A3 着色铁律：正常状态写灰字；只有待处理与失败着色；#7C3AED 实底紫只给每屏唯一主按钮。 */
+:root {
+  --font-sans: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, 'Cascadia Mono', Consolas, monospace;
+}
+[data-theme='light'], :root:not([data-theme='dark']) {
+  color-scheme: light;
+  --bg-page: ${bgPage.light};
+  --bg-surface: ${bgSurface.light};
+  --bg-elevated: ${bgElevated.light};
+  --bg-input: ${bgInput.light};
+  --bg-base: ${bgBase.light};
+  --border-subtle: ${borderSubtle.light};
+  --border-strong: ${borderStrong.light};
+  --text-primary: ${textPrimary.light};
+  --text-secondary: ${textSecondary.light};
+  --text-muted: ${textMuted.light};
+  --accent: ${accentText.light};
+  --accent-fill: ${accentFill.light};
+  --accent-fill-hover: ${accentHover.light};
+  --accent-contrast: #FFFFFF;
+  --accent-soft: ${accentSoft.light};
+  --ok: ${ok.light};
+  --ok-soft: ${ok.softLight ?? '#DCFCE7'};
+  --warn: ${warnDot.light};
+  --warn-text: ${warnText.light};
+  --warn-soft: ${warnText.softLight ?? '#FEF9C3'};
+  --err: ${err.light};
+  --err-soft: ${err.softLight ?? '#FEE2E2'};
+}
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-page: ${bgPage.dark};
+  --bg-surface: ${bgSurface.dark};
+  --bg-elevated: ${bgElevated.dark};
+  --bg-input: ${bgInput.dark};
+  --bg-base: ${bgBase.dark};
+  --border-subtle: ${borderSubtle.dark};
+  --border-strong: ${borderStrong.dark};
+  --text-primary: ${textPrimary.dark};
+  --text-secondary: ${textSecondary.dark};
+  --text-muted: ${textMuted.dark};
+  --accent: ${accentText.dark};
+  --accent-fill: ${accentFill.dark};
+  --accent-fill-hover: ${accentHover.dark};
+  --accent-contrast: #FFFFFF;
+  --accent-soft: ${accentSoft.dark};
+  --ok: ${ok.dark};
+  --ok-soft: ${ok.softDark ?? '#0E2417'};
+  --warn: ${warnDot.dark};
+  --warn-text: ${warnText.dark};
+  --warn-soft: ${warnText.softDark ?? '#26210C'};
+  --err: ${err.dark};
+  --err-soft: ${err.softDark ?? '#2A1214'};
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body {
+  margin: 0; padding: 0; height: 100%;
+  background: var(--bg-page); color: var(--text-primary);
+  font-family: var(--font-sans); font-size: 14px; font-weight: 450; line-height: 1.625;
+}
+.lg-console-shell { height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-page); }
+.lg-console-header {
+  height: 56px; flex: 0 0 56px; display: flex; align-items: center; gap: 16px; padding: 0 18px;
+  border-bottom: 1px solid var(--border-subtle); background: var(--bg-page);
+}
+.lg-console-brand { display: flex; align-items: center; gap: 9px; flex: 0 0 204px; font-weight: 700; white-space: nowrap; }
+.lg-brand-mark {
+  width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-elevated);
+}
+.lg-tenant-btn {
+  height: 36px; display: inline-flex; align-items: center; gap: 8px; padding: 0 10px;
+  border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-surface); color: var(--text-secondary); font-size: 13px;
+}
+.lg-tenant-btn small { color: var(--text-muted); font-size: 11px; }
+.lg-tenant-btn strong { color: var(--text-primary); font-weight: 600; }
+.lg-global-search {
+  width: min(420px, 36vw); height: 34px; margin: 0 auto; display: flex; align-items: center; gap: 8px; padding: 0 10px;
+  border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-input); color: var(--text-muted); font-size: 13px;
+}
+.lg-global-search kbd { margin-left: auto; padding: 1px 5px; border: 1px solid var(--border-subtle); border-radius: 4px; font: 11px var(--font-mono); }
+.lg-header-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 13px; color: var(--text-secondary); }
+.lg-header-btn {
+  height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 9px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 13px; cursor: pointer;
+}
+.lg-user-avatar {
+  width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent-fill); color: var(--accent-contrast); font-size: 11px; font-weight: 600;
+}
+.lg-console-body { flex: 1; min-height: 0; display: flex; }
+.lg-console-sidebar {
+  width: 224px; flex: 0 0 224px; display: flex; flex-direction: column; padding: 12px 10px;
+  border-right: 1px solid var(--border-subtle); background: var(--bg-page);
+}
+.lg-nav-group-label { padding: 8px 10px 4px; font-size: 11px; color: var(--text-muted); }
+.lg-nav-link {
+  display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 10px;
+  border-radius: 6px; color: var(--text-secondary); font-size: 14px; text-decoration: none;
+}
+.lg-nav-link.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.lg-sidebar-footer {
+  margin-top: auto; padding: 10px 10px 0; border-top: 1px solid var(--border-subtle);
+  display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--text-secondary);
+}
+.lg-sidebar-footer kbd { padding: 1px 6px; border: 1px solid var(--border-subtle); border-radius: 4px; font-size: 11px; color: var(--text-muted); }
+.a3-page { flex: 1; min-width: 0; overflow-y: auto; background: var(--bg-surface); color: var(--text-primary); }
+.a3-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 24px 32px 0; }
+.a3-head h1 { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.4; }
+.a3-meta { margin: 4px 0 0; font-size: 13px; color: var(--text-muted); }
+.a3-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.a3-btn {
+  display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px;
+  border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface); color: var(--text-primary); font-size: 13px; cursor: pointer;
+}
+.a3-btn.is-primary { border-color: transparent; background: var(--accent-fill); color: var(--accent-contrast); font-weight: 600; }
+.a3-notice {
+  display: flex; align-items: center; gap: 10px; margin: 18px 32px 0; padding: 10px 14px;
+  border-radius: 8px; background: var(--warn-soft); color: var(--text-primary); font-size: 13px;
+}
+.a3-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 22px 32px 0; }
+.a3-kpi { padding: 2px 20px 0; }
+.a3-kpi:first-child { padding-left: 0; }
+.a3-kpi + .a3-kpi { border-left: 1px solid var(--border-subtle); }
+.a3-kpi small { display: block; font-size: 13px; color: var(--text-muted); }
+.a3-kpi strong { display: block; margin-top: 6px; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.a3-table { width: 100%; border-collapse: collapse; margin-top: 22px; }
+.a3-table th { height: 36px; padding: 0 12px; text-align: left; font-size: 12px; font-weight: 400; color: var(--text-muted); border-bottom: 1px solid var(--border-subtle); }
+.a3-table td { height: 48px; padding: 0 12px; border-bottom: 1px solid var(--border-subtle); font-size: 13px; }
+.a3-table th:first-child, .a3-table td:first-child { padding-left: 32px; }
+.a3-table th:last-child, .a3-table td:last-child { padding-right: 32px; }
+.a3-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; background: var(--text-muted); }
+.a3-dot.is-ok { background: var(--ok); }
+.a3-dot.is-warn { background: var(--warn); }
+.a3-dot.is-err { background: var(--err); }
+.lg-mobile-nav-btn, .lg-mobile-search-btn {
+  display: none; align-items: center; justify-content: center; width: 32px; height: 32px; flex-shrink: 0;
+  border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); cursor: pointer;
+}
+@media (max-width: 860px) {
+  .lg-console-header { padding: 0 12px; gap: 8px; }
+  .lg-mobile-nav-btn, .lg-mobile-search-btn { display: inline-flex; }
+  .lg-console-brand { flex: 0 1 auto; min-width: 0; font-size: 13px; }
+  .lg-tenant-btn, .lg-global-search, .lg-header-link { display: none; }
+  .lg-console-body { position: relative; }
+  .lg-console-sidebar {
+    display: none; position: fixed; top: 56px; left: 0; bottom: 0; z-index: 40;
+    width: min(260px, 82vw); box-shadow: 8px 0 24px rgba(0, 0, 0, 0.16);
+  }
+  .lg-console-sidebar.is-open { display: flex; }
+  .a3-head { padding: 16px 16px 0; flex-direction: column; }
+  .a3-notice, .a3-kpis { margin-left: 16px; margin-right: 16px; }
+  .a3-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; }
+  .a3-kpi:nth-child(odd) { border-left: 0; padding-left: 0; }
+}
+`;
+
+  const safeTitle = escapeHtmlText(opts.featureTitle);
+  const safeSub = escapeHtmlText(opts.featureSubtitle);
+  const pulseSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:16px;height:16px"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>`;
+  const menuSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:16px;height:16px"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>`;
+  const searchSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:15px;height:15px"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
+
+  const htmlPrototypeTemplate = `<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LLM Gateway · ${safeTitle}</title>
+  <style>${tokensCss}</style>
+</head>
+<body>
+  <div class="lg-console-shell" data-shell="FW-LLMGW">
+    <header class="lg-console-header">
+      <button type="button" class="lg-mobile-nav-btn" id="fw-nav-btn" aria-label="展开导航菜单" aria-expanded="false">${menuSvg}</button>
+      <div class="lg-console-brand">
+        <span class="lg-brand-mark">${pulseSvg}</span>
+        <span>LLM Gateway</span>
+      </div>
+      <div class="lg-tenant-btn"><small>组织</small><strong>MAP Internal</strong></div>
+      <div class="lg-global-search"><span>按 requestId 定位请求</span><kbd>Enter</kbd></div>
+      <div class="lg-header-actions">
+        <button type="button" class="lg-mobile-search-btn" aria-label="按 requestId 定位请求">${searchSvg}</button>
+        <span class="lg-header-link">相关教程</span>
+        <span class="lg-header-link">文档</span>
+        <button type="button" class="lg-header-btn" id="fw-theme-btn">切换主题</button>
+        <span class="lg-user-avatar">管</span>
+      </div>
+    </header>
+    <div class="lg-console-body">
+      <aside class="lg-console-sidebar" id="fw-sidebar" aria-label="主导航">
+        <div class="lg-nav-group-label">工作区</div>
+        <a class="lg-nav-link is-active" href="#">${safeTitle}</a>
+        <a class="lg-nav-link" href="#">请求记录</a>
+        <a class="lg-nav-link" href="#">调用方</a>
+        <div class="lg-nav-group-label">路由</div>
+        <a class="lg-nav-link" href="#">公开模型</a>
+        <a class="lg-nav-link" href="#">上游</a>
+        <div class="lg-nav-group-label">治理</div>
+        <a class="lg-nav-link" href="#">预算与用量</a>
+        <div class="lg-sidebar-footer"><span>提交缺陷</span><kbd>Ctrl+B</kbd></div>
+      </aside>
+      <main class="a3-page">
+        <header class="a3-head">
+          <div>
+            <h1>${safeTitle}</h1>
+            <p class="a3-meta">${safeSub}</p>
+          </div>
+          <div class="a3-actions">
+            <button type="button" class="a3-btn">次要操作</button>
+            <button type="button" class="a3-btn is-primary">执行主操作</button>
+          </div>
+        </header>
+        <div class="a3-notice"><span>有 1 项待处理事项，点击下方行即可查看白话原因并一步修复。</span></div>
+        <section class="a3-kpis" aria-label="关键指标">
+          <div class="a3-kpi"><small>请求量</small><strong>18,420</strong></div>
+          <div class="a3-kpi"><small>成功率</small><strong>98.9%</strong></div>
+          <div class="a3-kpi"><small>P95 耗时</small><strong>1.18s</strong></div>
+          <div class="a3-kpi"><small>估算费用</small><strong>$46.80</strong></div>
+        </section>
+        <table class="a3-table">
+          <thead><tr><th>对象</th><th>说明</th><th>状态</th></tr></thead>
+          <tbody>
+            <tr><td>核心业务通道 A</td><td>主线路直连正常</td><td><span class="a3-dot is-ok"></span>正常</td></tr>
+            <tr><td>核心业务通道 B</td><td>上游繁忙，已切备用线路</td><td><span class="a3-dot is-warn"></span>待复核</td></tr>
+          </tbody>
+        </table>
+      </main>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var currentAttr = document.documentElement.getAttribute('data-theme');
+      var t = params.get('theme') === 'dark' ? 'dark' : params.get('theme') === 'light' ? 'light' : (currentAttr === 'dark' ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', t);
+      var btn = document.getElementById('fw-theme-btn');
+      if (btn) btn.addEventListener('click', function () {
+        var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+      });
+      var navBtn = document.getElementById('fw-nav-btn');
+      var sidebar = document.getElementById('fw-sidebar');
+      if (navBtn && sidebar) {
+        navBtn.addEventListener('click', function () {
+          var open = sidebar.classList.toggle('is-open');
+          navBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && sidebar.classList.contains('is-open')) {
+            sidebar.classList.remove('is-open');
+            navBtn.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
+`;
+
+  const commentTitle = escapeBlockComment(opts.featureTitle);
+  const jsxTitle = escapeJsxText(opts.featureTitle);
+  const jsxSub = escapeJsxText(opts.featureSubtitle);
+  const reactPageTemplateTsx = `/* ${commentTitle} — 基于 FW-LLMGW（A3 安静精密）权威代码框架生成
+ * 模块路径：llmgw/web
+ * 设计规范：.design/llmgw-console/rules.md
+ * 外壳组件：llmgw/web/src/components/ConsoleLayout.tsx
+ */
+import { useState } from 'react';
+import { PageHead, Seg } from '@/components/a3/kit';
+
+export function ${opts.componentName}Page(): JSX.Element {
+  const [filter, setFilter] = useState<'all' | 'pending'>('all');
+  return (
+    <div className="a3-page" data-shell="FW-LLMGW">
+      <PageHead
+        title="${jsxTitle}"
+        meta={<span>${jsxSub}</span>}
+        actions={
+          <>
+            <Seg
+              label="状态筛选"
+              value={filter}
+              onChange={setFilter}
+              items={[
+                { key: 'all', label: '全部' },
+                { key: 'pending', label: '待处理' },
+              ]}
+            />
+            <button type="button" className="a3-btn is-primary">执行主操作</button>
+          </>
+        }
+      />
+    </div>
+  );
+}
+`;
+
+  return {
+    tokensCss,
+    reactPageTemplateTsx,
+    prototypeBundle: undefined,
+    htmlPrototypeTemplate,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
 /*  其他三大权威框架 (FW-MAP-ADMIN / FW-LLMGW / FW-FIELD-MOBILE) 专属代码模板 */
 /* -------------------------------------------------------------------------- */
 
@@ -3211,6 +3565,17 @@ export function buildFrameworkCodeTemplate(
       activeNav,
       tokensCss,
     });
+  } else if (profile.id === 'FW-LLMGW') {
+    const built = buildLlmgwFrameworkTemplates(profile, {
+      componentName,
+      featureTitle,
+      featureSubtitle,
+      featureRoute,
+    });
+    tokensCss = built.tokensCss;
+    reactPageTemplateTsx = built.reactPageTemplateTsx;
+    prototypeBundle = built.prototypeBundle;
+    htmlPrototypeTemplate = built.htmlPrototypeTemplate;
   } else {
     const built = buildGenericFrameworkTemplates(profile, {
       componentName,
@@ -3776,6 +4141,21 @@ export function validateFrameworkCode(
         });
       }
     }
+    if (matched.profile.id === 'FW-LLMGW' && html.includes('lg-console-shell')) {
+      for (const reqClass of ['lg-console-header', 'lg-console-sidebar']) {
+        const classRe = new RegExp(`class=['"][^'"]*\\b${reqClass}\\b`, 'i');
+        if (!classRe.test(html)) {
+          shellClean = false;
+          issues.push({
+            ruleId: 'G-SHELL-CONTRACT',
+            severity: structuralSeverity,
+            source: 'html',
+            message: `FW-LLMGW 正式外壳缺少必需地标 .${reqClass}（须保留 56px 通栏顶栏与 224px 静默侧栏）`,
+            fixHint: '请使用 FW-LLMGW 模板中的 .lg-console-shell > (.lg-console-header + .lg-console-sidebar + .a3-page) 结构。',
+          });
+        }
+      }
+    }
   }
   if (tsx.trim() && matched.profile.id === 'FW-CDS-UI') {
     if (!/\bAppShell\b/.test(tsx) || !/\bWorkspace\b/.test(tsx)) {
@@ -3803,9 +4183,9 @@ export function validateFrameworkCode(
   // 7. G-SINGLE-PRIMARY-CTA: 页头操作区禁止并排放置多个主按钮（覆盖 HTML 与 React TSX）
   let ctaClean = true;
   if (html.trim()) {
-    const headerBlocks = html.match(/class=["'][^"']*cds-project-inventory-actions[^"']*["'][^>]*>([\s\S]*?)<\/div>/gi) ?? [];
+    const headerBlocks = html.match(/class=["'][^"']*(?:cds-project-inventory-actions|a3-actions)[^"']*["'][^>]*>([\s\S]*?)<\/div>/gi) ?? [];
     for (const block of headerBlocks) {
-      const primaryMatches = block.match(/cds-btn--primary/g) ?? [];
+      const primaryMatches = block.match(/(?:cds-btn--primary|a3-btn\s+is-primary)/g) ?? [];
       if (primaryMatches.length > 1) {
         ctaClean = false;
         issues.push({
@@ -3813,7 +4193,7 @@ export function validateFrameworkCode(
           severity: structuralSeverity,
           source: 'html',
           message: `模块页头操作区同时出现了 ${primaryMatches.length} 个实心主按钮（违反每屏唯一主动作原则）`,
-          fixHint: '页头仅保留 1 个最高频推进动作为 .cds-btn--primary，其余降为线框按钮 .cds-btn。',
+          fixHint: '页头仅保留 1 个最高频推进动作为主按钮，其余降为次级按钮。',
         });
       }
     }
@@ -3835,6 +4215,36 @@ export function validateFrameworkCode(
           message: `React 页头操作区同时出现了 ${primaryButtons.length} 个默认实心主 <Button>（缺省 variant 即为主按钮）`,
           evidence: primaryButtons.join(' '),
           fixHint: '页头仅保留 1 个主 <Button>，其余辅助动作必须显式声明 variant="outline" 或 variant="ghost"。',
+        });
+      }
+    }
+    const a3TsxBlocks: string[] = [
+      ...(tsx.match(/className=["'][^"']*a3-actions[^"']*["'][^>]*>([\s\S]*?)<\/div>/g) ?? []),
+    ];
+    for (const m of tsx.matchAll(/\bactions=\s*\{/g)) {
+      const start = (m.index ?? 0) + m[0].length;
+      let depth = 1;
+      let i = start;
+      while (i < tsx.length && depth > 0) {
+        if (tsx[i] === '{') depth++;
+        else if (tsx[i] === '}') depth--;
+        i++;
+      }
+      if (depth === 0) {
+        a3TsxBlocks.push(tsx.slice(start, i - 1));
+      }
+    }
+    for (const block of a3TsxBlocks) {
+      const primaryA3 = block.match(/\ba3-btn\b[^"']*\bis-primary\b|\bis-primary\b[^"']*\ba3-btn\b/g) ?? [];
+      if (primaryA3.length > 1) {
+        ctaClean = false;
+        issues.push({
+          ruleId: 'G-SINGLE-PRIMARY-CTA',
+          severity: structuralSeverity,
+          source: 'tsx',
+          message: `React A3 页头操作区同时出现了 ${primaryA3.length} 个实心主按钮（违反每屏唯一主动作原则）`,
+          evidence: primaryA3.join(' '),
+          fixHint: 'A3 页头仅保留 1 个 className="a3-btn is-primary" 主按钮，其余降为 className="a3-btn"。',
         });
       }
     }
