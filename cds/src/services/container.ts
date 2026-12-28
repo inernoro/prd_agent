@@ -3139,6 +3139,9 @@ export class ContainerService {
     const stoppedStatic = [...this.stoppedStaticSites.values()].find(site => site.runtime.id === containerName || site.runtime.serviceName === containerName);
     const staticSite = activeStatic || stoppedStatic;
     if (staticSite) {
+      if (context.operation === 'branch-auto-wake' && (!context.projectId || !context.branchId || !context.profileId
+        || staticSite.runtime.projectId !== context.projectId || staticSite.runtime.branchId !== context.branchId
+        || staticSite.runtime.profileId !== context.profileId)) return false;
       context.assertCurrent?.('before static preview restart');
       await this.staticWebService().stop(staticSite.runtime.id);
       context.assertCurrent?.('after static preview stop');
@@ -3148,9 +3151,26 @@ export class ContainerService {
       this.stoppedStaticSites.delete(staticSite.runtime.id);
       return true;
     }
+    // Every later diagnostic helper expects one Docker name or ID. Reject malformed or option-shaped targets.
+    if (typeof containerName !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(containerName)) return false;
     const shell = this.qualifiedShell(context.assertCurrent);
     context.assertCurrent?.('before restart identity');
-    const inspect = await shell.exec(`docker inspect --format="{{.State.Status}}" ${containerName}`);
+    const waking = context.operation === 'branch-auto-wake';
+    const format = '{"id":{{json .Id}},"managed":{{json (index .Config.Labels "cds.managed")}},"type":{{json (index .Config.Labels "cds.type")}},"project":{{json (index .Config.Labels "cds.project.id")}},"branch":{{json (index .Config.Labels "cds.branch.id")}},"profile":{{json (index .Config.Labels "cds.profile.id")}},"instance":{{json (index .Config.Labels "cds.instance")}}}';
+    const inspect = await shell.exec(waking
+      ? `docker inspect --type container --format ${this.shellQuote(format)} -- ${this.shellQuote(containerName)}`
+      : `docker inspect --format="{{.State.Status}}" ${this.shellQuote(containerName)}`);
+    let target = containerName;
+    if (waking && inspect.exitCode === 0) {
+      // Resolve once, verify the managed service, then restart that immutable container ID only.
+      let value;
+      try { value = JSON.parse(inspect.stdout); } catch { return false; }
+      if (!context.branchId || !context.projectId || !context.profileId || typeof value?.id !== 'string'
+          || !/^[a-f0-9]{64}$/.test(value.id) || value.managed !== 'true' || value.type !== 'app'
+          || value.instance !== computeCdsInstanceId(this.config.repoRoot)
+          || value.project !== context.projectId || value.branch !== context.branchId || value.profile !== context.profileId) return false;
+      target = value.id;
+    }
     context.assertCurrent?.('after restart identity');
     if (inspect.exitCode !== 0) {
       onOutput?.(`── 容器 ${containerName} 不存在，无法原地重启 ──\n`);
@@ -3181,7 +3201,7 @@ export class ContainerService {
     let restartIntent: ReturnType<typeof recordContainerLifecycleIntent>;
     let result: Awaited<ReturnType<IShellExecutor['exec']>>;
     try {
-      result = await shell.exec(`docker restart ${containerName}`, {
+      result = await shell.exec(`docker restart -- ${this.shellQuote(target)}`, {
         beforeStart: () => {
           context.assertCurrent?.('restart execution admitted');
           restartIntent = this.noteLifecycleIntent(containerName, 'cds-restart', context.reason || '原地重启现有容器', context);

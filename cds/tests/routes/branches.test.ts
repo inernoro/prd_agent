@@ -10669,7 +10669,7 @@ describe('Branch Routes', () => {
         createdAt: '2026-02-12T00:00:00Z',
         projectId: 'default',
       });
-      mock.addResponsePattern(/docker restart restart-api/, () => ({ stdout: 'restart-api', stderr: '', exitCode: 0 }));
+      mock.addResponsePattern(/docker restart -- 'restart-api'/, () => ({ stdout: 'restart-api', stderr: '', exitCode: 0 }));
 
       const res = await request(server, 'POST', '/api/branches/feat-restart/restart');
 
@@ -10682,7 +10682,7 @@ describe('Branch Routes', () => {
       const completed = operationEvents.find((event) => event.branchId === 'feat-restart' && event.action === 'branch.operation.completed');
       expect(started?.details).toMatchObject({ kind: 'restart', source: 'api.restart-branch' });
       expect(completed?.operationId).toBe(started?.operationId);
-      expect(mock.commands.some((command) => command.includes('docker restart restart-api'))).toBe(true);
+      expect(mock.commands.some((command) => command.includes("docker restart -- 'restart-api'"))).toBe(true);
     });
 
   });
