@@ -244,6 +244,18 @@ export function designProgramEvidenceRequired(version: DesignVersion): boolean {
     && rule.expected?.includes('证据只认程序产生') && rule.expected.includes('独立重跑'));
 }
 
+/**
+ * Whether a formal design belongs to an external/sibling application outside CDS's own
+ * `cds/web/dist` bundle (for example `FW-LLMGW`, `FW-MAP-ADMIN`, `FW-FIELD-MOBILE`).
+ * CDS's built-in `installedWebDist` capture only renders CDS itself (`FW-CDS-UI` or legacy
+ * unscoped CDS designs), so external-app designs allow live-preview visual backfill
+ * (`acceptance.visual`) for slots that do not already carry CDS `programEvidence`.
+ */
+export function designExternalAppVisualBackfillAllowed(version: Pick<DesignVersion, 'framework'>): boolean {
+  const framework = version.framework?.trim().toUpperCase();
+  return Boolean(framework && framework !== 'FW-CDS-UI');
+}
+
 export function designDatasetRequired(version: DesignVersion): boolean {
   return Boolean(version.demoData) || version.acceptance.some(rule => rule.id === 'A-71' && rule.expected?.includes('demoData.sha256'));
 }
