@@ -78,6 +78,7 @@ const DEFAULT_INTERVAL_MS = Math.max(
 
 let latest: ResourceUsageSnapshot | null = null;
 let inventoryUntil = 0;
+let samplingIncomplete = false;
 let inventory: ReturnType<typeof summarizeHostMemory> | null = null;
 
 /** Owner-only. Reuse the next scheduled sample, never run Docker on an HTTP request. */
@@ -142,6 +143,7 @@ export function getLatestResourceUsage(): ResourceUsageSnapshot | null {
 export function __setLatestResourceUsageForTests(snapshot: ResourceUsageSnapshot | null): void {
   latest = snapshot;
   inventoryUntil = 0;
+  samplingIncomplete = false;
   inventory = null;
   serviceFrame.clear();
   infraFrame.clear();
@@ -442,11 +444,13 @@ export class ResourceUsageSampler {
       const mixed = sampleNames !== actualRunningNames && refs.size > 0 && runningNames.size > 0;
       const baseline = inventoryOnly.size ? [...sampleNames].filter(name => !inventoryOnly.has(name)) : [];
       let fallback = false;
+      let baselineFallback = false;
       let statsByContainer = new Map<string, ContainerStatLite>();
       if (sampleNames.size) {
         try { statsByContainer = await this.containerService.getServiceStats([...sampleNames]); }
         catch (error) { if (!mixed && !baseline.length) throw error; }
         if (baseline.length && !statsByContainer.size) {
+          baselineFallback = true;
           // A vanishing external container must not blank the registered infrastructure sample.
           try { statsByContainer = await this.containerService.getServiceStats(baseline); }
           catch (error) { if (!mixed) throw error; }
@@ -507,21 +511,25 @@ export class ResourceUsageSampler {
         }
         infra.set(name, { ...ref, memMiB: round1(stat.memUsedBytes / 1048576), cpuPercent: round1(stat.cpuPercent) });
       }
-      // Expose only affected rows to the owner. The self-check sees a time, never a name.
-      if (fallback || missing.size) {
-        snapshot.lastIncompleteAt = nowMs;
-        if (!missingInfra.size) console.warn('[resource-usage] ' + JSON.stringify({
-          code: 'infrastructure_sample_incomplete', branchFallback: fallback, missing: missing.size, at: nowMs,
-        }));
-      } else if (latest?.lastIncompleteAt !== undefined) {
-        snapshot.lastIncompleteAt = latest.lastIncompleteAt;
-      }
       const local = actualRunningNames && observedRunningNames;
       inventory = audit && local && nowMs < inventoryUntil
         ? summarizeHostMemory(local, audit,
           memoryClaims(this.stateService.getAllBranches(), this.stateService.getInfraServices?.() ?? [], local),
           statsByContainer, nowMs, this.intervalMs, capacity?.scope === 'host' ? capacity.usedMB : null)
         : null;
+      // An expanded sample can fail or return a subset while all project stats still look healthy.
+      const unsampled = inventory ? inventory.running - inventory.measured : 0;
+      const incomplete = baselineFallback || fallback || missing.size > 0 || unsampled > 0;
+      if (incomplete) {
+        snapshot.lastIncompleteAt = nowMs;
+        if (!samplingIncomplete || (missing.size && !missingInfra.size)) console.warn('[resource-usage] ' + JSON.stringify({
+          code: 'infrastructure_sample_incomplete', branchFallback: fallback, baselineFallback, unsampled,
+          missing: missing.size, at: nowMs,
+        }));
+      } else if (latest?.lastIncompleteAt !== undefined) {
+        snapshot.lastIncompleteAt = latest.lastIncompleteAt;
+      }
+      samplingIncomplete = incomplete;
       missingInfra = missing;
       infraFrame = infra;
       infraHostMiB = daemonBudget === null ? os.totalmem() / 1048576 : null;

@@ -156,6 +156,7 @@ describe('本机内存盘点',()=>{
     stats.set('unrelated',stat(NaN));
     requestHostMemoryInventory();
     await sampler.sampleOnce();
+    expect(getLatestResourceUsage()?.lastIncompleteAt).toBeGreaterThan(0);
     expect(provider.getServiceStats.mock.calls[0][0]).toHaveLength(4+64);
     expect(requestHostMemoryInventory()).toMatchObject({running:85,measured:4,differenceMiB:null,
       groups:{unmatched:{running:81,measured:0}}});
@@ -178,13 +179,26 @@ describe('本机内存盘点',()=>{
     expect(requestHostMemoryInventory()).toMatchObject({running:2,measured:1,differenceMiB:null});
   });
   it('外部目标中途退出时保留原有基础设施和分支，不写入外部历史',async()=>{
-    const {sampler,provider}=setup([mysql]);
+    const warn = vi.spyOn(console,'warn').mockImplementation(()=>{});
+    const {sampler,provider,stats}=setup([mysql]);
     provider.getServiceStats.mockRejectedValueOnce(new Error('gone'));
     requestHostMemoryInventory();
     await sampler.sampleOnce();
     expect(provider.getServiceStats.mock.calls[1][0].sort()).toEqual([mysql.containerName,'web'].sort());
     expect(getInfrastructureMemory('app')?.rows[0].memMiB).toBe(400);
     expect(requestHostMemoryInventory()).toMatchObject({running:3,measured:2,differenceMiB:null});
+    expect(getLatestResourceUsage()?.lastIncompleteAt).toBeGreaterThan(0);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0][0]).toContain('"baselineFallback":true');
+    expect(warn.mock.calls[0][0]).not.toMatch(/gone|mysql|web|unrelated/);
+    await sampler.sampleOnce();
+    expect(warn).toHaveBeenCalledOnce();
+    const at = getLatestResourceUsage()?.lastIncompleteAt;
+    stats.set('unrelated',stat(12));
+    expect((await sampler.sampleOnce())?.lastIncompleteAt).toBe(at);
+    provider.getServiceStats.mockResolvedValueOnce(new Map());
+    expect((await sampler.sampleOnce())?.lastIncompleteAt).toBeGreaterThan(0);
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
 });

@@ -158,7 +158,7 @@ function HostMemoryUsage({ frame }: { frame: HostMemory | null }) {
   const partial = frame.measured < frame.running;
   return <Block icon={Boxes} title="本机内存归属">
     <p className={hint}>{time(frame.sampledAt)} · 全项目 · 容器工作集 {formatMemory(frame.memMiB)} · 已测 {frame.measured}/{frame.running}</p>
-    {partial && <p className="text-xs text-amber-600">还有 {frame.running - frame.measured} 个容器缺读数，合计只含已测部分。</p>}
+    {partial && <p className="text-xs text-warn">还有 {frame.running - frame.measured} 个容器缺读数，合计只含已测部分。</p>}
     <ol className={list}>{groups.filter(k => frame.groups[k].running || k === 'unmatched').map(k => {
       const r = frame.groups[k];
       return <Row key={k} label={memoryGroups[k]} ratio={r.memMiB / (frame.memMiB || 1)}
