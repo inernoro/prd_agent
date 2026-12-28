@@ -466,13 +466,16 @@ public sealed class PosterAutopilotService : IPosterAutopilotService
             default:
             {
                 var view = await _changelogReader.GetCurrentWeekAsync(false).ConfigureAwait(false);
-                if (!view.DataSourceAvailable || view.Fragments.Count == 0)
+                var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
+                var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+                var current = view.Fragments.Where(f => f.Date >= monday && f.Date <= today).ToList();
+                if (!view.DataSourceAvailable || current.Count == 0)
                 {
                     throw new InvalidOperationException("本周 changelog 还没有数据,换一个数据源试试");
                 }
                 var sb = new StringBuilder();
-                sb.Append($"# 本周更新 · {view.WeekStart:yyyy-MM-dd} ~ {view.WeekEnd:yyyy-MM-dd}\n\n");
-                foreach (var frag in view.Fragments)
+                sb.Append($"# 本周更新 · {monday:yyyy-MM-dd} ~ {today:yyyy-MM-dd}\n\n");
+                foreach (var frag in current)
                 {
                     sb.Append($"## {frag.Date:yyyy-MM-dd}\n");
                     foreach (var entry in frag.Entries)
@@ -481,9 +484,8 @@ public sealed class PosterAutopilotService : IPosterAutopilotService
                     }
                     sb.Append('\n');
                 }
-                var totalEntries = 0;
-                foreach (var f in view.Fragments) totalEntries += f.Entries.Count;
-                return (sb.ToString(), $"本周 changelog · {view.Fragments.Count} 天 {totalEntries} 条");
+                var totalEntries = current.Sum(f => f.Entries.Count);
+                return (sb.ToString(), $"本周 changelog · {current.Count} 天 {totalEntries} 条");
             }
         }
     }

@@ -21,9 +21,8 @@ namespace PrdAgent.Api.Controllers.Api;
 
 /// <summary>
 /// 更新中心 - 代码级周报
-/// 数据源：仓库内的 changelogs/*.md 碎片 + CHANGELOG.md，不依赖数据库。
-/// CHANGELOG.md 为已发布；changelogs/*.md 碎片为待发布。
-/// 优先读取本地文件（dev 5 分钟缓存），找不到时自动从 GitHub 拉取（生产默认 5 分钟缓存）。
+/// 从固定提交的 Git 范围与版本记录生成。版本标签仅说明发布版本，部署状态独立判断。
+/// 读取本地 Git 或 GitHub，使用已有持久化快照与 SSE 刷新。
 /// 仅需登录即可访问，无需特殊权限。
 /// </summary>
 [ApiController]
@@ -67,7 +66,7 @@ public class ChangelogController : ControllerBase
     }
 
     /// <summary>
-    /// 待发布更新（从全部 changelogs/ 碎片读取，按日期倒序）
+    /// 待发布更新（按提交与历史日期整天倒序分页）
     /// </summary>
     /// <param name="daysLimit">分页：只返回前 N 个日期组（按日期倒序），null=全部。前端首屏建议 4</param>
     /// <param name="daysOffset">分页：跳过前 N 个日期组（与 daysLimit 配合）</param>
@@ -1109,6 +1108,7 @@ public class ChangelogController : ControllerBase
         Type = e.Type,
         Module = e.Module,
         Description = e.Description,
+        CommitSha = e.CommitSha,
     };
 
     private static GitHubPendingReviewDto MapGitHubPendingReview(
@@ -1298,6 +1298,7 @@ public class ChangelogController : ControllerBase
         public string Type { get; set; } = string.Empty;
         public string Module { get; set; } = string.Empty;
         public string Description { get; set; } = string.Empty;
+        public string? CommitSha { get; set; }
     }
 
     public sealed class ChangelogFragmentDto
@@ -1316,7 +1317,7 @@ public class ChangelogController : ControllerBase
         public string Source { get; set; } = "none";
         /// <summary>ISO 8601 时间戳</summary>
         public string FetchedAt { get; set; } = string.Empty;
-        /// <summary>全量「日期组」数（=碎片文件数），不受 daysLimit 影响，用于 chip 计数</summary>
+        /// <summary>全量「日期组」数，不受 daysLimit 影响，用于 chip 计数</summary>
         public int TotalDays { get; set; }
         /// <summary>全量 entries 总数，不受 daysLimit 影响，用于 chip 计数</summary>
         public int TotalEntries { get; set; }

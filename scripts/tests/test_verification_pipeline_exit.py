@@ -33,7 +33,7 @@ class VerificationPipelineExitTests(unittest.TestCase):
             "VERIFICATION_FAIL_STAGE": "",
             "VERIFICATION_FORMAT_INSTALLED": "0",
         }
-        for name in ("git", "dirname", "mkdir", "cat", "chmod", "grep", "tail", "sed", "head", "tr"):
+        for name in ("bash", "git", "dirname", "mkdir", "cat", "chmod", "grep", "tail", "sed", "head", "tr"):
             target = shutil.which(name, path=os.defpath)
             self.assertIsNotNone(target, f"缺少夹具必需系统工具：{name}")
             (self.bin / name).symlink_to(target)
@@ -45,7 +45,8 @@ class VerificationPipelineExitTests(unittest.TestCase):
         hooks = self.command(["git", "rev-parse", "--git-path", "hooks"]).stdout.strip()
         self.assertEqual(Path(hooks).resolve(), (self.repo / ".git" / "hooks").resolve())
         (self.repo / "scripts").mkdir()
-        for name in ("setup-hooks.sh", "verify-changes.sh", "validate-commit-msg.sh"):
+        for name in ("setup-hooks.sh", "verify-changes.sh", "validate-commit-msg.sh",
+                     "validate-changelog-fragments.sh"):
             shutil.copy2(SOURCE_ROOT / "scripts" / name, self.repo / "scripts" / name)
         for directory, filename in (("prd-admin", "sample.ts"), ("prd-api", "Sample.cs")):
             (self.repo / directory).mkdir()
@@ -105,6 +106,17 @@ class VerificationPipelineExitTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("所有检查通过", result.stdout)
         self.assertTrue(any(call.startswith(stage.replace(":", " ")) for call in self.tool_calls()))
+
+    def test_hook_rejects_staged_fragment_even_if_removed_from_disk(self):
+        entry = Path("changelogs") / "2026-12-28_example.MD"
+        (self.repo / entry).parent.mkdir()
+        (self.repo / entry).write_text("| fix | web | 旧格式 |\n", encoding="utf-8")
+        self.command(["git", "add", "--", str(entry)])
+        (self.repo / entry).unlink()
+        result = self.commit()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("已停用本地 changelog 碎片", result.stdout)
+        self.assertFalse(self.tool_calls())
 
     def test_hook_rejects_pnpm_type_failure(self):
         self.assert_hook_failure("pnpm:tsc")
