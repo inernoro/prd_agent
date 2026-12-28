@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { apiUrl } from '@/lib/api';
 import { ChevronDown, MemoryStick } from 'lucide-react';
-import type { MemoryReport, MemoryPeriod } from '../../../../src/shared/memory-progress';
+import { hasMemoryHistory, hasMemorySnapshot, type MemoryReport, type MemoryPeriod } from '../../../../src/shared/memory-progress';
 import { usePlanningRead } from '../engineering-planning/planning-ui';
 import './memory-progress.css';
 
@@ -14,7 +15,17 @@ export function MemoryProgress({project,reload,range,select}:{
   const period = range === '1h' || range === '24h' || range === '7d' ? range : null;
   const query = new URLSearchParams({period:period ?? 'now'});
   if (project) query.set('project',project);
-  const {data, error, loading} = usePlanningRead<MemoryReport>('/api/speed/memory?' + query,reload);
+  const {data:raw, error, loading} = usePlanningRead<MemoryReport>('/api/speed/memory?' + query,reload);
+  const data = hasMemorySnapshot(raw) ? raw : null;
+  const malformedHistory = !!data && !!period && data.timeline !== null && !hasMemoryHistory(data.timeline);
+  const broken = loading || error ? null : !data ? 'invalid-snapshot' : malformedHistory ? 'invalid-history' : null;
+  useEffect(() => {
+    if (!broken) return;
+    // A proxy can return HTTP 200 with a different shape. No browser URL, project, or payload.
+    void fetch(apiUrl('/api/client-events'), {method:'POST', headers:{'Content-Type':'application/json'},
+      credentials:'same-origin', referrerPolicy:'no-referrer', keepalive:true,
+      body:JSON.stringify({type:'memory-report-invalid', message:broken})}).catch(() => undefined);
+  }, [broken]);
   return <section className="sp-memory" data-memory-progress="" aria-label="内存与启动" aria-busy={loading}>
     <button type="button" className="sp-memory-toggle" aria-expanded={!!period}
       onClick={() => select(period ? '' : '1h')}>
@@ -24,7 +35,7 @@ export function MemoryProgress({project,reload,range,select}:{
           {data.current.waiting ? data.current.waiting+' 个服务等内存' : '当前无内存排队'}
         </strong>
         <small>目标 0 个等待{data.current.serviceMiB != null && ' · 分支容器已测 '+ram(data.current.serviceMiB)}</small>
-      </> : <small>{error ? '内存数据暂时不可用' : '正在读取内存'}</small>}
+      </> : <small>{loading ? '正在读取内存' : '内存数据暂时不可用'}</small>}
       <span>{period ? '收起' : '看趋势'}<ChevronDown size={16} /></span>
     </button>
     {period && <>
@@ -34,7 +45,7 @@ export function MemoryProgress({project,reload,range,select}:{
         {data && <small>{project ? '当前项目' : '可见项目'} · {time(data.now)} 更新</small>}
       </div>
       {error && <p role="alert">{error}</p>}
-      {data && <MemoryDetails key={period} report={data} />}
+      {data && <MemoryDetails key={period} report={malformedHistory ? {...data, timeline:null} : data} />}
     </>}
   </section>;
 }
@@ -102,7 +113,7 @@ export function MemoryDetails({report}:{report:MemoryReport}) {
       </>}
       {last && <button className="sp-memory-last" type="button" onClick={()=>setAt(last.at)}>定位最近一次休眠</button>}
       <small>每 30 秒采样，短暂等待可能未被记录。休眠按分支保留的回执去重，删除分支后对应记录可能不全。</small>
-    </> : <small>当前时段还没有内存历史采样。</small>}
+    </> : <small>{t ? '当前时段还没有内存历史采样。' : '内存历史暂时不可用。'}</small>}
     {t && (t.truncated || t.limited || t.persistence!=='stored') && <small role="status">
       {t.persistence==='unavailable'?'历史存储暂不可用，部分数据来自当前进程。':t.persistence==='local'?'仅当前进程采样。':t.persistence==='buffering'?'最新采样正在写入。':''}
       {t.truncated && '时段可能未覆盖完整。'}{t.limited && '部分分支只保留最近 20 条回执。'}</small>}
