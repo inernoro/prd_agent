@@ -976,7 +976,9 @@ describe('MongoSplitStateBackingStore', () => {
     const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
     await store.init();
     const seed = emptyState();
-    seed.branches.kept = { id: 'kept', branch: 'kept', worktreePath: '/unused', status: 'idle', services: {},
+    // 这条回归验证远程心跳的持久化。显式声明原归属，避免依赖心跳隐式接管本机分支。
+    const owner = 'remote';
+    seed.branches.kept = { id: 'kept', branch: 'kept', executorId: owner, worktreePath: '/unused', status: 'idle', services: {},
       createdAt: '2026-07-21T00:00:00Z', projectId: 'default' };
     seed.deploymentRuns = { retained: makeRun('retained', 'kept') };
     store.save(seed); await store.flush();
@@ -991,7 +993,7 @@ describe('MongoSplitStateBackingStore', () => {
       }
       const local = registry.registerEmbeddedMaster(9900, 'demo');
       await state.flush();
-      const node = registry.register({ id: 'remote', host: 'localhost', port: 9901,
+      const node = registry.register({ id: owner, host: 'localhost', port: 9901,
         capacity: { maxBranches: 4, memoryMB: 4096, cpuCores: 2 } });
       await state.flush();
       const load = { memoryUsedMB: 13, cpuPercent: 5 };
@@ -999,6 +1001,7 @@ describe('MongoSplitStateBackingStore', () => {
       expect(registry.heartbeat(node.id, { load, branches })).toBe(true);
       await state.flush();
       expect(handle.branches.docs.get('kept')?.doc.status).toBe('running');
+      expect(handle.branches.docs.get('kept')?.doc.executorId).toBe(owner);
       expect(handle.branches.docs.get('fresh')?.doc.executorId).toBe(node.id);
       state.getExecutor(node.id)!.lastHeartbeat = new Date(Date.now() - 3_600_000).toISOString();
       registry['checkHealth']();

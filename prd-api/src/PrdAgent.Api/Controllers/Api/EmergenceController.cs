@@ -596,7 +596,10 @@ public class EmergenceController : ControllerBase
         if (kind == EmergenceRunKind.Discuss)
         {
             await _db.EmergenceMessages.InsertOneAsync(new EmergenceMessage
-            { TreeId = tree.Id, OwnerId = userId, Role = EmergenceMessageRole.User, Text = prompt!, RunId = run.Id }, cancellationToken: None);
+            {
+                TreeId = tree.Id, OwnerId = userId, Role = EmergenceMessageRole.User, Text = prompt!, RunId = run.Id,
+                ClientRequestId = Guid.TryParseExact(request.ClientRequestId, "D", out var requestId) ? requestId.ToString("D") : null,
+            }, cancellationToken: None);
             await NameAsync(tree.Id, prompt!);
         }
         // 要求和限制先留在方向上，再去长：这一次和以后往下拆的都带着

@@ -1,3 +1,4 @@
+import { githubExpressLocked } from './github-express-policy.js';
 import type { StateService } from './state.js';
 import type { BuildProfile, BranchEntry } from '../types.js';
 import { isReleaseDeployMode } from './deploy-runtime.js';
@@ -175,7 +176,9 @@ export class AutoLifecycleService {
       const projects = stateService.getProjects();
       for (const project of projects) {
         const autoPublishMin = Number(project.autoPublishAfterMinutes) || 0;
-        if (autoPublishMin <= 0) continue;
+        // A locked project is already prebuilt. The legacy selector may prefer
+        // a local static mode or redeploy a valid but unlabelled OCI receipt.
+        if (autoPublishMin <= 0 || githubExpressLocked(project)) continue;
 
         const profiles = stateService.getBuildProfilesForProject(project.id);
 

@@ -23,6 +23,7 @@ on:
     paths:
       - "cds/**"
       - "cds-instances.json"
+      - "scripts/mongodb-indexes.js"
       - ".github/workflows/cds-prebuilt.yml"
       - ".claude/skills/cds/**"
       - ".claude/skills/cds-design/**"
@@ -82,6 +83,7 @@ jobs:
           inputs="$(git ls-tree HEAD -- \
             cds \
             cds-instances.json \
+            scripts/mongodb-indexes.js \
             .github/workflows/cds-prebuilt.yml \
             .claude/skills/cds \
             .claude/skills/cds-design \
@@ -238,6 +240,7 @@ jobs:
           # Cone 模式保留根目录的 cds-instances.json，Vite 会将其写入产物。
           sparse-checkout: |
             cds
+            scripts
             .claude/skills
 
       - name: Setup pnpm
@@ -267,6 +270,7 @@ jobs:
             pnpm -C cds/web install --frozen-lockfile
             timeout 2m pnpm -C cds exec playwright install chromium
             (cd cds && OUT_DIR=dist node scripts/build-dist-esbuild.mjs)
+            cmp scripts/mongodb-indexes.js cds/dist/services/map-index-catalog.txt
             pnpm -C cds exec vitest run tests/services/prebuilt-source-free-import.test.ts
             pnpm -C cds/web build
           ) &

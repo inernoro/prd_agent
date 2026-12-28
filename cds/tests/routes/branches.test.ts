@@ -1411,6 +1411,137 @@ describe('Branch Routes', () => {
    * 并且开关缺省关闭时老项目零变化（predicate-and-wiring-discipline 形状 2：删掉接线必须变红）。
    * 测试中间件把 X-Test-Key 盖成 cdsProjectKey，等价于机器凭据；不带 key 就是真人 cookie 路径。
    */
+  describe('MAP GitHub 极速版锁', () => {
+    const projectId = 'prd-agent';
+    const id = 'api-prd-agent';
+    const repo = 'ghcr.io/inernoro/prd_agent/prdagent-server';
+    const dockerImage = repo + ':sha-${CDS_COMMIT_SHA}';
+    const sha = 'a'.repeat(40);
+    const digest = '@sha256:' + 'b'.repeat(64);
+    const now = '2026-12-28T00:00:00.000Z';
+    function seed() {
+      stateService.addProject({id:projectId, slug:projectId, name:'MAP', kind:'git', createdAt:now, updatedAt:now,
+        githubRepoFullName:'inernoro/prd_agent', agentPrebuiltOnly:false, defaultDeployModes:{[id]:'express'}});
+      stateService.addBuildProfile({id, projectId, name:'api',dockerImage:'node:20', workDir:'.', containerPort:5000,
+        command:'pnpm build', activeDeployMode:'express', deployModes:{
+          express:{label:'极速版',dockerImage,prebuilt:true,fallbackImage:[repo+':branch-main']},
+          static:{label:'发布版',command:'pnpm build'},
+        }});
+      stateService.addBranch({id:'map-1',projectId,branch:'feat/map',worktreePath:path.join(tmpDir,'map-1'),
+        githubCommitSha:sha,services:{},status:'idle',createdAt:now});
+      return stateService.getBranch('map-1')!;
+    }
+
+    it.each(['dev', 'static', ''])('加载旧项目默认值 %j 后，创建、导入和 webhook 都读取极速版', async old => {
+      seed();
+      stateService.getProject(projectId)!.defaultDeployModes = {[id]:old, removed:'static'};
+      stateService.save();
+      await flushAllJsonStateStores();
+      stateService.load();
+      expect(stateService.getProject(projectId)?.defaultDeployModes).toEqual({[id]:'express'});
+      const result = await request(server, 'POST', '/api/branches?project=prd-agent', {
+        branch:'feature/test-express', projectId, autoDeploy:false,
+      });
+      expect(result.status).toBeLessThan(300);
+      const created = stateService.getAllBranches().find(b=>b.branch==='feature/test-express');
+      expect(created?.profileOverrides?.[id]?.activeDeployMode).toBe('express');
+    });
+
+    it('额外服务只允许本组件的完整 GitHub 模板，环境更新保留镜像约束', async () => {
+      seed();
+      const url = '/api/branches/map-1/extra-services';
+      const worker = {id:'worker-prd-agent',name:'worker',containerPort:8040,prebuiltImage:true,
+        dockerImage:dockerImage.replace('prdagent-server','prdagent-worker')};
+      for (const bad of [dockerImage,worker.dockerImage + '-other',worker.dockerImage.replace('CDS_COMMIT_SHA','OTHER')]) {
+        expect((await request(server,'PUT',url,{extraProfiles:[{...worker,dockerImage:bad}]})).status).toBe(400);
+      }
+      for (const env of [{}, {MODE:'fast'}]) {
+        expect((await request(server,'PUT',url,{extraProfiles:[{...worker,env}]})).status).toBe(200);
+      }
+      expect(stateService.getBranch('map-1')?.extraProfiles?.[0]).toMatchObject({
+        activeDeployMode:'express', env:{MODE:'fast'},deployModes:{express:{dockerImage:worker.dockerImage,prebuilt:true}},
+      });
+    });
+
+    it.each(['static', '', ' express '])('人、内部调用都不能写入分支模式 %j', async activeDeployMode => {
+      const b = seed();
+      const res = await request(server, 'PUT', '/api/branches/map-1/profile-overrides/' + id, {activeDeployMode});
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({error:'github_express_required',requiredMode:'express'});
+      expect(b.profileOverrides?.[id]).toBeUndefined();
+      expect(() => stateService.setBranchProfileOverride(b.id, id, {activeDeployMode})).toThrow(/GitHub 极速版/);
+    });
+    it('禁改默认、伪造镜像、项目换绑和混合导入，不影响普通环境变量', async () => {
+      const b = seed();
+      expect((await request(server, 'PUT', '/api/build-profiles/' + id + '/deploy-mode', {mode:'static'})).status).toBe(409);
+      const raw = stateService.getBuildProfile(id)!;
+      for (const invalid of [
+        {activeDeployMode:'dev'}, {deployModes:{express:{label:'极速版',prebuilt:true,dockerImage:'node:20'}}},
+        {deployModes:{express:{label:'极速版',prebuilt:true,dockerImage,command:'npm run build'}}},
+        {deployModes:{express:{label:'极速版',prebuilt:true,dockerImage,fallbackImage:['evil.invalid/a:main']}}},
+        {localArtifact:true}, {entrypoint:'/bin/sh'}, {projectId:'other'},
+      ]) {
+        expect(() => stateService.updateBuildProfile(id, invalid)).toThrow(/GitHub 极速版/);
+        expect(() => stateService.assertBuildProfileBatchStorageAllowed([{...raw,...invalid}])).toThrow(/GitHub 极速版/);
+      }
+      expect(() => stateService.updateProject(projectId,{githubRepoFullName:'example/other'})).toThrow(/GitHub 极速版/);
+      expect(() => stateService.updateProject(projectId,{defaultDeployModes:{}})).toThrow(/GitHub 极速版/);
+      expect(() => stateService.setBranchExtraProfiles(b.id,[{...raw,id:'other',activeDeployMode:'static'}])).toThrow(/GitHub 极速版/);
+      stateService.setBranchProfileOverride(b.id, id, {env:{FEATURE:'ok'}});
+      expect(resolveEffectiveProfile(raw,b)).toMatchObject({env:{FEATURE:'ok'},prebuiltImage:true,command:''});
+    });
+    it('Compose 新服务只声明 express 模式时，预检、预览与正式写入统一选择它且不修改输入',async () => {
+      const b=seed();
+      const {parseCdsCompose}=await import('../../src/services/compose-parser.js');
+      const parsed=parseCdsCompose([
+        'x-cds-deploy-modes:', '  worker:', '    express:', '      prebuilt: true',
+        '      image: "ghcr.io/inernoro/prd_agent/prdagent-worker:sha-${CDS_COMMIT_SHA}"',
+        'services:', '  worker:', '    image: node:20', '    ports: ["3000"]', '    volumes: [".:/repo"]', '    command: pnpm build',
+      ].join('\n'))!;
+      expect(parsed.buildProfiles).toHaveLength(1);
+      const incoming: import('../../src/types.js').BuildProfile={...parsed.buildProfiles[0],id:'worker-prd-agent',projectId};
+      expect(incoming.activeDeployMode).toBeUndefined();
+      stateService.assertBuildProfileBatchStorageAllowed([incoming]);
+      expect(stateService.previewImportedProfilesForProject(projectId,[incoming]).find(p=>p.id===incoming.id)?.activeDeployMode).toBe('express');
+      stateService.addBuildProfile(incoming);
+      expect(incoming.activeDeployMode).toBeUndefined();
+      const saved=stateService.getBuildProfile(incoming.id)!;
+      expect(saved.activeDeployMode).toBe('express');
+      expect(resolveEffectiveProfile(saved,b)).toMatchObject({command:'',prebuiltImage:true,
+        dockerImage:'ghcr.io/inernoro/prd_agent/prdagent-worker:sha-'+sha});
+      expect(()=>stateService.updateBuildProfile(incoming.id,{activeDeployMode:''})).toThrow(/GitHub 极速版/);
+    });
+    it('旧回执必须属于同一服务并含固定摘要，停机不误报源码或正在运行', async () => {
+      const b = seed();
+      b.status = 'running';
+      b.services[id] = {profileId:id,hostPort:23123,containerName:'cds-test',status:'running',
+        deployedMode:'',deployedImage:repo+':sha-'+sha+digest};
+      const runtime = async () => {
+        const response = await request(server, 'GET', '/api/branches?project=prd-agent&fresh=1');
+        return (response.body as any).branches.find((item:any)=>item.id===b.id).deployRuntime;
+      };
+      expect(await runtime()).toMatchObject({githubExpressLocked:true,runningProfiles:1,kind:'release',pendingPublish:false});
+      expect(b.services[id].deployedMode).toBe('');
+      b.services[id].deployedImage = repo + '-other:sha-' + sha + digest;
+      expect((await runtime()).pendingPublish).toBe(true);
+      b.services[id].status = 'stopped';
+      expect(await runtime()).toMatchObject({runningProfiles:0,sourceProfiles:0,label:'未运行',pendingPublish:true});
+    });
+    it('历史部署及单服务不在宿主构建，阻断发生在申请构建槽和执行命令之前', async () => {
+      const b = seed();
+      const service = new ContainerService(mock,config,{getDockerNetwork:()=>undefined,
+        isGithubExpressLocked:pid=>pid===projectId},undefined,undefined,undefined,unitBindMountInspector);
+      const p = resolveEffectiveProfile(stateService.getBuildProfile(id)!,b);
+      const local = {...p,activeDeployMode:'static',prebuiltImage:false};
+      await expect(service.preflightDeploymentStorage(b,[local])).rejects.toThrow(/GitHub 极速版/);
+      await expect(service.preflightProfileStorage(b,{...p,dockerImage:'node:20'})).rejects.toThrow(/GitHub 极速版/);
+      b.profileOverrides = {[id]:{activeDeployMode:'static'}}; // 模拟上线前的持久化任务
+      const resp = await request(server,'POST','/api/branches/map-1/deploy',{});
+      expect(resp.status).toBe(409);
+      expect(resp.body).toMatchObject({error:'github_express_required'});
+    });
+  });
+
   describe('Agent 极速版门禁 agentPrebuiltOnly', () => {
     function seedGateProject(agentPrebuiltOnly: boolean): void {
       const now = new Date().toISOString();

@@ -175,7 +175,8 @@ export function OwnerConsoleRoute(): JSX.Element {
   return (
     <AppShell topbar={<TopBar left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '访问范围' }]} />} />}>
       <Workspace>
-        <section className="cds-surface-raised cds-hairline mt-6 space-y-4 rounded-lg p-6" role="alert">
+        <section className="cds-surface-raised cds-hairline mt-6 space-y-4 rounded-lg p-6" role="alert"
+          data-access-boundary={status ? 'system-admin' : 'session-unavailable'}>
           <h1 className="text-lg font-semibold">{status ? '此页面仅系统管理员可用' : '登录状态暂时无法确认'}</h1>
           <p className="text-sm text-muted-foreground">{status
             ? '项目设置、服务拓扑和系统运维由系统管理员管理。你仍可在获授权项目中操作分支、查看预览和部署历史。'
