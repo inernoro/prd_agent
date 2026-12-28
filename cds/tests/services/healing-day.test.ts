@@ -298,6 +298,42 @@ describe('24 小时只读归集', () => {
     expect((await read(now + 23 * hour)).outcomes.size).toBe(0);
   });
 
+  it('重启后只按核验时间统计当天恢复，窗口外的原故障不新增观察或诊断', async () => {
+    const at = now - 24.5 * hour;
+    const verified = now - hour;
+    const recovered = job(7, at, verified);
+    const read = healingDayReader(state([], [recovered]), tasks, null, now);
+    const snapshot = await read(now);
+    expect(snapshot.observations).toHaveLength(0);
+    expect(projectDay([], snapshot, now).issues).toHaveLength(0);
+    const service = open();
+    const id = service.capture(jobSignal(job(7, at), at))!;
+    await service.flush();
+    const original = await service.detail(id);
+    service.start(read);
+    const { issues } = await service.live();
+    const day = liveWindow(issues, now, 1440, 0);
+    expect(day.total).toBe(0);
+    expect(dayReport(issues, day).verified).toHaveLength(1);
+    expect(await service.detail(id, true)).toMatchObject({ count: 1, verifiedAt: verified });
+    expect(await service.detail(id)).toEqual(original);
+    expect((await read(now + 23 * hour)).outcomes.size).toBe(0);
+  });
+
+  it('原部署已离开当天账本时仍按项目和分支匹配后续成功，不生成过去的异常', async () => {
+    const service = open();
+    const old = deployment(25);
+    service.capture(deploymentSignal(old, now - 25 * hour));
+    service.capture(deploymentSignal(deployment(26, 'a', memory, now - 26 * hour, 'other'), now - 26 * hour));
+    await service.flush();
+    service.start(healingDayReader(state([deployment(1, 'a', '')]), tasks, null, now));
+    const { issues } = await service.live();
+    const day = liveWindow(issues, now, 1440, 0);
+    expect(day.total).toBe(0);
+    expect(dayReport(issues, day).followed.map(row => row.projectId)).toEqual(['one']);
+    expect(dayReport(issues, day).verified).toHaveLength(0);
+  });
+
   it('无需打开页面，历史读取失败会进入常设探针，恢复后保留故障时间', async () => {
     vi.useFakeTimers();
     let clock = now;
