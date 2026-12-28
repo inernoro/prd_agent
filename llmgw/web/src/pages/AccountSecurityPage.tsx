@@ -132,7 +132,8 @@ export function AccountSecurityPage() {
         }
       />
       <PageBody>
-        <div style={{ display: 'grid', gap: GAP.section, maxWidth: 720 }}>
+        {/* 设置类页面统一：卡片贴边全宽，字段列宽交给 FormGrid（与服务网关设置同一形态）。 */}
+        <div style={{ display: 'grid', gap: GAP.section }}>
           <Card style={CARD_BODY}>
             <div style={{ ...SECTION_TITLE, display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
               <UserRound size={15} />登录凭据

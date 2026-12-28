@@ -39,6 +39,15 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
+it('拿这条涌现把整个要点放进输入框，保留摘要边界后的姓名和要求', async () => {
+  await show();
+  const point = '方'.repeat(199) + '𠮷田，验收由产品负责人确认';
+  const message = { id: 'm', role: 'assistant' as const, text: point + '。下一条。', refs: [], createdAt: new Date().toISOString() };
+  await act(async () => useWorkbench.setState(s => ({ view: 'discussion', session: { ...s.session, id: 't', messages: [message] } })));
+  await act(async () => home().querySelector<HTMLButtonElement>('[data-testid=take-point]')!.click());
+  expect(home().querySelector<HTMLTextAreaElement>('[data-testid=question]')!.value).toBe(point);
+});
+
 it('没有 WebGL：有静态图，不建画布，开始涌现照样能点', async () => {
   scene.webgl = false;
   await show();

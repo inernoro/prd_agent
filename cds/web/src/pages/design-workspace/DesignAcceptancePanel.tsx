@@ -13,6 +13,7 @@ import { AcceptanceScreens, AcceptanceTrace, EvidenceCauses, HistoricalAcceptanc
   ObjectiveMethodTable, acceptanceImpact, groupEvidence, type OpenAcceptance, type RuleStatus } from './DesignAcceptanceObjective';
 import { needTrace } from './DesignNeed';
 import { DesignVisualAcceptance } from './DesignVisualAcceptance';
+import { DesignSourceFidelityPanel } from './DesignSourceFidelityPanel';
 import { DesignQuestionActions, DesignQuestionView } from './DesignQuestionView';
 import { matchesDesignTask, designActiveQuestionWays, designQuestionPlanEnabled, designQuestionWays, lockedDesignQuestions, type DesignQuestionWay } from '../../../../src/shared/design-questions';
 import { designHandoffQuestionExpectation, type DesignHandoffStep } from '../../../../src/shared/design-handoff';
@@ -539,7 +540,11 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
       ? (task?.ways ?? availableWays).find(way => way.id === requestedCheck) : undefined;
     const waiting = task?.cases.filter(item => (!task.results[item.caseId] || task.results[item.caseId].status === 'not-run')
       && (item.programCase || item.wayId === 'mece' || item.screenId && ['smoke', 'compare', 'visual'].includes(item.wayId ?? ''))) ?? [];
-    return <><DesignQuestionView entry={entry} version={version} run={run} active={requestedCheck} busy={busy}
+    return <>
+      {(version.sourceAnchor || version.fidelityReport || requirement?.sourceAnchor) && (
+        <DesignSourceFidelityPanel entry={entry} version={version} requirement={requirement} />
+      )}
+      <DesignQuestionView entry={entry} version={version} run={run} active={requestedCheck} busy={busy}
       readNotice={readNotice} lockedQuestions={task && run ? lockedDesignQuestions(task, entry, version, run) : undefined}
       availableWays={availableWays} lockedWays={task?.ways} round={task}
       startAllowed={canWrite && isBaseline && (targetInstalled ? Boolean(run || startCommit) : Number(pr) > 0)} changeMethod={go}
@@ -617,6 +622,11 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
         method={activeMethod} data={allMethods} version={version} run={run} entry={entry} busy={busy} writable={Boolean(methodData) && evidenceWritable}
         onRule={setSelected} onDebt={itemId => { if (run) void send('acceptance.debt', { runId: run.id, itemId }); }}
         savedCompare={comparisonSkipped ? undefined : () => go('compare')} />}
+      {showOverview && (version.sourceAnchor || version.fidelityReport || requirement?.sourceAnchor) && (
+        <li data-item="source-fidelity">
+          <DesignSourceFidelityPanel entry={entry} version={version} requirement={requirement} />
+        </li>
+      )}
       {showOverview && <li data-item="verdict"><h4><b>1</b>结论{structuredOverview && causes.length > 0 && <small>还不能签收的原因和处理入口</small>}</h4>
         {structuredOverview ? <div className="dw-ac-hero"><strong>{run?.signed ? '已签收' : signable ? '可以签收' : '暂不能签收'}</strong>
           {goalRows.length > 0 && <span>目标达成 {goalRows.filter(goal => goal.state === 'passed').length}/{goalRows.length}</span>}

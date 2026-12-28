@@ -166,7 +166,7 @@ function AnswerPoints({ session, text, refs }: { session: Session; text: string;
   const used = new Set(points.flatMap(p => p.refs)).size;
   const canLaunch = session.canEdit && runningOf(session)?.kind !== 'discuss';
   /* 拿这条涌现：填进下面的输入框，用户再看一眼，点「用这句开始涌现」 */
-  const take = (text: string) => { patch({ draft: clip(text, 200) }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-testid=question]')?.focus()); };
+  const take = (text: string) => { patch({ draft: text }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-testid=question]')?.focus()); };
   return <>
     <ol className="emw-points" data-testid="answer-points">{points.map((p, i) => {
       const shown = p.refs.map(n => ({ n, ref: refs[n - 1] })).filter(x => x.ref), at = shown.find(x => open === `${i}-${x.n}`);

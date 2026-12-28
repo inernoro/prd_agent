@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { createQuickCreationRun, getQuickCreationNarration, sampleQuickCreationNarration } from '@/services/real/quickCreation';
+import { NarrationSettings } from './NarrationSettings';
 import { quickVideoJobLabel, QuickVideoLauncher } from './QuickVideoLauncher';
 
 it('网页托管和知识库的已暂停任务不显示预计完成时间', () => {
@@ -168,6 +169,115 @@ it('网页是从涌现做出来的，去带着交代的那一页；别的网页�
     expect(body).not.toHaveProperty('emergenceWorkId');
     await act(async () => root.render(<QuickVideoLauncher key="made" source={{ kind: 'site', id: 'made' }} onClose={vi.fn()} onStarted={vi.fn()} onEmergence={open} />));
     expect(open).toHaveBeenCalledWith(expect.stringContaining('emergenceWork=film'));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('新版小何默认自动把握语气，试听当前稿件并在改稿后隐藏旧音频', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const value = { profileId: 'three', profileRevision: 1, voiceId: 'voice', speed: 1 };
+  const options = { ...value, defaultVoiceId: 'voice', minSpeed: 0.5, maxSpeed: 2, autoTone: true, previewTextLimit: 3,
+    voices: [{ id: 'voice', name: '小何3.0', styles: [{ id: 'guide', name: '清晰带练' }] }] };
+  const render = (text: string) => act(async () => root.render(
+    <NarrationSettings options={options} value={value} onChange={vi.fn()} previewText={text} />));
+  try {
+    await render(' 你好𠮷！');
+    expect(host.querySelector('details')?.open).toBe(false);
+    expect(host.querySelector('summary')?.textContent).toContain('自动把握语气');
+    expect(host.textContent).toContain('试听前 3 字');
+    await act(async () => host.querySelector('button')!.click());
+    expect(sampleQuickCreationNarration).toHaveBeenLastCalledWith({ ...value, previewText: '你好𠮷' });
+    expect(host.querySelector('a')?.download).toBe('小何3.0-试听.mp3');
+    await render('别的稿子');
+    expect(host.querySelector('audio')).toBeNull();
+    expect(host.querySelector('a')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('新版小何显示标签，试听与提交沿用同一读法，跨版本不携带旧标签', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const make = (id: string, name: string, style: { id: string; name: string; once?: boolean; lowLatency?: boolean }) => ({
+    profileId: id, profileRevision: 8, profileName: name, defaultVoiceId: id, minSpeed: 0.5, maxSpeed: 2,
+    voices: [{ id, name, description: name + '的读法', tags: [style.name], styles: [style] }],
+  });
+  const two = make('v2', '小何2.0', { id: 'guide', name: '清晰带练' });
+  const three = make('v3', '小何3.0', { id: 'chuckles', name: '轻笑', once: true });
+  three.voices[0].styles.push({ id: 'curious', name: '好奇', lowLatency: true });
+  vi.mocked(getQuickCreationNarration).mockResolvedValueOnce({ success: true, error: null,
+    data: { options: { ...two, profiles: [two, three] } } });
+  const select = async (node: HTMLSelectElement, value: string) => {
+    await act(async () => { node.value = value; node.dispatchEvent(new Event('change', { bubbles: true })); });
+  };
+  try {
+    await act(async () => root.render(<QuickVideoLauncher source={{ kind: 'site', id: 'test' }} onClose={vi.fn()} onStarted={vi.fn()} />));
+    const voice = document.querySelector<HTMLSelectElement>('[data-qc="narration-settings"] select')!;
+    const styles = () => document.querySelector<HTMLSelectElement>('[aria-label="配音读法"]')!;
+    expect(document.body.textContent).toContain('#清晰带练');
+    await select(styles(), 'guide');
+    await select(voice, JSON.stringify(['v3', 'v3']));
+    expect(styles().value).toBe('');
+    expect(document.body.textContent).toContain('小何3.0的读法');
+    await select(styles(), 'curious');
+    expect(document.body.textContent).toContain('这项读法使用低延迟模式');
+    await select(styles(), 'chuckles');
+    expect(document.body.textContent).not.toContain('这项读法使用低延迟模式');
+    expect(document.body.textContent).toContain('只在开头加入一次轻笑');
+    const click = (text: string) => act(async () => { [...document.querySelectorAll('button')].find(b => b.textContent === text)!.click(); });
+    const choice = { profileId: 'v3', profileRevision: 8, voiceId: 'v3', speed: 1, styleId: 'chuckles' };
+    await click('试听');
+    expect(sampleQuickCreationNarration).toHaveBeenLastCalledWith(choice);
+    await click('开始生成');
+    expect(createQuickCreationRun).toHaveBeenLastCalledWith(expect.objectContaining({ narration: choice }), undefined, expect.any(String));
+    await select(voice, JSON.stringify(['v2', 'v2']));
+    expect(styles().value).toBe('');
+    expect(document.querySelector('audio[aria-label="配音试听"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('无合成线路时仍可比对小何两个版本，样音无需请求合成，也不能带入成片', async () => {
+  vi.clearAllMocks();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.mocked(getQuickCreationNarration).mockResolvedValueOnce({ success: true, error: null, data: { options: null } });
+  vi.mocked(createQuickCreationRun).mockResolvedValueOnce({ success: false, data: null, error: { code: 'TEST', message: '停止' } });
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<QuickVideoLauncher source={{ kind: 'site', id: 'test' }} onClose={vi.fn()} onStarted={vi.fn()} />));
+    const group = document.querySelector('[data-qc="xiaohe-samples"]')!;
+    expect(group.textContent).toContain('当前仅可试听样音');
+    expect(group.querySelector('audio')).toBeNull();
+    expect(document.querySelector('[data-qc="narration-settings"]')).toBeNull();
+    const tracks = group.querySelectorAll<HTMLButtonElement>('button[aria-pressed]');
+    expect(tracks).toHaveLength(4);
+    for (const button of tracks) {
+      await act(async () => button.click());
+      expect(group.querySelectorAll('audio')).toHaveLength(1);
+      expect(group.querySelector('audio')!.getAttribute('src')).toMatch(/^\/quick-creation\/voice\/xiaohe[23]-[a-z]+\.mp3$/);
+    }
+    await act(async () => { group.querySelector('audio')!.dispatchEvent(new Event('error')); });
+    expect(group.textContent).toContain('样音暂时无法播放');
+    await act(async () => group.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
+    expect(group.querySelector('audio')).toBeNull();
+    expect(sampleQuickCreationNarration).not.toHaveBeenCalled();
+    await act(async () => [...document.querySelectorAll('button')].find(b => b.textContent === '开始生成')!.click());
+    expect(vi.mocked(createQuickCreationRun).mock.calls[0][0].narration).toBeUndefined();
   } finally {
     await act(async () => root.unmount());
     host.remove();

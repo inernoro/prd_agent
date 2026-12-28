@@ -21,7 +21,7 @@ function cachedCatalog(): InstanceCatalog | null {
   catch { return null; }
 }
 
-export function InstanceSwitcher({ embedded = false }: { embedded?: boolean }): JSX.Element {
+export function InstanceSwitcher({ embedded = false, compact = false }: { embedded?: boolean; compact?: boolean }): JSX.Element {
   const summaryRef = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
   const [catalog, setCatalog] = useState(cachedCatalog);
@@ -101,12 +101,12 @@ export function InstanceSwitcher({ embedded = false }: { embedded?: boolean }): 
           .catch(() => setIdentity(null)).finally(() => setIdentityLoading(false));
       }
     }}>
-      <summary ref={summaryRef} className={`flex cursor-pointer list-none items-center gap-1 rounded-md border border-border px-2 py-1.5 ${embedded ? 'ml-auto w-fit' : ''}`} aria-label="切换 CDS 实例">
+      <summary ref={summaryRef} title={compact ? `切换主备 CDS 实例 · ${current?.name || '当前实例'}` : undefined} className={compact ? 'cds-rail-item list-none cursor-pointer' : `flex cursor-pointer list-none items-center gap-1 rounded-md border border-border px-2 py-1.5 ${embedded ? 'ml-auto w-fit' : ''}`} aria-label="切换 CDS 实例">
         <Server className="h-4 w-4" aria-hidden />
-        <span className="max-w-24 truncate">{current?.name || 'CDS 实例'}</span>
-        {!embedded && <ChevronDown className="size-3.5" aria-hidden />}
+        {!compact && <span className="max-w-24 truncate">{current?.name || 'CDS 实例'}</span>}
+        {!embedded && !compact && <ChevronDown className="size-3.5" aria-hidden />}
       </summary>
-      {embedded || typeof document === 'undefined' ? panel : <AnchoredPopover open={open} anchorRef={summaryRef} widthRem={18} align="end" onDismiss={() => setOpen(false)} className="z-[300]" aria-label="主备 CDS 入口">{panel}</AnchoredPopover>}
+      {embedded || typeof document === 'undefined' ? panel : <AnchoredPopover open={open} anchorRef={summaryRef} widthRem={18} align={compact ? 'start' : 'end'} onDismiss={() => setOpen(false)} className="z-[300]" aria-label="主备 CDS 入口">{panel}</AnchoredPopover>}
     </details>
   );
 }

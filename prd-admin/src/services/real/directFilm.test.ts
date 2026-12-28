@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ok, fail } from '@/types/api';
 import { ApiDownloadError, apiDownload, apiRequest } from './apiClient';
 import { filmAddress, FilmDeliveryError, readDirectFilm, readHostedFilm, type FilmGrant } from './directFilm';
-import { downloadCloudFilmExport, readCloudFilmFile, readQuickCreationExport } from './quickCreation';
+import { downloadCloudFilmExport, readCloudFilmFile, readQuickCreationExport, readQuickCreationPlayer } from './quickCreation';
 
 vi.mock('./apiClient', () => ({ ApiDownloadError: class extends Error {}, apiDownload: vi.fn(), apiRequest: vi.fn(), resolveApiUrl: vi.fn() }));
 vi.mock('@/lib/useSseStream', () => ({ connectSse: vi.fn() }));
@@ -99,7 +99,7 @@ describe('影片只用短时 COS 地址分发', () => {
     expect(share).toHaveBeenCalledTimes(2);
   });
 
-  it('最后一次准备轮询拿到的签名仍可用，若已过期还能续签一次', async () => {
+  it('快速创作准备一分钟时拿到的签名仍可用，若已过期还能续签一次', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
       const fetchPart = vi.fn(serve).mockResolvedValueOnce({ ...await serve(scenesUrl), ok: false, status: 403 });
@@ -111,6 +111,45 @@ describe('影片只用短时 COS 地址分发', () => {
       expect((await result).bundle.aac).toBe('YWI=');
       expect(renew).toHaveBeenCalledTimes(41);
     } finally { vi.useRealTimers(); }
+  });
+
+  it('快速创作在后台准备满三分钟时取得素材，保留最后一次就绪结果', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      vi.stubGlobal('fetch', vi.fn(serve));
+      const start = Date.now();
+      const renew = vi.fn(async (): Promise<FilmGrant> =>
+        Date.now() - start >= 180_000 ? grant : { state: 'preparing' });
+      const result = readDirectFilm({ state: 'preparing' }, renew);
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect((await result).bundle.aac).toBe('YWI=');
+      expect(renew).toHaveBeenCalledTimes(64);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('获取播放资料也有独立超时，底层请求未响应取消也能退出并重试', async () => {
+    vi.useFakeTimers();
+    try {
+      const parent = new AbortController();
+      vi.mocked(apiDownload).mockImplementationOnce(() => new Promise<never>(() => {}));
+      const result = expect(readQuickCreationExport('run', 'mp4', parent.signal)).rejects.toThrow('请求影片超时');
+      await vi.advanceTimersByTimeAsync(65_000);
+      await result;
+      expect(vi.mocked(apiDownload).mock.calls[0][4]?.aborted).toBe(true);
+      expect(parent.signal.aborted).toBe(false);
+      vi.mocked(apiDownload).mockResolvedValueOnce({
+        fileName: '', contentType: 'text/html', blob: { text: async () => '<p>预览</p>' } as Blob,
+      });
+      expect(await readQuickCreationPlayer('run', parent.signal)).toBe('<p>预览</p>');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('预览和导出读取失败时提供重试提示，不暴露原始网络错误', async () => {
+    vi.mocked(apiDownload).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(readQuickCreationPlayer('run')).rejects.toThrow('请检查网络后重试');
+    await expect(readQuickCreationExport('run', 'mp4', new AbortController().signal)).rejects.toThrow('请检查网络后重试');
   });
 
   it('托管影片持续准备超过 65 秒后自行就绪，COS 读取仍有完整时间', async () => {
@@ -254,7 +293,7 @@ describe('影片只用短时 COS 地址分发', () => {
     const { signal } = new AbortController();
     const result = await readQuickCreationExport('run', 'webm', signal);
     expect(apiDownload).toHaveBeenCalledTimes(1);
-    expect(apiDownload).toHaveBeenCalledWith(expect.stringContaining('filmAudio=opus'), expect.any(String), false, false, signal);
+    expect(apiDownload).toHaveBeenCalledWith(expect.stringContaining('filmAudio=opus'), expect.any(String), false, false, expect.any(AbortSignal));
     expect(result.bundle).toMatchObject({ opus: 'YWI=', aac: '' });
     expect(result.html).not.toContain('</script>$');
   });

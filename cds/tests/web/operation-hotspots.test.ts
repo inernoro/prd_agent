@@ -41,4 +41,10 @@ it('展示独立的数据库读数，旧主控没有样本时不把未知显示�
     expect(html).toContain(word);
   }
   expect(render({data,local,hasProject:false})).not.toContain('MongoDB 批量读取');
+  expect(html).not.toContain('恢复等待');
+  const measured = { ...dbFrame, rows: [{ ...dbFrame.rows[0], streamYields: 9, streamYieldMs: 213 }] };
+  const current = render({data:{...data, database:{...database, current:measured}}, local, hasProject:false});
+  expect(current).toContain('让出主线程 9 次');
+  expect(current).toContain('恢复等待 213 ms');
+  expect(current).toContain('已计入累计耗时');
 });

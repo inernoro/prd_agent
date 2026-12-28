@@ -4,7 +4,9 @@ import { buildPreviewWidgetTag, previewLoginDocument } from '../../src/services/
 import http, { type IncomingMessage } from 'node:http';
 import { EventEmitter } from 'node:events';
 import { AuthService } from '../../src/services/auth-service.js';
-import { MemoryAuthStore } from '../../src/infra/auth-store/memory-store.js';
+import { MemoryAuthStore, DEFAULT_SESSION_TTL_MS } from '../../src/infra/auth-store/memory-store.js';
+import { OIDC_SESSION_SECONDS } from '../../src/infra/auth-store/oidc-store.js';
+import { OIDC_SESSION_MS } from '../../src/routes/hosted-sso.js';
 import { HostedSso, hostedProjectDeploymentEnv, isCommonSite, isApplicationPath, previewLoginHint, siteReturnPath, type HostedSsoConfig } from '../../src/services/hosted-sso.js';
 import type { BranchEntry } from '../../src/types.js';
 import type { RouteRecord } from '../../src/forwarder/types.js';
@@ -285,5 +287,72 @@ describe('CDS hosted SSO', () => {
     const browser = (await sso.browser(undefined))!;
     expect(await sso.rememberCurrent(browser.accounts, 'cds_gh_session=' + session.token)).toBeUndefined();
     expect(await sso.rememberCurrent(browser.accounts, '__Host-cds_gh_session=' + session.token)).toBe(user.id);
+  });
+
+  it('uses a 30-day OIDC session window and slides the CDS session only on active authorization', async () => {
+    expect(OIDC_SESSION_SECONDS).toBe(30 * 24 * 60 * 60);
+    expect(OIDC_SESSION_MS).toBe(30 * 24 * 60 * 60 * 1000);
+    const store = new MemoryAuthStore();
+    const auth = new AuthService({ store, github: null, config: { sessionTtlMs: DEFAULT_SESSION_TTL_MS } });
+    const user = await auth.createLocalUser({ username: 'sliding-preview-user', password: 'isolated-test-password' });
+    const started = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000);
+    const session = await store.createSession({ userId: user.id, ttlMs: DEFAULT_SESSION_TTL_MS, userAgent: null, ipAddress: null }, started);
+    const initialExpiry = Date.parse(session.expiresAt);
+    const branch = { id: 'map', projectId: 'map', branch: 'main',
+      hostedSso: { origin: origin.origin, revision: 'rev-1', deniedUserIds: [], application } };
+    const routes = [{ _id: 'route-map', host: origin.host, branchId: branch.id, upstreamPort: 9000, weight: 100 }];
+    const state = {
+      getBranch: (id: string) => id === branch.id ? branch : undefined,
+      getProject: (id: string) => ({ id, kind: 'git' }),
+      getProjectGrants: () => [{ principalId: 'human:' + user.id, projectId: branch.projectId }],
+      getHumanAccessRecoveries: () => ({}),
+      getPrincipal: () => undefined,
+    } as unknown as StateService;
+    const sso = new HostedSso(authority, state, auth, () => routes);
+    const site = sso.site(branch.id)!;
+
+    // 登录页被动探测与后台 UserInfo 校验（默认 renew: false）不得延长即将到期的会话，避免浏览器 Cookie 错过刷新时机
+    expect(await sso.panelSession(site, session.token, () => false)).toEqual({ ready: true });
+    expect((await sso.authorized(site, session.token))?.renewed).toBe(false);
+    expect(Date.parse((await store.findSessionByToken(session.token))!.expiresAt)).toBe(initialExpiry);
+
+    // 被站点拒绝的账号即使传入 renew: true 也不得提前延长底层 CDS 会话，避免无 Set-Cookie 响应吞掉刷新窗口
+    branch.hostedSso.deniedUserIds = [user.id];
+    const deniedSite = sso.site(branch.id)!;
+    expect(await sso.authorized(deniedSite, session.token, { renew: true })).toBeNull();
+    expect(Date.parse((await store.findSessionByToken(session.token))!.expiresAt)).toBe(initialExpiry);
+    branch.hostedSso.deniedUserIds = [];
+
+    // 浏览器交互授权（renew: true）应滑动底层 CDS 会话并返回 renewed: true 以便路由层同步下发 Set-Cookie
+    const renewed = await sso.authorized(site, session.token, { renew: true });
+    expect(renewed?.user.id).toBe(user.id);
+    expect(renewed?.renewed).toBe(true);
+    expect(Date.parse((await store.findSessionByToken(session.token))!.expiresAt)).toBeGreaterThan(initialExpiry + 4 * 24 * 60 * 60 * 1000);
+
+    // 持久化的 Browser 账号映射在剩余寿命低于一半时自动滑动续期并重发 __Host-cds-sso-browser Cookie
+    const rows = new Map<string, Record<string, unknown>>();
+    const persistence = {
+      findOne: async (q: { _id: string; expiresAt: { $gt: Date } }) => {
+        const doc = rows.get(q._id);
+        return doc && (doc.expiresAt as Date) > q.expiresAt.$gt ? doc : null;
+      },
+      insertOne: async (doc: Record<string, unknown>) => { rows.set(doc._id as string, doc); },
+      updateOne: async (q: { _id: string }, u: { $set: Record<string, unknown> }) => {
+        const doc = rows.get(q._id);
+        if (doc) Object.assign(doc, u.$set);
+      },
+      deleteMany: async () => ({ deletedCount: 0 }),
+    } as unknown as ConstructorParameters<typeof HostedSso>[4];
+    const persistentSso = new HostedSso(authority, state, auth, () => routes, persistence);
+    const created = (await persistentSso.browser(undefined))!;
+    expect(created.newCookie).toContain('__Host-cds-sso-browser=');
+    const cookieHeader = created.newCookie!.split(';', 1)[0];
+    expect((await persistentSso.browser(cookieHeader))?.newCookie).toBeUndefined();
+    const storedDoc = rows.get(created.accounts.id!)!;
+    const nearExpiry = new Date(Date.now() + 5 * 24 * 3_600_000);
+    storedDoc.expiresAt = nearExpiry;
+    const slid = (await persistentSso.browser(cookieHeader))!;
+    expect(slid.newCookie).toContain('__Host-cds-sso-browser=');
+    expect((storedDoc.expiresAt as Date).getTime()).toBeGreaterThan(Date.now() + 25 * 24 * 3_600_000);
   });
 });

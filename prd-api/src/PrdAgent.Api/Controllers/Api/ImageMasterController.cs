@@ -95,10 +95,23 @@ public class ImageMasterController : ControllerBase
 
     private string GetAdminId() => this.GetRequiredUserId();
 
-    private async Task<bool> TryDeleteUnreferencedGeneratedImageAsync(
-        string? sha256,
-        CancellationToken ct)
-        => await _workspaceDeletion.TryDeleteUnreferencedGeneratedImageAsync(sha256, ct);
+    // 记录已删除，客户端断开后也要分别检查原件与副本，避免其中一个回收失败影响另一个。
+    private async Task CleanupDeletedAssetFilesAsync(ImageAsset asset)
+    {
+        var shas = new[] { asset.Sha256, asset.CanvasPreviewSha256 };
+        foreach (var sha in shas.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (await _workspaceDeletion.TryDeleteUnreferencedGeneratedImageAsync(sha, CancellationToken.None))
+                    _logger.LogInformation("ImageMaster deleted asset file. assetId={AssetId} sha={Sha}", asset.Id, sha);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "ImageMaster delete asset file failed: assetId={AssetId} sha={Sha}", asset.Id, sha);
+            }
+        }
+    }
 
     private async Task<ImageMasterWorkspace?> GetWorkspaceIfAllowedAsync(string workspaceId, string adminId, CancellationToken ct)
     {
@@ -245,7 +258,7 @@ public class ImageMasterController : ControllerBase
             {
                 if (coverMap.TryGetValue(cid, out var a))
                 {
-                    coverAssets.Add(new { id = a.Id, url = a.Url, width = a.Width, height = a.Height });
+                    coverAssets.Add(new { id = a.Id, url = a.CanvasPreviewUrl ?? a.Url, width = a.Width, height = a.Height });
                 }
             }
 
@@ -1298,8 +1311,20 @@ public class ImageMasterController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { reconciled = Array.Empty<object>(), updated = false, conflict = true }));
     }
 
+    private const int MaxWorkspaceFileBytes = 15 * 1024 * 1024;
+
+    // 本地文件单独走 multipart，避免在浏览器、请求体、服务端同时构造整张图的 Base64。
+    [HttpPost("workspaces/{id}/assets/file")]
+    [RequestSizeLimit(MaxWorkspaceFileBytes + 64 * 1024)]
+    public Task<IActionResult> UploadWorkspaceFile(string id, IFormFile file, [FromForm] string? prompt,
+        [FromForm] int? width, [FromForm] int? height, CancellationToken ct)
+        => SaveWorkspaceAssetAsync(id, new UploadAssetRequest { Prompt = prompt, Width = width, Height = height }, file, ct);
+
     [HttpPost("workspaces/{id}/assets")]
-    public async Task<IActionResult> UploadWorkspaceAsset(string id, [FromBody] UploadAssetRequest request, CancellationToken ct)
+    public Task<IActionResult> UploadWorkspaceAsset(string id, [FromBody] UploadAssetRequest request, CancellationToken ct)
+        => SaveWorkspaceAssetAsync(id, request, null, ct);
+
+    private async Task<IActionResult> SaveWorkspaceAssetAsync(string id, UploadAssetRequest request, IFormFile? file, CancellationToken ct)
     {
         var adminId = GetAdminId();
         var wid = (id ?? string.Empty).Trim();
@@ -1317,10 +1342,20 @@ public class ImageMasterController : ControllerBase
             if (cached != null) return Ok(ApiResponse<object>.Ok(cached));
         }
 
-        // 复用原 UploadAsset 逻辑
         byte[] bytes;
         string mime;
-        if (!string.IsNullOrWhiteSpace(request?.SourceUrl))
+        if (file != null)
+        {
+            if (file.Length == 0)
+                return BadRequest(ApiResponse<object>.Fail(ErrorCodes.CONTENT_EMPTY, "图片为空，请重新选择"));
+            if (file.Length > MaxWorkspaceFileBytes)
+                return StatusCode(StatusCodes.Status413PayloadTooLarge, ApiResponse<object>.Fail(ErrorCodes.DOCUMENT_TOO_LARGE, "原图超过 15 MB，请裁剪后再上传"));
+            mime = file.ContentType.Split(';')[0].Trim().ToLowerInvariant();
+            bytes = new byte[(int)file.Length];
+            await using var stream = file.OpenReadStream();
+            await stream.ReadExactlyAsync(bytes, ct);
+        }
+        else if (!string.IsNullOrWhiteSpace(request?.SourceUrl))
         {
             var src = request!.SourceUrl!.Trim();
             if (!TryValidateExternalImageUrl(src, out var uri))
@@ -1342,7 +1377,7 @@ public class ImageMasterController : ControllerBase
             }
         }
 
-        if (bytes.LongLength > 15 * 1024 * 1024)
+        if (bytes.LongLength > MaxWorkspaceFileBytes)
         {
             return StatusCode(StatusCodes.Status413PayloadTooLarge, ApiResponse<object>.Fail(ErrorCodes.DOCUMENT_TOO_LARGE, "图片过大（上限 15MB）"));
         }
@@ -1369,8 +1404,37 @@ public class ImageMasterController : ControllerBase
         };
         if (asset.Prompt != null && asset.Prompt.Length > 300) asset.Prompt = asset.Prompt[..300].Trim();
         asset.OriginalMarkerText = PrdAgent.Core.Services.LiteraryMcpWorkflow.ClampOriginalMarkerText(asset.OriginalMarkerText);
-        if (request?.Width is > 0 and < 20000) asset.Width = request.Width!.Value;
-        if (request?.Height is > 0 and < 20000) asset.Height = request.Height!.Value;
+        if (file == null)
+        {
+            if (request?.Width is > 0 and < 20000) asset.Width = request.Width.Value;
+            if (request?.Height is > 0 and < 20000) asset.Height = request.Height.Value;
+        }
+        else
+        {
+            // 读不到文件头或不生成副本的格式沿用前端校验过的尺寸，长截图按总像素判断。
+            if (request?.Width is > 0 && request.Height is > 0 &&
+                (long)request.Width.Value * request.Height.Value <= CanvasPreview.MaxPixels)
+            {
+                asset.Width = request.Width.Value;
+                asset.Height = request.Height.Value;
+            }
+            try
+            {
+                var preview = await CanvasPreview.PrepareAsync(asset, bytes, ct);
+                if (preview != null)
+                {
+                    var copy = await _assetStorage.SaveAsync(preview.Bytes, preview.Mime, ct,
+                        domain: AppDomainPaths.DomainVisualAgent, type: AppDomainPaths.TypeImg);
+                    asset.CanvasPreviewUrl = copy.Url;
+                    asset.CanvasPreviewSha256 = copy.Sha256;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // 副本缺失仍可用原件，不要把成功的原图上传标成失败。
+                _logger.LogWarning(ex, "画板预览生成失败，使用原图 {AssetId}", asset.Id);
+            }
+        }
 
         // 文章配图：同一位置重新上传不再删除旧图（用户要能在「历史配图」里找回）。
         // 新图盖上当前版本号，「当前挂哪张」由指针 + 版本判定，导出/投稿不会再被旧图打乱顺序。
@@ -1963,15 +2027,7 @@ public class ImageMasterController : ControllerBase
 
         await _db.ImageAssets.DeleteOneAsync(x => x.Id == aid && x.WorkspaceId == wid, ct);
 
-        // 仅当 sha 不再被资产、上传记录或生图任务引用时才删除底层文件。
-        try
-        {
-            await TryDeleteUnreferencedGeneratedImageAsync(asset.Sha256, ct);
-        }
-        catch
-        {
-            // ignore
-        }
+        await CleanupDeletedAssetFilesAsync(asset);
 
         // 资产变化：更新 assetsHash/contentHash；同时保证封面引用不指向已删除资产（不做“刷新”，仅做一致性修复）
         var now = DateTime.UtcNow;
@@ -2241,25 +2297,8 @@ public class ImageMasterController : ControllerBase
 
         await _db.ImageAssets.DeleteOneAsync(x => x.Id == aid && x.OwnerUserId == adminId, ct);
 
-        // 仅当 sha 不再被任何持久化记录引用时才删除底层文件，避免误删共享内容。
-        try
-        {
-            if (await TryDeleteUnreferencedGeneratedImageAsync(asset.Sha256, ct))
-            {
-                _logger.LogInformation(
-                    "ImageMaster deleting physical asset. adminId={AdminId} assetId={AssetId} sha={Sha} url={Url} domain={Domain} type={Type}",
-                    adminId,
-                    asset.Id,
-                    asset.Sha256,
-                    asset.Url,
-                    AppDomainPaths.DomainVisualAgent,
-                    AppDomainPaths.TypeImg);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "ImageMaster delete asset file failed: sha={Sha}", asset.Sha256);
-        }
+        await CleanupDeletedAssetFilesAsync(asset);
+
         return Ok(ApiResponse<object>.Ok(new { deleted = true }));
     }
 

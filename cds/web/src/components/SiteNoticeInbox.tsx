@@ -201,14 +201,14 @@ export function SiteNoticeInbox({
   const [outbound, setOutbound] = useState<{ configured: boolean; reason?: string }>({ configured: true });
   const [open, setOpen] = useState(false);
   const [expandedNoticeIds, setExpandedNoticeIds] = useState<Set<string>>(() => new Set());
-  const panelPosition = useAnchoredPosition({ open, anchorRef: triggerRef, panelRef, widthRem: 28, align: 'end', maxHeightRem: 48 });
+  const panelPosition = useAnchoredPosition({ open, anchorRef: triggerRef, panelRef, widthRem: 28, align: 'start', maxHeightRem: 48 });
   const [sourceCounts, setSourceCounts] = useState({
     access: 0,
     commit: 0,
     import: 0,
     update: 0,
   });
-  const { lastNoticeEvent } = useCdsEvents();
+  const { lastNoticeEvent } = useCdsEvents(includeOperations);
   const noticeEventTs = lastNoticeEvent?.ts ?? null;
 
   const updateSourceCount = useCallback((source: keyof typeof sourceCounts, count: number): void => {
@@ -241,18 +241,19 @@ export function SiteNoticeInbox({
       setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
       // 与 pointerdown 同一套豁免：焦点在面板内 portal 出去的弹窗里时，这次 Esc 属于
       // 那个弹窗，不能顺手把底下的面板也关了、还把焦点抢回铃铛。
       if (!shouldDismissOnEscape({ target: event.target, activeElement: document.activeElement })) return;
+      event.preventDefault();
       setOpen(false);
       triggerRef.current?.focus();
     };
     document.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown);
     };
   }, [open]);
 
@@ -406,7 +407,7 @@ export function SiteNoticeInbox({
   };
 
   // 单独获准处理项目授权的用户不一定有系统设置权限，其浮动收件箱也必须挂载。
-  if (!host || (!includeOperations && !canReadAccessRequests && !operatorInbox && !unavailable.length && !informationCount)) return <></>;
+  if (!host) return <></>;
 
   return createPortal((
     <>

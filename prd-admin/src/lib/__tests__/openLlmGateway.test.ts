@@ -22,6 +22,28 @@ afterEach(() => {
 });
 
 describe('模型网关的统一入口', () => {
+  it('语音扩容保留创作页并在新页打开已授权的目标', async () => {
+    const tab = { opener: window, location: { href: 'about:blank', replace: vi.fn() }, close: vi.fn() };
+    window.open = vi.fn().mockReturnValue(tab);
+    await openLlmGateway('/logs?speechRate=1', { newTab: true });
+    expect(tab.opener).toBeNull();
+    expect(tab.location.replace).toHaveBeenCalledWith('https://preview.example.test/auth/map?returnTo=%2Flogs%3FspeechRate%3D1#code=' + code);
+    expect(tab.close).not.toHaveBeenCalled();
+    expect(state.assign).not.toHaveBeenCalled();
+  });
+
+  it('新页被拦截时不申请票据，授权失败时关闭空白页', async () => {
+    window.open = vi.fn().mockReturnValue(null);
+    await openLlmGateway('/logs?speechRate=1', { newTab: true });
+    expect(state.ticket).not.toHaveBeenCalled();
+    const tab = { opener: window, location: { href: 'about:blank', replace: vi.fn() }, close: vi.fn() };
+    window.open = vi.fn().mockReturnValue(tab);
+    state.ticket.mockResolvedValueOnce({ success: false });
+    await openLlmGateway('/logs?speechRate=1', { newTab: true });
+    expect(tab.close).toHaveBeenCalledTimes(1);
+    expect(state.assign).not.toHaveBeenCalled();
+  });
+
   it.each([undefined, '/requests?tab=usage', '/models'])('使用已发布入口并保留目标 %s', async route => {
     await openLlmGateway(route);
     const query = route ? '?returnTo=' + encodeURIComponent(route) : '';

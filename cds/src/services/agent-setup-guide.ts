@@ -1,14 +1,18 @@
 import { AGENT_SETUP_VERSION, CDS_SKILL_KEYS, buildAgentSetupUrl, getAgentSetupDesignAccess, getAgentSetupMinCliVersion, type AgentSetupSelection } from '../shared/agent-setup.js';
 import { getAgentCapabilitiesForMission, getAgentMissionDefinition } from '../shared/agent-mission-registry.js';
+import { SKILL_ORIGIN_GUIDANCE } from './cdscli-version.js';
 
 const quote = (value: string): string => `'${value.replace(/'/g, `'"'"'`)}'`;
 
 const upgradeExisting = [
-  '已接入的工作区由 Agent 代办升级。先核对原主机、项目、Git 来源和安装授权。明确只读或 CDSCLI_NO_AUTO_UPDATE=1 时只检查。已有 .cds/managed-skills/skills 时优先使用这份完整包，保留项目定制说明。',
-  '若旧清单只有版本、没有 files，先读同一接入链接的 setup.json。仅限已有项目、已有授权且 existingProjectTask 与目标相符。按下述同站规则校验归档和 skillUpdate.sha256，只取两个常规文件 cdscli.py 和 skill_update.py 放在同一临时目录。由 Agent 在项目根用这份 CLI 正常执行 project show <目标项目ID>，禁止传新凭据。成功后从 existingProjectTask.skillsRoot 自检。没有生成托管包时保留旧版并停止，不走首次安装或 connect。',
-  '已有 cds/cli/skill_update.py 时先运行 node <技能根>/cds/scripts/skill-fresh.mjs。旧版没有升级器或报告 stale_cli 时，即使达到最低版本也要对照同一 CDS 的 /api/agent/setup.json?target=system&skills=cds。',
-  '如 cliVersion 更高且 skillUpdate.protocol 为 cds-skill-update.v1、policy 为 reuse-existing，匿名下载同站 /api/skills/cds-pack/download 到临时目录，拒绝跳转，核对 skillUpdate.sha256。仅对已有 files 的旧清单取归档常规文件 skills/cds/cli/skill_update.py，在项目根运行 python3 -I -B <临时升级器> --bootstrap --host <绑定的CDS地址> --project <绑定的项目ID> --archive <已校验的归档>。',
-  '成功后重读所需技能，用原授权重新自检。失败保留旧版，不覆盖本地修改，不运行首次安装或重新接入。权限变化先征得用户同意。',
+  SKILL_ORIGIN_GUIDANCE,
+  '原项目使用 /cds 时，0.27.24 和 0.27.25 的项目或分支查询可返回 skillMaintenance。沿用原绑定，由 Agent 按同站 skillPreflight 自动检查一次，无需用户打开接入页。只读或关闭自动更新时跳过，禁止重复业务请求。',
+  '已接入的工作区由 Agent 代办升级。先核对原主机、项目、Git 来源和安装授权。明确只读或 CDSCLI_NO_AUTO_UPDATE=1 时只检查。保留项目定制说明，不改写 .agents 和 .claude，不修改 Git 索引。已有 .cds/managed-skills/skills 时优先用它作为技能根。',
+  '0.27.25 遗留改动由 0.27.27 起的托管升级器一次性核对原始备份、官方内容和 Git 状态。仅恢复可确认的自动写入，保留个人改动与暂存区。不要手动重置文件。',
+  '先读同一接入链接的 setup.json。仅在 cliVersion 更高、skillUpdate.protocol 为 cds-skill-update.v2 且 policy 为 reuse-existing 时，匿名下载同站 /api/skills/cds-pack/download 到临时目录，拒绝跳转，核对 skillUpdate.sha256。旧版升级器会原地写入，接入旧项目时不要调用它。',
+  '已有项目且 existingProjectTask 与原绑定相符时，仅取归档中的常规文件 skills/cds/cli/cdscli.py 和 skills/cds/cli/skill_update.py 放在同一临时目录。由 Agent 在项目根用这份 CLI 正常执行 project show <目标项目ID>，禁止传新凭据。五技能旧清单没有 files 和已托管的旧版本都走这条路径。成功后从 existingProjectTask.skillsRoot 自检。',
+  '没有项目任务且清单已有 files 时，从同站已校验的归档取常规文件 skills/cds/cli/skill_update.py，在项目根运行 python3 -I -B <临时升级器> --bootstrap --host <绑定的CDS地址> --project <绑定的项目ID> --archive <已校验的归档>。',
+  '后续使用托管包中的 node <技能根>/cds/scripts/skill-fresh.mjs，按返回的 skillDir 重读说明，用原授权自检。收到 stale_cli 或未生成托管包时保留旧版，不覆盖本地修改，不运行首次安装或重新接入。权限变化先征得用户同意。',
 ].join('');
 
 /** Connection guide only. Task instructions remain in the canonical installed SKILL.md files. */
@@ -88,7 +92,7 @@ export function buildAgentSetupGuide(origin: string, selection: AgentSetupSelect
       '部署只能用 profile list 返回的 prebuiltModes，通过 branch set-mode 写当前分支覆盖，不改项目默认、不在 CDS 宿主源码编译；无预构建模式时报告缺口。部署后核对 deployRuntime.prebuiltCoverage=all、pendingPublish=false，持续回报阶段并自行验证。',
       '涉及预览再加载 preview-url；地址只认 CDS API 的 previewUrl / previewUrls，验证所有公开入口并提供功能深链，不从分支名或 rootDomains 猜地址。',
       ...(target.kind !== 'system' ? [
-        '当用户要求设计一个 Demo、前端交互原型或探索多套页面方案时（即使未提「画板」），无需额外申请设计发布权限，直接加载 cds-design 并复用当前项目凭据创建个人自由画板（cdscli design board frameworks → template → validate --strict → create --empty → put-frame，或 MCP boards-mcp；默认个人可见不打扰团队主页），交付 /design?project=<项目>&board=BRD-XXXX 直达链接。',
+        '当用户要求设计一个 Demo、前端交互原型或探索多套页面方案时（即使未提「草稿」），无需额外申请设计发布权限，直接加载 cds-design 或 cds-demo 并复用当前项目凭据创建设计草稿（cdscli design draft frameworks → template → validate --strict → create --topic <主题代号> --empty → put-frame，或 MCP boards-mcp；权限随项目共享，同一对话或功能主题必须复用同一份草稿并通过新增「纸张」承载多轮迭代，严禁拆出多份重复草稿），交付 /design?project=<项目>&board=BRD-XXXX 直达链接。',
       ] : []),
       '最终报告写明目标、自检结果、实际行为证据和未验证项。自检只证明接入与当前只读访问，不证明已经部署、业务验收通过或获得所有写权限。',
     ]),

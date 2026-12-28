@@ -5,7 +5,7 @@ import { DatabaseApprovalError } from './operator-receipt.js';
 const officialServer = /^mcr\.microsoft\.com\/mssql\/server(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$/;
 const containerId = /^[a-f0-9]{64}$/;
 
-function validatedName(value: unknown): string {
+export function validatedName(value: unknown): string {
   if (typeof value !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(value)
       || /^(master|model|msdb|tempdb|mssqlsystemresource)$/i.test(value)) {
     throw new DatabaseApprovalError('sqlserver_create_only');
@@ -45,7 +45,7 @@ async function matchesRunningImage(shell: IShellExecutor, image: unknown, config
     && officialServer.test(ref) && (!digest || ref.endsWith('@' + digest)));
 }
 
-async function inspectTarget(shell: IShellExecutor, service: InfraService, instanceId: string): Promise<string> {
+export async function inspectSqlServerTarget(shell: IShellExecutor, service: InfraService, instanceId: string): Promise<string> {
   if (service.scope === 'system' || service.status !== 'running' || !officialServer.test(service.dockerImage)
       || service.containerPort !== 1433 || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(service.containerName || '')) {
     throw new DatabaseApprovalError('sqlserver_target_unavailable');
@@ -73,6 +73,25 @@ export SQLCMDPASSWORD="\${MSSQL_SA_PASSWORD:-\${SA_PASSWORD:-}}"
 unset SQLCMDINI
 `;
 
+// Internal only. The shell script must be a fixed server-side template.
+export async function sqlServerClient(shell: IShellExecutor, id: string, beforeStart: () => void,
+  script: string, timeout: number, failure: DatabaseApprovalError['code']) {
+  if (!containerId.test(id)) throw new DatabaseApprovalError('sqlserver_target_unavailable');
+  let result;
+  try {
+    beforeStart(); // Direct executors do not have a dispatch hook.
+    result = await shell.exec(`docker exec -i ${id} /bin/sh -s`, {
+      executionLane: 'operation', beforeStart, timeout, stdin: checkClient + script,
+    });
+  } catch (error) {
+    if (error instanceof DatabaseApprovalError) throw error;
+    throw new DatabaseApprovalError(failure);
+  }
+  if (result.exitCode === 21) throw new DatabaseApprovalError('sqlserver_client_unavailable');
+  if (result.exitCode === 22) throw new DatabaseApprovalError('sqlserver_auth_unavailable');
+  return result;
+}
+
 async function runClient(shell: IShellExecutor, id: string, beforeStart: () => void, create?: string): Promise<void> {
   if (!containerId.test(id)) throw new DatabaseApprovalError('sqlserver_target_unavailable');
   const database = create === undefined ? undefined : validatedName(create);
@@ -86,18 +105,7 @@ GO
 CDS_BATCH
 ` : 'echo CDS_CLIENT_READY\n';
   const failure = database ? 'sqlserver_execution_failed' : 'sqlserver_target_unavailable';
-  let result;
-  try {
-    beforeStart(); // Direct executors do not have a dispatch hook.
-    result = await shell.exec(`docker exec -i ${id} /bin/sh -s`, {
-      executionLane: 'operation', beforeStart, timeout: database ? 45_000 : 5000, stdin: checkClient + script,
-    });
-  } catch (error) {
-    if (error instanceof DatabaseApprovalError) throw error;
-    throw new DatabaseApprovalError(failure);
-  }
-  if (result.exitCode === 21) throw new DatabaseApprovalError('sqlserver_client_unavailable');
-  if (result.exitCode === 22) throw new DatabaseApprovalError('sqlserver_auth_unavailable');
+  const result = await sqlServerClient(shell, id, beforeStart, script, database ? 45_000 : 5000, failure);
   if (database && result.exitCode !== 0) {
     const output = result.stdout + '\n' + result.stderr;
     if (/\bMsg 1801,/.test(output)) throw new DatabaseApprovalError('sqlserver_database_exists');
@@ -127,7 +135,7 @@ export async function resolveSqlServerCreation(input: {
   }
   const password = environment.MSSQL_SA_PASSWORD || environment.SA_PASSWORD;
   if (!password?.trim()) throw new DatabaseApprovalError('sqlserver_auth_unavailable');
-  const id = await inspectTarget(shell, service, instanceId);
+  const id = await inspectSqlServerTarget(shell, service, instanceId);
   const identity = {
     version: 1, runtime: 'sqlserver', action: 'createDatabase', database, port: service.hostPort,
     projectId: service.projectId, branchId: args.branchId, resourceId: args.resourceId,

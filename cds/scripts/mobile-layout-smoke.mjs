@@ -290,7 +290,10 @@ async function checkTaskScheduleAction(browser, viewport) {
   if (OFFLINE) await installFixtures(context);
   const page = await context.newPage();
   await page.goto(`${baseUrl}/task-schedule`, { waitUntil: 'domcontentloaded', timeout: 45000 });
-  await page.waitForTimeout(1500);
+  // 慢加载时骨架既没有任务行，也不是空状态。离线数据始终有任务。
+  const rows = page.locator('[data-job-row]');
+  const empty = page.getByRole('heading', { name: '还没有定时任务' });
+  await (OFFLINE ? rows : rows.or(empty)).filter({ visible: true }).first().waitFor();
   const label = `task-schedule:${viewport.label}`;
 
   const view = (selector) => page.locator(selector).filter({ visible: true }).first();
@@ -299,7 +302,7 @@ async function checkTaskScheduleAction(browser, viewport) {
     return Boolean(box) && box.y >= 0 && box.y + box.height <= viewport.height;
   };
   const noOverflow = () => page.evaluate(() => document.body.scrollWidth <= window.innerWidth);
-  const hasJobs = await page.locator('[data-job-row]').count() > 0;
+  const hasJobs = await rows.count() > 0;
   if (hasJobs) {
     // 第一屏就是任务表：行、启停、执行都要在视野里，不用先滚动。
     const row = view('[data-job-row]');
@@ -319,7 +322,7 @@ async function checkTaskScheduleAction(browser, viewport) {
     await view('[data-job-row]').waitFor();
   } else {
     console.log(`${label}: 实例里没有定时任务，只验空状态与新建`);
-    assertOk(await page.getByRole('heading', { name: '还没有定时任务' }).isVisible(), `${label}: 没有任务时没有空状态`);
+    assertOk(await empty.isVisible(), `${label}: 没有任务时没有空状态`);
   }
 
   await page.getByRole('button', { name: '新建任务', exact: true }).filter({ visible: true }).first().click();
@@ -431,7 +434,9 @@ async function checkNativeDetailsVisibility(browser) {
     console.log(`MEASURE native-details-real-closed-menu ${JSON.stringify(hidden)}`);
     assertOk(hidden.every(entry => !entry.painted), '关闭的原生折叠入口不得绘制');
     assertOk(hidden.every(el => !el.painted), '关闭的原生菜单子项必须未绘制');
-    const instanceTrigger = page.getByLabel('切换 CDS 实例', { exact: true }).filter({ visible: true }).first();
+    await page.getByRole('button', { name: '打开导航菜单', exact: true }).tap();
+    const drawer = page.getByRole('navigation', { name: '主导航' });
+    const instanceTrigger = drawer.getByLabel('切换 CDS 实例', { exact: true });
     await instanceTrigger.waitFor();
     const instancePanel = page.getByLabel('主备 CDS 入口', { exact: true });
     assertOk(await instancePanel.count() === 0, '关闭的实例浮层必须未挂载');
@@ -443,6 +448,10 @@ async function checkNativeDetailsVisibility(browser) {
     await page.keyboard.press('Escape');
     await instancePanel.waitFor({ state: 'detached' });
     assertOk(await instanceTrigger.evaluate(el => document.activeElement === el), '关闭实例浮层后焦点返回触发器');
+    await drawer.getByRole('button', { name: '关闭导航', exact: true }).tap();
+    await drawer.waitFor({ state: 'hidden' });
+    // aria-hidden 先更新，等抽屉滑出视口再测底层页面的点击区域。
+    await page.waitForFunction(() => document.querySelector('.cds-mobile-drawer-panel')?.getBoundingClientRect().right <= 0);
     await checkLayout(page, 'native-details-real-closed-menu', '窄屏样例项目');
   } finally { await context.close(); }
 }
@@ -455,6 +464,7 @@ async function checkInstanceOutage(browser, mobile, pinned) {
     await installFixtures(context);
     await context.route('**/api/**', route => isEventStream(new URL(route.request().url()).pathname) ? route.abort('failed') : route.fallback());
     await page.goto(`${baseUrl}/project-list`);
+    if (mobile) await page.getByRole('button', { name: '打开导航菜单', exact: true }).tap();
     const inbox = page.getByRole('button', { name: /^信息中心/ });
     if (mobile) await inbox.tap(); else await inbox.click();
     const badge = page.getByRole('button', { name: /^无法确认是重启、网络还是服务退出/ });
@@ -467,6 +477,11 @@ async function checkInstanceOutage(browser, mobile, pinned) {
     const link = root.getByRole('link', { name: '合成备用实例 · 打开控制台' });
     await link.waitFor({ timeout: 5000 });
     const download = root.getByRole('button', { name: '下载备用入口' });
+    // 展开目录后，左下角的信息中心需等 ResizeObserver 按新高度重新定位。测量前不主动滚动。
+    await page.waitForFunction(() => {
+      const rect = document.querySelector('[data-testid="cds-information-center-panel"] button[aria-label="下载备用入口"]')?.getBoundingClientRect();
+      return rect && rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight;
+    }, null, { timeout: 5000 });
     for (const target of [link, download]) {
       const measured = await target.evaluate(el => {
         const r = el.getBoundingClientRect(); const x = r.left + r.width / 2; const y = r.top + r.height / 2;

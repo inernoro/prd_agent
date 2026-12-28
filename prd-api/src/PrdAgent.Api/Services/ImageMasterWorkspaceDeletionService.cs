@@ -65,6 +65,7 @@ public sealed class ImageMasterWorkspaceDeletionService
             AddCleanupSha(cleanupShas, asset.Sha256);
             AddCleanupSha(cleanupShas, asset.OriginalSha256);
             AddCleanupSha(cleanupShas, asset.DisplaySha256);
+            AddCleanupSha(cleanupShas, asset.CanvasPreviewSha256);
         }
 
         UploadArtifact[] runArtifacts = [];
@@ -146,7 +147,8 @@ public sealed class ImageMasterWorkspaceDeletionService
         var imageAssetFilter = Builders<ImageAsset>.Filter.Or(
             Builders<ImageAsset>.Filter.Eq(item => item.Sha256, sha),
             Builders<ImageAsset>.Filter.Eq(item => item.OriginalSha256, sha),
-            Builders<ImageAsset>.Filter.Eq(item => item.DisplaySha256, sha));
+            Builders<ImageAsset>.Filter.Eq(item => item.DisplaySha256, sha),
+            Builders<ImageAsset>.Filter.Eq(item => item.CanvasPreviewSha256, sha));
         if (await _db.ImageAssets.CountDocumentsAsync(imageAssetFilter, cancellationToken: ct) > 0)
             return false;
 

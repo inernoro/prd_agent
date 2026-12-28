@@ -38,8 +38,9 @@ import type { ModelAdapterInfo } from '@/services/contracts/models';
 import { buildVisualAgentModelOptions, selectVisualModel, visualImageSizeChoices } from '../ai-chat/visualAgentModelOptions';
 import { VisualModelIcon, VisualModelOptionContent, VisualModelMenuHeading, VisualModelMenuHint } from '@/components/visual-agent/VisualModelOptionContent';
 import { buildInlineImageToken, tryParseWxH } from '@/lib/visualAgentPromptUtils';
-import { parseVisualAgentHandoff } from '@/lib/visualAgentHandoff';
 import { PosterHandoff, portraitSize } from '@/components/emergence/PosterHandoff';
+import { prepareVisualUpload, requireVisualAsset } from '@/lib/visualUpload';
+import type { VisualAgentTransfer } from '@/hooks/useVisualAgentHandoff';
 
 // 与 AdvancedVisualAgentTab 的持久化契约一致（schemaVersion=1）
 const PERSIST_SCHEMA_VERSION = 1;
@@ -120,7 +121,7 @@ function cardRatio(size: string): number {
   return Math.min(2, Math.max(0.5, parsed.h / parsed.w));
 }
 
-export default function MobileVisualAgentEditor(props: { workspaceId: string; onOpenCanvas: () => void }) {
+export default function MobileVisualAgentEditor(props: { workspaceId: string; transfer?: VisualAgentTransfer | null; onOpenCanvas: () => void }) {
   const { workspaceId, onOpenCanvas } = props;
   // 智能返回：弹栈回真正的上一页；深链直达无历史时兜底回列表
   const goBack = useSmartBack('/visual-agent');
@@ -242,52 +243,34 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
     return () => list.forEach((ac) => ac.abort());
   }, []);
 
-  // 读取列表页快捷创建传入的初始 prompt（与桌面编辑器同一把 sessionStorage 钥匙，读后即删）
+  const { transfer } = props;
+  const uploadingReference = uploadingRef || transfer?.status === 'uploading';
   useEffect(() => {
-    if (!workspaceId) return;
-    const sessionKey = `visual_agent_init_${workspaceId}`;
-    try {
-      const stored = sessionStorage.getItem(sessionKey);
-      if (!stored) return;
-      sessionStorage.removeItem(sessionKey);
-      const handoff = parseVisualAgentHandoff(stored);
-      if (!handoff) return;
-      const parsed = handoff.prompt;
-      if (parsed.text) {
-        pendingInitRef.current = {
-          text: parsed.text,
-          size: parsed.size,
-          assetId: handoff.assetId,
-          // 首页现在不再预先上传参考图（跳转不等那个往返），assetId 通常是空的，
-          // 图存在交接包的独立 inlineImage 字段里。只认 assetId 的话，
-          // 手机用户传的照片会被整个忽略，还照样扣一次生成（Codex PR #1476 P1）。
-          inlineImage: parsed.inlineImage ?? null,
-        };
-      }
-      // 首页显式选过的模型：不认它就会退回「第一个可用池」，用户选了 A 却用 B 跑，
-      // 而这是一次要花钱的生成。桌面编辑器已经认了，这里是同一份交接包的第二个消费方。
-      //
-      // **存进去的口径必须和比较用的口径一致**，而这个口径被改过两次：
-      //
-      //   本分支最初直接存交接包里的值（`option.id`，形如 `pool_xxx`），
-      //   而当时 pickedPool 拿它跟**原始池**的 `id`（`xxx`）比，一次都比不中，
-      //   于是「认了交接包」认了个寂寞，照样退回第一个可用池（Codex PR #1476 P1）。
-      //   改法是剥掉前缀存池 id。
-      //
-      //   随后 main 把这里重写成 `selectVisualModel(modelOptions, ...)` ——
-      //   比较对象换成了**选项**的 id（带前缀）。剥前缀的写法在合并那一刻就反了：
-      //   存进去的池 id 再也匹配不上，pickedPool 恒为 null，
-      //   连自动发送那一步都不会触发（`!pickedPool?.enabled` 直接 return）。
-      //
-      // 所以这里不再手写方向，而是**归一到选项 id 这个口径**：先剥再加，
-      // 无论交接包给的是哪一种写法，结果都是同一个规范形式。判据纪律形状 6：
-      // 读到的值真实存在不代表它是这里真正生效的那个。
-      const handedModelId = normalizeVisualModelOptionId(handoff.modelId);
-      if (handedModelId) setPickedPoolId(handedModelId);
-    } catch {
-      // ignore
+    if (!transfer || initFiredRef.current) return;
+    const { handoff, asset } = transfer;
+    const handedModelId = normalizeVisualModelOptionId(handoff.modelId);
+    if (handedModelId) setPickedPoolId(handedModelId);
+    if (loading || transfer.status === 'uploading') return;
+    const parsed = handoff.prompt;
+    if (transfer.status === 'failed') {
+      initFiredRef.current = true;
+      transfer.consume();
+      toast.error('参考图没能带进来，这次没有发送', '请重新选择参考图后再试。');
+      setInput(parsed.text);
+      if (parsed.size) setSize(parsed.size);
+      return;
     }
-  }, [workspaceId]);
+    if (asset) {
+      setAssets(prev => prev.some(a => a.id === asset.id) ? prev : [...prev, asset]);
+      setRefImage({ assetId: asset.id, sha256: asset.sha256, url: asset.url, label: asset.prompt || '参考图' });
+    }
+    pendingInitRef.current = {
+      text: parsed.text,
+      size: parsed.size,
+      assetId: handoff.assetId,
+      inlineImage: parsed.inlineImage ?? null,
+    };
+  }, [transfer, loading]);
 
   useEffect(() => {
     let alive = true;
@@ -428,6 +411,15 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
               state = { schemaVersion: PERSIST_SCHEMA_VERSION, meta: {}, elements: [] };
             }
             if (state) {
+              // 首页带入的参考图和生成占位一起保存，切到桌面画布时也能找回。
+              const source = transfer?.asset;
+              if (source && source.id === ref?.assetId && !state.elements.some(el => el.assetId === source.id)) {
+                state.elements.push({
+                  id: source.id, kind: 'image', assetId: source.id, sha256: source.sha256,
+                  ...placeNewElement(state.elements), w: source.width, h: source.height,
+                  z: state.elements.length, name: ref.label, status: 'done',
+                });
+              }
               placement = placeNewElement(state.elements);
               state.elements = [
                 ...state.elements,
@@ -574,7 +566,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
         void removeCanvasPlaceholder();
       }
     },
-    [pickedPool, refImage, size, scrollToBottom, workspaceId, capabilitiesReady, currentCapabilities, sizeChoices]
+    [pickedPool, refImage, size, scrollToBottom, workspaceId, capabilitiesReady, currentCapabilities, sizeChoices, transfer]
   );
 
   // 列表页快捷创建的初始 prompt：模型与资产就绪后自动发送一次
@@ -584,10 +576,11 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
     if (!pending || !pickedPool?.enabled || !capabilitiesReady) return;
     initFiredRef.current = true;
     pendingInitRef.current = null;
+    transfer?.consume();
     void (async () => {
       let ref: RefImage | null = null;
       if (pending.assetId) {
-        const a = assetsRef.current.find((x) => x.id === pending.assetId);
+        const a = transfer?.asset ?? assetsRef.current.find((x) => x.id === pending.assetId);
         if (a) ref = { assetId: a.id, sha256: a.sha256, url: a.url, label: a.prompt || '参考图' };
       }
       // 没有 assetId 但带了原图：先落盘再生成。落盘失败就明说，不静默丢图去跑一次纯文字。
@@ -618,38 +611,40 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
           return;
         }
       }
+      if (pending.assetId && !ref) {
+        toast.error('未找到参考图，这次没有发送');
+        setInput(pending.text);
+        return;
+      }
       await handleGenerate(pending.text, { ref, sizeOverride: pending.size || undefined });
     })();
-  }, [loading, pickedPool, capabilitiesReady, handleGenerate]);
+  }, [loading, pickedPool, capabilitiesReady, handleGenerate, transfer, workspaceId]);
 
+  const fileSelection = useRef<string | null>(null);
+  useEffect(() => {
+    setUploadingRef(false);
+    return () => { fileSelection.current = null; };
+  }, [workspaceId]);
   const onPickFile = useCallback(
     async (file: File | null) => {
       if (!file) return;
+      const selection = newKey();
+      fileSelection.current = selection;
+      // 新文件通过校验且保存成功后才替换当前参考图。
       setUploadingRef(true);
       try {
-        const dataUri = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ''));
-          reader.onerror = () => reject(new Error('读取图片失败'));
-          reader.readAsDataURL(file);
-        });
-        const res = await uploadVisualAgentWorkspaceAsset({
-          id: workspaceId,
-          data: dataUri,
-          prompt: file.name || '参考图',
-          idempotencyKey: `mRef_${workspaceId}_${Date.now()}`,
-        });
-        if (!res.success) {
-          toast.error('参考图上传失败', res.error?.message);
-          return;
-        }
-        const a = res.data.asset;
-        setAssets((prev) => [...prev, a]);
-        setRefImage({ assetId: a.id, sha256: a.sha256, url: a.url, label: file.name || '参考图' });
+        const prepared = await prepareVisualUpload(file);
+        if (selection !== fileSelection.current) return;
+        const asset = requireVisualAsset(await uploadVisualAgentWorkspaceAsset({
+          id: workspaceId, ...prepared, idempotencyKey: `mRef_${workspaceId}_${selection}`,
+        }));
+        if (selection !== fileSelection.current) return;
+        setAssets(prev => prev.some(a => a.id === asset.id) ? prev : [...prev, asset]);
+        setRefImage({ assetId: asset.id, sha256: asset.sha256, url: asset.url, label: prepared.prompt });
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : '参考图上传失败');
+        if (selection === fileSelection.current) toast.error('参考图未添加', e instanceof Error ? e.message : '请重新上传');
       } finally {
-        setUploadingRef(false);
+        if (selection === fileSelection.current) setUploadingRef(false);
       }
     },
     [workspaceId]
@@ -660,6 +655,8 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
       toast.info('该图片缺少资产信息，暂不能作为参考图');
       return;
     }
+    fileSelection.current = null;
+    setUploadingRef(false);
     setRefImage({ assetId: a.assetId || '', sha256: a.sha256, url: a.url, label: a.prompt || '参考图' });
     toast.success('已设为参考图', '在下方输入修改指令，例如：背景换成白色');
   }, []);
@@ -685,6 +682,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
   const renderImageCard = (args: {
     key: string;
     url: string;
+    previewUrl?: string | null;
     prompt?: string;
     sha256?: string;
     assetId?: string;
@@ -699,7 +697,9 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
         onClick={() => setViewer({ url: args.url, prompt: args.prompt })}
         aria-label="放大预览"
       >
-        <img src={args.url} alt={args.prompt || '生成图片'} className="w-full h-auto block" loading="lazy" />
+        <img src={args.previewUrl || args.url} onError={e => {
+          if (e.currentTarget.getAttribute('src') !== args.url) e.currentTarget.src = args.url;
+        }} alt={args.prompt || '生成图片'} className="w-full h-auto block" loading="lazy" />
       </button>
       <div className="px-3 py-2.5 flex flex-col gap-2">
         {args.prompt ? (
@@ -819,7 +819,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
         ) : null}
 
         {timelineAssets.map((a) =>
-          renderImageCard({ key: `asset_${a.id}`, url: a.url, prompt: a.prompt || undefined, sha256: a.sha256, assetId: a.id })
+          renderImageCard({ key: `asset_${a.id}`, url: a.url, previewUrl: a.canvasPreviewUrl, prompt: a.prompt || undefined, sha256: a.sha256, assetId: a.id })
         )}
 
         {cards.map((c) => {
@@ -867,7 +867,9 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
         <ImageGenerationCancelActions key={workspaceId} items={cards} />
         {refImage ? (
           <div className="flex items-center gap-2 px-2 py-1.5 rounded-xl" style={{ background: 'rgba(255,255,255,0.06)' }}>
-            <img src={refImage.url} alt="参考图" className="h-9 w-9 rounded-lg object-cover" />
+            <img src={assets.find(a => a.id === refImage.assetId)?.canvasPreviewUrl || refImage.url} onError={e => {
+              if (e.currentTarget.getAttribute('src') !== refImage.url) e.currentTarget.src = refImage.url;
+            }} alt="参考图" className="h-9 w-9 rounded-lg object-cover" />
             <div className="flex-1 min-w-0 text-[12px] truncate" style={{ color: 'rgba(255,255,255,0.65)' }}>
               参考图 · {refImage.label}
             </div>
@@ -875,7 +877,11 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
               type="button"
               className="h-7 w-7 inline-flex items-center justify-center rounded-lg active:opacity-70"
               style={{ color: 'rgba(255,255,255,0.6)' }}
-              onClick={() => setRefImage(null)}
+              onClick={() => {
+                fileSelection.current = null;
+                setUploadingRef(false);
+                setRefImage(null);
+              }}
               aria-label="移除参考图"
             >
               <X size={14} />
@@ -909,10 +915,11 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
             className="h-10 w-10 shrink-0 inline-flex items-center justify-center rounded-xl active:opacity-70"
             style={actionBtnStyle}
             onClick={() => fileInputRef.current?.click()}
-            disabled={uploadingRef || !currentCapabilities?.supportsImageToImage}
+            disabled={loading || uploadingReference || !currentCapabilities?.supportsImageToImage}
             aria-label="上传参考图"
+            title="保存原图及其元数据，每张最多 15 MB"
           >
-            {uploadingRef ? <MapSpinner size={16} /> : <ImagePlus size={17} />}
+            {uploadingReference ? <MapSpinner size={16} /> : <ImagePlus size={17} />}
           </button>
           <input
             ref={fileInputRef}
@@ -943,7 +950,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
             className="h-10 w-10 shrink-0 inline-flex items-center justify-center rounded-xl active:opacity-70 disabled:opacity-40"
             style={{ background: 'rgba(120,120,255,0.85)', color: '#fff' }}
             onClick={() => void handleGenerate(input)}
-            disabled={!input.trim() || loading || !pickedPool?.enabled || !capabilitiesReady}
+            disabled={!input.trim() || uploadingReference || loading || !pickedPool?.enabled || !capabilitiesReady}
             aria-label="生成"
           >
             <Send size={16} />

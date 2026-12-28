@@ -1663,7 +1663,7 @@ public class ReportAgentController : ControllerBase
     /// 上传富文本粘贴图片（仅作者、仅可编辑状态）
     /// </summary>
     [HttpPost("reports/{id}/rich-text/images")]
-    [RequestSizeLimit(MaxRichTextImageBytes)]
+    [RequestSizeLimit(MaxRichTextImageBytes + 64 * 1024)]
     public async Task<IActionResult> UploadRichTextImage(string id, [FromForm] IFormFile file, CancellationToken ct)
     {
         var userId = GetUserId();
@@ -2436,7 +2436,7 @@ public class ReportAgentController : ControllerBase
     /// 上传日常记录富文本图片（粘贴/选择即用，不绑定具体某条 daily-log）
     /// </summary>
     [HttpPost("daily-logs/upload-image")]
-    [RequestSizeLimit(MaxRichTextImageBytes)]
+    [RequestSizeLimit(MaxRichTextImageBytes + 64 * 1024)]
     public async Task<IActionResult> UploadDailyLogImage([FromForm] IFormFile file, CancellationToken ct)
     {
         var userId = GetUserId();

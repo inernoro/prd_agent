@@ -4,6 +4,9 @@ export interface SpeechVoice {
   name: string;
   languages: string[];
   previewUrl?: string;
+  description?: string;
+  tags?: string[];
+  styles?: Array<{ id: string; name: string; once?: boolean; lowLatency?: boolean }>;
 }
 
 export interface SpeechQuotaStatus {
@@ -143,6 +146,7 @@ export interface SpeechRun {
 
 export interface SpeechSettings extends SpeechCapabilities {
   starter?: SpeechProfile | null;
+  additionalStarters?: SpeechProfile[];
   quotaRules?: SpeechQuotaRule[];
   quotaHistory?: SpeechQuotaChange[];
   quickUsage?: Array<{ profileId: string; users: number; narration: number; preview: number }>;

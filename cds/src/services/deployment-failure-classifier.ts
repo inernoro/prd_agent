@@ -184,7 +184,7 @@ export function classifyDeploymentFailure(input: {
   };
 }
 
-function collectEvidenceRefs(run?: DeploymentRun, extra: string[] = []): string[] {
+export function collectEvidenceRefs(run?: DeploymentRun, extra: string[] = []): string[] {
   const refs = new Set<string>(extra);
   if (run) {
     refs.add(`deployment-run:${run.id}`);

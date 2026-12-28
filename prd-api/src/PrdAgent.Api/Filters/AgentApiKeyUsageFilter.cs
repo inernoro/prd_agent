@@ -158,7 +158,7 @@ public sealed class AgentApiKeyUsageFilter : IAsyncActionFilter, IOrderedFilter
             // SuppressLog：同一分钟内已经落过一条同类拒绝，再落就是被挡住的洪水一条条进库
             if (!rate.SuppressLog)
                 await LogAsync(http, principal, keyId, toolName, capability, isWrite, imageCount, "denied", 0,
-                    rate.Reason!, startedAt, invokedAt);
+                    rate.Reason!, startedAt, invokedAt, limit: rate);
             return;
         }
 
@@ -167,7 +167,7 @@ public sealed class AgentApiKeyUsageFilter : IAsyncActionFilter, IOrderedFilter
         {
             context.Result = Reject(verdict.Reason!);
             await LogAsync(http, principal, keyId, toolName, capability, isWrite, imageCount, "denied", 0,
-                verdict.Reason!, startedAt, invokedAt);
+                verdict.Reason!, startedAt, invokedAt, limit: verdict);
             return;
         }
 
@@ -313,7 +313,7 @@ public sealed class AgentApiKeyUsageFilter : IAsyncActionFilter, IOrderedFilter
     private Task LogAsync(HttpContext http, ClaimsPrincipal? principal, string keyId, string toolName,
         string? capability,
         bool isWrite, int imageCount, string status, int httpStatus, string? error, long startedAt,
-        DateTime invokedAt, string? artifactResponse = null, bool deduplicated = false)
+        DateTime invokedAt, string? artifactResponse = null, bool deduplicated = false, McpQuotaVerdict? limit = null)
     {
         var log = new McpCallLog
         {
@@ -335,6 +335,8 @@ public sealed class AgentApiKeyUsageFilter : IAsyncActionFilter, IOrderedFilter
             Status = status,
             HttpStatus = httpStatus,
             ErrorMessage = error,
+            LimitKind = limit?.LimitKind,
+            DeniedLimit = limit?.DeniedLimit,
             IsWrite = isWrite,
             ImageCount = imageCount,
             Deduplicated = deduplicated,

@@ -376,8 +376,8 @@ const workbench = create<Workbench>((set, get, api) => {
     launch: async () => {
       const { setup, session, draft } = get();
       const picked = gathered(session).map(refKey).filter((key) => !setup?.off.includes(key));
-      const focus = draft.trim();
-      set({ reading: undefined, settling: false, session: { ...session, focus } });
+      const focus = draft.trim() ? draft : '';
+      set({ reading: undefined, settling: false });
       await start({ kind: 'launch', picked, focus });
     },
     grow: start,

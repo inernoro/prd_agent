@@ -21,6 +21,9 @@ public class ImageAsset
     public string Url { get; set; } = string.Empty;
     /// <summary>Url 对应展示对象的 SHA256；启用水印时与 OriginalSha256 不同。</summary>
     public string? DisplaySha256 { get; set; }
+    /// <summary>画板显示副本。下载、编辑及生成仍使用 Url 和 Sha256 指向的上传原件。</summary>
+    public string? CanvasPreviewUrl { get; set; }
+    public string? CanvasPreviewSha256 { get; set; }
     public string? Prompt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

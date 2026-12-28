@@ -1,4 +1,4 @@
-import { apiRequest } from './apiClient';
+import { apiMultipartRequest, apiRequest } from './apiClient';
 import { api } from '@/services/api';
 import type { ApiResponse } from '@/types/api';
 import type { ModelGroupForApp } from '@/types/modelGroup';
@@ -238,6 +238,20 @@ export const uploadVisualAgentWorkspaceAssetReal: UploadVisualAgentWorkspaceAsse
   const headers: Record<string, string> = {};
   const idem = String(input.idempotencyKey ?? '').trim();
   if (idem) headers['Idempotency-Key'] = idem;
+  const file = input.file;
+  if (file) {
+    return apiMultipartRequest<{ asset: ImageAsset }>(api.visualAgent.imageMaster.workspaces.assetFile(encodeURIComponent(input.id)), {
+      headers,
+      createFormData: () => {
+        const form = new FormData();
+        form.append('file', file);
+        form.append('prompt', input.prompt || file.name);
+        if (input.width) form.append('width', String(input.width));
+        if (input.height) form.append('height', String(input.height));
+        return form;
+      },
+    });
+  }
   return await apiRequest<{ asset: ImageAsset }>(api.visualAgent.imageMaster.workspaces.assets(encodeURIComponent(input.id)), {
     method: 'POST',
     headers,

@@ -16,11 +16,12 @@ namespace PrdAgent.Api.Services.Mcp;
 /// </summary>
 public sealed record McpQuotaVerdict(
     bool Allowed, string? Reason, string? ReservedKind = null, int ReservedAmount = 0, DateTime ReservedDay = default,
-    bool SuppressLog = false)
+    bool SuppressLog = false, string? LimitKind = null, int? DeniedLimit = null)
 {
     public static readonly McpQuotaVerdict Ok = new(true, null);
     public static McpQuotaVerdict Reserved(string kind, int amount, DateTime day) => new(true, null, kind, amount, day);
-    public static McpQuotaVerdict Deny(string reason) => new(false, reason);
+    public static McpQuotaVerdict Deny(string reason, string? kind = null, int? limit = null) =>
+        new(false, reason, LimitKind: kind, DeniedLimit: limit);
 
     /// <summary>拒绝，且这一条不必再落审计（同一分钟内已经落过一条同类拒绝）。</summary>
     public static McpQuotaVerdict DenyQuietly(string reason) => new(false, reason, SuppressLog: true);
@@ -119,6 +120,12 @@ public sealed class McpUsageService
     public static bool IsImageTool(McpToolDef tool) =>
         tool.Name is "map_visual_generate_image" or "map_literary_generate_image" or "map_open_api_generate_image";
 
+    // 与 CheckRateAsync 读取同一实例的分钟窗口，仅展示确实已触发的限制。
+    public static DateTime? RateBlockedUntil(AgentApiKey key, DateTime now) =>
+        RateWindows.TryGetValue(key.Id, out var window) && window.MinuteStart.AddMinutes(1) > now
+            && window.Count > McpReliefPolicy.Limit(key, McpReliefPolicy.Rate, now).Current
+            ? window.MinuteStart.AddMinutes(1) : null;
+
     public static DateTime TodayStartUtc() => DateTime.UtcNow.Date;
 
     /// <summary>
@@ -132,9 +139,8 @@ public sealed class McpUsageService
     public async Task<McpQuotaVerdict> CheckRateAsync(string keyId, CancellationToken ct)
     {
         var key = await _db.AgentApiKeys.Find(k => k.Id == keyId).FirstOrDefaultAsync(ct);
-        var ratePerMin = key?.McpRateLimitPerMin ?? DefaultRateLimitPerMin;
-
         var now = DateTime.UtcNow;
+        var ratePerMin = McpReliefPolicy.Limit(key, McpReliefPolicy.Rate, now).Current;
         var minute = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0, DateTimeKind.Utc);
         // 更新委托保持无副作用：它在竞争下可能被调用多次，任何写在里面的结论都不可信。
         var window = RateWindows.AddOrUpdate(keyId,
@@ -150,7 +156,7 @@ public sealed class McpUsageService
         // 被挡住的洪水照样一条一条写进去。第一条留着，用户才看得到「被限流了」这件事。
         // 胜负由 TryAdd 定 —— 同一个键全局只成功一次，并发的其余调用方一律拿到 false。
         var firstDenial = RateDenialLogged.TryAdd($"{keyId}|{minute.Ticks}", minute);
-        return firstDenial ? McpQuotaVerdict.Deny(reason) : McpQuotaVerdict.DenyQuietly(reason);
+        return firstDenial ? McpQuotaVerdict.Deny(reason, McpReliefPolicy.Rate, ratePerMin) : McpQuotaVerdict.DenyQuietly(reason);
     }
 
     /// <summary>
@@ -203,27 +209,29 @@ public sealed class McpUsageService
     {
         var key = await _db.AgentApiKeys.Find(k => k.Id == keyId).FirstOrDefaultAsync(ct);
 
+        // 取同一时刻计算临时额度和记账日，避免跨 UTC 午夜沿用前一天额度。
+        var now = DateTime.UtcNow;
         // 日额度：原子占坑
         if (imageCount > 0)
         {
-            var quota = key?.McpDailyImageQuota ?? DefaultDailyImageQuota;
+            var quota = McpReliefPolicy.Limit(key, KindImage, now).Current;
             var amount = imageCount;
-            var day = TodayStartUtc();
+            var day = now.Date;
             var (ok, used) = await TryReserveAsync(keyId, KindImage, amount, quota, day, ct);
             if (!ok)
                 return McpQuotaVerdict.Deny(
-                    $"今天的生图额度用完了（已用 {used}/{quota} 张，按 UTC 自然日计）。可以在密钥管理里把这把密钥的上限调高，或者明天再来。");
+                    $"今天的生图额度用完了（已用 {used}/{quota} 张，按 UTC 自然日计）。可在智能体接入台的调用记录中手动放行。", KindImage, quota);
             return McpQuotaVerdict.Reserved(KindImage, amount, day);
         }
 
         if (isWrite)
         {
-            var quota = key?.McpDailyWriteQuota ?? DefaultDailyWriteQuota;
-            var day = TodayStartUtc();
+            var quota = McpReliefPolicy.Limit(key, KindWrite, now).Current;
+            var day = now.Date;
             var (ok, used) = await TryReserveAsync(keyId, KindWrite, 1, quota, day, ct);
             if (!ok)
                 return McpQuotaVerdict.Deny(
-                    $"今天的写入额度用完了（已用 {used}/{quota} 次，按 UTC 自然日计）。可以在密钥管理里把这把密钥的上限调高。");
+                    $"今天的写入额度用完了（已用 {used}/{quota} 次，按 UTC 自然日计）。可在智能体接入台的调用记录中手动放行。", KindWrite, quota);
             return McpQuotaVerdict.Reserved(KindWrite, 1, day);
         }
 

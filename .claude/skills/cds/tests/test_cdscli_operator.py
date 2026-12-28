@@ -145,6 +145,22 @@ def test_sqlserver_database_approval_and_owner_recovery(site):
         ("GET", BASE + "/mine?limit=2", {}), ("GET", BASE + "/requests/req-1", {})]
 
 
+def test_sqlserver_preview_requires_preparation_proof(site):
+    op = "database.sqlserver-preview"
+    proof = {"kind": "sqlserver_preview", "prepared": True}
+    site.replies.extend([
+        (200, {"receipt": receipt("completed", opId=op, verification={**proof, "secret": PRIVATE})}),
+        (200, {"receipt": receipt("completed", opId=op)}),
+        (200, {"receipt": receipt("not_accepted", "sqlserver_preview_shared", opId=op)}),
+        (200, {"receipt": receipt("not_accepted", "sqlserver_preview_local_only", opId=op)}),
+    ])
+    status = site.run(0, "db", "wait", "req-1", "--timeout", "3")
+    assert status["verification"] == proof and "按批准的提交部署" in status["message"]
+    assert site.run(3, "operator", "status", "req-1")["status"] == "unknown"
+    assert site.run(1, "db", "status", "req-1")["code"] == "sqlserver_preview_shared"
+    assert "主控本机" in site.run(1, "db", "status", "req-1")["message"]
+
+
 def test_legacy_exit_code_ambiguous_receipt_and_old_site(site):
     for exit_code, status, expected in [(0, "completed", 0), (1, "failed", 1), (None, "unknown", 3)]:
         event = receipt("completed", opId="shell.run", result={"details": {"stdout": PRIVATE, "exitCode": exit_code}})

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DeploymentPhaseTimeout } from '../../src/services/deployment-admission.js';
+import { DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS } from '../../src/services/deployment-phase-budget.js';
 import { calculatePreviewMemoryCapacity, DeploymentPhaseBudget, restoreDeploymentMemoryReservations } from '../../src/services/deployment-phase-budget.js';
 
 import { acquireBuildSlot, buildGateStatus, __resetBuildGateForTest, setMaxConcurrentBuildsProvider,
@@ -588,6 +590,47 @@ describe('重启后的部署内存预留', () => {
 
 const owner = { projectId: 'p1', branchId: 'b1', profileId: 'api', operationId: 'op-old', operationGeneration: 1 };
 const idlePressure = (): BuildLoadPressure => ({ load1: 0, cores: 18, ratio: 0, factor: 1.2, saturated: false });
+
+describe('阶段队列超时证据', () => {
+  it.each([
+    [320.24, 256, 'memory_timeout', '可用 320 MB，需要 1536 MB'],
+    [NaN, 256, 'memory_unknown', '采样不可用'],
+    [5000, 1, 'pid_timeout', '进程数预算'],
+    [5000, 256, 'build_timeout', '联合额度'],
+  ] as const)('按超时时的实际阻塞区分 %d MB、%d PID、%s', async (mb, pids, code, text) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(100);
+    try {
+      const budget = new DeploymentPhaseBudget(() => mb, {}, 1024, () => pids, idlePressure);
+      const attempt = budget.acquire('start', owner, { reservationKey: 'fresh', tryAcquireBuild: () => false }).catch(e => e);
+      clock.mockReturnValue(100 + DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS);
+      budget.pump();
+      expect(budget.startQueueSnapshot()).toHaveLength(1);
+      clock.mockReturnValue(101 + DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS);
+      budget.pump();
+      const error = await attempt;
+      expect(error).toBeInstanceOf(DeploymentPhaseTimeout);
+      expect(error.failure).toMatchObject({ phase: 'start-admission', owner: 'cds', serviceId: 'api',
+        code: 'cds.start.' + code, summary: expect.stringContaining(text), retryable: true });
+      expect(budget.memorySnapshot()).toEqual([]);
+      expect(budget.startQueueSnapshot()).toEqual([]);
+    } finally { clock.mockRestore(); }
+  });
+
+  it('保留取消优先级。就绪队列满不能写成内存故障', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(10);
+    try {
+      const budget = new DeploymentPhaseBudget(() => 0, { ready: 0 });
+      let stale = false;
+      const cancelled = budget.acquire('start', owner, { check: () => { if (stale) throw new Error('cancel'); } });
+      const ready = budget.acquire('ready', owner);
+      stale = true;
+      clock.mockReturnValue(11 + DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS);
+      budget.pump();
+      await expect(cancelled).rejects.toThrow('cancel');
+      await expect(ready).rejects.toMatchObject({ failure: { code: 'cds.ready.queue_timeout', phase: 'ready-admission' } });
+    } finally { clock.mockRestore(); }
+  });
+});
 
 describe('启动期CPU占位与物理责任分离', () => {
   it.each(['qualification', 'physical'] as const)('三份启动在%s结算前阻止第四份，资格和物理责任分别保留', async mode => {

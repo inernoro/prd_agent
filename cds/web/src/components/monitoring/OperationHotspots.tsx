@@ -7,7 +7,10 @@ import { browserHotspots } from './browserHotspots';
 type Operation = { name: string; count: number; totalMs: number; maxMs: number; errors?: number; aborted?: number };
 type Frame = { startedAt: string; durationMs: number; rows: Operation[] };
 type Windows = { current: Frame; previous: Frame | null };
-type ReadStat = Operation & { documents: number; maxDocuments: number; streamBatches?: number };
+type ReadStat = Operation & {
+  documents: number; maxDocuments: number; streamBatches?: number;
+  streamYields?: number; streamYieldMs?: number;
+};
 type ReadFrame = Omit<Frame, 'rows'> & { rows: ReadStat[] };
 type DatabaseReads = {
   current: ReadFrame; previous: ReadFrame | null; startup: ReadFrame;
@@ -108,6 +111,8 @@ function DatabaseUsage({ data, period }: { data: DatabaseReads; period: 'current
       <span className={hint}>{frame ? frameLabel(frame) : '尚未形成上一窗口'}</span>
     </div>
     <p className={hint}>按完成时刻统计主控的部分批量查询，含数据库等待和解码。行数为返回的文档数，并发耗时会重叠。</p>
+    {rows.some(r => r.streamYields && r.streamYieldMs !== undefined) &&
+      <p className={hint}>主控会暂停长查询的处理，让其他请求先执行。恢复等待已计入累计耗时。</p>}
     {!!data.active.length && <p className={hint}>正在读取 · {data.active.map(a => a.name + ' × ' + a.count).join('　')}</p>}
     {frame && !rows.length && <p className={hint}>当前时段没有已完成的批量读取。</p>}
     <ol className={list}>{rows.slice(0, all ? rows.length : 5).map(r =>
@@ -115,6 +120,8 @@ function DatabaseUsage({ data, period }: { data: DatabaseReads; period: 'current
         value={sort === '读取行数' ? r.documents + ' 行' : formatMs(measure(r))}
         detail={[r.count + ' 次', r.documents + ' 行', '单次最多 ' + r.maxDocuments + ' 行',
           r.streamBatches && '流式读取 ' + r.streamBatches + ' 批',
+          r.streamYields && r.streamYieldMs !== undefined &&
+            `让出主线程 ${r.streamYields} 次，恢复等待 ${formatMs(r.streamYieldMs)}`,
           '最长 ' + formatMs(r.maxMs), r.errors && '失败 ' + r.errors + ' 次'].filter(Boolean).join(' · ')} />)}
     </ol>
     {rows.length > 5 && <button type="button" aria-expanded={all} onClick={() => setAll(!all)}

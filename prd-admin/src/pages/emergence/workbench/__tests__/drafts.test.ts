@@ -174,7 +174,7 @@ it('第一次创建失败留在首页，已建画布但未受理时跟着画布�
   expect(api.start).not.toHaveBeenCalled();
   api.start.mockResolvedValueOnce(rejected);
   await current().launch();
-  expect(api.start.mock.calls[0][1]).toMatchObject({ kind: 'launch', focus: draft.trim() });
+  expect(api.start.mock.calls[0][1]).toMatchObject({ kind: 'launch', focus: draft });
   expect(current().draft).toBe(draft);
   current().startNew();
   expect(current().draft).toBe('');
@@ -316,6 +316,22 @@ it.each(['稍后落卡', '未受理', '已离开'])('首次读取还没有结果
 
 const boundary = '方'.repeat(198) + 'A，';
 const prefix199 = '方'.repeat(197) + 'A，';
+it.each([true, false])('两份长稿显示同一摘要，重开后只按本次提交编号清稿（本人这次 %s）', async same => {
+  const text = prefix199 + '𠮷田。\n再看一次，统一四项写法。';
+  const reply = await sendAndWaitForReceipt(true, text);
+  const requestId = api.start.mock.calls[0][2];
+  await reply({ success: false, error: { code: 'DISCONNECTED', message: '连接断开' } });
+  api.get.mockResolvedValueOnce({ success: true, data: {
+    tree: { id: 't', focus: prefix199 + '…', launchRequestId: same ? requestId : crypto.randomUUID() },
+    canEdit: true, materials: [], messages: [], works: [], nodes: [],
+    run: { id: 'fresh', kind: 'launch', status: 'Running' },
+  } });
+  await current().open('t');
+  expect(current().draft).toBe(same ? '' : text);
+  expect(readDraft(draftKey('t'))?.text).toBe(same ? undefined : text);
+  expect(api.start).toHaveBeenCalledOnce();
+});
+
 it.each([
   ['怎么写？', '怎么写？', true, true], ['怎么写？', '怎么写？', false, false],
   [boundary, boundary, true, true], [boundary + '怎么写？', boundary + '…', true, true],

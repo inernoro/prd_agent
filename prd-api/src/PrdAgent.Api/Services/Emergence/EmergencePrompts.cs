@@ -101,13 +101,11 @@ public static class EmergencePrompts
 
     // nodes 已按落卡时间排序。追问存放在回答卡上，同一轮只还原一次，保留该轮卡片的原始次序。
     public static List<(string Role, string Content)> BranchHistory(IReadOnlyList<EmergenceNode> nodes,
-        EmergenceNode selected, string? focus, EmergenceSources sources)
+        EmergenceNode selected, EmergenceTree tree, EmergenceSources sources)
     {
         var history = new List<(string Role, string Content)>();
         var origin = EmergenceTreeRules.Origin(nodes);
-        var goal = origin?.Title;
-        if (origin?.GoalRef == null && !string.IsNullOrWhiteSpace(focus) && (origin == null || goal == Clip(focus.Trim(), 60)))
-            goal = focus.Trim();
+        var goal = EmergenceTreeRules.CurrentGoal(origin, tree.GenerationFocus);
         if (!string.IsNullOrWhiteSpace(goal))
         {
             var reference = Evidence(origin) is { } line ? $"\n{line}" : "";
@@ -202,8 +200,8 @@ public static class EmergencePrompts
     public static string LaunchRequest(EmergenceTree tree, IReadOnlyList<string> picked, IReadOnlyList<string> questions, int count)
     {
         var sb = new StringBuilder();
-        if (!string.IsNullOrWhiteSpace(tree.Focus))
-            sb.AppendLine($"我要做的事：{tree.Focus.Trim()}").AppendLine("原点就写这件事，方向都要为它服务。");
+        if (!string.IsNullOrWhiteSpace(tree.GenerationFocus))
+            sb.AppendLine($"我要做的事：{tree.GenerationFocus}").AppendLine("原点就写这件事，方向都要为它服务。");
         if (questions.Count > 0) sb.AppendLine($"我问过：{string.Join("；", questions)}");
         if (picked.Count > 0) sb.AppendLine($"我挑出来、觉得要紧的段落：{string.Join("、", picked)}。先从它们出发，其余的也要看。");
         sb.Append($"写出 1 个原点和 {count} 个方向。");
@@ -211,10 +209,10 @@ public static class EmergencePrompts
     }
 
     /// <summary>一条方向现在的样子，给模型接着想</summary>
-    public static string Describe(EmergenceNode node, string? name = null, int descriptionLimit = 300)
+    public static string Describe(EmergenceNode node, string? name = null, int descriptionLimit = 300, string? goal = null)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"{name ?? "方向"}：{node.Title}");
+        sb.AppendLine($"{name ?? "方向"}：{goal ?? node.Title}");
         if (node.NodeType != EmergenceNodeType.Seed && node.Description.Length > 0) sb.AppendLine($"说明：{Clip(node.Description, descriptionLimit)}");
         if (!string.IsNullOrWhiteSpace(node.Task)) sb.AppendLine($"做什么：{node.Task}");
         else if (!string.IsNullOrWhiteSpace(node.TechPlan)) sb.AppendLine($"做法：{Clip(node.TechPlan, 300)}");

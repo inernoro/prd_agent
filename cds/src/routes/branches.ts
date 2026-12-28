@@ -17,7 +17,8 @@ import { CDS_SKILL_KEYS } from '../shared/agent-setup.js';
 import { recoverBranchRuntime } from '../services/branch-runtime-recovery.js';
 import { isObservationUnknown } from '../services/observation-recheck.js';
 import { prepareServiceReplacement, commitServiceReplacements, preserveReplacementNames, reserveServiceReplacements, replacementLaunchEntry } from '../services/service-replacement.js';
-import { deploymentPhaseBudget, type SourceStartAdmission } from '../services/deployment-phase-budget.js';
+import { DeploymentPhaseTimeout } from '../services/deployment-admission.js';
+import { DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS, deploymentPhaseBudget, type SourceStartAdmission } from '../services/deployment-phase-budget.js';
 import { remoteProxyOwner, readOwnedRemoteChunk, remoteIdentity, sameRemoteOwner, type RemoteDeploymentIdentity } from '../services/remote-deployment-owner.js';
 import { internalPendingReplayAuth } from '../services/internal-pending-replay-auth.js';
 import { replaceDirectoriesAtomically, type AtomicDirectoryReplacement } from '../services/atomic-directory-replacement.js';
@@ -107,6 +108,7 @@ import { RESOURCE_TCP_PROXY_SCRIPT, resourceTcpAccessConfig } from '../services/
 import { databaseApprovalBinding } from '../services/database-approval-binding.js';
 import { UnsupportedDatabaseApproval } from '../services/operator-approval.js';
 import { DatabaseApprovalError } from '../services/operator-receipt.js';
+import { attachSqlServerPreview, requiresLocalSqlServerPreview, sqlServerPreviewOperation } from '../services/sqlserver-preview.js';
 import { createSqlServerDatabase, resolveSqlServerCreation } from '../services/sqlserver-database-approval.js';
 import { operatorOpRegistry } from '../services/operator-console.js';
 import { explainMissingTable, foreignSchemaRefusal } from '../services/db-error-explain.js';
@@ -190,7 +192,7 @@ import { buildUnifiedBranchResources, getUnifiedResourceInternalRaw, type Unifie
 import { fetchWithLockRetry } from '../services/git-fetch-retry.js';
 import { resolveGitAuthEnv } from '../services/git-auth-env.js';
 import { selfStatusCache, type RemoteBranchEntry } from '../services/self-status-cache.js';
-import { describeRestartWait, getRestartWait, resolveRestartStatus, setRestartWait } from '../services/self-restart-wait.js';
+import { describeRestartWait, summarizeDrain, getRestartWait, resolveRestartStatus, setRestartWait } from '../services/self-restart-wait.js';
 import { planImportedEnvSeedWrites } from '../services/config-authority.js';
 import { cdsEventsBus } from '../services/cds-events-bus.js';
 import { installSelfUpdateEventProjector } from '../services/self-update-event-projector.js';
@@ -199,7 +201,7 @@ import { confirmWebTarget, isolatedDeployments, planConcurrentWebUpdate } from '
 import { analyzeChangeImpact, isWebOnlyChange } from '../services/change-impact-analyzer.js';
 import { computeBundleFreshness } from '../services/bundle-freshness.js';
 import { SELF_UPDATE_CHECKPOINT_TIMEOUT_MS, waitForSelfUpdateCheckpoint, waitForFlushWithTimeout, type BoundedFlushResult } from '../services/bounded-flush.js';
-import { readBundledCdsCliVersion } from '../services/cdscli-version.js';
+import { legacySkillPreflight, readBundledCdsCliVersion } from '../services/cdscli-version.js';
 import { isFullCommitSha, shouldTryCdsPrebuilt } from '../services/cds-prebuilt.js';
 import { isPreviewInstance, profileHostsPreviewInstance } from '../services/preview-instance.js';
 import { buildPreviewMirror, findMirrorLeaks, replayPreviewMirrorSeries, writePreviewMirror } from '../services/preview-mirror.js';
@@ -226,7 +228,7 @@ import { DeploymentRunService, type BeginDeploymentRunInput } from '../services/
 import { DEPLOYMENT_RUN_TERMINAL_STATUSES } from '../services/deployment-run.js';
 import type { DeploymentVersionService } from '../services/deployment-version.js';
 import type { ManagedProjectPlan, ManagedProjectService } from '../services/managed-project.js';
-import { classifyDeploymentFailure, storageDeclarationFailureByCode, storageDeclarationReason } from '../services/deployment-failure-classifier.js';
+import { classifyDeploymentFailure, collectEvidenceRefs, storageDeclarationFailureByCode, storageDeclarationReason } from '../services/deployment-failure-classifier.js';
 import type { DeploymentFailure, DeploymentRun, DeploymentRunStatus, DeploymentRunTrigger } from '../types.js';
 import {
   buildSecureMongoDockerInvocation,
@@ -1881,6 +1883,7 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
         options.service.pendingRuntime = runtimeRef(target);
         options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush();
       }
+      let grantReads: (() => Promise<void>) | undefined;
       await options.containerService.runService(
         replacing ? replacementLaunchEntry(options.entry) : options.entry,
         options.profile,
@@ -1910,8 +1913,16 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
           latestCommitSha: options.latestCommitSha,
           onLatestCommitImage: options.onLatestCommitImage,
           artifactCommitSha: options.artifactCommitSha,
+          prepareMigration: async runtime => {
+            grantReads = await attachSqlServerPreview(options, options.profile.id, runtime);
+          },
         },
       );
+      if (grantReads) {
+        options.onOutput?.('正在核对 SQL Server 预览库迁移历史和业务表。\n');
+        await grantReads();
+        options.onOutput?.('已授予审批清单中的业务表查询权限。\n');
+      }
       options.assertCurrent?.(`after candidate start ${options.profile.id}`);
       if (replacing) {
         Object.assign(options.service, target); options.service.pendingRuntime = undefined;
@@ -2675,6 +2686,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         // Pull/stop and other branch writes may have no deployment-run record.
         ...(branchOperationCoordinator?.getRestartBlockingOperations() || []).map((op) => ({
           id: `operation:${op.operationId}`, status: 'preparing', branchId: op.branchId,
+          operationId: op.operationId, operationGeneration: op.generation,
         })),
       ],
       now: () => Date.now(),
@@ -2689,6 +2701,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           waitedMs,
           timeoutMs,
           pendingRuns: pending.map((r) => r.id),
+          progress: summarizeDrain(pending, deploymentPhaseBudget.startQueueSnapshot(), DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS),
           blockers: [...new Set(pending.map(run => {
             const branch = run.branchId ? stateService.getBranch(run.branchId) : undefined;
             const project = branch && stateService.getProject(branch.projectId || 'default');
@@ -2708,10 +2721,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       category: 'system', severity: outcome.drained ? 'info' : 'warn', source: 'self-update',
       action: outcome.drained ? 'self-update.deploy-drain.completed' : 'self-update.deploy-drain.cancelled',
       message: outcome.drained ? '在途操作已结束，可安全更新 CDS' : '等待在途操作超时，取消更新与重启，保留其他项目继续运行',
-      details: { ...context, waitedMs: outcome.waitedMs, remaining: outcome.remaining },
+      details: { ...context, waitedMs: outcome.waitedMs, remaining: outcome.remaining, remainingOperations: outcome.remainingOperations },
     });
     if (!outcome.drained) {
-      const error = new SelfUpdateRestartBlockedError(outcome.remaining, outcome.waitedMs);
+      const error = new SelfUpdateRestartBlockedError(outcome.remaining, outcome.waitedMs, outcome.remainingOperations);
       context.onProgress?.('warning', error.message);
       throw error;
     }
@@ -3050,10 +3063,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
     stateService.save([{ kind: 'branches', id }, { kind: 'global' }]);
   }
 
-  function failDeploymentRun(runId: string | undefined, message: string | DeploymentFailure, phase: string): void {
+  function failDeploymentRun(runId: string | undefined, message: string | DeploymentFailure, phase: string, error?: unknown): void {
     if (!deploymentRunService || !runId) return;
     const run = deploymentRunService.get(runId);
     if (!run || run.status === 'running' || run.status === 'failed' || run.status === 'cancelled') return;
+    if (error instanceof DeploymentPhaseTimeout) {
+      deploymentRunService.fail(runId, { ...error.failure, evidenceRefs: collectEvidenceRefs(run) });
+      return;
+    }
     deploymentRunService.fail(runId, typeof message === 'string' ? classifyDeploymentFailure({ message, phase, run }) : message);
   }
 
@@ -4463,6 +4480,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
     } = {},
   ): Promise<'completed' | 'failed'> {
     // Refuse before ownership/status changes, SSE or the remote deploy request.
+    const rawProfiles = context.profiles || stateService
+      .getEffectiveProfilesForBranch(entry)
+      .map((p) => resolveEffectiveProfile(p, entry));
+    const env = context.env || getMergedEnv(entry.projectId || 'default', entry.id);
+    if (requiresLocalSqlServerPreview(stateService, entry, rawProfiles, env)) {
+      const message = '已审批的 SQL Server 预览库迁移仅支持主控本机，请选择主控执行器。';
+      failDeploymentRun(context.deploymentRunId, message, 'remote-proxy');
+      res.status(409).json({ error: 'sqlserver_preview_local_only', message });
+      return 'failed';
+    }
     if (hasMasterLocalProfileStorage(entry)) {
       const message = 'storage_provision_target_daemon_unconfirmed';
       failDeploymentRun(context.deploymentRunId, message, 'storage-preflight');
@@ -4571,9 +4598,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 有 override → branchAutoPublishConverged 误判收敛、不再重试，
     // auto-publish 表面成功实际没切容器。
     // 分支实际部署清单 = 项目底座 + 本分支临时额外服务(branch-local);未声明额外服务 = 项目原样。
-    const rawProfiles = context.profiles || stateService
-      .getEffectiveProfilesForBranch(entry)
-      .map((p) => resolveEffectiveProfile(p, entry));
     const remoteProjectId = entry.projectId || 'default';
     const remoteProject = stateService.getProject(remoteProjectId);
     const remoteProfileSuffix = remoteProjectId === 'default'
@@ -4582,8 +4606,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const profiles = normalizeProjectProfileDependencies(rawProfiles, remoteProfileSuffix);
     // 2026-06-27：回填本次（远端）部署的部署模式，供构建历史展示「部署类型」。
     opLog.deployMode = deriveDeployMode(profiles);
-    const env = context.env || getMergedEnv(entry.projectId || 'default', entry.id);
-
     const payload = {
       branchId: entry.id,
       branchName: entry.branch,
@@ -6307,7 +6329,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
       .map(([name, duration]) => `${name};dur=${duration}`)
       .join(', '));
     const cards = req.query.view === 'cards';
-    const forView = (page: BranchesListPayload) => cards ? branchCards(page) : page;
+    const skillMaintenance = !req.query.view && legacySkillPreflight(req);
+    // Decorate only the already scoped result. Never put client-specific data
+    // in the shared branch cache or the pre-serialized browser response.
+    const forView = (page: BranchesListPayload) => cards ? branchCards(page)
+      : skillMaintenance ? { ...page, branches: page.branches.map(b => ({ ...b, skillMaintenance })) } : page;
     const { payload } = result;
     if (isScopedHuman(req) || projectKey) {
       res.json(forView({
@@ -6329,7 +6355,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       || req.headers['x-cds-source-project-id']
       || req.headers['x-cds-source-branch-id']
     );
-    if (isWidgetRequest) {
+    if (isWidgetRequest || skillMaintenance) {
       timeMainThreadSection('api.branches.widget-serialize', () => res.json(forView(payload)));
     } else {
       const key = cards ? 'cardsSerialized' : 'serialized';
@@ -11019,6 +11045,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
   }
 
+  operatorOpRegistry.register(sqlServerPreviewOperation({ shell, config, stateService }));
+
   operatorOpRegistry.register({
     id: 'database.sql',
     name: '执行项目数据库 SQL',
@@ -14650,6 +14678,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (!admission.started) return;
     const deploymentRun = admission.run;
     const branchOperationLease = admission.lease;
+    const serviceWaitErrors = new Map<string, DeploymentPhaseTimeout>();
     if (managedPlan && deploymentRun) managedProjectService?.persistPlan(managedPlan);
 
     // 记一次构建活动。**必须在拿到分支操作租约之后**——这个账本同时喂着资源面板的
@@ -15699,6 +15728,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
             assertBranchOperationCurrent(branchOperationLease, `before-service-error-${profile.id}`);
             svc.status = 'error';
             svc.errorMessage = (err as Error).message;
+            if (err instanceof DeploymentPhaseTimeout) serviceWaitErrors.set(profile.id, err);
             const elapsed = Date.now() - serviceStartTime;
             logEvent({
               step: `build-${profile.id}`,
@@ -16063,7 +16093,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         ? `${completeMsg} | 冒烟 ${smokeOk ? '通过' : '失败'} pass=${smokeResult.passedCount} fail=${smokeResult.failedCount} (${smokeResult.elapsedSec}s)`
         : completeMsg;
       if (hasError) {
-        failDeploymentRun(deploymentRun?.id, entry.errorMessage || completeMsg, 'ready');
+        failDeploymentRun(deploymentRun?.id, entry.errorMessage || completeMsg, 'ready', serviceWaitErrors.get(failedNames[0]));
       } else {
         advanceDeploymentRun(deploymentRun?.id, 'running', {
           phase: 'complete',
@@ -16167,7 +16197,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         log: errStack ? `${errMsg}\n${errStack}` : errMsg,
         timestamp: new Date().toISOString(),
       });
-      failDeploymentRun(deploymentRun?.id, errMsg, 'deploy');
+      failDeploymentRun(deploymentRun?.id, errMsg, 'deploy', err);
       entry.status = 'error';
       entry.errorMessage = errMsg;
       opLog.status = 'error';
@@ -16600,6 +16630,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       };
       let buildSlot: BuildSlot | null = null;
       let sourceStartAdmission: SourceStartAdmission | undefined;
+      let serviceWaitError: DeploymentPhaseTimeout | undefined;
       const releaseBuildSlot = () => { sourceStartAdmission?.dispose(); buildSlot?.release(); };
       if (effectiveProfile.prebuiltImage === true) {
         sendSSE(res, 'log', { profileId: profile.id, chunk: `[build-gate] 极速版部署（仅拉取镜像），不占用构建槽位\n` });
@@ -16774,6 +16805,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         assertBranchOperationCurrent(branchOperationLease, `before-service-error-${profile.id}`);
         svc.status = 'error';
         svc.errorMessage = (err as Error).message;
+        if (err instanceof DeploymentPhaseTimeout) serviceWaitError = err;
         logEvent({
           step: `build-${profile.id}`,
           status: 'error',
@@ -16918,7 +16950,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           detail: { profileId, hostPort: svc.hostPort },
         });
       } else {
-        failDeploymentRun(deploymentRun?.id, svc.errorMessage || completeMsg, 'ready');
+        failDeploymentRun(deploymentRun?.id, svc.errorMessage || completeMsg, 'ready', serviceWaitError);
       }
     } catch (err) {
       branchOperationFinalStatus = err instanceof BranchOperationSupersededError ? 'cancelled' : 'failed';
@@ -16948,7 +16980,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
       entry.status = 'error';
       entry.errorMessage = (err as Error).message;
-      failDeploymentRun(deploymentRun?.id, entry.errorMessage, 'deploy-profile');
+      failDeploymentRun(deploymentRun?.id, entry.errorMessage, 'deploy-profile', err);
       opLog.status = 'error';
       opLog.finishedAt = new Date().toISOString();
       opLog.containerLogSnapshots ||= await captureContainerLogSnapshots(entry, 'deploy-error', new Set([profile.id]));

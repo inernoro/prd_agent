@@ -662,11 +662,15 @@ export interface UseCdsEventsResult extends StoreState {
   requestRefresh: typeof requestRefresh;
 }
 
-export function useCdsEvents(): UseCdsEventsResult {
-  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+const noSubscription = () => () => {};
+const idleSnapshot = () => INITIAL_STATE;
+
+export function useCdsEvents(enabled = true): UseCdsEventsResult {
+  const read = enabled ? getSnapshot : idleSnapshot;
+  const snapshot = useSyncExternalStore(enabled ? subscribe : noSubscription, read, read);
   return {
     ...snapshot,
-    effectiveConnection: derivedConnection(),
+    effectiveConnection: enabled ? derivedConnection() : 'idle',
     requestRefresh,
   };
 }

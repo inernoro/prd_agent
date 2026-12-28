@@ -6,6 +6,9 @@
  * 3. cds_framework_validate      —— 对 TSX / CSS / HTML 源码执行框架门禁与尺度/主题/对比度/无 Emoji/隐藏属性冲突/严格色板自动合规校验
  */
 import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { BUILTIN_FRAMEWORK_ORDER, BUILTIN_FRAMEWORK_PROFILES } from '../shared/builtin-framework-profiles.js';
 import { cdsHoleImage } from '../shared/cds-hole.js';
 import {
@@ -305,11 +308,163 @@ export function listProjectFrameworksForMcp(projectId: string, workspace?: Works
 }
 
 /* -------------------------------------------------------------------------- */
+/*  真实项目根令牌抽取器（直读仓库真实 CSS，确保草稿与项目线上 1:1 同源）     */
+/* -------------------------------------------------------------------------- */
+
+export interface CanonicalProjectCssTokens {
+  frameworkId: string;
+  sourceFile: string;
+  liveSynced: boolean;
+  tokenCount: number;
+  lightVars: Record<string, string>;
+  darkVars: Record<string, string>;
+}
+
+const CANONICAL_TOKEN_FILES: Record<string, string> = {
+  'FW-CDS-UI': 'cds/web/src/index.css',
+  'FW-MAP-ADMIN': 'prd-admin/src/styles/tokens.css',
+  'FW-LLMGW': 'llmgw/web/src/theme.css',
+};
+
+const CDS_CANONICAL_TOKEN_KEYS = new Set([
+  '--background', '--foreground', '--foreground-muted', '--card', '--card-foreground',
+  '--primary', '--primary-hover', '--primary-foreground', '--primary-soft', '--primary-ink',
+  '--secondary', '--secondary-foreground', '--muted', '--muted-foreground', '--accent',
+  '--accent-foreground', '--destructive', '--destructive-hover', '--destructive-foreground',
+  '--border', '--input', '--ring', '--surface-base', '--surface-raised', '--surface-sunken',
+  '--hairline', '--hairline-strong', '--ok', '--ok-soft', '--ok-ink', '--warn', '--warn-soft',
+  '--warn-ink', '--bad', '--bad-soft', '--info', '--info-soft', '--code-bg', '--code-fg',
+]);
+
+function extractCssVarsFromBlock(blockBody: string, allowedKeys?: ReadonlySet<string>): Record<string, string> {
+  const vars: Record<string, string> = {};
+  const re = /(--[a-z0-9_-]+)\s*:\s*([^;{}]+);/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(blockBody)) !== null) {
+    const key = m[1].trim();
+    const val = m[2].replace(/\s+/g, ' ').trim();
+    if (!val || /url\(/i.test(val)) continue;
+    if (allowedKeys && !allowedKeys.has(key)) continue;
+    vars[key] = val;
+  }
+  return vars;
+}
+
+function findSelectorBlockBody(css: string, selectorRe: RegExp): string {
+  const match = selectorRe.exec(css);
+  if (!match) return '';
+  const openIdx = css.indexOf('{', match.index + match[0].length - 1);
+  if (openIdx < 0) return '';
+  let depth = 0;
+  for (let i = openIdx; i < css.length; i += 1) {
+    if (css[i] === '{') depth += 1;
+    else if (css[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return css.slice(openIdx + 1, i);
+    }
+  }
+  return '';
+}
+
+const canonicalTokenCache = new Map<string, CanonicalProjectCssTokens>();
+
+export function extractCanonicalProjectCssTokens(frameworkId: string): CanonicalProjectCssTokens {
+  const normalizedId = frameworkId.trim().toUpperCase();
+  const cached = canonicalTokenCache.get(normalizedId);
+  if (cached) return cached;
+
+  const relFile = CANONICAL_TOKEN_FILES[normalizedId] ?? '';
+  const empty: CanonicalProjectCssTokens = {
+    frameworkId: normalizedId,
+    sourceFile: relFile,
+    liveSynced: false,
+    tokenCount: 0,
+    lightVars: {},
+    darkVars: {},
+  };
+  if (!relFile) {
+    canonicalTokenCache.set(normalizedId, empty);
+    return empty;
+  }
+
+  try {
+    const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
+    const absPath = path.join(repoRoot, relFile);
+    if (!existsSync(absPath)) {
+      canonicalTokenCache.set(normalizedId, empty);
+      return empty;
+    }
+    const rawCss = readFileSync(absPath, 'utf8');
+    let lightVars: Record<string, string> = {};
+    let darkVars: Record<string, string> = {};
+
+    if (normalizedId === 'FW-CDS-UI') {
+      const lightBody = findSelectorBlockBody(rawCss, /\[data-theme=['"]light['"]\][^{]*\{/);
+      const darkBody = findSelectorBlockBody(rawCss, /\[data-theme=['"]dark['"]\][^{]*\{/);
+      lightVars = extractCssVarsFromBlock(lightBody, CDS_CANONICAL_TOKEN_KEYS);
+      darkVars = extractCssVarsFromBlock(darkBody, CDS_CANONICAL_TOKEN_KEYS);
+    } else if (normalizedId === 'FW-LLMGW') {
+      const llmgwKeys = new Set([
+        '--fs-title', '--fs-metric', '--fs-heading', '--fs-body', '--fs-secondary', '--fs-caption', '--fs-micro',
+        '--fw-body', '--fw-medium', '--fw-strong', '--fw-title', '--lh-body', '--lh-title', '--ls-title',
+      ]);
+      const rootBody = findSelectorBlockBody(rawCss, /:root\s*\{/);
+      lightVars = extractCssVarsFromBlock(rootBody, llmgwKeys);
+      darkVars = { ...lightVars };
+    } else if (normalizedId === 'FW-MAP-ADMIN') {
+      const mapKeys = new Set(['--radius', '--font-sans', '--font-mono']);
+      const rootBody = findSelectorBlockBody(rawCss, /:root\s*\{/);
+      lightVars = extractCssVarsFromBlock(rootBody, mapKeys);
+      darkVars = { ...lightVars };
+    }
+
+    const tokenCount = new Set([...Object.keys(lightVars), ...Object.keys(darkVars)]).size;
+    const result: CanonicalProjectCssTokens = {
+      frameworkId: normalizedId,
+      sourceFile: relFile,
+      liveSynced: tokenCount > 0,
+      tokenCount,
+      lightVars,
+      darkVars,
+    };
+    canonicalTokenCache.set(normalizedId, result);
+    return result;
+  } catch {
+    canonicalTokenCache.set(normalizedId, empty);
+    return empty;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 /*  FW-CDS-UI 1:1 权威根令牌与外壳代码框架 CSS（零 >3px 字面量、深浅同源）    */
 /* -------------------------------------------------------------------------- */
 
-function buildCdsTokensCss(): string {
-  return `/* FW-CDS-UI 权威代码框架样式表 — 1:1 同步自 cds/web/src/index.css
+function applyCanonicalTokenOverrides(baseCss: string, canonical: CanonicalProjectCssTokens): string {
+  if (!canonical.liveSynced) return baseCss;
+  const patchBlock = (css: string, selectorAnchor: string, vars: Record<string, string>) => {
+    const start = css.indexOf(selectorAnchor);
+    if (start < 0) return css;
+    const open = css.indexOf('{', start);
+    const close = css.indexOf('}', open);
+    if (open < 0 || close < 0) return css;
+    let body = css.slice(open + 1, close);
+    for (const [key, val] of Object.entries(vars)) {
+      if (/\d+(?:\.\d+)?px\b/i.test(val) && Number(val.match(/(\d+(?:\.\d+)?)px/i)?.[1] ?? 0) > 3) continue;
+      const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const declRe = new RegExp(`(${escaped}\\s*:\\s*)([^;]+)(;)`);
+      if (declRe.test(body)) {
+        body = body.replace(declRe, `$1${val}$3`);
+      }
+    }
+    return css.slice(0, open + 1) + body + css.slice(close);
+  };
+  let next = patchBlock(baseCss, "[data-theme='light'], :root:not([data-theme='dark'])", canonical.lightVars);
+  next = patchBlock(next, "[data-theme='dark']", canonical.darkVars);
+  return next;
+}
+
+function buildCdsTokensCss(canonical?: CanonicalProjectCssTokens): string {
+  const base = `/* FW-CDS-UI 权威代码框架样式表 — 1:1 同步自 cds/web/src/index.css
  * 核心铁律：
  * 1. html { font-size: 85% } 全局工程尺度，所有 >= 4px 的尺寸一律使用 rem（仅 1-3px 细线保留 px）。
  * 2. [data-theme="light"] 与 [data-theme="dark"] 双主题完整定义，严禁暗色兜底或白天硬编码深色块。
@@ -802,9 +957,9 @@ body {
   justify-content: space-between;
   gap: 1rem;
   min-width: 0;
-  padding-bottom: 0.75rem;
-  margin-bottom: 1.375rem;
-  border-bottom: 1px solid hsl(var(--hairline));
+  padding-bottom: 0.375rem;
+  margin-bottom: 1.25rem;
+  border-bottom: 0;
 }
 
 .cds-project-status-filters {
@@ -848,8 +1003,9 @@ body {
   content: '';
   position: absolute;
   inset-inline: 0;
-  bottom: -0.8125rem;
+  bottom: -0.25rem;
   height: 2px;
+  border-radius: 999rem;
   background: hsl(var(--primary));
 }
 
@@ -857,7 +1013,7 @@ body {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 0.625rem;
+  gap: 0.5rem;
 }
 
 .cds-project-inventory-search {
@@ -868,10 +1024,15 @@ body {
   min-width: 0;
   width: clamp(14rem, 22vw, 19.5rem);
   padding: 0 0.625rem;
-  border: 1px solid hsl(var(--hairline));
-  border-radius: 0.3125rem;
+  border: 1px solid transparent;
+  border-radius: 0.4375rem;
   background: hsl(var(--surface-sunken));
   color: hsl(var(--muted-foreground));
+}
+
+.cds-project-inventory-search:focus-within {
+  background: hsl(var(--surface-raised));
+  border-color: hsl(var(--primary) / 0.45);
 }
 
 .cds-project-inventory-search svg { width: 1rem; height: 1rem; flex-shrink: 0; }
@@ -889,7 +1050,7 @@ body {
 
 .cds-project-inventory-search kbd {
   padding: 0.08rem 0.35rem;
-  border: 1px solid hsl(var(--hairline));
+  border: 0;
   border-radius: 0.25rem;
   background: hsl(var(--surface-raised));
   font-family: var(--cds-font-mono);
@@ -900,10 +1061,10 @@ body {
   height: 2.25rem;
   min-width: 0;
   max-width: 11.5rem;
-  padding: 0 0.625rem;
-  border: 1px solid hsl(var(--hairline));
-  border-radius: 0.3125rem;
-  background: hsl(var(--surface-raised));
+  padding: 0 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 0.4375rem;
+  background: hsl(var(--surface-sunken));
   color: hsl(var(--foreground-muted));
   font: inherit;
   font-size: 0.8125rem;
@@ -913,9 +1074,9 @@ body {
   display: inline-flex;
   height: 2.25rem;
   padding: 0.125rem;
-  border: 1px solid hsl(var(--hairline));
-  border-radius: 0.3125rem;
-  background: hsl(var(--surface-raised));
+  border: 0;
+  border-radius: 0.4375rem;
+  background: hsl(var(--surface-sunken));
 }
 
 .cds-project-view-switch button {
@@ -976,16 +1137,17 @@ body {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border: 1px solid hsl(var(--hairline));
-  border-radius: 0.4375rem;
+  border: 0;
+  border-radius: 0.625rem;
   background: hsl(var(--surface-raised));
-  transition: border-color 150ms ease, box-shadow 150ms ease;
+  box-shadow: var(--shadow-card);
+  transition: box-shadow 150ms ease, transform 150ms ease;
   cursor: pointer;
 }
 
 .cds-entity-card:hover,
 .cds-project-card:hover {
-  border-color: hsl(var(--hairline-strong));
+  box-shadow: 0 0 0 1px hsl(var(--primary) / 0.35), 0 0.5rem 1.25rem -0.625rem hsl(var(--foreground) / 0.14);
 }
 
 .cds-entity-card[data-selected='true'],
@@ -1145,8 +1307,8 @@ body {
   justify-content: space-between;
   gap: 0.625rem;
   margin-top: auto;
-  padding: 0.625rem 1rem;
-  border-top: 1px solid hsl(var(--hairline) / 0.65);
+  padding: 0.5rem 1rem 0.875rem;
+  border-top: 0;
   color: hsl(var(--muted-foreground));
   font-size: 0.6875rem;
 }
@@ -1437,6 +1599,7 @@ body {
   }
 }
 `;
+  return canonical ? applyCanonicalTokenOverrides(base, canonical) : base;
 }
 
 function buildCdsReactPageTemplateTsx(opts: {
@@ -2185,7 +2348,7 @@ function buildCdsHtmlPrototypeTemplate(opts: {
   }).join('\n');
 
   return `<!doctype html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN" data-theme="light" data-cds-token-source="canonical">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -2831,7 +2994,7 @@ body {
         ? `<span style="display:inline-flex;align-items:center;justify-content:center;width:1.5rem;height:1.5rem;border-radius:0.4rem;background:var(--fw-primary);color:var(--fw-bg-raised);flex-shrink:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:0.95rem;height:0.95rem"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg></span>`
         : `<svg viewBox="0 0 32 32" aria-hidden="true" style="width:1.4rem;height:1.4rem;flex-shrink:0"><rect x="2" y="2" width="28" height="28" rx="8" fill="var(--fw-primary)"/><rect x="10.5" y="10.5" width="11" height="11" rx="2.5" fill="var(--fw-bg-raised)"/></svg>`;
   const htmlPrototypeTemplate = `<!doctype html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN" data-theme="light" data-cds-token-source="canonical">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -3020,13 +3183,14 @@ export function buildFrameworkCodeTemplate(
     );
   }
 
+  const canonicalTokens = extractCanonicalProjectCssTokens(profile.id);
   let tokensCss: string;
   let reactPageTemplateTsx: string;
   let prototypeBundle: Record<string, string> | undefined;
   let htmlPrototypeTemplate: string;
 
   if (profile.id === 'FW-CDS-UI') {
-    tokensCss = buildCdsTokensCss();
+    tokensCss = buildCdsTokensCss(canonicalTokens);
     reactPageTemplateTsx = buildCdsReactPageTemplateTsx({
       componentName,
       featureTitle,
@@ -3055,10 +3219,19 @@ export function buildFrameworkCodeTemplate(
       featureRoute,
       baselineSha,
     });
-    tokensCss = built.tokensCss;
+    const canonicalLines = canonicalTokens.liveSynced
+      ? Object.entries(canonicalTokens.lightVars)
+          .map(([k, v]) => `  ${k}: ${v};`)
+          .join('\n')
+      : '';
+    tokensCss = canonicalLines
+      ? `${built.tokensCss}\n/* 同步自项目真实令牌 ${canonicalTokens.sourceFile} */\n:root {\n${canonicalLines}\n}\n`
+      : built.tokensCss;
     reactPageTemplateTsx = built.reactPageTemplateTsx;
     prototypeBundle = built.prototypeBundle;
-    htmlPrototypeTemplate = built.htmlPrototypeTemplate;
+    htmlPrototypeTemplate = canonicalLines
+      ? built.htmlPrototypeTemplate.replace('</style>', `\n/* 同步自项目真实令牌 ${canonicalTokens.sourceFile} */\n:root {\n${canonicalLines}\n}\n</style>`)
+      : built.htmlPrototypeTemplate;
   }
 
   return {
@@ -3068,6 +3241,11 @@ export function buildFrameworkCodeTemplate(
     adoptedVersion,
     latestVersion,
     activeTier,
+    canonicalTokenSource: {
+      file: canonicalTokens.sourceFile || profile.agentManifest.tokensSource,
+      liveSynced: canonicalTokens.liveSynced,
+      tokenCount: canonicalTokens.tokenCount,
+    },
     tierPolicy: {
       id: tierSpec.id,
       name: tierSpec.name,
@@ -3134,7 +3312,7 @@ export function buildFrameworkCodeTemplate(
             '第 2 步：当前框架模块不使用 Tailwind/Vite 原型打包器，单文件多态交互预览请直接使用 codeFramework.htmlPrototypeTemplate，正式工程页面请落入 codeFramework.reactPageFile。',
           ]),
       '第 3 步：调用 MCP 工具 cds_framework_validate（传入 frameworkId、tsx/css/html 与 strict: true），确认 errorCount === 0 且 warningCount === 0。',
-      '第 4 步：调用 cds_board_create（支持直接传入带 note 与 connectFrom 的 frames 数组，或先创建空画板再逐张调用 cds_board_put_frame）将多状态画面推送到 CDS 自由画板供视觉核验。',
+      '第 4 步：调用 cds_draft_create（传入稳定的 topicKey，支持直接传入带 note 与 connectFrom 的 frames 数组，或先创建草稿再调用 cds_draft_put_frame；后续新一轮方案演进调用 cds_draft_sheet_create 在同一份草稿内新增「纸张」，严禁同一功能创建两份草稿）将多状态画面推送到 CDS 设计草稿供视觉核验。',
     ],
   };
 }
@@ -3697,6 +3875,24 @@ export function validateFrameworkCode(
     }
   }
 
+  // 10. G-BORDERLESS-DIVIDERS: 无横线柔和表面守卫（检测密集 <hr> 或 divide-x/y 分割线堆叠）
+  let borderlessClean = true;
+  if (hasDomSource && (matched.profile.id === 'FW-CDS-UI' || matched.profile.id === 'FW-MAP-ADMIN')) {
+    const combinedDom = `${html}\n${tsx}`;
+    const hrCount = (combinedDom.match(/<hr\b[^>]*>/gi) ?? []).length;
+    const divideClassCount = (combinedDom.match(/\bdivide-[xy]\b/g) ?? []).length;
+    if (hrCount >= 4 || divideClassCount >= 6) {
+      borderlessClean = false;
+      issues.push({
+        ruleId: 'G-BORDERLESS-DIVIDERS',
+        severity: 'warning',
+        source: html.trim() ? 'html' : 'tsx',
+        message: `检测到密集显式分割线（<hr> ${hrCount} 条，divide-x/y ${divideClassCount} 处），易在正式迁移时出现横线套娃`,
+        fixHint: '请改用色阶表面差（--surface-base / --surface-raised / --surface-sunken）和留白表达层级，收敛显式横线。',
+      });
+    }
+  }
+
   const checks: FrameworkValidateResult['checks'] = [
     { ruleId: 'G-EMOJI', name: '零 Emoji 与零带圈数字', status: emojiClean ? 'passed' : 'failed' },
     { ruleId: 'G-DOMAIN', name: '零真实线上部署域名硬编码', status: domainClean ? 'passed' : 'failed' },
@@ -3741,6 +3937,16 @@ export function validateFrameworkCode(
       ruleId: 'G-RESPONSIVE-375',
       name: '375px 移动视口响应式断点与抽屉兜底',
       status: !html.trim() ? 'skipped' : responsiveClean ? 'passed' : structuralSeverity === 'error' ? 'failed' : 'warning',
+    },
+    {
+      ruleId: 'G-BORDERLESS-DIVIDERS',
+      name: '无横线柔和表面守卫（避免密集 hr 与 divide 分割线堆叠）',
+      status:
+        !hasDomSource || (matched.profile.id !== 'FW-CDS-UI' && matched.profile.id !== 'FW-MAP-ADMIN')
+          ? 'skipped'
+          : borderlessClean
+            ? 'passed'
+            : 'warning',
     },
   ];
 

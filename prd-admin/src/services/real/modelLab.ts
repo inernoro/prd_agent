@@ -1,3 +1,4 @@
+import { MAX_VISION_REQUEST_BYTES } from '@/lib/attachmentFiles';
 import type {
   CreateModelLabExperimentContract,
   DeleteModelLabExperimentContract,
@@ -197,6 +198,10 @@ export const runModelLabStreamReal: RunModelLabStreamContract = async ({ input, 
     suite: input?.suite ? toApiSuite(input.suite) : undefined,
   };
 
+  const json = JSON.stringify(body);
+  if (input.imageBase64List?.length && new Blob([json]).size > MAX_VISION_REQUEST_BYTES) {
+    return fail('DOCUMENT_TOO_LARGE', '图片和提示词合计超过请求上限，请分批识图或缩短提示词。') as unknown as ApiResponse<true>;
+  }
   let res: Response;
   try {
     res = await fetch(url, {
@@ -206,7 +211,7 @@ export const runModelLabStreamReal: RunModelLabStreamContract = async ({ input, 
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify(body),
+      body: json,
       signal,
     });
   } catch (e) {

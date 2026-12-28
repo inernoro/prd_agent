@@ -18,8 +18,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { SkillProxy, SkillProxyError, isSafeSkillKey, readCappedBody } from '../services/skill-proxy.js';
+import { SKILL_ORIGIN_GUIDANCE } from '../services/cdscli-version.js';
 import { buildAgentSetupGuide, buildAgentTaskGuide } from '../services/agent-setup-guide.js';
-import { buildCdsSkillManifest, copyCdsSkillSource } from '../services/cds-skill-manifest.js';
+import { buildCdsSkillManifest, copyCdsSkillSource, CDS_SKILL_UPDATE_PROTOCOL } from '../services/cds-skill-manifest.js';
 import { AGENT_SETUP_VERSION, CDS_SKILL_KEYS, getAgentSetupDesignAccess, getAgentSetupMinCliVersion, parseAgentSetupSelection } from '../shared/agent-setup.js';
 
 const execFileAsync = promisify(execFile);
@@ -273,7 +274,7 @@ export const __upstreamPackLimitsForTest = {
 export { UpstreamSkillPackCache };
 
 // Keep metadata tied to the exact cached archive served to installers, including upstream copies.
-type PackInfo = { version: string; skillUpdate?: {
+type PackInfo = { version: string; hasPreflight?: boolean; skillUpdate?: {
   protocol: string; policy: string; sha256: string; archive: string; installer: string;
 } };
 const skillPackVersions = new WeakMap<Buffer, Promise<PackInfo | null>>();
@@ -289,14 +290,16 @@ function readSkillPackInfo(body: Buffer): Promise<PackInfo | null> {
       const { stdout } = await execFileAsync('tar', [
         '-xzOf', archive, 'skills/cds/cli/cds-skill-manifest.json',
       ], { timeout: 5_000, maxBuffer: 1024 * 1024 });
-      const { version, files, updatePolicy } = JSON.parse(stdout);
+      const { version, files, updatePolicy, updateProtocol } = JSON.parse(stdout);
       if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) return null;
-      // Legacy upstreams still support discovery, but cannot advertise an installer they lack.
-      if (!/^[a-f0-9]{64}$/.test(files?.['cds/cli/skill_update.py']) || typeof updatePolicy !== 'string') {
+      // v1 clients replace tracked host files. They must reject even the first v2 update.
+      // An older upstream may still supply version discovery, never a v2 installer.
+      if (updateProtocol !== CDS_SKILL_UPDATE_PROTOCOL
+          || !/^[a-f0-9]{64}$/.test(files?.['cds/cli/skill_update.py']) || typeof updatePolicy !== 'string') {
         return { version };
       }
-      return { version, skillUpdate: {
-        protocol: 'cds-skill-update.v1', policy: updatePolicy, sha256: createHash('sha256').update(body).digest('hex'),
+      return { version, hasPreflight: /^[a-f0-9]{64}$/.test(files['cds/scripts/skill-fresh.mjs']), skillUpdate: {
+        protocol: updateProtocol, policy: updatePolicy, sha256: createHash('sha256').update(body).digest('hex'),
         archive: '/api/skills/cds-pack/download', installer: 'skills/cds/cli/skill_update.py',
       } };
     } catch {
@@ -599,8 +602,15 @@ export function createBootstrapRouter(deps: BootstrapRouterDeps): Router {
         minCliVersion,
         cliVersion,
         ...(!outdated && info?.skillUpdate ? { skillUpdate: info.skillUpdate } : {}),
+        ...(!outdated && info?.hasPreflight && info.skillUpdate?.policy === 'reuse-existing'
+          && !below('0.27.29') && selection.target.kind === 'system'
+          ? { skillPreflight: {
+              kind: 'cds.bound-project.v1', entry: 'skills/cds/scripts/skill-fresh.mjs',
+              args: ['--bound-project'], skillsRoot: '.cds/managed-skills/skills',
+              guidance: SKILL_ORIGIN_GUIDANCE + '沿用当前项目 ID。匿名下载同站归档，拒绝跳转并校验 skillUpdate.sha256。仅取 entry 和 skillUpdate.installer 两个常规文件并保留相对目录。在原工作区用 Node 运行版本检查，按返回的 skillDir 使用托管包。',
+            } } : {}),
         ...(!outdated && info?.skillUpdate?.policy === 'reuse-existing' && selection.target.kind === 'existing'
-          && !below('0.27.25')
+          && !below('0.27.26')
           ? { existingProjectTask: { entry: 'skills/cds/cli/cdscli.py',
               args: ['project', 'show', selection.target.projectId], skillsRoot: '.cds/managed-skills/skills' } } : {}),
         ...selection,

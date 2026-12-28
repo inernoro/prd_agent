@@ -5,11 +5,29 @@ public static class HostedSiteUploadLimits
 {
     public const long MaxPackageBytes = 5000L * 1024 * 1024;
     public const long MaxSingleFileBytes = 500L * 1024 * 1024;
+    public const long MaxVideoFileBytes = 2L * 1024 * 1024 * 1024;
 
-    public static string? ValidateSingleFileSize(long bytes) =>
-        bytes < 0 || bytes > MaxSingleFileBytes
+    public static string? VideoMimeType(string? fileName) => Path.GetExtension(fileName)?.ToLowerInvariant() switch
+    {
+        ".mp4" or ".m4v" => "video/mp4",
+        ".webm" => "video/webm",
+        ".mov" => "video/quicktime",
+        ".ogg" or ".ogv" => "video/ogg",
+        _ => null,
+    };
+
+    public static bool IsVideoFile(string? fileName) => VideoMimeType(fileName) != null;
+
+    public static string? ValidateSingleFileSize(long bytes, string? fileName = null)
+    {
+        if (IsVideoFile(fileName))
+            return bytes < 0 || bytes > MaxVideoFileBytes
+                ? "单个视频不能超过 2 GB，请压缩视频后再上传"
+                : null;
+        return bytes < 0 || bytes > MaxSingleFileBytes
             ? "单个文件不能超过 500 MB，请拆分大文件后再上传"
             : null;
+    }
 
     public static string? ValidateExtractedSize(long bytes) =>
         bytes < 0 || bytes > MaxPackageBytes

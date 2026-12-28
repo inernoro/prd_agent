@@ -2,6 +2,7 @@ import { clearReadPermits, forgetPermit, grantMonitorRead, readerSettings } from
 import type { BranchLifecycleService } from './services/branch-lifecycle.js';
 import { createBranchLifecycleRouter } from './routes/branch-lifecycle.js';
 import { serveMemberWidget } from './services/member-widget.js';
+import { widgetReadScope, widgetReadKind } from './services/widget-read-scope.js';
 import { MemberVersionDispatch, versionDispatchHeader } from './services/member-version-dispatch.js';
 import { lifecycleStopGate } from './services/branch-lifecycle.js';
 import { CodeReviewUserKeys } from './services/code-review-user-keys.js';
@@ -69,7 +70,7 @@ import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createImprovementAccess, createImprovementsRouter } from './routes/improvements.js';
 import { ImprovementsService, type ImprovementCommit } from './services/improvements.js';
 import { createEngineeringPlanningRouter, normalizedPlanningPath } from './routes/engineering-planning.js';
-import { designProjectKeyAuthor, designProjectKeyOwnerUserId, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
+import { designProjectKeyAuthor, designProjectKeyOwnerUserId, resolveEngineeringPlanningAccess, resolveJointBoardProjectIds, resolveJointBoardStorageSlots } from './services/engineering-planning-access.js';
 import { createPullRequestMerges } from './services/pull-request-merges.js';
 import { createCommitContainment } from './services/commit-containment.js';
 import { createDesignGitHubAncestry, createDesignPullRequestPaths, createDesignShippingLookup, readDesignProductionRelease } from './services/design-shipping.js';
@@ -95,6 +96,9 @@ import { createDesignAcceptanceBrowser } from './services/design-acceptance-brow
 import { createDesignCaptureCache } from './services/design-capture-cache.js';
 import { createDesignPreviewBuild } from './services/design-preview-build.js';
 import { computePublishedBranchWebEntries, publicPreviewHost } from './services/branch-web-entrypoints.js';
+import { SpeedService } from './services/speed.js';
+import { MemorySpeedStore, type SpeedStore } from './services/speed-store.js';
+import { createSpeedRouter } from './routes/speed.js';
 import { servingRuntime } from './services/service-runtime.js';
 import { designShareHandoffConfig } from './services/design-share-handoff.js';
 import { readDesignSourceZip } from './services/design-package.js';
@@ -170,7 +174,7 @@ import { buildGateStatus } from './services/build-gate.js';
 import { getEventLoopLag } from './services/event-loop-lag.js';
 import { getWorkloadCgroupStatus } from './services/workload-cgroup.js';
 import { collectControlPlanePressure } from './services/control-plane-pressure.js';
-import type { UptimeCycleHealth } from './services/uptime-monitor.js';
+import type { UptimeCycleHealth, UptimeMonitorService } from './services/uptime-monitor.js';
 import type { OffHostAuditBreakerState } from './services/offhost-audit-log.js';
 import { GitHubAppClient } from './services/github-app-client.js';
 import { verifyProjectReleaseCI } from './services/project-release-ci.js';
@@ -223,6 +227,7 @@ import { WorkspaceService } from './services/workspace-service.js';
 import { createGithubAuthMiddleware } from './middleware/github-auth.js';
 import { createHumanProjectAccessMiddleware } from './middleware/human-project-access.js';
 import { ARTIFACT_VERIFICATION_SOURCE } from './shared/artifact-verification-metrics.js';
+import { createProjectActivityRouter } from './routes/project-activity.js';
 import { createUserProjectAccessRouter } from './routes/user-project-access.js';
 import { resolveActorFromRequest } from './services/actor-resolver.js';
 import { selfUpdateCompletionAt, type StateService } from './services/state.js';
@@ -671,6 +676,8 @@ export interface ServerDeps {
   /** P4 Part 18 (D.3): path to the json state file, used for rollback. */
   stateFile?: string;
   engineeringPlanningStore?: EngineeringPlanningStore;
+  /** 接口耗时的存储；不传时没有数据，页面会说明这台 CDS 没有开启记录。 */
+  speedStore?: SpeedStore;
   /**
    * FU-02: Optional pre-initialised AuthStore backend. When provided (by
    * index.ts after calling initAuthStore()), it is used instead of the
@@ -700,7 +707,7 @@ export interface ServerDeps {
    * 探活监控（晚绑定：它在 createServer 之后才构造，index.ts 建好后回填）。
    * /healthz 据此暴露「探活循环是否停摆」——2026-09-08 前它卡死 24 小时无人知晓。
    */
-  uptimeMonitor?: { getCycleHealth(): UptimeCycleHealth } | null;
+  uptimeMonitor?: { getCycleHealth(): UptimeCycleHealth; getSummary?: UptimeMonitorService['getSummary'] } | null;
   routeProbeTiming?: RouteProbeTiming;
   onLocalDashboardReady?: () => void;
   /** 离机审计熔断状态（healthz 暴露） */
@@ -750,7 +757,7 @@ function isAccountCredentialRequest(req: express.Request): boolean {
   if (/^\/api\/(?:identity-connections(?:\/|$)|identity\/connections\/[^/]+\/self-confirm\/?$)/i.test(path)) return true;
   if (/^\/api\/auth\/(?:recovery-requests|account-action-audit|my-sessions|account-proposals|key-notification-owners|external\/(?:github|google))(?:\/|$)/i.test(path)) return true;
   if (req.method !== 'POST' && req.method !== 'PATCH') return false;
-  return /^\/api\/(?:login|auth\/(?:login|bootstrap|change-password(?:\/approval)?|users(?:\/[^/]+)?|account-actions(?:\/[^/]+\/[^/]+)?|system-password\/.*|invitations\/activate))\/?$/i.test(path);
+  return /^\/api\/(?:login|auth\/(?:login|bootstrap|change-password(?:\/approval)?|users(?:\/[^/]+)?|account-actions(?:\/[^/]+\/[^/]+)?|system-password\/.*|invitations\/(?:preview|activate)))\/?$/i.test(path);
 }
 
 function normalizedSealedStoragePath(value: unknown): string | null {
@@ -986,6 +993,31 @@ export interface ActivityEvent {
 }
 
 /** Map API path patterns to Chinese labels */
+export function buildDesignReviewCandidatesList(
+  users: ReadonlyArray<{
+    id: string;
+    status?: string;
+    isSystemOwner?: boolean;
+    name?: string;
+    username?: string;
+    githubLogin?: string;
+  }>,
+  projectId: string,
+  isProjectMember: (user: { id: string; status?: string; isSystemOwner?: boolean }, projectId: string) => boolean,
+  basicSystemAccount?: { id: string; name?: string; username?: string } | null,
+): Array<{ id: string; label: string }> {
+  const candidates = users
+    .filter(user => user.status === 'active' && (Boolean(user.isSystemOwner) || isProjectMember(user, projectId)))
+    .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin || user.id }));
+  if (basicSystemAccount) {
+    candidates.push({
+      id: basicSystemAccount.id,
+      label: basicSystemAccount.name || basicSystemAccount.username || '系统所有者',
+    });
+  }
+  return [...new Map(candidates.map(person => [person.id, person])).values()];
+}
+
 export function resolveApiLabel(method: string, path: string): string {
   // Normalize: remove /api prefix, trim trailing slash
   const p = path.replace(/^\/api/, '').replace(/\/$/, '')
@@ -1019,6 +1051,8 @@ const { staticMap, patterns } = buildApiLabelIndex();
 function buildApiLabelIndex() {
   // Static exact matches
   const staticMap: Record<string, string> = {
+    'GET /speed': '查看接口快慢',
+    'PUT /speed/standards': '修改速度标准',
     'GET /dts/capabilities': '查看同步能力',
     'GET /dts/connections': '列出数据连接',
     'POST /dts/connections': '登记数据连接',
@@ -1337,6 +1371,7 @@ function buildApiLabelIndex() {
     'GET /auth/sign-in-notice': '查看本人退出原因',
     'GET /auth/system-password': '读取系统账号状态',
     'POST /auth/system-password/prepare': '登记系统账号口令变更',
+    'POST /auth/invitations/preview': '核对账号邀请',
     'POST /auth/invitations/activate': '激活受邀请的账号',
     'POST /auth/recovery-requests': '登记身份恢复申请',
     'GET /auth/recovery-requests': '查看身份恢复申请',
@@ -1486,22 +1521,34 @@ function buildApiLabelIndex() {
     [/^POST \/projects\/[^/]+\/design\/feedback$/, '保存实施反馈'],
     [/^POST \/projects\/[^/]+\/design\/feedback\/attachments$/, '保存实施反馈对照图'],
     [/^POST \/projects\/[^/]+\/design\/shares\/[^/]+\/handoff$/, '交接稿件分享'],
-    [/^GET \/projects\/[^/]+\/design\/boards$/, '列出自由画板'],
-    [/^POST \/projects\/[^/]+\/design\/boards$/, '创建自由画板'],
-    [/^POST \/projects\/[^/]+\/design\/boards\/map-import$/, '导入托管网页'],
-    [/^GET \/projects\/[^/]+\/design\/boards\/[^/]+\/versions$/, '读取画板版本'],
-    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/versions$/, '标记画板版本'],
-    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/versions\/[^/]+\/rollback$/, '回滚画板版本'],
-    [/^GET \/projects\/[^/]+\/design\/boards\/[^/]+$/, '读取自由画板'],
-    [/^PUT \/projects\/[^/]+\/design\/boards\/[^/]+$/, '更新自由画板'],
-    [/^DELETE \/projects\/[^/]+\/design\/boards\/[^/]+$/, '删除自由画板'],
-    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/frames$/, '写入画板画面'],
-    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/frames\/[^/]+\/decide$/, '拍板画板方案'],
-    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/shares$/, '创建画板分享'],
-    [/^DELETE \/projects\/[^/]+\/design\/boards\/[^/]+\/shares\/[^/]+$/, '吊销画板分享'],
-    [/^GET \/projects\/[^/]+\/design\/boards\/[^/]+\/export$/, '导出自由画板'],
-    [/^POST \/projects\/[^/]+\/design\/boards-mcp$/, '调用画板 MCP'],
-    [/^GET \/public\/design-boards\/[^/]+$/, '访问公开画板'],
+    [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)$/, '列出设计草稿'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)$/, '创建设计草稿'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/map-import$/, '导入托管网页'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/merge$/, '合并设计草稿'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/fidelity-check$/, '核对草稿保真度'],
+    [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/sheets$/, '读取草稿纸张'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/sheets$/, '新增草稿纸张'],
+    [/^PUT \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/sheets\/[^/]+$/, '更新草稿纸张'],
+    [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/sheets\/[^/]+$/, '删除草稿纸张'],
+    [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/versions$/, '读取草稿版本'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/versions$/, '标记草稿版本'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/versions\/[^/]+\/rollback$/, '回滚草稿版本'],
+    [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+$/, '读取设计草稿'],
+    [/^PUT \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+$/, '更新设计草稿'],
+    [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+$/, '删除设计草稿'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/frames$/, '写入草稿画面'],
+    [/^PUT \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/frames$/, '整页替换画面'],
+    [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/frames\/[^/]+$/, '删除草稿画面'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/notes$/, '写入草稿便签'],
+    [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/notes\/[^/]+$/, '删除草稿便签'],
+    [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/edges\/[^/]+$/, '删除草稿连线'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/frames\/[^/]+\/decide$/, '拍板草稿方案'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/shares$/, '创建草稿分享'],
+    [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/shares\/[^/]+$/, '吊销草稿分享'],
+    [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/export$/, '导出设计草稿'],
+    [/^POST \/projects\/[^/]+\/design\/(?:(?:boards|drafts)-mcp|mcp)$/, '调用草稿 MCP'],
+    [/^POST \/design\/mcp$/, '调用草稿 MCP'],
+    [/^GET \/public\/design-boards\/[^/]+$/, '访问公开草稿'],
     [/^GET \/projects\/[^/]+\/planning\/changes$/, '读取配置变更'],
     [/^GET \/projects\/[^/]+\/planning\/preview\/[^/]+$/, '核对预览访问'],
     [/^GET \/auth\/preview\/access$/, '查看分支预览访问状态'],
@@ -1527,6 +1574,9 @@ function buildApiLabelIndex() {
     [/^GET \/uptime\/incidents\/[^/]+$/, '查看故障通知上下文'],
     [/^GET \/code-reviews\/[^/]+\/usage$/, '查询审查用量'],
     [/^GET \/projects\/[^/]+\/planning$/, '查看工程规划'],
+    [/^GET \/projects\/[^/]+\/speed\/endpoint$/, '查看接口慢因'],
+    [/^GET \/projects\/[^/]+\/speed\/report$/, '读取提速建议'],
+    [/^PUT \/projects\/[^/]+\/speed\/kind$/, '修改接口归类'],
     [/^GET \/projects\/[^/]+\/planning\/capabilities$/, '查看规划权限'],
     [/^GET \/projects\/[^/]+\/planning\/decisions$/, '检索决策'],
     [/^GET \/projects\/[^/]+\/planning\/debts$/, '查询债务'],
@@ -1906,6 +1956,8 @@ function buildApiLabelIndex() {
     [/^GET \/branches\/[^/]+\/resources$/, '列出分支资源'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/database-passes$/, '列出分支数据库通行证'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/database-passes$/, '申请分支数据库通行证'],
+    [/^GET \/bug-reports\/[^/]+\/attachments\/[^/]+$/, '查看缺陷截图'],
+    [/^GET \/projects\/[^/]+\/activity\/[^/]+$/, '查看项目运行与验收'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/database-passes\/[^/]+\/activate$/, '激活分支数据库通行证'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/database-passes\/[^/]+\/credentials$/, '读取分支数据库通行凭据'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/external-access$/, '查看分支资源外部访问设置'],
@@ -2094,11 +2146,53 @@ export function projectKeyAllowsRequest(
   const hasProjectAccess = key.projectAccess === 'rw' || key.projectAccess === 'admin';
   const url = req.path.replace(/^\/_cds\/api\//i, '/api/').replace(/\/+$/, '');
   const projectPath = /^\/api\/projects\/([^/]+)(\/.*)?$/i.exec(url);
+  const designRouteBase = '/api/projects/:projectId/design';
+  const isGlobalDraftMcp = req.method === 'POST' && /^\/api\/design\/mcp$/i.test(url);
+  const normDesignPath = projectPath && /^\/design(?:\/|$)/i.test(projectPath[2] ?? '') ? normalizedDesignPath(url) : undefined;
+  const isBoardRoute = Boolean(
+    isGlobalDraftMcp || (normDesignPath && (
+      normDesignPath === `${designRouteBase}/boards-mcp`
+      || normDesignPath === `${designRouteBase}/boards`
+      || normDesignPath === `${designRouteBase}/boards/map-import`
+      || normDesignPath === `${designRouteBase}/boards/:boardId`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/merge`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/fidelity-check`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/sheets`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/sheets/:sheetId`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/export`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/frames`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/frames/:frameId`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/frames/:frameId/decide`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/notes`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/notes/:noteId`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/edges/:edgeId`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/versions`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/versions/:version/rollback`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/shares`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/shares/:shareId`
+    )),
+  );
+  const matchesTargetOrJointBoard = (rawTarget: string): boolean => {
+    if (member) return member.projects[key.projectId] === rawTarget;
+    const resolved = state.getProject(rawTarget);
+    if (!resolved) return false;
+    if (resolved.id === key.projectId) return true;
+    return Boolean(isBoardRoute && !resolved.mirror && resolveJointBoardProjectIds(state, resolved.id).includes(key.projectId));
+  };
+  if (isGlobalDraftMcp) {
+    const headerTarget = req.get('x-cds-project-id')?.trim();
+    if (headerTarget && !matchesTargetOrJointBoard(headerTarget)) return false;
+    if ([req.query.project, req.query.projectId].some(target => target !== undefined
+      && (typeof target !== 'string' || (target.trim() !== '' && !matchesTargetOrJointBoard(target.trim()))))) return false;
+  }
   if (collaboration) {
     if (!dtsCredentialAllowed(state, { kind: 'project-key', id: key.keyId }, key.projectId)) return false;
-    if ([req.query.project, req.query.projectId].some(target => target !== undefined
-      && (typeof target !== 'string' || (member ? member.projects[key.projectId] !== target : state.getProject(target)?.id !== key.projectId)))) return false;
+    if (!isGlobalDraftMcp && [req.query.project, req.query.projectId].some(target => target !== undefined
+      && (typeof target !== 'string' || !matchesTargetOrJointBoard(target)))) return false;
     if (!projectPath) {
+      if (isGlobalDraftMcp) {
+        return Boolean(key.designAccess) || Boolean(key.planningAccess) || hasProjectAccess || legacy;
+      }
       if (req.method === 'GET' && req.path === '/api/cluster/identity/status') return hasProjectAccess || legacy;
       if (!/^\/api(?:\/|$)/i.test(url) || isPublicAccessRequestRoute(req.method, url)) return true;
       if (/^\/api\/projects$/i.test(url)) return req.method === 'GET' || req.method === 'HEAD';
@@ -2143,44 +2237,50 @@ export function projectKeyAllowsRequest(
         || /^\/api\/overview\/topology$/i.test(url);
     }
   }
-  if (!projectPath) return hasProjectAccess;
+  if (!projectPath) {
+    if (isGlobalDraftMcp) {
+      return Boolean(key.designAccess) || Boolean(key.planningAccess) || hasProjectAccess || legacy;
+    }
+    return hasProjectAccess;
+  }
+  let isSameBoundProject = false;
   try {
     const target = decodeURIComponent(projectPath[1]);
-    if (member ? member.projects[key.projectId] !== target : state.getProject(target)?.id !== key.projectId) return false;
+    if (!matchesTargetOrJointBoard(target)) return false;
+    isSameBoundProject = member
+      ? member.projects[key.projectId] === target
+      : state.getProject(target)?.id === key.projectId;
   } catch { return false; }
   const suffix = projectPath[2]?.toLowerCase() ?? '';
   const method = req.method;
   const read = method === 'GET' || method === 'HEAD';
-  if (collaboration) {
+  if (collaboration && isSameBoundProject) {
     if (suffix === '' && method === 'DELETE') return legacy || key.projectAccess === 'admin';
     if (/^\/migrat(?:e|ion)(?:\/|$)/.test(suffix) || !read && /^\/github\/(?:link|unlink)$/.test(suffix)) return false;
     if (!hasProjectAccess && !legacy && /^\/clone(?:\/|$)/.test(suffix)) return false;
     if (!/^\/agent-keys(?:\/|$)/.test(suffix)) return true;
   }
   if (/^\/design(?:\/|$)/.test(suffix)) {
-    const route = '/api/projects/:projectId/design';
-    const path = normalizedDesignPath(url);
-    const isBoardRoute = Boolean(
-      path && (
-        path === `${route}/boards-mcp`
-        || path === `${route}/boards`
-        || path === `${route}/boards/:boardId`
-        || path === `${route}/boards/:boardId/export`
-        || path === `${route}/boards/:boardId/frames`
-        || path === `${route}/boards/:boardId/frames/:frameId/decide`
-        || path === `${route}/boards/:boardId/shares`
-        || path === `${route}/boards/:boardId/shares/:shareId`
-      ),
-    );
-    // 自由画板（BRD-*）免申请 design-publish 权限：任何有效的项目级凭据（含普通项目 rw/admin、规划或任意设计权限）均可直接访问与管理自有画板；正式设计稿（DSN-*）仍严格要求 designAccess。
+    const route = designRouteBase;
+    const path = normDesignPath;
+    // 设计草稿（BRD-*）随项目走、同仓联合项目共享且免申请 design-publish 权限：任何有效的项目级凭据均可直接管理草稿；正式设计稿（DSN-*）仍严格要求目标项目 designAccess。
     if (isBoardRoute && (Boolean(key.designAccess) || Boolean(key.planningAccess) || hasProjectAccess || legacy)) {
-      return (read && (path === `${route}/boards` || path === `${route}/boards/:boardId` || path === `${route}/boards/:boardId/export`))
-        || (method === 'POST' && (path === `${route}/boards-mcp` || path === `${route}/boards`
+      return (read && (path === `${route}/boards` || path === `${route}/boards/:boardId`
+          || path === `${route}/boards/:boardId/export` || path === `${route}/boards/:boardId/versions`
+          || path === `${route}/boards/:boardId/sheets`))
+        || (method === 'POST' && (path === `${route}/boards-mcp` || path === `${route}/boards` || path === `${route}/boards/map-import`
+          || path === `${route}/boards/:boardId/merge` || path === `${route}/boards/:boardId/fidelity-check` || path === `${route}/boards/:boardId/sheets`
           || path === `${route}/boards/:boardId/frames` || path === `${route}/boards/:boardId/frames/:frameId/decide`
+          || path === `${route}/boards/:boardId/notes`
+          || path === `${route}/boards/:boardId/versions` || path === `${route}/boards/:boardId/versions/:version/rollback`
           || path === `${route}/boards/:boardId/shares`))
-        || ((method === 'PUT' || method === 'DELETE') && path === `${route}/boards/:boardId`)
-        || (method === 'DELETE' && path === `${route}/boards/:boardId/shares/:shareId`);
+        || (method === 'PUT' && (path === `${route}/boards/:boardId` || path === `${route}/boards/:boardId/frames`
+          || path === `${route}/boards/:boardId/sheets/:sheetId`))
+        || (method === 'DELETE' && (path === `${route}/boards/:boardId` || path === `${route}/boards/:boardId/sheets/:sheetId`
+          || path === `${route}/boards/:boardId/frames/:frameId` || path === `${route}/boards/:boardId/notes/:noteId`
+          || path === `${route}/boards/:boardId/edges/:edgeId` || path === `${route}/boards/:boardId/shares/:shareId`));
     }
+    if (!isSameBoundProject) return false;
     if (!key.designAccess) return false;
     return read && (path === route || path === `${route}/intake` || path === `${route}/diff` || path === `${route}/installed`
       || path === `${route}/artifacts/:artifactId`)
@@ -2200,6 +2300,8 @@ export function projectKeyAllowsRequest(
     return key.projectAccess === 'admin' && (read || method === 'DELETE');
   }
   if (suffix === '' && method === 'DELETE') return key.projectAccess === 'admin';
+  // 提速建议是给智能体读的，任何绑定本项目的凭据都能读。
+  if (read && isSameBoundProject && /^\/speed\/(?:endpoint|report)$/.test(suffix)) return true;
   return hasProjectAccess;
 }
 
@@ -3926,7 +4028,7 @@ export function createServer(deps: ServerDeps): express.Express {
       if (authMode === 'disabled' && !ssoGateEnabled) return next();
       if (req.path === '/') return next();
       if ((req as typeof req & { cdsSsoIdentity?: unknown }).cdsSsoIdentity) return next();
-      if (req.path === '/login' || req.path === '/connect-device' || req.path === '/login.html' || req.path === '/auth/sso' || req.path === '/api/login' || req.path === '/api/logout') return next();
+      if (req.path === '/activate' || req.path === '/login' || req.path === '/connect-device' || req.path === '/login.html' || req.path === '/auth/sso' || req.path === '/api/login' || req.path === '/api/logout') return next();
       // 本地登录和首启状态必须先放行到 auth-local router；旧版服务未挂载
       // 时仍会落到 404，登录页据此回退 /api/login，保住原始单账号部署。
       if (req.path === '/api/auth/login' || req.path === '/api/auth/bootstrap' || req.path === '/api/auth/bootstrap-status') return next();
@@ -3982,7 +4084,26 @@ export function createServer(deps: ServerDeps): express.Express {
         const explicitSourceBranchId = String(req.headers['x-cds-source-branch-id'] || '').trim();
         let sourceProjectId: string | null = null;
         let sourceProjectSlug: string | null = null;
-        if (explicitSourceProjectId) {
+        // A service host need not end in the project slug. During master
+        // fallback the forwarder can supply the host without a branch ID.
+        // Use the published host index before any legacy suffix resolution.
+        const readKind = widgetReadKind(reqMethodUpper, url);
+        const previewHost = sourceHost.replace(/:\d+$/, '');
+        if (isLoopback && readKind) {
+          const routes = previewHost ? deps.getPublishedRoutes?.(previewHost) : undefined;
+          // No slug fallback when the publisher is active, including startup
+          // and route removal. Standalone workers attest their matched entry.
+          const published = routes?.length || process.env.CDS_USE_FORWARDER === '1' ? routes ?? [] : undefined;
+          const scope = widgetReadScope(previewHost, readKind, req.query,
+            explicitSourceBranchId, explicitSourceProjectId, published, deps.stateService);
+          if (!scope) {
+            res.status(403).json({ error: 'source_project_mismatch' });
+            return;
+          }
+          sourceProjectId = scope.projectId;
+          sourceProjectSlug = scope.projectSlug;
+        }
+        if (!sourceProjectId && explicitSourceProjectId) {
           const project = deps.stateService.getProject(explicitSourceProjectId);
           if (project) {
             sourceProjectId = project.id;
@@ -3998,7 +4119,7 @@ export function createServer(deps: ServerDeps): express.Express {
             sourceProjectSlug = project.slug || project.id;
           }
         }
-        if (sourceHost) {
+        if (!sourceProjectId && sourceHost) {
           const hostNoPort = sourceHost.split(':')[0];
           // Strip any of the configured root domains. We don't have direct
           // access to proxy.config.rootDomains here, but the host always ends
@@ -5978,6 +6099,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createRegistryCredentialsRouter({
     state: deps.stateService, store: registryCredentials, shell: deps.shell, authMode,
   }));
+  app.use('/api', createProjectActivityRouter(deps));
   app.use('/api', createProjectsRouter({
     registryCredentials: isPreviewInstance() ? undefined : registryCredentials,
     workspaceDemoProject: () => publicWorkspacePreview() ? PREVIEW_DEMO_PROJECT_ID : undefined,
@@ -6388,6 +6510,35 @@ export function createServer(deps: ServerDeps): express.Express {
       && session.user.isSystemOwner === isHumanSystemOwner(req);
   }));
 
+  // 持续优化：转发时自动计时，所有项目、所有分支默认都有，不需要任何配置。
+  const speedStore = deps.speedStore ?? new MemorySpeedStore(false);
+  const speedBranches = () => deps.stateService.getAllBranches().filter(b => !b.mirror)
+    .map(b => ({ id: b.id, projectId: b.projectId || 'default', branch: b.branch, ...(b.githubCommitSha ? { commit: b.githubCommitSha } : {}),
+      ...(b.lastDeployAt ? { deployedAt: Date.parse(b.lastDeployAt) || 0 } : {}) }));
+  speedStore.branchInfo = id => {
+    const b = deps.stateService.getBranch(id);
+    return b && !b.mirror ? { projectId: b.projectId || 'default', branch: b.branch, ...(b.githubCommitSha ? { commit: b.githubCommitSha } : {}) } : undefined;
+  };
+  const speedService = new SpeedService(speedStore, speedBranches);
+  if (deps.speedStore && clusterIdentity.getConfig()?.role !== 'member') {
+    const stopAdoption = speedService.startAdoption();
+    app.once('close', stopAdoption);
+    deps.registerResourceShutdown?.(async () => stopAdoption());
+  }
+  const speedAccess = (req: express.Request, projectId: string) => {
+    const project = deps.stateService.getProject(projectId);
+    const actor = authMode === 'disabled' ? undefined : resolveEngineeringPlanningAccess(req, deps.stateService, projectId);
+    if (!project || project.mirror || (authMode !== 'disabled' && !actor?.permissions.includes('read'))) return { read: null, write: false };
+    return { read: { id: project.id, name: project.aliasName || project.name }, write: authMode === 'disabled' || actor?.kind === 'human' };
+  };
+  app.use('/api', createSpeedRouter({
+    service: speedService,
+    projects: req => deps.stateService.getProjects().flatMap(p => speedAccess(req, p.id).read ?? []),
+    access: speedAccess,
+    canEditStandards: req => authMode === 'disabled' || isHumanSystemOwner(req),
+    host: req => deps.config.publicBaseUrl || process.env.CDS_PUBLIC_BASE_URL || `${req.protocol}://${req.get('host') ?? 'localhost'}`,
+  }));
+
   const planningStore: EngineeringPlanningStore = deps.engineeringPlanningStore ?? (planningMongoUri
     ? new MongoEngineeringPlanningStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db')
     : new FileEngineeringPlanningStore(path.join(path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'engineering-planning')));
@@ -6468,6 +6619,7 @@ export function createServer(deps: ServerDeps): express.Express {
     readDesigns: (projectId, actor) => designWorkspace.designEntries(projectId, actor),
     allowedAgentFolders: (projectId, actor) => designWorkspace.allowedFoldersForAgent(projectId, actor),
     knownProjects: () => deps.stateService.getProjects().map(project => project.id),
+    resolveJointProjectIds: projectId => resolveJointBoardStorageSlots(deps.stateService, projectId),
     promoteBrief: (projectId, actor, input) => designWorkspace.promoteBoardFrameBrief(projectId, actor, input),
     ...(isolatedDesignBrowser ? { renderSnapshot: createDesignBoardSnapshotContainer(deps.shell, resolveDesignBrowserImage) } : {}),
   });
@@ -6537,8 +6689,13 @@ export function createServer(deps: ServerDeps): express.Express {
       }, deps.shell)) ?? (isolatedDesignBrowser ? createDesignAcceptanceContainer(deps.shell, resolveDesignBrowserImage, installedWebDist,
         createDesignCaptureCache(path.join(deps.config.repoRoot, '.cds', 'design-captures'))) : undefined),
     reviewer: async (projectId, id) => {
+      if (systemAccount && authMode === 'basic' && systemAccount.id === id) {
+        return { id, label: systemAccount.name || systemAccount.username || '系统所有者' };
+      }
       const user = await authService?.findUserById(id);
-      return user && activeProjectMember(user, projectId) ? { id, label: user.name || user.username || user.githubLogin } : undefined;
+      return user && user.status === 'active' && (user.isSystemOwner || activeProjectMember(user, projectId))
+        ? { id, label: user.name || user.username || user.githubLogin || user.id }
+        : undefined;
     },
     feedbackAssignees: async projectId => {
       const state = deps.stateService;
@@ -6622,8 +6779,15 @@ export function createServer(deps: ServerDeps): express.Express {
     knownProjects: () => deps.stateService.getProjects().map(project => project.id),
     resolveProjectId: selector => deps.stateService.getProject(selector)?.id,
     mapShareHandoff: () => designShareHandoff,
-    reviewCandidates: async projectId => (await projectMemberDirectory(projectId))
-      .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin })),
+    reviewCandidates: async projectId => {
+      const users = await authService?.listUsers() ?? [];
+      return buildDesignReviewCandidatesList(
+        users,
+        projectId,
+        (user, pid) => activeProjectMember(user as CdsUser, pid),
+        systemAccount && authMode === 'basic' ? systemAccount : null,
+      );
+    },
     resolveAccess: (req, projectId) => {
       if ((req as express.Request & { _aiSession?: ApprovedAiSession })._aiSession?.id === 'static') {
         return rejectPlanning(403, 'design_project_credential_required',
@@ -6635,30 +6799,48 @@ export function createServer(deps: ServerDeps): express.Express {
         return { ...actor, steward: actor.kind === 'human' && isHumanSystemOwner(req),
           feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true };
       }
-      // 自由画板免申请 design-publish 权限：未配置 designAccess 的常规项目级凭据在 /boards* 与 /boards-mcp 上自动获得 read 身份（足够创建与维护自有画板，无法发布正式设计稿或转正式需求）。
+      // 画板随项目走、同仓联合项目共享且免申请 design-publish 权限：
+      // 拥有本项目或任一同仓联合项目权限的人类成员与常规项目凭据，在 /boards* 与 /boards-mcp 上均自动获得画板访问与编辑权限（转为正式设计稿需求仍须目标项目 write 权限）。
       const normPath = normalizedDesignPath(req.originalUrl);
       const isBoardEndpoint = Boolean(
         normPath && (normPath === '/api/projects/:projectId/design/boards-mcp'
           || normPath.startsWith('/api/projects/:projectId/design/boards')),
       );
-      const projKey = (req as express.Request & { cdsProjectKey?: { projectId: string; keyId: string } }).cdsProjectKey;
-      const project = deps.stateService.getProject(projectId);
-      if (isBoardEndpoint && projKey && projKey.projectId === projectId && project && !project.mirror) {
-        const keyAllowed =
-          dtsCredentialAllowed(deps.stateService, { kind: 'project-key', id: projKey.keyId }, projectId, 'project')
-          || dtsCredentialAllowed(deps.stateService, { kind: 'project-key', id: projKey.keyId }, projectId, 'planning');
-        if (keyAllowed) {
-          const credential = deps.stateService.getAgentKeys(projectId).find(item => item.id === projKey.keyId);
-          if (credential) {
-            const author = designProjectKeyAuthor(credential);
-            const ownerUserId = designProjectKeyOwnerUserId(credential);
-            return {
-              kind: 'agent',
-              id: author.id,
-              label: author.label,
-              ...(ownerUserId ? { ownerUserId } : {}),
-              permissions: ['read'],
-            };
+      const targetProject = deps.stateService.getProject(projectId);
+      if (isBoardEndpoint && targetProject && targetProject.id === projectId && !targetProject.mirror) {
+        const jointIds = resolveJointBoardProjectIds(deps.stateService, projectId);
+        for (const candidateProjectId of jointIds) {
+          if (candidateProjectId !== projectId) {
+            const jointActor = resolveEngineeringPlanningAccess(req, deps.stateService, candidateProjectId, 'design');
+            if (jointActor) {
+              return {
+                ...jointActor,
+                permissions: ['read'],
+                steward: jointActor.kind === 'human' && isHumanSystemOwner(req),
+                feedbackSupplement: jointActor.kind === 'human' && user?.isAdministrator === true,
+              };
+            }
+          }
+          const projKey = (req as express.Request & { cdsProjectKey?: { projectId: string; keyId: string } }).cdsProjectKey;
+          const candidateProject = deps.stateService.getProject(candidateProjectId);
+          if (projKey && projKey.projectId === candidateProjectId && candidateProject && !candidateProject.mirror) {
+            const keyAllowed =
+              dtsCredentialAllowed(deps.stateService, { kind: 'project-key', id: projKey.keyId }, candidateProjectId, 'project')
+              || dtsCredentialAllowed(deps.stateService, { kind: 'project-key', id: projKey.keyId }, candidateProjectId, 'planning');
+            if (keyAllowed) {
+              const credential = deps.stateService.getAgentKeys(candidateProjectId).find(item => item.id === projKey.keyId);
+              if (credential) {
+                const author = designProjectKeyAuthor(credential);
+                const ownerUserId = designProjectKeyOwnerUserId(credential);
+                return {
+                  kind: 'agent',
+                  id: author.id,
+                  label: author.label,
+                  ...(ownerUserId ? { ownerUserId } : {}),
+                  permissions: ['read'],
+                };
+              }
+            }
           }
         }
       }

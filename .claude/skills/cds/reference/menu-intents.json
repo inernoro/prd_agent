@@ -37,7 +37,7 @@
    { "say": ["记下这个决策", "记一笔债", "排进落地计划", "看卡在哪"], "mission": "engineering-planning" }
   ] },
   { "menu": "设计", "say": "设计", "intents": [
-   { "say": ["设计一个 xx 的 Demo", "做一个 xx 的原型", "探索 xx 的前端方案"], "doc": { "file": "reference/design-loop.md", "section": "零、Demo 与前端探索（免申权直落个人自由画板）" } },
+   { "say": ["设计一个 xx 的 Demo", "做一个 xx 的原型", "探索 xx 的前端方案", "画一下 xx", "在个人画板上画 xx", "用 cds-demo 画 xx"], "doc": { "file": "reference/design-loop.md", "section": "零、Demo 与前端探索（免申权直落个人自由画板）" } },
    { "say": ["帮我设计一个页面", "为 xx 提出设计", "改 xx 模块的设计", "修复 xx 页面的设计", "出一版新设计", "接入设计框架", "更新设计框架并同步给团队"], "mission": "design-publish", "read": "reference/design-loop.md" },
    { "say": ["首次采用框架并设为系统默认", "核对新稿默认框架"], "doc": { "file": "reference/design-intake.md", "section": "系统默认框架" } },
    { "say": ["帮我实现 DSN-xxx", "按交接清单实现"], "doc": { "file": "reference/design-loop.md", "section": "六、实现方：按交接清单实现" } }

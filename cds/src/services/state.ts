@@ -1,4 +1,5 @@
 import { normalizeDeployModeImages } from './deploy-mode-image.js';
+import { compactEnvironmentAudit } from './environment-audit-retention.js';
 import { isNoRestartUpdateMode } from './self-restart-wait.js';
 import type {StorageBinding} from '../types.js';
 import type { ProjectAgentKeyPermissions } from '../shared/project-agent-key.js';
@@ -113,7 +114,7 @@ import {
   selectReleaseRunsToPrune,
 } from './release-retention.js';
 import { credentialUsability, hasProjectKeyGrant, slideExpiry, PROJECT_CREDENTIAL_TTL_DAYS } from './identity.js';
-import { isHumanProjectGrantUpdatePending, recoverInterruptedHumanAccessUpdates } from './human-project-access.js';
+import { isHumanProjectGrantUpdatePending, recoverInterruptedHumanAccessUpdates, supportsHumanProjectGrant } from './human-project-access.js';
 import { deriveInfraCredentialEnv } from './infra-credential-env.js';
 import { resolveEnvTemplates, resolveCommandTemplate } from './compose-parser.js';
 import { migrateLegacyDataMigrationCredentials } from './secure-database-cli.js';
@@ -582,6 +583,8 @@ export class StateService {
       if (!this.state.scheduledJobs) this.state.scheduledJobs = [];
       if (!this.state.scheduledJobRuns) this.state.scheduledJobRuns = [];
       if (!this.state.projects) this.state.projects = [];
+      // 必须早于其他会触发保存的迁移，否则超限的项目文档会让那些保存一并失败。
+      this.compactEnvChangeLogsOnLoad();
       // Retire proven historical compiler-cache declarations without touching physical storage.
       this.migrateCacheMounts();
       // Migrate: ensure deployModes field exists on profiles (no-op if already present)
@@ -2610,7 +2613,32 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       project.identityHistory = [identityRecord(project, project.mirror ? 'baseline' : 'created', context)];
     }
     this.state.projects.push(project);
-    this.save([{ kind: 'projects', id: project.id }]);
+    const granted = this.grantNewProject(project);
+    this.save(granted ? [{ kind: 'projects', id: project.id }, ...HINT_GLOBAL] : [{ kind: 'projects', id: project.id }]);
+  }
+
+  /** Materialize ordinary grants so sessions, devices and revocations share one decision. */
+  private grantNewProject(project: Project): boolean {
+    if (!supportsHumanProjectGrant(project)) return false;
+    let changed = false;
+    for (const principal of this.getPrincipals()) {
+      if (principal.kind !== 'human' || !principal.id.startsWith('human:')) continue;
+      const recovery = this.getHumanAccessRecoveries()[principal.id];
+      const prior = recovery?.mode === 'grants' ? recovery.principal?.futureProjectGrant : undefined;
+      const policy = principal.futureProjectGrant;
+      if (!policy && !prior) continue;
+      const grant: ProjectGrant = {
+        id: `pg_${crypto.randomBytes(6).toString('hex')}`, principalId: principal.id,
+        projectId: project.id, origin: 'approved', automatic: true, grantedAt: new Date().toISOString(),
+        grantedBy: policy?.grantedBy ?? prior?.grantedBy,
+      };
+      // If a concurrent edit is interrupted, the saved pre-edit policy applies to this project too.
+      if (prior) recovery.grants.push({ ...grant, grantedBy: prior.grantedBy });
+      this.state.projectGrants ??= [];
+      if (policy) this.state.projectGrants.push(grant);
+      changed = true;
+    }
+    return changed;
   }
 
   // ── 容器清理墓碑（项目删除异步清理的持久化意图，见 types.ts 注释）──
@@ -4962,7 +4990,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     project.updatedAt = new Date().toISOString();
   }
 
-  // The default view remains bounded. Explicit export can also read earlier facts.
+  // The default view remains bounded. Explicit export can also read earlier facts, up to the storage budget.
   private static readonly ENV_AUDIT_MAX_ENTRIES = 200;
   private static readonly ENV_AUDIT_RETENTION_MS = 365 * 86_400_000;
 
@@ -4973,14 +5001,38 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const now = new Date();
     const row = { ts: now.toISOString(), ...entry };
     if (projectId === '_global') {
-      (this.state.globalEnvironmentChangeLog ??= []).push(row);
+      this.state.globalEnvironmentChangeLog = this.compactEnvChangeLog('_global', [...this.state.globalEnvironmentChangeLog ?? [], row]);
       return { kind: 'global' };
     }
     const project = this.getProject(projectId);
     if (!project) return;
-    (project.envChangeLog ??= []).push(row);
+    project.envChangeLog = this.compactEnvChangeLog(project.id, [...project.envChangeLog ?? [], row]);
     project.updatedAt = now.toISOString();
     return { kind: 'projects', id: project.id };
+  }
+
+  private compactEnvChangeLog(scope: string, rows: import('../types.js').EnvChangeLogEntry[]): import('../types.js').EnvChangeLogEntry[] {
+    const { entries, removed } = compactEnvironmentAudit(rows);
+    if (removed) console.warn(`  [env-audit] ${scope} 的配置变更留痕超过容量上限，已移除最旧的 ${removed} 条，保留 ${entries.length} 条。`);
+    return entries;
+  }
+
+  /** 存量留痕没有容量上限，可能已接近单份文档的存储上限。启动时收敛，让项目恢复可保存。 */
+  private compactEnvChangeLogsOnLoad(): void {
+    let changed = false;
+    for (const project of this.state.projects ?? []) {
+      if (!project.envChangeLog) continue;
+      const compacted = this.compactEnvChangeLog(project.id, project.envChangeLog);
+      if (compacted === project.envChangeLog) continue;
+      project.envChangeLog = compacted;
+      changed = true;
+    }
+    const globalLog = this.state.globalEnvironmentChangeLog;
+    if (globalLog) {
+      const compacted = this.compactEnvChangeLog('_global', globalLog);
+      if (compacted !== globalLog) { this.state.globalEnvironmentChangeLog = compacted; changed = true; }
+    }
+    if (changed) this.save();
   }
 
   recordEnvironmentAuditEffect(run: DeploymentRun): void {

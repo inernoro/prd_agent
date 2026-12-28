@@ -229,17 +229,11 @@ export function computeRequestedSizeByRefRatio(ref: { w: number; h: number } | n
 }
 
 export async function readImageSizeFromFile(file: File): Promise<{ w: number; h: number } | null> {
+  const url = URL.createObjectURL(file);
   try {
-    const dataUrl = await new Promise<string>((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = () => resolve('');
-      reader.readAsDataURL(file);
-    });
-    if (!dataUrl) return null;
-    return await readImageSizeFromSrc(dataUrl);
-  } catch {
-    return null;
+    return await readImageSizeFromSrc(url);
+  } finally {
+    URL.revokeObjectURL(url);
   }
 }
 

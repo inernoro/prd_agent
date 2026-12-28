@@ -47,6 +47,42 @@ public class ModelLeaderboardRankHistoryTests
     }
 
     [Fact]
+    public void 非Cds独立部署默认回退公开快照镜像_Cds部署不自我镜像()
+    {
+        var standalone = new ConfigurationBuilder().Build();
+        Assert.Equal(
+            ModelLeaderboardSyncService.DefaultSnapshotMirrorBaseUrl,
+            ModelLeaderboardSyncService.ResolveSnapshotMirrorBaseUrl(standalone));
+
+        var cdsMain = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["CDS_PROJECT_ID"] = "prd-agent",
+                ["Changelog:GitHubBranch"] = "main",
+            })
+            .Build();
+        Assert.Null(ModelLeaderboardSyncService.ResolveSnapshotMirrorBaseUrl(cdsMain));
+
+        var disabled = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ModelLeaderboard:SnapshotMirrorBaseUrl"] = "none",
+            })
+            .Build();
+        Assert.Null(ModelLeaderboardSyncService.ResolveSnapshotMirrorBaseUrl(disabled));
+
+        var custom = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ModelLeaderboard:SnapshotMirrorBaseUrl"] = "https://mirror.example.org/snapshots",
+            })
+            .Build();
+        Assert.Equal(
+            "https://mirror.example.org/snapshots",
+            ModelLeaderboardSyncService.ResolveSnapshotMirrorBaseUrl(custom));
+    }
+
+    [Fact]
     public async Task 已有Html抓取时间不阻止官方发布入库_较旧发布不能覆盖新发布()
     {
         var connection = Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION") ?? "mongodb://127.0.0.1:27017";

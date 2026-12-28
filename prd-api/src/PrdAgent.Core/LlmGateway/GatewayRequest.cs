@@ -717,6 +717,12 @@ public sealed class MultipartFileRef
 /// </summary>
 public class GatewayRawResponse
 {
+    // 仅由 HTTP 客户端在 serving 明确拒绝发送时填入。上游 JSON 不能声明可重试。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTime? RejectedUntilUtc { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool PersonalRateWindow { get; init; }
+
     /// <summary>
     /// 是否成功
     /// </summary>

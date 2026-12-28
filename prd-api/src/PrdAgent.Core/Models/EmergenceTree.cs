@@ -1,3 +1,6 @@
+using System.Text.Json.Serialization;
+using MongoDB.Bson.Serialization.Attributes;
+
 namespace PrdAgent.Core.Models;
 
 /// <summary>
@@ -39,14 +42,29 @@ public class EmergenceTree
     /// </summary>
     public bool InjectSystemCapabilities { get; set; }
 
-    /// <summary>用户说的目标。空着就由材料里看出来</summary>
+    /// <summary>给画布看的目标摘要。旧画布只保存了这一份。</summary>
     public string? Focus { get; set; }
+
+    /// <summary>开始涌现时提交的原文。只供生成使用，不随公开画布返回。</summary>
+    [JsonIgnore]
+    public string? OriginalFocus { get; set; }
+
+    [JsonIgnore, BsonIgnore]
+    public string? GenerationFocus => OriginalFocus ?? Focus;
+
+    /// <summary>只供画布主人核对断线前的那次提交。</summary>
+    [JsonIgnore]
+    public string? LaunchRequestId { get; set; }
 
     /// <summary>汇成原点用了几段引用过的原文，和选择台上勾的一致。直接涌现为 0</summary>
     public int FedCount { get; set; }
 
     /// <summary>正在跑的那次生成。一棵树同时只跑一次</summary>
     public string? ActiveRunId { get; set; }
+
+    /// <summary>开始占位的时间，普通编辑不续期。只在任务记录尚未写入时使用。</summary>
+    [JsonIgnore]
+    public DateTime? ActiveRunReservedAt { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;

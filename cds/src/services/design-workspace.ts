@@ -1,4 +1,4 @@
-import { designContinuation, designRoleName, assignedFeedback } from '../shared/design-continuation.js';
+import { designContinuation, designRoleName, assignedFeedback, feedbackRecipient } from '../shared/design-continuation.js';
 import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareCoedit, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
 import { pendingMilestone, recordStage, type RecordFact } from '../shared/design-record.js';
 import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
@@ -8,6 +8,7 @@ import type { AcceptanceCase, AcceptanceTask } from '../acceptance-types.js';
 import { AcceptanceError, type AcceptanceTaskService } from './acceptance-tasks.js';
 import { matchesDesignTask, designActiveQuestionWays, designQuestionArtifactPrefix, designQuestionCases, designQuestionPlanEnabled, designQuestionWays, type DesignQuestion } from '../shared/design-questions.js';
 import { designComparisonCases, designProgramAnswer, designSmokeAssertions, reviewOfProgramImage, verifiedDesignProgramRow } from './design-question-evidence.js';
+import type { DesignSourceAnchor } from '../shared/design-fidelity.js';
 import type {
   DesignCell, DesignComment, DesignEntry, DesignFramework, DesignFrameworkCheck, DesignLibraryOrganization, DesignMaterial, DesignReviewer, DesignReviewNotice, DesignRun, DesignScreen, DesignSlot, DesignSmokeEnvironment, DesignTeamGroup, DesignVersion, DesignWorkspace,
   DesignDelivery, DesignDeliveryFile, DesignFeedback, DesignFrameworkCharter, DesignImplementation, DesignIntake, DesignRequirement, DesignScope, DesignSharePreparation, DesignSystem, DesignThumbnailStatus, DesignUpgrade, DesignViewerState, FrameworkResolutions,
@@ -42,7 +43,7 @@ import {
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 import { addReviewNotices, DesignReviewIndex, type DesignWorkspaceStore } from './design-review-notices.js';
 import type { DesignLibraryDelta } from './design-library-store.js';
-import { encodeLibrarySnapshot } from './design-library-checkpoint.js';
+import { encodeLibrarySnapshot, recordLibraryRestore } from './design-library-checkpoint.js';
 import type { ProjectRevisionAsset } from './project-revision-store.js';
 import type { DesignBoardService } from './design-board.js';
 import {
@@ -608,12 +609,21 @@ function setDesignParent(input: Record<string, unknown>, state: WorkspaceState, 
     changes: changed ? { design: { id: entry.id, parentLink } } : {} };
 }
 
-function libraryEntry(entry: DesignEntry, cardsOnly = false): DesignEntry {
+function libraryEntry(entry: DesignEntry, cardsOnly = false, control?: DesignEntry['control']): DesignEntry {
   const head = entry.versions.at(-1)!;
   const baseline = entry.versions.find(version => version.version === entry.frozen);
   const current = currentDesignRun(entry);
   const reviewVersions: Record<string, number> = Object.fromEntries(entry.versions.flatMap(version =>
     Object.keys(version.resolves).map(comment => [comment, version.version] as const)));
+  const latestFeedbackAt = latestDesignFeedbackAt(entry) || undefined;
+  const feedbackAwaitingByActor: Record<string, string> = {};
+  const entryForRecipient = control ? { ...entry, control } : entry;
+  for (const fb of entry.feedback ?? []) {
+    const holder = feedbackRecipient(entryForRecipient, fb);
+    if (holder?.id && !feedbackAwaitingByActor[holder.id]) {
+      feedbackAwaitingByActor[holder.id] = fb.author.label;
+    }
+  }
   return { ...entry, versions: [designVersionSummary(implementationVersion(entry, head), true)], runs: current ? [designRunSummary(current, false)] : [],
     ...(cardsOnly && { feedback: undefined }),
     implementations: undefined, generatedRenders: undefined,
@@ -621,7 +631,9 @@ function libraryEntry(entry: DesignEntry, cardsOnly = false): DesignEntry {
     methodSettings: entry.methodSettings?.[head.version] ? { [head.version]: entry.methodSettings[head.version] } : undefined,
     versionQuestions: undefined, knownIssues: undefined, sharePreparations: undefined,
     librarySummary: { publisherIds: [...new Set(entry.versions.map(version => version.publisher.id))], reviewVersions,
-      ...(baseline ? { baselineFramework: { framework: baseline.framework, frameworkVersion: baseline.frameworkVersion } } : {}) } };
+      ...(baseline ? { baselineFramework: { framework: baseline.framework, frameworkVersion: baseline.frameworkVersion } } : {}),
+      ...(latestFeedbackAt ? { latestFeedbackAt } : {}),
+      ...(Object.keys(feedbackAwaitingByActor).length ? { feedbackAwaitingByActor } : {}) } };
 }
 
 function runOf(design: DesignEntry, value: unknown): DesignRun {
@@ -1025,7 +1037,10 @@ export class DesignWorkspaceService {
     if (cold && this.store.loadLibrary) {
       try {
         const saved = await this.store.loadLibrary(projectId);
-        if (saved) base = restoreLibrary(projectId, saved);
+        if (saved) {
+          try { base = restoreLibrary(projectId, saved); }
+          finally { recordLibraryRestore(Boolean(base)); }
+        }
       } catch { /* A checkpoint is disposable. Do not suppress any error from the real scan. */ }
     }
     const after = base?.revision ?? 0;
@@ -1048,6 +1063,12 @@ export class DesignWorkspaceService {
     else if (!base && this.store.forEachRevision) await this.store.forEachRevision(projectId, after, undefined, visit);
     else for (const commit of await this.store.read(projectId, after)) visit(commit);
     const state = next ?? base ?? draft();
+    // A concurrent detail read can win the memory cache. Save the independently
+    // built card projection before returning that full state, never the full state itself.
+    if (cold && this.store.saveLibrary && (!base || state.revision - after >= 512)) {
+      void this.store.saveLibrary(projectId, state.revision, () => encodeLibrarySnapshot(librarySnapshot(projectId, state)))
+        .catch(() => { /* History remains the source of truth. */ });
+    }
     if (cards) {
       const full = this.latest.get(projectId);
       if (full) return full.revision >= state.revision ? full : state;
@@ -1056,10 +1077,6 @@ export class DesignWorkspaceService {
     if (cached && cached.revision > state.revision) return cached;
     cache.set(projectId, state);
     if (!cards) this.libraries.delete(projectId);
-    if (cold && this.store.saveLibrary && (!base || state.revision - after >= 512)) {
-      void this.store.saveLibrary(projectId, state.revision, () => encodeLibrarySnapshot(librarySnapshot(projectId, state)))
-        .catch(() => { /* History remains the source of truth. */ });
-    }
     return state;
   }
 
@@ -1213,7 +1230,7 @@ export class DesignWorkspaceService {
       })) : undefined,
     ]);
     const visible = await Promise.all(entries.map(async entry => {
-      if (projection && 'summary' in projection) return libraryEntry(entry, cardsOnly);
+      if (projection && 'summary' in projection) return libraryEntry(entry, cardsOnly, this.controlOf(state, entry.id, activity));
       const expanded = detail ? new Set([
         detail.version === undefined ? entry.versions.at(-1)!.version : versionOf(entry, detail.version).version,
         ...(detail.fromVersion === undefined ? [] : [versionOf(entry, detail.fromVersion).version]),
@@ -1687,10 +1704,12 @@ export class DesignWorkspaceService {
           intakeConflict('项目已有设计稿。请先读设计接入清单，按稿件 ID 续版，或用 intent=create 和独立设计接入标识新建');
         }
         if (existing?.versions.some(version => version.sourceCommit === sourceCommit)) conflict('该稿件已经发布过此提交');
-        loaded.validatePublicationGate({ history: existing?.versions ?? [], designId: existing?.id, sourceCommit,
-          publicBaseUrl: this.deps.publicBaseUrl });
-        const reviewers = reviewerIds === undefined ? existing?.reviewers : await this.reviewers(projectId, reviewerIds);
         const brief = state.requirements.get(designKey ?? existing?.designKey ?? '');
+        const effectiveSourceAnchor = brief?.sourceAnchor ?? loaded.sourceAnchor ?? previous?.sourceAnchor;
+        loaded.validatePublicationGate({ history: existing?.versions ?? [], designId: existing?.id, sourceCommit,
+          publicBaseUrl: this.deps.publicBaseUrl,
+          ...(effectiveSourceAnchor ? { sourceAnchor: effectiveSourceAnchor } : {}) });
+        const reviewers = reviewerIds === undefined ? existing?.reviewers : await this.reviewers(projectId, reviewerIds);
         if (!existing && brief?.assignee && brief.assignee.id !== actor.id && !actor.steward) {
           intakeConflict('此需求已分配给出稿人，请先在原需求完成交接');
         }
@@ -1776,6 +1795,8 @@ export class DesignWorkspaceService {
           ...(loaded.risks ? { risks: loaded.risks } : {}),
           ...(frameworkCheck ? { frameworkCheck } : {}),
           ...(loaded.handoffPlan ? { handoffPlan: loaded.handoffPlan } : {}),
+          ...(effectiveSourceAnchor ? { sourceAnchor: effectiveSourceAnchor } : {}),
+          ...(loaded.fidelityReport ? { fidelityReport: loaded.fidelityReport } : {}),
           ...(loaded.modelGaps.length ? { modelGaps: loaded.modelGaps } : {}),
           ...(loaded.renders.length ? { renders } : {}) };
         return { result: { type: 'package', designId: id, version: version.version },
@@ -2579,13 +2600,35 @@ export class DesignWorkspaceService {
       const result = { type, designId: id };
       if (type === 'design.parent') return setDesignParent(input, context.state, entry);
       if (type === 'design.review') {
-        designRecord(input, '稿件评审请求', ['type', 'requestId', 'designId', 'reviewerIds']);
-        if (!actor.projectCollaborator) authored(actor, entry.versions.at(-1)!.publisher);
-        const reviewers = await this.reviewers(projectId, input.reviewerIds);
+        designRecord(input, '稿件评审请求', ['type', 'requestId', 'designId', 'reviewerIds', 'requested']);
+        if (input.requested !== undefined && typeof input.requested !== 'boolean') {
+          return invalidDesign('稿件评审请求状态无效');
+        }
+        const canEndAssignedReview = input.requested === false && input.reviewerIds === undefined
+          && actor.permissions.includes('approve')
+          && (!entry.reviewers?.length || entry.reviewers.some(reviewer => reviewer.id === actor.id));
+        if (!actor.projectCollaborator && !canEndAssignedReview) {
+          authored(actor, entry.versions.at(-1)!.publisher);
+        }
+        const hasReviewerPatch = input.reviewerIds !== undefined;
+        const reviewers = hasReviewerPatch ? await this.reviewers(projectId, input.reviewerIds) : entry.reviewers;
         const currentVersion = entry.versions.at(-1)!.version;
-        const reviewRequested = entry.frozen !== currentVersion && reviewers.length > 0;
-        return { result: { ...result, version: currentVersion }, changes: { design: { id, reviewers, reviewRequested,
-          ...(reviewRequested ? { notifyReviewersAt: context.now } : {}) } } };
+        const reviewRequested = input.requested === false
+          ? false
+          : input.requested === true
+            ? entry.frozen !== currentVersion
+            : entry.frozen !== currentVersion && (reviewers?.length ?? 0) > 0;
+        return {
+          result: { ...result, version: currentVersion },
+          changes: {
+            design: {
+              id,
+              ...(hasReviewerPatch ? { reviewers: reviewers ?? [] } : {}),
+              reviewRequested,
+              ...(reviewRequested ? { notifyReviewersAt: context.now } : {}),
+            },
+          },
+        };
       }
       if (type === 'design.freeze') {
         designRecord(input, '定稿请求', ['type', 'requestId', 'designId', 'version', 'reason', 'expectedBaseline']);
@@ -2853,6 +2896,7 @@ export class DesignWorkspaceService {
       title: string;
       requirements: string;
       scope?: DesignScope;
+      sourceAnchor?: DesignSourceAnchor;
     },
   ): Promise<Receipt> {
     const requestId = designId(input.requestId, '请求编号');
@@ -2883,6 +2927,7 @@ export class DesignWorkspaceService {
         ...(prior?.assignee ? { assignee: prior.assignee } : {}),
         ...(prior?.replies ? { replies: prior.replies } : {}),
         ...(validScope ? { scope: validScope } : {}),
+        ...(input.sourceAnchor ? { sourceAnchor: input.sourceAnchor } : prior?.sourceAnchor ? { sourceAnchor: prior.sourceAnchor } : {}),
       };
       return {
         result: {

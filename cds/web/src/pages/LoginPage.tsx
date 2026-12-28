@@ -395,76 +395,6 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
   );
 }
 
-function AccountActivation({ invitation }: { invitation: string }): JSX.Element {
-  const [providers, setProviders] = useState<{ github: boolean; google: boolean } | null>(null);
-  const [showPassword, setShowPassword] = useState(false);
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    let active = true;
-    void fetchAuthPublicStatus().then(result => {
-      if (active) setProviders(result.accountProviders ?? { github: false, google: false });
-    }).catch(() => { if (active) setProviders({ github: false, google: false }); });
-    return () => { active = false; };
-  }, []);
-  const thirdParty = providers?.github || providers?.google;
-
-  async function activate(event: React.FormEvent): Promise<void> {
-    event.preventDefault();
-    setError('');
-    setBusy(true);
-    try {
-      await apiRequest('/api/auth/invitations/activate', { method: 'POST', body: { invitation, password } });
-      window.location.replace('/cds-settings#my-account');
-    } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
-      setBusy(false);
-    }
-  }
-
-  async function openProvider(provider: 'github' | 'google'): Promise<void> {
-    setBusy(true);
-    setError('');
-    try {
-      const result = await apiRequest<{ authorizationUrl: string }>(`/api/auth/external/${provider}/start`, {
-        method: 'POST', body: { purpose: 'activate', invitation },
-      });
-      const url = new URL(result.authorizationUrl);
-      if (url.origin !== (provider === 'github' ? 'https://github.com' : 'https://accounts.google.com')) throw new Error('登录服务地址异常');
-      window.location.assign(url.toString());
-    } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form className="cds-auth-card" onSubmit={activate}>
-      <h1 className="cds-auth-title">激活 CDS 账号</h1>
-      <p className="cds-auth-sub">选择一种方式完成首次登录。激活后可在「我的账号」绑定更多方式。</p>
-      {providers ? <div className="grid gap-2">
-        {providers.github ? <Button type="button" variant="outline" className="cds-auth-github" disabled={busy}
-          onClick={() => { void openProvider('github'); }}><Github />用 GitHub 激活</Button> : null}
-        {providers.google ? <Button type="button" variant="outline" className="cds-auth-github" disabled={busy}
-          onClick={() => { void openProvider('google'); }}><KeyRound />用 Google 激活</Button> : null}
-        {thirdParty ? <Button type="button" variant="ghost" aria-expanded={showPassword}
-          onClick={() => setShowPassword(value => !value)}>设置个人口令</Button> : null}
-        {!thirdParty || showPassword ? <>
-          <label className="cds-auth-field"><span>个人口令（至少 8 位）</span>
-            <input aria-label="个人口令" type="password" className="cds-auth-input" required minLength={8}
-              maxLength={512} autoComplete="new-password" value={password} disabled={busy}
-              onChange={event => setPassword(event.target.value)} />
-          </label>
-          <Button className="cds-auth-submit" type="submit" disabled={busy}>{busy ? '正在激活' : '激活并登录'}</Button>
-        </> : null}
-      </div> : <p className="text-sm text-muted-foreground">读取可用登录方式</p>}
-      {error ? <div className="cds-auth-error" role="alert">{error}</div> : null}
-      <a href="/login" className="text-sm text-muted-foreground underline">返回登录</a>
-    </form>
-  );
-}
-
 function RecoveryRequestForm(): JSX.Element {
   const [username, setUsername] = useState('');
   const [reason, setReason] = useState('');
@@ -507,7 +437,6 @@ export function LoginPage(): JSX.Element {
   // 'checking' = 正在探会话态;'anon' = 未登录,展示登录框。已登录则直接跳走,
   // 不会停留在此状态。探测期间用同轮廓骨架占位,避免先闪一下登录框再跳转。
   const [recovery] = useState(() => new URLSearchParams(window.location.search).get('recovery') === '1');
-  const [invitation] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('invite'));
   const [authPhase, setAuthPhase] = useState<'checking' | 'anon'>('checking');
   const [preview, setPreview] = useState<PreviewLoginContext | undefined>(() => isChildPreviewCdsInstance() ? {} : undefined);
   useEffect(() => {
@@ -527,7 +456,7 @@ export function LoginPage(): JSX.Element {
   // 直接访问 /login 时,若会话 cookie 仍有效,跳过登录框直达目标页
   // (默认 /project-list,或 ?redirect= 指定的合法内部路径)。
   useEffect(() => {
-    if (invitation || recovery) return;
+    if (recovery) return;
     let alive = true;
     if (new URLSearchParams(window.location.search).get('choose_account') === '1') {
       setAuthPhase('anon');
@@ -556,9 +485,9 @@ export function LoginPage(): JSX.Element {
     return () => {
       alive = false;
     };
-  }, [navigate, invitation, recovery]);
+  }, [navigate, recovery]);
 
-  const content = recovery ? <RecoveryRequestForm /> : invitation ? <AccountActivation invitation={invitation} /> : authPhase === 'checking' ? <AuthFormSkeleton /> : <AuthForm preview={preview} />;
+  const content = recovery ? <RecoveryRequestForm /> : authPhase === 'checking' ? <AuthFormSkeleton /> : <AuthForm preview={preview} />;
   return preview ? <PreviewAccessFrame>{content}</PreviewAccessFrame> : <AuthPageFrame>{content}</AuthPageFrame>;
 }
 

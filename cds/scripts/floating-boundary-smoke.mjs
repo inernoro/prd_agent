@@ -129,8 +129,9 @@ try {
  // Real page integrations: same components in their actual parent DOM and dismissal paths.
  for(const width of [375,1440]){
   await page.setViewportSize({width,height:600});await page.goto(`${base}/project-list`);await page.getByLabel('项目排序',{exact:true}).waitFor();
-  await page.locator('summary[aria-label="切换 CDS 实例"]').click();await bounded('[data-cds-anchored-popover]');await page.keyboard.press('Escape');
   if(width===375)await page.getByRole('button',{name:'打开导航菜单',exact:true}).click();
+  await page.locator('summary[aria-label="切换 CDS 实例"]').click();await bounded('[data-cds-anchored-popover]');await page.keyboard.press('Escape');
+  if(width===375)assert.ok(await page.getByRole('navigation',{name:'主导航'}).isVisible(),'Escape 必须只关闭实例浮层');
   await page.locator(width===375?'.cds-mobile-drawer.is-open .cds-account-trigger':'.cds-account-trigger').filter({visible:true}).first().click();await bounded('[aria-label="用户设置"]');await page.keyboard.press('Escape');
   if(width===375)await page.keyboard.press('Escape');
   if(width===375){await page.getByRole('button',{name:'更多操作',exact:true}).click();await bounded('.cds-topbar-sheet');await page.keyboard.press('Escape');}
@@ -171,6 +172,7 @@ try {
  const reviewFailures=[...keyboardFailures];
  for(const width of [375,1440]){
   await page.setViewportSize({width,height:600});await page.goto(`${base}/project-list`);await page.getByLabel('项目排序',{exact:true}).waitFor();
+  if(width===375)await page.getByRole('button',{name:'打开导航菜单',exact:true}).click();
   const switcher=page.getByLabel('切换 CDS 实例',{exact:true});
   await switcher.click();await bounded('[aria-label="主备 CDS 入口"]');await switcher.focus();await page.keyboard.press('Tab');
   if(!await page.evaluate(()=>Boolean(document.querySelector('[aria-label="主备 CDS 入口"]')?.contains(document.activeElement))))reviewFailures.push(`width ${width}: Tab did not enter the instance popover`);
@@ -191,6 +193,14 @@ try {
   if(before.overflow!=='hidden'||before.bodyRange<=0||after.outerScroll!==0||Math.abs(after.headerTop-before.headerTop)>1)reviewFailures.push(`width ${width}: information center scroll shell ${JSON.stringify({before,after})}`);
   else checks++;
   await page.getByRole('button',{name:'关闭信息中心',exact:true}).click();
+  if(width===375){
+   const inbox=page.getByRole('button',{name:/^信息中心/});
+   await inbox.click();await panel.waitFor();await page.keyboard.press('Escape');
+   await panel.waitFor({state:'detached'});
+   assert.ok(await inbox.evaluate(el=>el===document.activeElement),'Escape 关闭信息中心后焦点返回抽屉铃铛');
+   await page.keyboard.press('Escape');
+   await page.getByRole('navigation',{name:'主导航'}).waitFor({state:'hidden'});checks++;
+  }
  }
  assert.deepEqual(reviewFailures,[],'keyboard portal entry and fixed inbox header');
  assert.deepEqual(errors,[],'no browser runtime errors');

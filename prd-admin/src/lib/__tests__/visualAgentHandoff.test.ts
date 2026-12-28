@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildInlineImageToken } from '@/lib/visualAgentPromptUtils';
-import { createVisualAgentHandoffPayload, parseVisualAgentHandoff } from '@/lib/visualAgentHandoff';
+import { createVisualAgentHandoffPayload, parseVisualAgentHandoff, stageVisualReference, takeVisualReference } from '@/lib/visualAgentHandoff';
 
 describe('visual agent 首页交接包', () => {
   it('data URL 不进入消息标记，但必须作为独立参考图到达画板', () => {
@@ -42,5 +42,39 @@ describe('visual agent 首页交接包', () => {
       size: '1024x1024',
       inlineImage: { src: 'https://example.test/ref.png', name: '旧参考图.png' },
     });
+  });
+});
+
+describe('首页本地文件只在同一标签页的一次跳转中有效', () => {
+  it('图片不占用交接包配额，绑定工作区并且只能取一次', () => {
+    const file = new File([new Uint8Array(3 * 1024 * 1024)], 'phone.jpg', { type: 'image/jpeg' });
+    const raw = JSON.stringify(createVisualAgentHandoffPayload({
+      prompt: '按原图修改', size: '1024x768', hasLocalImage: true, imageSize: { w: 4032, h: 3024 },
+    }));
+    stageVisualReference('first', file);
+    expect(raw.length).toBeLessThan(512);
+    expect(parseVisualAgentHandoff(raw)).toMatchObject({
+      hasLocalImage: true, prompt: { text: '按原图修改', size: '1024x768' }, imageSize: { w: 4032, h: 3024 },
+    });
+    expect(takeVisualReference('other')).toBeNull();
+    expect(takeVisualReference('first')).toBe(file);
+    expect(takeVisualReference('first')).toBeNull();
+  });
+
+  it('换项目释放旧文件，跳转中断自动过期，旧计时器不能清掉新文件', () => {
+    vi.useFakeTimers();
+    try {
+      stageVisualReference('old', new File([], 'a.png'));
+      vi.advanceTimersByTime(30_000);
+      stageVisualReference('next', new File([], 'b.png'));
+      expect(takeVisualReference('old')).toBeNull();
+      vi.advanceTimersByTime(30_001);
+      expect(takeVisualReference('next')?.name).toBe('b.png');
+      stageVisualReference('stale', new File([], 'c.png'));
+      vi.advanceTimersByTime(60_000);
+      expect(takeVisualReference('stale')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

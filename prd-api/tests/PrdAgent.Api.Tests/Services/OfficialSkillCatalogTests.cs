@@ -16,6 +16,7 @@ public class OfficialSkillCatalogTests
     [InlineData("kill-debt")]
     [InlineData("create-debt")]
     [InlineData("first-principles")]
+    [InlineData("cds-contrast")]
     public void DeliverySkills_AreOfficialAndDownloadable(string key)
     {
         var entry = OfficialSkillCatalog.Find(key);

@@ -65,7 +65,7 @@ PRD Agent 是工程名称，MAP 是产品平台：围绕产品知识、需求、
 - 明确目标和验证方式后，完成授权内的实现、回归与交付。正常等待和可自行修复的失败继续推进，不逐步请示。计划、状态和交接共用同一份证据。
 - 仅对缺权限、凭据、外部资源或触发安全、预算、评审上限的部分说明证据、最小所需输入和续接动作，继续独立工作。用户暂停或取消时立即遵从。
 - 交付前亲查最终产物、真实路径和遗留风险，安全清理归属明确的本任务临时资源，保留用户改动、共享资源及诊断证据。不得把自测转交用户。
-- 涉及 3+ 文件 / API 端点 / UI 页面变更，主动用 [task-handoff-checklist](.claude/skills/task-handoff-checklist/SKILL.md) 交接。1–2 个文件的小改可简要交付。PR 收尾按 §5。
+- 涉及 3+ 文件 / API 端点 / UI 页面变更，按 [task-handoff-checklist](.claude/skills/task-handoff-checklist/SKILL.md) 后台自查并默认输出一屏摘要（总结报告、预览地址、风险与待办），与 PR 收尾合并展示不重复贴表；可自行处理项直接完成。1–2 文件小改简要交付，PR 收尾按 §5。
 
 ### 4. Changelog
 
@@ -88,7 +88,7 @@ PRD Agent 是工程名称，MAP 是产品平台：围绕产品知识、需求、
 
 自动构建按改动选择任务，单次 CI 从开始执行到汇总限十分钟，超时失败。分支运行轻量回归，重型验证留在相关主干提交或手动演练。触发与验收判据见 [验证规则](.claude/rules/cds-first-verification.md)，已有自动 CI 时勿重复触发，勿为触发擅建 PR。生产热修须在 CDS 取得绑定正式目标与完整提交的单次批准，由批准人本人点击「确认批准」。详见 [线上热修发布](.claude/skills/production-hotfix-release/SKILL.md)。
 
-**5.3 PR 授权** 默认开发交付为 commit + push，仅包含本任务可交付变更。用户限定只读、先审视、仅本地或暂缓合并时按其要求。显式委托 [game-over](.claude/skills/game-over/SKILL.md) 即授权本任务创建或复用 PR、跟踪 CI 和评审、修复并在门禁通过后合并。其他情况创建 PR、合并分别需要明确授权。新建 PR 用 Ready 状态并关闭 GitHub 自动合并，由受托 Agent 按[合并前复核](.claude/rules/pre-merge-recheck.md) 核对当前提交再合并。授权不延伸到历史 PR、删除分支或正式发布。
+**5.3 PR 授权** 默认开发交付为 commit + push，仅包含本任务可交付变更。用户限定只读、先审视、仅本地或暂缓合并时按其要求。显式委托 [game-over](.claude/skills/game-over/SKILL.md) 即授权本任务创建或复用 PR、跟踪 CI 和评审、修复并在门禁通过后合并。创建 PR 无需另行授权；其他情况合并需要明确授权。新建 PR 用 Ready 状态并关闭 GitHub 自动合并，由受托 Agent 按[合并前复核](.claude/rules/pre-merge-recheck.md) 核对当前提交再合并。授权不延伸到历史 PR、删除分支或正式发布。
 
 **5.4 PR 描述**：使用 [.github/pull_request_template.md](.github/pull_request_template.md)，包含摘要、按端分组的改动 diff、测试、风险与已知边界；无适用内容写“无”，自动生成的简略描述也须补全。
 
@@ -155,7 +155,7 @@ LLM 调用必须展示流式内容、可用的 thinking 内容、批次进度或
 
 ## 按任务读取规则与技能
 
-- MAP 后台页面的设计只有一套标准 [.design/map-admin](.design/map-admin/rules.md)，新建、改版或出稿前先用 [map-design](.claude/skills/map-design/SKILL.md)；新增或调整 CDS 页面导航前必读[页面切换动效规范](.claude/rules/cds-page-motion.md)。凡与 Demo 演示、前端界面探索、多方案对比有关的任务优先在 CDS 创建自由画板（`BRD-*`，见 [cds-design](.claude/skills/cds-design/SKILL.md)）：画板免申请 `design-publish` 权限、默认 `visibility: "personal"` 归属个人不干扰团队主页（直达只读，可一键共享到团队），仅正式验收设计稿（`DSN-*`）及转需求需 `design-publish` 权限。
+- MAP 后台页面的设计只有一套标准 [.design/map-admin](.design/map-admin/rules.md)，新建、改版或出稿前先用 [map-design](.claude/skills/map-design/SKILL.md)；新增或调整 CDS 页面导航前必读[页面切换动效规范](.claude/rules/cds-page-motion.md)。凡与 Demo 演示、前端界面探索、多方案对比有关的任务优先在 CDS 创建设计草稿（`BRD-*`，见 [cds-design](.claude/skills/cds-design/SKILL.md) 与 [cds-demo](.claude/skills/cds-demo/SKILL.md)）；对既有页面做去横线降噪、表面统一或体验改版前，先用 [cds-contrast](.claude/skills/cds-contrast/SKILL.md)（`/cds-contrast`）在同一草稿内产出带可开关红绿标 Tips 的「左现状 Before / 右改造后 After」双列对照纸张，经批准后再动源码以保护成熟页面零回归。草稿免申请 `design-publish` 权限、默认随 CDS 项目权限共享（同仓联合项目共享单槽位），同一对话或功能主题只用一份草稿并通过草稿内新增「纸张」承载多轮演进，仅正式验收设计稿（`DSN-*`）及转需求需 `design-publish` 权限。
 - 按任务检查 `.claude/rules/` 的“一句话 / 什么时候撞上”。新增文件、跨模块改动、无文件操作也按语义选规则，路径匹配仅辅助发现。涉及枚举、引用、模型与展示先查 `enum-ripple-audit`、`no-rootless-tree`、`llm-gateway`、`ai-model-visibility`。涉及手势、弹窗、画布或成果阅读查 `gesture-unification`、`frontend-modal`、`content-fills-canvas`、`artifact-is-experience`。
 - 表单与导入查 `minimal-user-input`、`zero-friction-input`、`anti-detour`。页面外壳、首次访问与空状态查 `full-height-layout`、`guided-exploration`。视觉方向与方案评审查 `visual-anchor-first`、`chief-designer-usability`。
 - 运行时集成及说明查 `agent-runtime-sdk-boundary`，新增判定、接线、回归与 CI 守卫查 `predicate-and-wiring-discipline`，改启动入口查 `quickstart-zero-friction`。CDS 多出口查 `cds-dual-exit-topology`，已启用并获准的 Bridge 操作查 `bridge-ops`。

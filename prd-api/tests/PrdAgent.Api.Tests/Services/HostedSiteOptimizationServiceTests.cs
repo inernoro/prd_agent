@@ -15,10 +15,11 @@ namespace PrdAgent.Api.Tests.Services;
 public class HostedSiteOptimizationServiceTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
     [Trait("Category", "Integration")]
-    public async Task QueuedUpload_PreservesWorkerCompatibilityAndResumesWithTheSelectedEntry(bool legacy)
+    public async Task QueuedUpload_PreservesWorkerCompatibilityAndResumesWithTheSelectedEntry(bool legacy, bool video)
     {
         await using var mongo = await RunMongoFixture.CreateAsync("hosting_upload_queue");
         using var zip = new MemoryStream();
@@ -27,33 +28,37 @@ public class HostedSiteOptimizationServiceTests
             AddTextEntry(archive, "report.md", "# Report");
             AddTextEntry(archive, "data/manifest.json", "{}");
         }
-        var bytes = zip.ToArray();
+        var bytes = video ? new byte[] { 1, 2, 3 } : zip.ToArray();
         var storage = new Mock<IAssetStorage>();
         storage.Setup(x => x.BuildSiteKey(It.IsAny<string>(), It.IsAny<string>()))
             .Returns((string id, string path) => $"web-hosting/sites/{id}/{path}");
         var hostedSites = new Mock<IHostedSiteService>();
         const string owner = "upload-owner";
-        var site = new HostedSite { EntryFile = legacy ? "map-directory.html" : "map-file.html" };
-        int? entryIndex = legacy ? null : 1;
+        var site = new HostedSite { EntryFile = video ? "index.html" : legacy ? "map-directory.html" : "map-file.html" };
+        int? entryIndex = legacy || video ? null : 1;
         var service = new HostedSiteOptimizationService(mongo.Db, storage.Object, hostedSites.Object,
             NullLogger<HostedSiteOptimizationService>.Instance);
         var upload = await service.CreateUploadAsync(owner, new CreateHostedSiteOptimizationUploadRequest
         {
-            FileName = "reports.zip", FileSize = bytes.Length, EntryIndex = entryIndex,
+            FileName = video ? "reports.mp4" : "reports.zip", FileSize = bytes.Length, EntryIndex = entryIndex,
         });
         hostedSites.Setup(x => x.CreateFromZipAsync(owner, It.IsAny<Stream>(), "reports", null, null,
-                It.IsAny<List<string>>(), null, CancellationToken.None, null, upload.Id, null, entryIndex))
+                It.IsAny<List<string>>(), video ? "video" : null, CancellationToken.None, null, upload.Id, null, entryIndex))
             .ReturnsAsync(site);
         hostedSites.Setup(x => x.GetByIdAsync(site.Id, owner, CancellationToken.None)).ReturnsAsync(site);
 
         await service.UploadChunkAsync(upload.Id, owner, 0, bytes);
+        if (video) await service.UploadChunkAsync(upload.Id, owner, 0, bytes);
         await service.QueueUploadAsync(upload.Id, owner);
         await service.QueueUploadAsync(upload.Id, owner);
         (await service.GetUploadStatusAsync(upload.Id, owner)).Status.ShouldBe("queued");
 
         var sessions = mongo.Db.HostedSiteOptimizationSessions;
         var now = DateTime.UtcNow;
-        var analyzingStatus = legacy ? "analyzing" : HostedSiteOptimizationStatuses.ZipEntryAnalyzing;
+        if (video)
+            (await sessions.Find(x => x.Id == upload.Id).SingleAsync()).Status.ShouldBe(HostedSiteOptimizationStatuses.VideoQueued);
+        var analyzingStatus = video ? HostedSiteOptimizationStatuses.VideoAnalyzing
+            : legacy ? "analyzing" : HostedSiteOptimizationStatuses.ZipEntryAnalyzing;
         var legacyClaim = Builders<HostedSiteOptimizationSession>.Filter.Where(x =>
             x.Status == "queued" || (x.Status == "analyzing" && (x.LeaseExpiresAt == null || x.LeaseExpiresAt < now)));
         (await sessions.CountDocumentsAsync(legacyClaim)).ShouldBe(0L);
@@ -143,18 +148,21 @@ public class HostedSiteOptimizationServiceTests
     }
 
     [Theory]
-    [InlineData(600L * 1024 * 1024, false, true)]
-    [InlineData(5000L * 1024 * 1024, false, true)]
-    [InlineData(5000L * 1024 * 1024 + 1, false, false)]
-    [InlineData(500L * 1024 * 1024 + 1, true, false)]
-    public void PublicationPlan_UsesTheSamePackageAndEntryLimits(long bytes, bool singleEntry, bool accepted)
+    [InlineData(600L * 1024 * 1024, false, "index.html", true)]
+    [InlineData(5000L * 1024 * 1024, false, "index.html", true)]
+    [InlineData(5000L * 1024 * 1024 + 1, false, "index.html", false)]
+    [InlineData(500L * 1024 * 1024 + 1, true, "index.html", false)]
+    [InlineData(500L * 1024 * 1024 + 1, true, "demo.mp4.bin", false)]
+    [InlineData(2_147_483_648L, true, "assets/demo.MP4", true)]
+    [InlineData(2_147_483_649L, true, "assets/demo.MP4", false)]
+    public void PublicationPlan_UsesTheSamePackageAndEntryLimits(long bytes, bool singleEntry, string firstName, bool accepted)
     {
         var storage = new Mock<IAssetStorage>();
         storage.Setup(x => x.BuildSiteKey(It.IsAny<string>(), It.IsAny<string>()))
             .Returns((string siteId, string path) => $"web-hosting/sites/{siteId}/{path}");
         var service = new HostedSiteService(null!, storage.Object, null!, null!, null!, null!, null!, null!,
             NullLogger<HostedSiteService>.Instance);
-        using var zip = CreateMetadataOnlyZip64(bytes, singleEntry);
+        using var zip = CreateMetadataOnlyZip64(bytes, singleEntry, firstName);
 
         (service.ValidateZip("00000000000000000000000000000000", zip) == null).ShouldBe(accepted);
     }
@@ -199,7 +207,7 @@ public class HostedSiteOptimizationServiceTests
         var result = CreateService().Analyze(zip);
 
         result.Blocked.ShouldBeTrue();
-        result.Error.ShouldContain("5000 MB");
+        result.Error.ShouldNotBeNull().ShouldContain("5000 MB");
         PrdAgent.Core.Models.HostedSiteUploadLimits.ValidateExtractedSize(bytes).ShouldNotBeNull();
     }
 
@@ -215,7 +223,7 @@ public class HostedSiteOptimizationServiceTests
 
     // 只创建 ZIP64 目录元数据。Analyze 必须按 long 检查容量，并在 200MB 预算处返回，
     // 不能读取这个没有真实正文的条目，更不能为声称的 5GB 分配内存。
-    private static MemoryStream CreateMetadataOnlyZip64(long size, bool singleEntry = false)
+    private static MemoryStream CreateMetadataOnlyZip64(long size, bool singleEntry = false, string firstName = "index.html")
     {
         var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
@@ -223,7 +231,7 @@ public class HostedSiteOptimizationServiceTests
         while (size > 0)
         {
             var length = singleEntry ? size : Math.Min(size, 500L * 1024 * 1024);
-            var name = Encoding.UTF8.GetBytes(count == 0 ? "index.html" : $"assets/{count}.bin");
+            var name = Encoding.UTF8.GetBytes(count == 0 ? firstName : $"assets/{count}.bin");
             writer.Write(0x02014b50u);
             writer.Write((ushort)45); writer.Write((ushort)45);
             writer.Write((ushort)0); writer.Write((ushort)0);
@@ -253,7 +261,119 @@ public class HostedSiteOptimizationServiceTests
         var result = CreateService().Analyze(zip);
 
         result.Blocked.ShouldBeTrue();
-        result.Error.ShouldContain("单个文件不能超过 500 MB");
+        result.Error.ShouldNotBeNull().ShouldContain("单个文件不能超过 500 MB");
+    }
+
+    [Theory]
+    [InlineData(".MP4", "video/mp4")]
+    [InlineData(".m4v", "video/mp4")]
+    [InlineData(".mov", "video/quicktime")]
+    [InlineData(".WebM", "video/webm")]
+    [InlineData(".ogv", "video/ogg")]
+    [InlineData(".ogg", "video/ogg")]
+    public void VideoUpload_UsesLongSizesAndDoesNotOptimizeTheBody(string extension, string mime)
+    {
+        const long limit = 2_147_483_648L;
+        var request = new CreateHostedSiteOptimizationUploadRequest { FileName = "demo" + extension, FileSize = limit };
+        var session = HostedSiteOptimizationService.CreateUploadSession("owner", request);
+        session.SourceFileSize.ShouldBe(limit);
+        session.TotalChunks.ShouldBe(1024);
+        HostedSiteUploadLimits.VideoMimeType(extension).ShouldBe(mime);
+        PrdAgent.Api.Controllers.Api.WebPagesController.ValidateUploadSize(limit, extension)
+            .ShouldNotBeNull().ShouldContain("分片上传");
+        request.FileSize++;
+        Should.Throw<InvalidOperationException>(() => HostedSiteOptimizationService.CreateUploadSession("owner", request))
+            .Message.ShouldContain("2 GB");
+
+        using var zip = CreateMetadataOnlyZip64(limit, singleEntry: true, firstName: "assets/" + request.FileName);
+        var result = CreateService().Analyze(zip);
+        result.Blocked.ShouldBeFalse();
+        result.Recommended.ShouldBeFalse();
+        result.OriginalUncompressedBytes.ShouldBe(limit);
+        using var tooLarge = CreateMetadataOnlyZip64(limit + 1, singleEntry: true, firstName: request.FileName);
+        CreateService().Analyze(tooLarge).Error.ShouldNotBeNull().ShouldContain("2 GB");
+    }
+
+    [Theory]
+    [InlineData("a.mp4.bin", 524_288_001L)]
+    [InlineData("a.htm", 100L)]
+    [InlineData("a.mp4", 0L)]
+    [InlineData("a.zip", 5_242_880_001L)]
+    public void ChunkUpload_RejectsUnsupportedOrInvalidInput(string name, long size)
+    {
+        var request = new CreateHostedSiteOptimizationUploadRequest { FileName = name, FileSize = size };
+        Should.Throw<InvalidOperationException>(() => HostedSiteOptimizationService.CreateUploadSession("owner", request));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("replace-me")]
+    public async Task VideoChunks_PublishOneSeekableWrapperAndKeepRecoveryMarker(string? target)
+    {
+        var first = new byte[2 * 1024 * 1024];
+        first[0] = 17;
+        byte[] last = [3, 2, 1];
+        var session = HostedSiteOptimizationService.CreateUploadSession("owner", new()
+        {
+            FileName = @"C:\fakepath\demo #1.MP4", FileSize = first.Length + last.Length,
+            Title = target == null ? "Demo <&>" : null,
+            TargetSiteId = target, EntryFile = "", EntryIndex = 1,
+        });
+        var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+        storage.Setup(x => x.BuildSiteKey(session.TemporaryStorageId, It.IsAny<string>()))
+            .Returns((string _, string path) => path);
+        storage.Setup(x => x.TryDownloadBytesAsync("__chunks/000000.part", CancellationToken.None)).ReturnsAsync(first);
+        storage.Setup(x => x.TryDownloadBytesAsync("__chunks/000001.part", CancellationToken.None)).ReturnsAsync(last);
+        var sites = new Mock<IHostedSiteService>(MockBehavior.Strict);
+        var service = new HostedSiteOptimizationService(null!, storage.Object, sites.Object,
+            NullLogger<HostedSiteOptimizationService>.Instance);
+
+        await using var source = await service.DownloadChunksAsync(session);
+        using (var zip = new ZipArchive(source, ZipArchiveMode.Read, leaveOpen: true))
+        {
+            using var page = new StreamReader(zip.GetEntry("index.html")!.Open());
+            var html = await page.ReadToEndAsync();
+            html.ShouldContain(target == null ? "Demo &lt;&amp;&gt;" : "<title>demo #1</title>");
+            html.ShouldContain("src=\"demo%20%231.MP4\" type=\"video/mp4\"");
+            html.ShouldContain("preload=\"metadata\" playsinline");
+            var video = zip.GetEntry("demo #1.MP4")!;
+            video.CompressedLength.ShouldBe(session.SourceFileSize);
+            using var body = video.Open();
+            var restored = new byte[first.Length];
+            await body.ReadExactlyAsync(restored);
+            restored.SequenceEqual(first).ShouldBeTrue();
+            var tail = new byte[last.Length];
+            await body.ReadExactlyAsync(tail);
+            tail.ShouldBe(last);
+            body.ReadByte().ShouldBe(-1);
+        }
+
+        var site = new HostedSite { Id = target ?? "new-site" };
+        if (target == null)
+            sites.Setup(x => x.CreateFromZipAsync("owner", source, session.Title, null, null,
+                session.Tags, "video", CancellationToken.None, null, session.Id, null, null)).ReturnsAsync(site);
+        else
+            sites.Setup(x => x.ReuploadAsync(target, "owner", source, "demo #1.zip",
+                "video", CancellationToken.None, null, session.Id, null, null)).ReturnsAsync(site);
+        (await service.SaveUploadedSiteAsync(session, source)).ShouldBeSameAs(site);
+        source.Position.ShouldBe(0);
+        sites.VerifyAll();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(2)]
+    [InlineData(4)]
+    public async Task VideoChunks_MissingOrTruncatedDataCannotBePublished(int? received)
+    {
+        var session = HostedSiteOptimizationService.CreateUploadSession("owner", new() { FileName = "clip.mp4", FileSize = 3 });
+        var storage = new Mock<IAssetStorage>();
+        storage.Setup(x => x.TryDownloadBytesAsync(It.IsAny<string>(), CancellationToken.None))
+            .ReturnsAsync(received.HasValue ? new byte[received.Value] : null);
+        var service = new HostedSiteOptimizationService(null!, storage.Object, null!,
+            NullLogger<HostedSiteOptimizationService>.Instance);
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => service.DownloadChunksAsync(session));
+        error.Message.ShouldContain("重新选择文件");
     }
 
     [Theory]

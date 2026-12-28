@@ -79,3 +79,16 @@ it('明确选中一幕后，同样的配音指令只提交单幕修改', async (
     vi.unstubAllGlobals();
   }
 });
+
+it('保留版本小数点，改速保留读法，换代清空读法，旧音色不会冒充新版', () => {
+  const v3 = { ...options, profileId: 'v3', defaultVoiceId: 'three',
+    voices: [{ name: '小何3.0', id: 'three', styles: [{ id: 'chuckles', name: '轻笑' }] }] };
+  const all = { ...options, profiles: [options, v3] };
+  const now = { ...current, voiceId: 'three', profileId: 'v3', styleId: 'chuckles' };
+  expect(readNarrationCommand('配音换成小何 3.0', all, current)).toMatchObject({ kind: 'apply', choice: { voiceId: 'three' } });
+  expect(readNarrationCommand('语速调到1.07倍', all, now)).toMatchObject({ kind: 'apply', choice: { speed: 1.07, styleId: 'chuckles' } });
+  expect(readNarrationCommand('配音换成湾湾小何', all, now)).toEqual({
+    kind: 'apply', choice: { profileId: 'doubao', profileRevision: 3, voiceId: 'xiaohe', speed: 0.9 },
+  });
+  expect(readNarrationCommand('配音换成小何2.0', all, now)).toEqual({ kind: 'choose' });
+});

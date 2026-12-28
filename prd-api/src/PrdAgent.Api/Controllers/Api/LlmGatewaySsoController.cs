@@ -94,6 +94,35 @@ public sealed class LlmGatewaySsoController : ControllerBase
                     "当前账号没有模型网关权限，请让管理员在用户管理的后台权限中授予“模型网关”权限"));
         }
 
+        string? sourceCheck = null;
+        if (grant is not null)
+        {
+            if (HttpContext.Features.Get<CdsSsoSessions.VerifiedLogin>() is not { } verified
+                || User.FindFirst("role")?.Value is not { Length: > 0 } role
+                || !int.TryParse(User.FindFirst("tv")?.Value, out var version) || version < 1)
+                return Unauthorized();
+            sourceCheck = HttpContext.RequestServices.GetRequiredService<CdsSsoSessions>()
+                .ProtectGatewayCheck(verified, role, version);
+        }
+        var (code, expiresAt) = await IssueAsync(_gatewayData.Database, user, isRoot, grant, sourceCheck, ct);
+
+        // 前端只会把 code 放进受控 Gateway 地址的 fragment，静态服务器和 Referer 都不会收到明文。
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            code,
+            expiresAt = expiresAt.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
+            console = ResolveConsoleTarget(),
+        }));
+    }
+
+    // Both entry points use the same short-lived, single-use console ticket. A
+    // preview grant must always carry a server-only live session check.
+    internal static async Task<(string Code, DateTime ExpiresAt)> IssueAsync(IMongoDatabase gatewayDatabase,
+        User? user, bool isRoot, MapPreviewGrant? grant, string? sourceCheck, CancellationToken ct)
+    {
+        if ((grant is not null && (isRoot || string.IsNullOrWhiteSpace(sourceCheck)))
+            || (grant is null && sourceCheck is not null) || (!isRoot && user is null))
+            throw new InvalidOperationException("Invalid gateway session context.");
         var effectiveUserId = isRoot ? "root" : user!.UserId;
         var effectiveUsername = isRoot ? "root" : user!.Username;
         var effectiveDisplayName = isRoot ? "ROOT" : user!.DisplayName;
@@ -102,7 +131,7 @@ public sealed class LlmGatewaySsoController : ControllerBase
         var code = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var codeHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code))).ToLowerInvariant();
 
-        var tickets = _gatewayData.Database.GetCollection<BsonDocument>(TicketCollectionName);
+        var tickets = gatewayDatabase.GetCollection<BsonDocument>(TicketCollectionName);
         var ticket = new BsonDocument
         {
             { "_id", Guid.NewGuid().ToString("N") },
@@ -121,24 +150,13 @@ public sealed class LlmGatewaySsoController : ControllerBase
         };
         if (grant is not null)
         {
-            if (HttpContext.Features.Get<CdsSsoSessions.VerifiedLogin>() is not { } verified
-                || User.FindFirst("role")?.Value is not { Length: > 0 } role
-                || !int.TryParse(User.FindFirst("tv")?.Value, out var version) || version < 1)
-                return Unauthorized();
             grant.ApplyTo(ticket);
-            ticket[MapPreviewGrant.CheckField] = HttpContext.RequestServices.GetRequiredService<CdsSsoSessions>()
-                .ProtectGatewayCheck(verified, role, version);
+            ticket[MapPreviewGrant.CheckField] = sourceCheck!;
         }
         expiresAt = ticket["ExpiresAt"].ToUniversalTime();
         await tickets.InsertOneAsync(ticket, cancellationToken: ct);
 
-        // 前端只会把 code 放进受控 Gateway 地址的 fragment，静态服务器和 Referer 都不会收到明文。
-        return Ok(ApiResponse<object>.Ok(new
-        {
-            code,
-            expiresAt = expiresAt.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
-            console = ResolveConsoleTarget(),
-        }));
+        return (code, expiresAt);
     }
 
     /// <summary>

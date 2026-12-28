@@ -28,7 +28,7 @@ export function MonitorViewNav(): JSX.Element {
           {label}
         </Link>
       ))}
-      {status?.improvementAccess && <Link to="/improvements">持续优化</Link>}
+      {status?.improvementAccess && <Link to="/perf">持续优化</Link>}
     </nav>
   );
 }

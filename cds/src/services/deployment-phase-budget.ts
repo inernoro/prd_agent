@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { DeploymentPhaseTimeout, type QueuedPhase } from './deployment-admission.js';
 import { readFile } from 'node:fs/promises';
 import type { BranchEntry, BuildProfile, IShellExecutor, ServiceRuntimeRef } from '../types.js';
 import { serviceRuntimeRefs } from './service-runtime.js';
@@ -137,20 +138,26 @@ export class DeploymentPhaseBudget {
     private readonly headroomMB = 1024, private readonly availablePids = sampleHostAvailablePids,
     private readonly hostLoad: () => BuildLoadPressure = buildLoadPressure) { this.limits = { pull: 3, start: 3, ready: 3, cleanup: 1, terminal: 1, ...limits }; }
 
+  private describeWait(phase: DeploymentPhase, request: Request): QueuedPhase {
+    const memory = phase === 'start' ? this.startupMemory(request.memoryMB, request.reservationKey) : undefined;
+    const blocked = memory && (memory.availableMB === null || memory.availableMB < memory.requiredMB);
+    return { ...request.owner, enqueuedAt: request.enqueuedAt,
+      ...(blocked ? { memory: { ...memory,
+        deficitMB: memory.availableMB === null ? null : memory.requiredMB - memory.availableMB } } : {}),
+      reason: blocked ? 'memory-headroom'
+        : phase === 'start' && !this.pidsAllow(request) ? 'pid-headroom'
+        : phase === 'start' && !this.cpuAllows(request) ? 'cpu-startup-capacity'
+        : phase === 'start' && request.tryAcquireBuild && (this.active.get(phase)?.size || 0) < this.limits[phase] ? 'build-capacity' : 'phase-capacity' };
+  }
+
+  startQueueSnapshot(): QueuedPhase[] {
+    return (this.waiting.get('start') || []).map(request => this.describeWait('start', request));
+  }
+
   snapshot() {
     return Object.fromEntries((['pull', 'start', 'ready', 'cleanup', 'terminal'] as const).map(phase => [phase, {
       limit: this.limits[phase], active: [...(this.active.get(phase) || [])].map(request => ({ ...request.owner, memoryMB: request.memoryMB })),
-      queued: (this.waiting.get(phase) || []).map(request => {
-        const memory = phase === 'start' ? this.startupMemory(request.memoryMB, request.reservationKey) : undefined;
-        const blocked = memory && (memory.availableMB === null || memory.availableMB < memory.requiredMB);
-        return { ...request.owner, enqueuedAt: request.enqueuedAt,
-          ...(blocked ? { memory: { ...memory,
-            deficitMB: memory.availableMB === null ? null : memory.requiredMB - memory.availableMB } } : {}),
-          reason: blocked ? 'memory-headroom'
-            : phase === 'start' && !this.pidsAllow(request) ? 'pid-headroom'
-            : phase === 'start' && !this.cpuAllows(request) ? 'cpu-startup-capacity'
-            : phase === 'start' && request.tryAcquireBuild && (this.active.get(phase)?.size || 0) < this.limits[phase] ? 'build-capacity' : 'phase-capacity' };
-      }),
+      queued: (this.waiting.get(phase) || []).map(request => this.describeWait(phase, request)),
     }]));
   }
 
@@ -344,7 +351,10 @@ export class DeploymentPhaseBudget {
       for (let index = queue.length - 1; index >= 0; index--) {
         const request = queue[index];
         try { request.check?.(); if (request.signal?.aborted) throw new Error('部署阶段等待已取消');
-          if (Date.now() - request.enqueuedAt > DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS) throw new Error('部署阶段等待超时，旧服务保持可用');
+          const now = Date.now();
+          if (now - request.enqueuedAt > DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS) {
+            throw new DeploymentPhaseTimeout(phase, this.describeWait(phase, request), now);
+          }
         } catch (error) { queue.splice(index, 1); request.signal?.removeEventListener('abort', request.abort!); request.reject(error as Error); }
       }
       const unavailable = new Set<Request>();

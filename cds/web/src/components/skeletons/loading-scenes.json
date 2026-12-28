@@ -100,7 +100,14 @@
   {
     "route": "/improvements",
     "name": "持续优化",
-    "page": "pages/ImprovementsPage.tsx",
+    "page": "pages/PerfPage.tsx",
+    "kind": "rows",
+    "workspace": "fluid"
+  },
+  {
+    "route": "/perf",
+    "name": "持续优化",
+    "page": "pages/PerfPage.tsx",
     "kind": "rows",
     "workspace": "fluid"
   },
@@ -158,6 +165,14 @@
     "name": "登录",
     "page": "pages/LoginPage.tsx",
     "kind": "auth",
+    "workspace": "standalone",
+    "scope": "standalone"
+  },
+  {
+    "route": "/activate",
+    "name": "账号激活",
+    "page": "pages/AccountActivationPage.tsx",
+    "kind": "activation",
     "workspace": "standalone",
     "scope": "standalone"
   },

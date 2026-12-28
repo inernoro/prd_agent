@@ -1,9 +1,29 @@
+import { createHash } from 'node:crypto';
 import { compactServerEventValue, createServerEventId, enrichServerEventRecord } from './server-event-log-store.js';
 import type { ServerEventLogSink, ServerEventRecord } from './server-event-log-store.js';
 import { r2BackupConfigFromEnv, uploadAndVerifyR2Object } from './infra-backup-r2.js';
 import type { R2BackupConfig } from './infra-backup-r2.js';
 
 type EventInput = Omit<ServerEventRecord, '_id' | 'ts'> & { ts?: Date | string };
+
+type CopyProgress = {
+  stage: '读取待传记录' | '准备副本' | 'PUT' | 'HEAD' | '长度和摘要核验' | '写入本地回执' | '等待熔断恢复';
+  status?: number;
+  requestId?: string | null;
+};
+
+function copyFailure(progress: CopyProgress, error: unknown): string {
+  // Neither R2 error XML nor Mongo errors are safe to include verbatim.
+  const code = (error as { code?: unknown } | null)?.code;
+  const name = error instanceof Error ? error.name : '';
+  const reason = progress.status ? 'HTTP ' + progress.status
+    : progress.stage === '长度和摘要核验' ? '远端长度或摘要不匹配'
+    : name === 'TimeoutError' || name === 'AbortError' ? name
+    : typeof code === 'number' && Number.isInteger(code) ? '错误码 ' + code
+    : /^Mongo(?:Server|Network|NetworkTimeout|OperationTimeout|ServerSelection|WriteConcern)Error$/.test(name) ? name
+    : '未完成';
+  return '预览登录审计副本 ' + progress.stage + ' ' + reason;
+}
 
 export interface OffHostAuditLogOptions {
   primary?: ServerEventLogSink | null;
@@ -62,7 +82,18 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
   /** 半开探路只放一条：到点后排在队里的其余事件仍然跳过，探路成功才整体放行。 */
   private halfOpenProbeInFlight = false;
 
-  constructor(private readonly opts: OffHostAuditLogOptions) {}
+  private readonly previewStore: ServerEventLogSink['previewCopies'];
+  private previewRecovering = false;
+  private previewError: string | null = null;
+  private staging = 0;
+  private previewWork?: Promise<void>;
+  private previewRetry?: NodeJS.Timeout;
+  private readonly previewQueue: ServerEventRecord[] = [];
+
+  constructor(private readonly opts: OffHostAuditLogOptions) {
+    this.previewStore = opts.primary?.previewCopies;
+    if (this.previewStore) this.drainPreviewCopies(true);
+  }
 
   private now(): number {
     return this.opts.now ? this.opts.now() : Date.now();
@@ -102,7 +133,7 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
     }
   }
 
-  private onUploadFailure(err: unknown): void {
+  private onUploadFailure(err: unknown, progress?: CopyProgress): void {
     this.failures += 1;
     this.lastError = (err as Error).message;
     const now = this.now();
@@ -124,6 +155,7 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
         : `不可变审计日志外发失败（连续第 ${this.failures} 次）`,
       error: { message: this.lastError },
       details: {
+        ...(progress ? { stage: progress.stage, httpStatus: progress.status, auditRequestId: progress.requestId } : {}),
         consecutiveFailures: this.failures,
         breakerOpen: open,
         nextRetryAt: open ? new Date(this.nextRetryAt).toISOString() : null,
@@ -191,10 +223,33 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
 
   /** 最近一次失败原因，没失败过就是 null。 */
   lastFailure(): string | null {
-    return this.failures > 0 ? this.lastError : null;
+    return this.previewError ?? (this.failures > 0 ? this.lastError : null);
   }
 
   async recordImmediate(record: EventInput): Promise<void> {
+    // Only a successful, read-only preview probe can return after the
+    // journalled local write. The caller still reads it back synchronously.
+    // Keep errors, grants, mutations and all other audits on the original path.
+    if (record.source === 'preview-login' && record.action === 'preview.binding.response'
+      && record.details?.policy === 'preview-login' && record.details.localDecision === 'success'
+      && record.details.challengeVerified === true && record.details.httpStatus === 200
+      && this.previewStore && !this.previewRecovering && !this.previewRetry && !this.failures
+      && this.previewQueue.length + this.staging < 16) {
+      this.staging++;
+      try {
+        const doc = await this.previewStore.stage(record);
+        this.previewQueue.push(doc);
+        this.drainPreviewCopies(false);
+      } catch (error) {
+        // A write timeout may still leave a pending document. Recover the
+        // copy by ID later without retrying a one-time identity operation.
+        this.schedulePreviewRecovery();
+        throw error;
+      } finally {
+        this.staging--;
+      }
+      return;
+    }
     // 熔断期间同样只落本地：recordImmediate 的调用方在等这个 promise，
     // 让它去撞一次注定失败的上传只会把请求拖慢。
     if (!this.claimUploadSlot()) {
@@ -213,7 +268,77 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
 
   async flush(): Promise<void> {
     await this.chain.catch(() => undefined);
+    await this.previewWork;
     await this.opts.primary?.flush?.();
+  }
+
+  // One bounded worker, no idle polling. After a crash or failed verification,
+  // reload only unconfirmed events. Never replay the SSO ticket or project call.
+  private drainPreviewCopies(recover: boolean): void {
+    const copies = this.previewStore;
+    if (!copies || this.previewWork || this.previewRetry) return;
+    this.previewRecovering = recover;
+    let progress: CopyProgress = { stage: '读取待传记录' };
+    this.previewWork = (async () => {
+      for (;;) {
+        if (recover) {
+          progress = { stage: '读取待传记录' };
+          const batch = await copies.pending();
+          recover = batch.length === 16;
+          const queued = new Set(this.previewQueue.map(row => row._id));
+          this.previewQueue.push(...batch.filter(row => !queued.has(row._id)));
+        }
+        while (this.previewQueue.length) {
+          if (!this.claimUploadSlot()) {
+            progress = { stage: '等待熔断恢复' };
+            throw new Error('预览登录审计等待离机存储恢复');
+          }
+          const row = this.previewQueue.shift()!;
+          progress = { stage: '准备副本', requestId: row.requestId };
+          try {
+            await this.upload(row, row._id, progress);
+            this.onUploadSuccess();
+            progress.stage = '写入本地回执';
+            await copies.confirm(row._id);
+          } finally {
+            this.halfOpenProbeInFlight = false;
+          }
+        }
+        if (!recover) {
+          this.previewError = null;
+          return;
+        }
+      }
+    })().catch(error => {
+      // Leave the durable marker intact. Do not expose any upstream payload.
+      this.previewQueue.length = 0;
+      if (progress.stage !== '等待熔断恢复') {
+        this.previewError = copyFailure(progress, error);
+        if (progress.stage === 'PUT' || progress.stage === 'HEAD' || progress.stage === '长度和摘要核验') {
+          this.onUploadFailure(new Error(this.previewError), progress);
+        } else {
+          // A local storage error must never trip the shared R2 breaker.
+          this.opts.primary?.record({ category: 'system', severity: 'error', source: 'offhost-audit',
+            action: 'preview.copy.local.failed', error: { message: this.previewError },
+            details: { stage: progress.stage, auditRequestId: progress.requestId } });
+        }
+      }
+      this.schedulePreviewRecovery();
+    }).finally(() => {
+      this.previewWork = undefined;
+      this.previewRecovering = false;
+      if (this.previewQueue.length) this.drainPreviewCopies(false);
+    });
+  }
+
+  private schedulePreviewRecovery(): void {
+    if (this.previewRetry) return;
+    this.previewRetry = setTimeout(() => {
+      this.previewRetry = undefined;
+      if (this.previewWork) this.schedulePreviewRecovery();
+      else this.drainPreviewCopies(true);
+    }, Math.max(30_000, this.nextRetryAt - this.now()));
+    this.previewRetry.unref();
   }
 
   findRecent(filter?: Parameters<NonNullable<ServerEventLogSink['findRecent']>>[0]): ReturnType<NonNullable<ServerEventLogSink['findRecent']>> {
@@ -224,11 +349,14 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
     return this.pending;
   }
 
-  private async upload(record: EventInput): Promise<void> {
-    const enriched = enrichServerEventRecord(record);
+  private async upload(record: EventInput, stagedId?: string, progress?: CopyProgress): Promise<void> {
+    // A recovered copy must never inherit another request's identity or use
+    // its historical event time to sign a new storage request.
     const ts = record.ts ? new Date(record.ts) : new Date();
     const safeTs = Number.isFinite(ts.getTime()) ? ts : new Date();
-    const id = createServerEventId();
+    const id = stagedId ? createHash('sha256').update(stagedId).digest('hex') : createServerEventId();
+    const enriched = stagedId ? { _id: id, ...record, details: { ...record.details } } : enrichServerEventRecord(record);
+    if (stagedId && enriched.details) delete enriched.details.copyPending;
     const doc = compactServerEventValue({
       ...enriched,
       _id: id,
@@ -239,10 +367,18 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
     await uploadAndVerifyR2Object({
       config: this.opts.config,
       objectKey,
-      body: Buffer.from(`${JSON.stringify(doc)}\n`, 'utf8'),
+      // BSON normalizes undefined to null. Use the same bytes after a restart.
+      body: Buffer.from(`${stagedId ? JSON.stringify(doc, (_key, value) => value ?? null) : JSON.stringify(doc)}\n`, 'utf8'),
       contentType: 'application/json',
-      now: safeTs,
-      fetchImpl: this.opts.fetchImpl,
+      now: stagedId ? new Date() : safeTs,
+      fetchImpl: progress ? async (input, init) => {
+        progress.stage = init?.method === 'HEAD' ? 'HEAD' : 'PUT';
+        const response = await (this.opts.fetchImpl ?? fetch)(input,
+          { ...init, redirect: 'error', signal: AbortSignal.timeout(15_000) });
+        if (!response.ok) progress.status = response.status;
+        else if (progress.stage === 'HEAD') progress.stage = '长度和摘要核验';
+        return response;
+      } : this.opts.fetchImpl,
     });
   }
 }

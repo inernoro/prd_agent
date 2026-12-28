@@ -13,6 +13,9 @@
  *   其它 → not_required
  */
 
+import type { DrainableRun } from './deploy-drain.js';
+import type { QueuedPhase } from './deployment-admission.js';
+
 export type RestartWaitPhase = 'draining-deploys' | 'flushing' | 'spawning';
 
 export interface RestartWaitState {
@@ -22,7 +25,63 @@ export interface RestartWaitState {
   waitedMs: number;
   timeoutMs: number;
   pendingRuns: string[];
+  progress?: DrainProgress;
   blockers?: string[];
+}
+
+type BlockingWork = Pick<DrainableRun, 'id' | 'branchId' | 'kind' | 'operationId' | 'operationGeneration'>;
+
+export interface DrainProgress {
+  operations: number;
+  startMemory?: {
+    operations: number; services: number; unknown: number;
+    availableMB: number | null; minRequiredMB: number; earliestDeadline: number;
+  };
+}
+
+/** 仅合并同分支、同操作、同代次的一对记录。所有原始 ID 仍参与排空。 */
+export function summarizeDrain(pending: readonly BlockingWork[], starts: readonly QueuedPhase[] = [], timeout = 0): DrainProgress {
+  const identity = (r: { branchId?: string; operationId?: string | null; operationGeneration?: number }) =>
+    r.branchId && r.operationId && Number.isSafeInteger(r.operationGeneration) && r.operationGeneration! > 0
+      ? JSON.stringify([r.branchId, r.operationId, r.operationGeneration]) : undefined;
+  const keys = new Set<string>(), pairs = new Set<string>();
+  let operations = pending.length;
+  for (const r of pending) {
+    const key = identity(r);
+    if (!key || r.kind === 'release') continue;
+    keys.add(key);
+    if (r.kind === 'deployment') pairs.add(key);
+  }
+  for (const r of pending) {
+    const key = identity(r);
+    if (!r.kind && key && r.id === `operation:${r.operationId}` && pairs.delete(key)) operations--;
+  }
+  const affected = new Set<string>();
+  let startMemory: DrainProgress['startMemory'];
+  for (const r of starts) {
+    const key = identity(r);
+    if (!key || !keys.has(key) || r.reason !== 'memory-headroom' || !r.memory) continue;
+    affected.add(key);
+    const m = r.memory;
+    startMemory ??= { operations: 0, services: 0, unknown: 0, availableMB: null,
+      minRequiredMB: m.requiredMB, earliestDeadline: r.enqueuedAt + timeout };
+    startMemory.services++;
+    startMemory.operations = affected.size;
+    if (m.availableMB === null) startMemory.unknown++;
+    else startMemory.availableMB = Math.floor(Math.min(startMemory.availableMB ?? m.availableMB, m.availableMB));
+    startMemory.minRequiredMB = Math.ceil(Math.min(startMemory.minRequiredMB, m.requiredMB));
+    startMemory.earliestDeadline = Math.min(startMemory.earliestDeadline, r.enqueuedAt + timeout);
+  }
+  return startMemory ? { operations, startMemory } : { operations };
+}
+
+function describeStartMemory(w: RestartWaitState): string {
+  const m = w.progress?.startMemory;
+  if (!m) return '';
+  const remaining = Math.max(0, Math.ceil((m.earliestDeadline - w.since - w.waitedMs) / 1000));
+  const available = m.availableMB === null ? '' : `预算内可用 ${m.availableMB} MB，`;
+  const unknown = m.unknown ? `${m.unknown} 项缺少采样，` : '';
+  return `其中 ${m.operations} 个操作的 ${m.services} 个服务等待启动内存，${unknown}${available}单项至少需要 ${m.minRequiredMB} MB，最早一项还可等 ${remaining} 秒。`;
 }
 
 let current: RestartWaitState | null = null;
@@ -85,7 +144,7 @@ export function describeRestartWait(w: RestartWaitState): string {
     const maxSeconds = Math.ceil(w.timeoutMs / 1000);
     const maximum = maxSeconds >= 60 && maxSeconds % 60 === 0 ? `${maxSeconds / 60} 分钟` : `${maxSeconds} 秒`;
     const tasks = w.blockers?.length ? `（${w.blockers.join('、')}）` : '';
-    return `等待安全重启。等待 ${w.pendingRuns.length} 个操作结束${tasks}，已等 ${waited} 秒。本次最多等待 ${maximum}，操作结束后继续，超时则结束本次更新。`;
+    return `等待安全重启。等待 ${w.progress?.operations ?? w.pendingRuns.length} 个操作结束${tasks}，已等 ${waited} 秒。${describeStartMemory(w)}本次最多等待 ${maximum}，操作结束后继续，超时则结束本次更新。`;
   }
   if (w.phase === 'flushing') return `在途操作已结束，正在完成更新与状态落盘（已等 ${waited}s），随后换进程`;
   return `正在换进程（已等 ${waited}s），几秒内旧进程退出、新进程接手`;

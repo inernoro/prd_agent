@@ -1,5 +1,7 @@
 import { MongoDesignBoardStore } from '../../src/services/design-board-store.js';
 import { MongoDesignWorkspaceStore } from '../../src/services/design-review-notices.js';
+import { mongoReadMeter } from '../../src/services/mongo-read-meter.js';
+import { setTimeout as delay } from 'node:timers/promises';
 import { MongoProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import type { CdsState } from '../../src/types.js';
 import { MongoSplitStateBackingStore } from '../../src/infra/state-store/mongo-split-store.js';
@@ -7,7 +9,10 @@ import { RealMongoSplitHandle } from '../../src/infra/state-store/mongo-split-ha
 import { MongoEngineeringPlanningStore, type EngineeringPlanningCommit } from '../../src/services/engineering-planning-store.js';
 import { randomUUID } from 'node:crypto';
 import { MongoClient } from 'mongodb';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MongoSpeedStore } from '../../src/services/speed-store.js';
+import { SpeedRecorder } from '../../src/services/speed-recorder.js';
+import { SpeedService } from '../../src/services/speed.js';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MongoAgentActivityStore, type AgentActivityInput } from '../../src/services/agent-activity-store.js';
 
 const uri = process.env.CDS_TEST_MONGO_URI;
@@ -72,6 +77,74 @@ describe.skipIf(!uri)('读写记录存进真实 MongoDB', () => {
       await cache.updateOne({ _id: projectId }, { $set: { expiresAt: new Date(0) } });
       expect(await restart.loadLibrary(projectId)).toBeUndefined();
     } finally { await restart.close(); }
+  });
+
+  it('completes a progressing multi-batch proof even when consumption crosses the first 1.5 s', async () => {
+    const db = client.db(database);
+    const name = 'cds_library_progress';
+    const projectId = 'multi-batch';
+    const journal = db.collection(name);
+    const revision = 11_971;
+    await journal.insertMany(Array.from({ length: revision }, (_, i) => ({
+      projectId, revision: i + 1, request: { key: 'key' + i, fingerprint: String(i) },
+    })));
+    // Exercise the actual driver deadline on getMore. Each batch arrives in
+    // time. The consumer yields to other work between batches.
+    const scan = mongoReadMeter.scan.bind(mongoReadMeter);
+    const visits: number[] = [];
+    const spy = vi.spyOn(mongoReadMeter, 'scan').mockImplementation(async (source, cursor, visit) => {
+      if (source !== 'design-library-keys') return scan(source, cursor, visit);
+      const index = visits.push(0) - 1;
+      async function* busy() {
+        for await (const item of cursor) {
+          yield item;
+          const seen = ++visits[index];
+          if (index < 2 && seen <= 6144 && seen % 2048 === 0) await delay(520);
+        }
+      }
+      return scan(source, busy(), visit);
+    });
+    const store = new MongoDesignWorkspaceStore(uri!, database, name);
+    const next = new MongoDesignWorkspaceStore(uri!, database, name);
+    try {
+      await store.saveLibrary(projectId, revision, () => 'projection');
+      await store.close();
+      expect(await next.loadLibrary(projectId)).toEqual({ revision, body: 'projection' });
+      expect(visits).toEqual([revision, revision]);
+      await journal.updateOne({ projectId, revision: 6145 }, { $set: { 'request.key': 'different' } });
+      expect(await next.loadLibrary(projectId)).toBeUndefined();
+      expect(visits[2]).toBe(revision);
+    } finally {
+      spy.mockRestore();
+      await Promise.all([store.close(), next.close()]);
+    }
+  }, 20_000);
+
+  it('restores large card histories across restarts within the stored limit and rejects changed bytes', async () => {
+    const db = client.db(database);
+    const name = 'cds_library_large';
+    const projectId = 'large';
+    const n = 1030;
+    await db.collection(name).insertMany(Array.from({ length: n }, (_, i) => ({ projectId, revision: i + 1,
+      request: { key: 'key' + i, fingerprint: String(i) } })));
+    const cache = db.collection<{ _id: string; body: string }>(name + '_library_cache');
+    const body = JSON.stringify(Array.from({ length: n }, (_, i) => ({ version: i, note: '设计'.repeat(900) })));
+    const limit = 4 * 1024 * 1024;
+    expect(Buffer.byteLength(body)).toBeGreaterThan(limit);
+    const store = new MongoDesignWorkspaceStore(uri!, database, name);
+    try {
+      await store.saveLibrary(projectId, n, () => body);
+      const saved = await cache.findOne({ _id: projectId });
+      expect(saved).not.toBeNull();
+      expect(Buffer.byteLength(saved!.body)).toBeLessThanOrEqual(limit);
+    } finally { await store.close(); }
+    const next = new MongoDesignWorkspaceStore(uri!, database, name);
+    try {
+      const restore = async () => (await next.loadLibrary(projectId))?.body === body;
+      expect(await restore()).toBe(true);
+      await cache.updateOne({ _id: projectId }, { $set: { body: 'damaged' } });
+      expect(await next.loadLibrary(projectId)).toBeUndefined();
+    } finally { await next.close(); }
   });
 
   it('restores only live board bodies across batches and retains earlier handoffs and replay receipts', async () => {
@@ -281,5 +354,37 @@ describe.skipIf(!uri)('读写记录存进真实 MongoDB', () => {
     expect((await store.forDesign('p1', 'DSN-2', 20)).map(item => item.text)).toEqual(['别的稿件']);
     expect((await store.forDesign('p1', 'DSN-1', 20)).every(item => item.projectId === 'p1' && item.designId === 'DSN-1')).toBe(true);
     expect((await store.recent('p2', 'impl', 20)).map(item => item.text)).toEqual(['别的项目']);
+  });
+
+  it('接口耗时：两个进程同时写同一行也只累加，转发进程的行能补上项目，标准存得住', async () => {
+    const db = client.db(database);
+    const at = Date.UTC(2026, 11, 20, 4), now = () => at;
+    const master = new MongoSpeedStore(() => db), forwarder = new MongoSpeedStore(() => db);
+    master.branchInfo = id => ({ projectId: 'imp', branch: id, commit: 'abc' });
+    const recorders = [new SpeedRecorder(master, now), new SpeedRecorder(forwarder, now)];
+    for (const round of [1, 2]) {
+      for (const r of recorders) for (let i = 0; i < 5; i++) r.observe({ layer: 'forwarder', method: 'GET', path: '/v1.0/List', status: 200, durationMs: 900 * round,
+        branchId: 'main', response: { headers: { 'content-type': 'application/json' } } } as never);
+      recorders[1].observe({ layer: 'forwarder', method: 'GET', path: '/only/forwarder', status: 200, durationMs: 10,
+        branchId: 'main', response: { headers: { 'content-type': 'application/json' } } } as never);
+      await Promise.all(recorders.map(r => r.flush()));
+    }
+    const day = await master.read({ from: at - 86_400_000, to: at + 86_400_000 });
+    expect(day.map(d => [d.k, d.n, Object.values(d.h).reduce((a, b) => a + b, 0)]).sort()).toEqual([['GET /only/forwarder', 2, 2], ['GET /v1.0/List', 20, 20]]);
+    const row = (await master.read({ from: at - 86_400_000, to: at + 86_400_000, keys: ['GET /v1.0/List'] }))[0];
+    expect(row.last).toHaveLength(20);
+    expect(row.last!.every(([t], i, all) => i === 0 || t >= all[i - 1][0])).toBe(true);
+    recorders[0].observe({ layer: 'forwarder', method: 'GET', path: '/v1.0/List', status: 200, durationMs: 7, branchId: 'main', response: { headers: { 'content-type': 'application/json' } } } as never);
+    expect(day.find(d => d.k === 'GET /only/forwarder')!.p).toBeUndefined();
+    await master.adopt([{ id: 'main', projectId: 'imp', branch: 'main' }], at - 86_400_000);
+    expect((await master.read({ from: at - 86_400_000, to: at + 86_400_000 })).map(d => d.p)).toEqual(['imp', 'imp']);
+    const service = new SpeedService(master, () => [{ id: 'main', projectId: 'imp', branch: 'main' }], now);
+    const state = async () => (await service.overview([{ id: 'imp', name: 'imp' }], true)).items.find(i => i.key === 'GET /v1.0/List')?.state;
+    expect(await state()).toBe('slow');
+    await service.setKind('imp', 'GET /v1.0/List', 'heavy');
+    expect(await state()).toBe('ok');
+    expect((await master.configs(['project:imp'])).get('project:imp')).toMatchObject({ kinds: { 'GET /v1.0/List': 'heavy' } });
+    await vi.waitFor(async () => expect((await db.collection('cds_speed').indexes()).find(i => i.name === 'at_ttl')?.expireAfterSeconds).toBe(40 * 86_400));
+    await Promise.all(recorders.map(r => r.close()));
   });
 });

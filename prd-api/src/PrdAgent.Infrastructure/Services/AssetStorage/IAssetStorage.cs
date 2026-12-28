@@ -166,9 +166,19 @@ public interface IAssetStorageRuntimeInfo
     string ProviderName { get; }
 }
 
+/// <summary>只表示复制源对象不存在。目标写入失败、存储空间不存在或不可访问必须继续报错。</summary>
+internal sealed class HostedCopySourceMissingException(Exception inner)
+    : FileNotFoundException("源文件已不存在，请确认原站点的文件后重试", inner);
+
 public interface IAssetStorage
 {
     IDirectFilmStorage? DirectFilms => null;
+
+    /// <summary>仅在临时视频能禁止匿名读取，并能签发短期直链时启用。</summary>
+    bool SupportsPrivateHostedVideoPreview => false;
+
+    /// <summary>只为独立的临时预览视频签发短期 GET 地址。不可用时禁止回退到公开 URL 或代理正文。</summary>
+    Uri? SignHostedPreviewVideo(string key, DateTime sessionExpiresAt) => null;
 
     /// <summary>
     /// 保存 bytes 并返回稳定可访问 URL。
@@ -253,6 +263,16 @@ public interface IAssetStorage
     /// 重新上传 → UpdatedAt 变化 → URL 变化 → 击穿缓存。
     /// </summary>
     Task UploadToKeyAsync(string key, byte[] bytes, string? contentType, CancellationToken ct, string? cacheControl = null);
+
+    /// <summary>从当前位置顺序写入恰好 length 字节。调用方持有输入流，输入可不支持 Seek。</summary>
+    Task UploadStreamToKeyAsync(string key, Stream source, long length, string contentType,
+        CancellationToken ct, string? cacheControl = null) =>
+        throw new NotSupportedException("当前存储不支持大文件，请联系管理员检查存储配置");
+
+    /// <summary>在同一存储中复制视频。历史记录没有长度时传 0，由存储查询并返回长度，禁止回读整段视频。</summary>
+    Task<long> CopyVideoToKeyAsync(string sourceKey, string destinationKey, long length, string contentType,
+        CancellationToken ct, string? cacheControl = null) =>
+        throw new NotSupportedException("当前存储不支持视频复制，请联系管理员检查存储配置");
 
     /// <summary>
     /// 根据 key 构建公开访问 URL。

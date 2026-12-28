@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { ChevronLeft, ChevronRight, ListMinus, MessageSquare, Moon, Plus, Sun, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { CdsGemLoader } from '@/components/brand/CdsGem';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import type { DesignComment, DesignEntry, DesignRun, DesignScreen, DesignTheme, DesignVersion } from '../../../../src/shared/design-workspace';
 import type { DesignWorkspace } from '../../../../src/shared/design-workspace';
@@ -197,7 +198,7 @@ export function DesignFrame({ projectId, version, screen: scene, theme, zoom, co
           }}
           sandbox="allow-scripts" referrerPolicy="no-referrer" style={{ width, height, transform: `scale(${scale})`, colorScheme: theme }} />}
       {showFrame && !live && !failure && <div className="dw-frame-loading" role="status">
-        <span>正在打开可以点的原型</span>
+        <span><CdsGemLoader size="xs" label="正在打开可以点的原型" /></span>
       </div>}
       {still && !displayed && <div className="dw-frame-loading"><span>缺少这张画面的静态预览</span></div>}
       {!decorative && !staticOnly && !screenshot && (failure || errors > 0 || blocked > 0 || still) && <div className="dw-entry-warning" role="status">
@@ -341,7 +342,7 @@ export function DesignCanvas({ entry, version, comparing, active, full, command,
   useEffect(() => {
     if (!active) return;
     const handler = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('input, select, textarea, [contenteditable]'))) return;
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || (event.target instanceof Element && event.target.closest('input, select, textarea, [contenteditable]'))) return;
       if (['ArrowLeft', 'ArrowRight', 'c', 'C'].includes(event.key)) {
         event.preventDefault();
         key(event.key);
@@ -503,16 +504,16 @@ export function DesignCanvas({ entry, version, comparing, active, full, command,
           <button type="button" className="ep-link" onClick={() => onSidePin?.(undefined)}>取消</button></p>}
       </div>}
 
-      {screen && (!all || compare) && <div className="dw-screen-nav">
-        <button type="button" aria-label="上一张画面" disabled={index === 0} onClick={() => previous(-1)}><ChevronLeft /></button>
-        <button type="button" aria-label="下一张画面" disabled={index + 1 >= screens.length} onClick={() => previous(1)}><ChevronRight /></button>
+      {screen && (!all || compare) && <div className={full ? 'dw-screen-nav dw-screen-nav--viewer' : 'dw-screen-nav'}>
+        <button type="button" className={full ? 'db-present-nav-arrow db-present-nav-arrow--prev' : undefined} aria-label="上一张画面" disabled={index === 0} onClick={() => previous(-1)}><ChevronLeft /></button>
+        <button type="button" className={full ? 'db-present-nav-arrow db-present-nav-arrow--next' : undefined} aria-label="下一张画面" disabled={index + 1 >= screens.length} onClick={() => previous(1)}><ChevronRight /></button>
       </div>}
-      {screen ? <div className="dw-screen-picker">
+      {screen && !full ? <div className="dw-screen-picker">
         <select aria-label="选择画面" value={screen?.id ?? ''} onChange={event => { pickScreen(event.target.value); showAll(false); setPin(undefined); setPlacing(false); }}>
           {screens.map((item, i) => <option key={item.id} value={item.id}>{i + 1} / {screens.length} · {item.name}</option>)}
         </select>
         {screen && <small>{screen.viewport === 'phone' ? '375 × 812' : '1280 × 800'} · {screen.route}</small>}
-      </div> : !compare && <p className="dw-canvas-note">本版未声明画面清单，正在展示独立原型。</p>}
+      </div> : !screen && !compare && <p className="dw-canvas-note">本版未声明画面清单，正在展示独立原型。</p>}
       {compare && changes && <aside className="dw-float" aria-label="版本变化"><header><b>变化</b><button className="ep-button ep-icon-button" aria-label="关闭变化" onClick={() => showChanges(false)}><X /></button></header>
         <h3>画面</h3>
         {screens.map(item => {
@@ -576,8 +577,59 @@ export function DesignCanvas({ entry, version, comparing, active, full, command,
           version: String(version.version), tab: 'delivery', full: 'delivery', part: 'feedback' }) + '#dw-delivery-feedback'}>查看各版实施反馈</Link>
       </aside>}
     </div>
-    {full && <nav className="dw-strip" aria-label="大屏画面列表">{screens.map((item, i) =>
-      <button key={item.id} type="button" className="ep-button" aria-current={item.id === screen?.id} onClick={() => select(item.id)}>{i + 1} · {item.name}</button>)}</nav>}
+    {full && <nav className="dw-strip db-present-reel-dock dw-stage-reel" aria-label="大屏画面列表">
+      <div
+        className="db-present-reel-track"
+        onWheel={event => {
+          if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+            event.currentTarget.scrollLeft += event.deltaY;
+          }
+        }}
+      >
+        {screens.map((item, i) => {
+          const isCurrent = item.id === screen?.id;
+          const reelState: 'past' | 'current' | 'upcoming' =
+            i < index ? 'past' : isCurrent ? 'current' : 'upcoming';
+          const stateText =
+            reelState === 'past' ? '已放映' : reelState === 'current' ? '当前放映' : '待放映';
+          const thumbShot = version.renders?.[item.id]?.[visibleTheme] ?? version.renders?.[item.id]?.light;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className="db-present-reel-card"
+              data-reel-state={reelState}
+              aria-current={isCurrent}
+              title={`${stateText}（${i + 1}/${screens.length}）· ${item.name}`}
+              onClick={() => select(item.id)}
+            >
+              <span className="db-present-reel-thumb" aria-hidden="true">
+                {thumbShot ? (
+                  <img
+                    src={designArtifact(entry.projectId, thumbShot.id)}
+                    alt=""
+                    loading="lazy"
+                    className="h-full w-full rounded-[3px] object-cover"
+                  />
+                ) : (
+                  <>
+                    <i className="db-present-reel-thumb-bar" style={{ background: 'hsl(var(--primary))' }} />
+                    <span className="db-present-reel-thumb-card" style={{ background: 'var(--dw-sunken)' }} />
+                  </>
+                )}
+              </span>
+              <span className="db-present-reel-copy">
+                <span className="db-present-reel-meta">
+                  <code>{String(i + 1).padStart(2, '0')}</code>
+                  <span>{stateText}</span>
+                </span>
+                <span className="db-present-reel-title">{item.name}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>}
   </>;
 }
 

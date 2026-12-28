@@ -175,7 +175,9 @@ export function FrontEndAgentPage() {
     }
   }, [primaryContextValue, setPrimaryContextValue]);
 
+  const readingScreenshots = screenshotImages.some(item => !item.dataUrl);
   const handleGenerate = useCallback(async () => {
+    if (readingScreenshots) return;
     const hasScreenshots = screenshotImages.length > 0;
     if (!requirement.trim() && !(taskType === 'visual-diagnosis' && (hasScreenshots || screenshotNotes.trim()))) {
       toast.error(taskType === 'visual-diagnosis'
@@ -241,7 +243,7 @@ export function FrontEndAgentPage() {
       setPhase('error');
       setErrorMsg(result.errorMessage || '连接失败');
     }
-  }, [apiSpec, errorLog, existingCode, requirement, screenshotImages, screenshotNotes, styleGuidance, targetFramework, taskType]);
+  }, [apiSpec, errorLog, existingCode, requirement, readingScreenshots, screenshotImages, screenshotNotes, styleGuidance, targetFramework, taskType]);
 
   const handleAbort = useCallback(() => {
     abortRef.current?.abort();
@@ -282,7 +284,13 @@ export function FrontEndAgentPage() {
           return { key: task.key, label: task.shortTitle, icon: <Icon size={14} /> };
         })}
         activeTab={taskType}
-        onTabChange={(key) => setTaskType(key as FrontEndAgentTaskType)}
+        onTabChange={(key) => {
+          if (readingScreenshots) {
+            toast.warning('正在读取截图，请稍候或移除正在读取的图片');
+            return;
+          }
+          setTaskType(key as FrontEndAgentTaskType);
+        }}
         actions={(
           <>
             <Button size="sm" onClick={() => setPdaModalOpen(true)}><Smartphone size={14} />PDA 手册</Button>
@@ -362,7 +370,7 @@ export function FrontEndAgentPage() {
             {isStreaming ? (
               <Button size="sm" variant="danger" onClick={handleAbort}><StopCircle size={14} />中止</Button>
             ) : (
-              <Button size="sm" variant="primary" onClick={handleGenerate}><Sparkles size={14} />生成前端方案</Button>
+              <Button size="sm" variant="primary" disabled={readingScreenshots} onClick={handleGenerate}><Sparkles size={14} />{readingScreenshots ? '正在读取截图…' : '生成前端方案'}</Button>
             )}
             <Button size="sm" onClick={() => fileInputRef.current?.click()}><FileText size={14} />上传文本</Button>
             <Button size="sm" variant="ghost" onClick={handleReset}><RefreshCw size={14} />清空</Button>
