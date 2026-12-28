@@ -15,6 +15,7 @@ using PrdAgent.Core.Diagnostics;
 using PrdAgent.Core.Attributes;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
+using PrdAgent.Infrastructure.Security;
 
 namespace PrdAgent.Api.Controllers;
 
@@ -247,23 +248,30 @@ public class MiduoPlanetSsoController : ControllerBase
         if (decision.Alert != null)
         {
             _logger.LogWarning("Miduo SSO identity alert. auditId={AuditId} outcome={Outcome}", audit.Id, decision.Outcome);
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            try
+            if (!DeploymentAuthority.IsAuthoritativeDeployment(_cfg))
             {
-                await _notifications.CreateAsync(new AdminNotificationEventRequest
-                {
-                    Source = "api-request-alert", Section = AdminNotificationSections.Admin,
-                    Title = "米多星球登录身份异常", Level = decision.Error == null ? "warning" : "error",
-                    Message = $"{decision.Alert} 请求追踪号 {audit.RequestId}，审计编号 {audit.Id}",
-                    DedupKey = $"miduo-sso-{decision.Outcome}-{DateTime.UtcNow:yyyyMMddHH}",
-                    ActionLabel = "查看系统日志", ActionUrl = "/logs?tab=system"
-                }, "system", deadline.Token);
-                evidence["adminAlert"] = "recorded";
+                evidence["adminAlert"] = "skipped_non_authoritative";
             }
-            catch (Exception ex)
+            else
             {
-                evidence["adminAlert"] = "failed";
-                _logger.LogError("Miduo SSO notification failed. auditId={AuditId} errorType={ErrorType}", audit.Id, ex.GetType().Name);
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                try
+                {
+                    await _notifications.CreateAsync(new AdminNotificationEventRequest
+                    {
+                        Source = "api-request-alert", Section = AdminNotificationSections.Admin,
+                        Title = "米多星球登录身份异常", Level = decision.Error == null ? "warning" : "error",
+                        Message = $"{decision.Alert} 请求追踪号 {audit.RequestId}，审计编号 {audit.Id}",
+                        DedupKey = $"miduo-sso-{decision.Outcome}-{DateTime.UtcNow:yyyyMMddHH}",
+                        ActionLabel = "查看系统日志", ActionUrl = "/logs?tab=system"
+                    }, "system", deadline.Token);
+                    evidence["adminAlert"] = "recorded";
+                }
+                catch (Exception ex)
+                {
+                    evidence["adminAlert"] = "failed";
+                    _logger.LogError("Miduo SSO notification failed. auditId={AuditId} errorType={ErrorType}", audit.Id, ex.GetType().Name);
+                }
             }
         }
         audit.ErrorCode = decision.Error;
