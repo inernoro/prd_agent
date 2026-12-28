@@ -370,6 +370,7 @@ function DeliveryExecution({ runId, storeId, initialDraft, onTransfer }: {
   const [phase, setPhase] = useState('');
   const [progressLog, setProgressLog] = useState<DeliveryProgress[]>([]);
   const [error, setError] = useState('');
+  const [streamDisconnected, setStreamDisconnected] = useState(false);
   const [reconnect, setReconnect] = useState(0);
   const [restarting, setRestarting] = useState(false);
   const [restartError, setRestartError] = useState('');
@@ -417,6 +418,7 @@ function DeliveryExecution({ runId, storeId, initialDraft, onTransfer }: {
       }
       setPhase(result.data.phase);
       setError('');
+      setStreamDisconnected(false);
       if (result.data.previewRevision != null) {
         previewVersion.current = result.data.previewRevision ?? -1;
         setFileRevision(previewVersion.current);
@@ -455,9 +457,9 @@ function DeliveryExecution({ runId, storeId, initialDraft, onTransfer }: {
         });
         if (controller.signal.aborted) return;
         const current = await fetchState();
-        if (current && !terminal(current.status)) setError('进度连接已断开，可以继续查看这次任务');
+        if (current && !terminal(current.status)) setStreamDisconnected(true);
       } catch {
-        if (!controller.signal.aborted) setError('进度连接已断开，可以继续查看这次任务');
+        if (!controller.signal.aborted) setStreamDisconnected(true);
       }
     };
     void observe();
@@ -665,6 +667,9 @@ function DeliveryExecution({ runId, storeId, initialDraft, onTransfer }: {
       setRestartError('暂时未收到确认，请保留本次内容并重试。');
     } finally { restartingNow.current = false; setRestarting(false); }
   };
+  // A late stream error must not offer to reconnect a finished task or mask a file read failure.
+  const readError = error || fileError || questionError
+    || (running && streamDisconnected ? '进度连接已断开，可以继续查看这次任务' : '');
   if (!hasRun && error) return <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
     {error}
     <Button variant="secondary" onClick={() => { setError(''); setReconnect(v => v + 1); }}>重试</Button>
@@ -719,7 +724,7 @@ function DeliveryExecution({ runId, storeId, initialDraft, onTransfer }: {
             {progressLog.map((entry, index) => <li key={`${index}-${entry.code}`}>{entry.message}</li>)}
           </ol>
         </details>}
-        {(error || fileError || questionError) && <div role="alert" className="mb-4 text-sm">{error || fileError || questionError} <Button variant="secondary" onClick={() => setReconnect((v) => v + 1)}>重连</Button></div>}
+        {readError && <div role="alert" className="mb-4 text-sm">{readError} <Button variant="secondary" onClick={() => setReconnect((v) => v + 1)}>重连</Button></div>}
         {!!run?.deliveryCorrections?.length && <ol aria-label="作者纠正" className="mb-4 grid gap-2">
           {run.deliveryCorrections.map((message) => <li key={message.id} className="rounded-lg border border-token-subtle p-3 text-sm">
             <span className="block text-xs text-token-secondary">

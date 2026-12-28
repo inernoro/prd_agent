@@ -10,6 +10,7 @@ import { generateSpeech, getSpeechRun } from '@/services/real/mcpSpeech';
 import type { SpeechRun } from '@/services/contracts/mcpSpeech';
 import { assembleInformationDeliveryMedia, addInformationDeliveryCorrection, createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery, findInformationDeliveryRequest } from '@/services/real/webPages';
 
+const progressStream = vi.hoisted(() => vi.fn<() => Promise<void>>());
 const session = vi.hoisted(() => ({ deliveryCorrections: [] as { id: string; text: string; revision: number }[],
   speechRevision: 1, shortCourse: false, noDraft: false, fileError: false, courseError: false, staleFiles: false, uploads: false, reserved: false, deliveryWorkspaceRestartedAt: '', failureCode: '', boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
 vi.mock('@/services/real/webPages', () => ({
@@ -33,7 +34,7 @@ vi.mock('@/services/real/webPages', () => ({
     deliveryPendingBoundaries: session.status === 'Queued' ? session.boundaries : [],
     ...(session.status === 'Done' ? { deliveryResultHash: 'fixed', deliveryMediaFormats: session.hasVideo ? ['video'] : [] } : {}),
   } }),
-  streamDesignArtifactRun: () => new Promise(() => {}),
+  streamDesignArtifactRun: progressStream,
   readInformationDeliveryFiles: async (_runId: string, path: string) => session.fileError || (session.courseError && path === 'assets/delivery.json')
     ? { success: false, error: { message: '成品文件读取失败' } }
     : ({ success: true, data: {
@@ -67,6 +68,7 @@ vi.mock('@/stores/authStore', () => ({ useAuthStore: (pick: (state: object) => u
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
+  progressStream.mockImplementation(() => new Promise<void>(() => {}));
   session.deliveryCorrections = [];
   session.boundaries = ['37 人'];
   session.questions = ['恰好 200 条怎么提交？'];
@@ -293,6 +295,56 @@ const byCaption = (value: string) => Array.from(container.querySelectorAll('butt
 const capability = (enabled: boolean) => ({ success: true, data: { runtimes: [
   { id: 'open-design', enabled, configured: enabled, healthy: enabled, reasonCode: enabled ? null : 'workspace_startup_busy' },
 ] } }) as never;
+
+it.each(['Error', 'Done', 'Cancelled'])('断流后轮询确认 %s，移除过期的进度重连操作', async status => {
+  vi.useFakeTimers();
+  try {
+    progressStream.mockResolvedValueOnce(undefined);
+    session.hasVideo = false;
+    await renderTask('Running');
+    expect(container.textContent).toContain('进度连接已断开');
+    expect(byCaption('重连')).toBeTruthy();
+    session.status = status;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    expect(container.querySelector('h2')?.textContent).toBe(
+      status === 'Error' ? '生成未完成' : status === 'Cancelled' ? '生成已取消' : '生成结果');
+    expect(container.textContent).not.toContain('进度连接已断开');
+    expect(byCaption('重连')).toBeUndefined();
+    expect(restartDesignArtifactRun).not.toHaveBeenCalled();
+    expect(createDesignArtifactRun).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+it('工作区中断后才收到断流异常，保留接单状态、未生效的补答与文件错误', async () => {
+  vi.useFakeTimers();
+  try {
+    let disconnect!: () => void;
+    progressStream.mockImplementationOnce(() => new Promise<void>((_, reject) => {
+      disconnect = () => reject(new Error('stream interrupted'));
+    }));
+    vi.mocked(getDesignRuntimeCapabilities).mockResolvedValue(capability(false));
+    await renderTask('Running');
+    session.failureCode = 'workspace_restart_unverified';
+    session.deliveryWorkspaceRestartedAt = '2026-12-28T11:02:56Z';
+    session.status = 'Error';
+    session.deliveryCorrections = [{ id: 'reply', text: correctionDraft, revision: 1 }];
+    session.fileError = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    await act(async () => disconnect());
+    expect(container.textContent).toContain('工作区清理');
+    expect(container.textContent).toContain('已收到，本次未应用');
+    expect(container.textContent).toContain(correctionDraft);
+    expect(container.textContent).not.toContain('进度连接已断开');
+    expect(container.textContent).toContain('成品文件读取失败');
+    session.fileError = false;
+    await act(async () => byCaption('重连')!.click());
+    expect(container.textContent).not.toContain('成品文件读取失败');
+    expect(byCaption('重连')).toBeUndefined();
+    expect(progressStream).toHaveBeenCalledTimes(1);
+    expect(restartDesignArtifactRun).not.toHaveBeenCalled();
+    expect(createDesignArtifactRun).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
 
 it('已中断任务旁显示当前接单状态，状态恢复不能自动重发', async () => {
   vi.useFakeTimers();
