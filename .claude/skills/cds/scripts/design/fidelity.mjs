@@ -368,19 +368,21 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
   }
   const screenId = opts.screenId;
   const scopedDeviations = declaredDeviations.filter(d => !d.screenId || !screenId || d.screenId === screenId);
-  const exemptLabelKeys = new Set(
-    scopedDeviations
-      .flatMap(d => (Array.isArray(d.exemptLabels) ? d.exemptLabels : []))
-      .map(normalizeLabel)
-      .filter(Boolean),
-  );
-  const filterExemptMissing = list =>
-    exemptLabelKeys.size === 0
-      ? list
-      : list.filter(item => {
-          const k = normalizeLabel(item);
-          return !k || ![...exemptLabelKeys].some(ex => ex === k || (ex.length >= 2 && k.includes(ex)) || (k.length >= 2 && ex.includes(k)));
-        });
+  const filterExemptMissing = (list, dim) => {
+    const keys = new Set(
+      scopedDeviations
+        .filter(d => d.dimension === dim && Array.isArray(d.exemptLabels))
+        .flatMap(d => d.exemptLabels)
+        .map(normalizeLabel)
+        .filter(Boolean),
+    );
+    if (keys.size === 0) return list;
+    return list.filter(item => {
+      const k = normalizeLabel(item);
+      if (!k) return true;
+      return ![...keys].some(ex => ex === k || (ex.length >= 4 && k.includes(ex)));
+    });
+  };
 
   if ((srcFp.unstyledUaButtonCount ?? 0) === 0 && (candFp.unstyledUaButtonCount ?? 0) >= 1) {
     structureScore -= 25;
@@ -433,7 +435,7 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
   }
   if (Array.isArray(srcFp.navItems) && srcFp.navItems.length >= 2) {
     const rawNavCov = labelCoverage(srcFp.navItems, candFp.navItems ?? []);
-    const navMissing = filterExemptMissing(rawNavCov.missing);
+    const navMissing = filterExemptMissing(rawNavCov.missing, 'layout');
     const navRatio = (srcFp.navItems.length - navMissing.length) / srcFp.navItems.length;
     if (navMissing.length > 0) {
       const severe = navMissing.length >= 2 || navRatio < 0.85;
@@ -451,10 +453,10 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
   structureScore = Math.max(0, Math.min(100, Math.round(structureScore)));
 
   const rawHeadingCov = labelCoverage(srcFp.headingTexts ?? [], [...(candFp.headingTexts ?? []), candPlainText.slice(0, 6000)]);
-  const headingMissing = filterExemptMissing(rawHeadingCov.missing);
+  const headingMissing = filterExemptMissing(rawHeadingCov.missing, 'copy');
   const headingRatio = (srcFp.headingTexts?.length ?? 0) > 0 ? (srcFp.headingTexts.length - headingMissing.length) / srcFp.headingTexts.length : 1;
   const rawCtaCov = labelCoverage(srcFp.ctaTexts ?? [], candFp.ctaTexts ?? []);
-  const ctaMissing = filterExemptMissing(rawCtaCov.missing);
+  const ctaMissing = filterExemptMissing(rawCtaCov.missing, 'copy');
   const ctaRatio = (srcFp.ctaTexts?.length ?? 0) > 0 ? (srcFp.ctaTexts.length - ctaMissing.length) / srcFp.ctaTexts.length : 1;
   const copyScore = Math.max(0, Math.min(100, Math.round((headingRatio * 0.55 + ctaRatio * 0.45) * 100)));
   if (headingMissing.length > 0 && headingRatio < 0.7) {
@@ -948,15 +950,10 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
 
     const headingTexts = dedup([...document.querySelectorAll('h1, h2, h3, [role="heading"]')], 16, 64);
     if (!headingTexts.length && fallbackTitle) headingTexts.push(fallbackTitle);
-    // 纳入 <details><summary> 顶栏菜单触发器与带文案的操作链接，避免真实可交互控件被误报缺失
-    const ctaEls = [
-      ...document.querySelectorAll('button, summary, a[class*="btn"], a[class*="cta"], a[class*="link"], a[href], [role="button"]'),
-    ].filter(el => {
-      if (el.tagName !== 'A') return true;
-      // 跳过纯左侧主导航菜单链接，主导航已由 navItems 独立严审
-      return !el.closest('aside, nav');
-    });
-    const ctaTexts = dedup(ctaEls, 32, 40);
+    // 优先采集显式按钮、<summary> 与带按钮类链接，再补充其余非侧栏操作链接，防止多链接页把真实按钮挤出上限
+    const primaryCtaEls = [...document.querySelectorAll('button, summary, a[class*="btn"], a[class*="cta"], [role="button"]')];
+    const secondaryLinkEls = [...document.querySelectorAll('a[class*="link"], a[href]')].filter(el => !el.closest('aside, nav'));
+    const ctaTexts = dedup([...primaryCtaEls, ...secondaryLinkEls], 48, 40);
 
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -1339,6 +1336,9 @@ async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDev
     ? themesOpt.split(',').map(s => s.trim()).filter(t => t === 'light' || t === 'dark')
     : null;
   const storageStatePath = opt('storage-state') ? path.resolve(opt('storage-state')) : undefined;
+  if (storageStatePath && !existsSync(storageStatePath)) {
+    fail(`指定的登录态文件不存在：${storageStatePath}`);
+  }
   const themeStorageKey = opt('theme-storage-key');
   const liveRefMode = opt('live-reference') === 'draft' ? 'draft' : 'prototype';
   const saveDiffsDir = opt('save-diffs') ? path.resolve(opt('save-diffs')) : null;
@@ -1373,17 +1373,19 @@ async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDev
   // 若传入 --design 且本地 design.json 存在未绑定 impl 的画面，优先回读 CDS 服务端 design bind 绑定地址
   const boundScreensById = new Map();
   if (uploadDesignId) {
-    try {
-      const deliveryVer = opt('version');
-      const deliveryData = callCdsCli(
-        ['design', 'delivery', String(uploadDesignId), ...(deliveryVer ? ['--version', String(deliveryVer)] : [])],
-        { throwOnError: true },
-      );
-      const srvScreens = deliveryData?.version?.screens ?? deliveryData?.screens ?? [];
-      for (const s of srvScreens) {
-        if (s?.id) boundScreensById.set(s.id, s);
-      }
-    } catch { /* 服务端不可达时回退本地 design.json */ }
+    const deliveryVer = opt('version') ?? (Number.isFinite(Number(manifest.prototypeVersion)) ? String(manifest.prototypeVersion) : undefined);
+    if (deliveryVer) {
+      try {
+        const deliveryData = callCdsCli(
+          ['design', 'delivery', String(uploadDesignId), '--version', String(deliveryVer)],
+          { throwOnError: true },
+        );
+        const srvScreens = deliveryData?.version?.screens ?? deliveryData?.screens ?? [];
+        for (const s of srvScreens) {
+          if (s?.id) boundScreensById.set(s.id, s);
+        }
+      } catch { /* 服务端不可达时回退本地 design.json */ }
+    }
   }
 
   const manifestScreens = (Array.isArray(manifest.screens) ? manifest.screens : []).map(s => {
@@ -1436,7 +1438,11 @@ async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDev
       const vpKind = screen.viewport === 'phone' ? 'phone' : 'desktop';
       const width = vpKind === 'phone' ? 375 : 1280;
       const height = vpKind === 'phone' ? 812 : 800;
-      const screenThemes = forcedThemes ?? (Array.isArray(screen.themes) && screen.themes.length > 0 ? screen.themes : ['light']);
+      const declaredThemes = Array.isArray(screen.themes) && screen.themes.length > 0 ? screen.themes : ['light'];
+      const screenThemes = forcedThemes
+        ? (uploadVisual ? forcedThemes.filter(t => declaredThemes.includes(t)) : forcedThemes)
+        : declaredThemes;
+      if (screenThemes.length === 0) continue;
       const implPath = typeof screen.impl === 'string' && screen.impl.trim() ? screen.impl.trim() : '';
       if (!implPath) {
         for (const theme of screenThemes) {
@@ -1464,9 +1470,7 @@ async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDev
         }
         continue;
       }
-      const liveTargetUrl = implPath.startsWith('http://') || implPath.startsWith('https://')
-        ? implPath
-        : `${liveOrigin}${implPath.startsWith('/') ? implPath : `/${implPath}`}`;
+      const liveTargetUrl = new URL(implPath, `${new URL(liveOrigin).origin}/`).href;
 
       for (const theme of screenThemes) {
         const slot = `${vpKind}-${theme}`;
@@ -1524,9 +1528,15 @@ async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDev
         await livePage.goto(liveTargetUrl, { waitUntil: 'networkidle', timeout: 25_000 }).catch(async () => {
           await livePage.goto(liveTargetUrl, { waitUntil: 'load', timeout: 20_000 });
         });
-        const readySelector = screen.readySelector ?? screen.entryReadySelector;
+        let readyTimedOut = false;
+        const explicitReady = screen.readySelector;
+        const readySelector = explicitReady ?? screen.entryReadySelector;
         if (readySelector) {
-          await livePage.waitForSelector(readySelector, { timeout: screen.entryTimeoutMs ?? 10_000 }).catch(() => {});
+          try {
+            await livePage.waitForSelector(readySelector, { timeout: screen.entryTimeoutMs ?? 10_000 });
+          } catch {
+            if (explicitReady) readyTimedOut = true;
+          }
         }
         await livePage.evaluate(t => {
           document.documentElement.setAttribute('data-theme', t);
@@ -1550,6 +1560,17 @@ async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDev
           visualSimilarity,
           screenId: screen.id,
         });
+        if (readyTimedOut) {
+          evaluated.status = 'failed';
+          evaluated.unexplainedDrifts.push({
+            id: 'live-ready-timeout',
+            dimension: 'layout',
+            severity: 'error',
+            summary: `真实预览页未在超时前出现就绪选择器 ${explicitReady}`,
+            expected: `可见选择器 ${explicitReady}`,
+            actual: '等待超时',
+          });
+        }
         const visualChecks = buildVisualChecksFromRealCapture({
           screen,
           slot,
@@ -1651,7 +1672,9 @@ async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDev
   ];
   const blockingCount = unexplainedDrifts.filter(d => d.severity === 'error').length;
   const failedScreens = screenReports.filter(sr => sr.status !== 'passed');
-  const passed = blockingCount === 0 && failedScreens.length === 0 && overallScore >= minScore;
+  const fidelityPassed = blockingCount === 0 && failedScreens.length === 0 && overallScore >= minScore;
+  const uploadFailed = uploadVisual && uploadedVisuals.failed > 0;
+  const passed = fidelityPassed && !uploadFailed;
 
   const report = {
     policy: 'real-page-fidelity-v1',
@@ -1660,6 +1683,7 @@ async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDev
     prototype: prototypeDigest,
     renderMode: 'playwright-live',
     status: passed ? 'passed' : 'failed',
+    fidelityPassed,
     checkedAt: new Date().toISOString(),
     minScore,
     overallScore,
@@ -1670,7 +1694,9 @@ async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDev
     ...(uploadVisual ? { uploadedVisuals } : {}),
     summary: passed
       ? `真实预览 ${liveOrigin} 共 ${screenReports.length} 个实拍槽位保真度 ${overallScore}%（门槛 ${minScore}%），0 处阻断级偏离${uploadVisual ? `，已回填实拍 ${uploadedVisuals.succeeded}/${uploadedVisuals.total}` : ''}。`
-      : `真实预览 ${liveOrigin} 保真度 ${overallScore}%（门槛 ${minScore}%），存在 ${blockingCount} 处阻断级偏离，${failedScreens.length}/${screenReports.length} 个槽位未达标${uploadVisual ? `，已回填实拍 ${uploadedVisuals.succeeded}/${uploadedVisuals.total}` : ''}。`,
+      : uploadFailed && fidelityPassed
+        ? `真实预览 ${liveOrigin} 保真度 ${overallScore}% 已达标，但实拍回填失败 ${uploadedVisuals.failed}/${uploadedVisuals.total} 个槽位（请核对权限、运行编号或提交）。`
+        : `真实预览 ${liveOrigin} 保真度 ${overallScore}%（门槛 ${minScore}%），存在 ${blockingCount} 处阻断级偏离，${failedScreens.length}/${screenReports.length} 个槽位未达标${uploadVisual ? `，已回填实拍 ${uploadedVisuals.succeeded}/${uploadedVisuals.total}` : ''}。`,
   };
 
   const outRel = opt('out') ?? 'checks/real-page-fidelity.json';
