@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ContextAsk, agentSkillOptions } from './ContextAsk';
 import { MicroReplace } from './MicroReplace';
+import { RewriteSurface } from './RewriteSurface';
 import { publishTextChange } from './SiteMicroReplace';
 import { streamDirectChat } from '@/services/real/aiToolbox';
 import { streamSelectionRewrite } from '@/services/real/documentStore';
@@ -65,6 +66,29 @@ function editor() {
   const dispose = () => { act(() => root.unmount()); el.remove(); vi.unstubAllGlobals(); };
   return { root, el: document.body, input, type, enter, button, dispose };
 }
+
+it('手机改写框贴住可视底边，记录收起无须等测量，键盘和宽屏切换不残留偏移', () => {
+  const { root, el, dispose } = editor();
+  vi.stubGlobal('innerHeight', 844);
+  const view = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0 });
+  vi.stubGlobal('visualViewport', view);
+  const render = (expanded: boolean) => act(() => root.render(
+    <RewriteSurface picking={false} onCancel={vi.fn()}>{expanded && <section>改写记录</section>}</RewriteSurface>));
+  try {
+    render(true);
+    const style = el.querySelector<HTMLElement>('.rewrite-surface')!.style;
+    render(false);
+    expect(style.top).toBe('auto');
+    expect(style.bottom).toBe('0px');
+    Object.assign(view, { height: 510, offsetTop: 32 });
+    act(() => { view.dispatchEvent(new Event('resize')); });
+    expect(style.bottom).toBe('302px');
+    Object.assign(view, { width: 1000, height: 844, offsetTop: 0 });
+    act(() => { view.dispatchEvent(new Event('resize')); });
+    expect(style.bottom).toBe('');
+    expect(style.top).not.toBe('auto');
+  } finally { dispose(); }
+});
 
 it.each(['55', '55个名额'])('原句内核对模型返回的 %s，确认后只改选区并回到追问', async (draft) => {
   const { root, el, input, type, enter, button, dispose } = editor();

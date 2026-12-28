@@ -56,11 +56,19 @@ export function RewriteSurface({ children, locate, picking, onCancel }: {
         left: target.left + 'px', top: target.top + 'px', width: target.width + 'px', height: target.height + 'px',
       });
       box.style.setProperty('--rewrite-height', Math.max(136, height - 32) + 'px');
+      // 记录、差异和操作栏随时会改变高度。让浏览器同一帧贴底，避免先留下空隙、
+      // 再等 ResizeObserver 补位时，预览浮标在空隙与底部导航之间反复避让。
+      if (mobile && !picking) {
+        box.style.left = '0px';
+        box.style.top = 'auto';
+        box.style.bottom = Math.max(0, window.innerHeight - bottom) + 'px';
+        return;
+      }
+      box.style.bottom = '';
       const w = box.offsetWidth, h = box.offsetHeight;
       const center = (width - w) / 2;
       let left = center, top = bottom - h - 24;
       if (picking) top = viewTop + (mobile ? 66 : 84);
-      else if (mobile) { left = 0; top = bottom - h; }
       else if (target) {
         left = Math.max(12, Math.min(width - w - 12, target.left));
         const below = target.bottom + 10, above = target.top - h - 10;
