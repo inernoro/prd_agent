@@ -17,9 +17,6 @@ vi.mock('@/stores/authStore', () => ({
 vi.mock('@/components/design/PageHeader', () => ({
   PageHeader: ({ meta }: { meta: ReactNode }) => <header>{meta}</header>,
 }));
-vi.mock('@/components/design/ListPage', () => ({
-  EmptyState: ({ title, action }: { title: string; action: ReactNode }) => <div>{title}{action}</div>,
-}));
 vi.mock('@/components/design/Button', () => ({ Button: 'button' }));
 vi.mock('@/components/ui/VideoLoader', () => ({ MapSpinner: () => null }));
 
@@ -46,6 +43,15 @@ const mount = (path = '/learn/work') => act(async () => root.render(
     <Routes><Route path="/learn/:lessonId" element={<ProjectLessonPage />} /></Routes>
   </MemoryRouter>));
 
+function requestProgress(source: Window | null, version = lesson.version) {
+  return act(async () => {
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'map:lesson:request', id: crypto.randomUUID(), version, op: 'load' },
+      origin: new URL(lesson.entryUrl).origin, source,
+    }));
+  });
+}
+
 it('使用服务器的课件地址，不接受链接中的替代地址或账号', async () => {
   await mount('/learn/work?url=https://example.org&userId=someone');
   const frame = host.querySelector('iframe')!;
@@ -60,24 +66,60 @@ it('等待预览唤醒时不重复加载或误报失败，原窗口迟到的进�
   vi.mocked(readProgress).mockResolvedValueOnce(ok({ revision: '1'.repeat(32), history: [], allowImport: false }));
   await mount();
   const frame = host.querySelector('iframe')!;
-  act(() => vi.advanceTimersByTime(2000));
+  expect(frame.hasAttribute('inert')).toBe(true);
+  expect(frame.getAttribute('aria-hidden')).toBe('true');
+  expect(frame.tabIndex).toBe(-1);
+  expect(frame.hidden).toBe(false);
+  act(() => vi.advanceTimersByTime(1999));
+  expect(host.textContent).toContain('正在打开互动课');
+  act(() => vi.advanceTimersByTime(1));
   expect(host.textContent).toContain('正在等待课程响应');
+  act(() => vi.advanceTimersByTime(13999));
   expect(host.querySelector('button')).toBeNull();
-  act(() => vi.advanceTimersByTime(20000));
+  act(() => vi.advanceTimersByTime(1));
+  expect(host.textContent).toContain('还没收到课程回应');
+  expect(host.textContent).toContain('联系课程作者确认课件已发布');
   expect(host.textContent).toContain('重新打开课程');
-  expect(host.textContent).not.toContain('未连接');
+  expect(host.textContent).not.toMatch(/未连接|404|控制台|分支/);
+  act(() => vi.advanceTimersByTime(60_000));
   expect(host.querySelector('iframe')).toBe(frame);
+  expect(frame.hasAttribute('inert')).toBe(true);
+  expect(getProjectLessons).toHaveBeenCalledOnce();
   expect(readProgress).not.toHaveBeenCalled();
-  await act(async () => {
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'map:lesson:request', id: crypto.randomUUID(), version: lesson.version, op: 'load' },
-      origin: new URL(lesson.entryUrl).origin, source: frame.contentWindow,
-    }));
-  });
+  await requestProgress(frame.contentWindow);
   expect(readProgress).toHaveBeenCalledTimes(1);
   expect(saveProgress).not.toHaveBeenCalled();
   expect(host.querySelector('[role="status"]')).toBeNull();
   expect(host.querySelector('iframe')).toBe(frame);
+  expect(frame.hasAttribute('inert')).toBe(false);
+  expect(frame.hasAttribute('aria-hidden')).toBe(false);
+  expect(frame.hasAttribute('tabindex')).toBe(false);
+});
+
+it('外站加载完成或版本错误都不能打开画面，手动重试后只接受新窗口的进度请求', async () => {
+  vi.useFakeTimers();
+  vi.mocked(readProgress).mockResolvedValueOnce(ok({ revision: '1'.repeat(32), history: [], allowImport: false }));
+  await mount();
+  const first = host.querySelector('iframe')!;
+  const oldWindow = first.contentWindow;
+  first.dispatchEvent(new Event('load'));
+  await requestProgress(oldWindow, 'old');
+  act(() => vi.advanceTimersByTime(16000));
+  expect(first.hasAttribute('inert')).toBe(true);
+  await act(async () => host.querySelector('button')!.click());
+  const next = host.querySelector('iframe')!;
+  expect(next).not.toBe(first);
+  expect(next.src).toBe(lesson.entryUrl + '?map=1');
+  expect(next.hasAttribute('inert')).toBe(true);
+  await requestProgress(oldWindow);
+  expect(host.textContent).toContain('正在打开互动课');
+  expect(readProgress).not.toHaveBeenCalled();
+  await requestProgress(next.contentWindow);
+  act(() => vi.advanceTimersByTime(16000));
+  expect(next.hasAttribute('inert')).toBe(false);
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(readProgress).toHaveBeenCalledOnce();
+  expect(saveProgress).not.toHaveBeenCalled();
 });
 
 it('未开放的项目没有可写入的页面', async () => {

@@ -36,6 +36,7 @@ type Channel = {
 export function listenForLesson({ lesson, source, origin, current, ready }: Channel) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
+  let connected = false;
   let writing = false;
   async function receive(event: MessageEvent) {
     const frame = source.contentWindow;
@@ -46,13 +47,17 @@ export function listenForLesson({ lesson, source, origin, current, ready }: Chan
     const reply = (result: object) => {
       if (signal.aborted || !current() || source.contentWindow !== frame) return;
       frame.postMessage({ type: 'map:lesson:result', id: message.id, ...result }, origin);
-      ready();
     };
     const error = (code?: string) => reply({ status: 'error', code });
     if (message.version !== lesson.version) return error('LESSON_VERSION');
     const request = parseOperation(message);
-    if (!request || writing) return error('LESSON_INVALID_ACTION');
+    if (!request || writing || (!connected && request.op !== 'load')) return error('LESSON_INVALID_ACTION');
 
+    // 只有当前版本课件主动读取进度才能打开画面。错误回执或页面自身的 load 事件不能代替握手。
+    if (!connected) {
+      connected = true;
+      ready();
+    }
     writing = true;
     try {
       const response = request.op === 'load' ? await readProgress(lesson, signal)

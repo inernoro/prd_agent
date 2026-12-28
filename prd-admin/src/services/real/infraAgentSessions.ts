@@ -1088,6 +1088,8 @@ export async function testInfraAgentRuntimeProfile(id: string): Promise<ApiRespo
 }
 
 export interface ProjectDraft {
+  workspaceUnavailable?: boolean;
+  wakeUrl?: string | null;
   verifyPreview?: boolean;
   approvedPages?: { path: string; previewHtml: string }[] | null;
   executors?: ProjectExecutor[];

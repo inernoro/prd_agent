@@ -21,6 +21,15 @@ function send(fields = {}, from = origin, sender = source.contentWindow) {
   window.dispatchEvent(new MessageEvent('message', { data: { ...request, ...fields }, origin: from, source: sender }));
 }
 
+async function connect() {
+  vi.mocked(readProgress).mockResolvedValueOnce(ok(progress));
+  send({ op: 'load' });
+  await Promise.resolve();
+  expect(ready).toHaveBeenCalledOnce();
+  vi.mocked(readProgress).mockClear();
+  postMessage.mockClear();
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   active = true;
@@ -37,20 +46,33 @@ describe('课程进度消息', () => {
   });
 
   it('只收当前窗口、当前账号、有效版本的消息', () => {
-    send({}, origin + '.invalid');
-    send({}, origin, window);
-    send({ type: 'unrelated' });
-    send({ id: '' });
+    send({ op: 'load' }, origin + '.invalid');
+    send({ op: 'load' }, origin, window);
+    send({ op: 'load', type: 'unrelated' });
+    send({ op: 'load', id: '' });
     expect(postMessage).not.toHaveBeenCalled();
-    send({ version: 'v1' });
+    send({ op: 'load', version: 'v1' });
     expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ code: 'LESSON_VERSION' }), origin);
     active = false;
-    send();
+    send({ op: 'load' });
+    expect(ready).not.toHaveBeenCalled();
     expect(saveProgress).not.toHaveBeenCalled();
     expect(readProgress).not.toHaveBeenCalled();
   });
 
+  it('课程首次读取进度前，答题、重置、导入和无效操作均不打开画面或写入进度', () => {
+    send();
+    send({ op: 'reset' });
+    send({ op: 'import', history: [1] });
+    send({ op: 'unknown' });
+    expect(ready).not.toHaveBeenCalled();
+    expect(readProgress).not.toHaveBeenCalled();
+    expect(saveProgress).not.toHaveBeenCalled();
+    expect(postMessage).toHaveBeenCalledTimes(4);
+  });
+
   it('白名单重建操作，不转发账号、路径或额外记录', async () => {
+    await connect();
     vi.mocked(saveProgress).mockResolvedValue(ok({ ...progress, privateField: 'never share' }));
     send({ userId: 'other', url: '/other', history: [2] });
     await Promise.resolve();
@@ -68,16 +90,19 @@ describe('课程进度消息', () => {
   });
 
   it('冲突时只读取同一门课的最新记录，不重放丢失的写入', async () => {
+    await connect();
     vi.mocked(saveProgress).mockResolvedValue(fail('LESSON_STALE', '冲突'));
     vi.mocked(readProgress).mockResolvedValue(ok(progress));
     send();
-    await vi.waitFor(() => expect(ready).toHaveBeenCalled());
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
+    expect(ready).toHaveBeenCalledOnce();
     expect(saveProgress).toHaveBeenCalledTimes(1);
     expect(readProgress).toHaveBeenCalledWith(lesson, expect.any(AbortSignal));
     expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ status: 'conflict', progress }), origin);
   });
 
   it('忙时拒绝第二次写入，换账号后丢弃前一次回复', async () => {
+    await connect();
     vi.mocked(saveProgress).mockResolvedValue(ok(progress));
     send();
     send({ id: crypto.randomUUID() });
@@ -92,9 +117,10 @@ describe('课程进度消息', () => {
     vi.mocked(readProgress).mockRejectedValueOnce(new Error('private')).mockResolvedValueOnce(fail('UNAUTHORIZED', 'private'))
       .mockResolvedValueOnce(ok(progress));
     send({ op: 'load' });
-    await vi.waitFor(() => expect(ready).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
     send({ op: 'load' });
-    await vi.waitFor(() => expect(ready).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledTimes(2));
+    expect(ready).toHaveBeenCalledOnce();
     expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'error', code: 'SESSION_ENDED' }), origin);
     expect(JSON.stringify(postMessage.mock.calls)).not.toContain('private');
     send({ op: 'load' });

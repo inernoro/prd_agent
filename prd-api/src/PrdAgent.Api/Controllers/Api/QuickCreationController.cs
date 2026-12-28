@@ -1830,7 +1830,7 @@ public sealed partial class DesignArtifactsController
 
     internal static QuickCreationProject? ResolveQuickProject(QuickCreationProject page, ProjectDraftView? draft)
     {
-        if (draft == null || draft.Recovering || draft.ExecutionStatus is "failed" or "running"
+        if (draft == null || draft.WorkspaceUnavailable || draft.Recovering || draft.ExecutionStatus is "failed" or "running"
             || page.Revision != draft.Revision || page.Commit != draft.Commit) return null;
         var path = draft.Commit != null
             ? draft.ApprovedPages?.FirstOrDefault(f => f.Path == page.Path)?.Path

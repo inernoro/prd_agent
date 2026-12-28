@@ -122,11 +122,13 @@ public partial class InfraAgentSessionService
                 }
                 if (root.TryGetProperty("files", out var files) && files.ValueKind == JsonValueKind.Array)
                     count = files.GetArrayLength();
-                if (root.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0)
+                if (root.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array
+                    && errors.GetArrayLength() > 0 && errors[0].ValueKind == JsonValueKind.Object)
                     code = GetString(errors[0], "type");
                 if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object
                     && data.TryGetProperty("createCommitOnBranch", out var pushed) && pushed.ValueKind == JsonValueKind.Object
-                    && pushed.TryGetProperty("commit", out var commit)) revision = GetString(commit, "oid");
+                    && pushed.TryGetProperty("commit", out var commit) && commit.ValueKind == JsonValueKind.Object)
+                    revision = GetString(commit, "oid");
             }
         }
         catch (JsonException) { }
@@ -159,6 +161,11 @@ public partial class InfraAgentSessionService
             using var res = await _http.SendAsync(req, ct);
             status = (int)res.StatusCode;
             raw = await res.Content.ReadAsStringAsync(ct);
+            if (action == "draft" && DraftAccessFailure(status.Value) is { } denied)
+            {
+                result = denied.ErrorCode;
+                throw denied;
+            }
             if (action == "sync-base" && !res.IsSuccessStatusCode)
             {
                 var failure = SyncBaseFailure(status);
@@ -186,6 +193,12 @@ public partial class InfraAgentSessionService
         {
             result = ex.GetType().Name;
             if (action == "sync-base") throw SyncBaseFailure(null);
+            if (action == "draft")
+            {
+                ct.ThrowIfCancellationRequested();
+                if (status == null && ex is HttpRequestException or OperationCanceledException or IOException)
+                    throw WorkspaceUnavailable(null);
+            }
             throw DraftConflict("编程池暂时无法确认草稿状态，请稍后刷新原对话。");
         }
         finally { await DocumentOperation(session, "worker/" + action, start, status, raw, result); }
@@ -221,7 +234,10 @@ public partial class InfraAgentSessionService
 
     // 已终止的一轮只允许查看原工作卷。新消息仍由 StartAsync 重新连回原项目。
     internal static bool CanReadFailedProject(InfraAgentSession s) =>
-        s.Status == InfraAgentSessionStatuses.Failed && s.ClientApp == "map-cloud-app"
+        s.Status == InfraAgentSessionStatuses.Failed && CanReadQuietProject(s);
+
+    private static bool CanReadQuietProject(InfraAgentSession s) =>
+        s.ClientApp == "map-cloud-app"
         && ProjectScope.IsProject(s.ConnectionId) && !string.IsNullOrWhiteSpace(s.CdsSessionId)
         && !s.IsArchived && !s.ManualTakeoverEnabled && s.ActiveMessageId == null && s.CurrentRuntimeRunId == null
         && s.StartAttemptId == null && s.CleanupRequestedAt == null && s.PendingCdsSessionIds.Count == 0
@@ -270,7 +286,15 @@ public partial class InfraAgentSessionService
             canRecycle, recovering, commit == null && CanSyncBase(s, draft, revision), pages, verifyPreview);
     }
 
-    public async Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct)
+    // 仅查看允许在当前用户和原绑定下读取历史快照。审批、视频取稿等业务操作必须读取真实工作卷。
+    public Task<ProjectDraftView?> InspectProjectDraftAsync(string userId, string id, CancellationToken ct) =>
+        ReviewDraftAsync(userId, id, null, allowSnapshot: true, ct);
+
+    public Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct) =>
+        ReviewDraftAsync(userId, id, approval, allowSnapshot: false, ct);
+
+    private async Task<ProjectDraftView?> ReviewDraftAsync(string userId, string id, ProjectApproval? approval,
+        bool allowSnapshot, CancellationToken ct)
     {
         var s = await FindOwnedSessionAsync(userId, id, ct);
         if (s is null)
@@ -287,7 +311,13 @@ public partial class InfraAgentSessionService
         // 换容器时工作区可能短暂离线。保留核对入口，不依赖尚未就绪的实例返回草稿。
         if (approval == null && s.ProjectRecovery is { Current: null } recovering && ProjectScope.IsProject(s.ConnectionId))
             return new(binding.Branch, "", recovering.Revision, [], null, null, null, CanRecycle: true, Recovering: true);
-        var draft = await ReadProjectDraft(s, binding, ct);
+        WorkerDraft draft;
+        try { draft = await ReadProjectDraft(s, binding, ct); }
+        catch (InfraAgentSessionException ex) when (allowSnapshot && approval == null && CanInspectOffline(s)
+            && ex.ErrorCode == "project_workspace_unavailable" && !ct.IsCancellationRequested)
+        {
+            return await InspectOfflineAsync(s, binding, ex.UpstreamStatus, ct);
+        }
         var revision = ReviewId(binding, draft);
         var previewPath = draft.Files.Length == 0 ? s.ProjectPreviewPath : ProjectPagePath(ApprovedPages(s, draft).Select(x => x.Path));
         var preview = ProjectPreview(origin, previewPath);

@@ -75,16 +75,22 @@ public partial class InfraAgentSessionService
             && Regex.IsMatch(candidate[prefix.Length..], @"\A[0-9a-f]{32}\z");
     }
 
+    private static bool DedicatedService(JsonElement b, string project, string branch, string profile, out JsonElement service)
+    {
+        service = default;
+        return b.ValueKind == JsonValueKind.Object && GetString(b, "projectId") == project && GetString(b, "id") == branch
+            && GetString(b, "branch") == "cds-managed-runtime" && GetString(b, "githubCommitSha") == "cds-managed-runtime"
+            && b.TryGetProperty("services", out var services) && services.ValueKind == JsonValueKind.Object
+            && services.EnumerateObject().Count() == 1 && services.TryGetProperty(profile, out service)
+            && service.ValueKind == JsonValueKind.Object && GetString(service, "profileId") == profile;
+    }
+
     internal static PoolState ReadPool(string raw, string project, string branch, string profile, InfraProjectRecovery? recovery)
     {
         using var doc = JsonDocument.Parse(raw);
         var root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("branch", out var b)
-            || b.ValueKind != JsonValueKind.Object || GetString(b, "projectId") != project || GetString(b, "id") != branch
-            || GetString(b, "branch") != "cds-managed-runtime" || GetString(b, "githubCommitSha") != "cds-managed-runtime"
-            || !b.TryGetProperty("services", out var services) || services.ValueKind != JsonValueKind.Object
-            || services.EnumerateObject().Count() != 1 || !services.TryGetProperty(profile, out var service)
-            || service.ValueKind != JsonValueKind.Object || GetString(service, "profileId") != profile)
+            || !DedicatedService(b, project, branch, profile, out var service))
             throw DraftConflict("未能确认这是该项目独享的单服务编程池。请管理员核对原连接与服务。");
         var container = GetString(service, "containerId");
         var hasDeployment = b.TryGetProperty("previewDeployment", out var deployment) && deployment.ValueKind == JsonValueKind.Object;

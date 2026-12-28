@@ -8,11 +8,21 @@ import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 import { checkProjectRecovery, recycleProject, reviewProjectDraft, syncProjectDraftBase, type ProjectDraft, type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
 import { canInspectFailedDraft } from './cloudProject';
 
-export function ProjectDraftReview({ session, onInsert, busy, children }: {
+// 仅展示服务端核准的完整公开入口，不用分支地址拼接，也不主动请求。
+function workspaceWakeUrl(value?: string | null) {
+  if (!value || !/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,63}\/healthz$/.test(value)) return;
+  try {
+    const url = new URL(value);
+    if (url.href === value && url.hostname.split('.').every(label => label.length <= 63 && !label.startsWith('-') && !label.endsWith('-'))) return value;
+  } catch { /* 地址异常时仍可手动重连。 */ }
+}
+
+export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, children }: {
   session: InfraAgentSessionView;
   onInsert?: (text: string) => void;
+  onReadBlocked?: (sessionId: string | null) => void;
   busy?: boolean;
-  children?: (state: { draft: ProjectDraft | null; actions: ReactNode; verified: boolean; pending: boolean; posting: boolean; retryBlocked: boolean; refresh: () => void }) => ReactNode;
+  children?: (state: { draft: ProjectDraft | null; actions: ReactNode; verified: boolean; pending: boolean; posting: boolean; retryBlocked: boolean; readBlocked: boolean; refresh: () => void }) => ReactNode;
 }) {
   const [draft, setDraft] = useState<ProjectDraft | null>(null);
   const [examined, setExamined] = useState('');
@@ -33,12 +43,16 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
   const inspectFailed = canInspectFailedDraft(session);
   const ready = !busy && !!session.cdsSessionId && !session.activeTurnStartedAt && (session.status === 'idle' || inspectFailed);
   // 重连成功与修改成功是两件事。新消息尚未完成时，不能批准失败轮留下的文件。
-  const readOnly = failed || draft?.executionStatus === 'failed' || draft?.executionStatus === 'running';
+  const readBlocked = !!draft?.workspaceUnavailable || (!draft && !!error);
+  const readOnly = readBlocked || failed || draft?.executionStatus === 'failed' || draft?.executionStatus === 'running';
   const version = [session.id, session.cdsSessionId, session.status, session.updatedAt, refresh].join('/');
   const pending = ready && loaded !== version;
   const open = !!examined && ready && !pending && examined === draft?.revision;
-  const canSync = draft?.canSyncBase === true && !draft.recovering && !draft.commit
+  const canSync = !readBlocked && draft?.canSyncBase === true && !draft.recovering && !draft.commit
     && draft.executionStatus !== 'running' && !session.isArchived && !session.manualTakeoverEnabled;
+  useEffect(() => {
+    onReadBlocked?.(pending || readBlocked ? session.id : null);
+  }, [onReadBlocked, pending, readBlocked, session.id]);
   useEffect(() => {
     reviewGeneration.current++;
     setSyncResult('');
@@ -58,10 +72,19 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
       if (ignore) return;
       if (result.success) {
         const item = result.data?.item ?? null;
-        setDraft(prev => item && prev && prev.revision === item.revision && !item.files.length
+        setError('');
+        if (item?.workspaceUnavailable) {
+          // 离线只展示本次核准的已提交页面，不沿用草稿、执行权限或自动核对预览的设置。
+          setDraft({
+            workspaceUnavailable: true, wakeUrl: workspaceWakeUrl(item.wakeUrl),
+            branch: item.branch, base: '', revision: '', files: [],
+            commit: item.commit, approvedPages: item.commit ? item.approvedPages : null,
+          });
+          return;
+        }
+        setDraft(prev => item && prev && !prev.workspaceUnavailable && prev.revision === item.revision && !item.files.length
           && (item.recovering || (item.commit && prev.commit === item.commit))
           ? { ...item, files: prev.files } : item);
-        setError('');
         if (inspectFailed && item?.executionStatus === 'running') {
           setPaused(checks >= 20);
           if (checks < 20) {
@@ -214,16 +237,27 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
   const studio = onInsert && !readOnly && session.status === 'idle' && !session.activeTurnStartedAt
     ? <ProjectStudio session={session} draft={ready && !error ? draft : null} onInsert={onInsert} /> : null;
   function render(actions: ReactNode) {
-    const retryBlocked = draft?.executionStatus === 'running' && ready
+    const retryBlocked = readBlocked || draft?.executionStatus === 'running' && ready
       || failed && !!session.cdsSessionId && (!inspectFailed || !!error || (!!draft?.files.length && !draft.executors?.length));
     return children ? children({
-      draft: failed && !inspectFailed ? null : draft, actions, pending, retryBlocked,
+      draft: failed && !inspectFailed ? null : draft, actions, pending, retryBlocked, readBlocked,
       verified: ready && !readOnly && !pending && !error && !!draft && !draft.recovering && !posting,
       posting, refresh: () => setRefresh(n => n + 1),
     }) : actions;
   }
   if (!ready) return render(studio);
   if (pending) return render(<span role="status" className="inline-flex items-center gap-2 text-xs"><MapSpinner size={14} />正在核对草稿</span>);
+  if (draft?.workspaceUnavailable) return render(
+    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      <span role="status" className="w-full leading-5 text-token-secondary">
+        工作区暂时离线，{draft.approvedPages?.length ? '只能查看上次提交的页面。' : '无法核对当前草稿。'}
+        {draft.wakeUrl ? '打开预览后，请回到这里重新连接。' : '请稍后重新连接。'}
+      </span>
+      {draft.wakeUrl && <a className="inline-flex min-h-11 items-center underline" href={draft.wakeUrl}
+        target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">打开工作区预览</a>}
+      <Button size="sm" disabled={posting} onClick={() => setRefresh(n => n + 1)}>重新连接</Button>
+    </div>,
+  );
   const reload = <Button size="sm" disabled={posting} onClick={() => { setExamined(''); setRefresh(n => n + 1); }}>刷新草稿</Button>;
   if (inspectFailed && draft?.executionStatus === 'running') return render(
     <span role="status" className="inline-flex items-center gap-2 text-xs text-token-secondary">

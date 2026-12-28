@@ -13,7 +13,8 @@ vi.mock('@/stores/authStore', () => {
   const getState = () => ({ user: { userId: 'owner' } });
   return { useAuthStore: Object.assign((select: (s: ReturnType<typeof getState>) => unknown) => select(getState()), { getState }) };
 });
-vi.mock('@/hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ isDesktop: true }) }));
+const layout = vi.hoisted(() => ({ isDesktop: true, isMobile: false }));
+vi.mock('@/hooks/useBreakpoint', () => ({ useBreakpoint: () => layout }));
 vi.mock('@/components/ui/MarkdownContent', () => ({ MarkdownContent: ({ content }: { content: string }) => content }));
 vi.mock('@/components/ui/VideoLoader', () => ({ MapSpinner: () => null }));
 vi.mock('@/components/ui/ResponsiveDialog', () => ({ ResponsiveDialog: () => null }));
@@ -52,6 +53,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   host = document.createElement('div');
   root = createRoot(host);
+  layout.isDesktop = true;
+  layout.isMobile = false;
   current = { ...initial };
   allow = true;
   request.mockReset().mockImplementation(async (url: string, options: { method: string }) => {
@@ -219,6 +222,109 @@ it.each([
   await act(async () => button('发送').click());
   expect(posts().map(([url]) => url)).toEqual([path + '/start', path + '/messages']);
   expect(posts()[1][1].body).toEqual({ content: '请只改标题', executor: 'claude' });
+});
+
+const pageButton = (name: string) => [...host.querySelectorAll('button')].find(el => el.textContent === name)!;
+function typeRequirement(value: string) {
+  return act(async () => {
+    const input = host.querySelector('textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+function openDesk(read: () => unknown) {
+  const normal = request.getMockImplementation()!;
+  request.mockImplementation(async (url: string, options: { method: string }) =>
+    url === path + '/project-draft' && options.method === 'GET' ? read() : normal(url, options));
+  return act(async () => root.render(createElement(MemoryRouter, {
+    initialEntries: ['/cds-agent?sessionId=' + id],
+  }, createElement(CreativeProjectPage))));
+}
+const offline = {
+  workspaceUnavailable: true, revision: '', base: '', files: [],
+  commit: 'a'.repeat(40), approvedPages: [{ path: 'index.html', previewHtml: '<h1>上次提交的课程</h1>' }],
+  verifyPreview: true, wakeUrl: 'https://course.preview.example.org/healthz',
+};
+
+it('离线仅展示本次返回的已提交页面，用户重连前快捷键、发送与视频取稿都不可用', async () => {
+  const draft = { revision: 'first', branch: initial.gitRef, base: 'base', files: [{ path: 'index.html', previewHtml: '<h1>未提交草稿</h1>', diff: '+未提交草稿' }] };
+  let item: unknown = draft;
+  await openDesk(() => ok({ item }));
+  expect(host.querySelector('iframe')?.srcdoc).toContain('未提交草稿');
+  expect(pageButton('做成视频').disabled).toBe(false);
+  const input = host.querySelector('textarea')!;
+  await typeRequirement('修改课名');
+  expect(pageButton('发送').disabled).toBe(false);
+  item = { ...offline, files: draft.files, canRecycle: true, canSyncBase: true, recovering: true };
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="刷新对话与草稿"]')!.click());
+  expect(host.textContent).toContain('工作区暂时离线');
+  expect(host.textContent).not.toMatch(/查看改动|同步分支|回收容器|批准并提交|做成视频|在线预览|未提交草稿/);
+  expect(host.querySelectorAll('iframe')).toHaveLength(1);
+  expect(host.querySelector('iframe')?.srcdoc).toContain('上次提交的课程');
+  expect(host.querySelector('iframe')?.srcdoc).not.toContain('未提交草稿');
+  const wake = host.querySelector('a')!;
+  expect(wake.textContent).toBe('打开工作区预览');
+  expect(wake.href).toBe(offline.wakeUrl);
+  expect(wake.target).toBe('_blank');
+  expect(wake.rel).toContain('noreferrer');
+  expect(wake.getAttribute('referrerpolicy')).toBe('no-referrer');
+  expect(input.readOnly).toBe(true);
+  expect(pageButton('发送').disabled).toBe(true);
+  const calls = request.mock.calls.length;
+  await act(async () => {
+    pageButton('发送').click();
+    for (const keys of [{ ctrlKey: true }, { metaKey: true }])
+      input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', ...keys }));
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(request).toHaveBeenCalledTimes(calls);
+  expect(request.mock.calls.some(([url]) => url === offline.wakeUrl || url.includes('/project-draft/'))).toBe(false);
+  item = { ...draft, files: [{ path: 'index.html', previewHtml: '<h1>重连后的原稿</h1>', diff: '+重连后的原稿' }] };
+  await act(async () => pageButton('重新连接').click());
+  expect(host.querySelector('iframe')?.srcdoc).toContain('重连后的原稿');
+  expect(host.textContent).not.toMatch(/暂时离线|打开工作区预览|上次提交的课程/);
+  expect(input.readOnly).toBe(false);
+  expect(pageButton('发送').disabled).toBe(false);
+  expect(pageButton('做成视频').disabled).toBe(false);
+  expect(posts()).toEqual([]);
+});
+
+it('手机无快照时两个面板都能重连，恢复为空草稿后仍可开始第一次创作', async () => {
+  layout.isDesktop = false;
+  layout.isMobile = true;
+  let disconnected = true;
+  await openDesk(() => ok({ item: disconnected ? { ...offline, commit: null, approvedPages: null, wakeUrl: null } : null }));
+  expect(host.querySelector('iframe,a')).toBeNull();
+  expect(host.textContent).not.toMatch(/还没有可预览|从哪一处开始改|打开工作区预览/);
+  expect(pageButton('重新连接').closest('section')?.getAttribute('aria-label')).toBe('作品预览');
+  await act(async () => pageButton('对话').click());
+  expect(pageButton('重新连接').closest('section')?.getAttribute('aria-label')).toBe('项目对话');
+  expect(host.textContent).toContain('工作区暂时离线');
+  disconnected = false;
+  await act(async () => pageButton('重新连接').click());
+  expect(host.textContent).toContain('还没有可预览的页面');
+  expect(host.querySelector('textarea')?.readOnly).toBe(false);
+  expect(posts()).toEqual([]);
+  await typeRequirement('制作第一张课程表');
+  await act(async () => pageButton('发送').click());
+  expect(posts().map(([url]) => url)).toEqual([path + '/messages']);
+});
+
+it.each(['撤权', '断网'])('离线重连时遇到%s，清空已提交页面和入口，继续暂停发送', async reason => {
+  let first = true;
+  await openDesk(() => {
+    if (first) return ok({ item: offline });
+    if (reason === '撤权') return fail('project_draft_forbidden', '错误原文');
+    throw new Error('错误原文');
+  });
+  expect(host.querySelector('iframe')?.srcdoc).toContain('上次提交的课程');
+  first = false;
+  await act(async () => pageButton('重新连接').click());
+  expect(host.querySelector('iframe,a')).toBeNull();
+  expect(host.textContent).not.toMatch(/上次提交的课程|工作区暂时离线|错误原文|还没有可预览/);
+  expect(host.textContent).toContain(reason === '撤权' ? '授权已变更' : '暂时无法读取草稿');
+  expect(host.querySelector('textarea')?.readOnly).toBe(true);
+  expect(posts()).toEqual([]);
 });
 
 it('发送时远端工作区连接已失效，提示核对草稿，不把普通未找到误认成工作区失效', async () => {

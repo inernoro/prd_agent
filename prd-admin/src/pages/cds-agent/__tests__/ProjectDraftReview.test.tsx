@@ -152,6 +152,39 @@ it('正在修改时可看上一版，原审批失效，版本读取失败不会�
 const published = { ...draft, commit: 'a'.repeat(40), files: [], verifyPreview: true, previewUrl: 'https://old.example.org/' };
 const liveUrl = 'https://preview.example.org/ride.html';
 
+it.each([
+  'http://course.example.org/healthz', 'https://user@course.example.org/healthz',
+  'https://course.example.org:8443/healthz', 'https://course.example.org/healthz?next=x',
+  'https://course.example.org/healthz#', 'https://course.example.org/../healthz',
+  'https://course.example.org/', 'https://localhost/healthz', '//course.example.org/healthz',
+])('离线时地址不符合公开工作区入口约定，仅允许手动重新连接 %s', async wakeUrl => {
+  inspect.mockResolvedValue(ok({ item: { ...published, workspaceUnavailable: true, wakeUrl } }));
+  await render();
+  expect(host.querySelector('a')).toBeNull();
+  expect(find('重新连接')).toBeDefined();
+  expect(host.querySelector('[data-verified="true"]')).toBeNull();
+  expect(sync).not.toHaveBeenCalled();
+});
+
+it('原简单模式也暂停发送，不能沿用同一版本已读的草稿文件，恢复后才解除', async () => {
+  const notify = vi.fn();
+  const view = (updatedAt: string) => act(async () => root.render(
+    <ProjectDraftReview session={{ ...session, updatedAt }} onReadBlocked={notify} />,
+  ));
+  await view('first');
+  expect(find('查看改动')).toBeDefined();
+  inspect.mockResolvedValueOnce(ok({ item: {
+    ...draft, workspaceUnavailable: true, files: [], canRecycle: true, canSyncBase: true, recovering: true,
+  } }));
+  await view('next');
+  expect(notify).toHaveBeenLastCalledWith(session.id);
+  expect(host.textContent).not.toMatch(/查看改动|同步分支|核对恢复结果|批准并提交/);
+  await click('重新连接');
+  expect(notify).toHaveBeenLastCalledWith(null);
+  expect(find('查看改动')).toBeDefined();
+  expect(inspect.mock.calls).toEqual([['mine'], ['mine'], ['mine']]);
+});
+
 it('审批只提交一次，CDS 仍在显示旧首页时只给部署进度，核对到同一提交才可打开页面', async () => {
   vi.useFakeTimers();
   const project = { ...session, cdsProjectId: 'pool', gitRef: 'codex/test' };

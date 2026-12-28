@@ -1309,13 +1309,17 @@ public class InfraAgentSessionsController : ControllerBase
 
     [HttpPost("{id}/project-draft/approve")]
     public Task<IActionResult> ApproveProjectDraft(string id, [FromBody] ProjectApproval approval, CancellationToken ct)
-        => ReviewProject(id, approval, ct);
+        => approval == null ? Task.FromResult<IActionResult>(BadRequest(ApiResponse<object>.Fail(
+            "project_approval_missing", "请重新核对草稿后再批准。"))) : ReviewProject(id, approval, ct);
 
     private async Task<IActionResult> ReviewProject(string id, ProjectApproval? approval, CancellationToken ct)
     {
         try
         {
-            var item = await _service.ProjectDraftAsync(this.GetRequiredUserId(), id, approval, ct);
+            var userId = this.GetRequiredUserId();
+            var item = approval == null
+                ? await _service.InspectProjectDraftAsync(userId, id, ct)
+                : await _service.ProjectDraftAsync(userId, id, approval, ct);
             return Ok(ApiResponse<object>.Ok(new { item }));
         }
         catch (InfraAgentSessionException ex)

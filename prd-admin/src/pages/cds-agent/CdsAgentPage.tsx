@@ -1092,7 +1092,9 @@ export default function CdsAgentPage() {
   const liteReviewAvailable = Boolean(runtimeStatus?.liteReviewAvailable);
   const projectReady = Boolean(runtimeStatus?.healthyCount && activeProfile?.runtime === 'claude-sdk'
     && !profileBlockReason(activeProfile) && !profileCompatibilityBlockReason(activeProfile, desiredRuntimeAdapterForProfile));
-  const projectBlocked = cloudProject && (!projectLinks(cloudConnections, activeSession) ||
+  const [readBlockedId, setReadBlockedId] = useState<string | null>(null);
+  const readBlocked = cloudProject && readBlockedId === activeSession.id;
+  const projectBlocked = cloudProject && (readBlocked || !projectLinks(cloudConnections, activeSession) ||
     cloudConnections.some(item => item.id === activeSession.connectionId && item.workspaceOnly) ||
     (pinnedProfile ? !activeSessionProfile || pinnedProfile !== activeSession.runtimeProfileId
       : !runtimeStatus?.healthyCount || activeSessionProfile?.runtime !== 'claude-sdk' ||
@@ -2826,7 +2828,7 @@ export default function CdsAgentPage() {
   }
 
   async function sendPrompt() {
-    if (!activeSession || !prompt.trim()) return;
+    if (!activeSession || readBlocked || !prompt.trim()) return;
     if (activeSession.manualTakeoverEnabled) {
       const sessionId = activeSession.id;
       setBusy(true);
@@ -2877,7 +2879,7 @@ export default function CdsAgentPage() {
   }
 
   async function runSimpleReadonlyReview() {
-    if (!prompt.trim()) return;
+    if (readBlocked || !prompt.trim()) return;
     if (activeSession?.manualTakeoverEnabled) {
       await sendPrompt();
       return;
@@ -3915,12 +3917,13 @@ export default function CdsAgentPage() {
 	    const liteModeActive = Boolean(!cloudProject && runtimeStatus?.liteReviewAvailable && !officialPoolReady);
 	    const simpleComposer = (
 	      <div className="mx-auto w-full max-w-[820px] rounded-2xl p-3 transition focus-within:ring-1 focus-within:ring-[color:var(--border-focus)]" style={{ background: 'var(--nested-block-bg)' }}>
-	        {projectBlocked ? <p role="status" className="mb-2 text-xs text-token-secondary">编程服务暂不可用。请检查授权与模型配置后刷新，原对话会保留。</p> : liteModeActive && (
+	        {projectBlocked && !readBlocked ? <p role="status" className="mb-2 text-xs text-token-secondary">编程服务暂不可用。请检查授权与模型配置后刷新，原对话会保留。</p> : liteModeActive && (
 	          <div className="mb-2 rounded-lg px-3 py-2 text-[11px] leading-relaxed text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(59,130,246,0.1)', border: '1px solid transparent' }}>
 	            当前为 <strong>Lite 预览模式</strong>：尚未配置 Claude/Anthropic provider，系统改用现有模型做<strong>只读</strong>代码审查（不修改文件、不执行命令、无需审批）。结果为预览级，配置官方 provider 后自动升级为商业级审查。
 	          </div>
 	        )}
 	        <textarea ref={projectInput}
+	          readOnly={readBlocked}
 	          value={prompt}
 	          onChange={(e) => setPrompt(e.target.value)}
 	          onKeyDown={(e) => {
@@ -4218,7 +4221,7 @@ export default function CdsAgentPage() {
 
                 {cloudProject && <div className="flex flex-wrap items-center gap-3 border-b border-token-subtle pb-2">
                   <CloudProjectLinks connections={cloudConnections} session={activeSession} />
-                  <ProjectDraftReview key={activeSession.id} session={activeSession}
+                  <ProjectDraftReview key={activeSession.id} session={activeSession} onReadBlocked={setReadBlockedId}
                     onInsert={!projectBlocked && activeSession.connectionId.startsWith('project-') ? insertCreation : undefined} />
                   {activeSessionTimedOut && <Button size="sm" disabled={busy} onClick={() => void stopSession()}>停止超时的工作区</Button>}
                   <Button size="sm" variant="ghost" disabled={busy || !activeSession.cdsSessionId} onClick={() => { setRightPanelCollapsed(false); void collectArtifacts(); }}>收集产物</Button>
@@ -6341,6 +6344,7 @@ export default function CdsAgentPage() {
                     </div>
                   </div>
                 </details>
+                {readBlocked ? <p role="status" className="order-3 text-sm text-token-secondary">已暂停发送。请回到简洁模式，重新核对项目草稿。</p> :
 	                <div className="order-3 flex gap-2 rounded-xl p-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
 	                  <textarea
 	                    value={prompt}
@@ -6353,7 +6357,7 @@ export default function CdsAgentPage() {
                   <button type="button" onClick={() => void sendPrompt()} disabled={!activeSession || busy || !prompt.trim() || (!canSendActiveSession && !canRecordManualInput)} className="inline-flex w-[112px] items-center justify-center gap-2 rounded-lg text-sm font-medium disabled:opacity-45" style={{ background: 'rgba(99,179,237,0.17)', border: '1px solid transparent', color: 'var(--accent-fg-blue)' }}>
                     {busy ? <MapSpinner size={14} /> : activeSession?.manualTakeoverEnabled ? <UserCheck size={14} /> : <Send size={14} />} {activeSession?.manualTakeoverEnabled ? '记录' : '发送'}
                   </button>
-                </div>
+                </div>}
               </section>
 
               <aside className="min-h-0 space-y-3 pl-3">
