@@ -230,8 +230,10 @@ html[data-title-masked="true"] .hero-title-wrap{position:absolute;width:1px;heig
 .dc-risk-pill{display:inline-flex;align-items:center;margin-inline-start:6px;padding:1px 6px;border-radius:5px;background:var(--warn-soft);color:var(--warn);font-size:11px;font-weight:600;vertical-align:middle}
 .dc-shot.is-no-img{font-size:11px;font-weight:600;color:var(--dw-muted);text-align:center;line-height:1.2;padding:2px}
 .theme-toggle{margin-left:0}
-.hero-more-actions .view-switch{margin-left:auto;display:inline-flex;align-items:center;gap:2px;height:28px;padding:2px;border-radius:7px;background:var(--dw-sunken);border:1px solid var(--dw-line)}
-.hero-more-actions .view-switch button{height:22px;padding:0 9px;border-radius:5px;font-size:12px;font-weight:500;line-height:1}
+.hero-controls .view-switch,.hero-more-actions .view-switch{margin-left:0;display:inline-flex;align-items:center;gap:2px;height:28px;padding:2px;border-radius:7px;background:var(--dw-sunken);border:1px solid var(--dw-line);flex-shrink:0}
+.hero-controls .view-switch button,.hero-more-actions .view-switch button{height:22px;padding:0 9px;border-radius:5px;border:0;background:transparent;color:var(--dw-muted);font-size:12px;font-weight:500;line-height:1;white-space:nowrap}
+.hero-controls .view-switch button:hover,.hero-more-actions .view-switch button:hover{color:var(--dw-ink)}
+.hero-controls .view-switch button.active,.hero-more-actions .view-switch button.active{background:var(--dw-pane);color:var(--dw-ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
 /* 视频与大图同位双模舞台：全栏统一 28px 按钮尺度、零换行、短视频式底部关键节点进度条 */
 .viewer{margin:0 0 16px}
 .vw-video-shell{position:relative;background:var(--dw-pane);border:1px solid var(--dw-line);border-radius:12px;overflow:visible}
@@ -248,8 +250,8 @@ html[data-title-masked="true"] .hero-title-wrap{position:absolute;width:1px;heig
 .vw-vtools>button.active{background:var(--soft-2);color:var(--dw-ink);border-color:color-mix(in srgb,var(--dw-primary) 38%,var(--dw-line))}
 .viewer[data-stage-mode="image"] [data-vw-video-only]{display:none}
 .viewer:not([data-stage-mode="image"]) [data-vw-image-only]{display:none}
-.vw-stage-deck{position:relative;height:clamp(300px,calc(100vh - 214px),560px);background:var(--dw-sunken);overflow:hidden}
-html[data-title-masked="true"] .vw-stage-deck{height:clamp(310px,calc(100vh - 190px),590px)}
+.vw-stage-deck{position:relative;height:clamp(280px,calc(100vh - 244px),540px);background:var(--dw-sunken);overflow:hidden}
+html[data-title-masked="true"] .vw-stage-deck{height:clamp(290px,calc(100vh - 216px),570px)}
 .vw-vmedia{position:relative;width:100%;height:100%;background:var(--dw-sunken);transform:translateZ(0)}
 .vw-vmedia video{width:100%;height:100%;max-height:none;background:var(--dw-sunken);object-fit:contain}
 /* 闲置段快进提示（柔和毛玻璃淡入淡出，禁止频繁闪烁抢视线） */

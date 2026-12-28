@@ -179,16 +179,16 @@ def detect_leading_blank_end(
     return round(max(0.0, offset), 3)
 
 
-def detect_freezes(
+def _detect_freezes_ffmpeg_fallback(
     source: Path,
     start: float,
     duration: float,
     *,
-    noise: float = 0.0025,
+    noise: float = 0.0002,
     min_freeze: float = 0.72,
     ffmpeg_bin: str = "ffmpeg",
 ) -> list[tuple[float, float]]:
-    """返回相对于该片段起点 [0, duration] 的全部静止区间 [(fs, fe), ...]。"""
+    """备用回退：当精简版 ffmpeg 缺少 tblend/lut 时退回高灵敏度 freezedetect。"""
     proc = subprocess.run(
         [
             ffmpeg_bin,
@@ -228,6 +228,94 @@ def detect_freezes(
             cur_start = None
     if cur_start is not None and duration - cur_start >= min_freeze:
         freezes.append((cur_start, duration))
+    return freezes
+
+
+def detect_freezes(
+    source: Path,
+    start: float,
+    duration: float,
+    *,
+    noise: float = 0.0025,
+    min_freeze: float = 0.72,
+    ffmpeg_bin: str = "ffmpeg",
+    sample_fps: int = 10,
+    pixel_diff_threshold: int = 12,
+    min_changed_pixels: int = 6,
+) -> list[tuple[float, float]]:
+    """像素级局部运动静止探测：保护鼠标移动、悬浮卡、按钮态与触控涟漪，只识别真正零变化死等区间。
+
+    原 whole-frame freezedetect=n=0.0025 对面积仅占全屏 ~0.05% 的鼠标指针移动完全失明，
+    容易误把「鼠标移向按钮」判为静止并快进吞掉（出现“鼠标没动、按钮自己动了”）。
+    这里改用 tblend 帧差 + 阈值二值化统计真实变化像素数（480x300 网格上 >=6 像素变化即视为有效动作），
+    同时免疫 H.264 压缩 ±2 亮度抖动，仅在绝对零动静时才标为闲置静止区间 [(fs, fe), ...]。
+    """
+    if duration <= 0:
+        return []
+    w, h = 480, 300
+    frame_bytes = w * h
+    vf = (
+        f"fps={sample_fps},scale={w}:{h},format=gray,"
+        f"tblend=all_mode=difference,"
+        f"lut=y='if(gte(val,{int(pixel_diff_threshold)}),255,0)'"
+    )
+    proc = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{start:.3f}",
+            "-t",
+            f"{duration:.3f}",
+            "-i",
+            str(source),
+            "-vf",
+            vf,
+            "-an",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            "pipe:1",
+        ],
+        capture_output=True,
+        check=False,
+    )
+    raw = proc.stdout or b""
+    total_frames = len(raw) // frame_bytes
+    if proc.returncode != 0 or total_frames < 2:
+        return _detect_freezes_ffmpeg_fallback(
+            source,
+            start,
+            duration,
+            noise=min(noise, 0.0002),
+            min_freeze=min_freeze,
+            ffmpeg_bin=ffmpeg_bin,
+        )
+
+    freezes: list[tuple[float, float]] = []
+    cur_start_idx: int | None = None
+    for idx in range(total_frames):
+        chunk = raw[idx * frame_bytes : (idx + 1) * frame_bytes]
+        changed = chunk.count(255)
+        is_static = changed < min_changed_pixels
+        if is_static:
+            if cur_start_idx is None:
+                cur_start_idx = idx
+        elif cur_start_idx is not None:
+            fs = cur_start_idx / sample_fps
+            fe = min(duration, idx / sample_fps)
+            if fe - fs >= min_freeze:
+                freezes.append((round(fs, 3), round(fe, 3)))
+            cur_start_idx = None
+    if cur_start_idx is not None:
+        fs = cur_start_idx / sample_fps
+        fe = min(duration, (total_frames + 1) / sample_fps)
+        if fe - fs >= min_freeze:
+            freezes.append((round(fs, 3), round(fe, 3)))
     return freezes
 
 
@@ -392,7 +480,9 @@ def compute_accelerated_intervals(
             if ue - us <= max_static:
                 continue
             acc_s = us + lead_keep
-            acc_e = ue
+            # 下一次鼠标/画面动起来之前预留 0.14s 原速起势锚点，让观众先看清光标位置再看它移动
+            tail_keep = 0.14 if ue < duration - 0.15 else 0.0
+            acc_e = max(acc_s, ue - tail_keep)
             idle_len = acc_e - acc_s
             if idle_len < max(min_segment, 0.25):
                 continue
@@ -401,7 +491,7 @@ def compute_accelerated_intervals(
                 eff_rate = idle_len / max_out
             if idle_len / eff_rate < min_out:
                 eff_rate = max(2.0, idle_len / min_out)
-            eff_rate = max(2.0, min(16.0, eff_rate))
+            eff_rate = max(2.0, min(12.0, eff_rate))
             eff_rate = float(round(eff_rate)) if eff_rate >= 10.0 else round(eff_rate * 2.0) / 2.0
             if idle_len / eff_rate < min_segment:
                 continue
@@ -426,7 +516,7 @@ def compute_accelerated_intervals(
             comb_e = max(prev_e, ae_)
             comb_len = comb_e - prev_s
             comb_rate = max(base_rate, comb_len / max_out)
-            comb_rate = max(2.0, min(16.0, comb_rate))
+            comb_rate = max(2.0, min(12.0, comb_rate))
             comb_rate = float(round(comb_rate)) if comb_rate >= 10.0 else round(comb_rate * 2.0) / 2.0
             merged_accel[-1] = (prev_s, comb_e, comb_rate)
         else:

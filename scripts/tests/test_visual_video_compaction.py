@@ -347,14 +347,41 @@ class VisualVideoCompactionTests(unittest.TestCase):
         accel_segs = [s for s in segs if s["rate"] > 1.05]
         self.assertEqual(len(accel_segs), 1)
         self.assertGreaterEqual(accel_segs[0]["start"], 3.80)
-        self.assertAlmostEqual(accel_segs[0]["end"], 15.0, places=2)
-        self.assertGreaterEqual(accel_segs[0]["rate"], 12.0)
-        self.assertLessEqual(accel_segs[0]["outEnd"] - accel_segs[0]["outStart"], 0.75)
+        self.assertAlmostEqual(accel_segs[0]["end"], 14.86, places=2)
+        self.assertGreaterEqual(accel_segs[0]["rate"], 10.0)
+        self.assertLessEqual(accel_segs[0]["outEnd"] - accel_segs[0]["outStart"], 1.0)
         # 豁免窗 2.0..3.5 保持 1:1 映射
         self.assertEqual(prepare_video.remap_timestamp_segments(2.0, segs), 2.0)
         self.assertEqual(prepare_video.remap_timestamp_segments(3.5, segs), 3.5)
-        # 15.0s 之后大幅前移（16x 上限下原 15.0s -> ~4.55s < 4.7s）
-        self.assertLess(prepare_video.remap_timestamp_segments(15.0, segs), 4.7)
+        # 15.0s 之后大幅前移（12x 上限 + 0.14s 起势锚点下原 15.0s -> ~4.9s < 5.2s）
+        self.assertLess(prepare_video.remap_timestamp_segments(15.0, segs), 5.2)
+
+    def test_pixel_freeze_detector_preserves_small_moving_mouse_cursor(self):
+        """回归保护：小面积鼠标指针移动（仅占全屏 <0.2%）绝不能被误判为静止而快进吞掉。"""
+        caps = prepare_video.detect_video_capabilities()
+        if not caps["available"]:
+            self.skipTest(f"ffmpeg unavailable: {caps['reason']}")
+        ffmpeg_bin = caps["ffmpeg"]
+        with tempfile.TemporaryDirectory(prefix="test-cursor-motion-") as tmp:
+            tdir = pathlib.Path(tmp)
+            # 6.0s 640x400 画面：0..2.0s 静止 -> 2.0..4.0s 仅一个 16x16 小光标匀速移动 -> 4.0..6.0s 静止
+            raw_src = tdir / "cursor_move.mp4"
+            subprocess.run(
+                [
+                    ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error",
+                    "-filter_complex",
+                    "color=c=0x1e293b:size=640x400:rate=24:d=6[bg];"
+                    "color=c=white:size=16x16:rate=24:d=6[cur];"
+                    "[bg][cur]overlay=x='if(between(t,2,4),100+(t-2)*180,if(lt(t,2),100,460))':y=200[out]",
+                    "-map", "[out]", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_src),
+                ],
+                check=True,
+            )
+            freezes = prepare_video.detect_freezes(raw_src, 0.0, 6.0, min_freeze=0.72, ffmpeg_bin=ffmpeg_bin)
+            # 必须检测到前后两段真静止（约 0..2s 与 4..6s），绝不能把中间 2..4s 小光标移动段吞进静止
+            self.assertEqual(len(freezes), 2, f"expected 2 freezes split by small cursor motion, got {freezes}")
+            self.assertLessEqual(freezes[0][1], 2.25)
+            self.assertGreaterEqual(freezes[1][0], 3.75)
 
     def test_freeze_bridging_and_badge_coalescing_prevent_strobe(self):
         # 仅桥接极短光标微抖（<= 0.12s），绝不吞掉 0.3s+ 真实点击/页面切换；大于 0.12s 的真实操作保持原速

@@ -3902,17 +3902,13 @@ def build_interactive_html(
         f'<p class="lead">{"<b>" + html.escape(name) + "</b>" if name else "<em class=\"lead-tag\">实测结论</em>"}{html.escape(text)}</p>'
         for name, text in primary_lead_pairs
     )
-    if verdict != "pass" and extra_lead_pairs:
+    # 待拍板等决策提醒属于重要结论，不得藏进详情弹层，始终直接展示在首屏导语区
+    if extra_lead_pairs:
         primary_lead_html += "".join(
             f'<p class="lead is-secondary">{"<b>" + html.escape(name) + "</b>" if name else ""}{html.escape(text)}</p>'
             for name, text in extra_lead_pairs
         )
-        extra_lead_pop_html = ""
-    else:
-        extra_lead_pop_html = "".join(
-            f'<p class="hero-more-lead">{"<b>" + html.escape(name) + "</b>" if name else ""}{html.escape(text)}</p>'
-            for name, text in extra_lead_pairs
-        )
+    extra_lead_pop_html = ""
     if "speed_segments_json" not in locals():
         speed_segments_json = "[]"
     brief_sections_json = json.dumps(
@@ -3979,13 +3975,14 @@ def build_interactive_html(
       <span class="badge {verdict_class}">{html.escape(verdict_cn)}</span>
       <div class="metric-grid">{summary_html}</div>
       <div class="hero-controls">
+        {view_switch_html}
         <button type="button" class="hero-ctrl-btn" data-title-toggle aria-pressed="false" title="遮掩或展开报告主标题（在宿主已有标题栏时避免重复，仍保留完整文档标题）">遮掩标题</button>
         <details class="hero-more" data-hero-more>
           <summary class="hero-ctrl-btn">详情</summary>
           <div class="hero-more-pop">
             <div class="hero-more-meta"><span class="hero-kind">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small><small class="skill-version" data-skill-version="{skill_ver_esc}">模板 v{skill_ver_esc}</small></span>{report_time_html}</div>
             {extra_lead_pop_html}
-            <div class="hero-more-actions"><button class="theme-toggle hero-ctrl-btn" type="button" data-theme-toggle>切换深浅色</button>{view_switch_html}</div>
+            <div class="hero-more-actions"><button class="theme-toggle hero-ctrl-btn" type="button" data-theme-toggle>切换深浅色</button></div>
           </div>
         </details>
       </div>
