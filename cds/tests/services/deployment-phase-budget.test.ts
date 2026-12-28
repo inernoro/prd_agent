@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DeploymentPhaseTimeout } from '../../src/services/deployment-admission.js';
+import { DeploymentPhaseTimeout, startupWarnings, type QueuedPhase } from '../../src/services/deployment-admission.js';
 import { DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS } from '../../src/services/deployment-phase-budget.js';
 import { calculatePreviewMemoryCapacity, DeploymentPhaseBudget, restoreDeploymentMemoryReservations } from '../../src/services/deployment-phase-budget.js';
 
@@ -689,5 +689,31 @@ describe('启动期CPU占位与物理责任分离', () => {
     const rejected = expect(task).rejects.toThrow('superseded');
     await started; current = false; finish(); await rejected;
     expect(budget.snapshot().ready.active).toEqual([]);
+  });
+});
+
+describe('启动等待诊断', () => {
+  const blocked = (availableMB: number | null, reservedMB: number): QueuedPhase => ({
+    enqueuedAt: 1, reason: 'memory-headroom',
+    memory: { availableMB, requestedMB: 512, reservedMB, headroomMB: 1024, requiredMB: 1536 + reservedMB,
+      deficitMB: availableMB == null ? null : 1536 + reservedMB - availableMB },
+  });
+  it('同一服务的申请、余量、其他预留和余额才能相减，CPU 及缺采样分列', () => {
+    const warnings = startupWarnings([blocked(1089, 0), blocked(1948.5, 512), blocked(null, 0),
+      { enqueuedAt: 1, reason: 'cpu-startup-capacity' }, { enqueuedAt: 1, reason: 'phase-capacity' }]);
+    expect(warnings.map(w => w.code)).toEqual(['startup-memory', 'startup-sample', 'startup-cpu']);
+    expect(warnings[0].message).toContain('2 个服务');
+    expect(warnings[0].message).toContain('还差 100 MB');
+    expect(warnings[0].message).toContain('其他预留 512 MB');
+    expect(warnings[1].message).toContain('1 个服务');
+    expect(warnings[2].message).not.toContain('内存');
+    expect(startupWarnings([blocked(null, 0)]).map(w => w.code)).toEqual(['startup-sample']);
+  });
+  it('历史降温决定不能代替当前采样，也不向新队列报告过期结论', () => {
+    const report = { observedAt: 1, trigger: 'startup', outcome: 'no-candidate', idleSeconds: 86400,
+      availableMB: 0, scope: 'host', candidates: { eligible: 0, busy: 1, unknown: 1, protected: 1, unobserved: 0, recent: 3 } } as const;
+    expect(startupWarnings([], report, 3)).toEqual([]);
+    expect(startupWarnings([{ ...blocked(1089, 0), enqueuedAt: 2 }], report, 3)[0].message).not.toContain('没有符合条件');
+    for (const at of [0, 120_001]) expect(startupWarnings([blocked(1089, 0)], report, at)[0].message).not.toContain('没有符合条件');
   });
 });
