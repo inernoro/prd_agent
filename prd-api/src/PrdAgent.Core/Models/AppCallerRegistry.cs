@@ -1313,7 +1313,7 @@ public static class Admin
     {
         [AppCallerMetadata(
             "更新中心-AI总结",
-            "更新中心对 changelog 碎片 / GitHub 日志做 AI 摘要（严格 JSON 输出）",
+            "更新中心对版本记录、待发版改动和 GitHub 日志做 AI 摘要（严格 JSON 输出）",
             ModelTypes = new[] { ModelTypes.Chat },
             Category = "Document"
         )]

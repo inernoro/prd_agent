@@ -248,8 +248,12 @@ jobs:
               - 'scripts/gw-smoke.py'
               - 'scripts/host-capacity.py'
               - 'scripts/capacity-behavior-proof.py'
-              # changelog 碎片合并的被测文件：不登记的话，只改合并逻辑的 PR
-              # 完全跳过这道闸，而它要防的重复日期段恰恰是在那里长出来的（形状 7）。
+              # 版本范围与历史归档都在隔离的 Git 仓库演练。
+              - 'CHANGELOG.md'
+              - 'quick.sh'
+              - 'scripts/release-prepare.sh'
+              - 'scripts/lib/changelog_history.py'
+              - 'scripts/validate-changelog-fragments.sh'
               - 'scripts/assemble-changelog.sh'
               - 'scripts/lib/changelog_merge.py'
               - 'scripts/tests/test_*.py'
@@ -378,6 +382,7 @@ jobs:
         run: |
           python3 scripts/tests/test_root_layout_contract.py
           python3 scripts/tests/test_root_document_locations.py
+          bash scripts/validate-changelog-fragments.sh
 
       # 监控自发现的跨语言契约。挂在这个 job 是因为它无 needs、无 if，每次 CI 都跑——
       # 挂到带 path filter 的 job 上，只改自检端点的 PR 就会绕过守卫

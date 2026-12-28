@@ -182,7 +182,7 @@ POST  GitHub 推送 Webhook · check_run    200   15ms
 2. `cds/src/routes/github-webhook.ts` 顶部 `SUPPORTED_EVENTS` 集合加入事件名
 3. 本文档 §2 表补一行
 4. `cds/tests/services/github-webhook-dispatcher.test.ts` + `cds/tests/routes/github-webhook.test.ts` 加用例
-5. `changelogs/` 加一条 `feat | cds | 新增 xxx 事件订阅...` 碎片
+5. 在 PR 说明新事件的影响与验证，涉及授权边界变化时关联决策依据。
 
 ---
 
