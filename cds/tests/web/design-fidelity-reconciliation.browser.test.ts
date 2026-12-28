@@ -1019,4 +1019,69 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
       liveServer.close();
     }
   }, 30_000);
+
+  it('验收弹窗长清单下 .dw-vc-swipe 与 .dw-fid-stage 卷帘画布在真实 Chromium 布局中不塌陷为 0 高度', async () => {
+    const designCss = await fs.readFile(path.resolve('web/src/pages/design-workspace/design.css'), 'utf8');
+    const acceptCss = await fs.readFile(path.resolve('web/src/pages/design-workspace/design-v17-acceptance.css'), 'utf8');
+    const browser = await chromium.launch(
+      process.env.CDS_CHROMIUM_PATH
+        ? { executablePath: process.env.CDS_CHROMIUM_PATH }
+        : { channel: 'chrome' },
+    );
+    try {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+      const svgA = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='1280' height='800'><rect width='1280' height='800' fill='%23224488'/></svg>";
+      const svgB = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='1280' height='800'><rect width='1280' height='800' fill='%23228844'/></svg>";
+
+      // 1. 复现 Radix DialogContent（max-height + overflow-y:auto CSS Grid）下带 1200px 验收项清单的 .dw-vc-swipe
+      await page.setContent(`<!doctype html><html><head><style>${designCss}\n${acceptCss}</style></head><body>
+        <div role="dialog" class="dw-modal dw-surface dw-vc" style="position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;width:1264px;max-height:720px;background:#181a1f;">
+          <div style="display:grid;min-height:0px;grid-template-columns:minmax(0px,1fr);overflow-y:auto;gap:16px;padding:24px;">
+            <h2>提醒与费用校准 · 桌面深色</h2>
+            <div class="dw-vc-mode">对照方式</div>
+            <div class="dw-vc-swipe">
+              <img width="1280" height="800" src="${svgA}" alt="对照图" />
+              <img width="1280" height="800" src="${svgB}" alt="实现图" style="clip-path:inset(0 0 0 50%)" />
+              <span class="dw-vc-swipe-tag dw-vc-swipe-tag--left">对照图</span>
+              <span class="dw-vc-swipe-tag dw-vc-swipe-tag--right">实现图</span>
+              <div class="dw-vc-swipe-line" style="left:50%"><span class="dw-vc-swipe-handle"></span></div>
+            </div>
+            <h4>稿件验收项</h4>
+            <div style="height:1200px">长验收清单内容</div>
+          </div>
+        </div>
+      </body></html>`);
+      const vcSwipeBox = await page.locator('.dw-vc-swipe').boundingBox();
+      const vcImg0Box = await page.locator('.dw-vc-swipe img').nth(0).boundingBox();
+      const vcImg1Box = await page.locator('.dw-vc-swipe img').nth(1).boundingBox();
+      expect(vcSwipeBox?.height ?? 0).toBeGreaterThanOrEqual(500);
+      expect(vcImg0Box?.height ?? 0).toBeGreaterThanOrEqual(500);
+      expect(vcImg1Box?.height ?? 0).toBeGreaterThanOrEqual(500);
+
+      // 2. 同类高内容 Grid 滚动容器下的 .dw-fid-stage（源草稿 vs 正式稿卷帘）
+      await page.setContent(`<!doctype html><html><head><style>${designCss}\n${acceptCss}</style></head><body>
+        <div style="display:flex;flex-direction:column;width:1200px;max-height:720px;">
+          <div style="display:grid;min-height:0px;grid-template-columns:minmax(0px,1fr);overflow-y:auto;gap:16px;">
+            <div class="dw-fid-stage dw-fid-stage--swipe">
+              <div class="dw-fid-layer dw-fid-layer--base">
+                <div class="dw-fid-scaled-host" style="aspect-ratio:1280/800">
+                  <img class="dw-fid-render-img" src="${svgA}" alt="源草稿" />
+                </div>
+              </div>
+              <div class="dw-fid-layer" style="clip-path:inset(0 0 0 50%)">
+                <div class="dw-fid-scaled-host" style="aspect-ratio:1280/800">
+                  <img class="dw-fid-render-img" src="${svgB}" alt="正式稿" />
+                </div>
+              </div>
+            </div>
+            <div style="height:1200px">长保真检查项内容</div>
+          </div>
+        </div>
+      </body></html>`);
+      const fidStageBox = await page.locator('.dw-fid-stage').boundingBox();
+      expect(fidStageBox?.height ?? 0).toBeGreaterThanOrEqual(500);
+    } finally {
+      await browser.close();
+    }
+  }, 30_000);
 });
