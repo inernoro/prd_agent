@@ -1,4 +1,4 @@
-import { providerForDetail, logicalForDetail, physicalForDetail, modelForRequest, offeringParticipationStatus } from '@/lib/modelDetailIdentity';
+import { providerForDetail, logicalForDetail, physicalForDetail, modelForRequest, detailRouteTarget, offeringParticipationStatus } from '@/lib/modelDetailIdentity';
 import { callerCandidateDetailHref, entityBackTarget, modelProviderDetailHref, providerCollectionContext, providerModelDetailHref } from '@/lib/entityNavigation';
 import { appCallerDetailCandidates, callerManagementState } from '@/lib/appCallerIdentity';
 import { callerWorkspaceReturnHref } from '@/lib/appCallerDefaultModel';
@@ -269,6 +269,9 @@ export function ModelDetailsPage() {
   const providerGroups = useMemo(() => groupModelProviders(logical?.offerings || [], models, platforms), [logical, models, platforms]);
   const providerGroupByRoute = new Map(providerGroups.flatMap((group) => group.offerings.map((route) => [route.id, group] as const)));
   const registeredModel = Boolean(primaryModel || (!fromRequest && logical));
+  const requestRoute = fromRequest && logical?.offerings.some(route => route.targetKind === 'exchange')
+    ? { offeringId: params.get('requestOfferingId') || '', model: requestedModel }
+    : null;
   const title = fromRequest ? requestedModel : logical?.name || primaryModel?.name || primaryModel?.modelName || requestedModel;
   const identifier = fromRequest ? requestedModel : logical?.publicId || primaryModel?.modelName || requestedModel;
   const capabilities = !fromRequest && logical?.capabilities.length
@@ -318,11 +321,12 @@ export function ModelDetailsPage() {
               {providerGroups.slice(0, 2).map((group) => <Link key={group.id} to={group.targetKind === 'exchange' ? `/platforms?view=exchange&exchangeId=${encodeURIComponent(group.offerings[0].targetId)}` : group.platformId ? modelProviderDetailHref({ id: group.platformId, name: group.name }, params) : '/models'}><Server size={20}/><div><strong>{group.name}</strong><span>{group.offerings.length} 条线路</span></div><small>供应方详情</small></Link>)}
               {providerGroups.length > 2 ? <span style={HINT_TEXT}>全部供应方见下方线路清单</span> : null}
             </div></div>
-            <h3 className="lg-collection-section-title">上游线路 · {logical.offerings.length}</h3><CollectionView items={logical.offerings} filterLabel="供应方筛选" allFilterLabel="全部供应方" filters={providerGroups.map((group) => ({ value: group.id, label: group.name, matches: (route: ModelOfferingItem) => providerGroupByRoute.get(route.id)?.id === group.id }))} placeholder="搜索上游模型、供应方或协议" searchText={(item) => [providerGroupByRoute.get(item.id)?.name, item.providerName, item.targetName, item.upstreamModelId, item.protocol, item.notes].filter(Boolean).join(' ')}>
-              {(routes) => <table className="lg-collection-entity-table lg-collection-route-table"><colgroup><col style={{width: '38%'}}/><col style={{width: '15%'}}/><col style={{width: '15%'}}/><col style={{width: '15%'}}/><col style={{width: '17%'}}/></colgroup><thead><tr><th>上游模型</th><th>供应方</th><th>协议</th><th>顺位 / 权重</th><th>状态</th></tr></thead><tbody>{routes.map((route) => {
+            <h3 className="lg-collection-section-title">上游线路 · {logical.offerings.length}</h3><CollectionView items={logical.offerings} filterLabel="供应方筛选" allFilterLabel="全部供应方" filters={providerGroups.map((group) => ({ value: group.id, label: group.name, matches: (route: ModelOfferingItem) => providerGroupByRoute.get(route.id)?.id === group.id }))} placeholder={requestRoute ? '搜索线路目标、供应方或协议' : '搜索上游模型、供应方或协议'} searchText={(item) => [providerGroupByRoute.get(item.id)?.name, item.providerName, item.targetName, detailRouteTarget(item, requestRoute).name, item.protocol, item.notes].filter(Boolean).join(' ')}>
+              {(routes) => <table className="lg-collection-entity-table lg-collection-route-table"><colgroup><col style={{width: '38%'}}/><col style={{width: '15%'}}/><col style={{width: '15%'}}/><col style={{width: '15%'}}/><col style={{width: '17%'}}/></colgroup><thead><tr><th>{requestRoute ? '线路目标' : '上游模型'}</th><th>供应方</th><th>协议</th><th>顺位 / 权重</th><th>状态</th></tr></thead><tbody>{routes.map((route) => {
                 const group = providerGroupByRoute.get(route.id)!;
                 const participation = offeringParticipationStatus(route);
-                return <tr key={route.id}><td><strong title={route.upstreamModelId || route.targetName}>{route.upstreamModelId || route.targetName}</strong>{route.skipReason ? <small title={route.skipReason}>{route.skipReason}</small> : null}</td><td><Link to={route.targetKind === 'exchange' ? `/platforms?view=exchange&exchangeId=${encodeURIComponent(route.targetId)}` : group.platformId ? modelProviderDetailHref({ id: group.platformId, name: group.name }, params) : '/models'}>{group.name}</Link></td><td>{route.protocol || '继承协议'}</td><td>{route.priority} / {route.weight}</td><td><span title={participation.detail}><StatusPill label={participation.label} tone={participation.tone} /></span></td></tr>;
+                const target = detailRouteTarget(route, requestRoute);
+                return <tr key={route.id}><td><strong title={target.name}>{target.name}</strong>{target.fromRequest && <small>本次请求</small>}{route.skipReason ? <small title={route.skipReason}>{route.skipReason}</small> : null}</td><td><Link to={route.targetKind === 'exchange' ? `/platforms?view=exchange&exchangeId=${encodeURIComponent(route.targetId)}` : group.platformId ? modelProviderDetailHref({ id: group.platformId, name: group.name }, params) : '/models'}>{group.name}</Link></td><td>{route.protocol || '继承协议'}</td><td>{route.priority} / {route.weight}</td><td><span title={participation.detail}><StatusPill label={participation.label} tone={participation.tone} /></span></td></tr>;
               })}</tbody></table>}
 
             </CollectionView>

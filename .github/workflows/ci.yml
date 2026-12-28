@@ -718,6 +718,14 @@ jobs:
           dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
             --filter 'FullyQualifiedName~GatewayRuntimeGovernanceTests.Initializer_RestartKeepsExpiredExecutionBodiesAndTemporaryStateTtl|FullyQualifiedName~GatewayRuntimeGovernanceTests.ArchivedDetailFailuresReturnRecoverableError'
 
+      - name: Verify speech model identity and billing in isolated MongoDB
+        env:
+          LLMGW_TRACE_TEST_MONGO: ${{ env.MONGODB_TEST_CONNECTION }}
+        run: |
+          dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
+            --filter 'FullyQualifiedName=PrdAgent.Api.Tests.Gateway.LogModelIdentityTests.Mongo_PreservesReceiptsAndGroupsOnlyTheMatchingSpeechVersion' \
+            --logger 'console;verbosity=detailed' -- RunConfiguration.TreatNoTestsAsError=true
+
       - name: Verify Emergence launch replay in isolated MongoDB
         run: |
           dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \

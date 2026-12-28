@@ -67,6 +67,10 @@ public sealed class SpeechGenerationService(
         => route.SpeechRouteContract ?? DoubaoSpeech.RouteContract(route.ExchangeTransformerType,
             route.ExchangeTransformerConfig, route.ExchangeAuthScheme, route.ApiUrl);
 
+    // 旧能力绑定仍用原值核验线路。对外型号与网关日志一致，不能改写配置或任务快照。
+    internal static string? ProviderModel(SpeechProfile? profile, string? model) =>
+        profile?.Protocol == "doubao-tts" && model == "doubao-tts-1.0" ? "seed-tts-1.0" : model;
+
     internal async Task<List<SpeechProfile>> GetDoubaoStartersAsync(IEnumerable<AvailableModelPool> pools, CancellationToken ct)
     {
         var starters = new List<SpeechProfile>();
@@ -497,7 +501,7 @@ public sealed class SpeechGenerationService(
                 catch (Exception ex) when (ex is SpeechException or HttpRequestException or TimeoutException or TaskCanceledException)
                 { reason = "网关路由当前无法满足该语音能力，请检查模型和协议配置。"; }
             }
-            profiles.Add(new { p.Id, p.Name, p.Protocol, p.Model, p.ModelPoolId, p.Revision, p.IsDefault, available = reason == null,
+            profiles.Add(new { p.Id, p.Name, p.Protocol, Model = ProviderModel(p, p.Model), p.ModelPoolId, p.Revision, p.IsDefault, available = reason == null,
                 unavailableReason = reason, p.MaxTextChars, entry.QuickCreation, entry.Voices, p.Formats, p.SupportsInstructions, p.SupportsEmotion,
                 p.Emotions, p.MinSpeed, p.MaxSpeed, p.DefaultVoiceId, p.DefaultFormat, dailyCharacterQuota = quotas[p.Id].Daily,
                 quota = quotas[p.Id], maxRequestChars = SpeechCapabilityPolicy.MaxRequestChars(p), p.MaxConcurrentRuns });
@@ -592,7 +596,7 @@ public sealed class SpeechGenerationService(
             ProfileId = profile.Id, ProfileName = profile.Name, ProfileRevision = profile.Revision, ProfileSnapshot = profile,
             VoiceId = options.VoiceId!, Format = options.Format!, Speed = options.Speed!.Value,
             Instructions = options.Instructions, Emotion = options.Emotion, CharacterCount = chars,
-            OfferingId = metadata.OfferingId, ActualModel = metadata.ActualModel, ActualPlatformName = metadata.ActualPlatformName };
+            OfferingId = metadata.OfferingId, ActualModel = ProviderModel(profile, metadata.ActualModel), ActualPlatformName = metadata.ActualPlatformName };
         try { await db.SpeechRuns.InsertOneAsync(run, cancellationToken: CancellationToken.None); }
         catch (MongoWriteException ex) when (idem != null && ex.WriteError.Category == ServerErrorCategory.DuplicateKey)
         {
@@ -662,7 +666,7 @@ public sealed class SpeechGenerationService(
     {
         run.Id, runId = run.Id, run.Title, run.Status, run.Stage, run.Text, run.Environment, run.ProfileId, run.ProfileName,
         run.ProfileRevision, run.VoiceId, run.Format, run.Speed, run.Instructions, run.Emotion, run.CharacterCount,
-        run.CreatedAt, run.UpdatedAt, run.CompletedAt, run.ActualModel, run.ActualPlatformName, run.OfferingId,
+        run.CreatedAt, run.UpdatedAt, run.CompletedAt, ActualModel = ProviderModel(run.ProfileSnapshot, run.ActualModel), run.ActualPlatformName, run.OfferingId,
         userId = openApi ? null : run.OwnerUserId,
         usageSource = SpeechUsageSources.Of(run), usageSourceName = SpeechUsageSources.Title(run), run.BillingMode,
         run.Segments,
@@ -818,7 +822,7 @@ public sealed class SpeechGenerationService(
             var resolution = await gateway.ResolveOfferingAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts,
                 run.OfferingId ?? throw new SpeechException("ROUTE_NOT_PINNABLE", "任务缺少已绑定的语音资源，无法执行。"), CancellationToken.None);
             ValidateResolution(run.ProfileSnapshot, resolution);
-            run.ActualModel = resolution.ActualModel;
+            run.ActualModel = ProviderModel(run.ProfileSnapshot, resolution.ActualModel);
             run.ActualPlatformName = resolution.ActualPlatformName;
             run.OfferingId = resolution.OfferingId;
             var audio = await GeneratePartsAsync(run, workerId, resolution, queue, taskExecutionAttempt.Lease);
