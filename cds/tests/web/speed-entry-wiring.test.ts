@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { projectDestination, projectDestinations } from '../../web/src/lib/projectNavigation';
-import { barScale, nameOf } from '../../web/src/pages/perf/speed-view';
+import { barScale, laneLayout, laneX, nameOf } from '../../web/src/pages/perf/speed-view';
 import { resolveFixture } from '../../scripts/fixtures/mobile-layout-fixtures.mjs';
 
 const CDS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -56,5 +56,18 @@ describe('列表画法', () => {
     expect(nameOf('GET /a/:id')).toEqual({ path: '/a/:id', tag: '' });
     expect(nameOf('PAGE /login')).toEqual({ path: '/login', tag: '打开页面' });
     expect(nameOf('POST /a').tag).toBe('POST');
+  });
+  it('泳道里过标准的点一定画在标准线右边，点与点不重叠，也不出界', () => {
+    for (const width of [320, 1050]) {
+      const ratios = [...Array.from({ length: 90 }, () => 0.3), 0.0001, 0.99, 1.05, 1.3, 400];
+      const { dots, height } = laneLayout(ratios, width, 8);
+      const line = laneX(1) * width;
+      ratios.forEach((r, i) => { if (r > 1) expect(dots[i].x).toBeGreaterThan(line); else expect(dots[i].x).toBeLessThan(line); });
+      for (const [i, a] of dots.entries()) {
+        expect(a.x).toBeGreaterThanOrEqual(8); expect(a.x).toBeLessThanOrEqual(width - 8);
+        expect(Math.abs(a.y) + 4).toBeLessThanOrEqual(height / 2);
+        for (const b of dots.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(7.99);
+      }
+    }
   });
 });
