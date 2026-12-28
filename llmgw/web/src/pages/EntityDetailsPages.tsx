@@ -1,4 +1,4 @@
-import { providerForDetail, logicalForDetail, physicalForDetail, offeringParticipationStatus } from '@/lib/modelDetailIdentity';
+import { providerForDetail, logicalForDetail, physicalForDetail, modelForRequest, offeringParticipationStatus } from '@/lib/modelDetailIdentity';
 import { callerCandidateDetailHref, entityBackTarget, modelProviderDetailHref, providerCollectionContext, providerModelDetailHref } from '@/lib/entityNavigation';
 import { appCallerDetailCandidates, callerManagementState } from '@/lib/appCallerIdentity';
 import { callerWorkspaceReturnHref } from '@/lib/appCallerDefaultModel';
@@ -82,7 +82,11 @@ function EntityDetailsShell({
         <header className="lg-entity-detail-hero">
           {!bounded && !appTask ? <div className={`lg-entity-detail-brand lg-entity-detail-brand-${kind}`}>{icon}</div> : null}
           <div className="lg-entity-detail-heading">
-            {bounded || appTask ? <><h1>{title}</h1>{kind === 'model' || appTask ? <code title={identifier}>{identifier}</code> : null}{kind === 'provider' || appTask ? <span>{subtitle}</span> : null}</> : <><span>{subtitle}</span><h1>{title}</h1><code title={identifier}>{identifier}</code></>}
+            {bounded || appTask ? <>
+              <h1>{title}</h1>
+              {(kind === 'model' && title !== identifier) || appTask ? <code title={identifier}>{identifier}</code> : null}
+              {kind === 'provider' || appTask || (kind === 'model' && title === identifier) ? <span>{subtitle}</span> : null}
+            </> : <><span>{subtitle}</span><h1>{title}</h1><code title={identifier}>{identifier}</code></>}
           </div>
           <div className="lg-entity-detail-actions">
             <Link to={primaryHref}>{primaryLabel}<ArrowUpRight size={15} /></Link>
@@ -197,6 +201,7 @@ export function ModelDetailsPage() {
   const physicalModelId = params.get('modelId') || '';
   const logicalModelId = params.get('logicalModelId') || '';
   const requestedModel = params.get('model') || '';
+  const fromRequest = params.get('modelSource') === 'request' && !!requestedModel && !physicalModelId;
   const requestedPlatformId = params.get('platformId') || '';
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -225,7 +230,7 @@ export function ModelDetailsPage() {
         setLoading(false);
         return;
       }
-      const matchedLogical = logicalForDetail(logicalResult.data.items, logicalModelId, physicalModelId, requestedModel);
+      const matchedLogical = fromRequest && !logicalModelId ? null : logicalForDetail(logicalResult.data.items, logicalModelId, physicalModelId, requestedModel);
       setLogical(matchedLogical);
       setModels(modelResult.data.items);
       setPlatforms(platformResult.data.items);
@@ -236,7 +241,7 @@ export function ModelDetailsPage() {
     return () => {
       alive = false;
     };
-  }, [logicalModelId, physicalModelId, requestedModel, requestedPlatformId, reload]);
+  }, [logicalModelId, physicalModelId, requestedModel, requestedPlatformId, fromRequest, reload]);
 
   const physicalModels = useMemo(() => {
     if (physicalModelId) return physicalForDetail(models, physicalModelId, requestedPlatformId, requestedModel);
@@ -248,7 +253,7 @@ export function ModelDetailsPage() {
     }
     return physicalForDetail(models, '', requestedPlatformId, requestedModel);
   }, [logical, logicalModelId, models, physicalModelId, requestedModel, requestedPlatformId]);
-  const primaryModel = physicalModels[0] ?? null;
+  const primaryModel = fromRequest ? modelForRequest(physicalModels, logical, requestedPlatformId, requestedModel) : physicalModels[0] ?? null;
   const relatedPlatforms = useMemo(() => {
     const ids = new Set([
       requestedPlatformId,
@@ -259,8 +264,8 @@ export function ModelDetailsPage() {
   const providerGroups = useMemo(() => groupModelProviders(logical?.offerings || [], models, platforms), [logical, models, platforms]);
   const providerGroupByRoute = new Map(providerGroups.flatMap((group) => group.offerings.map((route) => [route.id, group] as const)));
   const registeredModel = Boolean(logical || primaryModel);
-  const title = logical?.name || primaryModel?.name || primaryModel?.modelName || requestedModel;
-  const identifier = logical?.publicId || primaryModel?.modelName || requestedModel;
+  const title = fromRequest ? requestedModel : logical?.name || primaryModel?.name || primaryModel?.modelName || requestedModel;
+  const identifier = fromRequest ? requestedModel : logical?.publicId || primaryModel?.modelName || requestedModel;
   const capabilities = logical?.capabilities.length
     ? logical.capabilities
     : primaryModel?.capabilities.filter((item) => item.value).map((item) => item.type) ?? [];
@@ -275,7 +280,7 @@ export function ModelDetailsPage() {
       kind="model"
       title={title || '未命名模型'}
       identifier={identifier || '未标注模型'}
-      subtitle={logical ? '公开模型' : registeredModel ? '上游模型' : '请求中的模型标识 · 当前配置未解析'}
+      subtitle={fromRequest ? '本次请求的上游型号' : logical ? '公开模型' : registeredModel ? '上游模型' : '请求中的模型标识 · 当前配置未解析'}
       description={!registeredModel ? '当前可见配置未解析到这个请求标识；仅展示已读取的请求记录，不补造启用状态或配置关系。' : logical?.description || primaryModel?.remark || `该模型由 LLM Gateway 统一解析并路由。页面展示当前租户可见的真实配置、Provider、能力、价格和最近请求，不发起新的上游调用。`}
       icon={<ModelEntityIcon model={identifier} size="lg" />}
       status={!registeredModel ? [{ label: '当前配置未解析', tone: 'neutral' }] : [
@@ -290,7 +295,7 @@ export function ModelDetailsPage() {
         { label: '成功率', value: modelSuccessRate(primaryModel), hint: primaryModel ? '上游型号累计统计' : '未取得上游型号累计统计', icon: <ShieldCheck size={17} /> },
       ]}
       backHref={back.href} backLabel={back.label}
-            primaryHref={`/logs?model=${encodeURIComponent(identifier || requestedModel)}`}
+      primaryHref={`/logs?model=${encodeURIComponent(identifier || requestedModel)}`}
       primaryLabel="查看模型日志"
       management={registeredModel ? { href: logical ? `/logical-models?publicId=${encodeURIComponent(logical.publicId)}` : `/models?search=${encodeURIComponent(primaryModel!.id)}`, label: logical ? '查看此公开模型配置' : '查看此上游型号配置' } : undefined}
       sections={[
@@ -329,6 +334,7 @@ export function ModelDetailsPage() {
           id: 'routing',
           title: '能力与路由',
           content: !registeredModel ? <Facts items={[{ label: '解析结果', value: '未取得当前配置；不推断供应方、协议或路由参数。' }]} /> : <Facts items={[
+            ...(fromRequest && logical ? [{ label: '路由标识', value: logical.publicId }] : []),
             { label: '路由策略', value: logical?.routingStrategy || '未解析公开模型配置' },
             { label: '上游协议', value: primaryModel?.protocol || '继承 Provider' },
             { label: '优先级', value: primaryModel?.priority ?? logical?.displayOrder ?? '未配置' },
