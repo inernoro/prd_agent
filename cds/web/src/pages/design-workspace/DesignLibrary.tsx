@@ -6,7 +6,7 @@ import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFrameworkCards';
-import { FolderCover } from './FolderCover';
+import { LibraryCoverImage } from './LibraryCoverImage';
 import { DesignFrameworkHub } from './DesignPanels';
 import { DesignRequirementList } from './DesignRequirements';
 import { designWayLibraryPath } from './DesignQuestionView';
@@ -560,9 +560,9 @@ function DesignCover({ projectId, entry, version, theme, pending, richFallback, 
     ?? version.cover ?? shot?.[selectedTheme];
   if (render) {
     const src = designArtifact(projectId, render.id);
-    if (folder) return <FolderCover key={src} src={src} />;
-    if (failedSrc !== src || !richFallback) {
-      return <img src={src} alt="" loading="lazy" onError={richFallback ? () => setFailedSrc(src) : undefined} />;
+    if (folder || failedSrc !== src || !richFallback) {
+      return <LibraryCoverImage key={src} src={src} folder={folder}
+        onError={!folder && richFallback ? () => setFailedSrc(src) : undefined} />;
     }
   }
   if (richFallback) return <DesignMicroCoverSvg entry={entry} version={version} theme={theme} />;
