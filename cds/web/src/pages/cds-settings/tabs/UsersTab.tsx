@@ -127,10 +127,10 @@ function AccountManagement({ owner, viewerId, onToast, durableUsers, availableLo
     const signIn = accountSource(user, availableLogins);
     return { user, signIn, state: memberState(user, signIn) };
   }).filter(({ user, state }) =>
-    (!roleFilter || user.role === roleFilter) &&
+    (!roleFilter || (user.role === 'owner' ? 'admin' : user.role) === roleFilter) &&
     (!stateFilter || state === stateFilter) &&
     (!needle || [user.username, user.githubLogin, user.name, user.id].some(value => value?.toLocaleLowerCase().includes(needle)))) ?? [];
-  const isTarget = selected && selected.id !== viewerId && !selected.isSystemOwner;
+  const isTarget = selected && selected.id !== viewerId && selected.role !== 'owner';
   const canChange = isTarget && selected.status === 'active';
   const selectedSource = selected ? accountSource(selected, availableLogins) : '';
   const approvals = requests?.filter(entry => entry.status !== 'completed' || entry.requestedVia === 'agent' ||
@@ -156,7 +156,7 @@ function AccountManagement({ owner, viewerId, onToast, durableUsers, availableLo
           {users ? (
             <>
               <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-                <MetricTile label="个人账号" value={users.length} detail={`${users.filter(user => user.role === 'admin' || user.role === 'owner').length} 位管理者`} />
+                <MetricTile label="个人账号" value={users.length} detail={`${users.filter(user => user.role === 'admin' || user.role === 'owner').length} 位管理员`} />
                 <MetricTile label="待批申请" value={requests ? requests.filter(item => item.status === 'pending').length : '—'} />
                 <MetricTile label="待激活" value={users.filter(user => user.invitationPending).length} />
                 <MetricTile label="共用系统账号" value={owner && systemSessions !== null ? `${systemSessions} 个会话` : '—'} />
@@ -170,7 +170,7 @@ function AccountManagement({ owner, viewerId, onToast, durableUsers, availableLo
                       value={query} onChange={event => setQuery(event.target.value)} />
                   </label>
                   <select aria-label="角色筛选" className={`${accountInputClass} w-auto`} value={roleFilter} onChange={event => setRoleFilter(event.target.value)}>
-                    <option value="">全部角色</option><option value="owner">系统所有者</option><option value="admin">管理员</option><option value="member">成员</option>
+                    <option value="">全部角色</option><option value="admin">管理员</option><option value="member">成员</option>
                   </select>
                   <select aria-label="状态筛选" className={`${accountInputClass} w-auto`} value={stateFilter} onChange={event => setStateFilter(event.target.value)}>
                     <option value="">全部状态</option>
@@ -204,7 +204,7 @@ function AccountManagement({ owner, viewerId, onToast, durableUsers, availableLo
                         <ArrowRight size={15} className="account-member-desktop text-muted-foreground" aria-hidden="true" />
                       </button>
                       <div className="w-20 shrink-0">
-                        {user.id !== viewerId && !user.isSystemOwner && (owner || user.canManageAccount) ?
+                        {user.id !== viewerId && user.role !== 'owner' && (owner || user.canManageAccount) ?
                           <Button variant="outline" size="sm" className="w-full px-1" aria-label={`项目授权 · ${accountName(user)}`}
                             onClick={() => setGrantUser(user)}>项目授权</Button> : null}
                       </div>
@@ -222,7 +222,7 @@ function AccountManagement({ owner, viewerId, onToast, durableUsers, availableLo
         <Section title="待批申请" description={owner ? '逐项核对账号、实际影响及变更原因。执行结果留在原申请。' : '查看你提交的申请及其处理结果。'}
           actions={<Button variant="outline" onClick={refresh}>刷新申请</Button>}>
           {!approvals ? <LoadingBlock label="读取申请" /> : !approvals.length ? (
-            <EmptyBlock title="没有账号操作申请" description="管理员和智能体提交的申请会出现在这里。所有者本人确认的结果可在账号审计查看。" />
+            <EmptyBlock title="没有账号操作申请" description="管理员和智能体提交的申请会出现在这里。确认结果可在账号审计查看。" />
           ) : (
             <ul className="divide-y divide-border rounded-lg border border-border">
               {approvals.map(entry => (
@@ -280,7 +280,7 @@ function AccountManagement({ owner, viewerId, onToast, durableUsers, availableLo
               {(owner || selected.canManageAccount) && isTarget ? <Button variant="outline" onClick={() => setGrantUser(selected)}>项目授权</Button> : null}
               {owner && canChange && selected.role === 'member' ? (
                 <ConfirmAction scopeKey={selected.id} title="授予管理员"
-                  description={`${accountName(selected)} 可管理普通成员和提交账号操作申请。`}
+                  description={`${accountName(selected)} 将拥有全部项目、账号、系统设置和主机运维的管理及审批权限。`}
                   confirmLabel="授予管理员" onConfirm={() => update(selected, { role: 'admin' })}
                   trigger={<Button variant="outline">授予管理员</Button>} />
               ) : null}
@@ -380,7 +380,7 @@ function CreateMemberDialog({ owner, durable, onClose, onCreated }: {
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
-    if (busy || !projects) return;
+    if (busy || (role === 'member' && !projects)) return;
     setBusy(true);
     setError('');
     const input = { username, name: name || undefined, role, externalLoginAllowed: true };
@@ -400,7 +400,7 @@ function CreateMemberDialog({ owner, durable, onClose, onCreated }: {
         setCreated(account);
         onCreated(account);
       }
-      if (pending || selection.projectIds.length || selection.includeFutureProjects) {
+      if (role === 'member' && projects && (pending || selection.projectIds.length || selection.includeFutureProjects)) {
         await saveProjectSelection(account, selection, projects, owner);
       }
       setPending(false);
@@ -430,7 +430,8 @@ function CreateMemberDialog({ owner, durable, onClose, onCreated }: {
         </DialogHeader>
         {ready ? <>
           <DialogBody className="space-y-4 px-6 py-5">
-            <p className="text-sm">已授权 {selection.projectIds.length} 个当前项目{selection.includeFutureProjects ? '，并已开启未来项目自动授权' : ''}。</p>
+            <p className="text-sm">{role === 'admin' ? '激活后可管理全部项目、账号和主机运维。'
+              : `已授权 ${selection.projectIds.length} 个当前项目${selection.includeFutureProjects ? '，并已开启未来项目自动授权' : ''}。`}</p>
             <Field label="一次性激活链接">
               <div className="flex items-center gap-2">
                 <input aria-label="一次性激活链接" className={`${accountInputClass} min-w-0`} readOnly value={invitation.url}
@@ -476,7 +477,8 @@ function CreateMemberDialog({ owner, durable, onClose, onCreated }: {
                 <input aria-label="一次性激活链接" className={accountInputClass} readOnly value={invitation.url} onFocus={event => event.target.select()} />
               </Field>}
               <div className="border-t border-border pt-4">
-                {projects ? <ProjectGrantPicker projects={projects} selection={selection} onChange={setSelection} busy={busy} owner={owner} />
+                {role === 'admin' ? <p className="text-sm">管理员可管理全部现有及未来项目、账号、系统设置和主机运维，并处理审批。设备仍需单独授权。</p>
+                  : projects ? <ProjectGrantPicker projects={projects} selection={selection} onChange={setSelection} busy={busy} owner={owner} />
                   : loadFailed ? <Button type="button" variant="outline" onClick={() => setLoadAttempt(n => n + 1)}>重新加载授权项目</Button>
                   : <LoadingBlock label="加载授权项目" />}
               </div>
@@ -484,7 +486,7 @@ function CreateMemberDialog({ owner, durable, onClose, onCreated }: {
             {error && <div className="px-6 pb-2"><ErrorBlock message={error} /></div>}
             <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2 border-t border-border px-6 py-4 sm:space-x-0">
               <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
-              <Button type="submit" disabled={busy || !projects}>
+              <Button type="submit" disabled={busy || (role === 'member' && !projects)}>
                 {busy ? '正在保存…' : pending ? '重试项目授权' : invite ? <><Copy />创建并复制邀请链接</> : '创建账号'}
               </Button>
             </DialogFooter>

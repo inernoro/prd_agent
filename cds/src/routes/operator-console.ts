@@ -128,7 +128,7 @@ export function createOperatorConsoleRouter(deps: {
   //   1. POST /operator/run 直接以 root 跑任意 shell
   //   2. POST /operator/request 自己发请求,再 POST /approve 自审自批,绕过弹窗
   //   3. GET /operator/ops 读到 destructive op 的 confirmText token
-  // 修复:这些"管理员动作"必须由已验证的 system owner 执行。普通持久化账号、AI / project key 一律
+  // 修复:这些"管理员动作"必须由已登录的系统管理员执行。普通成员、AI / project key 一律
   // 403。`/operator/request`(AI 发起待批)与 `/operator/requests/:id`(查自己请求
   // 状态)保持对 AI 开放 —— 这正是"AI 请求 → 人类审批"流程的入口。
   const requireHuman = (req: Request, res: Response, next: () => void): void => {
@@ -136,7 +136,7 @@ export function createOperatorConsoleRouter(deps: {
     res.status(403).json({
       ok: false,
       error: 'human_owner_required',
-      message: '该运维操作只允许已登录的 CDS 系统所有者执行，普通账号、AI 与项目级密钥均无权操作。',
+      message: '该运维操作只允许已登录的 CDS 系统管理员执行，普通账号、AI 与项目级密钥均无权操作。',
     });
   };
 

@@ -7,6 +7,7 @@
    { "say": ["部署这个分支", "看预览地址"], "mission": "branches" },
    { "say": ["改项目配置", "改路由"], "mission": "project-settings" },
    { "say": ["接数据库", "接缓存"], "mission": "service-integration" },
+   { "say": ["帮我初始化预览库", "初始化 SQL Server 预览库"], "doc": { "file": "reference/api.md", "section": "SQL Server 预览库初始化" } },
    { "say": ["设置环境变量", "环境变量没生效"], "mission": "env-diagnostics" },
    { "say": ["构建失败了"], "mission": "build-diagnostics" },
    { "say": ["服务起不来"], "mission": "startup-diagnostics" },

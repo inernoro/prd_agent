@@ -37,7 +37,7 @@ export function createSpeedRouter(deps: {
     res.json(await deps.service.overview(picked, deps.canEditStandards(req)));
   }));
   router.put('/speed/standards', express.json({ limit: '2kb' }), handle(async (req, res) => {
-    if (!deps.canEditStandards(req)) throw new SpeedInputError(403, 'forbidden', '标准对所有项目生效，只有系统所有者能改');
+    if (!deps.canEditStandards(req)) throw new SpeedInputError(403, 'forbidden', '标准对所有项目生效，只有系统管理员能改');
     res.json({ standards: await deps.service.setStandards(req.body) });
   }));
   router.get('/projects/:projectId/speed/endpoint', handle(async (req, res) => {

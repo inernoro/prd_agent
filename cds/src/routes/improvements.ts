@@ -53,7 +53,7 @@ export function createImprovementAccess(options: {
   };
 }
 
-const denied = (res: Response) => res.status(403).json({ message: '请用有权限的个人账号登录 CDS 主站。发布报告需要系统所有者确认。' });
+const denied = (res: Response) => res.status(403).json({ message: '请用有权限的个人账号登录 CDS 主站。发布报告需要系统管理员确认。' });
 const invalid = (res: Response) => res.status(400).json({ message: '报告格式或参数不符，请按当前模板检查后重试。' });
 const unavailable = (res: Response) => res.status(503).json({ message: '暂时无法核对报告，请刷新后核对发布历史。' });
 class AccessExpired extends Error {}

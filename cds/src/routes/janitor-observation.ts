@@ -8,7 +8,7 @@ export function createJanitorObservationRouter(service?: Pick<JanitorService, 'p
     if (!service) { res.status(503).json({ error: '源码回收观测尚未接入' }); return; }
     const projectId = (req as unknown as { cdsProjectKey?: { projectId: string } }).cdsProjectKey?.projectId;
     if (!projectId && isAuthenticatedHuman(req) && !isHumanSystemOwner(req)) {
-      res.status(403).json({ error: '完整宿主盘点需要系统所有者身份；Agent 请使用项目授权。' }); return;
+      res.status(403).json({ error: '完整宿主盘点需要系统管理员身份；Agent 请使用项目授权。' }); return;
     }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 30_000); timer.unref();

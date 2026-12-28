@@ -5404,7 +5404,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           // Raw chunks can split a credential across writes; keep progress but
           // do not attempt per-chunk credential parsing for project members.
           ? { profileId: data && typeof data === 'object' ? (data as { profileId?: string }).profileId : undefined,
-            chunk: '[原始输出仅系统所有者可查看]\n', text: '[原始输出仅系统所有者可查看]' }
+            chunk: '[原始输出仅系统管理员可查看]\n', text: '[原始输出仅系统管理员可查看]' }
           : logPayloadForHumanView(res.locals.cdsHumanRequest, data))
         : data;
       res.write(`event: ${event}\ndata: ${JSON.stringify(visible)}\n\n`);
@@ -7693,7 +7693,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         ready: false,
         writeSupported: false,
         customPanels: ['schema', 'ddl', 'backup'],
-        note: '此工作台暂不支持 T-SQL。托管实例可由项目 Agent 单独申请建库，系统所有者批准后执行一次。',
+        note: '此工作台暂不支持 T-SQL。托管实例可由项目 Agent 单独申请建库，系统管理员批准后执行一次。',
       };
     }
     if (runtimeKey === 'mongodb') {
@@ -11074,7 +11074,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   operatorOpRegistry.register({
     id: 'database.sql',
     name: '执行项目数据库 SQL',
-    description: '项目 Agent 提交具体数据库操作。SQL Server 仅支持单次建库。系统所有者批准后核对原实例，再执行。',
+    description: '项目 Agent 提交具体数据库操作。SQL Server 仅支持单次建库。系统管理员批准后核对原实例，再执行。',
     danger: 'destructive',
     confirmText: '确认执行数据库 SQL',
     estimatedSeconds: 10,
@@ -11112,7 +11112,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   operatorOpRegistry.register({
     id: 'database.mongo',
     name: '执行项目 MongoDB 结构化写入',
-    description: '项目 Agent 提交明确的数据库、collection、固定动作与 JSON；所有者批准本次请求后执行。',
+    description: '项目 Agent 提交明确的数据库、collection、固定动作与 JSON；系统管理员批准本次请求后执行。',
     danger: 'destructive',
     confirmText: '确认执行 MongoDB 写入',
     estimatedSeconds: 10,
@@ -24651,14 +24651,14 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
   // 全局迁移任务/远端连接含跨项目能力，必须由所有者操作；peer 数据面沿用明确项目资源绑定。
   router.use('/data-migrations', (req, res, next) => {
     if (req.path === '/local-restore' && !isHumanSystemOwner(req)) {
-      res.status(403).json({ error: 'migration_restore_approval_required', message: '数据库覆盖恢复需要目标系统所有者授权。请由目标所有者发起拉取迁移；常规机器 Key（含 peer 标记）不能直接上传覆盖。' });
+      res.status(403).json({ error: 'migration_restore_approval_required', message: '数据库覆盖恢复需要目标系统管理员授权。请由目标系统管理员发起拉取迁移；常规机器 Key（含 peer 标记）不能直接上传覆盖。' });
       return;
     }
     if (req.path === '/local-dump' || isHumanSystemOwner(req)) { next(); return; }
-    res.status(403).json({ error: 'migration_owner_required', message: '迁移管理仅系统所有者可用；Agent 请先通过数据库具体操作审批入口。' });
+    res.status(403).json({ error: 'migration_owner_required', message: '迁移管理仅系统管理员可用；Agent 请先通过数据库具体操作审批入口。' });
   });
 
-  const peerPushRestoreMessage = '跨 CDS 覆盖恢复需要目标系统所有者发起拉取。请登录目标 CDS，将来源设为原 CDS、目标设为本机数据库，再执行迁移；当前端不能通过机器 Key 推送覆盖。';
+  const peerPushRestoreMessage = '跨 CDS 覆盖恢复需要目标系统管理员发起拉取。请登录目标 CDS，将来源设为原 CDS、目标设为本机数据库，再执行迁移；当前端不能通过机器 Key 推送覆盖。';
   function rejectPeerPushRestore(res: Response): void {
     res.status(409).json({ code: 'migration_peer_push_requires_target_pull', error: peerPushRestoreMessage });
   }
@@ -28382,7 +28382,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       const actor = branchPinActor(req);
       const source = req.body?.source ?? 'user';
       if (!['user', 'config'].includes(source)) { res.status(400).json({ error: 'source 必须为 user 或 config' }); return; }
-      if (source === 'config' && !isHumanSystemOwner(req)) { res.status(403).json({ error: '配置保护复核须由已登录的系统所有者明确授权' }); return; }
+      if (source === 'config' && !isHumanSystemOwner(req)) { res.status(403).json({ error: '配置保护复核须由已登录的系统管理员明确授权' }); return; }
       if (source === 'user' && !mayChangePin(branch.pinnedByUser, branch.userPin, req, actor)) {
         res.status(403).json({ error: '旧保护或其他操作者的保护须由人类明确处理' }); return;
       }

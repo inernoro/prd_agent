@@ -10,11 +10,18 @@ export interface HumanAuthContext {
     isSystemOwner?: boolean;
     isAdministrator?: boolean;
     authProvider?: string;
+    status?: string;
     username?: string;
     githubLogin?: string;
     login?: string;
   };
   cdsSession?: unknown;
+}
+
+/** Account flags only. Project roles, device grants and agent keys are separate authorities. */
+export function isSystemAdministrator(user?: HumanAuthContext['cdsUser'] | null): boolean {
+  return (user?.isSystemOwner === true || user?.isAdministrator === true)
+    && (user.status === undefined || user.status === 'active') && user.authProvider !== 'sso';
 }
 
 /** Canonical ID from verified session stamps, never from a display name or body. */
@@ -33,12 +40,8 @@ export function isAuthenticatedHuman(request: unknown): boolean {
   );
 }
 
-/** True only for an authenticated, non-SSO human who is a CDS system owner. */
+/** Historical name used throughout CDS. Both forms of system administrator have identical access. */
 export function isHumanSystemOwner(request: unknown): boolean {
   const auth = request as HumanAuthContext;
-  return Boolean(
-    isAuthenticatedHuman(auth)
-    && auth.cdsUser?.isSystemOwner === true
-    && auth.cdsUser.authProvider !== 'sso',
-  );
+  return isAuthenticatedHuman(auth) && isSystemAdministrator(auth.cdsUser);
 }

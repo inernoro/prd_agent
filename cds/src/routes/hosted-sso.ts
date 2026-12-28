@@ -6,7 +6,7 @@ import { PROJECT_SITE_PREFIX, isApplicationPath, preferenceKey, siteReturnPath, 
 import type { AuthService } from '../services/auth-service.js';
 import type { ServerEventLogSink } from '../services/server-event-log-store.js';
 import type { StateService } from '../services/state.js';
-import type { CdsUser } from '../domain/auth.js';
+import { isSystemAdministrator, type CdsUser } from '../domain/auth.js';
 import type { Collection } from 'mongodb';
 import type Provider from 'oidc-provider';
 import { loadOidcSigningMaterial, mongoOidcAdapter, OIDC_SESSION_SECONDS, type OidcArtifact } from '../infra/auth-store/oidc-store.js';
@@ -345,7 +345,7 @@ export function createHostedSsoRouter(deps: {
 
   router.get('/hosted-sso/sites', (req, res, next) => { void (async () => {
     const verified = primaryHost(req) ? await validate(req) : null;
-    if (!verified?.user.isSystemOwner) { res.sendStatus(403); return; }
+    if (!verified || !isSystemAdministrator(verified.user)) { res.sendStatus(403); return; }
     const users = (await auth.listUsers()).map(user => ({ id: user.id, name: user.name, username: user.username ?? user.githubLogin }));
     const projects = state.getProjects().flatMap(project => {
       if (project.mirror) return [];
@@ -370,14 +370,14 @@ export function createHostedSsoRouter(deps: {
 
   router.put('/hosted-sso/projects/:projectId', (req, res, next) => { void (async () => {
     const verified = primaryHost(req) && req.get('origin') === sso.authority.origin ? await validate(req) : null;
-    if (!verified?.user.isSystemOwner) {
-      res.status(403).json({ error: '请使用 CDS 系统所有者账号审批项目接入。', code: 'hosted_sso_owner_required' });
+    if (!verified || !isSystemAdministrator(verified.user)) {
+      res.status(403).json({ error: '请使用 CDS 系统管理员账号审批项目接入。', code: 'hosted_sso_owner_required' });
       return;
     }
     const freshLocal = verified.user.authProvider === 'local' && !verified.user.temporaryPassword
       && isRecentAuthentication(verified.session, false);
     if (!freshLocal && !isRecentAuthentication(verified.session, true)) {
-      res.status(403).json({ error: '请重新登录系统所有者账号，再保存项目登录授权。', code: 'fresh_owner_login_required' });
+      res.status(403).json({ error: '请重新登录系统管理员账号，再保存项目登录授权。', code: 'fresh_owner_login_required' });
       return;
     }
     const project = state.getProject(req.params.projectId);
@@ -406,12 +406,12 @@ export function createHostedSsoRouter(deps: {
     const verified = primaryHost(req) && req.get('origin') === sso.authority.origin ? await validate(req) : null;
     const siteId = req.params.siteId;
     const projectScoped = siteId.startsWith(PROJECT_SITE_PREFIX);
-    const freshPasswordOwner = verified && verified.user.isSystemOwner && verified.user.authProvider === 'local'
+    const freshPasswordOwner = verified && isSystemAdministrator(verified.user) && verified.user.authProvider === 'local'
       && !verified.user.temporaryPassword && isRecentAuthentication(verified.session, false);
-    const freshPasskeyOwner = verified?.user.isSystemOwner && isRecentAuthentication(verified.session, true);
+    const freshPasskeyOwner = verified && isSystemAdministrator(verified.user) && isRecentAuthentication(verified.session, true);
     if (!freshPasskeyOwner && !(projectScoped && freshPasswordOwner)) {
       res.status(403).json(projectScoped
-        ? { error: '请重新登录个人系统所有者账号，再保存项目登录授权。', code: 'fresh_owner_login_required' }
+        ? { error: '请重新登录个人系统管理员账号，再保存项目登录授权。', code: 'fresh_owner_login_required' }
         : { error: '请先在 CDS 用户菜单重新验证通行密钥，再修改站点授权。', code: 'passkey_verification_required' });
       return;
     }

@@ -764,7 +764,7 @@ export function createRemoteHostsRouter(deps: RemoteHostsRouterDeps): Router {
 
   router.post('/projects/:id/agent-runtime-version', async (req, res) => {
     if (!isHumanSystemOwner(req)) {
-      res.status(403).json({ error: { code: 'scope_denied', message: 'CDS 系统所有者才能切换工作区版本' } });
+      res.status(403).json({ error: { code: 'scope_denied', message: 'CDS 系统管理员才能切换工作区版本' } });
       return;
     }
     const project = deps.stateService.getProject(req.params.id);
