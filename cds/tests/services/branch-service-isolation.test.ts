@@ -223,6 +223,27 @@ describe('permanent extra-service retirement', () => {
   });
 });
 
+it('retirements can be staged without rotating away the original recovery backup',()=>{
+  const b=target();
+  state.setBranchExtraProfiles(b.id,[profile('synthetic'),profile('another'),profile('third')]);
+  const take=()=>state.createConfigSnapshot({projectId:'p',trigger:'manual',label:'fixture'});
+  const first=take();
+  const retire=(id:string,snapshot:string)=>state.setBranchServiceIsolation(b.id,{
+    expectedRevision:state.getBranchServiceIsolationRevision(b),excludedProjectProfileIds:[],
+    retireExtraProfileIds:[id],retirementSnapshotId:snapshot,
+  });
+  retire('synthetic',first.id);
+  retire('another',first.id);
+  state.setBranchExtraProfiles(b.id,[profile('third',{containerPort:9998})]);
+  expect(()=>retire('third',first.id)).toThrow('快照');
+  const fresh=take();
+  retire('third',fresh.id);
+  expect(activeExtraProfiles(b)).toEqual([]);
+  expect(state.isRetirementSnapshot(first.id)).toBe(true);
+  expect(state.deleteConfigSnapshot(first.id)).toBe(false);
+  expect(b.extraProfiles?.find(p=>p.id==='third')?.containerPort).toBe(9998);
+});
+
 it('retains the exact archived backup under bounded rotation, keeps the archive, and rejects cross-project or changed snapshots',async()=>{
   const b=target();
   const archive={archivedAt:'2026-01-05',retireAt:'2026-02-05',reason:'stale',actor:'fixture'};

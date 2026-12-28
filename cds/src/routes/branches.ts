@@ -4611,6 +4611,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     };
     let proxyHasError = false;
     let remoteCompleted = false;
+    let confirmedCurrentPlan = false;
     let remoteArtifactCheck = false;
     let remoteDenial: DeploymentFailure | undefined;
     // 远端 error 事件携带的失败原因（executor SSE error.message），供 finally 把分支态从派发时的 building
@@ -4729,7 +4730,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           if (res.locals.cdsScopedHuman) sendSSE(res, eventName, parsed);
           return;
         }
-        if (eventName === 'complete') remoteCompleted = true;
+        if (eventName === 'complete') { remoteCompleted = true; confirmedCurrentPlan = false; }
         if (eventName === 'step') remoteArtifactCheck = parsed.step === 'artifact-preflight' && parsed.status === 'running';
         // Reuse complete frames already parsed for history; never forward raw
         // executor network chunks to members, including split credentials.
@@ -4770,6 +4771,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
             //   - Bugbot「Remote complete skips service upsert」：executor 新建、master 没有的服务漏拷 → UI
             //     显示 running 但 services 空/不全，要等下次心跳才补
             const svcMap = parsed.services as Record<string, Partial<ServiceState>>;
+            if (entry.retirementNeedsDeploy && eventName === 'complete' && !Array.isArray(svcMap)) {
+              confirmedCurrentPlan = Object.keys(svcMap).length === profiles.length && profiles.every(p =>
+                Object.hasOwn(svcMap, p.id) && svcMap[p.id]?.status === 'running'
+                && (!svcMap[p.id].profileId || svcMap[p.id].profileId === p.id));
+            }
             if (Object.values(svcMap).some((s) => s?.status === 'error')) {
               proxyHasError = true;
             }
@@ -4936,6 +4942,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         // 陈旧检测、dispatch 对账与「最近部署」语义（Bugbot「Idle clear stamps lastDeployAt」）。
         // 故仅当确有期望部署的 profile 时才戳；profiles 为空 = 清空，跳过。
         if (profiles.length > 0) {
+          if (confirmedCurrentPlan) confirmRetirementDeployment(entry, profiles);
           stateService.stampBranchTimestamp(entry.id, 'lastDeployAt');
           // 戳远端就绪时刻，供 finally 采样部署耗时（见 remoteRuntimeReadyAt 声明处）。
           if (remoteRuntimeReadyAt) {

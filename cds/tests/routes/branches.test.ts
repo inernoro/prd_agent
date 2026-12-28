@@ -1,3 +1,4 @@
+import { retirementDigest } from '../../src/services/branch-retirement.js';
 import { webhookCleanupRevision } from '../../src/services/webhook-branch-cleanup.js';
 import { ObservationExecutionError, OperationSlotsBusyError } from '../../src/services/isolated-shell-executor.js';
 import {unitBindMountInspector} from '../helpers/storage-bind-fixture.js';
@@ -9015,6 +9016,14 @@ describe('Branch Routes', () => {
       }
     });
 
+    function retainStoppedExtra(entry: NonNullable<ReturnType<typeof stateService.getBranch>>) {
+      entry.extraProfiles=[{id:'legacy',name:'Legacy',dockerImage:'node',command:'node server',workDir:'.',containerPort:3001}];
+      entry.retiredExtraCount=1;
+      entry.retiredExtraDigest=retirementDigest(['legacy']);
+      entry.retirementNeedsDeploy=true;
+      entry.services.legacy={profileId:'legacy',containerName:'stopped-legacy',hostPort:10088,status:'stopped'};
+    }
+
     it('remote executor deploy completes the branch operation lease so later webhook deploys are not merged into a stale active op', async () => {
       await request(server, 'POST', '/api/build-profiles', {
         id: 'api',
@@ -9077,6 +9086,8 @@ describe('Branch Routes', () => {
       }) as typeof fetch;
 
       try {
+        const retained = stateService.getBranch('remote-lease')!;
+        retainStoppedExtra(retained);
         const first = await request(
           server,
           'POST',
@@ -9087,6 +9098,8 @@ describe('Branch Routes', () => {
         expect(first.status).toBe(200);
         expect(String(first.body)).toContain('event: deployment-run');
         const firstRunId = String(first.headers['x-cds-deployment-run-id']);
+        expect(retained.retirementNeedsDeploy).toBeUndefined();
+        expect(retained.services.legacy.status).toBe('stopped');
         expect(deploymentRunService.get(firstRunId)).toMatchObject({
           branchId: 'remote-lease',
           status: 'running',
@@ -9213,6 +9226,7 @@ describe('Branch Routes', () => {
       const id = `remote-terminal-${mode}`, now = new Date().toISOString(), controls: string[] = [];
       stateService.addBranch({ id, projectId: 'default', branch: `feature/${id}`, worktreePath: path.join(tmpDir, id), createdAt: now, status: 'idle', services: {} });
       const entry = stateService.getBranch(id)!, originalFlush = stateService.flush.bind(stateService);
+      retainStoppedExtra(entry);
       let payload: any, flushRejected = false;
       const flush = vi.spyOn(stateService, 'flush').mockImplementation(async () => {
         if (mode === 'post-complete-flush' && !flushRejected && entry.services.api?.containerName === 'remote-final-api') {
@@ -9242,6 +9256,7 @@ describe('Branch Routes', () => {
       try {
         const response = await request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha: 'a'.repeat(40), targetExecutorId: 'exec-terminal' });
         expect(response.status).toBe(200); expect(deploymentRunService.get(payload.deploymentRunId)?.status).toBe('failed');
+        if (mode !== 'post-complete-flush') expect(entry.retirementNeedsDeploy).toBe(true);
         if (mode === 'remote-error') {
           expect(entry.errorMessage).toBe('真实执行器git失败'); expect(String(response.body)).not.toContain('没有返回完整部署回执');
           expect(entry.remoteDeployment?.revoked).toBe(true); expect(controls).toEqual(['claim', 'revoke']);
@@ -9259,6 +9274,7 @@ describe('Branch Routes', () => {
             } } as any,
           } });
           expect(entry.services.api.hostPort).toBe(10002);
+          expect(entry.services.legacy.status).toBe('stopped');
         }
       } finally { flush.mockRestore(); remote.closeAllConnections(); await new Promise<void>(resolve => remote.close(() => resolve())); }
     });

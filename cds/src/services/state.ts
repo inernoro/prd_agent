@@ -4744,13 +4744,18 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       }
       if (input.retirementSnapshotId !== undefined || branch.archive || branch.retirementSnapshotDigest) {
         const snapshot = typeof input.retirementSnapshotId === 'string' && this.getConfigSnapshot(input.retirementSnapshotId);
+        // Moving retired declarations to the tail changes order, never their content.
+        // A later operation may use a fresh proof without unpinning the original backup.
+        const contents = (rows: BuildProfile[] = []) => storageProvisionDigest(
+          branch.retirementSnapshotDigest ? rows.map(p => storageProvisionDigest(p)).sort() : rows);
         if (!snapshot || snapshot.projectId !== branch.projectId || snapshot.trigger !== 'manual'
-          || storageProvisionDigest(snapshot.payload.branchConfigs?.[branch.id]?.extraProfiles || []) !== storageProvisionDigest(branch.extraProfiles || [])
-          || (branch.retirementSnapshotDigest && branch.retirementSnapshotDigest !== storageProvisionDigest(snapshot.id))) {
+          || contents(snapshot.payload.branchConfigs?.[branch.id]?.extraProfiles) !== contents(branch.extraProfiles)
+          || (branch.retirementSnapshotDigest && !this.getConfigSnapshots(branch.projectId)
+            .some(s => s.trigger === 'manual' && storageProvisionDigest(s.id) === branch.retirementSnapshotDigest))) {
           throw new Error('请提供包含本分支当前额外服务的项目手动快照');
         }
         const pins = this.retirementSnapshotDigests();
-        candidate.retirementSnapshotDigest = storageProvisionDigest(snapshot.id);
+        candidate.retirementSnapshotDigest ??= storageProvisionDigest(snapshot.id);
         pins.add(candidate.retirementSnapshotDigest);
         if (pins.size >= StateService.CONFIG_SNAPSHOT_LIMIT) throw new Error('请至少保留一个普通快照位置');
       }
