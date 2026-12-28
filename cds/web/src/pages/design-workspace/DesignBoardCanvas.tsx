@@ -1661,11 +1661,14 @@ export function DesignBoardCanvas({
       return true;
     };
 
-    const isInsideDialog = (target: EventTarget | null) =>
-      target instanceof Element && Boolean(target.closest('[role="dialog"]'));
+    const isInsideTheater = (target: EventTarget | null) => {
+      if (!theater) return false;
+      if (target instanceof Element && target.closest('[role="dialog"]')) return false;
+      return target instanceof Node && theater.contains(target);
+    };
 
     const onPresentWheel = (event: WheelEvent) => {
-      if (event.defaultPrevented || isInsideDialog(event.target)) return;
+      if (event.defaultPrevented || !isInsideTheater(event.target)) return;
       if (!(event.ctrlKey || event.metaKey)) return;
       event.preventDefault();
       if (isPresentSafariActive()) return;
@@ -1673,7 +1676,7 @@ export function DesignBoardCanvas({
     };
 
     const onPresentGestureStart = (rawEvent: Event) => {
-      if (rawEvent.defaultPrevented || isInsideDialog(rawEvent.target)) return;
+      if (rawEvent.defaultPrevented || !isInsideTheater(rawEvent.target)) return;
       const event = rawEvent as WebKitGestureEvent;
       event.preventDefault();
       presentSafariActive = true;
@@ -1682,7 +1685,7 @@ export function DesignBoardCanvas({
     };
 
     const onPresentGestureChange = (rawEvent: Event) => {
-      if (rawEvent.defaultPrevented || isInsideDialog(rawEvent.target)) return;
+      if (rawEvent.defaultPrevented || !isInsideTheater(rawEvent.target)) return;
       const event = rawEvent as WebKitGestureEvent;
       event.preventDefault();
       if (!presentSafariActive) return;
@@ -1695,7 +1698,7 @@ export function DesignBoardCanvas({
     };
 
     const onPresentGestureEnd = (rawEvent: Event) => {
-      if (rawEvent.defaultPrevented || isInsideDialog(rawEvent.target)) return;
+      if (rawEvent.defaultPrevented || !isInsideTheater(rawEvent.target)) return;
       rawEvent.preventDefault();
       resetPresentSafari();
     };
@@ -1704,20 +1707,12 @@ export function DesignBoardCanvas({
     theater?.addEventListener('gesturestart', onPresentGestureStart, { passive: false });
     theater?.addEventListener('gesturechange', onPresentGestureChange, { passive: false });
     theater?.addEventListener('gestureend', onPresentGestureEnd, { passive: false });
-    document.addEventListener('wheel', onPresentWheel, { passive: false });
-    document.addEventListener('gesturestart', onPresentGestureStart, { passive: false });
-    document.addEventListener('gesturechange', onPresentGestureChange, { passive: false });
-    document.addEventListener('gestureend', onPresentGestureEnd, { passive: false });
     window.addEventListener('blur', resetPresentSafari);
     return () => {
       theater?.removeEventListener('wheel', onPresentWheel);
       theater?.removeEventListener('gesturestart', onPresentGestureStart);
       theater?.removeEventListener('gesturechange', onPresentGestureChange);
       theater?.removeEventListener('gestureend', onPresentGestureEnd);
-      document.removeEventListener('wheel', onPresentWheel);
-      document.removeEventListener('gesturestart', onPresentGestureStart);
-      document.removeEventListener('gesturechange', onPresentGestureChange);
-      document.removeEventListener('gestureend', onPresentGestureEnd);
       window.removeEventListener('blur', resetPresentSafari);
     };
   }, [presentMode, hasPresentSelectedFrame]);
@@ -2748,14 +2743,15 @@ export function DesignBoardCanvas({
     const rootEl = boardRootRef.current;
     const isCanvasShellGuardActive = (target: EventTarget | null) => {
       if (isMobileBoardViewport() || gestureCtxRef.current.allArtifactsOpen) return false;
+      if (!rootEl || !(target instanceof Node) || !rootEl.contains(target)) return false;
       if (target instanceof Element && target.closest('[role="dialog"]')) return false;
       return true;
     };
 
     const onRootHorizontalOverscrollGuard = (event: WheelEvent) => {
       if (event.defaultPrevented || !isCanvasShellGuardActive(event.target)) return;
-      // Intercept Mac trackpad pinch / Cmd+Wheel anywhere on the canvas shell (topbar, dock, margin)
-      // so the browser never hijacks pinch into page-level zoom.
+      // Intercept Mac trackpad pinch / Cmd+Wheel anywhere inside the canvas shell (topbar, dock, margin)
+      // without hijacking surrounding CDS chrome or host pages in embed mode.
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault();
         if (isSafariPinchActive(performance.now())) return;
@@ -2783,24 +2779,15 @@ export function DesignBoardCanvas({
       event.preventDefault();
     };
 
-    const onDocumentPinchWheelGuard = (event: WheelEvent) => {
-      if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || !isCanvasShellGuardActive(event.target)) return;
-      event.preventDefault();
-      if (isSafariPinchActive(performance.now())) return;
-      stopCameraAnim();
-      userMovedCameraRef.current = true;
-      applyCanvasPinchWheel(event);
-    };
-
-    const onDocumentSafariGestureStart = (rawEvent: Event) => {
+    const onRootSafariGestureStart = (rawEvent: Event) => {
       if (rawEvent.defaultPrevented || !isCanvasShellGuardActive(rawEvent.target)) return;
       onSafariGestureStart(rawEvent);
     };
-    const onDocumentSafariGestureChange = (rawEvent: Event) => {
+    const onRootSafariGestureChange = (rawEvent: Event) => {
       if (rawEvent.defaultPrevented || !isCanvasShellGuardActive(rawEvent.target)) return;
       onSafariGestureChange(rawEvent);
     };
-    const onDocumentSafariGestureEnd = (rawEvent: Event) => {
+    const onRootSafariGestureEnd = (rawEvent: Event) => {
       if (rawEvent.defaultPrevented || !isCanvasShellGuardActive(rawEvent.target)) return;
       onSafariGestureEnd(rawEvent);
     };
@@ -2819,10 +2806,9 @@ export function DesignBoardCanvas({
     stage.addEventListener('gesturechange', onSafariGestureChange, { passive: false });
     stage.addEventListener('gestureend', onSafariGestureEnd, { passive: false });
     rootEl?.addEventListener('wheel', onRootHorizontalOverscrollGuard, { passive: false });
-    document.addEventListener('wheel', onDocumentPinchWheelGuard, { passive: false });
-    document.addEventListener('gesturestart', onDocumentSafariGestureStart, { passive: false });
-    document.addEventListener('gesturechange', onDocumentSafariGestureChange, { passive: false });
-    document.addEventListener('gestureend', onDocumentSafariGestureEnd, { passive: false });
+    rootEl?.addEventListener('gesturestart', onRootSafariGestureStart, { passive: false });
+    rootEl?.addEventListener('gesturechange', onRootSafariGestureChange, { passive: false });
+    rootEl?.addEventListener('gestureend', onRootSafariGestureEnd, { passive: false });
     return () => {
       stage.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
@@ -2838,10 +2824,9 @@ export function DesignBoardCanvas({
       stage.removeEventListener('gesturechange', onSafariGestureChange);
       stage.removeEventListener('gestureend', onSafariGestureEnd);
       rootEl?.removeEventListener('wheel', onRootHorizontalOverscrollGuard);
-      document.removeEventListener('wheel', onDocumentPinchWheelGuard);
-      document.removeEventListener('gesturestart', onDocumentSafariGestureStart);
-      document.removeEventListener('gesturechange', onDocumentSafariGestureChange);
-      document.removeEventListener('gestureend', onDocumentSafariGestureEnd);
+      rootEl?.removeEventListener('gesturestart', onRootSafariGestureStart);
+      rootEl?.removeEventListener('gesturechange', onRootSafariGestureChange);
+      rootEl?.removeEventListener('gestureend', onRootSafariGestureEnd);
       cancelCameraAnim();
       resetDragUi();
     };

@@ -295,12 +295,14 @@ describe('CDS Wave 4 dark-mode controls, topbar geometry, and 375px mobile guard
     expect(computeNextPresentZoom(MIN_PRESENT_ZOOM, 40, 0)).toBe(MIN_PRESENT_ZOOM);
     expect(computeNextPresentZoomByRatio(1, 1.35)).toBeCloseTo(1.35, 4);
 
-    // 2. Canvas & Present source-level wiring checks (rootEl/document pinch intercept, Safari dedupe, Present zoom reset pill)
+    // 2. Canvas & Present source-level wiring checks (shell-scoped rootEl/theater pinch intercept, Safari dedupe, Present zoom reset pill)
     const canvasSrc = await readFile(path.resolve('web/src/pages/design-workspace/DesignBoardCanvas.tsx'), 'utf-8');
     expect(canvasSrc).toContain('present-zoom-reset-btn');
     expect(canvasSrc).toContain('presentTheaterRef');
-    expect(canvasSrc).toContain('onDocumentPinchWheelGuard');
-    expect(canvasSrc).toContain('onDocumentSafariGestureChange');
+    expect(canvasSrc).toContain('onRootSafariGestureChange');
+    expect(canvasSrc).toContain('!rootEl.contains(target)');
+    expect(canvasSrc).toContain('theater.contains(target)');
+    expect(canvasSrc).not.toContain("document.addEventListener('wheel'");
     expect(canvasSrc).toContain('if (isSafariPinchActive(now) || (!isPinchOrMod && now < safariCooldownUntil)) return;');
     expect(canvasSrc).toContain('if (gestureCtxRef.current.presentMode)');
 
