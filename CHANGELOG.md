@@ -3,15 +3,16 @@
 > 版本说明由发布工具生成。普通变更按 Git 和 PR 查询，历史表格保留供追溯。
 > [关键决策与证据](doc/guide.platform.decision-practice.md)
 
-<!-- changelog-base: d0d85873248862e0e9c1af79de21c1996ce3b96e -->
+<!-- changelog-base: b1ea236d9f0a65b8ce79e712fe8695d7966414fe -->
 
 ## [未发布]
 
-<!-- changelog-archive: deb844298e10720f5a40db7df9c007526f1e7b4987a4b3687ce27e7fa4bfd89b -->
+<!-- changelog-archive: c7f97daf1246924678d65d2ef7be90a3a9df659091d986988e1f8386a6dd6e53 -->
 ### 2026-12-28
 
 | 类型 | 模块 | 描述 |
 |------|------|------|
+| perf | prd-api | 在 MongoDB 索引清单中登记请求日志巡检的部分索引，供管理员按库确认。保留全部日志和现有超时判定。 |
 | feat | cds | 运维的主控进程图增加缓冲区内存和周期备份外发数，便于对照内存、网络和部署排队时间。旧时间段缺测留空。 |
 | test | cds | 在离线浮窗冒烟中校验同源测速请求，按实际记录、空态和分页验收审查列表 |
 | fix | cds | 设计工作区使用统一下拉箭头和稿纸浮层定位，修复手机窄屏菜单越界 |
