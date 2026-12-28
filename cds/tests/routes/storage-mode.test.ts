@@ -16,7 +16,7 @@
  *   - POST /switch-to-json returns 409 when already on json
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -257,6 +257,24 @@ describe('Storage-mode router (P4 Part 18 D.3)', () => {
     it('returns 400 when URI is missing', async () => {
       const res = await request(server, 'POST', '/api/storage-mode/switch-to-mongo', {});
       expect(res.status).toBe(400);
+    });
+
+    it('串行切换存储，仅在成功切换时重绑或停止容量监测', async () => {
+      const changed = context.onStorageChanged = vi.fn();
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const connect = vi.spyOn(splitHandle, 'connect').mockImplementationOnce(() => gate);
+      const switchToMongo = () => request(server, 'POST', '/api/storage-mode/switch-to-mongo', { uri: 'mongodb://x:27017' });
+      const first = switchToMongo();
+      try {
+        await vi.waitFor(() => expect(connect).toHaveBeenCalled());
+        expect((await switchToMongo()).status).toBe(409);
+        expect(changed).not.toHaveBeenCalled();
+      } finally { release(); }
+      expect((await first).status).toBe(200);
+      expect(changed).toHaveBeenCalledWith(stateService.getBackingStore());
+      expect((await request(server, 'POST', '/api/storage-mode/switch-to-json')).status).toBe(200);
+      expect(changed).toHaveBeenLastCalledWith();
     });
 
     it('migrates legacy mongo mode to mongo-split using the current in-memory state', async () => {
