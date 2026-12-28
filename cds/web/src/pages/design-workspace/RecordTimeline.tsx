@@ -193,7 +193,7 @@ type Props = {
 
 export function RecordTimeline({ renderHeader, entry, version, requirement, onView, onAccept, onOriginal, onScreen, initialProof, onProofVersion }: Props) {
   const location = useLocation();
-  const wideMap = useMemo(() => typeof window === 'undefined' ? undefined : window.matchMedia?.('(min-width: 1021px) and (min-height: 661px)'), []);
+  const wideMap = useMemo(() => typeof window === 'undefined' ? undefined : window.matchMedia?.('(min-width: 63.8125rem) and (min-height: 41.3125rem)'), []);
   const [sidebar, setSidebar] = useState(wideMap?.matches ?? false);
   useLayoutEffect(() => {
     if (!wideMap) return;

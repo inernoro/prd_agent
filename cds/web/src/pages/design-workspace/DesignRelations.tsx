@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import type { DesignEntry, DesignIntake, DesignPeer } from '../../../../src/shared/design-workspace';
 import { usePlanningRead } from '../engineering-planning/planning-ui';
 import { designPath, latestDesign, type DesignCommand } from './design-ui';
@@ -33,7 +34,7 @@ function ParentPicker({ entry, busy, command, close }: {
   const current = entry.parentLink?.parentId ?? '';
   const [selection, select] = useState(current);
   const [failed, setFailed] = useState(false);
-  if (intake.loading) return <small role="status">正在读取项目稿件…</small>;
+  if (intake.loading) return <ContentLoading variant="inline" label="正在读取项目稿件" />;
   if (!intake.data || intake.data.projectId !== entry.projectId) return <div role="alert">未能读取项目稿件。
     <button type="button" className="ep-link" onClick={() => reload(retry + 1)}>重试</button></div>;
   // Don't offer a descendant as the new parent. The server checks again on write.
