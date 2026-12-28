@@ -263,6 +263,8 @@ export interface IndexPlan {
   checkedAt: string;
   catalogPath: string;
   catalogSha: string;
+  /** 绑定本次人工核对的目标与索引定义，不含凭据或每次变化的文档数。 */
+  revision: string;
   catalogError: string | null;
   totals: { declared: number; present: number; missing: number; ready: number; blocked: number };
   /** 只列没建好的（缺失 / 冲突 / 检查出错），已建好的只计数 */
@@ -385,6 +387,11 @@ function lastLines(text: string, n = 3): string {
 }
 
 export async function planBranchIndexes(deps: IndexCatalogDeps, branchId: string): Promise<IndexPlan> {
+  return (await inspectBranchIndexes(deps, branchId)).plan;
+}
+
+// 重新检查与真正建索引必须用同一份解析结果。连接只在服务端使用。
+async function inspectBranchIndexes(deps: IndexCatalogDeps, branchId: string) {
   const exec = deps.exec || runDockerExec;
   const now = deps.now || (() => new Date());
   const branch = deps.stateService.getBranch(branchId);
@@ -421,6 +428,11 @@ export async function planBranchIndexes(deps: IndexCatalogDeps, branchId: string
     serverVersion: parsed.serverVersion, checkedAt: now().toISOString(),
     catalogPath: INDEX_CATALOG_RELATIVE_PATH,
     catalogSha: createHash('sha256').update(source).digest('hex').slice(0, 12),
+    revision: createHash('sha256').update(JSON.stringify([
+      branch.projectId, branchId, branch.branch, connection.profileId,
+      connection.infraContainer, connection.port, connection.dbName, parsed.dbName, source,
+      parsed.items.map(({ id, collection, keys, options }) => [id, collection, keys, options]),
+    ])).digest('hex'),
     catalogError: parsed.catalogError, totals, items: pending,
     otherSteps: summarizeOtherSteps(parsed.otherSteps),
     headline: indexPlanHeadline(totals, parsed.catalogError),
@@ -430,7 +442,7 @@ export async function planBranchIndexes(deps: IndexCatalogDeps, branchId: string
     checkedAt: plan.checkedAt, missing: totals.missing, ready: totals.ready, blocked: totals.blocked,
     catalogSha: plan.catalogSha,
   });
-  return plan;
+  return { plan, connection };
 }
 
 export type IndexApplyItemStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
@@ -474,14 +486,21 @@ export class IndexApplyRejected extends Error {
  * 现在仍缺失、且没有被拦下」的那几条；其余照实记成跳过。执行在后台进行，返回任务供轮询。
  */
 export async function startIndexApply(
-  deps: IndexCatalogDeps, branchId: string, confirmedIds: string[], actor: string,
+  deps: IndexCatalogDeps, branchId: string, confirmedIds: string[], actor: string, expectedRevision: string,
 ): Promise<IndexApplyJob> {
   const exec = deps.exec || runDockerExec;
   const now = deps.now || (() => new Date());
   if (runningJobForBranch(branchId)) throw new IndexApplyRejected('这条分支已经有一次建索引在进行，等它结束再确认');
   if (!Array.isArray(confirmedIds) || confirmedIds.length === 0) throw new IndexApplyRejected('没有勾选要建的索引', 400);
 
-  const plan = await planBranchIndexes(deps, branchId);
+  if (typeof expectedRevision !== 'string' || !/^[0-9a-f]{64}$/.test(expectedRevision)) {
+    throw new IndexApplyRejected('请刷新页面，重新检查后勾选要建的索引。');
+  }
+  const { plan, connection } = await inspectBranchIndexes(deps, branchId);
+  if (plan.revision !== expectedRevision || plan.dbName !== connection.dbName ||
+    deps.stateService.getBranch(branchId)?.projectId !== plan.projectId) {
+    throw new IndexApplyRejected('目标库或索引清单已变更，请重新检查和确认。');
+  }
   if (plan.catalogError) throw new IndexApplyRejected(`索引清单没能完整读出来（${plan.catalogError}），先修清单`);
   const byId = new Map(plan.items.map((i) => [i.id, i]));
   const items: IndexApplyJob['items'] = [];
@@ -498,8 +517,8 @@ export async function startIndexApply(
   if (!items.some((i) => i.status === 'pending')) {
     throw new IndexApplyRejected(`勾选的索引都不能执行：${items.map((i) => `${i.id}（${i.reason}）`).join('；')}`);
   }
-  const { connection } = await (deps.resolveConnection ?? resolveBranchMongoConnection)(deps.stateService, branchId, exec);
-  if (!connection) throw new IndexApplyRejected('连不上这条分支的 MongoDB', 503);
+  // 同时提交的两次检查可能都从入口通过，登记任务前再次核对。
+  if (runningJobForBranch(branchId)) throw new IndexApplyRejected('该分支已有正在执行的建索引任务。');
 
   const job: IndexApplyJob = {
     id: `idx_${randomUUID().slice(0, 12)}`,
