@@ -36,7 +36,7 @@ namespace PrdAgent.Api.Controllers.Api;
 [Authorize]
 public class MarketplaceSkillsController : ControllerBase
 {
-    private const long MaxZipBytes = 20L * 1024 * 1024;
+    private const long MaxZipBytes = MarketplaceSkillArchive.MaxBytes;
     private const long MaxCoverBytes = 5L * 1024 * 1024;
     private const int SummaryMaxChars = 30;
     private const int DescriptionMaxChars = 200;
@@ -320,7 +320,7 @@ public class MarketplaceSkillsController : ControllerBase
         if (skill == null || string.IsNullOrEmpty(skill.ZipUrl))
             return NotFound(ApiResponse<object>.Fail("NOT_FOUND", "技能不存在或已下架"));
 
-        return await ProxyZipAsync(skill.ZipUrl, skill.OriginalFileName, ct);
+        return await ProxyZipAsync(skill, ct);
     }
 
     /// <summary>
@@ -342,35 +342,26 @@ public class MarketplaceSkillsController : ControllerBase
         if (skill == null || string.IsNullOrEmpty(skill.ZipUrl))
             return NotFound(ApiResponse<object>.Fail("NOT_FOUND", "关联技能已删除或下架"));
 
-        return await ProxyZipAsync(skill.ZipUrl, skill.OriginalFileName, ct);
+        return await ProxyZipAsync(skill, ct);
     }
 
-    private async Task<IActionResult> ProxyZipAsync(string sourceUrl, string? originalFileName, CancellationToken ct)
+    private async Task<IActionResult> ProxyZipAsync(MarketplaceSkill skill, CancellationToken ct)
     {
         try
         {
-            var http = _httpClientFactory.CreateClient();
-            http.Timeout = TimeSpan.FromSeconds(30);
-            var upstream = await http.GetAsync(sourceUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (!upstream.IsSuccessStatusCode)
-            {
-                _logger.LogWarning("[MarketplaceSkills] zip 代理失败 status={Status} url={Url}",
-                    upstream.StatusCode, sourceUrl);
-                return StatusCode(502, ApiResponse<object>.Fail("UPSTREAM_FETCH_FAILED",
-                    $"从存储下载 zip 失败 (HTTP {(int)upstream.StatusCode})"));
-            }
-            var stream = await upstream.Content.ReadAsStreamAsync(ct);
-            var fileName = string.IsNullOrWhiteSpace(originalFileName) ? "skill.zip" : originalFileName;
-            return File(stream, "application/zip", fileName, enableRangeProcessing: false);
+            var bytes = await MarketplaceSkillArchive.ReadAsync(skill, _assetStorage, _httpClientFactory, ct);
+            var fileName = string.IsNullOrWhiteSpace(skill.OriginalFileName) ? "skill.zip" : skill.OriginalFileName;
+            return File(bytes, "application/zip", fileName, enableRangeProcessing: false);
         }
-        catch (TaskCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             return new EmptyResult();
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "[MarketplaceSkills] zip 代理异常");
-            return StatusCode(502, ApiResponse<object>.Fail("UPSTREAM_FETCH_FAILED", "下载源 zip 时发生错误"));
+            _logger.LogWarning("[MarketplaceSkills] 技能包读取失败 skill={SkillId} reason={Reason} status={Status}",
+                skill.Id, ex.GetType().Name, (ex as HttpRequestException)?.StatusCode);
+            return StatusCode(502, ApiResponse<object>.Fail("UPSTREAM_FETCH_FAILED", "技能包下载失败，请稍后重试。"));
         }
     }
 

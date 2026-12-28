@@ -44,9 +44,9 @@ describe('resolveOutgoingTarget', () => {
     expect(r.blocked).toBeNull();
   });
 
-  it('只 @ 没写指令：拦下并说清缺什么，而不是发一句空话出去', () => {
+  it('明确发送只有 @ 的内容时，保留技能并允许省略指令', () => {
     const r = resolveOutgoingTarget({ ...base, input: '@视觉创作', active: { kind: 'general' } });
-    expect(r.blocked).toBe('mention-without-instruction');
+    expect(r).toMatchObject({ blocked: null, text: '', mentioned: true, target: { kind: 'toolbox', item: items[0] } });
   });
 
   it('通用体可用但用户没选：直接发给通用体——这正是「不必先挑」的兑现', () => {
@@ -70,14 +70,14 @@ describe('resolveOutgoingTarget', () => {
     expect(resolveOutgoingTarget({ ...params, active }).target).toEqual(active);
   });
 
-  it('支持 @ 快捷技能，名称有前缀重合时匹配最长名称，单独 @ 不会发送', () => {
+  it('支持 @ 快捷技能，名称有前缀重合时匹配最长名称，单独 @ 也能主动发送', () => {
     const agent = { key: 'review', label: '视觉创作评审' } as ReprocessAgent;
     const params = { ...base, active: { kind: 'document' as const }, kbAgents: [agent] };
     const r = resolveOutgoingTarget({ ...params, input: '@视觉创作评审 看看可读性' });
     expect(r.target).toEqual({ kind: 'kbAgent', agent });
     expect(r.text).toBe('看看可读性');
     expect(r.mentioned).toBe(true);
-    expect(resolveOutgoingTarget({ ...params, input: '@视觉创作评审' }).blocked).toBe('mention-without-instruction');
+    expect(resolveOutgoingTarget({ ...params, input: '@视觉创作评审' })).toMatchObject({ blocked: null, text: '', target: r.target });
   });
 
   it('通用体和文档问答都不可用且没选时才要求手动挑', () => {

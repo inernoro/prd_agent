@@ -45,7 +45,7 @@
 .micro-flight, .micro-anchor {
   position: fixed;
   pointer-events: none;
-  z-index: 1300;
+  z-index: 1304;
 }
 .micro-flight {
   left: 0;
@@ -57,7 +57,11 @@
   box-shadow: var(--paper-lift-2);
 }
 .micro-anchor {
-  border-radius: var(--radius-item);
+  /* Range 返回的是字框。留出笔画的上下沿，再在标记内部绘制落点。 */
+  box-sizing: content-box;
+  padding: 4px;
+  margin: -4px;
+  border-radius: var(--radius-tag);
   background: var(--semantic-success-soft);
   outline: 2px solid var(--semantic-success-text);
   outline-offset: -2px;
