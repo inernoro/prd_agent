@@ -229,8 +229,9 @@ export function judge(now: Reading | null, days: readonly (DayReading | null)[],
 /* ---------- 曲线：改了有没有用 ---------- */
 
 export interface CurvePoint { day: string; ok: number; slow: number }
+/** 整数百分比只计已达到的整点。先乘后除，避免 18/19 显示达标或恰好达标时被浮点误差截掉。 */
 export const okPercent = (p: { ok: number; slow: number }): number | null =>
-  p.ok + p.slow === 0 ? null : p.slow === 0 ? 100 : Math.min(99, Math.round(p.ok / (p.ok + p.slow) * 100));
+  p.ok + p.slow === 0 ? null : Math.floor(100 * p.ok / (p.ok + p.slow));
 
 /** 健康目标：不慢的接口至少占这么多。整体、每个系统、每类标准用同一个目标。 */
 export const HEALTH_GOAL = 95;
