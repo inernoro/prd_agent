@@ -1,3 +1,12 @@
+---
+paths:
+  - "cds/src/services/uptime-*.ts"
+  - "llmgw/serving/{ServingFaultTracker,GatewayHttpEndpoints}.cs"
+  - "prd-api/src/**/{BsonClassMapRegistration,ProcessFaultTracker}.cs"
+  - ".claude/skills/{stable-smoke,monitor-notifications}/SKILL.md"
+  - "scripts/tests/test_monitor_discovery_contract.py"
+---
+
 # 降级必须响铃（Degradation Must Alarm）
 
 **一句话**：后端崩了而前端优雅降级，是这个系统最难被验收发现的一类错误——凡是有降级兜底的链路，必须有一条不靠人去点的常设探针，走了降级就响铃。

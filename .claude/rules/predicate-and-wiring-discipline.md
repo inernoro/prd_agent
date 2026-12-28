@@ -1,3 +1,12 @@
+---
+paths:
+  - ".github/workflows/ci.yml"
+  - "cds/tests/**/*{wiring,guard}*.test.ts"
+  - "prd-api/tests/**/*{Wiring,Guard}Tests.cs"
+  - "prd-admin/src/**/*{Wiring,Guard}*.test.ts"
+  - "scripts/tests/test_*_contract.py"
+---
+
 # 判据与接线纪律（Predicate & Wiring Discipline）
 
 **一句话**：验证判定条件取到实际生效值、生产调用链连通、测试能识别回归。查询失败或证据缺失不能判为无差异。

@@ -9,3 +9,36 @@ export function serviceKeyValidity(key: Pick<ServiceKeyItem, 'enabled' | 'expire
   }
   return { value: 'active', label: '有效', color: 'var(--ok)', bg: 'var(--ok-bg)' };
 }
+
+export const SERVICE_KEY_CSV_HEADERS = [
+  'id',
+  'name',
+  'keyPrefix',
+  'clientCode',
+  'environment',
+  'sourceSystem',
+  'purpose',
+  'teamName',
+  'appCallerCodes',
+  'status',
+  'rotationState',
+  'lastUsedAt',
+  'expiresAt',
+  'createdByUsername',
+] as const;
+
+const CSV_FORMULA_TRIGGER_RE = /^[\u0000-\u0020]*[=+\-@|%]/;
+const CSV_MULTILINE_FORMULA_RE = /[\r\n][\u0000-\u0020]*[=+\-@|%]/;
+
+export function formatSafeCsvCell(val: unknown): string {
+  const raw = Array.isArray(val) ? val.join(';') : val == null ? '' : String(val);
+  const safe = CSV_FORMULA_TRIGGER_RE.test(raw) || CSV_MULTILINE_FORMULA_RE.test(raw) ? `'${raw}` : raw;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+export function buildServiceKeysCsv(rows: ReadonlyArray<Record<string, unknown>>): string {
+  return [
+    SERVICE_KEY_CSV_HEADERS.join(','),
+    ...rows.map((row) => SERVICE_KEY_CSV_HEADERS.map((h) => formatSafeCsvCell(row[h])).join(',')),
+  ].join('\n');
+}

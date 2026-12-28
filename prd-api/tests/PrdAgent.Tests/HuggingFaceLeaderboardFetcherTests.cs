@@ -73,26 +73,24 @@ public class HuggingFaceLeaderboardFetcherTests
     }
 
     [Theory]
-    [InlineData("date")]
-    [InlineData("missing_model")]
+    [InlineData("majority_missing_model")]
     [InlineData("duplicate_model")]
     [InlineData("partial")]
     [InlineData("truncated")]
     [InlineData("future")]
-    public async Task Agent_不完整或跨日期的数据不得成为新快照(string broken)
+    public async Task Agent_不完整或畸形的数据不得成为新快照(string broken)
     {
         var fixture = Fixture();
         var page = fixture["agent_task_outcome_explicit"]!;
         var rows = page["rows"]!.AsArray();
         switch (broken)
         {
-            case "date":
-                foreach (var row in rows) row!["row"]!["leaderboard_publish_date"] = "2026-11-14";
-                break;
             case "future":
                 foreach (var row in rows) row!["row"]!["leaderboard_publish_date"] = "2099-01-01";
                 break;
-            case "missing_model": rows[0]!["row"]!["model_name"] = "Unknown source model"; break;
+            case "majority_missing_model":
+                for (var i = 0; i < 3; i++) rows[i]!["row"]!["model_name"] = $"Unknown source model {i}";
+                break;
             case "duplicate_model": rows[0]!["row"]!["model_name"] = rows[1]!["row"]!["model_name"]!.GetValue<string>(); break;
             case "partial": page["partial"] = true; break;
             case "truncated": rows[0]!["truncated_cells"]!.AsArray().Add("score"); break;
@@ -101,8 +99,32 @@ public class HuggingFaceLeaderboardFetcherTests
         await Assert.ThrowsAnyAsync<InvalidOperationException>(() => new HuggingFaceLeaderboardFetcher(Client(fixture),
             e => { latest[e.AuditId] = e; return Task.CompletedTask; }).FetchAsync("agent", default));
         Assert.DoesNotContain(latest.Values, e => e.Outcome == "success");
-        if (broken == "missing_model")
+        if (broken == "majority_missing_model")
             Assert.Contains(latest.Values, e => e.Summary.Contains("missing_model_association"));
+    }
+
+    [Fact]
+    public async Task Agent_单子维度发布日期滞后或个别新模型缺分项时不拼接跨日旧数据且不锁死主榜()
+    {
+        var fixture = Fixture();
+        // 模拟 2026-12-22 线上真实情况：agent_bash_reliability 仍停在旧日期，其余分项与主榜同日；
+        // 且 agent_task_outcome_explicit 少一个新上榜模型。
+        foreach (var row in fixture["agent_bash_reliability"]!["rows"]!.AsArray())
+            row!["row"]!["leaderboard_publish_date"] = "2026-11-14";
+        var missingModelName = fixture["agent_task_outcome_explicit"]!["rows"]![0]!["row"]!["model_name"]!.GetValue<string>();
+        fixture["agent_task_outcome_explicit"]!["rows"]![0]!["row"]!["model_name"] = "Other experimental model";
+
+        var fetcher = new HuggingFaceLeaderboardFetcher(Client(fixture));
+        var result = await fetcher.FetchAsync("agent", default);
+
+        Assert.Equal(5, result.Entries.Count);
+        Assert.Equal(new DateTime(2026, 11, 15, 0, 0, 0, DateTimeKind.Utc), result.PublishedAt);
+        // 滞后的子维度整列留 null，绝不把旧日期数据拼进新快照
+        Assert.All(result.Entries, e => Assert.Null(e.BashReliability));
+        // 同日期的其余子维度照常写入；仅缺失单行的模型对应分项留 null
+        Assert.All(result.Entries, e => Assert.NotNull(e.PraiseVsComplaint));
+        Assert.Null(result.Entries.Single(e => e.Name == missingModelName).ConfirmedSuccess);
+        Assert.All(result.Entries.Where(e => e.Name != missingModelName), e => Assert.NotNull(e.ConfirmedSuccess));
     }
 
     [Theory]

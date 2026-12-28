@@ -139,16 +139,19 @@ public sealed class HuggingFaceLeaderboardFetcher(
             foreach (var signal in signals)
             {
                 var signalRows = await ReadRowsAsync(signal.Config, context, ct);
+                // 官方个别子维度（如 agent_bash_reliability）可能晚于主榜更新。
+                // 既不将跨日期旧分项拼进新快照冒充同日数据，也不因单列滞后把整张主榜锁死，该列留 null 即可。
                 if (PublishedAt(signalRows) != date)
-                    throw new ValidationException("官方榜单与分项发布日期不同，本次保留旧快照。",
-                        JsonSerializer.Serialize(new { kind = "publication_mismatch", aggregateDate = date, signalDate = PublishedAt(signalRows) }));
+                    continue;
                 var byName = signalRows.ToDictionary(r => Text(r, "model_name"), StringComparer.Ordinal);
+                var matchedCount = entries.Count(entry => byName.ContainsKey(entry.Name));
+                if (matchedCount * 2 < entries.Count)
+                    throw new ValidationException("官方榜单缺少模型分项，本次保留旧快照。",
+                        JsonSerializer.Serialize(new { kind = "missing_model_association", config = signal.Config, matchedCount, totalCount = entries.Count }));
                 foreach (var entry in entries)
                 {
-                    if (!byName.TryGetValue(entry.Name, out var signalRow))
-                        throw new ValidationException("官方榜单缺少模型分项，本次保留旧快照。",
-                            JsonSerializer.Serialize(new { kind = "missing_model_association", model = SafeError(entry.Name) }));
-                    signal.Set(entry, Metric(signalRow));
+                    if (byName.TryGetValue(entry.Name, out var signalRow))
+                        signal.Set(entry, Metric(signalRow));
                 }
             }
         }

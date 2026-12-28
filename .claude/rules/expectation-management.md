@@ -1,3 +1,10 @@
+---
+paths:
+  - "prd-admin/src/components/**/*{Progress,EmptyState}*.tsx"
+  - "cds/web/src/components/skeletons/*.tsx"
+  - "cds/web/src/components/deployment/{PhaseTree,ActiveDeployment}.tsx"
+---
+
 # 预期管理（Expectation Management）
 
 **一句话**：让用户能预期操作结果，知道工作进展、等待时间、状态变化和遇阻后的恢复方式。

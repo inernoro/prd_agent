@@ -5,6 +5,7 @@ import {
   ensureBoardSheets,
   resolveBoardFrameSrcDoc,
 } from '../shared/design-board.js';
+import { buildDesignSourceAnchor } from '../shared/design-fidelity.js';
 import type { DesignBoardService } from './design-board.js';
 import {
   buildFrameworkCodeTemplate,
@@ -440,7 +441,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
   },
   {
     name: 'cds_draft_pull_winner',
-    description: '拉取草稿中已拍板胜出（或指定代号）的画框 HTML 源码、说明便签、评审意见与 W3C DTCG 设计令牌，供正式出稿或开发落地。',
+    description: '拉取草稿中已拍板胜出（或指定代号）的画框 HTML 源码、冻结源锚点（sourceAnchor）、说明便签、评审意见与 W3C DTCG 设计令牌，供正式出稿或开发落地。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -450,6 +451,41 @@ export const DESIGN_BOARD_MCP_TOOLS = [
         handoff: { type: 'integer', minimum: 1, description: '正式需求中的选定快照序号' },
         frameCode: { type: 'string', description: '可选：指定画框代号；不填则默认拉取已拍板胜出画框或首张画框' },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_draft_fidelity_check',
+    description:
+      '【草稿到正式稿/实现保真对账】将候选页面 HTML 对照源草稿（冻结 handoff 快照或指定画框）运行四维保真对账（结构骨架、标题与关键按钮文案、配色主题、无横线边框密度，可选叠加视觉像素相似度），输出可直接写入 checks/fidelity.json 以通过 G-15 门禁的标准回执。凡未声明的高危偏离都会阻断；合理偏离须通过 deviations[] 明确写出改了什么与原因。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '源草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '源草稿编号别名' },
+        sheetId: { type: 'string', description: '可选：源草稿纸张 ID（未传 handoffRevision 时生效）' },
+        frameCode: { type: 'string', description: '可选：源画框代号（未传 handoffRevision 时生效，默认拍板画框）' },
+        handoffRevision: { type: 'integer', minimum: 1, description: '可选：拍板转正式需求时冻结的快照编号（推荐优先使用，防止后续改草稿导致基线漂移）' },
+        candidateHtml: { type: 'string', description: '待对账的正式稿原型或真实实现渲染页面 HTML 全文' },
+        prototypeDigest: { type: 'string', description: '可选：正式稿 dist/index.html 的 LF 规范化 SHA-256（写入 checks/fidelity.json 过 G-15 时必填）' },
+        visualSimilarity: { type: 'number', minimum: 0, maximum: 100, description: '可选：Playwright 实景截图与源草稿截图的像素相似度（0-100）' },
+        minScore: { type: 'number', minimum: 0, maximum: 100, description: '可选：自定义保真度及格阈值，默认 80' },
+        deviations: {
+          type: 'array',
+          description: '可选：显式声明的合理偏离列表（禁止填「整体微调」「全页重写」等敷衍理由）',
+          items: {
+            type: 'object',
+            properties: {
+              driftId: { type: 'string', description: '可选：对应的偏离项 ID，如 layout-columns / borders-added' },
+              dimension: { type: 'string', enum: ['layout', 'copy', 'palette', 'borders', 'visual'] },
+              what: { type: 'string', description: '具体改动内容（至少 4 字）' },
+              why: { type: 'string', description: '改动原因（至少 4 字）' },
+            },
+            required: ['dimension', 'what', 'why'],
+          },
+        },
+      },
+      required: ['candidateHtml'],
       additionalProperties: false,
     },
   },
@@ -1101,14 +1137,30 @@ async function executeBoardMcpTool(
       throw new Error(`草稿 ${board.id} 中未找到匹配画框`);
     }
     const linkedNote = (board.notes ?? []).find(n => n.linkedFrameId === target.id);
+    const resolvedHtml = resolveBoardFrameSrcDoc(target);
+    const sheetId = board.viewedSheetId ?? board.sheetId ?? board.activeSheetId ?? 'sheet-1';
+    const sourceAnchor = buildDesignSourceAnchor({
+      boardId: board.id,
+      sheetId,
+      frameId: target.id,
+      frameCode: target.code,
+      frameTitle: target.title,
+      boardRevision: board.revision ?? 1,
+      handoffRevision: 0,
+      capturedAt: board.updatedAt,
+      width: target.width,
+      height: target.height,
+      html: resolvedHtml,
+    });
     return JSON.stringify(
       {
         boardId: board.id,
         draftId: board.id,
         boardTitle: board.title,
-        sheetId: board.viewedSheetId ?? board.sheetId ?? board.activeSheetId ?? 'sheet-1',
+        sheetId,
         isWinner: board.winnerFrameId === target.id,
         promotedDesignKey: board.promotedDesignKey ?? null,
+        sourceAnchor,
         frame: {
           id: target.id,
           code: target.code,
@@ -1118,7 +1170,7 @@ async function executeBoardMcpTool(
           height: target.height,
           voteCount: target.votes?.length ?? 0,
           comments: target.comments ?? [],
-          html: resolveBoardFrameSrcDoc(target),
+          html: resolvedHtml,
         },
         note: linkedNote ?? null,
         tokens: buildW3cDesignTokensJson(board),
@@ -1126,6 +1178,12 @@ async function executeBoardMcpTool(
       null,
       2,
     );
+  }
+
+  if (toolName === 'cds_draft_fidelity_check') {
+    const { boardId: _b, draftId: _d, ...checkPayload } = args;
+    const checked = await boardService.checkBoardFidelity(projectId, actor, targetBoardId, checkPayload);
+    return JSON.stringify(checked, null, 2);
   }
 
   throw new Error(`不支持的草稿 MCP 工具：${rawToolName}`);

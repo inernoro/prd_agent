@@ -52,6 +52,11 @@ const STRIPPED_REQUEST_HEADERS = [
   'upgrade', 'forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto',
 ];
 
+export interface TerminalGatewayRejectionInfo {
+  statusCode: number;
+  errorCode: string;
+}
+
 export interface EgressRelayOptions {
   modelBaseUrl: string;
   modelGatewayCredential: string;
@@ -66,6 +71,8 @@ export interface EgressRelayOptions {
   /** 测试注入：默认使用上面的保留段判据。生产代码不传。 */
   isDeniedAddress?: (address: string) => boolean;
   maxRequestsPerMinute?: number;
+  /** 网关返回确定性任务租约/许可/短期凭据终态拒绝（401/403）时回调一次，便于执行器立即终止当前 run。 */
+  onTerminalGatewayRejection?: (info: TerminalGatewayRejectionInfo) => void;
 }
 
 export interface EgressRelay {
@@ -93,6 +100,45 @@ function parseTarget(value: string, allowPrivateTarget: boolean): URL {
   return parsed;
 }
 
+const MAX_TERMINAL_AUTH_BODY_BYTES = 16 * 1024;
+const TERMINAL_GATEWAY_AUTH_PREFIXES = [
+  'TASK_EXECUTION_LEASE_',
+  'TASK_PERMIT_',
+  'TASK_TRIGGER_',
+  'GATEWAY_RUNTIME_GRANT_',
+  'RUNTIME_GRANT_',
+  'GATEWAY_KEY_',
+  'SERVICE_KEY_',
+];
+const TERMINAL_GATEWAY_AUTH_EXACT = new Set([
+  'GATEWAY_INVOCATION_NOT_AUTHORIZED',
+]);
+
+function extractTerminalGatewayAuthCode(statusCode: number, body: Buffer): string | null {
+  if (statusCode !== 401 && statusCode !== 403) return null;
+  if (body.length === 0 || body.length > MAX_TERMINAL_AUTH_BODY_BYTES) return null;
+  try {
+    const parsed = JSON.parse(body.toString('utf8')) as Record<string, unknown>;
+    const nested = parsed.error && typeof parsed.error === 'object'
+      ? parsed.error as Record<string, unknown>
+      : null;
+    const rawCode = typeof nested?.code === 'string'
+      ? nested.code
+      : typeof parsed.errorCode === 'string'
+        ? parsed.errorCode
+        : typeof parsed.code === 'string'
+          ? parsed.code
+          : '';
+    const code = rawCode.trim().toUpperCase();
+    if (!code) return null;
+    if (TERMINAL_GATEWAY_AUTH_EXACT.has(code)) return code;
+    if (TERMINAL_GATEWAY_AUTH_PREFIXES.some((prefix) => code.startsWith(prefix))) return code;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function startEgressRelay(options: EgressRelayOptions): Promise<EgressRelay> {
   // 内部 HTTP 只对上层已经与服务固定配置逐字匹配过的 LLMGW 地址开放。普通任务地址仍走
   // validateTransferUrl 的 HTTPS 与 SSRF 约束，不能靠请求体自行打开私网出口。
@@ -102,6 +148,8 @@ export async function startEgressRelay(options: EgressRelayOptions): Promise<Egr
   const maxRequestsPerMinute = options.maxRequestsPerMinute ?? 240;
   const requestStarts: number[] = [];
   const expected = Buffer.from(`Bearer ${options.relayClientToken}`, 'utf8');
+  let latchedTerminalAuth: { statusCode: number; contentType: string; body: Buffer; errorCode: string } | null = null;
+  let notifiedTerminalAuth = false;
 
   const authorized = (value: unknown): boolean => {
     if (!options.relayClientToken || typeof value !== 'string') return false;
@@ -136,6 +184,18 @@ export async function startEgressRelay(options: EgressRelayOptions): Promise<Egr
     if (req.method !== 'POST' || !pathAllowed(req.url || '/')) {
       res.writeHead(403); res.end(); return;
     }
+    if (latchedTerminalAuth) {
+      // 当前任务的租约/许可/短期凭据已被网关确定性拒绝（不可通过同票据重试自愈）：
+      // 本机直接回放原拒绝响应并排空下游请求体，不再把 SDK 的 5~6 次自动重试重复打进网关日志。
+      req.resume();
+      res.writeHead(latchedTerminalAuth.statusCode, {
+        'Content-Type': latchedTerminalAuth.contentType,
+        'Content-Length': String(latchedTerminalAuth.body.length),
+        'X-Egress-Terminal-Shortcircuit': latchedTerminalAuth.errorCode,
+      });
+      res.end(latchedTerminalAuth.body);
+      return;
+    }
     dns.lookup(target.hostname, { all: true, verbatim: true }, (lookupError, addresses) => {
       if (lookupError || !addresses.length || (!options.allowPrivateTarget && addresses.some((entry) => isDenied(entry.address)))) {
         res.writeHead(502); res.end(); return;
@@ -167,9 +227,81 @@ export async function startEgressRelay(options: EgressRelayOptions): Promise<Egr
         if ((upstreamResponse.statusCode || 0) >= 300 && (upstreamResponse.statusCode || 0) < 400) {
           upstreamResponse.resume(); res.writeHead(502); res.end(); return;
         }
+        const statusCode = upstreamResponse.statusCode || 502;
         const responseHeaders = { ...upstreamResponse.headers };
         delete responseHeaders.location;
-        res.writeHead(upstreamResponse.statusCode || 502, responseHeaders);
+
+        if (statusCode === 401 || statusCode === 403) {
+          const chunks: Buffer[] = [];
+          let totalBytes = 0;
+          let overflowed = false;
+          const writeWithBackpressure = (buf: Buffer) => {
+            if (!res.write(buf)) {
+              upstreamResponse.pause();
+              res.once('drain', () => upstreamResponse.resume());
+            }
+          };
+          upstreamResponse.on('data', (chunk: Buffer | string) => {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            if (overflowed) {
+              writeWithBackpressure(buf);
+              return;
+            }
+            totalBytes += buf.length;
+            if (totalBytes <= MAX_TERMINAL_AUTH_BODY_BYTES) {
+              chunks.push(buf);
+              return;
+            }
+            // 超过 16 KiB 终态识别缓冲上限：立即切回原样流式透传（保留上游原始 Content-Length / Transfer-Encoding），
+            // 先刷出已缓存分片再转发当前及后续分片，绝不截断普通大体积 401/403 业务响应。
+            overflowed = true;
+            if (!res.headersSent) {
+              res.writeHead(statusCode, responseHeaders);
+            }
+            for (const buffered of chunks) {
+              res.write(buffered);
+            }
+            chunks.length = 0;
+            writeWithBackpressure(buf);
+          });
+          upstreamResponse.on('end', () => {
+            if (overflowed) {
+              res.end();
+              return;
+            }
+            const fullBody = Buffer.concat(chunks);
+            const terminalCode = extractTerminalGatewayAuthCode(statusCode, fullBody);
+            if (terminalCode && !latchedTerminalAuth) {
+              latchedTerminalAuth = {
+                statusCode,
+                contentType: typeof responseHeaders['content-type'] === 'string'
+                  ? responseHeaders['content-type']
+                  : 'application/json; charset=utf-8',
+                body: fullBody,
+                errorCode: terminalCode,
+              };
+              if (!notifiedTerminalAuth) {
+                notifiedTerminalAuth = true;
+                try {
+                  options.onTerminalGatewayRejection?.({ statusCode, errorCode: terminalCode });
+                } catch {
+                  // 回调异常不影响向客户端返回真实网关错误
+                }
+              }
+            }
+            if (!res.headersSent) {
+              delete responseHeaders['transfer-encoding'];
+              responseHeaders['content-length'] = String(fullBody.length);
+              res.writeHead(statusCode, responseHeaders);
+            }
+            res.end(fullBody);
+          });
+          upstreamResponse.on('aborted', () => res.destroy());
+          upstreamResponse.on('error', () => res.destroy());
+          return;
+        }
+
+        res.writeHead(statusCode, responseHeaders);
         upstreamResponse.pipe(res);
         // pipe 不会把上游响应体的中断传给下游：MAP 发完响应头后断流，下游要等 90 秒超时才知道。
         // 上游一断就立刻掐掉下游，让 OpenDesign 马上看到这一轮被打断，而不是白等。

@@ -1,3 +1,4 @@
+import { DesignRelations } from './design-workspace/DesignRelations';
 import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -1232,7 +1233,10 @@ export function DesignWorkspacePage() {
     if (demo || !effectiveBoardProject || !activeBoard || isIsolatedOfflineCapture()) return undefined;
     const targetProject = effectiveBoardProject;
     const activeKey = boardStateKey(targetProject, activeBoard.id);
-    const timer = window.setInterval(() => {
+    const pollOnce = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
       if (
         boardSaveTimersRef.current[activeKey] ||
         boardSaveInFlightRef.current[activeKey] ||
@@ -1261,8 +1265,16 @@ export function DesignWorkspacePage() {
           }
         })
         .catch(() => {});
-    }, 6000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(pollOnce, 6000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') pollOnce();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [demo, activeBoard?.id, activeBoard?.revision, activeBoard?.updatedAt, effectiveBoardProject]);
   useExperienceReady('design', `${params.get('project') ?? ''}:${draftId ?? (boardId || 'workspace')}`,
     Boolean(workspace || activeBoardReady) && !boardDeepLinkLoading && panels.ready, panels.failed);
@@ -1864,7 +1876,7 @@ export function DesignWorkspacePage() {
       return true;
     } catch (error) {
       setIssue(error instanceof Error ? error.message : '未能保存操作，请重试');
-      if (type === 'implementation.switch' || type === 'framework.adopt') refreshWorkspace();
+      if (type === 'implementation.switch' || type === 'framework.adopt' || type === 'design.parent') refreshWorkspace();
       return false;
     }
     finally { writing.current = false; setBusy(false); }
@@ -1907,9 +1919,9 @@ export function DesignWorkspacePage() {
     <span className="dw-select-shell dw-crumb-project-shell">
       <span className="dw-select-shell-display" aria-hidden="true">
         <span className="dw-select-shell-text">{activeProjectLabel}</span>
-        <ChevronDown size={13} className="dw-select-shell-arrow" />
+        <span className="dw-select-shell-arrow" />
       </span>
-      <select className="dw-crumb-project appearance-none dw-select-shell-native" aria-label="设计项目" value={authorized ? project : ''}
+      <select className="dw-crumb-project dw-select-shell-native" aria-label="设计项目" value={authorized ? project : ''}
         onChange={event => setParams(new URLSearchParams({ project: event.target.value }))}>
         {!authorized && <option value="" disabled>选择设计项目</option>}
         {options.map(option => <option key={option.id} value={option.id}>{option.aliasName || option.name}</option>)}
@@ -2025,14 +2037,14 @@ export function DesignWorkspacePage() {
     return { version: row.version, label: `V${row.version}${row.version === currentVersion ? ' · 最新' : ''}${implementation}` };
   }) : [];
   const activeVersionLabel = versionOptions.find(row => row.version === version?.version)?.label ?? (version ? `V${version.version}` : '');
-  const draftActions = entry && version && <div className="dw-tools dw-draft-actions">
+  const renderDraftActions = (reminder: ReactNode) => entry && version && <div className="dw-tools dw-draft-actions">
     <span className="dw-select-shell dw-version-select-shell" data-disabled={comparing || undefined}
       title={comparing ? '对比时请在画布选择左右版本' : undefined}>
       <span className="dw-select-shell-display" aria-hidden="true">
         <span className="dw-select-shell-text">{activeVersionLabel}</span>
-        <ChevronDown size={13} className="dw-select-shell-arrow" />
+        <span className="dw-select-shell-arrow" />
       </span>
-      <select className="dw-version-select appearance-none dw-select-shell-native" value={version.version} aria-label="稿件版本" disabled={comparing}
+      <select className="dw-version-select dw-select-shell-native" value={version.version} aria-label="稿件版本" disabled={comparing}
         title={comparing ? '对比时请在画布选择左右版本' : undefined}
         onChange={event => onChange({ version: event.target.value, screen: '', compareFrom: '', from: '', run: '', panel: '',
           ...deliveryQuery, ...(fullView === 'need' || fullView === 'notes' ? { full: fullView } : {}) })}>
@@ -2046,8 +2058,11 @@ export function DesignWorkspacePage() {
       <summary className="ep-button ep-icon-button" aria-label="更多稿件操作" title="稿件信息和更多操作" data-action="design-info"><MoreHorizontal /></summary>
       <div className="dw-info-body dw-info-panel" role="dialog" aria-label="稿件信息和操作">
         <header className="dw-row"><strong>{entry.id}</strong><small>V{version.version} · {designDate(version.createdAt)}</small></header>
+        {reminder}
         <dl>
           <dt>稿件</dt><dd>{version.title}</dd>
+          <DesignRelations key={entry.id + '/' + (entry.parentLink?.revision ?? 0)} entry={entry}
+            write={!!permissions?.write && !demo} busy={busy} command={command} />
           <dt>发布</dt><dd>{designPublisherLabel(version.publisher.label)}</dd>
           <dt>来源</dt><dd><code>{version.sourceCommit.slice(0, 12)}</code> · {designSourceNames[version.sourceVerification ?? 'declared']}</dd>
           <dt>{activeUpgrade ? '实施' : '基线'}</dt><dd>{activeUpgrade ? `正在实施 V${activeUpgrade.targetVersion}`
@@ -2093,13 +2108,13 @@ export function DesignWorkspacePage() {
     </details>
   </div>;
   const timeline = tab === 'log' && logView === 'timeline';
-  const draftHeader = entry && version && <header className="dw-head dw-head--draft dw-head--v18">
+  const renderDraftHeader = (reminder: ReactNode) => entry && version && <header className="dw-head dw-head--draft dw-head--v18">
     <div className="dw-draft-bar">
       <div className="dw-draft-heading">
         <h1 title={version.title}>{version.title}</h1>
         <span className="dw-status" data-state={draftState}>{statusText}</span>
       </div>
-      {draftActions}
+      {renderDraftActions(reminder)}
     </div>
     <div className="dw-draft-tabbar">
       {summaryTabLinks}
@@ -2134,7 +2149,7 @@ export function DesignWorkspacePage() {
   const isEntryReminderDismissed = Boolean(
     entry && dismissedStatusMap[entry.id] === designStatusReminderSignature(entry),
   );
-  const quickStatusStrip = (() => {
+  const quickStatus = (() => {
     if (!draftVisible || !entry || !version || isEntryReminderDismissed) return null;
     const ctl = entry.control;
     const waitingMine = Boolean(
@@ -2291,7 +2306,11 @@ export function DesignWorkspacePage() {
             type="button"
             className="ep-button ep-button--primary"
             data-testid="quick-status-jump-accept-btn"
-            onClick={() => onChange({ ...deliveryQuery, tab: 'accept', version: String(failingVersion) })}
+            onClick={event => {
+              const menu = event.currentTarget.closest<HTMLDetailsElement>('details[data-design-panel="design-info"]');
+              if (menu) menu.open = false;
+              onChange({ ...deliveryQuery, tab: 'accept', version: String(failingVersion), panel: '' });
+            }}
           >
             查看未通过验收项
           </button>,
@@ -2326,7 +2345,7 @@ export function DesignWorkspacePage() {
       return null;
     }
 
-    return (
+    const strip = (
       <section
         className="dw-quick-status-strip"
         data-tone={tone}
@@ -2355,7 +2374,11 @@ export function DesignWorkspacePage() {
         </div>
       </section>
     );
+    // 记录页已在页头和验收标签展示失败状态。只收起重复提醒，接手和评审操作仍然常驻。
+    return { strip, inMenu: timeline && tone === 'warn' };
   })();
+  const draftHeader = renderDraftHeader(quickStatus?.inMenu ? quickStatus.strip : null);
+  const quickStatusStrip = quickStatus?.inMenu ? null : quickStatus?.strip;
   const messages = <>
     {issue && <div className="dw-message ep-error" role="alert">{issue}</div>}
     {notice && <p className="dw-message" role="status">{notice}</p>}
@@ -2455,8 +2478,12 @@ export function DesignWorkspacePage() {
           panel=""
           onSelectBoard={() => {}}
           onOpenPanel={() => {}}
-          onTogglePresent={(nextPresent, frameCode) =>
-            onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '' })
+          onTogglePresent={(nextPresent, frameCode, nextSheetId) =>
+            onChange({
+              mode: nextPresent ? 'present' : '',
+              frame: frameCode ?? '',
+              ...(nextSheetId ? { sheet: nextSheetId } : {}),
+            })
           }
           onOpenDesign={designId => selectEntry(designId)}
           onUpdateBoard={next => {
@@ -2499,8 +2526,13 @@ export function DesignWorkspacePage() {
           panel={boardPanel}
           onSelectBoard={nextId => onChange({ board: nextId, draft: '', sheet: '', frame: '', mode: '', panel: '' })}
           onOpenPanel={nextPanel => onChange({ panel: nextPanel }, true)}
-          onTogglePresent={(nextPresent, frameCode) =>
-            onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
+          onTogglePresent={(nextPresent, frameCode, nextSheetId) =>
+            onChange({
+              mode: nextPresent ? 'present' : '',
+              frame: frameCode ?? '',
+              panel: '',
+              ...(nextSheetId ? { sheet: nextSheetId } : {}),
+            })
           }
           onBackToLibrary={backFromBoard}
           onOpenDesign={designId => selectEntry(designId)}
@@ -2522,6 +2554,28 @@ export function DesignWorkspacePage() {
       );
     }
 
+    const linkedDesignIds = new Set<string>([
+      ...(activeBoard.referencedByDesignIds ?? []),
+      ...(activeBoard.referencedByDesignId ? [activeBoard.referencedByDesignId] : []),
+    ]);
+    const linkedDesigns = (workspace?.designs ?? [])
+      .filter(d => linkedDesignIds.has(d.id))
+      .map(d => {
+        const latest = latestDesign(d);
+        return {
+          id: d.id,
+          title: latest.title || d.designKey || d.id,
+          status: statusNames[designStatus(d)] ?? designStatus(d),
+          version: latest.version,
+        };
+      });
+    const matchedReq = activeBoard.promotedDesignKey
+      ? workspace?.requirements?.find(r => r.designKey === activeBoard.promotedDesignKey)
+      : undefined;
+    const linkedRequirement = matchedReq
+      ? { designKey: matchedReq.designKey, title: matchedReq.title || matchedReq.designKey }
+      : undefined;
+
     const studioNode = (
       <main
         className="cds-main db-studio-shell"
@@ -2537,6 +2591,8 @@ export function DesignWorkspacePage() {
           activeBoard={activeBoard}
           frameworks={workspace?.frameworks}
           teams={workspace?.libraryOrganization?.teams}
+          linkedDesigns={linkedDesigns}
+          linkedRequirement={linkedRequirement}
           initialFrameCode={params.get('frame') ?? undefined}
           initialNoteId={params.get('note') ?? undefined}
           initialMinimapOpen={params.get('minimap') === '1'}
@@ -2557,8 +2613,13 @@ export function DesignWorkspacePage() {
           panel={boardPanel}
           onSelectBoard={nextId => onChange({ board: nextId, draft: '', sheet: '', frame: '', note: '', minimap: '', mode: '', panel: '' })}
           onOpenPanel={nextPanel => onChange({ panel: nextPanel, ...(nextPanel ? {} : { note: '' }) }, true)}
-          onTogglePresent={(nextPresent, frameCode) =>
-            onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
+          onTogglePresent={(nextPresent, frameCode, nextSheetId) =>
+            onChange({
+              mode: nextPresent ? 'present' : '',
+              frame: frameCode ?? '',
+              panel: '',
+              ...(nextSheetId ? { sheet: nextSheetId } : {}),
+            })
           }
           onBackToLibrary={backFromBoard}
           onOpenDesign={designId => selectEntry(designId)}

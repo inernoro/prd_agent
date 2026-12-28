@@ -103,7 +103,7 @@ export type Site = {
 };
 
 export type BrowserAccounts = { id?: string; sessions: Map<string, string>; preferences: Map<string, string> };
-type Identity = { user: CdsUser; session: CdsSession };
+type Identity = { user: CdsUser; session: CdsSession; renewed?: boolean };
 
 export function isCommonSite(issuer: URL, site: URL): boolean {
   const domain = getDomain(issuer.hostname, { allowPrivateDomains: true });
@@ -366,9 +366,13 @@ export class HostedSso {
     }
   }
 
-  async authorized(site: Site, token: string | null): Promise<Identity | null> {
+  async authorized(site: Site, token: string | null, options?: { renew?: boolean }): Promise<Identity | null> {
     const identity = await this.auth.validateSession(token, { renew: false });
-    return this.authorizedIdentity(site, identity);
+    const verified = this.authorizedIdentity(site, identity);
+    if (!verified || options?.renew !== true) return verified ? { ...verified, renewed: false } : null;
+    const renewed = await this.auth.validateSession(token, { renew: true });
+    const rechecked = this.authorizedIdentity(site, renewed);
+    return rechecked && renewed ? { ...rechecked, renewed: renewed.renewed } : null;
   }
 
   private authorizedIdentity(site: Site, identity: Identity | null): Identity | null {
@@ -465,8 +469,19 @@ export class HostedSso {
       const idFor = (value: string) => `Browser:${createHash('sha256').update(value).digest('hex')}`;
       const existing = token && await this.persistence.findOne({ _id: idFor(token), expiresAt: { $gt: new Date() } });
       if (existing && existing.browser) {
-        return { accounts: { id: existing._id, sessions: new Map(Object.entries(existing.browser.sessions)),
-          preferences: new Map(Object.entries(existing.browser.preferences)) } };
+        let newCookie: string | undefined;
+        if (!existing.expiresAt || existing.expiresAt.getTime() - Date.now() < BROWSER_TTL / 2) {
+          await this.persistence.updateOne({ _id: existing._id }, { $set: { expiresAt: new Date(Date.now() + BROWSER_TTL) } });
+          newCookie = authCookie(BROWSER_COOKIE, token, BROWSER_TTL / 1000);
+        }
+        return {
+          accounts: {
+            id: existing._id,
+            sessions: new Map(Object.entries(existing.browser.sessions)),
+            preferences: new Map(Object.entries(existing.browser.preferences)),
+          },
+          ...(newCookie ? { newCookie } : {}),
+        };
       }
       const next = randomBytes(32).toString('base64url');
       const id = idFor(next);

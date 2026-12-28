@@ -273,6 +273,58 @@ export async function installOperationsFixtures(page, { quickstart = false } = {
           authSchemes: [],
         };
       else if (api === "/healthz") data = { status: "ok" };
+      else if (api.startsWith("/overview/console"))
+        data = {
+          range: "24h",
+          tenantName: "验收租户",
+          from: "2026-11-11T00:00:00Z",
+          to: "2026-11-12T00:00:00Z",
+          axisLabels: ["00:00", "06:00", "12:00", "18:00", "现在"],
+          canReadRecentRequests: true,
+          kpis: [
+            { key: "req", label: "请求量", value: "128", delta: "较上一周期 +4%", series: [60, 68] },
+            { key: "succ", label: "成功率", value: "99.2", unit: "%", delta: "1 次失败", series: [99, 99.2] },
+            { key: "p95", label: "P95 耗时", value: "620 ms", delta: "平稳", series: [640, 620] },
+            { key: "ids", label: "活跃调用身份", value: "3", delta: "1 个团队", series: [3, 3] },
+            { key: "tok", label: "Token", value: "42.0k", delta: "输入 + 输出", series: [20000, 22000] },
+            { key: "cost", label: "估算费用", value: "$0.18", delta: "100% 调用可计价", series: [0.08, 0.1] },
+          ],
+          traffic: [
+            { label: "00:00", ok: 60, err: 0 },
+            { label: "12:00", ok: 67, err: 1 },
+          ],
+          todos: [],
+          recent: [
+            {
+              id: "compat-log",
+              requestId: "compat-request",
+              startedAt: "2026-11-12T00:00:00Z",
+              time: "00:00",
+              caller: "compat.test::chat",
+              model: "compat-model",
+              ok: false,
+              result: "502 调用失败",
+              ms: "1.00 s",
+              cost: "—",
+            },
+          ],
+          distribution: {
+            caller: [{ name: "compat.test::chat", pct: 100 }],
+            model: [{ name: "compat-model", pct: 100 }],
+            identity: [],
+            key: [{ name: "gwk_fixture", pct: 100 }],
+          },
+          trust: { priced: 127, unpriced: 0, unreconciled: 128 },
+          health: {
+            statusText: "网关运行正常",
+            ok: true,
+            latencyMs: 2,
+            version: "fixture",
+            upstreams: [{ id: "compat-provider", name: "验收供应方", ok: true }],
+          },
+        };
+      else if (api.startsWith("/key-loop/"))
+        data = { revealFingerprint: true, items: [] };
       else if (api === "/platforms")
         data = {
           items: [

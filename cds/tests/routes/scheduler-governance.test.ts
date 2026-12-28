@@ -8,6 +8,7 @@ import { HttpSnapshotFetcher } from '../../src/scheduler/dispatcher.js';
 import { StateService } from '../../src/services/state.js';
 import { WorktreeService } from '../../src/services/worktree.js';
 import { ContainerService } from '../../src/services/container.js';
+import { deploymentPhaseBudget, setDeploymentPhaseMemoryProvider } from '../../src/services/deployment-phase-budget.js';
 import { SchedulerService } from '../../src/services/scheduler.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import { createBranchRouter } from '../../src/routes/branches.js';
@@ -80,6 +81,63 @@ describe('真实HTTP固定授权与期限', () => {
     expect(health.scheduler).toMatchObject({wired:true,hotCount:full.hot.length,
       enabled:full.enabled,maxHotBranches:full.config.maxHotBranches,idleTTLSeconds:full.config.idleTTLSeconds});
     expect(await scheduler.readPreviewActivityStatus()).toEqual(full.previewActivity);
+  });
+
+  it('低于 85% 也可能等启动内存，健康告警与排队、降温观测一致，恢复后不再误报', async () => {
+    const memory = { scope: 'host' as const, totalMB: 96_556, limitMB: 82_072, usedMB: 80_983 };
+    scheduler.setMemoryCapacityProvider(async () => memory, limit => deploymentPhaseBudget.hasStartupMemoryPressure(limit));
+    const samples: unknown[] = [];
+    scheduler.setCoolingReporter(row => samples.push(row));
+    const now = Date.now();
+    const resident = (id: string, lastAccessedAt?: string) => state.addBranch({
+      id, branch: id, projectId: 'default', status: 'running', createdAt: new Date(now).toISOString(),
+      worktreePath: root, services: {}, lastAccessedAt,
+    });
+    resident('recent', new Date(now - 5_000).toISOString());
+    resident('unobserved');
+    resident('main', new Date(now - 3_000_000).toISOString());
+    setDeploymentPhaseMemoryProvider(() => memory.limitMB - memory.usedMB);
+    const abort = new AbortController();
+    const pending = deploymentPhaseBudget.acquire('start', { branchId: 'waiting' }, { memoryMB: 512, signal: abort.signal });
+    const read = () => fetch(base + '/cds-system/perf-health').then(r => r.json());
+    try {
+      await scheduler.tick();
+      await scheduler.tick();
+      const health = await read();
+      expect(health.deploymentPhases.start.queued[0].memory).toMatchObject({ availableMB: 1089, requiredMB: 1536, deficitMB: 447 });
+      const warning = health.warnings.find((w: { code:string }) => w.code === 'startup-memory');
+      expect(warning.message).toContain('还差 447 MB');
+      expect(warning.message).toContain('没有符合条件');
+      expect(warning.message).not.toContain('unobserved');
+      expect(health.scheduler.lastCooling).toMatchObject({ outcome: 'no-candidate', trigger: 'startup',
+        candidates: { eligible: 0, recent: 1, unobserved: 1, protected: 1 } });
+      expect(samples).toHaveLength(1);
+      memory.usedMB = 70_000;
+      deploymentPhaseBudget.pump();
+      (await pending)();
+      await scheduler.tick();
+      expect(samples).toHaveLength(2);
+      const current = await read();
+      expect(current.warnings.some((w: { code:string }) => w.code === 'startup-memory')).toBe(false);
+      expect(current.scheduler.lastCooling.outcome).toBe('clear');
+      memory.usedMB = 80_983;
+      scheduler.setPreviewActivitySource(async () => { throw new Error('offline'); }, () => false);
+      const blocked = deploymentPhaseBudget.acquire('start', { branchId: 'other' }, { memoryMB: 512, signal: abort.signal });
+      try {
+        await scheduler.tick();
+        const unknown = await read();
+        expect(unknown.warnings.some((w: { code:string }) => w.code === 'scheduler-activity-unavailable')).toBe(true);
+        expect(unknown.scheduler.previewActivity.status).toBe('unknown');
+        expect(samples).toHaveLength(2);
+      } finally {
+        abort.abort();
+        (await blocked.catch(() => undefined))?.();
+      }
+    } finally {
+      abort.abort();
+      (await pending.catch(() => undefined))?.();
+      setDeploymentPhaseMemoryProvider(null);
+    }
   });
 
   it('容量读取阻塞时，两种面板及时返回未知，晚到的旧读数不能盖掉新结果', async () => {

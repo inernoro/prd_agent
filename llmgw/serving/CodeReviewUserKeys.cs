@@ -210,19 +210,42 @@ public static class CodeReviewUserKeys
 }
 
 // The binding lives only in the current HTTP request. No singleton credentials, global env changes, or fallback.
-public sealed class CodeReviewUserKeyResolver(PrdAgent.Infrastructure.LlmGateway.ModelResolver inner, IHttpContextAccessor accessor) : IModelResolver
+public sealed class CodeReviewUserKeyResolver : IModelResolver
 {
-    private ModelResolutionResult? Bound => accessor.HttpContext?.Items[CodeReviewUserKeys.ResolutionItem] as ModelResolutionResult;
+    private readonly IModelResolver _inner;
+    private readonly IHttpContextAccessor _accessor;
+
+    public CodeReviewUserKeyResolver(PrdAgent.Infrastructure.LlmGateway.ModelResolver inner, IHttpContextAccessor accessor)
+        : this((IModelResolver)inner, accessor) { }
+
+    private CodeReviewUserKeyResolver(IModelResolver inner, IHttpContextAccessor accessor)
+    {
+        _inner = inner;
+        _accessor = accessor;
+    }
+
+    public static CodeReviewUserKeyResolver WrapForTest(IModelResolver inner, IHttpContextAccessor accessor)
+        => new(inner, accessor);
+
+    private ModelResolutionResult? Bound => _accessor.HttpContext?.Items[CodeReviewUserKeys.ResolutionItem] as ModelResolutionResult;
     public Task<ModelResolutionResult> ResolveAsync(string caller, string type, string? expected = null, string? platform = null, string? model = null, CancellationToken ct = default)
         => Bound is { } bound ? Task.FromResult(caller == CodeReviewUserKeys.Caller && platform == bound.ActualPlatformId && model == bound.ActualModel
-            ? bound : ModelResolutionResult.NotFound(expected, "用户 Key 路由不匹配", GatewayRouteFailure.OfferingUnresolvable)) : inner.ResolveAsync(caller, type, expected, platform, model, ct);
+            ? bound : ModelResolutionResult.NotFound(expected, "用户 Key 路由不匹配", GatewayRouteFailure.OfferingUnresolvable)) : _inner.ResolveAsync(caller, type, expected, platform, model, ct);
     public Task<ModelResolutionResult> ResolveMetadataAsync(string caller, string type, string? expected = null, string? platform = null, string? model = null, CancellationToken ct = default)
-        => Bound is not null ? ResolveAsync(caller, type, expected, platform, model, ct) : inner.ResolveMetadataAsync(caller, type, expected, platform, model, ct);
+        => Bound is not null ? ResolveAsync(caller, type, expected, platform, model, ct) : _inner.ResolveMetadataAsync(caller, type, expected, platform, model, ct);
     public Task<ModelResolutionResult> ResolveOfferingAsync(string caller, string type, string offering, CancellationToken ct = default)
-        => Bound is not null ? Task.FromResult(ModelResolutionResult.NotFound(offering, "用户 Key 不支持模型池回退", GatewayRouteFailure.OfferingUnresolvable)) : inner.ResolveOfferingAsync(caller, type, offering, ct);
+        => Bound is not null ? Task.FromResult(ModelResolutionResult.NotFound(offering, "用户 Key 不支持模型池回退", GatewayRouteFailure.OfferingUnresolvable)) : _inner.ResolveOfferingAsync(caller, type, offering, ct);
     public Task<List<AvailableModelPool>> GetAvailablePoolsAsync(string caller, string type, CancellationToken ct = default)
-        => Bound is not null ? Task.FromResult(new List<AvailableModelPool>()) : inner.GetAvailablePoolsAsync(caller, type, ct);
-    public Task RecordSuccessAsync(ModelResolutionResult r, CancellationToken ct = default) => Bound is not null ? Task.CompletedTask : inner.RecordSuccessAsync(r, ct);
-    public Task RecordFailureAsync(ModelResolutionResult r, CancellationToken ct = default) => Bound is not null ? Task.CompletedTask : inner.RecordFailureAsync(r, ct);
-    public Task RecordUnavailableAsync(ModelResolutionResult r, CancellationToken ct = default) => Bound is not null ? Task.CompletedTask : inner.RecordUnavailableAsync(r, ct);
+        => Bound is not null ? Task.FromResult(new List<AvailableModelPool>()) : _inner.GetAvailablePoolsAsync(caller, type, ct);
+    public Task RecordSuccessAsync(ModelResolutionResult r, CancellationToken ct = default) => Bound is not null ? Task.CompletedTask : _inner.RecordSuccessAsync(r, ct);
+    public Task RecordFailureAsync(ModelResolutionResult r, CancellationToken ct = default) => Bound is not null ? Task.CompletedTask : _inner.RecordFailureAsync(r, ct);
+    public Task RecordUnavailableAsync(ModelResolutionResult r, CancellationToken ct = default) => Bound is not null ? Task.CompletedTask : _inner.RecordUnavailableAsync(r, ct);
+    public Task<DateTime?> MarkPocketExhaustedAsync(string tenantId, string pocketGroupId, int slot, string errorCode, string reason, CancellationToken ct = default, string? expectedKeyFingerprint = null, string? expectedKeyVersion = null)
+        => Bound is not null ? Task.FromResult<DateTime?>(null) : _inner.MarkPocketExhaustedAsync(tenantId, pocketGroupId, slot, errorCode, reason, ct, expectedKeyFingerprint, expectedKeyVersion);
+    public Task<bool> MarkPocketRecoveredAsync(string tenantId, string pocketGroupId, int slot, CancellationToken ct = default, string? expectedKeyFingerprint = null, string? expectedKeyVersion = null)
+        => Bound is not null ? Task.FromResult(false) : _inner.MarkPocketRecoveredAsync(tenantId, pocketGroupId, slot, ct, expectedKeyFingerprint, expectedKeyVersion);
+    public Task BindAsyncTaskPocketAsync(string tenantId, string providerTaskId, string? offeringId, string pocketGroupId, int pocketSlot, string? pocketKeyFingerprint, CancellationToken ct = default, string? pocketKeyIdentityHash = null)
+        => Bound is not null ? Task.CompletedTask : _inner.BindAsyncTaskPocketAsync(tenantId, providerTaskId, offeringId, pocketGroupId, pocketSlot, pocketKeyFingerprint, ct, pocketKeyIdentityHash);
+    public Task RecordOfferingLatencyAsync(string? offeringId, long durationMs, CancellationToken ct = default)
+        => Bound is not null ? Task.CompletedTask : _inner.RecordOfferingLatencyAsync(offeringId, durationMs, ct);
 }

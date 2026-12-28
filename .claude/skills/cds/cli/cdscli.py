@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.36"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.40"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1667,7 +1667,7 @@ def cmd_branch_status(args: argparse.Namespace) -> None:
 
 
 _OPERATOR_BASE = "/api/cds-system/operator"
-_DB_OPS = ("database.sql", "database.mongo")
+_DB_OPS = ("database.sql", "database.mongo", "database.sqlserver-preview")
 _REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _OP_ID = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)+")
 # 旧站的 error、args、result 可能包含 SQL、凭据和原始输出。只解释已知的结构化状态。
@@ -1688,6 +1688,12 @@ _OPERATOR_REASONS = {
     "unknown_operation": "请用 operator capabilities 核对当前站点支持的操作。",
     "operator_queue_full": "审批队列已满，请等待队列释放。",
     "database_engine_unsupported": "当前站点不支持该数据库操作。SQL Server 建库需要支持此能力的控制面。",
+    "sqlserver_preview_invalid": "只提交结构化预览库参数，核对库名、登录名、归属属性和 dbo 表名，勿提交凭据或 SQL。",
+    "sqlserver_preview_config": "核对 CdsPreview 分支配置、提交镜像、迁移开关、业务配置和 Redis 资源。",
+    "sqlserver_preview_local_only": "预览库初始化和迁移仅支持主控本机。请核对分支所在的执行器。",
+    "sqlserver_preview_shared": "请先隔离共用业务配置或目标库的其他分支，包括停机分支。",
+    "sqlserver_preview_conflict": "核实目标为空且独占，检查已有账号和归属。请勿覆盖账号或清库。",
+    "sqlserver_preview_unknown": "初始化结果未知，请核实数据库、账号和授权记录，不得自动重试。",
     "sqlserver_create_only": "SQL Server 仅允许单条 CREATE DATABASE 和合法的非系统库名，请修正申请内容。",
     "sqlserver_target_unavailable": "请核实 SQL Server 资源绑定及实例是否已就绪。",
     "sqlserver_client_unavailable": "请由管理员核对 SQL Server 实例中的管理客户端。",
@@ -1763,6 +1769,9 @@ def _operator_verification(raw, status, code):
     proof = raw.get("verification")
     if not isinstance(proof, dict) or status not in ("completed", "failed"):
         return None
+    if (raw["opId"] == "database.sqlserver-preview" and status == "completed"
+            and proof.get("kind") == "sqlserver_preview" and proof.get("prepared") is True):
+        return {"kind": "sqlserver_preview", "prepared": True}
     if raw["opId"] == "shell.run" and proof.get("kind") == "process_exit":
         value = proof.get("exitCode")
         if type(value) is int and abs(value) < 2 ** 53 and (value == 0) == (status == "completed"):
@@ -1836,7 +1845,7 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
             "nextAction": action, "message": message,
             "retryable": modern and raw.get("retryable") is True and status in ("expired", "not_accepted")}
     if ((modern and "verification" in raw and op in ("shell.run", "host.stats") and status in ("completed", "failed"))
-            or (op == "release.restore-logs" and status == "completed")):
+            or (op in ("release.restore-logs", "database.sqlserver-preview") and status == "completed")):
         proof = _operator_verification(raw, status, code)
         if proof is not None and op == "shell.run" and "result" in legacy:
             result = legacy["result"]
@@ -1846,6 +1855,8 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
                 proof = None
         if proof is not None:
             data["verification"] = proof
+            if proof["kind"] == "sqlserver_preview":
+                data["message"] = "预览库与账号已准备。请在授权窗口内按批准的提交部署，核实迁移、授权和业务结果。"
         elif status == "completed":
             data.update(status="unknown", code="execution_unknown", nextAction="verify_result",
                         message="回执与执行证据不一致，请核实结果，禁止重放。", retryable=False)
@@ -5288,6 +5299,21 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             intake = {**intake, "defaultBinding": _design_default_binding(intake, *args.check_default)}
         ok(intake)
 
+    if action == "set-parent":
+        if (args.expected_revision < 0 or args.expected_version < 1
+                or (not args.clear and (not args.parent.strip() or args.id == args.parent))):
+            die("请核对专项稿、主稿和关联修订号")
+        receipt = send({"type": "design.parent", "designId": args.id, "parentId": args.parent,
+                        "expectedRevision": args.expected_revision, "expectedVersion": args.expected_version})
+        result = receipt.get("result")
+        link = result.get("parentLink") if isinstance(result, dict) else None
+        if (not isinstance(link, dict) or result.get("type") != "design.parent"
+                or result.get("designId") != args.id or result.get("version") != args.expected_version
+                or "parentId" not in link or link["parentId"] != args.parent or type(link.get("revision")) is not int
+                or link["revision"] not in (args.expected_revision, args.expected_revision + 1)):
+            die("CDS 返回的主稿关联与提交不符，请用 design control 核对原稿")
+        ok(receipt)
+
     if action in ("handoff", "delivery"):
         if args.version < 1:
             die("请指定已发布的正整数版本")
@@ -7138,7 +7164,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--bg", choices=("dots", "solid"), default="dots", help="PNG 导出背景")
 
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
-    for routes, actions in ((design, ("archive", "records", "record-append", "intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
+    for routes, actions in ((design, ("archive", "set-parent", "records", "record-append", "intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
                             (framework, ("show", "list", "publish", "import"))):
         for action in actions:
             parser = routes.add_parser(action, help="发布项目框架版本" if action == "publish" and routes is framework else None)
@@ -7148,6 +7174,13 @@ def _register_design_parser(sub: Any) -> None:
             parser.add_argument("--as-user", help="由 CDS 成员在交互终端登录后执行")
             if action not in ("intake", "list", "publish", "reviewers", "scaffold", "inbox", "feedback-assignees", "control") or (routes is framework and action == "publish"):
                 parser.add_argument("id")
+            if action == "set-parent":
+                choice = parser.add_mutually_exclusive_group(required=True)
+                choice.add_argument("--parent", help="同项目主稿编号，传入原有稿件")
+                choice.add_argument("--clear", action="store_true", help="只解除当前关联")
+                parser.add_argument("--expected-revision", required=True, type=int, help="接入清单 parentLink.revision，首次为 0")
+                parser.add_argument("--expected-version", required=True, type=int, help="专项稿的 latestVersion")
+                parser.add_argument("--request-id")
             if action == "intake":
                 parser.add_argument("--check-default", nargs=2, metavar=("SYSTEM_ID", "FRAMEWORK_ID"),
                                     help="只读核对系统默认框架，首次采用且系统未绑定时给出确认提示")

@@ -9,6 +9,8 @@ export const designStates = { policy: 'states-v1', file: 'checks/states.json', w
   machines: ['减少动态', '慢机器', '手机打字'], slowdown: 4, keyboard: 336, openMs: 5000, idleCpu: 50 };
 /** G-14 真实模型。每处模型输出的材料要有平常、很短、很长三种，每种至少跑两次 */
 export const designModel = { policy: 'model-v1', kinds: ['normal', 'short', 'long'], runs: 2 };
+/** G-15 草稿源锚点保真对账。凡关联源草稿（BRD-*）的正式稿，须通过保真对账并显式声明所有合理偏离 */
+export const designFidelity = { policy: 'fidelity-v1', file: 'checks/fidelity.json', minScore: 80 };
 /** 演示数据只认这两份源码，一份不多一份不少（CDS 解析稿件包和本地门禁共用） */
 export const designDemoDataFiles = Object.freeze(['src/fixtures.ts', 'src/data-design.ts']);
 /** 交接场景 attach 步骤的虚构附件：没有目录的 .txt、.md、.markdown 文本 */
@@ -236,9 +238,119 @@ export function inspectDesignModel(manifest, files) {
   }
   return { issues, gaps };
 }
+const vagueDeviation = /^(?:整体微调|全页重写|全部重写|略作调整|适当优化|样式调整|其他|无|待定|按需调整|微调|优化|调整)$/i;
+
+/** G-15 草稿源锚点保真对账。未关联源草稿的老稿件不触发；关联源草稿时要求对账通过且零未声明高危偏离 */
+export function inspectDesignFidelity(input, context, add) {
+  const manifestAnchor = object(input.manifest.sourceAnchor);
+  const ctxAnchor = object(context?.sourceAnchor);
+  const sourceFrames = Array.isArray(input.manifest.sourceFrames) ? input.manifest.sourceFrames : [];
+  const firstFrameBoard = sourceFrames.map(row => object(row)?.boardId).find(val => text(val));
+  const declaredBoardId = text(ctxAnchor?.boardId)
+    ? ctxAnchor.boardId.trim()
+    : text(manifestAnchor?.boardId)
+      ? manifestAnchor.boardId.trim()
+      : text(input.manifest.sourceBoard)
+        ? input.manifest.sourceBoard.trim()
+        : text(firstFrameBoard)
+          ? firstFrameBoard.trim()
+          : undefined;
+  if (!declaredBoardId) {
+    if (sourceFrames.length > 0) {
+      return add('G-15', 'design.json 声明了 sourceFrames 映射，须同时声明 sourceBoard 或 sourceAnchor 并通过保真对账');
+    }
+    return;
+  }
+
+  const expectedHash = text(ctxAnchor?.htmlSha256)
+    ? ctxAnchor.htmlSha256.trim()
+    : text(manifestAnchor?.htmlSha256)
+      ? manifestAnchor.htmlSha256.trim()
+      : undefined;
+  const how = `运行 fidelity.mjs --dir <稿件目录> --board ${declaredBoardId} 生成 ${designFidelity.file}`;
+  const receipt = readObject(input.files, designFidelity.file);
+  if (!receipt) return add('G-15', `稿件关联源草稿 ${declaredBoardId}，缺少保真对账回执 ${designFidelity.file}：${how}`);
+  const prototype = input.files.get(input.manifest.prototype);
+  if (receipt.policy !== designFidelity.policy || !prototype || receipt.prototype !== designContentDigest(prototype)) {
+    return add('G-15', `保真对账回执不是对当前原型生成的：${how}`);
+  }
+  const receiptAnchor = object(receipt.anchor);
+  if (!receiptAnchor || String(receiptAnchor.boardId ?? '').trim().toUpperCase() !== declaredBoardId.toUpperCase()) {
+    return add('G-15', `保真对账回执引用的草稿编号与来源 ${declaredBoardId} 不一致`);
+  }
+  if (expectedHash && String(receiptAnchor.htmlSha256 ?? '').trim() !== expectedHash) {
+    return add('G-15', `保真对账回执的源草稿摘要与冻结锚点不符，请重新拉取冻结快照对账`);
+  }
+  const deviations = Array.isArray(receipt.declaredDeviations) ? receipt.declaredDeviations : [];
+  for (const dev of deviations) {
+    const row = object(dev);
+    const what = typeof row?.what === 'string' ? row.what.trim() : '';
+    const why = typeof row?.why === 'string' ? row.why.trim() : '';
+    if (!text(row?.dimension) || what.length < 4 || why.length < 4 || vagueDeviation.test(what) || vagueDeviation.test(why)) {
+      return add('G-15', '已声明的偏离须写清具体改了什么与原因，不能用「整体微调」「全页重写」敷衍放过');
+    }
+  }
+  const unexplained = Array.isArray(receipt.unexplainedDrifts) ? receipt.unexplainedDrifts : [];
+  const blocking = unexplained.filter(item => object(item)?.severity === 'error');
+  const screenReports = Array.isArray(receipt.screenReports) ? receipt.screenReports : [];
+
+  // 声明了多屏 sourceFrames 映射时，必须逐屏完整、唯一覆盖每一个 (screenId, frameCode)
+  if (sourceFrames.length > 0) {
+    const expectedPairs = [];
+    const expectedKeys = new Set();
+    for (const rawMap of sourceFrames) {
+      const m = object(rawMap);
+      const sId = text(m?.screenId) ? m.screenId.trim() : '';
+      const fCode = text(m?.frameCode) ? m.frameCode.trim() : '';
+      if (!sId || !fCode) return add('G-15', 'sourceFrames 每条映射须同时提供 screenId 和 frameCode');
+      const key = `${sId}::${fCode.toLowerCase()}`;
+      if (expectedKeys.has(key)) return add('G-15', `sourceFrames 存在重复映射：${sId} -> ${fCode}`);
+      expectedKeys.add(key);
+      expectedPairs.push({ screenId: sId, frameCode: fCode, key });
+    }
+    if (sourceFrames.length > 1 || screenReports.length > 0) {
+      if (screenReports.length !== expectedPairs.length) {
+        return add('G-15', `保真对账回执的逐屏结果数量（${screenReports.length}）与 sourceFrames 映射数量（${expectedPairs.length}）不符`);
+      }
+      const seenKeys = new Set();
+      for (const rawSr of screenReports) {
+        const sr = object(rawSr);
+        const sId = text(sr?.screenId) ? sr.screenId.trim() : '';
+        const fCode = text(sr?.frameCode) ? sr.frameCode.trim() : '';
+        const key = `${sId}::${fCode.toLowerCase()}`;
+        if (!sId || !fCode || !expectedKeys.has(key) || seenKeys.has(key)) {
+          return add('G-15', `保真对账逐屏结果未准确匹配 sourceFrames 映射（异常项：${sId || '?'} -> ${fCode || '?'}）`);
+        }
+        seenKeys.add(key);
+      }
+    }
+  }
+
+  const failedScreens = screenReports.filter(row => {
+    const item = object(row);
+    if (!item) return true;
+    const screenBlocking = Array.isArray(item.unexplainedDrifts)
+      ? item.unexplainedDrifts.some(d => object(d)?.severity === 'error')
+      : false;
+    return item.status !== 'passed' || screenBlocking;
+  });
+  const score = typeof receipt.overallScore === 'number' && Number.isFinite(receipt.overallScore) ? receipt.overallScore : -1;
+  const minScore = typeof receipt.minScore === 'number' && Number.isFinite(receipt.minScore)
+    ? Math.max(designFidelity.minScore, receipt.minScore)
+    : designFidelity.minScore;
+  if (receipt.status !== 'passed' || score < minScore || blocking.length > 0 || failedScreens.length > 0) {
+    const screenDetail = failedScreens
+      .slice(0, 2)
+      .map(item => `${object(item)?.screenId ?? object(item)?.frameCode ?? '?'} (${object(item)?.overallScore ?? '?'}%)`)
+      .join('、');
+    const detail = blocking.slice(0, 2).map(item => object(item)?.summary).filter(Boolean).join('；') || (screenDetail ? `未达标画面：${screenDetail}` : '');
+    return add('G-15', `源草稿保真对账未通过（得分 ${score < 0 ? '无效' : `${score}%`}，阈值 ${minScore}%${detail ? `：${detail}` : ''}）`);
+  }
+}
+
 /**
  * @param {object} input manifest（design.json 原样）、archiveBytes、files（包内路径 → 内容）、indexedFiles（路径和 sha256）、screens、acceptance
- * @param {object} context history（CDS 已有的各版）、designId、sourceCommit、privateHosts
+ * @param {object} context history（CDS 已有的各版）、designId、sourceCommit、privateHosts、sourceAnchor
  * 返回全部问题，顺序就是规则顺序：CDS 退回第一条，本地一次列全
  */
 export function inspectDesignPublication(input, context) {
@@ -254,5 +366,6 @@ export function inspectDesignPublication(input, context) {
   for (const issue of inspectDesignAcceptance(input.manifest)) add('G-11', `${issue.field}${issue.ruleId ? `（${issue.ruleId}）` : ''} ${issue.message}`);
   inspectStates(input, context.history, add);
   for (const message of inspectDesignModel(input.manifest, input.files).issues) add('G-14', message);
+  inspectDesignFidelity(input, context, add);
   return issues;
 }
