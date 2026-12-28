@@ -260,7 +260,8 @@ export class ScheduledJobService {
     }
     // 所有门先同步建立，再等待存储；首个慢写不能暴露后续任务的人工/事件执行窗口。
     if (changed) {
-      await this.deps.stateService.flush();
+      // 重启标记只更新共享的 scheduledJobs 和 scheduledJobRuns。
+      await this.deps.stateService.flush(null);
       this.publishHealthEvent();
     }
   }
@@ -286,7 +287,7 @@ export class ScheduledJobService {
       this.patchJobAfterRun(job, run);
       const latest = this.deps.stateService.getScheduledJob(jobId);
       if (latest?.recoveryRequiredRunId === runId) this.deps.stateService.upsertScheduledJob({ ...latest, recoveryRequiredRunId: undefined });
-      await this.deps.stateService.flush();
+      await this.deps.stateService.flush(job.projectId);
       return run;
     } finally { this.running.delete(jobId); }
   }
@@ -347,12 +348,12 @@ export class ScheduledJobService {
       skipped.requestKey = options.requestKey;
       if (trigger === 'schedule') {
         this.claimScheduledOccurrence(job, skipped, options.scheduledFor, options.now || new Date());
-        await this.deps.stateService.flush();
+        await this.deps.stateService.flush(job.projectId);
       } else {
         this.deps.stateService.upsertScheduledJobRun(skipped);
         if (trigger === 'manual' && options.requestKey) {
           this.deps.stateService.upsertScheduledJob({ ...job, lastManualRequest: { ...skipped } });
-          await this.deps.stateService.flush();
+          await this.deps.stateService.flush(job.projectId);
         }
       }
       return skipped;
@@ -373,7 +374,7 @@ export class ScheduledJobService {
         run.error = '超过调度宽限时间，已记录漏跑；为避免重复副作用，不自动补跑。';
         run.finishedAt = now.toISOString();
         this.deps.stateService.upsertScheduledJobRun(run); this.patchJobAfterRun(job, run);
-        await this.deps.stateService.flush(); this.publishHealthEvent();
+        await this.deps.stateService.flush(job.projectId); this.publishHealthEvent();
         return run;
       }
     }
@@ -389,7 +390,7 @@ export class ScheduledJobService {
 
     try {
       // 外部动作之前的持久化屏障；失败时绝不调用上游。
-      await this.deps.stateService.flush();
+      await this.deps.stateService.flush(job.projectId);
       const current = this.deps.stateService.getScheduledJob(job.id);
       if (!current) throw new Error('任务已删除，停止执行');
       if (trigger !== 'manual' && !current.enabled) { run.status = 'skipped'; run.log = '持久化期间任务已暂停，停止执行。'; return run; }
@@ -418,7 +419,7 @@ export class ScheduledJobService {
         run.phase = 'validating';
         // 验证完成前不允许把执行成功持久化为任务成功。
         run.status = 'running'; this.deps.stateService.upsertScheduledJobRun(run);
-        await this.deps.stateService.flush();
+        await this.deps.stateService.flush(job.projectId);
         let error: unknown;
         do {
           try {
@@ -451,7 +452,7 @@ export class ScheduledJobService {
         const latest = this.deps.stateService.getScheduledJob(job.id);
         if (latest) this.deps.stateService.upsertScheduledJob({ ...latest, recoveryRequiredRunId: run.id });
       }
-      await this.deps.stateService.flush();
+      await this.deps.stateService.flush(job.projectId);
       if (run.status === 'failed') this.publishHealthEvent();
     }
 
@@ -983,7 +984,7 @@ export class ScheduledJobService {
     }
     if (context.runId) {
       const jobRun = this.deps.stateService.listScheduledJobRuns({ jobId: context.jobId, limit: 500 }).find(r => r.id === context.runId);
-      if (jobRun) { jobRun.releaseId = run.releaseId; this.deps.stateService.upsertScheduledJobRun(jobRun); await this.deps.stateService.flush(); }
+      if (jobRun) { jobRun.releaseId = run.releaseId; this.deps.stateService.upsertScheduledJobRun(jobRun); await this.deps.stateService.flush(releaseTarget.projectId); }
     }
     logs.push(`已发起发布 ${run.releaseId}（commit ${run.commitSha}）。`);
 

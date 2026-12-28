@@ -113,7 +113,7 @@ export async function prepareServiceReplacement(options: {
           && service.containerName === owned.containerName && service.status === 'running') {
           service.status = 'stopped'; changed = true;
         }
-        if (changed) { state.save([{ kind: 'branches', id: entry.id }]); await state.flush(); }
+        if (changed) { state.save([{ kind: 'branches', id: entry.id }]); await state.flush(entry.projectId); }
         return released;
       };
       await stop(owned.containerId!, 'replacement-stop-first', { projectId: entry.projectId,
@@ -148,7 +148,7 @@ export async function prepareServiceReplacement(options: {
       containerName: reserved?.containerName || `${service.containerName.slice(0, 92)}-r-${randomUUID().replaceAll('-', '')}`,
       hostPort: reserved?.hostPort ?? state.allocatePort(options.portStart), status: 'building', runtimeKind: 'static' };
     service.pendingRuntime = runtimeRef(candidate);
-    saveCandidate(state, entry, reserved?.hostPort == null); await state.flush();
+    saveCandidate(state, entry, reserved?.hostPort == null); await state.flush(entry.projectId);
     return candidate;
   }
   const generation = options.operationId || entry.replacementOperationId || randomUUID().replaceAll('-', '');
@@ -160,7 +160,7 @@ export async function prepareServiceReplacement(options: {
   const candidate: ServiceState = { profileId: profile.id, containerName: `${service.containerName.slice(0, 92)}-r-${randomUUID().replaceAll('-', '')}`,
     hostPort: reserved?.hostPort ?? state.allocatePort(options.portStart), status: 'building', networkName: network, ...reserved };
   service.pendingRuntime = runtimeRef(candidate);
-  saveCandidate(state, entry, reserved?.hostPort == null); await state.flush();
+  saveCandidate(state, entry, reserved?.hostPort == null); await state.flush(entry.projectId);
   assertCurrent?.('after candidate persistence before peer checks');
   let connectedPeer = false;
   for (const peerProfile of state.getEffectiveProfilesForBranch(entry)) {
@@ -180,7 +180,7 @@ export async function prepareServiceReplacement(options: {
     connectedPeer = true;
   }
   if (connectedPeer) {
-    state.save([{ kind: 'branches', id: entry.id }]); await state.flush();
+    state.save([{ kind: 'branches', id: entry.id }]); await state.flush(entry.projectId);
   }
   return candidate;
 }
@@ -240,7 +240,7 @@ export async function abortUnpublishedServiceReplacements(options: {
       if (service.containerName === candidate.containerName) Object.assign(service, runtimeRef(active));
       if (service.pendingRuntime?.containerName === candidate.containerName) service.pendingRuntime = undefined;
       service.retainedRuntimes = service.retainedRuntimes?.filter(runtime => runtime.containerName !== candidate.containerName);
-      state.save([{ kind: 'branches', id: entry.id }]); await state.flush();
+      state.save([{ kind: 'branches', id: entry.id }]); await state.flush(entry.projectId);
       assertCurrent?.('after failed replacement cleanup persistence');
     }
   }
@@ -329,7 +329,7 @@ async function retireReplacedRuntimes(options: Parameters<typeof commitServiceRe
         assertCurrent: () => check('old runtime retirement command') });
       check('after old runtime retirement');
       service.retainedRuntimes = service.retainedRuntimes?.filter(runtime => runtime.containerName !== old.containerName);
-      state.save([{ kind: 'branches', id: entry.id }]); await state.flush();
+      state.save([{ kind: 'branches', id: entry.id }]); await state.flush(entry.projectId);
       check('after old runtime retirement persistence');
     }
   }
@@ -352,7 +352,7 @@ export async function commitServiceReplacements(options: {
         branch: entry, source: 'deploy-error', profileIds: new Set(profileIds), assertCurrent });
       assertCurrent?.('before failed replacement archive persistence');
       options.onFailureDiagnostics?.(archived.map(snapshot => ({ ...snapshot, source: 'deploy-error', tailLines: 500 })));
-      state.save([{ kind: 'branches', id: entry.id }, { kind: 'global' }]); await state.flush();
+      state.save([{ kind: 'branches', id: entry.id }, { kind: 'global' }]); await state.flush(entry.projectId);
       assertCurrent?.('after failed replacement archive persistence');
       try { await abortUnpublishedServiceReplacements(options); }
       catch (error) {
@@ -368,7 +368,7 @@ export async function commitServiceReplacements(options: {
   // 冷启动也可能预约了共同网络，成功后仍须沿用既有网络结算与归属检查。
   if (!changed.length && !selected.some(service => service.retainedRuntimes?.length) && !entry.replacementNetwork) return;
   assertCurrent?.('before runtime cutover persistence');
-  await state.flush();
+  await state.flush(entry.projectId);
   assertCurrent?.('after candidate persistence before cutover');
   const previous = changed.map(service => ({ service, active: service.servingRuntime!, retained: service.retainedRuntimes }));
   const pins = changed.map(service => pinServingRuntimeDuringCommit(service));
@@ -378,7 +378,7 @@ export async function commitServiceReplacements(options: {
     service.servingRuntime = nextPointers.get(service);
   }
   try {
-    state.save([{ kind: 'branches', id: entry.id }]); await state.flush();
+    state.save([{ kind: 'branches', id: entry.id }]); await state.flush(entry.projectId);
     assertCurrent?.('after runtime cutover persistence');
   } catch (error) {
     for (const old of previous) if (old.service.servingRuntime === nextPointers.get(old.service)) {
@@ -406,5 +406,5 @@ export async function commitServiceReplacements(options: {
   }
   entry.replacementNetwork = undefined;
   entry.replacementOperationId = undefined;
-  state.save([{ kind: 'branches', id: entry.id }]); await state.flush();
+  state.save([{ kind: 'branches', id: entry.id }]); await state.flush(entry.projectId);
 }
