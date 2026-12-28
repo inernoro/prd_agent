@@ -51,9 +51,12 @@ async function fixture(options: { firstUnavailable?: boolean; reject?: boolean; 
     res.write('event: snapshot\ndata: {"branches":[{"id":"owned","status":"error"}]}\n\n');
     if (options.partial) res.write('event: branch.status\ndata: {"status":');
   });
+  // 恢复用例始终持有同一个动态端口。先关再绑会让并行测试或客户端抢占端口，
+  // 导致恢复请求触发 EADDRINUSE。停机时在读取 HTTP 之前立即断开真实 TCP 连接。
+  let online = false;
+  upstream.on('connection', socket => { if (!online) socket.destroy(); });
   await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
   const upstreamPort = (upstream.address() as AddressInfo).port;
-  await new Promise<void>(resolve => upstream.close(() => resolve()));
   cleanups.push(async () => { upstream.closeAllConnections(); if (upstream.listening) await new Promise<void>(resolve => upstream.close(() => resolve())); });
   const settings = { masterPassthroughHost: '127.0.0.1', masterPassthroughPort: upstreamPort,
     httpLogStore: { record: vi.fn() },
@@ -65,7 +68,7 @@ async function fixture(options: { firstUnavailable?: boolean; reject?: boolean; 
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   cleanups.push(async () => { proxy.destroy(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
   return { upstream, upstreamPort, requests, responses, proxy, activity, log: settings.httpLogStore.record,
-    start: () => new Promise<void>(resolve => upstream.listen(upstreamPort, '127.0.0.1', resolve)),
+    start: async () => { online = true; },
     port: (server.address() as AddressInfo).port };
 }
 
@@ -76,6 +79,7 @@ it('真实空活动路由在停机恢复后及时确认连接，不等首个30�
   expect(s.chunks.join('')).toContain('reconnecting');
   const failures = f.proxy.getStats().widgetStreams!.upstreamFailures;
   expect(failures).toBeGreaterThanOrEqual(1);
+  expect(f.requests).toHaveLength(0);
   await f.start();
   await vi.waitFor(() => expect(f.requests).toHaveLength(1));
   expect(f.activity!.heartbeats.map(timer => timer.delay)).toEqual([30_000]);
@@ -189,6 +193,8 @@ it('预算耗尽明确不可用并结束；未知来源仍用原503，不授予�
   expect(s.chunks.join('')).toContain('unavailable');
   expect(f.proxy.getStats().widgetStreams).toMatchObject({ active: 0, recovering: 0, upstreamFailures: 2 });
   const unknown = await fixture({ known: false });
+  // 普通代理区分拒绝连接（503）与连接重置（502）。本例只断开，不再复用端口。
+  await new Promise<void>(resolve => unknown.upstream.close(() => resolve()));
   const u = await stream(unknown.port);
   await u.ended;
   expect(u.res.statusCode).toBe(503);
