@@ -31,6 +31,7 @@ import { MonitorDrawers } from './status/MonitorDrawers';
 import { readStatusLocation, type StatusHomeView } from '@/lib/statusHome';
 import { useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
 import { MonitorViewNav } from '@/components/layout/MonitorViewNav';
+import { HealingPage } from './status/HealingPage';
 import './status/status-home.css';
 import './status/monitor-fonts.css';
 import './status/monitor-design-fonts.css';
@@ -113,6 +114,11 @@ function describeProbeResult(target: UptimeTargetSummary, sample: UptimeSample, 
 }
 
 export function StatusPage(): JSX.Element {
+  const [params] = useSearchParams();
+  return params.get('view') === 'healing' ? <HealingPage /> : <MonitoringPage />;
+}
+
+function MonitoringPage(): JSX.Element {
   const canManageNotifications = useCanManageConsole();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = readStatusLocation(searchParams);
