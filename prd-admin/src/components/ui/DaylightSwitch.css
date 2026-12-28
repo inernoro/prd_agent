@@ -83,6 +83,14 @@
   contain: strict;
   isolation: isolate;
   z-index: 10000;
+}
+.eclipse-shade,
+.eclipse-trails,
+.eclipse-reflection {
+  position: absolute;
+  inset: 0;
+}
+.eclipse-shade {
   --sky-shade: color-mix(in srgb, rgb(var(--backdrop-scrim)) 84%, var(--semantic-indigo-text));
   background: radial-gradient(
     circle at var(--sun-x) var(--sun-y),
@@ -92,7 +100,8 @@
     color-mix(in srgb, var(--sky-shade) 32%, transparent) 100%
   );
 }
-.daylight-eclipse img {
+.daylight-eclipse img,
+.eclipse-wave {
   position: absolute;
   width: 960px;
   height: 960px;
@@ -101,6 +110,25 @@
   margin: -480px;
   max-width: none;
   opacity: 0;
+}
+.eclipse-wave {
+  --glint: #fff0c7;
+  --amber: #ffae56;
+  --violet: #b59aff;
+  background: radial-gradient(
+    closest-side,
+    transparent 21%,
+    var(--violet) 49%,
+    transparent 67%,
+    var(--amber) 82%,
+    var(--glint) 90%,
+    transparent 100%
+  );
+}
+.daylight-eclipse.dawn .eclipse-wave {
+  --glint: #ffca65;
+  --amber: #ec813e;
+  --violet: #9976ec;
 }
 .eclipse-light,
 .eclipse-dust {

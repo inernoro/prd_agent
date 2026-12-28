@@ -82,6 +82,7 @@ it('初始静止，点按和方向键都以右侧太阳为中心，月面只在�
   expect(button.querySelector('img')).toBe(image);
   expect(document.querySelector('canvas')).toBeNull();
   const roll = animations.find((a) => a.target === image)!;
+  expect(roll.timing).toMatchObject({ duration: 466, delay: 0 });
   expect(roll.frames).toHaveLength(36);
   expect(roll.frames[0].transform).toBe(tile(0));
   expect(roll.frames.at(-1)?.transform).toBe(tile(1));
@@ -99,7 +100,62 @@ it('初始静止，点按和方向键都以右侧太阳为中心，月面只在�
     expect.objectContaining({ clientX: 117, revealDelay: revealAt(false) }),
   );
   render(false);
+  expect(animations.filter((a) => a.target === image).at(-1)?.timing).toMatchObject({
+    duration: 466,
+    delay: 535,
+  });
   expect(animations.at(-1)?.timing.direction).toBe('reverse');
+});
+
+it('星轨慢放不延长月面与换色，余辉中再点击仍按正常速度切换', () => {
+  const button = render();
+  button.click();
+  render(true);
+  const shade = animations.find((a) => a.target.className === 'eclipse-shade')!;
+  expect(shade.timing.duration).toBe(1300);
+  const trails = animations.filter((a) => a.target.closest('.eclipse-trails') && a.target.tagName === 'IMG');
+  expect(trails).toHaveLength(2);
+  const start = Number(trails[0].frames[0].offset) * Number(trails[0].timing.duration);
+  const end = Number(trails[1].frames.at(-1)?.offset) * Number(trails[1].timing.duration);
+  expect(start).toBeCloseTo(306);
+  expect(end - start).toBeGreaterThan(1500);
+  Object.assign(shade, { playState: 'finished' });
+  button.click();
+  expect(select).toHaveBeenLastCalledWith('light', expect.objectContaining({ revealDelay: 665 }));
+  render(false);
+  expect(animations.filter((a) => a.target === button.querySelector('img')).at(-1)?.timing).toMatchObject({
+    duration: 466,
+    delay: 535,
+  });
+  expect(document.querySelectorAll('.daylight-eclipse')).toHaveLength(1);
+});
+
+it('星轨避让可见卡片，反光仅投在特效层，不改变原有表面', () => {
+  const button = render();
+  const card = document.createElement('div');
+  card.dataset.eclipseSurface = '';
+  card.style.cssText = 'background:var(--bg-card);border-top-left-radius:12px';
+  card.getBoundingClientRect = () => new DOMRect(200, 10, 225, 80);
+  const outside = card.cloneNode() as HTMLElement;
+  outside.getBoundingClientRect = () => new DOMRect(120, window.innerHeight + 40, 151, 20);
+  host.append(card, outside);
+  const original = card.outerHTML;
+  button.click();
+  render(true);
+  const trails = document.querySelector<HTMLElement>('.eclipse-trails')!;
+  const reflection = document.querySelector<HTMLElement>('.eclipse-reflection')!;
+  for (const layer of [trails, reflection]) {
+    const mask = decodeURIComponent(layer.style.maskImage);
+    expect(mask).toContain('x="200" y="10" width="225" height="80" rx="12"');
+    expect(mask).not.toContain('width="151"');
+  }
+  expect(animations.some((a) => a.target === card)).toBe(false);
+  expect(animations.find((a) => a.target.className === 'eclipse-wave')?.timing.duration).toBe(eclipseMs);
+  expect(card.outerHTML).toBe(original);
+  window.dispatchEvent(new Event('scroll'));
+  expect(trails.isConnected).toBe(false);
+  expect(reflection.style.maskImage).toBe('');
+  expect(card.outerHTML).toBe(original);
 });
 
 it('拖动跟手，半程前回弹，跨过半程只提交一次，取消时复位', () => {

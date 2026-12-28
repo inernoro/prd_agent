@@ -33,7 +33,7 @@ export function ThemeSkinEditor() {
     <div className="flex h-full flex-col">
       {/* 标题栏 */}
       <div className="flex items-center justify-between gap-3 mb-6">
-        <div>
+        <div data-eclipse-label>
           <h2 className="text-base font-semibold text-token-primary">
             皮肤设置
           </h2>
@@ -52,7 +52,7 @@ export function ThemeSkinEditor() {
       <div className="flex-1 overflow-y-auto space-y-6">
         <SettingSection icon={<Square size={14} />} title="入场皮肤" description="保存在当前设备；智能伙伴同时应用于登录页和首页，可随时恢复标准工作台">
           <div className="grid grid-cols-2 gap-2">
-            {ENTRY_SKINS.map(option => <button type="button" key={option.value} aria-pressed={skin === option.value}
+            {ENTRY_SKINS.map(option => <button type="button" key={option.value} data-eclipse-surface aria-pressed={skin === option.value}
               onClick={() => setSkin(option.value)} className="p-3 rounded-lg text-left border"
               style={{ background: skin === option.value ? 'var(--bg-card-hover)' : 'var(--nested-block-bg)', borderColor: skin === option.value ? 'var(--accent-primary)' : 'var(--nested-block-border)' }}>
               <strong className="block text-sm text-token-primary">{option.label}</strong>
@@ -69,7 +69,7 @@ export function ThemeSkinEditor() {
           <div data-daylight-controls className="flex flex-wrap items-center gap-x-9 gap-y-5 px-1 py-2 max-md:justify-center">
             <DaylightSwitch ref={daylight} dark={dark} onSelectMode={(mode, origin) =>
               transitionThemeMode({ mode, pathname: window.location.pathname, origin, commit: setAppearance })} />
-            <div className="flex max-w-full gap-1 rounded-full bg-token-nested p-1">
+            <div data-eclipse-surface className="flex max-w-full gap-1 rounded-full bg-token-nested p-1">
               {APPEARANCE_OPTIONS.map(({ value, label, icon: Icon, description }) => (
                 <button key={value} type="button" title={description} aria-pressed={appearance === value}
                   className="flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[13px] text-token-secondary aria-pressed:bg-[var(--bg-card)] aria-pressed:font-semibold aria-pressed:text-token-primary aria-pressed:shadow-sm max-md:px-2"
@@ -95,6 +95,7 @@ export function ThemeSkinEditor() {
               return (
                 <button
                   key={option.value}
+                  data-eclipse-surface
                   aria-pressed={isActive}
                   // 选玻璃 = 明确要完整华丽效果：顺手清掉隐藏的 performanceMode='performance'
                   // 存量值（后端旧默认，会静音 aurora/压动画让玻璃发闷，且已无 UI 可改——Codex P2）
@@ -139,7 +140,7 @@ function SettingSection({
     <div>
       <div className="flex items-center gap-2 mb-3">
         <span className="text-token-accent">{icon}</span>
-        <div>
+        <div data-eclipse-label>
           <div className="text-sm font-medium text-token-primary">
             {title}
           </div>

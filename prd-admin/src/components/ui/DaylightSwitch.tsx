@@ -99,8 +99,8 @@ function mountEclipse(image: HTMLImageElement, initial: boolean) {
     preview,
     play,
     stop,
-    get active() {
-      return !!active;
+    get switching() {
+      return sky.switching;
     },
   };
 }
@@ -142,7 +142,7 @@ export const DaylightSwitch = forwardRef<DaylightSwitchHandle, Props>(function D
     const button = image.current!.closest('button')!;
     const box = button.getBoundingClientRect();
     const next = resolveThemeMode(mode) === 'dark';
-    const burst = next !== dark && !reduced && !scene.current?.active && !document.hidden;
+    const burst = next !== dark && !reduced && !scene.current?.switching && !document.hidden;
     const controller = burst ? new AbortController() : undefined;
     requested.current = next !== dark ? { dark: next, controller } : undefined;
     onSelectMode(mode, {
