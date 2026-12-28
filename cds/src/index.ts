@@ -3169,7 +3169,8 @@ schedulerService.setCoolingReporter(report => {
   });
 });
 schedulerService.setMemoryCapacityProvider(deploymentPreviewMemoryCapacity,
-  (limitMB, requestedWakeMB) => deploymentPhaseBudget.hasStartupMemoryPressure(limitMB, requestedWakeMB));
+  (limitMB, requestedWakeMB) => deploymentPhaseBudget.hasStartupMemoryPressure(limitMB, requestedWakeMB),
+  limitMB => deploymentPhaseBudget.blockedStartupWait(limitMB));
 schedulerService.setOperationProtection(slug => branchOperationCoordinator.getActiveOperations(slug)
   .some(operation => operation.request.kind !== 'scheduler-cooling'));
 let previewActivitySelfCheck: SelfCheckDeps['previewActivity'];
@@ -3181,7 +3182,7 @@ if (process.env.CDS_USE_FORWARDER === '1') {
 // coolFn: stop all containers of a branch but keep the branch entry in state.
 // A later explicit deploy/webhook/cdscli action can bring it back to HOT;
 // passive preview requests must only show state and must not start containers.
-schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
+schedulerService.setCoolFn(async (slug: string, cause = 'capacity', policy) => {
   const branch = stateService.getBranch(slug);
   if (!branch) return;
   const explicit = cause === 'manual' || cause === 'api';
@@ -3191,7 +3192,7 @@ schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
     manual: '用户手动休眠', api: '通过 API 请求休眠',
     idle: '调度器自动降温，超过空闲时间上限', capacity: '调度器自动降温，热分支数量达到上限',
     memory: '调度器自动降温，预览内存达到上限', startup: '调度器自动降温，为等待启动的部署释放内存',
-  }[cause];
+  }[cause] + (policy ? `（同一服务等待内存 ${policy.blockedSeconds} 秒，本次空闲门槛 ${policy.idleSeconds / 3600} 小时，常规 ${policy.configuredIdleSeconds / 60} 分钟）` : '');
   const branchOperationLease = beginBackgroundBranchOperation({
     branchId: slug,
     kind: 'scheduler-cooling',
@@ -3308,7 +3309,7 @@ schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
   rememberReclaim(branch, { at: branch.lastStoppedAt, cause, result: 'cooled', reason: branch.lastStopReason, operationId });
   activeServerEventLogStore?.record({ category: 'container', severity: 'info', source: 'preview-retention',
     action: 'preview.cooled', projectId: branch.projectId, branchId: branch.id, message: branch.lastStopReason,
-    operationId, details: { cause, actor, trigger, services: Object.keys(branch.services) } });
+    operationId, details: { cause, actor, trigger, ...policy, services: Object.keys(branch.services) } });
   // This field identifies the cooling mechanism for wake/reconciliation. The
   // bounded receipt above identifies who requested it, even after revival.
   branch.lastStopSource = 'scheduler';
