@@ -6274,6 +6274,58 @@ describe('Branch Routes', () => {
       expect(mock.commands.filter(command => isAppLaunchCommand(command))).toHaveLength(executions);
     });
 
+    it('本次准入超时仅阻断依赖链，保留旧版、根因和无关服务的就绪检查', async () => {
+      const id = 'wait-dependencies', target = 'a'.repeat(40);
+      const branch: BranchEntry = { id, projectId: 'default', branch: 'feature/edges', worktreePath: path.join(tmpDir, id),
+        status: 'running', createdAt: new Date().toISOString(), githubCommitSha: target, services: {} };
+      // 消费方先登记，最终诊断也必须指向真实超时的 api。
+      const graph: Record<string, string[]> = { page: ['web'], web: ['side', 'api'], api: [], side: [], other: ['side'] };
+      const roles = Object.keys(graph);
+      for (const [i, role] of roles.entries()) {
+        const dockerImage = `ghcr.io/owned/${role}:sha-${target}`;
+        await request(server, 'POST', '/api/build-profiles', { id: role, name: role, dockerImage, prebuiltImage: true,
+          workDir: '.', command: '', containerPort: 3000, dependsOn: graph[role] });
+        branch.services[role] = { profileId: role, containerName: 'old-' + role, hostPort: 11000 + i, status: 'running',
+          deployedImage: dockerImage + '@sha256:' + 'a'.repeat(64) };
+      }
+      stateService.addBranch(branch);
+      const version = deploymentVersionService.create({ projectId: 'default', branchId: id, commitSha: target, configHash: 'c'.repeat(64),
+        profiles: roles.map(role => stateService.getBuildProfile(role)!), branch, createdByRunId: 'old' });
+      readyArtifactFixture();
+      const starts: string[] = [], probes: string[] = [];
+      const original = deploymentPhaseBudget.acquire.bind(deploymentPhaseBudget);
+      const admission = vi.spyOn(deploymentPhaseBudget, 'acquire').mockImplementation(async (phase, owner, options) => {
+        if (phase === 'start' && owner.branchId === id) {
+          starts.push(owner.profileId!);
+          if (owner.profileId === 'api') throw new DeploymentPhaseTimeout('start', { profileId: 'api', reason: 'memory-headroom',
+            enqueuedAt: 0, memory: { availableMB: 1100, requiredMB: 1536, requestedMB: 512, headroomMB: 1024,
+              reservedMB: 0, deficitMB: 436 } }, 1200001);
+        }
+        return original(phase, owner, options);
+      });
+      (containerService as any).waitForReadinessUnbudgeted = async (port: number) => {
+        probes.push(roles.find(r => branch.services[r].hostPort === port)!);
+        return true;
+      };
+      setDeploymentPhaseMemoryProvider(() => 10000);
+      setBuildGateHostLoadProvider(() => ({ cores: 18, load1: 0 }));
+      try {
+        const run = await waitForAcceptedRun(await request(server, 'POST', `/api/branches/${id}/deploy`, { versionId: version.id }));
+        expect(starts.sort()).toEqual(['api', 'other', 'side']);
+        expect(probes.sort()).toEqual(['other', 'side']);
+        expect(run).toMatchObject({ status: 'failed', phase: 'start-admission',
+          failure: { serviceId: 'api', code: 'cds.start.memory_timeout', summary: expect.stringContaining('可用 1100 MB') } });
+        expect(branch.services.web.errorMessage).toContain('api');
+        expect(branch.services.page.errorMessage).toContain('web');
+        expect(branch.services.page.pendingRuntime).toBeUndefined();
+        expect(branch.services.web.pendingRuntime).toBeUndefined();
+        expect(deploymentPhaseBudget.snapshot().start.queued.some(item => item.branchId === id)).toBe(false);
+        expect(deploymentPhaseBudget.memorySnapshot().some(item => item.owner.branchId === id)).toBe(false);
+        expect(run.events.some(e => e.phase === 'build-page' && e.status === 'error')).toBe(true);
+        for (const role of roles) expect(branch.services[role].servingRuntime?.containerName).toBe('old-' + role);
+      } finally { admission.mockRestore(); setDeploymentPhaseMemoryProvider(null); setBuildGateHostLoadProvider(null); }
+    });
+
     it('整组预构建按实际依赖启动，所有健康检查结束前不切换', async () => {
       const id = 'prebuilt-edges', target = 'a'.repeat(40);
       const branch: BranchEntry = { id, projectId: 'default', branch: 'feature/edges', worktreePath: path.join(tmpDir, id),
@@ -9564,6 +9616,28 @@ describe('Branch Routes', () => {
       expect(String(result.body)).toContain('"code":"registry.authentication_required"');
       expect(launch).not.toHaveBeenCalled();
     });
+    it('初始化部署已确认依赖准入超时后不再启动该依赖的下游', async () => {
+      const sha = 'abc1234' + '0'.repeat(33);
+      vi.spyOn(containerService, 'inspectDeploymentArtifacts').mockImplementation(async profiles => ({
+        state: 'ready', targetCommitSha: sha, checkedAt: new Date().toISOString(),
+        artifacts: profiles.map(p => ({ profileIds: [p.id], requestedImage: p.dockerImage,
+          image: 'fixture@sha256:' + 'd'.repeat(64), revision: sha, platform: 'linux/amd64' })),
+      }));
+      vi.spyOn(containerService, 'preflightProfileStorage').mockImplementation(async (_, p) => p);
+      const launch = vi.spyOn(containerService, 'runService').mockImplementation(async (_, profile) => {
+        if (profile.id === 'api') throw new DeploymentPhaseTimeout('start',
+          { enqueuedAt: 0, profileId: profile.id, reason: 'cpu-startup-capacity' }, 1200001);
+      });
+      const result = await request(server, 'POST', '/api/import-and-init', {
+        config: { $schema: 'cds-config', buildProfiles: ['api', 'web', 'other'].map(id => ({
+          id, projectId: 'default', name: id, dockerImage: 'fixture:image', prebuiltImage: true,
+          containerPort: 8080, workDir: '.', command: '', dependsOn: id === 'web' ? ['api'] : [],
+        })) },
+      });
+      expect(launch.mock.calls.map(call => call[1].id).sort()).toEqual(['api', 'other']);
+      expect(String(result.body)).toContain('依赖服务 api');
+    });
+
     it('first import supplies the admitted full target even when the new branch has no cached SHA', async () => {
       const sha='abc1234'+'0'.repeat(33), image='fixture:image', digest='fixture@sha256:'+'d'.repeat(64);
       vi.spyOn(containerService,'inspectDeploymentArtifacts').mockImplementation(async profiles=>({state:'ready',targetCommitSha:sha,checkedAt:new Date().toISOString(),
