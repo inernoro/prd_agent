@@ -7,7 +7,7 @@ export const ARTIFACT_VERIFICATION_SAMPLE_LIMIT = 1000;
 export const ARTIFACT_VERIFICATION_DAY_MS = 86_400_000;
 
 const stepNames: Record<ArtifactVerificationStep, string> = {
-  daemon: '读取执行器', reserve: '宿主检查与拉取预留', pull: '拉取镜像',
+  daemon: '读取执行器', authorize: '仓库访问检查', reserve: '宿主检查与拉取预留', pull: '拉取镜像',
   receipt: '确认回执', inspect: '读取镜像', compare: '核对版本',
 };
 
@@ -16,6 +16,7 @@ const signalNames: Record<ArtifactVerificationSignal, string> = {
   'pull-never-started': '拉取未启动，名额已归还', 'pull-reservation-pending': '同一镜像的旧预留尚未结清',
   'pull-result-unknown': '本次拉取结果待确认',
   'receipt-unconfirmed': '拉取回执未确认',
+  'registry-manifest-unavailable': '未能读取镜像清单，原因待确认',
   'registry-no-credentials': '执行器缺少镜像仓库凭据',
   'pending-fallback-rejected': '未结拉取的本地候选未通过核验',
   'registry-digest-rechecked': '已按仓库当前摘要重新核验',

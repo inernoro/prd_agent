@@ -1,3 +1,6 @@
+import { PROBE_MARKER_HEADER } from '../../src/services/probe-marker.js';
+import { PreviewCanaryService, branchProbeTarget } from '../../src/services/preview-canary.js';
+import { buildPreviewUrlForProject } from '../../src/services/comment-template.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { ProxyService, resolveBranchUpstream } from '../../src/services/proxy.js';
 import { StateService } from '../../src/services/state.js';
@@ -253,6 +256,43 @@ describe('ProxyService', () => {
       });
       stateService.save();
     }
+
+    it('真实主代理不为巡检续期、不向业务转发标记，伪装巡检的普通访问仍然续期', async () => {
+      addBranch('demo', 'running', { api: { profileId: 'api', status: 'running' } });
+      let touches = 0, visits = 0;
+      proxy.setScheduler({ touch() { touches++; } } as never);
+      proxy.setOnAccess(() => { visits++; });
+      const flags: boolean[] = [];
+      const upstream = http.createServer((req, res) => {
+        flags.push(PROBE_MARKER_HEADER in req.headers);
+        res.statusCode = 400;
+        res.end('fixture');
+      });
+      const server = http.createServer((req, res) => proxy.handleRequest(req, res));
+      try {
+        await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
+        proxy.setResolveUpstream(() => `http://127.0.0.1:${(upstream.address() as { port: number }).port}`);
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+        const built = buildPreviewUrlForProject('example.test', 'demo', { slug: 'site' });
+        const service = new PreviewCanaryService({
+          getTargets: () => [branchProbeTarget('example.test', built, 'demo')!],
+          fetchImpl: (_target, init) => fetch(base, { ...init, headers: { ...init?.headers, 'x-branch': 'demo' } }),
+        });
+        expect((await service.runOnce())[0].status).toBe(400);
+        expect([touches, visits]).toEqual([0, 0]);
+        const normal = await fetch(base, { headers: { 'x-branch': 'demo', 'user-agent': 'CDS-Preview-Canary/1.0',
+          'x-cds-poll': 'true', [PROBE_MARKER_HEADER]: '0'.repeat(48) } });
+        await normal.text();
+        expect([touches, visits]).toEqual([1, 1]);
+        expect(flags).toEqual([false, false]);
+      } finally {
+        for (const instance of [server, upstream]) {
+          instance.closeAllConnections();
+          await new Promise<void>(resolve => instance.close(() => resolve()));
+        }
+      }
+    });
 
     it('主控预览代理拦截接口文档及升级请求，不转发到运行中的分支', async () => {
       addBranch('demo', 'running', { api: { profileId: 'api', status: 'running' } });

@@ -1,11 +1,41 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PreviewCanaryService } from '../../src/services/preview-canary.js';
+import { isTrustedProbeRequest, PROBE_MARKER_HEADER } from '../../src/services/probe-marker.js';
+import { buildPreviewUrlForProject } from '../../src/services/comment-template.js';
+import { PreviewCanaryService, branchProbeTarget, selectCanaryTargets } from '../../src/services/preview-canary.js';
 
 function response(status: number, body: string, headers: Record<string, string> = {}): Response {
   return new Response(body, { status, headers });
 }
 
 describe('PreviewCanaryService', () => {
+  it('只把探测标记发给已确认的分支根入口，不跟随重定向，不信任相似名字或目标修改', async () => {
+    const host = 'example.test';
+    const built = buildPreviewUrlForProject(host, 'demo', { slug: 'site' });
+    const target = branchProbeTarget(host, built, 'demo')!;
+    const requested = [built.url + '/', built.url + '/api', built.url + '.external.test', 'https://external.test/'];
+    const checks: boolean[] = [];
+    const service = new PreviewCanaryService({
+      getTargets: () => [...selectCanaryTargets([target], requested), { ...target, url: 'https://changed.test/' }],
+      sampleLimit: 10, fetchImpl: async (_url, options) => {
+        const headers = Object.fromEntries(new Headers(options?.headers).entries());
+        checks.push(headers['x-purpose'] === 'preview' && options?.redirect === 'manual' && isTrustedProbeRequest(headers));
+        return response(302, 'moved', { location: 'https://external.test' });
+      },
+    });
+    const result = await service.runOnce();
+    expect(result.map(row => row.url)).toEqual([...requested, 'https://changed.test/']);
+    expect(checks).toEqual([true, false, false, false, false]);
+    expect(JSON.stringify(result)).not.toContain(PROBE_MARKER_HEADER);
+    expect(selectCanaryTargets([], [built.url])).toEqual([{ url: built.url, label: built.url }]);
+    for (const url of [built.url + '/api', built.url + ':9000', built.url + '?x', built.url + '.external.test',
+      built.url.replace('https://', 'http://'), built.url.replace('https://', 'https://user@')]) {
+      expect(branchProbeTarget(host, { ...built, url }, 'demo')).toBeUndefined();
+    }
+    const invalid = buildPreviewUrlForProject(host, 'demo', { slug: 'site', previewAddresses: {
+      demo: { customSubdomain: 'external.test/path' } } });
+    expect(branchProbeTarget(host, invalid, 'demo')).toBeUndefined();
+  });
+
   it('treats 2xx with a non-empty body as healthy', async () => {
     const fetchImpl = vi.fn(async () => response(200, '<html>ok</html>', { 'x-cds-request-id': 'rid-1' })) as unknown as typeof fetch;
     const alerts: unknown[] = [];

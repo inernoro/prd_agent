@@ -869,7 +869,7 @@ export const defaultUserViewProbe: UserViewProbeFn = async (url, timeoutMs) => {
       redirect: 'manual',
       cache: 'no-store',
       signal: ctrl.signal,
-      headers: { 'user-agent': 'cds-uptime-monitor', ...probeRequestHeaders(), accept: 'text/html,*/*;q=0.8' },
+      headers: { 'user-agent': 'cds-uptime-monitor', ...probeRequestHeaders(), 'x-purpose': 'preview', accept: 'text/html,*/*;q=0.8' },
     });
     await res.body?.cancel().catch(() => undefined);
     const code = res.status;
