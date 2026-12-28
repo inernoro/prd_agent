@@ -46,7 +46,24 @@ export interface PreviewActivityTransition {
   lastUnknownAt?: string;
 }
 
+/** Bounded operational evidence. No branch names, people or deployment IDs. */
+export interface CoolingReport {
+  observedAt: number;
+  scope: PreviewMemoryCapacity['scope'];
+  availableMB: number;
+  idleSeconds: number;
+  trigger: 'startup' | 'memory';
+  outcome: 'no-candidate' | 'cooled' | 'failed' | 'clear';
+  candidates?: CoolingCandidates;
+}
+
+function emptyCandidates() {
+  return { eligible: 0, busy: 0, unknown: 0, protected: 0, unobserved: 0, recent: 0 };
+}
+type CoolingCandidates = ReturnType<typeof emptyCandidates>;
+
 export interface SchedulerSnapshot {
+  lastCooling?: CoolingReport;
   enabled: boolean;
   config: SchedulerConfig;
   hot: Array<{ slug: string; lastAccessedAt: string | undefined; pinned: boolean }>;
@@ -85,6 +102,23 @@ const ACTIVITY_RECOVERY_GRACE_MS = 60_000;
 export const MAX_HOT_BRANCHES = 25;
 
 export class SchedulerService {
+  private lastCooling?: CoolingReport;
+  private coolingReporter?: (report: CoolingReport) => void;
+  private reportedAt?: number;
+
+  setCoolingReporter(reporter: (report: CoolingReport) => void): void { this.coolingReporter = reporter; }
+
+  private recordCooling(report: CoolingReport): void {
+    const last = this.lastCooling;
+    this.lastCooling = report;
+    if (report.outcome === 'no-candidate' && last?.outcome === report.outcome && last.trigger === report.trigger
+      && this.reportedAt !== undefined && report.observedAt >= this.reportedAt && report.observedAt - this.reportedAt < 300_000) return;
+    try {
+      this.coolingReporter?.(report);
+      this.reportedAt = report.observedAt;
+    } catch { console.warn('[scheduler] 无法记录内存调度决策'); }
+  }
+
   private tickHandle: NodeJS.Timeout | null = null;
   private wakeFn: WakeFn | null = null;
   private coolFn: CoolFn | null = null;
@@ -570,12 +604,20 @@ export class SchedulerService {
    * Find the LRU (least-recently-accessed) non-pinned HOT branch.
    * Returns null if there's nothing to evict.
    */
-  selectLruVictim(excludeSlug?: string, idleThrough?: number): BranchEntry | null {
-    const hotBranches = this.getHotBranches().filter(b => {
-      const accessedAt = Date.parse(b.lastAccessedAt || '');
-      return b.id !== excludeSlug && !this.isPinned(b) && this.occupancy(b).state === 'resident'
-        && !this.cooling.has(b.id) && !this.reservations.has(b.id)
-        && (idleThrough === undefined || (accessedAt > 0 && accessedAt <= idleThrough));
+  selectLruVictim(excludeSlug?: string, idleThrough?: number, counts = emptyCandidates()): BranchEntry | null {
+    const hotBranches = this.stateService.getAllBranches().filter(b => {
+      const { state } = this.occupancy(b);
+      if (state === 'nonresident') return false;
+      if (state === 'reserved' || b.id === excludeSlug || this.cooling.has(b.id)) { counts.busy++; return false; }
+      if (state === 'unknown') { counts.unknown++; return false; }
+      if (this.isPinned(b)) { counts.protected++; return false; }
+      if (idleThrough !== undefined) {
+        const accessedAt = Date.parse(b.lastAccessedAt || '');
+        if (!(accessedAt > 0)) { counts.unobserved++; return false; }
+        if (accessedAt > idleThrough) { counts.recent++; return false; }
+      }
+      counts.eligible++;
+      return true;
     });
     if (hotBranches.length === 0) return null;
 
@@ -643,18 +685,32 @@ export class SchedulerService {
       const requestedWakeMB = this.requestedWakeMemory();
       const startupPressure = this.hasStartupMemoryPressure?.(capacity.limitMB, requestedWakeMB);
       if (!startupPressure) this.deferredWake = undefined;
+      const sample = {
+        observedAt: now, scope: capacity.scope, idleSeconds: idleTTLMs / 1000,
+        availableMB: Math.max(0, Math.floor(capacity.limitMB - capacity.usedMB)),
+      };
       if (capacity.usedMB < capacity.limitMB && !startupPressure) {
         this.failedCooling.clear();
+        if (this.lastCooling && this.lastCooling.outcome !== 'clear') {
+          this.recordCooling({ ...sample, trigger: this.lastCooling.trigger, outcome: 'clear' });
+        }
         return;
       }
       this.observedPressure = 'pressure';
-      const victim = this.selectLruVictim(undefined, now - idleTTLMs);
+      const trigger = startupPressure ? 'startup' : 'memory';
+      const candidates = emptyCandidates();
+      const victim = this.selectLruVictim(undefined, now - idleTTLMs, candidates);
       if (!victim || this.failedCooling.has(victim.id)) this.failedCooling.clear();
-      if (!victim) return;
+      if (!victim) {
+        this.recordCooling({ ...sample, trigger, candidates, outcome: 'no-candidate' });
+        return;
+      }
       try {
-        await this.markCold(victim.id, startupPressure ? 'startup' : 'memory');
+        await this.markCold(victim.id, trigger);
+        this.recordCooling({ ...sample, trigger, candidates, outcome: victim.heatState === 'cold' ? 'cooled' : 'failed' });
       } catch (error) {
         this.failedCooling.add(victim.id);
+        this.recordCooling({ ...sample, trigger, candidates, outcome: 'failed' });
         throw error;
       }
       return;
@@ -709,7 +765,8 @@ export class SchedulerService {
   /** A health read needs one occupancy pass, no pins, protection details or cold inventory. */
   getHealthSummary(capacity = this.memoryCapacity) {
     return { enabled:this.isEnabled(), maxHotBranches:this.maxHot(), idleTTLSeconds:this.config.idleTTLSeconds,
-      hotCount:this.getHotBranches().length, memoryCapacity:this.memoryCapacityProvider ? capacity : undefined };
+      hotCount:this.getHotBranches().length, lastCooling:this.lastCooling, previewActivity:this.previewActivityStatus(),
+      memoryCapacity:this.memoryCapacityProvider ? capacity : undefined };
   }
 
   /**
@@ -735,6 +792,7 @@ export class SchedulerService {
       config: { ...this.config, maxHotBranches: this.maxHot() },
       hot,
       cold,
+      lastCooling: this.lastCooling,
       capacityUsage: {
         current: this.hotIds().size,
         max: this.memoryCapacityProvider ? null : this.maxHot(),
