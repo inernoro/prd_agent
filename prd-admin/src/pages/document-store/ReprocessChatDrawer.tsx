@@ -2429,7 +2429,7 @@ export function ReprocessChatDrawer({
             blocked={isBusy || docGateBlocksInput}
             disableSend={loadingAgents || loadingDoc}
             sendLabel={isShortVideoMode ? '解析' : activeCapability?.actionLabel ?? '发送'}
-            edit={canEditText && saveSelection && entryId ? {
+            edit={canEditText ? {
               onEditingChange: setEditingText, onShowSource, onDismiss: initialSelection || sourceVisible ? onClose : undefined,
               reveal: initialSelection?.reveal,
               sourceKey: entryId, startOpen: !!initialSelection, openRequest: initialSelection, canGenerate: true,
