@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { BSON } from 'mongodb';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
@@ -6,6 +7,13 @@ import { inspect, evaluate } from './schema.mjs';
 import policy from './policy.json';
 import legacy from './legacy.json';
 import driverLegacy from './driver-legacy.json';
+
+it('主干新增的缓冲区和备份指标满足每份采样记录的增量预算', () => {
+  const contract = policy['Mongo.src/services/ops-history.ts#flush.1'];
+  const extra = { buffers: Number.MAX_VALUE, backupTransfers: Number.MAX_VALUE };
+  expect(Object.keys(extra)).toEqual(contract.budgetScope);
+  expect(BSON.calculateObjectSize(extra) - BSON.calculateObjectSize({})).toBeLessThanOrEqual(contract.maxBytes);
+});
 
 // The legacy inventory is frozen at 6191c81f0. Add explicit reviewed policy
 // entries, never regenerate this file from the PR head to make a check pass.

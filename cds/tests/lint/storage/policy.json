@@ -1,4 +1,17 @@
 {
+  "Mongo.src/services/ops-history.ts#flush.1": {
+    "owner": "cds/services/ops-history",
+    "location": "collection",
+    "growth": "history",
+    "collection": "cds_ops_points",
+    "partition": "每个采样时间戳一份文档",
+    "budgetScope": ["buffers", "backupTransfers"],
+    "maxBytes": 64,
+    "retentionDays": "while-referenced",
+    "overflow": "reject-before-change",
+    "evidence": "主干 #2678 的两个数值随采样记录同存同删，无单独 TTL。每个值至多 8 B，连同键名和类型增量共 42 B。CI 验证双精度上界，结构变化须先重新评审。",
+    "shape": "c3b6af4381c4698d62d5f80b5864aae4d6ef8c772abdd468214a1b250a6e8fe6"
+  },
   "Stored.historyV1": {
     "owner": "cds/infra/state-store",
     "location": "document",
