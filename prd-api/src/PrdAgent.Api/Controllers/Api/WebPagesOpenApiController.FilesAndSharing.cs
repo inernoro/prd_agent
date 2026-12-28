@@ -28,6 +28,13 @@ public partial class WebPagesOpenApiController
             var site = await _sites.GetByIdAsync(siteId, GetBoundUserId(), CancellationToken.None);
             if (site == null || !await _sites.CanEditSiteAsync(site, GetBoundUserId(), CancellationToken.None))
                 return MissingSite();
+            if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+                && await IsSiteExternallyAccessibleAsync(site, CancellationToken.None))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
+                    ErrorCodes.PERMISSION_DENIED,
+                    "当前客户端已开启防破坏保护（禁删除），已拦截覆盖公开或对外分享站点内容的操作。如需放行，请在智能体接入台调整该客户端权限。"));
+            }
         }
         var apiKey = PrdAgent.Api.Authentication.ApiKeyCredentialHeaders.Read(Request) ?? string.Empty;
         if (!apiKey.StartsWith("sk-ak-", StringComparison.Ordinal))
@@ -93,6 +100,13 @@ public partial class WebPagesOpenApiController
         {
             var target = await _sites.GetByIdAsync(siteId, userId, CancellationToken.None);
             if (target == null || !await _sites.CanEditSiteAsync(target, userId, CancellationToken.None)) return MissingSite();
+            if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+                && await IsSiteExternallyAccessibleAsync(target, CancellationToken.None))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
+                    ErrorCodes.PERMISSION_DENIED,
+                    "当前客户端已开启防破坏保护（禁删除），已拦截覆盖公开或对外分享站点内容的操作。如需放行，请在智能体接入台调整该客户端权限。"));
+            }
             if (sourceRef != null && target.LastReuploadRef == sourceRef)
                 return Ok(ApiResponse<object>.Ok(SiteDto(target, deduplicated: true)));
         }
@@ -223,7 +237,7 @@ public partial class WebPagesOpenApiController
         {
             siteId, title = site.Title, visibility = site.Visibility, site.CommentsEnabled, externalAccess,
             canWrite, canPublish = canWrite, canSetVisibility = canWrite && !blockDestructive && _sites.CanSetVisibility(site, userId),
-            canUpdateContent = canWrite,
+            canUpdateContent = canWrite && !(blockDestructive && externalAccess),
             requiresExposureConfirmation = false,
             clientSettingsUrl = Request.ResolveAbsoluteUrl("/mcp-console"),
         }));

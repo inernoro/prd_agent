@@ -111,13 +111,17 @@ public class AgentApiKeyUsabilityTests
     {
         var unusedConfirmed = new AgentApiKey { Id = "u1", IsActive = true, LastUsedAt = null, TotalRequests = 0, PendingPairExpiresAt = Now.AddHours(47) };
         var pairedUnused = new AgentApiKey { Id = "paired-1", IsActive = true, LastUsedAt = null, TotalRequests = 0, PendingPairExpiresAt = null };
+        var disabledUnused = new AgentApiKey { Id = "disabled-1", IsActive = false, RevokedAt = null, LastUsedAt = null, TotalRequests = 0 };
         var unusedNewlyCreated = new AgentApiKey { Id = "u-new", IsActive = true, LastUsedAt = null, TotalRequests = 0 };
         var activeUsed = new AgentApiKey { Id = "used-1", IsActive = true, LastUsedAt = Now.AddMinutes(-5), TotalRequests = 2 };
-        var all = new[] { unusedConfirmed, pairedUnused, unusedNewlyCreated, activeUsed };
+        var all = new[] { unusedConfirmed, pairedUnused, disabledUnused, unusedNewlyCreated, activeUsed };
         var usedHistory = new HashSet<string>(StringComparer.Ordinal);
 
-        // 传入前端确认清单 ["u1", "used-1"] + unusedOnly=true：仅删 u1，不删未确认的 u-new，也不删已使用的 used-1
-        var selected = McpConsoleController.SelectUnusedDeletionIds(all, Now, usedHistory, new[] { "u1", "used-1" });
+        // 未吊销但已停用的未使用条目不得归为「一键清理未使用」候选
+        McpConsoleController.CleanupReason(disabledUnused, Now, usedHistory).ShouldBeNull();
+
+        // 传入前端确认清单 ["u1", "used-1", "disabled-1"] + unusedOnly=true：仅删 u1
+        var selected = McpConsoleController.SelectUnusedDeletionIds(all, Now, usedHistory, new[] { "u1", "used-1", "disabled-1" });
         selected.ShouldBe(new[] { "u1" });
 
         // pendingOnly=true：只允许删除尚未完成配对的条目，绝不误删已配对（PendingPairExpiresAt=null）的客户端

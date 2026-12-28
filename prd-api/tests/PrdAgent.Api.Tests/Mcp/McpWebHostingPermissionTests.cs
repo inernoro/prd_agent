@@ -205,6 +205,26 @@ public sealed class McpWebHostingPermissionTests
         sites.VerifyAll();
     }
 
+    [Fact]
+    public async Task 防破坏保护开启时_禁止覆盖已公开站点内容及领取覆盖上传凭证()
+    {
+        var site = new HostedSite { Id = "s", OwnerUserId = "u", Visibility = "public" };
+        var sites = new Mock<IHostedSiteService>(MockBehavior.Strict);
+        sites.Setup(x => x.GetByIdAsync("s", "u", CancellationToken.None)).ReturnsAsync(site);
+        sites.Setup(x => x.CanEditSiteAsync(site, "u", CancellationToken.None)).ReturnsAsync(true);
+        var controller = WebController(sites.Object, blockDestructive: true);
+        controller.Request.Headers.Authorization = "Bearer sk-ak-test";
+
+        var uploadInfoResp = await controller.GetUploadInfo("s");
+        uploadInfoResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+
+        using var ms = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("<html>hi</html>"));
+        var file = new FormFile(ms, 0, ms.Length, "file", "index.html");
+        var reuploadResp = await controller.ReuploadFile("s", file, null, null);
+        reuploadResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+        sites.VerifyAll();
+    }
+
     private static WebPagesOpenApiController WebController(
         IHostedSiteService sites,
         MongoDbContext? db = null,

@@ -193,7 +193,7 @@ export default function McpConsolePage() {
   }, [clients, overview, refresh, tab]);
 
   const activeClients = useMemo(() => clients.filter(c => c.isActive), [clients]);
-  const unusedClients = useMemo(() => clients.filter(c => c.cleanupReason === 'unused'), [clients]);
+  const unusedClients = useMemo(() => clients.filter(c => c.isActive && c.cleanupReason === 'unused'), [clients]);
   const connectedClients = useMemo(() => clients.filter(c => c.isActive && c.cleanupReason !== 'unused'), [clients]);
   const inactiveClients = useMemo(() => clients.filter(c => !c.isActive), [clients]);
 

@@ -395,7 +395,7 @@ public class McpConsoleController : ControllerBase
     {
         if (key.RevokedAt.HasValue) return null;
         if (key.HasExpiredAt(now)) return "expired";
-        return key.LastUsedAt == null && key.TotalRequests == 0 && !usedKeys.Contains(key.Id) ? "unused" : null;
+        return key.IsActive && key.LastUsedAt == null && key.TotalRequests == 0 && !usedKeys.Contains(key.Id) ? "unused" : null;
     }
 
     private async Task<HashSet<string>> KeysWithCallHistoryAsync(string userId, IEnumerable<AgentApiKey> keys, CancellationToken ct)

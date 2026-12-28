@@ -596,6 +596,16 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
           <Settings size={14} aria-hidden />音色设置
         </Button>
       )}
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={refreshing}
+        aria-label="刷新语音记录"
+        title="刷新语音记录"
+        onClick={() => void refresh()}
+      >
+        {refreshing ? <MapSpinner size={14} /> : <RefreshCw size={14} aria-hidden />}
+      </Button>
     </>
   );
 
