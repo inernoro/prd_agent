@@ -178,6 +178,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
   const createDatabase = pending.opId === 'database.sql' && target?.runtime === 'sqlserver';
   const initPreview = pending.opId === 'database.sqlserver-preview';
   const restoreLogs = pending.opId === 'release.restore-logs';
+  const index = pending.opId === 'maintenance.build-index' ? pending.args : undefined;
   const visibleArgs = pending.args && Object.fromEntries(Object.entries(pending.args).filter(([key]) => key !== 'databaseTarget'));
 
   return (
@@ -238,7 +239,16 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
               <p>仅向提交 <code>{target?.commitSha}</code> 的指定服务交付迁移连接和 Redis 配置。迁移账号可建表、修改 dbo 架构、读取及插入数据。</p>
               <p>检测到 EF 迁移后，业务账号仅获准查询 <code>{Array.isArray(pending.args?.readTables) && pending.args.readTables.join('、')}</code>。</p>
             </div>}
-            {restoreLogs ? <LogRestoreSummary args={pending.args ?? {}} /> : visibleArgs && Object.keys(visibleArgs).length > 0 ? (
+            {index ? <div className="mt-2 space-y-1 break-words text-sm leading-5">
+              <p className="break-all">{String(index.projectId)} · {String(index.branchId)} · 库 {String(index.dbName)}</p>
+              <p className="break-all"><strong>仅建 1 条</strong> <code>{String(index.indexId)}</code></p>
+              <p>约 {Number(index.docCount).toLocaleString('zh-CN')} 条文档。{String(index.impact)}</p>
+              <p>不删除文档，不设置过期时间，不添加唯一约束。审批时重新核实数据库容器和清单。</p>
+              <details><summary className="cursor-pointer text-xs">查看索引定义与清单版本</summary>
+                <code className="block break-all text-xs">{String(index.definition)}</code>
+                <p className="break-all text-xs">服务 {String(index.profileId)} · 清单 {String(index.catalogSha)}</p>
+              </details>
+            </div> : restoreLogs ? <LogRestoreSummary args={pending.args ?? {}} /> : visibleArgs && Object.keys(visibleArgs).length > 0 ? (
               <details className="mt-2" open={pending.opId.startsWith('database.') ? true : undefined}>
                 <summary className="cursor-pointer text-xs text-foreground/70">参数</summary>
                 <pre className="mt-1 max-h-40 whitespace-pre-wrap break-words overflow-auto rounded bg-background/50 p-2 text-[0.625rem]">
@@ -251,7 +261,8 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
           <p className="text-xs leading-5 text-muted-foreground">
             关闭会收起当前这批提醒，不会批准或拒绝。可从信息中心按编号逐笔处理。<br />
             选择「<strong>允许本次</strong>」只放行这一次请求。<br />
-            {restoreLogs ? '仅补回缺失的日志前缀。请核对备份来源、发布编号、行号及摘要。主控重启后需要重新提交原文。' :
+            {index ? '完成后会回读索引并保留审计。结果未确认时请先查看建索引记录。' :
+              restoreLogs ? '仅补回缺失的日志前缀。请核对备份来源、发布编号、行号及摘要。主控重启后需要重新提交原文。' :
               initPreview ? '请确认业务配置、数据库和登录名均已隔离。批准后 24 小时内可交付迁移配置。不会自动部署或开启迁移，窗口结束后需撤回迁移权限。' :
               createDatabase ? '建库仅限本次。建表、写入数据和开放公网访问均不在本次授权范围内。' :
               <>选择「<strong>授权 7 天</strong>」仅放行接下来 7 天内同一发起方、同一操作且参数完全相同的请求。更换目标或 SQL 需要重新批准。</>}
@@ -266,7 +277,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
           <Button type="button" variant="outline" onClick={reject} disabled={busy || pendingUnconfirmed}>
             拒绝
           </Button>
-          {!createDatabase && !initPreview && !restoreLogs && <Button
+          {!createDatabase && !initPreview && !restoreLogs && !index && <Button
             type="button"
             variant={pending.opDanger === 'destructive' ? 'destructive' : 'outline'}
             onClick={() => approve('session')}

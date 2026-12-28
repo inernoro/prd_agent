@@ -5844,6 +5844,7 @@ startEventLoopLagMonitor();
 const routeProbeTiming = new RouteProbeTiming();
 let healingHealth: SelfCheckDeps['healingHealth'];
 let opsHistoryCheck: SelfCheckDeps['opsHistory'];
+let memoryReportCheck: SelfCheckDeps['memoryReport'];
 const serverDeps: ServerDeps = {
   registerHealingHealth: read => { healingHealth = { read, config: uptimeConfig }; },
   routeProbeTiming,
@@ -5869,10 +5870,12 @@ const serverDeps: ServerDeps = {
   gracefulShutdown: gracefulShutdownController,
   registerResourceShutdown: close => resourceShutdownTasks.add(close),
   registerOpsHistoryCheck: check => { opsHistoryCheck = check; },
+  registerMemoryReportCheck: check => { memoryReportCheck = check; },
   httpLogStore: activeHttpLogStore,
   speedStore: activeHttpLogStore?.speedStore,
   agentActivityStore,
   serverEventLogStore: activeServerEventLogStore,
+  healingLogStatus: () => !localServerEventLogStore ? 'disabled' : localServerEventLogReady ? 'available' : 'failed',
   branchOperationCoordinator,
   offhostAudit: activeServerEventLogStore instanceof OffHostAuditLogSink ? activeServerEventLogStore : null,
 };
@@ -6733,6 +6736,7 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
     now: () => Date.now(),
     ...(previewActivitySelfCheck ? { previewActivity: previewActivitySelfCheck } : {}),
     opsHistory: opsHistoryCheck,
+    memoryReport: memoryReportCheck,
     ...(resourceUsageSampler ? { resourceSample: getLatestResourceUsage } : {}),
     deploymentRuns: () => stateService.getDeploymentRuns(),
     unresolvedWebhookDispatches: () => unresolvedWebhookDispatches(stateService.getAllBranches()),

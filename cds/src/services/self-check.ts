@@ -140,6 +140,7 @@ export interface SelfCheckDeps {
   selfStatus: () => SelfCheckRuntimeStatus | null | Promise<SelfCheckRuntimeStatus | null>;
   storeBackend: () => string;
   opsHistory?: (sinceMs: number) => Promise<boolean>;
+  memoryReport?: () => Promise<boolean>;
   previewActivity?: (sinceMs: number) => Promise<{ current: PreviewActivityStatus | undefined;
     schedulerEnabled: boolean; recentUnknownCount: number | null }>;
 }
@@ -294,6 +295,7 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
   // Overlap the existing probes. A missing read is never a healthy zero.
   const historyRead = deps.opsHistory
     ? boundedSelfRead(() => deps.opsHistory!(now - 10 * 60_000), null) : null;
+  const reportRead = deps.memoryReport ? boundedSelfRead(deps.memoryReport, false) : null;
   const activityRead = deps.previewActivity
     ? boundedSelfRead(() => deps.previewActivity!(now - PREVIEW_ACTIVITY_WINDOW_MS), null) : null;
 
@@ -308,11 +310,21 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
       componentId: 'healing.collector', componentType: 'self', observedValue: failed ? 1 : 0,
       observedUnit: 'flag', status: failed ? 'fail' : 'pass',
       output: failed
-        ? `异常采集或诊断近期降级，待写入 ${healing.pending} 次，本次启动后丢弃 ${healing.dropped} 次，写入未确认 ${healing.unconfirmed} 次。请检查问题存储、缓冲区和诊断任务。`
+        ? `异常采集、历史读取或诊断近期降级，待写入 ${healing.pending} 次，本次启动后丢弃 ${healing.dropped} 次，写入未确认 ${healing.unconfirmed} 次。请检查运行记录、问题存储、缓冲区和诊断任务。`
         : '近期未发现采集或诊断故障',
       publicMessage: failed ? '异常记录可能不完整，请检查采集存储与诊断队列。' : '异常采集与诊断监控已恢复。',
     }, { name: 'CDS · 自愈采集与诊断', publicName: '异常采集与诊断', op: 'eq', value: 0,
       intervalSeconds: HEALING_MONITOR_SECONDS, failuresToAlarm: Math.min(failureThreshold, 10), severity: 'P1' }, time));
+  }
+
+  if (reportRead) {
+    const valid = await reportRead;
+    const message = valid ? '内存报告读数格式正常' : '内存报告缺失或格式异常，请检查主控、采样与历史读取';
+    checks.push(monitored({
+      componentId:'ops.memory-report', componentType:'self', observedUnit:'flag',
+      observedValue:valid ? 0 : 1, status:valid ? 'pass' : 'fail', output:message, publicMessage:message,
+    }, {name:'CDS · 内存报告可用性', publicName:'内存报告可用性', op:'eq', value:0,
+      intervalSeconds:300, failuresToAlarm:1, severity:'P1'}, time));
   }
 
   if (historyRead) {
