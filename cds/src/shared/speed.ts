@@ -232,6 +232,10 @@ export interface CurvePoint { day: string; ok: number; slow: number }
 export const okPercent = (p: { ok: number; slow: number }): number | null =>
   p.ok + p.slow === 0 ? null : p.slow === 0 ? 100 : Math.min(99, Math.round(p.ok / (p.ok + p.slow) * 100));
 
+/** 健康目标：不慢的接口至少占这么多。整体、每个系统、每类标准用同一个目标。 */
+export const HEALTH_GOAL = 95;
+export const meetsGoal = (percent: number): boolean => percent >= HEALTH_GOAL;
+
 /** 每天「不慢」的接口占比。某天没人访问的接口沿用最近 7 天内的结论，曲线不会因访问量忽高忽低。今天这一点与列表同源。 */
 export function curve(rows: readonly { std: number; days: readonly (DayReading | null)[]; state: SpeedState }[], dayNames: readonly string[]): CurvePoint[] {
   const out = dayNames.map(day => ({ day, ok: 0, slow: 0 }));
@@ -323,6 +327,9 @@ export interface SpeedOverview {
   /** 访问太少、还没有结论的接口个数，不逐条返回。 */
   few: number;
   curve: CurvePoint[];
+  /** 有结论的系统和各类标准，各自的走势。 */
+  systems: { id: string; curve: CurvePoint[] }[];
+  kinds: { kind: SpeedKind; curve: CurvePoint[] }[];
 }
 export interface SpeedDetail {
   item: SpeedItem;
