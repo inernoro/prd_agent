@@ -2,7 +2,7 @@
 import json
 import math
 
-from .admission import amount
+from .admission import amount, failed_reservations, reservation_owners
 from .analysis import item
 from .sources import CDS, MAP, identifier, operation_ref, timestamp
 
@@ -82,6 +82,8 @@ def normalize(doc, now):
                          required=total, deficit=deficit)
     data = dict(at=at, available=available, slots=slots, unknown=unknown,
                 groups=sorted(groups.values(), key=lambda g: (g["since"], g["ref"])))
+    if measured and groups and not unknown and (owners := reservation_owners(doc)):
+        data["reservations"] = owners
     if measured and groups and (cooling := cooling_report(doc["scheduler"], at, now)):
         data["cooling"] = cooling
     return data
@@ -123,7 +125,29 @@ def continue_observation(db, record, previous):
     return dict(record, data=dict(data, groups=groups))
 
 
-def evaluate(db, reading, now):
+def operation_view(focus, samples, at, operations):
+    """Keep each timeline and its budget together even when the queue changes order."""
+    view = {"history": []}
+    for sample in reversed(samples):
+        match = next((g for g in sample["groups"] if g["ref"] == focus.get("ref")), None)
+        if match and sample["at"] >= focus.get("first", at):
+            view.setdefault("waiting", []).append(dict(at=sample["at"], roles=match["roles"], need=match["required"]))
+        samples_free = match["available"] if match else sample["available"]
+        view["history"].append([sample["at"], samples_free, sum(g["count"] for g in sample["groups"])])
+    if not focus:
+        return view
+    confirmed = at-focus.get("first", at) >= 5000
+    fields = ("roles", "available", "since", "first", "confirmedAt", "waitingSince",
+              "requested", "headroom", "reserved", "required")
+    view.update({k: focus[k] for k in fields if k in focus})
+    view.setdefault("first", at)
+    view["state"] = "confirmed" if confirmed else "observed"
+    if confirmed and (held := failed_reservations(samples, operations, focus.get("reserved"))):
+        view["failedReservedMB"] = held
+    return view
+
+
+def evaluate(db, reading, now, outcomes=None):
     """Only distinct, consecutive source timestamps confirm. Wall time never creates a second sample."""
     data = reading.get("data") if reading["outcome"] == "ok" else None
     at = data["at"] if data else reading["at"]
@@ -150,12 +174,11 @@ def evaluate(db, reading, now):
     # the one whose remaining start is closest to timeout, without resetting its first signal.
     focus = min(groups, key=lambda g: (at - g.get("first", at) < 5000,
                 g.get("waitingSince", g["since"]), g.get("first", at)), default={})
-    for sample in reversed(samples):
-        match = next((g for g in sample["groups"] if g["ref"] == focus.get("ref")), None)
-        if match and sample["at"] >= focus.get("first", at):
-            view.setdefault("waiting", []).append(dict(at=sample["at"], roles=match["roles"], need=match["required"]))
-        samples_free = match["available"] if match else sample["available"]
-        view["history"].append([sample["at"], samples_free, sum(g["count"] for g in sample["groups"])])
+    operations = terminal_operations(outcomes, now)
+    view.update(operation_view(focus, samples, at, operations))
+    if len(groups) > 1 and len({g["since"] for g in groups}) == len(groups):
+        # Select by queue time only when it is unambiguous. No operation ID leaves this process.
+        view["others"] = [operation_view(g, samples, at, operations) for g in groups if g is not focus]
     if not focus:
         if data["unknown"] or data["available"] is None:
             return view, item(CDS, SIGNAL, "gap", "MAP 预览启动内存待核对", "内存采样或部署归属缺失。",
@@ -163,10 +186,7 @@ def evaluate(db, reading, now):
         view["state"] = "clear"
         return view, item(CDS, SIGNAL, "ok", "MAP 预览启动队列", "未发现等待内存的 MAP 预览服务。",
                           "部署成败另查运行记录。", at)
-    confirmed = at-focus.get("first", at) >= 5000
-    view.update({k: v for k, v in focus.items() if k not in ("ref", "deficit")})
-    view.setdefault("first", at)
-    view["state"] = "confirmed" if confirmed else "observed"
+    confirmed = view["state"] == "confirmed"
     card = item(CDS, SIGNAL, "warn" if confirmed else "check", "MAP 预览部署等待启动内存",
                 f"{len(groups)} 次部署共 {view['starts']} 个服务在等内存。"
                 f"所选部署最小缺口 {math.ceil(focus['deficit'])} MB。" +
@@ -182,18 +202,26 @@ def evaluate(db, reading, now):
             card["action"] = "CDS 最近检查没有符合回收条件的空闲分支。保留原队列，请值班核查容量。"
         elif confirmed and cooling["outcome"] == "failed":
             card["action"] = "CDS 最近一次自动回收失败。请值班核查调度记录，避免重复部署。"
+    if held := view.get("failedReservedMB"):
+        card["action"] += f" 其中 {held} MB 仍由失败单预留，请核查对应容器和创建回执。"
     return view, card
 
 
-def recent_result(db, reading, now):
-    """Use the existing joint diagnosis feed. Leaving the queue alone is never a terminal result."""
+def terminal_operations(reading, now):
+    """One fresh terminal result per operation generation, excluding ambiguous matches."""
     if not reading or reading.get("outcome") != "ok" or not 0 <= now-reading["at"] <= 360_000:
-        return None
+        return {}
     by_operation = {}
     for result in reading["data"].values():
         ref = result.get("operation")
         if ref:
             by_operation[ref] = result if ref not in by_operation else None
+    return by_operation
+
+
+def recent_result(db, reading, now):
+    """Use the existing joint diagnosis feed. Leaving the queue alone is never a terminal result."""
+    by_operation = terminal_operations(reading, now)
     if not by_operation:
         return None
     candidates = []

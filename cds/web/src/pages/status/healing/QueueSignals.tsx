@@ -1,13 +1,14 @@
 import { Boxes, ChevronRight, CircleCheck, GitMerge, MemoryStick, Network, Radio, Server } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { job, type Snapshot } from './followup';
 import { count, roles, stamp } from './startup';
 import { Metric } from './StartupSignals';
 
 type Point = { at: number; roles: string[]; need: number | null; free?: number | null };
-type MatrixProps = { samples: Point[]; done?: string[]; finished?: boolean; at?: number };
+type MatrixProps = { samples: Point[]; done?: string[]; finished?: boolean; at?: number; picker?: ReactNode };
 const columns = 16;
 
-export function QueueMatrix({ samples, done = [], finished, at }: MatrixProps) {
+export function QueueMatrix({ samples, done = [], finished, at, picker }: MatrixProps) {
   const recent = samples.slice(-columns);
   const last = recent.at(-1)!;
   const waiting = last.roles;
@@ -15,7 +16,7 @@ export function QueueMatrix({ samples, done = [], finished, at }: MatrixProps) {
   const names = Object.keys(roles).filter(key => key !== 'other' || recent.some(r => r.roles.includes(key)));
   const linkActive = (name: string) => finished || waiting.includes(name);
   return <section className="mh-panel st-services" data-tone={tone}>
-    <div className="st-label"><strong><Network />同一部署 · 启动队列</strong><span>每列一次采样</span></div>
+    <div className="st-label"><strong><Network />同一部署 · 启动队列</strong>{picker ?? <span>每列一次采样</span>}</div>
     <div className="st-table">
       <div className="st-rows" style={{ gridTemplateRows: 'repeat(' + names.length + ',1fr)' }}>
         {names.map((key, i) => {

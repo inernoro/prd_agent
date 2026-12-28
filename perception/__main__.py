@@ -92,6 +92,8 @@ def show(data, structured=False):
         else:
             print(f"MAP 预览启动队列 · {stamp(queue['at'])} · 预算内可用 {queue['available']} MB · "
                   f"{queue['operations']} 次部署共 {queue['starts']} 个服务等待内存。")
+            if queue.get("failedReservedMB"):
+                print(f"在当前启动门槛中，{queue['failedReservedMB']} MB 由失败单预留。核实容器和创建回执前保留预算。")
     if data["sourceAt"]:
         print(f"CDS 正式环境 · {stamp(data['sourceAt'])} · {data['total']} 个订阅目标 · "
               f"{data['red']} 红 · {data['unknown']} 未知")
@@ -142,6 +144,8 @@ def readings(projects, options, once=False, receipt_key=None):
     """Keep at most one reader per source. A stuck socket cannot delay the clock or process exit."""
     inbox = Queue()
     selected = channels(projects, options.diagnose, getattr(options, "compare_board", False))
+    if "admission-only" in projects and getattr(options, "deployment_results", False):
+        selected.append("buildOutcomes")
     folder = os.getenv("PERCEPTION_LITERARY_DIR") if MAP in projects and "admission-only" not in projects else None
     if getattr(options, "literary_only", False):
         selected = []
@@ -317,6 +321,7 @@ check 和 status 返回 2 表示采集缺口或执行失败。风险以事件状
     verify.add_argument("--sha256", required=True)
     root.add_argument("--literary-only", action="store_true", help="仅消费 MAP 文学创作信号，使用独立的状态目录")
     root.add_argument("--admission-only", action="store_true", help="仅读取 MAP 预览启动队列，使用独立的状态目录")
+    root.add_argument("--deployment-results", action="store_true", help="在队列独立观测时额外只读核对 MAP 部署结果与预留")
     return root
 
 
@@ -324,6 +329,8 @@ def main():
     args = parser().parse_args()
     os.umask(0o077)
     projects = tuple(sorted(set(args.project or [CDS, MAP])))
+    if args.deployment_results and (not args.admission_only or args.command not in ("watch", "check")):
+        raise ValueError("--deployment-results 只适用于 --admission-only 的 watch 或 check。")
     if args.admission_only:
         if args.project or args.literary_only or getattr(args, "diagnose", False) or getattr(args, "duty", False):
             raise ValueError("队列独立观测仅支持 MAP 和 CDS 联合只读，不能与其他采集或投递选项混用。")

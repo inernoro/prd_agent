@@ -42,6 +42,28 @@ function projectCooling(sample: PreviewCooling, at: number, now: number): Previe
 
 /** No deployment ID, branch, raw response or action from an unrelated project is exposed. */
 export function projectStartQueue(queue: StartQueue, now: number): StartQueue {
+  const primary = projectOne(queue, now);
+  const others = queue.others;
+  if (!primary.since || !Array.isArray(others) || !others.length || others.length !== primary.operations - 1) return primary;
+  // A bad secondary series must not hide a valid warning. Never accept nested results or identifiers.
+  try {
+    const { at, starts, operations, unknown, slots, cooling } = primary;
+    const timelines = others.map(row => projectOne({ ...row, at, starts, operations, unknown, slots, cooling,
+      recent: undefined, action: undefined, others: undefined }, now));
+    const stamps = new Set([primary.since]);
+    let total = primary.roles.length;
+    for (const row of timelines) {
+      if (!row.since || stamps.has(row.since) || row.history.length !== primary.history.length
+          || row.history.some(([t, , n], i) => t !== primary.history[i][0] || n !== primary.history[i][2])) return primary;
+      stamps.add(row.since);
+      total += row.roles.length;
+    }
+    if (total === starts) primary.others = timelines;
+  } catch { /* The primary queue is independently verified. */ }
+  return primary;
+}
+
+function projectOne(queue: StartQueue, now: number): StartQueue {
   const { at, state, roles, starts, operations, unknown, first, since, slots, available, history } = queue;
   if (!positive(at, now + 5000) || !['observed', 'confirmed', 'clear', 'gap'].includes(state)
       || !positive(starts, 64) || !positive(operations, starts) || !positive(unknown, 64 - starts)
@@ -78,6 +100,10 @@ export function projectStartQueue(queue: StartQueue, now: number): StartQueue {
       || !amount(requested) || !amount(headroom) || !amount(reserved) || !amount(required)
       || !requested || !headroom || Math.abs(requested + headroom + reserved - required) > .001
       || available >= required) throw Error('invalid blocked start');
+  // Prior failures do not prove that the associated containers have exited.
+  if (state === 'confirmed' && !unknown && positive(queue.failedReservedMB, reserved, 1)) {
+    view.failedReservedMB = queue.failedReservedMB;
+  }
   if (queue.waitingSince !== undefined) {
     if (!positive(queue.waitingSince, at, Math.max(since, at - DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS - 5000))) {
       throw Error('invalid queued request time');

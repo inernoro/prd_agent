@@ -19,6 +19,22 @@ const queue: StartQueue = {
 };
 
 describe('启动队列只投影受授权的观测', () => {
+  it('允许按入队时间切换同一采样中的部署，拒绝混入其它时刻、回执、标识或重复时间', () => {
+    const two = { ...queue, operations: 2, roles: queue.roles.slice(0, 4) };
+    const other = { ...two, roles: ['admin' as const], since: now - 16000, waitingSince: now - 12000,
+      privateRef: 'private', others: [queue] };
+    const output = projectStartQueue({ ...two, others: [other] }, now);
+    expect(output.others?.[0]?.deadlineAt).toBe(now - 12000 + 1200000);
+    expect(output.others?.[0]?.action).toBeUndefined();
+    expect(output.others?.[0]?.others).toBeUndefined();
+    expect(JSON.stringify(output)).not.toContain('private');
+    const badHistory: StartQueue['history'] = [[now - 10001, 0, 5], [now, 0, 5]];
+    for (const wrong of [{ ...other, since: queue.since }, { ...other, history: badHistory }, two,
+      { ...other, roles: ['admin' as const, 'llmgw' as const] }, { ...other, available: -1 }]) {
+      expect(projectStartQueue({ ...two, others: [wrong] }, now)).toEqual(two);
+    }
+  });
+
   it('只保留白名单字段，过期、矛盾或伪造的采集不能变成正常', () => {
     const untrusted = { ...queue, privateId: 'hidden', action: { ...queue.action!, raw: 'hidden' } };
     expect(projectStartQueue(untrusted, now)).toEqual(queue);
@@ -38,6 +54,20 @@ describe('启动队列只投影受授权的观测', () => {
     for (const waitingSince of [now + 1, queue.since! - 1, NaN]) {
       expect(() => projectStartQueue({ ...later, waitingSince }, now)).toThrow();
     }
+  });
+
+  it('仅在确认受阻且账目一致时显示失败单预留，不改变启动门槛', () => {
+    const blocked = { ...queue, required: 2048, reserved: 512, failedReservedMB: 512 };
+    const raw = { ...blocked, reservations: [{ owner: 'hidden', key: 'hidden' }] };
+    expect(projectStartQueue(raw, now)).toEqual(blocked);
+    for (const patch of [{ failedReservedMB: 0 }, { failedReservedMB: 513 }, { failedReservedMB: -1 },
+      { failedReservedMB: 0.1 }, { failedReservedMB: NaN }, { unknown: 1 },
+      { state: 'observed' as const, first: now }]) {
+      const projected = projectStartQueue({ ...raw, ...patch }, now);
+      expect(projected).not.toHaveProperty('failedReservedMB');
+      expect(projected.required).toBe(2048);
+    }
+    expect(projectStartQueue(raw, now + 45001)).not.toHaveProperty('failedReservedMB');
   });
 
   it('独立核对原单回执，外部传入的超时点、无效回执不能覆盖当前的排队预警', () => {

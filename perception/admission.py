@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import math
 import re
 
-from .sources import MAP, timestamp
+from .sources import MAP, identifier, operation_ref, timestamp, verifier_ref
 
 TIMEOUT = "cds.start.memory_timeout"
 RECENT_MS = 5000
@@ -20,6 +20,46 @@ MAX_GAP = 20000
 
 def amount(x):
     return type(x) in (int, float) and 0 <= x < 2**40 and math.isfinite(x)
+
+
+def reservation_owners(doc):
+    """Private join evidence only. Active starts can contribute unkeyed charges."""
+    rows = doc.get("deploymentMemoryReservations")
+    if (not isinstance(rows, list) or not 1 <= len(rows) <= 256
+            or doc["deploymentPhases"]["start"].get("active") != []):
+        return {}
+    owners = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("owner"), dict):
+            return {}
+        owner, mb, key = row["owner"], row.get("memoryMB"), identifier(row.get("key"))
+        ref = operation_ref(owner)
+        if (not key or not ref or owner.get("projectId") != MAP or not identifier(owner.get("profileId"))
+                or type(mb) is not int or not 0 < mb < 2**40 or verifier_ref(key) in owners):
+            return {}
+        owners[verifier_ref(key)] = dict(op=ref, mb=mb)
+    return owners
+
+
+def failed_reservations(samples, results, reserved):
+    """A terminal job can still have a live container. Never deduct its reservation."""
+    if not reserved or not results or len(samples) < 2:
+        return 0
+    current, previous = samples[:2]
+    owners = current.get("reservations")
+    if (not owners or current["at"] - previous["at"] < MIN_GAP
+            or sum(entry["mb"] for entry in owners.values()) != reserved):
+        return 0
+    queued = {g["ref"] for sample in (current, previous) for g in sample["groups"]}
+    total = 0
+    for key, entry in owners.items():
+        ref = entry["op"]
+        result = results.get(ref)
+        if (result and result["state"] == "failed" and ref not in queued
+                and result["end"] <= previous["at"] - 300_000
+                and previous.get("reservations", {}).get(key) == entry):
+            total += entry["mb"]
+    return total
 
 
 @dataclass(frozen=True)

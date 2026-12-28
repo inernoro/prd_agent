@@ -28,7 +28,7 @@ function CoolingDecision({ report }: { report: PreviewCooling }) {
   </div>;
 }
 
-function LiveSignals({ queue, issue, retry }: { queue?: StartQueue; issue?: string; retry?: () => void }) {
+function LiveSignals({ queue, issue, retry, picker }: { queue?: StartQueue; issue?: string; retry?: () => void; picker?: ReactNode }) {
   const gap = !queue || queue.state === 'gap';
   const clear = queue?.state === 'clear';
   const blocked = !gap && !clear;
@@ -43,7 +43,7 @@ function LiveSignals({ queue, issue, retry }: { queue?: StartQueue; issue?: stri
       <Metric label="受阻服务" value={gap ? '—' : queue.starts} unit="项" icon={<Server />} tone={blocked ? 'warn' : 'normal'} />
       <Metric label="涉及部署" value={gap ? '—' : queue.operations} unit="次" icon={<Boxes />} tone="normal" />
     </div>
-    {waiting ? <QueueMatrix samples={waiting} /> : <section className="mh-panel st-live-summary" data-tone={gap || blocked ? 'warn' : 'signal'}>
+    {waiting ? <QueueMatrix samples={waiting} picker={picker} /> : <section className="mh-panel st-live-summary" data-tone={gap || blocked ? 'warn' : 'signal'}>
       <Radio /><h2>{title}</h2>
       {gap ? <p>{issue || (queue ? '请核对采集时间、只读权限和内存读数。' : '需要独立感知进程启用诊断，并同时授权 MAP 和 CDS。')}</p>
         : blocked ? <>
@@ -81,8 +81,11 @@ function BlockedAction({ queue }: { queue: StartQueue }) {
         <h2>{confirmed ? '本次部署仍有 ' + queue.roles.length + ' 项在等内存' : '先检查是否持续受阻'}</h2>
         <div className="st-number"><b>{seconds(second ?? first)} 秒</b>
           <span>{second ? '从入队到复核采样' : '从入队到首次采样'}</span></div>
-        <p>{queue.cooling ? '单项启动门槛 ' + count(queue.required!) + ' MB。' : ''}
-          保留原队列，余量充足时由 CDS 继续调度，不重复提交。
+        <p>{queue.failedReservedMB ? <>
+            启动门槛 {count(queue.required!)} MB，其中 {count(queue.failedReservedMB)} MB 由失败单预留。
+            核查容器是否退出，核实前不释放。
+          </> : <>{queue.cooling ? '单项启动门槛 ' + count(queue.required!) + ' MB。' : ''}
+            保留原队列，余量充足时由 CDS 继续调度，不重复提交。</>}
           {queue.cooling && queue.unknown ? '另有 ' + queue.unknown + ' 项待核对。' : ''}</p>
       </div>
     </section>
@@ -153,7 +156,25 @@ export function StartupBoard({ replay, measured, view, issue, reduced, onMode, r
   const following = measured ? snapshot(queueTime(position)) : null;
   const at = following?.at ?? data.at;
   const fresh = view && view.expiresAt > now && !issue;
-  const live = fresh && view.admission && view.admission.at >= now - 45000 ? view.admission : undefined;
+  const primary = fresh && view.admission && view.admission.at >= now - 45000 ? view.admission : undefined;
+  const [pinned, pin] = useState(0);
+  const options = primary?.since ? [primary, ...(primary.others ?? [])].sort((a, b) => a.since! - b.since!) : [];
+  const selected = options.find(q => q.since === pinned);
+  const live = selected ? { ...selected, recent: primary?.recent, action: primary?.action } : primary;
+  const picker = live?.since && (options.length > 1 || pinned) ? <label className="st-picker">
+    {pinned && !selected ? '已切回自动' : (selected ? '入队 ' : '自动 ') + stamp(live.since)}
+    <ChevronDown size={14}/>
+    <select aria-label="选择排队部署" value={pinned && !selected ? -1 : pinned} onChange={event => pin(Number(event.target.value))}>
+      {!!pinned && !selected && <option value={-1} disabled>该笔不在本轮，已切回自动</option>}
+      <option value={0}>自动 · 优先临近超时</option>
+      {options.map(q => <option key={q.since} value={q.since}>
+        {stamp(q.since!)}.{String(q.since! % 1000).padStart(3, '0')} 入队 · {q.roles.length} 项
+      </option>)}
+    </select>
+  </label> : undefined;
+  useEffect(() => {
+    if (!selected && pinned > 0) pin(-1);
+  }, [selected, pinned]);
   const toggle = useCallback(() => {
     if (done) seek(0);
     pause(done ? false : v => !v);
@@ -215,7 +236,7 @@ export function StartupBoard({ replay, measured, view, issue, reduced, onMode, r
             <time>{replay ? stamp(at) : live?.at ? stamp(live.at) : '—'}</time></div>
         </div>
       </div>
-      {following ? <QueueSignals data={following} inspect={open} /> : replay ? <StartupSignals data={data} inspect={open} /> : <LiveSignals queue={live} issue={issue} retry={retry} />}
+      {following ? <QueueSignals data={following} inspect={open} /> : replay ? <StartupSignals data={data} inspect={open} /> : <LiveSignals queue={live} issue={issue} retry={retry} picker={picker} />}
     </section>
     <section className="mh-heal">
       <div className="mh-top"><div className="mh-title"><span>CDS <i>/</i> 恢复记录</span>

@@ -122,8 +122,10 @@ export type PreviewCooling = {
   eligible: number; busy: number; protected: number; recent: number; unknown: number; unobserved: number;
 };
 export interface StartQueue {
+  others?: StartQueue[];
   recent?: StartResult;
   cooling?: PreviewCooling;
+  failedReservedMB?: number;
   at: number; state: 'observed' | 'confirmed' | 'clear' | 'gap';
   starts: number; operations: number; unknown: number;
   roles: PreviewRole[]; history: [number, number | null, number][];

@@ -78,6 +78,23 @@ class PreviewQueue(LedgerFixture):
             with patch("sys.argv", args[:-1]+extra), self.assertRaises(ValueError):
                 main()
 
+    def test_only_explicit_receipt_mode_reads_the_two_fixed_sources(self):
+        args = ["perception", "--state-dir", str(self.path/"receipts"), "--deployment-results"]
+        for extra in (["check"], ["--admission-only", "watch", "--duty"], ["--admission-only", "heartbeat"]):
+            with patch("sys.argv", args+extra), self.assertRaises(ValueError):
+                main()
+
+        def reply(url, key, timeout):
+            return perf(0, wait()) if "perf-health" in url else {"runs": []}
+        with patch("sys.argv", args+["--admission-only", "check"]), patch("builtins.print"), \
+                patch.object(sources, "clock", return_value=NOW), patch("perception.__main__.clock", return_value=NOW), \
+                patch.dict(os.environ, {"CDS_HOST": "https://cds.invalid", "PERCEPTION_CDS_KEY": "private"}), \
+                patch.object(sources, "get_json", side_effect=reply) as get:
+            self.assertEqual(main(), 0)
+            self.assertCountEqual([call.args[0] for call in get.call_args_list],
+                                  ["https://cds.invalid/api/cds-system/perf-health",
+                                   "https://cds.invalid/api/deployment-runs?project=prd-agent&limit=50"])
+
     def test_five_blocked_starts_one_incident_no_hindsight(self):
         rows = [wait(role) for role in preview.ROLES[:5]]
         rows += [wait("private-project", projectId="other"), wait("unrelated", reason="phase-capacity")]
@@ -129,6 +146,45 @@ class PreviewQueue(LedgerFixture):
         self.assertNotIn("cooling", observe(91000, report)["admission"])
         self.assertEqual(observe(100000, report)["admission"]["confirmedAt"], NOW+10000)
 
+    def test_static_check_links_old_failed_reservations_without_spending_or_publishing_them(self):
+        owner = dict(projectId=sources.MAP, branchId="private-old", profileId="admin-prd-agent",
+                     operationId="private-operation", operationGeneration=2)
+        held = dict(key="private-physical-key", owner=owner, memoryMB=512)
+        old = dict(owner, status="failed", phase="build", id="dr_"+"d"*24, finishedAt=NOW-340000,
+                   failure=dict(code="cds.run.interrupted"))
+        request = wait(memory=dict(availableMB=1164, reservedMB=512, requestedMB=512,
+                                   headroomMB=1024, requiredMB=2048, deficitMB=884))
+
+        def sample(ms, rows, jobs, active=False):
+            data = perf(ms, request, free=1164)
+            if active:
+                data["deploymentPhases"]["start"]["active"] = [owner]
+            data["deploymentMemoryReservations"] = rows
+            normalized = preview.normalize(data, NOW+ms)
+            self.assertNotIn("private", json.dumps(normalized))
+            outcomes = sources.build_outcomes({"runs": jobs}, NOW+ms)
+            return self.run_at(ms, record("admission", normalized, NOW+ms), record("buildOutcomes", outcomes, NOW+ms))
+
+        first = sample(0, [held], [old])
+        self.assertNotIn("failedReservedMB", first["admission"])
+        second = sample(10000, [held], [old])
+        self.assertEqual(second["admission"]["failedReservedMB"], 512)
+        self.assertEqual(second["admission"]["required"], 2048)
+        self.assertEqual(second["admission"]["available"], 1164)
+        self.assertIn("核查对应容器", self.only(second)["action"])
+        self.assertNotIn("reservations", json.dumps(self.view()["admission"]))
+        self.assertNotIn("private", json.dumps(self.view()))
+        for i, jobs in enumerate(([dict(old, operationGeneration=1)], [dict(old, branchId="outside")],
+                                  [dict(old, finishedAt=NOW-1000)], [dict(old, status="running", phase="complete")],
+                                  [old, dict(old, id="dr_"+"f"*24)], [])):
+            q = sample(20000+i*10000, [held], jobs)["admission"]
+            self.assertEqual(q["state"], "confirmed")
+            self.assertNotIn("failedReservedMB", q)
+        for i, rows in enumerate(([dict(held, key="new")], [held], [held, held], [dict(held, memoryMB=511)],
+                                  [None], [dict(held, owner=dict(owner, projectId="other"))], [])):
+            self.assertNotIn("failedReservedMB", sample(80000+i*10000, rows, [old])["admission"])
+        self.assertNotIn("failedReservedMB", sample(150000, [held], [old], True)["admission"])
+
     def test_null_memory_is_not_zero_empty_is_not_recovery_and_gaps_break_confirmation(self):
         self.run_at(0, reading(0, wait()))
         for ms, row in [(7000, wait(memory={"availableMB": None})), (14000, wait(memory={})),
@@ -150,6 +206,7 @@ class PreviewQueue(LedgerFixture):
         self.assertEqual([r["roles"] for r in sample["admission"]["waiting"]], [["api"], ["admin"]])
         self.assertEqual(sample["admission"]["operations"], 2)
         self.assertEqual(sample["admission"]["starts"], 2)
+        self.assertNotIn("others", sample["admission"])  # Identical enqueue times cannot identify a choice.
 
     def test_oldest_pending_request_can_change_without_resetting_the_initial_alarm(self):
         initial = wait("api", enqueuedAt=NOW-900_000)
@@ -158,10 +215,19 @@ class PreviewQueue(LedgerFixture):
         self.run_at(0, reading(0, initial, later, other))
         a = self.run_at(10000, reading(10000, initial, later, other))["admission"]
         self.assertEqual(a["waitingSince"], NOW-900_000)
+        self.assertEqual(a["others"][0]["since"], NOW-800_000)
+        self.assertEqual(a["others"][0]["roles"], ["llmgw"])
+        self.assertNotIn("private", json.dumps(a))
+        self.assertNotIn("ref", json.dumps(a))
         b = self.run_at(20000, reading(20000, later, other))["admission"]
         self.assertEqual(b["roles"], ["llmgw"])
         self.assertEqual(b["waitingSince"], NOW-800_000)
+        self.assertEqual(b["others"][0]["since"], a["since"])
+        self.assertEqual(b["others"][0]["waitingSince"], NOW-200_000)
+        self.assertEqual([p["roles"] for p in b["others"][0]["waiting"]],
+                         [["api", "admin"], ["api", "admin"], ["admin"]])
         c = self.run_at(30000, reading(30000, later))["admission"]
+        self.assertNotIn("others", c)
         self.assertEqual(c["waitingSince"], NOW-200_000)
         self.assertEqual(c["since"], NOW-900_000)
         self.assertEqual(c["confirmedAt"], NOW+10000)

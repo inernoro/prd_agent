@@ -79,6 +79,9 @@
 .st-key i.lit { background: var(--st-tone); }
 .st-chart, .st-public { flex: 0 0 18.7%; justify-content: space-between; gap: .3em; }
 .st-chart .st-label span { color: var(--st-tone); }
+.st-picker { position: relative; display: inline-flex; align-items: center; gap: .42em; font-variant-numeric: tabular-nums; color: var(--mh-blue); white-space: nowrap; }
+.st-picker select { position: absolute; inset: -.3em 0; width: 100%; opacity: 0; cursor: pointer; }
+.st-picker:focus-within { outline: 2px solid var(--mh-blue); outline-offset: 3px; border-radius: .2em; }
 .st-track { display: flex; flex: 1; flex-direction: column; justify-content: space-evenly; gap: .35em; }
 .st-track-numbers, .st-track-notes, .st-scale { color: var(--mh-sub); font-size: var(--st-small); }
 .st-track-numbers { position: relative; color: var(--mh-low); }

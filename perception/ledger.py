@@ -100,6 +100,9 @@ def publish(path, report):
             if len(body.encode()) > 1024 * 1024 and "activity" in data.get("literary", {}):
                 data["literary"] = {k: v for k, v in data["literary"].items() if k != "activity"}
                 body = encode(data)
+            if len(body.encode()) > 1024 * 1024 and "others" in data.get("admission", {}):
+                del data["admission"]["others"]
+                body = encode(data)
             f.write(body)
             f.flush()
             os.fsync(f.fileno())
@@ -596,7 +599,7 @@ def transition(db, card, now):
 def evaluate_sources(db, snapshots, projects, now):
     data = analyze(snapshots, projects, now, TTL, receipts.summary(db, now))
     if "admission" in snapshots and CDS in projects and MAP in projects:
-        data["admission"], admission = preview.evaluate(db, snapshots["admission"], now)
+        data["admission"], admission = preview.evaluate(db, snapshots["admission"], now, snapshots.get("buildOutcomes"))
         data["cards"].append(admission)
         if result := preview.recent_result(db, snapshots.get("buildOutcomes"), now):
             data["admission"]["recent"] = result
