@@ -33,7 +33,8 @@ export function deliveryVoiceProgress(scope: string) {
 }
 
 const retryDelays = [2500, 5000, 10000];
-const transientReads = new Set(['SERVER_UNAVAILABLE', 'NETWORK_ERROR', 'DISCONNECTED', 'TIMEOUT']);
+// 入口短时以 HTML 代替进度 JSON 时，只重查已受理的编号，不重发配音。
+const transientReads = new Set(['SERVER_UNAVAILABLE', 'NETWORK_ERROR', 'DISCONNECTED', 'TIMEOUT', 'INVALID_FORMAT']);
 
 function waitForPoll(ms: number, signal: AbortSignal) {
   return new Promise<void>(resolve => {

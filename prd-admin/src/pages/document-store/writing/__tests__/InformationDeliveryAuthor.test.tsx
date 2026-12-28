@@ -991,8 +991,8 @@ it.each([
   expect(assembleInformationDeliveryMedia).toHaveBeenCalledWith('a', 'original', ['1', '2', '3', '4', '5']);
 });
 
-it('配音进度短时 503 时提示原章节并查询同一段，已完成的三段不重做', async () => {
-  vi.mocked(getSpeechRun).mockResolvedValueOnce(noProgress('SERVER_UNAVAILABLE')).mockResolvedValueOnce(voice('4'));
+it.each(['SERVER_UNAVAILABLE', 'INVALID_FORMAT'])('配音进度短时 %s 时提示原章节并查询同一段，已完成的三段不重做', async code => {
+  vi.mocked(getSpeechRun).mockResolvedValueOnce(noProgress(code)).mockResolvedValueOnce(voice('4'));
   await fourthVoicePending();
   await tick(2500);
   expect(container.textContent).toContain('第 4 / 5 章');
@@ -1006,8 +1006,20 @@ it('配音进度短时 503 时提示原章节并查询同一段，已完成的�
   expect(assembleInformationDeliveryMedia).toHaveBeenCalledWith('a', 'original', ['1', '2', '3', '4', '5']);
 });
 
-it('连续读失败达到上限才提示手动继续，继续只查原配音任务', async () => {
-  vi.mocked(getSpeechRun).mockResolvedValue(noProgress('NETWORK_ERROR'));
+it.each(['PERMISSION_DENIED', 'UNAUTHORIZED', 'other-id'])('配音进度返回网页后读到 %s，立即停止，不再配音或合成', async mode => {
+  const result = mode === 'other-id' ? voice('not-mine') : noProgress(mode);
+  vi.mocked(getSpeechRun).mockResolvedValueOnce(noProgress('INVALID_FORMAT')).mockResolvedValue(result);
+  await fourthVoicePending();
+  await tick(60_000);
+  expect(vi.mocked(getSpeechRun).mock.calls.map(([id]) => id)).toEqual(['4', '4']);
+  expect(generateSpeech).toHaveBeenCalledTimes(4);
+  expect(assembleInformationDeliveryMedia).not.toHaveBeenCalled();
+  expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  expect(container.textContent).not.toContain('确认并归档');
+});
+
+it.each(['NETWORK_ERROR', 'INVALID_FORMAT'])('连续读取遇到 %s 达到上限才提示手动继续，继续只查原配音任务', async code => {
+  vi.mocked(getSpeechRun).mockResolvedValue(noProgress(code));
   await fourthVoicePending();
   await tick(60_000);
   expect(getSpeechRun).toHaveBeenCalledTimes(4);
@@ -1103,9 +1115,9 @@ it('首次提交未获确认时需要明示再次提交的影响，原请求编�
   expect(vi.mocked(generateSpeech).mock.calls[1][0].clientRequestId).toEqual(vi.mocked(generateSpeech).mock.calls[0][0].clientRequestId);
 });
 
-it('提交回执丢失后刷新也需要主动重试，避免自动提交未确认的请求', async () => {
+it.each(['SERVER_UNAVAILABLE', 'INVALID_FORMAT'])('提交回执为 %s 后刷新也需要主动重试，避免自动提交未确认的请求', async code => {
   session.shortCourse = true;
-  vi.mocked(generateSpeech).mockResolvedValue(noProgress('SERVER_UNAVAILABLE'));
+  vi.mocked(generateSpeech).mockResolvedValue(noProgress(code));
   await renderTask('Done');
   await act(async () => root.render(null));
   await renderTask('Done');
