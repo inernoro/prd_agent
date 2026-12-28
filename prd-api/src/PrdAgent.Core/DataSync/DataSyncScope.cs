@@ -124,9 +124,9 @@ public static class DataSyncScope
             new DataSyncCollection("user_collections", System.Array.Empty<string>()),
             new DataSyncCollection("user_preferences", System.Array.Empty<string>()),
             new DataSyncCollection("user_report_template_preferences", System.Array.Empty<string>()),
-            new DataSyncCollection("users", new[] { "PasswordHash", "NotificationIdentityProtected", "MiduoSsoUserIdHash" })
+            new DataSyncCollection("users", new[] { "PasswordHash", "NotificationIdentityProtected" })
             {
-                PreserveFields = new[] { "EmergencyPasswordUses", "EmergencyPasswordGeneration", "EmergencyPasswordHistory" },
+                PreserveFields = new[] { "MiduoSsoUserIdHash", "EmergencyPasswordUses", "EmergencyPasswordGeneration", "EmergencyPasswordHistory" },
             },
         }),
         new DataSyncGroup("llm-config", "平台与模型配置", new[]

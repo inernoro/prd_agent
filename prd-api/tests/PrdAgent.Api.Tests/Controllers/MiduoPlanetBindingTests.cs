@@ -102,6 +102,7 @@ public class MiduoPlanetBindingTests
     }
 
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task LoginLinksOnlyOnceAndEmptyMobileResolvesOnlyTheOriginalActiveHuman()
     {
         var connection = Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION") ?? "mongodb://127.0.0.1:27017";

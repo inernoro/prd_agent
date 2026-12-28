@@ -100,7 +100,7 @@ public class DataSyncScopeCoverageTests
         // 已知会带密钥的可导出集合 -> 至少要清空的字段。
         var required = new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
-            ["users"] = new[] { "PasswordHash", "NotificationIdentityProtected", "MiduoSsoUserIdHash" },
+            ["users"] = new[] { "PasswordHash", "NotificationIdentityProtected" },
             ["product_agent_settings"] = new[] { "ClaimWebhook", "ScheduledNotificationDebugWebhook", "ScheduledNotificationGroups" },
             ["product_initiations"] = new[] { "ClaimNotification" },
             ["product_releases"] = new[] { "ClaimNotification" },
@@ -1475,6 +1475,7 @@ public class DataSyncScopeCoverageTests
         Assert.Contains(DataSyncScope.CredentialCarryField, users.RedactFields);
         var local = new BsonDocument
         {
+            ["MiduoSsoUserIdHash"] = "source-only",
             ["EmergencyPasswordUses"] = 3,
             ["EmergencyPasswordGeneration"] = "generation",
             ["EmergencyPasswordHistory"] = new BsonArray()
@@ -1482,8 +1483,15 @@ public class DataSyncScopeCoverageTests
         var withCredentials = DataSyncScope.ApplyGrant(users, includeCredentials: true);
         foreach (var key in local.Names)
             Assert.Contains(key, withCredentials.FieldsCarriedFromTarget);
+        DataSyncRedactor.Redact(local, withCredentials);
         DataSyncRedactor.StripTargetLocal(local, withCredentials);
         Assert.Empty(local.Names);
+
+        // 新增账号不能带入空串占用唯一索引，覆盖账号保留目标站自己的星球身份。
+        var incoming = new BsonDocument { ["_id"] = "member" };
+        var existing = new BsonDocument { ["_id"] = "member", ["MiduoSsoUserIdHash"] = "local-only" };
+        DataSyncApply.CarryTargetLocalFields(new[] { incoming }, new[] { existing }, withCredentials);
+        Assert.Equal("local-only", incoming["MiduoSsoUserIdHash"].AsString);
 
         var carried = DataSyncScope.ApplyGrant(users, includeCredentials: true);
         Assert.DoesNotContain(DataSyncScope.CredentialCarryField, carried.RedactFields);
