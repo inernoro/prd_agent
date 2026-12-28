@@ -42,7 +42,7 @@ public static class LogTaskQuery
         } }
         """);
 
-    private static readonly BsonDocument TaskGroupPreProjectStage = BsonDocument.Parse("""
+    public static readonly BsonDocument TaskGroupPreProjectStage = BsonDocument.Parse("""
         { "$project": {
             "_id": 1,
             "StartedAt": 1,
@@ -86,6 +86,7 @@ public static class LogTaskQuery
             "IsStreaming": 1,
             "ServiceTier": 1,
             "ProviderAttempts.ReachedProvider": 1,
+            "ProviderAttempts.SpeechBillingResourceId": 1,
             "AnswerText": { "$cond": [
                 { "$or": [ { "$eq": ["$RequestType", "tts"] }, { "$ne": ["$IsStreaming", true] } ] },
                 "$AnswerText",

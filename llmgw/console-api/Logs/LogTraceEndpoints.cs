@@ -73,7 +73,7 @@ public static class LogTraceEndpoints
                 var field = property.Name switch { "Transport" => "GatewayTransport", "Spend" => "DisplaySpend", _ => property.Name };
                 projection = projection.Include(field);
             }
-            foreach (var field in new[] { "ProviderAttempts", "Path", "HttpMethod", "IsHealthProbe", "WriterInstanceId", "LifecycleReason", "LifecycleReconciledAt" })
+            foreach (var field in new[] { "ProviderAttempts", "ExchangeTransformerType", "Path", "HttpMethod", "IsHealthProbe", "WriterInstanceId", "LifecycleReason", "LifecycleReconciledAt" })
                 projection = projection.Include(field);
             var docs = await logs.Aggregate().Match(related)
                 .Sort(Builders<BsonDocument>.Sort.Ascending("StartedAt").Ascending("_id"))

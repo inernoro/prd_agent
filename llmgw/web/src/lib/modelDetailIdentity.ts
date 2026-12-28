@@ -21,6 +21,17 @@ export function modelForRequest(items: readonly ModelItem[], logical: LogicalMod
   });
   return matches.length === 1 ? matches[0] : null;
 }
+/** 交换站的配置值可能是路由别名。仅给日志命中的那条线路标注本次型号。 */
+export function detailRouteTarget(route: ModelOfferingItem, request: { offeringId: string; model: string } | null) {
+  if (!request || route.targetKind !== 'exchange') {
+    return { name: route.upstreamModelId || route.targetName, fromRequest: false };
+  }
+  if (request.offeringId && route.id === request.offeringId && request.model) {
+    return { name: request.model, fromRequest: true };
+  }
+  const name = route.targetName && route.targetName !== route.targetId ? route.targetName : '交换站';
+  return { name, fromRequest: false };
+}
 export function traceRouteStatus(route: ModelOfferingItem) {
   return route.skipReason || (route.healthStatus === 1 ? `降级 · 连续失败 ${route.consecutiveFailures} 次` : '健康');
 }
