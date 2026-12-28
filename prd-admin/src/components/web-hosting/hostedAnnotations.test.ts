@@ -383,6 +383,23 @@ it('改写模式回传真实选区序号和坐标，普通批注不携带改写�
   expect(comment).not.toHaveProperty('occurrence');
 });
 
+it('点选改写后取消不留下批注草稿标记，普通批注仍有标记', async () => {
+  const t = await setup();
+  const init = { type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/index.html?v=1', dualColumn: true };
+  const text = t.win.document.querySelector('#intro') as HTMLElement;
+  const draftCount = () => t.layer()!.querySelectorAll('.pending-mark').length;
+  t.send({ ...init, enabled: true, pickingText: true });
+  text.click();
+  await expect.poll(() => t.messages.find(m => m.type === 'map-annotation-selected')).toHaveProperty('editId');
+  await tick();
+  t.send({ ...init, enabled: false, pending: false });
+  await tick();
+  expect(draftCount()).toBe(0);
+  t.send({ ...init, enabled: true });
+  text.click();
+  await expect.poll(draftCount).toBe(1);
+});
+
 it.each(['standard', 'webkit', 'inline'])('点选含内联标签的段落只定位命中文字节点（%s）', async mode => {
   const t = await setup();
   const p = t.win.document.querySelector('p')!;

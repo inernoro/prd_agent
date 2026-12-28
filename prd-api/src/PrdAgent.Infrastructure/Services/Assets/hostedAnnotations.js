@@ -805,7 +805,9 @@
       }
       anchor = selectedTextAnchor(el, range);
     } else anchor = baseAnchor(el);
-    pending = anchor; context.enabled = false; currentHover = null;
+    // 改写选区由阅读器高亮，不借用批注草稿，否则取消后一段正文仍有蓝色下划线。
+    if (!context.pickingText) pending = anchor;
+    context.enabled = false; currentHover = null;
     // 仅回传本次选择在预览中的位置。保存仍由外层按正文版本和原文校验。
     var result = { anchor: anchor, rect: previewRect((range || el).getBoundingClientRect()) };
     if (context.pickingText) {
