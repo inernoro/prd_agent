@@ -833,7 +833,11 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
     const driftedHtml = dualThemeLight
       .replace('<a href="#/12">防中断检查</a>', '')
       .replace('<a href="#/14">提醒与控制台</a>', '')
-      .replace('<h1>概览</h1>', '<h1>概览</h1><button type="button">未样式化原生按钮</button>')
+      .replace('<h1>概览</h1>', `<h1>概览</h1>
+        <button type="button">未样式化原生按钮</button>
+        <button type="button" style="color-scheme:dark" disabled>深色原生按钮</button>
+        <button type="button" style="background:ButtonFace;border:0;border-radius:8px">已定制的灰色按钮</button>
+        <button type="button" hidden>隐藏按钮</button>`)
       .replace('<div class="bar"></div>'.repeat(24), '<div class="bar" style="width:55px"></div>'.repeat(12));
     await fs.writeFile(path.join(driftedDir, 'design.json'), JSON.stringify(manifest), 'utf8');
     await fs.writeFile(path.join(driftedDir, 'dist', 'index.html'), driftedHtml, 'utf8');
@@ -853,6 +857,8 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
     const driftIds = driftedReceipt.unexplainedDrifts.map((d: { id: string }) => d.id);
     expect(driftIds).toContain('nav-items-missing');
     expect(driftIds).toContain('layout-unstyled-controls');
+    expect(driftedReceipt.unexplainedDrifts.find((d: { id: string }) => d.id === 'layout-unstyled-controls').actual)
+      .toBe('2 个原生灰底按钮');
     expect(driftIds).toContain('layout-chart-density-drift');
 
     // (c) 显式标记的黑色主按钮（无根强调色变量）改为浅灰时，不得退回默认橙色掩盖漂移

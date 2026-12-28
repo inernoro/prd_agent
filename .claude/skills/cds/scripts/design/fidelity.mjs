@@ -992,18 +992,35 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       }
     }
 
-    // 独立检测浏览器原生未样式化灰底按钮（rgb(240,240,240) + outset），用于精准捕获壳样式表缺失
-    const isUaDefaultButton = el => {
-      if (el.tagName !== 'BUTTON') return false;
-      const s = getComputedStyle(el);
-      return (
-        s.backgroundColor === 'rgb(240, 240, 240)' &&
-        (s.borderTopStyle === 'outset' || s.borderTopColor === 'rgb(118, 118, 118)' || s.appearance === 'auto')
-      );
-    };
-    let unstyledUaButtonCount = 0;
-    for (const btn of document.querySelectorAll('button')) {
-      if (isVisible(btn) && isUaDefaultButton(btn)) unstyledUaButtonCount += 1;
+    // 原生控件颜色随浏览器、主题和禁用状态变化。在隔离的样式树里取同环境基准，
+    // 取完即移除，避免探针进入后续布局统计和截图。
+    const nativeButtons = new Set();
+    const buttons = [...document.querySelectorAll('button')].filter(isVisible);
+    if (buttons.length) {
+      const surface = s => [s.appearance, s.backgroundColor, s.backgroundImage, s.borderTopStyle,
+        s.borderTopWidth, s.borderTopColor, s.borderRadius, s.boxShadow].join('|');
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none';
+      const probe = document.createElement('button');
+      probe.type = 'button';
+      host.attachShadow({ mode: 'closed' }).append(probe);
+      const defaults = new Map();
+      document.documentElement.append(host);
+      try {
+        for (const btn of buttons) {
+          const s = getComputedStyle(btn);
+          const disabled = btn.matches(':disabled');
+          const key = s.colorScheme + ':' + disabled;
+          if (!defaults.has(key)) {
+            probe.style.colorScheme = s.colorScheme;
+            probe.disabled = disabled;
+            defaults.set(key, surface(getComputedStyle(probe)));
+          }
+          if (surface(s) === defaults.get(key)) nativeButtons.add(btn);
+        }
+      } finally {
+        host.remove();
+      }
     }
 
     // 检测未清除浏览器默认黑色三角标记的 <details><summary>
@@ -1081,7 +1098,7 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
     // 主强调色提取：同时支持 <button> 与 <a class="...is-primary..."> 等 React Router Link CTA；
     // 排除禁用态与非交互容器，优先级：显式高饱和 primary > 显式纯黑/深灰 primary（仅限显式 primary 语义类，排除裸 submit）> 其他高饱和 CTA > 根节点 CSS 变量。
     const isEnabledCta = el => {
-      if (!isVisible(el) || isUaDefaultButton(el)) return false;
+      if (!isVisible(el) || nativeButtons.has(el)) return false;
       if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
       const tag = el.tagName;
       return tag === 'BUTTON' || tag === 'A' || el.getAttribute('role') === 'button';
@@ -1148,7 +1165,7 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       ctaTexts,
       navItems,
       hasBackdropScrim,
-      unstyledUaButtonCount,
+      unstyledUaButtonCount: nativeButtons.size,
       nativeDetailsCount,
       horizontalOverflowPx,
       rawLeakHit: rawLeakMatch ? rawLeakMatch[0].slice(0, 32) : '',
