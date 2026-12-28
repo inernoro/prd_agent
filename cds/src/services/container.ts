@@ -1,3 +1,4 @@
+import { GithubExpressError, validExpressRuntime } from './github-express-policy.js';
 import { pullRegistryCandidate, registryStore } from './registry-access.js';
 import {withWritableSourceLayer, sourceWorkspaceCommand} from './source-workspace.js';
 import { nativeBindMountInspector, guardBindMountShell, type BindMountInspector } from './deployment-bind-mount-proof.js';
@@ -81,6 +82,7 @@ export interface ProjectNetworkResolver {
    * fallback 到 projectId)。
    */
   getProjectSlug?(projectId: string): string | undefined;
+  isGithubExpressLocked?(projectId: string): boolean;
   /**
    * 返回「本分支已发布入口表」的 env 片段(CDS_PREVIEW_URL / CDS_SERVICE_URLS)。
    *
@@ -1667,6 +1669,7 @@ export class ContainerService {
       return copy;
     });
     const accepted: BuildProfile[] = [];
+    if (this.networkResolver?.isGithubExpressLocked?.(entry.projectId) && !profiles.every(validExpressRuntime)) throw new GithubExpressError();
     for (let profile of profiles) {
       if (profile.managedBuild) {
         if (!context.sourceCommitSha || !/^[a-f0-9]{40}$/.test(context.sourceCommitSha)) throw new UnsafeDeploymentStorageError(profile.id, 'storage-runtime-artifact-required');
@@ -1708,6 +1711,10 @@ export class ContainerService {
     const prior = this.admittedProfileStorage.get(input);
     const initial = structuredClone(input), acceptedEntry = {...entry};
     const profile = this.networkResolver?.resolveProfileStorage?.(acceptedEntry,initial) || initial;
+    if (this.networkResolver?.isGithubExpressLocked?.(acceptedEntry.projectId)) {
+      if (!validExpressRuntime(profile)) throw new GithubExpressError();
+      delete profile.sourceFallbackProfile;
+    }
     const shell = this.qualifiedShell(context.assertCurrent);
     assertProfileStorageBoundary(profile, acceptedEntry.worktreePath);
     if (profile.managedBuild) throw new UnsafeDeploymentStorageError(profile.id, 'storage-runtime-artifact-required');
@@ -1804,6 +1811,10 @@ export class ContainerService {
     profile = structuredClone(profile);
     entry = {...entry};
     profile = this.networkResolver?.resolveProfileStorage?.(entry,profile) || profile;
+    if (this.networkResolver?.isGithubExpressLocked?.(entry.projectId)) {
+      if (!validExpressRuntime(profile)) throw new GithubExpressError();
+      delete profile.sourceFallbackProfile;
+    }
     const resourceFlags = [...workloadCgroupFlags(), ...dockerRuntimeResourceFlags(profile.resources)];
     if (customEnv) customEnv = {...customEnv};
     if (profile.staticWeb) {

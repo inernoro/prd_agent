@@ -1,3 +1,4 @@
+import { githubExpressLocked } from './services/github-express-policy.js';
 import { RouteProbeTiming, scheduleHandoffMonitor } from './services/readiness-monitor.js';
 import { dashboardParkedAt, registerDashboard, takeDashboard } from './services/dashboard-handoff.js';
 import { logLauncherStages, logStartupStage, restoreWithPools, watchFirstDashboardRequest } from './services/startup-timing.js';
@@ -2832,6 +2833,7 @@ const containerService = new ContainerService(shell, config, {
   // 短别名启发式比对(profile.id 形如 `mysql-mdimp`,projectId 是
   // `defd4695ab5f`,slug 才是 `mdimp`)。adapter 把 slug 暴露给容器层。
   getProjectSlug: (projectId) => stateService.getProject(projectId)?.slug,
+  isGithubExpressLocked: projectId => githubExpressLocked(stateService.getProject(projectId)),
   // 2026-07-29：把「本分支实际发布了哪几个公网入口」注入容器 env,取消应用侧
   // 自己按 hostname 拼兄弟服务域名的权力（根 CLAUDE.md 规则 #11）。previewDomain
   // 缺失时退到首个 rootDomain,与 /api/branches 下发 previewUrls 的口径一致。
