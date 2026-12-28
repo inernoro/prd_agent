@@ -3,6 +3,7 @@
  * These endpoints are the "hands" that do the actual Docker/Git work.
  */
 import { Router } from 'express';
+import { DeploymentAdmissionFailures } from '../services/deployment-admission.js';
 import type { BuildProfile } from '../types.js';
 import type { StateService } from '../services/state.js';
 import type { ContainerService } from '../services/container.js';
@@ -448,7 +449,7 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
       }
       stateService.save();
 
-      reserveServiceReplacements({ entry, profileIds: profilesData.map(profile => profile.id), state: stateService,
+      const allocated = reserveServiceReplacements({ entry, profileIds: profilesData.map(profile => profile.id), state: stateService,
         portStart: config.portStart, operationId: operationId || undefined });
       await stateService.flush();
       // Build and run each profile
@@ -480,6 +481,7 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
         ...(warnings.length > 0 ? { warnings } : {}),
       });
 
+      const waits = new DeploymentAdmissionFailures();
       for (const layer of layers) {
         sendEvent('step', {
           step: `startup-layer-${layer.layer}`,
@@ -487,8 +489,15 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
           title: `启动第 ${layer.layer} 层`,
         });
         for (const profile of layer.items) {
-          sendEvent('step', { step: `build-${profile.id}`, status: 'running', title: `正在构建 ${profile.name}...` });
+          assertCurrent();
           const svc = entry.services[profile.id];
+          const blocked = waits.blockDependent(profile, svc, runningInfraIds);
+          if (blocked) {
+            sendEvent('step', { step: `build-${profile.id}`, status: 'error', title: `${profile.name} 因依赖未就绪而停止`,
+              log: blocked.message, detail: blocked.detail });
+            continue;
+          }
+          sendEvent('step', { step: `build-${profile.id}`, status: 'running', title: `正在构建 ${profile.name}...` });
           svc.status = 'building';
 
           // PR_B.1：BuildProfile.projectId 改为必填，executor 接收的 profile
@@ -540,6 +549,7 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
           } catch (err) {
             if (err instanceof BranchOperationSupersededError) throw err;
             assertCurrent();
+            waits.record(profile.id, err);
             svc.status = 'error';
             svc.errorMessage = (err as Error).message;
             sendEvent('step', { step: `build-${profile.id}`, status: 'error', title: `${profile.name} 失败`, log: (err as Error).message });
@@ -557,6 +567,7 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
 
       // Update overall status
       assertCurrent();
+      waits.releaseSkipped(allocated);
       await commitServiceReplacements({ entry, profileIds: profilesData.map(profile => profile.id), state: stateService,
         container: containerService, operationId: operationId || undefined, operationGeneration: remoteOwner?.operationGeneration, assertCurrent,
         onCleanupUnconfirmed: error => sendEvent('step', { step: 'replacement-cleanup', status: 'warning',

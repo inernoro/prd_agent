@@ -109,6 +109,11 @@ export const updateUserDisplayNameReal: UpdateUserDisplayNameContract = async (
   return res;
 };
 
+export const unlockEmergencyPasswordReal = async (userId: string, planetUserId: string): Promise<ApiResponse<true>> => {
+  const res = await apiRequest<true>(api.users.unlockEmergencyPassword(userId), { method: 'POST', body: { planetUserId } });
+  return res;
+};
+
 export const unlockUserReal: UnlockUserContract = async (userId: string): Promise<ApiResponse<true>> => {
   const res = await apiRequest<unknown>(api.users.unlock(userId), {
     method: 'POST',

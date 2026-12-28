@@ -21,13 +21,14 @@ type BackendLoginResponse = {
   expiresIn: number;
   user: LoginResponse['user'];
   mustResetPassword?: boolean;
+  emergencyPasswordRemaining?: number | null;
 };
 
-export const loginReal: LoginContract = async (username, password): Promise<ApiResponse<LoginResponse>> => {
+export const loginReal: LoginContract = async (username, password, emergencyPassword): Promise<ApiResponse<LoginResponse>> => {
   const res = await apiRequest<BackendLoginResponse>(api.auth.login(), {
     method: 'POST',
     auth: false,
-    body: { username, password, clientType: 'admin' },
+    body: { username, password, clientType: 'admin', ...(emergencyPassword ? { emergencyPassword: true } : {}) },
   });
 
   if (!res.success) return res;
@@ -38,6 +39,7 @@ export const loginReal: LoginContract = async (username, password): Promise<ApiR
     refreshToken: res.data.refreshToken,
     sessionKey: res.data.sessionKey,
     mustResetPassword: res.data.mustResetPassword,
+    emergencyPasswordRemaining: res.data.emergencyPasswordRemaining,
   });
 };
 

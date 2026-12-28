@@ -17,7 +17,7 @@ import { CDS_SKILL_KEYS } from '../shared/agent-setup.js';
 import { recoverBranchRuntime } from '../services/branch-runtime-recovery.js';
 import { isObservationUnknown } from '../services/observation-recheck.js';
 import { prepareServiceReplacement, commitServiceReplacements, preserveReplacementNames, reserveServiceReplacements, replacementLaunchEntry } from '../services/service-replacement.js';
-import { DeploymentPhaseTimeout, startupWarnings } from '../services/deployment-admission.js';
+import { DeploymentAdmissionFailures, DeploymentPhaseTimeout, startupWarnings } from '../services/deployment-admission.js';
 import { DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS, deploymentPhaseBudget, type SourceStartAdmission } from '../services/deployment-phase-budget.js';
 import { remoteProxyOwner, readOwnedRemoteChunk, remoteIdentity, sameRemoteOwner, type RemoteDeploymentIdentity } from '../services/remote-deployment-owner.js';
 import { internalPendingReplayAuth } from '../services/internal-pending-replay-auth.js';
@@ -14682,7 +14682,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (!admission.started) return;
     const deploymentRun = admission.run;
     const branchOperationLease = admission.lease;
-    const serviceWaitErrors = new Map<string, DeploymentPhaseTimeout>();
+    const serviceWaitErrors = new DeploymentAdmissionFailures();
     if (managedPlan && deploymentRun) managedProjectService?.persistPlan(managedPlan);
 
     // 记一次构建活动。**必须在拿到分支操作租约之后**——这个账本同时喂着资源面板的
@@ -15330,7 +15330,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
       if (firstStartProfileIds.size) stateService.save([{ kind: 'branches', id: entry.id }, { kind: 'global' }]);
 
-      reserveServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), staticProfileIds: profiles.filter(profile => acceptedProfiles.get(profile.id)?.staticWeb).map(profile => profile.id), state: stateService,
+      const allocated = reserveServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), staticProfileIds: profiles.filter(profile => acceptedProfiles.get(profile.id)?.staticWeb).map(profile => profile.id), state: stateService,
         portStart: config.portStart, operationId: branchOperationLease?.operationId, liveUsedPorts });
       await stateService.flush();
       // 仅当本轮依赖图和最终配置一致、全部服务可先启新再停旧时，允许已就绪链路独立推进。
@@ -15349,6 +15349,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
           // Agent 极速版门禁下摘掉 sourceFallbackProfile：镜像拉不到就失败等 CI，
           // 不在宿主上回退源码编译（那正是门禁要禁的事，Codex PR #1513 P1）。
           const effectiveProfile = acceptedProfiles.get(profile.id)!;
+          // 使用与分层相同的项目化依赖 ID。保留正常失败收尾，其他依赖链仍须准入和就绪探测。
+          const blocked = serviceWaitErrors.blockDependent(profile, entry.services[profile.id], infraIds);
+          if (blocked) {
+            logEvent({ step: `build-${profile.id}`, status: 'error', title: `${profile.name} 因依赖未就绪而停止`,
+              log: blocked.message, detail: blocked.detail, timestamp: new Date().toISOString() });
+            stateService.save([{ kind: 'branches', id: entry.id }]);
+            return;
+          }
           const branchOverride = selectedDeploymentVersion ? undefined : deploymentInput.profileOverrides?.[profile.id];
           const activeMode = effectiveProfile.activeDeployMode;
           const modeLabel = activeMode && effectiveProfile.deployModes?.[activeMode]
@@ -15732,7 +15740,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
             assertBranchOperationCurrent(branchOperationLease, `before-service-error-${profile.id}`);
             svc.status = 'error';
             svc.errorMessage = (err as Error).message;
-            if (err instanceof DeploymentPhaseTimeout) serviceWaitErrors.set(profile.id, err);
+            serviceWaitErrors.record(profile.id, err);
             const elapsed = Date.now() - serviceStartTime;
             logEvent({
               step: `build-${profile.id}`,
@@ -15784,6 +15792,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
       // ── Update overall status ──
       assertBranchOperationCurrent(branchOperationLease, 'before-deploy-finalize');
+      serviceWaitErrors.releaseSkipped(allocated);
       advanceDeploymentRun(deploymentRun?.id, 'verifying', {
         phase: 'ready',
         message: '服务构建与启动阶段结束，开始汇总就绪结果',
@@ -24373,13 +24382,20 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         }
         stateService.save();
 
-        reserveServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), staticProfileIds: profiles.filter(profile => importProfiles.get(profile.id)?.staticWeb).map(profile => profile.id), state: stateService,
+        const allocated = reserveServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), staticProfileIds: profiles.filter(profile => importProfiles.get(profile.id)?.staticWeb).map(profile => profile.id), state: stateService,
           portStart: config.portStart });
         await stateService.flush();
         const mergedEnv = getMergedEnv(entry.projectId, entry.id);
-
+        const waits = new DeploymentAdmissionFailures();
+        const runningInfra = new Set(stateService.getInfraServicesForProject(owner.id)
+          .filter(service => service.status === 'running').map(service => service.id));
         for (const profile of profiles) {
           const svc = entry.services[profile.id];
+          const blocked = waits.blockDependent(importProfiles.get(profile.id)!, svc, runningInfra);
+          if (blocked) {
+            send(`deploy-${profile.id}`, 'error', blocked.message);
+            continue;
+          }
           send(`deploy-${profile.id}`, 'running', `正在构建 ${profile.name}...`);
           svc.status = 'building';
 
@@ -24423,12 +24439,14 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
             svc.deployedMode = importProfiles.get(profile.id)!.activeDeployMode || '';
             send(`deploy-${profile.id}`, 'done', `${profile.name} 就绪 → :${svc.hostPort}`);
           } catch (err) {
+            waits.record(profile.id, err);
             svc.status = 'error';
             entry.errorMessage = (err as Error).message;
             send(`deploy-${profile.id}`, 'error', `${profile.name} 构建失败: ${(err as Error).message}`);
           }
         }
 
+        waits.releaseSkipped(allocated);
         await commitServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), state: stateService, container: containerService,
           onCleanupUnconfirmed: error => { const event = cleanupUnconfirmedEvent(error); send(event.step, event.status, `${event.title}（${event.log}）`); } });
         const hasError = Object.values(entry.services).some(s => s.status === 'error');

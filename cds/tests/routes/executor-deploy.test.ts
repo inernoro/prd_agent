@@ -30,6 +30,7 @@ import { execFileSync } from 'node:child_process';
 import { StateService } from '../../src/services/state.js';
 import { DeploymentVersionService } from '../../src/services/deployment-version.js';
 import { WorktreeService } from '../../src/services/worktree.js';
+import { DeploymentPhaseTimeout } from '../../src/services/deployment-admission.js';
 import { ContainerService } from '../../src/services/container.js';
 import { ShellExecutor, MockShellExecutor } from '../../src/services/shell-executor.js';
 import { createExecutorRouter } from '../../src/executor/routes.js';
@@ -818,6 +819,27 @@ describe('Executor /exec/deploy', () => {
     expect(entry!.worktreePath).toContain('/worktrees/realproj/realproj-feature-x');
     // Critical regression: must NOT be 'default'.
     expect(entry!.worktreePath).not.toContain('/worktrees/default/');
+  });
+
+  it('远端执行器按项目后缀追溯准入超时，独立服务继续启动', async () => {
+    const now = new Date().toISOString();
+    stateService.addProject({ id: 'sample', slug: 'sample', name: 'Sample', kind: 'git', createdAt: now, updatedAt: now });
+    const launch = vi.spyOn(containerService, 'runService').mockImplementation(async (_, profile) => {
+      if (profile.id === 'api-sample') throw new DeploymentPhaseTimeout('start',
+        { enqueuedAt: 0, profileId: profile.id, reason: 'pid-headroom' }, 1200001);
+    });
+    try {
+      const result = await postSse(server, '/exec/deploy', {
+        branchId: 'sample-test', branchName: 'feature/test', projectId: 'sample', env: {},
+        profiles: ['web', 'api', 'other'].map(role => ({ id: role + '-sample', name: role, dockerImage: 'node:22',
+          workDir: '.', command: 'node index.js', containerPort: 3000, dependsOn: role === 'web' ? ['api'] : [] })),
+      });
+      expect(result.status).toBe(200);
+      expect(launch.mock.calls.map(call => call[1].id).sort()).toEqual(['api-sample', 'other-sample']);
+      expect(result.events.some(e => e.data?.status === 'error' && e.data?.step === 'build-web-sample'
+        && String(e.data.log).includes('api-sample'))).toBe(true);
+      expect(stateService.getBranch('sample-test')?.status).toBe('error');
+    } finally { launch.mockRestore(); }
   });
 
   it('honors dependency layers even when the remote payload is out of order', async () => {

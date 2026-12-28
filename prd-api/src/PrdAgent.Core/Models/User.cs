@@ -109,6 +109,27 @@ public class User
     /// <summary>米多星球 SSO 绑定主体哈希（归一化后加盐 SHA-256，不保存手机号明文）</summary>
     public string? MiduoSsoSubjectHash { get; set; }
 
+    /// <summary>已验证手机号登录时绑定的米多星球用户 ID 摘要，按服务地址及应用隔离。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? MiduoSsoUserIdHash { get; set; }
+
+    /// <summary>本站应急密码登录。与输错密码的临时锁定、星球登录互相独立。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int EmergencyPasswordUses { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? EmergencyPasswordGeneration { get; set; }
+
+    /// <summary>由其他管理员独立核验的临时授权，仅匹配星球用户 ID 摘要，不作为永久绑定。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? EmergencyPasswordIdentity { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTime? EmergencyPasswordUntil { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public List<EmergencyPasswordEvent> EmergencyPasswordHistory { get; set; } = new();
+
     /// <summary>已验证企微提醒身份的密文，绑定本账号及SSO主体哈希，不向人员目录或登录响应暴露。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? NotificationIdentityProtected { get; set; }
@@ -139,3 +160,6 @@ public class User
     /// </summary>
     public string? ProfileBackground { get; set; }
 }
+
+/// <summary>与次数在同一个用户文档中原子更新，仅保存操作类型、时间和内部关联信息。</summary>
+public sealed record EmergencyPasswordEvent(string Action, DateTime At, string ActorId, string RequestId);
