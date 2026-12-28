@@ -99,15 +99,28 @@ function LessonScene({ scene }: { scene: Scene }) {
       />
     ));
   };
-  const label = (text: string, x: number, y: number) => (
-    <text x={x} y={y} textAnchor="middle" fill="var(--text-primary)" fontSize="18">
-      {Array.from({ length: Math.ceil(text.length / 7) }, (_, i) => (
-        <tspan key={i} x={x} dy={i ? 19 : text.length > 7 ? -8 : 0}>
-          {text.slice(i * 7, i * 7 + 7)}
-        </tspan>
-      ))}
-    </text>
-  );
+  const label = (text: string, x: number, y: number) => {
+    const letters = Array.from(text);
+    let cut = Math.min(7, letters.length);
+    const numeric = (c: string) => /[0-9.:：．]/.test(c);
+    if (cut < letters.length && numeric(letters[cut - 1]) && numeric(letters[cut])) {
+      while (cut > 0 && numeric(letters[cut - 1])) cut--;
+      if (!letters.slice(0, cut).join('').trim()) {
+        while (cut < letters.length && numeric(letters[cut])) cut++;
+      }
+    }
+    const lines = [letters.slice(0, cut), letters.slice(cut)].filter(line => line.length);
+    return (
+      <text x={x} y={y} textAnchor="middle" fill="var(--text-primary)" fontSize="18">
+        {lines.map((line, i) => (
+          <tspan key={i} x={x} dy={i ? 19 : lines.length > 1 ? -8 : 0}
+            textLength={line.length > 7 ? 124 : undefined} lengthAdjust="spacingAndGlyphs">
+            {line.join('')}
+          </tspan>
+        ))}
+      </text>
+    );
+  };
   const [hour, minute] = (scene.value ?? '0:0').split(':').map(Number);
   const hand = (angle: number, length: number) =>
     `${240 + Math.sin(angle) * length} ${73 - Math.cos(angle) * length}`;

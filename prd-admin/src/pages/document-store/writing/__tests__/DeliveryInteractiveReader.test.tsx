@@ -229,3 +229,24 @@ it('条件和执行动作一一对应，旧的三段短语和被截断的否定�
   expect(container.querySelector('[data-rule="condition"]')?.textContent).toContain(name);
   expect(container.querySelector('[data-rule="action"]')?.textContent).toContain(action);
 });
+
+it('网页图解的换行不能把 16:00 变成单独一行的 6:00', async () => {
+  const data = await vi.mocked(readInformationDeliveryArchive)('store', 'run');
+  if (!data.success) throw Error('测试数据无效');
+  const phrase = '首次提交当天16:00前';
+  data.data.course = JSON.stringify({
+    ...lesson,
+    chapters: [
+      {
+        ...lesson.chapters[0], narration: phrase + '，关闭任务。',
+        scene: { kind: 'sequence', labels: [phrase, '关闭任务'] },
+      },
+      lesson.chapters[1],
+    ],
+  });
+  vi.mocked(readInformationDeliveryArchive).mockResolvedValue(data);
+  await render();
+  const lines = [...container.querySelectorAll('figure tspan')].map(el => el.textContent);
+  expect(lines).toContain('16:00前');
+  expect(lines.join('')).toContain(phrase);
+});

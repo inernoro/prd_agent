@@ -72,6 +72,7 @@ internal sealed class DeliveryMotion(FontFamily family)
                 }
                 var text = captions[ci].Text;
                 var mid = text.Length <= 20 ? 0 : Boundary(text, (text.Length + 1) / 2);
+                if (mid == text.Length) mid = 0;
                 if (mid > 0) Text(g, text[..mid], 480, 797, 41, Paper, 820);
                 Text(g, text[mid..], 480, mid > 0 ? 860 : 828, 41, Paper, 820);
             });
@@ -82,14 +83,19 @@ internal sealed class DeliveryMotion(FontFamily family)
         }
     }
 
-    private static int Boundary(string s, int n)
+    internal static int Boundary(string s, int n)
     {
         if (n >= s.Length) return s.Length;
-        if (char.IsLowSurrogate(s[n])) n--;
-        static bool Numeric(char c) => char.IsAsciiDigit(c) || c is ':' or '.';
-        var cut = n;
-        while (cut > n - 6 && cut > 1 && Numeric(s[cut - 1]) && Numeric(s[cut])) cut--;
-        return cut;
+        if (char.IsLowSurrogate(s[n])) n = n > 1 ? n - 1 : n + 1;
+        static bool Numeric(char c) => char.IsAsciiDigit(c) || c is ':' or '.' or '：' or '．';
+        if (n <= 0 || n == s.Length || !Numeric(s[n - 1]) || !Numeric(s[n])) return n;
+        var start = n;
+        while (start > 0 && Numeric(s[start - 1])) start--;
+        // When a time starts the label, move the break past it. Leaving the first
+        // digit on its own can turn the next line into a different valid time.
+        if (start > 0 && !string.IsNullOrWhiteSpace(s[..start])) return start;
+        while (n < s.Length && Numeric(s[n])) n++;
+        return n;
     }
 
     private static IEnumerable<(int Offset, string Text)> Captions(string line)
@@ -101,7 +107,7 @@ internal sealed class DeliveryMotion(FontFamily family)
             {
                 int j = end;
                 while (j > i + 16 && !"。！？；，、!?,;".Contains(line[j - 1])) j--;
-                end = j > i + 16 ? j : Boundary(line, end);
+                end = j > i + 16 ? j : i + Boundary(line[i..], end - i);
             }
             yield return (i, line[i..end].Trim());
             i = end;
@@ -162,6 +168,7 @@ internal sealed class DeliveryMotion(FontFamily family)
             var text = labels[i];
             var max = cell - 30;
             var mid = text.Length >= (labels.Length == 3 ? 9 : 12) ? Boundary(text, text.Length / 2) : 0;
+            if (mid == text.Length) mid = 0;
             Pill(g, x - cell / 2 + 7, 596, cell - 14, 106, 18, active ? Mint : Color.White);
             if (mid > 0) Text(g, text[..mid], x, 627, 35, active ? Green : Muted, max);
             Text(g, text[mid..], x, mid > 0 ? 670 : 649, 35, active ? Green : Muted, max);
@@ -259,6 +266,7 @@ internal sealed class DeliveryMotion(FontFamily family)
             Text(g, i == 0 ? "触发条件" : "应对行动", x, 350, 39, accent, 290);
             var phrase = scene.Labels[i];
             var mid = phrase.Length > 7 ? Boundary(phrase, (phrase.Length + 1) / 2) : 0;
+            if (mid == phrase.Length) mid = 0;
             if (mid > 0) Text(g, phrase[..mid], x, 455, 43, Ink, 321);
             Text(g, phrase[mid..], x, mid > 0 ? 519 : 485, 43, Ink, 321);
             var width = i == 0 ? Ease(t, 0, .26f) : Ease(t, .72f, 1);

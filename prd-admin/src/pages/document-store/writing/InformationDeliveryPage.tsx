@@ -411,7 +411,7 @@ function DeliveryExecution({ runId, storeId, initialDraft, onTransfer }: {
       // status read. Recover only that GET before connecting the stream, never the POST.
       for (const [attempt, delay] of [800, 1600, 3200].entries()) {
         if (!opening || controller.signal.aborted || result.success
-          || !['INVALID_FORMAT', 'NETWORK_ERROR', 'TIMEOUT', 'SERVER_UNAVAILABLE'].includes(result.error?.code ?? '')) break;
+          || !['INVALID_FORMAT', 'NETWORK_ERROR', 'DISCONNECTED', 'TIMEOUT', 'SERVER_UNAVAILABLE'].includes(result.error?.code ?? '')) break;
         setPhase(`进度暂时不可用，正在重新读取本次任务（${attempt + 1}/3）`);
         await new Promise<void>(resolve => {
           const finish = () => {

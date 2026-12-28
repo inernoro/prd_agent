@@ -8,6 +8,18 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class InformationDeliveryMediaTests
 {
+    [Theory]
+    [InlineData("16:00 前关闭", 4, "16:00")]
+    [InlineData("首次提交当天16:00前", 7, "首次提交当天")]
+    [InlineData("每包必须少于 200 条", 8, "每包必须少于 ")]
+    [InlineData("5.25 个工作日", 2, "5.25")]
+    [InlineData("1234567890", 5, "1234567890")]
+    [InlineData("须按时提交", 3, "须按时")]
+    public void DiagramAndCaptionKeepTheWholeNumberOnOneLine(string text, int preferred, string prefix)
+    {
+        Assert.Equal(prefix, text[..DeliveryMotion.Boundary(text, preferred)]);
+    }
+
     [Fact]
     public async Task InteractiveCourseDrawsChangingDiagramsWithinOneContinuousVoiceCue()
     {

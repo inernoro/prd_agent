@@ -301,7 +301,7 @@ const capability = (enabled: boolean) => ({ success: true, data: { runtimes: [
   { id: 'open-design', enabled, configured: enabled, healthy: enabled, reasonCode: enabled ? null : 'workspace_startup_busy' },
 ] } }) as never;
 
-it.each(['INVALID_FORMAT', 'NETWORK_ERROR', 'SERVER_UNAVAILABLE', 'TIMEOUT'])('首次读取进度遇到 %s 时只重读原任务并连回事件流', async code => {
+it.each(['INVALID_FORMAT', 'NETWORK_ERROR', 'DISCONNECTED', 'SERVER_UNAVAILABLE', 'TIMEOUT'])('首次读取进度遇到 %s 时只重读原任务并连回事件流', async code => {
   vi.useFakeTimers();
   try {
     taskRead.mockReturnValueOnce(code);
