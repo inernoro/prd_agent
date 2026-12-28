@@ -196,6 +196,8 @@ GitHub App 授权也不是项目运行变量。
 
 详细操作见 [CDS GitHub App 接入](guide.cds.github-app.md)。
 
+MAP 更新中心在 CDS 预览中通过 GitHub 官方接口读取公开的 `inernoro/prd_agent`，默认不发送项目通用凭据。公开请求受 GitHub 共享出口限额约束。确需提高限额时，由管理员通过密钥管理配置专用只读凭据 `Changelog__PreviewGitHubToken`。认证失败后保留失败记录和同分支已有快照，不切换身份重试。非 CDS 部署、其他仓库或自定义 API、原文地址继续使用原有的 `Changelog__GitHubToken` 配置。
+
 ## 如何判断放在哪里
 
 | 问题 | 应放在哪里 |

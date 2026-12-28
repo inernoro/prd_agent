@@ -36,17 +36,64 @@ public sealed class ChangelogHistoryTests : IDisposable
         return text.Trim();
     }
 
-    private ChangelogReader Reader(Fixture source, string branch = "main")
+    private ChangelogReader Reader(Fixture source, string branch = "main",
+        Action<Dictionary<string, string?>>? configure = null)
     {
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        var settings = new Dictionary<string, string?>
         {
             ["Changelog:RootPath"] = _root, ["Changelog:GitHubBranch"] = branch,
             ["Changelog:GitHubApiBase"] = "https://api.example.invalid",
             ["Changelog:GitHubRawBase"] = "https://raw.example.invalid",
             ["Changelog:GitHubToken"] = "sensitive-fixture",
-        }).Build();
+        };
+        configure?.Invoke(settings);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         return new ChangelogReader(new MemoryCache(new MemoryCacheOptions()), config, source, source,
             NullLogger<ChangelogReader>.Instance, source);
+    }
+
+    private static void ConfigurePreview(Dictionary<string, string?> settings)
+    {
+        settings["CDS_PROJECT_ID"] = "prd-agent";
+        settings.Remove("Changelog:GitHubApiBase");
+        settings.Remove("Changelog:GitHubRawBase");
+    }
+
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData("Changelog:PreviewGitHubToken", "preview-fixture", "preview-fixture")]
+    [InlineData("CDS_PROJECT_ID", "", "sensitive-fixture")]
+    [InlineData("Changelog:GitHubOwner", "other", "sensitive-fixture")]
+    [InlineData("Changelog:GitHubRepo", "private", "sensitive-fixture")]
+    [InlineData("Changelog:GitHubApiBase", "https://api.example.invalid", "sensitive-fixture")]
+    [InlineData("Changelog:GitHubRawBase", "https://raw.example.invalid", "sensitive-fixture")]
+    public async Task Preview_SelectsCredentialsBeforeReadingHeadArchiveAndEveryPage(
+        string? key, string? value, string? expected)
+    {
+        var source = new Fixture();
+        var reader = Reader(source, "feature/history", settings =>
+        {
+            ConfigurePreview(settings);
+            if (key != null) settings[key] = value;
+        });
+        Assert.True((await reader.GetCurrentWeekAsync(true)).DataSourceAvailable);
+        Assert.Equal(13, source.Authorization.Count); // head, archive, 11 compare pages
+        Assert.All(source.Authorization, header => Assert.Equal(expected == null ? null : $"Bearer {expected}", header));
+        Assert.DoesNotContain("-fixture", JsonSerializer.Serialize(source.Audits));
+    }
+
+    [Fact]
+    public async Task Preview_RejectedDedicatedTokenDoesNotRetryAnonymously()
+    {
+        var source = new Fixture { ErrorResponse = new HttpResponseMessage(HttpStatusCode.Unauthorized) };
+        var reader = Reader(source, "feature/history", settings =>
+        {
+            ConfigurePreview(settings);
+            settings["Changelog:PreviewGitHubToken"] = "preview-fixture";
+        });
+        Assert.False((await reader.GetReleasesAsync(100, true)).DataSourceAvailable);
+        Assert.Equal("Bearer preview-fixture", Assert.Single(source.Authorization));
+        Assert.Equal(401, Assert.Single(source.Audits).StatusCode);
     }
 
     [Fact]
@@ -211,6 +258,7 @@ public sealed class ChangelogHistoryTests : IDisposable
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
         public HttpClient CreateClient(string name) => new(this, false);
         public List<ApiRequestLog> Audits { get; } = [];
+        public List<string?> Authorization { get; } = [];
         public List<string> Lookups { get; } = [];
         public int Pages { get; private set; }
         public int Writes { get; private set; }
@@ -238,6 +286,7 @@ public sealed class ChangelogHistoryTests : IDisposable
         {
             static Task<HttpResponseMessage> Reply(string text, HttpStatusCode code = HttpStatusCode.OK) =>
                 Task.FromResult(new HttpResponseMessage(code) { Content = new StringContent(text) });
+            Authorization.Add(request.Headers.Authorization?.ToString());
             if (ErrorResponse != null) return Task.FromResult(ErrorResponse);
             var uri = request.RequestUri!;
             if (uri.AbsolutePath.EndsWith("/commits", StringComparison.Ordinal))

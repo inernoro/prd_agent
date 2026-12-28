@@ -9,6 +9,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using PrdAgent.Infrastructure.Security;
 
 namespace PrdAgent.Infrastructure.Services.Changelog;
 
@@ -181,6 +182,7 @@ public sealed class GitHubPendingReviewView : IChangelogView
 /// - Changelog:GitHubApiBase = "https://api.github.com"
 /// - Changelog:GitHubRawBase = "https://raw.githubusercontent.com"
 /// - Changelog:GitHubToken   = ""          （可选，提升速率限制）
+/// - Changelog:PreviewGitHubToken = ""    （本仓库 CDS 预览专用，默认公开只读）
 /// - Changelog:CacheTtlMinutes = 5         （GitHub 路径的缓存 TTL）
 /// - Changelog:CacheTtlHours = 24          （兼容旧配置；仅显式配置时生效）
 /// </summary>
@@ -738,12 +740,27 @@ public sealed partial class ChangelogReader : IChangelogReader
 
     // ── GitHub 源 ─────────────────────────────────────────────────────
 
-    private string GetGitHubOwner() => _config["Changelog:GitHubOwner"] ?? "inernoro";
-    private string GetGitHubRepo() => _config["Changelog:GitHubRepo"] ?? "prd_agent";
+    private const string PublicOwner = "inernoro";
+    private const string PublicRepo = "prd_agent";
+    private const string GitHubApi = "https://api.github.com";
+    private const string GitHubRaw = "https://raw.githubusercontent.com";
+    private string GetGitHubOwner() => _config["Changelog:GitHubOwner"] ?? PublicOwner;
+    private string GetGitHubRepo() => _config["Changelog:GitHubRepo"] ?? PublicRepo;
     private string GetGitHubBranch() => _config["Changelog:GitHubBranch"] ?? "main";
-    private string GetGitHubApiBase() => (_config["Changelog:GitHubApiBase"] ?? "https://api.github.com").TrimEnd('/');
-    private string GetGitHubRawBase() => (_config["Changelog:GitHubRawBase"] ?? "https://raw.githubusercontent.com").TrimEnd('/');
-    private string? GetGitHubToken() => _config["Changelog:GitHubToken"];
+    private string GetGitHubApiBase() => (_config["Changelog:GitHubApiBase"] ?? GitHubApi).TrimEnd('/');
+    private string GetGitHubRawBase() => (_config["Changelog:GitHubRawBase"] ?? GitHubRaw).TrimEnd('/');
+
+    private string? GetGitHubToken()
+    {
+        // CDS 曾把项目通用凭据注入更新中心。公开仓库预览只使用专用只读凭据，
+        // 未配置时从首次请求就公开读取。认证失败后不切换身份重试。
+        var publicPreview = DeploymentAuthority.IsCdsBranchPreview(_config)
+            && GetGitHubOwner().Equals(PublicOwner, StringComparison.OrdinalIgnoreCase)
+            && GetGitHubRepo().Equals(PublicRepo, StringComparison.OrdinalIgnoreCase)
+            && GetGitHubApiBase().Equals(GitHubApi, StringComparison.OrdinalIgnoreCase)
+            && GetGitHubRawBase().Equals(GitHubRaw, StringComparison.OrdinalIgnoreCase);
+        return _config[publicPreview ? "Changelog:PreviewGitHubToken" : "Changelog:GitHubToken"];
+    }
 
     /// <summary>
     /// 缓存「新鲜期」：此窗口内直接返回缓存、不触发刷新。可由 Changelog:CacheTtlMinutes /
