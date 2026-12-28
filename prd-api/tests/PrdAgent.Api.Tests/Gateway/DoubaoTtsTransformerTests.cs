@@ -7,6 +7,7 @@ using Moq;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
+using PrdAgent.Core.Services;
 using PrdAgent.Infrastructure.LlmGateway;
 using PrdAgent.Infrastructure.LlmGateway.Transformers;
 using Shouldly;
@@ -220,7 +221,7 @@ public class DoubaoTtsTransformerTests
         responseAudit["media_omitted"]!.GetValue<bool>().ShouldBeTrue();
         responseAudit["received_bytes"]!.GetValue<int>().ShouldBe(3);
         responseAudit["response_sha256"]!.GetValue<string>().Length.ShouldBe(64);
-        result.Content.ShouldNotContain("ID3");
+        result.Content!.ShouldNotContain("ID3");
         factory.Requests.Single().RequestUri!.AbsolutePath.ShouldBe("/v1/audio/speech");
         factory.Requests.Single().Headers.Authorization!.Scheme.ShouldBe("Bearer");
         var sent = JsonNode.Parse(await factory.Requests.Single().Content!.ReadAsStringAsync());
@@ -312,7 +313,7 @@ public class DoubaoTtsTransformerTests
         audit!.StatusCode.ShouldBe(200);
         audit.Status.ShouldBe(success ? "succeeded" : "failed");
         audit.ProviderAttempts!.Last().Status.ShouldBe(success ? "succeeded" : "failed");
-        audit.AnswerText.ShouldNotContain("SUQz");
+        audit.AnswerText!.ShouldNotContain("SUQz");
         startAudit.ShouldNotBeNull();
         startAudit!.RequestBodyRedacted.ShouldNotContain(Request["input"]!.GetValue<string>());
         startAudit.RequestBodyRedacted.ShouldContain("speech text omitted");
@@ -336,6 +337,113 @@ public class DoubaoTtsTransformerTests
     private ExchangeRawResponse Transform(string raw)
         => _transformer.TransformRawResponse(Encoding.UTF8.GetBytes(raw), "application/json", Request, Config);
 
+    [Theory]
+    [InlineData("seed-tts-1.0", "seed-tts-1.0", "seed-tts-1.0")]
+    [InlineData("seed-tts-1.0-concurr", "seed-tts-1.0", "seed-tts-1.0-concurr")]
+    [InlineData("seed-tts-2.0", "seed-tts-2.0", "seed-tts-2.0")]
+    [InlineData("volc.seedtts3.default", "doubao-seed-tts-3.0", "volc.seedtts3.default")]
+    [InlineData("not-a-public-resource", "", "")]
+    public async Task VoiceLogs_SeparateWireIdentityFromBillingAndPreserveSynthesis(
+        string resource, string model, string billing)
+    {
+        var third = resource == DoubaoSpeech.Resource3;
+        var factory = new TestHttpFactory(third
+            ? "{\"event\":\"ready\"}\n{\"event\":\"audio\",\"audio\":\"SUQz\"}\n{\"event\":\"final\",\"reason\":\"TTS_STREAM_FINAL_REASON_CLOSED\"}"
+            : "{\"code\":0,\"data\":\"SUQz\"}\n{\"code\":20000000,\"usage\":{\"text_words\":123}}");
+        var request = Request;
+        if (third) request["voice"] = DoubaoSpeech.Xiaohe3;
+        var route = Resolution(resource: resource);
+        var (start, done) = await SendAndReadAudit(factory, route, request);
+
+        var sent = Assert.Single(factory.Requests);
+        var body = JsonNode.Parse(Assert.Single(factory.Bodies))!;
+        if (third)
+        {
+            Assert.Equal(DoubaoSpeech.Xiaohe3Url, sent.RequestUri!.AbsoluteUri);
+            Assert.False(sent.Headers.Contains("X-Api-Resource-Id"));
+            Assert.Equal(model, body["model_id"]!.GetValue<string>());
+            Assert.Equal(1.25, body["voice_settings"]!["speed"]!.GetValue<double>());
+        }
+        else
+        {
+            Assert.Equal(resource, Assert.Single(sent.Headers.GetValues("X-Api-Resource-Id")));
+            Assert.Null(body["model"]);
+            Assert.Null(body["req_params"]!["model"]);
+            Assert.Equal("configured-speaker", body["req_params"]!["speaker"]!.GetValue<string>());
+            Assert.Equal(25, body["req_params"]!["audio_params"]!["speech_rate"]!.GetValue<int>());
+            Assert.Equal(123, JsonNode.Parse(done.AnswerText!)!["usage"]!["text_words"]!.GetValue<int>());
+        }
+        Assert.Equal(request["input"]!.GetValue<string>(), (body["req_params"] ?? body)["text"]!.GetValue<string>());
+        Assert.Equal(model, start.Model);
+        Assert.Equal(model, done.Model);
+        Assert.Equal(model, Assert.Single(start.ProviderAttempts!).Model);
+        Assert.Equal(billing, Assert.Single(start.ProviderAttempts!).SpeechBillingResourceId);
+        Assert.Equal(model, Assert.Single(done.ProviderAttempts!).Model);
+        Assert.Equal(billing, Assert.Single(done.ProviderAttempts!).SpeechBillingResourceId);
+        Assert.DoesNotContain("not-a-public-resource", JsonSerializer.Serialize(done));
+        Assert.DoesNotContain("SUQz", done.AnswerText!);
+    }
+
+    [Fact]
+    public async Task Retry_UsesTheSuccessfulResourceWithoutChangingTheFirstAttempt()
+    {
+        var fallback = new ModelResolutionResult
+        {
+            Success = true, ActualModel = "configured-tts-model", ActualPlatformId = "backup",
+            ActualPlatformName = "backup", PlatformType = "exchange", IsExchange = true,
+            ExchangeTransformerType = "doubao-tts", ExchangeTransformerConfig = Config,
+            ApiUrl = "https://openspeech.example/api/v3/tts/unidirectional",
+            ApiKey = "test-only-api-key", ExchangeAuthScheme = "XApiKey",
+        };
+        var factory = new TestHttpFactory("{\"code\":0,\"data\":\"SUQz\"}\n{\"code\":20000000}", rejectFirst: true);
+        var (start, done) = await SendAndReadAudit(factory,
+            Resolution(resource: "seed-tts-1.0-concurr", retry: fallback), Request);
+        Assert.Equal("seed-tts-1.0", start.Model);
+        Assert.Single(start.ProviderAttempts!);
+        Assert.Equal("seed-tts-2.0", done.Model);
+        Assert.Collection(done.ProviderAttempts!,
+            first => { Assert.Equal(403, first.StatusCode); Assert.Equal("seed-tts-1.0-concurr", first.SpeechBillingResourceId); },
+            last => { Assert.Equal(200, last.StatusCode); Assert.Equal("seed-tts-2.0", last.SpeechBillingResourceId); });
+        Assert.Equal(new[] { "seed-tts-1.0-concurr", "seed-tts-2.0" },
+            factory.Requests.Select(r => r.Headers.GetValues("X-Api-Resource-Id").Single()));
+    }
+
+    [Theory]
+    [InlineData("seed-tts-1.0-concurr", "", "")]
+    [InlineData("volc.seedtts3.default", "doubao-seed-tts-3.0", "volc.seedtts3.default")]
+    public async Task ExtraResourceHeader_CannotSwitchBillingOrOverrideTheBodyModel(
+        string resource, string expectedModel, string expectedBilling)
+    {
+        var third = resource == DoubaoSpeech.Resource3;
+        var factory = new TestHttpFactory(third
+            ? "{\"event\":\"ready\"}\n{\"event\":\"audio\",\"audio\":\"SUQz\"}\n{\"event\":\"final\",\"reason\":\"TTS_STREAM_FINAL_REASON_CLOSED\"}"
+            : "{\"code\":0,\"data\":\"SUQz\"}\n{\"code\":20000000}");
+        var body = Request;
+        if (third) body["voice"] = DoubaoSpeech.Xiaohe3;
+        var (_, done) = await SendAndReadAudit(factory, Resolution(resource: resource), body,
+            new() { ["X-Api-Resource-Id"] = "seed-tts-1.0" });
+        Assert.Equal(expectedModel, done.Model);
+        Assert.Equal(expectedBilling, Assert.Single(done.ProviderAttempts!).SpeechBillingResourceId);
+    }
+
+    private static async Task<(LlmLogStart, LlmLogDone)> SendAndReadAudit(
+        TestHttpFactory factory, GatewayModelResolution route, JsonObject body, Dictionary<string, string>? extraHeaders = null)
+    {
+        var logs = new Mock<ILlmRequestLogWriter>();
+        logs.Setup(l => l.StartAsync(It.IsAny<LlmLogStart>(), It.IsAny<CancellationToken>())).ReturnsAsync("speech");
+        var gateway = new LlmGateway(Mock.Of<IModelResolver>(), factory, NullLogger<LlmGateway>.Instance, logs.Object);
+        var result = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
+        {
+            AppCallerCode = AppCallerRegistry.VideoAgent.Audio.Tts, ModelType = ModelTypes.Tts, RequestBody = body,
+            ExtraHeaders = extraHeaders,
+        }, route);
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal(Encoding.ASCII.GetBytes("ID3"), result.BinaryContent);
+        Assert.Equal("configured-tts-model", result.Resolution!.ActualModel);
+        return ((LlmLogStart)logs.Invocations.Single(i => i.Method.Name == "StartAsync").Arguments[0],
+            (LlmLogDone)logs.Invocations.Single(i => i.Method.Name == "MarkDone").Arguments[1]);
+    }
+
     [Fact]
     public async Task LegacyAuthenticationUsesTtsAppIdHeaderRatherThanAsrAppKey()
     {
@@ -355,7 +463,8 @@ public class DoubaoTtsTransformerTests
         headers.Contains("Authorization").ShouldBeFalse();
     }
 
-    private static GatewayModelResolution Resolution(string authScheme = "XApiKey") => new()
+    private static GatewayModelResolution Resolution(string authScheme = "XApiKey", string resource = DoubaoSpeech.Resource2,
+        ModelResolutionResult? retry = null) => new()
     {
         Success = true,
         ActualModel = "configured-tts-model",
@@ -364,13 +473,14 @@ public class DoubaoTtsTransformerTests
         ModelGroupId = "tts-pool",
         OfferingId = "speech-offering",
         PlatformType = "exchange",
-        ApiUrl = "https://openspeech.example/api/v3/tts/unidirectional",
+        ApiUrl = resource == DoubaoSpeech.Resource3 ? DoubaoSpeech.Endpoint3 : "https://openspeech.example/api/v3/tts/unidirectional",
         ApiKey = authScheme == "DoubaoTts" ? "test-app-id|test-only-access-token" : "test-only-api-key",
         IsExchange = true,
         ExchangeName = "Doubao TTS",
         ExchangeAuthScheme = authScheme,
         ExchangeTransformerType = "doubao-tts",
-        ExchangeTransformerConfig = Config,
+        ExchangeTransformerConfig = new() { ["resourceId"] = resource },
+        RetryCandidates = retry is null ? null : [retry],
     };
 
     private static GatewayModelResolution NativeResolution() => new()
@@ -435,21 +545,26 @@ public class DoubaoTtsTransformerTests
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
-    private sealed class TestHttpFactory(string body, string contentType = "application/json") : IHttpClientFactory
+    private sealed class TestHttpFactory(string body, string contentType = "application/json", bool rejectFirst = false) : IHttpClientFactory
     {
         private string Body { get; } = body;
         private string ContentType { get; } = contentType;
+        private bool RejectFirst { get; } = rejectFirst;
         public List<HttpRequestMessage> Requests { get; } = [];
+        public List<string> Bodies { get; } = [];
         public HttpClient CreateClient(string name) => new(new Handler(this));
         private sealed class Handler(TestHttpFactory owner) : HttpMessageHandler
         {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
             {
                 owner.Requests.Add(request);
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                owner.Bodies.Add(await request.Content!.ReadAsStringAsync(ct));
+                if (owner.RejectFirst && owner.Requests.Count == 1)
+                    return new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("{}") };
+                return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent(owner.Body, Encoding.UTF8, owner.ContentType),
-                });
+                };
             }
         }
     }

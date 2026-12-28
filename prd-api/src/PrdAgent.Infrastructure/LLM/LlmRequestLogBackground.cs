@@ -183,7 +183,9 @@ public sealed class LlmRequestLogBackground
         }
         if (!string.IsNullOrWhiteSpace(done.Provider))
             update = update.Set(l => l.Provider, done.Provider);
-        if (!string.IsNullOrWhiteSpace(done.Model))
+        // 末次语音资源无法确认时清掉首轮型号，防止把前一条线路显示为成功上游。
+        if (done.Model is not null && (!string.IsNullOrWhiteSpace(done.Model) ||
+            done.ProviderAttempts?.LastOrDefault()?.SpeechBillingResourceId == string.Empty))
             update = update.Set(l => l.Model, done.Model);
         if (!string.IsNullOrWhiteSpace(done.ApiBase))
             update = update.Set(l => l.ApiBase, done.ApiBase);

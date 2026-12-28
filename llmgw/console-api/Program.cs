@@ -2999,7 +2999,7 @@ app.MapGet("/gw/logs/meta", async (HttpContext http) =>
     var recent = TenantAccess.FilterTeamScope(http, Builders<BsonDocument>.Filter.Gte("StartedAt", since));
     var ct = http.RequestAborted;
 
-    var modelsTask = logs.Distinct<string>("Model", recent, cancellationToken: ct).ToListAsync(ct);
+    var modelsTask = LogModelIdentity.DistinctAsync(logs, recent, ct);
     var statusesTask = logs.Distinct<string>("Status", recent, cancellationToken: ct).ToListAsync(ct);
     var providersTask = logs.Distinct<string>("Provider", recent, cancellationToken: ct).ToListAsync(ct);
     var appCallersTask = logs.Distinct<string>("AppCallerCode", recent, cancellationToken: ct).ToListAsync(ct);
@@ -3115,6 +3115,7 @@ app.MapGet("/gw/logs/summary", async (
         .Include("Path")
         .Include("IsHealthProbe")
         .Include("Model")
+        .Include("ExchangeTransformerType")
         .Include("Provider")
         .Include("ProviderAttempts");
     var docsTask = logs.Aggregate().Match(filter).AppendStage<BsonDocument>(LogTaskQuery.SummaryPreProjectStage).ForSummary().Project<BsonDocument>(projection).ToListAsync(http.RequestAborted);
@@ -3138,7 +3139,7 @@ app.MapGet("/gw/logs/summary", async (
             Usd = d.AsNullableDecimal("EstimatedCostUsd"),
             Status = ResolveLogCostStatus(d),
             Reason = d.AsNullableString("CostUnpricedReason"),
-            Model = d.AsNullableString("Model"),
+            Model = LogModelIdentity.Read(d),
             Provider = d.AsNullableString("Provider"),
             CacheReadTokens = d.AsNullableInt("CacheReadInputTokens") ?? 0,
             CacheReadCost = d.AsNullableDecimal("EstimatedCacheReadCost"),
@@ -3258,6 +3259,8 @@ app.MapGet("/gw/overview", async (HttpContext http, string? from, string? to) =>
         .Include("AppCallerCode")
         .Include("AppCallerCodeDisplayName")
         .Include("AppCallerTitle")
+        .Include("RequestType")
+        .Include("ExchangeTransformerType")
         .Include("Model");
     var docs = await logs.Aggregate().Match(overviewFilter).ForSummary().Project<BsonDocument>(projection).ToListAsync(http.RequestAborted);
 
@@ -3363,8 +3366,8 @@ app.MapGet("/gw/overview", async (HttpContext http, string? from, string? to) =>
             limit: 5),
         TopModels = BuildOverviewRank(
             docs,
-            d => d.AsNullableString("Model"),
-            d => d.AsNullableString("Model"),
+            d => LogModelIdentity.Read(d),
+            d => LogModelIdentity.Read(d),
             limit: 5),
         ServiceKeys = new ServiceKeyOverview
         {
@@ -3587,6 +3590,7 @@ app.MapGet("/gw/logs/{id}", async (HttpContext http, string id) =>
             .Include("Path")
             .Include("ProviderTaskId")
             .Include("Model")
+            .Include("ExchangeTransformerType")
             .Include("Provider")
             .Include("ProviderReportedCost")
             .Include("ProviderCostCurrency")
@@ -17429,7 +17433,7 @@ static FilterDefinition<BsonDocument> BuildFilter(
         fb.Gte("StartedAt", fromUtc),
         fb.Lt("StartedAt", toUtc),
     };
-    if (!string.IsNullOrWhiteSpace(model)) filters.Add(fb.Eq("Model", model));
+    if (!string.IsNullOrWhiteSpace(model)) filters.Add(LogModelIdentity.Filter(model));
     if (!string.IsNullOrWhiteSpace(status)) filters.Add(fb.Eq("Status", status));
     if (!string.IsNullOrWhiteSpace(provider)) filters.Add(fb.Eq("Provider", provider));
     // 按上游平台过滤：provider 是厂商类型、会重名（本仓库两条上游同名同 URL 只有 key 不同），
@@ -17746,7 +17750,7 @@ static LlmLogListItem MapListItem(BsonDocument d) => new()
     RequestId = d.GetStringOrEmpty("RequestId"),
     ReleaseCommit = d.AsNullableString("ReleaseCommit"),
     Provider = d.GetStringOrEmpty("Provider"),
-    Model = d.GetStringOrEmpty("Model"),
+    Model = LogModelIdentity.Read(d) ?? string.Empty,
     LogicalModelId = d.AsNullableString("LogicalModelId"),
     LogicalModelPublicId = d.AsNullableString("LogicalModelPublicId"),
     OfferingId = d.AsNullableString("OfferingId"),
@@ -17834,7 +17838,7 @@ static LlmLogDetail MapDetail(BsonDocument d) => new()
     SourceSystem = d.AsNullableString("SourceSystem"),
     IngressProtocol = d.AsNullableString("IngressProtocol"),
     Provider = d.GetStringOrEmpty("Provider"),
-    Model = d.GetStringOrEmpty("Model"),
+    Model = LogModelIdentity.Read(d) ?? string.Empty,
     LogicalModelId = d.AsNullableString("LogicalModelId"),
     LogicalModelPublicId = d.AsNullableString("LogicalModelPublicId"),
     OfferingId = d.AsNullableString("OfferingId"),
@@ -17946,7 +17950,7 @@ static RouterTraceDto BuildRouterTrace(BsonDocument d)
     var offeringTargetKind = d.AsNullableString("OfferingTargetKind");
     var mode = NormalizeResolutionMode(d.AsNullableString("ModelResolutionType"), d.AsNullableString("ResolutionReason"));
     var requestedModel = d.AsNullableString("ExpectedModel");
-    var actualModel = d.AsNullableString("Model");
+    var actualModel = LogModelIdentity.Read(d);
     var groupId = d.AsNullableString("ModelGroupId") ?? d.AsNullableString("GroupId");
     var groupName = d.AsNullableString("ModelGroupName");
     var platformId = d.AsNullableString("PlatformId");
@@ -18057,7 +18061,7 @@ static List<ProviderAttemptDto> MapProviderAttempts(BsonDocument d)
                 Provider = doc.AsNullableString("Provider"),
                 PlatformId = doc.AsNullableString("PlatformId"),
                 PlatformName = doc.AsNullableString("PlatformName"),
-                Model = doc.AsNullableString("Model"),
+                Model = LogModelIdentity.Read(d, doc),
                 ModelGroupId = doc.AsNullableString("ModelGroupId"),
                 ModelGroupName = doc.AsNullableString("ModelGroupName"),
                 Protocol = doc.AsNullableString("Protocol"),
@@ -18124,7 +18128,7 @@ static string? NormalizeResolutionMode(string? raw, string? reason)
 static SessionItem BuildSessionItem(string sessionId, List<BsonDocument> docs, string? appCallerCode)
 {
     var models = docs
-        .Select(x => x.GetStringOrEmpty("Model"))
+        .Select(x => LogModelIdentity.Read(x) ?? string.Empty)
         .Where(m => !string.IsNullOrEmpty(m))
         .ToList();
 
@@ -18142,7 +18146,7 @@ static SessionItem BuildSessionItem(string sessionId, List<BsonDocument> docs, s
     if (primaryModel is not null)
     {
         primaryProvider = docs
-            .Where(x => x.GetStringOrEmpty("Model") == primaryModel)
+            .Where(x => LogModelIdentity.Read(x) == primaryModel)
             .Select(x => x.AsNullableString("Provider"))
             .FirstOrDefault(p => !string.IsNullOrEmpty(p));
     }

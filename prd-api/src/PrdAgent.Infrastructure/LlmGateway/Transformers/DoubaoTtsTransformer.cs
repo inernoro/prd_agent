@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using PrdAgent.Core.Interfaces;
+using PrdAgent.Core.Models;
 using PrdAgent.Core.Services;
 
 namespace PrdAgent.Infrastructure.LlmGateway.Transformers;
@@ -24,6 +25,30 @@ public sealed class DoubaoTtsTransformer : IRawExchangeResponseTransformer
 
     public string TransformerType => "doubao-tts";
     public int MaxResponseBytes => MaximumResponseBytes;
+
+    // 只读最终请求，不把路由别名写成上游型号，也不把任意请求头带入日志。
+    // https://docs.volcengine.com/docs/doubao-voice/http-chunked-sse-unidirectional-streaming-v3
+    // https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-http-streaming
+    internal static void RecordIdentity(HttpRequestMessage wire, Dictionary<string, object>? config, LlmProviderAttempt attempt)
+    {
+        if (ConfigString(config, "resourceId") == DoubaoSpeech.Resource3 &&
+            wire.RequestUri is { IsAbsoluteUri: true, AbsoluteUri: DoubaoSpeech.Xiaohe3Url })
+        {
+            // 3.0 由 BuildSeed3 写入固定 model_id，额外透传的旧版请求头不能覆盖它。
+            attempt.Model = DoubaoSpeech.Model3;
+            attempt.SpeechBillingResourceId = DoubaoSpeech.Resource3;
+            return;
+        }
+
+        var resource = wire.Headers.NonValidated.TryGetValues("X-Api-Resource-Id", out var ids) && ids.Count == 1
+            ? ids.First() : null;
+        (attempt.Model, attempt.SpeechBillingResourceId) = resource switch
+        {
+            "seed-tts-1.0" or "seed-tts-1.0-concurr" => ("seed-tts-1.0", resource),
+            DoubaoSpeech.Resource2 => (DoubaoSpeech.Resource2, resource),
+            _ => (string.Empty, string.Empty),
+        };
+    }
 
     public string? ResolveTargetUrl(string baseUrl, JsonObject standardBody, Dictionary<string, object>? config)
     {
