@@ -10,6 +10,7 @@
 // （minimal-user-input：系统自己知道的值，不许摆成输入框）。
 // 连带义务同样落在这一页：能当场测一次、看得到系统替你配了什么、失败给得出下一步。
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { PlugZap } from 'lucide-react';
 import { getSystemSettings, saveSystemSettings, testSystemSettings } from '@/lib/api';
 import type { SystemGatewaySettings, SystemGatewayTestResult } from '@/lib/types';
@@ -18,7 +19,6 @@ import { PageBody, PageHeader, PageShell, DetailsBlock } from '@/components/Page
 import './GatewaySettingsPage.css';
 import { GAP } from '@/lib/surface';
 import { FIELD_LABEL, HINT_TEXT, MONO_META, SECTION_TITLE } from '@/lib/typography';
-import { BarkAlertCenterCard } from '@/components/a3/BarkAlertCenterCard';
 
 type ModelSource = 'auto' | 'pool' | 'model';
 
@@ -232,6 +232,7 @@ export function GatewaySettingsPage() {
       <PageHeader
         title="服务网关设置"
         subtitle="选择网关内部功能使用的模型。"
+        actions={<Link className="lg-text-link" to="/settings">手机提醒与补齐单价</Link>}
       />
       <PageBody>
         {error ? <InlineAlert tone="error">{error} <Button variant="ghost" disabled={saving || testing} onClick={() => void load(false, modelQuery, true)}>重新读取配置</Button></InlineAlert> : null}
@@ -340,8 +341,6 @@ export function GatewaySettingsPage() {
             </div>
           </div>
         </Card>
-
-        <BarkAlertCenterCard />
 
         <DetailsBlock title="系统功能与调用用途">
           <ul className="lg-gws-consumers" style={{ display: 'grid', gap: GAP.normal, margin: 0, padding: 0, listStyle: 'none' }}>

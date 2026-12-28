@@ -249,7 +249,7 @@ export const GENERATIONS_COLUMNS: ColumnDef[] = [
   { key: 'speed', label: '速度 / 耗时', width: 'minmax(88px, 0.88fr)' },
   { key: 'finish', label: '结束原因', width: 'minmax(88px, 0.88fr)', defaultVisible: false },
   { key: 'user', label: '客户端用户', width: 'minmax(120px, 1.2fr)', defaultVisible: false },
-  { key: 'status', label: '状态', width: '66px', align: 'center', required: true },
+  { key: 'status', label: '状态', width: 'minmax(136px, 1.36fr)', align: 'left', required: true },
 ];
 
 export const UPSTREAM_COLUMNS: ColumnDef[] = [
