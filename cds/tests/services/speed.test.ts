@@ -123,6 +123,16 @@ describe('从转发记录到页面', () => {
     await recorder.close();
   });
 
+  it('每个系统、每类标准各有自己的走势，看不到的系统不出现', async () => {
+    const s = setup();
+    s.hit('/Order/List', 1800); s.hit('/', 20, 6, 'imp-main', { response: { headers: { 'content-type': 'text/html' }, bodyBytes: 100 } }); await s.recorder.flush();
+    const o = await s.service.overview([P, { id: 'idle', name: '没人用' }], true);
+    expect(o.systems.map(x => [x.id, x.curve.map(okPercent)])).toEqual([['imp', [50]]]);
+    expect(Object.fromEntries(o.kinds.map(k => [k.kind, k.curve.map(okPercent)]))).toEqual({ read: [0], doc: [100] });
+    expect((await s.service.overview([{ id: 'idle', name: '没人用' }], true)).systems).toEqual([]);
+    await s.recorder.close();
+  });
+
   it('变慢 → 给出原因 → 改好 → 曲线回升', async () => {
     const s = setup();
     const load = async (day: number, list: number) => { s.at(T0 + day * DAY); s.hit('/Order/List', list); s.hit('/Order/Info', 80); await s.recorder.flush(); };
