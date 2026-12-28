@@ -561,10 +561,10 @@ function MiniReportCard({
         {/* 时间轴锚点 + 更新日期 */}
         <div className="flex items-center gap-1.5">
           <span
-            className="w-2 h-2 rounded-full flex-shrink-0"
+            className="w-2.5 h-2.5 rounded-full flex-shrink-0"
             style={{
               background: colors.border,
-              boxShadow: `0 0 0 2px ${isLight ? 'var(--bg-card)' : 'var(--surface-glass)'}`,
+              border: `2px solid ${isLight ? 'var(--bg-card)' : 'var(--surface-glass)'}`,
             }}
           />
           <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>

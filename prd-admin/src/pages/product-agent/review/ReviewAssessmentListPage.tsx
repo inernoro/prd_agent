@@ -112,7 +112,7 @@ export function ReviewAssessmentListPage() {
           onDragLeave={() => setDragOver(false)}
           onDrop={e => { e.preventDefault(); setDragOver(false); handleFile(e.dataTransfer.files?.[0]); }}
           onClick={() => fileInputRef.current?.click()}
-          className={`flex min-h-64 w-full flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-3 sm:p-6 text-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-wait ${
+          className={`flex min-h-64 w-full flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-3 sm:p-6 text-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:cursor-wait ${
             dragOver ? 'border-[var(--accent-fg-blue)] bg-token-input' : 'border-token-subtle bg-token-nested hover-bg-soft'
           }`}
         >

@@ -11,13 +11,13 @@
    自己会滚、四周又贴着边的地方，里面留出 --emw-room，再用同样大的负外边距让内容留在原来的位置。
    用键盘走到没露出来的一项，也多滚出这一圈 */
 .emw, :is(.emw-picker, .emw-history, .emw-trial, .emw-lens-dialog, .emw-export) { --emw-room: 6px; }
-:is(.emw, .emw-picker, .emw-history, .emw-trial, .emw-lens-dialog, .emw-export, .emw-poster, .emw-dream-ask) :is(button, textarea, input, select):focus-visible { outline: 2px solid var(--emw-core); outline-offset: 2px; }
+:is(.emw, .emw-picker, .emw-history, .emw-trial, .emw-lens-dialog, .emw-export, .emw-poster, .emw-dream-ask) :is(button, textarea, input, select):focus-visible { outline: 2px solid var(--emw-core); outline-offset: -2px; }
 :is(.emw .emw-lenses section button[data-testid=lens], .emw .emw-decks button, .emw-lens-dialog li > button, .emw-revise li > button, .emw-picker .emw-pick, .emw .emw-root-list li > button, .emw-trial .emw-finding input):focus-visible { outline-offset: -2px; }
 .emw-dir[data-selected] { outline: 3px solid var(--planet); }
 .emw .emw-lenses section button[data-testid=lens][aria-pressed=true] { outline: 2px solid var(--emw-paper); outline-offset: -2px; }
 .emw-sun[aria-pressed=true] > span:last-child { outline: 3px solid var(--emw-core); outline-offset: 7px; }
 .react-flow .react-flow__node[data-over] > *, [data-armed] .react-flow__node-emergence:hover > * { outline: 4px dashed var(--emw-paper); outline-offset: 5px; border-radius: var(--radius-panel); }
-.emw-probes li[data-focus] { outline: 2px solid var(--emw-core); outline-offset: 2px; }
+.emw-probes li[data-focus] { outline: 2px solid var(--emw-core); outline-offset: -2px; }
 .emw-picker-list, .emw-trial ol, .emw-revise ul { padding: var(--emw-room); margin: calc(-1 * var(--emw-room)); }
 .emw-home, .emw-talk-main, .emw-log, .emw-bag ul, .emw-lenses-list, .emw-decks, .emw-panel-body, .emw-picker-list, .emw-trial ol, .emw-lens-dialog ul, .emw-revise ul, .emw-list { scroll-padding: 8px; }
 
@@ -136,7 +136,7 @@
 .emw-poster-wait > b { font-size: 15px; font-weight: 620; color: var(--text-primary); }
 .emw-poster-thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
 .emw-poster-thumbs > button { flex: none; width: 56px; height: 72px; padding: 0; border: 0; border-radius: var(--radius-control); overflow: hidden; cursor: pointer; background: var(--bg-secondary); opacity: .6; }
-.emw-poster-thumbs > button[aria-pressed=true] { opacity: 1; outline: 2px solid var(--emw-core); outline-offset: 1px; }
+.emw-poster-thumbs > button[aria-pressed=true] { opacity: 1; outline: 2px solid var(--emw-core); outline-offset: -2px; }
 .emw-poster-thumbs img { width: 100%; height: 100%; object-fit: cover; }
 .emw-poster-side { display: grid; align-content: start; gap: 12px; min-width: 0; }
 .emw-poster-side > label { display: grid; gap: 6px; font-size: 12.5px; color: var(--text-muted); }
@@ -484,7 +484,7 @@
 .emw-say { position: relative; flex: none; padding: 8px 14px 14px; background: var(--bg-elevated); }
 :is(.emw-say, .emw-tips)::before { content: ''; position: absolute; left: 0; right: 10px; bottom: 100%; height: 26px; background: linear-gradient(transparent, var(--bg-elevated)); pointer-events: none; }
 .emw-say-box { padding: 6px 6px 6px 16px; border-radius: var(--radius-panel); background: var(--bg-base); }
-.emw-say-box:focus-within { outline: 2px solid color-mix(in srgb, var(--emw-core) 70%, transparent); }
+.emw-say-box:focus-within { box-shadow: inset 0 0 0 1px var(--border-strong); outline: none; }
 .emw-say-box > div { display: flex; align-items: center; gap: 4px; min-height: 36px; margin-left: -8px; }
 .emw-say-box [role=group] { display: flex; }
 .emw-say input { width: 100%; height: 38px; padding: 0; border: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: 15px; }

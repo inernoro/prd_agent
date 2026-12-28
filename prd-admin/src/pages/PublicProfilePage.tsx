@@ -165,7 +165,7 @@ export default function PublicProfilePage() {
       <div className="relative overflow-hidden border-b border-token-subtle">
         <div className="absolute inset-0" style={{ background: theme.banner, opacity: 0.9 }} />
         <div className="relative mx-auto flex max-w-5xl items-start gap-5 px-6 py-10">
-          <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500/30 to-violet-500/20 text-2xl font-bold text-token-primary ring-1 ring-white/15">
+          <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500/30 to-violet-500/20 text-2xl font-bold text-token-primary ring-1 ring-inset ring-white/15">
             {user.displayName?.[0]?.toUpperCase() || user.username[0]?.toUpperCase() || '?'}
           </div>
           <div className="min-w-0 flex-1">
@@ -173,7 +173,7 @@ export default function PublicProfilePage() {
               <Globe size={14} />
               <span>公开主页</span>
               {isSelf && (
-                <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] text-[color:var(--accent-fg-blue)] ring-1 ring-sky-400/40">
+                <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] text-[color:var(--accent-fg-blue)] ring-1 ring-inset ring-sky-400/40">
                   这是你
                 </span>
               )}
@@ -463,7 +463,7 @@ function SkillsGrid({
             </div>
           )}
           <div className="mb-2 flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500/30 to-fuchsia-500/20 text-xl ring-1 ring-white/10">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500/30 to-fuchsia-500/20 text-xl ring-1 ring-inset ring-white/10">
               {s.icon || '✨'}
             </div>
             <div className="min-w-0 flex-1">
@@ -749,7 +749,7 @@ function WorkflowsGrid({
               <img
                 src={w.avatarUrl}
                 alt=""
-                className="h-8 w-8 shrink-0 rounded-lg object-cover ring-1 ring-white/10"
+                className="h-8 w-8 shrink-0 rounded-lg object-cover ring-1 ring-inset ring-white/10"
               />
             ) : (
               <WorkflowIcon size={16} className="mt-0.5 shrink-0 text-cyan-300/80" />

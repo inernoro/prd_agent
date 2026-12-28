@@ -342,7 +342,7 @@ export function LibraryShareViewPage() {
           {/* 只有服务端 GetStore 权限探针通过才进入当前知识库；分享 token 接收者安全回退列表。 */}
           <button
             onClick={() => navigate(knowledgeBaseReturnPath)}
-            className="transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
+            className="transition-colors duration-200"
             style={{
               flexShrink: 0,
               display: 'inline-flex', alignItems: 'center', gap: 6,
@@ -481,7 +481,7 @@ function ShareModeButton({ active, icon, label, title, onClick }: {
       aria-selected={active}
       title={title}
       onClick={onClick}
-      className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 ${active ? 'surface-action-accent text-token-primary' : 'text-token-muted hover-bg-soft'}`}
+      className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold transition-colors duration-200 ${active ? 'surface-action-accent text-token-primary' : 'text-token-muted hover-bg-soft'}`}
     >
       {icon}
       {label}

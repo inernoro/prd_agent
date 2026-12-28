@@ -1189,7 +1189,7 @@ export function ArenaPage() {
   // 浅色主题下变成深字压深底（实测 1.01:1）。
   const composer = (
     <div
-      className={cn('relative rounded-[16px] bg-token-nested p-3', dragOver && 'ring-2 ring-[color:var(--accent-primary)]')}
+      className={cn('relative rounded-[16px] bg-token-nested p-3', dragOver && 'ring-2 ring-inset ring-[color:var(--accent-primary)]')}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}

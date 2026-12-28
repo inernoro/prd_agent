@@ -102,7 +102,7 @@ import { createSpeedRouter } from './routes/speed.js';
 import { servingRuntime } from './services/service-runtime.js';
 import { designShareHandoffConfig } from './services/design-share-handoff.js';
 import { readDesignSourceZip } from './services/design-package.js';
-import { MongoDesignWorkspaceStore } from './services/design-review-notices.js';
+import { MongoDesignWorkspaceStore, projectReviewerLookup } from './services/design-review-notices.js';
 import { FileProjectRevisionStore, MongoProjectRevisionStore, type ProjectRevisionStore, type RevisionWindowStore } from './services/project-revision-store.js';
 import { EngineeringPlanningService, FileEngineeringPlanningStore, MongoEngineeringPlanningStore } from './services/engineering-planning.js';
 import type { EngineeringPlanningStore } from './services/engineering-planning-store.js';
@@ -6693,15 +6693,16 @@ export function createServer(deps: ServerDeps): express.Express {
         return servingRuntime(branch.services[primary.serviceId])?.containerId;
       }, deps.shell)) ?? (isolatedDesignBrowser ? createDesignAcceptanceContainer(deps.shell, resolveDesignBrowserImage, installedWebDist,
         createDesignCaptureCache(path.join(deps.config.repoRoot, '.cds', 'design-captures'))) : undefined),
-    reviewer: async (projectId, id) => {
+    reviewer: projectReviewerLookup(async id => {
       if (systemAccount && authMode === 'basic' && systemAccount.id === id) {
-        return { id, label: systemAccount.name || systemAccount.username || '系统所有者' };
+        const owner = { id, label: systemAccount.name || systemAccount.username || '系统所有者' };
+        return () => owner;
       }
       const user = await authService?.findUserById(id);
-      return user && user.status === 'active' && (user.isSystemOwner || activeProjectMember(user, projectId))
+      return projectId => user && user.status === 'active' && (user.isSystemOwner || activeProjectMember(user, projectId))
         ? { id, label: user.name || user.username || user.githubLogin || user.id }
         : undefined;
-    },
+    }),
     feedbackAssignees: async projectId => {
       const state = deps.stateService;
       const collaboration = state.getProject(projectId)?.agentKeyCollaboration;
@@ -6894,10 +6895,11 @@ export function createServer(deps: ServerDeps): express.Express {
     if (isPreviewInstance() || !previewAccessPerson(req)) return res.status(403).json({ message: '请登录 CDS 查看自己的设计评审通知' });
     try {
       const projects = deps.stateService.getProjects();
-      const notices = (await Promise.all(projects.map(project => {
+      const scope = projects.flatMap(project => {
         const actor = resolveEngineeringPlanningAccess(req, deps.stateService, project.id);
-        return actor ? designWorkspace.reviewNotices(project.id, actor) : [];
-      }))).flat().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 50);
+        return actor ? [{ projectId: project.id, actor }] : [];
+      });
+      const notices = (await designWorkspace.reviewInbox(scope)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 50);
       res.json({ notices });
     } catch { res.status(503).json({ message: '暂时无法读取设计评审通知' }); }
   });

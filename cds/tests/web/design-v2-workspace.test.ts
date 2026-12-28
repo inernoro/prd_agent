@@ -2216,6 +2216,72 @@ describe('已发布的演示、评论和交付布局', () => {
     });
   });
 
+  it('稿件封面只加载到邻近区域，跳到末尾能看到正确图片，往返与缺少观察器都可用', async () => {
+    const drafts: DesignEntry[] = Array.from({ length: 24 }, (_, i) => ({
+      id: 'DSN-cover-' + i, projectId, comments: [], runs: [], versions: [{
+        ...first, title: '稿件 ' + i, screens: [currentScreen],
+        cover: { id: 'cover-light-' + i, sha256: 'd'.repeat(64), screenId: currentScreen.id, theme: 'light' },
+        coverDark: { id: 'cover-dark-' + i, sha256: 'c'.repeat(64), screenId: currentScreen.id, theme: 'dark' },
+      }],
+    }));
+    const library = { ...workspace, designs: drafts };
+    const css = await layoutStyles(design('', library), draftStyles);
+    for (const [width, observer] of [[1280, true], [390, true], [850, false]] as const) {
+      await withDesignBrowser(() => library, async (page, commands) => {
+        const reads: string[] = [];
+        await page.route(url => url.pathname === '/design', route => route.fulfill({ contentType: 'text/html', body:
+          '<!doctype html><html data-theme="light"><head><meta charset="UTF-8"><style>' + css + '</style></head>' +
+          '<body><div id="root"></div><script src="/fixture-design.js"></script></body></html>',
+        }));
+        if (!observer) await page.addInitScript(() => Object.defineProperty(window, 'IntersectionObserver', { value: undefined }));
+        await page.route(url => url.pathname.includes('/design/artifacts/'), route => {
+          reads.push(new URL(route.request().url()).pathname.split('/').pop()!);
+          return route.fulfill({ contentType: 'image/png', body: thumbnailPng });
+        });
+        await page.goto(browserDesignUrl());
+        const cards = page.locator('[data-testid^="design-card-DSN-cover-"]');
+        await cards.first().waitFor();
+        const images = cards.locator('.dw-thumb img');
+        await expect.poll(() => images.count()).toBe(drafts.length);
+        const firstImage = images.first(), lastImage = images.last();
+        const ready = (img: typeof firstImage) => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0);
+        await firstImage.scrollIntoViewIfNeeded();
+        await expect.poll(() => ready(firstImage)).toBe(true);
+        const lastId = (await cards.last().getAttribute('data-testid'))!.split('-').pop();
+        const expected = 'cover-light-' + lastId;
+        const near = await images.evaluateAll(rows => rows.filter(img => {
+          const frame = img.closest('.cds-main')!.getBoundingClientRect();
+          const bounds = img.getBoundingClientRect();
+          return bounds.top < frame.bottom && bounds.bottom > frame.top;
+        }).map(img => img.getAttribute('src')));
+        expect(near.length).toBeGreaterThan(0);
+        expect(near.every(url => url?.includes('/cover-light-'))).toBe(true);
+        if (observer) {
+          expect(await lastImage.getAttribute('src')).toBeNull();
+          expect(reads).not.toContain(expected);
+        } else {
+          expect(await lastImage.getAttribute('src')).toContain(expected);
+        }
+        await lastImage.scrollIntoViewIfNeeded();
+        await expect.poll(() => ready(lastImage)).toBe(true);
+        expect(await lastImage.getAttribute('src')).toContain('/' + expected);
+        await firstImage.scrollIntoViewIfNeeded();
+        await lastImage.scrollIntoViewIfNeeded();
+        expect(reads.filter(id => id === expected)).toHaveLength(1);
+        if (observer) {
+          await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+          await expect.poll(() => lastImage.getAttribute('src')).toContain('/cover-dark-' + lastId);
+          await expect.poll(() => ready(lastImage)).toBe(true);
+          expect(await firstImage.getAttribute('src')).toBeNull();
+          await firstImage.scrollIntoViewIfNeeded();
+          await expect.poll(() => ready(firstImage)).toBe(true);
+          expect(await firstImage.getAttribute('src')).toContain('/cover-dark-');
+        }
+        expect(commands).toHaveLength(0);
+      }, { viewport: { width, height: 600 } });
+    }
+  }, 45_000);
+
   it('设计库的屏外文件夹暂缓取图，滚动后显示，移回原处不重复读取', async () => {
     const drafts: DesignEntry[] = Array.from({ length: 16 }, (_, i) => ({
       id: 'DSN-folder-' + i, projectId, comments: [], runs: [], versions: [{

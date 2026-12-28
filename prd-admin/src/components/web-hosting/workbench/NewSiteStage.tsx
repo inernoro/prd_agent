@@ -492,7 +492,7 @@ export default function NewSiteStage({
                 type="button"
                 onClick={retry}
                 disabled={!requestRuntime}
-                className="inline-flex min-h-9 items-center rounded-lg px-3 text-[12px] font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2"
+                className="inline-flex min-h-9 items-center rounded-lg px-3 text-[12px] font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset"
                 style={{ background: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }}
               >
                 用原资料和要求重试

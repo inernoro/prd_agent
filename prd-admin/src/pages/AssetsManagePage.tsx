@@ -383,7 +383,7 @@ export default function AssetsManagePage() {
             <div
               className={cn(
                 'relative rounded-xl overflow-hidden transition-all duration-200 shrink-0',
-                isNoHeadBroken ? 'ring-2 ring-red-500/30' : 'ring-1 ring-white/8',
+                isNoHeadBroken ? 'ring-2 ring-inset ring-red-500/30' : 'ring-1 ring-inset ring-white/8',
                 isMobile && 'mx-auto'
               )}
               style={{
@@ -675,13 +675,10 @@ function HomepageAssetsSection({
                   e.preventDefault();
                   toggleQuickLink(card.id);
                 }}
+                data-selected={active ? 'true' : undefined}
                 className={cn(
-                  'surface-inset flex min-h-[58px] cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left transition-all duration-150',
-                  active
-                    ? 'ring-1 ring-[var(--accent-gold)]/45'
-                    : quickLinkIds.length >= MAX_HOME_QUICK_LINKS
-                      ? 'opacity-60'
-                      : 'hover:ring-1 hover:ring-white/15'
+                  'surface-inset surface-selectable hover-bg-soft flex min-h-[58px] cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors duration-150',
+                  !active && quickLinkIds.length >= MAX_HOME_QUICK_LINKS && 'opacity-60'
                 )}
               >
                 <span
@@ -960,9 +957,8 @@ function HomepageSlotTile({
         onClick={onUpload}
         disabled={uploading}
         className={cn(
-          'surface-inset relative w-full overflow-hidden rounded-lg transition-all duration-200',
-          'hover:ring-2 hover:ring-[var(--accent-gold)]/40',
-          url ? 'ring-1 ring-white/10' : 'ring-1 ring-dashed ring-white/15',
+          'surface-inset surface-thumb-hover relative w-full overflow-hidden rounded-lg border transition-colors duration-200',
+          url ? 'border-token-subtle' : 'border-dashed border-[var(--border-default)]',
           uploading && 'opacity-60 cursor-wait'
         )}
         style={{

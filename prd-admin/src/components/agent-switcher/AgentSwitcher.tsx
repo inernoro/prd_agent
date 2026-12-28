@@ -665,9 +665,9 @@ export function AgentSwitcher() {
           }
         }
         .agent-switcher-search:focus-within {
-          background: var(--bg-input-hover);
-          border-color: var(--border-focus);
-          box-shadow: 0 0 0 2px var(--selection-bg);
+          background: var(--panel-solid);
+          border-color: var(--border-strong);
+          box-shadow: none;
         }
       `}</style>
     </div>,

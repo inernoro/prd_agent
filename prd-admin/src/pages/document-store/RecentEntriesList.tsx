@@ -63,7 +63,7 @@ export function RecentEntriesList({
                   key={entry.id}
                   type="button"
                   onClick={() => onOpen(entry)}
-                  className="flex w-full min-h-[52px] items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-[var(--bg-card-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                  className="flex w-full min-h-[52px] items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-[var(--bg-card-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)]"
                   style={idx > 0 ? { borderTop: '1px solid var(--border-faint)' } : undefined}
                   title={`打开「${entry.title}」（在 ${entry.storeName}）`}
                 >

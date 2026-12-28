@@ -731,8 +731,8 @@ export function QuickCreateWizard() {
           type="button"
           onClick={() => setOpen(!open)}
           className={cn(
-            'surface-inset w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 outline-none transition-all',
-            open && 'ring-2 ring-[var(--accent-primary)]/10 border-[var(--accent-primary)]/30'
+            'surface-inset w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 outline-none transition-colors',
+            open && 'border-[var(--border-strong)]'
           )}
         >
           {selected ? (
@@ -1000,24 +1000,11 @@ export function QuickCreateWizard() {
             <button
               key={template.key}
               onClick={() => handleSelectTemplate(template)}
-              className="relative p-5 rounded-2xl text-left group overflow-hidden"
+              className="hover-bg-soft relative p-5 rounded-2xl text-left group overflow-hidden transition-colors"
               style={{
                 background: `linear-gradient(160deg, hsla(${hue}, 50%, 50%, 0.06) 0%, var(--nested-block-bg) 60%)`,
-                border: `1px solid hsla(${hue}, 40%, 55%, 0.1)`,
+                border: `1px solid hsla(${hue}, 40%, 55%, 0.14)`,
                 animation: `wizardSlideUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) ${idx * 0.06}s both`,
-                transition: 'border-color 0.3s, box-shadow 0.3s, transform 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
-              }}
-              onMouseEnter={(e) => {
-                const el = e.currentTarget;
-                el.style.borderColor = `hsla(${hue}, 55%, 60%, 0.3)`;
-                el.style.boxShadow = `0 8px 32px -8px hsla(${hue}, 70%, 40%, 0.2), inset 0 1px 0 hsla(${hue}, 60%, 80%, 0.06)`;
-                el.style.transform = 'translateY(-2px)';
-              }}
-              onMouseLeave={(e) => {
-                const el = e.currentTarget;
-                el.style.borderColor = `hsla(${hue}, 40%, 55%, 0.1)`;
-                el.style.boxShadow = 'none';
-                el.style.transform = 'translateY(0)';
               }}
             >
               {/* 悬浮光晕 */}
@@ -1472,7 +1459,7 @@ export function QuickCreateWizard() {
           <div className="relative">
             <button
               onClick={() => setShowModelDropdown(!showModelDropdown)}
-              className="surface-inset text-token-secondary w-full px-3 py-2 rounded-lg text-[11px] text-left flex items-center justify-between transition-all hover:border-[var(--accent-primary)]/30"
+              className="surface-inset hover-bg-soft text-token-secondary w-full px-3 py-2 rounded-lg text-[11px] text-left flex items-center justify-between transition-colors"
             >
               <span>{selectedModelGroupId ? modelGroups.find((g) => g.id === selectedModelGroupId)?.name || '已选模型' : '自动调度（默认）'}</span>
               <ChevronDown size={12} className="text-token-muted" />

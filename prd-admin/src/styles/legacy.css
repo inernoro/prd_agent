@@ -402,8 +402,8 @@ html[data-perf-mode="performance"] .blur-text span {
 
 /* Chat input focus ring */
 .ai-chat-card textarea:focus {
-  border-color: rgba(99, 102, 241, 0.40) !important;
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.08);
+  border-color: var(--border-strong) !important;
+  box-shadow: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

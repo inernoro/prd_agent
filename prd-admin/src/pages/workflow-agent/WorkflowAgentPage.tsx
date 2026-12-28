@@ -489,7 +489,7 @@ function StepCard({ meta, nodeExec, output, expandedArtifacts, onToggleArtifact,
     <div>
       <GlassCard
         padding="md"
-        className={isActive ? 'ring-1 ring-white/10' : ''}
+        className={isActive ? 'ring-1 ring-inset ring-white/10' : ''}
       >
         {/* 头部：序号 + 图标 + 名称 + 状态 */}
         <div className="flex items-start gap-3">
