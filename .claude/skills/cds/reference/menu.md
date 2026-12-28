@@ -13,6 +13,7 @@
 | `/cds 部署这个分支`、`/cds 看预览地址` | 分支部署与预览 | `preview-url/SKILL.md`、`cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run`、`cdscli deployment-version` | 含删除、覆盖或回滚，执行前要明确授权 |
 | `/cds 改项目配置`、`/cds 改路由` | 项目设置 | `cds-project-scan/SKILL.md` | `cdscli scan`、`cdscli verify`、`cdscli project`、`cdscli env`、`cdscli key` | 含删除、覆盖或回滚，执行前要明确授权 |
 | `/cds 接数据库`、`/cds 接缓存` | 项目服务与依赖接入 | `preview-url/SKILL.md`、`cds-deploy-pipeline/SKILL.md`、`cds-project-scan/SKILL.md` | `cdscli branch`、`cdscli db` | 含删除、覆盖或回滚，执行前要明确授权 |
+| `/cds 帮我初始化预览库`、`/cds 初始化 SQL Server 预览库` | SQL Server 预览库初始化 | `reference/api.md`「SQL Server 预览库初始化」 | — | 见文档 |
 | `/cds 设置环境变量`、`/cds 环境变量没生效` | 项目环境变量排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli project`、`cdscli env`、`cdscli key` | 会写入 |
 | `/cds 构建失败了` | 构建失败排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run` | 会写入 |
 | `/cds 服务起不来` | 服务无法启动排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run` | 会写入 |

@@ -57,7 +57,7 @@ $CLI design board export <BRD-XXXX> --project <项目 ID> --format zip --out /tm
 
 ## 一、找到稿件
 
-1. 自检授权：`cdscli setup-check --host <CDS 地址> --project <项目 ID> --design-access publish`。缺少权限时按 [CDS 设计接入](design-intake.md) 发起申请，等系统所有者批准。不复制、不打印凭据。
+1. 自检授权：`cdscli setup-check --host <CDS 地址> --project <项目 ID> --design-access publish`。缺少权限时按 [CDS 设计接入](design-intake.md) 发起申请，等系统管理员批准。不复制、不打印凭据。
 2. 读接入清单：MCP `cds_design_read {view:"intake"}`，或 `cdscli design intake`。每份稿件有 `designKey`（`<模块>/<稿件>`）、最新版本、来源目录和能否续版。
 3. 按用户说的模块匹配 `designKey` 或标题：
    - 匹配到一份：同稿续版，基于最新版本修改。

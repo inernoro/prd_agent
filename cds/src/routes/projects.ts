@@ -4713,7 +4713,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       ok: true,
       projectId: project.id,
       cascade: summary,
-      ...(credentialCleanupFailed ? { warning: '项目已删除，镜像凭据尚未清理，请联系系统所有者检查凭据存储。' } : {}),
+      ...(credentialCleanupFailed ? { warning: '项目已删除，镜像凭据尚未清理，请联系系统管理员检查凭据存储。' } : {}),
       // 容器/网络物理清理在后台进行；这里如实告知调度了哪些（expectation-management）。
       containerTeardown: {
         scheduled: teardownContainers,
@@ -4765,7 +4765,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       return res.status(400).json({ error: 'invalid_design_access', message: '请选择设计只读、实施反馈或稿件发布权限' });
     }
     if ((body.projectAccess === 'admin' || body.planningAccess || body.designAccess) && !isHumanSystemOwner(req)) {
-      return res.status(403).json({ error: 'owner_required', message: '请由登录 CDS 的系统所有者签发所选权限的项目密钥。' });
+      return res.status(403).json({ error: 'owner_required', message: '请由登录 CDS 的系统管理员签发所选权限的项目密钥。' });
     }
     const now = new Date();
     const expiry = agentKeyExpiry(body, now);
@@ -4876,7 +4876,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       cdsProjectKey?: ProjectAgentKeyPermissions;
     }).cdsProjectKey;
     if (target?.projectAccess === 'admin' && !isHumanSystemOwner(req) && callerKey?.projectAccess !== 'admin') {
-      return res.status(403).json({ error: 'owner_required', message: '请联系 CDS 系统所有者或项目管理员吊销这把密钥。' });
+      return res.status(403).json({ error: 'owner_required', message: '请联系 CDS 系统管理员或项目管理员吊销这把密钥。' });
     }
     const ok = stateService.revokeAgentKey(project.id, req.params.keyId);
     if (!ok) {

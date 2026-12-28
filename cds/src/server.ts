@@ -208,7 +208,7 @@ import { createHostedSsoRouter, protectHostedSsoControlBrowser } from './routes/
 import { HostedSso } from './services/hosted-sso.js';
 import { buildAccountSignoutCookie } from './services/account-signout-proof.js';
 import { ACCOUNT_SIGNOUT_PROOF_COOKIE, LEGACY_SESSION_COOKIE, readBrowserCookie, sessionCookieName } from './services/browser-session-cookies.js';
-import { toPublicUser, type CdsUser } from './domain/auth.js';
+import { isSystemAdministrator, toPublicUser, type CdsUser } from './domain/auth.js';
 import {
   TICKET_SSO_COOKIE,
   buildTicketSsoSessionCookie,
@@ -1011,6 +1011,7 @@ export function buildDesignReviewCandidatesList(
     id: string;
     status?: string;
     isSystemOwner?: boolean;
+    isAdministrator?: boolean;
     name?: string;
     username?: string;
     githubLogin?: string;
@@ -1020,12 +1021,12 @@ export function buildDesignReviewCandidatesList(
   basicSystemAccount?: { id: string; name?: string; username?: string } | null,
 ): Array<{ id: string; label: string }> {
   const candidates = users
-    .filter(user => user.status === 'active' && (Boolean(user.isSystemOwner) || isProjectMember(user, projectId)))
+    .filter(user => user.status === 'active' && (isSystemAdministrator(user) || isProjectMember(user, projectId)))
     .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin || user.id }));
   if (basicSystemAccount) {
     candidates.push({
       id: basicSystemAccount.id,
-      label: basicSystemAccount.name || basicSystemAccount.username || '系统所有者',
+      label: basicSystemAccount.name || basicSystemAccount.username || '系统管理员',
     });
   }
   return [...new Map(candidates.map(person => [person.id, person])).values()];
@@ -2671,7 +2672,7 @@ export function clusterAgentDiscovery(cluster: ClusterIdentityService, state: ()
 function sendClusterIdentityStatus(req: express.Request, res: express.Response, clusterIdentity: ClusterIdentityService) {
   const status = clusterIdentity.status();
   const context = trustedClusterIdentity(req);
-  if (context?.unavailableProjects && (context.user?.isSystemOwner || context.aiSession?.id === 'static')) {
+  if (context?.unavailableProjects && (isSystemAdministrator(context.user) || context.aiSession?.id === 'static')) {
     Object.assign(status, { unavailableProjects: context.unavailableProjects });
   }
   const projectId = (req as express.Request & { cdsProjectKey?: { projectId: string } }).cdsProjectKey?.projectId;
@@ -3626,7 +3627,7 @@ export function createServer(deps: ServerDeps): express.Express {
   const activeProjectMember = (user: CdsUser, projectId: string): boolean => {
     const state = deps.stateService;
     const principal = humanPrincipalId(user.id);
-    return user.status === 'active' && !user.isSystemOwner && !isHumanProjectGrantUpdatePending(state, principal)
+    return user.status === 'active' && !isSystemAdministrator(user) && !isHumanProjectGrantUpdatePending(state, principal)
       && state.getPrincipal(principal)?.status === 'active' && hasActiveGrant(state.getProjectGrants(), principal, projectId);
   };
   const projectMemberDirectory = async (projectId: string) => {
@@ -3670,7 +3671,7 @@ export function createServer(deps: ServerDeps): express.Express {
       if (person.owner && authMode === 'basic' && cdsUser && person.id === `basic:${cdsUser}`) return true;
       const user = await authService?.findUserById(person.id);
       if (!user || user.status !== 'active') return false;
-      if (user.isSystemOwner) return true;
+      if (isSystemAdministrator(user)) return true;
       const principal = humanPrincipalId(user.id);
       return !isHumanProjectGrantUpdatePending(state, principal) && state.getPrincipal(principal)?.status === 'active'
         && hasActiveGrant(state.getProjectGrants(), principal, projectId);
@@ -4894,14 +4895,9 @@ export function createServer(deps: ServerDeps): express.Express {
       canWriteConfig: (req) => {
         const request = req as typeof req & {
           _cdsCookieAuth?: boolean;
-          cdsUser?: { isSystemOwner?: boolean; authProvider?: string };
           cdsSession?: unknown;
         };
-        if (
-          request.cdsSession
-          && request.cdsUser?.isSystemOwner === true
-          && request.cdsUser.authProvider !== 'sso'
-        ) {
+        if (request.cdsSession && isHumanSystemOwner(req)) {
           return true;
         }
         if (authMode === 'basic') {
@@ -4925,7 +4921,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.put('/api/cluster/identity/config', async (req, res) => {
     res.locals.cdsSuppressRequestBodyLog = true;
     if (!isHumanSystemOwner(req) && resolveAiSession(req, deps.stateService)?.id !== 'static') {
-      res.status(403).json({ error: 'cluster_owner_required', message: '只有系统所有者可以配置集群身份，请联系系统所有者。' }); return;
+      res.status(403).json({ error: 'cluster_owner_required', message: '只有系统管理员可以配置集群身份，请联系系统管理员。' }); return;
     }
     try {
       if (req.body?.role === 'member' && clusterIdentity.getConfig()?.role !== 'member' && app.locals.dtsService) {
@@ -5053,7 +5049,7 @@ export function createServer(deps: ServerDeps): express.Express {
           githubLogin: sessionUser.githubLogin ?? null,
           name: sessionUser.name ?? sessionUser.githubLogin ?? sessionUser.username ?? null,
           avatarUrl: sessionUser.avatarUrl ?? null,
-          isSystemOwner: Boolean(sessionUser.isSystemOwner),
+          isSystemOwner: isHumanSystemOwner(req),
           role: sessionUser.isSystemOwner ? 'owner' : sessionUser.isAdministrator ? 'admin' : 'member',
           authProvider: sessionUser.authProvider ?? (authMode === 'github' ? 'github' : 'legacy'),
         }
@@ -5086,10 +5082,10 @@ export function createServer(deps: ServerDeps): express.Express {
             : null,
       postLogoutRedirect: ssoIdentity ? '/login' : null,
       ...(passkeysEnabled(req) && sessionUser?.id && !ssoIdentity && sessionUser.authProvider !== 'legacy'
-        && (dashboardPasskeys || sessionUser.isSystemOwner)
+        && (dashboardPasskeys || isHumanSystemOwner(req))
         ? { canUsePasskeys: true } : {}),
       ...(hostedSiteLogin && acceptingHostSessions() && req.get('host')?.toLowerCase() === passkeyOrigin?.host
-        && sessionUser?.isSystemOwner && !ssoIdentity && sessionUser.authProvider !== 'legacy'
+        && sessionUser && isHumanSystemOwner(req) && !ssoIdentity && sessionUser.authProvider !== 'legacy'
         ? { hostedSiteSso: true } : {}),
       user,
     });
@@ -6550,7 +6546,7 @@ export function createServer(deps: ServerDeps): express.Express {
     }
     const session = await authService.validateSession(cookie(GH_SESSION_COOKIE) ?? null, { renew: false });
     return !!session && !!improvementAccess(req) && session.user.id === verifiedHumanAccountId(req)
-      && session.user.isSystemOwner === isHumanSystemOwner(req);
+      && isSystemAdministrator(session.user) === isHumanSystemOwner(req);
   }));
 
   // 持续优化：转发时自动计时，所有项目、所有分支默认都有，不需要任何配置。
@@ -6733,11 +6729,11 @@ export function createServer(deps: ServerDeps): express.Express {
         createDesignCaptureCache(path.join(deps.config.repoRoot, '.cds', 'design-captures'))) : undefined),
     reviewer: projectReviewerLookup(async id => {
       if (systemAccount && authMode === 'basic' && systemAccount.id === id) {
-        const owner = { id, label: systemAccount.name || systemAccount.username || '系统所有者' };
+        const owner = { id, label: systemAccount.name || systemAccount.username || '系统管理员' };
         return () => owner;
       }
       const user = await authService?.findUserById(id);
-      return projectId => user && user.status === 'active' && (user.isSystemOwner || activeProjectMember(user, projectId))
+      return projectId => user && user.status === 'active' && (isSystemAdministrator(user) || activeProjectMember(user, projectId))
         ? { id, label: user.name || user.username || user.githubLogin || user.id }
         : undefined;
     }),
@@ -6745,10 +6741,10 @@ export function createServer(deps: ServerDeps): express.Express {
       const state = deps.stateService;
       const collaboration = state.getProject(projectId)?.agentKeyCollaboration;
       const users = await authService?.listUsers() ?? [];
-      const people = users.filter(user => user.status === 'active' && (user.isSystemOwner || activeProjectMember(user, projectId)))
+      const people = users.filter(user => user.status === 'active' && (isSystemAdministrator(user) || activeProjectMember(user, projectId)))
         .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin || user.id, kind: 'person' as const }));
       if (systemAccount && authMode === 'basic') {
-        people.push({ id: systemAccount.id, label: systemAccount.name || systemAccount.username || '系统所有者', kind: 'person' });
+        people.push({ id: systemAccount.id, label: systemAccount.name || systemAccount.username || '系统管理员', kind: 'person' });
       }
       const agents = state.getAgentKeys(projectId)
         .filter(key => (collaboration || key.designAccess === 'feedback' || key.designAccess === 'publish')
@@ -6838,10 +6834,10 @@ export function createServer(deps: ServerDeps): express.Express {
           'CDS 收到的是实例凭据。请核对工作区自检回显的凭据类型，并检查网络代理是否替换了已获项目授权的凭据。');
       }
       const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
-      const user = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
+      const administrator = isHumanSystemOwner(req);
       if (actor) {
-        return { ...actor, steward: actor.kind === 'human' && isHumanSystemOwner(req),
-          feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true };
+        const steward = actor.kind === 'human' && administrator;
+        return { ...actor, steward, feedbackSupplement: steward };
       }
       // 画板随项目走、同仓联合项目共享且免申请 design-publish 权限：
       // 拥有本项目或任一同仓联合项目权限的人类成员与常规项目凭据，在 /boards* 与 /boards-mcp 上均自动获得画板访问与编辑权限（转为正式设计稿需求仍须目标项目 write 权限）。
@@ -6860,8 +6856,8 @@ export function createServer(deps: ServerDeps): express.Express {
               return {
                 ...jointActor,
                 permissions: ['read'],
-                steward: jointActor.kind === 'human' && isHumanSystemOwner(req),
-                feedbackSupplement: jointActor.kind === 'human' && user?.isAdministrator === true,
+                steward: jointActor.kind === 'human' && administrator,
+                feedbackSupplement: jointActor.kind === 'human' && administrator,
               };
             }
           }
@@ -6989,7 +6985,7 @@ export function createServer(deps: ServerDeps): express.Express {
       .some(value => value && dtsHash(value) === actor.fingerprint);
     if (actor.kind === 'legacy-owner') return authEnabled && actor.id === cdsUser;
     const user = await authService?.findUserById(actor.id);
-    return Boolean(user?.status === 'active' && user.isSystemOwner);
+    return Boolean(user?.status === 'active' && isSystemAdministrator(user));
   }, undefined, { freeBytes: c => dtsManagedFreeBytes(deps.stateService, deps.shell, c) });
   app.locals.dtsService = dtsService;
   app.use('/api', createDtsRouter({ service: dtsService, state: deps.stateService, actor: dtsActor }));
@@ -7197,7 +7193,7 @@ export function createServer(deps: ServerDeps): express.Express {
         const token = readBrowserCookie(req.headers.cookie, sessionCookieName(GH_SESSION_COOKIE, hostSessionCookies));
         const session = await authService.validateSession(token ?? null, { renew: false });
         return Boolean(session && session.user.id === original.cdsUser?.id
-          && session.user.isSystemOwner === original.cdsUser?.isSystemOwner);
+          && isSystemAdministrator(session.user) === isSystemAdministrator(original.cdsUser));
       }
       if (original._cdsBasicHumanAuth) {
         const token = readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies));

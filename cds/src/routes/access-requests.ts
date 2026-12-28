@@ -26,7 +26,7 @@ import { cdsEventsBus } from '../services/cds-events-bus.js';
 import { inspectAccessRecovery, principalRecoveryBlock, recoveryMessage } from '../services/access-recovery.js';
 import { bootstrapTarget } from '../services/bootstrap-target.js';
 import { PROJECT_CREDENTIAL_TTL_DAYS } from '../services/identity.js';
-import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId, type HumanAuthContext } from '../services/human-auth.js';
+import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId } from '../services/human-auth.js';
 import { humanPrincipalId } from '../services/human-project-access.js';
 import { hasActiveGrant } from '../services/identity.js';
 import { accessRequestNotificationRecipient, findNotificationKey, keyNotificationRecipient } from '../services/key-notification-routing.js';
@@ -87,7 +87,7 @@ export function isAccessRequestRecipient(item: AccessRequest, req: unknown, lega
   if (typeof account !== 'string' || account !== verifiedHumanAccountId(req)) return false;
   if (!state || isHumanSystemOwner(req)) return true;
   if (!item.notificationKey) return true;
-  if (item.notificationKey.kind !== 'project') return (req as HumanAuthContext).cdsUser?.isAdministrator === true;
+  if (item.notificationKey.kind !== 'project') return false;
   const principalId = humanPrincipalId(account);
   return state.getPrincipal(principalId)?.status === 'active' && hasActiveGrant(state.getProjectGrants(), principalId, item.notificationKey.projectId);
 }
@@ -437,7 +437,7 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
       return false;
     }
     if (!isHumanSystemOwner(req)) {
-      res.status(403).json({ error: 'system_owner_required', message: '请联系 CDS 系统所有者查看和处理授权申请。' });
+      res.status(403).json({ error: 'system_owner_required', message: '请联系 CDS 系统管理员查看和处理授权申请。' });
       return false;
     }
     return true;
@@ -456,7 +456,7 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
       return;
     }
     if (item.designAccess && (!authDisabled || deps.isSsoEnabled?.()) && !isHumanSystemOwner(req)) {
-      res.status(403).json({ error: 'system_owner_required', message: '设计权限申请由 CDS 系统所有者批准' });
+      res.status(403).json({ error: 'system_owner_required', message: '设计权限申请由 CDS 系统管理员批准' });
       return;
     }
     // Bootstrap requests issue a create-only key. Project requests may carry a design scope.

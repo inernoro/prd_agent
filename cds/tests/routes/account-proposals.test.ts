@@ -280,7 +280,7 @@ describe('CDS machine account proposals through the real server', () => {
     expect(latest?.sessionRevision === initial?.sessionRevision).toBe(true);
   });
 
-  it('binds receipts to the originating credential and requires a verified owner to confirm', async () => {
+  it('binds receipts to the originating credential and requires a verified human administrator to confirm', async () => {
     const principalId = addPrincipal(admin);
     const machine = credential(principalId);
     const otherDevice = credential(principalId);
@@ -299,15 +299,15 @@ describe('CDS machine account proposals through the real server', () => {
       action: 'revoke-sessions', targetId: member.id, reason: 'Machine keys must use proposal intake.',
     })).status);
     expect([401, 403]).toContain((await call('POST', confirm, machine, input)).status);
-    expect((await call('POST', confirm, adminSession, input)).status).toBe(403);
+    expect((await call('POST', confirm, memberSession, input)).status).toBe(403);
     expect((await call('POST', confirm, ownerSession, { targetName: outsider.username })).status).toBe(400);
     expect((await call('GET', '/api/me', memberSession)).status).toBe(200);
     const ownerQueue = await call<{ requests: Array<{ id: string }> }>('GET', accountActionsPath, ownerSession);
     expect(ownerQueue.status).toBe(200);
     expect(ownerQueue.body().requests.map(request => request.id)).toEqual([id]);
-    const approved = await call<ProposalReceipt>('POST', confirm, ownerSession, input);
+    const approved = await call<ProposalReceipt>('POST', confirm, adminSession, input);
     expect(approved.status).toBe(200);
-    expect(approved.body().request).toMatchObject({ id, status: 'completed', approvedByAccountId: owner.id });
+    expect(approved.body().request).toMatchObject({ id, status: 'completed', approvedByAccountId: admin.id });
     expect((await call('GET', '/api/me', memberSession)).status).toBe(401);
     expect((await call('GET', '/api/me', ownerSession)).status).toBe(200);
     const completed = await call<ProposalReceipt>('GET', readRoute, machine);
@@ -363,12 +363,12 @@ describe('CDS machine account proposals through the real server', () => {
     expect((await submit(otherScope, outsider.id)).status).toBe(201);
   });
 
-  it('requires a genuine owner opt-in during device approval before a delivered scoped key can propose', async () => {
+  it('requires explicit human administrator opt-in during device approval before a delivered scoped key can propose', async () => {
     const approval = { projectId: projectA, userId: admin.id, allowAccountProposals: true };
     const adminSession = await login(admin);
     const defaultTicket = await openConnection();
     const defaultPath = `/api/identity/connections/${defaultTicket.requestId}/approve`;
-    expect((await call('POST', defaultPath, adminSession, approval)).status).toBe(403);
+    expect((await call('POST', defaultPath, await login(member), approval)).status).toBe(403);
     expect((await call('POST', defaultPath, ownerSession, { projectId: projectA, userId: admin.id })).status).toBe(200);
     const defaultCredentials = await deliverConnection(defaultTicket);
     expect((await call('GET', '/api/identity/whoami', defaultCredentials.user)).status).toBe(200);
@@ -380,11 +380,11 @@ describe('CDS machine account proposals through the real server', () => {
 
     const approvedTicket = await openConnection();
     const approvedPath = `/api/identity/connections/${approvedTicket.requestId}/approve`;
-    expect((await call('POST', approvedPath, ownerSession, approval)).status).toBe(200);
+    expect((await call('POST', approvedPath, adminSession, approval)).status).toBe(200);
     const credentials = await deliverConnection(approvedTicket);
     const entry = state.findUserCredentialByPlaintext(credentials.user.key);
     expect(entry).toMatchObject({ principalId: humanPrincipalId(admin.id), projectIds: [projectA],
-      accountProposals: true, issuedByAccountId: owner.id });
+      accountProposals: true, issuedByAccountId: admin.id });
     expect((await submit(credentials.user, member.id)).status).toBe(201);
     expect((await submit(credentials.user, outsider.id)).status).toBe(403);
     expect([401, 403]).toContain((await submit(credentials.project, member.id)).status);
