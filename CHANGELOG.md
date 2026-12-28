@@ -3,11 +3,11 @@
 > 版本说明由发布工具生成。普通变更按 Git 和 PR 查询，历史表格保留供追溯。
 > [关键决策与证据](doc/guide.platform.decision-practice.md)
 
-<!-- changelog-base: 21c92916ecd593c008f6e2d3470984d23abedc8a -->
+<!-- changelog-base: d0d85873248862e0e9c1af79de21c1996ce3b96e -->
 
 ## [未发布]
 
-<!-- changelog-archive: 075155909a7bb8b26efe945f713d08251bd0dd16f4b1b9a491d6696ec3b1ff2a -->
+<!-- changelog-archive: deb844298e10720f5a40db7df9c007526f1e7b4987a4b3687ce27e7fa4bfd89b -->
 ### 2026-12-28
 
 | 类型 | 模块 | 描述 |
@@ -23,6 +23,7 @@
 | perf | cds | 打开设计库时优先加载当前和邻近区域的稿件封面，滚动时补齐远处的图片，切换主题后按可见范围重新取图 |
 | perf | cds | 打开设计库时直接生成草稿卡片摘要，避免复制整份画板。未改动的画面复用预览信息，编辑后立即刷新 |
 | fix | cds | 主控更新等待时，若前一笔部署仍缺启动内存，同分支已保存且未开工的后续推送可留在原队列。内存恢复或本次更新结束后重新核实，保留原部署编号 |
+| fix | cds | 周期 MySQL 备份按同一文件的写入进度续时，最多 40 分钟。减少压缩 CPU 消耗，记录导出耗时与进度，保留原有磁盘限额、完整性校验和离机回读。 |
 | fix | cds | 运维面板区分启动内存缺口、CPU 限流和采样缺失，系统事件保留最近一次休眠决策和候选排除原因 |
 | feat | cds | 上线「正式稿到真实部署预览页」保真对账与自动实拍回填（fidelity.mjs --live-url / --upload-visual），并落地 LLMGW 试跑反馈的 5 项平台修复（技能包升版 0.27.39、release.mjs 透传 --checkout、UTF-8 BOM 兼容、summary CTA 与 exemptLabels 精细豁免、横向溢出与原生 details 探针） |
 | fix | cds | 记录侧栏和样式使用相同的相对单位断点，关联主稿时显示统一的行内加载骨架。 |
