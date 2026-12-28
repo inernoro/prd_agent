@@ -152,6 +152,7 @@ import { createCdsSystemConnectionsRouter } from './routes/cds-system-connection
 import { CLUSTER_MAP_SCOPES, clusterMapOrigin, sha256Hex, type PairingMember } from './services/connection/pairing-service.js';
 import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
 import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
+import { readMemoryProgress } from './services/memory-progress.js';
 import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
 import { ReadinessMonitor, RouteProbeTiming, expectedSpaPaths, probeRouteHttp, type RouteCheck } from './services/readiness-monitor.js';
@@ -6572,6 +6573,8 @@ export function createServer(deps: ServerDeps): express.Express {
   };
   app.use('/api', createSpeedRouter({
     service: speedService,
+    memory: (projects, includeHost, global, period) => readMemoryProgress(projects,includeHost,global,
+      () => deps.stateService.getAllBranches(),period,operations),
     projects: req => deps.stateService.getProjects().flatMap(p => speedAccess(req, p.id).read ?? []),
     access: speedAccess,
     canEditStandards: req => authMode === 'disabled' || isHumanSystemOwner(req),
