@@ -103,15 +103,16 @@ function singleClick(send: () => void) {
 }
 
 /* 回车和发送箭头都留在讨论里，只有文字按钮发起涌现。 */
-function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void }) {
+function Composer({ studio, onLaunch, busy, adding, onUpload }: {
+  studio: boolean; onLaunch: () => void; busy: boolean; adding: boolean; onUpload: (files: File[]) => Promise<void>;
+}) {
   const session = useSession();
   const mobileHome = useIsMobile() && !studio;
-  const { draft, note, waiting } = useWorkbench(useShallow(s => ({ draft: s.draft, note: s.note, waiting: s.busy })));
-  const { patch, ask, addFiles, removeMaterial, setSystem } = useWorkbench.getState();
+  const { draft, note } = useWorkbench(useShallow(s => ({ draft: s.draft, note: s.note })));
+  const { patch, ask, removeMaterial, setSystem } = useWorkbench.getState();
   const [picking, setPicking] = useState(false);
-  const [adding, setAdding] = useState(false);
   const file = useRef<HTMLInputElement>(null);
-  const run = runningOf(session), busy = waiting || adding || Boolean(run);
+  const run = runningOf(session);
   const own = session.materials.filter(m => m.kind !== 'system');
   const asked = session.messages.filter(m => m.role === 'user').map(m => m.text);
   const typed = draft.trim(), again = session.directions.length > 0;
@@ -150,7 +151,7 @@ function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void 
         {!compact && <Button variant="primary" className="emw-send emw-round rounded-full" data-testid="ask" aria-label="发送问题" title="发送问题（Enter）" disabled={!canSend} onClick={singleClick(send)}>
           {run?.kind === 'discuss' ? <MapSpinner size={16} /> : <ArrowUp size={21} strokeWidth={2.3} aria-hidden />}</Button>}
       </div>
-      <input ref={file} data-testid="files" hidden type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.pdf,.docx" onChange={async e => { const list = Array.from(e.currentTarget.files ?? []); e.currentTarget.value = ''; setAdding(true); try { await addFiles(list); } finally { setAdding(false); } }} />
+      <input ref={file} data-testid="files" hidden type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.pdf,.docx" onChange={e => { const list = Array.from(e.currentTarget.files ?? []); e.currentTarget.value = ''; void onUpload(list); }} />
       {note && <p className="emw-error" role="alert" data-testid="upload-error">{note}</p>}
       {picking && <ScopePicker onClose={() => setPicking(false)} />}
     </div>
@@ -158,10 +159,9 @@ function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void 
 }
 
 /** 只展示模型给出的下一步问题，正文和引用始终留在回答里。 */
-function DiscussionAnswer({ session, message }: { session: Session; message: Session['messages'][number] }) {
-  const { ask, busy } = useWorkbench(useShallow(s => ({ ask: s.ask, busy: s.busy })));
+function DiscussionAnswer({ session, message, busy }: { session: Session; message: Session['messages'][number]; busy: boolean }) {
+  const ask = useWorkbench(s => s.ask);
   const { text, refs, followUps = [] } = message;
-  const waiting = busy || Boolean(runningOf(session));
   if (!followUps.length) return <AnswerPoints session={session} text={text} refs={refs} />;
   return <>
     <CitedText session={session} text={text} refs={refs} />
@@ -169,7 +169,7 @@ function DiscussionAnswer({ session, message }: { session: Session; message: Ses
     {session.canEdit && <div className="emw-follow-ups" role="group" aria-label="接着问" data-testid="follow-ups">
       <span><MessageCircleQuestion size={15} aria-hidden />接着问</span>
       {followUps.map(question => (
-        <button key={question} type="button" data-testid="follow-up" disabled={waiting} onClick={singleClick(() => void ask(question, 'followUp'))}>
+        <button key={question} type="button" data-testid="follow-up" disabled={busy} onClick={singleClick(() => void ask(question, 'followUp'))}>
           <span>{question}</span><ArrowUpRight size={16} aria-hidden />
         </button>
       ))}
@@ -284,7 +284,7 @@ export function EmergenceWorkbench() {
   const { view, selected, reading, settling, opening, missingReason, missingId, history, historyError } = useWorkbench(useShallow(s => ({
     view: s.view, selected: s.selected, reading: s.reading, settling: s.settling, opening: s.opening, missingReason: s.missingReason, missingId: s.missingId, history: s.history, historyError: s.historyError,
   })));
-  const { patch, open, startNew, launch, loadHistory, refresh, stop, remove } = useWorkbench.getState();
+  const { patch, open, startNew, launch, loadHistory, refresh, stop, remove, addFiles } = useWorkbench.getState();
   const isMobile = useIsMobile();
   const [whole, toggleWhole] = useWholeScreen();
   const [params] = useSearchParams();
@@ -333,6 +333,13 @@ export function EmergenceWorkbench() {
   useLayoutEffect(() => { document.body.dataset.emwMotion = still ? 'still' : 'on'; return () => { delete document.body.dataset.emwMotion; }; }, [still]);
 
   const run = runningOf(session);
+  // 材料上传完成前，追问、手写提问和涌现都不能先读取旧材料。
+  const [adding, setAdding] = useState(false);
+  const busy = useWorkbench(s => s.busy) || adding || Boolean(run);
+  const composer = { busy, adding, onUpload: async (files: File[]) => {
+    setAdding(true);
+    try { await addFiles(files); } finally { setAdding(false); }
+  } };
   const launching = run?.kind === 'launch' || settling;
   const inMap = view === 'map' && session.directions.length > 0 && !launching;
   const studio = Boolean(session.id);
@@ -432,7 +439,7 @@ export function EmergenceWorkbench() {
         {mobileHome && newSessionButton}
         {opening === 'missing' && (missingId ? <ReadAgain text={missingReason} onRetry={() => void open(missingId)} /> : <p className="emw-error" role="alert">{missingReason}</p>)}
         <section className="emw-hero">
-          <div><h1 data-tour-id="emergence-hero-title"><span>一念起，</span><span>万象生。</span></h1><Composer studio={false} onLaunch={() => void go()} /></div>
+          <div><h1 data-tour-id="emergence-hero-title"><span>一念起，</span><span>万象生。</span></h1><Composer {...composer} studio={false} onLaunch={() => void go()} /></div>
         </section>
         <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list">
           {mobileHome ? <div className="emw-recent-heading"><h2>最近涌现</h2>{historyButton}</div> : <h2>最近涌现</h2>}
@@ -445,11 +452,11 @@ export function EmergenceWorkbench() {
         <div className="emw-talk-main">
           <div className="emw-log" ref={log} role="log" aria-label="讨论记录">
             {session.messages.map(m => m.role === 'user' ? <p key={m.id} className="emw-user">{m.text}</p> : (
-              <article key={m.id} className="emw-assistant" data-testid="answer"><DiscussionAnswer session={session} message={m} /></article>))}
+              <article key={m.id} className="emw-assistant" data-testid="answer"><DiscussionAnswer session={session} message={m} busy={busy} /></article>))}
             <Answering session={session} />
             {session.directions.length > 0 && <ResultCard />}
           </div>
-          <Composer studio onLaunch={() => void launch()} />
+          <Composer {...composer} studio onLaunch={() => void launch()} />
         </div>
         {reading && <SourceReader />}
       </div>)}

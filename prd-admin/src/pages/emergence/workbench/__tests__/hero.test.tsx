@@ -60,6 +60,29 @@ it('回答是一段带引用的说明，点第二个问句就原样发出，不�
   expect(home().textContent).toContain(message.text);
 });
 
+it('上传新材料期间，追问和输入框一起等待，上传完成后才能接着问', async () => {
+  await show();
+  let finish!: () => void;
+  const upload = new Promise<void>(resolve => { finish = resolve; });
+  const addFiles = vi.fn(() => upload), ask = vi.fn();
+  const message = { id: 'a', role: 'assistant' as const, text: '交易由星球处理。', refs: [], followUps: ['压测要看什么？'], createdAt: new Date().toISOString() };
+  await act(async () => useWorkbench.setState(s => ({ addFiles, ask, draft: '未发送', session: { ...s.session, id: 't', messages: [message] } })));
+  const file = new File(['压测记录'], '压测.txt');
+  const input = home().querySelector<HTMLInputElement>('[data-testid=files]')!;
+  Object.defineProperty(input, 'files', { value: [file] });
+  const button = (id: string) => home().querySelector<HTMLButtonElement>(`[data-testid=${id}]`)!;
+  const actions = ['ask', 'compose-launch', 'follow-up'].map(button);
+  await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(addFiles).toHaveBeenCalledWith([file]);
+  expect(actions.map(b => b.disabled)).toEqual([true, true, true]);
+  await act(async () => button('follow-up').click());
+  expect(ask).not.toHaveBeenCalled();
+  await act(async () => { finish(); await upload; });
+  expect(actions.map(b => b.disabled)).toEqual([false, false, false]);
+  await act(async () => button('follow-up').click());
+  expect(ask).toHaveBeenCalledWith(message.followUps[0], 'followUp');
+});
+
 it('历史回答没有建议问题时，仍能读到完整结论，陈述句不当追问', async () => {
   await show();
   const point = '方'.repeat(199) + '𠮷田，验收由产品负责人确认';
