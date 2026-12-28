@@ -1046,7 +1046,7 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
               <span class="dw-vc-swipe-tag dw-vc-swipe-tag--right">实现图</span>
               <div class="dw-vc-swipe-line" style="left:50%"><span class="dw-vc-swipe-handle"></span></div>
             </div>
-            <h4>稿件验收项</h4>
+            <h4 id="vc-next">稿件验收项</h4>
             <div style="height:1200px">长验收清单内容</div>
           </div>
         </div>
@@ -1054,11 +1054,32 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
       const vcSwipeBox = await page.locator('.dw-vc-swipe').boundingBox();
       const vcImg0Box = await page.locator('.dw-vc-swipe img').nth(0).boundingBox();
       const vcImg1Box = await page.locator('.dw-vc-swipe img').nth(1).boundingBox();
+      const vcNextBox = await page.locator('#vc-next').boundingBox();
       expect(vcSwipeBox?.height ?? 0).toBeGreaterThanOrEqual(500);
       expect(vcImg0Box?.height ?? 0).toBeGreaterThanOrEqual(500);
       expect(vcImg1Box?.height ?? 0).toBeGreaterThanOrEqual(500);
+      // 必须真实撑开 CSS Grid 行轨，不得与下方「稿件验收项」发生重叠遮挡
+      expect(vcNextBox!.y).toBeGreaterThanOrEqual(vcSwipeBox!.y + vcSwipeBox!.height);
 
-      // 2. 同类高内容 Grid 滚动容器下的 .dw-fid-stage（源草稿 vs 正式稿卷帘）
+      // 2. 手机竖屏 data-portrait 应限制在自然手机宽度（<= 420px），避免被 54rem 拉伸成 2 倍巨图
+      const svgPhone = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='375' height='812'><rect width='375' height='812' fill='%23224488'/></svg>";
+      await page.setContent(`<!doctype html><html><head><style>${designCss}\n${acceptCss}</style></head><body>
+        <div role="dialog" class="dw-modal dw-surface dw-vc" style="position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;width:1264px;max-height:720px;background:#181a1f;">
+          <div style="display:grid;min-height:0px;grid-template-columns:minmax(0px,1fr);overflow-y:auto;gap:16px;padding:24px;">
+            <div class="dw-vc-swipe" data-portrait="true">
+              <img width="375" height="812" src="${svgPhone}" alt="对照图" />
+              <img width="375" height="812" src="${svgPhone}" alt="实现图" style="clip-path:inset(0 0 0 50%)" />
+            </div>
+            <h4 id="phone-next">稿件验收项</h4>
+          </div>
+        </div>
+      </body></html>`);
+      const phoneSwipeBox = await page.locator('.dw-vc-swipe').boundingBox();
+      const phoneNextBox = await page.locator('#phone-next').boundingBox();
+      expect(phoneSwipeBox!.width).toBeLessThanOrEqual(420);
+      expect(phoneNextBox!.y).toBeGreaterThanOrEqual(phoneSwipeBox!.y + phoneSwipeBox!.height);
+
+      // 3. 同类高内容 Grid 滚动容器下的 .dw-fid-stage（源草稿 vs 正式稿卷帘）同样不塌陷且不与下方清单重叠
       await page.setContent(`<!doctype html><html><head><style>${designCss}\n${acceptCss}</style></head><body>
         <div style="display:flex;flex-direction:column;width:1200px;max-height:720px;">
           <div style="display:grid;min-height:0px;grid-template-columns:minmax(0px,1fr);overflow-y:auto;gap:16px;">
@@ -1074,12 +1095,14 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
                 </div>
               </div>
             </div>
-            <div style="height:1200px">长保真检查项内容</div>
+            <div id="fid-next" style="height:1200px">长保真检查项内容</div>
           </div>
         </div>
       </body></html>`);
       const fidStageBox = await page.locator('.dw-fid-stage').boundingBox();
+      const fidNextBox = await page.locator('#fid-next').boundingBox();
       expect(fidStageBox?.height ?? 0).toBeGreaterThanOrEqual(500);
+      expect(fidNextBox!.y).toBeGreaterThanOrEqual(fidStageBox!.y + fidStageBox!.height);
     } finally {
       await browser.close();
     }

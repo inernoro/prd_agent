@@ -311,6 +311,7 @@ function VisualComparison({ entry, version, row, slot, busy, run, writable, comm
       {mode === 'swipe' && reference && implementation ? <div
         ref={swipeStageRef}
         className={`dw-vc-swipe${swipeDragging ? ' is-dragging' : ''}`}
+        data-portrait={width < height || undefined}
         onPointerDown={onSwipePointerDown}
         onPointerMove={onSwipePointerMove}
         onPointerUp={onSwipePointerUp}
@@ -324,7 +325,7 @@ function VisualComparison({ entry, version, row, slot, busy, run, writable, comm
         <div className="dw-vc-swipe-line" style={{ left: `${mix}%` }} aria-hidden>
           <span className="dw-vc-swipe-handle" />
         </div>
-      </div> : mode === 'overlay' && reference && implementation ? <div className="dw-vc-overlay">
+      </div> : mode === 'overlay' && reference && implementation ? <div className="dw-vc-overlay" data-portrait={width < height || undefined}>
         <img width={width} height={height} src={reference} alt={`${screen.name} 对照图`} />
         <img width={width} height={height} src={implementation} alt={`${screen.name} 实现图`} style={{ opacity: mix / 100 }} />
       </div> : <div className="dw-vc-pair">
