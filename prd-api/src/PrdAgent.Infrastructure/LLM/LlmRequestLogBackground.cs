@@ -180,6 +180,8 @@ public sealed class LlmRequestLogBackground
         if (done.ProviderAttempts is not null)
         {
             update = update.Set(l => l.ProviderAttempts, done.ProviderAttempts);
+            if (done.ProviderAttempts.LastOrDefault() is { SpeechBillingResourceId: not null } speech)
+                update = update.Set(l => l.OfferingId, speech.SpeechOfferingId);
         }
         if (!string.IsNullOrWhiteSpace(done.Provider))
             update = update.Set(l => l.Provider, done.Provider);

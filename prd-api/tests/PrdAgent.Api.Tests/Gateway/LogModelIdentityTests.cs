@@ -53,6 +53,20 @@ public sealed class LogModelIdentityTests
         Assert.Equal("test-route", LogModelIdentity.ForOverview(row.Set("ExchangeTransformerType", "other")));
     }
 
+    [Fact]
+    public void RetriedSpeech_OnlyLabelsTheLastProvenRoute()
+    {
+        var row = Speech("retry", One, One).Set("OfferingId", "first");
+        var attempts = row["ProviderAttempts"].AsBsonArray;
+        attempts.Insert(0, new BsonDocument("Stage", "candidate"));
+        Assert.Equal("first", LogModelIdentity.ReadOfferingId(row));
+        attempts.Add(new BsonDocument("Stage", "send"));
+        Assert.Null(LogModelIdentity.ReadOfferingId(row));
+        attempts[2].AsBsonDocument.Set("SpeechOfferingId", "last");
+        Assert.Equal("last", LogModelIdentity.ReadOfferingId(row));
+        Assert.Equal("first", LogModelIdentity.ReadOfferingId(row.Set("ExchangeTransformerType", "other")));
+    }
+
     [Fact, Trait("Category", "Integration")]
     public async Task Mongo_PreservesReceiptsAndGroupsOnlyTheMatchingSpeechVersion()
     {

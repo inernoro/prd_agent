@@ -5671,7 +5671,10 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
     {
         if (IsSpeechRawRequest(request) && resolution.IsExchange &&
             _transformerRegistry.Get(resolution.ExchangeTransformerType) is DoubaoTtsTransformer)
+        {
+            attempt.SpeechOfferingId = resolution.OfferingId;
             DoubaoTtsTransformer.RecordIdentity(wire, resolution.ExchangeTransformerConfig, attempt);
+        }
     }
 
     private async Task<string?> StartRawLogAsync(
@@ -5694,6 +5697,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 // 开始快照与后续会被更新的发送记录保持独立。
                 attempts[^1].Model = sent.Model;
                 attempts[^1].SpeechBillingResourceId = sent.SpeechBillingResourceId;
+                attempts[^1].SpeechOfferingId = sent.SpeechOfferingId;
             }
             if (isSpeech) requestBodyForLog = RedactSpeechRequestForLog(requestBodyForLog);
             var redactedBody = request.IsMultipart

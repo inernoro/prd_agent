@@ -430,6 +430,7 @@ public class DoubaoTtsTransformerTests
         var fallback = new ModelResolutionResult
         {
             Success = true, ActualModel = "configured-tts-model", ActualPlatformId = "backup",
+            OfferingId = "speech-backup",
             ActualPlatformName = "backup", PlatformType = "exchange", IsExchange = true,
             ExchangeTransformerType = "doubao-tts", ExchangeTransformerConfig = Config,
             ApiUrl = "https://openspeech.example/api/v3/tts/unidirectional",
@@ -439,8 +440,9 @@ public class DoubaoTtsTransformerTests
         var (start, done) = await SendAndReadAudit(factory,
             Resolution(resource: "seed-tts-1.0-concurr", retry: fallback), Request);
         Assert.Equal("seed-tts-1.0", start.Model);
-        Assert.Single(start.ProviderAttempts!);
+        Assert.Equal("speech-offering", Assert.Single(start.ProviderAttempts!).SpeechOfferingId);
         Assert.Equal("seed-tts-2.0", done.Model);
+        Assert.Equal(new[] { "speech-offering", "speech-backup" }, done.ProviderAttempts!.Select(a => a.SpeechOfferingId));
         Assert.Collection(done.ProviderAttempts!,
             first => { Assert.Equal(403, first.StatusCode); Assert.Equal("seed-tts-1.0-concurr", first.SpeechBillingResourceId); },
             last => { Assert.Equal(200, last.StatusCode); Assert.Equal("seed-tts-2.0", last.SpeechBillingResourceId); });

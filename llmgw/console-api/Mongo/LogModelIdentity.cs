@@ -21,6 +21,24 @@ public static class LogModelIdentity
         return model == Legacy && IsDoubao(row) ? Official : model;
     }
 
+    public static string? ReadOfferingId(BsonDocument row)
+    {
+        var original = row.AsNullableString("OfferingId");
+        if (!IsDoubao(row) || !row.TryGetValue("ProviderAttempts", out var attempts) || !attempts.IsBsonArray)
+            return original;
+
+        // 旧记录只存首选线路。发生重试但没有末次线路凭证时，不给任何线路标注最终型号。
+        var count = 0;
+        BsonDocument? last = null;
+        foreach (var value in attempts.AsBsonArray)
+        {
+            if (!value.IsBsonDocument || value.AsBsonDocument.AsNullableString("Stage") is not (null or "send")) continue;
+            last = value.AsBsonDocument;
+            count++;
+        }
+        return last?.AsNullableString("SpeechOfferingId") ?? (count > 1 ? null : original);
+    }
+
     public static string? ForOverview(BsonDocument row)
     {
         var model = Read(row)?.Trim();

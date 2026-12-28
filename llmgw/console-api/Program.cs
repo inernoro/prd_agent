@@ -17753,7 +17753,7 @@ static LlmLogListItem MapListItem(BsonDocument d) => new()
     Model = LogModelIdentity.Read(d) ?? string.Empty,
     LogicalModelId = d.AsNullableString("LogicalModelId"),
     LogicalModelPublicId = d.AsNullableString("LogicalModelPublicId"),
-    OfferingId = d.AsNullableString("OfferingId"),
+    OfferingId = LogModelIdentity.ReadOfferingId(d),
     OfferingTargetKind = d.AsNullableString("OfferingTargetKind"),
     PlatformId = d.AsNullableString("PlatformId"),
     PlatformName = d.AsNullableString("PlatformName"),
@@ -17841,7 +17841,7 @@ static LlmLogDetail MapDetail(BsonDocument d) => new()
     Model = LogModelIdentity.Read(d) ?? string.Empty,
     LogicalModelId = d.AsNullableString("LogicalModelId"),
     LogicalModelPublicId = d.AsNullableString("LogicalModelPublicId"),
-    OfferingId = d.AsNullableString("OfferingId"),
+    OfferingId = LogModelIdentity.ReadOfferingId(d),
     OfferingTargetKind = d.AsNullableString("OfferingTargetKind"),
     RequestBodyRedacted = d.AsNullableString("RequestBodyRedacted"),
     SystemPromptText = d.AsNullableString("SystemPromptText"),
@@ -17946,7 +17946,7 @@ static RouterTraceDto BuildRouterTrace(BsonDocument d)
 {
     var logicalModelId = d.AsNullableString("LogicalModelId");
     var logicalModelPublicId = d.AsNullableString("LogicalModelPublicId");
-    var offeringId = d.AsNullableString("OfferingId");
+    var offeringId = LogModelIdentity.ReadOfferingId(d);
     var offeringTargetKind = d.AsNullableString("OfferingTargetKind");
     var mode = NormalizeResolutionMode(d.AsNullableString("ModelResolutionType"), d.AsNullableString("ResolutionReason"));
     var requestedModel = d.AsNullableString("ExpectedModel");
