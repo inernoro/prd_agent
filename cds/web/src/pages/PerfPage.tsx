@@ -4,17 +4,17 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Check, ChevronDown, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, X } from 'lucide-react';
 import { AppShell, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
 import { LoadingBlock } from '@/pages/cds-settings/components';
-import { HEALTH_GOAL, fmtMs, isSpeedKind, meetsGoal, okPercent, speedKinds, speedKindName, type CurvePoint, type SpeedItem, type SpeedKind, type SpeedOverview } from '../../../src/shared/speed';
+import { HEALTH_GOAL, fmtMs, isSpeedKind, meetsGoal, okPercent, speedKinds, speedKindName, type SpeedItem, type SpeedKind, type SpeedOverview } from '../../../src/shared/speed';
 import { usePlanningRead } from './engineering-planning/planning-ui';
 import { SpeedDetailDialog } from './perf/SpeedDetail';
 import { StandardsDialog } from './perf/SpeedStandards';
 import { HealthRing, type RingPart } from './perf/HealthRing';
-import { OkCurve, Spark } from './perf/SpeedChart';
+import { OkCurve } from './perf/SpeedChart';
 import { SpeedLanes } from './perf/SpeedLanes';
-import { barScale, nameOf } from './perf/speed-view';
+import { nameOf, overBar, overText, splitPath } from './perf/speed-view';
 import './perf/perf.css';
 
 const REFRESH_MS = 30_000;
@@ -49,7 +49,7 @@ export function PerfPage() {
   const slow = items.filter(i => i.state === 'slow'), fixed = items.filter(i => i.state === 'fixed'), ok = items.filter(i => i.state === 'ok'), few = data?.few ?? 0;
   const percent = okPercent({ ok: items.length - slow.length, slow: slow.length }) ?? 0;
   const open = (i: SpeedItem) => go({ api: i.key, of: i.projectId === projectId ? '' : i.projectId });
-  const rows = (list: SpeedItem[]) => <Rows items={list} names={projectId ? undefined : names} onOpen={open} />;
+  const from = projectId ? undefined : names;
   const systems = (Array.isArray(data?.projects) ? data.projects : []).map(p => {
     const mine = items.filter(i => i.projectId === p.id), bad = mine.filter(i => i.state === 'slow').length;
     return { ...p, n: mine.length, slow: bad, percent: okPercent({ ok: mine.length - bad, slow: bad }), curve: data?.systems?.find(s => s.id === p.id)?.curve ?? [] };
@@ -94,21 +94,21 @@ export function PerfPage() {
       {projectId || inKind ? <>
         <section className="sp-group" id="sp-lanes"><h2>{projectId ? '六类标准' : '各个系统'}</h2>
           <SpeedLanes onOpen={open} onLane={projectId ? undefined : id => go({ project: id, kind: '' })} lanes={projectId
-            ? kinds.map(k => ({ id: k.kind, name: k.name, note: `标准 ${fmtMs(data.standards[k.kind])}`, items: k.items }))
-            : active.map(s => ({ id: s.id, name: s.name, note: `${s.percent}%`, items: items.filter(i => i.projectId === s.id) }))} />
+            ? kinds.map(k => ({ id: k.kind, name: k.name, note: `标准 ${fmtMs(data.standards[k.kind])}${k.slow ? ` · ${k.slow} 个慢` : ''}`, items: k.items }))
+            : active.map(s => ({ id: s.id, name: s.name, note: s.slow ? `${s.n} 个接口，${s.slow} 个慢` : `${s.n} 个接口`, items: items.filter(i => i.projectId === s.id) }))} />
         </section>
-        {slow.length > 0 && <Group title="先改这些" n={slow.length}>{rows(slow)}</Group>}
-        {fixed.length > 0 && <Group title="改好了" n={fixed.length}>{rows(fixed)}</Group>}
-        {ok.length > 0 && <Fold title="不慢" n={ok.length} start={false}>{rows(ok)}</Fold>}
+        {slow.length > 0 && <Group title="先改这些" n={slow.length}><SlowRows items={slow} names={from} onOpen={open} /></Group>}
+        {fixed.length > 0 && <Group title="改好了" n={fixed.length}><div className="sp-plate"><OkRows items={fixed} names={from} onOpen={open} /></div></Group>}
+        {ok.length > 0 && <Fold title="不慢" n={ok.length} start={false}><OkRows items={ok} names={from} onOpen={open} /></Fold>}
         {few > 0 && !inKind && <p className="sp-few">另有 {few} 个访问不到 5 次，还没有结论</p>}
       </> : <>
         <section className="sp-group" aria-label="六类标准"><h2>六类标准</h2>
           <ul className="sp-kinds">{kinds.map(k => <li key={k.kind}><KindTile name={k.name} std={fmtMs(data.standards[k.kind])} n={k.items.length} slow={k.slow} percent={k.percent} onOpen={() => go({ kind: k.kind })} /></li>)}</ul>
         </section>
         <section className="sp-group" aria-label="系统"><h2>在用的系统<b>{active.length}</b></h2>
-          <ul className="sp-systems">{active.map(s => <li key={s.id}><SystemCard name={s.name} percent={s.percent!} n={s.n} slow={s.slow} curve={s.curve} onOpen={() => go({ project: s.id })} /></li>)}</ul>
+          <SpeedLanes onOpen={open} onLane={id => go({ project: id })} lanes={active.map(s => ({ id: s.id, name: s.name, note: s.slow ? `${s.n} 个接口，${s.slow} 个慢` : `${s.n} 个接口`, items: items.filter(i => i.projectId === s.id), curve: s.curve }))} />
         </section>
-        {idle.length > 0 && <Fold title="还没人访问" n={idle.length} start={false}><ul className="sp-idle">{idle.map(s => <li key={s.id}>{s.name}</li>)}</ul></Fold>}
+        {idle.length > 0 && <Fold title="还没人访问" n={idle.length} start={idle.length <= 24}><ul className="sp-idle">{idle.map(s => <li key={s.id} title={s.name}>{s.name}</li>)}</ul></Fold>}
       </>}
     </>}
     {openKey && <SpeedDetailDialog projectId={openProject} projectName={names.get(openProject) ?? ''} endpoint={openKey} reload={reload}
@@ -128,15 +128,6 @@ function KindTile({ name, std, n, slow, percent, onOpen }: { name: string; std: 
   </button>;
 }
 
-function SystemCard({ name, percent, n, slow, curve, onOpen }: { name: string; percent: number; n: number; slow: number; curve: CurvePoint[]; onOpen: () => void }) {
-  const good = meetsGoal(percent);
-  return <button type="button" className="cds-bl-card sp-system" data-tone={good ? 'ok' : 'bad'} onClick={onOpen}>
-    <span className="sp-system-name"><b title={name}>{name}</b><ArrowRight aria-hidden /></span>
-    <span className="sp-system-now"><strong>{percent}<i>%</i></strong><Spark points={curve} /></span>
-    <small><span>{slow ? `${n} 个接口，${slow} 个慢` : `${n} 个接口`}</span><span className="sp-verdict">{good ? '达标' : `差 ${HEALTH_GOAL - percent}%`}</span></small>
-  </button>;
-}
-
 function Blank({ title, text }: { title: string; text: string }) {
   return <section className="sp-blank"><h2>{title}</h2><p>{text}</p></section>;
 }
@@ -147,19 +138,37 @@ function Group({ title, n, children }: { title: string; n: number; children: Rea
 
 function Fold({ title, n, start, children }: { title: string; n: number; start: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(start);
-  return <section className="sp-group"><h2><button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>{title}<b>{n}</b><ChevronDown aria-hidden /></button></h2>{open && children}</section>;
+  return <section className="sp-plate sp-fold"><h2><button type="button" aria-expanded={open} onClick={() => setOpen(!open)}><span>{title}<b>{n}</b></span><ChevronDown aria-hidden /></button></h2>{open && children}</section>;
 }
 
-/** 一行一个接口：名字、长条、耗时。竖线是标准，过线就是慢。 */
-function Rows({ items, names, onOpen }: { items: SpeedItem[]; names?: Map<string, string>; onOpen: (i: SpeedItem) => void }) {
-  const scale = barScale(items);
-  return <ul className="sp-rows">{items.map(i => {
-    const n = nameOf(i.key);
-    return <li key={i.projectId + i.key}><button type="button" className="sp-row" data-state={i.state} onClick={() => onOpen(i)}
-      aria-label={`${n.tag} ${n.path}，现在 ${fmtMs(i.now.p75)}，标准 ${fmtMs(i.std)}`}>
-      <span className="sp-name"><code>{n.path}</code><small>{[n.tag, names?.get(i.projectId)].filter(Boolean).join(' · ')}</small></span>
-      <span className="sp-bar"><i style={{ width: `${scale.width(i.now.p75 / i.std)}%` }} /><u style={{ left: `${scale.standard}%` }} /></span>
-      <span className="sp-time">{i.was !== undefined && <s>{fmtMs(i.was)}</s>}<b>{fmtMs(i.now.p75)}</b><small>标准 {fmtMs(i.std)}</small></span>
-    </button></li>;
-  })}</ul>;
+interface RowsProps { items: SpeedItem[]; names?: Map<string, string>; onOpen: (i: SpeedItem) => void }
+
+function Name({ item, names }: { item: SpeedItem; names?: Map<string, string> }) {
+  const n = nameOf(item.key), [head, tail] = splitPath(n.path), note = [n.tag, names?.get(item.projectId)].filter(Boolean).join(' · ');
+  return <span className="sp-name"><code title={n.path}><span>{head}</span><b>{tail}</b></code>{note && <small>{note}</small>}</span>;
+}
+const says = (i: SpeedItem) => { const n = nameOf(i.key); return `${n.tag} ${n.path}，现在 ${fmtMs(i.now.p75)}，标准 ${fmtMs(i.std)}`; };
+
+/** 慢的：左边缘是标准线，往右越长超得越多，刻度和上面的泳道一致，最该先改的在最上面。 */
+function SlowRows({ items, names, onOpen }: RowsProps) {
+  const { width, ticks } = overBar(items.map(i => i.now.p75 / i.std)), same = items.every(i => i.std === items[0].std);
+  return <div className="sp-plate"><ol className="sp-slow">
+    <li className="sp-slow-line" aria-hidden><span /><span /><i><b>{same ? `标准 ${fmtMs(items[0].std)}` : '标准线'}</b>{ticks.map(t => <em key={t.name} style={{ left: `${t.at}%` }}>{t.name}</em>)}</i></li>
+    {items.map((i, k) => <li key={i.projectId + i.key}><button type="button" onClick={() => onOpen(i)} aria-label={says(i)}>
+      <span className="sp-rank">{k + 1}</span>
+      <Name item={i} names={names} />
+      <span className="sp-over"><i style={{ width: `${width(i.now.p75 / i.std)}%` }} /></span>
+      <span className="sp-time"><b>{fmtMs(i.now.p75)}</b><small>{overText(i.now.p75 / i.std)}</small></span>
+    </button></li>)}
+  </ol></div>;
+}
+
+/** 不慢的：整条槽就是标准，用了多少填多少。改好的多一个改之前的数。 */
+function OkRows({ items, names, onOpen }: RowsProps) {
+  return <ul className="sp-fine">{items.map(i => <li key={i.projectId + i.key}><button type="button" onClick={() => onOpen(i)} aria-label={says(i)}>
+    <Name item={i} names={names} />
+    {i.was !== undefined && <s>{fmtMs(i.was)}</s>}
+    <span className="sp-used"><i style={{ width: `${Math.min(100, Math.max(2, i.now.p75 / i.std * 100))}%` }} /></span>
+    <b>{fmtMs(i.now.p75)}</b>
+  </button></li>)}</ul>;
 }

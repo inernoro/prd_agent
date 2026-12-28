@@ -1,4 +1,4 @@
-import { speedKindName, type SpeedItem } from '../../../../src/shared/speed';
+import { speedKindName } from '../../../../src/shared/speed';
 
 /** 接口名拆成路径和一个短标签：页面写「打开页面」，GET 不写，其余写方法。 */
 export function nameOf(key: string): { path: string; tag: string } {
@@ -7,11 +7,24 @@ export function nameOf(key: string): { path: string; tag: string } {
   return { path, tag: method === 'PAGE' ? speedKindName('page') : method === 'GET' ? '' : method };
 }
 
-/** 同一组共用一把尺：标准线位置一致，最长的条封顶在标准的 5 倍，免得一个极端值把其余压成一点。 */
-export function barScale(items: readonly Pick<SpeedItem, 'now' | 'std'>[]): { standard: number; width: (ratio: number) => number } {
-  const max = Math.min(5, Math.max(1.25, ...items.map(i => i.now.p75 / i.std)));
-  return { standard: 100 / max, width: ratio => Math.max(0.6, Math.min(100, ratio / max * 100)) };
+/** 路径前半截是公共前缀，后两段才认得出是哪个接口，画的时候前淡后浓。 */
+export function splitPath(path: string): [string, string] {
+  const parts = path.split('/');
+  if (parts.length <= 3) return ['', path];
+  let from = parts.length - (parts.at(-1) === ':id' ? 3 : 2);
+  while (from < parts.length - 1 && /^(?:|api|v\d+)$/i.test(parts[from])) from++;
+  return [parts.slice(0, from).join('/') + '/', parts.slice(from).join('/')];
 }
+
+/** 慢接口只画超出标准的那一截，左边缘就是标准线；刻度和泳道一样按倍数对数铺开，8 倍封顶，刚过线的也看得见。 */
+export function overBar(ratios: readonly number[]): { width: (ratio: number) => number; ticks: { name: string; at: number }[] } {
+  const max = Math.min(HIGH, Math.max(1.5, ...ratios));
+  const at = (ratio: number) => Math.log(ratio) / Math.log(max) * 100;
+  return { width: ratio => Math.max(1.5, Math.min(100, at(ratio))), ticks: LANE_TICKS.filter(t => t.ratio > 1 && t.ratio < max * 0.95).map(t => ({ name: t.name, at: at(t.ratio) })) };
+}
+
+/** 超了多少：不到 2 倍说百分之几，再往上说几倍。 */
+export const overText = (ratio: number): string => ratio >= 2 ? `标准的 ${ratio.toFixed(1)} 倍` : `超 ${Math.max(1, Math.round((ratio - 1) * 100))}%`;
 
 /** 泳道横轴：耗时是标准的几倍，按对数铺开，标准线在七成处，两头封顶。 */
 const LOW = 0.006, HIGH = 8;
