@@ -152,6 +152,7 @@ import { createCdsSystemConnectionsRouter } from './routes/cds-system-connection
 import { CLUSTER_MAP_SCOPES, clusterMapOrigin, sha256Hex, type PairingMember } from './services/connection/pairing-service.js';
 import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
 import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
+import { readMemoryProgress } from './services/memory-progress.js';
 import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
 import { ReadinessMonitor, RouteProbeTiming, expectedSpaPaths, probeRouteHttp, type RouteCheck } from './services/readiness-monitor.js';
@@ -1067,6 +1068,7 @@ function buildApiLabelIndex() {
   // Static exact matches
   const staticMap: Record<string, string> = {
     'GET /speed': '查看接口快慢',
+    'GET /speed/memory': '查看内存排队与休眠趋势',
     'PUT /speed/standards': '修改速度标准',
     'GET /dts/capabilities': '查看同步能力',
     'GET /dts/connections': '列出数据连接',
@@ -6575,6 +6577,8 @@ export function createServer(deps: ServerDeps): express.Express {
   };
   app.use('/api', createSpeedRouter({
     service: speedService,
+    memory: (projects, includeHost, global, period) => readMemoryProgress(projects,includeHost,global,
+      () => deps.stateService.getAllBranches(),period,operations),
     projects: req => deps.stateService.getProjects().flatMap(p => speedAccess(req, p.id).read ?? []),
     access: speedAccess,
     canEditStandards: req => authMode === 'disabled' || isHumanSystemOwner(req),

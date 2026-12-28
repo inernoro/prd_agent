@@ -7,6 +7,8 @@ import { collectServiceLoad } from './resource-usage-sampler.js';
 import { getEventLoopLag } from './event-loop-lag.js';
 import { buildGateStatus } from './build-gate.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
+import { collectMemoryStarts, type MemoryFrame, type MemoryHistory, type MemoryPeriod } from './memory-progress.js';
+import { deploymentPhaseBudget } from './deployment-phase-budget.js';
 import type { SignalSampler } from './ops-signals.js';
 import { signalKeys, minSignals, type OpsSignals, opsPeriods, pageLabels, type OpsBucket, type OpsEvent, type OpsEvents,
   type OpsPeriod, type OpsPoint, type OpsTrend, type OpsVisit, type OpsVisits } from '../shared/ops-history.js';
@@ -130,7 +132,7 @@ export class OpsHistory {
   private boot?: NodeJS.Timeout;
   private last?: Ticks;
   private measuring?: Promise<void>;
-  private recent: OpsPoint[] = [];
+  private recent: (OpsPoint & MemoryFrame)[] = [];
   private pending: OpsPoint[] = [];
   private pendingEvents = new Map<string, OpsEvent>();
   private saved = new Map<string, string>();
@@ -182,6 +184,7 @@ export class OpsHistory {
     const now = Date.now();
     const current = ticks();
     const p = { ...signals, ...point(now, utilization(this.last,current)),
+      memoryStarts:collectMemoryStarts(deploymentPhaseBudget.startQueueSnapshot()),
       context:{at:now,...collectOperationLoad(),containers:collectServiceLoad(now)} };
     this.last = current;
     this.recent.push(p);
@@ -263,7 +266,7 @@ export class OpsHistory {
         this.historyFailures.delete(broken[0]);
         this.historyFailures.set(...broken);
       }
-      const work = (broken?.[1].retry?.() ?? this.trend('1h')).then(() => undefined);
+      const work = (broken?.[1].retry?.() ?? Promise.all([this.trend('1h'), this.memoryFrames('1h')])).then(() => undefined);
       this.lastHistoryProbe = { at: now, work };
     }
     await this.lastHistoryProbe.work;
@@ -276,10 +279,42 @@ export class OpsHistory {
     return false;
   }
 
+  memoryFrames(period: MemoryPeriod): Promise<MemoryHistory> {
+    // One projection shared across readers. No names, URLs or context payloads.
+    return this.once('memory-' + period, async (): Promise<MemoryHistory> => {
+      const to = Date.now(), from = to - opsPeriods[period].minutes * minute;
+      const limit = opsPeriods[period].minutes * 2 + 16;
+      const local = () => this.recent.filter(p => p.at >= from && p.at < to)
+        .map(({at,memoryStarts,freeRam,rss}) => ({at,memoryStarts,freeRam,rss}));
+      if (!this.uri) return { from,to,frames:local(),persistence:'local',truncated:period === '7d' };
+      try {
+        const db = await this.connection();
+        const frames = await db.collection<{_id:number} & MemoryFrame>('cds_ops_points')
+          .find<MemoryFrame>({ _id:{$gte:from,$lt:to} },
+            { projection:{_id:0,at:1,memoryStarts:1,freeRam:1,rss:1},maxTimeMS:3000 })
+          .sort({_id:-1}).limit(limit+1).toArray();
+        const truncated=frames.length>limit;
+        if (truncated) frames.pop();
+        // Upserts use the sample timestamp. Dedupe in the reducer during a delayed flush.
+        this.historyResult('memory:' + period, false);
+        const pending = this.pending.some(p=>p.at < to);
+        const delayed = pending && (this.historyFailures.has('write') || this.pending.some(p => to - p.at > minute));
+        if (delayed) this.historyResult('write', true);
+        return { from,to,frames:pending ? [...local(), ...frames] : frames, truncated,
+          persistence: delayed ? 'unavailable' : pending ? 'buffering' : 'stored' };
+      } catch {
+        this.historyResult('memory:' + period, true, () => this.memoryFrames(period));
+        return {from,to,frames:local(),persistence:'unavailable',truncated:period === '7d'};
+      }
+    });
+  }
+
   trend(period: OpsPeriod): Promise<OpsTrend> {
     return this.once('chart-' + period, async (): Promise<OpsTrend> => {
       const to = Date.now(), from = to - opsPeriods[period].minutes * minute, bucketMs = opsPeriods[period].bucket * minute;
-      const latest = this.recent.at(-1);
+      const recent = this.recent.at(-1);
+      // Project queue counts are private to the permission-filtered progress report.
+      const latest = recent && (({ memoryStarts: _private, ...rest }) => rest)(recent);
       const local = () => summarizePoints(this.recent.filter(p => p.at >= from && p.at <= to),bucketMs);
       if (!this.uri) return {from,to,bucketMs,latest,points:local(),persistence:'local'};
       try {
