@@ -1,3 +1,4 @@
+import { assertExpressDefinition, expressBaseline, GithubExpressError, githubExpressLocked, validExpressDefaults, validExpressOverride } from './github-express-policy.js';
 import { normalizeDeployModeImages } from './deploy-mode-image.js';
 import { compactEnvironmentAudit } from './environment-audit-retention.js';
 import { isNoRestartUpdateMode } from './self-restart-wait.js';
@@ -1638,6 +1639,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     // 没传 / 传空时产生孤儿引用，跟 migrateProjectScoping 一致语义。
     if (!entry.projectId) entry.projectId = this.resolveOrphanFallbackProject()?.id ?? 'default';
     const project = this.getProject(entry.projectId);
+    if (githubExpressLocked(project)) this.assertExpressBranch(entry);
     if (project && !project.mirror && !Object.values(this.state.branches).some(branch => branch.projectId === entry.projectId && branch.branch === entry.branch)) {
       this.releasePreviewAddress(project, entry.branch, entry.id, '重新创建分支前释放遗留地址配置');
     }
@@ -1668,6 +1670,17 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     return this.state.branches[branchId]?.profileOverrides?.[profileId];
   }
 
+  private assertExpressBranch(branch: Pick<BranchEntry, 'extraProfiles' | 'profileOverrides'>): void {
+    for (const extra of branch.extraProfiles || []) assertExpressDefinition(extra);
+    if (!Object.values(branch.profileOverrides || {}).every(validExpressOverride)) throw new GithubExpressError();
+  }
+
+  private guardExpressProfile(next: BuildProfile, previous?: BuildProfile): void {
+    if (previous && githubExpressLocked(this.getProject(previous.projectId))
+      && (next.projectId !== previous.projectId || next.id !== previous.id)) throw new GithubExpressError();
+    if (githubExpressLocked(this.getProject(next.projectId))) assertExpressDefinition(next);
+  }
+
   /** Simulate every import prefix before publishing the first profile or allocating storage. */
   assertBuildProfileBatchStorageAllowed(incoming: readonly BuildProfile[]): void {
     let rows = [...this.state.buildProfiles];
@@ -1676,6 +1689,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       const index = rows.findIndex(p=>p.id===input.id);
       const candidate = index >= 0 ? {...rows[index],...input} : {...input,
         projectId:input.projectId || this.resolveOrphanFallbackProject()?.id || 'default'};
+      this.guardExpressProfile(candidate, rows[index]);
       rows = index >= 0 ? rows.map((p,i)=>i===index?candidate:p) : [...rows,candidate];
       this.assertProfileStorageDeclarationsPreserved(undefined,rows);
     }
@@ -1753,6 +1767,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   setBranchProfileOverride(branchId: string, profileId: string, override: BuildProfileOverride): void {
     const branch = this.state.branches[branchId];
     if (!branch) throw new Error(`分支 "${branchId}" 不存在`);
+    if (githubExpressLocked(this.getProject(branch.projectId)) && !validExpressOverride(override)) throw new GithubExpressError();
     const candidate={...branch,profileOverrides:{...branch.profileOverrides,[profileId]:sanitizeProfileOverride(override) ?? {}}};
     this.assertProfileStorageDeclarationsPreserved(Object.values(this.state.branches).map(b=>b===branch?candidate:b));
     if (!branch.profileOverrides) branch.profileOverrides = {};
@@ -2099,6 +2114,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     // PR_B.1: 兜底到 legacy project 的真实 id（不是硬编码 'default'）。
     if (!profile.projectId) profile.projectId = this.resolveOrphanFallbackProject()?.id ?? 'default';
     if (profile.deployModes) profile.deployModes = normalizeDeployModeImages(profile.deployModes);
+    this.guardExpressProfile(profile);
     this.assertBuildProfileRuntimeBoundary(profile);
     this.assertProfileStorageDeclarationsPreserved(undefined,[...this.state.buildProfiles,profile]);
     this.state.buildProfiles.push(profile);
@@ -2108,6 +2124,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const idx = this.state.buildProfiles.findIndex(p => p.id === id);
     if (idx === -1) throw new Error(`构建配置 "${id}" 不存在`);
     if (updates.deployModes) updates = { ...updates, deployModes: normalizeDeployModeImages(updates.deployModes) };
+    this.guardExpressProfile({ ...this.state.buildProfiles[idx], ...updates }, this.state.buildProfiles[idx]);
     this.assertBuildProfileRuntimeBoundary({ ...this.state.buildProfiles[idx], ...updates });
     this.assertProfileStorageDeclarationsPreserved(undefined,this.state.buildProfiles.map((p,i)=>i===idx?{...p,...updates}:p));
     Object.assign(this.state.buildProfiles[idx], updates);
@@ -3030,6 +3047,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       ...updates,
       updatedAt: new Date().toISOString(),
     };
+    if (githubExpressLocked(current) && (!githubExpressLocked(next) || next.deliveryMode === 'managed'
+      || next.gitRepoUrl !== current.gitRepoUrl || (Object.hasOwn(updates, 'defaultDeployModes')
+        && !validExpressDefaults(this.getBuildProfilesForProject(id), next.defaultDeployModes)))) throw new GithubExpressError();
     if (identityChanged(current, next)) {
       const history = current.identityHistory?.length ? current.identityHistory : [
         identityRecord(current, 'baseline', { actor: 'system:history-baseline' }),
@@ -4601,9 +4621,10 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   getBuildProfilesForProject(projectId: string): BuildProfile[] {
     const project = this.getProject(projectId);
     if (project?.deliveryMode === 'managed') return project.managedProfiles || [];
-    return (this.state.buildProfiles || []).filter(
+    const profiles = (this.state.buildProfiles || []).filter(
       (p) => (p.projectId || 'default') === projectId,
     );
+    return githubExpressLocked(project) ? profiles.map(expressBaseline) : profiles;
   }
 
   /** Preview the same upserts and orphan fallback as import, without publishing metadata. */
@@ -4700,6 +4721,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const sanitized = (extraProfiles || []).filter(
       (p) => p && isValidExtraProfileId(p.id),
     );
+    if (githubExpressLocked(this.getProject(branch.projectId))) {
+      for (const extra of sanitized) assertExpressDefinition(extra);
+    }
     this.assertProfileStorageDeclarationsPreserved([{...branch,extraProfiles:sanitized}]);
     if (sanitized.length === 0) {
       delete branch.extraProfiles;
@@ -6629,6 +6653,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
    * This is a pure preflight before even the pre-rollback backup snapshot.
    */
   private assertStorageSnapshotRollbackAllowed(target: ConfigSnapshot): void {
+    for (const p of target.payload.buildProfiles) this.guardExpressProfile(p, this.getBuildProfile(p.id));
+    for (const [id, snap] of Object.entries(target.payload.branchConfigs || {})) {
+      const b = this.getBranch(id);
+      if (b && (!target.projectId || b.projectId === target.projectId) && githubExpressLocked(this.getProject(b.projectId))) {
+        this.assertExpressBranch(snap);
+      }
+    }
     // A global snapshot cannot silently reinstate a deliberately omitted legacy service.
     for (const branch of Object.values(this.state.branches)) {
       if (target.projectId && branch.projectId !== target.projectId) continue;

@@ -1,3 +1,4 @@
+import { assertExpressDefinition, githubExpressConflict, githubExpressLocked, hasExpressReceipt, validExpressOverride, validExpressRuntime } from '../services/github-express-policy.js';
 import { ObservationExecutionError, OperationExecutionError } from '../services/isolated-shell-executor.js';
 import { canFinishWebhookDelete } from '../services/webhook-branch-cleanup.js';
 import { startupTimingSnapshot } from '../services/startup-timing.js';
@@ -380,6 +381,8 @@ function detectSystemdUnitDrift(repoRoot: string): SystemdUnitDrift | null {
 }
 
 type BranchDeployRuntime = {
+  githubExpressLocked?: boolean;
+  runningProfiles?: number;
   kind: 'source' | 'release' | 'mixed';
   label: string;
   title: string;
@@ -524,6 +527,7 @@ function isAiActivityLog(entry: ProjectActivityLog): boolean {
 function summarizeBranchDeployRuntime(
   branch: BranchEntry,
   profiles: BuildProfile[],
+  locked = false,
 ): BranchDeployRuntime {
   // 真相 = "正在跑的容器实际用哪个 deploy mode"（svc.deployedMode），
   // 不是"配置成什么"（profileOverrides）。两者分别算，再比对得出徽章。
@@ -533,6 +537,7 @@ function summarizeBranchDeployRuntime(
   let prebuilt = false;       // 配置=极速版（任一 profile 走预构建镜像）
   const prebuiltProfileIds: string[] = [];
   const modeLabels: string[] = [];
+  let runningProfiles = 0;
 
   for (const profile of profiles) {
     const effectiveProfile = resolveEffectiveProfile(profile, branch);
@@ -548,7 +553,9 @@ function summarizeBranchDeployRuntime(
 
     const svc = branch.services?.[profile.id];
     const running = svc?.status === 'running';
-    const hasTruth = running && svc?.deployedMode !== undefined;
+    if (running) runningProfiles += 1;
+    const provenLegacy = locked && hasExpressReceipt(effectiveProfile, svc);
+    const hasTruth = running && (provenLegacy || svc?.deployedMode !== undefined);
     // 真相 = "现在跑的是什么"。
     //  - running 且有 deployedMode 戳 → 用戳（确知真相）。
     //  - running 但无戳（旧数据）→ 退回信任配置，避免存量 running 分支
@@ -558,18 +565,16 @@ function summarizeBranchDeployRuntime(
     //    导致"配置 release 但已 auto-stop/手动停"的分支被算成 release、
     //    亮绿徽章（前端 kind==='release' 先于 pendingPublish 判断），
     //    而它其实该是「发布版·待生效」。停着就不能算真发布。
-    const actualMode = hasTruth
-      ? (svc!.deployedMode as string)
-      : running
-        ? configMode
-        : '';
+    const actualMode = provenLegacy ? 'express'
+      : hasTruth ? (svc!.deployedMode as string)
+      : running && !locked ? configMode : '';
     const actualLabel = actualMode
       ? effectiveProfile.deployModes?.[actualMode]?.label || actualMode
       : '源码';
     const actualKind = classifyDeployRuntime(actualMode, actualLabel);
 
     if (actualKind === 'release') releaseProfiles += 1;
-    else sourceProfiles += 1;
+    else if (!locked || running) sourceProfiles += 1;
 
     // 配置要发布版，但真相不是发布版（容器没跟上 / 还停着 / 旧源码构建）
     // → pending。仅在"确知真相 且 真相≠release"或"配置 release 但没在跑"
@@ -584,10 +589,12 @@ function summarizeBranchDeployRuntime(
     // 否则卡片会亮"极速版"绿徽章而其实没切过去。无真相的旧数据不误报(沿用上面口径)。
     if (effectiveProfile.prebuiltImage === true) {
       if (!running) pendingPublish = true;
-      else if (hasTruth && svc!.deployedMode !== configMode) pendingPublish = true;
+      else if (hasTruth && actualMode !== configMode) pendingPublish = true;
     }
 
-    const suffix = hasTruth && actualMode !== configMode
+    const suffix = locked && !running ? '未运行'
+      : locked && !hasTruth ? '尚无镜像回执'
+      : hasTruth && actualMode !== configMode
       ? `${actualLabel}（配置 ${configLabel}，待生效）`
       : actualLabel;
     modeLabels.push(`${profile.name || profile.id}: ${suffix}`);
@@ -607,8 +614,11 @@ function summarizeBranchDeployRuntime(
 
   return {
     kind,
-    label,
-    title: modeLabels.length > 0
+    label: locked && !runningProfiles ? '未运行' : label,
+    ...(locked ? { githubExpressLocked: true, runningProfiles } : {}),
+    title: locked
+      ? '已锁定 GitHub 极速版 · 运行 ' + runningProfiles + '/' + activeProfiles + ' · ' + modeLabels.join(' / ')
+      : modeLabels.length > 0
       ? `实际运行模式: ${modeLabels.join(' / ')}${pendingPublish ? '（发布版配置已设，等待重新部署生效）' : ''}`
       : '当前没有构建配置，按源码默认模式显示',
     activeProfiles,
@@ -6132,7 +6142,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           : undefined;
         const projectSlug = preview?.projectIdentity.slug || b.projectId || '';
         const previewSlug = preview?.previewSlug || b.id;
-        const deployRuntime = summarizeBranchDeployRuntime(b, effectiveFor(b));
+        const deployRuntime = summarizeBranchDeployRuntime(b, effectiveFor(b), githubExpressLocked(stateService.getProject(b.projectId)));
         // 2026-06-20：随分支下发两种模式的历史中位预计耗时，分支卡片在
         // 构建中据此展示"预计 MM:SS（近 N 次中位值）"，无需额外请求。
         const projectId = b.projectId || 'default';
@@ -14350,7 +14360,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 误拦（Codex 第七轮 P2）。
     const gateProject = stateService.getProject(entry.projectId || 'default');
     deploymentInput.agentRequest ||= isAgentGatedRequest(req);
-    const agentPrebuiltGated = Boolean(deploymentInput.agentPrebuiltGated || (gateProject && isAgentPrebuiltOnly(gateProject) && deploymentInput.agentRequest));
+    const agentPrebuiltGated = Boolean(githubExpressLocked(gateProject) || deploymentInput.agentPrebuiltGated || (gateProject && isAgentPrebuiltOnly(gateProject) && deploymentInput.agentRequest));
     deploymentInput.agentPrebuiltGated = agentPrebuiltGated;
     let selectedDeploymentVersion = requestedVersionId && deploymentVersionService
       ? deploymentVersionService.get(requestedVersionId)
@@ -14381,6 +14391,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
       deploymentInput.profileOverrides = undefined;
       deploymentInput.targetCommitSha = /^[0-9a-f]{40}$/i.test(selectedDeploymentVersion.commitSha)
         ? selectedDeploymentVersion.commitSha.toLowerCase() : undefined;
+    }
+    if (githubExpressLocked(gateProject) && !profiles.every(p => validExpressRuntime(selectedDeploymentVersion
+      ? p : resolveEffectiveProfile(p, inputBranch(), {preserveImageTemplates: true})))) {
+      res.status(409).json(githubExpressConflict);
+      return;
     }
     if (!replayInput && !await resolveUnpinnedArtifactTarget(req, res, entry, deploymentInput, undefined, requestedVersionId)) return;
     const effectiveProfilesForHash = currentProfiles.map((profile) => { const effective = resolveEffectiveProfile(profile, inputBranch()); return effective.prebuiltImage ? withoutSourceFallback(effective) : effective; });
@@ -16351,7 +16366,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // Agent 极速版门禁：单服务部署与整分支部署同一道闸（Codex PR #1513 P1：此端点绕过了整分支入口）。
     const singleDeployProject = stateService.getProject(entry.projectId || 'default');
     deploymentInput.agentRequest ||= isAgentGatedRequest(req);
-    const singleDeployGated = Boolean(deploymentInput.agentPrebuiltGated || (singleDeployProject && isAgentPrebuiltOnly(singleDeployProject) && deploymentInput.agentRequest));
+    if (githubExpressLocked(singleDeployProject) && !validExpressRuntime(
+      resolveEffectiveProfile(profile, inputBranch(), {preserveImageTemplates: true}))) {
+      res.status(409).json(githubExpressConflict);
+      return;
+    }
+    const singleDeployGated = Boolean(githubExpressLocked(singleDeployProject) || deploymentInput.agentPrebuiltGated || (singleDeployProject && isAgentPrebuiltOnly(singleDeployProject) && deploymentInput.agentRequest));
     deploymentInput.agentPrebuiltGated = singleDeployGated;
     if (singleDeployGated && singleDeployProject) {
       const violations = findNonPrebuiltProfiles([profile], inputBranch());
@@ -18058,6 +18078,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
     {
       const overrideBody = (req.body ?? {}) as Record<string, unknown>;
       const overrideProject = stateService.getProject(entry.projectId || 'default');
+      if (githubExpressLocked(overrideProject) && !validExpressOverride(overrideBody)) {
+        res.status(409).json(githubExpressConflict);
+        return;
+      }
       if (overrideProject && isAgentPrebuiltOnly(overrideProject) && isAgentGatedRequest(req)) {
         const hasModeField = Object.prototype.hasOwnProperty.call(overrideBody, 'activeDeployMode');
         // 判的必须是**将要落盘的原值**，不能先 trim：路由按原值持久化、运行时按原值精确查模式，
@@ -19544,6 +19568,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return out;
     };
     const sanitized: BuildProfile[] = [];
+    const requireExpress = githubExpressLocked(stateService.getProject(entry.projectId));
     const seen = new Set<string>();
     // 命名子域必须分支内唯一：两个服务复用同一 subdomain 会让 forwarder 发出多条同 host
     // 不同上游端口的路由 → host 路由不确定命中错容器（Cursor Bugbot）。
@@ -19712,6 +19737,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
         ...(readinessProbe ? { readinessProbe } : {}),
         ...(startupSignal ? { startupSignal } : {}),
         ...(raw?.prebuiltImage === true ? { prebuiltImage: true } : {}),
+        // Extra services traditionally only accept a prebuilt image, without
+        // a mode selector. Bind the same verified template, never caller modes.
+        ...(requireExpress && raw?.prebuiltImage === true && !raw.command && !raw.managedBuild
+          && (raw.activeDeployMode == null || raw.activeDeployMode === 'express') ? {
+          activeDeployMode: 'express', deployModes: {express:{label:'极速版', dockerImage, prebuilt:true}},
+        } : {}),
       } as BuildProfile);
     }
     // 破坏性移除回滚预备（Codex P2「Defer destructive extra-service saves until redeploy is accepted」）：
@@ -19727,6 +19758,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       .map((p) => p.id)
       .filter((id) => !sanitizedIds.has(id) && entry.services[id] != null);
     const hasDestructiveRemoval = destructivelyDroppedIds.length > 0;
+    if (githubExpressLocked(stateService.getProject(entry.projectId))) {
+      try { sanitized.forEach(assertExpressDefinition); }
+      catch { res.status(409).json(githubExpressConflict); return; }
+    }
     try { stateService.setBranchExtraProfiles(entry.id, sanitized); }
     catch (error) { res.status(409).json({error:'storage_retained_profile_mutation_refused',message:(error as Error).message}); return; }
     let updated = stateService.getBranch(entry.id)!;
@@ -20323,9 +20358,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const source = projectFilter
       ? stateService.getBuildProfilesForProject(projectFilter)
       : stateService.getBuildProfiles();
-    const profiles = source.filter(p => canHumanAccessProject(req, stateService, p.projectId || 'default')).map(p => profileForHumanView(req, {
-      ...p,
-      env: p.env ? maskSecrets(p.env) : p.env,
+    const profiles = source.filter(p => canHumanAccessProject(req, stateService, p.projectId || 'default')).map(p => ({
+      ...profileForHumanView(req, { ...p, env: p.env ? maskSecrets(p.env) : p.env }),
+      ...(githubExpressLocked(stateService.getProject(p.projectId)) ? {githubExpressLocked:true} : {}),
     }));
     res.json({ profiles });
   });
@@ -20366,6 +20401,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       // 口径只拦 managedBuild：prebuilt 标记本身不挂载源码、不编译（台账 G3），新建时不拦。
       {
         const gateProject = stateService.getProject(profile.projectId);
+        if (githubExpressLocked(gateProject)) {
+          try { assertExpressDefinition(profile); }
+          catch { res.status(409).json(githubExpressConflict); return; }
+        }
         if (gateProject && isAgentPrebuiltOnly(gateProject) && isAgentGatedRequest(req) && profile.managedBuild) {
           res.status(409).json({
             error: 'agent_prebuilt_only',
@@ -20460,6 +20499,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       {
         const gateProject = stateService.getProject(existing.projectId || 'default');
         const patch = incomingBody && typeof incomingBody === 'object' ? incomingBody as Record<string, unknown> : {};
+        if (githubExpressLocked(gateProject)) {
+          try { assertExpressDefinition({...existing, ...patch}); }
+          catch { res.status(409).json(githubExpressConflict); return; }
+        }
         if (gateProject && isAgentPrebuiltOnly(gateProject) && isAgentGatedRequest(req)) {
           const touchedDefinition = PREBUILT_DEFINITION_FIELDS.filter((f) => f in patch);
           if (touchedDefinition.length > 0) {
@@ -20717,6 +20760,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       // Agent 极速版门禁：本端点整体替换 / 合并 deployModes（模式定义），机器凭据在开了门禁的
       // 项目里一律不得动（改了就能抹掉 prebuilt 标记，Codex 第二轮 P1）。按**实际命中的 targets**
       // 判（Codex 第五轮 P2：按全量 profile 判会让只改未门禁项目的批量请求被无关项目拦下）。
+      if (targets.some(p => githubExpressLocked(stateService.getProject(p.projectId)))) {
+        res.status(409).json(githubExpressConflict);
+        return;
+      }
       if (isAgentGatedRequest(req)) {
         const gatedProjectIds = new Set(
           targets
@@ -20791,6 +20838,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       // 同款风险），Agent 不得把它写成非 prebuilt 模式，也不得清空回源码基线。
       {
         const gateProject = stateService.getProject(profile.projectId || 'default');
+        if (githubExpressLocked(gateProject) && mode !== 'express') {
+          res.status(409).json(githubExpressConflict);
+          return;
+        }
         if (gateProject && isAgentPrebuiltOnly(gateProject) && isAgentGatedRequest(req)) {
           const violations = findNonPrebuiltProfiles([profile], undefined, { profileId: id, modeId: mode || undefined });
           if (violations.length > 0) {

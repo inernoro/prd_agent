@@ -313,6 +313,8 @@ interface BranchSummary {
     /** 走极速版的 profile id；阶段条按这次正在部署的服务选步骤 */
     prebuiltProfileIds?: string[];
     /** 2026-10-08 极速版覆盖程度：只有 all 才显示「极速版」与闪电 */
+    githubExpressLocked?: boolean;
+    runningProfiles?: number;
     prebuiltCoverage?: 'all' | 'partial' | 'none';
     // P0 止血：期望态 vs 实际态漂移（后端 summarizeBranchDeployRuntime 计算）
     drift?: {
@@ -8531,7 +8533,7 @@ function branchRuntimeBadge(branch: BranchSummary): { kind: 'release' | 'mixed' 
       return {
         kind: 'pending',
         prebuilt: true,
-        label: '极速版·待生效',
+        label: runtime.githubExpressLocked && runtime.runningProfiles === 0 ? '极速版·未运行' : '极速版·待生效',
         title: runtime.title || '已配置极速版（CI 预构建），但容器还没以极速版跑起来（重部署后生效）',
         className: 'border-warn/40 bg-warn/10 text-warn',
       };

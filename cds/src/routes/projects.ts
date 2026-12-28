@@ -1,3 +1,4 @@
+import { githubExpressConflict, githubExpressLocked, validExpressDefaults } from '../services/github-express-policy.js';
 import {assertConfigOnlyInfraStorage} from '../services/fresh-catalog-storage-plan.js';
 import { processNetworkTeardowns, branchTeardownNetworkNames } from '../services/network-teardown.js';
 import { DOCKER_LOG_LIMIT_FLAGS } from '../services/docker-log-policy.js';
@@ -623,6 +624,7 @@ interface RepoSiblingRef {
 }
 
 interface ProjectSummary extends Project, ProjectStats {
+  githubExpressLocked?: boolean;
   identityVersion: string;
   iconData?: string;
   /** 2026-06-23：项目级实时资源占用（CPU/内存/构建频次），由采样器周期写入。 */
@@ -649,7 +651,7 @@ function toSummary(project: Project, stats: ProjectStats, usage?: ProjectResourc
   // 分组只走专门的 /branch-groups 接口：项目列表被许多不相干的选择器、页面拉取，带上整份规则与钉入
   // 会让多项目列表膨胀到几 MB（Codex P2，PR #1647）。
   const { branchGroups: _branchGroups, ...rest } = projectIdentityResponse(project);
-  return { ...rest, ...stats, resourceUsage: usage ?? null };
+  return { ...rest, ...stats, ...(githubExpressLocked(project) ? {githubExpressLocked: true} : {}), resourceUsage: usage ?? null };
 }
 
 /** 项目卡片只取展示字段，避免每次刷新都复制并序列化环境历史、密钥和 Compose 配置。 */
@@ -3976,6 +3978,10 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
           return;
         }
       }
+      if (githubExpressLocked(project) && !validExpressDefaults(projectProfiles, next)) {
+        res.status(409).json(githubExpressConflict);
+        return;
+      }
       patch.defaultDeployModes = next;
     }
     // 自动切发布版保留为项目级单值；autoStopAfterMinutes 仅兼容旧 API，
@@ -4011,6 +4017,10 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     if (body.description !== undefined) patch.description = String(body.description).trim();
     if (body.gitRepoUrl !== undefined) patch.gitRepoUrl = String(body.gitRepoUrl).trim();
 
+    if (githubExpressLocked(project) && 'gitRepoUrl' in patch && patch.gitRepoUrl !== project.gitRepoUrl) {
+      res.status(409).json(githubExpressConflict);
+      return;
+    }
     const beforeSave = structuredClone(project);
     let writtenProject: Project | undefined;
     let applied: Project | undefined;
@@ -4095,6 +4105,10 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         res.status(409).json(buildPrebuiltGateRejection(project, profiles, violations, { operation: 'project-default' }));
         return;
       }
+    }
+    if (githubExpressLocked(project) && !validExpressDefaults(profiles, defaults)) {
+      res.status(409).json(githubExpressConflict);
+      return;
     }
     const branches = stateService.getBranchesForProject(project.id);
     // Validate the complete batch against unchanged live declarations. Applying
