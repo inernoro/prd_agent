@@ -54,6 +54,8 @@ import {
   gatewayRejection,
   statusBadgeStyle,
   shortModelName,
+  upstreamModelName,
+  requestModelQuery,
   userLabel,
   deriveLifecycle,
   getProtocolMeta,
@@ -158,12 +160,26 @@ function formatThroughput(item: LlmLogListItem) {
   return DASH;
 }
 
-function modelDetailsHref(item: Pick<LlmLogListItem, 'logicalModelId' | 'logicalModelPublicId' | 'model' | 'platformId'>, context: LogTaskContext = {}) {
-  const query = new URLSearchParams();
-  if (item.logicalModelId) query.set('logicalModelId', item.logicalModelId);
-  if (item.logicalModelPublicId || item.model) query.set('model', item.logicalModelPublicId || item.model);
-  if (item.platformId) query.set('platformId', item.platformId);
-  return withLogTaskContext('/models/view', query, context);
+function RequestModelCell({ item, context }: { item: LlmLogListItem; context: LogTaskContext }) {
+  const model = upstreamModelName(item);
+  if (!model) return <span title="未记录上游型号">{DASH}</span>;
+  const protocol = getProtocolMeta(item.protocol)?.label || item.protocol;
+  const transport = getTransportMeta(item.transport)?.label;
+  return (
+    <LogEntityHoverCard
+      href={withLogTaskContext('/models/view', requestModelQuery(model, item), { ...context, selectedLogId: item.id })}
+      label={model}
+      subtitle={['上游模型', protocol, transport].filter(Boolean).join(' · ')}
+      description="查看供应方、价格、路由和最近请求。"
+      actionLabel="查看模型"
+      icon={<ModelEntityIcon model={model} size="lg" />}
+    >
+      <span className="lg-log-entity" title={model}>
+        <ModelEntityIcon model={model} />
+        <span className="lg-truncate lg-log-model-name">{shortModelName(model)}</span>
+      </span>
+    </LogEntityHoverCard>
+  );
 }
 
 function isExchangeProvider(item: Pick<LlmLogListItem, 'platformName' | 'provider'>) {
@@ -1166,28 +1182,7 @@ export function LogsView() {
             {it.requestId || it.id || DASH}
           </span>
         );
-      case 'model': {
-        const proto = getProtocolMeta(it.protocol);
-        const tp = getTransportMeta(it.transport);
-        const modelName = it.logicalModelPublicId || it.model || DASH;
-        return (
-          <LogEntityHoverCard
-            href={modelDetailsHref(it, { ...listContext, selectedLogId: it.id })}
-            label={modelName}
-            subtitle={[it.logicalModelPublicId ? '逻辑模型' : '上游模型', proto?.label, tp?.label].filter(Boolean).join(' · ')}
-            description={it.logicalModelPublicId && it.model !== it.logicalModelPublicId
-              ? `本次请求解析到上游模型 ${it.model}。进入详情可查看 Provider、能力、价格、路由与最近请求。`
-              : '进入详情可查看 Provider、能力、价格、路由与最近请求。'}
-            actionLabel="查看模型"
-            icon={<ModelEntityIcon model={modelName} size="lg" />}
-          >
-            <span className="lg-log-entity" title={[`完整标识 ${modelName}`, it.logicalModelPublicId ? `实际上游 ${it.model}` : null, proto ? `协议 ${proto.label}` : null, tp ? `传输 ${tp.label}` : null].filter(Boolean).join('；')}>
-              <ModelEntityIcon model={modelName} />
-              <span className="lg-truncate lg-log-model-name">{shortModelName(modelName)}</span>
-            </span>
-          </LogEntityHoverCard>
-        );
-      }
+      case 'model': return <RequestModelCell item={it} context={listContext} />;
       case 'provider': {
         if (it.provider === 'gateway-auth') return <span title="gateway-auth">网关拦截</span>;
         const providerName = it.platformName || it.provider || DASH;
@@ -1343,22 +1338,7 @@ export function LogsView() {
           </span>
         );
       }
-      case 'model':
-        return (
-          <LogEntityHoverCard
-            href={modelDetailsHref(it, { ...listContext, selectedLogId: it.id })}
-            label={it.logicalModelPublicId || it.model || DASH}
-            subtitle={[it.logicalModelPublicId ? '逻辑模型' : '上游模型', it.protocol].filter(Boolean).join(' · ')}
-            description="进入详情可查看该模型的能力、Provider、路由和最近请求。"
-            actionLabel="查看模型"
-            icon={<ModelEntityIcon model={it.logicalModelPublicId || it.model} size="lg" />}
-          >
-            <span className="lg-log-entity" title={it.logicalModelPublicId ? `逻辑模型 ${it.logicalModelPublicId}；实际上游 ${it.model}` : it.model}>
-              <ModelEntityIcon model={it.logicalModelPublicId || it.model} />
-              <span className="lg-truncate lg-log-model-name">{shortModelName(it.logicalModelPublicId || it.model)}</span>
-            </span>
-          </LogEntityHoverCard>
-        );
+      case 'model': return <RequestModelCell item={it} context={listContext} />;
       case 'provider': {
         const providerName = it.platformName || it.provider || DASH;
         const exchangeProvider = isExchangeProvider(it);
@@ -1394,7 +1374,7 @@ export function LogsView() {
         return <span style={{ fontSize: 'var(--fs-body)', color: 'var(--log-text-muted)' }}>{DASH}</span>;
       case 'fallback':
         return it.isFallback === true ? (
-          <Chip label={formatModelFallback(it.isFallback)} color="#fbbf24" bg="rgba(251,191,36,0.16)" title={it.expectedModel ? `期望 ${it.expectedModel}` : undefined} />
+          <Chip label={formatModelFallback(it.isFallback)} color="#fbbf24" bg="rgba(251,191,36,0.16)" title="可在请求详情的「路由」中核对请求指定值" />
         ) : (
           <span style={{ fontSize: 'var(--fs-body)', color: 'var(--log-text-muted)' }}>{formatModelFallback(it.isFallback)}</span>
         );
@@ -1438,7 +1418,7 @@ export function LogsView() {
       case 'primaryModel':
         return it.primaryModel ? (
           <LogEntityHoverCard
-            href={withLogTaskContext('/models/view', new URLSearchParams({ model: it.primaryModel }), listContext)}
+            href={withLogTaskContext('/models/view', requestModelQuery(it.primaryModel), listContext)}
             label={it.primaryModel}
             subtitle="会话主要模型"
             description="进入详情可查看该模型的能力、Provider、路由和最近请求。"
