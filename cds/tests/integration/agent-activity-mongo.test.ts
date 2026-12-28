@@ -203,6 +203,12 @@ describe.skipIf(!uri)('读写记录存进真实 MongoDB', () => {
         unfreeze: { version: 1 }, notifyReviewersAt: '2026-01-01T00:00:00Z' } });
       expect(seen[1]).toEqual({ projectId, revision: 4 });
       expect(JSON.stringify(seen)).not.toContain('private');
+      const delta: typeof seen = [];
+      await design.readReviewsMany(new Map([[projectId, 66], ['other', 2], ['empty', 0]]), row => delta.push(row));
+      expect(delta.filter(r => r.projectId === projectId)).toEqual(seen.slice(-2));
+      expect(delta.filter(r => r.projectId === 'other')).toEqual([{ projectId: 'other', revision: 3 }]);
+      expect(delta).toHaveLength(3);
+      expect(JSON.stringify(delta)).not.toContain('private');
     } finally { await design.close(); }
   });
 
