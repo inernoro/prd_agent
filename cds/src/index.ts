@@ -151,7 +151,7 @@ import { hasYoungActiveLease } from './services/deploy-stuck-reconciler.js';
 import { AsyncStuckDeployReconciler, stuckDeploySaveHints } from './services/async-stuck-deploy-reconciler.js';
 import { createReleaseGitRunner } from './services/release-git-reader.js';
 import { shouldRetryInterruptedWebhookDispatch, isDeployDispatchRetryEnabled } from './services/deploy-dispatch-retry.js';
-import { ResourceUsageSampler, getObservedRunningContainerNames, forgetConfirmedStoppedContainers } from './services/resource-usage-sampler.js';
+import { ResourceUsageSampler, getLatestResourceUsage, getObservedRunningContainerNames, forgetConfirmedStoppedContainers } from './services/resource-usage-sampler.js';
 import { serviceRuntimeRefs, servingRuntime } from './services/service-runtime.js';
 import { stopServiceForCooling } from './services/scheduler-service-stop.js';
 import { deploymentPhaseBudget, deploymentPreviewMemoryCapacity, restoreDeploymentMemoryReservations } from './services/deployment-phase-budget.js';
@@ -4672,7 +4672,9 @@ janitorService.setRemoveFn(async id => {
       for (const branch of stateService.getAllBranches()) {
         if (!canInspectPreview(branch)) continue;
         for (const [profileId, svc] of Object.entries(branch.services)) {
-          if (branch.replicaSets?.[profileId] || svc.pendingRuntime || svc.profileId !== profileId) continue;
+          // A queued replacement can outlive the observation TTL. Keep checking
+          // the exact current ID and name. Only repairAfterInventory must wait.
+          if (branch.replicaSets?.[profileId] || svc.profileId !== profileId) continue;
           observeRuntime(svc, discovery.ok, discovery.containers.get(branch.id + '/' + profileId));
         }
       }
@@ -6711,6 +6713,7 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
   const selfCheckDeps: SelfCheckDeps = {
     now: () => Date.now(),
     ...(previewActivitySelfCheck ? { previewActivity: previewActivitySelfCheck } : {}),
+    ...(resourceUsageSampler ? { resourceSample: getLatestResourceUsage } : {}),
     deploymentRuns: () => stateService.getDeploymentRuns(),
     unresolvedWebhookDispatches: () => unresolvedWebhookDispatches(stateService.getAllBranches()),
     webhookDeliveries: (limit) => stateService.getGithubWebhookDeliveries(limit),
