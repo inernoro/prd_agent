@@ -13,6 +13,15 @@ export interface ApiIncidentObserver {
 const INTERVAL = 60_000;
 const LIMIT = 256;
 
+export function incidentCode(value: unknown) {
+  return ['backup_storage_unavailable', 'backup_storage_unwritable', 'backup_name_conflict'].find(item => item === value);
+}
+
+export function isIncidentRoute(method: string, route: unknown): route is string {
+  return /^(GET|HEAD|POST|DELETE|PUT|PATCH)$/.test(method) && typeof route === 'string'
+    && /^\/[a-zA-Z0-9_/:.{}()-]{1,200}$/.test(route);
+}
+
 // Correlate in memory only. Persist a route template and an opaque correlation
 // id, never URLs, error messages, query values, headers or request bodies.
 export function createApiIncidentRecorder(store?: ServerEventLogSink | null, now = Date.now, observer?: ApiIncidentObserver) {
@@ -22,13 +31,11 @@ export function createApiIncidentRecorder(store?: ServerEventLogSink | null, now
     try {
       if ((!store && !observer) || res.locals.cdsSuppressRequestDetails || res.locals.cdsSuppressRequestBodyLog) return;
       const status = res.statusCode;
-      const code = ['backup_storage_unavailable', 'backup_storage_unwritable', 'backup_name_conflict']
-        .find(item => item === res.locals.cdsIncidentCode);
+      const code = incidentCode(res.locals.cdsIncidentCode);
       const failure = status >= 500 || (status === 409 && !!code);
       if (!failure && (issues.size === 0 || status < 200 || status >= 300)) return;
       const method = req.method, route = req.route?.path;
-      if (!/^(GET|HEAD|POST|DELETE|PUT|PATCH)$/.test(method) || typeof route !== 'string'
-        || !/^\/[a-zA-Z0-9_/:.{}()-]{1,200}$/.test(route)) return;
+      if (!isIncidentRoute(method, route)) return;
       const t = now();
       const target = res.locals.cdsIncidentTarget;
       const key = createHash('sha256').update(JSON.stringify([method, route, target?.projectId, req.originalUrl])).digest('hex');

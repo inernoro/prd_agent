@@ -308,7 +308,7 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
       componentId: 'healing.collector', componentType: 'self', observedValue: failed ? 1 : 0,
       observedUnit: 'flag', status: failed ? 'fail' : 'pass',
       output: failed
-        ? `异常采集或诊断近期降级，待写入 ${healing.pending} 次，本次启动后丢弃 ${healing.dropped} 次，写入未确认 ${healing.unconfirmed} 次。请检查问题存储、缓冲区和诊断任务。`
+        ? `异常采集、历史读取或诊断近期降级，待写入 ${healing.pending} 次，本次启动后丢弃 ${healing.dropped} 次，写入未确认 ${healing.unconfirmed} 次。请检查运行记录、问题存储、缓冲区和诊断任务。`
         : '近期未发现采集或诊断故障',
       publicMessage: failed ? '异常记录可能不完整，请检查采集存储与诊断队列。' : '异常采集与诊断监控已恢复。',
     }, { name: 'CDS · 自愈采集与诊断', publicName: '异常采集与诊断', op: 'eq', value: 0,
