@@ -137,7 +137,7 @@
 .review-reader-tabs > button[aria-selected="true"] {
   color: var(--review-b-ink); background: var(--review-b-line); font-weight: 600;
 }
-.review-reader-tabs > button:focus-visible { outline: 2px solid var(--border-focus); }
+.review-reader-tabs > button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 /* 站内预览与分享页共用一行。标题让出空间，版本、气泡操作进入更多。 */
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar {
   position: relative;

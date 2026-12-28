@@ -207,8 +207,7 @@ export function StyleLibrary({ templates, categories, source, selected, onSelect
           const on = t.id === selected.id;
           return (
             <button key={t.id} type="button" role="radio" aria-checked={on} onClick={() => onSelect(t.id)} data-template={t.id}
-              className={cn('group flex flex-col overflow-hidden rounded-lg border bg-[var(--bg-input)] text-left transition-[border-color,box-shadow]',
-                on ? 'border-[color:var(--accent-primary)] shadow-[0_0_0_1px_var(--accent-primary)]' : 'border-token-subtle hover:border-[var(--border-default)]')}>
+              className="group surface-selectable flex flex-col overflow-hidden rounded-lg border border-token-subtle bg-[var(--bg-input)] text-left transition-colors hover:bg-[var(--bg-card-hover)]">
               <span className="relative block"><StyleFrame template={{ ...t, frame: undefined }} />
                 {on && <span className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[color:var(--accent-primary)] text-[color:var(--accent-on-primary)]"><Check size={12} strokeWidth={3} aria-hidden /></span>}
               </span>

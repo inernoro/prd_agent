@@ -83,7 +83,7 @@ function TagColorSwatchPicker({
               height: 16,
               background: spec.dot,
               border: selected ? '2px solid #fff' : '2px solid transparent',
-              boxShadow: selected ? `0 0 0 1.5px ${spec.dot}` : 'none',
+              boxShadow: selected ? `inset 0 0 0 1.5px ${spec.dot}` : 'none',
             }}
           />
         );
@@ -166,7 +166,7 @@ function TagRowChips({ tags, onToggleTag, activeTags, max = 2 }: { tags: string[
             style={{
               height: 15, lineHeight: '15px', background: c.bg, color: c.text,
               border: `1px solid ${active ? c.text : c.border}`,
-              boxShadow: active ? `0 0 0 1px ${c.border}` : 'none',
+              boxShadow: active ? `inset 0 0 0 1px ${c.border}` : 'none',
             }}
             title={onToggleTag ? `#${t} · 点击${active ? '取消筛选' : '按此标签筛选'}` : `#${t}`}
           >

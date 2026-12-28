@@ -1258,7 +1258,7 @@ function AdminView() {
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={uploading}
-                  className="inline-flex items-center gap-1.5 text-xs text-semantic-info hover-text-primary border hover:border-sky-500/50 disabled:opacity-50 px-2.5 py-1 rounded-md transition-colors"
+                  className="inline-flex items-center gap-1.5 text-xs text-semantic-info hover-bg-soft hover-text-primary border border-token-subtle disabled:opacity-50 px-2.5 py-1 rounded-md transition-colors"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   {uploading ? '读取中…' : '上传 .md 文件'}

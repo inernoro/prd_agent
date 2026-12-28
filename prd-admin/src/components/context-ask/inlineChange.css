@@ -60,7 +60,7 @@
   border-radius: var(--radius-item);
   background: var(--semantic-success-soft);
   outline: 2px solid var(--semantic-success-text);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 @media (prefers-reduced-motion: no-preference) {
   /* 只移动标记，保持每一帧的文字对比度和两端的行高。 */

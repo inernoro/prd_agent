@@ -412,7 +412,7 @@ export function KnowledgeDetailPage() {
                           key={optionKind}
                           onClick={() => void handleCreativePublish(optionKind)}
                           disabled={publishingKind != null || loading}
-                          className="group inline-flex min-w-[112px] items-center gap-2 rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-left hover:border-cyan-400/35 hover:bg-cyan-400/10 disabled:cursor-not-allowed disabled:opacity-55"
+                          className="group inline-flex min-w-[112px] items-center gap-2 rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-left hover-bg-soft disabled:cursor-not-allowed disabled:opacity-55"
                         >
                           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-cyan-400/10 text-[color:var(--accent-fg-blue)]">
                             {active ? <MapSpinner size={14} /> : <Icon size={14} />}
@@ -705,7 +705,7 @@ function FolderRow({ folder, count, highlight, onRename, ...drag }: {
     <div
       {...drag}
       onDoubleClick={() => { setVal(folder.title); setEditing(true); }}
-      className={`flex items-center gap-2 px-2 py-1.5 rounded-md text-sm cursor-grab active:cursor-grabbing select-none ${highlight ? 'bg-cyan-500/15 text-cyan-200 ring-1 ring-cyan-500/40' : 'text-token-primary hover-bg-soft'}`}
+      className={`flex items-center gap-2 px-2 py-1.5 rounded-md text-sm cursor-grab active:cursor-grabbing select-none ${highlight ? 'bg-cyan-500/15 text-cyan-200 ring-1 ring-inset ring-cyan-500/40' : 'text-token-primary hover-bg-soft'}`}
       title={`${folder.title}（双击改名，可拖动排序）`}
     >
       <FolderOpen size={15} className="shrink-0 text-amber-300/80" />
@@ -751,7 +751,7 @@ function NavItem({ entry, active, highlight, onOpen, onRename, ...drag }: {
       onClick={() => onOpen(entry.id)}
       onDoubleClick={() => { setVal(entry.title); setEditing(true); }}
       className={`w-full text-left flex items-center gap-2 px-2 py-1.5 rounded-md text-sm truncate select-none ${
-        highlight ? 'bg-cyan-500/15 text-cyan-200 ring-1 ring-cyan-500/40'
+        highlight ? 'bg-cyan-500/15 text-cyan-200 ring-1 ring-inset ring-cyan-500/40'
         : active ? 'bg-cyan-500/15 text-cyan-100' : 'text-token-secondary hover-bg-soft'
       }`}
       title={`${entry.title}（双击改名，可拖动排序/移入文件夹）`}

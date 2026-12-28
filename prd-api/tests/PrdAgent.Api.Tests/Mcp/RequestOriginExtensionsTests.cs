@@ -126,6 +126,15 @@ public class RequestOriginExtensionsTests
     }
 
     [Fact]
+    public void 缺少ForwardedProto时识别CFVisitor和ForwardedSsl的Https()
+    {
+        Request("http", "map.example.com", ("CF-Visitor", "{\"scheme\":\"https\"}"))
+            .ResolveExternalBaseUrl().ShouldBe("https://map.example.com");
+        Request("http", "map.example.com", ("X-Forwarded-Ssl", "on"))
+            .ResolveExternalBaseUrl().ShouldBe("https://map.example.com");
+    }
+
+    [Fact]
     public void CDS_预览里_Host_是回环_必须用平台声明的公网入口()
     {
         // 2026-09-04 真人验收当场抓到的 P1：接入台给出的连接地址是 https://127.0.0.1:48798/api/mcp。

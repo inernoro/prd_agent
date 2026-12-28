@@ -29,6 +29,6 @@ it('横着滑的行只有一种，两头有渐隐、有留位', () => {
 
 it('聚焦的外圈只有一处写法，占满一行的画在里侧', () => {
   const rings = rules.filter((r) => /:focus-visible/.test(r.selector) && /outline:\s*\d/.test(r.body) && !/outline:\s*0/.test(r.body));
-  expect(rings.map((r) => r.body.trim())).toEqual(['outline: 2px solid var(--emw-core); outline-offset: 2px;']);
+  expect(rings.map((r) => r.body.trim())).toEqual(['outline: 2px solid var(--emw-core); outline-offset: -2px;']);
   expect(rules.find((r) => r.selector.includes('.emw-pick,') && r.selector.endsWith(':focus-visible'))!.body).toContain('outline-offset: -2px');
 });

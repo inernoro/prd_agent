@@ -33,7 +33,7 @@ export function Switch({
       disabled={disabled}
       className={cn(
         'relative h-7 w-12 rounded-full transition-colors disabled:opacity-60',
-        'focus-visible:ring-2 focus-visible:ring-white/20',
+        'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20',
         className
       )}
       style={{

@@ -4723,7 +4723,7 @@ export function DocumentStorePage() {
                   <button
                     key={s.key}
                     type="button"
-                    className="surface-inset rounded-lg p-4 flex flex-col items-center text-center transition-colors hover:bg-[var(--bg-card-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                    className="surface-inset rounded-lg p-4 flex flex-col items-center text-center transition-colors hover:bg-[var(--bg-card-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)]"
                     onClick={() => {
                       if (s.key === 'emergence') {
                         navigate('/emergence');

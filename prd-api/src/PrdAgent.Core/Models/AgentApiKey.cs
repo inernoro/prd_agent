@@ -86,6 +86,25 @@ public class AgentApiKey
     public DateTime? RevokedAt { get; set; }
 
     /// <summary>
+    /// 防破坏保护：开启后拦截所有删除、撤销分享、公开可见性变更与不可逆发布/回滚动作（含开放层删除端点）。
+    /// 存量文档缺省为 false，保证既有流水线与脚本不被静默打断；接入台默认开启保护。
+    /// </summary>
+    public bool BlockDestructive { get; set; }
+
+    /// <summary>
+    /// 仅只读模式：开启后服务端强制仅放行 GET/HEAD/OPTIONS 查询请求，
+    /// 隐藏并拦截一切新建、修改、收藏、生图、配音、分享变更与删除动作。
+    /// </summary>
+    public bool ReadOnly { get; set; }
+
+    /// <summary>
+    /// 一次性配对等待截止时间；配对成功或首次调用后清空。
+    /// 超过该时间仍未配对且从未使用过时，条目自动彻底销毁，避免在列表中堆积废弃凭证。
+    /// </summary>
+    [BsonIgnoreIfNull]
+    public DateTime? PendingPairExpiresAt { get; set; }
+
+    /// <summary>
     /// 宽限期天数（过期后继续放行的天数）。
     /// 默认 7 天 —— 在此期间请求正常响应，但响应头 `X-AgentApiKey-Expiring` 会提示续期。
     /// </summary>
@@ -93,6 +112,14 @@ public class AgentApiKey
 
     public bool HasExpiredAt(DateTime nowUtc) =>
         ExpiresAt is { } expiry && expiry.AddDays(Math.Max(0, GracePeriodDays)) < nowUtc;
+
+    public bool IsPendingPairExpiredAt(DateTime nowUtc) =>
+        IsActive
+        && !RevokedAt.HasValue
+        && PendingPairExpiresAt is { } pairExpiry
+        && pairExpiry < nowUtc
+        && LastUsedAt == null
+        && TotalRequests == 0;
 
     /// <summary>
     /// 这把钥匙此刻还打不打得开门 —— 「能用」的唯一判据。
@@ -106,6 +133,7 @@ public class AgentApiKey
     {
         inGrace = false;
         if (!key.IsActive || key.RevokedAt.HasValue) return false;
+        if (key.IsPendingPairExpiredAt(nowUtc)) return false;
         if (!key.ExpiresAt.HasValue) return true;
         if (key.ExpiresAt.Value >= nowUtc) return true;
         if (key.HasExpiredAt(nowUtc)) return false;

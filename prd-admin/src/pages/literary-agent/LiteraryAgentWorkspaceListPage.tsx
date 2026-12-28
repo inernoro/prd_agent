@@ -636,7 +636,7 @@ export default function LiteraryAgentWorkspaceListPage() {
             <div
               className={cn(
                 'flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer select-none mb-3 transition-colors',
-                isDragOver ? 'bg-token-nested ring-1 ring-white/20' : 'hover-bg-soft',
+                isDragOver ? 'bg-token-nested ring-1 ring-inset ring-white/20' : 'hover-bg-soft',
               )}
               onClick={() => folderName && toggleFolder(folderName)}
               onContextMenu={(e) => folderName && handleFolderContextMenu(e, folderName)}

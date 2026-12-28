@@ -42,7 +42,7 @@
 .tool-tile-body { display: flex; align-items: flex-start; gap: 4px; padding: 10px 2px 0; }
 .tool-tile-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 0; font-size: 15px; font-weight: 600; line-height: 22px; }
 .tool-tile-name { min-width: 0; overflow: hidden; color: var(--text-primary); font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: inherit; }
-.tool-tile-name:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; border-radius: var(--radius-tag); }
+.tool-tile-name:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; border-radius: var(--radius-tag); }
 .tool-tile-mark { flex-shrink: 0; color: var(--text-muted); font-size: 12px; font-weight: 400; }
 .tool-tile-mark[data-kind='new'] { color: var(--accent-fg-blue); font-weight: 500; }
 .tool-tile-desc { margin: 1px 0 0; overflow: hidden; color: var(--text-muted); font-size: 13px; line-height: 19px; text-overflow: ellipsis; white-space: nowrap; }

@@ -16,7 +16,7 @@
 .visual-model-settings .map-btn { height: 36px; padding: 0 16px; font-size: 13px; font-weight: 500; }
 .visual-model-settings .map-btn-primary { background: var(--accent-gold); color: var(--accent-on-gold); }
 .visual-model-settings .map-btn-primary:hover:not(:disabled) { background: var(--accent-gold-2); }
-.visual-model-settings button:focus-visible, .visual-model-settings input:focus-visible, .visual-model-settings textarea:focus-visible { outline: 2px solid var(--accent-gold); outline-offset: 3px; }
+.visual-model-settings button:focus-visible, .visual-model-settings input:focus-visible, .visual-model-settings textarea:focus-visible { outline: 2px solid var(--accent-gold); outline-offset: -2px; }
 .vms-notice { flex-shrink: 0; margin: 0; padding: 12px; border-radius: var(--vms-radius); background: var(--vms-selected); color: var(--text-secondary); font-size: 12px; line-height: 18px; }
 .vms-alert { flex-shrink: 0; display: flex; flex-direction: column; gap: 4px; padding: 12px; border: 1px solid var(--semantic-warning-border); border-radius: var(--vms-radius); background: var(--semantic-warning-soft); color: var(--semantic-warning-text); font-size: 12px; line-height: 18px; }
 .vms-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 600fr) minmax(0, 444fr); gap: 20px; }

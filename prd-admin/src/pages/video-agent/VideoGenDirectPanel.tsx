@@ -311,7 +311,7 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
             placeholder="例：一只金毛犬在落日的海滩上奔跑追逐海浪，电影级光影，慢动作镜头……"
             rows={3}
             disabled={isActive || isSubmitting}
-            className="w-full resize-none rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-500/40"
+            className="w-full resize-none rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[var(--border-strong)]"
             style={{
               background: 'var(--bg-base)',
               border: '1px solid var(--border-default)',
@@ -328,7 +328,7 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
                 disabled={isActive || isSubmitting}
                 className={cn(
                   'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors',
-                  model === AUTO_MODEL && 'ring-1'
+                  model === AUTO_MODEL && 'ring-1 ring-inset ring-[var(--accent-primary)]'
                 )}
                 style={{
                   background: model === AUTO_MODEL ? 'rgba(236,72,153,0.14)' : 'var(--bg-base)',
@@ -351,7 +351,7 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
                     disabled={isActive || isSubmitting}
                     className={cn(
                       'flex flex-col items-start gap-0.5 px-3 py-1.5 rounded-lg text-left transition-colors min-w-[120px]',
-                      active && 'ring-1'
+                      active && 'ring-1 ring-inset ring-[var(--accent-primary)]'
                     )}
                     style={{
                       background: active ? 'rgba(236,72,153,0.14)' : 'var(--bg-base)',
