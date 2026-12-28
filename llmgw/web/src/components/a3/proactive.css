@@ -1,0 +1,604 @@
+/* 主动治理（对齐 BRD-03BDE2 第 6 张纸 / DSN-A774A3D5 V2）共享样式。
+ * 严格复用 theme.css 与 a3.css 语义令牌：零硬编码色值、零阶梯外字号、零暗色遮罩挡表。 */
+
+.pg-wrap {
+  padding: 20px 32px 36px;
+}
+
+.pg-failover-section {
+  --a3-t2: color-mix(in srgb, var(--text-secondary) 82%, var(--bg-surface));
+  --a3-t3: color-mix(in srgb, var(--text-secondary) 56%, var(--bg-surface));
+  --a3-line: var(--border-subtle);
+  --a3-line-soft: color-mix(in srgb, var(--border-subtle) 60%, var(--bg-surface));
+  --a3-hover: color-mix(in srgb, var(--text-primary) 4%, transparent);
+  --a3-press: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  --a3-sel: color-mix(in srgb, var(--accent) 9%, transparent);
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: var(--space-6);
+}
+
+/* ---------- 纯平左右分栏（桌面 >= 960px 并排，零暗色遮罩；窄屏自动纵向堆叠） ---------- */
+.pg-split {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  gap: 0;
+}
+
+.pg-split-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.pg-split.has-pane .pg-split-main {
+  padding-right: 20px;
+}
+
+.pg-pane {
+  width: 440px;
+  flex: 0 0 440px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-left: 1px solid var(--border-subtle);
+}
+
+.pg-pane-head {
+  padding: 16px 24px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 60%, var(--bg-surface));
+}
+
+.pg-pane-row1 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pg-pane-head h2 {
+  margin: 0;
+  font-size: var(--fs-metric);
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pg-pane-head-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pg-pane-close {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.pg-pane-close:hover {
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  color: var(--text-primary);
+}
+
+.pg-pane-close:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pg-pane-body {
+  flex: 1;
+  padding: 0 24px 20px;
+  overflow-y: auto;
+}
+
+.pg-table-gov {
+  min-width: 520px;
+}
+
+.pg-table-price {
+  min-width: 560px;
+}
+
+.pg-table-bleed {
+  margin: 0 -32px;
+}
+
+/* ---------- 请求记录桌面纯平右栏（零暗色遮罩、左表完整可点） ---------- */
+.pg-logs-shell {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  gap: 0;
+}
+
+.pg-logs-shell > .lg-logs-view {
+  flex: 1;
+  min-width: 0;
+  padding-right: 16px;
+}
+
+.pg-logs-pane {
+  width: 440px;
+  flex: 0 0 440px;
+  min-width: 0;
+  min-height: 0;
+  margin: -22px -24px -22px 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-left: 1px solid var(--border-subtle);
+}
+
+/* ---------- 手机提醒 2 列布局 + 紫胶囊开关 + 手机实时预览 ---------- */
+.pg-alerts-root {
+  --a3-t2: color-mix(in srgb, var(--text-secondary) 82%, var(--bg-surface));
+  --a3-t3: color-mix(in srgb, var(--text-secondary) 56%, var(--bg-surface));
+  --a3-line: var(--border-subtle);
+  --a3-line-soft: color-mix(in srgb, var(--border-subtle) 60%, var(--bg-surface));
+  --a3-hover: color-mix(in srgb, var(--text-primary) 4%, transparent);
+  --a3-press: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  --a3-sel: color-mix(in srgb, var(--accent) 9%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.pg-alerts-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 28px 40px;
+  align-items: start;
+}
+
+.pg-alerts-left {
+  min-width: 0;
+  max-width: 44em;
+}
+
+.pg-alerts-right {
+  min-width: 0;
+}
+
+.pg-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 30px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.pg-col-head h2 {
+  margin: 0;
+  font-size: var(--fs-heading);
+  font-weight: 600;
+}
+
+.pg-col-head-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pg-switch-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--a3-line-soft);
+}
+
+.pg-switch-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 15px 6px 15px 0;
+  border-bottom: 1px solid var(--a3-line-soft);
+}
+
+.pg-switch-row.is-compact {
+  padding: 10px 0;
+  align-items: center;
+}
+
+.pg-switch-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.pg-switch-title {
+  display: block;
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+.pg-switch-desc {
+  display: block;
+  margin-top: 3px;
+  font-size: var(--fs-secondary);
+  color: var(--a3-t2);
+  line-height: 1.5;
+}
+
+/* 紫胶囊开关（38x22，替代裸浏览器勾选框） */
+.pg-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: 38px;
+  height: 22px;
+  margin-top: 2px;
+  padding: 3px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--border-strong);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.pg-switch[aria-checked='true'] {
+  background: var(--accent-fill);
+}
+
+.pg-switch::after {
+  content: '';
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent-contrast);
+  transform: translateX(0);
+  transition: transform 0.15s ease;
+}
+
+.pg-switch[aria-checked='true']::after {
+  transform: translateX(16px);
+}
+
+.pg-switch:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--accent);
+}
+
+.pg-switch.is-sm {
+  width: 32px;
+  height: 18px;
+  margin-top: 0;
+  padding: 2px;
+}
+
+.pg-switch.is-sm::after {
+  width: 14px;
+  height: 14px;
+}
+
+.pg-switch.is-sm[aria-checked='true']::after {
+  transform: translateX(14px);
+}
+
+/* 接收设备脱敏行与行内编辑 */
+.pg-devices-section {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pg-devices-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pg-devices-title {
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pg-device-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--a3-line-soft);
+  font-size: var(--fs-secondary);
+  flex-wrap: wrap;
+}
+
+.pg-device-name-input {
+  width: 152px;
+  min-width: 0;
+  flex: 0 1 152px;
+}
+
+.pg-device-key-input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.pg-device-fp {
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  color: var(--a3-t3);
+  white-space: nowrap;
+}
+
+/* 右侧「手机上收到的样子」纯平实时预览槽 */
+.pg-phone-card {
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: var(--bg-page);
+  border: 1px solid var(--a3-line-soft);
+}
+
+.pg-phone-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-caption);
+  color: var(--a3-t3);
+  margin-bottom: 6px;
+}
+
+.pg-phone-title {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.pg-phone-body {
+  margin-top: 6px;
+  font-size: var(--fs-secondary);
+  color: var(--a3-t2);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.pg-phone-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+/* 静默渐进披露折叠区（零浏览器默认三角，使用 lucide ChevronRight 旋转指示） */
+.pg-details {
+  margin-top: 14px;
+}
+
+.pg-details > summary {
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-secondary);
+  color: var(--a3-t2);
+  padding: 6px 0;
+  user-select: none;
+}
+
+.pg-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.pg-details > summary:hover {
+  color: var(--text-primary);
+}
+
+.pg-details-chev {
+  flex-shrink: 0;
+  color: var(--a3-t3);
+  transition: transform 0.15s ease;
+}
+
+.pg-details[open] > summary .pg-details-chev {
+  transform: rotate(90deg);
+}
+
+.pg-details-body {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--bg-page);
+  border: 1px solid var(--a3-line-soft);
+}
+
+.pg-delivery-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--a3-line-soft);
+  font-size: var(--fs-secondary);
+}
+
+.pg-delivery-row:last-child {
+  border-bottom: 0;
+}
+
+/* ---------- 补齐单价覆盖率摘要与紧致表内价格盒 ---------- */
+.pg-coverage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 10px;
+  font-size: var(--fs-secondary);
+  color: var(--a3-t2);
+  flex-wrap: wrap;
+}
+
+.pg-coverage-head b {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pg-price-inputs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pg-price-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: var(--fs-secondary);
+}
+
+.pg-price-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.pg-price-box input {
+  width: 58px;
+  border: 0;
+  outline: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 外观主题纯平单选列表 ---------- */
+.pg-theme-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 760px;
+}
+
+.pg-theme-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-page);
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.pg-theme-option:hover {
+  border-color: var(--border-strong);
+}
+
+.pg-theme-option.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.pg-theme-option input {
+  accent-color: var(--accent);
+  margin-top: 3px;
+}
+
+.pg-theme-option span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pg-theme-option strong {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pg-theme-option small {
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+}
+
+@media (max-width: 959px) {
+  .pg-split {
+    flex-direction: column;
+  }
+
+  .pg-split.has-pane .pg-split-main {
+    padding-right: 0;
+  }
+
+  .pg-pane {
+    width: 100%;
+    flex: none;
+    border-left: 0;
+    border-top: 1px solid var(--border-subtle);
+    margin-top: 16px;
+  }
+
+  .pg-alerts-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+
+  .pg-theme-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .pg-wrap {
+    padding: 16px 16px 28px;
+  }
+
+  .pg-table-bleed {
+    margin: 0 -16px;
+  }
+
+  .pg-pane-head {
+    padding: 14px 16px 12px;
+  }
+
+  .pg-pane-body {
+    padding: 0 16px 20px;
+  }
+
+  .pg-device-name-input {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .pg-device-key-input {
+    flex: 1 1 100%;
+  }
+}

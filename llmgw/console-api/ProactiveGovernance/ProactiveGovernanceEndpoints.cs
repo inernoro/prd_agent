@@ -570,7 +570,7 @@ public static class ProactiveGovernanceEndpoints
             Skipped = barkRes.NotConfigured,
             ElapsedMs = barkRes.ElapsedMs,
             ResultText = barkRes.Ok ? "已送达" : barkRes.NotConfigured ? "未开启" : "未送达",
-            FixTo = barkRes.Ok ? null : "/gateway-settings#bark-alerts",
+            FixTo = barkRes.Ok ? null : "/settings",
         });
 
         var now = DateTime.UtcNow;

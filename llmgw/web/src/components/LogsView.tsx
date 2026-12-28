@@ -15,6 +15,7 @@ import { LogEntityHoverCard } from './LogEntityHoverCard';
 import { LogTableSettings } from './LogTableSettings';
 import { ConsumptionAlertsPanel } from './ConsumptionAlertsPanel';
 import './LogsView.css';
+import './a3/proactive.css';
 import {
   mergeTopLogRows,
   readCachedLogsMeta,
@@ -622,15 +623,26 @@ export function LogsView() {
   const [settingsTab, setSettingsTab] = useState<'columns' | 'density'>('columns');
   const [showExampleGuide, setShowExampleGuide] = useState(false);
   const [isNarrowViewport, setIsNarrowViewport] = useState(() => (
-    typeof window !== 'undefined' && window.matchMedia('(max-width: 680px)').matches
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 680px)').matches
+  ));
+  const [isDesktopSplit, setIsDesktopSplit] = useState(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 960px)').matches
   ));
 
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const media = window.matchMedia('(max-width: 680px)');
+    const splitMedia = window.matchMedia('(min-width: 960px)');
     const update = () => setIsNarrowViewport(media.matches);
+    const updateSplit = () => setIsDesktopSplit(splitMedia.matches);
     update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
+    updateSplit();
+    media.addEventListener?.('change', update);
+    splitMedia.addEventListener?.('change', updateSplit);
+    return () => {
+      media.removeEventListener?.('change', update);
+      splitMedia.removeEventListener?.('change', updateSplit);
+    };
   }, []);
 
   useEffect(() => {
@@ -1519,8 +1531,25 @@ export function LogsView() {
     { label: 'Token', value: fmtCompact(summary?.totalTokens) },
   ].filter((fact) => fact.value !== DASH);
 
-  return (
-    <div className="lg-logs-view" style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
+  const detailDrawer = selectedLogId ? (
+    <GenerationDetailsDrawer
+      logId={selectedLogId}
+      presentation={isDesktopSplit ? 'split' : 'drawer'}
+      navigationContext={{ ...listContext, selectedLogId }}
+      onClose={closeLogDetail}
+      onPrevious={(() => {
+        const index = navigation.indexOf(selectedLogId);
+        return index > 0 ? () => openLogDetail(navigation[index - 1]) : undefined;
+      })()}
+      onNext={(() => {
+        const index = navigation.indexOf(selectedLogId);
+        return index >= 0 && index < navigation.length - 1 ? () => openLogDetail(navigation[index + 1]) : undefined;
+      })()}
+    />
+  ) : null;
+
+  const mainLogsView = (
+    <div className="lg-logs-view" data-a3="logs-page" data-ready="true" style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
       <header className="lg-logs-heading">
         <div className="lg-logs-title-line">
           <h1>请求记录</h1>
@@ -1834,22 +1863,18 @@ export function LogsView() {
 
       {showExampleGuide ? <div className="lg-example-guide" role="dialog" aria-modal="true" aria-label="请求记录示例说明"><button className="lg-example-backdrop" type="button" aria-label="关闭示例说明" onClick={() => setShowExampleGuide(false)} /><Card><div className="lg-section-heading"><div><div className="lg-card-kicker">示例说明</div><h2>一条请求记录能回答什么</h2></div><button className="lg-secondary-action" type="button" onClick={() => setShowExampleGuide(false)}>关闭</button></div><div className="lg-example-fields"><div><strong>请求 ID</strong><span>用于从客户端错误定位到这一条调用。</span></div><div><strong>应用与模型</strong><span>说明谁发起请求，以及平台最终选择了哪个模型。</span></div><div><strong>状态与耗时</strong><span>判断调用是否成功、失败发生在哪里、响应用了多久。</span></div><div><strong>Token 与金额口径</strong><span>明确区分实际、估算、未计价和无用量，未知不显示为 0。</span></div></div><p>这只是字段说明，不会在当前租户中写入或伪造示例数据。</p></Card></div> : null}
 
-      {selectedLogId ? (
-        <GenerationDetailsDrawer
-          logId={selectedLogId}
-          navigationContext={{ ...listContext, selectedLogId }}
-          onClose={closeLogDetail}
-          onPrevious={(() => {
-            const index = navigation.indexOf(selectedLogId);
-            return index > 0 ? () => openLogDetail(navigation[index - 1]) : undefined;
-          })()}
-          onNext={(() => {
-            const index = navigation.indexOf(selectedLogId);
-            return index >= 0 && index < navigation.length - 1 ? () => openLogDetail(navigation[index + 1]) : undefined;
-          })()}
-        />
-      ) : null}
-
+      {!isDesktopSplit ? detailDrawer : null}
     </div>
   );
+
+  if (isDesktopSplit && detailDrawer) {
+    return (
+      <div className="pg-logs-shell">
+        {mainLogsView}
+        {detailDrawer}
+      </div>
+    );
+  }
+
+  return mainLogsView;
 }

@@ -509,7 +509,7 @@ export function OverviewPage() {
           <div className="a3-blk-h">
             <h2>费用可信度</h2>
             {trust.unpriced > 0 ? (
-              <Link className="a3-link is-accent" to="/usage#unpriced-fill">
+              <Link className="a3-link is-accent" to="/settings?tab=pricing">
                 一键补齐单价<ArrowRight className="a3-ic-sm" />
               </Link>
             ) : null}

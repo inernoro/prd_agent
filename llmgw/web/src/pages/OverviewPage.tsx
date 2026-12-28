@@ -95,14 +95,14 @@ export function GovernancePage() {
   const mapOnlyTotal = configAuthority!.mapOnlyPlatforms + configAuthority!.mapOnlyModels + configAuthority!.mapOnlyExchanges;
   return (
     <PageShell>
-      <PageHeader title="系统运维" subtitle="查看配置、密钥和协议请求状态。" actions={<Button variant="ghost" disabled={refreshing || busyAction !== null} onClick={() => setRefresh(value => value + 1)}>{refreshing ? '正在读取…' : '刷新状态'}</Button>} />
+      <PageHeader title="防中断检查" subtitle="检查备用方案、配置、密钥和协议请求状态。" actions={<Button variant="ghost" disabled={refreshing || busyAction !== null} onClick={() => setRefresh(value => value + 1)}>{refreshing ? '正在读取…' : '刷新状态'}</Button>} />
 
       <PageBody>
         {/* 部分接口失败：明示故障，避免「计数为 0」被误读为网关健康 */}
         {error ? <InlineAlert tone="error">部分接口加载失败，计数可能不完整：{error}</InlineAlert> : null}
         {actionMessage ? <InlineAlert tone="info">{actionMessage}</InlineAlert> : null}
 
-        <FailoverReadinessPanel />
+        <FailoverReadinessPanel embedded />
 
         <ProtocolCoveragePanel coverage={protocolCoverage!} unavailable={unavailable.has('protocols')} />
 
