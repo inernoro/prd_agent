@@ -154,7 +154,9 @@ function project(size: number) {
   return { tex, cx, pix, points, longitude, X, Y, Z, side, top, row, latitudeCos, count };
 }
 
-let sphere: ReturnType<typeof project>;
+// 只保留开关和特写各一份投影。镜头移回按钮时不重新建表，也不会随窗口尺寸累积。
+let small: ReturnType<typeof project>;
+let large: ReturnType<typeof project>;
 
 export function paintMoon(
   diameter: number,
@@ -164,8 +166,13 @@ export function paintMoon(
   cover: number,
   warm: number,
 ) {
-  const size = Math.max(64, Math.min(160, Math.ceil(diameter / 8) * 8));
-  if (sphere?.tex.width !== size) sphere = project(size);
+  const size = Math.max(64, Math.min(288, Math.ceil(diameter / 8) * 8));
+  let sphere = size <= 160 ? small : large;
+  if (sphere?.tex.width !== size) {
+    sphere = project(size);
+    if (size <= 160) small = sphere;
+    else large = sphere;
+  }
   if (!sphere || !terrain) return;
   const { tex, cx, pix, points, longitude, X, Y, Z, side, top, row, latitudeCos, count } = sphere;
   const { w, mask, diffuse, slopeX, slopeY } = terrain;
@@ -202,14 +209,14 @@ export function paintMoon(
     const incidence = clamp((cosine + 0.16) * 2.14) * front;
     const warmLight = light * (54 * reflected + 152 * incidence + 44 * Math.max(0, cosine)) * albedo;
     const frost = dayTint * base;
-    const darkSide = warm * (5.2 + albedo * (3 + 12 * sky)) + (1 - warm) * (4 + 7 * sky) * albedo;
+    const darkSide = warm * (2 + albedo * (7 + 24 * sky)) + (1 - warm) * (4 + 7 * sky) * albedo;
     const duskLight = albedo * (1 - cover) * 3.7 * rim;
     const silhouette = (z < 0.42 ? (1 - z * 2.38) ** 3 : 0) * cover * 19;
     const v = points[k],
       lum = base * ambient + darkSide * night + duskLight + silhouette;
     pixels[v] = lum + warmLight * 1.1 - frost * 0.045;
     pixels[v + 1] = lum * 1.002 + warmLight * 0.824 + night * 2.4 + frost * 0.016;
-    pixels[v + 2] = lum * 1.011 + warmLight * 0.508 + night * 7.6 + frost * 0.125;
+    pixels[v + 2] = lum * 1.011 + warmLight * 0.508 + night * 10.5 + frost * 0.125;
   }
   cx.putImageData(pix, 0, 0);
   return tex;

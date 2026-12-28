@@ -15,7 +15,7 @@ export type ThemeTransitionOrigin = {
   clientX?: number;
   clientY?: number;
   currentTarget?: EventTarget | null;
-  /** 只延后扩散画面，偏好仍在快照回调中同步提交。 */
+  /** 日食特写覆盖视口所需的时间，偏好仍在快照回调中同步提交。 */
   revealDelay?: number;
 };
 
@@ -112,12 +112,13 @@ export function transitionThemeMode({ mode, pathname, origin, commit }: ThemeMod
       .then(() => {
         if (activeTransition !== transition) return;
         root.classList.remove('theme-transition-snapshotting');
+        // 开关特写已铺满视口时直接交接页面，避免再叠一层全屏裁剪动画。
         reveal = root.animate(
-          {
+          origin?.revealDelay ? { opacity: [0, 1] } : {
             clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`],
           },
           {
-            duration: 520,
+            duration: origin?.revealDelay ? 50 : 520,
             ...(origin?.revealDelay ? { delay: origin.revealDelay, fill: 'backwards' as const } : {}),
             easing: 'cubic-bezier(.16, 1, .3, 1)',
             pseudoElement: '::view-transition-new(root)',

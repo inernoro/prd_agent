@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ENTRY_SKINS, useEntrySkinStore } from '@/stores/entrySkinStore';
 /**
@@ -8,7 +9,7 @@ import { ENTRY_SKINS, useEntrySkinStore } from '@/stores/entrySkinStore';
  */
 
 import { useThemeStore } from '@/stores/themeStore';
-import { DaylightSwitch } from '@/components/ui/DaylightSwitch';
+import { DaylightSwitch, type DaylightSwitchHandle } from '@/components/ui/DaylightSwitch';
 import { useMobileThemeStore, useResolvedThemeMode } from '@/stores/mobileThemeStore';
 import { transitionThemeMode } from '@/lib/themeTransition';
 import { THEME_MODE_OPTIONS } from '@/lib/themeModeRegistry';
@@ -22,6 +23,7 @@ export function ThemeSkinEditor() {
   const { config, setConfig, saving } = useThemeStore(useShallow((s) => ({ config: s.config, setConfig: s.setConfig, saving: s.saving })));
   const skin = useEntrySkinStore(s => s.skin);
   const setSkin = useEntrySkinStore(s => s.setSkin);
+  const daylight = useRef<DaylightSwitchHandle>(null);
   const dark = useResolvedThemeMode() === 'dark';
   const appearance = useMobileThemeStore((s) => s.mode);
   const setAppearance = useMobileThemeStore((s) => s.setMode);
@@ -64,17 +66,15 @@ export function ThemeSkinEditor() {
           title="外观"
           description="白天、黑夜，或跟随系统，全站生效"
         >
-          <div className="flex flex-wrap items-center gap-x-9 gap-y-5 px-1 py-2 max-md:justify-center">
-            <DaylightSwitch dark={dark} onSelectMode={(mode, origin) =>
+          <div data-daylight-controls className="flex flex-wrap items-center gap-x-9 gap-y-5 px-1 py-2 max-md:justify-center">
+            <DaylightSwitch ref={daylight} dark={dark} onSelectMode={(mode, origin) =>
               transitionThemeMode({ mode, pathname: window.location.pathname, origin, commit: setAppearance })} />
             <div className="flex max-w-full gap-1 rounded-full bg-token-nested p-1">
               {APPEARANCE_OPTIONS.map(({ value, label, icon: Icon, description }) => (
                 <button key={value} type="button" title={description} aria-pressed={appearance === value}
                   className="flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[13px] text-token-secondary aria-pressed:bg-[var(--bg-card)] aria-pressed:font-semibold aria-pressed:text-token-primary aria-pressed:shadow-sm max-md:px-2"
-                  onClick={event => {
-                    if (appearance !== value) transitionThemeMode({
-                      mode: value, pathname: window.location.pathname, origin: event, commit: setAppearance,
-                    });
+                  onClick={() => {
+                    if (appearance !== value) daylight.current?.selectMode(value);
                   }}>
                   <Icon size={15} aria-hidden />{label}
                 </button>

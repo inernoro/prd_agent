@@ -1,4 +1,4 @@
-/* 日食开关的星轨可以越过槽口，但不扩大滚动区域和点击热区。 */
+/* 日食特写独立于按钮，原位始终保留键盘焦点和点击热区。 */
 .daylight-switch {
   position: relative;
   display: block;
@@ -34,8 +34,17 @@
   outline-offset: -2px;
 }
 
+.daylight-eclipse {
+  position: fixed;
+  inset: 0;
+  max-width: none;
+  cursor: pointer;
+  z-index: 10000;
+}
+
 /* 让实时月面独立于页面的明暗快照，避免扩散前出现两颗月球。 */
-.theme-transition-snapshotting .daylight-switch {
+.theme-transition-snapshotting .daylight-switch,
+.theme-transition-snapshotting .daylight-eclipse {
   view-transition-name: match-element;
   view-transition-class: map-eclipse;
 }
