@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Filter, List, Pause, Play, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { Dialog, DialogBody, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/components/ui/dropdown-menu';
-import { HEALING_SOURCES, type HealingLive, type HealingLiveIssue, type HealingState, type HealingSource } from '../../../../src/shared/healing';
+import { HEALING_SOURCES, type HealingLive, type HealingState, type HealingSource } from '../../../../src/shared/healing';
 import { sourcesByKey, number } from './HealingFlow';
 import { HealingLanes } from './HealingLanes';
 import { PulseList, PulseMatrix, PulseMetrics, PulseTrend, hhmmss } from './HealingPulse';
@@ -38,7 +38,7 @@ interface Props {
   error?: string;
   onPause: (pause: boolean) => void;
   onRefresh: () => void;
-  onPick: (issue: HealingLiveIssue) => void;
+  onPick: (id: string) => void;
   onPool: () => void;
 }
 
@@ -49,7 +49,7 @@ function notice({ collector: c, truncated, issues }: HealingLive) {
   return '';
 }
 
-export function HealingLivePanel({ data, paused, error, onPause, onRefresh, onPick, onPool }: Props) {
+export const HealingLivePanel = memo(function HealingLivePanel({ data, paused, error, onPause, onRefresh, onPick, onPool }: Props) {
   const [minutes, setMinutes] = useState<Minutes>(5);
   const [offset, setOffset] = useState(0);
   const [source, setSource] = useState<HealingSource>();
@@ -146,4 +146,4 @@ export function HealingLivePanel({ data, paused, error, onPause, onRefresh, onPi
       </section>
     </div>
   </div>;
-}
+});

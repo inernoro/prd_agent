@@ -48,14 +48,15 @@ try {
       projectId: 'fixture-project', branchId: 'preview-feature-database-backup-list-1234',
       code: 'http_500', evidence: { at: at - i, status: 500, requestId: i === 0 ? '7111bafc' : 'abcdef01' } });
   }
-  for (let i = 1; i < 30; i++) {
+  const capture = (i, priority = 2) => {
     const [source, operation, code] = [
       ['deployment', '分支部署', 'build.compile.typescript'], ['browser', 'branch-detail', 'render'],
       ['job', '计划任务', 'timeout'], ['platform', 'infra-backup', 'task_failed'],
     ][i % 4];
-    service.capture({ source, operation, code, projectId: source === 'platform' ? null : 'fixture-' + i,
-      target: String(i), priority: 2, evidence: { at: at - i * 55_000 } });
-  }
+    return service.capture({ source, operation, code, projectId: source === 'platform' ? null : 'fixture-' + i,
+      target: String(i), priority, evidence: { at: at - i * 55_000 } });
+  };
+  for (let i = 1; i < 29; i++) capture(i);
   await service.flush();
   browser = await chromium.launch({ executablePath: process.env.CDS_CHROMIUM_PATH || undefined, headless: true });
   // Exercise actual queue transitions, including a completion faster than a refresh.
@@ -65,22 +66,55 @@ try {
   await player.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
   await player.goto(origin + '/status?view=healing');
   await player.locator('[data-lane=waiting] .pulse-ticket').first().waitFor();
-  await player.evaluate(() => {
-    window.transfers = [];
-    new MutationObserver(records => {
-      for (const record of records) for (const node of record.addedNodes) {
-        if (node instanceof HTMLElement && node.matches('.pulse-transfer')) window.transfers.push(node.dataset.stage);
-      }
-    }).observe(document.querySelector('.pulse-lanes'), { childList: true });
-  });
   const first = await queue.claim(localDiagnosticAgent.name);
   assert.equal(first.task.count, 100);
   const selector = '[data-issue="' + first.task.id + '"]';
-  await player.locator('[data-lane=running] ' + selector).waitFor();
+  const original = await player.locator('[data-lane=waiting] ' + selector).elementHandle();
+  await original.focus();
+  // A new high-priority ticket arrives during the very same refresh as the claim.
+  const incoming = capture(29, 1);
+  await service.flush();
+  const checkTransfer = async lane => {
+    const before = await original.boundingBox();
+    const moving = player.locator('[data-lane=' + lane + '] .pulse-transfer' + selector);
+    await moving.waitFor({ state: 'attached', timeout: 8_000 });
+    const mid = await moving.evaluate((card, { firstButton, before }) => {
+      const animation = card.getAnimations().find(a => a.effect.getKeyframes().some(k => k.transform));
+      const { delay, duration } = animation.effect.getTiming();
+      for (const a of card.closest('.pulse-lanes').getAnimations({ subtree: true })) {
+        if (a.effect.getKeyframes().some(k => k.transform)) a.currentTime = delay + duration * .25;
+      }
+      const box = card.getBoundingClientRect();
+      const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      const source = document.elementFromPoint(before.x + 12, before.y + before.height / 2);
+      return {
+        same: card === firstButton, focused: card === document.activeElement,
+        vacated: !source.closest('.pulse-ticket'),
+        visible: card.contains(top) && getComputedStyle(card).opacity === '1',
+        count: document.querySelectorAll('.pulse-ticket').length, x: box.x,
+      };
+    }, { firstButton: original, before });
+    assert(mid.same && mid.visible && mid.focused, 'the original button must stay interactive and focused across lanes');
+    assert(mid.vacated, 'the source slot stays open while the ticket lifts out');
+    assert.equal(mid.count, 30, 'no cloned ticket in flight');
+    await moving.waitFor({ state: 'detached' });
+    const landed = player.locator('[data-lane=' + lane + '] ' + selector);
+    assert(await landed.evaluate((card, firstButton) => card === firstButton, original));
+    assert(before.x < mid.x && mid.x < (await landed.boundingBox()).x, 'travel from the old lane to the next');
+  };
+  await checkTransfer('running');
+  assert.equal(await player.locator('[data-lane=waiting] .pulse-ticket').first().getAttribute('data-issue'), incoming);
   assert(await queue.complete(first, await localDiagnosticAgent.diagnose(first.task, new AbortController().signal)));
-  await player.locator('[data-lane=done] ' + selector).waitFor();
-  assert.deepEqual(await player.evaluate(() => window.transfers), ['diagnosing', 'diagnosed']);
+  await checkTransfer('done');
+  await original.dispose();
   await player.getByRole('button', { name: '暂停实时刷新' }).click();
+  // Keyboard navigation to a row outside the visible window should restore its contents.
+  for (const [list, content] of [['[data-lane=waiting] .pulse-ticket', 'strong'], ['button.pulse-record', 'time']]) {
+    const buttons = player.locator(list);
+    await buttons.last().focus();
+    await buttons.last().locator(content).waitFor();
+    await buttons.first().focus();
+  }
   assert.equal(await service.runAvailable(), 29);
   await player.getByRole('button', { name: '为什么需要感知' }).click();
   await player.getByRole('dialog').getByText('区分诊断和恢复').waitFor();
@@ -96,14 +130,21 @@ try {
   assert.equal(await player.locator('.pulse-metrics strong').first().innerText(), '13');
   await player.getByRole('button', { name: '下一时段' }).click();
   assert.equal(await player.locator('[data-lane=waiting] [data-issue]').count(), 29);
-  const cell = player.locator('.pulse-grid [data-cell="0"]');
-  await cell.hover();
+  const grid = player.locator('.pulse-grid');
+  const firstCell = await grid.evaluate(button => {
+    const { width, height } = button.querySelector('svg').viewBox.baseVal;
+    return { x: button.clientWidth * 8 / width, y: button.clientHeight * 8 / height };
+  });
+  await grid.hover({ position: firstCell });
   await player.locator('.pulse-tip').waitFor();
   assert.equal(await player.locator('.pulse-lanes [data-active=true]').count(), 1);
   assert.equal(await player.locator('.pulse-record[data-active=true]').count(), 1);
-  assert.equal(await player.locator('.pulse-grid g[data-muted=false] [data-cell]').count(), 1);
-  await player.locator('.pulse-heading h1').hover();
+  assert.equal(await grid.locator('path[data-muted=false][data-cells]').getAttribute('data-cells'), '1');
+  const gap = { ...firstCell, x: firstCell.x * 2 };
+  await grid.hover({ position: gap });
   await player.locator('.pulse-tip').waitFor({ state: 'hidden' });
+  await grid.click({ position: gap });
+  assert.equal(await player.getByRole('dialog').count(), 0, 'space between two matrix cells has no issue');
   await player.getByRole('button', { name: '恢复实时刷新' }).click();
   await player.waitForFunction(() => document.querySelectorAll('[data-lane=done] [data-issue]').length === 30);
   await player.getByRole('button', { name: '筛选问题' }).click();
@@ -112,7 +153,8 @@ try {
   await player.getByRole('button', { name: '显示方式' }).click();
   await player.getByRole('menuitem', { name: '紧凑卡片' }).click();
   await player.locator('.pulse-lanes[data-compact=true]').waitFor();
-  await player.locator('.pulse-grid [data-cell="0"]').click();
+  assert.equal(await grid.locator('path[data-cells]').getAttribute('data-cells'), '100');
+  await grid.click({ position: firstCell });
   await player.getByRole('dialog').getByText('只读诊断结果', { exact: true }).waitFor();
   await player.keyboard.press('Escape');
   await player.getByRole('dialog').waitFor({ state: 'hidden' });

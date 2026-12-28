@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HEALING_SLOT_MS, type HealingLiveIssue } from '../../src/shared/healing';
-import { GRID_CAPACITY, issueTitle, liveWindow, matchesText, maxOffset, orderLane } from '../../web/src/pages/status/healing-live';
+import { GRID_CAPACITY, issueTitle, liveWindow, matchesText, maxOffset, orderLane, sameIssueDisplay } from '../../web/src/pages/status/healing-live';
 
 const at = 1_800_000_000_000;
 const slot = HEALING_SLOT_MS;
@@ -60,6 +60,18 @@ describe('实时感知的时间、归集和诊断语义', () => {
     const latest = (rows: HealingLiveIssue[]) => liveWindow(rows, at, 60, 0).cells.slice(-4).map(c => c.issue.id);
     expect(latest([old, ...same])).toEqual(['old', 'a', 'b', 'c']);
     expect(latest([...same.reverse(), old])).toEqual(['old', 'a', 'b', 'c']);
+  });
+
+  it('轮询只更新活动时间序列时复用明细和卡片，显示或状态变化必须重绘', () => {
+    const issue = make('same');
+    expect(sameIssueDisplay(issue, { ...issue, activity: [[at - slot, 1]], nextAt: at + slot })).toBe(true);
+    for (const change of [
+      { id: 'new' }, { priority: 0 }, { source: 'browser' }, { branchId: 'preview-other' }, { projectId: null },
+      { operation: 'POST /backups' }, { code: 'backup_name_conflict' }, { count: 5 }, { lastSeenAt: at + slot },
+      { state: 'diagnosing' }, { attempts: 1 }, { lastSuccessAt: at + 100 },
+    ] satisfies Partial<HealingLiveIssue>[]) {
+      expect(sameIssueDisplay(issue, { ...issue, ...change })).toBe(false);
+    }
   });
 
   it('中文名称、请求 ID 和分支均可检索，范围区分大小写之外的文本差异', () => {

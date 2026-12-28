@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { ApiError, apiRequest } from '@/lib/api';
 import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import type {
-  HealingAttempt, HealingIssue, HealingLive, HealingLiveIssue, HealingOverview, HealingSource, HealingState,
+  HealingAttempt, HealingIssue, HealingLive, HealingOverview, HealingSource, HealingState,
 } from '../../../../src/shared/healing';
 import { HealingFlow, number, sourcesByKey, statesByKey } from './HealingFlow';
 import { useSearchParams } from 'react-router-dom';
@@ -272,12 +272,12 @@ function HealingBoard({ projectId, onLive }: { projectId?: string; onLive: () =>
 
 function LiveBoard({ onPool }: { onPool: (projectId?: string) => void }) {
   const [selected, setSelected] = useState<string>();
-  const pick = useCallback((row: HealingLiveIssue) => setSelected(row.id), []);
   const [paused, setPaused] = useState(false);
   const [denied, setDenied] = useState(false);
   const [revision, setRevision] = useState(0);
   const deny = useCallback(() => setDenied(true), []);
-  const refresh = () => { setPaused(false); setRevision(value => value + 1); };
+  const refresh = useCallback(() => { setPaused(false); setRevision(value => value + 1); }, []);
+  const openPool = useCallback(() => onPool(), [onPool]);
   const { current, busy } = useRead<HealingLive>(denied ? undefined : '/api/healing/live', revision, deny, 2_000, paused);
   const { current: detail } = useRead<HealingIssue>(
     !denied && selected ? '/api/healing/issues/' + selected : undefined, revision, deny, paused ? 0 : 5_000);
@@ -287,7 +287,7 @@ function LiveBoard({ onPool }: { onPool: (projectId?: string) => void }) {
     : <Loading />;
   return <>
     <HealingLivePanel data={current.data} paused={paused} onPause={setPaused} onRefresh={refresh}
-      onPick={pick} onPool={() => onPool()}
+      onPick={setSelected} onPool={openPool}
       error={current.error && '读取失败，当前显示上次成功刷新的数据。'} />
     <Dialog open={!!selected} onOpenChange={open => { if (!open) setSelected(undefined); }}>
       <DialogContent frame className="heal-workspace pulse-dialog" style={{ width: '36rem', maxHeight: '88dvh' }}

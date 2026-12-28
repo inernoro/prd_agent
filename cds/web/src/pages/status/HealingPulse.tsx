@@ -1,8 +1,9 @@
-import { memo, useId, useMemo, useState, type ReactElement } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Activity, Search, X } from 'lucide-react';
 import type { HealingLiveIssue, HealingState } from '../../../../src/shared/healing';
+import { spacerHeight, usePulseWindow } from './usePulseWindow';
 import { number, sourcesByKey, statesByKey } from './HealingFlow';
-import { GRID_CAPACITY, issueTitle, type LiveWindow } from './healing-live';
+import { GRID_CAPACITY, issueTitle, sameIssueDisplay, type LiveWindow } from './healing-live';
 
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 export const hhmmss = (at: number) => clock.format(at);
@@ -50,8 +51,11 @@ const states: HealingState[] = ['queued', 'diagnosing', 'diagnosed', 'watching',
 interface PickProps {
   highlight?: string;
   onHighlight: (id?: string) => void;
-  onPick: (issue: HealingLiveIssue) => void;
+  onPick: (id: string) => void;
 }
+
+// Same 13.7 × 13.7, radius 2.5 geometry as the keyboard focus outline.
+const square = 'h8.7a2.5 2.5 0 0 1 2.5 2.5v8.7a2.5 2.5 0 0 1-2.5 2.5h-8.7a2.5 2.5 0 0 1-2.5-2.5v-8.7a2.5 2.5 0 0 1 2.5-2.5z';
 
 /** One keyboard stop for the whole matrix. Arrow keys inspect individual events. */
 export function PulseMatrix({ data, onPick, highlight, onHighlight }: PickProps & { data: LiveWindow }) {
@@ -59,35 +63,45 @@ export function PulseMatrix({ data, onPick, highlight, onHighlight }: PickProps 
   const [index, setIndex] = useState<number>();
   const cols = cells.length > 360 ? 50 : cells.length > 128 ? 30 : 20;
   const rows = cols * .4;
-  // Hover moves a single outline and dims the other groups. Keep the thousand
-  // individual SVG cells stable until an actual snapshot or filter changes.
-  const groups = useMemo(() => {
-    const byIssue = new Map<string, ReactElement[]>();
-    for (let i = 0; i < cols * rows; i++) {
-      const issue = cells[i]?.issue;
-      const key = issue?.id ?? '';
-      const group = byIssue.get(key) ?? [];
-      group.push(<rect key={i} x={(i % cols) * 16 + 1} y={Math.floor(i / cols) * 16 + 1}
-        width="13.7" height="13.7" rx="2.5" data-cell={issue ? i : undefined} data-stage={issue?.state}
-        opacity={issue ? .8 + Number.parseInt(key.slice(0, 2), 16) / 1275 : 1} />);
-      byIssue.set(key, group);
-    }
-    return [...byIssue];
-  }, [cells, cols, rows]);
-  const shown = useMemo(() => {
+  // One path per issue, with one rounded square per occurrence. Rolling the
+  // window changes path geometry, never hundreds of DOM nodes or transitions.
+  const shapes = useMemo(() => Array.from({ length: cols * rows }, (_, i) =>
+    `M${(i % cols) * 16 + 3.5} ${Math.floor(i / cols) * 16 + 1}` + square), [cols, rows]);
+  const { groups, shown } = useMemo(() => {
+    const byIssue = new Map<string, { state?: HealingState; path: string; count: number }>();
     const tally = new Map<HealingState, number>();
-    for (const { issue } of cells) tally.set(issue.state, (tally.get(issue.state) ?? 0) + 1);
-    return states.filter(s => tally.has(s)).map(s => [s, tally.get(s)!] as const);
-  }, [cells]);
+    for (let i = 0; i < shapes.length; i++) {
+      const issue = cells[i]?.issue;
+      const id = issue?.id ?? '';
+      let group = byIssue.get(id);
+      if (!group) {
+        group = { state: issue?.state, path: '', count: 0 };
+        byIssue.set(id, group);
+      }
+      group.path += shapes[i];
+      group.count++;
+      if (issue) tally.set(issue.state, (tally.get(issue.state) ?? 0) + 1);
+    }
+    const shown = states.filter(s => tally.has(s)).map(s => [s, tally.get(s)!] as const);
+    return { groups: [...byIssue], shown };
+  }, [cells, shapes]);
   const selected = index !== undefined ? cells[index] : undefined;
   const active = selected?.issue.id ?? highlight;
+  // The same pointer position can describe a new issue after the window rolls.
+  useEffect(() => {
+    if (index !== undefined) onHighlight(selected?.issue.id);
+  }, [index, selected?.issue.id, onHighlight]);
   const focus = (i?: number) => {
+    if (i === index) return;
     setIndex(i);
     onHighlight(i === undefined ? undefined : cells[i]?.issue.id);
   };
-  const readIndex = (target: EventTarget) => {
-    const attr = target instanceof Element && target.getAttribute('data-cell');
-    return attr ? Number(attr) : undefined;
+  const readIndex = (event: MouseEvent<HTMLButtonElement>) => {
+    // Let the SVG do the hit test, including rounded corners and the gaps.
+    if (!(event.target instanceof SVGPathElement) || !event.target.hasAttribute('data-stage')) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    return Math.floor((event.clientY - rect.top) * rows / rect.height) * cols
+      + Math.floor((event.clientX - rect.left) * cols / rect.width);
   };
   const description = selected && `${hhmmss(selected.at)} 起 5 秒 · ${issueTitle(selected.issue)} · ${statesByKey[selected.issue.state]}`;
   return <section className="cds-bl-card pulse-matrix" aria-label="异常分布">
@@ -102,7 +116,7 @@ export function PulseMatrix({ data, onPick, highlight, onHighlight }: PickProps 
       aria-label={description ? description + '，回车查看问题' : '异常方格，方向键选择，回车查看详情'}
       onFocus={event => { if (event.target.matches(':focus-visible')) focus(cells.length - 1); }}
       onBlur={() => focus()} onPointerLeave={() => focus()}
-      onPointerMove={event => focus(readIndex(event.target))}
+      onPointerMove={event => focus(readIndex(event))}
       onKeyDown={event => {
         const delta: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols };
         if (!(event.key in delta)) return;
@@ -110,11 +124,13 @@ export function PulseMatrix({ data, onPick, highlight, onHighlight }: PickProps 
         focus(Math.min(cells.length - 1, Math.max(0, (index ?? cells.length - 1) + delta[event.key])));
       }}
       onClick={event => {
-        const i = event.detail ? readIndex(event.target) : index ?? cells.length - 1;
-        if (i !== undefined && cells[i]) onPick(cells[i].issue);
+        const i = event.detail ? readIndex(event) : index ?? cells.length - 1;
+        if (i !== undefined && cells[i]) onPick(cells[i].issue.id);
       }}>
       <svg viewBox={`0 0 ${cols * 16} ${rows * 16}`} preserveAspectRatio="none" aria-hidden="true">
-        {groups.map(([id, rects]) => <g key={id} data-muted={!!id && !!active && id !== active}>{rects}</g>)}
+        {groups.map(([id, group]) => <path key={id} d={group.path} data-stage={group.state}
+          data-cells={id ? group.count : undefined} data-muted={!!id && !!active && id !== active}
+          opacity={id ? .8 + Number.parseInt(id.slice(0, 2), 16) / 1275 : 1} />)}
         {index !== undefined && selected && <rect data-focus="true" pointerEvents="none" rx="2.5"
           x={(index % cols) * 16 + 1} y={Math.floor(index / cols) * 16 + 1} width="13.7" height="13.7" />}
       </svg>
@@ -155,23 +171,30 @@ interface ListProps extends PickProps {
   setQuery: (q: string) => void;
 }
 
-const IssueRow = memo(function IssueRow({ row, active, onHighlight, onPick }: Omit<PickProps, 'highlight'> & {
-  row: HealingLiveIssue; active: boolean;
+const IssueRow = memo(function IssueRow({ row, active, onHighlight, onPick, spacer }: Omit<PickProps, 'highlight'> & {
+  row: HealingLiveIssue; active: boolean; spacer?: number;
 }) {
   const name = issueTitle(row);
-  return <button className="pulse-record" onClick={() => onPick(row)}
+  return <button className="pulse-record" style={spacer ? { height: spacer } : undefined}
+    aria-label={spacer ? `${hhmmss(row.lastSeenAt)} ${name} ${row.branchId || row.projectId || 'CDS 全局'} ${sourcesByKey[row.source]} ${number(row.count)} ${statesByKey[row.state]}` : undefined}
+    onClick={() => onPick(row.id)}
     onPointerEnter={() => onHighlight(row.id)} onPointerLeave={() => onHighlight()}
     onFocus={() => onHighlight(row.id)} onBlur={() => onHighlight()} data-active={active}>
-    <time>{hhmmss(row.lastSeenAt)}</time><span title={name}>{name}
-      <small>{row.branchId || row.projectId || 'CDS 全局'}</small></span>
-    <span>{sourcesByKey[row.source]}</span><b>{number(row.count)}</b>
-    <span className="pulse-badge" data-stage={row.state}>{statesByKey[row.state]}</span>
+    {!spacer && <>
+      <time>{hhmmss(row.lastSeenAt)}</time><span title={name}>{name}
+        <small>{row.branchId || row.projectId || 'CDS 全局'}</small></span>
+      <span>{sourcesByKey[row.source]}</span><b>{number(row.count)}</b>
+      <span className="pulse-badge" data-stage={row.state}>{statesByKey[row.state]}</span>
+    </>}
   </button>;
-});
+}, (a, b) => a.onHighlight === b.onHighlight && a.onPick === b.onPick
+  && a.spacer === b.spacer && a.active === b.active && sameIssueDisplay(a.row, b.row));
 
 export function PulseList({ rows, stage, setStage, query, setQuery, onPick, onHighlight, highlight }: ListProps) {
   const shown = rows.filter(row => !stage || row.state === stage);
-  return <section className="pulse-bottom" aria-label="问题明细">
+  const ref = useRef<HTMLElement>(null);
+  const [area] = usePulseWindow(ref, '.pulse-table', !!shown.length);
+  return <section ref={ref} className="pulse-bottom" aria-label="问题明细">
     <div className="pulse-list-tools">
       <label className="cds-bl-fill"><Search size={15} />
         <input aria-label="搜索问题" placeholder="搜索问题、分支、ID" value={query} onChange={e => setQuery(e.target.value)} />
@@ -186,7 +209,7 @@ export function PulseList({ rows, stage, setStage, query, setQuery, onPick, onHi
     </div>
     <div className="pulse-table cds-bl-card">
       <div className="pulse-record pulse-labels"><span>最近发生</span><span>问题 / 分支</span><span>来源</span><span>累计</span><span>当前状态</span></div>
-      {shown.length ? shown.map(row => <IssueRow key={row.id} row={row} active={highlight === row.id}
+      {shown.length ? shown.map((row, i) => <IssueRow key={row.id} spacer={spacerHeight(area, i)} row={row} active={highlight === row.id}
         onPick={onPick} onHighlight={onHighlight} />)
         : <p className="pulse-empty">{stage || query ? '没有匹配的问题' : '新问题会按最近发生时间出现在这里'}</p>}
     </div>

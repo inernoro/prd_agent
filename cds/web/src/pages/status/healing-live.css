@@ -117,10 +117,9 @@
 .pulse-shell [data-stage="needs-human"] { --stage: hsl(var(--bad)); --label: hsl(var(--bad)); }
 .pulse-shell .pulse-grid { position: relative; display: block; width: 100%; height: 100%; opacity: 1; cursor: default; }
 .pulse-grid svg { display: block; width: 100%; height: 100%; }
-.pulse-grid rect { fill: var(--stage, hsl(var(--foreground) / .055)); transition: fill .35s ease; }
-.pulse-grid rect[data-cell] { cursor: pointer; }
-/* Apply opacity to the cells. Group opacity would composite a separate surface for each issue. */
-.pulse-grid g[data-muted=true] rect { opacity: .24; }
+.pulse-grid > svg > path { fill: var(--stage, hsl(var(--foreground) / .055)); transition: fill .35s ease; }
+.pulse-grid > svg > path[data-stage] { cursor: pointer; }
+.pulse-grid > svg > path[data-muted=true] { opacity: .24; }
 .pulse-grid rect[data-focus="true"] { fill: none; stroke: hsl(var(--foreground)); stroke-width: 2; }
 .pulse-tip, .pulse-quiet {
   position: absolute;
@@ -161,7 +160,7 @@
   color: var(--pulse-muted);
 }
 .pulse-axis { display: flex; flex-direction: column; justify-content: space-between; text-align: right; line-height: 1; }
-.pulse-bars { display: flex; position: relative; background: linear-gradient(hsl(var(--foreground) / .06) 1px, transparent 1px) 0 0/100% 50%; }
+.pulse-bars { contain: strict; display: flex; position: relative; background: linear-gradient(hsl(var(--foreground) / .06) 1px, transparent 1px) 0 0/100% 50%; }
 .pulse-bars > div { display: flex; flex: 1; align-items: end; padding-inline: .12%; }
 .pulse-bars i {
   background: var(--pulse-ink);
@@ -260,10 +259,10 @@
 .pulse-lane[data-lane=done] h2 svg:first-child { color: var(--pulse-ink); }
 .pulse-agent { margin-left: auto; color: var(--pulse-muted); }
 .pulse-cards { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; padding: .125rem .5rem .5rem; }
+.pulse-slot { margin-bottom: .5rem; }
 .pulse-ticket {
   width: 100%;
   min-height: 5.875rem;
-  margin-bottom: .5rem;
   padding: .62rem .75rem;
   display: flex;
   flex-direction: column;
@@ -321,7 +320,6 @@
 .pulse-ticket.pulse-transfer {
   position: absolute;
   z-index: 2;
-  pointer-events: none;
   box-shadow: 0 1.18rem 2.5rem -.625rem hsl(var(--foreground) / .23),
     0 0 0 1px color-mix(in srgb, var(--stage) 42%, transparent);
   background: color-mix(in srgb, hsl(var(--surface-raised)) 84%, var(--stage));
@@ -347,6 +345,12 @@
 }
 .pulse-dialog .heal-detail :where(time, dt, code, .heal-subtle) { color: var(--heal-dim); }
 
+/* Only desktop gives both axes a fixed track. Keep the mobile content-sized flow. */
+@media (min-width: 1024px) {
+  .pulse-telemetry, .pulse-kanban, .pulse-lanes { contain: layout size; }
+  .pulse-grid, .pulse-table { contain: strict; }
+  .pulse-cards { contain: size; }
+}
 @media (min-width: 1024px) and (max-height: 750px) {
   .pulse-shell { --pulse-gap: .5rem; }
   .pulse-heading { min-height: 2.8rem; }
@@ -424,7 +428,7 @@
   .pulse-heading button { font-size: .785rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pulse-grid rect, .pulse-bars i { transition: none; }
+  .pulse-grid > svg > path, .pulse-bars i { transition: none; }
   .pulse-dialog[role=dialog][data-state] { animation: none; }
 }
 .pulse-shell .pulse-heading h1 .pulse-help {

@@ -38,6 +38,15 @@ export function issueTitle(issue: HealingIssueSummary) {
   return routes[issue.operation] || issue.operation;
 }
 
+// Poll responses contain fresh objects and time series even for unchanged issues.
+// Rows and tickets only display these fields. Opening details always reads by ID.
+export function sameIssueDisplay(a: HealingLiveIssue, b: HealingLiveIssue) {
+  return a === b || (a.id === b.id && a.source === b.source && a.code === b.code && a.operation === b.operation
+    && a.projectId === b.projectId && a.branchId === b.branchId && a.priority === b.priority
+    && a.state === b.state && a.count === b.count && a.attempts === b.attempts
+    && a.lastSeenAt === b.lastSeenAt && a.lastSuccessAt === b.lastSuccessAt);
+}
+
 export function matchesText(issue: HealingIssueSummary, text: string) {
   const query = text.trim().toLowerCase();
   return !query || [issueTitle(issue), issue.code, issue.operation, issue.projectId, issue.branchId,
