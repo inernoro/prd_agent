@@ -1299,7 +1299,7 @@ export function DesignBoardCanvas({
     onTogglePresent,
   };
 
-  const stopCameraAnim = useCallback(() => {
+  const cancelCameraAnim = useCallback(() => {
     if (typeof window !== 'undefined') {
       if (camAnimRafRef.current !== null) {
         window.cancelAnimationFrame(camAnimRafRef.current);
@@ -1345,6 +1345,14 @@ export function DesignBoardCanvas({
     setZoom(c.zoom);
     setPan({ x: Math.round(c.x), y: Math.round(c.y) });
   }, [embedMode, isMobile, presentMode, projectId]);
+
+  // 用户手势接管时，屏幕上的位置就是这次动画的终点。替换动画和卸载时只取消，
+  // 不向新画板或新纸张提交旧镜头。
+  const stopCameraAnim = useCallback(() => {
+    const interrupted = camAnimRafRef.current !== null && stageRef.current?.hasAttribute('data-moving');
+    cancelCameraAnim();
+    if (interrupted) flushCameraReactState();
+  }, [cancelCameraAnim, flushCameraReactState]);
 
   const applyCameraDom = useCallback((rawX: number, rawY: number, nextZ: number, syncReact = true) => {
     const clampedZ = Number(Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, nextZ)).toFixed(4));
@@ -1432,7 +1440,7 @@ export function DesignBoardCanvas({
 
   const animateCameraTo = useCallback(
     (targetX: number, targetY: number, targetZoom: number, immediate = false) => {
-      stopCameraAnim();
+      cancelCameraAnim();
       const clampedZ = Number(Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, targetZoom)).toFixed(4));
       const reducedMotion =
         typeof window !== 'undefined' &&
@@ -1470,12 +1478,12 @@ export function DesignBoardCanvas({
       };
       camAnimRafRef.current = window.requestAnimationFrame(tick);
     },
-    [applyCameraDom, stopCameraAnim],
+    [applyCameraDom, cancelCameraAnim],
   );
 
   useEffect(() => {
     return () => {
-      stopCameraAnim();
+      cancelCameraAnim();
       if (typeof window !== 'undefined') {
         if (camSettleTimerRef.current !== null) {
           window.clearTimeout(camSettleTimerRef.current);
@@ -1488,7 +1496,7 @@ export function DesignBoardCanvas({
         }
       }
     };
-  }, [stopCameraAnim]);
+  }, [cancelCameraAnim]);
 
   const drillToPickedElement = useCallback(
     (fid: string, snap: BoardPickedElementSnapshot) => {
@@ -1942,6 +1950,8 @@ export function DesignBoardCanvas({
   focusSingleFrameRef.current = focusSingleFrame;
 
   useEffect(() => {
+    // 即使新纸张已有恢复点、无需另启动动画，也要撤掉旧纸张尚未执行的帧。
+    cancelCameraAnim();
     if (presentMode || isMobile) return undefined;
     userMovedCameraRef.current = false;
     const currentBoard = gestureCtxRef.current.activeBoard;
@@ -2013,7 +2023,7 @@ export function DesignBoardCanvas({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [activeBoard.id, displayedSheetId, projectId, embedMode, isFullscreen, isMobile, presentMode, initialFrameCode, applyCameraDom, fitAllFrames, focusSingleFrame]);
+  }, [activeBoard.id, displayedSheetId, projectId, embedMode, isFullscreen, isMobile, presentMode, initialFrameCode, cancelCameraAnim, applyCameraDom, fitAllFrames, focusSingleFrame]);
 
   // 异步水合对齐守卫：仅针对从主页截断摘要（frames.length < totalFrameCount 或 0 -> N）首次水合完整帧的那一次自动重算居中镜头；正常拖拽摆位、调宽或增删画框绝不干扰镜头
   const boardSheetKey = `${activeBoard.id}:${displayedSheetId}`;
@@ -2629,10 +2639,10 @@ export function DesignBoardCanvas({
       stage.removeEventListener('gesturechange', onSafariGestureChange);
       stage.removeEventListener('gestureend', onSafariGestureEnd);
       rootEl?.removeEventListener('wheel', onRootHorizontalOverscrollGuard);
-      stopCameraAnim();
+      cancelCameraAnim();
       resetDragUi();
     };
-  }, [presentMode, isFullscreen, activeBoard.id, applyCameraDom, flushCameraReactState, stopCameraAnim]);
+  }, [presentMode, isFullscreen, activeBoard.id, applyCameraDom, flushCameraReactState, cancelCameraAnim, stopCameraAnim]);
 
   // International FigJam / Claude Design Keyboard Shortcuts
   useEffect(() => {

@@ -565,6 +565,24 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
       const savedAfterDrag = await svc.get(projectId, humanActor, 'BRD-1EAC59');
       expect(savedAfterDrag.frames.find(f => f.code === '5a')?.manualPos).toBe(true);
 
+      // 在缩放动画途中按下并松开抓手（中键），未平移也应提交手势接管时的镜头。
+      const now = Date.now();
+      await page.clock.install({ time: now });
+      await page.clock.pauseAt(now + 1000);
+      await page.keyboard.press('Shift+Digit1');
+      await page.clock.runFor(80);
+      expect(await page.locator('.db-canvas-stage').getAttribute('data-moving')).toBe('true');
+      const interrupted = await page.locator('.db-canvas-world').evaluate(el => {
+        const m = new DOMMatrix((el as HTMLElement).style.transform);
+        return { x: Math.round(m.e), y: Math.round(m.f), zoom: Number(m.a.toFixed(4)) };
+      });
+      const stage = (await page.locator('.db-canvas-stage').boundingBox())!;
+      await page.mouse.click(stage.x + stage.width / 2, stage.y + stage.height / 2, { button: 'middle' });
+      expect(await page.locator('.db-canvas-stage').getAttribute('data-moving')).toBeNull();
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('cds-board-camera:prd-agent:BRD-1EAC59:sheet-1') ?? 'null')))
+        .toEqual(interrupted);
+      await page.clock.resume();
+
       // 4b. Clicking "2×2" after manual drag explicitly clears manualPos on the server and persists after reload
       await page.getByTestId('layout-preset-compare-2').click();
       await expect.poll(async () => (await svc.get(projectId, humanActor, 'BRD-1EAC59')).defaultLayout).toBe('compare-2');
