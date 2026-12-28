@@ -1432,6 +1432,37 @@ describe('Branch Routes', () => {
       return stateService.getBranch('map-1')!;
     }
 
+    it.each(['dev', 'static', ''])('加载旧项目默认值 %j 后，创建、导入和 webhook 都读取极速版', async old => {
+      seed();
+      stateService.getProject(projectId)!.defaultDeployModes = {[id]:old, removed:'static'};
+      stateService.save();
+      await flushAllJsonStateStores();
+      stateService.load();
+      expect(stateService.getProject(projectId)?.defaultDeployModes).toEqual({[id]:'express'});
+      const result = await request(server, 'POST', '/api/branches?project=prd-agent', {
+        branch:'feature/test-express', projectId, autoDeploy:false,
+      });
+      expect(result.status).toBeLessThan(300);
+      const created = stateService.getAllBranches().find(b=>b.branch==='feature/test-express');
+      expect(created?.profileOverrides?.[id]?.activeDeployMode).toBe('express');
+    });
+
+    it('额外服务只允许本组件的完整 GitHub 模板，环境更新保留镜像约束', async () => {
+      seed();
+      const url = '/api/branches/map-1/extra-services';
+      const worker = {id:'worker-prd-agent',name:'worker',containerPort:8040,prebuiltImage:true,
+        dockerImage:dockerImage.replace('prdagent-server','prdagent-worker')};
+      for (const bad of [dockerImage,worker.dockerImage + '-other',worker.dockerImage.replace('CDS_COMMIT_SHA','OTHER')]) {
+        expect((await request(server,'PUT',url,{extraProfiles:[{...worker,dockerImage:bad}]})).status).toBe(400);
+      }
+      for (const env of [{}, {MODE:'fast'}]) {
+        expect((await request(server,'PUT',url,{extraProfiles:[{...worker,env}]})).status).toBe(200);
+      }
+      expect(stateService.getBranch('map-1')?.extraProfiles?.[0]).toMatchObject({
+        activeDeployMode:'express', env:{MODE:'fast'},deployModes:{express:{dockerImage:worker.dockerImage,prebuilt:true}},
+      });
+    });
+
     it.each(['static', '', ' express '])('人、内部调用都不能写入分支模式 %j', async activeDeployMode => {
       const b = seed();
       const res = await request(server, 'PUT', '/api/branches/map-1/profile-overrides/' + id, {activeDeployMode});

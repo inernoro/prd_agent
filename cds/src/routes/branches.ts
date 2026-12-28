@@ -1,4 +1,4 @@
-import { assertExpressDefinition, githubExpressConflict, githubExpressLocked, hasExpressReceipt, validExpressOverride, validExpressRuntime } from '../services/github-express-policy.js';
+import { assertExpressDefinition, githubExpressConflict, githubExpressLocked, hasExpressReceipt, isExpressTemplate, validExpressOverride, validExpressRuntime } from '../services/github-express-policy.js';
 import { ObservationExecutionError, OperationExecutionError } from '../services/isolated-shell-executor.js';
 import { canFinishWebhookDelete } from '../services/webhook-branch-cleanup.js';
 import { startupTimingSnapshot } from '../services/startup-timing.js';
@@ -19596,7 +19596,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
       // 严格镜像引用校验（Codex P1，宿主机命令注入边界防御）：dockerImage 会进 docker create/run 的
       // 宿主机命令行，含 shell 元字符（;$\`&|()<>空格等）会在 CDS 宿主机执行。镜像引用本就只含
       // 字母/数字/._:/@-，这里在入口直接拒非法字符（container.ts 另对镜像与 command 做 shellQuote 兜底）。
-      if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$/.test(dockerImage)) {
+      // 锁定项目只额外接纳对应组件的完整提交模板，不开放任意变量。
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$/.test(dockerImage)
+          && !(requireExpress && raw.prebuiltImage === true && isExpressTemplate(id, dockerImage))) {
         res.status(400).json({ error: `额外服务 "${id}" 的 dockerImage 含非法字符（镜像引用仅允许字母/数字/._:/@- ）` });
         return;
       }

@@ -622,6 +622,9 @@ export class StateService {
       // 如果 activity log 已经能证明触发源是 webhook / AI / 系统，则修正
       // lastStopSource，避免卡片统计继续把系统清理误报成用户操作。
       this.migrateLegacyStopAttribution();
+      // Normalize before the branch creation and webhook paths copy persisted defaults.
+      // This does not rewrite any deployed service or its previous receipt.
+      for (const project of this.state.projects || []) this.normalizeLockedDefaults(project);
       // 2026-07-09: 黑匣子归档历史上无任何上限（对比 logs 有 MAX_LOGS_PER_BRANCH），
       // 且分支删除后永久留在 state 里。启动时统一裁剪：存量按 per-branch 上限收敛，
       // 已删分支的孤儿归档超过保留窗口后移除。
@@ -1670,6 +1673,12 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     return this.state.branches[branchId]?.profileOverrides?.[profileId];
   }
 
+  private normalizeLockedDefaults(project: Project): void {
+    if (!githubExpressLocked(project)) return;
+    const profiles = (this.state.buildProfiles || []).filter(p => p.projectId === project.id);
+    project.defaultDeployModes = Object.fromEntries(profiles.map(p => [p.id, 'express']));
+  }
+
   private assertExpressBranch(branch: Pick<BranchEntry, 'extraProfiles' | 'profileOverrides'>): void {
     for (const extra of branch.extraProfiles || []) assertExpressDefinition(extra);
     if (!Object.values(branch.profileOverrides || {}).every(validExpressOverride)) throw new GithubExpressError();
@@ -2121,6 +2130,8 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     this.assertBuildProfileRuntimeBoundary(profile);
     this.assertProfileStorageDeclarationsPreserved(undefined,[...this.state.buildProfiles,profile]);
     this.state.buildProfiles.push(profile);
+    const owner = this.getProject(profile.projectId);
+    if (owner) this.normalizeLockedDefaults(owner);
   }
 
   updateBuildProfile(id: string, updates: Partial<BuildProfile>): void {
@@ -2136,7 +2147,10 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
 
   removeBuildProfile(id: string): void {
     this.assertProfileStorageDeclarationsPreserved(undefined,this.state.buildProfiles.filter(p => p.id !== id));
+    const removed = this.state.buildProfiles.find(p => p.id === id);
     this.state.buildProfiles = this.state.buildProfiles.filter(p => p.id !== id);
+    const owner = removed && this.getProject(removed.projectId);
+    if (owner) this.normalizeLockedDefaults(owner);
   }
 
   private assertBuildProfileRuntimeBoundary(profile: BuildProfile): void {
@@ -2635,6 +2649,10 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!project.mirror || !project.identityHistory?.length) {
       project.identityHistory = [identityRecord(project, project.mirror ? 'baseline' : 'created', context)];
     }
+    if (githubExpressLocked(project)) {
+      project = { ...project };
+      this.normalizeLockedDefaults(project);
+    }
     this.state.projects.push(project);
     const granted = this.grantNewProject(project);
     this.save(granted ? [{ kind: 'projects', id: project.id }, ...HINT_GLOBAL] : [{ kind: 'projects', id: project.id }]);
@@ -2907,6 +2925,8 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         [...current, ...previous.filter(p => !current.some(c => c.id === p.id))];
       this.state.projects = restore(this.state.projects || [], [snapshot.project]);
       this.state.buildProfiles = restore(this.state.buildProfiles || [], snapshot.buildProfiles);
+      const restoredOwner = this.getProject(snapshot.project.id);
+      if (restoredOwner) this.normalizeLockedDefaults(restoredOwner);
       this.state.infraServices = restore(this.state.infraServices || [], snapshot.infraServices);
       this.state.routingRules = restore(this.state.routingRules || [], snapshot.routingRules);
       this.state.dbLedger = restore(this.state.dbLedger || [], snapshot.dbLedger);

@@ -35,6 +35,11 @@ function tag(id: string, image?: string): string {
 const pinned = /^:sha-[0-9a-f]{40}@sha256:[0-9a-f]{64}$/;
 const template = ':sha-${CDS_COMMIT_SHA}';
 
+// Only this exact template and this component may cross the literal-image boundary.
+export function isExpressTemplate(id: string, image: string): boolean {
+  return tag(id, image) === template;
+}
+
 export function validExpressOverride(override?: BuildProfileOverride): boolean {
   return (override?.activeDeployMode == null || override.activeDeployMode === 'express')
     && !override?.command && !override?.entrypoint && !override?.dockerImage;
