@@ -202,6 +202,13 @@ export const STARTER_SKILL_BUNDLES = {
           recommendedFor: ['pm', 'owner', 'domain-expert', 'dev'],
         },
         {
+          key: 'cds-contrast',
+          name: '视觉对照先行改造',
+          description: '用 /cds-contrast 先走查真实页面并出 1:1 左现状右改版对照草稿（含红绿标与深浅主题双开关），拍板再动业务源码。',
+          roles: ['pm', 'owner', 'domain-expert', 'dev', 'qa'],
+          recommendedFor: ['pm', 'owner', 'domain-expert', 'dev'],
+        },
+        {
           key: 'doc-writer',
           name: '仓库自适应文档',
           description: '先识别现有文档约定，再生成适合业务、产品和工程协作的文档。',
