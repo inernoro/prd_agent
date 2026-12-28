@@ -1,4 +1,4 @@
-import { memoryClaims, summarizeHostMemory } from './host-memory-inventory.js';
+import { memoryClaims, summarizeHostMemory, type OwnershipHint } from './host-memory-inventory.js';
 import { deploymentPreviewMemoryCapacity, deploymentHostMemoryBudgetMB, deploymentHostPidBudget, setDeploymentPhaseHostUsage } from './deployment-phase-budget.js';
 import type { StateService } from './state.js';
 import os from 'node:os';
@@ -71,6 +71,7 @@ interface StatsProvider {
   getServiceStats(names: string[]): Promise<Map<string, ContainerStatLite>>;
   getRunningContainerNames?(): Promise<Set<string>>;
   getRunningContainerNamesSnapshot?(): Promise<Set<string> | null>;
+  getRunningOwnershipHints?(): Promise<Map<string, OwnershipHint> | null>;
 }
 
 const DEFAULT_INTERVAL_MS = Math.max(
@@ -402,7 +403,12 @@ export class ResourceUsageSampler {
     this.running = true;
     try {
       const branches = this.stateService.getAllBranches();
-      const actualRunningNames = this.containerService.getRunningContainerNamesSnapshot
+      // Replace the ordinary names-only scan during an owner request. If the
+      // daemon lacks the formatted view, preserve the original budget observation.
+      const ownershipRequested = Date.now() < inventoryUntil && !!this.containerService.getRunningOwnershipHints;
+      const ownership = ownershipRequested
+        ? await this.containerService.getRunningOwnershipHints?.().catch(() => null) : null;
+      const actualRunningNames = ownership ? new Set(ownership.keys()) : this.containerService.getRunningContainerNamesSnapshot
         ? await this.containerService.getRunningContainerNamesSnapshot() : await this.containerService.getRunningContainerNames?.();
       if (actualRunningNames === null) throw new Error('实际容器盘点未确认，保留已有资源占用');
       if (actualRunningNames) {
@@ -520,15 +526,18 @@ export class ResourceUsageSampler {
       inventory = audit && local && nowMs < inventoryUntil
         ? summarizeHostMemory(local, audit,
           memoryClaims(this.stateService.getAllBranches(), this.stateService.getInfraServices?.() ?? [], local),
-          statsByContainer, nowMs, this.intervalMs, capacity?.scope === 'host' ? capacity.usedMB : null)
+          statsByContainer, nowMs, this.intervalMs, capacity?.scope === 'host' ? capacity.usedMB : null, ownership ?? undefined)
         : null;
       // An expanded sample can fail or return a subset while all project stats still look healthy.
       const unsampled = inventory ? inventory.running - inventory.measured : 0;
-      const incomplete = baselineFallback || fallback || missing.size > 0 || unsampled > 0;
+      // A names-only fallback preserves the budget but cannot prove label coverage.
+      // Keep it visible to the permanent resource-sample check even after the panel closes.
+      const ownershipFallback = ownershipRequested && !ownership;
+      const incomplete = ownershipFallback || baselineFallback || fallback || missing.size > 0 || unsampled > 0;
       if (incomplete) {
         snapshot.lastIncompleteAt = nowMs;
         if (!samplingIncomplete || (missing.size && !missingInfra.size)) console.warn('[resource-usage] ' + JSON.stringify({
-          code: 'infrastructure_sample_incomplete', branchFallback: fallback, baselineFallback, unsampled,
+          code: 'infrastructure_sample_incomplete', branchFallback: fallback, baselineFallback, ownershipFallback, unsampled,
           missing: missing.size, at: nowMs,
         }));
       } else if (latest?.lastIncompleteAt !== undefined) {
