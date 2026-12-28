@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using PrdAgent.Core.Models;
+using PrdAgent.Infrastructure.GitHub;
 
 namespace PrdAgent.Infrastructure.Services.Changelog;
 
@@ -326,6 +327,57 @@ public sealed partial class ChangelogReader
         }
     }
 
+    // 只提取 GitHub 的固定原因类别和有界数值。错误正文、自由文本头和私有提交都不能进入日志。
+    private static object GitHubFailure(HttpResponseMessage response, string body)
+    {
+        long? Number(string name)
+        {
+            if (!response.Headers.TryGetValues(name, out var values) ||
+                values.FirstOrDefault() is not { Length: <= 10 } value) return null;
+            return long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : null;
+        }
+
+        var retry = response.Headers.RetryAfter;
+        return new
+        {
+            reason = GitHubReason(response, body),
+            limit = Number("X-RateLimit-Limit"), remaining = Number("X-RateLimit-Remaining"),
+            resetUnix = Number("X-RateLimit-Reset"),
+            retryAfterSeconds = retry?.Delta?.TotalSeconds, retryAfterUtc = retry?.Date?.UtcDateTime,
+        };
+    }
+
+    private static string GitHubReason(HttpResponseMessage response, string body)
+    {
+        switch (response.StatusCode)
+        {
+            case HttpStatusCode.TooManyRequests: return "rate_limit";
+            case HttpStatusCode.Unauthorized: return "authentication_failed";
+            case HttpStatusCode.NotFound: return "not_found";
+            case HttpStatusCode.Forbidden: break;
+            default: return (int)response.StatusCode >= 500 ? "upstream_unavailable" : "request_rejected";
+        }
+        if (GitHubRateLimit.IsExhausted(response)) return "rate_limit";
+        // 403 也可能只有结构化 message，没有限流头。未知原因不能推断为权限不足。
+        if (body.Length is > 0 and <= 16384)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String)
+                {
+                    var text = message.GetString()!;
+                    if (text.Contains("rate limit", StringComparison.OrdinalIgnoreCase)) return "rate_limit";
+                    if (text.StartsWith("Resource not accessible", StringComparison.OrdinalIgnoreCase))
+                        return "permission_denied";
+                }
+            }
+            catch (JsonException) { /* 不用错误正文的解析异常覆盖原始 HTTP 失败。 */ }
+        }
+        return "forbidden";
+    }
+
     // A bounded, allowlisted receipt is written before the response is returned.
     // Never store authentication, commit bodies, or an untrusted upstream error.
     private async Task<T> ReadGitHubAsync<T>(HttpClient client, string operation, string url,
@@ -341,6 +393,7 @@ public sealed partial class ChangelogReader
         var stage = "send";
         string? upstreamId = null;
         string? digest = null;
+        object? failure = null;
         try
         {
             using var response = await client.SendAsync(request);
@@ -353,6 +406,7 @@ public sealed partial class ChangelogReader
             audit.ResponseBodyBytes = Encoding.UTF8.GetByteCount(body);
             digest = IChangelogSnapshotStore.ComputeHash(body);
             stage = "status";
+            if (!response.IsSuccessStatusCode) failure = GitHubFailure(response, body);
             if (missingTag && response.StatusCode == HttpStatusCode.NotFound)
             {
                 stage = "untagged";
@@ -378,7 +432,7 @@ public sealed partial class ChangelogReader
             audit.ResponseBodyTruncated = audit.StatusCode != 0;
             audit.ResponseBody = JsonSerializer.Serialize(new
             {
-                stage, upstreamId, digest, target = IChangelogSnapshotStore.ComputeHash(url),
+                stage, upstreamId, digest, failure, target = IChangelogSnapshotStore.ComputeHash(url),
                 timeoutSeconds = client.Timeout.TotalSeconds, omitted = "private repository content",
                 build = typeof(ChangelogReader).Assembly.GetName().Version?.ToString(),
             });

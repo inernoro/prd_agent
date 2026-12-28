@@ -164,6 +164,45 @@ public sealed class ChangelogHistoryTests : IDisposable
         Assert.DoesNotContain("sensitive-fixture", JsonSerializer.Serialize(source.Audits));
     }
 
+    [Theory]
+    [InlineData(403, "blocked", "0", null, "rate_limit")]
+    [InlineData(403, "blocked", "32", "90", "rate_limit")]
+    [InlineData(403, "You have exceeded a secondary rate limit.", null, null, "rate_limit")]
+    [InlineData(403, "Resource not accessible by integration", "32", null, "permission_denied")]
+    [InlineData(403, "unknown", "sensitive-fixture", null, "forbidden")]
+    [InlineData(429, "blocked", null, null, "rate_limit")]
+    [InlineData(401, "Bad credentials", null, null, "authentication_failed")]
+    [InlineData(503, "unavailable", "0", "90", "upstream_unavailable")]
+    public async Task FailedGitHubRead_PersistsOnlyBoundedDiagnostics(int status, string message,
+        string? remaining, string? retryAfter, string reason)
+    {
+        var response = new HttpResponseMessage((HttpStatusCode)status)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                message = message + " sensitive-fixture", errors = new[] { new { token = "sensitive-fixture" } },
+            })),
+        };
+        if (remaining != null) response.Headers.TryAddWithoutValidation("X-RateLimit-Remaining", remaining);
+        if (retryAfter != null) response.Headers.TryAddWithoutValidation("Retry-After", retryAfter);
+        response.Headers.Add("X-RateLimit-Reset", "1790000000");
+        response.Headers.Add("X-RateLimit-Limit", "5000");
+        response.Headers.Add("Set-Cookie", "key=sensitive-fixture");
+        var source = new Fixture { ErrorResponse = response };
+        Assert.False((await Reader(source).GetCurrentWeekAsync(true)).DataSourceAvailable);
+        var audit = Assert.Single(source.Audits);
+        Assert.Equal("failed", audit.Status);
+        Assert.Equal(status, audit.StatusCode);
+        Assert.DoesNotContain("sensitive-fixture", JsonSerializer.Serialize(audit));
+        using var receipt = JsonDocument.Parse(audit.ResponseBody!);
+        var error = receipt.RootElement.GetProperty("failure");
+        Assert.Equal(reason, error.GetProperty("reason").GetString());
+        Assert.Equal(5000, error.GetProperty("limit").GetInt32());
+        Assert.Equal(1790000000, error.GetProperty("resetUnix").GetInt64());
+        Assert.Equal(long.TryParse(remaining, out var n) ? n : null, error.GetProperty("remaining").Deserialize<long?>());
+        Assert.Equal(retryAfter == null ? null : 90L, error.GetProperty("retryAfterSeconds").Deserialize<long?>());
+    }
+
     private sealed class Fixture : HttpMessageHandler, IHttpClientFactory, IHostEnvironment, IChangelogSnapshotStore
     {
         public string EnvironmentName { get; set; } = "Development";
@@ -176,6 +215,7 @@ public sealed class ChangelogHistoryTests : IDisposable
         public int Pages { get; private set; }
         public int Writes { get; private set; }
         public string? Failure { get; set; }
+        public HttpResponseMessage? ErrorResponse { get; init; }
 
         public Task RecordSourceAsync(ApiRequestLog audit, CancellationToken ct)
         {
@@ -198,6 +238,7 @@ public sealed class ChangelogHistoryTests : IDisposable
         {
             static Task<HttpResponseMessage> Reply(string text, HttpStatusCode code = HttpStatusCode.OK) =>
                 Task.FromResult(new HttpResponseMessage(code) { Content = new StringContent(text) });
+            if (ErrorResponse != null) return Task.FromResult(ErrorResponse);
             var uri = request.RequestUri!;
             if (uri.AbsolutePath.EndsWith("/commits", StringComparison.Ordinal))
                 return Reply(JsonSerializer.Serialize(new[] { new { sha = Hash(1001), parents = Array.Empty<object>() } }));
