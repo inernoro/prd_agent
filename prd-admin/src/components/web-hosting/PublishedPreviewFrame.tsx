@@ -103,7 +103,7 @@ const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
 );
 
 /**
- * 仅在当前页面AI 改写或撤回时保留上一帧。旧页只负责显示，不能接收输入、
+ * 仅在当前页面 AI 改写或撤回时保留上一帧。旧页只负责显示，不能接收输入、
  * 标注消息或新版的下载指令。新页按原有的选源、沙箱规则加载一次，绘制后原位接手。
  */
 const PreviewFrame = forwardRef<HTMLIFrameElement, Props>(function PreviewFrame(
@@ -114,7 +114,9 @@ const PreviewFrame = forwardRef<HTMLIFrameElement, Props>(function PreviewFrame(
   const swapping = !!publicationUrl && publicationUrl !== shown.publicationUrl && !!(shown.src || shown.srcDoc);
   // 减少动态效果会给所有元素设置极短的过渡时间，旧帧撤下的瞬间新帧仍可能透明一帧。
   // 这里已有双缓冲，必须在同一次绘制里直接切换可见性。
-  const frameStyle = { ...props.style, transitionProperty: 'none' };
+  // 让托管正文沿用浏览器的配色偏好。否则发布或撤回时，接替旧页的 iframe
+  // 可能改为继承阅读器的明暗主题，使网页内的 prefers-color-scheme 突然反转。
+  const frameStyle = { colorScheme: 'light dark', ...props.style, transitionProperty: 'none' };
   const paint = useRef(0);
   useEffect(() => () => cancelAnimationFrame(paint.current), []);
 
