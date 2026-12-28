@@ -28,6 +28,8 @@ const groups: Group[] = [
     ['processCpu','进程 CPU','%','CDS 主控每占用一个逻辑核为 100%，多核可超过 100%'],
     ['rss','常驻内存','memory','CDS 主控的 RSS，包含程序代码、原生分配和堆'],
     ['heap','已用堆内存','memory','主控 JavaScript 堆实际使用量'],
+    ['buffers','缓冲区内存','memory','主控全部 ArrayBuffer 和 Buffer 占用。对照常驻内存、网络发送和周期备份，不能单凭此值判断来源'],
+    ['backupTransfers','周期备份外发','个','采样时正在计算摘要、写入 R2 或回读核验的周期备份数。短任务可能落在两次采样之间，完成状态请查平台任务'],
   ]},
   {name:'请求与连接',action:'查日志',tab:'logs',rows:[
     ['requestRate','请求完成','次/s','主控 HTTP 完成速率，含错误响应，不含事件流和趋势查询'],
