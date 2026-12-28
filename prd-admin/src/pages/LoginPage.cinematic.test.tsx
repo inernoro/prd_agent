@@ -43,6 +43,35 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); document.documentElement.removeAttribute('data-theme'); });
 
 describe('登录表单与快速入场', () => {
+  it('仅服务端确认应急资格后显示表单，输错可重试，耗尽后收起', async () => {
+    api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], passwordLoginDisabled: true } });
+    sessionStorage.setItem('prd-miduo-sso-state', 'test-state');
+    api.loginWithMiduoPlanetToken.mockResolvedValueOnce({ success: false, error: { code: 'SSO_EMERGENCY_PASSWORD_AVAILABLE' } });
+    await mount('/login?ssoProvider=miduo-planet&token=test-token&state=test-state');
+    expect(host.textContent).toContain('可成功登录 3 次');
+    const username = host.querySelector<HTMLInputElement>('input[autocomplete="username"]')!;
+    expect(username.value).toBe('');
+    await fill(username, 'member');
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!, 'sample-secret');
+    api.login.mockResolvedValueOnce({ success: false, error: { code: 'INVALID_CREDENTIALS', message: '请重试' } })
+      .mockResolvedValueOnce({ success: false, error: { code: 'EMERGENCY_PASSWORD_EXHAUSTED', message: '请联系管理员解锁' } });
+    const submit = [...host.querySelectorAll('button')].find(b => b.textContent === '应急密码登录')!;
+    await act(async () => submit.click());
+    expect(api.login).toHaveBeenCalledWith('member', 'sample-secret', true);
+    expect(host.textContent).toContain('请重试');
+    await act(async () => submit.click());
+    expect(host.querySelector('input[autocomplete="current-password"]')).toBeNull();
+    expect(host.textContent).toContain('请联系管理员解锁');
+  });
+
+  it('星球令牌无效时不提供应急登录', async () => {
+    api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], passwordLoginDisabled: true } });
+    sessionStorage.setItem('prd-miduo-sso-state', 'test-state');
+    api.loginWithMiduoPlanetToken.mockResolvedValueOnce({ success: false, error: { code: 'INVALID_TOKEN' } });
+    await mount('/login?ssoProvider=miduo-planet&token=test-token&state=test-state&emergency=true');
+    expect(host.querySelector('input[autocomplete="current-password"]')).toBeNull();
+  });
+
   it('未开启皮肤时没有角色扫描，鉴权通过直接导航', async () => {
     useEntrySkinStore.setState({ skin: 'standard' });
     api.login.mockResolvedValue({ success: true, data: { user: { username: 'admin' }, accessToken: 'test-token', refreshToken: '', sessionKey: '' } });
@@ -88,6 +117,23 @@ describe('登录表单与快速入场', () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('请联系管理员恢复登录服务');
     expect(host.textContent).not.toContain('MAP_PASSWORD');
   });
+  it.each([true, false])('正式站只在项目授权就绪时并列提供两个入口，未登录 CDS 也不自动跳转 %s', async (enabled) => {
+    const statusUrl = 'https://identity.example.org/api/hosted-sso/project-ready?client_id=test';
+    const items = [{ provider: 'miduo-planet', label: '米多星球', baseUrl: 'https://planet.example.org', appCode: 'map', redirectUri: 'https://map.example.org/login' }];
+    api.getSsoOptions.mockResolvedValue({ success: true, data: {
+      items, passwordLoginDisabled: true, cdsEnabled: true, cdsProjectStatusUrl: statusUrl, cdsProjectBrowserReady: false,
+    } });
+    const ready = vi.fn().mockResolvedValue(Response.json({ enabled }));
+    vi.stubGlobal('fetch', ready);
+    await mount('/login?returnUrl=%2Fsettings');
+    expect(ready).toHaveBeenCalledWith(statusUrl, expect.objectContaining({ credentials: 'omit', redirect: 'error' }));
+    const entries = [...host.querySelectorAll<HTMLAnchorElement>('a.login-sso')];
+    expect(entries.map(a => a.textContent?.trim())).toEqual(enabled ? ['米多星球', 'CDS 一键登录'] : ['米多星球']);
+    if (enabled) expect(entries[1].getAttribute('href')).toBe('/api/v1/auth/cds/start?returnUrl=%2Fsettings');
+    expect(host.querySelector('input[autocomplete="current-password"]')).toBeNull();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+  });
+
   it.each([
     { panelBinding: true, passwordLoginDisabled: false, hidden: true },
     { panelBinding: false, passwordLoginDisabled: false, hidden: false },
