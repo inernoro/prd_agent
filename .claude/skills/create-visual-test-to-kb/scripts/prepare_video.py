@@ -117,6 +117,37 @@ def probe_duration(source: Path, ffprobe_bin: str = "ffprobe") -> float:
     return duration
 
 
+def _probe_source_fps(source: Path, ffprobe_bin: str = "ffprobe") -> int:
+    """探测源视频帧率并向上取整至 [24, 60] 整数区间，确保探测阶段绝不低于原片帧率而丢弃单帧闪屏。"""
+    try:
+        raw = subprocess.check_output(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=r_frame_rate",
+                "-of",
+                "csv=p=0",
+                str(source),
+            ],
+            text=True,
+            timeout=8,
+        ).strip().splitlines()[0]
+        if "/" in raw:
+            num_s, den_s = raw.split("/", 1)
+            fps_val = float(num_s) / max(1.0, float(den_s))
+        else:
+            fps_val = float(raw)
+        if math.isfinite(fps_val) and 1.0 <= fps_val <= 120.0:
+            return max(24, min(60, int(math.ceil(fps_val))))
+    except Exception:
+        pass
+    return 25
+
+
 def detect_leading_blank_end(
     source: Path,
     start: float,
@@ -239,27 +270,34 @@ def detect_freezes(
     noise: float = 0.0025,
     min_freeze: float = 0.72,
     ffmpeg_bin: str = "ffmpeg",
-    sample_fps: int = 10,
+    ffprobe_bin: str | None = None,
+    sample_fps: int | None = None,
     pixel_diff_threshold: int = 12,
-    min_changed_pixels: int = 6,
+    min_changed_pixels: int = 4,
 ) -> list[tuple[float, float]]:
-    """像素级局部运动静止探测：保护鼠标移动、悬浮卡、按钮态与触控涟漪，只识别真正零变化死等区间。
+    """流式原帧率像素级局部运动静止探测：保护单帧闪屏、小鼠标移动与悬浮卡，且内存占用恒定 O(1)。
 
-    原 whole-frame freezedetect=n=0.0025 对面积仅占全屏 ~0.05% 的鼠标指针移动完全失明，
-    容易误把「鼠标移向按钮」判为静止并快进吞掉（出现“鼠标没动、按钮自己动了”）。
-    这里改用 tblend 帧差 + 阈值二值化统计真实变化像素数（480x300 网格上 >=6 像素变化即视为有效动作），
-    同时免疫 H.264 压缩 ±2 亮度抖动，仅在绝对零动静时才标为闲置静止区间 [(fs, fe), ...]。
+    改进要点：
+    1. 默认按不低于原片帧率（24~60fps）做全帧 tblend 帧差，绝不在差分前降帧，完整保留 25fps 单帧闪白/报错；
+    2. 采用 subprocess.Popen 逐帧流式读取（每帧固定 320x200 = 64KB），无论原片多长都不在内存缓存整段未压缩视频；
+    3. 统计变化幅度 >= pixel_diff_threshold 的真实像素数，免疫 H.264 ±2 压缩抖动且精准捕捉小鼠标与悬浮卡变化。
     """
     if duration <= 0:
         return []
-    w, h = 480, 300
+    if sample_fps is None:
+        probe_bin = ffprobe_bin or shutil.which("ffprobe") or "ffprobe"
+        eff_fps = _probe_source_fps(source, ffprobe_bin=probe_bin)
+    else:
+        eff_fps = max(1, int(sample_fps))
+
+    w, h = 320, 200
     frame_bytes = w * h
     vf = (
-        f"fps={sample_fps},scale={w}:{h},format=gray,"
+        f"fps={eff_fps},scale={w}:{h},format=gray,"
         f"tblend=all_mode=difference,"
         f"lut=y='if(gte(val,{int(pixel_diff_threshold)}),255,0)'"
     )
-    proc = subprocess.run(
+    proc = subprocess.Popen(
         [
             ffmpeg_bin,
             "-nostdin",
@@ -281,12 +319,44 @@ def detect_freezes(
             "gray",
             "pipe:1",
         ],
-        capture_output=True,
-        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
     )
-    raw = proc.stdout or b""
-    total_frames = len(raw) // frame_bytes
-    if proc.returncode != 0 or total_frames < 2:
+    freezes: list[tuple[float, float]] = []
+    cur_start_idx: int | None = None
+    total_frames = 0
+    try:
+        assert proc.stdout is not None
+        while True:
+            chunk = proc.stdout.read(frame_bytes)
+            if len(chunk) < frame_bytes:
+                break
+            changed = chunk.count(255)
+            is_static = changed < min_changed_pixels
+            if is_static:
+                if cur_start_idx is None:
+                    cur_start_idx = total_frames
+            elif cur_start_idx is not None:
+                fs = cur_start_idx / eff_fps
+                fe = min(duration, total_frames / eff_fps)
+                if fe - fs >= min_freeze:
+                    freezes.append((round(fs, 3), round(fe, 3)))
+                cur_start_idx = None
+            total_frames += 1
+        if cur_start_idx is not None:
+            fs = cur_start_idx / eff_fps
+            fe = min(duration, (total_frames + 1) / eff_fps)
+            if fe - fs >= min_freeze:
+                freezes.append((round(fs, 3), round(fe, 3)))
+    except Exception:
+        proc.kill()
+        raise
+    finally:
+        if proc.stdout is not None:
+            proc.stdout.close()
+        rc = proc.wait()
+
+    if rc != 0 or total_frames < 2:
         return _detect_freezes_ffmpeg_fallback(
             source,
             start,
@@ -295,27 +365,6 @@ def detect_freezes(
             min_freeze=min_freeze,
             ffmpeg_bin=ffmpeg_bin,
         )
-
-    freezes: list[tuple[float, float]] = []
-    cur_start_idx: int | None = None
-    for idx in range(total_frames):
-        chunk = raw[idx * frame_bytes : (idx + 1) * frame_bytes]
-        changed = chunk.count(255)
-        is_static = changed < min_changed_pixels
-        if is_static:
-            if cur_start_idx is None:
-                cur_start_idx = idx
-        elif cur_start_idx is not None:
-            fs = cur_start_idx / sample_fps
-            fe = min(duration, idx / sample_fps)
-            if fe - fs >= min_freeze:
-                freezes.append((round(fs, 3), round(fe, 3)))
-            cur_start_idx = None
-    if cur_start_idx is not None:
-        fs = cur_start_idx / sample_fps
-        fe = min(duration, (total_frames + 1) / sample_fps)
-        if fe - fs >= min_freeze:
-            freezes.append((round(fs, 3), round(fe, 3)))
     return freezes
 
 

@@ -383,6 +383,33 @@ class VisualVideoCompactionTests(unittest.TestCase):
             self.assertLessEqual(freezes[0][1], 2.25)
             self.assertGreaterEqual(freezes[1][0], 3.75)
 
+    def test_pixel_freeze_detector_catches_single_frame_flash_at_25fps(self):
+        """回归保护（PR Review P2）：25fps 原片中仅持续 1 帧（40ms）的闪白/报错不得被降帧漏检。"""
+        caps = prepare_video.detect_video_capabilities()
+        if not caps["available"]:
+            self.skipTest(f"ffmpeg unavailable: {caps['reason']}")
+        ffmpeg_bin = caps["ffmpeg"]
+        with tempfile.TemporaryDirectory(prefix="test-single-frame-flash-") as tmp:
+            tdir = pathlib.Path(tmp)
+            # 4.0s @ 25fps：前 50 帧深色静止 -> 第 50 帧仅 1 帧纯白闪屏 -> 后 49 帧深色静止
+            raw_src = tdir / "flash_1frame.mp4"
+            subprocess.run(
+                [
+                    ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error",
+                    "-filter_complex",
+                    "color=c=0x1e293b:size=640x400:rate=25:d=4[bg];"
+                    "color=c=white:size=640x400:rate=25:d=4[flash];"
+                    "[bg][flash]overlay=enable='eq(n,50)'[out]",
+                    "-map", "[out]", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_src),
+                ],
+                check=True,
+            )
+            freezes = prepare_video.detect_freezes(raw_src, 0.0, 4.0, min_freeze=0.72, ffmpeg_bin=ffmpeg_bin)
+            # 单帧闪白（2.00s 处）必须把 4s 静止切开成前后两段，绝不能漏检合并成 (0.0, 4.0)
+            self.assertEqual(len(freezes), 2, f"expected 2 freezes split by 1-frame flash, got {freezes}")
+            self.assertLessEqual(freezes[0][1], 2.10)
+            self.assertGreaterEqual(freezes[1][0], 1.95)
+
     def test_freeze_bridging_and_badge_coalescing_prevent_strobe(self):
         # 仅桥接极短光标微抖（<= 0.12s），绝不吞掉 0.3s+ 真实点击/页面切换；大于 0.12s 的真实操作保持原速
         segs_bridged, acc_bridged = prepare_video.compute_accelerated_intervals(
