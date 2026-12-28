@@ -37,7 +37,7 @@ export function PocketGroupDrawerSection({
 }) {
   return (
     <Sec
-      title="三口袋防超限轮换（1主力 / 2超限 / 3兜底）"
+      title="多口袋防超限轮换（按序 1主力 → 2~6备用接力）"
       action={canWrite ? (
         <button
           type="button"
@@ -53,19 +53,31 @@ export function PocketGroupDrawerSection({
   );
 }
 
+export const MAX_POCKETS = 6;
+const ALL_SLOT_NUMS = [1, 2, 3, 4, 5, 6] as const;
+const MONTHLY_DAY_OPTIONS = Array.from({ length: 28 }, (_, i) => i + 1);
+
 export const REFILL_SCHEDULE_PRESETS: Array<{ value: string; label: string }> = [
   { value: 'daily:10:00,18:00', label: '每日 10:00 与 18:00 自动刷新（财务双班充值）' },
   { value: 'daily:10:00', label: '每日 10:00 自动刷新' },
   { value: 'daily:09:30', label: '每日 09:30 自动刷新' },
   { value: 'weekly:1,4:10:00', label: '每周一、周四 10:00 自动刷新' },
   { value: 'weekly:1:10:00', label: '每周一 10:00 自动刷新' },
-  { value: 'monthly:1:00:00', label: '每月 1 日 00:00 自动刷新（月度额度重置）' },
+  { value: 'monthly', label: '每月指定日期 00:00 自动刷新（月度额度重置）' },
   { value: 'interval:6h', label: '耗尽后每 6 小时自动探测归位' },
   { value: 'manual', label: '仅手动点击「财务已充值」恢复' },
 ];
 
+function parseMonthlyDay(schedule: string): number | null {
+  const m = /^monthly:(\d{1,2})(?::(\d{1,2}:\d{2}))?$/i.exec((schedule || '').trim());
+  if (!m) return null;
+  const dom = Number(m[1]);
+  if (!Number.isFinite(dom)) return null;
+  return Math.max(1, Math.min(28, Math.trunc(dom)));
+}
+
 type SlotDraft = {
-  slot: 1 | 2 | 3;
+  slot: number;
   label: string;
   apiKey: string;
   clearKey: boolean;
@@ -77,31 +89,44 @@ type SlotDraft = {
   recovering: boolean;
 };
 
-const ROLE_META: Record<1 | 2 | 3, { title: string; desc: string; defaultLabel: string }> = {
-  1: {
-    title: '1号主力口袋',
-    desc: '平时 100% 流量固定走此口袋（保护上游 Prompt Cache 命中率与单卡财务对账，不乱轮询）',
-    defaultLabel: '主力结算卡',
-  },
-  2: {
-    title: '2号超限口袋',
-    desc: '仅当 1 号主力口袋报余额或额度不足（402/429 欠费）时，当次请求毫秒级无感切入；1 号到点充值后自动归位',
-    defaultLabel: '超限接力卡',
-  },
-  3: {
-    title: '3号兜底口袋',
-    desc: '1、2 号口袋均在等待充值时顶上应急；遇上游 5xx 全网宕机绝不在 2、3 号口袋浪费重试，直接由模型池切异构上游',
-    defaultLabel: '应急兜底卡',
-  },
-};
-
-function makeEmptySlots(existing?: PocketGroupItem | null): Record<1 | 2 | 3, SlotDraft> {
-  const bySlot = new Map((existing?.pockets ?? []).map((p) => [p.slot, p]));
-  const build = (slot: 1 | 2 | 3): SlotDraft => {
-    const found = bySlot.get(slot);
+function getRoleMeta(slot: number): { title: string; desc: string; defaultLabel: string } {
+  if (slot === 1) {
     return {
+      title: '1号主力口袋',
+      desc: '平时 100% 流量固定走此口袋（保护上游 Prompt Cache 命中率与单卡财务对账，不乱轮询）',
+      defaultLabel: '主力结算卡',
+    };
+  }
+  if (slot === 2) {
+    return {
+      title: '2号超限口袋',
+      desc: '仅当 1 号主力口袋报余额或额度不足（402/429 欠费）时，当次请求毫秒级无感切入；1 号到点充值后自动归位',
+      defaultLabel: '超限接力卡',
+    };
+  }
+  if (slot === 3) {
+    return {
+      title: '3号兜底口袋',
+      desc: '1、2 号口袋均在等待充值时顶上应急；遇上游 5xx 全网宕机绝不在备用口袋浪费重试，直接由模型池切异构上游',
+      defaultLabel: '应急兜底卡',
+    };
+  }
+  return {
+    title: `${slot}号备用口袋`,
+    desc: `前 ${slot - 1} 个口袋均在等待充值时按顺位接力顶上；到点刷新后自动归位更靠前的口袋`,
+    defaultLabel: `备用卡 ${slot}`,
+  };
+}
+
+function makeEmptySlots(existing?: PocketGroupItem | null): Record<number, SlotDraft> {
+  const bySlot = new Map((existing?.pockets ?? []).map((p) => [p.slot, p]));
+  const map: Record<number, SlotDraft> = {};
+  for (const slot of ALL_SLOT_NUMS) {
+    const found = bySlot.get(slot);
+    const meta = getRoleMeta(slot);
+    map[slot] = {
       slot,
-      label: found?.label || ROLE_META[slot].defaultLabel,
+      label: found?.label || meta.defaultLabel,
       apiKey: '',
       clearKey: false,
       refillSchedule: found?.refillSchedule || 'daily:10:00,18:00',
@@ -111,8 +136,8 @@ function makeEmptySlots(existing?: PocketGroupItem | null): Record<1 | 2 | 3, Sl
       checkOk: null,
       recovering: false,
     };
-  };
-  return { 1: build(1), 2: build(2), 3: build(3) };
+  }
+  return map;
 }
 
 export function PocketGroupSummaryBar({
@@ -137,7 +162,7 @@ export function PocketGroupSummaryBar({
             onOpenManage('new');
           }}
         >
-          + 配置三口袋防超限轮换（1主力 / 2超限 / 3兜底）
+          + 配置多口袋防超限轮换（按序 1主力 → 2~6备用）
         </button>
       </div>
     );
@@ -177,7 +202,13 @@ export function PocketGroupSummaryBar({
                 : slot.isActiveCurrent
                   ? 'ok'
                   : undefined;
-            const roleShort = slot.slot === 1 ? '1主力' : slot.slot === 2 ? '2超限' : '3兜底';
+            const roleShort = slot.slot === 1
+              ? '1主力'
+              : slot.slot === 2
+                ? '2超限'
+                : slot.slot === 3
+                  ? '3兜底'
+                  : `${slot.slot}备用`;
             const stateShort = slot.state === 'exhausted'
               ? `耗尽·${slot.refillScheduleText.replace('每日 ', '')}充`
               : slot.state === 'disabled'
@@ -187,7 +218,7 @@ export function PocketGroupSummaryBar({
                   : '待命';
             return (
               <Tag key={slot.slot} tone={tone}>
-                {roleShort} {stateShort}{slot.keyFingerprint ? ` ${slot.keyFingerprint}` : ''}
+                {roleShort} {stateShort}{slot.label ? ` · ${slot.label}` : ''}{slot.keyFingerprint ? ` ${slot.keyFingerprint}` : ''}
               </Tag>
             );
           })}
@@ -248,7 +279,8 @@ export function PocketGroupDrawer({
   const [enabled, setEnabled] = useState(true);
   const [remark, setRemark] = useState('');
   const [inheritSlot1, setInheritSlot1] = useState(false);
-  const [slots, setSlots] = useState<Record<1 | 2 | 3, SlotDraft>>(() => makeEmptySlots(null));
+  const [slots, setSlots] = useState<Record<number, SlotDraft>>(() => makeEmptySlots(null));
+  const [visibleCount, setVisibleCount] = useState<number>(3);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
@@ -261,6 +293,8 @@ export function PocketGroupDrawer({
       setRemark(currentGroup.remark || '');
       setInheritSlot1(false);
       setSlots(makeEmptySlots(currentGroup));
+      const highestSlot = currentGroup.pockets.reduce((acc, p) => Math.max(acc, p.slot), 3);
+      setVisibleCount(Math.min(MAX_POCKETS, Math.max(3, highestSlot)));
     } else {
       setName(groups.length === 0 ? '主力默认口袋组' : `独立结算口袋组 ${groups.length + 1}`);
       setIsDefault(groups.length === 0);
@@ -268,15 +302,16 @@ export function PocketGroupDrawer({
       setRemark('');
       setInheritSlot1(groups.length === 0 && provider.hasKey);
       setSlots(makeEmptySlots(null));
+      setVisibleCount(3);
     }
     setFeedback(null);
   }, [currentGroup, groups.length, provider.hasKey]);
 
-  function patchSlot(slot: 1 | 2 | 3, patch: Partial<SlotDraft>) {
+  function patchSlot(slot: number, patch: Partial<SlotDraft>) {
     setSlots((prev) => ({ ...prev, [slot]: { ...prev[slot], ...patch } }));
   }
 
-  async function verifyCandidateKey(slot: 1 | 2 | 3) {
+  async function verifyCandidateKey(slot: number) {
     const candidate = slots[slot].apiKey.trim();
     if (!candidate) {
       patchSlot(slot, { checkOk: false, checkNote: '请先在输入框粘贴新密钥再点验证' });
@@ -302,7 +337,7 @@ export function PocketGroupDrawer({
     });
   }
 
-  async function handleRecoverNow(slot: 1 | 2 | 3) {
+  async function handleRecoverNow(slot: number) {
     if (!currentGroup) return;
     patchSlot(slot, { recovering: true });
     setFeedback(null);
@@ -324,7 +359,8 @@ export function PocketGroupDrawer({
     setSaving(true);
     setFeedback(null);
 
-    const pocketInputs: UpsertPocketSlotInput[] = ([1, 2, 3] as const).map((slotNum) => {
+    const activeSlotNums = ALL_SLOT_NUMS.slice(0, visibleCount);
+    const pocketInputs: UpsertPocketSlotInput[] = activeSlotNums.map((slotNum) => {
       const s = slots[slotNum];
       return {
         slot: slotNum,
@@ -379,7 +415,7 @@ export function PocketGroupDrawer({
   return (
     <Drawer
       title={`${provider.name} · 多额度口袋组`}
-      badge={<Tag tone="ok">1主力 / 2超限 / 3兜底</Tag>}
+      badge={<Tag tone="ok">按序 1~{MAX_POCKETS} 口袋接力</Tag>}
       onClose={onClose}
       testid="pocket-group-drawer"
       wide
@@ -503,10 +539,17 @@ export function PocketGroupDrawer({
         ) : null}
       </Sec>
 
-      {([1, 2, 3] as const).map((slotNum) => {
-        const meta = ROLE_META[slotNum];
+      {ALL_SLOT_NUMS.slice(0, visibleCount).map((slotNum) => {
+        const meta = getRoleMeta(slotNum);
         const draft = slots[slotNum];
         const savedSlot = currentGroup?.pockets.find((p) => p.slot === slotNum) ?? null;
+        const monthlyDay = parseMonthlyDay(draft.refillSchedule);
+        const isPreset = REFILL_SCHEDULE_PRESETS.some((p) => p.value === draft.refillSchedule);
+        const selectValue = monthlyDay !== null
+          ? 'monthly'
+          : isPreset
+            ? draft.refillSchedule
+            : draft.refillSchedule;
         return (
           <Sec
             key={slotNum}
@@ -577,21 +620,44 @@ export function PocketGroupDrawer({
               </label>
               <label className="a3-field">
                 <span>财务自动充值刷新时间 (UTC+8)</span>
-                <select
-                  className="a3-input"
-                  aria-label={`${meta.title} 财务自动充值刷新时间`}
-                  value={
-                    REFILL_SCHEDULE_PRESETS.some((p) => p.value === draft.refillSchedule)
-                      ? draft.refillSchedule
-                      : 'daily:10:00,18:00'
-                  }
-                  disabled={!canWrite || saving}
-                  onChange={(e) => patchSlot(slotNum, { refillSchedule: e.target.value })}
-                >
-                  {REFILL_SCHEDULE_PRESETS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
-                </select>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <select
+                    className="a3-input"
+                    style={{ flex: '1 1 auto' }}
+                    aria-label={`${meta.title} 财务自动充值刷新时间`}
+                    value={selectValue}
+                    disabled={!canWrite || saving}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v === 'monthly') {
+                        patchSlot(slotNum, { refillSchedule: `monthly:${monthlyDay ?? 1}:00:00` });
+                      } else {
+                        patchSlot(slotNum, { refillSchedule: v });
+                      }
+                    }}
+                  >
+                    {REFILL_SCHEDULE_PRESETS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                    {monthlyDay === null && !isPreset && draft.refillSchedule ? (
+                      <option value={draft.refillSchedule}>自定义：{draft.refillSchedule}</option>
+                    ) : null}
+                  </select>
+                  {monthlyDay !== null ? (
+                    <select
+                      className="a3-input"
+                      style={{ width: 120, flex: '0 0 auto' }}
+                      aria-label={`${meta.title} 每月刷新日`}
+                      value={monthlyDay}
+                      disabled={!canWrite || saving}
+                      onChange={(e) => patchSlot(slotNum, { refillSchedule: `monthly:${e.target.value}:00:00` })}
+                    >
+                      {MONTHLY_DAY_OPTIONS.map((d) => (
+                        <option key={d} value={d}>每月 {d} 日</option>
+                      ))}
+                    </select>
+                  ) : null}
+                </div>
               </label>
 
               <div className="a3-field is-full">
@@ -654,6 +720,19 @@ export function PocketGroupDrawer({
           </Sec>
         );
       })}
+      {canWrite && visibleCount < MAX_POCKETS ? (
+        <div style={{ marginTop: 12 }}>
+          <button
+            type="button"
+            className="a3-btn is-ghost"
+            data-a3="add-pocket-slot"
+            onClick={() => setVisibleCount((c) => Math.min(MAX_POCKETS, c + 1))}
+          >
+            <Plus className="a3-ic-sm" />
+            添加第 {visibleCount + 1} 号备用口袋（最多 {MAX_POCKETS} 个）
+          </button>
+        </div>
+      ) : null}
     </Drawer>
   );
 }
