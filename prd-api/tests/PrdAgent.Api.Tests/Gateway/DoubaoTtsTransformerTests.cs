@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using PrdAgent.Api.Services.Speech;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
@@ -336,6 +337,45 @@ public class DoubaoTtsTransformerTests
 
     private ExchangeRawResponse Transform(string raw)
         => _transformer.TransformRawResponse(Encoding.UTF8.GetBytes(raw), "application/json", Request, Config);
+
+    [Fact]
+    public void SpeechCatalogAndRun_KeepLegacyBindingPrivateFromProviderModel()
+    {
+        const string legacy = "doubao-tts-1.0";
+        var profile = new SpeechProfile { Protocol = "doubao-tts", Model = legacy, ModelPoolId = "pinned-route" };
+        Assert.Equal("seed-tts-1.0", SpeechGenerationService.ProviderModel(profile, profile.Model));
+        Assert.Equal(legacy, profile.Model);
+        Assert.Equal("pinned-route", profile.ModelPoolId);
+        Assert.Equal(DoubaoSpeech.Resource2, SpeechGenerationService.ProviderModel(profile, DoubaoSpeech.Resource2));
+        Assert.Equal(DoubaoSpeech.Model3, SpeechGenerationService.ProviderModel(profile, DoubaoSpeech.Model3));
+        Assert.Null(SpeechGenerationService.ProviderModel(profile, null));
+        Assert.Equal(legacy, SpeechGenerationService.ProviderModel(new SpeechProfile { Protocol = "other" }, legacy));
+    }
+
+    [Theory]
+    [InlineData("usage", 41, false, true)]
+    [InlineData("final", 41, false, true)]
+    [InlineData("usage", 41, true, false)]
+    [InlineData("usage", -1, false, false)]
+    [InlineData("none", 41, false, false)]
+    public void Seed3_UsesOnlyAnUnambiguousProviderReceipt(string location, int words, bool repeated, bool expectUsage)
+    {
+        var usage = new { text_words = words, private_field = "not-for-logs" };
+        var frames = new List<string> { """{"event":"ready"}""", """{"event":"audio","audio":"SUQz"}""" };
+        if (location == "usage") frames.Add(JsonSerializer.Serialize(new { @event = "usage", usage }));
+        const string reason = "TTS_STREAM_FINAL_REASON_CLOSED";
+        frames.Add(location == "final" || repeated
+            ? JsonSerializer.Serialize(new { @event = "final", reason, usage })
+            : JsonSerializer.Serialize(new { @event = "final", reason }));
+        var response = _transformer.TransformRawResponse(Encoding.UTF8.GetBytes(string.Join('\n', frames)),
+            "application/jsonl", Request, new() { ["resourceId"] = DoubaoSpeech.Resource3 });
+        Assert.True(response.Success);
+        Assert.Equal(Encoding.ASCII.GetBytes("ID3"), response.BinaryContent);
+        var audit = JsonNode.Parse(response.AuditSummary)!;
+        if (expectUsage) Assert.Equal(words, audit["usage"]!["text_words"]!.GetValue<int>());
+        else Assert.Null(audit["usage"]);
+        Assert.DoesNotContain("not-for-logs", response.AuditSummary);
+    }
 
     [Theory]
     [InlineData("seed-tts-1.0", "seed-tts-1.0", "seed-tts-1.0")]
