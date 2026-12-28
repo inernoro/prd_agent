@@ -1918,9 +1918,9 @@ export function DesignWorkspacePage() {
     <span className="dw-select-shell dw-crumb-project-shell">
       <span className="dw-select-shell-display" aria-hidden="true">
         <span className="dw-select-shell-text">{activeProjectLabel}</span>
-        <ChevronDown size={13} className="dw-select-shell-arrow" />
+        <span className="dw-select-shell-arrow" />
       </span>
-      <select className="dw-crumb-project appearance-none dw-select-shell-native" aria-label="设计项目" value={authorized ? project : ''}
+      <select className="dw-crumb-project dw-select-shell-native" aria-label="设计项目" value={authorized ? project : ''}
         onChange={event => setParams(new URLSearchParams({ project: event.target.value }))}>
         {!authorized && <option value="" disabled>选择设计项目</option>}
         {options.map(option => <option key={option.id} value={option.id}>{option.aliasName || option.name}</option>)}
@@ -2041,9 +2041,9 @@ export function DesignWorkspacePage() {
       title={comparing ? '对比时请在画布选择左右版本' : undefined}>
       <span className="dw-select-shell-display" aria-hidden="true">
         <span className="dw-select-shell-text">{activeVersionLabel}</span>
-        <ChevronDown size={13} className="dw-select-shell-arrow" />
+        <span className="dw-select-shell-arrow" />
       </span>
-      <select className="dw-version-select appearance-none dw-select-shell-native" value={version.version} aria-label="稿件版本" disabled={comparing}
+      <select className="dw-version-select dw-select-shell-native" value={version.version} aria-label="稿件版本" disabled={comparing}
         title={comparing ? '对比时请在画布选择左右版本' : undefined}
         onChange={event => onChange({ version: event.target.value, screen: '', compareFrom: '', from: '', run: '', panel: '',
           ...deliveryQuery, ...(fullView === 'need' || fullView === 'notes' ? { full: fullView } : {}) })}>
