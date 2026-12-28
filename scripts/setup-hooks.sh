@@ -25,16 +25,7 @@ echo "[pre-commit] 开始检查..."
 # 获取暂存的文件
 STAGED_CS=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.cs$' || true)
 STAGED_TS=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.(ts|tsx)$' || true)
-STAGED_CHANGELOGS=$(git diff --cached --name-only --diff-filter=ACM -- 'changelogs/*.md' || true)
-
-if [ -n "$STAGED_CHANGELOGS" ]; then
-    echo "  检查 changelog 碎片..."
-    ./scripts/validate-changelog-fragments.sh
-    if [ $? -ne 0 ]; then
-        echo "[pre-commit] changelog 碎片检查失败"
-        exit 1
-    fi
-fi
+bash scripts/validate-changelog-fragments.sh --staged || exit 1
 
 # 如果有 C# 文件变更，运行编译检查
 if [ -n "$STAGED_CS" ]; then

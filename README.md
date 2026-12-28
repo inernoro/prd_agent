@@ -235,7 +235,7 @@ The root keeps project entrypoints and top-level documentation. Supporting mater
 | `e2e/` | Automated tests, manual probes, and test fixtures |
 | `assets/` | Static artwork, reference assets, and archived prototypes |
 | `.design/` | Editable design sources |
-| `changelogs/` | One changelog fragment per change set |
+| `CHANGELOG.md` | Version notes and the historical archive. See [decision records](doc/guide.platform.decision-practice.md) for significant trade-offs. |
 | `deploy/` | Deployment support files |
 
 `pri` abbreviates Principles. The nine type-principle guides live in `doc/` as `guide.doc.pri.<type>.md`, follow the existing guide/doc/topic naming convention, and are included in the same document index and checks. Current specifications and designs evolve, while accepted or rejected decisions preserve their rationale and use successor records for substantive changes.

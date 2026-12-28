@@ -748,10 +748,18 @@
       },
       "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝"
     },
+    "prd-api/src/PrdAgent.Infrastructure/Services/Changelog/ChangelogReader.History.cs": {
+      "calls": {
+        "call:SendAsync:5b2721df52c9c6b0ad1bbcaf": 1,
+        "new:ProcessStartInfo:ccd920224352a00ca6e417d9": 1,
+        "static:Process.Start:5837e3d79eaf72047c9cdc4b": 1
+      },
+      "purpose": "更新中心只读本地 Git 提交与标签，或通过 GitHub GET 读取版本归档和提交范围；无模型调用或付费请求"
+    },
     "prd-api/src/PrdAgent.Infrastructure/Services/Changelog/ChangelogReader.cs": {
       "calls": {
         "call:CreateClient:93a4857c3cc9689991141dde": 1,
-        "call:SendAsync:9f591cb7d718979daa29a5b3": 6,
+        "call:SendAsync:9f591cb7d718979daa29a5b3": 3,
         "new:Process:e04db0719f695c43d8943086": 2,
         "new:ProcessStartInfo:bd87ba6424b40662710cc7b3": 1,
         "new:ProcessStartInfo:f59d5eeee236981eea975c53": 1
