@@ -10,13 +10,33 @@ import subprocess
 import tempfile
 from unicodedata import east_asian_width
 
-from prepare_video import CDS_VIDEO_MAX_BYTES, MIN_CUE_LEAD_SEC, clip_spec, probe_duration
+from prepare_video import (
+    CDS_VIDEO_MAX_BYTES,
+    MIN_CUE_LEAD_SEC,
+    clip_spec,
+    compute_accelerated_intervals,
+    detect_freezes,
+    format_speed_rate,
+    probe_duration,
+    remap_timestamp_segments,
+)
 
 FPS = 25  # Playwright WebM 原始帧率，保留仅出现一帧的闪屏
 CARD_SEC = 10
 DEVICE = {"desktop": "电脑", "mobile": "手机"}
 STATE = {"pass": "通过", "observe": "观察", "unverified": "未验证", "fail": "失败", "blocked": "受阻"}
 SEVERITY = {"P0": "阻断", "P1": "严重", "P2": "一般", "P3": "轻微"}
+
+
+def resolve_card_sec(plan):
+    """支持 plan['cardSec'] 配置首尾卡片时长（2~10 秒），缺省保持 CARD_SEC=10 以兼容既有契约。"""
+    raw = plan.get("cardSec") if isinstance(plan, dict) else None
+    if raw is None:
+        return CARD_SEC
+    val = float(raw)
+    if not (2.0 <= val <= 10.0):
+        raise ValueError(f"首尾卡片时长须在 2 至 10 秒之间，当前为 {raw!r}")
+    return val
 
 
 def line(value, limit):
@@ -67,10 +87,11 @@ def build_timeline(plan):
     runs = plan["runs"]
     if not runs:
         raise ValueError("缺少实录")
+    card_sec = resolve_card_sec(plan)
     clips, cues, chapters = [], [], []
     seen = set()
     last_device, last_start = None, None
-    cursor = CARD_SEC * FPS
+    cursor = round(card_sec * FPS)
     offset = None
     for number, run in enumerate(runs, 1):
         device = run["device"]
@@ -142,15 +163,20 @@ def ass_time(seconds):
     return f"{cs // 360000}:{cs // 6000 % 60:02}:{cs // 100 % 60:02}.{cs % 100:02}"
 
 
-def captions(plan, cues):
+def captions(plan, cues, speed_segments=None):
     """将结论、来源和字幕写入画面外留出的区域。另保留供报告、读屏及简单模型使用的文字轨。"""
-    events = ["""[Script Info]
+    card_sec = resolve_card_sec(plan)
+    accel_style = (
+        "\nStyle: Accel,Noto Sans CJK SC,24,&H00271811,&H00271811,&H0E0B9EF5,&H40000000,-1,0,0,0,100,100,0,0,3,8,0,9,24,24,20,1"
+        if speed_segments else ""
+    )
+    events = [f"""[Script Info]
 PlayResX: 1440
 PlayResY: 1080
 WrapStyle: 2
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Main,Noto Sans CJK SC,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1
+Style: Main,Noto Sans CJK SC,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1{accel_style}
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"""]
 
@@ -166,12 +192,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
     danger, accent, muted = "FF998B", "8BE5CE", "C6D6D7"
     issues = [c["severity"] for c in cues if c["severity"]]
     verdict = f"{min(issues)} {SEVERITY[min(issues)]}警告" if issues else "验收范围"
+    card_char_budget = max(card_sec * 8, 36) if card_sec < CARD_SEC else CARD_SEC * 8
     cards = []
     for offset, key in [(0, "opening"), (cues[-1]["endSec"], "closing")]:
         lines = [line(s, limit) for s, limit in zip(plan[key], (24, 32, 32))]
-        if len(lines) != 3 or len(plan[key]) != 3 or sum(map(len, lines)) > CARD_SEC * 8:
+        if len(lines) != 3 or len(plan[key]) != 3 or sum(map(len, lines)) > card_char_budget:
             raise ValueError("首尾各用三行，十秒内需读完")
-        card = dict(startSec=offset, endSec=offset + CARD_SEC, phase="verify", badge=verdict,
+        card = dict(startSec=offset, endSec=round(offset + card_sec, 3), phase="verify", badge=verdict,
                     text=" · ".join(lines), status="fail" if issues else "observe")
         cards.append(card)
         draw(card, 94, 284, 41, verdict, danger if issues else accent, bold=1)
@@ -204,6 +231,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         verification = dict(c, startSec=c["resultSec"], sourceStartSec=c["sourceResultSec"], text=c["actual"])
         draw(verification, 38, 141, size, result, color, bold=1)
         track.extend([intent, verification])
+    for seg in speed_segments or []:
+        s_val = float(seg.get("startSec") or 0.0)
+        e_val = float(seg.get("endSec") or 0.0)
+        rt = float(seg.get("rate") or 1.0)
+        if e_val > s_val and rt > 1.05:
+            events.append(
+                f"Dialogue: 2,{ass_time(s_val)},{ass_time(e_val)},Accel,,0,0,0,,"
+                f"{{\\an9\\pos(1414,198)}}>> 快进 {format_speed_rate(rt)}"
+            )
     return "\n".join(events) + "\n", [*track, cards[1]]
 
 
@@ -236,15 +272,99 @@ def crop_filter(box, width, height):
     return f"crop={w}:{h}:{x}:{y},"
 
 
-def render(plan, output):
+def render(
+    plan,
+    output,
+    *,
+    auto_accelerate_idle: bool = True,
+    max_static: float = 0.85,
+    accel_rate: float = 6.0,
+    max_accel_span: float = 0.50,
+):
     output = output.resolve()
     if output.suffix.lower() != ".mp4" or any((p / ".git").is_file() or (p / ".git" / "HEAD").is_file() for p in output.parents):
         raise ValueError("请输出到 Git 仓库外的 MP4 文件")
+    card_sec = resolve_card_sec(plan)
     clips, cues, chapters = build_timeline(plan)
-    ass, track = captions(plan, cues)
-    args, filters = [], []
+    raw_total_sec = round(card_sec * 2 + sum(end - start for _, start, end in clips), 2)
+
+    clip_plans = []
+    speed_segments = []
+    total_accelerated_count = 0
+    cursor_out = card_sec
+    chapters_by_shot = {ch["name"]: ch for ch in chapters if ch.get("name")}
+
     for i, (src, start, end) in enumerate(clips):
         clip_spec([str(src), str(start), str(end)])
+        clip_dur = end - start
+        session_cues = [c for c in cues if c["session"] == i + 1]
+        if auto_accelerate_idle and clip_dur > max_static:
+            preserve_ranges = []
+            for c in session_cues:
+                # 保护操作前提示窗口 + 点击动作瞬间，确保操作提示不少于 0.8 秒
+                preserve_ranges.append((
+                    max(0.0, c["sourceStartSec"] - start),
+                    min(clip_dur, c["sourceActionSec"] - start + 0.35),
+                ))
+                # 保护结果出现后的原速观察窗口（失败/受阻延长至 1.6s）
+                obs_win = 1.6 if c["status"] in ("fail", "blocked") else 1.25
+                preserve_ranges.append((
+                    max(0.0, c["sourceResultSec"] - start),
+                    min(clip_dur, c["sourceResultSec"] - start + obs_win),
+                ))
+            freezes = detect_freezes(src, start, clip_dur, min_freeze=min(0.72, max_static * 0.85))
+            segs, acc_count = compute_accelerated_intervals(
+                clip_dur,
+                freezes,
+                max_static=max_static,
+                keep_static=0.35,
+                accel_rate=accel_rate,
+                max_accel_span=max_accel_span,
+                preserve_ranges=preserve_ranges,
+            )
+            total_accelerated_count += acc_count
+        else:
+            segs = [
+                {
+                    "start": 0.0,
+                    "end": round(clip_dur, 3),
+                    "rate": 1.0,
+                    "outStart": 0.0,
+                    "outEnd": round(clip_dur, 3),
+                    "savedSec": 0.0,
+                }
+            ]
+            acc_count = 0
+
+        if acc_count > 0 or cursor_out != (session_cues[0]["startSec"] if session_cues else cursor_out):
+            for c in session_cues:
+                c["startSec"] = round(cursor_out + remap_timestamp_segments(c["sourceStartSec"] - start, segs), 3)
+                c["endSec"] = round(cursor_out + remap_timestamp_segments(c["sourceEndSec"] - start, segs), 3)
+                c["actionSec"] = round(cursor_out + remap_timestamp_segments(c["sourceActionSec"] - start, segs), 3)
+                c["resultSec"] = round(cursor_out + remap_timestamp_segments(c["sourceResultSec"] - start, segs), 3)
+                if c.get("shotName") and c["shotName"] in chapters_by_shot:
+                    chapters_by_shot[c["shotName"]]["timeSec"] = c["startSec"]
+        for seg in segs:
+            if float(seg["rate"]) > 1.05:
+                speed_segments.append(
+                    {
+                        "startSec": round(cursor_out + float(seg["outStart"]), 2),
+                        "endSec": round(cursor_out + float(seg["outEnd"]), 2),
+                        "rawStartSec": round(start + float(seg["start"]), 2),
+                        "rawEndSec": round(start + float(seg["end"]), 2),
+                        "rate": float(seg["rate"]),
+                        "savedSec": round(float(seg.get("savedSec") or 0.0), 2),
+                        "label": "跳过闲置",
+                        "burnedIn": True,
+                    }
+                )
+        clip_plans.append((src, start, end, segs, acc_count > 0))
+        if segs:
+            cursor_out += float(segs[-1]["outEnd"])
+
+    ass, track = captions(plan, cues, speed_segments=speed_segments)
+    args, filters = [], []
+    for i, (src, start, end, segs, has_accel) in enumerate(clip_plans):
         args.extend(["-ss", str(start), "-t", str(end - start), "-threads", "1", "-i", str(src)])
         box = plan["runs"][i].get("crop")
         framing = "scale='min(1440,iw)':'min(900,ih)'"
@@ -254,13 +374,33 @@ def render(plan, output):
                 "-of", "csv=p=0", str(src)], text=True).strip()
             w, h = map(int, dimensions.split(","))
             framing = crop_filter(box, w, h) + "scale=1440:900"
-        filters.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={FPS},{framing}"
-                       ":force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
-                       "pad=1440:1080:(ow-iw)/2:180+(900-ih)/2:color=0xe7e8e5,setsar=1,format=yuv420p,"
-                       f"drawbox=0:0:iw:180:0x15282c:t=fill[v{i}]")
+        tail_vf = (
+            f"fps={FPS},{framing}"
+            ":force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
+            "pad=1440:1080:(ow-iw)/2:180+(900-ih)/2:color=0xe7e8e5,setsar=1,format=yuv420p,"
+            f"drawbox=0:0:iw:180:0x15282c:t=fill[v{i}]"
+        )
+        if not has_accel:
+            filters.append(f"[{i}:v]setpts=PTS-STARTPTS,{tail_vf}")
+        else:
+            seg_labels = []
+            for j, seg in enumerate(segs):
+                lbl = f"c{i}_{j}"
+                rt = float(seg["rate"])
+                pts = f"(PTS-STARTPTS)/{rt:.4f}" if rt > 1.01 else "PTS-STARTPTS"
+                filters.append(
+                    f"[{i}:v]trim=start={float(seg['start']):.3f}:end={float(seg['end']):.3f},"
+                    f"setpts={pts},fps={FPS}[{lbl}]"
+                )
+                seg_labels.append(f"[{lbl}]")
+            if len(seg_labels) == 1:
+                filters.append(f"{seg_labels[0]}{tail_vf}")
+            else:
+                filters.append(f"{''.join(seg_labels)}concat=n={len(seg_labels)}:v=1:a=0,{tail_vf}")
+
     labels = "".join(f"[v{i}]" for i in range(len(clips)))
     filters.append(f"{labels}concat=n={len(clips)}:v=1:a=0,"
-                   f"tpad=start_duration={CARD_SEC}:stop_duration={CARD_SEC}:color=0x15282c,ass=captions.ass[vout]")
+                   f"tpad=start_duration={card_sec}:stop_duration={card_sec}:color=0x15282c,ass=captions.ass[vout]")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="walkthrough-") as tmp:
         Path(tmp, "captions.ass").write_text(ass, encoding="utf-8")
@@ -278,11 +418,24 @@ def render(plan, output):
         else:
             raise ValueError("成片超过 5 MiB，请按连续流程分卷或将重复场次移入图文报告，保留所有重要失败")
         duration = probe_duration(video)
-        if abs(duration - track[-1]["endSec"]) > 0.5 / FPS:
+        tol = max(0.5 / FPS, 0.06 * len(speed_segments) + 0.18) if speed_segments else 0.5 / FPS
+        if abs(duration - track[-1]["endSec"]) > tol:
             raise ValueError("源片帧率或时长与字幕不符，请逐场核对")
-        meta = dict(sizeBytes=video.stat().st_size, compactDurationSec=duration, crf=crf,
-                    source=plan["source"], subtitles=track, chapters=chapters, burnedIn=True,
-                    crops=[run.get("crop") for run in plan["runs"]])
+        meta = dict(
+            sizeBytes=video.stat().st_size,
+            rawDurationSec=raw_total_sec,
+            compactDurationSec=round(duration, 2),
+            crf=crf,
+            source=plan["source"],
+            subtitles=track,
+            chapters=chapters,
+            burnedIn=True,
+            idleMode="accelerate" if total_accelerated_count else "native",
+            acceleratedIdleCount=total_accelerated_count,
+            burnedAccelBadge=bool(speed_segments),
+            speedSegments=speed_segments,
+            crops=[run.get("crop") for run in plan["runs"]],
+        )
         output.write_bytes(video.read_bytes())
         output.with_suffix(".meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
 
@@ -291,8 +444,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--card-sec", type=float, default=None, help="可选：覆盖首尾卡片时长（2~10 秒，建议 3~4 秒减少开场干等）")
+    parser.add_argument("--no-accelerate-idle", action="store_true", help="关闭超 1 秒闲置等待自动快进（保留全片原速）")
     args = parser.parse_args()
     try:
-        render(json.loads(args.plan.read_text(encoding="utf-8")), args.output)
+        plan_obj = json.loads(args.plan.read_text(encoding="utf-8"))
+        if args.card_sec is not None:
+            plan_obj["cardSec"] = args.card_sec
+        render(plan_obj, args.output, auto_accelerate_idle=not args.no_accelerate_idle)
     except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))

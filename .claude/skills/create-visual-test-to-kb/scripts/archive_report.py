@@ -2793,35 +2793,34 @@ body[data-view="brief"] .rb-hidden,body[data-view="brief"] .toolbar,body[data-vi
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 @media print{.layout{display:block}aside,.toolbar,.to-top,.vw-arrow{display:none}}
 @media(hover:none){.vw-arrow{opacity:1}}
-@media(max-width:980px){
-.layout{display:block}
-main{padding:0 16px}
-aside{position:sticky;top:0;z-index:20;height:auto;max-height:214px;padding:8px 16px;background:var(--bg)}
-.side-tabs{margin:0}
-.side-panel{max-height:120px;margin-top:8px;overflow:auto}
-.evidence-nav{flex-direction:row}
-.evidence-nav a{flex:0 0 220px}
-.vw-stage{height:clamp(220px,52vh,640px)}
-.vw-video-shell.is-pinned{left:0;width:100vw;grid-template-columns:176px minmax(0,1fr);padding:6px 12px;border-radius:0}
-.vw-video-shell.is-pinned .vw-vmedia,.vw-video-shell.is-pinned .vw-vmedia video{height:104px;max-height:104px}
-.figure-anchor,#evidence-gallery,h1,h2,h3{scroll-margin-top:210px}
-}
-@media(max-width:640px){
+@media(max-width:780px){
 html,body{overflow-x:clip}
-aside{max-height:none;padding:8px 12px;overflow:visible}
+.layout{display:block}
+main{padding:0 12px}
+aside{position:sticky;top:0;z-index:20;height:auto;max-height:none;padding:6px 12px;background:var(--bg);overflow:visible}
 .side-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
-.side-drawer-toggle{display:block;min-height:44px}
-.side-tab{min-height:38px}
-.side-drawer{display:none;max-height:min(56vh,440px);margin-top:8px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.side-tabs{margin:0}
+.side-drawer-toggle{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 10px;border-radius:7px;font-size:12px}
+.side-tab{height:28px;padding:0 10px}
+.side-drawer{display:none;max-height:min(54vh,420px);margin-top:8px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 aside.mobile-nav-open .side-drawer{display:block}
 .side-panel{max-height:none;margin:0;overflow:visible}
 .evidence-nav,.section-nav{display:flex;flex-direction:column;gap:4px}
 .evidence-nav a,.section-nav-item{flex:none;min-height:44px}
+.vw-stage{height:clamp(220px,52vh,640px)}
+.vw-video-shell.is-pinned{left:0;width:100vw;grid-template-columns:176px minmax(0,1fr);padding:6px 12px;border-radius:0}
+.vw-video-shell.is-pinned .vw-vmedia,.vw-video-shell.is-pinned .vw-vmedia video{height:104px;max-height:104px}
 .figure-anchor,#evidence-gallery,h1,h2,h3{scroll-margin-top:118px}
-.hero{padding-top:10px}
-.title{font-size:19px}
+}
+@media(max-width:640px){
+.side-drawer-toggle{min-height:40px}
+.side-tab{min-height:34px}
+.hero{padding-top:8px}
+.title{font-size:17px}
 .view-switch{margin-left:0}
-.viewer{margin:0 -16px 24px;border-radius:0}
+.viewer{margin:0 -12px 20px;border-radius:0}
+.vw-vhead{flex-wrap:wrap;height:auto;padding:6px 10px}
+.vw-vnote{display:none}
 .vw-stage{height:auto;min-height:200px}
 .vw-stage img{height:auto;max-height:68vh}
 .vw-bar{flex-wrap:wrap}
@@ -2995,6 +2994,7 @@ def build_interactive_html(
     video_fallback_note="",
     video_scene_switches=None,
     video_subtitles=None,
+    video_speed_segments=None,
     skill_version=None,
     quality_gate_mode="enforced",
 ):
@@ -3177,6 +3177,7 @@ def build_interactive_html(
     # 统一视觉验收首屏：左主舞台支持「带双态讲解字幕的实走视频 <-> 高清圈注大图」原位切换，
     # 右侧保留验收图片列表；无视频时优雅降级为关键帧大图并给出轻量提示。
     viewer_html = ""
+    speed_segments_json = "[]"
     start = 0
     shot_inner_html = ""
     if stage_shots:
@@ -3222,30 +3223,108 @@ def build_interactive_html(
                 return "桌面 · "
             return ""
 
-        default_vnote = f"{len(effective_chapters)} 步连播 · 已跳过空白等待" if effective_chapters else "连播 · 已跳过空白等待"
+        default_vnote = f"{len(effective_chapters)} 步连播 · 闲置自动快进" if effective_chapters else "连播 · 闲置自动快进"
         note_text = html.escape(video_note or default_vnote)
+        normalized_speed_segs = []
+        for seg in (video_speed_segments or []):
+            if not isinstance(seg, dict):
+                continue
+            try:
+                ss = float(seg.get("startSec") or 0.0)
+                ee = float(seg.get("endSec") or 0.0)
+                rt = float(seg.get("rate") or 1.0)
+            except (TypeError, ValueError):
+                continue
+            if ee > ss and rt > 1.05:
+                normalized_speed_segs.append({
+                    "startSec": round(ss, 2),
+                    "endSec": round(ee, 2),
+                    "rate": round(rt, 1),
+                    "label": str(seg.get("label") or "跳过闲置").strip(),
+                    "burnedIn": bool(seg.get("burnedIn", False)),
+                })
+        est_total_dur = 0.0
+        for cue in normalized_subtitles:
+            est_total_dur = max(est_total_dur, float(cue.get("endSec") or 0.0))
+        for ch in effective_chapters:
+            est_total_dur = max(est_total_dur, float(ch.get("timeSec") or 0.0) + 4.0)
+        for seg in normalized_speed_segs:
+            est_total_dur = max(est_total_dur, float(seg.get("endSec") or 0.0))
+        est_total_dur = max(est_total_dur, 1.0)
+        stage_shot_by_name = {s["name"]: s for s in stage_shots if s.get("name")}
+
         chapter_btns = []
+        first_ch_label = ""
         for idx, ch in enumerate(effective_chapters):
             t_sec = float(ch.get("timeSec") or 0.0)
+            next_t = (
+                float(effective_chapters[idx + 1].get("timeSec") or (t_sec + 4.0))
+                if idx + 1 < len(effective_chapters)
+                else max(est_total_dur, t_sec + 4.0)
+            )
+            seg_end = max(t_sec + 0.5, next_t)
+            seg_dur = seg_end - t_sec
             raw_lbl = raw_labels[idx]
             if raw_lbl in dup_labels:
                 prefix = _chapter_viewport_prefix(ch, raw_lbl)
                 if prefix:
                     raw_lbl = prefix + raw_lbl
-            short_lbl = html.escape(raw_lbl[:36] + ("..." if len(raw_lbl) > 36 else ""))
-            ch_shot_attr = (
-                f' data-vw-shot="{html.escape(str(ch.get("name") or ""), quote=True)}"'
-                if ch.get("name") else ""
+            if idx == 0:
+                first_ch_label = raw_lbl
+            short_lbl = html.escape(raw_lbl[:24] + ("..." if len(raw_lbl) > 24 else ""))
+            ch_name = str(ch.get("name") or "").strip()
+            linked_shot = stage_shot_by_name.get(ch_name) or {}
+            seg_status = linked_shot.get("status") or ""
+            seg_status_cls = f" is-{seg_status}" if seg_status in {"fail", "risk"} else ""
+            ch_shot_attr = f' data-vw-shot="{html.escape(ch_name, quote=True)}"' if ch_name else ""
+            ch_thumb_attr = (
+                f' data-seg-thumb="{linked_shot["src"]}"'
+                if linked_shot.get("src") else ""
             )
+            fast_ticks = []
+            for fseg in normalized_speed_segs:
+                ov_s = max(t_sec, fseg["startSec"])
+                ov_e = min(seg_end, fseg["endSec"])
+                if ov_e > ov_s:
+                    lp = (ov_s - t_sec) / seg_dur * 100.0
+                    wp = max(3.0, (ov_e - ov_s) / seg_dur * 100.0)
+                    r_txt = f"{fseg['rate']:g}x"
+                    fast_ticks.append(
+                        f'<s class="vw-seg-fast" style="left:{lp:.2f}%;width:{min(100.0 - lp, wp):.2f}%" '
+                        f'title="闲置快进 {r_txt}"></s>'
+                    )
             chapter_btns.append(
-                f'<button type="button" class="vw-chapter{" is-active" if idx == 0 else ""}" '
-                f'data-vw-seek="{t_sec:.2f}"{ch_shot_attr} title="{html.escape(raw_lbl, quote=True)}">'
-                f'<b>{_fmt_mmss(t_sec)}</b><span>{short_lbl}</span></button>'
+                f'<button type="button" class="vw-chapter vw-seg{" is-active" if idx == 0 else ""}{seg_status_cls}" '
+                f'data-vw-seek="{t_sec:.2f}" data-seg-start="{t_sec:.2f}" data-seg-end="{seg_end:.2f}" '
+                f'data-seg-idx="{idx}" data-seg-label="{html.escape(raw_lbl, quote=True)}"'
+                f'{ch_shot_attr}{ch_thumb_attr} style="flex-grow:{max(2.0, seg_dur):.2f}" '
+                f'title="{idx + 1} · {html.escape(raw_lbl, quote=True)} ({_fmt_mmss(t_sec)})">'
+                f'<i class="vw-seg-track">{"".join(fast_ticks)}<em class="vw-seg-fill" style="width:0%"></em></i>'
+                f'<span class="vw-seg-cap"><b>{idx + 1}</b><span>{short_lbl}</span></span></button>'
             )
+        fast_pill_html = (
+            f'<span class="vw-scrubber-fast-pill" data-vw-fast-pill '
+            f'data-default-text="闲置加速 {len(normalized_speed_segs)} 段" '
+            f'title="已自动加速视频内超过 1 秒的闲置等待片段">'
+            f'闲置加速 {len(normalized_speed_segs)} 段</span>'
+            if normalized_speed_segs else ""
+        )
         chapters_html = (
-            f'<div class="vw-chapters" aria-label="视频步骤跳点">{"".join(chapter_btns)}</div>'
+            '<div class="vw-scrubber" data-vw-scrubber aria-label="关键步骤分段进度条">'
+            '<div class="vw-scrubber-head">'
+            f'<span class="vw-scrubber-now" data-vw-scrubber-now><b>1/{len(chapter_btns)}</b>'
+            f'<span>{html.escape(first_ch_label)}</span></span>'
+            f'<span class="vw-scrubber-meta">{fast_pill_html}'
+            f'<span class="vw-scrubber-time" data-vw-scrubber-time>0:00 / {_fmt_mmss(est_total_dur)}</span></span>'
+            '</div>'
+            f'<div class="vw-chapters vw-scrubber-bar" role="group" aria-label="视频步骤跳点">{"".join(chapter_btns)}</div>'
+            '<div class="vw-seg-tooltip" data-vw-seg-tooltip hidden aria-hidden="true">'
+            '<img data-vw-tip-img alt="" hidden/>'
+            '<div class="vw-seg-tip-copy"><b data-vw-tip-meta></b><span data-vw-tip-title></span></div>'
+            '</div></div>'
             if chapter_btns else ""
         )
+        speed_segments_json = json.dumps(normalized_speed_segs, ensure_ascii=False).replace("</", "<\\/")
         poster_attr = f' poster="{stage_shots[start]["src"]}"' if stage_shots else ""
         vtt_uri = _build_webvtt_data_uri(normalized_subtitles)
         track_html = (
@@ -3284,10 +3363,12 @@ def build_interactive_html(
             f'<span class="vw-vnote" title="{note_text}">{note_text}</span>'
             '<div class="vw-vtools">'
             f'{cc_button}'
-            '<button type="button" class="active" data-vw-video-only data-vw-rate="1">1x</button>'
-            '<button type="button" data-vw-video-only data-vw-rate="1.5">1.5x</button>'
-            '<button type="button" data-vw-video-only data-vw-rate="2">2x</button>'
-            '<button type="button" class="active" data-vw-video-only data-vw-pin aria-pressed="true">常驻：开</button>'
+            '<div class="vw-rate-group" data-vw-video-only role="group" aria-label="播放倍速">'
+            '<button type="button" class="active" data-vw-rate="1">1x</button>'
+            '<button type="button" data-vw-rate="1.5">1.5x</button>'
+            '<button type="button" data-vw-rate="2">2x</button>'
+            '</div>'
+            '<button type="button" class="active" data-vw-video-only data-vw-pin aria-pressed="true" title="向下滚动时自动缩小常驻顶部">常驻</button>'
             '<button type="button" data-vw-video-only data-vw-natural aria-pressed="false" title="按录制尺寸查看，可滚动看细节">原尺寸</button>'
             '<button type="button" data-vw-video-only data-vw-expand aria-label="放大视频" aria-pressed="false">放大</button>'
             '<button type="button" data-vw-video-only data-vw-top>回首屏</button>'
@@ -3299,6 +3380,10 @@ def build_interactive_html(
             '<div class="vw-stage-deck">'
             '<div class="vw-vmedia">'
             f'<video data-acceptance-video aria-labelledby="acceptance-video-title" autoplay muted playsinline controls preload="metadata"{poster_attr} src="{html.escape(video_src, quote=True)}">{track_html}</video>'
+            '<div class="vw-accel-badge" data-vw-accel-badge hidden aria-live="polite">'
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+            '<polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/></svg>'
+            '<strong data-vw-accel-rate>快进 6x</strong><span data-vw-accel-label>跳过闲置</span></div>'
             '<div class="vw-marker-layer" data-vw-marker-layer aria-hidden="true"></div>'
             '<div class="vw-scene-toast" data-vw-scene-toast data-cross="true" aria-live="polite">'
             '<span class="vw-scene-kind" data-vw-scene-kind></span><strong data-vw-scene-text></strong></div>'
@@ -3319,6 +3404,7 @@ def build_interactive_html(
             f'{video_block}</section>'
         )
     elif stage_shots:
+        speed_segments_json = "[]"
         fallback_bar = (
             '<div class="vw-fallback-tip" data-video-fallback>'
             '<span class="vw-fallback-dot" aria-hidden="true"></span>'
@@ -3781,10 +3867,25 @@ def build_interactive_html(
     lead_pairs = _report_lead(markdown_content, has_ssot_metrics=(report_ssot["total"] > 0))
     if not lead_pairs and report_ssot["total"] > 0:
         lead_pairs = [("", report_ssot["plain_lead"])]
-    lead_html = "".join(
+    primary_lead_pairs = lead_pairs[:1]
+    extra_lead_pairs = lead_pairs[1:]
+    primary_lead_html = "".join(
         f'<p class="lead">{"<b>" + html.escape(name) + "</b>" if name else ""}{html.escape(text)}</p>'
-        for name, text in lead_pairs
+        for name, text in primary_lead_pairs
     )
+    if verdict != "pass" and extra_lead_pairs:
+        primary_lead_html += "".join(
+            f'<p class="lead is-secondary">{"<b>" + html.escape(name) + "</b>" if name else ""}{html.escape(text)}</p>'
+            for name, text in extra_lead_pairs
+        )
+        extra_lead_pop_html = ""
+    else:
+        extra_lead_pop_html = "".join(
+            f'<p class="hero-more-lead">{"<b>" + html.escape(name) + "</b>" if name else ""}{html.escape(text)}</p>'
+            for name, text in extra_lead_pairs
+        )
+    if "speed_segments_json" not in locals():
+        speed_segments_json = "[]"
     brief_sections_json = json.dumps(
         [PLAIN_SUMMARY_SECTION, "操作入口", "验收地址与操作入口", "验收地址", "执行覆盖账本", "昨日工作总结", "缺陷清单"],
         ensure_ascii=False,
@@ -3822,6 +3923,7 @@ def build_interactive_html(
 <meta name="acceptance-skill-version" content="{skill_ver_esc}"/>
 <meta name="acceptance-quality-gate" content="{gate_stamp_esc}"/>
 <title>{html.escape(title)}</title>
+<script>(function(){{var r=document.documentElement,e=false;try{{e=window.self!==window.top;}}catch(x){{e=true;}}var q=new URLSearchParams(location.search||''),f=q.get('hideTitle');var m=(f==='1'||f==='true')?true:((f==='0'||f==='false')?false:e);if(m)r.setAttribute('data-title-masked','true');if(e)r.setAttribute('data-embedded','true');}})();</script>
 <style>{_REPORT_CSS}
 {ledger_css}</style>
 </head>
@@ -3844,10 +3946,23 @@ def build_interactive_html(
 </aside>
 <main>
   <header class="hero">
-    <div class="hero-top"><span class="badge {verdict_class}">{html.escape(verdict_cn)}</span><span class="hero-kind">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small><small class="skill-version" data-skill-version="{skill_ver_esc}">模板 v{skill_ver_esc}</small></span>{report_time_html}<button class="theme-toggle" type="button" data-theme-toggle>切换深浅色</button>{view_switch_html}</div>
-    <h1 class="title">{html.escape(title)}</h1>
-    {lead_html}
-    <div class="metric-grid">{summary_html}</div>
+    <div class="hero-top">
+      <span class="badge {verdict_class}">{html.escape(verdict_cn)}</span>
+      <div class="metric-grid">{summary_html}</div>
+      <div class="hero-controls">
+        <button type="button" class="hero-ctrl-btn" data-title-toggle aria-pressed="false" title="遮掩或展开报告主标题（在宿主已有标题栏时避免重复，仍保留完整文档标题）">遮掩标题</button>
+        <details class="hero-more" data-hero-more>
+          <summary class="hero-ctrl-btn">详情</summary>
+          <div class="hero-more-pop">
+            <div class="hero-more-meta"><span class="hero-kind">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small><small class="skill-version" data-skill-version="{skill_ver_esc}">模板 v{skill_ver_esc}</small></span>{report_time_html}</div>
+            {extra_lead_pop_html}
+            <div class="hero-more-actions"><button class="theme-toggle hero-ctrl-btn" type="button" data-theme-toggle>切换深浅色</button>{view_switch_html}</div>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="hero-title-wrap"><h1 class="title">{html.escape(title)}</h1></div>
+    {primary_lead_html}
   </header>
   {viewer_html}
   {video_html}
@@ -3949,10 +4064,33 @@ def build_interactive_html(
       if(target&&target.offsetParent===null){{setView('full');}}
     }},true);
   }}
+  // 标题遮掩切换（宿主 iframe 默认自动遮掩避免重复标题，仍保留完整 DOM 标题并支持一键切换）
+  var titleToggleBtn=document.querySelector('[data-title-toggle]');
+  var syncTitleToggle=function(){{
+    if(!titleToggleBtn) return;
+    var masked=document.documentElement.getAttribute('data-title-masked')==='true';
+    titleToggleBtn.textContent=masked?'显示标题':'遮掩标题';
+    titleToggleBtn.setAttribute('aria-pressed',masked?'true':'false');
+  }};
+  if(titleToggleBtn){{
+    syncTitleToggle();
+    titleToggleBtn.addEventListener('click',function(){{
+      var next=document.documentElement.getAttribute('data-title-masked')!=='true';
+      if(next) document.documentElement.setAttribute('data-title-masked','true');
+      else document.documentElement.removeAttribute('data-title-masked');
+      syncTitleToggle();
+    }});
+  }}
+  var heroMoreEl=document.querySelector('[data-hero-more]');
+  if(heroMoreEl){{
+    document.addEventListener('click',function(ev){{
+      if(heroMoreEl.open&&!heroMoreEl.contains(ev.target)) heroMoreEl.open=false;
+    }});
+  }}
   var reportNavigation=document.getElementById('report-navigation');
   var mobileNavDrawer=document.getElementById('mobile-nav-drawer');
   var mobileNavToggle=document.querySelector('[data-mobile-nav-toggle]');
-  var mobileNavQuery=window.matchMedia('(max-width:640px)');
+  var mobileNavQuery=window.matchMedia('(max-width:780px)');
   function isMobileNavigation(){{return mobileNavQuery.matches;}}
   function setMobileNavOpen(open){{
     var expanded=isMobileNavigation()&&Boolean(open);
@@ -4331,9 +4469,83 @@ def build_interactive_html(
       var markerLayer=videoShell.querySelector('[data-vw-marker-layer]');
       var sceneSwitches={scene_switches_json};
       var subtitleCues={subtitles_json};
+      var speedSegments={speed_segments_json};
+      var accelBadge=videoShell.querySelector('[data-vw-accel-badge]');
+      var accelRateEl=videoShell.querySelector('[data-vw-accel-rate]');
+      var accelLabelEl=videoShell.querySelector('[data-vw-accel-label]');
+      var scrubberEl=videoShell.querySelector('[data-vw-scrubber]');
+      var scrubberNowEl=videoShell.querySelector('[data-vw-scrubber-now]');
+      var scrubberTimeEl=videoShell.querySelector('[data-vw-scrubber-time]');
+      var segTooltip=videoShell.querySelector('[data-vw-seg-tooltip]');
+      var tipImg=segTooltip&&segTooltip.querySelector('[data-vw-tip-img]');
+      var tipMeta=segTooltip&&segTooltip.querySelector('[data-vw-tip-meta]');
+      var tipTitle=segTooltip&&segTooltip.querySelector('[data-vw-tip-title]');
       var sceneToastTimer=0;
       var lastVideoTime=0;
       var lastSyncedShot='';
+      function fmtMmSs(sec){{
+        var s=Math.max(0,Math.floor(Number(sec)||0));
+        return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+      }}
+      var fastPillEl=scrubberEl?scrubberEl.querySelector('[data-vw-fast-pill]'):null;
+      function syncAccelBadgeAt(t){{
+        var hit=null;
+        for(var k=0;k<speedSegments.length;k+=1){{
+          var seg=speedSegments[k];
+          if(t>=seg.startSec&&t<seg.endSec){{hit=seg;break;}}
+        }}
+        if(fastPillEl){{
+          fastPillEl.classList.toggle('is-live',!!hit);
+          if(hit){{
+            var rStr=String(hit.rate)+'x';
+            var hLbl=String(hit.label||'跳过闲置').trim();
+            fastPillEl.textContent=hLbl.indexOf(rStr)>=0?hLbl:('快进 '+rStr+' · '+hLbl);
+          }}else{{
+            fastPillEl.textContent=fastPillEl.getAttribute('data-default-text')||'';
+          }}
+        }}
+        if(!accelBadge) return;
+        if(hit&&!hit.burnedIn){{
+          accelBadge.hidden=false;
+          if(accelRateEl) accelRateEl.textContent='快进 '+hit.rate+'x';
+          if(accelLabelEl) accelLabelEl.textContent=hit.label||'跳过闲置';
+        }}else{{
+          accelBadge.hidden=true;
+        }}
+      }}
+      function syncScrubberAt(t){{
+        var dur=(accVideo.duration&&isFinite(accVideo.duration)&&accVideo.duration>0)?accVideo.duration:0;
+        if(scrubberTimeEl&&dur>0){{
+          scrubberTimeEl.textContent=fmtMmSs(t)+' / '+fmtMmSs(dur);
+        }}
+        if(!chapterBtns.length) return;
+        var activeIdx=0;
+        for(var i=0;i<chapterBtns.length;i+=1){{
+          var st=parseFloat(chapterBtns[i].getAttribute('data-seg-start')||chapterBtns[i].getAttribute('data-vw-seek')||'0')||0;
+          if(t+0.15>=st) activeIdx=i;
+        }}
+        chapterBtns.forEach(function(b,idx){{
+          var s0=parseFloat(b.getAttribute('data-seg-start')||b.getAttribute('data-vw-seek')||'0')||0;
+          var s1=parseFloat(b.getAttribute('data-seg-end')||'0')||(s0+1);
+          if(idx===chapterBtns.length-1&&dur>s0) s1=dur;
+          var span=Math.max(0.1,s1-s0);
+          var pct=idx<activeIdx?100:(idx>activeIdx?0:Math.max(0,Math.min(100,(t-s0)/span*100)));
+          if(idx===0&&t<s0) pct=0;
+          var fill=b.querySelector('.vw-seg-fill');
+          if(fill) fill.style.width=pct.toFixed(1)+'%';
+          b.classList.toggle('is-active',idx===activeIdx);
+          b.classList.toggle('is-done',idx<activeIdx);
+        }});
+        var curBtn=chapterBtns[activeIdx];
+        if(scrubberNowEl&&curBtn){{
+          var bEl=scrubberNowEl.querySelector('b');
+          var sEl=scrubberNowEl.querySelector('span');
+          if(bEl) bEl.textContent=(activeIdx+1)+'/'+chapterBtns.length;
+          if(sEl) sEl.textContent=curBtn.getAttribute('data-seg-label')||'';
+        }}
+        var activeShot=curBtn&&curBtn.getAttribute('data-vw-shot');
+        if(activeShot) syncRightRailForShot(activeShot);
+      }}
       function syncRightRailForShot(shotName){{
         if(!shotName||shotName===lastSyncedShot) return;
         lastSyncedShot=shotName;
@@ -4371,10 +4583,12 @@ def build_interactive_html(
           pinSub.setAttribute('data-frame-label',cue.frameLabel);
         }}else pinSub.removeAttribute('data-frame-label');
       }}
-      if((framed||subtitleCues.length)&&accVideo.requestVideoFrameCallback){{
+      if((framed||subtitleCues.length||speedSegments.length)&&accVideo.requestVideoFrameCallback){{
         accVideo.requestVideoFrameCallback(function showFrame(now,frame){{
           syncFraming(frame.mediaTime);
           syncSubtitleAt(frame.mediaTime);
+          syncAccelBadgeAt(frame.mediaTime);
+          syncScrubberAt(frame.mediaTime);
           accVideo.requestVideoFrameCallback(showFrame);
         }});
       }}
@@ -4466,18 +4680,51 @@ def build_interactive_html(
           rateBtns.forEach(function(b){{b.classList.toggle('active',b===btn);}});
         }});
       }});
-      chapterBtns.forEach(function(btn){{
-        btn.addEventListener('click',function(){{
+      chapterBtns.forEach(function(btn,idx){{
+        btn.addEventListener('click',function(ev){{
           setStageMode('video');
-          var sec=parseFloat(btn.getAttribute('data-vw-seek')||'0')||0;
-          lastVideoTime=sec;
-          try{{accVideo.currentTime=sec;}}catch(err){{}}
-          checkSceneSwitchOnSeek(sec);
-          syncSubtitleAt(sec);
+          var s0=parseFloat(btn.getAttribute('data-seg-start')||btn.getAttribute('data-vw-seek')||'0')||0;
+          var s1=parseFloat(btn.getAttribute('data-seg-end')||'0')||s0;
+          if(idx===chapterBtns.length-1&&accVideo.duration&&isFinite(accVideo.duration)&&accVideo.duration>s0){{
+            s1=accVideo.duration;
+          }}
+          var targetSec=s0;
+          var trackEl=ev.target&&ev.target.closest?ev.target.closest('.vw-seg-track'):null;
+          if(trackEl&&s1>s0){{
+            var tr=trackEl.getBoundingClientRect();
+            if(tr.width>0){{
+              var ratio=Math.max(0,Math.min(1,(ev.clientX-tr.left)/tr.width));
+              targetSec=s0+ratio*(s1-s0);
+            }}
+          }}
+          lastVideoTime=targetSec;
+          try{{accVideo.currentTime=targetSec;}}catch(err){{}}
+          checkSceneSwitchOnSeek(targetSec);
+          syncSubtitleAt(targetSec);
+          syncAccelBadgeAt(targetSec);
+          syncScrubberAt(targetSec);
           var p=accVideo.play();
           if(p&&p.catch) p.catch(function(){{}});
-          chapterBtns.forEach(function(b){{b.classList.toggle('is-active',b===btn);}});
         }});
+        if(segTooltip&&scrubberEl){{
+          btn.addEventListener('mouseenter',function(){{
+            var s0=parseFloat(btn.getAttribute('data-seg-start')||btn.getAttribute('data-vw-seek')||'0')||0;
+            var lbl=btn.getAttribute('data-seg-label')||'';
+            var thumb=btn.getAttribute('data-seg-thumb')||'';
+            if(tipMeta) tipMeta.textContent='步骤 '+(idx+1)+' · '+fmtMmSs(s0);
+            if(tipTitle) tipTitle.textContent=lbl;
+            if(tipImg){{
+              if(thumb){{tipImg.src=thumb;tipImg.hidden=false;}}
+              else{{tipImg.removeAttribute('src');tipImg.hidden=true;}}
+            }}
+            var sr=scrubberEl.getBoundingClientRect();
+            var br=btn.getBoundingClientRect();
+            var cx=Math.max(130,Math.min(sr.width-130,br.left-sr.left+br.width/2));
+            segTooltip.style.left=Math.round(cx)+'px';
+            segTooltip.hidden=false;
+          }});
+          btn.addEventListener('mouseleave',function(){{segTooltip.hidden=true;}});
+        }}
       }});
       accVideo.addEventListener('timeupdate',function(){{
         var t=accVideo.currentTime||0;
@@ -4489,27 +4736,38 @@ def build_interactive_html(
           }}
         }}
         lastVideoTime=t;
-        if(!accVideo.requestVideoFrameCallback) syncSubtitleAt(t);
-        if(!chapterBtns.length) return;
-        var activeIdx=0;
-        for(var i=0;i<chapterBtns.length;i+=1){{
-          var st=parseFloat(chapterBtns[i].getAttribute('data-vw-seek')||'0')||0;
-          if(t+0.15>=st) activeIdx=i;
+        if(!accVideo.requestVideoFrameCallback){{
+          syncSubtitleAt(t);
+          syncAccelBadgeAt(t);
         }}
-        chapterBtns.forEach(function(b,idx){{b.classList.toggle('is-active',idx===activeIdx);}});
-        var activeShot=chapterBtns[activeIdx]&&chapterBtns[activeIdx].getAttribute('data-vw-shot');
-        if(activeShot) syncRightRailForShot(activeShot);
+        syncScrubberAt(t);
       }});
       accVideo.addEventListener('seeked',function(){{
-        syncSubtitleAt(accVideo.currentTime||0);
+        var ct=accVideo.currentTime||0;
+        syncSubtitleAt(ct);
+        syncAccelBadgeAt(ct);
+        syncScrubberAt(ct);
+      }});
+      accVideo.addEventListener('loadedmetadata',function(){{
+        if(chapterBtns.length&&accVideo.duration&&isFinite(accVideo.duration)&&accVideo.duration>0){{
+          var lastB=chapterBtns[chapterBtns.length-1];
+          var ls0=parseFloat(lastB.getAttribute('data-seg-start')||'0')||0;
+          if(accVideo.duration>ls0){{
+            lastB.setAttribute('data-seg-end',accVideo.duration.toFixed(2));
+            lastB.style.flexGrow=Math.max(2,accVideo.duration-ls0).toFixed(2);
+          }}
+        }}
+        syncScrubberAt(accVideo.currentTime||0);
       }});
       syncSubtitleAt(0);
+      syncAccelBadgeAt(0);
+      syncScrubberAt(0);
       function syncPinnedGeometry(){{
         if(!mainEl) return;
         var mr=mainEl.getBoundingClientRect();
-        if(window.innerWidth>980){{
-          videoShell.style.setProperty('--vw-pin-left',Math.max(0,Math.round(mr.left+28))+'px');
-          videoShell.style.setProperty('--vw-pin-width',Math.max(320,Math.round(mr.width-50))+'px');
+        if(window.innerWidth>780){{
+          videoShell.style.setProperty('--vw-pin-left',Math.max(0,Math.round(mr.left+20))+'px');
+          videoShell.style.setProperty('--vw-pin-width',Math.max(320,Math.round(mr.width-40))+'px');
         }}else{{
           videoShell.style.removeProperty('--vw-pin-left');
           videoShell.style.removeProperty('--vw-pin-width');
@@ -4521,7 +4779,7 @@ def build_interactive_html(
         if(!videoShell.classList.contains('is-pinned')&&rect.height>0&&stageMode==='video'){{
           videoSlot.style.minHeight=Math.round(rect.height)+'px';
         }}
-        var shouldPin=pinEnabled&&window.innerWidth>980&&stageMode==='video'&&rect.bottom<=160;
+        var shouldPin=pinEnabled&&window.innerWidth>780&&stageMode==='video'&&rect.bottom<=140;
         videoShell.classList.toggle('is-pinned',shouldPin);
         videoShell.classList.toggle('is-collapsed',shouldPin&&pinCollapsed);
         document.body.classList.toggle('video-is-pinned',shouldPin);
@@ -4617,7 +4875,7 @@ def build_interactive_html(
           if(collapseBtn) collapseBtn.textContent='收起';
         }}
         syncVideoPin();
-        if(!pinEnabled||window.innerWidth<=980){{
+        if(!pinEnabled||window.innerWidth<=780){{
           var vr=viewer.getBoundingClientRect();
           if(vr.bottom<=80||vr.top>=window.innerHeight-80) viewer.scrollIntoView({{block:'start',behavior:'smooth'}});
         }}
@@ -4625,6 +4883,8 @@ def build_interactive_html(
         try{{accVideo.currentTime=sec;}}catch(e){{}}
         checkSceneSwitchOnSeek(sec);
         syncSubtitleAt(sec);
+        syncAccelBadgeAt(sec);
+        syncScrubberAt(sec);
         var p=accVideo.play();
         if(p&&p.catch) p.catch(function(){{}});
       }};
@@ -4633,7 +4893,7 @@ def build_interactive_html(
         pinCollapsed=false;
         pinBtn.classList.toggle('active',pinEnabled);
         pinBtn.setAttribute('aria-pressed',pinEnabled?'true':'false');
-        pinBtn.textContent=pinEnabled?'常驻：开':'常驻：关';
+        pinBtn.textContent=pinEnabled?'常驻':'常驻关';
         syncVideoPin();
       }});
       if(collapseBtn) collapseBtn.addEventListener('click',function(){{
@@ -4823,11 +5083,15 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
             return ""
         raw_d = meta_obj.get("rawDurationSec")
         comp_d = meta_obj.get("compactDurationSec")
+        accel_c = meta_obj.get("acceleratedIdleCount", 0)
         if meta_obj.get("burnedIn") and comp_d is not None:
+            if raw_d and accel_c:
+                return f"{raw_d}s 闲置快进至 {comp_d}s · 快进 {accel_c} 段 · 操作与结果见画内字幕"
             return f"{comp_d} 秒 · 分场原速实录 · 操作与结果见画内字幕"
-        max_s = meta_obj.get("maxStaticRunSec")
         cuts = meta_obj.get("trimmedStaticCount", 0)
         if raw_d and comp_d is not None:
+            if accel_c:
+                return f"{raw_d}s 闲置快进至 {comp_d}s · 快进 {accel_c} 段"
             cut_part = f" · 跳过 {cuts} 段空白等待" if cuts else ""
             return f"{raw_d}s 自动精简至 {comp_d}s{cut_part}"
         return ""
@@ -4953,6 +5217,8 @@ def _resolve_video_meta_field(a, manifest_path, field_name):
         values = meta[field_name]
         if field_name == "subtitles" and meta.get("burnedIn") is True:
             return [dict(cue, burnedIn=True) for cue in values]
+        if field_name == "speedSegments" and meta.get("burnedAccelBadge") is True:
+            return [dict(seg, burnedIn=True) for seg in values]
         return values
 
     if getattr(a, "no_video", False):
@@ -4988,6 +5254,10 @@ def resolve_visual_scene_switches(a, manifest_path):
 
 def resolve_visual_subtitles(a, manifest_path):
     return _resolve_video_meta_field(a, manifest_path, "subtitles")
+
+
+def resolve_visual_speed_segments(a, manifest_path):
+    return _resolve_video_meta_field(a, manifest_path, "speedSegments")
 
 
 def check_walkthrough_verdict(verdict, cues):
@@ -5105,6 +5375,7 @@ def run_cds(
     video_fallback_note="",
     video_scene_switches=None,
     video_subtitles=None,
+    video_speed_segments=None,
     design_ctx=None,
     cds_runner=None,
     observations=None,
@@ -5168,6 +5439,7 @@ def run_cds(
             video_fallback_note=video_fallback_note,
             video_scene_switches=video_scene_switches,
             video_subtitles=video_subtitles,
+            video_speed_segments=video_speed_segments,
             skill_version=skill_ver,
             quality_gate_mode=cur_gate_mode,
         )
@@ -5319,6 +5591,7 @@ def run_local(
     video_fallback_note="",
     video_scene_switches=None,
     video_subtitles=None,
+    video_speed_segments=None,
 ):
     out_dir = cfg["report"].get("localOutDir") or LOCAL_DEFAULT_OUT_DIR
     os.makedirs(out_dir, exist_ok=True)
@@ -5369,6 +5642,7 @@ def run_local(
             video_fallback_note=video_fallback_note,
             video_scene_switches=video_scene_switches,
             video_subtitles=video_subtitles,
+            video_speed_segments=video_speed_segments,
             skill_version=skill_ver,
             quality_gate_mode=cur_gate_mode,
         )
@@ -6350,6 +6624,7 @@ def main():
         )
         video_scene_switches = resolve_visual_scene_switches(a, a.manifest)
         video_subtitles = resolve_visual_subtitles(a, a.manifest)
+        video_speed_segments = resolve_visual_speed_segments(a, a.manifest)
         if video_src:
             check_walkthrough_verdict(a.verdict, video_subtitles)
     except (OSError, ValueError) as error:
@@ -6401,6 +6676,7 @@ def main():
                 video_fallback_note=video_fallback_note,
                 video_scene_switches=video_scene_switches,
                 video_subtitles=video_subtitles,
+                video_speed_segments=video_speed_segments,
             )
             return
         if a.task_id or a.design:
@@ -6439,6 +6715,7 @@ def main():
             video_fallback_note=video_fallback_note,
             video_scene_switches=video_scene_switches,
             video_subtitles=video_subtitles,
+            video_speed_segments=video_speed_segments,
             design_ctx=design_ctx,
             cds_runner=cds_runner,
             observations=observations,

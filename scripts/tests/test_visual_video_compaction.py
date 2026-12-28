@@ -331,6 +331,141 @@ class VisualVideoCompactionTests(unittest.TestCase):
             mean_luma = sum(first_gray) / len(first_gray)
             self.assertLess(mean_luma, 230.0, f"first frame should not flash pure white, got mean={mean_luma}")
 
+    def test_compute_accelerated_intervals_speeds_up_idle_and_splits_preserved(self):
+        # 18s 视频：2.0..15.0 为 13s 静止，其中 2.0..3.5 为结果观察豁免窗
+        # 扣除豁免窗后 3.5..15.0（11.5s）应保留 0.35s 起势 + 11.15s 快进至 <= 0.50s
+        segs, acc_count = prepare_video.compute_accelerated_intervals(
+            18.0,
+            [(2.0, 15.0)],
+            max_static=0.85,
+            keep_static=0.35,
+            accel_rate=6.0,
+            max_accel_span=0.50,
+            preserve_ranges=[(2.0, 3.5)],
+        )
+        self.assertEqual(acc_count, 1)
+        accel_segs = [s for s in segs if s["rate"] > 1.05]
+        self.assertEqual(len(accel_segs), 1)
+        self.assertGreaterEqual(accel_segs[0]["start"], 3.80)
+        self.assertAlmostEqual(accel_segs[0]["end"], 15.0, places=2)
+        self.assertGreaterEqual(accel_segs[0]["rate"], 20.0)
+        self.assertLessEqual(accel_segs[0]["outEnd"] - accel_segs[0]["outStart"], 0.55)
+        # 豁免窗 2.0..3.5 保持 1:1 映射
+        self.assertEqual(prepare_video.remap_timestamp_segments(2.0, segs), 2.0)
+        self.assertEqual(prepare_video.remap_timestamp_segments(3.5, segs), 3.5)
+        # 15.0s 之后大幅前移（原 15.0s -> <= 4.5s）
+        self.assertLess(prepare_video.remap_timestamp_segments(15.0, segs), 4.5)
+
+    def test_ffmpeg_e2e_accelerate_mode_burns_badge_and_writes_speed_segments(self):
+        caps = prepare_video.detect_video_capabilities()
+        if not caps["available"]:
+            self.skipTest(f"ffmpeg unavailable: {caps['reason']}")
+        ffmpeg_bin = caps["ffmpeg"]
+        with tempfile.TemporaryDirectory(prefix="test-visual-accel-") as tmp:
+            tdir = pathlib.Path(tmp)
+            seg_a = tdir / "a.mp4"
+            seg_b = tdir / "b.mp4"
+            seg_c = tdir / "c.mp4"
+            raw_src = tdir / "raw.mp4"
+            out_mp4 = tdir / "accel.mp4"
+            for cmd in (
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x400:rate=24", "-t", "0.8", "-pix_fmt", "yuv420p", str(seg_a)],
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x1e293b:size=640x400:rate=24", "-t", "5.0", "-pix_fmt", "yuv420p", str(seg_b)],
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x400:rate=24", "-t", "0.9", "-pix_fmt", "yuv420p", str(seg_c)],
+            ):
+                subprocess.run(cmd, check=True)
+            (tdir / "list.txt").write_text("file 'a.mp4'\nfile 'b.mp4'\nfile 'c.mp4'\n", encoding="ascii")
+            subprocess.run(
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-i", str(tdir / "list.txt"), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_src)],
+                check=True,
+            )
+            meta = prepare_video.compact_and_transcode(
+                [(raw_src, 0.0, prepare_video.probe_duration(raw_src, ffprobe_bin=caps["ffprobe"]))],
+                out_mp4,
+                auto_compact=True,
+                idle_mode="accelerate",
+                accel_rate=6.0,
+                max_accel_span=0.50,
+            )
+            self.assertEqual(meta["idleMode"], "accelerate")
+            self.assertGreaterEqual(meta["acceleratedIdleCount"], 1)
+            self.assertGreaterEqual(len(meta["speedSegments"]), 1)
+            self.assertGreater(meta["speedSegments"][0]["rate"], 5.0)
+            self.assertLess(meta["compactDurationSec"], 3.2)
+            self.assertLessEqual(meta["maxStaticRunSec"], 1.0)
+            if prepare_video.has_ass_filter(ffmpeg_bin):
+                self.assertTrue(meta["burnedAccelBadge"])
+            # 兼容 trim 模式仍可显式调用且不输出 speedSegments
+            out_trim = tdir / "trim.mp4"
+            trim_meta = prepare_video.compact_and_transcode(
+                [(raw_src, 0.0, prepare_video.probe_duration(raw_src, ffprobe_bin=caps["ffprobe"]))],
+                out_trim,
+                auto_compact=True,
+                idle_mode="trim",
+            )
+            self.assertEqual(trim_meta["idleMode"], "trim")
+            self.assertEqual(trim_meta["speedSegments"], [])
+
+    def test_walkthrough_render_accelerates_long_idle_and_supports_custom_card_sec(self):
+        caps = prepare_video.detect_video_capabilities()
+        if not caps["available"] or not prepare_video.has_ass_filter(caps["ffmpeg"]):
+            self.skipTest("ffmpeg with libass unavailable")
+        ffmpeg_bin = caps["ffmpeg"]
+        with tempfile.TemporaryDirectory(prefix="test-wt-accel-") as tmp:
+            tdir = pathlib.Path(tmp)
+            # 12s 源片：0..2.2s 动态 -> 2.2..11.2s 长达 9s 静止 -> 11.2..12.0s 动态
+            a, b, c, src = tdir / "a.mp4", tdir / "b.mp4", tdir / "c.mp4", tdir / "src.mp4"
+            for cmd in (
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x400:rate=25", "-t", "2.2", "-pix_fmt", "yuv420p", str(a)],
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x1e293b:size=640x400:rate=25", "-t", "9.0", "-pix_fmt", "yuv420p", str(b)],
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x400:rate=25", "-t", "0.8", "-pix_fmt", "yuv420p", str(c)],
+            ):
+                subprocess.run(cmd, check=True)
+            (tdir / "list.txt").write_text("file 'a.mp4'\nfile 'b.mp4'\nfile 'c.mp4'\n", encoding="ascii")
+            subprocess.run(
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-i", str(tdir / "list.txt"), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src)],
+                check=True,
+            )
+            plan = {
+                "cardSec": 3.0,
+                "source": "实测闲置快进单测",
+                "opening": ["闲置快进验证", "确认动作与结果原速", "其余静止段自动加速"],
+                "closing": ["单测结束", "确认进度条可跳转", "全程无空等"],
+                "runs": [
+                    {
+                        "file": str(src),
+                        "device": "desktop",
+                        "label": "功能验证",
+                        "recordedAt": "2026-12-28T10:00:00+08:00",
+                        "startSec": 0.0,
+                        "steps": [
+                            {
+                                "actionSec": 1.2,
+                                "resultSec": 2.0,
+                                "endSec": 11.8,
+                                "action": "点击目标按钮触发变更",
+                                "actual": "结果正常展示且无异常",
+                                "status": "pass",
+                                "shotName": "01-step",
+                            }
+                        ],
+                    }
+                ],
+            }
+            out_mp4 = tdir / "demo.mp4"
+            prepare_walkthrough.render(plan, out_mp4, auto_accelerate_idle=True)
+            self.assertTrue(out_mp4.is_file())
+            meta = json.loads(out_mp4.with_suffix(".meta.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["idleMode"], "accelerate")
+            self.assertGreaterEqual(meta["acceleratedIdleCount"], 1)
+            self.assertTrue(meta["burnedAccelBadge"])
+            self.assertGreaterEqual(len(meta["speedSegments"]), 1)
+            # 原始总时长 = 3 + 11.8 + 3 = 17.8s；加速 7s+ 闲置后成片应显著缩短 (< 12.5s)
+            self.assertLess(meta["compactDurationSec"], 12.5)
+            # 操作前 1.2s 与结果观察窗受保护：intent 的 actionSec - startSec 保持 >= 0.8s
+            intent = next(x for x in meta["subtitles"] if x.get("phase") == "intent")
+            self.assertGreaterEqual(intent["actionSec"] - intent["startSec"], 0.8)
+
 
 if __name__ == "__main__":
     unittest.main()
