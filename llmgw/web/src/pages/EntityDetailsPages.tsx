@@ -243,16 +243,19 @@ export function ModelDetailsPage() {
     };
   }, [logicalModelId, physicalModelId, requestedModel, requestedPlatformId, fromRequest, reload]);
 
+  // 配置入口要求精确 ID。历史请求以当时的上游型号为准，原路由可能已经删除。
+  const missingRequiredRoute = !fromRequest && !!logicalModelId && !logical;
   const physicalModels = useMemo(() => {
     if (physicalModelId) return physicalForDetail(models, physicalModelId, requestedPlatformId, requestedModel);
-    if (logicalModelId && !logical) return [];
+    if (missingRequiredRoute) return [];
     if (logical) {
       const targetIds = new Set(logical.offerings.filter((item) => item.targetKind === 'model').map((item) => item.targetId));
       const matched = models.filter((item) => targetIds.has(item.id));
       return matched;
     }
-    return physicalForDetail(models, '', requestedPlatformId, requestedModel);
-  }, [logical, logicalModelId, models, physicalModelId, requestedModel, requestedPlatformId]);
+    const candidates = physicalForDetail(models, '', requestedPlatformId, requestedModel);
+    return fromRequest ? candidates.filter(item => item.modelName === requestedModel) : candidates;
+  }, [logical, missingRequiredRoute, fromRequest, models, physicalModelId, requestedModel, requestedPlatformId]);
   const primaryModel = fromRequest ? modelForRequest(physicalModels, logical, requestedPlatformId, requestedModel) : physicalModels[0] ?? null;
   const requestProvider = fromRequest && requestedPlatformId ? platforms.find(item => item.id === requestedPlatformId)?.name : null;
   const enabled = logical?.enabled ?? primaryModel?.enabled ?? true;
@@ -268,13 +271,13 @@ export function ModelDetailsPage() {
   const registeredModel = Boolean(logical || primaryModel);
   const title = fromRequest ? requestedModel : logical?.name || primaryModel?.name || primaryModel?.modelName || requestedModel;
   const identifier = fromRequest ? requestedModel : logical?.publicId || primaryModel?.modelName || requestedModel;
-  const capabilities = logical?.capabilities.length
+  const capabilities = !fromRequest && logical?.capabilities.length
     ? logical.capabilities
     : primaryModel?.capabilities.filter((item) => item.value).map((item) => item.type) ?? [];
 
   if (loading) return <SectionLoader text="正在加载模型详情" />;
   if (error) return <DetailError message={error} backHref={back.href} backLabel={back.label} retry={() => setReload(value => value + 1)} />;
-  if (physicalModelId && !primaryModel || logicalModelId && !logical) return <DetailError message="当前可见范围未找到链接指定的精确模型ID，可能已删除或无权查看；未改用同名对象。" backHref={back.href} backLabel={back.label} retry={() => setReload(value => value + 1)} />;
+  if ((physicalModelId && !primaryModel) || missingRequiredRoute) return <DetailError message="当前可见范围未找到链接指定的精确模型ID，可能已删除或无权查看；未改用同名对象。" backHref={back.href} backLabel={back.label} retry={() => setReload(value => value + 1)} />;
   if (!logical && !primaryModel && !requestedModel) return <DetailError message="日志没有提供可解析的模型标识。" backHref={back.href} backLabel={back.label} />;
 
   return (
@@ -283,7 +286,8 @@ export function ModelDetailsPage() {
       title={title || '未命名模型'}
       identifier={identifier || '未标注模型'}
       subtitle={fromRequest ? [requestProvider, '本次请求的上游型号'].filter(Boolean).join(' · ') : logical ? '公开模型' : registeredModel ? '上游模型' : '请求中的模型标识 · 当前配置未解析'}
-      description={!registeredModel ? '当前配置中未找到该型号，仅展示已记录的请求。'
+      description={!registeredModel ? '无法确定对应的上游配置，仅展示已记录的请求。'
+        : fromRequest && logicalModelId && !logical ? '原路由已删除或不可见。下方按当次请求的型号匹配当前配置，实际费用以请求记录为准。'
         : fromRequest ? '型号取自这次请求。下方显示当前配置的线路和价格，实际费用以请求记录为准。'
         : logical?.description || primaryModel?.remark || '查看当前可用的供应方、能力、价格和最近请求。'}
       icon={<ModelEntityIcon model={identifier} size="lg" />}
