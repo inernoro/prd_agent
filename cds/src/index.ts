@@ -85,6 +85,7 @@ import { OwnedResourceLifecycle } from './services/owned-resource-task.js';
 import { IMAGE_CACHE_DISK_RESERVE_BYTES, ImageCacheGovernance, collectImageCacheReferences, configureImageCacheGovernance } from './services/image-cache-governance.js';
 import { rememberReclaim } from './services/preview-reclaim.js';
 import { startReclaimSchedule } from './services/reclaim-lock.js';
+import { beginOffsiteBackup } from './services/ops-signals.js';
 import { r2BackupConfigFromEnv, uploadAndVerifyR2Backup } from './services/infra-backup-r2.js';
 import { evaluateInfrastructureHealth, infrastructureContainerHealth } from './services/infrastructure-health.js';
 import {
@@ -1051,12 +1052,15 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
           } else if (shouldSkipOffsiteThisRound(offsiteConsecutiveFailures)) {
             offsiteError = `本轮离机已连续失败 ${offsiteConsecutiveFailures} 次，跳过后续上传（下一轮会重试）`;
           } else {
+            const endTransfer = beginOffsiteBackup();
             try {
               remote = await uploadAndVerifyR2Backup({ config: r2, filePath: out, fileName: t.fileName });
               offsiteConsecutiveFailures = 0;
             } catch (err) {
               offsiteConsecutiveFailures += 1;
               offsiteError = (err as Error).message;
+            } finally {
+              endTransfer();
             }
           }
 
