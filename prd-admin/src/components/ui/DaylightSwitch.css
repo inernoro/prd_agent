@@ -1,4 +1,4 @@
-/* 日食特写独立于按钮，原位始终保留键盘焦点和点击热区。 */
+/* 外框、焦点和命中区域始终与开关同大。 */
 .daylight-switch {
   position: relative;
   display: block;
@@ -12,7 +12,6 @@
   cursor: pointer;
   touch-action: pan-y;
   contain: layout;
-  overflow: visible;
   isolation: isolate;
 }
 
@@ -20,33 +19,128 @@
   width: 99px;
 }
 
-.daylight-switch canvas {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  max-width: none;
-  pointer-events: none;
-}
-
 .daylight-switch:focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: -2px;
 }
 
+.daylight-switch::before {
+  content: '';
+  position: absolute;
+  right: -9%;
+  width: 62.5%;
+  aspect-ratio: 1;
+  top: 50%;
+  transform: translateY(-50%);
+  background: radial-gradient(circle, #ffdc86a8 20%, #ffdc8600 70%);
+  pointer-events: none;
+}
+
+.daylight-switch[aria-checked='true']::before {
+  background: radial-gradient(circle, #ffe1b845 22%, #ffe1b800 70%);
+}
+
+.daylight-orbit {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--nested-block-bg);
+}
+
+.daylight-orbit img {
+  width: 600%;
+  height: 600%;
+  max-width: none;
+  display: block;
+  visibility: hidden;
+}
+
+.daylight-orbit img[data-loaded] {
+  visibility: visible;
+}
+
+.daylight-orbit:not(:has([data-loaded]))::after {
+  content: '';
+  position: absolute;
+  inset: 8% auto 8% 4%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--accent-primary);
+}
+
+.daylight-switch[aria-checked='true'] .daylight-orbit::after {
+  inset-inline: auto 4%;
+}
+
+/* 所有光线都对齐右侧太阳。星轨越过槽口，页面始终可见、可操作。 */
 .daylight-eclipse {
   position: fixed;
   inset: 0;
-  max-width: none;
-  cursor: pointer;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  isolation: isolate;
   z-index: 10000;
+  --sky-shade: color-mix(in srgb, rgb(var(--backdrop-scrim)) 84%, var(--semantic-indigo-text));
+  background: radial-gradient(
+    circle at var(--sun-x) var(--sun-y),
+    transparent 0,
+    color-mix(in srgb, var(--sky-shade) 4.5%, transparent) 13%,
+    color-mix(in srgb, var(--sky-shade) 19%, transparent) 54%,
+    color-mix(in srgb, var(--sky-shade) 32%, transparent) 100%
+  );
+}
+.daylight-eclipse img {
+  position: absolute;
+  width: 960px;
+  height: 960px;
+  left: var(--sun-x);
+  top: var(--sun-y);
+  margin: -480px;
+  max-width: none;
+  opacity: 0;
+}
+.eclipse-light,
+.eclipse-dust {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+.eclipse-dust {
+  background-size: 514px;
 }
 
-/* 让实时月面独立于页面的明暗快照，避免扩散前出现两颗月球。 */
+.eclipse-light {
+  --rim: calc(var(--sun-x) + var(--sun-r));
+  background:
+    radial-gradient(ellipse 12vw 1.7px at var(--rim) var(--sun-y), #fffde9, #ffc4786b 36%, transparent),
+    radial-gradient(
+      circle at var(--rim) var(--sun-y),
+      white 0px,
+      #fffbaa 3px,
+      #ffb45499 9px,
+      transparent 36px
+    ),
+    radial-gradient(
+      circle at var(--sun-x) var(--sun-y),
+      transparent calc(var(--sun-r) - 2px),
+      #fffbce var(--sun-r),
+      #ffab3b69 calc(var(--sun-r) + 3px),
+      #ffab3b24 calc(var(--sun-r) * 1.6),
+      transparent calc(var(--sun-r) * 4.5)
+    );
+}
+
 .theme-transition-snapshotting .daylight-switch,
 .theme-transition-snapshotting .daylight-eclipse {
   view-transition-name: match-element;
   view-transition-class: map-eclipse;
+}
+
+:root:has(body > .daylight-eclipse)::view-transition {
+  pointer-events: none;
 }
 
 ::view-transition-group(*.map-eclipse) {
@@ -61,22 +155,4 @@
 ::view-transition-new(*.map-eclipse) {
   animation: none;
   mix-blend-mode: normal;
-}
-
-.daylight-switch:has(canvas[hidden]) {
-  background: var(--nested-block-bg);
-  box-shadow: inset 0 0 0 1px var(--border-default);
-}
-
-.daylight-switch:has(canvas[hidden])::after {
-  content: '';
-  position: absolute;
-  inset: 8% auto 8% 4%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: var(--accent-primary);
-}
-
-.daylight-switch[aria-checked='true']:has(canvas[hidden])::after {
-  inset-inline: auto 4%;
 }

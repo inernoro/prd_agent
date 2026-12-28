@@ -1,4 +1,4 @@
-import { clamp, ease, mix, smooth, source, tau } from './motion';
+import { clamp, ease, mix, smooth, source, tau } from './math';
 
 // 用周期高度场模拟月面。月球滚动时只移动经度，根据月坑法线和太阳方位重新求光。
 function buildTerrain() {
@@ -154,9 +154,7 @@ function project(size: number) {
   return { tex, cx, pix, points, longitude, X, Y, Z, side, top, row, latitudeCos, count };
 }
 
-// 只保留开关和特写各一份投影。镜头移回按钮时不重新建表，也不会随窗口尺寸累积。
-let small: ReturnType<typeof project>;
-let large: ReturnType<typeof project>;
+let sphere: ReturnType<typeof project>;
 
 export function paintMoon(
   diameter: number,
@@ -166,13 +164,8 @@ export function paintMoon(
   cover: number,
   warm: number,
 ) {
-  const size = Math.max(64, Math.min(288, Math.ceil(diameter / 8) * 8));
-  let sphere = size <= 160 ? small : large;
-  if (sphere?.tex.width !== size) {
-    sphere = project(size);
-    if (size <= 160) small = sphere;
-    else large = sphere;
-  }
+  const size = Math.ceil(diameter);
+  if (sphere?.tex.width !== size) sphere = project(size);
   if (!sphere || !terrain) return;
   const { tex, cx, pix, points, longitude, X, Y, Z, side, top, row, latitudeCos, count } = sphere;
   const { w, mask, diffuse, slopeX, slopeY } = terrain;

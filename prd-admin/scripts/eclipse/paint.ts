@@ -1,15 +1,13 @@
-import { clamp, mix, smooth, source, tau } from './motion';
+import { clamp, mix, smooth, source, tau } from './math';
 import { paintMoon } from './moon';
-import type { EclipseFrame } from './motion';
 
 type Context = CanvasRenderingContext2D;
 const rgb = (v: number[], a = 1) => 'rgba(' + v[0] + ',' + v[1] + ',' + v[2] + ',' + clamp(a) + ')';
 const blend = (a: number[], b: number[], t: number) => a.map((x, i) => mix(x, b[i], t));
 const between = (a: number[], b: number[], c: number[], t: number) =>
   t < 0.5 ? blend(a, b, t * 2) : blend(b, c, t * 2 - 1);
-// 三束日珥沿螺线放出，随半径减速。反向时从远处回收。
 const rng = source(59803);
-const stars = Array.from({ length: 920 }, () => ({
+const stars = Array.from({ length: 400 }, () => ({
   x: rng(),
   y: rng(),
   r: rng() ** 7,
@@ -17,25 +15,6 @@ const stars = Array.from({ length: 920 }, () => ({
   k: rng(),
   phase: rng() * tau,
 }));
-const dust = Array.from({ length: 2540 }, (_, i) => {
-  const d = rng(),
-    speed = 0.38 + 0.85 * rng();
-  const hazy = rng() < 0.19;
-  const phase = hazy ? rng() * tau : (rng() + rng() + rng() - 1.5) * 0.54;
-  const kind = rng();
-  return {
-    phase: ((i % 3) / 3) * tau + 0.63 + phase,
-    delay: rng() * 0.158,
-    d,
-    speed: 0.88 + speed * 0.16,
-    scale: (0.018 + 0.982 * d ** 1.06) * (1 + (speed - 0.8) * 0.26),
-    kind,
-    length: 0.5 + rng(),
-    spread: rng() - 0.5,
-    intensity: hazy ? 0 : Math.floor(rng() * 3),
-    group: Math.floor(kind * 5) * 3 + (rng() < 0.5 ? 0 : 15),
-  };
-});
 function glow(
   g: Context,
   x: number,
@@ -97,85 +76,6 @@ function nightSky(g: Context, W: number, H: number, opacity: number, t: number) 
     g.beginPath();
     g.arc(x, y, rad, 0, tau);
     g.fill();
-  }
-  g.restore();
-}
-// prettier-ignore
-const flame=[
- [[255,155,74],[255,197,114],[255,227,173],[255,241,197],[255,207,135]],
- [[255,101,56],[255,137,82],[255,175,105],[255,221,158],[255,162,76]],
- [[246,58,89],[255,103,135],[230,85,105],[255,137,163],[224,76,107]],
- [[138,111,225],[174,152,243],[254,136,181],[125,140,250],[232,84,142]],
- [[119,156,246],[191,217,255],[254,198,140],[154,152,240],[233,222,253]]
-];
-function palette(k: number, amount: number) {
-  const x = clamp(amount) * 3.9999,
-    i = Math.floor(x);
-  return blend(flame[i][k], flame[i + 1][k], x - i);
-}
-function spiral(
-  g: Context,
-  X: number,
-  Y: number,
-  R: number,
-  t: number,
-  energy: number,
-  sunrise: boolean,
-  W: number,
-  H: number,
-) {
-  if (t <= 0 || t >= 1 || energy < 0.001) return;
-  // 按色温、亮度分组。一次描边画整组，避免每帧给数千条轨迹逐一换笔。
-  const paths = Array.from({ length: 30 }, () => new Path2D());
-  const extent = Math.hypot(Math.max(X, W - X), Math.max(Y, H - Y)) / R;
-  const reach = Math.min(10.7, Math.max(5.2, extent) * 1.3);
-  const count = W < 600 ? 1360 : dust.length;
-  const speed = smooth(1, 0.53, t);
-  const tail = smooth(1, 0.27, t) * (0.22 + speed * 0.78);
-  const drift = smooth(0.2, 0.72, t) * 2.56;
-  const descent = smooth(0.75, 0.15, t);
-  const gain = smooth(0, 0.065, t) * smooth(1, 0.72, t) * energy;
-  const warm = sunrise ? smooth(0.73, 0.2, t) : 0;
-  for (let i = 0; i < count; i++) {
-    const a = dust[i],
-      v = t - a.delay;
-    if (v <= 0) continue;
-    const d = clamp(v * 1.16);
-    const progress = 1 - (1 - d) ** 1.56;
-    const radius = 0.97 + (0.03 + (reach - 1) * a.scale) * progress;
-    const rr = radius * R;
-    const theta = a.phase + 5.45 * (2 - d) * d * a.speed - 1.67 * Math.log(radius) + drift * a.spread;
-    const x = rr * Math.cos(theta),
-      y = rr * Math.sin(theta);
-    if (X + x < -R || X + x > W + R || Y + y < -R || Y + y > H + R) continue;
-    const dl = Math.min(0.45, (0.048 + (0.042 + 0.083 * a.kind) * radius) * tail) * R * a.length;
-    const da = Math.min(0.25, dl / rr);
-    const back = rr - descent * dl * (0.29 + 0.75 * a.d);
-    const x0 = back * Math.cos(theta - da),
-      y0 = back * Math.sin(theta - da);
-    const path = paths[a.group + (v < 0.025 ? 0 : a.intensity)];
-    path.moveTo(x0, y0);
-    path.quadraticCurveTo((x + x0) / 2 + (y - y0) * da * 0.29, (y + y0) / 2 - (x - x0) * da * 0.29, x, y);
-  }
-  g.save();
-  g.translate(X, Y);
-  g.lineCap = 'round';
-  g.globalCompositeOperation = sunrise ? 'source-over' : 'lighter';
-  const weight = Math.max(1.05, R * 0.0115) * (0.55 + speed * 0.45);
-  for (let i = 0; i < paths.length; i += 3) {
-    const k = (i / 3) % 5;
-    const color = palette(k, (t - 0.128) * 1.86 + (i < 15 ? -0.077 : 0.077));
-    g.strokeStyle = rgb(blend(color, [255, 100 + 14 * k, 25], warm * 0.78));
-    if (t < 0.58) {
-      g.globalAlpha = 0.14 * gain * smooth(0.58, 0.36, t);
-      g.lineWidth = 3.2 * weight;
-      g.stroke(paths[i + 2]);
-    }
-    for (let j = 0; j < 3; j++) {
-      g.globalAlpha = gain * (0.26 + 0.34 * j);
-      g.lineWidth = weight * (0.7 + 0.32 * j);
-      g.stroke(paths[i + j]);
-    }
   }
   g.restore();
 }
@@ -288,109 +188,53 @@ function corona(g: Context, X: number, Y: number, R: number, cover: number, inte
   g.restore();
 }
 
-type Stage = {
-  anchor: DOMRect;
-  width: number;
-  height: number;
-  sky: HTMLCanvasElement;
-};
-
-// 只在切换期间创建星空底图，所有帧复用同一片星空。
-export function createStage(anchor: DOMRect): Stage {
-  const width = window.innerWidth,
-    height = window.innerHeight;
-  const sky = document.createElement('canvas');
-  const scale = Math.min(1, Math.sqrt(1500000 / (width * height)));
-  sky.width = Math.round(width * scale);
-  sky.height = Math.round(height * scale);
-  const ctx = sky.getContext('2d');
-  if (ctx) {
-    ctx.scale(scale, scale);
-    nightSky(ctx, width, height, 1.17, 1);
-  }
-  return { anchor, width, height, sky };
-}
-
-export function paintEclipse(
-  g: Context,
-  buttonWidth: number,
-  buttonHeight: number,
-  state: EclipseFrame,
-  stage?: Stage,
-) {
-  if (!(buttonWidth > 0 && buttonHeight > 0)) return;
-  const { pos, night, t, energy, returning, zoom } = state;
-  const H = stage?.height ?? Math.ceil(2 * buttonHeight * 0.442 * 2.3);
-  const W = stage?.width ?? Math.ceil(H + buttonWidth - buttonHeight);
-  const focusWidth = Math.min(W * (W < 600 ? 0.81 : 0.57), H * 0.9, 760);
-  const w = mix(buttonWidth, focusWidth, zoom),
-    h = (w * buttonHeight) / buttonWidth;
-  const R = h * 0.442,
-    D = w - h;
-  const middleX = stage ? mix(stage.anchor.left + buttonWidth / 2, W / 2, zoom) : W / 2;
-  const Y = stage ? mix(stage.anchor.top + buttonHeight / 2, H / 2, zoom) : H / 2;
-  const x = middleX - w / 2,
-    y = Y - h / 2,
-    X = middleX + D / 2;
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(1650000 / (W * H)));
-  const { canvas } = g;
-  const width = Math.round(W * pixelRatio),
-    height = Math.round(H * pixelRatio);
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.width = width;
-    canvas.height = height;
-    canvas.style.width = W + 'px';
-    canvas.style.height = H + 'px';
-  }
-  g.setTransform(width / W, 0, 0, height / H, 0, 0);
+// 一格对应 192 × 85⅓ 的实际开关，外圈日晕交给 CSS。所有帧共用同一圆心。
+function paintSwitch(g: Context, pos: number) {
+  const night = smooth(0.43, 0.995, pos);
+  const w = 192,
+    h = w / 2.25,
+    W = 192,
+    H = 192 / 2.25,
+    pixelRatio = 1.5;
+  const x = (W - w) / 2,
+    y = (H - h) / 2,
+    D = w - h,
+    R = h * 0.442;
+  const X = W / 2 + D / 2,
+    Y = H / 2;
+  const shade = between([234, 231, 228], [137, 148, 180], [15, 17, 22], night);
+  g.scale(pixelRatio, pixelRatio);
+  g.fillStyle = rgb(shade);
+  g.fillRect(0, 0, W, H);
   const day = 1 - night,
     cx = X - D * (1 - pos),
     cy = Y - h * 0.023 * Math.sin(Math.PI * pos);
   const cover = smooth(0.913, 0.999, pos);
   const light = (0.28 + 0.72 * day) * (1 - cover);
-  const coronaStrength = energy * smooth(0.85, 0.11, t);
-  const shade = between([234, 231, 228], [137, 148, 180], [15, 17, 22], night);
-  const exposure = smooth(0, 0.97, zoom);
-  const starLevel = smooth(0.61, 0.993, night) * (1 - smooth(0.67, 0.23, t) * energy * 0.72);
-  if (exposure < 1) g.clearRect(0, 0, W, H);
-  if (stage && exposure > 0) {
-    g.save();
-    g.globalAlpha = exposure;
-    g.fillStyle = rgb(shade);
-    g.fillRect(0, 0, W, H);
-    glow(g, x - 0.1 * w, Y, [165, 180, 201], w * 0.86, day * 0.23);
-    glow(g, X, Y, [226, 167, 116], R * 5, light * 0.16);
-    glow(g, X, Y, [255, 251, 242], R * 4.5, light * day * 0.95, 0.68);
-    if (starLevel > 0) {
-      g.globalAlpha = starLevel * exposure;
-      g.drawImage(stage.sky, 0, 0, W, H);
-    }
-    g.restore();
-  }
+  const starLevel = smooth(0.61, 0.993, night);
   recess(g, x, y, w, h, shade, night, pixelRatio);
   if (night > 0.6) {
     g.save();
     g.clip(path(x, y, w, h));
     g.translate(x, y);
-    nightSky(g, w, h, starLevel * mix(1.64, 0.9, zoom), t);
+    nightSky(g, w, h, starLevel * 1.64, 1);
     g.restore();
   }
   if (day > 0.001 || cover < 1) {
     g.save();
-    g.globalAlpha = mix(0.59, 1, zoom);
+    g.globalAlpha = 0.59;
     glow(g, X, Y, [255, 172, 68], R * 3.45, light * 0.18);
     glow(g, X, Y, [255, 251, 233], R * 3.33, light * day * 0.98, 0.59);
     glow(g, X, Y, [255, 255, 246], R * 1.83, light * 0.91, 0.42);
     g.restore();
   }
   const projected = paintMoon(
-    // 缩放时保持球面采样尺寸，避免每帧都重新建立月面投影。
-    (stage ? (focusWidth * 0.884 * buttonHeight) / buttonWidth : 2 * R) * pixelRatio,
+    2 * R * pixelRatio,
     pos,
     Math.pow(light, 0.78),
     night,
     cover,
-    smooth(0.22, 0.93, t),
+    smooth(0.9, 1, pos),
   );
   g.save();
   g.globalAlpha = (1 - cover) * (0.98 - night * 0.42);
@@ -401,13 +245,12 @@ export function paintEclipse(
   circle(g, cx, cy, R * 0.96, 'black');
   g.restore();
   sunlight(g, X, Y, R * 0.942, day, cover, light);
-  if (energy > 0) spiral(g, X, Y, R, t, energy, returning, W, H);
-  corona(g, X, Y, R, cover, coronaStrength);
+  corona(g, X, Y, R, cover, 0);
   if (projected) g.drawImage(projected, cx - R, cy - R, 2 * R, 2 * R);
   else circle(g, cx, cy, R, rgb(blend([185, 187, 193], [15, 16, 19], night)));
   if (cover > 0) {
     g.lineWidth = Math.max(0.94, R * 0.009);
-    g.strokeStyle = rgb([255, 245, 224], cover * (0.61 + coronaStrength * 0.36));
+    g.strokeStyle = rgb([255, 245, 224], cover * 0.61);
     g.beginPath();
     g.arc(cx, cy, R, 0, tau);
     g.stroke();
@@ -422,16 +265,14 @@ export function paintEclipse(
     g.restore();
   }
 
-  // 开关的余光留在槽口附近。星轨在向外扩散时避让周围的表单。
-  if (zoom >= 0.99) return;
-  const span = 2.3 + zoom * 2.5,
+  const span = 2.3,
     len = R * span;
   const fall = g.createRadialGradient(X, Y, 0, X, Y, len);
   fall.addColorStop(0, 'white');
   fall.addColorStop(1.2 / span, 'white');
-  fall.addColorStop(1.82 / span, rgb([255, 255, 255], 0.23 + 0.77 * zoom));
-  fall.addColorStop(0.8, rgb([255, 255, 255], 0.04 + zoom * 0.83));
-  fall.addColorStop(1, rgb([255, 255, 255], exposure));
+  fall.addColorStop(1.82 / span, rgb([255, 255, 255], 0.23));
+  fall.addColorStop(0.8, rgb([255, 255, 255], 0.04));
+  fall.addColorStop(1, 'transparent');
   g.save();
   g.globalCompositeOperation = 'destination-in';
   g.fillStyle = fall;
@@ -441,4 +282,28 @@ export function paintEclipse(
   g.clip(mask, 'evenodd');
   g.fillRect(0, 0, W, H);
   g.restore();
+}
+
+export function switches() {
+  const sheet = document.createElement('canvas'),
+    cell = document.createElement('canvas');
+  cell.width = 288;
+  cell.height = 128;
+  sheet.width = 6 * cell.width;
+  sheet.height = 6 * cell.height;
+  const g = sheet.getContext('2d')!,
+    tile = cell.getContext('2d')!;
+  for (let i = 0; i < 36; i++) {
+    tile.reset();
+    paintSwitch(tile, i / 35);
+    g.drawImage(cell, (i % 6) * cell.width, Math.floor(i / 6) * cell.height);
+  }
+  return sheet;
+}
+
+export function starlight() {
+  const field = document.createElement('canvas');
+  field.width = field.height = 560;
+  nightSky(field.getContext('2d')!, 560, 560, 1.42, 1);
+  return field;
 }

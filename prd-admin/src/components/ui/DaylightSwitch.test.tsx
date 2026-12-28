@@ -3,30 +3,35 @@ import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DaylightSwitch, type DaylightSwitchHandle } from './DaylightSwitch';
-import { dragFrame, eclipseMotion, rest, zoomInMs } from './eclipse/motion';
-import { paintEclipse } from './eclipse/paint';
-
-vi.mock('./eclipse/paint', () => ({ paintEclipse: vi.fn(), createStage: vi.fn(() => ({})) }));
+import { eclipseMs, revealAt, tile } from './eclipse/motion';
 
 let root: Root;
 let host: HTMLDivElement;
 const select = vi.fn();
 const handle = createRef<DaylightSwitchHandle>();
-const schedule = vi.fn(() => 7);
-const cancel = vi.fn();
+const originalAnimate = HTMLElement.prototype.animate;
+const animations: Array<{
+  target: HTMLElement;
+  frames: Keyframe[];
+  timing: KeyframeAnimationOptions;
+  cancel: () => void;
+  onfinish: (() => void) | null;
+}> = [];
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
-  vi.stubGlobal('requestAnimationFrame', schedule);
-  vi.stubGlobal('cancelAnimationFrame', cancel);
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as CanvasRenderingContext2D);
+  HTMLElement.prototype.animate = function (frames, timing) {
+    const animation = {
+      target: this,
+      frames: frames as Keyframe[],
+      timing: timing as KeyframeAnimationOptions,
+      effect: { getComputedTiming: () => ({ progress: 0.4 }) },
+      cancel: vi.fn(),
+      onfinish: null,
+    };
+    animations.push(animation);
+    return animation as unknown as Animation;
+  };
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 20, 99, 44));
   host = document.createElement('div');
   document.body.append(host);
@@ -36,6 +41,10 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  if (originalAnimate) HTMLElement.prototype.animate = originalAnimate;
+  else Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+  Reflect.deleteProperty(document, 'activeViewTransition');
+  animations.length = 0;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -54,80 +63,109 @@ function pointer(button: HTMLElement, type: string, clientX: number) {
   button.dispatchEvent(event);
 }
 
-it('初次渲染不播放，点击和方向键都以右侧太阳为扩散中心', () => {
+it('初始静止，点按和方向键都以右侧太阳为中心，月面只在原轨道内移动', () => {
   const button = render();
-  expect(schedule).not.toHaveBeenCalled();
+  const image = button.querySelector('img')!;
+  expect(animations).toHaveLength(0);
   expect(button.getAttribute('aria-checked')).toBe('false');
   button.click();
-  expect(select).toHaveBeenCalledWith('dark', {
-    clientX: 117,
-    clientY: 42,
-    revealDelay: zoomInMs,
-  });
+  expect(select).toHaveBeenCalledWith(
+    'dark',
+    expect.objectContaining({
+      clientX: 117,
+      clientY: 42,
+      revealDelay: revealAt(true),
+    }),
+  );
   render(true);
   expect(button.getAttribute('aria-checked')).toBe('true');
+  expect(button.querySelector('img')).toBe(image);
+  expect(document.querySelector('canvas')).toBeNull();
+  const roll = animations.find((a) => a.target === image)!;
+  expect(roll.frames).toHaveLength(36);
+  expect(roll.frames[0].transform).toBe(tile(0));
+  expect(roll.frames.at(-1)?.transform).toBe(tile(1));
+  expect(
+    roll.frames.every((f) => f.easing === 'steps(1, end)' && String(f.transform).startsWith('translate(')),
+  ).toBe(true);
+  const dust = animations.find((a) => a.target.className === 'eclipse-dust')!;
+  expect(dust.timing).toMatchObject({ duration: eclipseMs, direction: 'normal' });
+  dust.onfinish!();
+  expect(document.querySelector('.daylight-eclipse')).toBeNull();
+  expect(image.style.transform).toBe(tile(1));
   button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
-  expect(select).toHaveBeenLastCalledWith('light', expect.objectContaining({ clientX: 117 }));
+  expect(select).toHaveBeenLastCalledWith(
+    'light',
+    expect.objectContaining({ clientX: 117, revealDelay: revealAt(false) }),
+  );
+  render(false);
+  expect(animations.at(-1)?.timing.direction).toBe('reverse');
 });
 
 it('拖动跟手，半程前回弹，跨过半程只提交一次，取消时复位', () => {
   const button = render();
+  const image = button.querySelector('img')!;
   pointer(button, 'pointerdown', 62);
   pointer(button, 'pointermove', 84);
-  expect(vi.mocked(paintEclipse).mock.lastCall?.[3].pos).toBeCloseTo(0.4);
+  expect(image.style.transform).toBe(tile(0.4));
   pointer(button, 'pointercancel', 84);
-  expect(vi.mocked(paintEclipse).mock.lastCall?.[3]).toEqual(rest(false));
+  expect(image.style.transform).toBe(tile(0));
   for (const x of [80, 106]) {
     pointer(button, 'pointerdown', 62);
     pointer(button, 'pointerup', x);
     pointer(button, 'click', x);
   }
   expect(select).toHaveBeenCalledOnce();
-  expect(select).toHaveBeenCalledWith('dark', expect.objectContaining({ revealDelay: expect.any(Number) }));
-  expect(select.mock.calls[0][1].revealDelay).toBe(zoomInMs);
+  expect(select).toHaveBeenCalledWith('dark', expect.objectContaining({ revealDelay: revealAt(true) }));
 });
 
-it('页面快照期间允许原位反向，卸载时清掉特写和监听', () => {
+it('快照截走点击时只接回本组原位连点，反向取消星轨和旧快照', () => {
+  Object.defineProperty(document, 'activeViewTransition', { configurable: true, value: {} });
   render().click();
+  const signal = select.mock.calls[0][1].signal;
   select.mockClear();
   const button = render(true);
   expect(document.querySelectorAll('.daylight-eclipse')).toHaveLength(1);
-  expect(button.querySelector('canvas')!.style.visibility).toBe('hidden');
+  pointer(document.documentElement, 'click', 210);
+  expect(select).not.toHaveBeenCalled();
   pointer(document.documentElement, 'click', 104);
-  expect(select).toHaveBeenCalledWith('light', expect.anything());
-  render();
-  expect(document.querySelectorAll('.daylight-eclipse')).toHaveLength(1);
-  act(() => root.render(null));
+  expect(select).toHaveBeenCalledWith('light', expect.objectContaining({ revealDelay: 0 }));
+  render(false);
+  expect(signal.aborted).toBe(true);
+  expect(button.getAttribute('aria-checked')).toBe('false');
   expect(document.querySelector('.daylight-eclipse')).toBeNull();
+  expect(animations.at(-1)?.timing.duration).toBeLessThan(250);
+  expect(animations.at(-1)?.frames[0].transform).toBe(tile(0.4));
   pointer(document.documentElement, 'click', 104);
   expect(select).toHaveBeenCalledOnce();
-  expect(cancel).toHaveBeenCalledWith(7);
 });
 
-it('分段按钮也走日食特写，跳过后显示新主题；系统自行变更不会打断当前页面', () => {
+it('分段按钮从开关太阳位置放出星轨，跳过后显示新主题，外部同步不重播', () => {
   render();
   handle.current!.selectMode('dark');
-  expect(select).toHaveBeenLastCalledWith('dark', expect.objectContaining({ revealDelay: zoomInMs }));
   const button = render(true);
-  expect(document.querySelector('.daylight-eclipse')).not.toBeNull();
+  const sky = document.querySelector<HTMLElement>('.daylight-eclipse')!;
+  expect(sky.style.getPropertyValue('--sun-x')).toBe('117px');
+  expect(sky.style.getPropertyValue('--sun-y')).toBe('42px');
+  expect(sky.querySelectorAll('img')).toHaveLength(2);
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-  expect(document.querySelector('.daylight-eclipse')).toBeNull();
-  expect(button.querySelector('canvas')!.style.visibility).toBe('');
-  expect(vi.mocked(paintEclipse).mock.lastCall?.[3]).toEqual(rest(true));
+  expect(sky.isConnected).toBe(false);
+  expect(button.querySelector('img')!.style.transform).toBe(tile(1));
   render(false);
   expect(document.querySelector('.daylight-eclipse')).toBeNull();
-  expect(vi.mocked(paintEclipse).mock.lastCall?.[3]).toEqual(rest(false));
+  expect(button.querySelector('img')!.style.transform).toBe(tile(0));
 });
 
-it('点击特写的空白处只跳过动画，不切换偏好', () => {
+it('卸载开关释放所有动画和事件监听', () => {
   render().click();
   render(true);
-  pointer(document.querySelector('.daylight-eclipse')!, 'click', 210);
-  expect(select).toHaveBeenCalledOnce();
+  act(() => root.render(null));
   expect(document.querySelector('.daylight-eclipse')).toBeNull();
+  expect(select.mock.calls[0][1].signal.aborted).toBe(true);
+  for (const a of animations) expect(a.cancel).toHaveBeenCalledOnce();
 });
 
-it('减少动态效果时偏好和绘制同步到终态，无逐帧动画', () => {
+it('减少动态效果时偏好和开关直接进入终态', () => {
   vi.stubGlobal('matchMedia', () => ({
     matches: true,
     addEventListener: vi.fn(),
@@ -137,40 +175,7 @@ it('减少动态效果时偏好和绘制同步到终态，无逐帧动画', () =
   button.click();
   expect(select).toHaveBeenCalledOnce();
   render(true);
-  expect(vi.mocked(paintEclipse).mock.lastCall?.[3]).toEqual(rest(true));
-  expect(schedule).not.toHaveBeenCalled();
-});
-
-it('特写先铺满视口，月球合拢后金色星轨向外延伸，镜头最后回到原位', () => {
-  const forward = eclipseMotion(rest(false), true);
-  expect(forward.at(160).pos).toBeGreaterThan(0);
-  expect(forward.at(160).energy).toBe(0);
-  expect(forward.at(zoomInMs).zoom).toBe(1);
-  expect(forward.at(zoomInMs).night).toBe(0);
-  const middle = forward.at(1100);
-  expect(middle.pos).toBe(1);
-  expect(middle.night).toBe(1);
-  expect(middle.energy).toBe(1);
-  expect(forward.at(1640).t).toBeGreaterThan(middle.t);
-  expect(forward.at(2260).zoom).toBeLessThan(1);
-  expect(forward.at(forward.duration)).toEqual(rest(true));
-  const back = eclipseMotion(rest(true), false);
-  expect(back.at(650).t).toBeGreaterThan(back.at(1350).t);
-  expect(back.at(650).energy).toBe(1);
-  expect(back.at(650).night).toBe(1);
-  expect(back.at(1900).pos).toBe(0);
-  expect(back.at(back.duration)).toEqual(rest(false));
-});
-
-it('中途反向从当前帧收回，不重播整段；拖动回弹不放大', () => {
-  const middle = eclipseMotion(rest(false), true).at(1100);
-  const back = eclipseMotion(middle, false);
-  expect(back.at(0)).toEqual(middle);
-  expect(back.at(200).zoom).toBeLessThan(1);
-  expect(back.duration).toBeLessThan(600);
-  expect(back.at(back.duration)).toEqual(rest(false));
-  const rebound = eclipseMotion(dragFrame(0.4), false, false);
-  expect(rebound.at(115).zoom).toBe(0);
-  expect(rebound.at(115).energy).toBe(0);
-  expect(rebound.at(rebound.duration)).toEqual(rest(false));
+  expect(button.querySelector('img')!.style.transform).toBe(tile(1));
+  expect(animations).toHaveLength(0);
+  expect(document.querySelector('.daylight-eclipse')).toBeNull();
 });

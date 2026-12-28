@@ -15,8 +15,9 @@ export type ThemeTransitionOrigin = {
   clientX?: number;
   clientY?: number;
   currentTarget?: EventTarget | null;
-  /** 日食特写覆盖视口所需的时间，偏好仍在快照回调中同步提交。 */
+  /** 让换色边缘跟随日冕，在月面接触时开始扩散。 */
   revealDelay?: number;
+  signal?: AbortSignal;
 };
 
 type ThemeModeTransitionOptions = {
@@ -92,12 +93,12 @@ export function transitionThemeMode({ mode, pathname, origin, commit }: ThemeMod
   }
 
   const transitionDocument = document as ViewTransitionDocument;
+  activeTransition?.skipTransition?.();
   if (!transitionDocument.startViewTransition || prefersReducedMotion()) {
     apply();
     return;
   }
 
-  activeTransition?.skipTransition?.();
   const { x, y } = resolveOrigin(origin);
   const radius = getThemeTransitionRadius(x, y, window.innerWidth, window.innerHeight);
   const root = document.documentElement;
@@ -107,20 +108,29 @@ export function transitionThemeMode({ mode, pathname, origin, commit }: ThemeMod
     const transition = transitionDocument.startViewTransition(apply);
     activeTransition = transition;
     let reveal: Animation | undefined;
+    const skip = () => transition.skipTransition?.();
+    origin?.signal?.addEventListener('abort', skip, { once: true });
 
     void transition.ready
       .then(() => {
         if (activeTransition !== transition) return;
         root.classList.remove('theme-transition-snapshotting');
-        // 开关特写已铺满视口时直接交接页面，避免再叠一层全屏裁剪动画。
+        // 以太阳为中心，让半影跟随星轨到达最远角。其他主题入口保留原有圆形水波。
+        const penumbra = radius / 0.72;
+        const wave = origin?.revealDelay && CSS.supports('mask-image', 'radial-gradient(black, transparent)')
+          ? [0, penumbra].map((size) => ({
+              maskImage: 'radial-gradient(closest-side, black 72%, transparent 100%)',
+              maskRepeat: 'no-repeat',
+              maskSize: `${2 * size}px ${2 * size}px`,
+              maskPosition: `${x - size}px ${y - size}px`,
+            }))
+          : { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] };
         reveal = root.animate(
-          origin?.revealDelay ? { opacity: [0, 1] } : {
-            clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`],
-          },
+          wave,
           {
-            duration: origin?.revealDelay ? 50 : 520,
+            duration: 520,
             ...(origin?.revealDelay ? { delay: origin.revealDelay, fill: 'backwards' as const } : {}),
-            easing: 'cubic-bezier(.16, 1, .3, 1)',
+            easing: origin?.revealDelay ? 'cubic-bezier(.32, .18, .36, 1)' : 'cubic-bezier(.16, 1, .3, 1)',
             pseudoElement: '::view-transition-new(root)',
           },
         );
@@ -131,6 +141,7 @@ export function transitionThemeMode({ mode, pathname, origin, commit }: ThemeMod
 
     void transition.finished.finally(() => {
       // 连续切换时 skipTransition 不会停止手动创建的扩散动画。
+      origin?.signal?.removeEventListener('abort', skip);
       reveal?.cancel();
       if (activeTransition !== transition) return;
       root.classList.remove('theme-transition-snapshotting');
