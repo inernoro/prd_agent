@@ -362,11 +362,10 @@
   position: relative;
   width: 100%;
   max-width: 58rem;
-  min-height: max-content;
   flex-shrink: 0;
   margin-inline: auto;
   border-radius: .625rem;
-  overflow: hidden;
+  overflow: clip;
   background: var(--dw-sunken);
   box-shadow: 0 0 0 1px var(--dw-line);
   user-select: none;
@@ -472,14 +471,17 @@
   position: relative;
   width: 100%;
   max-width: 54rem;
-  min-height: max-content;
   flex-shrink: 0;
   margin-inline: auto;
   border-radius: .375rem;
-  overflow: hidden;
+  overflow: clip;
   cursor: ew-resize;
   user-select: none;
   touch-action: pan-y;
+}
+.dw-vc-swipe[data-portrait],
+.dw-vc-overlay[data-portrait] {
+  max-width: min(100%, 26rem);
 }
 .dw-vc-swipe.is-dragging { cursor: grabbing; }
 .dw-vc-swipe img {
