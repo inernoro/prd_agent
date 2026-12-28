@@ -113,6 +113,19 @@ function archiveWithDecisions(texts: string[]) {
   return html;
 }
 
+it('网页内的目录和开始学习只定位当前预览，点击第五章不会重新载入外层阅读页', async () => {
+  const html = '<!doctype html><a href="#first">开始学习</a><a href="#lesson-5">第五章</a>'
+    + '<section id="first">条件判断</section><section id="lesson-5">练习和依据</section>';
+  await act(async () => root.render(<InformationDeliveryWorkFile path="index.html" content={html} />));
+  const frame = container.querySelector('iframe')!;
+  const doc = new DOMParser().parseFromString(frame.srcdoc, 'text/html');
+  expect(Array.from(doc.links, link => link.href)).toEqual(['about:srcdoc#first', 'about:srcdoc#lesson-5']);
+  expect(doc.head.firstElementChild?.tagName).toBe('BASE');
+  expect(doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content')).toContain("base-uri 'none'");
+  expect(frame.srcdoc.endsWith(html)).toBe(true);
+  expect(frame.getAttribute('sandbox')).toBe('');
+});
+
 it('时限对照宽表只在表格容器内滚动，保留沙箱与原文件', async () => {
   const html = '<!doctype html><main><div><table style="min-width:640px"><tr><td>关闭时限</td></tr></table></div></main>';
   await act(async () => root.render(<InformationDeliveryWorkFile path="index.html" content={html} />));
@@ -143,6 +156,7 @@ it('已有归档在教程、音频和网页之前直接显示作者裁定，网�
   const page = container.querySelector('iframe')!;
   expect(context.open && before(page)).toBe(true);
   expect(page.srcdoc).toContain(original);
+  expect(new DOMParser().parseFromString(page.srcdoc, 'text/html').baseURI).toBe('about:srcdoc');
   expect(page.srcdoc).not.toContain(ruling);
   expect(page.getAttribute('sandbox')).toBe('');
   await act(async () => button('核对原文').click());

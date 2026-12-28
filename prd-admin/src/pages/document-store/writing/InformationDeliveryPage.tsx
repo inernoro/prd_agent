@@ -1276,8 +1276,9 @@ const tablePreviewStyle = `<style>@layer {
 }</style>`;
 
 function DeliveryHtml({ content }: { content: string }) {
+  // srcdoc 默认沿用外层页面地址。先把目录锚点限定在文档内，再用 CSP 禁止原稿另设基址。
   return <iframe title="网页预览" className="block h-[60vh] min-h-96 w-full rounded-lg border border-token-subtle" sandbox=""
-    referrerPolicy="no-referrer" srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">${tablePreviewStyle}${content}`} />;
+    referrerPolicy="no-referrer" srcDoc={`<base href="about:srcdoc"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">${tablePreviewStyle}${content}`} />;
 }
 
 export function InformationDeliveryWorkFile({ path, content, draft, questionsInForm }: {
