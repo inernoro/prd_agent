@@ -103,15 +103,17 @@
 .daylight-eclipse img,
 .eclipse-wave {
   position: absolute;
-  width: 960px;
-  height: 960px;
+  --diameter: 2048px;
+  width: var(--diameter);
+  height: var(--diameter);
   left: var(--sun-x);
   top: var(--sun-y);
-  margin: -480px;
+  margin: calc(var(--diameter) / -2);
   max-width: none;
   opacity: 0;
 }
 .eclipse-wave {
+  --diameter: 960px;
   --glint: #fff0c7;
   --amber: #ffae56;
   --violet: #b59aff;
@@ -137,7 +139,8 @@
   opacity: 0;
 }
 .eclipse-dust {
-  background-size: 514px;
+  transform-origin: var(--sun-x) var(--sun-y);
+  background-repeat: no-repeat;
 }
 
 .eclipse-light {

@@ -3,7 +3,7 @@ import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DaylightSwitch, type DaylightSwitchHandle } from './DaylightSwitch';
-import { eclipseMs, revealAt, tile } from './eclipse/motion';
+import { eclipseMs, nightSkyMs, revealAt, tile } from './eclipse/motion';
 
 let root: Root;
 let host: HTMLDivElement;
@@ -90,7 +90,7 @@ it('初始静止，点按和方向键都以右侧太阳为中心，月面只在�
     roll.frames.every((f) => f.easing === 'steps(1, end)' && String(f.transform).startsWith('translate(')),
   ).toBe(true);
   const dust = animations.find((a) => a.target.className === 'eclipse-dust')!;
-  expect(dust.timing).toMatchObject({ duration: eclipseMs, direction: 'normal' });
+  expect(dust.timing).toMatchObject({ duration: nightSkyMs, direction: 'normal' });
   dust.onfinish!();
   expect(document.querySelector('.daylight-eclipse')).toBeNull();
   expect(image.style.transform).toBe(tile(1));
@@ -109,6 +109,32 @@ it('初始静止，点按和方向键都以右侧太阳为中心，月面只在�
   expect(fade.frames[0].opacity).toBe(0);
   expect(fade.frames.at(-1)?.opacity).toBe(1);
   expect(animations.at(-1)?.timing.direction).toBe('reverse');
+  expect(
+    animations.filter((a) => a.target.className === 'eclipse-dust' && a.onfinish).at(-1)?.timing.duration,
+  ).toBe(eclipseMs);
+});
+
+it('短轨减速到星核落点，星空原尺寸停留后单独淡出，清理时移除图层', () => {
+  render().click();
+  render(true);
+  const field = document.querySelector<HTMLElement>('.eclipse-dust')!;
+  const still = animations.find((a) => a.target === field && a.onfinish)!;
+  const motion = animations.find((a) => a.target === field && !a.onfinish)!;
+  const cool = animations.find((a) => a.target === document.querySelector('.eclipse-trails img:last-child'))!;
+  expect(motion.timing.duration).toBe(cool.timing.duration);
+  expect(motion.frames.map((f) => f.offset)).toEqual(cool.frames.map((f) => f.offset));
+  expect(motion.frames.at(-1)?.transform).toBe('rotate(0deg) scale(1)');
+  expect(cool.frames.at(-1)?.opacity).toBe(0);
+  const settled = Number(motion.frames.at(-1)?.offset) * eclipseMs;
+  const plateau = still.frames.filter((f) => f.opacity === 1).map((f) => Number(f.offset) * nightSkyMs);
+  expect(plateau[0]).toBeCloseTo(settled);
+  expect(plateau[1] - plateau[0]).toBeGreaterThanOrEqual(600);
+  expect(nightSkyMs - plateau[1]).toBeGreaterThan(1000);
+  expect(still.frames.at(-1)?.opacity).toBe(0);
+  expect(decodeURIComponent(field.style.backgroundImage)).toContain('<circle');
+  still.onfinish!();
+  expect(field.style.backgroundImage).toBe('');
+  expect(field.isConnected).toBe(false);
 });
 
 it('星轨慢放不延长月面与换色，余辉中再点击仍按正常速度切换', () => {

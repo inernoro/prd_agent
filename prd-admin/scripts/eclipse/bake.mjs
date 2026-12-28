@@ -30,9 +30,8 @@ try {
     const webp = (canvas, quality) => canvas.toDataURL('image/webp', quality);
     return {
       switch: webp(EclipseArt.switches(), 0.91),
-      sparks: webp(EclipseArt.trails(false), 0.81),
-      drift: webp(EclipseArt.trails(true), 0.78),
-      stars: webp(EclipseArt.starlight(), 0.84),
+      sparks: webp(EclipseArt.trails(false), 1),
+      drift: webp(EclipseArt.trails(true), 1),
     };
   });
   for (const [name, image] of Object.entries(images)) {

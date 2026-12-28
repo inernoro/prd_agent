@@ -1,8 +1,8 @@
 import sparks from '@/assets/eclipse/sparks.webp';
 import drift from '@/assets/eclipse/drift.webp';
-import stars from '@/assets/eclipse/stars.webp';
+import { starField } from './stars';
 import { getThemeTransitionRadius } from '@/lib/themeTransition';
-import { contactMs, eclipseMs } from './motion';
+import { contactMs, eclipseMs, nightSkyMs } from './motion';
 import { eclipseDepth } from './depth';
 
 // 预先取回两层透明星轨，切换过程中只做位移、旋转、透明度合成。
@@ -25,11 +25,8 @@ export function createSky() {
   light.className = 'eclipse-light';
   const fire = new Image();
   const ice = new Image();
-  const field = new Image();
   fire.src = sparks;
   ice.src = drift;
-  field.src = stars;
-  dust.style.backgroundImage = 'url("' + field.src + '")';
   trails.append(dust, fire, ice);
   layer.append(shade, trails, reflection, light);
   let animations: Animation[] = [];
@@ -43,6 +40,7 @@ export function createSky() {
     contact = undefined;
     animations = [];
     layer.remove();
+    dust.style.backgroundImage = '';
     trails.style.maskImage = '';
     reflection.style.maskImage = '';
   }
@@ -52,7 +50,10 @@ export function createSky() {
       y = box.top + box.height / 2;
     const r = box.height * 0.442;
     const edge = getThemeTransitionRadius(x, y, window.innerWidth, window.innerHeight);
+    const endRadius = edge * 1.16;
+    const endAngle = 106;
     const depth = eclipseDepth(box);
+    dust.style.backgroundImage = starField(window.innerWidth, window.innerHeight, x, y, endRadius, endAngle);
     trails.style.maskImage = depth.trails;
     reflection.style.maskImage = depth.reflection;
     reflection.hidden = !depth.reflection;
@@ -71,19 +72,22 @@ export function createSky() {
       return animation;
     }
     // 月缘点火后，金色先行，红紫色余迹扩散到远角；黎明沿原路收回。
-    function orbit(offset: number, radius: number, angle: number, opacity: number) {
-      return { offset, transform: 'rotate(' + angle + 'deg) scale(' + radius / 480 + ')', opacity };
+    function orbit(offset: number, radius: number, angle: number, opacity: number, halfSize = 1024) {
+      return { offset, transform: 'rotate(' + angle + 'deg) scale(' + radius / halfSize + ')', opacity };
+    }
+    function rim(offset: number, radius: number, opacity: number) {
+      return orbit(offset, radius, 0, opacity, 480);
     }
     // 窄金色波峰照亮近边，较宽的紫色余辉随后掠过。只移动一层，卡片本身不参与动画。
     if (depth.reflection)
       run(wave, [
-        orbit(0.153, r, 0, 0),
-        orbit(0.24, r * 4.7, 0, 1),
-        orbit(0.36, edge * 0.42, 0, 1),
-        orbit(0.52, edge * 0.82, 0, 0.96),
-        orbit(0.65, edge * 1.17, 0, 0.8),
-        orbit(0.79, edge * 1.53, 0, 0.41),
-        orbit(0.94, edge * 1.88, 0, 0),
+        rim(0.153, r, 0),
+        rim(0.24, r * 4.7, 1),
+        rim(0.36, edge * 0.42, 1),
+        rim(0.52, edge * 0.82, 0.96),
+        rim(0.65, edge * 1.17, 0.8),
+        rim(0.79, edge * 1.53, 0.41),
+        rim(0.94, edge * 1.88, 0),
       ]);
     // 天亮后星轨收拢到光源，最后一段整组淡出，让反光与星点自然交接。
     if (!dark) {
@@ -103,14 +107,20 @@ export function createSky() {
       orbit(0.65, edge * 1.01, 82, 0.42),
       orbit(0.755, edge * 1.2, 109, 0),
     ]);
-    run(ice, [
-      orbit(0.24, r * 2.6, -22, 0),
-      orbit(0.42, edge * 0.48, 24, 0.52),
-      orbit(0.565, edge * 0.83, 63, 0.94),
-      orbit(0.71, edge * 1.12, 103, 0.7),
-      orbit(0.84, edge * 1.32, 123, 0.32),
-      orbit(0.935, edge * 1.42, 135, 0),
-    ]);
+    // 短轨和星核沿同一条减速曲线移动。到达落点时，星核图层为 1:1，星轨退光。
+    const cooling = [
+      [0.24, r * 2.6, -22, 0],
+      [0.42, edge * 0.48, 24, 0.46],
+      [0.565, edge * 0.83, 63, 1],
+      [0.69, edge * 1.02, 89, 0.92],
+      [0.795, edge * 1.115, 101, 0.62],
+      [0.87, edge * 1.15, 105, 0.27],
+      [0.935, endRadius, endAngle, 0],
+    ];
+    run(
+      ice,
+      cooling.map(([offset, radius, angle, opacity]) => orbit(offset, radius, angle, opacity)),
+    );
     run(
       light,
       [
@@ -123,12 +133,39 @@ export function createSky() {
       ],
       contactMs,
     );
-    run(dust, [
-      { offset: 0.42, opacity: 0 },
-      { offset: 0.68, opacity: 0.69 },
-      { offset: 0.8, opacity: 0.86 },
-      { offset: 1, opacity: 0 },
-    ]).onfinish = finish;
+    // 入夜后留一段纯星空，再柔和消隐。天亮沿用原来的时长，开关和背景换色不等待星空。
+    const duration = dark ? nightSkyMs : eclipseMs;
+    const brightness = dark
+      ? [
+          [0, 0],
+          [1040, 0],
+          [1390, 0.33],
+          [1660, 0.8],
+          [1870, 1],
+          [2510, 1],
+          [2900, 0.8],
+          [3380, 0.21],
+          [duration, 0],
+        ]
+      : [
+          [0, 0],
+          [880, 0],
+          [1430, 0.78],
+          [1660, 0.9],
+          [duration, 0],
+        ];
+    run(
+      dust,
+      brightness.map(([ms, opacity]) => ({ offset: ms / duration, opacity })),
+      duration,
+    ).onfinish = finish;
+    run(
+      dust,
+      cooling.map(([offset, radius, angle]) => ({
+        offset,
+        transform: `rotate(${angle - endAngle}deg) scale(${radius / endRadius})`,
+      })),
+    );
     contact = run(
       shade,
       [

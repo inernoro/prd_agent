@@ -300,10 +300,3 @@ export function switches() {
   }
   return sheet;
 }
-
-export function starlight() {
-  const field = document.createElement('canvas');
-  field.width = field.height = 560;
-  nightSky(field.getContext('2d')!, 560, 560, 1.42, 1);
-  return field;
-}
