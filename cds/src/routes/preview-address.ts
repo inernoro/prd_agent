@@ -38,11 +38,11 @@ interface Deps {
   getEntries: (entry: BranchEntry, root: string) => Entry[];
   probe?: (url: string, branchId: string) => Promise<PreviewAddressProbe>;
 }
-async function boundedFlush(state: StateService) {
+async function boundedFlush(state: StateService, projectId: string) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
-      state.flush(),
+      state.flush(projectId),
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error("state flush timeout")),
@@ -168,7 +168,7 @@ export function createPreviewAddressRouter(deps: Deps): Router {
       { previewAddressAudit: [...(latest.previewAddressAudit || []), record] },
       actor,
     );
-    await boundedFlush(state);
+    await boundedFlush(state, p.id);
     deps.serverEventLogStore?.record({
       category: "system",
       severity: info.action === "rejected" ? "warn" : "info",
@@ -351,7 +351,7 @@ export function createPreviewAddressRouter(deps: Deps): Router {
             actor,
           );
           applied = state.getProject(p.id);
-          await boundedFlush(state);
+          await boundedFlush(state, p.id);
         } catch (err) {
           applied ||= state.getProject(p.id);
           if (applied) {
@@ -362,7 +362,7 @@ export function createPreviewAddressRouter(deps: Deps): Router {
               ["slug", "previewAddresses"],
               applied,
             );
-            await boundedFlush(state);
+            await boundedFlush(state, p.id);
           }
           throw err;
         }
