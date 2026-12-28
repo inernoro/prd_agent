@@ -1476,6 +1476,11 @@ public class DataSyncScopeCoverageTests
         var local = new BsonDocument
         {
             ["MiduoSsoUserIdHash"] = "source-only",
+            ["MiduoSsoSubjectHash"] = "source-mobile",
+            ["MiduoSsoSubjectMasked"] = "***",
+            ["MiduoSsoSubjectType"] = "mobile",
+            ["MiduoSsoDisplayNameSnapshot"] = "source-name",
+            ["MiduoSsoBoundAt"] = DateTime.UtcNow,
             ["EmergencyPasswordUses"] = 3,
             ["EmergencyPasswordGeneration"] = "generation",
             ["EmergencyPasswordHistory"] = new BsonArray()
@@ -1489,9 +1494,11 @@ public class DataSyncScopeCoverageTests
 
         // 新增账号不能带入空串占用唯一索引，覆盖账号保留目标站自己的星球身份。
         var incoming = new BsonDocument { ["_id"] = "member" };
-        var existing = new BsonDocument { ["_id"] = "member", ["MiduoSsoUserIdHash"] = "local-only" };
+        var existing = new BsonDocument { ["_id"] = "member", ["MiduoSsoUserIdHash"] = "local-only",
+            ["MiduoSsoSubjectHash"] = "local-mobile" };
         DataSyncApply.CarryTargetLocalFields(new[] { incoming }, new[] { existing }, withCredentials);
         Assert.Equal("local-only", incoming["MiduoSsoUserIdHash"].AsString);
+        Assert.Equal("local-mobile", incoming["MiduoSsoSubjectHash"].AsString);
 
         var carried = DataSyncScope.ApplyGrant(users, includeCredentials: true);
         Assert.DoesNotContain(DataSyncScope.CredentialCarryField, carried.RedactFields);

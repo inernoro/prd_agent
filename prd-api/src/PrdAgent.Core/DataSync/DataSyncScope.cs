@@ -126,7 +126,13 @@ public static class DataSyncScope
             new DataSyncCollection("user_report_template_preferences", System.Array.Empty<string>()),
             new DataSyncCollection("users", new[] { "PasswordHash", "NotificationIdentityProtected" })
             {
-                PreserveFields = new[] { "MiduoSsoUserIdHash", "EmergencyPasswordUses", "EmergencyPasswordGeneration", "EmergencyPasswordHistory" },
+                // 主身份和备用身份必须成组保留，不能把来源站手机号接到本站星球 ID。
+                PreserveFields = new[]
+                {
+                    "MiduoSsoSubjectType", "MiduoSsoSubjectHash", "MiduoSsoSubjectMasked",
+                    "MiduoSsoDisplayNameSnapshot", "MiduoSsoBoundAt", "MiduoSsoUserIdHash",
+                    "EmergencyPasswordUses", "EmergencyPasswordGeneration", "EmergencyPasswordHistory"
+                },
             },
         }),
         new DataSyncGroup("llm-config", "平台与模型配置", new[]

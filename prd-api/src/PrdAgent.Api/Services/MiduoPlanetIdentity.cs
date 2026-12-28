@@ -64,9 +64,9 @@ internal static class MiduoPlanetIdentity
         if (idHash != null)
         {
             try { canLink = await HasUniqueIndexesAsync(users, ct); }
-            catch (MongoCommandException ex) when (ex.Code is 26 or 13)
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is MongoException or TimeoutException)
             {
-                // 空库或无列索引权限时，只保留原手机号路径。告警由下方的判定统一发出。
+                // 索引查询失败时只保留原手机号路径。账号查询和归属校验仍须成功。
             }
         }
         const string indexAlert = "星球绑定唯一索引未就绪，已暂停新增绑定和空手机号登录。请检查用户表索引。";

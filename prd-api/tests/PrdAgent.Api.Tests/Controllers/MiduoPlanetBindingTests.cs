@@ -99,6 +99,14 @@ public class MiduoPlanetBindingTests
         Assert.Equal("conflict", (await Resolve()).Outcome);
         matches = [];
         Assert.Equal("unbound", (await Resolve()).Outcome);
+        matches = [original];
+        indexes.Setup(i => i.ListAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
+        var phoneOnly = await Resolve("phone");
+        Assert.Same(original, phoneOnly.User);
+        Assert.NotNull(phoneOnly.Alert);
+        Assert.Equal("SSO_BINDING_UNAVAILABLE", (await Resolve()).Error);
+        users.Verify(c => c.FindOneAndUpdateAsync(It.IsAny<FilterDefinition<User>>(), It.IsAny<UpdateDefinition<User>>(),
+            It.IsAny<FindOneAndUpdateOptions<User, User>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

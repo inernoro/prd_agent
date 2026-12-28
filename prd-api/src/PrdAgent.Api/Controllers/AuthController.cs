@@ -228,7 +228,7 @@ public class AuthController : ControllerBase
             : await _db.AppSettings.Find(x => x.Id == "global").FirstOrDefaultAsync(cancellation);
         var restricted = settings?.PasswordLoginDisabled == true;
         var emergency = request.EmergencyPassword && ct == "admin" && restricted
-            ? EmergencyPasswordLogin.Read(HttpContext, settings?.UpdatedAt) : null;
+            ? EmergencyPasswordLogin.Read(HttpContext, settings?.UpdatedAt, request.Username) : null;
         if (request.EmergencyPassword && emergency == null)
             return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Expired, "应急入口已失效，请重新使用米多星球登录。"));
         if (restricted && emergency == null)
@@ -237,12 +237,16 @@ public class AuthController : ControllerBase
                 ApiResponse<object>.Fail("PASSWORD_LOGIN_DISABLED", "当前环境已禁用密码登录，请使用 SSO 登录"));
         }
 
+        // 回执签发后账号可能改名，校验密码及累计失败次数前再次确认归属。
+        if (emergency != null && (await _userService.GetByUsernameAsync(request.Username))?.UserId != emergency.UserId)
+            return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Expired, "应急入口已失效，请重新使用米多星球登录。"));
+
         var user = await _userService.ValidateCredentialsAsync(request.Username, request.Password);
         
         if (user == null || (emergency is { } proof && user.UserId != proof.UserId))
         {
             // 记录失败尝试
-            await _loginAttemptService.RecordFailedAttemptAsync(request.Username);
+            if (user == null) await _loginAttemptService.RecordFailedAttemptAsync(request.Username);
             
             _logger.LogWarning("Failed login attempt for user: {Username}", request.Username);
             
