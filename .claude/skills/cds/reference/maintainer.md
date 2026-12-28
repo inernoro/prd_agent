@@ -191,7 +191,7 @@ VERSION 字符串现在住在两个地方，**都要 bump**：
       然后解到别的目录 → cdscli.py 独立跑得通（测通用 skills/ 包结构）
 
 push 前：
-- [ ] changelogs/YYYY-MM-DD_cds-skill-xxx.md 加碎片
+- [ ] 在 PR 中说明用户可见的变化。涉及长期兼容或授权取舍时附决策依据。
 - [ ] commit 消息写明新 VERSION + 主要变更
 
 push 后：
