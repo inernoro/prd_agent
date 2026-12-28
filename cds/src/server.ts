@@ -697,6 +697,7 @@ export interface ServerDeps {
   gracefulShutdown?: GracefulShutdownController;
   /** Resources must settle before the shared execution pools close. */
   registerResourceShutdown?: (close: () => Promise<void>) => void;
+  registerOpsHistoryCheck?: (check: (since: number) => Promise<boolean>) => void;
   /** 同一服务器的维护owner、执行能力与纯状态/健康投影。 */
   selfMaintenanceRuntime?: SelfMaintenanceRuntime;
   /** Optional per-request persistent HTTP logger. Writes one Mongo document per request. */
@@ -6395,8 +6396,10 @@ export function createServer(deps: ServerDeps): express.Express {
   if (archive) deps.registerResourceShutdown?.(() => archive.close());
   const operations = !isPreviewInstance() && deps.registerResourceShutdown
     ? new OpsHistory(() => deps.stateService.getState(), planningMongoUri,
-      process.env.CDS_MONGO_DB || 'cds_state_db', Boolean(archive), new SignalSampler(deps.config.repoRoot,controlTraffic)) : undefined;
+      process.env.CDS_MONGO_DB || 'cds_state_db', Boolean(archive), new SignalSampler(deps.config.repoRoot,controlTraffic),
+      deps.serverEventLogStore) : undefined;
   if (operations) {
+    if (planningMongoUri) deps.registerOpsHistoryCheck?.(since => operations.opsHistoryDegraded(since));
     operations.start();
     deps.registerResourceShutdown?.(() => operations.close());
   }

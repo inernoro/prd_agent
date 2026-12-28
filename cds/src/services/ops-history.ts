@@ -6,6 +6,7 @@ import { collectOperationLoad } from './operation-hotspots.js';
 import { collectServiceLoad } from './resource-usage-sampler.js';
 import { getEventLoopLag } from './event-loop-lag.js';
 import { buildGateStatus } from './build-gate.js';
+import type { ServerEventLogSink } from './server-event-log-store.js';
 import type { SignalSampler } from './ops-signals.js';
 import { signalKeys, minSignals, type OpsSignals, opsPeriods, pageLabels, type OpsBucket, type OpsEvent, type OpsEvents,
   type OpsPeriod, type OpsPoint, type OpsTrend, type OpsVisit, type OpsVisits } from '../shared/ops-history.js';
@@ -138,7 +139,8 @@ export class OpsHistory {
 
   constructor(private readonly state: () => Readonly<CdsState>, private readonly uri?: string,
     private readonly database = 'cds_state_db', private readonly browserArchive = true,
-    private readonly sampler?: Pick<SignalSampler,'sample'>) {}
+    private readonly sampler?: Pick<SignalSampler,'sample'>,
+    private readonly eventSink?: ServerEventLogSink | null) {}
 
   start(): void {
     if (this.timer) return;
@@ -188,7 +190,10 @@ export class OpsHistory {
     this.pending.push(p);
     if (this.pending.length > 2880) this.pending.shift();
     if (this.writing) return;
-    this.writing = this.flush(now).catch(() => {
+    this.writing = this.flush(now).then(() => {
+      this.historyResult('write', this.pending.some(p => now - p.at > minute));
+    }).catch(() => {
+      this.historyResult('write', true);
       // Buffer an outage, retry idempotently on the next sample. No raw driver errors in logs.
     }).finally(() => { this.writing = undefined; });
   }
@@ -226,6 +231,51 @@ export class OpsHistory {
     return work;
   }
 
+  // One marker per fixed operation and period. Never keep errors, state or request objects.
+  private readonly historyFailures = new Map<string, { lastEvent: number; retry?: () => Promise<unknown> }>();
+  private readonly historyStartedAt = Date.now();
+  private lastHistoryFailure?: number;
+  private lastHistoryProbe?: { at: number; work: Promise<unknown> };
+
+  private historyResult(lane: string, failed: boolean, retry?: () => Promise<unknown>): void {
+    const now = Date.now();
+    const prior = this.historyFailures.get(lane);
+    if (failed) {
+      this.lastHistoryFailure = now;
+      if (prior && now - prior.lastEvent < 5 * minute) return;
+      this.historyFailures.set(lane, { lastEvent: now, retry });
+    } else if (!this.historyFailures.delete(lane)) return;
+    try {
+      this.eventSink?.record({ category: 'system', source: 'ops-history-storage',
+        severity: failed ? 'warn' : 'info', action: failed ? 'degraded' : 'recovered',
+        message: failed ? '运维历史读写降级' : '运维历史读写已恢复', details: { lane } });
+    } catch { /* The permanent self-check still has the in-process marker. */ }
+  }
+
+  // A real read independent of dashboard visits. Retry a failed operation in
+  // its original range, with at most one probe per minute across all callers.
+  async opsHistoryDegraded(since: number): Promise<boolean> {
+    const now = Date.now();
+    if (!this.lastHistoryProbe || now - this.lastHistoryProbe.at >= minute || now < this.lastHistoryProbe.at) {
+      const broken = [...this.historyFailures].find(([,entry]) => entry.retry);
+      if (broken) {
+        // Rotate, so an unavailable range does not block recovery of others.
+        this.historyFailures.delete(broken[0]);
+        this.historyFailures.set(...broken);
+      }
+      const work = (broken?.[1].retry?.() ?? this.trend('1h')).then(() => undefined);
+      this.lastHistoryProbe = { at: now, work };
+    }
+    await this.lastHistoryProbe.work;
+    if (this.historyFailures.size || (this.lastHistoryFailure !== undefined && this.lastHistoryFailure >= since)) return true;
+    if (since < this.historyStartedAt && this.eventSink?.findRecent) {
+      const rows = await this.eventSink.findRecent({ source: 'ops-history-storage', action: 'degraded',
+        since: new Date(since), limit: 1 });
+      return rows.length > 0;
+    }
+    return false;
+  }
+
   trend(period: OpsPeriod): Promise<OpsTrend> {
     return this.once('chart-' + period, async (): Promise<OpsTrend> => {
       const to = Date.now(), from = to - opsPeriods[period].minutes * minute, bucketMs = opsPeriods[period].bucket * minute;
@@ -248,14 +298,19 @@ export class OpsHistory {
             context: { $ifNull: ['$peakFrame.context', '$$REMOVE'] },
             _id: 0, at: '$_id', load: 1, peak: 1, cpu: 1, memory: 1, lag: 1, running: 1, queued: 1, count: 1 } },
         ],{maxTimeMS:3000}).toArray();
+        this.historyResult('trend:' + period, false);
         if (this.pending.some(p=>p.at<=to)) {
+          if (this.pending.some(p => to - p.at > minute)) this.historyResult('write', true);
           const first = this.pending[0];
           const boundary = Math.floor(first.at / bucketMs) * bucketMs;
           return {from,to,bucketMs,latest,persistence:'unavailable',
             points:[...points.filter(p=>p.at<boundary),...local().filter(p=>p.at>=boundary)]};
         }
         return {from,to,bucketMs,latest,points,persistence:'stored'};
-      } catch { return {from,to,bucketMs,latest,points:local(),persistence:'unavailable'}; }
+      } catch {
+        this.historyResult('trend:' + period, true, () => this.trend(period));
+        return {from,to,bucketMs,latest,points:local(),persistence:'unavailable'};
+      }
     });
   }
 
@@ -271,7 +326,8 @@ export class OpsHistory {
           {maxTimeMS:2000,projection:{_id:0,id:1,kind:1,at:1,end:1,status:1,project:1,sha:1,from:1,effective:1,note:1}}).sort({at:-1}).limit(maxEvents+1).toArray();
         for (const e of stored) if (!unique.has(e.id)) unique.set(e.id,e);
         persisted = !this.pendingEvents.size;
-      } catch { /* Active state still works without Mongo. */ }
+        this.historyResult('events:' + period, false);
+      } catch { this.historyResult('events:' + period, true, () => this.events(period)); }
       const events = Array.from(unique.values()).sort((a,b) => b.at-a.at);
       return {from,to,persisted,truncated:events.length > maxEvents,events:events.slice(0,maxEvents)};
     });
