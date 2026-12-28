@@ -48,7 +48,9 @@ class ReleaseHistory(unittest.TestCase):
         self.start = self.git("rev-parse", "HEAD")
         self.log = self.root / "CHANGELOG.md"
         self.old = "\n### 2026-10-10\n\n| fix | web | 旧记录 |\n\n## [1.0.0] - 2026-01-01\n"
-        self.log.write_text(f"# 历史\n<!-- changelog-base: {self.start} -->\n\n## [未发布]\n{self.old}")
+        digest = hashlib.sha256(self.old.encode()).hexdigest()
+        self.log.write_text(f"# 历史\n<!-- changelog-base: {self.start} -->\n\n## [未发布]\n\n"
+                            f"<!-- changelog-archive: {digest} -->\n{self.old}")
         self.git("add", ".")
         self.git("commit", "-qm", "feat(web): 这是标题 (#10)", "-m", "不应输出的内部正文")
         self.end = self.git("rev-parse", "HEAD")
@@ -96,6 +98,21 @@ class ReleaseHistory(unittest.TestCase):
         self.release("--dry-run", version="2.1.0", ok=False)
         self.release(version="2.1.0", ok=False)
         self.assertEqual(self.log.read_text(), "## [未发布]\n")
+
+    def test_version_heading_without_range_cannot_bypass_a_missing_tag(self):
+        self.release()
+        marker = f"<!-- changelog-range: {self.start}..{self.end} -->\n"
+        self.assertIn(marker, self.log.read_text())
+        self.log.write_text(self.log.read_text().replace(marker, ""))
+        self.git("commit", "-qam", "fix: 缺失版本范围")
+        self.release("--dry-run", version="2.0.1", ok=False)
+
+    def test_damaged_history_is_never_prepared(self):
+        self.log.write_text(self.log.read_text().replace("旧记录", "更改的记录"))
+        self.git("commit", "-qam", "fix: 意外改写")
+        head = self.git("rev-parse", "HEAD")
+        self.release(ok=False)
+        self.assertEqual(head, self.git("rev-parse", "HEAD"))
 
     def test_new_fragment_blocked_in_ci_hook_and_compatibility_command(self):
         self.command("bash", CHECK)

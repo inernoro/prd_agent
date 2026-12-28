@@ -42,10 +42,10 @@ public sealed class ChangelogSnapshotPersistenceTests : IDisposable
 
     private void WriteChangelog(string body) => File.WriteAllText(Path.Combine(_root, "CHANGELOG.md"), body);
 
-    private ChangelogReader CreateReader(IChangelogSnapshotStore store, IChangelogPushHub hub)
+    private ChangelogReader CreateReader(IChangelogSnapshotStore store, IChangelogPushHub hub, string branch = "main")
     {
         var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Changelog:RootPath"] = _root })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Changelog:RootPath"] = _root, ["Changelog:GitHubBranch"] = branch })
             .Build();
 
         return new ChangelogReader(
@@ -89,6 +89,30 @@ public sealed class ChangelogSnapshotPersistenceTests : IDisposable
         // 命中存量（2 个版本），证明没有去读只有 1 个版本的本地文件
         Assert.Equal(2, view.Releases.Count);
         Assert.Equal("github", view.Source);
+    }
+
+    [Fact]
+    public async Task LegacyTable_PreservesRowsWithoutTrailingPipeAndEmbeddedPipes()
+    {
+        WriteChangelog(OneRelease + "| fix | api | 甲 | 乙\n| docs | 文档 |\n| test | web | 行末空格   \n");
+        var reader = CreateReader(new FakeSnapshotStore(), new FakePushHub());
+        var view = await reader.GetReleasesAsync(20, force: true);
+        var day = Assert.Single(Assert.Single(view.Releases).Days);
+        Assert.Equal(new[] { "初始版本", "甲 | 乙", "行末空格" }, day.Entries.Select(e => e.Description));
+    }
+
+    [Fact]
+    public async Task Preview_DoesNotHydrateOrReplaceTheMainSnapshot()
+    {
+        var store = new FakeSnapshotStore();
+        var hub = new FakePushHub();
+        WriteChangelog(OneRelease);
+        await CreateReader(store, hub).GetReleasesAsync(20, force: true);
+        WriteChangelog(OneRelease.Replace("1.0.0", "2.0.0"));
+        var preview = await CreateReader(store, hub, "feature/history").GetReleasesAsync(20);
+        Assert.Equal("2.0.0", Assert.Single(preview.Releases).Version);
+        var main = await CreateReader(store, hub).GetReleasesAsync(20);
+        Assert.Equal("1.0.0", Assert.Single(main.Releases).Version);
     }
 
     [Fact]

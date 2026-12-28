@@ -171,7 +171,7 @@ public sealed class GitHubPendingReviewView : IChangelogView
 ///
 /// 本地查找顺序：
 /// - 配置项 Changelog:RootPath（绝对路径）
-/// - 从 ContentRootPath 向上递归查找包含 CHANGELOG.md的祖先目录（最多 8 层）
+/// - 从 ContentRootPath 向上递归查找包含 CHANGELOG.md 的祖先目录（最多 8 层）
 /// - 从 AppContext.BaseDirectory 向上递归查找
 ///
 /// GitHub 配置（appsettings 或环境变量）：
@@ -239,9 +239,9 @@ public sealed partial class ChangelogReader : IChangelogReader
     // 标记某个 cacheKey 是否已有后台刷新在跑，避免重复刷新
     private readonly ConcurrentDictionary<string, byte> _refreshing = new();
 
-    // 表格行：| type | module | description |（首尾空白容忍）
+    // 历史 Markdown 允许省略行末竖线。描述本身可以含有竖线。
     private static readonly Regex TableRowRegex =
-        new(@"^\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*(.+?)\s*\|\s*$", RegexOptions.Compiled);
+        new(@"^\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*(.+?)\s*\|?\s*$", RegexOptions.Compiled);
 
     // 版本头：## [未发布]  或  ## [1.7.0] - 2026-03-20
     private static readonly Regex ReleaseHeaderRegex =
@@ -281,12 +281,22 @@ public sealed partial class ChangelogReader : IChangelogReader
 
     // ── 公共 API（终身存储优先：加载只读存量，刷新交给后台 Worker） ─────
 
+    private string HistoryCacheKey(string key)
+    {
+        // Previews can share the same Mongo database. A cold load or an
+        // upstream failure must never return another branch's last good view.
+        // Preserve the original project main keys for existing installations.
+        var identity = $"{GetGitHubOwner()}/{GetGitHubRepo()}\n{GetGitHubBranch()}";
+        return identity == "inernoro/prd_agent\nmain" ? key :
+            $"{key}:{IChangelogSnapshotStore.ComputeHash(identity)}";
+    }
+
     public Task<CurrentWeekView> GetCurrentWeekAsync(bool force = false) =>
-        GetStoredAsync(ViewTypeCurrentWeek, CacheKeyCurrentWeek, force, FetchCurrentWeekAsync);
+        GetStoredAsync(ViewTypeCurrentWeek, HistoryCacheKey(CacheKeyCurrentWeek), force, FetchCurrentWeekAsync);
 
     public Task<ReleasesView> GetReleasesAsync(int limit, bool force = false)
     {
-        var cacheKey = $"{CacheKeyReleases}:{limit}";
+        var cacheKey = HistoryCacheKey($"{CacheKeyReleases}:{limit}");
         return GetStoredAsync(ViewTypeReleases, cacheKey, force, () => FetchReleasesAsync(limit));
     }
 
@@ -568,7 +578,7 @@ public sealed partial class ChangelogReader : IChangelogReader
     // ── 本地文件源 ────────────────────────────────────────────────────
 
     /// <summary>
-    /// 找到包含 changelogs/ 子目录的根目录。返回 null 表示找不到。
+    /// 找到包含 CHANGELOG.md 的根目录。返回 null 表示找不到。
     /// </summary>
     private string? ResolveLocalRoot()
     {
@@ -1199,15 +1209,6 @@ public sealed partial class ChangelogReader : IChangelogReader
     }
 
     // ── 解析逻辑（local 与 github 共用） ──────────────────────────────
-
-    private static DateOnly ComputeWeekStart()
-    {
-        var now = GetChinaNow();
-        // 周一为周首（中国习惯）：Sunday=0, Monday=1, ..., Saturday=6
-        var dayOfWeek = (int)now.DayOfWeek;
-        var daysSinceMonday = (dayOfWeek + 6) % 7;
-        return DateOnly.FromDateTime(now.AddDays(-daysSinceMonday));
-    }
 
     private static DateTime GetChinaNow()
     {

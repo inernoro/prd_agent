@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import re
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from changelog_merge import write_atomic
 LOG = Path("CHANGELOG.md")
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?"
 BASE = re.compile(r"^<!-- changelog-base: ([0-9a-f]{40}) -->$", re.M)
+ARCHIVE = re.compile(r"^<!-- changelog-archive: ([0-9a-f]{64}) -->\n", re.M)
 RANGE = re.compile(
     rf"^## \[({VERSION})\] - \d{{4}}-\d{{2}}-\d{{2}}\n"
     r"<!-- changelog-range: ([0-9a-f]{40})\.\.([0-9a-f]{40}) -->$", re.M
@@ -30,10 +32,18 @@ def require(condition: bool, reason: str) -> None:
 
 
 def markers(text: str) -> tuple[str, list[tuple[str, str, str]]]:
-    bases = BASE.findall(text)
-    ranges = RANGE.findall(text)
-    require(len(bases) == 1 and PENDING in text, "缺少唯一的迁移起点或未发布区。")
-    require(len(ranges) == text.count("<!-- changelog-range:") and
+    archive = ARCHIVE.search(text)
+    require(archive is not None and not ARCHIVE.search(text, archive.end())
+            and hashlib.sha256(text[archive.end():].encode()).hexdigest() == archive[1],
+            "历史归档不完整，请从原始提交核对版本记录。")
+    prefix = text[:archive.start()]
+    bases = BASE.findall(prefix)
+    ranges = RANGE.findall(prefix)
+    versions = [version for version, _, _ in ranges]
+    headers = re.findall(r"^##\s*\[([^\]\n]+)\]", prefix, re.M)
+    require(len(bases) == 1 and PENDING in prefix, "缺少唯一的迁移起点或未发布区。")
+    require(headers == ["未发布", *versions] and len(set(versions)) == len(versions) and
+            len(ranges) == len(re.findall(r"^<!-- changelog-range:", prefix, re.M)) and
             (not ranges or ranges[-1][1] == bases[0]), "版本范围缺失或损坏。")
     return bases[0], ranges
 
@@ -44,7 +54,7 @@ def verify_preparation(commit: str, version: str, through: str) -> None:
             f"v{version} 的提交与备料范围不符，请重新核对版本。")
     require(git("diff", "--name-only", through, commit) == "CHANGELOG.md",
             "备料提交必须只更新版本说明。")
-    _, ranges = markers(git("show", f"{commit}:CHANGELOG.md"))
+    _, ranges = markers(subprocess.check_output(["git", "show", f"{commit}:CHANGELOG.md"], encoding="utf-8"))
     require(bool(ranges) and ranges[0][0] == version and ranges[0][2] == through,
             f"v{version} 的标签与版本说明不符。")
 
@@ -58,6 +68,8 @@ def base_commit(text: str, head: str) -> str:
                 f"上次备料 v{version} 尚无本地标签，请先核实远端标签与发布状态。")
         start = git("rev-parse", f"{tag}^{{commit}}")
         verify_preparation(start, version, through)
+        require(git("log", "-1", "--format=%H", head, "--", str(LOG)) == start,
+                "版本说明在上次标签后发生了未核实的改动。")
     require(subprocess.run(["git", "merge-base", "--is-ancestor", start, head]).returncode == 0,
             "版本起点不在目标历史中，请核对分支和完整历史。")
     return start
@@ -83,7 +95,7 @@ def main() -> None:
     args = parser.parse_args()
     require(git("rev-parse", "--is-shallow-repository") == "false",
             "无法从浅克隆核对完整版本范围，请先取得完整历史与标签。")
-    require(not any(Path("changelogs").glob("*.md")), "发现旧碎片，请先核对合入历史。")
+    require(not any(Path("changelogs").rglob("*.[mM][dD]")), "发现旧碎片，请先核对合入历史。")
     text = LOG.read_text(encoding="utf-8")
     head = git("rev-parse", "HEAD")
     if args.verify_release:
@@ -99,6 +111,7 @@ def main() -> None:
     if args.prepare:
         require(start != head, "上次发布后没有新提交。")
         result = prepare(text, args.prepare, args.date, sys.stdin.read().rstrip("\n"), start, head)
+        markers(result)
         if args.dry_run:
             print(result.split(PENDING, 1)[1][:len(result) - len(text)].strip())
             return

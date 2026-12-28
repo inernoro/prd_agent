@@ -75,7 +75,7 @@ if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([\-+][0-9A-Za-z\.\-]+)?$ ]]; then
   exit 1
 fi
 TAG_NAME="v$VERSION"
-TODAY="$(date +%Y-%m-%d)"
+TODAY="$(TZ=Asia/Shanghai date +%Y-%m-%d)"
 
 cd "$SCRIPT_DIR"
 

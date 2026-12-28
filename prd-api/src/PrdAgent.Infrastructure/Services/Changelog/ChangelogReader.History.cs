@@ -15,6 +15,35 @@ public sealed partial class ChangelogReader
     // only when the matching v-tag points at the prepared child of "through".
     private static readonly Regex HistoryBase = new(
         @"^<!-- changelog-base: ([0-9a-f]{40}) -->\r?$", RegexOptions.Multiline);
+    private static readonly Regex HistoryArchive = new(
+        @"^<!-- changelog-archive: ([0-9a-f]{64}) -->\n", RegexOptions.Multiline);
+
+    private sealed record HistoryDocument(string Text, string Start, MatchCollection Ranges);
+
+    private static HistoryDocument VerifyArchive(string text)
+    {
+        text = text.ReplaceLineEndings("\n");
+        var marker = HistoryArchive.Match(text);
+        if (!marker.Success || marker.NextMatch().Success ||
+            !IChangelogSnapshotStore.ComputeHash(text[(marker.Index + marker.Length)..])
+                .Equals(marker.Groups[1].Value, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("历史归档缺失或校验值不匹配。");
+        // The original body contains examples of version headings. Only the
+        // generated prefix belongs to the new range protocol.
+        var prefix = text[..marker.Index];
+        var bases = HistoryBase.Matches(prefix);
+        var ranges = VersionRange.Matches(prefix);
+        var versions = ranges.Select(m => m.Groups[1].Value).ToArray();
+        var headers = Regex.Matches(prefix, @"^##\s*\[([^\]\n]+)\]", RegexOptions.Multiline)
+            .Select(m => m.Groups[1].Value);
+        if (bases.Count != 1 || !headers.SequenceEqual(versions.Prepend("未发布")) ||
+            versions.Distinct().Count() != versions.Length ||
+            ranges.Count != Regex.Count(prefix, "^<!-- changelog-range:", RegexOptions.Multiline) ||
+            ranges.Count > 0 && ranges[^1].Groups[2].Value != bases[0].Groups[1].Value)
+            throw new InvalidDataException("版本范围缺失或重复。");
+        return new HistoryDocument(text, bases[0].Groups[1].Value, ranges);
+    }
+
     private static readonly Regex VersionRange = new(
         @"^## \[([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)\] - \d{4}-\d{2}-\d{2}\r?\n" +
         @"<!-- changelog-range: ([0-9a-f]{40})\.\.([0-9a-f]{40}) -->\r?$", RegexOptions.Multiline);
@@ -36,39 +65,33 @@ public sealed partial class ChangelogReader
         };
         if (history != null)
         {
-            // An identical title in two different commits is two changes. Only
-            // deduplicate legacy entries, using the old same-day identity.
+            // daysLimit/daysOffset count calendar days. Distinct SHAs may have
+            // the same title. Only the old rows use the legacy same-day identity.
+            var days = new Dictionary<DateOnly, List<ChangelogEntry>>();
+            List<ChangelogEntry> Day(DateOnly date)
+            {
+                if (!days.TryGetValue(date, out var entries)) days[date] = entries = [];
+                return entries;
+            }
+
             foreach (var change in history.Changes.OrderByDescending(c => c.Time).ThenBy(c => c.Sha, StringComparer.Ordinal))
             {
                 var match = ConventionalTitle.Match(change.Title);
                 var scope = match.Groups["scope"].Value;
-                view.Fragments.Add(new ChangelogFragment
+                Day(DateOnly.FromDateTime(change.Time.ToOffset(TimeSpan.FromHours(8)).DateTime)).Add(new ChangelogEntry
                 {
-                    FileName = change.Sha,
-                    Date = DateOnly.FromDateTime(change.Time.ToOffset(TimeSpan.FromHours(8)).DateTime),
-                    Entries = [new ChangelogEntry
-                    {
-                        Type = match.Success ? match.Groups["type"].Value.ToLowerInvariant() : "chore",
-                        Module = string.IsNullOrWhiteSpace(scope) ? "project" : scope,
-                        Description = match.Success ? match.Groups["subject"].Value : change.Title,
-                        CommitSha = change.Sha,
-                    }],
+                    Type = match.Success ? match.Groups["type"].Value.ToLowerInvariant() : "chore",
+                    Module = string.IsNullOrWhiteSpace(scope) ? "project" : scope,
+                    Description = match.Success ? match.Groups["subject"].Value : change.Title,
+                    CommitSha = change.Sha,
                 });
             }
             foreach (var day in history.Archived.GroupBy(d => d.Date))
-            {
-                view.Fragments.Add(new ChangelogFragment
+                Day(day.Key).AddRange(day.SelectMany(d => d.Entries).DistinctBy(BuildEntryKey));
+            view.Fragments = days.OrderByDescending(pair => pair.Key)
+                .Select(pair => new ChangelogFragment
                 {
-                    FileName = $"CHANGELOG.md#{day.Key:yyyy-MM-dd}",
-                    Date = day.Key, Entries = day.SelectMany(d => d.Entries).DistinctBy(BuildEntryKey).ToList(),
-                });
-            }
-            // daysLimit/daysOffset and the client cursor count whole calendar days.
-            view.Fragments = view.Fragments.GroupBy(f => f.Date).OrderByDescending(g => g.Key)
-                .Select(group => new ChangelogFragment
-                {
-                    Date = group.Key, FileName = $"history-{group.Key:yyyy-MM-dd}",
-                    Entries = group.SelectMany(f => f.Entries).ToList(),
+                    Date = pair.Key, FileName = $"history-{pair.Key:yyyy-MM-dd}", Entries = pair.Value,
                 }).ToList();
         }
         ApplyUnreleasedDateRange(view);
@@ -92,30 +115,50 @@ public sealed partial class ChangelogReader
         using var activity = new Activity("changelog.history").Start();
         try
         {
+            string? pinned = null;
+            if (root != null && !HasUsableGitMetadata(root))
+            {
+                // Old, read-only exports have no Git range. A mounted checkout
+                // without .git must read *both* inputs from the configured ref.
+                if (!includeChanges)
+                {
+                    var export = await File.ReadAllTextAsync(Path.Combine(root, "CHANGELOG.md"));
+                    if (!export.Contains("<!-- changelog-"))
+                        return new VersionHistory("local", ParseChangelogMarkdown(export, 0), [], []);
+                }
+                root = null;
+            }
+            if (root != null)
+            {
+                try
+                {
+                    var info = (await GitAsync(root, "rev-parse", "--is-shallow-repository", "HEAD"))
+                        .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (info.Length != 2 || info[0] is not ("true" or "false"))
+                        throw new InvalidDataException("本地 Git 元数据不完整。");
+                    pinned = Sha(info[1]);
+                    if (info[0] == "true") root = null;
+                }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidDataException)
+                {
+                    _logger.LogWarning("[Changelog] 本地 Git 不可读取，改用远端固定提交。trace={Trace} error={Error}",
+                        activity.TraceId, ex.GetType().Name);
+                    root = null;
+                }
+            }
             var local = root != null;
             var source = local ? "local" : "github";
             var client = local ? null : CreateGitHubClient();
-            var head = local
-                ? (HasUsableGitMetadata(root!) ? Sha(await GitAsync(root!, "rev-parse", "HEAD")) : null)
-                : (await RemoteRevisionAsync(client!, GetGitHubBranch(), false))!.Sha;
-            var text = local
-                ? head == null ? await File.ReadAllTextAsync(Path.Combine(root!, "CHANGELOG.md"))
-                               : await GitAsync(root!, "show", $"{head}:CHANGELOG.md")
+            var head = pinned ?? (await RemoteRevisionAsync(client!, GetGitHubBranch(), false))!.Sha;
+            var (text, start, ranges) = local
+                ? VerifyArchive(await GitAsync(root!, "show", $"{head}:CHANGELOG.md"))
                 : await ReadGitHubAsync(client!, "archive", $"{GetGitHubRawBase()}/{GetGitHubOwner()}/{GetGitHubRepo()}/{head}/CHANGELOG.md",
-                    body => body);
-            var bases = HistoryBase.Matches(text);
+                    VerifyArchive);
             var releases = ParseChangelogMarkdown(text, 0);
-            if (local && !includeChanges && bases.Count == 0 && !text.Contains("<!-- changelog-"))
-                return new VersionHistory(source, releases, [], []); // read-only pre-migration exports
-            if (head == null || bases.Count != 1 || releases.FirstOrDefault()?.Version != "未发布")
+            if (releases.FirstOrDefault()?.Version != "未发布")
                 throw new InvalidDataException("更新记录缺少可核对的 Git 起点。");
 
-            var start = bases[0].Groups[1].Value;
             var pending = releases[0].Days;
-            var ranges = VersionRange.Matches(text);
-            if (ranges.Count != Regex.Count(text, "<!-- changelog-range:") ||
-                ranges.Count > 0 && ranges[^1].Groups[2].Value != start)
-                throw new InvalidDataException("版本范围不完整。");
 
             // The preparation commit can be pushed before its tag. During that
             // window its rows still belong to pending and its notes stay private.
@@ -137,9 +180,32 @@ public sealed partial class ChangelogReader
                 }
                 else
                 {
-                    if (tagged.Parent != range[3].Value)
+                    // A sibling commit may share the expected parent. Check the
+                    // exact revision that wrote this branch's version document.
+                    var author = local
+                        ? Sha((await GitAsync(root!, "log", "-1", "--format=%H", head, "--", "CHANGELOG.md")).TrimEnd())
+                        : (await RemoteRevisionAsync(client!, head, false, document: true))!.Sha;
+                    if (tagged.Parent != range[3].Value || tagged.Sha != author)
                         throw new InvalidDataException("版本标签不属于备料提交。");
                     start = tagged.Sha;
+                }
+            }
+            // The timeline renders rows by date. Keep reviewed user-facing
+            // notes visible even for versions with no historical Markdown rows.
+            if (!includeChanges)
+            {
+                var versions = ranges.Select(m => m.Groups[1].Value).ToHashSet();
+                foreach (var release in published.Where(r => versions.Contains(r.Version)))
+                {
+                    if (release.ReleaseDate is not { } date || release.Highlights.Count == 0) continue;
+                    release.Days.Insert(0, new ChangelogDay
+                    {
+                        Date = date,
+                        Entries = release.Highlights.Select(note => new ChangelogEntry
+                        {
+                            Type = "release", Module = $"v{release.Version}", Description = note,
+                        }).ToList(),
+                    });
                 }
             }
             var changes = new List<Change>();
@@ -177,22 +243,20 @@ public sealed partial class ChangelogReader
         await process.WaitForExitAsync(timeout.Token);
         await stderr;
         if (process.ExitCode != 0) throw new InvalidDataException($"Git {args[0]} 读取失败。");
-        return (await stdout).TrimEnd('\n', '\r');
+        return await stdout;
     }
 
     private static async Task<Revision?> LocalTagAsync(string root, string tag)
     {
         var value = await GitAsync(root, "for-each-ref", "--format=%(refname)", tag);
         if (value.Length == 0) return null;
-        var parts = (await GitAsync(root, "show", "-s", "--format=%H %P", tag + "^{commit}")).Split(' ');
+        var parts = (await GitAsync(root, "show", "-s", "--format=%H %P", tag + "^{commit}")).TrimEnd().Split(' ');
         if (parts.Length != 2) throw new InvalidDataException("备料提交必须只有一个父提交。");
         return new Revision(Sha(parts[0]), Sha(parts[1]));
     }
 
     private static async Task<List<Change>> LocalChangesAsync(string root, string start, string head)
     {
-        if (await GitAsync(root, "rev-parse", "--is-shallow-repository") != "false")
-            throw new InvalidDataException("浅克隆不能证明完整版本范围。");
         await GitAsync(root, "merge-base", "--is-ancestor", start, head);
         var log = await GitAsync(root, "log", "--no-merges", "-z", "--format=%H%x00%cI%x00%B", $"{start}..{head}");
         var fields = log.Split('\0');
@@ -213,10 +277,11 @@ public sealed partial class ChangelogReader
 
     private string RepoApi => $"{GetGitHubApiBase()}/repos/{GetGitHubOwner()}/{GetGitHubRepo()}";
 
-    private async Task<Revision?> RemoteRevisionAsync(HttpClient client, string reference, bool tag)
+    private async Task<Revision?> RemoteRevisionAsync(HttpClient client, string reference, bool tag, bool document = false)
     {
         var url = $"{RepoApi}/commits?sha={Uri.EscapeDataString(reference)}&per_page=1";
-        return await ReadGitHubAsync<Revision?>(client, tag ? "tag" : "head", url, body =>
+        if (document) url += "&path=CHANGELOG.md";
+        return await ReadGitHubAsync<Revision?>(client, tag ? "tag" : document ? "version" : "head", url, body =>
         {
             using var doc = JsonDocument.Parse(body);
             var commit = doc.RootElement[0];

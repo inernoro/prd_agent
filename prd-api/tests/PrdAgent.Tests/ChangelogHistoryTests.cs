@@ -18,8 +18,12 @@ public sealed class ChangelogHistoryTests : IDisposable
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
     private static string Hash(int n) => n.ToString("x40");
-    private static string Archive(string start) => $"# 更新\n<!-- changelog-base: {start} -->\n\n## [未发布]\n\n" +
-        "### 2026-01-01\n| fix | web | 旧记录 |\n| fix | web | 旧记录 |\n\n## [1.0.0] - 2025-01-01\n";
+    private static string Archive(string start)
+    {
+        const string rows = "### 2026-01-01\n| fix | web | 旧记录 |\n| fix | web | 旧记录 |\n\n## [1.0.0] - 2025-01-01\n";
+        var hash = IChangelogSnapshotStore.ComputeHash(rows).ToLowerInvariant();
+        return $"# 更新\n<!-- changelog-base: {start} -->\n\n## [未发布]\n\n<!-- changelog-archive: {hash} -->\n{rows}";
+    }
 
     private string Git(params string[] args)
     {
@@ -32,11 +36,11 @@ public sealed class ChangelogHistoryTests : IDisposable
         return text.Trim();
     }
 
-    private ChangelogReader Reader(Fixture source)
+    private ChangelogReader Reader(Fixture source, string branch = "main")
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Changelog:RootPath"] = _root, ["Changelog:GitHubBranch"] = "main",
+            ["Changelog:RootPath"] = _root, ["Changelog:GitHubBranch"] = branch,
             ["Changelog:GitHubApiBase"] = "https://api.example.invalid",
             ["Changelog:GitHubRawBase"] = "https://raw.example.invalid",
             ["Changelog:GitHubToken"] = "sensitive-fixture",
@@ -80,6 +84,7 @@ public sealed class ChangelogHistoryTests : IDisposable
         var tagged = await reader.GetReleasesAsync(20, true);
         Assert.Equal("2.0.0", tagged.Releases[0].Version);
         Assert.Equal("更新说明", Assert.Single(tagged.Releases[0].Highlights));
+        Assert.Equal("更新说明", Assert.Single(tagged.Releases[0].Days[0].Entries).Description);
         var empty = await reader.GetCurrentWeekAsync(true);
         Assert.True(empty.DataSourceAvailable);
         Assert.Empty(empty.Fragments);
@@ -111,7 +116,35 @@ public sealed class ChangelogHistoryTests : IDisposable
         Assert.Single(source.Audits.Select(a => a.RequestId).Distinct());
     }
 
+    [Fact]
+    public async Task MountedArchiveWithoutGit_UsesOnlyTheRemoteRevision()
+    {
+        File.WriteAllText(Path.Combine(_root, "CHANGELOG.md"), Archive(Hash(88)).Replace("旧记录", "本地旧副本"));
+        var source = new Fixture();
+        var reader = Reader(source);
+        var view = await reader.GetCurrentWeekAsync(true);
+        Assert.Equal("github", view.Source);
+        Assert.Equal("旧记录", Assert.Single(view.Fragments.Last().Entries).Description);
+        var releases = await reader.GetReleasesAsync(20, true);
+        Assert.Equal("github", releases.Source);
+        Assert.Equal("1.0.0", Assert.Single(releases.Releases).Version);
+    }
+
+    [Fact]
+    public async Task PendingSnapshotKey_IsolatesConfiguredBranchesEvenOnFailure()
+    {
+        var source = new Fixture { Failure = "failed" };
+        foreach (var branch in new[] { "main", "preview/A", "preview/B", "preview/A" })
+            Assert.False((await Reader(source, branch).GetCurrentWeekAsync(true)).DataSourceAvailable);
+        Assert.Equal(4, source.Lookups.Count);
+        Assert.Equal(3, source.Lookups.Distinct().Count());
+        Assert.Equal(source.Lookups[1], source.Lookups[3]);
+        Assert.Equal("changelog:current-week", source.Lookups[0]);
+    }
+
     [Theory]
+    [InlineData("missing-range")]
+    [InlineData("damaged-archive")]
     [InlineData("failed")]
     [InlineData("short")]
     [InlineData("duplicate")]
@@ -139,6 +172,7 @@ public sealed class ChangelogHistoryTests : IDisposable
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
         public HttpClient CreateClient(string name) => new(this, false);
         public List<ApiRequestLog> Audits { get; } = [];
+        public List<string> Lookups { get; } = [];
         public int Pages { get; private set; }
         public int Writes { get; private set; }
         public string? Failure { get; set; }
@@ -148,8 +182,11 @@ public sealed class ChangelogHistoryTests : IDisposable
             Audits.Add(audit);
             return Task.CompletedTask;
         }
-        public Task<ChangelogSnapshot?> GetAsync(string key, CancellationToken ct = default) =>
-            Task.FromResult<ChangelogSnapshot?>(null);
+        public Task<ChangelogSnapshot?> GetAsync(string key, CancellationToken ct = default)
+        {
+            Lookups.Add(key);
+            return Task.FromResult<ChangelogSnapshot?>(null);
+        }
         public Task<bool> UpsertIfChangedAsync(string key, string payloadJson, string contentHash,
             string source, DateTime fetchedAt, CancellationToken ct = default)
         {
@@ -165,7 +202,15 @@ public sealed class ChangelogHistoryTests : IDisposable
             if (uri.AbsolutePath.EndsWith("/commits", StringComparison.Ordinal))
                 return Reply(JsonSerializer.Serialize(new[] { new { sha = Hash(1001), parents = Array.Empty<object>() } }));
             if (uri.AbsolutePath.EndsWith($"/{Hash(1001)}/CHANGELOG.md", StringComparison.Ordinal))
-                return Reply(Archive(Hash(0)));
+            {
+                var archive = Archive(Hash(0));
+                return Reply(Failure switch
+                {
+                    "damaged-archive" => archive[..^20],
+                    "missing-range" => archive.Replace("## [未发布]", "## [未发布]\n\n## [2.0.0] - 2026-01-02"),
+                    _ => archive,
+                });
+            }
             Assert.EndsWith($"/compare/{Hash(0)}...{Hash(1001)}", uri.AbsolutePath);
             var page = int.Parse(uri.Query.Split("page=").Last());
             Pages++;
