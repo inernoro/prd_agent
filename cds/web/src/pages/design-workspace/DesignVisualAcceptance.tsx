@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent, type MouseEvent, type PointerEvent as
 import { Link, useSearchParams } from 'react-router-dom';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { useTheme } from '@/lib/theme';
-import { designDemoImplementationPath, designSlots, designViewports, type DesignCell, type DesignEntry, type DesignRun,
+import { designDemoImplementationPath, designProgramEvidenceRequired, designSlots, designViewports, type DesignCell, type DesignEntry, type DesignRun,
   type DesignScreen, type DesignSlot, type DesignVersion } from '../../../../src/shared/design-workspace';
 import { designComparisonStatus, designMethodPlanEnabled, designMethodVisualStatus, designObjectivePlanEnabled } from '../../../../src/shared/design-methods';
 import { concreteVisualEvidence, designSceneCoverage, designVisualCheckStatus, designVisualKey, designVisualReference, designVisualRowForSlot, designVisualRuleShot, designVisualSlots,
@@ -75,8 +75,10 @@ export function DesignVisualAcceptance({ entry, version: declared, run, busy, wr
   const sceneCoverage = designSceneCoverage(version, run);
   const rows = version.screens.filter(screen => designVisualSlots(screen).includes(slot))
     .map(screen => reviewRow(version, screen, slot, visualOnly, run, sceneCoverage));
-  const pending = rows.filter(row => row.verdict !== 'passed'
-    || program && !run?.programEvidence?.[designVisualKey(row.screen.id, slot)]?.review?.matched);
+  const pending = rows.filter(row => {
+    const proof = run?.programEvidence?.[designVisualKey(row.screen.id, slot)];
+    return row.verdict !== 'passed' || Boolean(program && (program.capture || proof) && !proof?.review?.matched);
+  });
   const shown = filter === 'todo' ? pending : rows;
   const row = rows.find(row => row.screen.id === opened);
   const thumbnailState = thumbnails.status?.state;
@@ -156,7 +158,7 @@ export function DesignVisualAcceptance({ entry, version: declared, run, busy, wr
         <div role="cell" className="dw-vs-verdict">
           <span className="dw-status" data-state={row.verdict}>{verdictNames[row.verdict]}</span>
           {!row.reference && !visualOnly && program && <small>待同条件截图</small>}
-          {!row.implementation && <small>{row.screen.impl || hasDemo ? program ? '待程序实拍' : '实现方补实拍' : '实现方绑定画面'}</small>}
+          {!row.implementation && <small>{row.screen.impl || hasDemo ? program?.capture ? '待程序实拍' : '实现方补实拍' : '实现方绑定画面'}</small>}
           {proof && <small>程序实拍 · {proof.commit.slice(0, 8)} · {proof.review ? proof.review.matched ? '复验一致' : '复验有差异' : '待设计方复验'}</small>}
           {proof?.dataset && <small title={proof.dataset}>数据集 {proof.dataset.slice(0, 12)}</small>}
           {run && (row.screen.impl || hasDemo) && action && <button type="button" className="ep-text-button" disabled={busy}
@@ -231,7 +233,8 @@ function VisualComparison({ entry, version, row, slot, busy, run, writable, comm
   const both = Boolean(reference && implementation);
   const { width, height } = designViewports[screen.viewport];
   const theme = visualSlotTheme(slot);
-  const canEdit = !!run && writable && !run.programEvidence?.[designVisualKey(screen.id, slot)];
+  const canEdit = !!run && writable
+    && !(designProgramEvidenceRequired(version) && run.programEvidence?.[designVisualKey(screen.id, slot)]);
   const publishedReference = !!version.renders?.[screen.id]?.[theme];
   const previewPath = `/design?${new URLSearchParams({ project: entry.projectId, design: entry.id,
     version: String(version.version), tab: 'preview', screen: screen.id })}`;

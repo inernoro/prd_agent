@@ -120,6 +120,7 @@ function published(version: number): DesignVersion {
 async function setup(version = 22, captureAcceptance?: DesignAcceptanceCapture,
   options: { bothThemes?: boolean; unbound?: boolean; privatePreview?: boolean; scoped?: boolean; visual?: boolean; programPrototype?: Buffer;
     handoffCheck?: DesignHandoffExecutor; declaredDataset?: boolean; scopedProbe?: boolean; framework?: string;
+    seedProgramEvidence?: boolean;
     scenes?: NonNullable<DesignVersion['handoffPlan']>['cases'] } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'cds-design-evidence-'));
   directories.push(directory);
@@ -148,6 +149,11 @@ async function setup(version = 22, captureAcceptance?: DesignAcceptanceCapture,
   }
   const run: DesignRun = {
     id: runId, version, target: 'installed', commit, previewUrl, createdAt: frozenAt, verdict: 'passed', issues: {},
+    ...(options.seedProgramEvidence ? {
+      programEvidence: {
+        'main/desktop-light': { commit, fixtureDigest, digest: 'a'.repeat(64), by: implementer.id, at: frozenAt },
+      },
+    } : {}),
     cells: draft.acceptance.flatMap(rule => rule.slots.map(slot => ({
       itemId: rule.id, slot,
       ...(version === 23 ? { status: 'unverified' as const, actual: '待程序取证。' } : {
@@ -571,6 +577,11 @@ describe('程序验收的签收门槛', () => {
       measured,
       checks,
     });
+    // 已有外部实拍的槽位，后续 acceptance.capture 也不得覆盖该实拍（返回 409）
+    await expect(externalFixture.command('acceptance.capture', implementer, comparison))
+      .rejects.toMatchObject({ status: 409 });
+    expect((await externalFixture.entry()).runs[0]?.visual?.['main/desktop-light']?.imageId)
+      .toBe(updatedRun.visual?.['main/desktop-light']?.imageId);
     // 仍不得绕过其他 program-v1 写操作
     await expect(externalFixture.command('acceptance.record', implementer, {
       commit, cells: [{ itemId: 'A-1', slot, status: 'passed', actual: '手工读数用于说明', image, measured }],
@@ -588,6 +599,13 @@ describe('程序验收的签收门槛', () => {
     await expect(cdsSelfFixture.command('acceptance.visual', implementer, {
       ...comparison, commit, image, measured, checks,
     })).rejects.toMatchObject({ status: 409 });
+
+    // 4. 普通非 program-v1 稿件即使已有 programEvidence，仍允许正常 visual 编辑
+    const nonProgramFixture = await setup(21, async () => result, { framework: 'FW-LLMGW', seedProgramEvidence: true });
+    const manualVisual = await nonProgramFixture.command('acceptance.visual', implementer, {
+      ...comparison, commit, image, measured, checks,
+    });
+    expect(manualVisual.result).toMatchObject({ type: 'acceptance.visual', screenId: 'main', slot });
   });
 
   it('多个画面的演示数据指纹不一致时停止复验并拒绝签收', async () => {
