@@ -446,6 +446,7 @@ export function latestDesignFeedbackAt(entry: DesignEntry): string {
   return latest;
 }
 
+// 旧稿与精简读取可能未携带 resolves。缺省表示未声明，不能据此生成记录或允许核对。
 export function latestDesignRecordAt(entry: DesignEntry): string {
   let latest = latestDesignFeedbackAt(entry);
   if (entry.recordAt && entry.recordAt > latest) latest = entry.recordAt;
@@ -454,7 +455,7 @@ export function latestDesignRecordAt(entry: DesignEntry): string {
       if (at && at > latest) latest = at;
     }
   }
-  for (const version of entry.versions) if (version.createdAt > latest && Object.keys(version.resolves).length) latest = version.createdAt;
+  for (const version of entry.versions) if (version.createdAt > latest && Object.keys(version.resolves ?? {}).length) latest = version.createdAt;
   return latest;
 }
 
