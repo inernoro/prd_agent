@@ -748,7 +748,7 @@ export function ReprocessChatDrawer({
   // 它是默认收件人：用户不选智能体也能直接发。
   const [general, setGeneral] = useState<GeneralAgentInfo | null>(null);
   // 当前生成型智能体的可选参数（尺寸/模型，后端按真实池下发）+ 用户的选择
-  const [editingText, setEditingText] = useState(!!initialSelection);
+  const [editingText, setEditingText] = useState(false);
   const [agentParams, setAgentParams] = useState<AgentParameter[]>([]);
   const [selectedParams, setSelectedParams] = useState<Record<string, string>>({});
   // 视觉创作 mini 面板的预填提示词（文学「为这段配图」时带入）
@@ -815,6 +815,16 @@ export function ReprocessChatDrawer({
 
   // 加载：文档全文 + 百宝箱 + KB 智能体（并行）
   //
+  // 从划词入口进入时，抽屉和原处改写会同时读正文。仅复用同一篇正在读取的请求，
+  // 不缓存内容或失败结果，重试及下一次改写都要重新核对版本。
+  const readDocument = useMemo(() => {
+    let pending: ReturnType<typeof getDocumentContent> | undefined;
+    return (id: string) => {
+      if (id !== entryId) return getDocumentContent(id);
+      return pending ??= getDocumentContent(id).finally(() => { pending = undefined; });
+    };
+  }, [entryId]);
+
   // entryId 切换时必须把上一篇文档的对话 / 选中 / 错误 / 缓存正文全部清掉
   // 否则会出现"显示新文档但写回上一篇"的串数据（Bugbot #1，High）
   useEffect(() => {
@@ -868,7 +878,7 @@ export function ReprocessChatDrawer({
     } else {
       (async () => {
         try {
-          const docRes = await getDocumentContent(entryId);
+          const docRes = await readDocument(entryId);
           if (cancelled || entryIdRef.current !== conversationKey) return;
           if (docRes.success) {
             const raw = docRes.data.content ?? '';
@@ -1049,7 +1059,7 @@ export function ReprocessChatDrawer({
     };
     // abortCurrentStream 是 stable useCallback，不会触发 effect 抖动
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationKey, entryId, isShortVideoMode, globalAsk, historyKey, canWrite]);
+  }, [conversationKey, entryId, isShortVideoMode, globalAsk, historyKey, canWrite, readDocument]);
 
   // 关闭浮层时也走统一 abort，确保 streamingId 被清掉
   useEffect(() => () => abortCurrentStream(), [abortCurrentStream]);
@@ -2022,7 +2032,10 @@ export function ReprocessChatDrawer({
     }
   }, [active, general]);
 
-  const hidden = editingText || !!initialSelection || !!sourceVisible;
+  // 划词后直接由共享改写框呈现读取、重试与退出。权限变化导致无编辑器时保留可关闭的抽屉。
+  const canEditText = canWrite && !isShortVideoMode && !globalAsk && !!saveSelection && !!entryId
+    && (!!initialSelection || (editableText && !docLoadError));
+  const hidden = canEditText && (editingText || !!initialSelection || !!sourceVisible);
   // 停靠时左侧正文独立接收快捷键，不让问答抢走正文的 Esc。
   useEffect(() => {
     if (hidden) return;
@@ -2059,7 +2072,6 @@ export function ReprocessChatDrawer({
   };
   // 阅读问答沿用外层淡入，避免输入区在进出时横穿预览浮标。
   const slidePanel = !docked && (isShortVideoMode || isImagePanelActive);
-  const canEditText = editableText && !docLoadError && !isShortVideoMode;
   const modal = (
     <motion.div
       className={docked ? 'reader-ask-docked reader-ask-width' : 'surface-backdrop fixed inset-0 z-[1200] flex justify-end'}
@@ -2377,7 +2389,9 @@ export function ReprocessChatDrawer({
           )}
             </>}
             beforeInput={<>
-          {scope === 'document' && docLoadError && !isShortVideoMode ? (
+          {initialSelection && !canEditText ? (
+            <p className="mb-2 text-[12px] text-token-warning" role="alert">这篇文档当前不可改写。</p>
+          ) : scope === 'document' && docLoadError && !isShortVideoMode ? (
             <p className="mb-2 text-[12px] text-token-warning" role="status">
               {generalAnswersWithoutDoc ? '当前对话不会引用文档正文。' : docLoadError}
             </p>
@@ -2424,7 +2438,9 @@ export function ReprocessChatDrawer({
                 if (entryIdRef.current !== entryId) return;
                 setDocContent(raw.slice(0, MAX_DOC_CHARS));
                 setDocTruncated(raw.length > MAX_DOC_CHARS);
-              }),
+                setDocLoadError(null);
+                setEditableText(true);
+              }, readDocument),
             } : undefined}
             skill={currentSkill}
             allowMarket={canUseToolbox}

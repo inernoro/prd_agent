@@ -2,6 +2,8 @@ import { isReplaceSafe, resolveSelectionRange } from '../doc-browser/selectionEd
 import type { EditTarget } from './editMotion';
 import type { Fragment, TextSelection } from './MicroReplace';
 
+export class ReadOnlyEditSource extends Error {}
+
 /** 网页只回传可见文本及同文序号。写入用服务器快照里的原文和偏移，绝不信任 iframe 的源坐标。 */
 export type TextHit = {
   text: string;

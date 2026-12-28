@@ -6,7 +6,7 @@ import { Button } from '@/components/design/Button';
 import { ChangeSummary, InlineChange } from './InlineChange';
 import { AskField } from './AskField';
 import { RewriteCorner, RewriteSurface } from './RewriteSurface';
-import { resolveTextHit, type TextHit, type PagePicker, type ResolvedHit } from './rewriteSelection';
+import { ReadOnlyEditSource, resolveTextHit, type TextHit, type PagePicker, type ResolvedHit } from './rewriteSelection';
 import { showEditLocation, type EditTarget } from './editMotion';
 import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 import { ArrowLeft, ChevronDown, Copy, Crosshair, History, Pencil, RefreshCw, Search, Sparkles, Undo2, X } from 'lucide-react';
@@ -282,7 +282,8 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
     } catch (e) {
       if (epoch.current !== token) return;
       setBusy(null);
-      setError(toUserReadableErrorMessage(e, { fallbackMessage: '无法读取原文', recoveryMessage: '请刷新重试' }));
+      setError(e instanceof ReadOnlyEditSource ? '当前内容不可改写，请选择可编辑的文档。'
+        : toUserReadableErrorMessage(e, { fallbackMessage: '无法读取原文', recoveryMessage: '请重试' }));
     }
   };
   const latestBegin = useRef(begin);
@@ -444,7 +445,9 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
         field.current?.focus({ preventScroll: true });
       }} /> : <strong>{selection && direct ? '直接改字' : 'AI 改写'}</strong>}
       <span role="status">{selection ? changed ? '预览改动' : '已选文字'
-        : busy === 'loading' ? '正在读取原文…' : searching ? '定位原文' : '点选一段，或划选文字'}</span>
+        : busy === 'loading' ? '正在读取原文…' : !snapshot ? '' : searching ? '定位原文' : '点选一段，或划选文字'}</span>
+      {!selection && !snapshot && error && <button type="button" aria-label="重试读取原文"
+        disabled={frozen} onClick={() => void begin(!!startOpen)}><RefreshCw size={14}/>重试</button>}
       {!selection && snapshot && !searching && <button type="button" aria-label="搜索原文" title="搜索原文"
         onClick={() => { cancel(); setError(''); setSearching(true); }}><Search size={15}/></button>}
       {selection && canGenerate && !rewriteError && <button type="button" disabled={frozen}

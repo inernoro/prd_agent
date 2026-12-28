@@ -58,6 +58,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   useAuthStore.setState({ user: null });
   sessionStorage.clear();
+  api.read.mockReset();
   vi.clearAllMocks();
 });
 
@@ -377,5 +378,70 @@ describe('知识库提问范围', () => {
     await sendQuestion('周几？');
     expect(api.chat.mock.calls[2][0].message).not.toContain('比较多项内容时用表格');
     expect(api.change).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('知识库从正文划词进入 AI 改写', () => {
+  const mountSelection = async (writable = true) => {
+    const close = vi.fn(), save = vi.fn();
+    useAuthStore.setState({ isRoot: false, permissions: writable ? ['document-store.read', 'document-store.write'] : ['document-store.read'] });
+    root = createRoot(document.createElement('div'));
+    await act(async () => root.render(<ReprocessChatDrawer storeId="store" entryId="entry"
+      entryTitle="交付安排.md" canWrite={writable} saveSelection={writable ? save : undefined}
+      initialSelection={{ text: '37', offset: 4 }} onClose={close} />));
+    return { close, save };
+  };
+
+  it('首次读取挂起时可以退出，失败后在原位重试，不显示空抽屉、不触发问答', async () => {
+    let finish!: (value: unknown) => void;
+    api.read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ success: true, data: { title: '交付安排.md', content: '第二批 37 人', updatedAt: 'v1' } });
+    const { close, save } = await mountSelection();
+    const surface = () => document.querySelector<HTMLElement>('.micro-edit');
+    expect(api.read).toHaveBeenCalledOnce();
+    expect(surface()?.textContent).toContain('正在读取原文');
+    expect(surface()?.querySelector('[aria-label="退出 AI 改写"]')).toBeTruthy();
+    await act(async () => finish({ success: false }));
+    expect(surface()?.querySelector('[role="alert"]')?.textContent).toContain('读取');
+    expect(document.querySelector<HTMLElement>('[data-drawer="reprocess-chat"]')?.style.display).toBe('none');
+    await act(async () => surface()!.querySelector<HTMLButtonElement>('[aria-label="重试读取原文"]')!.click());
+    expect(api.read).toHaveBeenCalledTimes(2);
+    expect(surface()?.querySelector('.micro-location')?.textContent).toContain('37');
+    expect(surface()?.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => surface()!.querySelector<HTMLButtonElement>('[aria-label="退出 AI 改写"]')!.click());
+    expect(close).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
+    expect(api.chat).not.toHaveBeenCalled();
+  });
+
+  it('读取抛错时按 Escape 退出，不能卡在不可见抽屉', async () => {
+    api.read.mockRejectedValueOnce(new Error('读取失败'));
+    const { close, save } = await mountSelection();
+    expect(document.querySelector('.micro-edit [role="alert"]')).toBeTruthy();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    expect(close).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('版本已经变为只读文件时保留退出入口，不能写入旧选区', async () => {
+    api.read.mockResolvedValueOnce({ success: true, data: {
+      title: '交付安排.pdf', contentType: 'application/pdf', content: '第二批 37 人', updatedAt: 'v2',
+    } });
+    const { close, save } = await mountSelection();
+    expect(document.querySelector('.micro-edit [role="alert"]')?.textContent).toContain('不可改写');
+    expect(document.querySelector('.micro-edit textarea')).toBeNull();
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="退出 AI 改写"]')!.click());
+    expect(close).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('失去写权限后保留可退出的界面，不挂载改写工具', async () => {
+    api.read.mockResolvedValueOnce({ success: true, data: { title: '交付安排.md', content: '第二批 37 人', updatedAt: 'v1' } });
+    const { close } = await mountSelection(false);
+    expect(document.querySelector('.micro-edit')).toBeNull();
+    expect(document.querySelector('[data-drawer="reprocess-chat"] [role="alert"]')?.textContent).toContain('不可改写');
+    expect(document.querySelector<HTMLElement>('[data-drawer="reprocess-chat"]')?.style.display).not.toBe('none');
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    expect(close).toHaveBeenCalledOnce();
   });
 });
