@@ -254,6 +254,29 @@ test('方案A前端闭环：三口袋组抽屉、扁平四策略模型池、调�
     await act(async () => recoverBtn.click());
     assert.deepEqual(state.recoveredSlot, { id: 'pg-openai-1', slot: 1 });
 
+    // 验证添加第 4 号备用口袋并设置每月指定刷新日（18 号 / 23 号）不会被重置为每日预设
+    const addSlotBtn = document.querySelector('[data-a3="add-pocket-slot"]');
+    assert.ok(addSlotBtn, '应提供添加第 4 号备用口袋按钮');
+    await act(async () => addSlotBtn.click());
+    const slot1Sched = document.querySelector('select[aria-label="1号主力口袋 财务自动充值刷新时间"]');
+    assert.ok(slot1Sched);
+    await act(async () => setReactInputValue(slot1Sched, 'monthly'));
+    const slot1Day = document.querySelector('select[aria-label="1号主力口袋 每月刷新日"]');
+    assert.ok(slot1Day, '选择每月刷新后应展开 1~28 日选择器');
+    await act(async () => setReactInputValue(slot1Day, '18'));
+    const slot4Sched = document.querySelector('select[aria-label="4号备用口袋 财务自动充值刷新时间"]');
+    assert.ok(slot4Sched, '应渲染第 4 号备用口袋表单');
+    await act(async () => setReactInputValue(slot4Sched, 'monthly'));
+    const slot4Day = document.querySelector('select[aria-label="4号备用口袋 每月刷新日"]');
+    assert.ok(slot4Day);
+    await act(async () => setReactInputValue(slot4Day, '23'));
+    const savePocketBtn = document.querySelector('[data-a3="save-pocket-group"]');
+    assert.ok(savePocketBtn);
+    await act(async () => savePocketBtn.click());
+    assert.equal(state.savedPocketGroup?.body?.pockets?.length, 4);
+    assert.equal(state.savedPocketGroup?.body?.pockets?.[0]?.refillSchedule, 'monthly:18:00:00');
+    assert.equal(state.savedPocketGroup?.body?.pockets?.[3]?.refillSchedule, 'monthly:23:00:00');
+
     // 2. 扁平模型池：四种策略卡片切换 + 0% 池内宕机兜底位滑块 + 免敲ID快速移除
     await act(async () => {
       root.render(
