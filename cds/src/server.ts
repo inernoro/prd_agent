@@ -14,6 +14,7 @@ import { HealingService } from './services/healing.js';
 import { createHealingPreview } from './services/healing-preview.js';
 import { LocalHealingStore, MongoHealingStore } from './services/healing-store.js';
 import { healingSources } from './services/healing-sources.js';
+import { healingDayReader, relatedDeployments } from './services/healing-day.js';
 import { platformTasks } from './services/platform-tasks.js';
 import { canInspectHealing, createHealingRouter } from './routes/healing.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog, registryCredentialLogPath } from './services/hosted-site-preview-log-policy.js';
@@ -236,7 +237,7 @@ import { ARTIFACT_VERIFICATION_SOURCE } from './shared/artifact-verification-met
 import { createProjectActivityRouter } from './routes/project-activity.js';
 import { createUserProjectAccessRouter } from './routes/user-project-access.js';
 import { resolveActorFromRequest } from './services/actor-resolver.js';
-import { selfUpdateCompletionAt, type StateService } from './services/state.js';
+import { MAX_DEPLOYMENT_RUNS_PER_PROJECT, selfUpdateCompletionAt, type StateService } from './services/state.js';
 import type { WorktreeService } from './services/worktree.js';
 import type { ContainerService } from './services/container.js';
 import type { ProxyService } from './services/proxy.js';
@@ -2699,12 +2700,14 @@ export function createServer(deps: ServerDeps): express.Express {
     ? new HealingService(planningMongoUri
       ? new MongoHealingStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db')
       : new LocalHealingStore(path.join(workspaceStateDirectory, 'healing', 'issues.json')),
-    { paused: process.env.CDS_HEALING_AGENT === '0' }) : undefined);
+    { paused: process.env.CDS_HEALING_AGENT === '0',
+      related: (task, at, day) => relatedDeployments(deps.stateService, task, at, day) }) : undefined);
   const observations = healing && healingSources(healing, deps.stateService);
   if (healing && observations) {
     deps.registerHealingHealth?.(() => healing.health());
     const unsubscribe = platformTasks.onFailure(observations.platform);
-    healing.start();
+    healing.start(healingDayReader(deps.stateService, platformTasks, deps.serverEventLogStore,
+      Date.now(), MAX_DEPLOYMENT_RUNS_PER_PROJECT));
     deps.registerResourceShutdown?.(async () => { unsubscribe(); await healing.close(); });
   }
   const acceptanceTaskService = new AcceptanceTaskService(deps.stateService);

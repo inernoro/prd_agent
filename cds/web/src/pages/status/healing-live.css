@@ -38,6 +38,54 @@
 }
 .pulse-telemetry { grid-template-rows: auto auto minmax(12rem, 2.25fr) minmax(7rem, 1fr) minmax(10rem, 1.18fr); }
 .pulse-kanban { grid-template-rows: auto minmax(0, 1fr) auto; }
+.pulse-kanban[data-day=true] { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.pulse-day {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  padding: clamp(.62rem, .8vw, 1rem) clamp(.7rem, 1vw, 1.2rem);
+  gap: .33rem;
+  text-align: left;
+}
+.pulse-shell .pulse-day:hover { background: hsl(var(--foreground) / .04); }
+.pulse-watch, .pulse-impact, .pulse-day strong, .pulse-review h3, .pulse-check, .pulse-review button {
+  display: flex;
+  gap: .55rem;
+  align-items: center;
+}
+.pulse-watch, .pulse-impact { font-size: .78rem; color: var(--pulse-muted); flex-wrap: wrap; gap: .1rem .7rem; }
+.pulse-watch svg, .pulse-watch b { color: hsl(var(--ok-ink)); }
+.pulse-watch svg { margin-right: -.4rem; }
+.pulse-watch[data-warn=true] :is(svg, b), .pulse-watch em, .pulse-check[data-status=attention] b { color: hsl(var(--warn-ink)); }
+.pulse-watch em { font-style: normal; margin-left: auto; }
+.pulse-day strong { justify-content: space-between; font-size: 1rem; font-weight: 610; line-height: 1.6; }
+.pulse-impact b { color: var(--pulse-ink); font-weight: 600; }
+.pulse-day strong svg, .pulse-review svg { flex: none; color: hsl(var(--muted-foreground)); }
+.pulse-dialog .pulse-review {
+  min-height: 0;
+  overflow: auto;
+  display: block;
+  padding: .85rem 1.25rem 1.25rem;
+  line-height: 1.65;
+  font-size: .875rem;
+}
+.pulse-review section { margin-top: 1.15rem; }
+.pulse-review h3 { font-size: .98rem; font-weight: 610; }
+.pulse-review p, .pulse-review button :is(time, small), .pulse-check small { color: hsl(var(--muted-foreground)); font-size: .82rem; }
+.pulse-review p { margin: .3rem 0 .6rem; }
+.pulse-review details { margin-top: .6rem; background: hsl(var(--foreground) / .04); border-radius: .625rem; padding: .68rem .8rem; }
+.pulse-review summary { cursor: pointer; font-weight: 580; }
+.pulse-review button, .pulse-check { width: 100%; text-align: left; padding: .5rem .25rem; border-radius: .45rem; }
+.pulse-review button:hover { background: hsl(var(--foreground) / .055); }
+.pulse-review button span, .pulse-check span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pulse-review button :is(time, small), .pulse-check small { flex: none; font-variant-numeric: tabular-nums; }
+.pulse-check b { font-weight: 520; }
+.pulse-check[data-status=failed] b { color: hsl(var(--destructive)); }
+.pulse-task-table .pulse-check { display: grid; grid-template-columns: minmax(0, 1fr) 6rem 4.7rem; padding-inline: .9rem; font-size: .81rem; }
+.pulse-task-table .pulse-check > :last-child { text-align: right; }
+.pulse-task-table [data-status=success] b { color: hsl(var(--ok-ink)); }
+.pulse-review .pulse-more { color: hsl(var(--primary-ink)); justify-content: center; }
 .pulse-heading, .pulse-controls, .pulse-play, .pulse-heading h1, .pulse-live,
 .pulse-tabs, .pulse-actions, .pulse-heading button, .pulse-footer {
   display: flex;
@@ -114,6 +162,9 @@
 .pulse-shell [data-stage="diagnosing"] { --stage: hsl(var(--role-web)); --label: hsl(var(--ok-ink)); }
 .pulse-shell [data-stage="diagnosed"] { --stage: var(--pulse-ink); --label: hsl(var(--group-blue)); }
 .pulse-shell [data-stage="watching"] { --stage: hsl(var(--group-gray)); --label: var(--pulse-quiet); }
+.pulse-shell [data-stage="past"] { --stage: hsl(var(--group-purple)); --label: hsl(var(--group-purple)); }
+.pulse-shell [data-stage="followed"] { --stage: hsl(var(--role-api)); --label: hsl(var(--group-blue)); }
+.pulse-shell [data-stage="verified"] { --stage: color-mix(in srgb, hsl(var(--ok-ink)) 70%, hsl(var(--foreground))); --label: hsl(var(--ok-ink)); }
 .pulse-shell [data-stage="needs-human"] { --stage: hsl(var(--bad)); --label: hsl(var(--bad)); }
 .pulse-shell .pulse-grid { position: relative; display: block; width: 100%; height: 100%; opacity: 1; cursor: default; }
 .pulse-grid svg { display: block; width: 100%; height: 100%; }
@@ -354,7 +405,7 @@
 @media (min-width: 1024px) and (max-height: 750px) {
   .pulse-shell { --pulse-gap: .5rem; }
   .pulse-heading { min-height: 2.8rem; }
-  .pulse-metrics > div { padding-block: .55rem; }
+  .pulse-metrics > div, .pulse-day { padding-block: .55rem; }
   .pulse-telemetry { grid-template-rows: auto auto minmax(11rem, 2.2fr) minmax(6rem, 1fr) minmax(9rem, 1.3fr); }
   .pulse-matrix, .pulse-trend { gap: .5rem; padding-block: .55rem; }
 }
@@ -362,8 +413,8 @@
   .pulse-ticket { padding: .62rem .57rem; }
   .pulse-ticket-bottom { gap: .375rem; }
   .pulse-ticket-bottom .pulse-outcome { display: none; }
-  .pulse-ticket:is([data-stage=watching], [data-stage=needs-human]) .pulse-outcome { display: inline; }
-  .pulse-ticket:is([data-stage=watching], [data-stage=needs-human]) .pulse-kind { display: none; }
+  .pulse-ticket:not([data-stage=queued], [data-stage=diagnosing], [data-stage=diagnosed]) .pulse-outcome { display: inline; }
+  .pulse-ticket:not([data-stage=queued], [data-stage=diagnosing], [data-stage=diagnosed]) .pulse-kind { display: none; }
   .pulse-legend { gap: .5rem; }
   .pulse-record { grid-template-columns: 4.5rem 1fr 4rem 2.6rem 4rem; padding-inline: .68rem; }
   .pulse-heading button:not(.pulse-play button) { padding-inline: .58rem; }
@@ -379,7 +430,8 @@
 @media (max-width: 1023px) {
   .pulse-screen { grid-template-columns: minmax(0, 1fr); }
   .pulse-telemetry { grid-template-rows: auto auto auto 10rem minmax(0, auto); }
-  .pulse-kanban { grid-template-rows: auto auto auto; }
+  .pulse-kanban, .pulse-kanban[data-day=true] { grid-template-rows: none; }
+  .pulse-review button { min-height: 2.75rem; }
   .pulse-grid svg { aspect-ratio: 2.5; }
   .pulse-shell .pulse-grid { height: auto; }
   .pulse-shell .pulse-grid > svg { height: auto; }
@@ -394,6 +446,13 @@
 }
 @media (max-width: 767px) {
   .pulse-screen { gap: 1.25rem; }
+  .pulse-kanban[data-day=true] { display: contents; }
+  .pulse-day { order: -1; }
+  .pulse-watch em { margin-left: 0; }
+  .pulse-watch, .pulse-impact { gap: .18rem .52rem; }
+  .pulse-review button { flex-wrap: wrap; }
+  .pulse-review button time { flex-basis: 100%; }
+  .pulse-dialog .pulse-review { padding-inline: 1rem; }
   .pulse-lanes { grid-template-columns: minmax(0, 1fr); }
   .pulse-ticket { min-height: 5rem; }
   .pulse-heading, .pulse-list-tools { flex-wrap: wrap; }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { HEALING_LIVE_LIMIT, healingCutoff, type HealingLive, type HealingOverview } from '../shared/healing.js';
+import type { HealingLive, HealingOverview, HealingTask } from '../shared/healing.js';
+import { projectDay, withPast, type DaySnapshot } from './healing-day.js';
 import { localDiagnosticAgent, type DiagnosticAgent } from './healing-agent.js';
 import { HealingQueue, HealingReceiptExpired, HEARTBEAT_MS, fingerprint, type HealingBatch, type HealingSignal } from './healing-queue.js';
 import { HealingCapacityError, type HealingQuery, type HealingStore } from './healing-store.js';
@@ -10,6 +11,7 @@ type Batch = HealingBatch & { key: string; successAt?: number; appended?: boolea
 export interface HealingOptions {
   now?: () => number;
   agent?: DiagnosticAgent;
+  related?: (task: HealingTask, now: number, day?: DaySnapshot) => HealingTask['related'];
   /** Pause consumption independently of evidence collection. */
   paused?: boolean;
 }
@@ -31,6 +33,11 @@ export class HealingService {
   private workerTimer?: NodeJS.Timeout;
   private working?: Promise<number>;
   private snapshot?: { expiresAt: number; read: Promise<HealingLive> };
+  private readonly extras = new WeakMap<HealingLive, ReturnType<typeof projectDay>['extras']>();
+  private day?: DaySnapshot;
+  private dayTimer?: NodeJS.Timeout;
+  private firstDay?: Promise<void>;
+  private dayFailed = false;
   private active?: AbortController;
   private closed = false;
   private started = false;
@@ -137,7 +144,7 @@ export class HealingService {
 
   private collector() {
     return { pending: this.pendingCount, dropped: this.dropped,
-      degraded: this.failures > 0 || this.workerError, paused: Boolean(this.options.paused) };
+      degraded: this.failures > 0 || this.workerError || this.dayFailed, paused: Boolean(this.options.paused) };
   }
 
   /** Independent of the issue database, including while all reads and writes fail. */
@@ -149,27 +156,55 @@ export class HealingService {
   live(): Promise<HealingLive> {
     const now = this.options.now ?? Date.now;
     if (this.snapshot && now() < this.snapshot.expiresAt) return this.snapshot.read;
-    const read = this.store.recent().then(rows => {
+    const read = Promise.all([this.store.recent(), this.firstDay]).then(([rows]) => {
       const asOf = now();
-      const cutoff = healingCutoff(asOf);
-      const issues = rows.slice(0, HEALING_LIVE_LIMIT).map(row => ({
-        ...row,
-        // A quiet issue still belongs on the board. Its old buckets need not cross the wire.
-        activity: row.activity.filter(([at]) => at >= cutoff),
-      }));
+      const { issues, extras, truncated } = projectDay(rows, this.day, asOf);
+      const data: HealingLive = { asOf, issues, truncated, collector: this.collector(), coverage: this.day?.coverage };
+      this.extras.set(data, extras);
       if (this.snapshot?.read === read) this.snapshot.expiresAt = asOf + 1_000;
-      return { asOf, issues, truncated: rows.length > HEALING_LIVE_LIMIT, collector: this.collector() };
+      return data;
     });
     this.snapshot = { expiresAt: Infinity, read };
     void read.catch(() => { if (this.snapshot?.read === read) this.snapshot = undefined; });
     return read;
   }
 
-  detail(id: string) { return this.queue.detail(id); }
+  async detail(id: string, includeDay = false) {
+    const stored = await this.queue.detail(id);
+    if (!includeDay || !this.firstDay) return stored;
+    const data = await this.live();
+    const row = data.issues.find(item => item.id === id);
+    const extra = this.extras.get(data)?.get(id);
+    if (!row || !extra || (stored?.count ?? 0) !== row.count - (row.pastCount ?? 0)) return stored;
+    return withPast(row, stored, extra);
+  }
 
-  start() {
-    if (this.started || this.closed || this.options.paused) return;
+  start(readDay?: (at: number) => Promise<DaySnapshot>) {
+    if (this.started || this.closed) return;
     this.started = true;
+    if (readDay) {
+      // One refresh for all users, including when no dashboard is open. The
+      // existing collector self-check also alarms on a failed history read.
+      const refresh = async () => {
+        const now = this.options.now ?? Date.now;
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          this.day = await Promise.race([readDay(now()), new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('healing_day_timeout')), 1_800).unref();
+          })]);
+          this.dayFailed = this.day.coverage.incidents === 'failed';
+        } catch {
+          this.dayFailed = true;
+          if (this.day) this.day.coverage = { ...this.day.coverage, stale: true };
+        } finally {
+          clearTimeout(timer);
+          if (this.dayFailed) this.markDegraded();
+          if (!this.closed) this.dayTimer = setTimeout(refresh, 30_000).unref();
+        }
+      };
+      this.firstDay = refresh();
+    }
+    if (this.options.paused) return;
     const tick = async () => {
       let delay = 5000;
       try {
@@ -203,8 +238,10 @@ export class HealingService {
       }, HEARTBEAT_MS).unref();
       const timeout = setTimeout(() => controller.abort(), 10 * 60_000).unref();
       try {
+        const related = this.options.related?.(lease.task, (this.options.now ?? Date.now)(), this.day);
+        const task = related ? Object.freeze({ ...lease.task, related }) : lease.task;
         const result = await Promise.race([
-          this.agent.diagnose(lease.task, controller.signal),
+          this.agent.diagnose(task, controller.signal),
           new Promise<never>((_, reject) => controller.signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true })),
         ]);
         if (!controller.signal.aborted) await this.queue.complete(lease, result);
@@ -224,6 +261,7 @@ export class HealingService {
 
   async close() {
     this.closed = true;
+    clearTimeout(this.dayTimer);
     clearTimeout(this.workerTimer);
     clearTimeout(this.flushTimer);
     this.active?.abort();

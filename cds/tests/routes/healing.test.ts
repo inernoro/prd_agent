@@ -58,7 +58,7 @@ describe('自愈中心访问边界', () => {
       });
   }
 
-  function server(preview = false) {
+  function server(preview = false, withPast = false) {
     vi.stubEnv('CDS_AUTH_MODE', preview ? 'disabled' : 'basic');
     vi.stubEnv('CDS_PREVIEW_INSTANCE', preview ? '1' : '0');
     vi.stubEnv('CDS_SSO_ENABLED', '0');
@@ -71,6 +71,12 @@ describe('自愈中心访问边界', () => {
     vi.stubEnv('CDS_PUBLIC_BASE_URL', 'http://localhost:9900');
     const state = new StateService(path.join(root, 'state.json'), root);
     state.load();
+    if (withPast) {
+      const run = { id: 'dr_' + 'a'.repeat(24), status: 'failed', branchId: 'private-branch', projectId: 'one',
+        failure: { code: 'cds.start.memory_timeout', summary: 'sensitive-failure' },
+        finishedAt: new Date(Date.now() - 7 * 3600_000).toISOString() };
+      Object.assign(state.getState(), { deploymentRuns: { [run.id]: run } });
+    }
     const shell = new MockShellExecutor();
     const app = createServer({
       stateService: state, shell, healing: service, registerResourceShutdown: close => cleanup.push(close),
@@ -195,6 +201,23 @@ describe('自愈中心访问边界', () => {
     expect((await service.list({})).totals.events).toBe(1);
   });
 
+  it('真实控制面从启动前账本加载卡片，只有所有者能查看脱敏历史详情，实时问题池保持不变', async () => {
+    const request = await server(false, true);
+    const login = await request('/api/login', {}, { username: 'healing-owner', password: 'fixture-password' });
+    const auth = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+    const live = await (await request('/api/healing/live', auth)).json();
+    expect(live.issues).toHaveLength(1);
+    const [card] = live.issues;
+    expect(card).toMatchObject({ code: 'cds.start.memory_timeout', pastCount: 1, activity: [], dayActivity: [[expect.any(Number), 1]] });
+    const path = '/api/healing/issues/' + card.id;
+    expect((await request(path, auth)).status).toBe(404);
+    expect((await request(path + '?view=live', { 'X-AI-Access-Key': 'fixture-key' })).status).toBe(403);
+    const detail = await (await request(path + '?view=live', auth)).json();
+    expect(detail).toMatchObject({ history: [], pastCount: 1, evidence: [{ runId: 'dr_' + 'a'.repeat(24) }] });
+    expect(JSON.stringify([live, detail])).not.toMatch(/sensitive-failure|references/);
+    expect((await (await request('/api/healing/issues', auth)).json()).matching).toBe(0);
+  });
+
   it('已验证普通成员只能上报固定标签及获准项目，不开放列表或详情', async () => {
     const app = express();
     app.use(express.json());
@@ -222,7 +245,7 @@ describe('自愈中心访问边界', () => {
     const realId = service.capture({ projectId: 'private-project', operation: 'GET /private', source: 'http',
       code: 'http_500', priority: 2, evidence: { at: Date.now() } });
     await service.flush();
-    const request = await server(true);
+    const request = await server(true, true);
     expect(health).toBeUndefined();
     expect(await (await request('/api/auth/status')).json()).toMatchObject({ healingAccess: true, healingObservations: false });
     const response = await request('/api/healing/issues?requestId=c05dcafe');
@@ -239,7 +262,7 @@ describe('自愈中心访问边界', () => {
     expect(plain.headers.get('content-encoding')).toBeNull();
     expect((await plain.json()).issues.find((row: { lastRequestId?: string }) => row.lastRequestId === 'c05dcafe'))
       .toMatchObject({ count: 100, state: 'diagnosed' });
-    expect(JSON.stringify(live)).not.toMatch(/private-project|leaseHash|history|evidence|recentBatches/);
+    expect(JSON.stringify(live)).not.toMatch(/private-project|private-branch|sensitive-failure|coverage|leaseHash|history|evidence|recentBatches/);
     expect(JSON.stringify(data)).not.toContain('private-project');
     expect((await request('/api/healing/issues/' + realId)).status).toBe(404);
     expect((await request('/api/healing/observations', {}, { code: 'render', area: 'other' })).status).toBe(403);

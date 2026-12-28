@@ -2,10 +2,10 @@ import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckCircle2, Circle, CircleDashed, CircleDot, CircleUserRound, Clock3, Layers2, ShieldAlert } from 'lucide-react';
 import { reducedSurfaceMotion } from '@/lib/surfaceMotion';
-import type { HealingLiveIssue } from '../../../../src/shared/healing';
-import { lanes, issueTitle, orderLane, sameIssueDisplay, type Lane } from './healing-live';
+import { pastOnly, type HealingLiveIssue } from '../../../../src/shared/healing';
+import { displayStage, lanes, issueScope, issueTitle, orderLane, sameIssueDisplay, type Lane } from './healing-live';
 import { sameWindow, spacerHeight, usePulseWindow, type PulseWindow } from './usePulseWindow';
-import { number, sourcesByKey, statesByKey } from './HealingFlow';
+import { number, sourcesByKey, stageLabel } from './HealingFlow';
 
 const labels = { waiting: '待处理', running: '诊断中', done: '已诊断' };
 const icons = { waiting: Circle, running: CircleDot, done: CheckCircle2 };
@@ -162,27 +162,22 @@ interface Props {
   onPick: (id: string) => void;
 }
 
-function stageLabel(row: HealingLiveIssue) {
-  if (row.state === 'queued' && row.attempts) return '等待重试';
-  if (row.state === 'diagnosed' && row.lastSuccessAt && row.lastSuccessAt > row.lastSeenAt) return '后续成功';
-  return statesByKey[row.state];
-}
-
 const Ticket = memo(function Ticket({ issue, active, onPick, onHighlight, slots, spacer }: Pick<Props, 'onHighlight' | 'onPick'> & {
   issue: HealingLiveIssue; active: boolean; slots: Slots; spacer?: number;
 }) {
-  const { state, source, priority, count, id, branchId, projectId } = issue;
+  const { state, source, priority, count, id } = issue;
   const [slot] = useState(() => document.createElement('div'));
   useLayoutEffect(() => {
     slot.className = 'pulse-slot';
     slots.set(id, slot);
     return () => { slots.delete(id); slot.remove(); };
   }, [id, slot, slots]);
-  const Icon = { queued: Circle, diagnosing: CircleDashed, diagnosed: CheckCircle2,
+  const stage = displayStage(issue);
+  const Icon = stage === 'verified' ? CheckCircle2 : { queued: Circle, diagnosing: CircleDashed, diagnosed: CheckCircle2,
     watching: Clock3, 'needs-human': ShieldAlert }[state];
   const name = issueTitle(issue);
-  const context = branchId || projectId || 'CDS 全局';
-  return createPortal(<button className="pulse-ticket" data-issue={id} data-stage={state} data-active={active}
+  const context = issueScope(issue);
+  return createPortal(<button className="pulse-ticket" data-issue={id} data-stage={stage} data-active={active}
     style={spacer ? { height: spacer } : undefined} onClick={() => onPick(id)}
     aria-label={spacer ? `${id.slice(0, 8)} ${context} ${name} P${priority} ${sourcesByKey[source]} ${number(count)} ${stageLabel(issue)}` : undefined}
     title={`${name} · ${context} · ${stageLabel(issue)} · 共 ${number(count)} 次`}
@@ -216,8 +211,9 @@ export function HealingLanes({ rows, asOf, filters, compact, highlight, ...actio
   return <div ref={ref} className="pulse-lanes" data-compact={compact}>
     {columns.map(({ lane, items }) => {
       const Icon = icons[lane];
-      return <section className="pulse-lane" data-lane={lane} key={lane} aria-label={labels[lane]}>
-        <h2><Icon size={15} />{labels[lane]} <b>{number(items.length)}</b>
+      const label = lane === 'done' && items.some(pastOnly) ? '已有结果' : labels[lane];
+      return <section className="pulse-lane" data-lane={lane} key={lane} aria-label={label}>
+        <h2><Icon size={15} />{label} <b>{number(items.length)}</b>
           {lane === 'running' && <CircleUserRound className="pulse-agent" aria-label="只读 Agent" size={15} />}</h2>
         <div className="pulse-cards">
           <div className="pulse-stack" />

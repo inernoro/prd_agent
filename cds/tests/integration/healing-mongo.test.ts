@@ -170,6 +170,35 @@ describe.skipIf(!uri)('自愈中心 · 真实 MongoDB', () => {
     expect(JSON.stringify(after)).not.toMatch(/evidence|leaseHash|recentBatches|history|diagnosis|rankAt/);
   });
 
+  it('一整天每五秒一次写入仍符合容量约束，重新打开按分钟过期且看板只传 60 段', async () => {
+    const { queue, store, service } = open();
+    clock = Math.floor(clock / 60_000) * 60_000 + 55_000;
+    const events = Array.from({ length: 24 * 720 }, (_, index) => ({
+      ...sample(), evidence: { ...sample().evidence, at: clock - index * 5_000 },
+    })).reverse();
+    for (let i = 0; i < events.length; i += 270) {
+      const batch = { id: randomUUID(), events: events.slice(i, i + 270) };
+      await queue.append(batch);
+      await queue.append(batch);
+    }
+    expect(await service.runAvailable()).toBe(1);
+    const day = (await open().service.live()).issues[0];
+    const stored = (await store.read(day.id))!;
+    expect(stored.dayActivity).toHaveLength(1440);
+    expect(stored.activity).toHaveLength(720);
+    expect(stored.recentBatches).toHaveLength(64);
+    expect(stored.evidence).toHaveLength(100);
+    expect(BSON.calculateObjectSize({ ...stored, _id: day.id }, { ignoreUndefined: true }))
+      .toBeLessThan(policy['Mongo.src/services/healing-store.ts#connect.1'].maxBytes);
+    expect(day.dayActivity).toHaveLength(60);
+    expect(day.dayActivity!.every(([, count]) => count === 288)).toBe(true);
+    expect(day.diagnosedAt).toBe(clock);
+    clock += 60_000;
+    const next = (await open().service.live()).issues[0];
+    expect(next.dayActivity!.reduce((sum, [, n]) => sum + n, 0)).toBe(events.length - 12);
+    expect(next.count).toBe(events.length);
+  }, 30_000);
+
   it('只读 Agent 连续处理 30 条问题，重启后无重复，列表分页可读', async () => {
     const { service } = open();
     for (let i = 0; i < 30; i++) service.capture(sample(i));
