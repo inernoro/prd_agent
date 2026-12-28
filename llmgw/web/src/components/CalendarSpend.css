@@ -109,8 +109,15 @@
 }
 @media (max-width: 680px) {
   .is-entry-workspace .lg-console-header:has(.lg-entry-spend) { gap: 8px; padding-inline: 12px; }
-  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-console-brand { flex: none; }
-  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-console-brand > span,
+  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-console-brand {
+    flex: 0 1 auto;
+    gap: 6px;
+    white-space: normal;
+    letter-spacing: normal;
+    font-size: var(--fs-secondary);
+    line-height: 1.2;
+  }
+  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-brand-mark,
   .lg-entry-spend svg { display: none; }
   .lg-entry-spend { margin-inline: auto; gap: 8px; padding: 4px 9px; min-width: 0; line-height: 1.45; }
   .lg-entry-spend span + span { padding-left: 8px; }
@@ -119,6 +126,8 @@
   .is-entry-workspace .lg-entry-spend + .lg-header-actions { gap: 6px; margin-left: 0; }
 }
 @media (max-width: 360px) {
+  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) { gap: 4px; padding-inline: 6px; }
+  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-console-brand { gap: 4px; font-size: var(--fs-caption); }
   .lg-entry-spend { padding: 4px 7px; gap: 6px; }
   .lg-entry-spend span + span { padding-left: 6px; }
   .lg-entry-spend strong { font-size: var(--fs-caption); }

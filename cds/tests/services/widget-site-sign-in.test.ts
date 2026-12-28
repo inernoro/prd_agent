@@ -26,6 +26,26 @@ it('短阶段合并，运行异常、构建失败、部署中断和取消立即�
   }
 });
 
+it('运行采样未知时仍显示同一提交的排队和失败，不能把旧结果当成当前状态或报成功', () => {
+  const script = buildWidgetScript('owned', 'main');
+  const code = script.slice(script.indexOf('function getPreviewDelivery('), script.indexOf('function showV13Delivery('));
+  const delivery = vm.runInNewContext('(' + code.trim() + ')');
+  const commitSha = 'a'.repeat(40);
+  const facts = { githubCommitSha: commitSha, ciTargetSha: commitSha, ciImageStatus: 'ready', previewRuntime: 'unknown' };
+  const failed = { commitSha, status: 'failed', failure: { owner: 'cds', code: 'cds.start.memory_timeout', retryable: true } };
+  const withRun = (status: string) => ({ ...facts, previewDeployment: { commitSha, status } });
+  expect(delivery(withRun('queued'), null, 'building').phase).toBe('await_deploy');
+  expect(delivery(withRun('starting'), null, 'starting').phase).toBe('deploying');
+  expect(delivery(withRun('cancelled'), null, 'error').phase).toBe('deploy_cancelled');
+  expect(delivery({ ...facts, previewDeployment: failed }, null, 'error'))
+    .toMatchObject({ phase: 'cds_failed', label: '启动内存不足', tone: 'failed', retry: false });
+  expect(delivery({ ...facts, previewRuntime: 'down', previewDeployment: failed }, null, 'error').retry).toBe(true);
+  expect(delivery({ ...facts, previewDeployment: { ...failed, commitSha: 'b'.repeat(40) } }, null, 'error').phase)
+    .toBe('runtime_unknown');
+  expect(delivery(withRun('running'), commitSha, 'running').phase).toBe('runtime_unknown');
+  expect(delivery({ ...withRun('queued'), previewRuntime: 'paused' }, null, 'idle').phase).toBe('runtime_paused');
+});
+
 it('only a verified incremental manifest may stand in for a missing uniform commit', () => {
   const script = buildWidgetScript('owned', 'main');
   const code = script.slice(script.indexOf('function getPreviewDelivery('), script.indexOf('function showV13Delivery('));
