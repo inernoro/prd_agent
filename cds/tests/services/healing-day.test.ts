@@ -234,6 +234,35 @@ describe('24 小时只读归集', () => {
     expect((await service.list({})).totals.events).toBe(2);
   });
 
+  it('已关联的接口成功按成功时间过期，原失败离开窗口后不再贡献次数', async () => {
+    const store = new LocalHealingStore(null);
+    const service = new HealingService(store, { now: () => now, paused: true });
+    instances.push(service);
+    const at = now - 23 * hour, successAt = now - hour;
+    const failure = incident('1234abcd', 'failed', at);
+    const id = service.capture({ source: 'http', projectId: 'one', operation: 'GET ' + failure.details!.route,
+      code: 'backup_storage_unwritable', target: 'private', priority: 1,
+      evidence: { at, status: 500, requestId: '1234abcd' } })!;
+    await service.flush();
+    const findRecent = vi.fn(async () => [incident('abcd1234', 'recovered', successAt), failure]);
+    const read = healingDayReader(state([]), tasks, { findRecent }, now);
+    const rows = await store.recent();
+    expect(projectDay(rows, await read(now), now).issues[0].lastSuccessAt).toBe(successAt);
+    const later = now + 2 * hour;
+    const snapshot = await read(later);
+    const { issues } = projectDay(rows, snapshot, later);
+    const day = liveWindow(issues, later, 1440, 0);
+    expect(day.total).toBe(0);
+    expect(dayReport(issues, day).followed.map(row => row.id)).toEqual([id]);
+    expect(dayReport(issues, day).verified).toHaveLength(0);
+    expect(projectDay([], snapshot, later).issues).toHaveLength(0);
+    expect(projectDay([{ ...rows[0], lastSeenAt: now }], snapshot, later).issues[0].lastSuccessAt).toBeUndefined();
+    const expired = successAt + 24 * hour;
+    expect(projectDay(rows, await read(expired), expired).issues[0].lastSuccessAt).toBeUndefined();
+    expect(findRecent).toHaveBeenCalledTimes(1);
+    expect((await service.detail(id))?.lastSuccessAt).toBeUndefined();
+  });
+
   it('请求证据有冲突时不把后续成功交给任意一个资源', async () => {
     const service = open();
     const first = incident('abcdef01', 'failed', now - hour);

@@ -47,7 +47,8 @@ function readIncidents(records: ServerEventRecord[], cutoff: number, before: num
       || typeof status !== 'number' || !Number.isInteger(status)
       || !(status >= 500 && status <= 599 || status === 409 && code)) continue;
     const at = typeof lastFailureAt === 'string' ? Date.parse(lastFailureAt) : row.ts.getTime();
-    if (!(at >= cutoff && at < before) || seen.has(row._id)) continue;
+    const successAt = row.operationId ? successes.get(row.operationId) : undefined;
+    if (!(at < before) || (at < cutoff && !successAt) || seen.has(row._id)) continue;
     seen.add(row._id);
     if (typeof occurrences === 'number' && occurrences > 1) limited = true;
     const requestId = row.requestId && /^[a-f0-9]{8}$/.test(row.requestId) ? row.requestId : undefined;
@@ -59,7 +60,7 @@ function readIncidents(records: ServerEventRecord[], cutoff: number, before: num
       target: !row.projectId || route.includes(':') ? row.operationId || row._id : undefined,
       priority: code === 'backup_storage_unwritable' ? 1 : 2, evidence: { at, status, requestId },
     };
-    observations.push({ id: fingerprint(signal), signal, successAt: row.operationId ? successes.get(row.operationId) : undefined });
+    observations.push({ id: fingerprint(signal), signal, successAt });
   }
   return { observations, limited };
 }
@@ -199,7 +200,9 @@ export function healingDayReader(state: Pick<StateService, 'getState'>, tasks: P
         else {
           if (archived.limited) coverage.incidents = 'limited';
           for (const item of archived.observations) {
-            if (item.signal.evidence.at < cutoff) continue;
+            // The failure can expire first. Keep its correlation evidence while
+            // the later response still belongs to the rolling report.
+            if (item.signal.evidence.at < cutoff && (item.successAt ?? 0) < cutoff) continue;
             observations.push(item);
           }
         }
@@ -303,12 +306,12 @@ export function projectDay(rows: RecentIssue[], snapshot: DaySnapshot | undefine
     const { signal } = item;
     const id = aliases.get(item.id) ?? item.id;
     const { at, requestId, runId } = signal.evidence;
-    if (at < cutoff || at > now) continue;
     // Even if the failure was already persisted, the process may have stopped
     // between logging the successful response and flushing it to the issue.
-    if (item.successAt && item.successAt > at && item.successAt <= now && chains.get(item.id) !== null) {
+    if (item.successAt && item.successAt >= cutoff && item.successAt > at && item.successAt <= now && chains.get(item.id) !== null) {
       successes.set(id, Math.max(successes.get(id) ?? 0, item.successAt));
     }
+    if (at < cutoff || at > now) continue;
     // Run ids survive a restart and classifier upgrades. Match a request id
     // together with its timestamp, since the id alone is only eight hex digits.
     const ref = runId || (requestId && requestId + '/' + at);
