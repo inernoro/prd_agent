@@ -139,6 +139,7 @@ export interface SelfCheckDeps {
   /** `ready=false` 表示自身状态缓存还没算过一次——刚起来的进程会有几十秒这样。 */
   selfStatus: () => SelfCheckRuntimeStatus | null | Promise<SelfCheckRuntimeStatus | null>;
   storeBackend: () => string;
+  opsHistory?: (sinceMs: number) => Promise<boolean>;
   previewActivity?: (sinceMs: number) => Promise<{ current: PreviewActivityStatus | undefined;
     schedulerEnabled: boolean; recentUnknownCount: number | null }>;
 }
@@ -290,6 +291,9 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
   const httpRead = boundedSelfRead(() => deps.httpStats(now - HALF_HOUR_MS), null);
   const dockerRead = boundedSelfRead(() => deps.dockerPing(), { ok: false, ms: 3000, detail: 'Docker 检查超时或读取失败' });
   const selfRead = boundedSelfRead(() => deps.selfStatus(), null);
+  // Overlap the existing probes. A missing read is never a healthy zero.
+  const historyRead = deps.opsHistory
+    ? boundedSelfRead(() => deps.opsHistory!(now - 10 * 60_000), null) : null;
   const activityRead = deps.previewActivity
     ? boundedSelfRead(() => deps.previewActivity!(now - PREVIEW_ACTIVITY_WINDOW_MS), null) : null;
 
@@ -304,11 +308,24 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
       componentId: 'healing.collector', componentType: 'self', observedValue: failed ? 1 : 0,
       observedUnit: 'flag', status: failed ? 'fail' : 'pass',
       output: failed
-        ? `异常采集或诊断近期降级，待写入 ${healing.pending} 次，本次启动后丢弃 ${healing.dropped} 次，写入未确认 ${healing.unconfirmed} 次。请检查问题存储、缓冲区和诊断任务。`
+        ? `异常采集、历史读取或诊断近期降级，待写入 ${healing.pending} 次，本次启动后丢弃 ${healing.dropped} 次，写入未确认 ${healing.unconfirmed} 次。请检查运行记录、问题存储、缓冲区和诊断任务。`
         : '近期未发现采集或诊断故障',
       publicMessage: failed ? '异常记录可能不完整，请检查采集存储与诊断队列。' : '异常采集与诊断监控已恢复。',
     }, { name: 'CDS · 自愈采集与诊断', publicName: '异常采集与诊断', op: 'eq', value: 0,
       intervalSeconds: HEALING_MONITOR_SECONDS, failuresToAlarm: Math.min(failureThreshold, 10), severity: 'P1' }, time));
+  }
+
+  if (historyRead) {
+    const degraded = await historyRead;
+    const message = degraded === null ? '无法确认运维历史，请检查主控与存储连接'
+      : degraded ? '近十分钟运维历史读写曾降级，历史可能不完整，请检查主控存储'
+        : '运维历史读写正常';
+    checks.push(monitored({
+      componentId: 'ops.history-storage', componentType: 'self', observedUnit: 'flag',
+      observedValue: degraded === false ? 0 : 1, status: degraded === false ? 'pass' : 'fail',
+      output: message, publicMessage: message,
+    }, { name: 'CDS · 运维历史', publicName: '运维历史', op: 'eq', value: 0,
+      intervalSeconds: 300, failuresToAlarm: 1, severity: 'P1' }, time));
   }
 
   if (activityRead) {

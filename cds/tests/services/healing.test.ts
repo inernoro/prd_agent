@@ -358,6 +358,22 @@ describe('自愈问题池与只读任务', () => {
     expect((await service.list({})).totals.events).toBe(4096);
   });
 
+  it('同一分支的启动容量、制品冲突与未识别问题分别排队并给出针对性建议', async () => {
+    const sources = healingSources(service, { getBranch: () => undefined, getProject: () => undefined }, now);
+    for (const code of ['cds.start.memory_timeout', 'deployment.artifact_conflict', 'private-unknown', 'cds.start.memory_timeout']) {
+      sources.deployment({ projectId: 'p1', branchId: 'b1', failure: { code, serviceId: 'api' } } as DeploymentRun);
+    }
+    await service.flush();
+    expect(await service.runAvailable()).toBe(3);
+    const issues = (await service.live()).issues;
+    const memory = issues.find(row => row.code === 'cds.start.memory_timeout')!;
+    const artifact = issues.find(row => row.code === 'deployment.artifact_conflict')!;
+    expect(memory).toMatchObject({ count: 2, state: 'diagnosed' });
+    expect((await service.detail(memory.id))!.history[0].diagnosis?.nextStep).toContain('内存');
+    expect((await service.detail(artifact.id))!.history[0].diagnosis?.nextStep).toContain('镜像');
+    expect(issues.some(row => row.code === 'deploy.unknown')).toBe(true);
+  });
+
   it('仅收集后台任务的固定分类和运行引用，忽略日志、参数与异常文本', async () => {
     const sources = healingSources(service, { getBranch: () => undefined, getProject: () => undefined }, now);
     const registry = new PlatformTaskRegistry(now);

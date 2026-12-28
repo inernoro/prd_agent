@@ -1,4 +1,14 @@
 {
+  "Mongo.src/services/ops-history.ts#memoryFrames.1": {
+    "owner": "cds/services/ops-history",
+    "contract": "Mongo.src/services/ops-history.ts#flush.1",
+    "shape": "fbe325beecbfc65b88c1b20bd5e16b73f15ac891f9dc151f4a75124f25756390",
+    "budgetScope": [
+      "memoryStarts"
+    ],
+    "maxBytes": 4096,
+    "evidence": "沿用每个时间点一条的受限记录，只按 _id 读取时间、内存与等待数。最多 24 项，每项目标识至多 96 个 UTF-8 字节，附两个计数。超限只写缺测标志。memory-progress.test.ts 校验 BSON 上限。"
+  },
   "BranchEntry.retiredExtraCount": {
     "owner": "cds/services/branch-retirement",
     "location": "document",
@@ -58,8 +68,8 @@
     "maxBytes": 131072,
     "retentionDays": 30,
     "overflow": "reject-before-change",
-    "evidence": "每条最多保留 100 条证据、10 次领取、64 个批次标识和 720 个五秒计数。排队和诊断期间保留，其他状态按 purgeAt 过期。healing-mongo.test.ts 按含 _id 的 BSON 实测写入边界，超限保留上一版。",
-    "shape": "3d5e7b2b21a3b5e9f53402ddef727aa4ebf260653bfd826af0b57f9116d02e08"
+    "evidence": "每条最多保留 100 条证据、10 次领取、64 个批次标识、720 个五秒计数和 1440 个分钟计数。排队和诊断期间保留，其他状态按 purgeAt 过期。healing-mongo.test.ts 验证整日 17280 次异常的双窗口、滚动过期和含 _id 的 BSON 写入边界，超限保留上一版。",
+    "shape": "fa253502baa75d2ce4fa4b4035373a3bc712d60aa41626a05dfdbdbf8349dd7c"
   },
   "Mongo.src/services/ops-history.ts#flush.1": {
     "owner": "cds/services/ops-history",

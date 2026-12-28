@@ -64,7 +64,9 @@ export function BranchLifecycleControls(props: {
 }
 
 export function ArchivedBranchCard({ branch, projectId, onRefresh, onToast }: {
-  branch: { id: string; branch: string; archive: BranchArchiveView }; projectId: string; onRefresh: () => Promise<void>; onToast: (text: string) => void;
+  branch: { id: string; branch: string; archive: BranchArchiveView;
+    retiredExtraProfileIds?: string[]; retirementNeedsDeploy?: boolean; retirementSnapshotPreserved?: boolean;
+  }; projectId: string; onRefresh: () => Promise<void>; onToast: (text: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const restore = async () => {
@@ -72,14 +74,29 @@ export function ArchivedBranchCard({ branch, projectId, onRefresh, onToast }: {
     setBusy(true);
     try {
       await apiRequest(`/api/projects/${encodeURIComponent(projectId)}/branches/${encodeURIComponent(branch.id)}/restore-archive`, { method: 'POST' });
-      onToast(`已恢复 ${branch.branch}，可按需启动`); await onRefresh();
+      onToast(branch.retirementNeedsDeploy ? `已恢复 ${branch.branch}，请按当前配置完整部署` : `已恢复 ${branch.branch}，可按需启动`);
+      await onRefresh();
     } catch (error) { onToast(error instanceof Error ? error.message : '恢复未完成'); }
     finally { setBusy(false); }
   };
   return <article data-archived-branch-id={branch.id} className="rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface))] p-4">
     <h3 className="truncate font-mono text-sm" title={branch.branch}>{branch.branch}</h3>
     <p className="mt-2 text-sm text-muted-foreground">{branch.archive.reason}</p>
-    <p className="mt-2 text-xs text-muted-foreground">归档：{new Date(branch.archive.archivedAt).toLocaleString('zh-CN')} · 保留至：{new Date(branch.archive.retireAt).toLocaleString('zh-CN')}</p>
+    <p className="mt-2 text-xs text-muted-foreground">
+      归档于 {new Date(branch.archive.archivedAt).toLocaleString('zh-CN')}
+      {branch.retirementNeedsDeploy && branch.retirementSnapshotPreserved
+        ? ' · 已保留快照和停用容器'
+        : ` · 保留至 ${new Date(branch.archive.retireAt).toLocaleString('zh-CN')}`}
+    </p>
+    {!!branch.retiredExtraProfileIds?.length && (
+      <details className="mt-2 text-xs text-muted-foreground">
+        <summary className="cursor-pointer">已退役 {branch.retiredExtraProfileIds.length} 项分支服务</summary>
+        <ul className="mt-1 list-inside list-disc break-all font-mono">
+          {branch.retiredExtraProfileIds.map(id => <li key={id}>{id}</li>)}
+        </ul>
+      </details>
+    )}
+    {branch.retirementNeedsDeploy && <p className="mt-2 text-xs">恢复后请按当前配置完整部署，退役服务不会启动。</p>}
     <Button className="mt-3" size="sm" disabled={busy} onClick={() => void restore()}>{busy ? <Loader2 className="animate-spin" /> : null}恢复分支</Button>
   </article>;
 }

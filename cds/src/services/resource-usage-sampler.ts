@@ -28,6 +28,8 @@ export interface ProjectResourceUsage {
   cpuPercent: number;
   /** 该项目所有运行容器内存占用之和（MB）。 */
   memUsedMB: number;
+  /** 分支内存合计实际覆盖的容器数。 */
+  measuredMemoryContainers?: number;
   /** 正在运行的容器数。 */
   runningContainers: number;
   /** 近 1 小时构建次数（抖动型 CPU 杀手的核心信号）。 */
@@ -333,7 +335,10 @@ export function computeResourceSnapshot(
         entry.runningContainers++;
         if (stat) {
           entry.cpuPercent += stat.cpuPercent;
-          entry.memUsedMB += stat.memUsedBytes / (1024 * 1024);
+          if (Number.isFinite(stat.memUsedBytes) && stat.memUsedBytes > 0) {
+            entry.memUsedMB += stat.memUsedBytes / (1024 * 1024);
+            entry.measuredMemoryContainers = (entry.measuredMemoryContainers ?? 0) + 1;
+          }
         }
       }
     }

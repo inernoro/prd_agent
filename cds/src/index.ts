@@ -5843,6 +5843,7 @@ startEventLoopLagMonitor();
 // serverDeps 保留引用：uptimeMonitor 在下面才构造，建好后回填给 /healthz 用。
 const routeProbeTiming = new RouteProbeTiming();
 let healingHealth: SelfCheckDeps['healingHealth'];
+let opsHistoryCheck: SelfCheckDeps['opsHistory'];
 const serverDeps: ServerDeps = {
   registerHealingHealth: read => { healingHealth = { read, config: uptimeConfig }; },
   routeProbeTiming,
@@ -5867,10 +5868,12 @@ const serverDeps: ServerDeps = {
   authStore: activeAuthStore,
   gracefulShutdown: gracefulShutdownController,
   registerResourceShutdown: close => resourceShutdownTasks.add(close),
+  registerOpsHistoryCheck: check => { opsHistoryCheck = check; },
   httpLogStore: activeHttpLogStore,
   speedStore: activeHttpLogStore?.speedStore,
   agentActivityStore,
   serverEventLogStore: activeServerEventLogStore,
+  healingLogStatus: () => !localServerEventLogStore ? 'disabled' : localServerEventLogReady ? 'available' : 'failed',
   branchOperationCoordinator,
   offhostAudit: activeServerEventLogStore instanceof OffHostAuditLogSink ? activeServerEventLogStore : null,
 };
@@ -6730,6 +6733,7 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
     healingHealth,
     now: () => Date.now(),
     ...(previewActivitySelfCheck ? { previewActivity: previewActivitySelfCheck } : {}),
+    opsHistory: opsHistoryCheck,
     ...(resourceUsageSampler ? { resourceSample: getLatestResourceUsage } : {}),
     deploymentRuns: () => stateService.getDeploymentRuns(),
     unresolvedWebhookDispatches: () => unresolvedWebhookDispatches(stateService.getAllBranches()),

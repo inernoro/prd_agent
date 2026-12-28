@@ -384,7 +384,7 @@ function detectSystemdUnitDrift(repoRoot: string): SystemdUnitDrift | null {
 type BranchDeployRuntime = {
   githubExpressLocked?: boolean;
   runningProfiles?: number;
-  kind: 'source' | 'release' | 'mixed';
+  kind: 'source' | 'release' | 'mixed' | 'inactive';
   label: string;
   title: string;
   activeProfiles: number;
@@ -614,7 +614,9 @@ function summarizeBranchDeployRuntime(
       : '源码';
 
   return {
-    kind,
+    // On a locked project zero running profiles mean no active runtime,
+    // even when a legacy record still contains a previous mode or image.
+    kind: locked && !runningProfiles ? 'inactive' : kind,
     label: locked && !runningProfiles ? '未运行' : label,
     ...(locked ? { githubExpressLocked: true, runningProfiles } : {}),
     title: locked
