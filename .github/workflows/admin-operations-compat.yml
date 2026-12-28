@@ -82,7 +82,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: ${{ fromJSON(inputs.scenario == 'design' && '["webkit"]' || '["chromium","firefox","webkit"]') }}
+        # 完整 WebKit 套件按用例分到两台 runner，保留每个任务的 6 分钟上限。
+        include: >-
+          ${{ fromJSON(
+            inputs.scenario == 'design' && '[{"browser":"webkit"}]' ||
+            (inputs.scenario == 'entry' || inputs.scenario == 'audio') && '[{"browser":"chromium"},{"browser":"firefox"},{"browser":"webkit"}]' ||
+            '[{"browser":"chromium"},{"browser":"firefox"},{"browser":"webkit","shard":1},{"browser":"webkit","shard":2}]'
+          ) }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -130,6 +136,7 @@ jobs:
         env:
           BROWSER_SCENARIO: ${{ inputs.scenario }}
           PLAYWRIGHT_PROJECT: ${{ matrix.browser }}
+          WEBKIT_SHARD: ${{ matrix.shard }}
           VITE_ENTRY_SHORT_MEDIA_CDN_ORIGIN: ${{ vars.VITE_ENTRY_SHORT_MEDIA_CDN_ORIGIN }}
         run: |
           if [ "$BROWSER_SCENARIO" = "audio" ]; then
@@ -138,6 +145,9 @@ jobs:
             pnpm -C e2e exec playwright test -c admin-operations.config.ts --project="$PLAYWRIGHT_PROJECT" --grep '电影式接入全流程' --repeat-each=2 --workers=2
           elif [ "$BROWSER_SCENARIO" = "design" ]; then
             pnpm -C e2e exec playwright test -c admin-operations.config.ts design-prototype-mobile-compat.spec.ts --project=webkit --workers=1
+          elif [ -n "$WEBKIT_SHARD" ]; then
+            # 按测试而非文件均分。每个独立音频设备只跑一个 worker，避免录到另一条用例的声音。
+            pnpm -C e2e exec playwright test -c admin-operations.config.ts --project=webkit --fully-parallel --workers=1 --shard="$WEBKIT_SHARD/2"
           else
             pnpm -C e2e exec playwright test -c admin-operations.config.ts --project="$PLAYWRIGHT_PROJECT" --workers=2
           fi
@@ -157,6 +167,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: admin-operations-browser-evidence-${{ matrix.browser }}
+          name: admin-operations-browser-evidence-${{ matrix.browser }}${{ matrix.shard && format('-{0}', matrix.shard) || '' }}
           path: work/compat/
           retention-days: 14
