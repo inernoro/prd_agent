@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { HEALING_LIVE_LIMIT, healingCutoff, type HealingLive, type HealingOverview } from '../shared/healing.js';
 import { localDiagnosticAgent, type DiagnosticAgent } from './healing-agent.js';
-import { HealingQueue, HEARTBEAT_MS, fingerprint, type HealingSignal } from './healing-queue.js';
+import { HealingQueue, HealingReceiptExpired, HEARTBEAT_MS, fingerprint, type HealingBatch, type HealingSignal } from './healing-queue.js';
 import { HealingCapacityError, type HealingQuery, type HealingStore } from './healing-store.js';
 
 const MAX_PENDING = 4096;
-type Batch = { id: string; key: string; events: HealingSignal[]; successAt?: number };
+type Batch = HealingBatch & { key: string; successAt?: number; appended?: boolean };
 
 export interface HealingOptions {
   now?: () => number;
@@ -21,6 +21,8 @@ export class HealingService {
   private readonly pending = new Map<string, Batch>();
   private pendingCount = 0;
   private dropped = 0;
+  private unconfirmed = 0;
+  private lastDegradedAt?: number;
   private retry?: Batch;
   private failures = 0;
   private workerError = false;
@@ -40,7 +42,7 @@ export class HealingService {
 
   capture(signal: HealingSignal): string | undefined {
     if (this.closed) return;
-    if (this.pendingCount >= MAX_PENDING) { this.dropped++; return; }
+    if (this.full()) return;
     const key = fingerprint(signal);
     this.batch(key).events.push(signal);
     this.pendingCount++;
@@ -50,11 +52,22 @@ export class HealingService {
 
   success(key: string, at: number) {
     if (this.closed) return;
-    if (this.pendingCount >= MAX_PENDING) { this.dropped++; return; }
+    if (this.full()) return;
     const batch = this.batch(key);
     if (!batch.successAt) this.pendingCount++;
     batch.successAt = at;
     this.scheduleFlush();
+  }
+
+  private markDegraded() {
+    this.lastDegradedAt = (this.options.now ?? Date.now)();
+  }
+
+  private full() {
+    if (this.pendingCount < MAX_PENDING) return false;
+    this.dropped++;
+    this.markDegraded();
+    return true;
   }
 
   private batch(key: string) {
@@ -90,20 +103,26 @@ export class HealingService {
       const batch = this.retry ?? this.pending.values().next().value!;
       if (!this.retry) this.pending.delete(batch.key);
       const count = batch.events.length + Number(batch.successAt !== undefined);
-      let remaining = count;
       try {
-        await this.queue.append(batch.id, batch.events);
-        remaining -= batch.events.length;
+        if (!batch.appended) {
+          await this.queue.append(batch);
+          batch.appended = true;
+        }
         if (batch.successAt !== undefined) await this.queue.success(batch.key, batch.successAt);
       } catch (error) {
-        if (!(error instanceof HealingCapacityError)) {
+        this.markDegraded();
+        if (error instanceof HealingReceiptExpired) {
+          this.unconfirmed += batch.events.length;
+          if (batch.successAt !== undefined) this.dropped++;
+        } else if (error instanceof HealingCapacityError) {
+          // Retrying a permanent rejection would starve unrelated fingerprints.
+          this.dropped += batch.appended ? 1 : count;
+        } else {
           // Preserve the same id if the acknowledgement, rather than the write, was lost.
           this.retry = batch;
           this.failures++;
           throw error;
         }
-        // Retrying a permanent capacity rejection would starve unrelated fingerprints.
-        this.dropped += remaining;
       }
       this.retry = undefined;
       this.failures = 0;
@@ -119,6 +138,11 @@ export class HealingService {
   private collector() {
     return { pending: this.pendingCount, dropped: this.dropped,
       degraded: this.failures > 0 || this.workerError, paused: Boolean(this.options.paused) };
+  }
+
+  /** Independent of the issue database, including while all reads and writes fail. */
+  health() {
+    return { ...this.collector(), lastDegradedAt: this.lastDegradedAt, unconfirmed: this.unconfirmed };
   }
 
   /** Share one bounded read across open dashboards. Never reuse a failed or stale snapshot. */
@@ -154,6 +178,7 @@ export class HealingService {
         if (processed === 30) delay = 250;
       } catch {
         this.workerError = true;
+        this.markDegraded();
         delay = 15_000;
       }
       if (!this.closed) this.workerTimer = setTimeout(tick, delay).unref();
@@ -184,7 +209,10 @@ export class HealingService {
         ]);
         if (!controller.signal.aborted) await this.queue.complete(lease, result);
       } catch {
-        if (!this.closed) await this.queue.fail(lease);
+        if (!this.closed) {
+          this.markDegraded();
+          await this.queue.fail(lease);
+        }
       } finally {
         clearInterval(heartbeat);
         clearTimeout(timeout);

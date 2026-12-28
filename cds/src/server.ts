@@ -708,6 +708,7 @@ export interface ServerDeps {
   /** Optional persistent diagnostics logger for container/docker/system events. */
   serverEventLogStore?: ServerEventLogSink | null;
   healing?: HealingService;
+  registerHealingHealth?: (read: HealingService['health']) => void;
   /** Serializes/fences branch container lifecycle writes. */
   branchOperationCoordinator?: BranchOperationCoordinator;
   /**
@@ -2700,6 +2701,7 @@ export function createServer(deps: ServerDeps): express.Express {
     { paused: process.env.CDS_HEALING_AGENT === '0' }) : undefined);
   const observations = healing && healingSources(healing, deps.stateService);
   if (healing && observations) {
+    deps.registerHealingHealth?.(() => healing.health());
     const unsubscribe = platformTasks.onFailure(observations.platform);
     healing.start();
     deps.registerResourceShutdown?.(async () => { unsubscribe(); await healing.close(); });

@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import express from 'express';
@@ -11,21 +11,33 @@ import { WorktreeService } from '../../src/services/worktree.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import { HealingService } from '../../src/services/healing.js';
 import { LocalHealingStore } from '../../src/services/healing-store.js';
+import { buildSelfCheck, type SelfCheckDeps } from '../../src/services/self-check.js';
+import { discoverMonitors } from '../../src/services/monitor-discovery.js';
+import { selfCheckUrl, SELF_PROJECT_ID } from '../../src/services/self-monitoring-bootstrap.js';
+import { reconcileDiscoveredMonitors } from '../../src/services/monitor-reconcile.js';
+import { UptimeMonitorService, uptimeConfigFromEnv } from '../../src/services/uptime-monitor.js';
 import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backing-store.js';
 
 describe('自愈中心访问边界', () => {
   let root: string, service: HealingService;
+  let store: LocalHealingStore;
+  let health: HealingService['health'] | undefined;
+  let clock: number | undefined;
   const cleanup: Array<() => Promise<unknown>> = [];
 
   beforeEach(async () => {
     root = await mkdtemp(path.join(tmpdir(), 'cds-healing-router-'));
-    service = new HealingService(new LocalHealingStore(path.join(root, 'healing.json')), { paused: true });
+    health = undefined;
+    clock = undefined;
+    store = new LocalHealingStore(path.join(root, 'healing.json'));
+    service = new HealingService(store, { paused: true, now: () => clock ?? Date.now() });
   });
   afterEach(async () => {
     for (const close of cleanup.splice(0)) await close();
     await service.close();
     await flushAllJsonStateStores();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     await rm(root, { recursive: true, force: true, maxRetries: 3 });
   });
 
@@ -62,6 +74,7 @@ describe('自愈中心访问边界', () => {
     const shell = new MockShellExecutor();
     const app = createServer({
       stateService: state, shell, healing: service, registerResourceShutdown: close => cleanup.push(close),
+      registerHealingHealth: read => { health = read; },
       worktreeService: new WorktreeService(shell, root), containerService: {} as ServerDeps['containerService'],
       proxyService: { getProxyLog: () => [], setOnProxyLog: () => {}, handleSwitchFromExpress() {} } as unknown as ServerDeps['proxyService'],
       bridgeService: {} as ServerDeps['bridgeService'],
@@ -73,6 +86,75 @@ describe('自愈中心访问边界', () => {
     });
     return start(app);
   }
+
+  it('无需访问看板，存储读写失效和丢弃观测可由常设自检发现，持续健康后通知恢复', async () => {
+    await server();
+    expect(health).toBeTypeOf('function');
+    const entry = await readFile(new URL('../../src/index.ts', import.meta.url), 'utf8');
+    expect(entry).toContain('healingHealth = { read, config: uptimeConfig }');
+    expect(entry).toMatch(/const selfCheckDeps: SelfCheckDeps = \{\s*healingHealth,/);
+    clock = Date.now();
+    const now = () => clock!;
+    const config = { ...uptimeConfigFromEnv(root), storePath: '', intervalMs: 60_000, failureThreshold: 3, recoveryThreshold: 1 };
+    const id = 'healing.collector';
+    const deps: SelfCheckDeps = {
+      now, deploymentRuns: () => [], unresolvedWebhookDispatches: () => 0, webhookDeliveries: () => [],
+      buildGate: () => ({ active: 0, queued: 0, max: 1, waiters: [] }), cycleHealth: () => null,
+      processStartedAt: () => now() - 60_000, diskUsage: () => null, dockerPing: async () => ({ ok: true, ms: 2 }),
+      httpStats: async () => null, selfStatus: () => null, liveAlarmChannels: () => 1, storeBackend: () => 'json',
+    };
+    expect((await buildSelfCheck(deps)).checks[id]).toBeUndefined();
+    deps.healingHealth = { read: health!, config };
+    const doc = await buildSelfCheck(deps);
+    expect(doc.checks[id]).toMatchObject({ status: 'pass', observedValue: 0 });
+    const endpointUrl = selfCheckUrl(7000);
+    const discovered = discoverMonitors(doc, endpointUrl).monitors.filter(m => m.componentId === id);
+    expect(discovered).toMatchObject([{ op: 'eq', value: '0', failuresToAlarm: 3, severity: 'P1', intervalSeconds: 60 }]);
+    const { upsert } = reconcileDiscoveredMonitors({ endpointUrl, projectId: SELF_PROJECT_ID,
+      discovered, existing: [], hash: () => 'healing', now: () => new Date(now()).toISOString() });
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify(await buildSelfCheck(deps))));
+    const alerts = vi.fn();
+    const monitor = new UptimeMonitorService({ config, now, onAlert: alerts,
+      state: { getAllBranches: () => [], getUptimeMonitors: () => upsert } });
+    const poll = async (rounds: number) => {
+      for (let n = 0; n < rounds; n++) {
+        clock = now() + config.intervalMs;
+        await monitor.runCycle();
+      }
+    };
+    await poll(1);
+    const failed = vi.spyOn(store, 'read').mockRejectedValue(new Error('private-path'));
+    const list = vi.spyOn(store, 'list').mockRejectedValue(new Error('private-path'));
+    const event = { source: 'http', projectId: null, operation: 'GET /tasks', code: 'http_500', priority: 2 } as const;
+    service.capture({ ...event, evidence: { at: now() } });
+    await expect(service.flush()).rejects.toThrow('private-path');
+    await poll(2);
+    expect(alerts).not.toHaveBeenCalled();
+    await poll(5);
+    expect(alerts).toHaveBeenCalledTimes(1);
+    expect(alerts.mock.calls[0][0]).toBe('uptime.target.down');
+    const outage = alerts.mock.calls[0][1];
+    expect(outage.targetId).toBe('monitor@' + upsert[0].id);
+    expect(JSON.stringify(outage)).not.toContain('private-path');
+    await monitor.markAlarmDelivered(outage.targetId, 'local-test', outage.detectedAt);
+    expect((await buildSelfCheck(deps)).checks[id].status).toBe('fail');
+    expect(list).not.toHaveBeenCalled();
+    failed.mockRestore();
+    await service.flush();
+    await poll(10);
+    expect(alerts).toHaveBeenCalledTimes(1);
+    await poll(1);
+    expect(alerts.mock.calls[1][0]).toBe('uptime.target.recovered');
+    // Clear the shared cooldown, then lose just one observation between probes.
+    await poll(20);
+    service.capture({ ...event, evidence: { at: now(), runId: 'x'.repeat(140_000) } });
+    await service.flush();
+    expect(health!()).toMatchObject({ dropped: 1, pending: 0, degraded: false });
+    await poll(3);
+    expect(alerts.mock.calls.map(([type]) => type)).toEqual(['uptime.target.down', 'uptime.target.recovered', 'uptime.target.down']);
+    await poll(4);
+    expect((await buildSelfCheck(deps)).checks[id]).toMatchObject({ status: 'pass', observedValue: 0 });
+  });
 
   it('实际 CDS 服务只允许所有者查看，自愈接口自身失败不会反复入队', async () => {
     const request = await server();
@@ -141,6 +223,7 @@ describe('自愈中心访问边界', () => {
       code: 'http_500', priority: 2, evidence: { at: Date.now() } });
     await service.flush();
     const request = await server(true);
+    expect(health).toBeUndefined();
     expect(await (await request('/api/auth/status')).json()).toMatchObject({ healingAccess: true, healingObservations: false });
     const response = await request('/api/healing/issues?requestId=c05dcafe');
     const data = await response.json();

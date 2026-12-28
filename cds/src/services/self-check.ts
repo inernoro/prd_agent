@@ -28,6 +28,8 @@
  *   - **阈值是常量，写在最上面**，一处改全局动；不散在各条 check 里。
  */
 import type { selfStatusCache } from './self-status-cache.js';
+import type { HealingService } from './healing.js';
+import type { UptimeMonitorConfig } from './uptime-monitor.js';
 import { SELF_CHECK_PATH } from './self-check-path.js';
 import type { SchedulerService, PreviewActivityStatus } from './scheduler.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
@@ -41,6 +43,7 @@ export { SELF_CHECK_PATH };
 export const SELF_MONITOR_INTERVAL_SECONDS = 300;
 // Hold a short-lived fallback across two discovery cycles, even after the next good frame.
 const RESOURCE_SAMPLE_WINDOW_MS = SELF_MONITOR_INTERVAL_SECONDS * 2 * 1000;
+const HEALING_MONITOR_SECONDS = 60;
 const RESOURCE_SAMPLE_STARTUP_MS = 90_000;
 
 /** 一次部署在途多久算「卡住」。CDS 自己的硬超时是 45 分钟，超过它还没终态就是卡了。 */
@@ -125,6 +128,8 @@ export interface SelfCheckDeps {
   processStartedAt: () => number | null;
   /** Present on controllers running the background sampler only. Never probe Docker from here. */
   resourceSample?: () => { sampledAt: number; intervalMs: number; lastIncompleteAt?: number } | null;
+  /** Only the real collector registers this synchronous, storage-independent snapshot. */
+  healingHealth?: { read: HealingService['health']; config: Pick<UptimeMonitorConfig, 'intervalMs' | 'failureThreshold'> };
   diskUsage: () => { totalBytes: number; freeBytes: number } | null;
   dockerPing: () => Promise<{ ok: boolean; ms: number; detail?: string }>;
   /** 最近一段时间主进程的请求统计。没有日志存储时返回 null。 */
@@ -278,6 +283,7 @@ async function boundedSelfRead<T>(read: () => T | Promise<T>, fallback: T): Prom
 export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc> {
   // One synchronous observation. A frame arriving during async checks belongs to the next read.
   const resourceFrame = deps.resourceSample?.();
+  const healing = deps.healingHealth?.read();
   const now = deps.now();
   const time = new Date(now).toISOString();
   const checks: SelfCheckItem[] = [];
@@ -286,6 +292,24 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
   const selfRead = boundedSelfRead(() => deps.selfStatus(), null);
   const activityRead = deps.previewActivity
     ? boundedSelfRead(() => deps.previewActivity!(now - PREVIEW_ACTIVITY_WINDOW_MS), null) : null;
+
+  if (healing && deps.healingHealth) {
+    // The uptime loop debounces using its actual configured threshold. A custom
+    // check can be due just after a global tick, so budget one extra tick per sample.
+    const { failureThreshold, intervalMs } = deps.healingHealth.config;
+    const windowMs = (HEALING_MONITOR_SECONDS * 1000 + intervalMs) * failureThreshold;
+    const failed = healing.degraded || (healing.lastDegradedAt !== undefined
+      && now - healing.lastDegradedAt < windowMs);
+    checks.push(monitored({
+      componentId: 'healing.collector', componentType: 'self', observedValue: failed ? 1 : 0,
+      observedUnit: 'flag', status: failed ? 'fail' : 'pass',
+      output: failed
+        ? `异常采集或诊断近期降级，待写入 ${healing.pending} 次，本次启动后丢弃 ${healing.dropped} 次，写入未确认 ${healing.unconfirmed} 次。请检查问题存储、缓冲区和诊断任务。`
+        : '近期未发现采集或诊断故障',
+      publicMessage: failed ? '异常记录可能不完整，请检查采集存储与诊断队列。' : '异常采集与诊断监控已恢复。',
+    }, { name: 'CDS · 自愈采集与诊断', publicName: '异常采集与诊断', op: 'eq', value: 0,
+      intervalSeconds: HEALING_MONITOR_SECONDS, failuresToAlarm: Math.min(failureThreshold, 10), severity: 'P1' }, time));
+  }
 
   if (activityRead) {
     const activity = await activityRead;

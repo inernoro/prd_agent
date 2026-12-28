@@ -8,7 +8,7 @@
     "maxBytes": 131072,
     "retentionDays": 30,
     "overflow": "reject-before-change",
-    "evidence": "每条最多保留 100 条证据、10 次领取、32 个批次标识和 720 个五秒计数。排队和诊断期间保留，其他状态按 purgeAt 过期。healing-mongo.test.ts 按含 _id 的 BSON 实测写入边界，超限保留上一版。",
+    "evidence": "每条最多保留 100 条证据、10 次领取、64 个批次标识和 720 个五秒计数。排队和诊断期间保留，其他状态按 purgeAt 过期。healing-mongo.test.ts 按含 _id 的 BSON 实测写入边界，超限保留上一版。",
     "shape": "3d5e7b2b21a3b5e9f53402ddef727aa4ebf260653bfd826af0b57f9116d02e08"
   },
   "Mongo.src/services/ops-history.ts#flush.1": {

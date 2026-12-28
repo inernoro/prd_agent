@@ -8,6 +8,7 @@ export const HEARTBEAT_MS = 60_000;
 const RETENTION_MS = 30 * 24 * 3600_000;
 const MAX_ATTEMPTS = 3;
 const MAX_CONFLICTS = 32;
+const RECEIPTS = 64;
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 
 export interface HealingSignal {
@@ -32,6 +33,14 @@ export interface HealingLease {
   token: string;
   expiresAt: number;
 }
+
+/** A retry keeps the original write fence, even when other collectors keep appending. */
+export interface HealingBatch {
+  id: string;
+  events: HealingSignal[];
+  uncertainRevision?: number;
+}
+export class HealingReceiptExpired extends Error {}
 
 function finish(row: HealingRow, at: number, state: 'needs-human' | 'diagnosed') {
   row.state = state;
@@ -78,7 +87,8 @@ export class HealingQueue {
     return this.projectId === undefined || row.projectId === this.projectId;
   }
 
-  async append(batchId: string, signals: HealingSignal[]) {
+  async append(batch: HealingBatch) {
+    const { id: batchId, events: signals } = batch;
     if (!signals.length) return;
     const first = signals[0];
     const id = fingerprint(first);
@@ -91,11 +101,23 @@ export class HealingQueue {
         history: [], attempts: 0, evidence: [], revision: 0, recentBatches: [],
       };
       if (row.recentBatches.includes(batchId)) return;
-      row.recentBatches = [...row.recentBatches, batchId].slice(-32);
+      // Each revision adds at most one receipt. Only retry if a successful write
+      // at that revision would still be visible. Do not guess after eviction.
+      const attempted = batch.uncertainRevision;
+      if (attempted !== undefined && (row.revision < attempted - 1
+        || row.revision - attempted >= row.recentBatches.length)) {
+        throw new HealingReceiptExpired('healing_receipt_expired');
+      }
+      row.recentBatches = [...row.recentBatches, batchId].slice(-RECEIPTS);
       Object.assign(row, countActivity(row, signals.map(event => event.evidence)));
       for (const event of signals) apply(row, event);
       row.revision++;
-      if (await this.store.save(row)) return;
+      try {
+        if (await this.store.save(row)) return;
+      } catch (error) {
+        batch.uncertainRevision ??= row.revision;
+        throw error;
+      }
     }
     throw new Error('healing_busy');
   }

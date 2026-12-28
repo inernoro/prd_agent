@@ -76,6 +76,32 @@ describe.skipIf(!uri)('自愈中心 · 真实 MongoDB', () => {
     }
   });
 
+  it.each([32, 63, 64, 96])('写入确认丢失，另一采集端追加 %i 批后重试不重复累计', async batches => {
+    const a = open(), b = open();
+    const save = a.store.save.bind(a.store);
+    vi.spyOn(a.store, 'save').mockImplementationOnce(async row => {
+      expect(await save(row)).toBe(true);
+      // Keep the first call in flight so the background retry cannot win the race.
+      for (let n = 0; n < batches; n++) {
+        b.service.capture(sample());
+        await b.service.flush();
+      }
+      throw new Error('lost ack');
+    });
+    const id = a.service.capture(sample())!;
+    await expect(a.service.flush()).rejects.toThrow('lost ack');
+    a.service.capture(sample(1));
+    await a.service.flush();
+    const row = (await a.store.read(id))!;
+    expect(row.count).toBe(batches + 1);
+    expect(row.evidence).toHaveLength(batches + 1);
+    expect(row.activity).toEqual([[Math.floor(clock / 5000) * 5000, batches + 1]]);
+    expect(await a.service.list({})).toMatchObject({
+      matching: 2, totals: { events: batches + 2 }, collector: { pending: 0, dropped: 0 },
+    });
+    expect(a.service.health().unconfirmed).toBe(batches < 64 ? 0 : 1);
+  });
+
   it('两个采集端并发归集 100 次，两个消费者只有一个拿到租约，重复完成仅一份结果', async () => {
     const a = open(), b = open();
     for (let i = 0; i < 100; i++) (i % 2 ? a : b).service.capture(sample());

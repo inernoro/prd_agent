@@ -39,8 +39,8 @@ describe('自愈问题池与只读任务', () => {
   it('同一批次重放不增加分桶，迟到的旧数据不会冲掉最近一小时的计数', async () => {
     const at = Math.floor(clock / HEALING_SLOT_MS) * HEALING_SLOT_MS;
     const rows = [at, at - 3_600_000, at - 3_595_000, at, at - 5_000].map(at => signal({ evidence: { at } }));
-    await queue.append('events', rows);
-    await queue.append('events', rows);
+    await queue.append({ id: 'events', events: rows });
+    await queue.append({ id: 'events', events: rows });
     const page = await service.live();
     expect(page.issues).toMatchObject([{ count: 5, activity: [[at - 3_595_000, 1], [at - 5_000, 1], [at, 2]] }]);
     const previous = await store.read(page.issues[0].id);
@@ -183,9 +183,9 @@ describe('自愈问题池与只读任务', () => {
   });
 
   it('按优先级和等待时间领取，心跳续租，重启后接手且拒绝旧回写', async () => {
-    await queue.append('a', [signal({ priority: 3 })]);
+    await queue.append({ id: 'a', events: [signal({ priority: 3 })] });
     clock += 1000;
-    await queue.append('b', [signal({ priority: 0, code: 'critical' })]);
+    await queue.append({ id: 'b', events: [signal({ priority: 0, code: 'critical' })] });
     expect((await service.list({ state: 'queued' })).issues.map(item => item.priority)).toEqual([0, 3]);
     const lease = (await queue.claim('one'))!;
     expect(lease.task.code).toBe('critical');
@@ -212,9 +212,9 @@ describe('自愈问题池与只读任务', () => {
   });
 
   it('等待足够久的低优先级任务不会被新问题一直挤掉', async () => {
-    await queue.append('old', [signal({ priority: 3 })]);
+    await queue.append({ id: 'old', events: [signal({ priority: 3 })] });
     clock += 91 * 60_000;
-    await queue.append('new', [signal({ code: 'critical', priority: 0 })]);
+    await queue.append({ id: 'new', events: [signal({ code: 'critical', priority: 0 })] });
     expect((await queue.claim('test'))?.task.priority).toBe(3);
   });
 
@@ -236,12 +236,12 @@ describe('自愈问题池与只读任务', () => {
   });
 
   it('连续三次中断后不再领取，后面的任务仍可执行', async () => {
-    await queue.append('a', [signal()]);
+    await queue.append({ id: 'a', events: [signal()] });
     for (let n = 0; n < 3; n++) {
       expect(await queue.claim('test')).toBeDefined();
       clock += LEASE_MS;
     }
-    await queue.append('b', [signal({ code: 'next' })]);
+    await queue.append({ id: 'b', events: [signal({ code: 'next' })] });
     expect((await queue.claim('test'))?.task.code).toBe('next');
     expect((await service.detail(fingerprint(signal())))?.state).toBe('needs-human');
   });
@@ -273,6 +273,36 @@ describe('自愈问题池与只读任务', () => {
     await service.flush();
     expect((await service.list({})).totals.events).toBe(2);
     expect(await service.runAvailable()).toBe(0);
+  });
+
+  it('真正未写入的批次可以重试，随后成功标记写入失败不会重放已确认的异常', async () => {
+    const original = store.save.bind(store);
+    const save = vi.spyOn(store, 'save').mockRejectedValueOnce(new Error('offline'));
+    const key = service.capture(signal())!;
+    service.success(key, clock + 1000);
+    await expect(service.flush()).rejects.toThrow('offline');
+    expect(await store.read(key)).toBeUndefined();
+    save.mockImplementationOnce(original).mockRejectedValueOnce(new Error('success marker'));
+    await expect(service.flush()).rejects.toThrow('success marker');
+    expect((await store.read(key))?.count).toBe(1);
+    const reads = vi.spyOn(store, 'read');
+    await service.flush();
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(await service.detail(key)).toMatchObject({ count: 1, lastSuccessAt: clock + 1000 });
+    expect(service.health()).toMatchObject({ unconfirmed: 0, pending: 0, dropped: 0, degraded: false });
+  });
+
+  it('无人打开看板时领取故障也进入健康快照，下一轮可恢复并保留故障时间', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(store, 'next').mockRejectedValueOnce(new Error('private')).mockResolvedValue(undefined);
+      service.start();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(service.health()).toMatchObject({ degraded: true, lastDegradedAt: clock });
+      clock += 15_000;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(service.health()).toMatchObject({ degraded: false, lastDegradedAt: clock - 15_000 });
+    } finally { vi.useRealTimers(); }
   });
 
   it('自动收集并持续领取新问题，关闭时保留执行中的租约供重启接手', async () => {
@@ -323,6 +353,7 @@ describe('自愈问题池与只读任务', () => {
   it('缓冲区满时隔离业务请求，能看到待写入和丢弃次数', async () => {
     for (let index = 0; index < 4100; index++) service.capture(signal());
     expect((await service.list({})).collector).toMatchObject({ pending: 4096, dropped: 4 });
+    expect(service.health().lastDegradedAt).toBe(clock);
     await service.flush();
     expect((await service.list({})).totals.events).toBe(4096);
   });
