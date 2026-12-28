@@ -37,6 +37,19 @@ describe('isHumanSystemOwner', () => {
     })).toBe(true);
   });
 
+  it('accepts active system grants only in verified human sessions', () => {
+    const cdsSession = { id: 'administrator-session' };
+    const admin = { isSystemOwner: false, isAdministrator: true, status: 'active' };
+    for (const authProvider of ['local', 'github']) {
+      expect(isHumanSystemOwner({ cdsSession, cdsUser: { ...admin, authProvider } })).toBe(true);
+    }
+    expect(isHumanSystemOwner({ cdsUser: admin })).toBe(false);
+    expect(isHumanSystemOwner({ cdsUser: { ...admin, authProvider: 'sso' }, cdsSession })).toBe(false);
+    expect(isHumanSystemOwner({ cdsUser: { ...admin, status: 'disabled' }, cdsSession })).toBe(false);
+    expect(isHumanSystemOwner({ cdsSession, cdsUser: { role: 'admin' }, cdsProjectKey: { projectAccess: 'admin' } })).toBe(false);
+    expect(isHumanSystemOwner({ cdsPrincipal: { principalId: 'human:test' }, cdsUser: admin })).toBe(false);
+  });
+
   it('rejects ordinary users, SSO identities, marker-only requests, and machines', () => {
     expect(isHumanSystemOwner({
       cdsUser: { isSystemOwner: false, authProvider: 'local' },

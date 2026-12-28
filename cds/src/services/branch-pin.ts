@@ -40,7 +40,7 @@ export function createBranchPin(body: PinRequest, request: unknown, actor: strin
   if (body.permanent !== undefined && typeof body.permanent !== 'boolean') throw new Error('permanent 必须是 boolean');
   const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
   if (body.permanent) {
-    if (!isHumanSystemOwner(request)) throw new Error('永久固定须由已登录的系统所有者明确授权');
+    if (!isHumanSystemOwner(request)) throw new Error('永久固定须由已登录的系统管理员明确授权');
     const authorizationRef = typeof body.authorizationRef === 'string' ? body.authorizationRef.trim() : '';
     if (!reason || !authorizationRef || body.ttlSeconds !== undefined) throw new Error('永久固定必须提供原因和授权依据，且不能同时设置期限');
     if (reason.length > 500 || authorizationRef.length > 500) throw new Error('固定原因或授权依据过长');

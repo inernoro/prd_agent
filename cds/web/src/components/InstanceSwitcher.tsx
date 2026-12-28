@@ -57,7 +57,7 @@ export function InstanceSwitcher({ embedded = false, compact = false }: { embedd
     const text = ['CDS 主备入口（地址快照，非可用性证明）',
       ...catalog.instances.map(instance => `${instance.name}：${instanceConsoleUrl(instance)}`),
       identity?.enabled ? '主备使用集群统一身份与授权。项目数据与部署流量仍按节点管理。'
-        : '集群授权状态尚未确认，请联系系统所有者检查节点接入。'].join('\n');
+        : '集群授权状态尚未确认，请联系系统管理员检查节点接入。'].join('\n');
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
@@ -86,7 +86,7 @@ export function InstanceSwitcher({ embedded = false, compact = false }: { embedd
         {!loading && !error && !catalog?.instances.length && <p className="text-muted-foreground">请在仓库根目录 cds-instances.json 登记主备地址。</p>}
         <p className="text-xs text-muted-foreground">{identity?.enabled
           ? '主备共用身份与授权，权限变更及撤销由主节点统一生效。切换不迁移数据库或接管部署流量。'
-          : '请由系统所有者完成集群接入并核对统一授权，再切换节点。'}</p>
+          : '请由系统管理员完成集群接入并核对统一授权，再切换节点。'}</p>
         {error && <p role="status" className="text-xs text-muted-foreground">{error}</p>}
         {stale && catalog && <p className="text-xs text-muted-foreground">显示本标签页保存的地址快照。</p>}
         <button type="button" disabled={!catalog?.instances.length} onClick={download} aria-label="下载备用入口" className="text-primary underline disabled:opacity-50">下载备用入口</button>

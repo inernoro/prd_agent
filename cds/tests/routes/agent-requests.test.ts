@@ -99,7 +99,7 @@ describe('Agent requests observability routes', () => {
     });
   }
 
-  it('持久化系统所有者可管理 Agent 会话，普通本地账号不可获得管理员权限', async () => {
+  it('持久化系统管理员可管理 Agent 会话，普通本地账号不可获得管理员权限', async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-agent-owner-auth-'));
     stateService = new StateService(path.join(tmpDir, 'state.json'), tmpDir);
 

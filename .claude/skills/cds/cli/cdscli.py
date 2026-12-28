@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.41"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.42"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1119,14 +1119,14 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
         recovery = {
             "revoked": "凭据已被吊销，停止复用旧凭据，按 CDS 页面批准流程重新连接。",
             "expired": "凭据已过期，按 CDS 页面批准流程重新连接。",
-            "principal-disabled": "凭据所属账号已停用，请由系统所有者恢复账号；不要反复申请新凭据。",
+            "principal-disabled": "凭据所属账号已停用，请由系统管理员恢复账号；不要反复申请新凭据。",
             "grant-revoked": "目标项目的授权已撤销，请由项目所有者恢复授权后再自检。",
             "never-issued": "当前 CDS 不认识这把凭据，先核对主机与凭据来源，再决定是否重新连接。",
             "not-checkable": "当前 CDS 无法确认此凭据状态，请先检查服务版本与身份服务，不要反复重新授权。",
             "malformed": "凭据格式无效，请按 CDS 页面批准流程重新连接，不手工拼写凭据。",
         }
         if implementation:
-            recovery["revoked"] = ("凭据已吊销时停止申请，请系统所有者在原项目「Agent Key → 已签发密钥」核对撤销记录。"
+            recovery["revoked"] = ("凭据已吊销时停止申请，请系统管理员在原项目「Agent Key → 已签发密钥」核对撤销记录。"
                                    "仍获授权的项目成员可在原稿同版「交付 → 反馈」接续。")
         fail("authorization", reason if reason in recovery else "invalid_response",
              recovery.get(reason, "凭据自检返回无法识别的结果，请先确认服务版本与网络。"))
@@ -8675,7 +8675,7 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
                   f"使用自己的 CDS 账号登录，输入本机确认码 {confirmation_code}，核对项目后确认。"
                   "确认码有效期 15 分钟，请只在此 CDS 页面输入。", file=sys.stderr)
         else:
-            print(f"设备接入申请 {body['requestId']} 已提交。请系统所有者打开 "
+            print(f"设备接入申请 {body['requestId']} 已提交。请系统管理员打开 "
                   f"{host}/cds-settings?accountView=recovery#users，在「设备接入与身份恢复」核对原账号和原项目。"
                   "申请有效期 15 分钟，无需复制密钥。", file=sys.stderr)
 
@@ -9132,7 +9132,7 @@ def cmd_connect(args: argparse.Namespace) -> None:
             known_errors = {"account-disabled", "project-access-revoked", "access-update-pending", "recovery_credential_invalid", "design_key_revoked"}
             error = body.get("error") if isinstance(body, dict) else None
             if error == "design_key_revoked":
-                die("原设计凭据已吊销，请由 CDS 系统所有者核对发布身份。", code=2, extra={"reason": error})
+                die("原设计凭据已吊销，请由 CDS 系统管理员核对发布身份。", code=2, extra={"reason": error})
             die(f"设计授权申请未受理（HTTP {status}）。", code=2,
                 extra={"reason": error} if isinstance(error, str) and error in known_errors else None)
         die(f"发起授权失败: HTTP {status} {body}", code=2)
@@ -15221,7 +15221,7 @@ def cmd_instance_connect(args: argparse.Namespace) -> None:
         ok(result, note="已复用集群统一授权并选择目标节点；未申请独立授权")
         return
     if _instance_catalog().get("cluster") and entry["role"] != "primary":
-        die("备用节点尚未完成集群统一授权，请由系统所有者核对成员登记；不再申请独立授权。", code=2)
+        die("备用节点尚未完成集群统一授权，请由系统管理员核对成员登记；不再申请独立授权。", code=2)
     previous = {
         name: _read_instance_private(name, {}) if _private_instance_file(name).exists() else None
         for name in ("credentials.json", "connection.json", "active-instance.json")
@@ -15917,7 +15917,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sm.set_defaults(func=cmd_smoke)
 
     account = sub.add_parser("account", help="提交及回读已授权项目范围的账号操作提案").add_subparsers(dest="account_action", required=True)
-    propose = account.add_parser("propose", help="登记待系统所有者逐次确认的请求")
+    propose = account.add_parser("propose", help="登记待系统管理员逐次确认的请求")
     propose.add_argument("action", choices=["reset-password", "disable-user", "revoke-sessions"])
     propose.add_argument("--target", required=True, help="当前授权项目中成员的 CDS 账号编号")
     propose.add_argument("--reason", required=True, help="变更原因，不包含任何凭据")

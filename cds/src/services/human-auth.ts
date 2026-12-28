@@ -1,3 +1,5 @@
+import { isSystemAdministrator } from '../domain/auth.js';
+
 /**
  * Trusted request stamps installed by the top-level authentication middleware.
  * Route handlers must not infer system-owner access from the mere presence of a
@@ -10,6 +12,7 @@ export interface HumanAuthContext {
     isSystemOwner?: boolean;
     isAdministrator?: boolean;
     authProvider?: string;
+    status?: string;
     username?: string;
     githubLogin?: string;
     login?: string;
@@ -33,12 +36,8 @@ export function isAuthenticatedHuman(request: unknown): boolean {
   );
 }
 
-/** True only for an authenticated, non-SSO human who is a CDS system owner. */
+/** Historical name used throughout CDS. Both forms of system administrator have identical access. */
 export function isHumanSystemOwner(request: unknown): boolean {
   const auth = request as HumanAuthContext;
-  return Boolean(
-    isAuthenticatedHuman(auth)
-    && auth.cdsUser?.isSystemOwner === true
-    && auth.cdsUser.authProvider !== 'sso',
-  );
+  return isAuthenticatedHuman(auth) && isSystemAdministrator(auth.cdsUser);
 }

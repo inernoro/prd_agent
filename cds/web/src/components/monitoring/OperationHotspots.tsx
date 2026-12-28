@@ -232,7 +232,7 @@ function HotspotPanel({ projectId, owner, refresh }: {projectId?: string; owner:
   }, [owner, projectId, refresh]);
   return <>
     {!data && <p role="status" className="mb-4 text-sm text-muted-foreground">{!owner
-      ? '本页测速仅在浏览器内计算。全站和服务资源数据限系统所有者查看。' : message || '正在读取主控与容器采样…'}</p>}
+      ? '本页测速仅在浏览器内计算。全站和服务资源数据限系统管理员查看。' : message || '正在读取主控与容器采样…'}</p>}
     <HotspotReport data={data} local={local} hasProject={Boolean(projectId)} />
   </>;
 }

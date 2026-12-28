@@ -41,7 +41,7 @@ export function useOpsRead<T>(url: string | undefined, refresh: number, interval
     } catch (err) {
       if (!current()) return;
       const denied = err instanceof ApiError && (err.status === 403 || err.status === 401);
-      const issue = denied ? '需要系统所有者权限' : '暂时无法读取，稍后可刷新重试';
+      const issue = denied ? '需要系统管理员权限' : '暂时无法读取，稍后可刷新重试';
       setResult(old => !denied && old?.url === url ? {...old, issue} : { url, issue });
     }
   }, [url, takeInitial]);

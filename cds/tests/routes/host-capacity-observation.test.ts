@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createHostCapacityObservationRouter } from '../../src/routes/host-capacity-observation.js';
 const servers: http.Server[] = [];
 afterEach(async () => { for (const s of servers.splice(0)) { s.closeAllConnections(); await new Promise<void>(r => s.close(() => r())); } });
-it('只允许正常系统所有者读取缓存，拒绝项目 key、SSO、未验证账号，不触发采样', async () => {
+it('只允许正常系统管理员读取缓存，拒绝项目 key、SSO、未验证账号，不触发采样', async () => {
   for (const identity of [{}, { cdsUser: { isSystemOwner: true } }, { cdsProjectKey: { projectId: 'p' } },
     { cdsSession: {}, cdsUser: { isSystemOwner: false } }, { cdsSession: {}, cdsUser: { isSystemOwner: true, authProvider: 'sso' } },
     { _cdsBasicHumanAuth: true, cdsUser: { isSystemOwner: true } }]) {
