@@ -3,11 +3,11 @@
 > 版本说明由发布工具生成。普通变更按 Git 和 PR 查询，历史表格保留供追溯。
 > [关键决策与证据](doc/guide.platform.decision-practice.md)
 
-<!-- changelog-base: d7519ca96fe5deac05725717e68f8f0a8fe2569e -->
+<!-- changelog-base: 471556dba661064edc53cca9fa338022eba8ebcd -->
 
 ## [未发布]
 
-<!-- changelog-archive: d04360e3a1fe91228ab2a5d65fa88f65510a4070cca099cdffa81a784cd98137 -->
+<!-- changelog-archive: 2e96162de1cdc6ca378aa66915ef0f093180c57efc338385b9f3e8d9feda55f4 -->
 ### 2026-12-28
 
 | 类型 | 模块 | 描述 |
@@ -76,6 +76,10 @@
 | style | cds | 持续优化页内容铺满右侧，与其他页面同宽，曲线与列表长条左边对齐 |
 | fix | prd-api | 修复在用模型线路健康探针存量缺省字段 `$size` 投影异常并对齐名录门实际上游名镜像守卫 |
 | fix | cds | 为 cds-prebuilt 构建补充 Node 基础镜像多源回退，新增原型隔离浏览器本地缓存镜像兜底并修正 DesignBoardCanvas 媒体查询单位 |
+| feat | prd-api | 将 MCP 一次性配对有效期延长至 48 小时，超期未接入条目自动销毁；新增客户端防破坏保护（禁删除）、批量删除/停用接口、参数化 SKILL.md 接入与语音任务指引及跨能力音色名称解析 |
+| feat | prd-admin | 重构智能体接入台为去冗余单栏布局，支持勾选删除、一键清理未使用条目与 4 档防破坏零代码接入弹窗；重构语音创作页为单页 2–3 步工作台，统一聚合全部能力音色并支持一键直下音频 |
+| docs | map-agent | 更新 MAP 配套技能至 2.2.0（48 小时配对、统一宿主自动识别与简化语音合成指引）并同步打包官方技能目录 |
+| polish | prd-admin | 修订 MAP R-11/R-14 焦点与选中态规范，沉淀框架交互原语（`--edge-*` 令牌与 `.surface-composer` / `.surface-selectable` / `.surface-thumb-hover`），全仓重构六类外扩环与越界悬停高亮，实现全局鼠键分离并升级 `paperSkin` 全语法架构守卫 |
 
 ### 2026-12-25
 
