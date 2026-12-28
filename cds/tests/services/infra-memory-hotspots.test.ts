@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StateService } from '../../src/services/state.js';
 import { __setLatestResourceUsageForTests, countReservedContainers, forgetConfirmedStoppedContainers,
-  getInfrastructureMemory, getLatestResourceUsage, ResourceUsageSampler } from '../../src/services/resource-usage-sampler.js';
+  requestHostMemoryInventory, getInfrastructureMemory, getLatestResourceUsage, ResourceUsageSampler } from '../../src/services/resource-usage-sampler.js';
 
 const mysql = { projectId:'app', id:'mysql', scope:'project', dockerImage:'mysql:8', status:'running',
   containerName:'cds-infra-app-mysql', name:'private-display', env:{ PASSWORD:'private-env' } };
@@ -127,4 +127,64 @@ describe('所有者资源热点中的基础设施内存',()=>{
     expect(provider.getServiceStats).toHaveBeenCalledOnce();expect(provider.getServiceStats).toHaveBeenCalledWith([...names]);
     expect(getInfrastructureMemory('app')?.hostMiB).toBeNull();
   });
+});
+
+describe('本机内存盘点',()=>{
+  it('所有者按需扩大同一帧，保留未匹配量，不暴露名字或混入项目额度',async()=>{
+    const {sampler,stats,provider}=setup();
+    stats.set('unrelated',stat(750));
+    expect(requestHostMemoryInventory()).toBeNull();
+    expect(provider.getServiceStats).not.toHaveBeenCalled();
+    const snapshot=await sampler.sampleOnce();
+    expect(provider.getServiceStats).toHaveBeenCalledTimes(1);
+    expect(provider.getServiceStats.mock.calls[0][0]).toContain('unrelated');
+    expect(snapshot?.totals).toMatchObject({runningContainers:1,memUsedMB:200});
+    const report=requestHostMemoryInventory();
+    expect(report).toMatchObject({running:5,measured:5,memMiB:2153,groups:{
+      branch:{running:1,memMiB:200},infrastructure:{running:2,memMiB:802},system:{running:1,memMiB:401},
+      unmatched:{running:1,measured:1,memMiB:750},ambiguous:{running:0},
+    }});
+    expect(JSON.stringify(report)).not.toMatch(/private|unrelated|012345|mysql|mongo|web/);
+    expect(requestHostMemoryInventory(report!.sampledAt + 60001)).toBeNull();
+    forgetConfirmedStoppedContainers(['unrelated']);
+    expect(requestHostMemoryInventory()).toBeNull();
+  });
+
+  it('限制附加目标，读数缺失时不推算容器外占用',async()=>{
+    const {sampler,names,provider,stats}=setup();
+    for(let i=0;i<80;i++) names.add('worker-'+i);
+    stats.set('unrelated',stat(NaN));
+    requestHostMemoryInventory();
+    await sampler.sampleOnce();
+    expect(provider.getServiceStats.mock.calls[0][0]).toHaveLength(4+64);
+    expect(requestHostMemoryInventory()).toMatchObject({running:85,measured:4,differenceMiB:null,
+      groups:{unmatched:{running:81,measured:0}}});
+  });
+
+  it('容器登记冲突或在取数时变动，只计一次并单列归属待核实',async()=>{
+    const {sampler,provider,resources,stats}=setup([{...mysql}, {...other}],mysql.containerName);
+    provider.getServiceStats.mockImplementationOnce(async()=>{resources.pop();return stats;});
+    requestHostMemoryInventory();
+    await sampler.sampleOnce();
+    expect(requestHostMemoryInventory()?.groups.ambiguous).toMatchObject({running:2,measured:2});
+  });
+
+  it('额外目标消失时重取原分支采样并标出缺失部分',async()=>{
+    const {sampler,provider}=setup([]);
+    provider.getServiceStats.mockRejectedValueOnce(new Error('gone'));
+    requestHostMemoryInventory();
+    expect((await sampler.sampleOnce())?.totals.memUsedMB).toBe(200);
+    expect(provider.getServiceStats).toHaveBeenCalledTimes(2);
+    expect(requestHostMemoryInventory()).toMatchObject({running:2,measured:1,differenceMiB:null});
+  });
+  it('外部目标中途退出时保留原有基础设施和分支，不写入外部历史',async()=>{
+    const {sampler,provider}=setup([mysql]);
+    provider.getServiceStats.mockRejectedValueOnce(new Error('gone'));
+    requestHostMemoryInventory();
+    await sampler.sampleOnce();
+    expect(provider.getServiceStats.mock.calls[1][0].sort()).toEqual([mysql.containerName,'web'].sort());
+    expect(getInfrastructureMemory('app')?.rows[0].memMiB).toBe(400);
+    expect(requestHostMemoryInventory()).toMatchObject({running:3,measured:2,differenceMiB:null});
+  });
+
 });
