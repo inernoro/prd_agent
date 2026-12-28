@@ -18,7 +18,9 @@ public sealed class EmergencyPasswordLoginTests
     private static User Member() => new()
     {
         UserId = "member", Username = "member-account", MiduoSsoSubjectType = "mobile", MiduoSsoSubjectHash = "phone-hash",
-        MiduoSsoDisplayNameSnapshot = "member-test", PasswordHash = "fixture-password-hash"
+        MiduoSsoDisplayNameSnapshot = "member-test", PasswordHash = "fixture-password-hash",
+        EmergencyPasswordIdentity = "external", EmergencyPasswordUntil = DateTime.UtcNow.AddHours(1),
+        EmergencyPasswordGeneration = "approved"
     };
 
     [Fact]
@@ -31,6 +33,21 @@ public sealed class EmergencyPasswordLoginTests
         Assert.False(EmergencyPasswordLogin.CanOffer("admin", true, true, null, "unbound"));
         foreach (var outcome in new[] { "conflict", "bound_user_id", "index_unavailable", "disabled" })
             Assert.False(EmergencyPasswordLogin.CanOffer("admin", true, true, "id", outcome));
+    }
+
+    [Fact]
+    public void NameNeverAuthorizesAnUnapprovedOrDifferentPrincipal()
+    {
+        var account = Member();
+        Assert.True(EmergencyPasswordLogin.Approved(account, "external"));
+        Assert.False(EmergencyPasswordLogin.Approved(account, "other"));
+        account.EmergencyPasswordUntil = DateTime.UtcNow.AddSeconds(-1);
+        Assert.False(EmergencyPasswordLogin.Approved(account, "external"));
+        account.EmergencyPasswordIdentity = null;
+        account.EmergencyPasswordUntil = null;
+        account.EmergencyPasswordGeneration = null;
+        Assert.False(EmergencyPasswordLogin.Approved(account, "external"));
+        Assert.Equal(0, EmergencyPasswordLogin.Remaining(account));
     }
 
     [Fact]
@@ -87,7 +104,7 @@ public sealed class EmergencyPasswordLoginTests
             Assert.Equal(3 - i, EmergencyPasswordLogin.Remaining(user));
         }
         Assert.Null(await EmergencyPasswordLogin.ConsumeAsync(users.Object, user, "req", default));
-        Assert.False(await EmergencyPasswordLogin.UnlockAsync(users.Object, user.UserId, user.UserId, "req", default));
+        Assert.False(await EmergencyPasswordLogin.UnlockAsync(users.Object, user, "external", user.UserId, "req", default));
         user.EmergencyPasswordUses = 0;
         user.MiduoSsoUserIdHash = "other";
         Assert.False(EmergencyPasswordLogin.Eligible(user));
@@ -117,6 +134,8 @@ public sealed class EmergencyPasswordLoginTests
                 var query = filter.Render(args);
                 Assert.Contains("EmergencyPasswordGeneration", query.ToString());
                 Assert.Contains("PasswordHash", query.ToString());
+                Assert.Contains("EmergencyPasswordIdentity", query.ToString());
+                Assert.Contains("EmergencyPasswordUntil", query.ToString());
                 Assert.Contains("MiduoSsoSubjectHash", query.ToString());
                 var alternatives = query["$or"].AsBsonArray;
                 Assert.Equal(3, alternatives[1]["EmergencyPasswordUses"]["$lt"].AsInt32);
@@ -143,14 +162,14 @@ public sealed class EmergencyPasswordLoginTests
                 changes.Add((filter.Render(args), update.Render(args).AsBsonDocument));
                 return new UpdateResult.Acknowledged(1, 1, null);
             });
-        Assert.True(await EmergencyPasswordLogin.UnlockAsync(users.Object, "member", "manager", "unlock", default));
+        var member = Member();
+        member.EmergencyPasswordUses = 3;
+        Assert.True(await EmergencyPasswordLogin.UnlockAsync(users.Object, member, "external", "manager", "unlock", default));
         await EmergencyPasswordLogin.ReleaseAsync(users.Object, Member(), "login");
-        // 两个针对同一字段的非空检查使驱动将条件展开为 $and。
         var unlockFilter = changes[0].Filter;
-        var clauses = unlockFilter.Contains("$and")
-            ? unlockFilter["$and"].AsBsonArray.Select(value => value.AsBsonDocument)
-            : new[] { unlockFilter };
-        Assert.Contains(clauses, clause => clause.GetValue("EmergencyPasswordUses", -1).Equals(new BsonInt32(3)));
+        Assert.Contains(unlockFilter["$or"].AsBsonArray, clause => clause.AsBsonDocument.GetValue("EmergencyPasswordUses", -1).Equals(new BsonInt32(3)));
+        Assert.Equal("external", changes[0].Update["$set"]["EmergencyPasswordIdentity"].AsString);
+        Assert.True(changes[0].Update["$set"]["EmergencyPasswordUntil"].ToUniversalTime() > DateTime.UtcNow);
         Assert.Equal(0, changes[0].Update["$set"]["EmergencyPasswordUses"].AsInt32);
         Assert.False(string.IsNullOrWhiteSpace(changes[0].Update["$set"]["EmergencyPasswordGeneration"].AsString));
         Assert.Equal("manager", changes[0].Update["$push"]["EmergencyPasswordHistory"]["$each"][0]["ActorId"].AsString);
@@ -176,11 +195,11 @@ public sealed class EmergencyPasswordLoginTests
             var claims = await Task.WhenAll(Enumerable.Range(0, 5).Select(i =>
                 EmergencyPasswordLogin.ClaimAsync(logs, "audit", "req-" + i, default)));
             Assert.Single(claims, x => x);
-            Assert.False(await EmergencyPasswordLogin.UnlockAsync(users, "member", "manager", "early", default));
+            Assert.False(await EmergencyPasswordLogin.UnlockAsync(users, account, "external", "manager", "early", default));
             var attempts = await Task.WhenAll(Enumerable.Range(0, 10).Select(i =>
                 EmergencyPasswordLogin.ConsumeAsync(users, account, "req-" + i, default)));
             Assert.Equal(new int?[] { 0, 1, 2 }, attempts.Where(x => x.HasValue).OrderBy(x => x));
-            Assert.True(await EmergencyPasswordLogin.UnlockAsync(users, "member", "manager", "unlock", default));
+            Assert.True(await EmergencyPasswordLogin.UnlockAsync(users, await users.Find(_ => true).SingleAsync(), "external", "manager", "unlock", default));
             Assert.Null(await EmergencyPasswordLogin.ConsumeAsync(users, account, "old", default));
             var unlocked = await users.Find(_ => true).SingleAsync();
             Assert.Equal(2, await EmergencyPasswordLogin.ConsumeAsync(users, unlocked, "new", default));

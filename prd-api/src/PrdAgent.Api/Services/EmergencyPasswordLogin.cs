@@ -15,8 +15,8 @@ internal static class EmergencyPasswordLogin
     internal const string Offered = "SSO_EMERGENCY_PASSWORD_AVAILABLE";
     internal const string Expired = "SSO_EMERGENCY_PASSWORD_EXPIRED";
     internal const string Cookie = "__Host-map-emergency";
-    private const string Purpose = "MAP.Miduo.EmergencyPassword.v1";
-    internal sealed record Evidence(string AuditId, string ExternalIdHash, string UserId, string Username, string SubjectHash, string Snapshot, string? Generation, long SettingsVersion)
+    private const string Purpose = "MAP.Miduo.EmergencyPassword.v2";
+    internal sealed record Evidence(string AuditId, string ExternalIdHash, string UserId, string Username, string SubjectHash, string Generation, long SettingsVersion)
     {
         internal bool MatchesUsername(string username) => !string.IsNullOrWhiteSpace(Username) && Username == username;
     }
@@ -29,10 +29,13 @@ internal static class EmergencyPasswordLogin
     internal static bool CanOffer(string clientType, bool disabled, bool emptyMobile, string? idHash, string outcome)
         => clientType == "admin" && disabled && emptyMobile && !string.IsNullOrEmpty(idHash) && outcome == "unbound";
 
-    // 姓名只缩小应急凭据的适用范围，不能凭姓名登录、补绑或创建账户。
+    internal static bool Approved(User user, string? idHash) =>
+        !string.IsNullOrEmpty(idHash) && user.EmergencyPasswordIdentity == idHash
+        && user.EmergencyPasswordUntil > DateTime.UtcNow && !string.IsNullOrEmpty(user.EmergencyPasswordGeneration);
+
     internal static bool Eligible(User user) =>
         user.Status == UserStatus.Active && Remaining(user).HasValue && user.MiduoSsoUserIdHash == null
-        && !string.IsNullOrWhiteSpace(user.MiduoSsoDisplayNameSnapshot) && !string.IsNullOrEmpty(user.PasswordHash)
+        && !string.IsNullOrEmpty(user.PasswordHash)
         && user.Role != UserRole.ADMIN && !string.Equals(user.SystemRoleKey, "admin", StringComparison.OrdinalIgnoreCase)
         && !string.Equals(user.UserId, "root", StringComparison.OrdinalIgnoreCase);
 
@@ -50,8 +53,9 @@ internal static class EmergencyPasswordLogin
     {
         var protector = context.RequestServices.GetRequiredService<IDataProtectionProvider>()
             .CreateProtector(Purpose).ToTimeLimitedDataProtector();
+        if (!Approved(account, idHash)) throw new InvalidOperationException("Emergency authorization unavailable");
         var evidence = new Evidence(auditId, idHash, account.UserId, account.Username, account.MiduoSsoSubjectHash!,
-            account.MiduoSsoDisplayNameSnapshot!, account.EmergencyPasswordGeneration, settingsUpdatedAt?.Ticks ?? 0);
+            account.EmergencyPasswordGeneration!, settingsUpdatedAt?.Ticks ?? 0);
         context.Response.Cookies.Append(Cookie, protector.Protect(JsonSerializer.Serialize(evidence), TimeSpan.FromMinutes(5)), Options());
     }
 
@@ -90,6 +94,7 @@ internal static class EmergencyPasswordLogin
     {
         if (user.UserType != UserType.Human || user.MiduoSsoSubjectType != "mobile"
             || string.IsNullOrWhiteSpace(user.MiduoSsoSubjectHash)) return null;
+        if (!Approved(user, user.EmergencyPasswordIdentity)) return 0;
         return user.EmergencyPasswordUses is >= 0 and < Limit ? Limit - user.EmergencyPasswordUses : 0;
     }
 
@@ -97,18 +102,27 @@ internal static class EmergencyPasswordLogin
         => Builders<User>.Update.PushEach(u => u.EmergencyPasswordHistory,
             new[] { new EmergencyPasswordEvent(action, DateTime.UtcNow, actor, requestId) }, slice: -100);
 
-    internal static async Task<bool> UnlockAsync(IMongoCollection<User> users, string userId,
+    internal static async Task<bool> UnlockAsync(IMongoCollection<User> users, User account, string? idHash,
         string actor, string requestId, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(actor) || string.IsNullOrWhiteSpace(userId)
-            || string.Equals(actor, userId, StringComparison.OrdinalIgnoreCase)) return false;
+        if (string.IsNullOrWhiteSpace(actor) || string.IsNullOrEmpty(idHash) || !Eligible(account)
+            || string.Equals(actor, account.UserId, StringComparison.OrdinalIgnoreCase) || Remaining(account) != 0)
+            return false;
         var update = Record("unlock", actor, requestId)
             .Set(x => x.EmergencyPasswordUses, 0)
+            .Set(x => x.EmergencyPasswordIdentity, idHash)
+            .Set(x => x.EmergencyPasswordUntil, DateTime.UtcNow.AddHours(24))
             .Set(x => x.EmergencyPasswordGeneration, Guid.NewGuid().ToString("N"));
-        var result = await users.UpdateOneAsync(x => x.UserId == userId && x.Status == UserStatus.Active
+        var f = Builders<User>.Filter;
+        var same = f.Where(x => x.UserId == account.UserId && x.Status == UserStatus.Active
             && x.UserType == UserType.Human && x.MiduoSsoSubjectType == "mobile"
-            && x.MiduoSsoSubjectHash != null && x.MiduoSsoSubjectHash != ""
-            && x.EmergencyPasswordUses == Limit, update, cancellationToken: ct);
+            && x.MiduoSsoSubjectHash == account.MiduoSsoSubjectHash && x.MiduoSsoUserIdHash == null
+            && x.Role == account.Role && x.SystemRoleKey == account.SystemRoleKey
+            && x.EmergencyPasswordGeneration == account.EmergencyPasswordGeneration);
+        var available = f.Eq(x => x.EmergencyPasswordIdentity, null)
+            | f.Lte(x => x.EmergencyPasswordUntil, DateTime.UtcNow)
+            | f.Eq(x => x.EmergencyPasswordUses, Limit);
+        var result = await users.UpdateOneAsync(same & available, update, cancellationToken: ct);
         return result.ModifiedCount == 1;
     }
 
@@ -123,7 +137,7 @@ internal static class EmergencyPasswordLogin
             && x.UserType == UserType.Human && x.PasswordHash == verified.PasswordHash
             && x.MiduoSsoSubjectType == "mobile" && x.MiduoSsoSubjectHash == verified.MiduoSsoSubjectHash
             && x.MiduoSsoUserIdHash == null && x.Role == verified.Role && x.SystemRoleKey == verified.SystemRoleKey
-            && x.MiduoSsoDisplayNameSnapshot == verified.MiduoSsoDisplayNameSnapshot
+            && x.EmergencyPasswordIdentity == verified.EmergencyPasswordIdentity && x.EmergencyPasswordUntil > DateTime.UtcNow
             && x.EmergencyPasswordGeneration == verified.EmergencyPasswordGeneration);
         var updated = await users.FindOneAndUpdateAsync(sameAccount & available,
             Record("login", verified.UserId, requestId).Inc(x => x.EmergencyPasswordUses, 1),
