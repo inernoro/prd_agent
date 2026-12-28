@@ -37,8 +37,11 @@ export function usePulseWindow(root: RefObject<HTMLElement>, selector: '.pulse-t
       const sample = board.querySelector<HTMLElement>('.pulse-slot, button.pulse-record');
       if (!sample) return;
       const box = board.getBoundingClientRect();
-      const height = sample.getBoundingClientRect().height;
-      const stride = height + parseFloat(getComputedStyle(sample).marginBottom);
+      // Read the layout height. A moving slot's transformed bounds can vary
+      // by a fraction of a pixel and falsely invalidate every other lane.
+      const style = getComputedStyle(sample);
+      const height = parseFloat(style.height);
+      const stride = height + parseFloat(style.marginBottom);
       if (!stride) return;
       const next = panes.map(pane => {
         // Empty lanes need a destination before the first ticket arrives.

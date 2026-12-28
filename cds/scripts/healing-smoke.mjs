@@ -97,6 +97,24 @@ try {
     assert(mid.same && mid.visible && mid.focused, 'the original button must stay interactive and focused across lanes');
     assert(mid.vacated, 'the source slot stays open while the ticket lifts out');
     assert.equal(mid.count, 30, 'no cloned ticket in flight');
+    if (lane === 'done') {
+      // Firefox can report a slightly different bounding height for a translated
+      // slot. Reproduce a subpixel change without changing the row's layout.
+      const continued = await moving.evaluate(async card => {
+        const flight = card.getAnimations().find(a => a.effect.getKeyframes().some(k => k.transform));
+        flight.pause();
+        const waiting = document.querySelector('[data-lane=waiting] .pulse-cards');
+        const sample = waiting.querySelector('.pulse-slot');
+        sample.style.transform = 'scaleY(1.0001)';
+        waiting.scrollTop = waiting.clientHeight;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        sample.style.removeProperty('transform');
+        const active = waiting.scrollTop > 0 && flight.playState === 'paused' && card.classList.contains('pulse-transfer');
+        if (active) flight.play();
+        return active;
+      });
+      assert(continued, 'scrolling the waiting column must not interrupt a transfer between the other columns');
+    }
     await moving.waitFor({ state: 'detached' });
     const landed = player.locator('[data-lane=' + lane + '] ' + selector);
     assert(await landed.evaluate((card, firstButton) => card === firstButton, original));
