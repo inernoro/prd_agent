@@ -2037,7 +2037,7 @@ export function DesignWorkspacePage() {
     return { version: row.version, label: `V${row.version}${row.version === currentVersion ? ' · 最新' : ''}${implementation}` };
   }) : [];
   const activeVersionLabel = versionOptions.find(row => row.version === version?.version)?.label ?? (version ? `V${version.version}` : '');
-  const draftActions = entry && version && <div className="dw-tools dw-draft-actions">
+  const renderDraftActions = (reminder: ReactNode) => entry && version && <div className="dw-tools dw-draft-actions">
     <span className="dw-select-shell dw-version-select-shell" data-disabled={comparing || undefined}
       title={comparing ? '对比时请在画布选择左右版本' : undefined}>
       <span className="dw-select-shell-display" aria-hidden="true">
@@ -2058,6 +2058,7 @@ export function DesignWorkspacePage() {
       <summary className="ep-button ep-icon-button" aria-label="更多稿件操作" title="稿件信息和更多操作" data-action="design-info"><MoreHorizontal /></summary>
       <div className="dw-info-body dw-info-panel" role="dialog" aria-label="稿件信息和操作">
         <header className="dw-row"><strong>{entry.id}</strong><small>V{version.version} · {designDate(version.createdAt)}</small></header>
+        {reminder}
         <dl>
           <dt>稿件</dt><dd>{version.title}</dd>
           <DesignRelations key={entry.id + '/' + (entry.parentLink?.revision ?? 0)} entry={entry}
@@ -2107,13 +2108,13 @@ export function DesignWorkspacePage() {
     </details>
   </div>;
   const timeline = tab === 'log' && logView === 'timeline';
-  const draftHeader = entry && version && <header className="dw-head dw-head--draft dw-head--v18">
+  const renderDraftHeader = (reminder: ReactNode) => entry && version && <header className="dw-head dw-head--draft dw-head--v18">
     <div className="dw-draft-bar">
       <div className="dw-draft-heading">
         <h1 title={version.title}>{version.title}</h1>
         <span className="dw-status" data-state={draftState}>{statusText}</span>
       </div>
-      {draftActions}
+      {renderDraftActions(reminder)}
     </div>
     <div className="dw-draft-tabbar">
       {summaryTabLinks}
@@ -2148,7 +2149,7 @@ export function DesignWorkspacePage() {
   const isEntryReminderDismissed = Boolean(
     entry && dismissedStatusMap[entry.id] === designStatusReminderSignature(entry),
   );
-  const quickStatusStrip = (() => {
+  const quickStatus = (() => {
     if (!draftVisible || !entry || !version || isEntryReminderDismissed) return null;
     const ctl = entry.control;
     const waitingMine = Boolean(
@@ -2305,7 +2306,11 @@ export function DesignWorkspacePage() {
             type="button"
             className="ep-button ep-button--primary"
             data-testid="quick-status-jump-accept-btn"
-            onClick={() => onChange({ ...deliveryQuery, tab: 'accept', version: String(failingVersion) })}
+            onClick={event => {
+              const menu = event.currentTarget.closest<HTMLDetailsElement>('details[data-design-panel="design-info"]');
+              if (menu) menu.open = false;
+              onChange({ ...deliveryQuery, tab: 'accept', version: String(failingVersion), panel: '' });
+            }}
           >
             查看未通过验收项
           </button>,
@@ -2340,7 +2345,7 @@ export function DesignWorkspacePage() {
       return null;
     }
 
-    return (
+    const strip = (
       <section
         className="dw-quick-status-strip"
         data-tone={tone}
@@ -2369,7 +2374,11 @@ export function DesignWorkspacePage() {
         </div>
       </section>
     );
+    // 记录页已在页头和验收标签展示失败状态。只收起重复提醒，接手和评审操作仍然常驻。
+    return { strip, inMenu: timeline && tone === 'warn' };
   })();
+  const draftHeader = renderDraftHeader(quickStatus?.inMenu ? quickStatus.strip : null);
+  const quickStatusStrip = quickStatus?.inMenu ? null : quickStatus?.strip;
   const messages = <>
     {issue && <div className="dw-message ep-error" role="alert">{issue}</div>}
     {notice && <p className="dw-message" role="status">{notice}</p>}

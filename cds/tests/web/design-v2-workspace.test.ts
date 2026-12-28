@@ -914,6 +914,31 @@ describe('V17 交付工作区', () => {
     });
   }, 30_000);
 
+  it('记录页的旧验收提醒只在稿件操作中出现，保留跳转和消除入口', async () => {
+    const draft: DesignEntry = { ...unbound, frozen: 1, runs: [{
+      id: 'RUN-previous', version: 1, target: 'installed', commit: 'b'.repeat(40), createdAt: at, verdict: 'failed',
+      previewUrl: 'https://preview.fixture.invalid', issues: {},
+      cells: [{ itemId: 'A-01', slot: 'desktop-light', status: 'failed', actual: '待检查' }],
+    }] };
+    await withDesignBrowser(() => ({ ...workspace, designs: [draft] }), async (page, commands) => {
+      for (const width of [375, 1280]) {
+        await page.setViewportSize({ width, height: 812 });
+        await page.goto(browserDesignUrl({ design: draft.id, tab: 'log' }));
+        const strip = page.getByTestId('design-quick-status-strip');
+        await strip.waitFor({ state: 'attached' });
+        expect(await strip.count()).toBe(1);
+        expect(await strip.isVisible()).toBe(false);
+        expect(await page.locator('.dw-tablinks').innerText()).toContain('1 项未过');
+        await page.locator('summary[data-action="design-info"]').click();
+        expect(await strip.getByTestId('dismiss-status-reminder-btn').isVisible()).toBe(true);
+        await strip.getByTestId('quick-status-jump-accept-btn').click();
+        await page.waitForURL(url => url.searchParams.get('tab') === 'accept' && url.searchParams.get('version') === '1');
+        expect(await page.locator('details[data-design-panel="design-info"][open]').count()).toBe(0);
+      }
+      expect(commands).toHaveLength(0);
+    });
+  }, 30_000);
+
   it('主稿和专项稿可以在手机与桌面往返，不把当前版本或控制权传给对方', async () => {
     const parent: DesignEntry = { ...unbound, relations: { children: [{
       designId: 'DSN-51DE0000', title: '独立专项', latestVersion: 5, targetVersion: 4,
