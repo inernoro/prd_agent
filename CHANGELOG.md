@@ -3,15 +3,16 @@
 > 版本说明由发布工具生成。普通变更按 Git 和 PR 查询，历史表格保留供追溯。
 > [关键决策与证据](doc/guide.platform.decision-practice.md)
 
-<!-- changelog-base: ed16c0720b9db5322bc0e5490f7541f11b0ba4b0 -->
+<!-- changelog-base: b29e5d7178ff3e407113a2b99edc5610aa8d37ea -->
 
 ## [未发布]
 
-<!-- changelog-archive: 0d4c07aa8d378696d5fc316ea5b901b2a1db6767434337dd78ef473b45b7abe6 -->
+<!-- changelog-archive: 95b27b95c29c3a1ba28a3844ed9b0ad8a4547a2abb676409318f43a6ee706276 -->
 ### 2026-12-28
 
 | 类型 | 模块 | 描述 |
 |------|------|------|
+| feat | cds | 运维的主控进程图增加缓冲区内存和周期备份外发数，便于对照内存、网络和部署排队时间。旧时间段缺测留空。 |
 | test | cds | 在离线浮窗冒烟中校验同源测速请求，按实际记录、空态和分页验收审查列表 |
 | fix | cds | 设计工作区使用统一下拉箭头和稿纸浮层定位，修复手机窄屏菜单越界 |
 | fix | cds | 预览巡检不再把自己的请求记为用户访问，避免反复给闲置分支续期。保留故障报警和真实访问唤醒 |
