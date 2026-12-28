@@ -20,17 +20,39 @@ export const laneX = (ratio: number): number => Math.log(Math.min(HIGH, Math.max
 
 /** 点挨着点往上下错开，互不重叠。 */
 export function laneLayout(ratios: readonly number[], width: number, size = 11): { dots: { x: number; y: number }[]; height: number } {
-  const pad = size, dots: { x: number; y: number }[] = Array.from({ length: ratios.length }, () => ({ x: 0, y: 0 }));
-  const placed: { x: number; y: number }[] = [];
-  for (const n of ratios.map((_, i) => i).sort((a, b) => ratios[a] - ratios[b])) {
-    const x = Math.min(Math.max(pad, width - pad), Math.max(pad, laneX(ratios[n]) * width));
-    const near = placed.filter(p => x - p.x < size);
-    let y = 0;
-    for (let k = 0; k < 200; k++) {
-      y = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (size / 2);
-      if (near.every(p => (p.x - x) ** 2 + (p.y - y) ** 2 >= size * size)) break;
+  const dots = new Array<{ x: number; y: number }>(ratios.length);
+  const order = ratios.map((_, i) => i).sort((a, b) => ratios[a] - ratios[b]);
+  // 沿用中心、上下一半行交错试排。按横坐标推进两个窗口，旧点先退出相邻
+  // 半行的禁区，后退出同行禁区。计数归零的行可复用，无须每次扫描此前所有点。
+  const blocked = new Map<number, number>();
+  const slots: number[] = [];
+  const row = (index: number) => index % 2 ? (index + 1) / 2 : 0 - index / 2;
+  const rank = (slot: number) => slot > 0 ? 2 * slot - 1 : -2 * slot;
+  let same = 0, adjacent = 0, free = 0, radius = 0;
+  const block = (slot: number) => blocked.set(slot, (blocked.get(slot) ?? 0) + 1);
+  const release = (slot: number) => {
+    const left = blocked.get(slot)! - 1;
+    if (left) { blocked.set(slot, left); return; }
+    blocked.delete(slot);
+    free = Math.min(free, rank(slot));
+  };
+  const diagonal = Math.sqrt(0.75) * size;
+  for (const n of order) {
+    const x = Math.min(Math.max(size, width - size), Math.max(size, laneX(ratios[n]) * width));
+    while (adjacent < slots.length && x - dots[order[adjacent]].x >= diagonal) {
+      const slot = slots[adjacent++];
+      release(slot - 1);
+      release(slot + 1);
     }
-    placed.push(dots[n] = { x, y });
+    while (same < slots.length && x - dots[order[same]].x >= size) release(slots[same++]);
+    while (blocked.has(row(free))) free++;
+    const slot = row(free), y = slot * size / 2;
+    slots.push(slot);
+    block(slot - 1);
+    block(slot);
+    block(slot + 1);
+    dots[n] = { x, y };
+    radius = Math.max(radius, Math.abs(y));
   }
-  return { dots, height: Math.max(48, 2 * Math.max(0, ...dots.map(d => Math.abs(d.y))) + size + 16) };
+  return { dots, height: Math.max(48, 2 * radius + size + 16) };
 }
