@@ -11,7 +11,7 @@ import {
 import type { EmergenceDrive, EmergenceLens, EmergenceLensKind, EmergenceNoteKind, EmergenceRef, EmergenceRun, EmergenceTreeSummary, EmergenceWork, EmergenceWorkKind, StartEmergenceRunInput, UpdateEmergenceNodeInput } from '@/services/contracts/emergence';
 import { toast } from '@/lib/toast';
 import { registerLogoutReset } from '@/stores/authStore';
-import { draftKey, forgetTreeDrafts, markSubmission, readDraft, reconcileSubmissions, writeDraft } from './drafts';
+import { confirmFollowUp, draftKey, forgetTreeDrafts, markSubmission, readDraft, reconcileSubmissions, writeDraft } from './drafts';
 import type { LensDraft } from './lens';
 import { gathered, ORIGIN, refKey, toSession, type Session } from './model';
 
@@ -231,9 +231,7 @@ const workbench = create<Workbench>((set, get, api) => {
       if (result.success && !sent.edited && (input.kind === 'launch' || input.kind === 'discuss')) {
         const key = draftKey(treeId);
         if (preserveDraft) {
-          // 追问受理后才解除同文原稿的待确认标记。失败时仍要核对之前超时的手动发送。
-          const draft = readDraft(key);
-          if (draft && draft.text.trim() === input.prompt) writeDraft(key, draft);
+          confirmFollowUp(key, input);
         } else {
           writeDraft(key, { text: '' });
           if (get().session.id === treeId) set({ draft: '' });

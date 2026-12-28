@@ -40,6 +40,14 @@ export function readDraft(key?: string) {
   return readStored(key)?.draft;
 }
 
+// 追问和手动提问共用讨论消息。同文的「开始涌现」仍需原请求编号核对和重试。
+export function confirmFollowUp(key: string | undefined, input: StartEmergenceRunInput) {
+  const entry = readStored(key);
+  if (input.kind === 'discuss' && entry?.action === input.kind && entry.draft.text.trim() === input.prompt) {
+    writeDraft(key, entry.draft);
+  }
+}
+
 export function writeDraft(key: string | undefined, draft: Draft) {
   if (!key) return;
   try {

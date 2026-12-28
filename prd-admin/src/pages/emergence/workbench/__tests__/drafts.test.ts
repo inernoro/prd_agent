@@ -149,6 +149,31 @@ it('追问只提交所点的内容，成功或断线再打开也不清掉输入�
   expect(api.start).toHaveBeenCalledTimes(2);
 });
 
+it('再涌现超时后点同文追问，重开重试仍沿用原涌现编号', async () => {
+  const text = '扫码至少要留多少个连接？';
+  api.get.mockResolvedValue({ success: true, data: {
+    tree: { id: 't' }, canEdit: true, materials: [], works: [], messages: [],
+    nodes: [{ id: 'seed', nodeType: 'seed' }, {
+      id: 'card', parentId: 'seed', parentIds: ['seed'], title: '方向', nodeType: 'capability', runId: 'old',
+      description: '', bridgeAssumptions: [], missingCapabilities: [],
+    }],
+  } });
+  api.start.mockResolvedValueOnce({ success: false, error: { code: 'TIMEOUT' } })
+    .mockResolvedValueOnce(accepted).mockResolvedValueOnce(rejected);
+  await current().open('t', { discussion: true });
+  current().patch({ draft: text });
+  await current().launch();
+  await current().ask(text, 'followUp');
+  await current().open('t', { discussion: true });
+  expect(current().draft).toBe(text);
+  await current().launch();
+  expect(api.start.mock.calls.map(call => call[1].kind)).toEqual(['launch', 'discuss', 'launch']);
+  const [launch, followUp, retry] = api.start.mock.calls.map(call => call[2]);
+  expect(launch).toBeTruthy();
+  expect(followUp).not.toBe(launch);
+  expect(retry).toBe(launch);
+});
+
 it('手动发送超时后，点同文追问的回执不能清掉原稿', async () => {
   const text = '扫码至少要留多少个连接？', draft = '  ' + text + '\n';
   await current().open('t');
