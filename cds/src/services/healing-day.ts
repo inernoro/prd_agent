@@ -13,6 +13,7 @@ import type { StateService } from './state.js';
 
 type Observation = { id: string; signal: HealingSignal; successAt?: number };
 type Outcome = { lastSuccessAt?: number; verifiedAt?: number; failedAt?: number; runId?: string };
+export type HealingLogStatus = 'disabled' | 'failed' | 'available';
 export interface DaySnapshot {
   coverage: HealingCoverage;
   observations: Observation[];
@@ -95,7 +96,8 @@ export function relatedDeployments(state: Pick<StateService, 'getState'>, task: 
 /** One bounded projection per control plane. No writes, shell or agent callbacks.
  * Events after attachment have a single owner: the live collector. */
 export function healingDayReader(state: Pick<StateService, 'getState'>, tasks: Pick<PlatformTaskRegistry, 'list'>,
-  log?: Pick<ServerEventLogSink, 'findRecent'> | null, attachedAt = Date.now(), deploymentLimit = Infinity) {
+  log?: Pick<ServerEventLogSink, 'findRecent'> | null, attachedAt = Date.now(), deploymentLimit = Infinity,
+  logStatus?: () => HealingLogStatus) {
   // The source ledgers rotate by count, often in less than a day. Pin only
   // pre-attachment projections, never raw logs or a second copy of live traffic.
   let baseline: Observation[] | undefined;
@@ -140,7 +142,9 @@ export function healingDayReader(state: Pick<StateService, 'getState'>, tasks: P
       tasks: tasks.list().map(({ name, status, lastFinishedAt }) => ({
         name, status, finishedAt: timestamp(lastFinishedAt) || undefined,
       })),
-      incidents: 'available',
+      // An uninitialized primary and an audit wrapper without a primary both
+      // return []. Only cache an empty archive after a successful startup.
+      incidents: logStatus?.() ?? (log?.findRecent ? 'available' : 'disabled'),
     };
     const counts = new Map<string, number>();
     for (const run of Object.values(data.deploymentRuns ?? {})) {
@@ -189,8 +193,7 @@ export function healingDayReader(state: Pick<StateService, 'getState'>, tasks: P
     const observations = retained.slice();
     if (cutoff < attachedAt) {
       if (fullAtStartup) coverage.deploymentLimit = deploymentLimit;
-      if (!log?.findRecent) coverage.incidents = 'disabled';
-      else {
+      if (coverage.incidents === 'available') {
         await loadArchive(cutoff);
         if (!archived) coverage.incidents = 'failed';
         else {

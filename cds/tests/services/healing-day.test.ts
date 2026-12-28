@@ -378,6 +378,40 @@ describe('24 小时只读归集', () => {
     expect(dayReport(issues, day).verified).toHaveLength(0);
   });
 
+  it('启动未就绪时不缓存空查询，恢复后再读取，真实空库只查一次', async () => {
+    vi.useFakeTimers();
+    let clock = now;
+    let ready = false;
+    const service = open(() => clock);
+    const findRecent = vi.fn(async () => []);
+    service.start(healingDayReader(state([deployment(1)]), tasks, { findRecent }, now, 50,
+      () => ready ? 'available' : 'failed'));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(service.health()).toMatchObject({ degraded: true, lastDegradedAt: now });
+    expect((await service.live()).coverage?.incidents).toBe('failed');
+    expect((await service.live()).issues).toHaveLength(1);
+    expect(findRecent).not.toHaveBeenCalled();
+
+    ready = true;
+    clock += 30_000;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(service.health()).toMatchObject({ degraded: false, lastDegradedAt: now });
+    expect((await service.live()).coverage?.incidents).toBe('available');
+    clock += 30_000;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(findRecent).toHaveBeenCalledTimes(1);
+  });
+
+  it('日志库启用状态取自主库，即使审计代理能返回空列表或启动已满一天', async () => {
+    const findRecent = vi.fn(async () => []);
+    for (const status of ['disabled', 'failed'] as const) {
+      const read = healingDayReader(state([deployment(1)]), tasks, { findRecent }, now, 50, () => status);
+      expect((await read(now)).coverage.incidents).toBe(status);
+      expect((await read(now + 25 * hour)).coverage.incidents).toBe(status);
+    }
+    expect(findRecent).not.toHaveBeenCalled();
+  });
+
   it('无需打开页面，历史读取失败会进入常设探针，恢复后保留故障时间', async () => {
     vi.useFakeTimers();
     let clock = now;

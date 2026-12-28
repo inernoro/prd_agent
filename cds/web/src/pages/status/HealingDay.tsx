@@ -96,7 +96,7 @@ export function HealingDay({ data, rows, day, filtered, offline, onPick }: Props
           <p>持续接收接口、页面、部署、计划任务和平台任务异常。巡检发现需关注事项时单独提示，执行失败才会进入诊断队列。</p>
           {coverage.incidents === 'disabled' && <p>未接入旧接口日志，仅展示采集器留存的接口异常。</p>}
           {coverage.incidents === 'limited' && <p>旧接口日志存在合并或截断，只统计有发生时间的异常记录。</p>}
-          {coverage.incidents === 'failed' && <p>接口历史读取失败，将自动重试。其他来源仍可查看。</p>}
+          {coverage.incidents === 'failed' && <p>接口历史读取失败，系统会持续检查日志库状态。其他来源仍可查看。</p>}
           <PlatformChecks tasks={coverage.tasks} />
         </section>}
         <section>

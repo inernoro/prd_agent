@@ -5873,6 +5873,7 @@ const serverDeps: ServerDeps = {
   speedStore: activeHttpLogStore?.speedStore,
   agentActivityStore,
   serverEventLogStore: activeServerEventLogStore,
+  healingLogStatus: () => !localServerEventLogStore ? 'disabled' : localServerEventLogReady ? 'available' : 'failed',
   branchOperationCoordinator,
   offhostAudit: activeServerEventLogStore instanceof OffHostAuditLogSink ? activeServerEventLogStore : null,
 };

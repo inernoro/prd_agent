@@ -58,7 +58,8 @@ describe('自愈中心访问边界', () => {
       });
   }
 
-  function server(preview = false, withPast = false) {
+  function server(preview = false, withPast = false,
+    log: Pick<ServerDeps, 'serverEventLogStore' | 'healingLogStatus'> = {}) {
     vi.stubEnv('CDS_AUTH_MODE', preview ? 'disabled' : 'basic');
     vi.stubEnv('CDS_PREVIEW_INSTANCE', preview ? '1' : '0');
     vi.stubEnv('CDS_SSO_ENABLED', '0');
@@ -79,6 +80,7 @@ describe('自愈中心访问边界', () => {
     }
     const shell = new MockShellExecutor();
     const app = createServer({
+      ...log,
       stateService: state, shell, healing: service, registerResourceShutdown: close => cleanup.push(close),
       registerHealingHealth: read => { health = read; },
       worktreeService: new WorktreeService(shell, root), containerService: {} as ServerDeps['containerService'],
@@ -98,6 +100,9 @@ describe('自愈中心访问边界', () => {
     expect(health).toBeTypeOf('function');
     const entry = await readFile(new URL('../../src/index.ts', import.meta.url), 'utf8');
     expect(entry).toContain('healingHealth = { read, config: uptimeConfig }');
+    expect(entry).toMatch(/await localServerEventLogStore\.init\(\);\s*localServerEventLogReady = true;/);
+    const wiring = entry.slice(entry.indexOf('const serverDeps: ServerDeps ='), entry.indexOf('const app = createServer(serverDeps)'));
+    expect(wiring).toMatch(/healingLogStatus:\s*\(\) => !localServerEventLogStore \? 'disabled' : localServerEventLogReady \? 'available' : 'failed'/);
     expect(entry).toMatch(/const selfCheckDeps: SelfCheckDeps = \{\s*healingHealth,/);
     clock = Date.now();
     const now = () => clock!;
@@ -160,6 +165,20 @@ describe('自愈中心访问边界', () => {
     expect(alerts.mock.calls.map(([type]) => type)).toEqual(['uptime.target.down', 'uptime.target.recovered', 'uptime.target.down']);
     await poll(4);
     expect((await buildSelfCheck(deps)).checks[id]).toMatchObject({ status: 'pass', observedValue: 0 });
+  });
+
+  it.each(['failed', 'disabled', 'available'] as const)('日志库启动状态 %s 经主服务同时传到看板与无访问自检', async status => {
+    const findRecent = vi.fn(async () => []);
+    await server(false, true, {
+      serverEventLogStore: { record() {}, findRecent },
+      healingLogStatus: () => status,
+    });
+    await vi.waitFor(() => expect(health?.().degraded).toBe(status === 'failed'));
+    const live = await service.live();
+    expect(live.coverage?.incidents).toBe(status);
+    expect(live.issues).toHaveLength(1);
+    expect(live.collector.degraded).toBe(status === 'failed');
+    expect(findRecent).toHaveBeenCalledTimes(status === 'available' ? 1 : 0);
   });
 
   it('实际 CDS 服务只允许所有者查看，自愈接口自身失败不会反复入队', async () => {

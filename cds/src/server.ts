@@ -14,7 +14,7 @@ import { HealingService } from './services/healing.js';
 import { createHealingPreview } from './services/healing-preview.js';
 import { LocalHealingStore, MongoHealingStore } from './services/healing-store.js';
 import { healingSources } from './services/healing-sources.js';
-import { healingDayReader, relatedDeployments } from './services/healing-day.js';
+import { healingDayReader, relatedDeployments, type HealingLogStatus } from './services/healing-day.js';
 import { platformTasks } from './services/platform-tasks.js';
 import { canInspectHealing, createHealingRouter } from './routes/healing.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog, registryCredentialLogPath } from './services/hosted-site-preview-log-policy.js';
@@ -711,6 +711,7 @@ export interface ServerDeps {
   /** Optional persistent diagnostics logger for container/docker/system events. */
   serverEventLogStore?: ServerEventLogSink | null;
   healing?: HealingService;
+  healingLogStatus?: () => HealingLogStatus;
   registerHealingHealth?: (read: HealingService['health']) => void;
   /** Serializes/fences branch container lifecycle writes. */
   branchOperationCoordinator?: BranchOperationCoordinator;
@@ -2710,7 +2711,7 @@ export function createServer(deps: ServerDeps): express.Express {
     deps.registerHealingHealth?.(() => healing.health());
     const unsubscribe = platformTasks.onFailure(observations.platform);
     healing.start(healingDayReader(deps.stateService, platformTasks, deps.serverEventLogStore,
-      Date.now(), MAX_DEPLOYMENT_RUNS_PER_PROJECT));
+      Date.now(), MAX_DEPLOYMENT_RUNS_PER_PROJECT, deps.healingLogStatus));
     deps.registerResourceShutdown?.(async () => { unsubscribe(); await healing.close(); });
   }
   const acceptanceTaskService = new AcceptanceTaskService(deps.stateService);
