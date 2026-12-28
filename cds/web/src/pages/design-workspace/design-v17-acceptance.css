@@ -394,7 +394,7 @@
   left: 0;
   border: 0;
   transform-origin: top left;
-  background: #ffffff;
+  background: var(--dw-pane);
 }
 .dw-fid-proto-iframe {
   display: block;

@@ -233,7 +233,7 @@ export function EngineeringPlanningPage() {
   const tabs: PlanningView[] = debtLevel ? ['debts', 'map', 'evolution'] : ['timeline', 'plan'];
   const header = <TopBar left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '工程规划' }, { label: '决策主线' },
     ...(debtLevel ? [{ label: '债务分支' }] : []), { label: viewLabels[view] }]} />}
-    right={data && <span className="ep-top-date">今天 {monthDay(data.today)}</span>} />;
+    right={data && (view !== 'timeline' || Boolean(utility)) ? <span className="ep-top-date">今天 {monthDay(data.today)}</span> : undefined} />;
   const initialLoading = (projects.loading && !projects.data) || (allowed && board.loading && !data);
   if (initialLoading) return <AppShell active="engineering-planning" topbar={header} wide>
     <Workspace fluid className="ep-workspace"><EngineeringPlanningSkeleton view={view} /></Workspace>
@@ -267,7 +267,7 @@ export function EngineeringPlanningPage() {
   const levels = data && <nav className="ep-level-tabs" aria-label="工程规划层级">
     <button type="button" aria-current={!debtLevel} onClick={() => selectView('timeline')}>决策主线 <small>{data.decisions.filter(row => row.status === 'accepted').length} 生效</small></button>
     {!demo && <button type="button" aria-current={debtLevel} aria-label={`债务分支 未还 ${unpaidCount ?? 0} 笔`}
-      onClick={() => selectView('debts')}>债务分支 <small aria-hidden>{unpaidCount ?? 0} 未还</small></button>}
+      onClick={() => selectView('debts')}>债务分支 <small aria-hidden>{(unpaidCount ?? 0).toLocaleString()} 未还</small></button>}
   </nav>;
   function focusCause(key: string) {
     if (key === 'proposals') return selectView('plan');

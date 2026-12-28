@@ -68,8 +68,8 @@ export function selectInventoryProjects(
 }
 
 /** Loading and ready states share the same typography, spacing and responsive rows. */
-export function ProjectInventoryLayout({ count, actions, filters, tools, canManageProjects }: {
-  count: ReactNode;
+export function ProjectInventoryLayout({ actions, filters, tools, canManageProjects }: {
+  count?: ReactNode;
   actions: ReactNode;
   filters: ReactNode;
   tools: ReactNode;
@@ -77,8 +77,8 @@ export function ProjectInventoryLayout({ count, actions, filters, tools, canMana
 }): JSX.Element {
   return <>
     <header className="cds-project-inventory-heading">
-      <div>
-        <div className="cds-project-inventory-title"><h1>项目</h1><span>{count}</span></div>
+      <div className="cds-project-inventory-heading-main">
+        <div className="cds-project-inventory-title"><h1>项目</h1></div>
         <p>管理项目、分支环境与部署。</p>
       </div>
       {canManageProjects ? <div className="cds-project-inventory-actions">{actions}</div> : null}
