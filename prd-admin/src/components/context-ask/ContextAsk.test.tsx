@@ -131,7 +131,7 @@ it('替换提示自动收起后仍可从改写记录撤回，冲突保留重试�
     expect(onShowSource).toHaveBeenCalledTimes(1);
     const trigger = button('一键撤回');
     expect(trigger.closest('.rewrite-corner')).toBeTruthy();
-    act(() => vi.advanceTimersByTime(7900));
+    act(() => vi.advanceTimersByTime(11900));
     act(() => { trigger.dispatchEvent(new MouseEvent('pointermove', { bubbles: true })); });
     act(() => vi.advanceTimersByTime(2000));
     expect(button('一键撤回')).toBe(trigger);

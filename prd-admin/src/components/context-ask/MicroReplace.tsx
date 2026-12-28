@@ -109,9 +109,9 @@ function EditNotice({ saved, reveal, undo, next, close, busy, frozen, error }: {
       if (interacting.current === saved || result.current?.querySelector(':focus-visible')) timer = window.setTimeout(expire, 1000);
       else dismiss.current();
     };
-    let timer = window.setTimeout(expire, 8000);
+    let timer = window.setTimeout(expire, next ? 12000 : 8000);
     return () => window.clearTimeout(timer);
-  }, [saved, expanded, busy, error]);
+  }, [saved, next, expanded, busy, error]);
   const { undone } = saved;
   const paragraph = saved.changes.filter(s => s.type !== (undone ? 'add' : 'del'));
   const detail = useRef<HTMLDivElement>(null);

@@ -147,7 +147,7 @@ body:has(.rewrite-surface) .reader-ask-room { padding-inline-end:0; }
 .rewrite-log > div { padding:7px 0; overflow-wrap:anywhere; line-height:1.85; }
 .rewrite-log small { display:block; }
 .rewrite-corner .micro-result { margin:0; padding:8px 10px; }
-.rewrite-corner .micro-summary { flex-basis:auto; }
+.rewrite-corner .micro-summary { flex-basis:0; }
 @media(max-width:767px) {
   .rewrite-surface:not([data-picking]) { width:100%; border-radius:var(--radius-panel) var(--radius-panel) 0 0; }
   .rewrite-surface .micro-review { max-height:min(28dvh,calc(var(--rewrite-height) - 194px)); }
