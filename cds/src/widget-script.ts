@@ -512,13 +512,17 @@ ${dialogSource}
   // EventSource hides the HTTP status on error. Back off until a fresh branch
   // read succeeds. An explicit denial also supersedes an earlier opaque error.
   var branchStreamRetryDelay=3000;
-  function deferBranchStream(denied){
+  var resumeBranchReadOnRetry=false;
+  function deferBranchStream(reason){
     var limit=60000;
     if(branchEventSource)branchEventSource.close();
     branchEventSource=null;
     liveDeliverySnapshot=null;
+    // A denied GET closes an otherwise healthy stream by choice. A real
+    // interruption still requires a fresh snapshot, even if the GET also fails.
+    resumeBranchReadOnRetry=reason==='read-denied'&&!branchStreamInterrupted;
     branchStreamInterrupted=true;
-    if(denied){
+    if(reason!=='disconnected'){
       initialBranchPending=false;
       branchConnectionState='forbidden';
       branchStreamRetryDelay=limit;
@@ -538,14 +542,18 @@ ${dialogSource}
     if(branchStreamRetryTimer){clearTimeout(branchStreamRetryTimer);branchStreamRetryTimer=null;}
     if(branchEventSource)branchEventSource.close();
     var source;
-    try{source=new EventSource(API+'/branches/stream?branch='+encodeURIComponent(BRANCH_ID));}catch(e){deferBranchStream(false);return;}
+    try{source=new EventSource(API+'/branches/stream?branch='+encodeURIComponent(BRANCH_ID));}catch(e){deferBranchStream('disconnected');return;}
     branchEventSource=source;
+    if(resumeBranchReadOnRetry){
+      resumeBranchReadOnRetry=false;
+      branchStreamInterrupted=false;
+    }
     var snapshotAllowed=true;
     source.addEventListener('cds.transport',function(msg){
       if(branchEventSource!==source)return;
       try{
         var transport=JSON.parse(msg.data);
-        if(transport.state==='forbidden'){deferBranchStream(true);return;}
+        if(transport.state==='forbidden'){deferBranchStream('stream-denied');return;}
         snapshotAllowed=transport.state==='connected';
         if(!snapshotAllowed){
           branchStreamInterrupted=true;
@@ -648,7 +656,7 @@ ${dialogSource}
 
     source.onerror=function(){
       if(branchEventSource!==source)return;
-      deferBranchStream(false);
+      deferBranchStream('disconnected');
     };
   }
 
@@ -2077,7 +2085,7 @@ ${previewSetupScript}
     }).catch(function(error){
       if(refreshSequence!==branchInfoFetchSequence)return;
       initialBranchPending=false;
-      if(error?.denied){deferBranchStream(true);return;}
+      if(error?.denied){deferBranchStream('read-denied');return;}
       branchConnectionState='unavailable';
       render();
       if(!branchStreamInterrupted&&!branchInfoFetchTimer)queueBranchInfoRefresh(12000);

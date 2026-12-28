@@ -65,11 +65,13 @@ export interface LiteraryLane {
   stages: { stage: JourneyStep; ok: number; fail: number; unknown: number }[];
   events: LiteraryEvent[];
   last: null | {
-    id: string; opened: number; closed: number | null; taken: boolean; confirmedAt?: number | null;
+    id: string; opened: number; closed: number | null; taken: boolean; takenAt?: number | null;
+    firstConfirmedAt?: number | null; confirmedAt?: number | null;
     deliveries: Delivery[];
   };
 }
 export interface LiteraryView {
+  activity?: LiteraryActivity;
   issue?: 'access' | 'endpoint' | 'loss';
   feed: 'ok' | 'off' | 'missing' | 'partial' | 'invalid' | 'timeout' | 'stale';
   at: number;
@@ -78,3 +80,27 @@ export interface LiteraryView {
 }
 export const perceptionActions = ['verify', 'business', 'monitor', 'investigated', 'incomplete'] as const;
 export type PerceptionAction = typeof perceptionActions[number];
+
+/** Optional detail for the full-screen view. Task numbers are local ledger ordinals. */
+export interface ActivityTask {
+  task: number;
+  signal: LiteraryLane['signal'];
+  complete: boolean;
+  incident?: string;
+  gapAt?: number;
+  samples: [number, JourneyStep, LiteraryEvent['outcome'], LiteraryEvent['reason']][];
+}
+export const readerIssues = ['access', 'loss', 'missing', 'timeout', 'endpoint', 'invalid'] as const;
+export interface ReaderRecovery {
+  opened: number;
+  issue: typeof readerIssues[number];
+  last: number;
+  attempts: number;
+  retry: number | null;
+  first: number | null;
+  closed: number | null;
+}
+export interface LiteraryActivity {
+  tasks: ActivityTask[];
+  runs: ReaderRecovery[];
+}

@@ -46,6 +46,52 @@ describe('感知接手与任务范围', () => {
     expect((await perceptionProjection(null, [{...target,overviewIncluded:false}])).perception?.literary).toBeUndefined();
     expect((await perceptionProjection(null, [target],dir,now+50000)).perception?.literary?.feed).toBe('stale');
   });
+  it('明细须显式请求，过滤额外字段，未授权项目没有明细', async () => {
+    const doc = fixture();
+    const activity = {
+      tasks: [{ task: 1, signal: 'literary.creation', complete: false, samples: [[now, 'request', 'ok', 'ok']], raw: 'private-body' }],
+      runs: [{ issue: 'timeout', opened: now - 50, last: now, retry: now - 30, attempts: 2, first: now - 20, closed: now, key: 'private-feed' }],
+    };
+    write({ ...doc, literary: { ...doc.literary, activity } });
+    expect((await perceptionProjection(null, [target])).perception?.literary?.activity).toBeUndefined();
+    const visible = await perceptionProjection('prd-agent', [target], dir, now, true);
+    expect(visible.perception?.literary?.activity?.tasks[0].samples).toEqual([[now, 'request', 'ok', 'ok']]);
+    expect(visible.perception?.literary?.activity?.runs[0].closed).toBe(now);
+    expect(JSON.stringify(visible)).not.toContain('private-');
+    expect((await perceptionProjection('elsewhere', [target], dir, now, true)).perception?.literary).toBeUndefined();
+    const linked = { ...activity.tasks[0], incident: id, samples: [[now, 'stream', 'fail', 'interrupted']] };
+    write({ ...doc, literary: { ...doc.literary, activity: { ...activity, tasks: [linked] } } });
+    expect((await perceptionProjection(null, [target], dir, now, true)).perception?.literary?.activity?.tasks[0].incident).toBe(id);
+    const invalid = [
+      { ...activity, tasks: [{ ...activity.tasks[0], complete: true }] },
+      { ...activity, tasks: [{ ...activity.tasks[0], incident: id }] }, // an unrelated success is not a trigger
+      { ...activity, tasks: [{ ...activity.tasks[0], samples: [[now,'stream','fail','interrupted']], incident: 'f00df00df00d' }] },
+      { ...activity, tasks: [{ ...activity.tasks[0], gapAt: now }] },
+      { ...activity, tasks: [{ ...activity.tasks[0], samples: [[now, 'request', 'ok', 'secret']] }] },
+      { ...activity, tasks: [activity.tasks[0], activity.tasks[0]] },
+      { ...activity, runs: [{ ...activity.runs[0], first: null }] },
+      { ...activity, runs: [{ ...activity.runs[0], first: now }] },
+      { ...activity, runs: [{ ...activity.runs[0], issue: 'unknown' }] },
+    ];
+    for (const bad of invalid) {
+      write({ ...doc, literary: { ...doc.literary, activity: bad } });
+      const prior = await perceptionProjection(null, [target], dir, now, true);
+      expect(prior.perception?.literary?.activity).toBeUndefined();
+      expect(prior.perception?.cases).toHaveLength(1);
+      expect(prior.perceptionIssue).toContain('明细');
+    }
+  });
+  it('接手与复测是独立证据，无回执不能投影接手时间', async () => {
+    const doc = fixture();
+    const last = doc.literary.lanes[0].last!;
+    Object.assign(last, { opened: now - 100, taken: true, takenAt: now - 80, firstConfirmedAt: now - 60, confirmedAt: now - 20, closed: now });
+    write(doc);
+    const read = async () => (await perceptionProjection(null, [target], dir, now)).perception?.literary?.lanes[0].last;
+    expect(await read()).toMatchObject({ taken: true, takenAt: now - 80, firstConfirmedAt: now - 60, confirmedAt: now - 20 });
+    last.taken = false;
+    write(doc);
+    expect(await read()).toBeUndefined();
+  });
   it('仅在采集异常时投影已知原因，不转发身份、端点或错误原文', async () => {
     const doc = fixture();
     for (const [feed, issue, expected] of [

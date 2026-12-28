@@ -8,6 +8,7 @@ import { planMonitorLayout, categoryMonitorLayout, MONITOR_LEVELS, type MonitorD
 import { measurementView } from '@/lib/monitorMeasurement';
 import { PerceptionPanel } from './PerceptionPanel';
 import { LiteraryPerception } from './LiteraryPerception';
+import { HealingEntry } from './healing/Entry';
 import { ServiceDetail } from './MonitorServiceDetail';
 import { effectiveNotifications, useWorkspaceNotifications, type NotificationSnapshot } from './useMonitorNotifications';
 import './monitor-workspace.css';
@@ -357,7 +358,9 @@ export function MonitorWorkspace({ targets, readFailed = false, notificationTarg
     return <div className="stk" style={{ gridColumn: `span ${part.span}`, gridTemplateColumns: `repeat(${count},minmax(0,1fr))` }}>{columns.map((slots, i) => <div className="stack-column" key={i}>{slots.map(slot => <div className="stack-slot" key={model.categories[slot.i].id} style={{ height: slot.height }}>{renderCategory(model.categories[slot.i], part, band.level.key, true)}</div>)}</div>)}</div>;
   };
   return <div className="monitor-workspace" ref={root}>
-    {!entry && current.kind === 'g' && targets.some(t => t.environment === 'production' && t.projectId === 'prd-agent' && t.overviewIncluded) && <LiteraryPerception source={summary.perception} />}
+    {!entry && current.kind === 'g' && targets.some(t => t.environment === 'production' && t.projectId === 'prd-agent' && t.overviewIncluded) && <div className="mh-entry">
+      <LiteraryPerception source={summary.perception} /><HealingEntry source={summary.perception} reduced={reduced} />
+    </div>}
     {!entry && current.kind === 'g' && <PerceptionPanel summary={summary} targets={targets} now={now} onOpen={id => {
       const target = model.services.find(s => s.id === id);
       if (target) openService(target);

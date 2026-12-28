@@ -1,6 +1,6 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { projectLiterary } from './literary-projection.js';
+import { projectActivity, projectLiterary } from './literary-projection.js';
 import { join } from 'node:path';
 import { perceptionStates, type PerceptionCase, type PerceptionView } from '../shared/perception.js';
 
@@ -58,7 +58,7 @@ function projectCase(row: PerceptionCase, now: number): PerceptionCase {
 
 /** 只读本机挂载。无挂载时行为不变，读不到或已过期时不把旧预告当成当前判断。 */
 export async function perceptionProjection(
-  scope: string | null, targets: readonly Target[], dir = process.env.CDS_PERCEPTION_VIEW_DIR, now = Date.now(),
+  scope: string | null, targets: readonly Target[], dir = process.env.CDS_PERCEPTION_VIEW_DIR, now = Date.now(), includeActivity = false,
 ): Promise<Projection> {
   if (!dir) return {};
   try {
@@ -95,6 +95,13 @@ export async function perceptionProjection(
         perception.literary = projectLiterary(doc.literary, now);
       } catch {
         return { perception, perceptionIssue: '文学创作摘要校验失败，请检查感知进程版本。其他事件仍可查看。' };
+      }
+      if (includeActivity && doc.literary.activity !== undefined) {
+        try {
+          perception.literary.activity = projectActivity(doc.literary.activity, perception.literary, now);
+        } catch {
+          return { perception, perceptionIssue: '任务明细校验失败，请核对感知进程版本。原有事件仍可查看。' };
+        }
       }
     }
     return { perception };

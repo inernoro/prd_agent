@@ -8,6 +8,7 @@ import re
 import stat
 import time
 
+from . import healing
 from .analysis import MINUTE, item
 from .sources import MAP, clock
 
@@ -20,6 +21,9 @@ CREATE INDEX IF NOT EXISTS literary_recent ON literary_events(at);
 CREATE TABLE IF NOT EXISTS literary_decisions (
  lane TEXT NOT NULL, task TEXT NOT NULL, step TEXT NOT NULL, at INTEGER NOT NULL,
  PRIMARY KEY(lane,task,step));
+CREATE TABLE IF NOT EXISTS literary_triggers (
+ incident TEXT PRIMARY KEY REFERENCES cases(id) ON DELETE CASCADE,
+ event INTEGER NOT NULL REFERENCES literary_events(seq) ON DELETE CASCADE);
 """
 
 LANES = {"literary.creation": ("business", "creation"), "literary.draft": ("business", "draft"),
@@ -211,6 +215,11 @@ def _observe(db, lane, tasks, feed, now, transition):
                                dict(label="关联任务", value=str(count))]
         report.update(lane=LANES[lane][0], flow=LANES[lane][1])
         transition(db, report, now)
+        if bad and not active:
+            # Record the exact event opening the case. Concurrent tasks can share a millisecond.
+            db.execute("""INSERT OR IGNORE INTO literary_triggers(incident,event)
+                          SELECT id,? FROM cases WHERE project=? AND signal=? AND closed IS NULL AND seen=?""",
+                       (row["seq"], MAP, lane, at))
 
 
 def steps_started(steps):
@@ -256,7 +265,7 @@ def project(db, now, record, transition=None):
         by_lane[r["lane"]][r["task"]][r["stage"]] = dict(r)
     if sum(len(task) for tasks in by_lane.values() for task in tasks.values()) >= MAX_ROWS:
         status = "partial"
-    lanes = []
+    lanes, activity = [], []
     for lane, tasks in by_lane.items():
         origin, flow = LANES[lane]
         if transition:
@@ -267,23 +276,36 @@ def project(db, now, record, transition=None):
         events, waiting = [], []
         stages = STAGES if flow == "creation" else ("request", "save", "verify", "readback")
         totals = {s: dict(stage=s, ok=0, fail=0, unknown=0) for s in stages}
+        last = db.execute("""SELECT c.id,c.opened,c.closed,c.owner,c.seen,c.good,t.event,
+                          (SELECT MIN(e.at) FROM events e WHERE e.id=c.id AND e.kind='taken') AS taken_at
+                          FROM cases c
+                          LEFT JOIN literary_triggers t ON c.id=t.incident WHERE c.project=? AND c.signal=?
+                          ORDER BY c.rowid DESC LIMIT 1""", (MAP, lane)).fetchone()
         for steps in tasks.values():
             task = min(e["seq"] for e in steps.values())
+            # Keep each task intact. Preserve the local ordinal used in the existing detail view.
+            activity.append(dict(task=task, signal=lane, complete=_complete(steps, flow == "draft"),
+                                 samples=[[r["at"], r["stage"], r["outcome"], r["reason"]] for r in steps.values()]))
+            if last and last["event"] and any(e["seq"] == last["event"] for e in steps.values()):
+                activity[-1]["incident"] = last["id"]
             if _missing(steps, now):
                 waiting.append((steps["save"]["at"], task))
+                activity[-1]["gapAt"] = steps["save"]["at"] + VERIFY_MS
             for row in steps.values():
                 events.append(dict(task=task, **{k: row[k] for k in ("at", "stage", "outcome", "reason")}))
                 totals[row["stage"]][row["outcome"]] += 1
         events = _visible_events(events, min(waiting)[1] if waiting else None)
-        last = db.execute("""SELECT id,opened,closed,owner,seen FROM cases WHERE project=? AND signal=?
-                          ORDER BY rowid DESC LIMIT 1""", (MAP,lane)).fetchone()
         lanes.append(dict(signal=lane, origin=origin, flow=flow, stages=list(totals.values()),
                           tasks=len(tasks), events=events,
                           complete=sum(_complete(s,flow == "draft") for s in tasks.values()),
                           pending=len(waiting),
                           last=dict(id=last["id"], opened=last["opened"], closed=last["closed"],
-                                    taken=bool(last["owner"]), confirmedAt=last["seen"] if last["closed"] else None) if last else None))
+                                    taken=bool(last["owner"]), takenAt=last["taken_at"], firstConfirmedAt=last["good"] or None,
+                                    confirmedAt=last["seen"] if last["closed"] else None) if last else None))
     result = dict(feed=status, at=record["at"] if record else 0, windowMs=WINDOW, lanes=lanes)
+    if record:
+        result["activity"] = dict(tasks=sorted(activity, key=lambda t: t["task"])[-1000:],
+                                  runs=healing.recent(db, now, WINDOW))
     if record and ((status == "invalid" and record.get("issue") in ("access", "endpoint"))
                    or (status == "partial" and record.get("issue") == "loss")):
         result["issue"] = record["issue"]

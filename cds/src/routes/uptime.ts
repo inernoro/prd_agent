@@ -277,7 +277,7 @@ export function createUptimeRouter(deps: {
     }
     res.set('Cache-Control', 'no-store');
     const targets = annotateTargets(deps.monitor.getSummary(1));
-    const view = await perceptionProjection(scope, targets);
+    const view = await perceptionProjection(scope, targets, undefined, Date.now(), req.query.activity === '1');
     if (view.perception && await perceptionOperator(req)) view.perception.canRespond = true;
     res.json(view);
   });

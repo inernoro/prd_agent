@@ -181,6 +181,28 @@ it('浏览器没有给出断流原因时逐次退避，只有当前分支补读�
   expect(Source.instances).toHaveLength(9);
 });
 
+it.each([401, 403])('只有读取返回 %s 时，旧请求不能报恢复，新连接上的授权重读可以恢复', async status => {
+  const { state } = client();
+  const authorized = state.fetch;
+  state.fetch = async () => ({ ok: false, status });
+  state.fetchBranchInfo();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(Source.instances[0].closed).toBe(true);
+  expect(state.branchConnectionState).toBe('forbidden');
+  state.fetch = authorized;
+  state.fetchBranchInfo();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.branchConnectionState).toBe('forbidden');
+  state.initBranchStream();
+  state.fetchBranchInfo();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.branchConnectionState).toBe('connected');
+  expect(state.commitSha).toBe('a'.repeat(40));
+  Source.instances[0].onerror?.();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(Source.instances).toHaveLength(2);
+});
+
 it.each([401, 403])('首读返回 %s 会延长已排队的断流重试，人工重新读取可提前恢复，旧计时器不再触发', async status => {
   const { state } = client();
   const authorized = state.fetch;

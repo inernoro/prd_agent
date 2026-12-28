@@ -6,7 +6,7 @@ import type { PerceptionAction, PerceptionCase, PerceptionView } from '../../../
 type Reading = { perception?: PerceptionView; perceptionIssue?: string };
 
 /** Only an open detail view polls. Discard superseded responses, including a read started before a receipt. */
-export function usePerception(open: boolean, initial?: PerceptionView) {
+export function usePerception(open: boolean, initial?: PerceptionView, activity = false) {
   const [data, set] = useState<Reading>();
   const [cycle, setCycle] = useState(0);
   const reload = useCallback(() => setCycle(n => n + 1), []);
@@ -21,7 +21,7 @@ export function usePerception(open: boolean, initial?: PerceptionView) {
       const limit = AbortSignal.timeout(5500);
       const signal = AbortSignal.any([controller.signal, limit]);
       try {
-        const result = await apiRequest<Reading>('/api/uptime/perception', { signal, retryTransient: false });
+        const result = await apiRequest<Reading>(activity ? '/api/uptime/perception?activity=1' : '/api/uptime/perception', { signal, retryTransient: false });
         if (!controller.signal.aborted) set(result.perception ? result : {
           perceptionIssue: result.perceptionIssue || '未读取到可见的感知结果。请核对挂载与订阅。',
         });
@@ -32,7 +32,7 @@ export function usePerception(open: boolean, initial?: PerceptionView) {
     }
     void read();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [open, cycle]);
+  }, [open, cycle, activity]);
   const view = data ? data.perception : initial;
   return { view, reload, issue: data?.perceptionIssue };
 }

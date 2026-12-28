@@ -14,7 +14,7 @@ import sqlite3
 import sys
 import time
 
-from . import acceptance, changes, control, duty, literary, literary_api, receipts
+from . import acceptance, changes, control, duty, healing, literary, literary_api, receipts
 from .analysis import DIRECT_PERIOD, LEVELS, stamp
 from .ledger import TTL, history, open_db, refresh_delivery, report, review, take
 from .sources import CDS, MAP, WEBHOOK, clock, collect, identifier
@@ -144,6 +144,7 @@ def readings(projects, options, once=False, receipt_key=None):
     if folder or remote:
         periods["literary"] = 1
     literary_version, next_scan = None, 0
+    recheck = healing.LocalRecheck()
     due = dict.fromkeys(periods, 0)
     last_dispatch = 0
     active, deadlines = set(), {}
@@ -200,9 +201,12 @@ def readings(projects, options, once=False, receipt_key=None):
         active.remove(name)
         if not once:
             delay = periods[name]
-            if name == "literary" and remote:
+            if name == "literary":
                 outcome = record["outcome"] if name in deadlines and finished < deadlines[name][1] else "timeout"
-                delay = remote.next_delay(outcome, options.timeout)
+                if remote:
+                    delay = remote.next_delay(outcome, options.timeout)
+                elif folder:
+                    next_scan = finished + recheck.delay(outcome)
             due[name] = finished + delay
         if name not in deadlines:
             continue

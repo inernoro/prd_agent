@@ -10,7 +10,7 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
-from . import changes, duty, literary, literary_api, receipts
+from . import changes, duty, healing, literary, literary_api, receipts
 from .analysis import DIRECT, HOUR, MINUTE, analyze, signal_key
 from .sources import INSPECTION, MAP
 
@@ -89,7 +89,12 @@ def publish(path, report):
     data["version"] = 1
     with tempfile.NamedTemporaryFile(dir=view, delete=False, mode="w", encoding="utf-8") as f:
         try:
-            f.write(encode(data))
+            body = encode(data)
+            # CDS enforces a 1 MiB read limit. Never trade incident visibility for a dense grid.
+            if len(body.encode()) > 1024 * 1024 and "activity" in data.get("literary", {}):
+                data["literary"] = {k: v for k, v in data["literary"].items() if k != "activity"}
+                body = encode(data)
+            f.write(body)
             f.flush()
             os.fsync(f.fileno())
             os.replace(f.name, view / "perception.json")
@@ -101,7 +106,7 @@ def open_db(path, projects):
     db = sqlite3.connect(private_directory(path) / "state.sqlite3", timeout=10)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
-    db.executescript(SCHEMA + receipts.SCHEMA + literary.SCHEMA + literary_api.SCHEMA + duty.SCHEMA + changes.SCHEMA)
+    db.executescript(SCHEMA + receipts.SCHEMA + healing.SCHEMA + literary.SCHEMA + literary_api.SCHEMA + duty.SCHEMA + changes.SCHEMA)
     with db:
         db.execute("BEGIN IMMEDIATE")
         scope = ",".join(sorted(projects))
@@ -181,6 +186,7 @@ def save(db, record):
         if not literary_api.advance(db, record):
             return
         literary.ingest(db, record)
+        healing.observe(db, record)
         record = {k: v for k, v in record.items() if k not in ("events", "cursor", "before")}
     db.execute("INSERT INTO samples VALUES (?,?,?)", (source, begin, encode(record)))
     db.execute("""DELETE FROM samples WHERE source=? AND started IN
@@ -275,6 +281,7 @@ def _receipt(db, case, owner, now, work=None, result=None, digest=None, expected
                     for lane in view.get("literary", {}).get("lanes", []):
                         if (lane.get("last") or {}).get("id") == case:
                             lane["last"]["taken"] = True
+                            lane["last"]["takenAt"] = card["trail"].get("takenAt")
                     publish(path, view)
                     break
 
