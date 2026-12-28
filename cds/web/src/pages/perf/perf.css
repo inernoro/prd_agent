@@ -180,6 +180,18 @@ button.sp-lane-name:hover b { color: hsl(var(--primary)); }
 .sp-d-now s, .sp-d-now > span { font-size: 1.5rem; color: hsl(var(--muted-foreground)); }
 .sp-d-now label { display: inline-flex; align-items: baseline; gap: 0.5rem; margin-left: auto; font-size: 0.875rem; color: hsl(var(--muted-foreground)); }
 .sp-d-now select { min-height: 2rem; border: 0; border-radius: 0.5rem; padding: 0 0.5rem; background: hsl(var(--surface-sunken)); color: hsl(var(--foreground)); font-size: 0.875rem; }
+.sp-d-now em { font-size: 1rem; font-style: normal; font-weight: 600; color: hsl(var(--bad)); }
+.sp-gauge { position: relative; padding-top: 1.75rem; }
+.sp-gauge > div { position: relative; height: 1rem; border-radius: 0.5rem; background: hsl(var(--foreground) / 0.07); }
+.sp-gauge i, .sp-gauge b { position: absolute; top: 0; bottom: 0; animation: sp-grow 520ms cubic-bezier(.22,.8,.24,1) both; transform-origin: left; }
+.sp-gauge i { left: 0; border-radius: 0.5rem; background: hsl(var(--ok)); }
+.sp-gauge i:has(+ b) { border-radius: 0.5rem 0 0 0.5rem; background: hsl(var(--foreground) / 0.18); }
+.sp-gauge b { right: 0; border-radius: 0 0.5rem 0.5rem 0; background: linear-gradient(90deg, hsl(var(--bad) / 0.6), hsl(var(--bad))); }
+.sp-gauge u { position: absolute; top: -0.375rem; bottom: -0.375rem; width: 2px; margin-left: -1px; border-radius: 1px; background: hsl(var(--foreground) / 0.75); }
+.sp-gauge-std { position: absolute; top: 0; transform: translateX(-50%); font-size: 0.875rem; font-weight: 600; line-height: 1.25rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sp-gauge-std[data-edge='end'] { transform: translateX(-100%); }
+.sp-gauge-std[data-edge='start'] { transform: none; }
+.sp-gauge > small { display: block; margin-top: 0.75rem; font-size: 0.875rem; }
 .sp-dialog h3 { margin: 0 0 0.75rem; font-size: 0.875rem; font-weight: 650; }
 .sp-why ol { display: flex; flex-direction: column; gap: 0.875rem; margin: 0; padding: 0; list-style: none; }
 .sp-why li { display: flex; flex-direction: column; gap: 0.125rem; }
@@ -243,4 +255,4 @@ button.sp-lane-name:hover b { color: hsl(var(--primary)); }
   .sp-d-foot { flex-direction: column; align-items: stretch; text-align: center; }
   .sp-d-foot button { min-height: 2.75rem; }
 }
-@media (prefers-reduced-motion: reduce) { .sp-page * { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .sp-page *, .sp-dialog * { transition: none !important; animation: none !important; } }

@@ -143,8 +143,8 @@ function Fold({ title, n, start, children }: { title: string; n: number; start: 
 
 interface RowsProps { items: SpeedItem[]; names?: Map<string, string>; onOpen: (i: SpeedItem) => void }
 
-function Name({ item, names }: { item: SpeedItem; names?: Map<string, string> }) {
-  const n = nameOf(item.key), [head, tail] = splitPath(n.path), note = [n.tag, names?.get(item.projectId)].filter(Boolean).join(' · ');
+function Name({ item, names, std }: { item: SpeedItem; names?: Map<string, string>; std?: boolean }) {
+  const n = nameOf(item.key), [head, tail] = splitPath(n.path), note = [n.tag, names?.get(item.projectId), std && `标准 ${fmtMs(item.std)}`].filter(Boolean).join(' · ');
   return <span className="sp-name"><code title={n.path}><span>{head}</span><b>{tail}</b></code>{note && <small>{note}</small>}</span>;
 }
 const says = (i: SpeedItem) => { const n = nameOf(i.key); return `${n.tag} ${n.path}，现在 ${fmtMs(i.now.p75)}，标准 ${fmtMs(i.std)}`; };
@@ -156,7 +156,7 @@ function SlowRows({ items, names, onOpen }: RowsProps) {
     <li className="sp-slow-line" aria-hidden><span /><span /><i><b>{same ? `标准 ${fmtMs(items[0].std)}` : '标准线'}</b>{ticks.map(t => <em key={t.name} style={{ left: `${t.at}%` }}>{t.name}</em>)}</i></li>
     {items.map((i, k) => <li key={i.projectId + i.key}><button type="button" onClick={() => onOpen(i)} aria-label={says(i)}>
       <span className="sp-rank">{k + 1}</span>
-      <Name item={i} names={names} />
+      <Name item={i} names={names} std={!same} />
       <span className="sp-over"><i style={{ width: `${width(i.now.p75 / i.std)}%` }} /></span>
       <span className="sp-time"><b>{fmtMs(i.now.p75)}</b><small>{overText(i.now.p75 / i.std)}</small></span>
     </button></li>)}
