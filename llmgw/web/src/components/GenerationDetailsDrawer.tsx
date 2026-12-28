@@ -445,10 +445,15 @@ export function GenerationDetailsDrawer({
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
-      if (e.key === 'Escape') onClose();
-      if (e.key === 'ArrowLeft' && onPrevious) onPrevious();
-      if (e.key === 'ArrowRight' && onNext) onNext();
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
+        if (e.key === 'ArrowLeft' && onPrevious) onPrevious();
+        if (e.key === 'ArrowRight' && onNext) onNext();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

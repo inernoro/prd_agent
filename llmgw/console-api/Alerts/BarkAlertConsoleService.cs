@@ -557,7 +557,7 @@ public sealed class BarkAlertConsoleService
         {
             var doc = await Settings.Find(Builders<BsonDocument>.Filter.Eq("_id", tenantId)).FirstOrDefaultAsync(ct);
             if (doc is null || doc.AsNullableBool("Enabled") != true)
-                return new BarkDrillPushOutcome(false, true, null, "尚未开启手机提醒（Bark），去「服务网关设置」打开并绑定手机即可接收异常提醒。");
+                return new BarkDrillPushOutcome(false, true, null, "尚未开启手机提醒（Bark），去「提醒与控制台」打开并绑定手机即可接收异常提醒。");
 
             var devices = ReadDeviceDocs(doc).Where(d => d.Enabled).ToList();
             if (devices.Count == 0)

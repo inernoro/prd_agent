@@ -107,8 +107,25 @@
   min-width: 520px;
 }
 
+.pg-table-gov .a3-st {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.pg-table-gov .a3-st > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pg-table-price {
   min-width: 560px;
+}
+
+.pg-table-price td > div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pg-table-bleed {

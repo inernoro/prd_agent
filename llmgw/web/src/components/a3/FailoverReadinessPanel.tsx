@@ -190,7 +190,7 @@ export function FailoverReadinessPanel({ embedded = false }: { embedded?: boolea
                           <strong style={{ fontWeight: 600 }}>{item.displayName}</strong>
                         </td>
                         <td className="a3-num a3-t2">{item.calls7d > 0 ? `${fmtCalls(item.calls7d)} 次` : '暂无调用'}</td>
-                        <td>
+                        <td title={item.statusText}>
                           <span className="a3-st">
                             <Dot tone={tone} />
                             <span className={tone === 'ok' ? 'a3-t2' : tone === 'warn' ? 'a3-warn' : 'a3-err'}>
