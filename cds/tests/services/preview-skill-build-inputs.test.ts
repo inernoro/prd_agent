@@ -317,4 +317,12 @@ it('builds both CDS runtime images with the same Docker Official Image independe
     expect(input.match(/^ARG CDS_NODE_BASE=(.+)$/m)?.[1]).toBe('public.ecr.aws/docker/library/node:20-slim');
     expect(input.match(/^FROM (.+)$/m)?.[1]).toBe('${CDS_NODE_BASE}');
   }
+  const steps = workflow.jobs['build-and-push'].steps;
+  const resolver = steps.find(step => step.id === 'node-base');
+  expect(resolver?.run).toContain('mirror.gcr.io/library/node:20-slim');
+  expect(resolver?.run).toContain('public.ecr.aws/docker/library/node:20-slim');
+  for (const file of ['./cds/Dockerfile.design-cover', './cds/Dockerfile.preview']) {
+    const build = steps.find(step => step.with?.file === file);
+    expect(build?.with?.['build-args']).toContain('CDS_NODE_BASE=${{ steps.node-base.outputs.image }}');
+  }
 });

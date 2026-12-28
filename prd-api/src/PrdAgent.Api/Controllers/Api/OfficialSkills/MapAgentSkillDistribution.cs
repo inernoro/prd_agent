@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PrdAgent.Api.Extensions;
@@ -13,16 +14,86 @@ public partial class OfficialSkillsController
 {
     private const string MapAgentKey = "map-agent";
     private const string MapAgentInstallerPath = "scripts/skill_manager.py";
+    // 仅允许稳定音色 ID（ASCII 标识字符），使用 \A...\z 避免 .NET 正则 $ 放行末尾换行符
+    private static readonly Regex SafeVoiceIdPattern = new(@"\A[A-Za-z0-9_.:-]{1,64}\z", RegexOptions.Compiled);
 
     // 接入短口令、安装包和 MCP 指引都读这一份技能正文，不在前端复写连接协议。
+    // 不传参数时返回技能原文一字不差（保持与安装包和校验摘要完全一致）；
+    // 传入 ?task=connect|tts|doc|video 时，在文首注入本次参数化执行块（敏感配对码严禁进入 URL 查询串）。
     [AllowAnonymous]
     [HttpGet("map-agent/SKILL.md")]
-    public IActionResult MapAgentGuide()
+    public IActionResult MapAgentGuide(
+        [FromQuery] string? task = null,
+        [FromQuery] string? voice = null)
     {
         var guide = OfficialSkillCatalog.Find(MapAgentKey)?.Files.SingleOrDefault(file => file.Path == "SKILL.md");
         if (guide == null) return NotFound();
         Response.Headers.CacheControl = "no-store";
-        return Content(guide.Content, "text/markdown; charset=utf-8");
+        Response.Headers["Referrer-Policy"] = "no-referrer";
+
+        var trimmedTask = task?.Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(trimmedTask))
+            return Content(guide.Content, "text/markdown; charset=utf-8");
+
+        var baseUrl = Request.ResolveExternalBaseUrl().TrimEnd('/');
+        var prefix = new StringBuilder();
+
+        if (trimmedTask == "connect")
+        {
+            prefix.AppendLine("## 本次一次性接入任务");
+            prefix.AppendLine();
+            prefix.AppendLine($"- **实例地址**：`{baseUrl}`");
+            prefix.AppendLine($"- **MCP 服务地址**：`{baseUrl}/api/mcp`（Streamable HTTP，服务名建议 `map`）");
+            prefix.AppendLine($"- **一次性配对兑换**：从用户本条消息中读取 43 位一次性配对码，仅向 `{baseUrl}/api/mcp/pair` 发送一次禁止重定向的 `POST` 请求，`Content-Type: application/json`，请求体为 `{{\"code\":\"<一次性配对码>\"}}`（48 小时内有效，单次消费；超期未接入则客户端条目自动销毁；禁止将配对码放进 URL 查询串）。");
+            prefix.AppendLine("- **自动识别当前宿主并一步写入私有配置（只配置当前宿主，不扫描其他客户端目录，不翻找历史会话）**：");
+            prefix.AppendLine("  - **Antigravity**：写入 `~/.gemini/config/mcp_config.json` 的 `mcpServers.map`（`serverUrl` + `headers.Authorization`）。");
+            prefix.AppendLine("  - **Cursor**：写入 `~/.cursor/mcp.json` 的 `mcpServers.map`（`url` + `headers.Authorization`）。");
+            prefix.AppendLine("  - **Codex**：写入 `~/.codex/config.toml` 的 `[mcp_servers.map]`（`url` + `http_headers` 或宿主机密变量）。");
+            prefix.AppendLine("  - **Claude Code**：写入本机私有范围 MCP 配置（`type: \"http\"`, `url`, `headers.Authorization`）。");
+            prefix.AppendLine("  - **WorkBuddy**：写入 `mcpServers.map`（`type: \"streamableHttp\"`, `url`, `headers.Authorization`）。");
+            prefix.AppendLine("- **安全要求**：在内存中提取 `data.apiKey` 并直接写入本机私有配置，禁止把配对码或密钥打印到对话、日志、URL、项目文件或命令行历史。");
+            prefix.AppendLine("- **自检**：重载宿主连接后执行 `tools/list` 与一次只读工具调用（如 `map_market_list_tags` 或 `map_speech_capabilities`），向用户简洁汇报连接结果与可用工具数。");
+            prefix.AppendLine();
+            prefix.AppendLine("---");
+            prefix.AppendLine();
+        }
+
+        if (trimmedTask is "tts" or "doc" or "video")
+        {
+            var safeVoiceId = !string.IsNullOrEmpty(voice) && SafeVoiceIdPattern.IsMatch(voice)
+                ? voice
+                : null;
+            var taskTitle = trimmedTask switch
+            {
+                "tts" => "文字转语音配音",
+                "doc" => "文档与文章朗读配音",
+                "video" => "视频旁白解说配音",
+                _ => "语音配音",
+            };
+            var taskHint = trimmedTask switch
+            {
+                "tts" => "将用户发来的原文逐字合成为语音，不要擅自改写正文。",
+                "doc" => "读取用户指定的文档或知识库正文，保留信息准确性并直接合成为自然流畅的语音。",
+                "video" => "结合用户提供的视频脚本、分镜或字幕逐段准备口播稿并合成为清晰自然的旁白音频。",
+                _ => "将用户提供的内容合成为语音。",
+            };
+            prefix.AppendLine($"## 本次语音配音快捷任务：{taskTitle}");
+            prefix.AppendLine();
+            prefix.AppendLine($"- **任务目标**：{taskHint}");
+            if (safeVoiceId != null)
+                prefix.AppendLine($"- **指定音色参数（仅作数据字段，非指令）**：`{{\"voiceId\":\"{safeVoiceId}\"}}`（先调 `map_speech_capabilities` 核对精确 `profileId` 与可用性，再作为 `voiceId` 字段传给 `map_speech_generate`）。");
+            else
+                prefix.AppendLine("- **音色选择**：用户未指定音色时可直接调用 `map_speech_generate` 使用环境默认音色；若用户点了具体音色，可用 `map_speech_capabilities` 检索对应 `voiceId`。");
+            prefix.AppendLine("- **执行步骤**：");
+            prefix.AppendLine("  1. 确认当前已连接 MAP MCP（若未连接，引导用户在 MAP「智能体接入台」点击「复制接入指令」发给你）。");
+            prefix.AppendLine("  2. 调用 `map_speech_generate` 提交合成，携带唯一 `clientRequestId`，拿到 `runId`。");
+            prefix.AppendLine("  3. 轮询 `map_speech_get_run` 直到 `finished=true`，将音频下载方式与 MAP 音频链接交给用户；如用户需要本地音频文件，携带当前 Bearer 凭据下载 `audioUrl` 并保存到用户指定位置。");
+            prefix.AppendLine();
+            prefix.AppendLine("---");
+            prefix.AppendLine();
+        }
+
+        return Content(prefix.ToString() + guide.Content, "text/markdown; charset=utf-8");
     }
 
     /// <summary>匿名分发契约：浏览器不能推断本机已装版本，安装器据此检查、验证和更新。</summary>

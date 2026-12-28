@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Diagnostics;
 using System.Reflection;
 using Microsoft.AspNetCore.Mvc;
@@ -14,6 +15,7 @@ using PrdAgent.Core.Diagnostics;
 using PrdAgent.Core.Attributes;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
+using PrdAgent.Infrastructure.Security;
 
 namespace PrdAgent.Api.Controllers;
 
@@ -30,6 +32,7 @@ public class MiduoPlanetSsoController : ControllerBase
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<MiduoPlanetSsoController> _logger;
     private readonly IMiduoPlanetSsoAuditWriter _auditWriter;
+    private readonly AdminNotificationEventService _notifications;
 
     public MiduoPlanetSsoController(
         IUserService userService,
@@ -40,7 +43,8 @@ public class MiduoPlanetSsoController : ControllerBase
         IConfiguration cfg,
         IHttpClientFactory httpClientFactory,
         ILogger<MiduoPlanetSsoController> logger,
-        IMiduoPlanetSsoAuditWriter auditWriter)
+        IMiduoPlanetSsoAuditWriter auditWriter,
+        AdminNotificationEventService notifications)
     {
         _userService = userService;
         _jwtService = jwtService;
@@ -51,6 +55,7 @@ public class MiduoPlanetSsoController : ControllerBase
         _httpClientFactory = httpClientFactory;
         _logger = logger;
         _auditWriter = auditWriter;
+        _notifications = notifications;
     }
 
     [HttpGet("options")]
@@ -111,6 +116,7 @@ public class MiduoPlanetSsoController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "clientType 必须是 admin 或 desktop"));
         }
 
+        if (clientType == "admin") EmergencyPasswordLogin.Clear(HttpContext);
         var validation = await ValidateLoginTokenAsync(options, token, clientType, ct);
         if (validation.ErrorCode != null)
         {
@@ -127,54 +133,60 @@ public class MiduoPlanetSsoController : ControllerBase
         }
         var profile = validation.Profile!;
 
-        var subjectHash = HashSsoSubject(options.AppCode, options.SubjectType, profile.SubjectValue);
-        var users = await _db.Users
-            .Find(u => u.MiduoSsoSubjectType == options.SubjectType && u.MiduoSsoSubjectHash == subjectHash)
-            .Limit(2)
-            .ToListAsync(ct);
-
-        if (users.Count == 0)
+        MiduoBindingDecision decision;
+        try
         {
-            var created = await CreateSsoUserAsync(options, profile, subjectHash);
-            users = await _db.Users
-                .Find(u => u.MiduoSsoSubjectType == options.SubjectType && u.MiduoSsoSubjectHash == subjectHash)
-                .Limit(2)
-                .ToListAsync(ct);
-            if (users.Count == 0 && created != null)
+            var subjectHash = profile.UseBoundId ? null : HashSsoSubject(options.AppCode, options.SubjectType, profile.SubjectValue);
+            decision = await MiduoPlanetIdentity.ResolveAsync(_db.Users, options.SubjectType, subjectHash, profile.IdHash,
+                idHash => CreateSsoUserAsync(options, profile, subjectHash!, idHash), ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("SSO identity lookup failed. auditId={AuditId} errorType={ErrorType}", profile.Audit.Id, ex.GetType().Name);
+            decision = new("lookup_failed", Error: "SSO_BINDING_UNAVAILABLE", Alert: "星球账号绑定校验未完成，已拒绝登录。请检查账号存储服务。");
+        }
+        if (!await RecordDecisionAsync(profile.Audit, decision))
+        {
+            Response.Headers["X-SSO-Audit-Status"] = "unavailable";
+            return StatusCode(503, ApiResponse<object>.Fail("SSO_AUDIT_UNAVAILABLE", "无法记录登录结果，请稍后重试。"));
+        }
+        Response.Headers["X-SSO-Audit-Status"] = "complete";
+        if (EmergencyPasswordLogin.CanOffer(clientType, options.PasswordLoginDisabled, profile.UseBoundId,
+            profile.IdHash, decision.Outcome))
+        {
+            // 只认其他管理员核实的本站限时授权，不按姓名、昵称或手机号猜测账号。
+            var candidates = await _db.Users.Find(x => x.EmergencyPasswordIdentity == profile.IdHash && x.EmergencyPasswordUntil > DateTime.UtcNow)
+                .Limit(2).ToListAsync(ct);
+            if (candidates.Count == 1 && EmergencyPasswordLogin.Approved(candidates[0], profile.IdHash)
+                && await EmergencyPasswordLogin.CanUseAsync(HttpContext, candidates[0], ct))
             {
-                users = new List<User> { created };
+                if (EmergencyPasswordLogin.Remaining(candidates[0]) == 0)
+                    return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Exhausted, "3 次应急登录已用完，请联系管理员解锁。"));
+                EmergencyPasswordLogin.Offer(HttpContext, profile.Audit.Id, profile.IdHash!, candidates[0], options.SettingsUpdatedAt);
+                return Unauthorized(ApiResponse<object>.Fail(EmergencyPasswordLogin.Offered,
+                    "米多星球未返回手机号，可临时使用 MAP 用户名和密码登录。"));
             }
         }
-        if (users.Count == 0)
+        if (decision.Error is { } error)
         {
-            _logger.LogError("Miduo Planet SSO auto-create failed after re-read. subjectType={SubjectType}", options.SubjectType);
-            return StatusCode(StatusCodes.Status409Conflict,
-                ApiResponse<object>.Fail("SSO_AUTO_CREATE_FAILED", "米多星球账号自动创建失败，请稍后重试"));
+            var (status, message) = error switch
+            {
+                ErrorCodes.ACCOUNT_DISABLED => (403, "账号已被禁用"),
+                ErrorCodes.INVALID_CREDENTIALS => (401, "机器人账号不能登录"),
+                "SSO_PROFILE_INCOMPLETE" => (401, "米多星球未返回手机号，且尚无可用绑定。请联系管理员补全手机号后重新登录。"),
+                "SSO_AUTO_CREATE_FAILED" => (409, "米多星球账号自动创建失败，请稍后重试"),
+                "SSO_BINDING_UNAVAILABLE" => (503, "账号绑定校验暂时不可用，请稍后重试。"),
+                _ => (401, "米多星球账号绑定不一致，请联系管理员核对。")
+            };
+            return StatusCode(status, ApiResponse<object>.Fail(error, message));
         }
-        if (users.Count > 1)
-        {
-            _logger.LogError("Miduo Planet SSO binding duplicated. subjectType={SubjectType}", options.SubjectType);
-            return Unauthorized(ApiResponse<object>.Fail("SSO_BINDING_DUPLICATED", "米多星球账号绑定不唯一，请联系管理员"));
-        }
-
-        var user = users[0];
-
-        if (user.UserType == UserType.Bot)
-        {
-            return Unauthorized(ApiResponse<object>.Fail(ErrorCodes.INVALID_CREDENTIALS, "机器人账号不能登录"));
-        }
-
-        if (user.Status == UserStatus.Disabled)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden,
-                ApiResponse<object>.Fail(ErrorCodes.ACCOUNT_DISABLED, "账号已被禁用"));
-        }
+        var user = decision.User!;
 
         await _userService.UpdateLastLoginAsync(user.UserId);
         await _userService.UpdateLastActiveAsync(user.UserId);
 
         // 复用本次已验证的企微身份；密文只用于该MAP账号的定向通知，不改变登录权限。
-        if (PrdAgent.Infrastructure.Security.DeploymentAuthority.CanRunSharedScheduledWork(_cfg))
+        if (!profile.UseBoundId && PrdAgent.Infrastructure.Security.DeploymentAuthority.CanRunSharedScheduledWork(_cfg))
         {
             try
             {
@@ -228,10 +240,55 @@ public class MiduoPlanetSsoController : ControllerBase
         }));
     }
 
-    private async Task<User?> CreateSsoUserAsync(
+    private async Task<bool> RecordDecisionAsync(ApiRequestLog audit, MiduoBindingDecision decision)
+    {
+        var evidence = JsonNode.Parse(audit.ResponseBody!)!.AsObject();
+        evidence["stage"] = decision.Error == null ? "identity_validated" : "validation_rejected";
+        evidence["bindingDecision"] = decision.Outcome;
+        evidence["localErrorCode"] = decision.Error;
+        if (decision.Alert != null)
+        {
+            _logger.LogWarning("Miduo SSO identity alert. auditId={AuditId} outcome={Outcome}", audit.Id, decision.Outcome);
+            if (!DeploymentAuthority.IsAuthoritativeDeployment(_cfg))
+            {
+                evidence["adminAlert"] = "skipped_non_authoritative";
+            }
+            else
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                try
+                {
+                    await _notifications.CreateAsync(new AdminNotificationEventRequest
+                    {
+                        Source = "api-request-alert", Section = AdminNotificationSections.Admin,
+                        Title = "米多星球登录身份异常", Level = decision.Error == null ? "warning" : "error",
+                        Message = $"{decision.Alert} 请求追踪号 {audit.RequestId}，审计编号 {audit.Id}",
+                        DedupKey = $"miduo-sso-{decision.Outcome}-{DateTime.UtcNow:yyyyMMddHH}",
+                        ActionLabel = "查看系统日志", ActionUrl = "/logs?tab=system"
+                    }, "system", deadline.Token);
+                    evidence["adminAlert"] = "recorded";
+                }
+                catch (Exception ex)
+                {
+                    evidence["adminAlert"] = "failed";
+                    _logger.LogError("Miduo SSO notification failed. auditId={AuditId} errorType={ErrorType}", audit.Id, ex.GetType().Name);
+                }
+            }
+        }
+        audit.ErrorCode = decision.Error;
+        audit.Status = decision.Error == null ? "completed" : "failed";
+        audit.ResponseBody = evidence.ToJsonString();
+        var persisted = await _auditWriter.CompleteAsync(audit);
+        _logger.LogInformation("Miduo SSO decision. auditId={AuditId} outcome={Outcome} persisted={Persisted}",
+            audit.Id, decision.Outcome, persisted);
+        return persisted;
+    }
+
+    private async Task CreateSsoUserAsync(
         MiduoPlanetSsoOptions options,
         MiduoPlanetProfile profile,
-        string subjectHash)
+        string subjectHash,
+        string? idHash)
     {
         var normalizedSubject = NormalizeSubjectValue(options.SubjectType, profile.SubjectValue);
         var username = BuildAutoUsername(options.AppCode, options.SubjectType, normalizedSubject);
@@ -250,6 +307,7 @@ public class MiduoPlanetSsoController : ControllerBase
             MustResetPassword = false,
             MiduoSsoSubjectType = options.SubjectType,
             MiduoSsoSubjectHash = subjectHash,
+            MiduoSsoUserIdHash = idHash,
             MiduoSsoSubjectMasked = MaskSubjectValue(options.SubjectType, normalizedSubject),
             MiduoSsoDisplayNameSnapshot = displayName,
             MiduoSsoBoundAt = now
@@ -260,12 +318,10 @@ public class MiduoPlanetSsoController : ControllerBase
             await _db.Users.InsertOneAsync(user, cancellationToken: CancellationToken.None);
             _logger.LogWarning("Auto-created MAP user from Miduo Planet SSO: username={Username}, subjectType={SubjectType}",
                 user.Username, options.SubjectType);
-            return user;
         }
         catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
         {
             _logger.LogWarning("Miduo Planet SSO auto-create hit duplicate key, will re-read binding. username={Username}", username);
-            return null;
         }
     }
 
@@ -424,10 +480,16 @@ public class MiduoPlanetSsoController : ControllerBase
                 stage = "parsing_response";
                 using var doc = JsonDocument.Parse(raw);
                 errorCode = GetValidationError(doc.RootElement, options.SubjectType);
-                stage = errorCode == null ? "identity_validated" : "validation_rejected";
+                // 空字符串是已观测到的异常。缺字段、null、掩码或其他格式错误一律不能走备用路径。
+                var idHash = options.SubjectType == "mobile" && (errorCode == null || errorCode == "SSO_PROFILE_INCOMPLETE")
+                    ? MiduoPlanetIdentity.VerifiedIdHash(doc.RootElement, options.BaseUrl, options.AppCode) : null;
+                var useBoundId = idHash != null && ReadJsonPath(doc.RootElement, "return_data.mobile") == "";
+                if (useBoundId) errorCode = null;
+                stage = errorCode == null ? "binding_pending" : "validation_rejected";
                 if (errorCode == null)
                     profile = new MiduoPlanetProfile
                     {
+                        Audit = audit, IdHash = idHash, UseBoundId = useBoundId,
                         SubjectValue = NormalizeSubjectValue(options.SubjectType, ReadJsonPath(doc.RootElement, $"return_data.{options.SubjectType}")!),
                         DisplayName = ReadJsonPath(doc.RootElement, "return_data.userName")?.Trim(),
                         WeComUserId = ReadJsonPath(doc.RootElement, "return_data.wework_userid")?.Trim(),
@@ -455,13 +517,16 @@ public class MiduoPlanetSsoController : ControllerBase
             audit.ResponseContentType = resp?.Content.Headers.ContentType?.MediaType;
             audit.ResponseBodyBytes = capturedBytes;
             audit.ErrorCode = errorCode;
-            audit.Status = errorCode == null ? "completed" : stage == "timeout" ? "timeout" : "failed";
+            audit.Status = errorCode == null ? "running" : stage == "timeout" ? "timeout" : "failed";
             audit.ResponseBodyTruncated = truncated;
             audit.ResponseBody = MiduoPlanetSsoAudit.BuildResponse(raw, stage, errorCode, options.SubjectType, options.AppSecret,
                 token, truncated, capturedBytes, resp?.Content.Headers.ContentLength, resp);
-            auditCompleted = await _auditWriter.CompleteAsync(audit);
-            if (context != null) context.Response.Headers["X-SSO-Audit-Status"] = auditCompleted ? "complete" : "unavailable";
-            _logger.LogInformation("Miduo Planet SSO audit completed. auditId={AuditId}, requestId={RequestId}, stage={Stage}, errorCode={ErrorCode}, persisted={Persisted}",
+            auditCompleted = errorCode == "SSO_PROFILE_INCOMPLETE" && options.SubjectType == "mobile"
+                ? await RecordDecisionAsync(audit, new("invalid_profile", Error: errorCode,
+                    Alert: "米多星球未提供可用的手机号或备用身份，已拒绝登录。请检查账号资料和授权字段。"))
+                : await _auditWriter.CompleteAsync(audit);
+            if (context != null) context.Response.Headers["X-SSO-Audit-Status"] = !auditCompleted ? "unavailable" : profile == null ? "complete" : "pending";
+            _logger.LogInformation("Miduo Planet SSO upstream audit. auditId={AuditId}, requestId={RequestId}, stage={Stage}, errorCode={ErrorCode}, persisted={Persisted}",
                 audit.Id, audit.RequestId, stage, errorCode, auditCompleted);
             resp?.Dispose();
         }
@@ -479,10 +544,16 @@ public class MiduoPlanetSsoController : ControllerBase
                  || (valid.ValueKind == JsonValueKind.String && bool.TryParse(valid.GetString(), out _))))
             return "SSO_PROVIDER_UNAVAILABLE";
 
+        if (root.EnumerateObject().Count(p => p.NameEquals("return_data")) != 1
+            || root.EnumerateObject().Count(p => p.NameEquals("return_code")) > 1
+            || data.EnumerateObject().Count(p => p.NameEquals("valid")) != 1
+            || data.EnumerateObject().Count(p => p.NameEquals(subjectType)) > 1
+            || data.EnumerateObject().Count(p => p.NameEquals("userId")) > 1
+            || root.TryGetProperty("return_code", out _) && ReadJsonPath(root, "return_code") != "0")
+            return "SSO_PROVIDER_UNAVAILABLE";
+
         if (!ReadJsonBool(root, "return_data.valid"))
         {
-            var upstreamCode = ReadJsonPath(root, "return_code");
-            if (upstreamCode != null && upstreamCode != "0") return "SSO_PROVIDER_UNAVAILABLE";
             // 固定协议文案只用于区分身份信息不可用；其他拒绝均保持登录失败。
             return ReadJsonPath(root, "return_data.message") == "用户不存在或不可用"
                 ? "SSO_USER_UNAVAILABLE"
@@ -490,6 +561,10 @@ public class MiduoPlanetSsoController : ControllerBase
         }
 
         var subject = ReadJsonPath(root, $"return_data.{subjectType}");
+        if (subjectType == "mobile" && subject != null &&
+            (subject.Any(c => !char.IsAsciiDigit(c) && c is not (' ' or '-' or '+'))
+             || NormalizeSubjectValue("mobile", subject).Length is < 7 or > 15))
+            return "SSO_PROFILE_INCOMPLETE";
         return string.IsNullOrWhiteSpace(subject)
             || string.IsNullOrWhiteSpace(NormalizeSubjectValue(subjectType, subject))
                 ? "SSO_PROFILE_INCOMPLETE"
@@ -624,6 +699,9 @@ public class MiduoPlanetSsoController : ControllerBase
 
     private sealed class MiduoPlanetProfile
     {
+        public required ApiRequestLog Audit { get; init; }
+        public string? IdHash { get; init; }
+        public bool UseBoundId { get; init; }
         public string? WeComUserId { get; set; }
         public string? Mobile { get; set; }
         public string SubjectValue { get; set; } = string.Empty;

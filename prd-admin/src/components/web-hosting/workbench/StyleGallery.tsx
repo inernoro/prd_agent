@@ -357,7 +357,7 @@ export function StyleCard({ selection, selected, description, sampleDesignSystem
       className="group flex min-w-0 cursor-pointer flex-col gap-2 rounded-xl p-2 text-left outline-none transition-colors hover-bg-soft"
       style={{
         border: `1px solid ${selected ? 'var(--accent-primary)' : 'var(--border-subtle)'}`,
-        boxShadow: selected ? '0 0 0 1px var(--accent-primary)' : undefined,
+        boxShadow: selected ? 'var(--edge-selected-soft)' : undefined,
         background: 'var(--bg-card)',
       }}
       data-style-key={selection.key}
@@ -446,7 +446,7 @@ export function PersonalStyleCard({ style, selected, onSelect, onEdit, onDelete 
       className="group flex min-w-0 cursor-pointer flex-col gap-2 rounded-xl p-2 text-left outline-none transition-colors hover-bg-soft"
       style={{
         border: `1px solid ${selected ? 'var(--accent-primary)' : 'var(--border-subtle)'}`,
-        boxShadow: selected ? '0 0 0 1px var(--accent-primary)' : undefined,
+        boxShadow: selected ? 'var(--edge-selected-soft)' : undefined,
         background: 'var(--bg-card)',
       }}
       data-style-key={selection.key}

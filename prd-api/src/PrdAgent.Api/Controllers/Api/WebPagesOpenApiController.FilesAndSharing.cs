@@ -28,6 +28,13 @@ public partial class WebPagesOpenApiController
             var site = await _sites.GetByIdAsync(siteId, GetBoundUserId(), CancellationToken.None);
             if (site == null || !await _sites.CanEditSiteAsync(site, GetBoundUserId(), CancellationToken.None))
                 return MissingSite();
+            if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+                && await IsSiteExternallyAccessibleAsync(site, CancellationToken.None))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
+                    ErrorCodes.PERMISSION_DENIED,
+                    "当前客户端已开启防破坏保护（禁删除），已拦截覆盖公开或对外分享站点内容的操作。如需放行，请在智能体接入台调整该客户端权限。"));
+            }
         }
         var apiKey = PrdAgent.Api.Authentication.ApiKeyCredentialHeaders.Read(Request) ?? string.Empty;
         if (!apiKey.StartsWith("sk-ak-", StringComparison.Ordinal))
@@ -93,6 +100,13 @@ public partial class WebPagesOpenApiController
         {
             var target = await _sites.GetByIdAsync(siteId, userId, CancellationToken.None);
             if (target == null || !await _sites.CanEditSiteAsync(target, userId, CancellationToken.None)) return MissingSite();
+            if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+                && await IsSiteExternallyAccessibleAsync(target, CancellationToken.None))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
+                    ErrorCodes.PERMISSION_DENIED,
+                    "当前客户端已开启防破坏保护（禁删除），已拦截覆盖公开或对外分享站点内容的操作。如需放行，请在智能体接入台调整该客户端权限。"));
+            }
             if (sourceRef != null && target.LastReuploadRef == sourceRef)
                 return Ok(ApiResponse<object>.Ok(SiteDto(target, deduplicated: true)));
         }
@@ -203,6 +217,13 @@ public partial class WebPagesOpenApiController
         if (error != null) return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, error));
         var target = await _sites.GetByIdAsync(siteId, GetBoundUserId(), CancellationToken.None);
         if (target == null || !await _sites.CanEditSiteAsync(target, GetBoundUserId(), CancellationToken.None)) return MissingSite();
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+            && await IsSiteExternallyAccessibleAsync(target, CancellationToken.None))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
+                ErrorCodes.PERMISSION_DENIED,
+                "当前客户端已开启防破坏保护（禁删除），已拦截修改公开或对外分享站点资料的操作。如需放行，请在智能体接入台调整该客户端权限。"));
+        }
         var site = await _sites.UpdateAsync(siteId, GetBoundUserId(), request.Title, request.Description,
             request.Tags, request.Folder, null, CancellationToken.None);
         return site == null ? MissingSite() : Ok(ApiResponse<object>.Ok(SiteDto(site)));
@@ -216,12 +237,14 @@ public partial class WebPagesOpenApiController
         var site = await _sites.GetByIdAsync(siteId, userId, ct);
         if (site == null || !await _sites.CanEditSiteAsync(site, userId, ct)) return MissingSite();
         var externalAccess = await IsSiteExternallyAccessibleAsync(site, ct);
-        var canWrite = User.FindAll("scope").Any(claim => string.Equals(claim.Value, ScopeWrite, StringComparison.OrdinalIgnoreCase));
+        var isReadOnly = User.HasClaim(Authentication.ApiKeyAuthenticationHandler.ReadOnlyClaim, "1");
+        var blockDestructive = User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1");
+        var canWrite = !isReadOnly && User.FindAll("scope").Any(claim => string.Equals(claim.Value, ScopeWrite, StringComparison.OrdinalIgnoreCase));
         return Ok(ApiResponse<object>.Ok(new
         {
             siteId, title = site.Title, visibility = site.Visibility, site.CommentsEnabled, externalAccess,
-            canWrite, canPublish = canWrite, canSetVisibility = canWrite && _sites.CanSetVisibility(site, userId),
-            canUpdateContent = canWrite,
+            canWrite, canPublish = canWrite, canSetVisibility = canWrite && !blockDestructive && _sites.CanSetVisibility(site, userId),
+            canUpdateContent = canWrite && !(blockDestructive && externalAccess),
             requiresExposureConfirmation = false,
             clientSettingsUrl = Request.ResolveAbsoluteUrl("/mcp-console"),
         }));
@@ -260,10 +283,17 @@ public partial class WebPagesOpenApiController
         if (request.Enabled is not bool enabled)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请指定 enabled=true 或 false"));
         var userId = GetBoundUserId();
-        if (enabled)
+        var blockDestructive = User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1");
+        if (enabled || blockDestructive)
         {
             var site = await _sites.GetByIdAsync(siteId, userId, ct);
             if (site == null || !await _sites.CanEditSiteAsync(site, userId, ct)) return MissingSite();
+            if (blockDestructive && await IsSiteExternallyAccessibleAsync(site, ct))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
+                    ErrorCodes.PERMISSION_DENIED,
+                    "当前客户端已开启防破坏保护（禁删除），已拦截修改公开或对外分享站点评论开关的操作。如需放行，请在智能体接入台调整该客户端权限。"));
+            }
         }
         var updated = await _sites.SetCommentsEnabledAsync(siteId, userId, enabled, ct);
         return updated == null ? MissingSite() : Ok(ApiResponse<object>.Ok(new { siteId, updated.CommentsEnabled }));
@@ -336,6 +366,21 @@ public partial class WebPagesOpenApiController
         if (share == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享不存在或无权操作"));
         var visibility = NormalizeShareVisibility(request.Visibility);
         var external = IsExternallyAccessibleShare(share, visibility);
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1"))
+        {
+            if (visibility != null && !string.Equals(visibility, share.Visibility, StringComparison.OrdinalIgnoreCase))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
+                    ErrorCodes.PERMISSION_DENIED,
+                    "当前客户端已开启防破坏保护（禁删除），已拦截修改分享公开可见性操作。如需放行，请在智能体接入台调整该客户端权限。"));
+            }
+            if (external && request.ExpiresInDays != null)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
+                    ErrorCodes.PERMISSION_DENIED,
+                    "当前客户端已开启防破坏保护（禁删除），已拦截延长或取消对外分享有效期的操作。如需放行，请在智能体接入台调整该客户端权限。"));
+            }
+        }
         // 放宽范围或延续对外暴露时，均重新核查当前线上内容引用的私有资料。
         if (!share.IsRevoked && external
             && (visibility != null && visibility != share.Visibility || request.ExpiresInDays != null))
@@ -367,6 +412,13 @@ public partial class WebPagesOpenApiController
         var share = await _db.WebPageShareLinks.Find(s => s.Id == shareId && s.CreatedBy == userId)
             .FirstOrDefaultAsync(CancellationToken.None);
         if (share == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享不存在或无权操作"));
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+            && IsExternallyAccessibleShare(share))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
+                ErrorCodes.PERMISSION_DENIED,
+                "当前客户端已开启防破坏保护（禁删除），已拦截延长对外分享有效期的操作。如需放行，请在智能体接入台调整该客户端权限。"));
+        }
         if (!share.IsRevoked && IsExternallyAccessibleShare(share))
         {
             var refusal = await EnforceSharePrivateSourcesAsync(share, request.ConfirmedPrivateSourceFingerprint);

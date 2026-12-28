@@ -437,14 +437,14 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
 
     setDownloadNote(null);
     const outcome = await runOfflineExport(
-      () => downloadShareOfflineHtml(token, site.id, password || undefined, plan.fileName),
+      () => downloadShareOfflineHtml(token, site.id, password || undefined, plan.fileName, site.viewerCanEdit === true),
     );
     if (outcome.ok === null) return;
     if (!outcome.ok) {
       setDownloadNote({ text: outcome.failure.text, detail: outcome.failure.detail, tone: 'error' });
       return;
     }
-    setDownloadNote({ text: describeOfflineExportResult(outcome.summary).text, tone: 'info' });
+    setDownloadNote({ text: describeOfflineExportResult(outcome.summary, site.entryFile).text, tone: 'info' });
   }, [token, data, password, runOfflineExport, readsSingleSite]);
 
   const shareRequest = useRef(0);
@@ -951,12 +951,12 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
       settled: previewSettled,
       waitedOut: directFallbackFor === site.siteUrl,
     });
-    // 按钮的提示语在**按下之前**就说清会拿到什么：多文件站下到的只是入口那一份，
-    // 包装站根本不是网页。点一次换一个报错是最差的那种交代方式。
+    // 先说明下载格式，只有编辑者可以取得包含全部文件的 ZIP。
     const downloadPlan = planSourceDownload(site);
     const downloadHint =
       downloadPlan.kind === 'unavailable' ? downloadPlan.reason
         : downloadPlan.kind === 'open' ? '在新窗口打开源文件，可在浏览器里另存'
+        : site.viewerCanEdit ? '下载单个 HTML，超过 20 MB 时改为下载完整源文件 ZIP'
         : downloadPlan.fileCount > 1
           ? `下载离线版网页：本站 ${downloadPlan.fileCount} 个文件里的样式、脚本、图片都装进一个 HTML`
           : '下载离线版网页（一个 HTML 文件）';
@@ -978,7 +978,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
     const visibleNote: { text: string; tone: 'info' | 'error'; detail?: string; dismissible: boolean } | null =
       // 打包中：按钮在手机上只剩图标，进度必须以文字常驻在说明条里（静止转圈超过 2 秒即缺陷）
       downloading
-        ? { text: `${offlineExportLabel}：正在把样式、脚本和图片装进一个文件`, tone: 'info', dismissible: false }
+        ? { text: `${offlineExportLabel}，正在整理网页和资源`, tone: 'info', dismissible: false }
         : downloadNote
         ? { ...downloadNote, dismissible: true }
         : isAuthenticated && downloadPlan.kind === 'unavailable'

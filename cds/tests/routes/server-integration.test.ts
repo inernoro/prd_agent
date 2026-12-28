@@ -229,6 +229,9 @@ async function startForwarderActiveServer(active: ActiveHttpRequestRecord[]): Pr
 describe('Server route ordering (regression)', () => {
   it('运维操作名覆盖实际注册的 API 路由', () => {
     expect(auditApiLabels(buildRealServerWithEvents([]))).toEqual([]);
+    expect(resolveApiLabel('POST', '/api/projects/demo/design/boards/b1/fidelity-check')).toBe('核对草稿保真度');
+    expect(resolveApiLabel('POST', '/api/projects/demo/design/drafts/b1/fidelity-check')).toBe('核对草稿保真度');
+    expect(resolveApiLabel('GET', '/api/projects/demo/design/boards/b1/fidelity-check')).not.toBe('核对草稿保真度');
   });
 
   it('运行时区分授权、预览、资源读写和评审重试，不吞相邻路径', () => {

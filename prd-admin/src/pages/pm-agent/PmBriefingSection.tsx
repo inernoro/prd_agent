@@ -194,7 +194,7 @@ export function StylePicker({ styles, value, onChange, disabled }: { styles: PmB
               background: active ? `${s.accent}14` : 'var(--bg-base)',
               color: active ? s.accent : 'var(--text-secondary)',
               fontWeight: active ? 600 : 400,
-              boxShadow: active ? `0 0 0 1px ${s.accent}` : 'none',
+              boxShadow: active ? `inset 0 0 0 1px ${s.accent}` : 'none',
             }}>
             <span className="rounded-full border" style={{ width: 16, height: 16, background: s.pageBg, borderColor: 'var(--border-subtle)', display: 'inline-block' }}>
               <span className="block rounded-full" style={{ width: 6, height: 6, background: s.accent, margin: '5px auto 0' }} />

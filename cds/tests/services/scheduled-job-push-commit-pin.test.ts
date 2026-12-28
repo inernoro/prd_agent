@@ -12,7 +12,7 @@
  *   2. 真发时把 commit 钉进 expectedCommitSha，让 ReleaseService 做 fail-closed 钳制
  *      （竞态兜底：检查与发布之间分支又动了）。
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -144,6 +144,24 @@ describe('push 规则发布钉住触发它的 commit', () => {
     expect(started).toBe(1);
     expect(release.started).toHaveLength(1);
     expect(release.started[0].expectedCommitSha).toBe(COMMIT_PUSHED);
+  });
+
+  it('其他项目无法保存时，自动发布仍等待自身项目和共享状态的全部回执', async () => {
+    seedBranch(COMMIT_PUSHED);
+    const job = seedPushJob();
+    const flush = stateService.flush.bind(stateService);
+    const receipts = vi.spyOn(stateService, 'flush').mockImplementation(async projectId => {
+      if (projectId !== 'demo') throw Error('另一项目无法保存');
+      return flush(projectId);
+    });
+    expect(await service.runPushRules({
+      projectId: 'demo', branch: 'main', event: 'push',
+      changedPaths: ['src/index.ts'], commitSha: COMMIT_PUSHED,
+    })).toBe(1);
+    expect(release.started).toHaveLength(1);
+    expect(receipts.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(receipts.mock.calls.every(([id]) => id === 'demo')).toBe(true);
+    expect(stateService.listScheduledJobRuns({ jobId: job.id })[0].status).toBe('success');
   });
 
   it('分支已前进到别的 commit 时，本次事件不发', async () => {

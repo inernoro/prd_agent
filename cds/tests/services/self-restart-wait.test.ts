@@ -32,6 +32,14 @@ const wait = (over: Partial<RestartWaitState> = {}): RestartWaitState => ({
 
 afterEach(() => setRestartWait(null));
 
+it('保留的后续推送不计作正在执行的操作，单独列出恢复条件', () => {
+  const text = describeRestartWait(wait({ progress: { operations: 1, heldWebhooks: 2 } }));
+  expect(text).toContain('等待 1 个操作结束');
+  expect(text).toContain('2 笔同分支推送已保存');
+  expect(text).toContain('内存恢复或本次更新结束');
+  expect(describeRestartWait(wait())).not.toContain('同分支推送');
+});
+
 describe('restartStatus 判定矩阵', () => {
   it('正在等待（排空 / 落盘 / 换进程）→ pending，不管上一条记录怎么写', () => {
     expect(resolveRestartStatus({ activeSelfUpdate: null, restartWait: wait(), lastSelfUpdate: success, daemonReadyAt: null, pidStartedAt: before })).toBe('pending');

@@ -1400,7 +1400,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             throw new InvalidOperationException("上传暂存空间不足，文件尚未保存，请稍后重试或缩小文件");
     }
 
-    private static async Task<FileStream> CreateTemporaryArchiveAsync(long size, Func<Stream, Task> write)
+    internal static async Task<FileStream> CreateTemporaryArchiveAsync(long size, Func<Stream, Task> write)
     {
         var directory = Environment.GetEnvironmentVariable("ASPNETCORE_TEMP") ?? Path.GetTempPath();
         var drive = new DriveInfo(directory);

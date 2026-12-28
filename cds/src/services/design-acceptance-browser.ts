@@ -13,7 +13,7 @@ import { designDigest, localDesignPath } from './design-package.js';
 import { decorateDesignPrototype, designPrototypeCsp } from './design-prototype.js';
 import { compareDesignObservations, designLayoutIssues, measureDesignPage, observeDesignRules } from './design-acceptance-observations.js';
 import { rejectPlanning } from './engineering-planning-input.js';
-import { isRecordedDemoStep, prepareDesignFixtureSnapshot, type DesignFixtureSnapshot as FixtureSnapshot } from './design-acceptance-fixtures.js';
+import { archivedRecordRun, isRecordedDemoStep, prepareDesignFixtureSnapshot, type DesignFixtureSnapshot as FixtureSnapshot } from './design-acceptance-fixtures.js';
 
 type PreviewBuildInput = { projectId: string; commit: string; preview: { pullRequest: number; url: string } };
 type DesignBuild = { read: (file: string) => Promise<Buffer | undefined>; current: () => Promise<boolean> };
@@ -337,6 +337,16 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
     const entered = new URL(target);
     const deadline = Date.now() + (screen.entryTimeoutMs ?? Math.max(captureTimeout, previewContract.entryTimeoutMs));
     const remaining = () => Math.max(1, deadline - Date.now());
+    // The record's ready control exists before leaving the page. Check both ends of a
+    // declared cross-tab entry, without letting a successful click stand in for arrival.
+    const archived = screen.entryActions?.includes('[data-accept-link]')
+      && screen.readySelector === '.rt [data-next]' && screen.entryReadySelector
+      ? archivedRecordRun(implementation, project, target) : undefined;
+    let recordDestination: 'accept' | 'proof' | undefined;
+    if (archived) {
+      problem = '未找到记录页声明的后续计划入口。';
+      await page.locator('css=' + screen.readySelector).first().waitFor({ state: 'visible', timeout: remaining() });
+    }
     for (const [index, selector] of (screen.entryActions ?? []).entries()) {
       if (implementation !== original && isRecordedDemoStep(implementation, target, project, selector)) continue;
       problem = `实现页面第 ${index + 1} 步进入动作未完成。请核对控件、遮挡和稿件的进入时限。`;
@@ -346,6 +356,8 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
         const topic = node.closest('[data-topic]')?.getAttribute('data-topic');
         return {
           action: node.getAttribute('data-action'),
+          openAcceptance: node.matches('.rt [data-accept-link]'),
+          proofRun: node.matches('[data-snapshot-proof]') ? node.closest('[data-archived-round]')?.getAttribute('data-archived-round') : null,
           nextScreen: node.closest('.dw-sp-thumbs') ? node.getAttribute('data-screen') : null,
           comparedScreen: comparison?.getAttribute('data-screen'),
           comparedSlot: comparison?.getAttribute('data-compare-slot'),
@@ -368,6 +380,23 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
         entered.searchParams.set('part', 'feedback');
         entered.searchParams.set('fb', transition.recordFeedback);
         entered.hash = '';
+      } else if (archived && transition.openAcceptance && entered.searchParams.get('tab') === 'log') {
+        for (const key of ['full', 'part', 'fb', 'file', 'about', 'compare', 'log', 'thread', 'recordProof']) entered.searchParams.delete(key);
+        entered.searchParams.set('tab', 'accept');
+        recordDestination = 'accept';
+        problem = '验收历史摘要没有显示记录所指的同一轮。';
+        await page.waitForFunction(id => document.querySelector('[data-archived-round]')?.getAttribute('data-archived-round') === id,
+          archived, { timeout: remaining() });
+      } else if (archived && recordDestination === 'accept' && transition.proofRun === archived) {
+        for (const key of ['check', 'run', 'log', 'thread']) entered.searchParams.delete(key);
+        entered.searchParams.set('tab', 'log');
+        entered.searchParams.set('recordProof', archived);
+        recordDestination = 'proof';
+        problem = '同轮图证中的设计图或实拍未加载。';
+        await page.waitForFunction(() => ['设计图', '实拍'].every(label => {
+          const image = document.querySelector<HTMLImageElement>('dialog[aria-label="同轮图证"] img[alt="' + label + '"]');
+          return image?.complete && image.naturalWidth > 0 && image.getClientRects().length > 0;
+        }), undefined, { timeout: remaining() });
       } else if (transition.action === 'disable-method') {
         entered.searchParams.set('panel', 'disable-method');
         await page.locator('.dw-disable-dialog').waitFor({ state: 'visible', timeout: remaining() });
@@ -379,7 +408,7 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
         await page.locator('.dw-vc').waitFor({ state: 'visible', timeout: remaining() });
       }
     }
-    const ready = designImplementationReadySelector(target, screen);
+    const ready = recordDestination ? screen.entryReadySelector! : designImplementationReadySelector(target, screen);
     problem = '实现页面在稿件的进入时限内未显示声明的就绪状态。';
     await page.locator('css=' + ready).first().waitFor({ state: 'visible', timeout: remaining() });
     if (expectRecordDelivery) {

@@ -4,12 +4,14 @@ import { BrowserRouter } from 'react-router-dom';
 import App from '@/app/App';
 import { HostedAccountLink } from '@/app/HostedAccountLink';
 import { installGlobalErrorReporter } from '@/lib/clientErrorReporter';
+import { installFocusModalityTracker } from '@/lib/focusModality';
 import { registerPwaServiceWorker } from '@/lib/pwa';
 import '@/styles/tailwind.css';
 import '@/styles/tokens.css';
 import '@/styles/globals.css';
 
 installGlobalErrorReporter();
+installFocusModalityTracker();
 registerPwaServiceWorker();
 
 function shouldAutoPlayBackdropOnLoad(): boolean {

@@ -1283,7 +1283,11 @@ ${previewSetupScript}
     if(!runtime&&runtimeStatus==='stopping')runtime='stopping';
     if(!runtime&&runtimeStatus==='idle'&&facts.lastStopSource)runtime='stopped';
     if(!runtime&&runtimeStatus==='error'&&run?.status==='running')runtime='down';
-    var active=run&&run.commitSha===target&&['pending','queued','preparing','building','starting','verifying'].includes(run.status);
+    var deployment=target&&run?.commitSha===target?run.status:'';
+    var active=['pending','queued','preparing','building','starting','verifying'].includes(deployment);
+    // A missing runtime observation cannot invalidate an explicit result for
+    // this target. It must still block any inference of successful delivery.
+    if(runtime==='unknown'&&(active||deployment==='failed'||deployment==='cancelled'))runtime='';
     var runtimeLabels={
       paused:['项目已暂停','项目恢复后再启动预览。'],
       stopped:['服务已停止','需要使用时，请在 CDS 分支页启动预览。'],
@@ -1306,7 +1310,6 @@ ${previewSetupScript}
     if(!target)return null;
     var ci=facts.ciTargetSha===target?facts.ciImageStatus:'';
     var diagnosis=facts.ciDiagnosis&&facts.ciDiagnosis.targetSha===target?facts.ciDiagnosis:null;
-    var deployment=facts.previewDeployment&&facts.previewDeployment.commitSha===target?facts.previewDeployment.status:'';
     var dispatch=facts.lastDeployDispatchCommitSha===target?facts.lastDeployDispatchStatus:'';
     var ciReceipt=facts.ciRunTiming?.targetSha===target?facts.ciRunTiming.receivedAt:'';
     var deploymentStartedAfterCiFailure=deployment&&Date.parse(facts.previewDeployment.phases?.[0]?.at)>=Date.parse(ciReceipt||diagnosis?.checkedAt);
@@ -1344,7 +1347,11 @@ ${previewSetupScript}
         result.phase=ownership?.code?.startsWith('cds.run.interrupted')||dispatch==='interrupted'?'cds_interrupted':'cds_failed';
         result.label=result.phase==='cds_interrupted'?'CDS 中断了部署':'CDS 部署失败';
         result.message=ownership?.suggestedAction||result.message;
-        result.retry=Boolean(ownership?.retryable||dispatch==='interrupted');
+        if(ownership?.code==='cds.start.memory_timeout'){
+          result.label=result.chip='启动内存不足';
+          result.message='等待启动内存超时，请在 CDS 查看启动队列，容量恢复后再部署。';
+        }
+        result.retry=facts.previewRuntime!=='unknown'&&Boolean(ownership?.retryable||dispatch==='interrupted');
       }
       return result;
     }
@@ -2992,6 +2999,25 @@ ${previewSetupScript}
   }
   setBranchFavicon();
   setInterval(setBranchFavicon, 3000);
+
+  // ── 页面打开耗时：每次打开报一次，供「持续优化」判断快慢。只报路径和耗时，不带查询串。──
+  (function(){
+    try{
+      var nav=performance.getEntriesByType('navigation')[0];
+      if(!nav||nav.type==='back_forward'||!navigator.sendBeacon||document.visibilityState!=='visible')return;
+      var lcp=0,sent=false,hidden=false,path=location.pathname;
+      try{ new PerformanceObserver(function(l){ l.getEntries().forEach(function(e){ if(!hidden)lcp=e.startTime; }); }).observe({type:'largest-contentful-paint',buffered:true}); }catch(e){}
+      var send=function(){
+        if(sent)return; sent=true;
+        var ms=lcp||nav.domContentLoadedEventEnd; if(!ms)return;
+        var bytes=nav.transferSize||0,reqs=1;
+        performance.getEntriesByType('resource').forEach(function(r){ if(r.startTime<=ms){ reqs++; bytes+=r.transferSize||0; } });
+        navigator.sendBeacon('/_cds/speed',JSON.stringify({path:path,ms:Math.round(ms),ttfb:Math.round(nav.responseStart),kb:Math.round(bytes/1024),reqs:reqs}));
+      };
+      document.addEventListener('visibilitychange',function(){ if(document.visibilityState==='hidden'){ hidden=true; send(); } });
+      setTimeout(send,8000);
+    }catch(e){}
+  })();
 
   // ── Initial: a single V13 instance for the whole preview lifetime ──
   render();

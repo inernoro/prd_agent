@@ -20,6 +20,8 @@ import type {
   ProjectActivityLog,
   SelfUpdateRecord,
 } from '../../types.js';
+import type { CapacityRow, CapacityScope } from '../../services/state-capacity.js';
+import type { HistoryPart } from './state-history.js';
 import type { WindowPart } from './release-log-windows.js';
 import type { StoredAcceptanceTask } from '../../acceptance-types.js';
 import type {
@@ -172,8 +174,10 @@ export class RealMongoSplitHandle implements ISplitMongoHandle {
     }
     this.client = client;
     this.db = this.client.db(this.databaseName);
-    this.globalCol = this.db.collection<GlobalDoc>(this.globalName);
-    this.projectsCol = this.db.collection<ProjectDoc>(this.projectsName);
+    // Retire predecessor pages only after the new owner pointer is durable.
+    const durable = { writeConcern: { w: 'majority' as const, j: true } };
+    this.globalCol = this.db.collection<GlobalDoc>(this.globalName, durable);
+    this.projectsCol = this.db.collection<ProjectDoc>(this.projectsName, durable);
     this.branchesCol = this.db.collection<BranchDoc>(this.branchesName);
     this.selfUpdateHistoryCol = this.db.collection<SelfUpdateHistoryDoc>(this.selfUpdateHistoryName);
     this.deploymentRunsCol = this.db.collection<DeploymentRunDoc>(this.deploymentRunsName);
@@ -198,6 +202,30 @@ export class RealMongoSplitHandle implements ISplitMongoHandle {
     if (!this.globalCol) throw new Error('MongoSplitHandle not connected');
     const result = await this.globalCol.updateOne(filter, update, { upsert: false });
     return result.acknowledged && result.matchedCount === 1;
+  }
+
+  async capacityPage(scope: CapacityScope, after: string | undefined, limit: number): Promise<CapacityRow[]> {
+    if (!this.db) throw new Error('MongoSplitHandle not connected');
+    const name = { global: this.globalName, projects: this.projectsName, branches: this.branchesName,
+      deploymentRuns: this.deploymentRunsName, deploymentVersions: this.deploymentVersionsName,
+      acceptanceTasks: this.acceptanceTasksName }[scope];
+    return this.db.collection(name).aggregate<CapacityRow>([
+      ...(after === undefined ? [] : [{ $match: { _id: { $gt: after } } }]),
+      { $sort: { _id: 1 } }, { $limit: limit },
+      { $project: { _id: 1, bytes: { $bsonSize: '$$ROOT' } } },
+    ], { hint: '_id_', maxTimeMS: 1500, timeoutMS: 2500 }).toArray();
+  }
+
+  migrationAuthCollection(): ISplitMongoCollection<HistoryPart> {
+    if (!this.db) throw new Error('MongoSplitHandle not connected');
+    const name = this.globalName === 'cds_global_state' ? 'cds_migration_auth' : this.globalName + '_migration_auth';
+    return this.adaptCollection(this.db.collection<HistoryPart>(name, { writeConcern: { w: 'majority', j: true } }));
+  }
+
+  historyPartsCollection(): ISplitMongoCollection<HistoryPart> {
+    if (!this.db) throw new Error('MongoSplitHandle not connected');
+    const name = this.globalName === 'cds_global_state' ? 'cds_state_history' : this.globalName + '_history';
+    return this.adaptCollection(this.db.collection<HistoryPart>(name, { writeConcern: { w: 'majority', j: true } }));
   }
 
   releaseLogWindowsCollection(): ISplitMongoCollection<WindowPart> {

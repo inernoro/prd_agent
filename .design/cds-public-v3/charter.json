@@ -67,7 +67,7 @@
     {
       "rule": "R-08",
       "from": "持续优化 · 项目性能的以前、现在、走势与标准表达",
-      "evidence": "cds/web/src/pages/PerfPage.tsx；cds/web/src/pages/perf/PerfCharts.tsx；画板 BRD-1EAC59 V5.1"
+      "evidence": "cds/web/src/pages/PerfPage.tsx；cds/web/src/pages/perf/SpeedChart.tsx"
     },
     {
       "rule": "R-09",

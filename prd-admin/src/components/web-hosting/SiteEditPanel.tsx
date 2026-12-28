@@ -271,7 +271,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                   type="button"
                   onClick={() => recoverFromVersionConflict('refresh')}
                   disabled={loadingHistory || mutatingId !== null}
-                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 text-[11px] font-semibold text-black transition-colors hover:bg-amber-400 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 text-[11px] font-semibold text-black transition-colors hover:bg-amber-400 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-400"
                 >
                   <RefreshCw size={13} />刷新版本记录
                 </button>
@@ -279,7 +279,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                   type="button"
                   onClick={() => recoverFromVersionConflict('regenerate')}
                   disabled={generating || mutatingId !== null}
-                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-amber-500/40 px-3 text-[11px] font-semibold text-token-primary hover:bg-amber-500/10 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-amber-500/40 px-3 text-[11px] font-semibold text-token-primary hover:bg-amber-500/10 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-400"
                 >
                   按原要求另存新草稿
                 </button>
@@ -290,7 +290,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                   type="button"
                   onClick={retryRecovery}
                   disabled={generating || mutatingId !== null || runtimeRecoveryGate !== null}
-                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 text-[11px] font-semibold text-black transition-colors hover:bg-amber-400 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 text-[11px] font-semibold text-black transition-colors hover:bg-amber-400 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-400"
                 >
                   <RefreshCw size={13} className={runtimeRecoveryGate ? 'animate-spin' : ''} />{recoveryActionLabel}
                 </button>
@@ -299,7 +299,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                     type="button"
                     onClick={adjustFailedGeneration}
                     disabled={generating || mutatingId !== null}
-                    className="inline-flex min-h-11 items-center justify-center rounded-lg border border-amber-500/40 px-3 text-[11px] font-semibold text-token-primary hover:bg-amber-500/10 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg border border-amber-500/40 px-3 text-[11px] font-semibold text-token-primary hover:bg-amber-500/10 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-400"
                   >
                     调整要求或稍后重试
                   </button>
@@ -307,7 +307,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                 <button
                   type="button"
                   onClick={showVersionHistory}
-                  className="inline-flex min-h-11 items-center justify-center rounded-lg px-3 text-[11px] font-medium text-token-secondary hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  className="inline-flex min-h-11 items-center justify-center rounded-lg px-3 text-[11px] font-medium text-token-secondary hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                 >
                   查看版本记录
                 </button>
@@ -339,7 +339,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
               type="button"
               onClick={confirmRollback}
               disabled={mutatingId !== null}
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg button-primary px-3 text-[11px] font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg button-primary px-3 text-[11px] font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400"
             >
               <RotateCcw size={13} />确认回退
             </button>
@@ -347,7 +347,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
               type="button"
               onClick={cancelRollback}
               disabled={mutatingId !== null}
-              className="inline-flex min-h-11 items-center justify-center rounded-lg px-3 text-[11px] font-medium text-token-secondary hover-bg-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg px-3 text-[11px] font-medium text-token-secondary hover-bg-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
             >
               取消
             </button>
@@ -385,14 +385,14 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
             rows={2}
             onChange={(event) => setRejectionReason(event.target.value)}
             placeholder="例如：版式方向不符合本次要求"
-            className="mt-1 w-full resize-y rounded-lg border border-token-subtle bg-token-card px-3 py-2 text-xs text-token-primary outline-none placeholder:text-token-muted focus:border-rose-500"
+            className="mt-1 w-full resize-y rounded-lg border border-token-subtle bg-token-card px-3 py-2 text-xs text-token-primary outline-none placeholder:text-token-muted focus:border-[var(--border-strong)]"
           />
           <div className="mt-2 flex flex-wrap gap-2">
             <button
               type="button"
               onClick={confirmReject}
               disabled={mutatingId !== null}
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 text-[11px] font-semibold text-white hover:bg-rose-500 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 text-[11px] font-semibold text-white hover:bg-rose-500 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-rose-400"
             >
               <X size={13} />确认拒绝
             </button>
@@ -400,7 +400,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
               type="button"
               onClick={cancelReject}
               disabled={mutatingId !== null}
-              className="inline-flex min-h-11 items-center justify-center rounded-lg px-3 text-[11px] font-medium text-token-secondary hover-bg-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg px-3 text-[11px] font-medium text-token-secondary hover-bg-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-rose-500"
             >
               取消
             </button>
@@ -469,7 +469,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
             maxLength={4000}
             rows={4}
             placeholder="例如：把首屏标题改得更直接，主按钮换成“立即体验”，保留其余内容不变。"
-            className="mt-1.5 w-full resize-none rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-base leading-relaxed text-token-primary outline-none focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-60 sm:text-xs"
+            className="mt-1.5 w-full resize-none rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-base leading-relaxed text-token-primary outline-none focus:border-[var(--border-strong)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 disabled:opacity-60 sm:text-xs"
           />
           <div className="mt-3 rounded-lg border border-token-subtle bg-token-nested p-2.5">
             <KnowledgeEntryPicker
@@ -571,7 +571,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
               type="button"
               onClick={() => void stopGeneration()}
               disabled={!activeRunId || stopRequested}
-              className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-rose-500/10 px-3 text-xs font-medium text-rose-500 transition-colors hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+              className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-rose-500/10 px-3 text-xs font-medium text-rose-500 transition-colors hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-rose-500"
             >
               {stopRequested ? <MapSpinner size={14} /> : <Square size={13} fill="currentColor" />}
               {stopRequested ? '正在停止，线上未改变' : '停止生成'}
@@ -581,7 +581,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
               type="button"
               onClick={() => void generate()}
               disabled={instruction.trim().length === 0}
-              className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg button-primary px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg button-primary px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
             >
               <Send size={14} />
               生成修改草稿
@@ -732,7 +732,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                         aria-controls={pendingReject?.id === draftRevisionId ? `reject-confirm-${draftRevisionId}` : undefined}
                         disabled={mutatingId === draftRevisionId}
                         onClick={(event) => requestReject(previewedRevision, event.currentTarget)}
-                        className="flex min-h-11 items-center gap-1 rounded-md px-2.5 font-medium text-rose-500 hover:bg-rose-500/10 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+                        className="flex min-h-11 items-center gap-1 rounded-md px-2.5 font-medium text-rose-500 hover:bg-rose-500/10 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-rose-400"
                       >
                         {mutatingId === draftRevisionId && mutatingAction === 'reject'
                           ? <MapSpinner size={12} />
@@ -748,7 +748,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                         setConfirmRevision('');
                         void publish(draftRevisionId);
                       }}
-                      className="flex min-h-11 items-center gap-1 rounded-md bg-emerald-600 px-3 font-medium text-white hover:bg-emerald-500 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                      className="flex min-h-11 items-center gap-1 rounded-md bg-emerald-600 px-3 font-medium text-white hover:bg-emerald-500 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-400"
                     >
                       {mutatingId === draftRevisionId && mutatingAction === 'publish'
                         ? <MapSpinner size={12} />
@@ -794,7 +794,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
               aria-label="刷新版本记录"
               disabled={loadingHistory}
               onClick={() => void loadHistory()}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-token-secondary hover-bg-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-token-secondary hover-bg-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
             >
               <RefreshCw size={12} className={loadingHistory ? 'animate-spin' : ''} />
             </button>
@@ -836,7 +836,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                 const statusClass = item.isCurrent
                   ? 'border-emerald-500/60 bg-emerald-500/5'
                   : selected
-                    ? 'border-blue-500/70 bg-blue-500/5 ring-1 ring-blue-500/30'
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] ring-1 ring-inset ring-[var(--accent-primary)]/40'
                     : item.status === 'draft' || item.status === 'publishing'
                       ? 'border-amber-500/40 bg-amber-500/5'
                       : item.status === 'rejected'
@@ -873,7 +873,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                         <p className="mt-1 text-[10px] text-token-muted">引用了 {item.knowledgeEntryIds.length} 篇知识</p>
                       )}
                       <details className="mt-1 text-[10px] text-token-muted">
-                        <summary className="min-h-11 cursor-pointer py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">技术信息</summary>
+                        <summary className="min-h-11 cursor-pointer py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500">技术信息</summary>
                         <p>执行来源：{sourceAction} · {sourceVersion}</p>
                         <p className="mt-0.5 break-all">版本标识：{item.id}</p>
                       </details>
@@ -884,7 +884,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                         title="预览这个版本"
                         aria-label="预览这个版本"
                         onClick={() => { setActiveTab('compose'); void openRevision(item.id); }}
-                        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2.5 text-[11px] font-medium text-token-secondary hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2.5 text-[11px] font-medium text-token-secondary hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                       >
                         <Eye size={13} />
                         预览
@@ -899,7 +899,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                           aria-controls={pendingRollback?.id === item.id ? `rollback-confirm-${item.id}` : undefined}
                           disabled={mutatingId === item.id}
                           onClick={(event) => requestRollback(item, event.currentTarget)}
-                          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold text-token-secondary hover-bg-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold text-token-secondary hover-bg-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                         >
                           {mutatingId === item.id && mutatingAction === 'rollback'
                             ? <MapSpinner size={13} />
@@ -917,7 +917,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                           aria-controls={pendingReject?.id === item.id ? `reject-confirm-${item.id}` : undefined}
                           disabled={mutatingId === item.id}
                           onClick={(event) => requestReject(item, event.currentTarget)}
-                          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold text-rose-500 hover:bg-rose-500/10 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold text-rose-500 hover:bg-rose-500/10 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-rose-500"
                         >
                           {mutatingId === item.id && mutatingAction === 'reject'
                             ? <MapSpinner size={13} />
@@ -932,7 +932,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                           aria-label={item.status === 'publishing' ? '重试未完成的发布' : '发布这个草稿'}
                           disabled={mutatingId === item.id}
                           onClick={() => void publish(item.id)}
-                          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold text-emerald-600 hover-bg-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold text-emerald-600 hover-bg-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
                         >
                           {mutatingId === item.id && mutatingAction === 'publish'
                             ? <MapSpinner size={13} />

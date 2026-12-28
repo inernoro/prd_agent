@@ -107,4 +107,140 @@ public static class McpDestructiveActions
                 return true;
         return false;
     }
+
+    private static readonly string[] NoDeleteLastSegments =
+    {
+        "delete", "revoke", "rollback", "trash", "batch-delete", "bulk-delete", "delete-all", "purge", "visibility", "short-link",
+    };
+
+    /// <summary>
+    /// 一上传即公开且默认覆盖已有公开条目的上传/发票路径（如海鲜市场技能 ZIP 发布）：
+    /// 开启防破坏保护（BlockDestructive）时，连同 GET upload-info 签票与 POST upload 一并拦截。
+    /// </summary>
+    private static bool IsAlwaysPublicUploadPath(string normalized)
+        => normalized.Equals("/api/open/marketplace/skills/upload-info", StringComparison.OrdinalIgnoreCase)
+           || normalized.Equals("/api/open/marketplace/skills/upload", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>创建对外分享链接（不含 owner-only 模式的端点，如缺陷分享创建）。</summary>
+    private static bool IsExternalShareCreationPath(string normalized)
+        => normalized.Equals("/api/defect-agent/shares", StringComparison.OrdinalIgnoreCase)
+           || normalized.Equals("/api/defect-agent/shares/batch", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>纯只读 HTTP 方法。</summary>
+    public static bool IsReadOnlyMethod(string? httpMethod)
+        => string.Equals(httpMethod?.Trim(), "GET", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(httpMethod?.Trim(), "HEAD", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(httpMethod?.Trim(), "OPTIONS", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>MCP JSON-RPC 传输入口（POST /api/mcp）；仅只读模式在网关内按工具方法拦截，传输层必须放行。</summary>
+    public static bool IsMcpGatewayPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var normalized = path;
+        var cut = normalized.IndexOfAny(new[] { '?', '#' });
+        if (cut >= 0) normalized = normalized[..cut];
+        normalized = normalized.TrimEnd('/');
+        return normalized.Equals("/api/mcp", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static readonly string[] ReadOnlyBlockedLastSegments =
+    {
+        "upload-info", "image-upload-info", "stream",
+    };
+
+    /// <summary>
+    /// 密钥开启仅只读模式（ReadOnly=true）时的强制拦截判据：
+    /// 拦截一切非 GET/HEAD/OPTIONS 写入、新建、修改、收藏、分享变更与删除动作，
+    /// 以及专门签发写入上传票据的 GET upload-info 或触发异步执行的 GET stream 端点。
+    /// </summary>
+    public static bool IsBlockedUnderReadOnly(string? httpMethod, string? path = null)
+    {
+        if (!IsReadOnlyMethod(httpMethod)) return true;
+        if (string.IsNullOrWhiteSpace(path)) return false;
+
+        var normalized = path;
+        var cut = normalized.IndexOfAny(new[] { '?', '#' });
+        if (cut >= 0) normalized = normalized[..cut];
+        normalized = normalized.TrimEnd('/');
+        var slash = normalized.LastIndexOf('/');
+        var last = slash >= 0 ? normalized[(slash + 1)..] : normalized;
+        foreach (var seg in ReadOnlyBlockedLastSegments)
+            if (string.Equals(last, seg, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
+    }
+
+    /// <summary>
+    /// 仅只读密钥（ReadOnly=true）直连 HTTP 的失败关闭白名单判据：
+    /// 1. 放行 MCP JSON-RPC 网关入口（POST /api/mcp，网关内部按工具级判据过滤）；
+    /// 2. 拒绝所有非只读方法及 upload-info / image-upload-info / stream 端点；
+    /// 3. 仅放行受控开放层（/api/open/）、已登记的只读内置工具路由模板（如 /api/defect-agent/defects、/api/v1/models），
+    ///    或已经过 MCP 网关只读筛选的进程内回环请求；其余原生管理控制器 GET 路由一律默认拒绝（防止如 scores/stream 等带副作用 GET 绕过）。
+    /// </summary>
+    public static bool IsAllowedDirectReadOnlyRequest(
+        string? httpMethod,
+        string? path,
+        string? routeTemplate = null,
+        bool isGatewayLoopback = false)
+    {
+        if (IsMcpGatewayPath(path)
+            && (string.Equals(httpMethod?.Trim(), "POST", StringComparison.OrdinalIgnoreCase)
+                || IsReadOnlyMethod(httpMethod)))
+            return true;
+        if (IsBlockedUnderReadOnly(httpMethod, path)) return false;
+        if (string.IsNullOrWhiteSpace(path)) return false;
+
+        var normalized = path;
+        var cut = normalized.IndexOfAny(new[] { '?', '#' });
+        if (cut >= 0) normalized = normalized[..cut];
+        normalized = normalized.TrimEnd('/');
+
+        if (IsCuratedOpenApiPath(normalized)) return true;
+        if (isGatewayLoopback) return true;
+
+        var matchMethod = string.Equals(httpMethod?.Trim(), "HEAD", StringComparison.OrdinalIgnoreCase)
+            ? "GET"
+            : httpMethod!.Trim();
+        if (!string.IsNullOrWhiteSpace(routeTemplate))
+            return McpBuiltinTools.MatchRouteTemplate(matchMethod, routeTemplate) != null;
+        return McpBuiltinTools.MatchRequest(matchMethod, normalized) != null;
+    }
+
+    /// <summary>
+    /// 密钥开启防破坏保护（BlockDestructive=true）时的严格拦截判据。
+    /// 与通用规则的区别：连开放层（/api/open/）内的 DELETE、撤销分享、公开可见性修改、发布、回滚、
+    /// 海鲜市场公开上传/签票（GET upload-info / POST upload）以及对外缺陷分享创建一并拦下，
+    /// 只放行读取和非破坏性私有写入（创建私有站点/知识库、生图、配音等）。
+    /// </summary>
+    public static bool IsBlockedUnderNoDelete(string? httpMethod, string? path)
+    {
+        if (IsDestructiveMethod(httpMethod)) return true;
+
+        string? normalized = null;
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            normalized = path;
+            var cut = normalized.IndexOfAny(new[] { '?', '#' });
+            if (cut >= 0) normalized = normalized[..cut];
+            normalized = normalized.TrimEnd('/');
+        }
+
+        if (!string.IsNullOrEmpty(normalized) && IsAlwaysPublicUploadPath(normalized))
+            return true;
+
+        if (IsReadOnlyMethod(httpMethod)) return false;
+        if (IsDestructiveRequest(httpMethod, path)) return true;
+        if (string.IsNullOrEmpty(normalized)) return false;
+
+        if (IsExternalShareCreationPath(normalized)) return true;
+
+        var slash = normalized.LastIndexOf('/');
+        var last = slash >= 0 ? normalized[(slash + 1)..] : normalized;
+
+        if (IsPublicPublishSegment(last)) return true;
+        foreach (var seg in NoDeleteLastSegments)
+            if (string.Equals(last, seg, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
+    }
 }

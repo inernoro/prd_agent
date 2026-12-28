@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { finished, pipeline } from 'node:stream/promises';
 
 export interface R2BackupConfig {
   endpoint: string;
@@ -41,7 +41,22 @@ export async function inspectR2BackupObject(opts: {
 }
 
 async function r2HttpFailure(action: string, response: Response): Promise<Error> {
-  const body = await response.text().catch(() => '');
+  // A failed upload must not turn into an unbounded read of an error page.
+  const reader = response.body?.getReader();
+  let body = '';
+  if (reader) {
+    const decoder = new TextDecoder();
+    try {
+      for (let left = 8192; left > 0;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        body += decoder.decode(value.subarray(0, left), { stream: true });
+        left -= value.byteLength;
+      }
+      body += decoder.decode();
+    } catch { /* report the HTTP status even if the error body failed */ }
+    finally { await reader.cancel().catch(() => undefined); }
+  }
   const code = body.match(/<Code>([^<]+)<\/Code>/i)?.[1]?.trim();
   const message = body.match(/<Message>([^<]+)<\/Message>/i)?.[1]?.trim();
   const detail = [code, message].filter(Boolean).join(': ');
@@ -160,7 +175,7 @@ export async function uploadAndVerifyR2Object(opts: {
   const url = objectUrl(opts.config, opts.objectKey);
   const now = opts.now ?? new Date();
   const put = await fetchImpl(url, {
-    method: 'PUT',
+    method: 'PUT', redirect: 'error',
     headers: signedHeaders({
       config: opts.config,
       method: 'PUT',
@@ -176,8 +191,9 @@ export async function uploadAndVerifyR2Object(opts: {
     body: opts.body as unknown as BodyInit,
   });
   if (!put.ok) throw await r2HttpFailure('离机对象上传失败', put);
+  await put.body?.cancel().catch(() => undefined);
   const head = await fetchImpl(url, {
-    method: 'HEAD',
+    method: 'HEAD', redirect: 'error',
     headers: {
       ...signedHeaders({
         config: opts.config,
@@ -374,16 +390,40 @@ export async function uploadAndVerifyR2Backup(opts: {
       'x-amz-meta-sha256': digest.sha256,
     },
   });
-  const put = await fetchImpl(url, {
-    method: 'PUT',
-    headers: putHeaders,
-    body: fs.createReadStream(opts.filePath) as unknown as BodyInit,
-    duplex: 'half',
-  } as RequestInit & { duplex: 'half' });
-  if (!put.ok) throw await r2HttpFailure('离机备份上传失败', put);
+  // Node fetch clones the stream for redirect replay by default. The unread
+  // copy retains every chunk until PUT finishes. The signature binds the
+  // original host and path, so never follow or replay a signed write.
+  const stream = fs.createReadStream(opts.filePath);
+  // Register before fetch: the server may reject the request before the
+  // asynchronous file open completes. Never leave a late open error unhandled.
+  const closed = finished(stream, { cleanup: true }).catch(() => undefined);
+  try {
+    const put = await fetchImpl(url, {
+      method: 'PUT', redirect: 'error',
+      headers: putHeaders,
+      body: stream as unknown as BodyInit,
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+    if (!put.ok) throw await r2HttpFailure('离机备份上传失败', put);
+    await put.body?.cancel().catch(() => undefined);
+    // A peer may reply after Content-Length bytes, before the async EOF read.
+    // Only wait once all expected bytes have actually left the local queue.
+    if (stream.bytesRead !== digest.bytes || stream.readableLength) throw new Error('离机备份上传未完整读取文件');
+    if (!stream.readableEnded) {
+      // An additional byte means the file changed. Do not drain a growing file.
+      stream.once('data', () => stream.destroy(new Error('离机备份上传期间文件增长')));
+      stream.resume();
+    }
+    await closed;
+    if (stream.errored) throw stream.errored;
+    if (!stream.readableEnded || stream.bytesRead !== digest.bytes) throw new Error('离机备份上传未完整读取文件');
+  } finally {
+    stream.destroy();
+    await closed;
+  }
 
   const head = await fetchImpl(url, {
-    method: 'HEAD',
+    method: 'HEAD', redirect: 'error',
     headers: signedHeaders({
       config: opts.config,
       method: 'HEAD',

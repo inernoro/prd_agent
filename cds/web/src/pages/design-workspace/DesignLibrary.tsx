@@ -1,4 +1,4 @@
-import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, ChevronDown, Clock, Edit3, Folder, FolderPlus, GitMerge, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, Clock, Edit3, Folder, FolderPlus, GitMerge, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { CdsGem } from '@/components/brand/CdsGem';
 import { MotionLink as Link, useLastReturnedSurfaceCard } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
@@ -6,7 +6,7 @@ import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFrameworkCards';
-import { FolderCover } from './FolderCover';
+import { LibraryCoverImage } from './LibraryCoverImage';
 import { DesignFrameworkHub } from './DesignPanels';
 import { DesignRequirementList } from './DesignRequirements';
 import { designWayLibraryPath } from './DesignQuestionView';
@@ -560,9 +560,9 @@ function DesignCover({ projectId, entry, version, theme, pending, richFallback, 
     ?? version.cover ?? shot?.[selectedTheme];
   if (render) {
     const src = designArtifact(projectId, render.id);
-    if (folder) return <FolderCover key={src} src={src} />;
-    if (failedSrc !== src || !richFallback) {
-      return <img src={src} alt="" loading="lazy" onError={richFallback ? () => setFailedSrc(src) : undefined} />;
+    if (folder || failedSrc !== src || !richFallback) {
+      return <LibraryCoverImage key={src} src={src} folder={folder}
+        onError={!folder && richFallback ? () => setFailedSrc(src) : undefined} />;
     }
   }
   if (richFallback) return <DesignMicroCoverSvg entry={entry} version={version} theme={theme} />;
@@ -2664,9 +2664,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             <span className="dw-select-shell dw-library-select-shell">
               <span className="dw-select-shell-display" aria-hidden="true">
                 <span className="dw-select-shell-text">{activeStatusText}</span>
-                <ChevronDown size={13} className="dw-select-shell-arrow" />
+                <span className="dw-select-shell-arrow" />
               </span>
-              <select className="appearance-none dw-select-shell-native" value={statusValue} aria-label="状态" onChange={event => onChange({ status: event.target.value === 'all' ? '' : event.target.value, filter: '', ...(event.target.value !== 'all' && query.view === 'folders' ? { view: '' } : {}) })}>
+              <select className="dw-select-shell-native" value={statusValue} aria-label="状态" onChange={event => onChange({ status: event.target.value === 'all' ? '' : event.target.value, filter: '', ...(event.target.value !== 'all' && query.view === 'folders' ? { view: '' } : {}) })}>
                 {statusOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
               </select>
             </span>
@@ -2676,9 +2676,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           <span className="dw-select-shell dw-library-select-shell">
             <span className="dw-select-shell-display" aria-hidden="true">
               <span className="dw-select-shell-text">{query.tag || '标签'}</span>
-              <ChevronDown size={13} className="dw-select-shell-arrow" />
+              <span className="dw-select-shell-arrow" />
             </span>
-            <select className="appearance-none dw-select-shell-native" value={query.tag} aria-label="标签" onChange={event => onChange({ tag: event.target.value, ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
+            <select className="dw-select-shell-native" value={query.tag} aria-label="标签" onChange={event => onChange({ tag: event.target.value, ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
               <option value="">标签</option>{tags.map(value => <option key={value}>{value}</option>)}
             </select>
           </span>

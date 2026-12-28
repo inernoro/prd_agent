@@ -559,12 +559,15 @@ public sealed class SpeechGenerationService(
                 throw new SpeechException("PRESET_PROFILE_MISMATCH", "声音预设与指定语音能力不一致。");
         }
         var settings = await GetSettingsAsync();
-        var profile = SelectProfile(settings, request.ProfileId ?? preset?.ProfileId);
+        var (profile, resolvedVoiceId) = SelectProfileAndVoice(
+            settings,
+            request.ProfileId ?? preset?.ProfileId,
+            request.VoiceId ?? preset?.VoiceId);
         if (preset != null && preset.ProfileRevision != profile.Revision)
             throw new SpeechException("PRESET_STALE", "声音预设绑定的能力已更新，请检查并重新保存预设。", 409);
         var options = SpeechCapabilityPolicy.ResolveOptions(profile, new SpeechOptions
         {
-            ProfileRevision = request.ProfileRevision ?? preset?.ProfileRevision, VoiceId = request.VoiceId ?? preset?.VoiceId,
+            ProfileRevision = request.ProfileRevision ?? preset?.ProfileRevision, VoiceId = resolvedVoiceId,
             Format = request.Format ?? preset?.Format, Speed = request.Speed ?? preset?.Speed,
             Instructions = request.Instructions ?? preset?.Instructions, Emotion = request.Emotion ?? preset?.Emotion,
         });
@@ -604,6 +607,45 @@ public sealed class SpeechGenerationService(
     private static SpeechProfile SelectProfile(SpeechSettings settings, string? id)
         => (id == null ? settings.Profiles.FirstOrDefault(x => x.Enabled && x.IsDefault) : settings.Profiles.FirstOrDefault(x => x.Id == id))
             ?? throw new SpeechException("PROFILE_NOT_FOUND", "当前环境未配置默认语音能力，或所选能力不存在。请在智能体接入台的语音设置中配置。", 503);
+
+    /// <summary>
+    /// 统一解析语音能力与音色：
+    /// 1. 显式传了 profileId 时锁定该能力，并支持用音色 ID 或精确名称匹配该能力内的音色；
+    /// 2. 未传 profileId 但传了 voiceId（ID 或名称）时，跨所有已启用能力（默认能力优先）按 ID -> 名称精确查找对应能力，
+    ///    避免智能体必须额外查一遍 profileId/profileRevision；找不到时仍回退默认能力并保留原 voiceId，由 ResolveOptions 明确报错，绝不静默替换音色。
+    /// </summary>
+    internal static (SpeechProfile Profile, string? VoiceId) SelectProfileAndVoice(
+        SpeechSettings settings, string? requestedProfileId, string? requestedVoiceId)
+    {
+        var query = string.IsNullOrWhiteSpace(requestedVoiceId) ? null : requestedVoiceId.Trim();
+        if (requestedProfileId != null)
+        {
+            var explicitProfile = SelectProfile(settings, requestedProfileId);
+            if (query == null) return (explicitProfile, null);
+            var exactId = explicitProfile.Voices.FirstOrDefault(v => string.Equals(v.Id, query, StringComparison.OrdinalIgnoreCase));
+            if (exactId != null) return (explicitProfile, exactId.Id);
+            var byName = explicitProfile.Voices.Where(v => string.Equals(v.Name, query, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (byName.Count == 1) return (explicitProfile, byName[0].Id);
+            return (explicitProfile, query);
+        }
+
+        if (query != null)
+        {
+            var enabled = settings.Profiles.Where(p => p.Enabled).OrderByDescending(p => p.IsDefault).ToList();
+            foreach (var p in enabled)
+            {
+                var exactId = p.Voices.FirstOrDefault(v => string.Equals(v.Id, query, StringComparison.OrdinalIgnoreCase));
+                if (exactId != null) return (p, exactId.Id);
+            }
+            foreach (var p in enabled)
+            {
+                var exactName = p.Voices.FirstOrDefault(v => string.Equals(v.Name, query, StringComparison.OrdinalIgnoreCase));
+                if (exactName != null) return (p, exactName.Id);
+            }
+        }
+
+        return (SelectProfile(settings, null), query);
+    }
 
     public Task<SpeechRun?> GetRunAsync(string owner, string id) => db.SpeechRuns
         .Find(x => x.Id == id && x.OwnerUserId == owner && x.Environment == EnvironmentId).FirstOrDefaultAsync()!;

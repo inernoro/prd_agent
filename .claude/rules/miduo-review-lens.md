@@ -1,3 +1,10 @@
+---
+paths:
+  - ".claude/skills/{map-design,design-replication,cds-contrast,create-visual-test-to-kb}/SKILL.md"
+  - ".design/map-admin/rules.md"
+  - "doc/rule.frontend.mobile-visual-check-matrix.md"
+---
+
 # 米多审查镜头（Miduo Review Lens）——交付前用用户的眼睛过一遍
 
 **一句话**：交付前用用户的六个镜头自查：等待期有没有产物感、比例好不好看、交互成本高不高、变化看不看得见、AI 有没有改到没点名的内容、证据是不是最新部署拍的。

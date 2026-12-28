@@ -775,7 +775,7 @@ export default function AppShell() {
             <button
               type="button"
               onClick={() => { setAvatarOpen(true); setMobileDrawerOpen(false); }}
-              className="h-11 w-11 shrink-0 cursor-pointer overflow-hidden rounded-full ring-1 ring-white/10 transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+              className="h-11 w-11 shrink-0 cursor-pointer overflow-hidden rounded-full ring-1 ring-white/10 transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)]"
               aria-label="修改我的头像"
               title="修改我的头像"
             >
@@ -976,7 +976,7 @@ export default function AppShell() {
                       <button
                         type="button"
                         onPointerDown={handleAccountAvatarPointerDown}
-                        className="shrink-0 cursor-pointer rounded-full transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                        className="shrink-0 cursor-pointer rounded-full transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)]"
                         aria-label={userMenuOpen ? '修改我的头像' : '打开用户菜单'}
                         title={userMenuOpen ? '修改我的头像' : '用户菜单（再点一次头像可修改头像）'}
                       >
@@ -1021,7 +1021,7 @@ export default function AppShell() {
                     >
                       <button
                         type="button"
-                        className="h-10 w-10 shrink-0 cursor-pointer overflow-hidden rounded-full outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                        className="h-10 w-10 shrink-0 cursor-pointer overflow-hidden rounded-full outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)]"
                         style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                         aria-label="修改我的头像"
                         title="点头像即可修改头像"
@@ -1079,7 +1079,7 @@ export default function AppShell() {
                           type="button"
                           title={option.description}
                           onClick={(event) => handleThemeModeSelect(option.value, event)}
-                          className="flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                          className="flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)]"
                           // 分段控件的选中态：抬起的实心面 + 正文色（Apple segmented control 写法）
                           style={
                             selected

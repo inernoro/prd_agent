@@ -32,10 +32,32 @@ public sealed class DocumentStorePublisherAssetsController : ControllerBase
     }
 
     [HttpGet("stores/{storeId}/image-upload-info")]
-    public IActionResult ImageUploadInfo(string storeId, [FromServices] IDataProtectionProvider provider) =>
-        McpHostedSiteUploadTicket.UploadInfo(this, provider,
+    public async Task<IActionResult> ImageUploadInfo(
+        string storeId,
+        [FromServices] IDataProtectionProvider provider,
+        CancellationToken ct = default)
+    {
+        var ownerId = User.FindFirst("boundUserId")?.Value;
+        if (string.IsNullOrWhiteSpace(ownerId))
+            return Unauthorized(ApiResponse<object>.Fail(ErrorCodes.UNAUTHORIZED, "未授权"));
+
+        var store = await _db.DocumentStores.Find(candidate => candidate.Id == storeId
+                                                               && candidate.OwnerId == ownerId
+                                                               && candidate.PmProjectId == null
+                                                               && candidate.ProductKnowledgeRef == null
+                                                               && candidate.ShituCategoryRef == null)
+            .FirstOrDefaultAsync(ct);
+        if (store == null)
+            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "文档空间不存在"));
+
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+            && await DocumentStoreOpenApiController.IsExternallyAccessibleAsync(_db, store, null, matchAnyEntryShare: true, ct))
+            return DocumentStoreOpenApiController.BlockDestructiveKnowledgeBaseResponse();
+
+        return McpHostedSiteUploadTicket.UploadInfo(this, provider,
             $"/api/open/document-store/publisher/stores/{Uri.EscapeDataString(storeId)}/images", MaxImageBytes,
             ["file"], "上传 PNG、JPEG 或 WebP 原图，使用返回地址引用图片。");
+    }
 
     [HttpPost("stores/{storeId}/images")]
     [RequestSizeLimit(MaxImageBytes)]
@@ -56,6 +78,10 @@ public sealed class DocumentStorePublisherAssetsController : ControllerBase
             .FirstOrDefaultAsync(ct);
         if (store == null)
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "文档空间不存在"));
+
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+            && await DocumentStoreOpenApiController.IsExternallyAccessibleAsync(_db, store, null, matchAnyEntryShare: true, ct))
+            return DocumentStoreOpenApiController.BlockDestructiveKnowledgeBaseResponse();
 
         if (file == null || file.Length == 0)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请选择要上传的图片"));

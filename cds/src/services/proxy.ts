@@ -13,7 +13,7 @@ import type { WorktreeService } from './worktree.js';
 import type { SchedulerService } from './scheduler.js';
 import { isPreviewWidgetNavigation } from '../widget-script.js';
 import { applyPreviewCachePolicy } from './preview-cache-policy.js';
-import { buildPreviewWidgetTag, previewLoginDocument, servePreviewWidgetAsset } from './preview-widget-asset.js';
+import { buildPreviewWidgetTag, previewLoginDocument, servePageSpeed, servePreviewWidgetAsset } from './preview-widget-asset.js';
 import { previewLoginHint } from './hosted-sso.js';
 import { profileHostsPreviewInstance } from './preview-instance.js';
 import { computePreviewSlug, previewProjectSlugCandidates } from './preview-slug.js';
@@ -478,6 +478,10 @@ export class ProxyService {
     if (url.startsWith('/_cds/')) {
       const previewSlug = this.extractPreviewBranch(host);
       let sourceEntry = previewSlug ? this.resolveBranchEntry(previewSlug) : undefined;
+      if (servePageSpeed(req, res, raw => {
+        const entry = sourceEntry ?? (previewSlug ? this.resolvePreviewServiceSubdomain(previewSlug)?.entry : undefined);
+        if (entry) this.httpLogStore?.speed?.page(entry.id, raw);
+      })) return;
       // Rewrite path: /_cds/api/branches → /api/branches
       req.url = url.slice(5); // strip "/_cds" prefix
       // Direct worker mode uses the page router's declared, routable service
@@ -1337,6 +1341,9 @@ export class ProxyService {
    * `Sec-Fetch-Mode: navigate` / `Sec-Fetch-Dest: document`).
    */
   private hasBrowserNavSignal(req: http.IncomingMessage): boolean {
+    // A verified HTML probe may race cooling or an interrupted deployment.
+    // It must not wake or redeploy the branch it is observing.
+    if (isTrustedProbeRequest(req.headers)) return false;
     // Prefetch / prerender / link-preview fetches carry Accept: text/html but
     // are NOT an actual visit — waking a cooled container for them defeats
     // scheduler cooling. Reject them before accepting any HTML signal.

@@ -21,6 +21,7 @@ import {
   isBoardVisibleInActorList,
   isDesignBoardLayoutMode,
   materializeBoardWithSheets,
+  projectBoardLibraryCard,
   normalizeDraftTopicKey,
   parseBoardZipBytes,
   parsePortableDcHtml,
@@ -35,6 +36,7 @@ import {
   toPortableDcHtml,
   type BoardElementMetrics,
   type BoardVisualPatch,
+  type DesignBoardActorBrief,
   type DesignBoardEdge,
   type DesignBoardEntry,
   type DesignBoardFrame,
@@ -51,6 +53,14 @@ import {
   type DesignBoardVisibility,
   type JsonCanvasDocument,
 } from '../shared/design-board.js';
+import {
+  buildDesignSourceAnchor,
+  compareDesignHtmlAgainstAnchor,
+  type DesignFidelityDeviation,
+  type DesignFidelityDimension,
+  type DesignFidelityReport,
+  type DesignSourceAnchor,
+} from '../shared/design-fidelity.js';
 import type { DesignActor } from './design-workspace.js';
 import { parseDesignScope } from './design-package.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
@@ -118,6 +128,7 @@ type PendingBriefPromotion = {
   title: string;
   requirements: string;
   scope?: DesignScope;
+  sourceAnchor?: DesignSourceAnchor;
 };
 
 type RequestReceipt = {
@@ -355,6 +366,107 @@ function checkNoSecretInHtml(html: string) {
   }
 }
 
+function toBoardActorBrief(actor: DesignActor): DesignBoardActorBrief {
+  return {
+    id: actor.id,
+    label: actor.label || (actor.kind === 'agent' ? 'Agent' : '成员'),
+    ...(actor.kind === 'human' || actor.kind === 'agent' ? { kind: actor.kind } : {}),
+  };
+}
+
+function boardActorPrefix(actor: DesignActor): string {
+  if (actor.kind === 'agent') return 'Agent ';
+  const clean = (actor.label || '').trim();
+  return clean ? `${clean} ` : '';
+}
+
+function formatChangedCodesLabel(codes: readonly string[]): string {
+  const unique = [...new Set(codes.filter(Boolean))];
+  if (unique.length === 0) return '';
+  if (unique.length <= 2) return unique.join('、');
+  return `${unique.slice(0, 2).join('、')} 等 ${unique.length} 屏`;
+}
+
+function summarizeSheetFrameDelta(
+  prevSheet: DesignBoardSheet | undefined,
+  nextFrames: readonly DesignBoardFrame[],
+  nextNotes: readonly DesignBoardNote[] | undefined,
+  nextLayout: DesignBoardLayoutMode,
+  nextTitle: string,
+  actor: DesignActor,
+): { changed: boolean; summary?: string; changedCodes: string[] } {
+  const prefix = boardActorPrefix(actor);
+  if (!prevSheet) {
+    const codes = nextFrames.map(f => f.code);
+    return {
+      changed: true,
+      summary: nextFrames.length > 0 ? `${prefix}新建稿纸并写入 ${nextFrames.length} 屏` : `${prefix}新建空白稿纸`,
+      changedCodes: codes,
+    };
+  }
+  const prevById = new Map(prevSheet.frames.map(f => [f.id, f]));
+  const prevByCode = new Map(prevSheet.frames.map(f => [f.code.toLowerCase(), f]));
+  const contentChangedCodes: string[] = [];
+  const addedCodes: string[] = [];
+  let geometryChanged = false;
+  for (const nf of nextFrames) {
+    const pf = prevById.get(nf.id) ?? prevByCode.get(nf.code.toLowerCase());
+    if (!pf) {
+      addedCodes.push(nf.code);
+      continue;
+    }
+    if (pf.html !== nf.html || pf.title !== nf.title || pf.code !== nf.code || pf.template !== nf.template) {
+      contentChangedCodes.push(nf.code);
+    } else if (pf.x !== nf.x || pf.y !== nf.y || pf.width !== nf.width || pf.height !== nf.height) {
+      geometryChanged = true;
+    }
+  }
+  const nextIdSet = new Set(nextFrames.map(f => f.id));
+  const nextCodeSet = new Set(nextFrames.map(f => f.code.toLowerCase()));
+  const removedCodes = prevSheet.frames
+    .filter(pf => !nextIdSet.has(pf.id) && !nextCodeSet.has(pf.code.toLowerCase()))
+    .map(pf => pf.code);
+  const notesChanged = JSON.stringify(prevSheet.notes ?? []) !== JSON.stringify(nextNotes ?? []);
+  const layoutChanged = prevSheet.defaultLayout !== nextLayout;
+  const titleChanged = prevSheet.title !== nextTitle;
+  const allTouched = [...addedCodes, ...contentChangedCodes];
+
+  if (addedCodes.length > 0 && contentChangedCodes.length === 0) {
+    return {
+      changed: true,
+      summary: `${prefix}新增了 ${formatChangedCodesLabel(addedCodes)}`,
+      changedCodes: allTouched,
+    };
+  }
+  if (allTouched.length > 0) {
+    return {
+      changed: true,
+      summary: `${prefix}更新了 ${formatChangedCodesLabel(allTouched)}`,
+      changedCodes: allTouched,
+    };
+  }
+  if (removedCodes.length > 0) {
+    return {
+      changed: true,
+      summary: `${prefix}移除了 ${formatChangedCodesLabel(removedCodes)}`,
+      changedCodes: [],
+    };
+  }
+  if (notesChanged) {
+    return { changed: true, summary: `${prefix}更新了方案便签`, changedCodes: [] };
+  }
+  if (layoutChanged) {
+    return { changed: true, summary: `${prefix}切换了排布方式`, changedCodes: [] };
+  }
+  if (geometryChanged) {
+    return { changed: true, summary: `${prefix}调整了画框位置与尺寸`, changedCodes: [] };
+  }
+  if (titleChanged) {
+    return { changed: true, summary: `${prefix}重命名为「${nextTitle}」`, changedCodes: [] };
+  }
+  return { changed: false, changedCodes: [] };
+}
+
 function sanitizeVotes(raw: unknown, fallback?: DesignBoardFrameVote[]): DesignBoardFrameVote[] | undefined {
   if (raw === undefined) return fallback ? structuredClone(fallback) : undefined;
   if (!Array.isArray(raw)) return undefined;
@@ -533,6 +645,8 @@ function sanitizeFrame(
     ...(manualPos ? { manualPos: true } : {}),
     ...(votes ? { votes } : {}),
     ...(comments ? { comments } : {}),
+    ...(previous?.updatedAt ? { updatedAt: previous.updatedAt } : {}),
+    ...(previous?.updatedBy ? { updatedBy: { ...previous.updatedBy } } : {}),
   };
 }
 
@@ -633,44 +747,21 @@ function sanitizeEdges(raw: unknown, fallback?: DesignBoardEdge[]): DesignBoardE
   return out.length ? out : undefined;
 }
 
+// readHistory replaces edited snapshots. Keep only the derived preview of an
+// immutable frame, never a whole response, actor permissions or design links.
+// projectBoardLibraryCard detaches these values before returning to a caller.
+const framePreviews = new WeakMap<DesignBoardFrame, Pick<DesignBoardFrame, 'htmlBytes' | 'previewMeta'>>();
+
 function summarizeFrameForLibrary(frame: DesignBoardFrame): DesignBoardFrame {
   const comments = frame.comments?.map(({ visualPatch: _patch, ...comment }) => comment);
-  const previewMeta = extractBoardFramePreviewMeta(frame);
-  if (!frame.html) return { ...frame, comments, previewMeta };
-  const htmlBytes = Buffer.byteLength(frame.html, 'utf8');
+  if (!frame.html) return { ...frame, comments, previewMeta: extractBoardFramePreviewMeta(frame) };
+  let preview = framePreviews.get(frame);
+  if (!preview) {
+    preview = { htmlBytes: Buffer.byteLength(frame.html, 'utf8'), previewMeta: extractBoardFramePreviewMeta(frame) };
+    framePreviews.set(frame, preview);
+  }
   const { html: _omitted, ...rest } = frame;
-  return {
-    ...rest,
-    comments,
-    htmlBytes,
-    htmlOmitted: true,
-    previewMeta,
-  };
-}
-
-function summarizeBoardForLibrary(board: DesignBoardEntry): DesignBoardEntry {
-  const materialized = materializeBoardWithSheets(structuredClone(board), ensureBoardSheets(board), board.activeSheetId);
-  return {
-    ...materialized,
-    sheets: undefined,
-    summaryProjection: true,
-    ...(materialized.tags?.length ? { tags: [...materialized.tags] } : {}),
-    ...(materialized.shares?.length
-      ? {
-          shares: materialized.shares.map(s => ({
-            id: s.id,
-            tokenHash: '',
-            tokenPrefix: s.tokenPrefix,
-            ...(s.label ? { label: s.label } : {}),
-            createdAt: s.createdAt,
-            expiresAt: s.expiresAt,
-            createdBy: s.createdBy,
-            ...(s.revokedAt ? { revokedAt: s.revokedAt } : {}),
-          })),
-        }
-      : {}),
-    frames: materialized.frames.map(summarizeFrameForLibrary),
-  };
+  return { ...rest, comments, htmlBytes: preview.htmlBytes, htmlOmitted: true, previewMeta: preview.previewMeta };
 }
 
 function sanitizeBoardForClient(board: DesignBoardEntry): DesignBoardEntry {
@@ -893,6 +984,7 @@ function buildBriefPromotionInput(
   rawTitle: unknown,
   rawRequestId: unknown,
   revision: number,
+  options?: { sheetId?: string; capturedAt?: string; boardRevision?: number },
 ): PendingBriefPromotion {
   const linkedNote = (board.notes ?? []).find(n => n.linkedFrameId === target.id);
   const fallbackTitle = `${board.title} · 拍板方案 ${target.code}（${target.title}）`.slice(0, 180).trim();
@@ -900,11 +992,27 @@ function buildBriefPromotionInput(
     typeof rawTitle === 'string' && rawTitle.trim()
       ? planningText(rawTitle, '设计需求标题', 180)
       : planningText(fallbackTitle || board.title.slice(0, 180), '设计需求标题', 180);
+  const resolvedSheetId = options?.sheetId || board.activeSheetId || 'sheet-1';
+  const resolvedBoardRevision = options?.boardRevision ?? board.revision ?? 1;
+  const resolvedCapturedAt = options?.capturedAt || board.updatedAt || new Date().toISOString();
+  const sourceAnchor = buildDesignSourceAnchor({
+    boardId: board.id,
+    sheetId: resolvedSheetId,
+    frameId: target.id,
+    frameCode: target.code,
+    frameTitle: target.title,
+    boardRevision: resolvedBoardRevision,
+    handoffRevision: revision,
+    capturedAt: resolvedCapturedAt,
+    width: target.width,
+    height: target.height,
+    html: resolveBoardFrameSrcDoc(target),
+  });
   const reqBody = planningText(
     [
       `由设计草稿 ${board.id}（${board.title}）拍板选定画框 ${target.code} · ${target.title}（${target.width}×${target.height}，文件 ${target.file}）转入正式结构化设计稿需求。`,
       `关联草稿: ${board.id}`,
-      `选定快照 R${revision} · ${target.comments?.filter(c => c.visualPatch).length ?? 0} 条微调。先读原画框、完整批注和设计意图，保留既有设计标识 ${designKey}。`,
+      `选定快照 R${revision} · 源锚点指纹 ${sourceAnchor.htmlSha256.slice(0, 12)} · ${target.comments?.filter(c => c.visualPatch).length ?? 0} 条微调。先读原画框、完整批注和设计意图，保留既有设计标识 ${designKey}。`,
       `cdscli design draft pull ${board.id} --handoff ${revision}`,
       ...(linkedNote?.definition ? [`方案定义：${linkedNote.definition}`] : []),
       ...(linkedNote?.approach ? [`实现做法：${linkedNote.approach}`] : []),
@@ -929,6 +1037,7 @@ function buildBriefPromotionInput(
     title: reqTitle,
     requirements: reqBody,
     scope: board.scope,
+    sourceAnchor,
   };
 }
 
@@ -1247,6 +1356,7 @@ export class DesignBoardService {
           title: string;
           requirements: string;
           scope?: DesignScope;
+          sourceAnchor?: DesignSourceAnchor;
         },
       ) => Promise<unknown>;
       renderSnapshot?: (
@@ -1550,7 +1660,7 @@ export class DesignBoardService {
     if (!state.boards.size) return [];
     const ordered = [...state.boards.values()]
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
-      .map(board => (options?.summary ? summarizeBoardForLibrary(board) : sanitizeBoardForClient(board)));
+      .map(board => (options?.summary ? projectBoardLibraryCard(board, summarizeFrameForLibrary) : sanitizeBoardForClient(board)));
     const designs =
       options?.designs ?? (this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : []);
     const attached = attachBoardDesignReferences(ordered, designs);
@@ -1735,17 +1845,31 @@ export class DesignBoardService {
               : title !== matchedExisting.title
                 ? title.slice(0, 80)
                 : `纸张 ${existingSheets.length + 1}`;
+          const actorBrief = toBoardActorBrief(actor);
+          const stampedReuseFrames = cleanSheetPayload.frames.map(f => ({
+            ...f,
+            updatedAt: now,
+            updatedBy: actorBrief,
+          }));
           const newSheet: DesignBoardSheet = {
             id: newSheetId,
             title: newSheetTitle,
             order: existingSheets.length + 1,
             createdAt: now,
             updatedAt: now,
+            updatedBy: actorBrief,
+            lastChangeSummary:
+              stampedReuseFrames.length > 0
+                ? `${boardActorPrefix(actor)}新建稿纸并写入 ${stampedReuseFrames.length} 屏`
+                : `${boardActorPrefix(actor)}新建空白稿纸`,
+            ...(stampedReuseFrames.length > 0
+              ? { lastChangedFrameCodes: stampedReuseFrames.map(f => f.code) }
+              : {}),
             defaultLayout: defaultLayoutForReuse,
-            deviceHint: summarizeBoardDeviceHint(cleanSheetPayload.frames),
+            deviceHint: summarizeBoardDeviceHint(stampedReuseFrames),
             ...(cleanSheetPayload.notes?.length ? { notes: cleanSheetPayload.notes } : {}),
             ...(cleanSheetPayload.edges?.length ? { edges: cleanSheetPayload.edges } : {}),
-            frames: cleanSheetPayload.frames,
+            frames: stampedReuseFrames,
           };
           const nextSheets = [...existingSheets, newSheet];
           const mergedExisting = materializeBoardWithSheets(
@@ -1875,18 +1999,32 @@ export class DesignBoardService {
         typeof body.sheetTitle === 'string' && body.sheetTitle.trim()
           ? planningText(body.sheetTitle, '纸张名称', 80)
           : '纸张 1';
+      const initialActorBrief = toBoardActorBrief(actor);
+      const stampedInitialFrames = frames.map(f => ({
+        ...f,
+        updatedAt: now,
+        updatedBy: initialActorBrief,
+      }));
       const initialSheet: DesignBoardSheet = {
         id: 'sheet-1',
         title: initialSheetTitle,
         order: 1,
         createdAt: now,
         updatedAt: now,
+        updatedBy: initialActorBrief,
+        lastChangeSummary:
+          stampedInitialFrames.length > 0
+            ? `${boardActorPrefix(actor)}创建草稿并写入 ${stampedInitialFrames.length} 屏`
+            : `${boardActorPrefix(actor)}创建空白草稿`,
+        ...(stampedInitialFrames.length > 0
+          ? { lastChangedFrameCodes: stampedInitialFrames.map(f => f.code) }
+          : {}),
         defaultLayout,
         deviceHint,
         ...(winnerFrameId ? { winnerFrameId } : {}),
         ...(notes?.length ? { notes } : {}),
         ...(edges?.length ? { edges } : {}),
-        frames,
+        frames: stampedInitialFrames,
       };
 
       const board: DesignBoardEntry = materializeBoardWithSheets(
@@ -2351,18 +2489,55 @@ export class DesignBoardService {
                 ? sObj.winnerFrameId.trim()
                 : prevSheet?.winnerFrameId;
           const sheetWinner = rawWinner && sheetFrames.some(f => f.id === rawWinner) ? rawWinner : undefined;
+          const winnerChanged = (prevSheet?.winnerFrameId ?? undefined) !== sheetWinner;
+          const edgesChanged = JSON.stringify(prevSheet?.edges ?? []) !== JSON.stringify(sheetEdges ?? []);
+          const delta = summarizeSheetFrameDelta(
+            prevSheet,
+            sheetFrames,
+            sheetNotes,
+            sheetLayout,
+            sheetTitle,
+            actor,
+          );
+          const sheetMutated = delta.changed || winnerChanged || edgesChanged;
+          const actorBrief = toBoardActorBrief(actor);
+          const touchedSet = new Set(delta.changedCodes.map(c => c.toLowerCase()));
+          const finalSheetFrames = sheetMutated && touchedSet.size > 0
+            ? sheetFrames.map(f =>
+                touchedSet.has(f.code.toLowerCase())
+                  ? { ...f, updatedAt: now, updatedBy: actorBrief }
+                  : f,
+              )
+            : sheetFrames;
           return {
             id: sheetId,
             title: sheetTitle,
             order: sIdx + 1,
             createdAt: prevSheet?.createdAt ?? now,
-            updatedAt: now,
+            updatedAt: sheetMutated ? now : (prevSheet?.updatedAt ?? now),
+            ...(sheetMutated
+              ? {
+                  updatedBy: actorBrief,
+                  lastChangeSummary:
+                    delta.summary ??
+                    (winnerChanged
+                      ? `${boardActorPrefix(actor)}更新了定版拍板`
+                      : `${boardActorPrefix(actor)}更新了连线`),
+                  ...(delta.changedCodes.length ? { lastChangedFrameCodes: delta.changedCodes } : {}),
+                }
+              : {
+                  ...(prevSheet?.updatedBy ? { updatedBy: prevSheet.updatedBy } : {}),
+                  ...(prevSheet?.lastChangeSummary ? { lastChangeSummary: prevSheet.lastChangeSummary } : {}),
+                  ...(prevSheet?.lastChangedFrameCodes?.length
+                    ? { lastChangedFrameCodes: prevSheet.lastChangedFrameCodes }
+                    : {}),
+                }),
             defaultLayout: sheetLayout,
-            deviceHint: summarizeBoardDeviceHint(sheetFrames),
+            deviceHint: summarizeBoardDeviceHint(finalSheetFrames),
             ...(sheetWinner ? { winnerFrameId: sheetWinner } : {}),
             ...(sheetNotes?.length ? { notes: sheetNotes } : {}),
             ...(sheetEdges?.length ? { edges: sheetEdges } : {}),
-            frames: sheetFrames,
+            frames: finalSheetFrames,
           };
         });
       }
@@ -2460,15 +2635,49 @@ export class DesignBoardService {
             ? planningText(body.deviceHint, '设备摘要', 80)
             : summarizeBoardDeviceHint(frames);
 
+        const rootDelta = summarizeSheetFrameDelta(
+          targetSheet,
+          frames,
+          notes,
+          defaultLayout,
+          targetSheet.title,
+          actor,
+        );
+        const rootWinnerChanged = (targetSheet.winnerFrameId ?? undefined) !== winnerFrameId;
+        const rootEdgesChanged = JSON.stringify(targetSheet.edges ?? []) !== JSON.stringify(edges ?? []);
+        const rootMutated = rootDelta.changed || rootWinnerChanged || rootEdgesChanged;
+        const rootActorBrief = toBoardActorBrief(actor);
+        const rootTouchedSet = new Set(rootDelta.changedCodes.map(c => c.toLowerCase()));
+        const stampedRootFrames = rootMutated && rootTouchedSet.size > 0
+          ? frames.map(f =>
+              rootTouchedSet.has(f.code.toLowerCase())
+                ? { ...f, updatedAt: now, updatedBy: rootActorBrief }
+                : f,
+            )
+          : frames;
+
         sheets[targetIdx] = {
           ...targetSheet,
-          updatedAt: now,
+          updatedAt: rootMutated ? now : targetSheet.updatedAt,
+          ...(rootMutated
+            ? {
+                updatedBy: rootActorBrief,
+                lastChangeSummary:
+                  rootDelta.summary ??
+                  (rootWinnerChanged
+                    ? `${boardActorPrefix(actor)}更新了定版拍板`
+                    : `${boardActorPrefix(actor)}更新了画布内容`),
+                ...(rootDelta.changedCodes.length
+                  ? { lastChangedFrameCodes: rootDelta.changedCodes }
+                  : { lastChangedFrameCodes: undefined }),
+              }
+            : {}),
           defaultLayout,
           deviceHint,
           ...(winnerFrameId ? { winnerFrameId } : { winnerFrameId: undefined }),
           ...(notes?.length ? { notes } : { notes: undefined }),
           ...(edges?.length ? { edges } : { edges: undefined }),
-          frames,
+          frames: stampedRootFrames,
         };
       } else if (typeof body.activeSheetId === 'string' && body.activeSheetId.trim()) {
         const switchIdx = resolveTargetSheetIndex(boardId, sheets, body.activeSheetId, current.activeSheetId);
@@ -2951,14 +3160,45 @@ export class DesignBoardService {
             nextEdges = sanitizeEdges([...nextEdges, ...remappedEdges]) ?? [];
           }
         }
+        const bundleActorBrief = toBoardActorBrief(actor);
+        const bundleDelta = summarizeSheetFrameDelta(
+          targetSheet,
+          nextFrames,
+          nextNotes.length ? nextNotes : undefined,
+          targetSheet.defaultLayout,
+          targetSheet.title,
+          actor,
+        );
+        const bundleWinnerChanged = (targetSheet.winnerFrameId ?? undefined) !== nextWinnerFrameId;
+        const bundleEdgesChanged = JSON.stringify(targetSheet.edges ?? []) !== JSON.stringify(nextEdges);
+        const bundleTouchedSet = new Set(bundleDelta.changedCodes.map(c => c.toLowerCase()));
+        const stampedBundleFrames = bundleTouchedSet.size > 0
+          ? nextFrames.map(f =>
+              bundleTouchedSet.has(f.code.toLowerCase())
+                ? { ...f, updatedAt: now, updatedBy: bundleActorBrief }
+                : f,
+            )
+          : nextFrames;
+        const bundleSummary =
+          bundleDelta.summary ??
+          (bundleWinnerChanged
+            ? `${boardActorPrefix(actor)}更新了定版拍板`
+            : bundleEdgesChanged
+              ? `${boardActorPrefix(actor)}更新了连线`
+              : `${boardActorPrefix(actor)}导入了便携画板包`);
         sheets[targetSheetIdx] = {
           ...targetSheet,
           updatedAt: now,
-          deviceHint: summarizeBoardDeviceHint(nextFrames),
+          updatedBy: bundleActorBrief,
+          lastChangeSummary: bundleSummary,
+          ...(bundleDelta.changedCodes.length
+            ? { lastChangedFrameCodes: bundleDelta.changedCodes }
+            : { lastChangedFrameCodes: undefined }),
+          deviceHint: summarizeBoardDeviceHint(stampedBundleFrames),
           ...(nextWinnerFrameId ? { winnerFrameId: nextWinnerFrameId } : { winnerFrameId: undefined }),
           ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
           ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
-          frames: nextFrames,
+          frames: stampedBundleFrames,
         };
         const updated: DesignBoardEntry = materializeBoardWithSheets(
           {
@@ -3127,13 +3367,21 @@ export class DesignBoardService {
         }
       }
 
+      const upsertActorBrief = toBoardActorBrief(actor);
+      const stampedUpsertFrames = arrangedNextFrames.map(f =>
+        f.id === targetFrame.id ? { ...f, updatedAt: now, updatedBy: upsertActorBrief } : f,
+      );
+      const isNewUpsertFrame = hitIndex < 0;
       sheets[targetSheetIdx] = {
         ...targetSheet,
         updatedAt: now,
-        deviceHint: summarizeBoardDeviceHint(arrangedNextFrames),
+        updatedBy: upsertActorBrief,
+        lastChangeSummary: `${boardActorPrefix(actor)}${isNewUpsertFrame ? '新增' : '更新'}了 ${targetFrame.code}${targetFrame.title ? `（${targetFrame.title.slice(0, 24)}）` : ''}`,
+        lastChangedFrameCodes: [targetFrame.code],
+        deviceHint: summarizeBoardDeviceHint(stampedUpsertFrames),
         ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
         ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
-        frames: arrangedNextFrames,
+        frames: stampedUpsertFrames,
       };
       const updated: DesignBoardEntry = materializeBoardWithSheets(
         {
@@ -3345,16 +3593,58 @@ export class DesignBoardService {
             ? planningText(body.sheetTitle, '纸张名称', 80)
             : targetSheet.title;
 
+        const replaceActorBrief = toBoardActorBrief(actor);
+        const replaceDelta = summarizeSheetFrameDelta(
+          targetSheet,
+          nextFrames,
+          nextNotes.length ? nextNotes : undefined,
+          nextLayout,
+          nextSheetTitle,
+          actor,
+        );
+        const replaceWinnerChanged = (targetSheet.winnerFrameId ?? undefined) !== nextWinner;
+        const replaceEdgesChanged =
+          JSON.stringify(targetSheet.edges ?? []) !== JSON.stringify(nextEdges);
+        const replaceMutated = replaceDelta.changed || replaceWinnerChanged || replaceEdgesChanged;
+        const replaceCodes = replaceDelta.changedCodes;
+        const replaceTouchedSet = new Set(replaceCodes.map(c => c.toLowerCase()));
+        const stampedReplaceFrames =
+          replaceMutated && replaceTouchedSet.size > 0
+            ? nextFrames.map(f =>
+                replaceTouchedSet.has(f.code.toLowerCase())
+                  ? { ...f, updatedAt: now, updatedBy: replaceActorBrief }
+                  : f,
+              )
+            : nextFrames;
         sheets[targetSheetIdx] = {
           ...targetSheet,
           title: nextSheetTitle,
           defaultLayout: nextLayout,
-          updatedAt: now,
-          deviceHint: summarizeBoardDeviceHint(nextFrames),
+          updatedAt: replaceMutated ? now : targetSheet.updatedAt,
+          ...(replaceMutated
+            ? {
+                updatedBy: replaceActorBrief,
+                lastChangeSummary:
+                  replaceDelta.summary ??
+                  (replaceWinnerChanged
+                    ? `${boardActorPrefix(actor)}更新了定版拍板`
+                    : `${boardActorPrefix(actor)}更新了连线`),
+                ...(replaceCodes.length
+                  ? { lastChangedFrameCodes: replaceCodes }
+                  : { lastChangedFrameCodes: undefined }),
+              }
+            : {
+                ...(targetSheet.updatedBy ? { updatedBy: targetSheet.updatedBy } : {}),
+                ...(targetSheet.lastChangeSummary ? { lastChangeSummary: targetSheet.lastChangeSummary } : {}),
+                ...(targetSheet.lastChangedFrameCodes?.length
+                  ? { lastChangedFrameCodes: targetSheet.lastChangedFrameCodes }
+                  : { lastChangedFrameCodes: undefined }),
+              }),
+          deviceHint: summarizeBoardDeviceHint(stampedReplaceFrames),
           ...(nextWinner ? { winnerFrameId: nextWinner } : { winnerFrameId: undefined }),
           ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
           ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
-          frames: nextFrames,
+          frames: stampedReplaceFrames,
         };
 
         const updated: DesignBoardEntry = materializeBoardWithSheets(
@@ -3473,6 +3763,9 @@ export class DesignBoardService {
         sheets[targetSheetIdx] = {
           ...targetSheet,
           updatedAt: now,
+          updatedBy: toBoardActorBrief(actor),
+          lastChangeSummary: `${boardActorPrefix(actor)}移除了画面 ${target!.code}`,
+          lastChangedFrameCodes: undefined,
           deviceHint: summarizeBoardDeviceHint(nextFrames),
           ...(nextWinner ? { winnerFrameId: nextWinner } : { winnerFrameId: undefined }),
           ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
@@ -3633,11 +3926,29 @@ export class DesignBoardService {
             body.title,
             body.requestId,
             state.revision + 1,
+            {
+              sheetId: targetSheet.id,
+              capturedAt: now,
+              boardRevision: (current.revision ?? 1) + 1,
+            },
           );
           current.promotedDesignKey = designKey;
         }
 
+        const decideActorBrief = toBoardActorBrief(actor);
+        target.updatedAt = now;
+        target.updatedBy = decideActorBrief;
         targetSheet.updatedAt = now;
+        targetSheet.updatedBy = decideActorBrief;
+        targetSheet.lastChangeSummary =
+          action === 'promote-requirement'
+            ? `${boardActorPrefix(actor)}已将 ${target.code} 转为正式需求`
+            : action === 'select-winner'
+              ? `${boardActorPrefix(actor)}${body.winner === false ? '取消了' : '拍板定版了'} ${target.code}`
+              : action === 'comment'
+                ? `${boardActorPrefix(actor)}评论了 ${target.code}`
+                : `${boardActorPrefix(actor)}为 ${target.code} 投出赞同`;
+        targetSheet.lastChangedFrameCodes = [target.code];
         const preferredActive =
           action === 'promote-requirement' || action === 'select-winner' ? targetSheet.id : current.activeSheetId;
         const materialized = materializeBoardWithSheets(
@@ -3675,7 +3986,19 @@ export class DesignBoardService {
         );
         const resolvedKey = receipt.result.designKey ?? receipt.board.promotedDesignKey;
         if (targetFrame && resolvedKey && receipt.result.handoffRevision) {
-          promotion = buildBriefPromotionInput(receipt.board, targetFrame, resolvedKey, body.title, body.requestId, receipt.result.handoffRevision!);
+          promotion = buildBriefPromotionInput(
+            receipt.board,
+            targetFrame,
+            resolvedKey,
+            body.title,
+            body.requestId,
+            receipt.result.handoffRevision!,
+            {
+              sheetId: receipt.result.sheetId ?? receipt.board.activeSheetId,
+              capturedAt: receipt.board.updatedAt,
+              boardRevision: receipt.board.revision ?? 1,
+            },
+          );
         }
       }
       if (promotion) {
@@ -3878,17 +4201,31 @@ export class DesignBoardService {
           typeof body.title === 'string' && body.title.trim()
             ? planningText(body.title, '纸张名称', 80)
             : fallbackTitle;
+        const createSheetActorBrief = toBoardActorBrief(actor);
+        const stampedCreatedFrames = frames.map(f => ({
+          ...f,
+          updatedAt: now,
+          updatedBy: createSheetActorBrief,
+        }));
         const newSheet: DesignBoardSheet = {
           id: newSheetId,
           title,
           order: sheets.length + 1,
           createdAt: now,
           updatedAt: now,
+          updatedBy: createSheetActorBrief,
+          lastChangeSummary:
+            stampedCreatedFrames.length > 0
+              ? `${boardActorPrefix(actor)}新建稿纸并写入 ${stampedCreatedFrames.length} 屏`
+              : `${boardActorPrefix(actor)}新建空白稿纸`,
+          ...(stampedCreatedFrames.length > 0
+            ? { lastChangedFrameCodes: stampedCreatedFrames.map(f => f.code) }
+            : {}),
           defaultLayout,
-          deviceHint: summarizeBoardDeviceHint(frames),
+          deviceHint: summarizeBoardDeviceHint(stampedCreatedFrames),
           ...(notes?.length ? { notes } : {}),
           ...(edges?.length ? { edges } : {}),
-          frames,
+          frames: stampedCreatedFrames,
         };
         const nextSheets = [...sheets, newSheet];
         const nextActiveId = body.activate === false ? (current.activeSheetId ?? sheets[0]!.id) : newSheetId;
@@ -3972,11 +4309,25 @@ export class DesignBoardService {
             nextNotes = alignNotesToFrames(nextFrames, nextNotes) ?? nextNotes;
           }
         }
+        const sheetMetaMutated =
+          nextTitle !== target.title ||
+          nextLayout !== target.defaultLayout ||
+          body.arrangeLayout === true;
         const updatedSheet: DesignBoardSheet = {
           ...target,
           title: nextTitle,
           defaultLayout: nextLayout,
-          updatedAt: now,
+          updatedAt: sheetMetaMutated ? now : target.updatedAt,
+          ...(sheetMetaMutated
+            ? {
+                updatedBy: toBoardActorBrief(actor),
+                lastChangeSummary:
+                  nextTitle !== target.title
+                    ? `${boardActorPrefix(actor)}重命名为「${nextTitle}」`
+                    : `${boardActorPrefix(actor)}调整了排布方式`,
+                lastChangedFrameCodes: undefined,
+              }
+            : {}),
           deviceHint: summarizeBoardDeviceHint(nextFrames),
           ...(nextNotes?.length ? { notes: nextNotes } : { notes: undefined }),
           frames: nextFrames,
@@ -4182,16 +4533,27 @@ export class DesignBoardService {
           const remappedWinner = clonedSrc.winnerFrameId
             ? (idRemap.get(clonedSrc.winnerFrameId) ?? clonedSrc.winnerFrameId)
             : undefined;
+          const mergeActorBrief = toBoardActorBrief(actor);
+          const stampedMergedFrames = remappedFrames.map(f => ({
+            ...f,
+            updatedAt: now,
+            updatedBy: mergeActorBrief,
+          }));
           accumulatedSheets.push({
             ...clonedSrc,
             id: newId,
             title: composedTitle,
             order: accumulatedSheets.length + 1,
             updatedAt: now,
+            updatedBy: mergeActorBrief,
+            lastChangeSummary: `${boardActorPrefix(actor)}从 ${sourceBoardId} 归并导入 ${stampedMergedFrames.length} 屏`,
+            ...(stampedMergedFrames.length
+              ? { lastChangedFrameCodes: stampedMergedFrames.map(f => f.code) }
+              : {}),
             ...(remappedWinner ? { winnerFrameId: remappedWinner } : { winnerFrameId: undefined }),
             ...(remappedNotes?.length ? { notes: remappedNotes } : { notes: undefined }),
             ...(remappedEdges?.length ? { edges: remappedEdges } : { edges: undefined }),
-            frames: remappedFrames,
+            frames: stampedMergedFrames,
           });
         }
         const nextActive =
@@ -4401,6 +4763,8 @@ export class DesignBoardService {
         sheets[targetSheetIdx] = {
           ...targetSheet,
           updatedAt: now,
+          updatedBy: toBoardActorBrief(actor),
+          lastChangeSummary: `${boardActorPrefix(actor)}更新了方案便签与连线`,
           ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
           ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
         };
@@ -4479,6 +4843,8 @@ export class DesignBoardService {
         sheets[targetSheetIdx] = {
           ...targetSheet,
           updatedAt: now,
+          updatedBy: toBoardActorBrief(actor),
+          lastChangeSummary: `${boardActorPrefix(actor)}移除了方案便签`,
           ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
           ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
         };
@@ -5229,13 +5595,156 @@ export class DesignBoardService {
       ? targetSheet.winnerFrameId
       : (targetSheet.winnerFrameId ?? board.winnerFrameId);
     if (!frame || frame.id !== sheetWinner) return missing();
+    const resolvedHtml = resolveBoardFrameSrcDoc(frame);
+    const sourceAnchor =
+      commit.request.pendingBriefPromotion.sourceAnchor ??
+      buildDesignSourceAnchor({
+        boardId,
+        sheetId: targetSheet.id,
+        frameId: frame.id,
+        frameCode: frame.code,
+        frameTitle: frame.title,
+        boardRevision: board.revision ?? 1,
+        handoffRevision: revision,
+        capturedAt: board.updatedAt,
+        width: frame.width,
+        height: frame.height,
+        html: resolvedHtml,
+      });
     return {
       boardId,
       revision,
       boardRevision: board.revision,
       designKey: commit.request.result.designKey,
-      frame: { ...structuredClone(frame), html: resolveBoardFrameSrcDoc(frame) },
+      sourceAnchor,
+      frame: { ...structuredClone(frame), html: resolvedHtml },
       notes: (targetSheet.notes ?? board.notes)?.filter(row => row.linkedFrameId === frame.id) ?? [],
+    };
+  }
+
+  /**
+   * 对照草稿（冻结 handoff 快照或当前指定画框）校验候选 HTML/正式稿渲染页的保真度。
+   * 仅只读计算，不修改草稿状态；可供 G-15 本地脚本、MCP 与前端实时自查复用。
+   */
+  async checkBoardFidelity(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    input: unknown,
+  ): Promise<{
+    projectId: string;
+    boardId: string;
+    anchor: DesignSourceAnchor;
+    report: DesignFidelityReport;
+  }> {
+    requireRead(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const body = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
+    const candidateHtml =
+      typeof body.candidateHtml === 'string'
+        ? body.candidateHtml
+        : typeof body.html === 'string'
+          ? body.html
+          : '';
+    if (!candidateHtml.trim()) {
+      rejectPlanning(400, 'invalid_fidelity_html', '请提供待对账的候选页面 HTML（candidateHtml）');
+    }
+    if (Buffer.byteLength(candidateHtml, 'utf8') > 2 * 1024 * 1024) {
+      rejectPlanning(413, 'fidelity_html_too_large', '待对账 HTML 超过 2 MiB 上限');
+    }
+
+    const rawHandoff = body.handoffRevision ?? body.handoff;
+    const handoffRev =
+      typeof rawHandoff === 'number' && Number.isSafeInteger(rawHandoff) && rawHandoff >= 1
+        ? rawHandoff
+        : typeof rawHandoff === 'string' && /^[1-9][0-9]*$/.test(rawHandoff.trim())
+          ? Number(rawHandoff.trim())
+          : undefined;
+
+    let anchor: DesignSourceAnchor;
+    if (handoffRev !== undefined) {
+      const snap = await this.handoffSnapshot(projectId, actor, boardId, handoffRev);
+      anchor = snap.sourceAnchor;
+    } else {
+      const board = await this.get(projectId, actor, boardId, undefined, undefined, body.sheetId);
+      const rawSel =
+        typeof body.frameCode === 'string' && body.frameCode.trim()
+          ? body.frameCode.trim().toLowerCase()
+          : typeof body.frameId === 'string' && body.frameId.trim()
+            ? body.frameId.trim().toLowerCase()
+            : '';
+      const target = rawSel
+        ? board.frames.find(f => f.code.toLowerCase() === rawSel || f.id.toLowerCase() === rawSel)
+        : (board.frames.find(f => f.id === board.winnerFrameId) ?? board.frames[0]);
+      if (!target) {
+        rejectPlanning(404, 'board_frame_not_found', `草稿 ${boardId} 中未找到匹配画框`);
+      }
+      anchor = buildDesignSourceAnchor({
+        boardId: board.id,
+        sheetId: board.viewedSheetId ?? board.sheetId ?? board.activeSheetId ?? 'sheet-1',
+        frameId: target!.id,
+        frameCode: target!.code,
+        frameTitle: target!.title,
+        boardRevision: board.revision ?? 1,
+        handoffRevision: 0,
+        capturedAt: board.updatedAt,
+        width: target!.width,
+        height: target!.height,
+        html: resolveBoardFrameSrcDoc(target!),
+      });
+    }
+
+    const validDims = new Set<DesignFidelityDimension>(['layout', 'copy', 'palette', 'borders', 'visual']);
+    const deviations: DesignFidelityDeviation[] = [];
+    if (Array.isArray(body.deviations)) {
+      for (const raw of body.deviations.slice(0, 24)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const row = raw as Record<string, unknown>;
+        const dim = typeof row.dimension === 'string' ? row.dimension.trim() : '';
+        if (!validDims.has(dim as DesignFidelityDimension)) continue;
+        deviations.push({
+          ...(typeof row.screenId === 'string' && row.screenId.trim() ? { screenId: row.screenId.trim().slice(0, 64) } : {}),
+          ...(typeof row.driftId === 'string' && row.driftId.trim() ? { driftId: row.driftId.trim().slice(0, 64) } : {}),
+          dimension: dim as DesignFidelityDimension,
+          what: typeof row.what === 'string' ? row.what.trim().slice(0, 240) : '',
+          why: typeof row.why === 'string' ? row.why.trim().slice(0, 400) : '',
+        });
+      }
+    }
+
+    const visualSimilarity =
+      typeof body.visualSimilarity === 'number' && Number.isFinite(body.visualSimilarity)
+        ? body.visualSimilarity
+        : undefined;
+    const minScore =
+      typeof body.minScore === 'number' && Number.isFinite(body.minScore)
+        ? body.minScore
+        : undefined;
+    const prototypeDigest =
+      typeof body.prototypeDigest === 'string' && /^[a-f0-9]{64}$/i.test(body.prototypeDigest.trim())
+        ? body.prototypeDigest.trim().toLowerCase()
+        : undefined;
+    const width = typeof body.width === 'number' && Number.isFinite(body.width) ? body.width : undefined;
+    const height = typeof body.height === 'number' && Number.isFinite(body.height) ? body.height : undefined;
+    const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 120) : undefined;
+    const screenId = typeof body.screenId === 'string' && body.screenId.trim() ? body.screenId.trim().slice(0, 64) : undefined;
+
+    const report = compareDesignHtmlAgainstAnchor(anchor, candidateHtml, {
+      width,
+      height,
+      title,
+      screenId,
+      deviations,
+      visualSimilarity,
+      minScore,
+      prototypeDigest,
+      checkedAt: this.nowIso(),
+    });
+    return {
+      projectId,
+      boardId,
+      anchor,
+      report,
     };
   }
 

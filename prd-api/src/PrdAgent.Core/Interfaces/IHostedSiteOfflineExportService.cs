@@ -11,6 +11,9 @@ namespace PrdAgent.Core.Interfaces;
 public interface IHostedSiteOfflineExportService
 {
     Task<HostedSiteOfflineExportResult> ExportAsync(HostedSite site, CancellationToken ct = default);
+
+    /// <summary>单文件超限时按原目录打包当前版本。调用方还须核对编辑权。</summary>
+    Task<HostedSiteOfflineExportResult> ExportSourceZipAsync(HostedSite site, CancellationToken ct);
 }
 
 /// <summary>打包失败的外因分类。每一种都对应一句不同的人话和不同的下一步。</summary>
@@ -34,6 +37,8 @@ public enum HostedSiteOfflineExportFailure
     /// <summary>页面用 meta 声明了自己的内容安全策略，离线内嵌的 data: 资源会被它拦下。</summary>
     ContentSecurityPolicyMeta,
     ContentSecurityPolicyLinkedCode,
+    SourceZipTooLarge,
+    SourceZipUnavailable,
 }
 
 public sealed record HostedSiteOfflineExportMissing(string Reference, string Reason);
@@ -48,6 +53,9 @@ public sealed class HostedSiteOfflineExportResult
     public string? Message { get; init; }
 
     public byte[] Html { get; init; } = Array.Empty<byte>();
+
+    /// <summary>已完整写入并回卷的临时 ZIP，由下载响应负责释放。</summary>
+    public Stream? SourceZip { get; init; }
 
     public string FileName { get; init; } = "page.html";
 

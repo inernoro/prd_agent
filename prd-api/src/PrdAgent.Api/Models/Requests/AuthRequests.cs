@@ -56,6 +56,9 @@ public partial class RegisterRequest
 /// </summary>
 public class LoginRequest
 {
+    /// <summary>仅表达用户选择。必须另外核验本次星球回执。</summary>
+    public bool EmergencyPassword { get; set; }
+
     /// <summary>用户名</summary>
     public string Username { get; set; } = string.Empty;
 
