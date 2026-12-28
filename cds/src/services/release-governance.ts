@@ -46,12 +46,12 @@ export function pathAllowed(file: string, paths: string[]): boolean {
 
 /** One authority for every release consumer. Request/decision records and run receipts are durable. */
 export class ReleaseGovernanceService {
-  private writeUnconfirmed = false;
+  private readonly unconfirmedProjects = new Set<string>();
   constructor(private readonly state: StateService, readonly git: ReleaseGovernanceGit,
     private readonly readPr?: MergeBackReader, private readonly now = () => new Date(),
     private readonly history = new ReleaseTargetHistoryStore()) {}
 
-  private async persist(value: ReturnType<StateService['getReleaseGovernance']>, revocation = false): Promise<void> {
+  private async persist(projectId: string, value: ReturnType<StateService['getReleaseGovernance']>, revocation = false): Promise<void> {
     if (!revocation) {
       const sizes = (data: typeof value): Map<string, number> => {
         const result = new Map<string, number>();
@@ -75,11 +75,11 @@ export class ReleaseGovernanceService {
       throw new ReleaseGovernanceError('审批历史达到存储上限，已停止新增；请联系管理员导出并迁移历史记录后重试');
     }
     this.state.saveReleaseGovernance(value);
-    await this.confirmPersistence();
+    await this.confirmPersistence(projectId);
   }
-  private async confirmPersistence(): Promise<void> {
-    try { await this.state.flush(); this.writeUnconfirmed = false; }
-    catch { this.writeUnconfirmed = true; throw new ReleaseGovernanceError('发布治理记录保存未确认，尚未放行；请恢复存储后重试'); }
+  private async confirmPersistence(projectId: string): Promise<void> {
+    try { await this.state.flush(projectId); this.unconfirmedProjects.delete(projectId); }
+    catch { this.unconfirmedProjects.add(projectId); throw new ReleaseGovernanceError('发布治理记录保存未确认，尚未放行；请恢复存储后重试'); }
   }
   private target(targetId: string): ReleaseTarget {
     const target = this.state.getReleaseTarget(targetId);
@@ -107,7 +107,7 @@ export class ReleaseGovernanceService {
     if (!current || current.projectId !== branch.projectId || current.branch !== branch.branch || current.pinnedCommit !== revision) throw new ReleaseGovernanceError('固定版本已变化，请刷新后重试');
     current.pinnedCommit = resolved;
     this.state.save();
-    try { await this.state.flush(); } catch { throw new ReleaseGovernanceError('完整固定版本保存未确认，请恢复存储后重试'); }
+    try { await this.state.flush(branch.projectId); } catch { throw new ReleaseGovernanceError('完整固定版本保存未确认，请恢复存储后重试'); }
     return resolved;
   }
   list(projectId: string) {
@@ -132,13 +132,13 @@ export class ReleaseGovernanceService {
   async enable(targetId: string, actor: string): Promise<void> {
     if (!human(actor)) throw new ReleaseGovernanceError('只能由已登录的人类账号启用发布审批');
     const target = this.target(targetId);
-    if (target.governance?.required) { await this.confirmPersistence(); return; }
+    if (target.governance?.required) { await this.confirmPersistence(target.projectId); return; }
     if (peekReleaseTargetLock(targetId) || this.state.getReleaseRuns({ targetId }).some(isReleaseRunInFlight)) {
       throw new ReleaseGovernanceError('本环境仍有进行中的操作，请等待结束后启用审批');
     }
     recordReleaseTargetUpsert({ state: this.state, history: this.history },
       { ...target, governance: { required: true, enabledAt: this.now().toISOString(), enabledBy: actor } }, { actor });
-    await this.confirmPersistence();
+    await this.confirmPersistence(target.projectId);
   }
   async inspect(targetId: string, branchId?: string): Promise<ReleaseConflictCheck> {
     const target = this.target(targetId), current = this.state.getLatestSuccessfulReleaseRun(targetId);
@@ -151,7 +151,7 @@ export class ReleaseGovernanceService {
   }
   private async saveCheck(targetId: string, check: ReleaseConflictCheck): Promise<void> {
     const data = this.state.getReleaseGovernance(); data.checks ||= {}; data.checks[targetId] = { ...check, targetId };
-    await this.persist(data);
+    await this.persist(check.projectId, data);
   }
   async request(input: { targetId: string; branchId: string; kind: 'single' | 'debug'; action?: 'release' | 'rollback';
     rollbackReleaseId?: string; deploymentVersionId?: string; scheduledJobId?: string; productionHotfix?: boolean;
@@ -208,7 +208,7 @@ export class ReleaseGovernanceService {
     const data = this.state.getReleaseGovernance();
     this.assertRequestQuota(target.projectId, input.actor);
     if (Object.keys(data.authorizations).length >= 5000) throw new ReleaseGovernanceError('审批记录容量已满，请先归档历史记录');
-    data.authorizations[record.id] = record; await this.persist(data); return record;
+    data.authorizations[record.id] = record; await this.persist(record.projectId, data); return record;
   }
   private checkFixedCandidate(record: ReleaseAuthorization): void {
     if (record.kind !== 'single' || record.action !== 'release' || record.scheduledJobId) {
@@ -277,14 +277,14 @@ export class ReleaseGovernanceService {
     const at = this.now().toISOString();
     const next = { ...current, ...(mainReview ? { mainReview } : {}), status: decision, decidedBy: actor, decidedAt: at, decisionReason: reason.trim(),
       decisions: [...(current.decisions || []), { action: decision, by: actor, at, reason: reason.trim() }] };
-    data.authorizations[authorizationId] = next; await this.persist(data, decision === 'revoked'); return next;
+    data.authorizations[authorizationId] = next; await this.persist(current.projectId, data, decision === 'revoked'); return next;
   }
   private validate(record: ReleaseAuthorization, input: GovernanceAdmission, approved = true): void {
     if (!record) throw new ReleaseGovernanceError('批准记录不存在或已被撤销');
     if (input.requireSingleApproval && (record.kind !== 'single' || record.scheduledJobId)) {
       throw new ReleaseGovernanceError('生产热修需要人工确认的单次发布批准');
     }
-    if (this.writeUnconfirmed) throw new ReleaseGovernanceError('治理存储状态未确认，请恢复后再发布');
+    if (this.unconfirmedProjects.has(input.projectId)) throw new ReleaseGovernanceError('治理存储状态未确认，请恢复后再发布');
     if (approved && record.status !== 'approved') throw new ReleaseGovernanceError('申请尚未批准或已撤销');
     if (!Number.isFinite(Date.parse(record.expiresAt)) || Date.parse(record.expiresAt) <= this.now().getTime()) throw new ReleaseGovernanceError('批准已过期，请重新申请');
     if (record.projectId !== input.projectId || record.targetId !== input.targetId || record.branchId !== input.branchId
@@ -374,7 +374,7 @@ export class ReleaseGovernanceService {
   /** Consume only after the identified run has a durable record. Admission stays under the target lock. */
   async accept(run: ReleaseRun): Promise<void> {
     if (!run.governance) throw new ReleaseGovernanceError('本次运行没有批准凭据');
-    try { await this.state.flush(); }
+    try { await this.state.flush(run.projectId); }
     catch { throw new ReleaseGovernanceError('运行记录保存未确认，尚未消耗批准，请恢复存储后重试'); }
     const current = this.state.getReleaseRun(run.releaseId);
     if (!current || !isReleaseRunInFlight(current) || current.governance?.authorizationId !== run.governance.authorizationId) {
@@ -390,7 +390,7 @@ export class ReleaseGovernanceService {
       candidateSha: input.commitSha, operator: input.operator, at: this.now().toISOString(), authorizationId: record.id,
       releaseId: current.releaseId, result: 'accepted', reason: '批准与累计范围核验通过，运行记录已保存' });
     data.attempts = data.attempts.slice(-2000);
-    await this.persist(data);
+    await this.persist(input.projectId, data);
   }
   assertExecution(run: ReleaseRun): void {
     if (!this.target(run.targetId).governance?.required && !run.productionHotfix) return;
@@ -406,7 +406,7 @@ export class ReleaseGovernanceService {
     const data = this.state.getReleaseGovernance();
     data.attempts.push({ id: id('gat_'), ...input, operator: input.operator, at: this.now().toISOString(),
       candidateSha: input.commitSha, authorizationId, releaseId: result === 'accepted' ? input.runId : undefined, result, reason });
-    data.attempts = data.attempts.slice(-2000); await this.persist(data);
+    data.attempts = data.attempts.slice(-2000); await this.persist(input.projectId, data);
   }
   async linkMergeBack(targetId: string, number: number, owner: string, actor: string, sourceSha?: string): Promise<ReleaseMergeBack> {
     const target = this.target(targetId), source = sourceSha || this.state.getLatestSuccessfulReleaseRun(targetId)?.commitSha;
@@ -421,7 +421,7 @@ export class ReleaseGovernanceService {
     if (JSON.stringify(this.state.getReleaseGovernance().mergeBacks[recordId]) !== JSON.stringify(original)) throw new ReleaseGovernanceError('回并记录已变化，请刷新后重试');
     const record: ReleaseMergeBack = { ...pr, id: recordId, projectId: target.projectId, targetId,
       sourceSha: source, owner: owner.trim(), linkedBy: actor };
-    const data = this.state.getReleaseGovernance(); data.mergeBacks[record.id] = record; await this.persist(data); return record;
+    const data = this.state.getReleaseGovernance(); data.mergeBacks[record.id] = record; await this.persist(record.projectId, data); return record;
   }
   async refreshMergeBack(recordId: string, actor: string): Promise<ReleaseMergeBack> {
     const record = this.state.getReleaseGovernance().mergeBacks[recordId];
@@ -432,7 +432,7 @@ export class ReleaseGovernanceService {
       const data = this.state.getReleaseGovernance();
       if (JSON.stringify(data.mergeBacks[recordId]) !== JSON.stringify(record)) throw new ReleaseGovernanceError('回并记录已变化，请刷新后重试');
       const unknown: ReleaseMergeBack = { ...record, state: 'unknown', reason: 'PR 状态暂未核实，请检查仓库授权后重试；保留上次核验时间' };
-      data.mergeBacks[recordId] = unknown; await this.persist(data); return unknown;
+      data.mergeBacks[recordId] = unknown; await this.persist(record.projectId, data); return unknown;
     }
   }
 }

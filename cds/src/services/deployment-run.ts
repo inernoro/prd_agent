@@ -211,8 +211,8 @@ export class DeploymentRunService {
     await this.acceptanceWrites.get(id);
   }
 
-  async flush(): Promise<void> {
-    await this.stateService.flush();
+  async flush(projectId?: string): Promise<void> {
+    await this.stateService.flush(projectId);
   }
 
   /** Persist only changed waiting progress. A restarted worker must still verify every pinned digest. */

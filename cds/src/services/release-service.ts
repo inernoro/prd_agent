@@ -1137,8 +1137,8 @@ export class ReleaseService {
           'queued',
         );
       }
+      await this.stateService.flush(run.projectId);
       if (input.batchId) {
-        await this.stateService.flush();
         try { input.assertDispatchAllowed?.(); }
         catch (error) { this.cancelRelease(releaseId, input.operator || 'user'); throw error; }
       }
@@ -1146,12 +1146,25 @@ export class ReleaseService {
         await this.governance!.accept(run);
         this.governance!.assertExecution(run);
       }
+      // Cancellation during persistence or authorization has no in-flight
+      // executor to abort. Never start a terminal run after the last await.
+      if (this.stateService.getReleaseRun(releaseId)?.status !== 'queued') {
+        throw new ReleaseNotStartedError('发布状态已变更，未开始执行');
+      }
+      this.assertSavedTarget(run.targetId, acceptedFingerprint);
       void this.execute(releaseId, () => this.runRelease(releaseId), 'failed');
       return this.stateService.getReleaseRun(releaseId)!;
     } catch (error) {
       if (acceptedRunId && !this.inFlight.has(acceptedRunId)) this.failRun(acceptedRunId, error, 'failed');
       throw error;
     } finally { unlock?.(); }
+  }
+
+  private assertSavedTarget(targetId: string, fingerprint: string) {
+    const latest = this.stateService.getReleaseTarget(targetId);
+    if (!latest?.isEnabled || latest.lifecycle === 'archived' || releaseTargetConfigFingerprint(latest) !== fingerprint) {
+      throw new ReleaseNotStartedError('等待保存期间发布环境配置已变化，请重新核对');
+    }
   }
 
   async startRollback(releaseId: string, operator?: string, targetReleaseId?: string,
@@ -1184,6 +1197,7 @@ export class ReleaseService {
 
     const unlock = target.governance?.required ? acquireReleaseTargetLock(target.id, '发布审批') : undefined;
     if (target.governance?.required && !unlock) throw new ReleaseNotStartedError('发布环境正被其他操作占用，请稍后重试');
+    const acceptedFingerprint = releaseTargetConfigFingerprint(target);
     let acceptedRollbackId: string | undefined;
     try {
 
@@ -1240,8 +1254,8 @@ export class ReleaseService {
       // （release-events 按 status 映射 + 去重），不另造事件类型。
       releaseEvents.emitEvent({ type: 'release.status', payload: { releaseId: rollbackId, run: persisted } });
       this.emitLog(rollbackId, 'info', `rollback queued to ${previous.releaseId} via ${strategy}`, 'rollback');
+      await this.stateService.flush(run.projectId);
       if (batch) {
-        await this.stateService.flush();
         try { batch.assertDispatchAllowed(); }
         catch (error) { this.cancelRelease(rollbackId, operator || 'user'); throw error; }
       }
@@ -1249,6 +1263,10 @@ export class ReleaseService {
         await this.governance!.accept(run);
         this.governance!.assertExecution(run);
       }
+      if (this.stateService.getReleaseRun(rollbackId)?.status !== 'rollback_running') {
+        throw new ReleaseNotStartedError('回滚状态已变更，未开始执行');
+      }
+      this.assertSavedTarget(run.targetId, acceptedFingerprint);
       void this.execute(rollbackId, () => this.runRollback(rollbackId, target, previous), 'rollback_failed');
       return this.stateService.getReleaseRun(rollbackId)!;
     } catch (error) {
