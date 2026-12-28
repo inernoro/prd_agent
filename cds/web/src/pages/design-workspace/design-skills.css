@@ -103,14 +103,14 @@
   gap: 1rem;
   padding: 1.5rem 1.625rem;
   overflow: hidden;
-  background: var(--dw-pane, var(--bg-elevated, #ffffff));
-  color: var(--dw-ink, var(--text-primary, #1c1917));
-  border: 1px solid var(--dw-line, rgba(28, 25, 23, 0.14));
+  background: var(--dw-pane, hsl(var(--card)));
+  color: var(--dw-ink, hsl(var(--foreground)));
+  border: 1px solid var(--dw-line, hsl(var(--hairline)));
   border-radius: 0.875rem;
 }
 .dw-dt-head { display: grid; gap: 0.35rem; padding-right: 2.25rem; }
 .dw-dt-head h2 { margin: 0.25rem 0 0; font-size: 1.125rem; font-weight: 700; line-height: 1.35; }
-.dw-dt-head p { margin: 0.2rem 0 0; font-size: 0.8125rem; color: var(--dw-muted, #57534e); line-height: 1.5; }
+.dw-dt-head p { margin: 0.2rem 0 0; font-size: 0.8125rem; color: var(--dw-muted, hsl(var(--muted-foreground))); line-height: 1.5; }
 .dw-dt-stepper {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -123,18 +123,18 @@
   gap: 0.15rem;
   padding: 0.625rem 0.75rem;
   border-radius: 0.625rem;
-  border: 1px solid var(--dw-line, rgba(28, 25, 23, 0.14));
-  background: var(--dw-sunken, rgba(28, 25, 23, 0.03));
+  border: 1px solid var(--dw-line, hsl(var(--hairline)));
+  background: var(--dw-sunken, hsl(var(--surface-sunken)));
   color: inherit;
   text-align: left;
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 .dw-dt-step-tab strong { font-size: 0.84375rem; font-weight: 650; }
-.dw-dt-step-tab small { font-size: 0.75rem; color: var(--dw-muted, #57534e); }
+.dw-dt-step-tab small { font-size: 0.75rem; color: var(--dw-muted, hsl(var(--muted-foreground))); }
 .dw-dt-step-tab[data-active='true'] {
   border-color: hsl(var(--primary));
-  background: color-mix(in srgb, hsl(var(--primary)) 10%, var(--dw-pane, #ffffff));
+  background: color-mix(in srgb, hsl(var(--primary)) 10%, var(--dw-pane, hsl(var(--card))));
 }
 .dw-dt-body {
   flex: 1;
@@ -152,18 +152,18 @@
 .dw-dt-pane--card {
   padding: 0.875rem;
   border-radius: 0.75rem;
-  border: 1px solid var(--dw-line, rgba(28, 25, 23, 0.12));
-  background: var(--dw-sunken, rgba(28, 25, 23, 0.03));
+  border: 1px solid var(--dw-line, hsl(var(--hairline)));
+  background: var(--dw-sunken, hsl(var(--surface-sunken)));
 }
 .dw-dt-pane h4 { margin: 0; font-size: 0.875rem; font-weight: 650; }
-.dw-dt-pane p { margin: 0; font-size: 0.8125rem; line-height: 1.55; color: var(--dw-muted, #57534e); }
+.dw-dt-pane p { margin: 0; font-size: 0.8125rem; line-height: 1.55; color: var(--dw-muted, hsl(var(--muted-foreground))); }
 .dw-dt-code {
   margin: 0;
   padding: 0.6875rem 0.75rem;
   border-radius: 0.5rem;
-  border: 1px solid var(--dw-line, rgba(28, 25, 23, 0.14));
-  background: var(--bg-terminal, var(--dw-sunken, #f4f1ea));
-  color: var(--text-primary, var(--dw-ink, #1c1917));
+  border: 1px solid var(--dw-line, hsl(var(--hairline)));
+  background: var(--dw-sunken, hsl(var(--code-bg)));
+  color: var(--dw-ink, hsl(var(--code-fg)));
   font-size: 0.75rem;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -179,8 +179,8 @@
   gap: 0.625rem;
   padding: 0.5625rem 0.6875rem;
   border-radius: 0.625rem;
-  border: 1px solid var(--dw-line, rgba(28, 25, 23, 0.13));
-  background: var(--dw-sunken, rgba(28, 25, 23, 0.025));
+  border: 1px solid var(--dw-line, hsl(var(--hairline)));
+  background: var(--dw-sunken, hsl(var(--surface-sunken)));
 }
 .dw-dt-prompt-item > div { display: grid; gap: 0.25rem; min-width: 0; align-items: start; justify-items: start; }
 .dw-dt-prompt-item code { font-size: 0.78125rem; line-height: 1.45; white-space: normal; word-break: break-word; }
@@ -188,15 +188,15 @@
 .dw-demo-tutorial-dialog .dw-sg-steps { gap: 0.625rem; }
 .dw-demo-tutorial-dialog .dw-sg-steps li { align-items: start; line-height: 1.55; }
 .dw-demo-tutorial-dialog .dw-sg-steps li > span { min-width: 0; }
-.dw-demo-tutorial-dialog .dw-sg-steps li code { font-size: 0.75rem; padding: 0.0625rem 0.3125rem; border-radius: 0.25rem; background: var(--dw-pane, rgba(255, 255, 255, 0.7)); border: 1px solid var(--dw-line, rgba(28, 25, 23, 0.12)); }
+.dw-demo-tutorial-dialog .dw-sg-steps li code { font-size: 0.75rem; padding: 0.0625rem 0.3125rem; border-radius: 0.25rem; background: var(--dw-pane, hsl(var(--card))); border: 1px solid var(--dw-line, hsl(var(--hairline))); }
 .dw-demo-tutorial-dialog .dw-sg-done li { align-items: flex-start; line-height: 1.5; }
 .dw-demo-tutorial-dialog .dw-sg-done svg { margin-top: 0.2rem; }
 .dw-dt-io-cards { display: grid; gap: 0.5rem; }
 .dw-dt-io-box {
   padding: 0.625rem 0.75rem;
   border-radius: 0.625rem;
-  border: 1px solid var(--dw-line, rgba(28, 25, 23, 0.13));
-  background: var(--dw-sunken, rgba(28, 25, 23, 0.025));
+  border: 1px solid var(--dw-line, hsl(var(--hairline)));
+  background: var(--dw-sunken, hsl(var(--surface-sunken)));
   display: grid;
   gap: 0.25rem;
 }
@@ -208,7 +208,7 @@
   justify-content: space-between;
   gap: 0.75rem;
   padding-top: 0.625rem;
-  border-top: 1px solid var(--dw-line, rgba(28, 25, 23, 0.12));
+  border-top: 1px solid var(--dw-line, hsl(var(--hairline)));
 }
 .dw-dt-foot-left, .dw-dt-foot-right { display: inline-flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 @media (max-width: 767px), (max-height: 640px) {
@@ -231,8 +231,8 @@
   padding: 0.6875rem 0.875rem;
   border-radius: 0.6875rem;
   border: 0;
-  background: color-mix(in srgb, var(--db-card-alt, var(--dw-sunken)) 88%, hsl(var(--primary-soft)) 12%);
-  color: var(--db-ink, var(--dw-ink, #1c1917));
+  background: color-mix(in srgb, var(--db-card-alt, var(--dw-sunken, hsl(var(--surface-sunken)))) 88%, hsl(var(--primary-soft)) 12%);
+  color: var(--db-ink, var(--dw-ink, hsl(var(--foreground))));
 }
 .dw-agent-assist-main {
   display: flex;
@@ -247,7 +247,7 @@
   height: 1.75rem;
   border-radius: 0.5rem;
   border: 0;
-  background: var(--db-card-bg, var(--dw-pane, #ffffff));
+  background: var(--db-card-bg, var(--dw-pane, hsl(var(--card))));
   box-shadow: 0 1px 2px rgb(0 0 0 / .06);
   display: inline-flex;
   align-items: center;
@@ -262,12 +262,12 @@
   font-size: 0.8125rem;
   font-weight: 650;
   line-height: 1.3;
-  color: var(--db-ink, var(--dw-ink, #1c1917));
+  color: var(--db-ink, var(--dw-ink, hsl(var(--foreground))));
 }
 .dw-agent-assist-copy small {
   font-size: 0.75rem;
   line-height: 1.42;
-  color: var(--db-sub, var(--dw-muted, #57534e));
+  color: var(--db-sub, var(--dw-muted, hsl(var(--muted-foreground))));
 }
 .dw-agent-assist-btn {
   flex: none;

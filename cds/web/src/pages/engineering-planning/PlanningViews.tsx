@@ -1,10 +1,10 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronRight, Clock3, Flame, Ghost, Search, Signal, X } from 'lucide-react';
 import {
   planningClosureDays, type DebtPriority, type PlanningDebt, type PlanningDebtList, type PlanningDebtView, type PlanningStats,
 } from '../../../../src/shared/engineering-planning';
 import { DebtHealthBadge } from './DebtHealth';
-import { closedDebt, dateLabel, debtLabels, priorityLabels, shortId, sourceLabels } from './planning-ui';
+import { closedDebt, dateLabel, debtLabels, parseStrikethroughSegments, priorityLabels, shortId, sourceLabels, stripStrikethroughSyntax } from './planning-ui';
 
 export type PlanningSelection = { kind: 'debt' | 'decision' | 'plan'; id: string };
 export const inactiveLabels = { cancelled: '已取消', superseded: '已替代', extinct: '随功能消失', merged: '已合并' };
@@ -148,11 +148,13 @@ export function DebtList({ data, previous, onPrevious, onNext, onSelect }: {
   return <section className="ep-surface ep-debt-surface" aria-label="债务清单">
     {!data.items.length ? <PlanningEmpty>没有符合条件的债务</PlanningEmpty> : <>
       <div className="ep-debt-header" aria-hidden="true"><span /><span>债务</span><span>期限</span><span>状态</span><span>优先级</span><span>负责人</span><span /></div>
-      <ul className="ep-debts">{data.items.map(debt => <li key={debt.id}>
-        <button className="ep-debt-line" type="button" aria-label={debt.title} onClick={() => onSelect({ kind: 'debt', id: debt.id })}>
+      <ul className="ep-debts">{data.items.map(debt => {
+        const segments = parseStrikethroughSegments(debt.title);
+        return <li key={debt.id}>
+        <button className="ep-debt-line" type="button" aria-label={stripStrikethroughSyntax(debt.title)} onClick={() => onSelect({ kind: 'debt', id: debt.id })}>
           <DebtCoin debt={debt} />
           <span className="ep-debt-title">
-            <strong>{debt.title}<DebtHealthBadge debt={debt} at={at} />
+            <strong>{segments.map((seg, idx) => seg.struck ? <del key={idx} className="pt-del">{seg.text}</del> : <Fragment key={idx}>{seg.text}</Fragment>)}<DebtHealthBadge debt={debt} at={at} />
               {debt.hitCount > 0 && <span className="ep-hit-count"><Flame aria-hidden="true" />{debt.hitCount}</span>}</strong>
             <small><span className="ep-id" title={debt.id}>{shortId(debt.id)}</span> · {sourceLabels[debt.source.type]} · {debt.source.ref}
               {debt.tags?.slice(0, 2).map(tag => <span className="ep-row-tag" key={tag}>{tag}</span>)}</small>
@@ -163,7 +165,7 @@ export function DebtList({ data, previous, onPrevious, onNext, onSelect }: {
           <span className="ep-row-owner">{debt.owner || '待认领'}</span>
           <ChevronRight className="ep-row-open" aria-hidden="true" />
         </button>
-      </li>)}</ul>
+      </li>; })}</ul>
       {(previous || data.nextCursor) && <footer className="ep-pagination">
         <button type="button" className="ep-button" disabled={!previous} onClick={onPrevious}>上一页</button>
         <button type="button" className="ep-button" disabled={!data.nextCursor} onClick={() => data.nextCursor && onNext(data.nextCursor)}>下一页</button>
