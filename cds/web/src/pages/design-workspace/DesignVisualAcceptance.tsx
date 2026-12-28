@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type MouseEvent } from 'react';
+import { useRef, useState, type FormEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { useTheme } from '@/lib/theme';
@@ -195,11 +195,36 @@ function VisualComparison({ entry, version, row, slot, busy, run, writable, comm
   entry: DesignEntry; version: DesignVersion; row: ReviewRow; slot: DesignSlot; busy: boolean; run?: DesignRun; writable: boolean;
   command: DesignCommand; close: () => void; restoreFocus: () => void; onRule: (cell: DesignCell) => void;
 }) {
-  const [mode, setMode] = useState<'pair' | 'overlay'>('pair');
+  const [mode, setMode] = useState<'pair' | 'swipe' | 'overlay'>('pair');
   const [mix, setMix] = useState(50);
+  const [swipeDragging, setSwipeDragging] = useState(false);
+  const swipeStageRef = useRef<HTMLDivElement | null>(null);
   const [edit, setEdit] = useState<'images' | 'checks'>();
   const [uploading, setUploading] = useState(false);
   const [issue, setIssue] = useState('');
+  const updateSwipeFromClientX = (clientX: number) => {
+    const stage = swipeStageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    setMix(Math.max(0, Math.min(100, Math.round(((clientX - rect.left) / rect.width) * 100))));
+  };
+  const onSwipePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setSwipeDragging(true);
+    updateSwipeFromClientX(event.clientX);
+  };
+  const onSwipePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!swipeDragging) return;
+    updateSwipeFromClientX(event.clientX);
+  };
+  const onSwipePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!swipeDragging) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setSwipeDragging(false);
+  };
   const { screen, record } = row;
   const reference = row.reference && designArtifact(entry.projectId, row.reference);
   const implementation = row.implementation && designArtifact(entry.projectId, row.implementation);
@@ -267,8 +292,12 @@ function VisualComparison({ entry, version, row, slot, busy, run, writable, comm
       <div className="dw-vc-mode">
         <div className="dw-segments" role="group" aria-label="对照方式">
           <button type="button" aria-pressed={mode === 'pair'} onClick={() => setMode('pair')}>并排</button>
+          <button type="button" aria-pressed={mode === 'swipe'} disabled={!both} onClick={() => setMode('swipe')}>卷帘拉杆</button>
           <button type="button" aria-pressed={mode === 'overlay'} disabled={!both} onClick={() => setMode('overlay')}>叠加</button>
         </div>
+        {mode === 'swipe' && <label className="dw-vc-mix">卷帘位置 {mix}%
+          <input type="range" min="0" max="100" value={mix} aria-label="对照图与实现图卷帘位置" onChange={event => setMix(Number(event.target.value))} />
+        </label>}
         {mode === 'overlay' && <label className="dw-vc-mix">实现图透明度
           <input type="range" min="0" max="100" value={mix} onChange={event => setMix(Number(event.target.value))} />
         </label>}
@@ -276,7 +305,23 @@ function VisualComparison({ entry, version, row, slot, busy, run, writable, comm
         {run && screen.impl && <a className="ep-link" href={new URL(screen.impl, run.previewUrl).href} target="_blank" rel="noreferrer">打开实现画面</a>}
         {canEdit && (!publishedReference || screen.impl) && <button type="button" className="ep-button" onClick={() => openEditor('images')}>补交图片</button>}
       </div>
-      {mode === 'overlay' && reference && implementation ? <div className="dw-vc-overlay">
+      {mode === 'swipe' && reference && implementation ? <div
+        ref={swipeStageRef}
+        className={`dw-vc-swipe${swipeDragging ? ' is-dragging' : ''}`}
+        onPointerDown={onSwipePointerDown}
+        onPointerMove={onSwipePointerMove}
+        onPointerUp={onSwipePointerUp}
+        onPointerCancel={onSwipePointerUp}
+      >
+        <img width={width} height={height} src={reference} alt={`${screen.name} 对照图`} draggable={false} />
+        <img width={width} height={height} src={implementation} alt={`${screen.name} 实现图`} draggable={false}
+          style={{ clipPath: `inset(0 0 0 ${mix}%)` }} />
+        <span className="dw-vc-swipe-tag dw-vc-swipe-tag--left">对照图</span>
+        <span className="dw-vc-swipe-tag dw-vc-swipe-tag--right">实现图</span>
+        <div className="dw-vc-swipe-line" style={{ left: `${mix}%` }} aria-hidden>
+          <span className="dw-vc-swipe-handle" />
+        </div>
+      </div> : mode === 'overlay' && reference && implementation ? <div className="dw-vc-overlay">
         <img width={width} height={height} src={reference} alt={`${screen.name} 对照图`} />
         <img width={width} height={height} src={implementation} alt={`${screen.name} 实现图`} style={{ opacity: mix / 100 }} />
       </div> : <div className="dw-vc-pair">

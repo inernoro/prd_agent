@@ -1035,6 +1035,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       'cds_draft_put_note',
       'cds_draft_delete_note',
       'cds_draft_pull_winner',
+      'cds_draft_fidelity_check',
       'cds_framework_list',
       'cds_framework_get_template',
       'cds_framework_validate',

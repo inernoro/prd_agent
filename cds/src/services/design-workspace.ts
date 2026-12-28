@@ -8,6 +8,7 @@ import type { AcceptanceCase, AcceptanceTask } from '../acceptance-types.js';
 import { AcceptanceError, type AcceptanceTaskService } from './acceptance-tasks.js';
 import { matchesDesignTask, designActiveQuestionWays, designQuestionArtifactPrefix, designQuestionCases, designQuestionPlanEnabled, designQuestionWays, type DesignQuestion } from '../shared/design-questions.js';
 import { designComparisonCases, designProgramAnswer, designSmokeAssertions, reviewOfProgramImage, verifiedDesignProgramRow } from './design-question-evidence.js';
+import type { DesignSourceAnchor } from '../shared/design-fidelity.js';
 import type {
   DesignCell, DesignComment, DesignEntry, DesignFramework, DesignFrameworkCheck, DesignLibraryOrganization, DesignMaterial, DesignReviewer, DesignReviewNotice, DesignRun, DesignScreen, DesignSlot, DesignSmokeEnvironment, DesignTeamGroup, DesignVersion, DesignWorkspace,
   DesignDelivery, DesignDeliveryFile, DesignFeedback, DesignFrameworkCharter, DesignImplementation, DesignIntake, DesignRequirement, DesignScope, DesignSharePreparation, DesignSystem, DesignThumbnailStatus, DesignUpgrade, DesignViewerState, FrameworkResolutions,
@@ -1663,10 +1664,12 @@ export class DesignWorkspaceService {
           intakeConflict('项目已有设计稿。请先读设计接入清单，按稿件 ID 续版，或用 intent=create 和独立设计接入标识新建');
         }
         if (existing?.versions.some(version => version.sourceCommit === sourceCommit)) conflict('该稿件已经发布过此提交');
-        loaded.validatePublicationGate({ history: existing?.versions ?? [], designId: existing?.id, sourceCommit,
-          publicBaseUrl: this.deps.publicBaseUrl });
-        const reviewers = reviewerIds === undefined ? existing?.reviewers : await this.reviewers(projectId, reviewerIds);
         const brief = state.requirements.get(designKey ?? existing?.designKey ?? '');
+        const effectiveSourceAnchor = brief?.sourceAnchor ?? loaded.sourceAnchor ?? previous?.sourceAnchor;
+        loaded.validatePublicationGate({ history: existing?.versions ?? [], designId: existing?.id, sourceCommit,
+          publicBaseUrl: this.deps.publicBaseUrl,
+          ...(effectiveSourceAnchor ? { sourceAnchor: effectiveSourceAnchor } : {}) });
+        const reviewers = reviewerIds === undefined ? existing?.reviewers : await this.reviewers(projectId, reviewerIds);
         if (!existing && brief?.assignee && brief.assignee.id !== actor.id && !actor.steward) {
           intakeConflict('此需求已分配给出稿人，请先在原需求完成交接');
         }
@@ -1752,6 +1755,8 @@ export class DesignWorkspaceService {
           ...(loaded.risks ? { risks: loaded.risks } : {}),
           ...(frameworkCheck ? { frameworkCheck } : {}),
           ...(loaded.handoffPlan ? { handoffPlan: loaded.handoffPlan } : {}),
+          ...(effectiveSourceAnchor ? { sourceAnchor: effectiveSourceAnchor } : {}),
+          ...(loaded.fidelityReport ? { fidelityReport: loaded.fidelityReport } : {}),
           ...(loaded.modelGaps.length ? { modelGaps: loaded.modelGaps } : {}),
           ...(loaded.renders.length ? { renders } : {}) };
         return { result: { type: 'package', designId: id, version: version.version },
@@ -2850,6 +2855,7 @@ export class DesignWorkspaceService {
       title: string;
       requirements: string;
       scope?: DesignScope;
+      sourceAnchor?: DesignSourceAnchor;
     },
   ): Promise<Receipt> {
     const requestId = designId(input.requestId, '请求编号');
@@ -2880,6 +2886,7 @@ export class DesignWorkspaceService {
         ...(prior?.assignee ? { assignee: prior.assignee } : {}),
         ...(prior?.replies ? { replies: prior.replies } : {}),
         ...(validScope ? { scope: validScope } : {}),
+        ...(input.sourceAnchor ? { sourceAnchor: input.sourceAnchor } : prior?.sourceAnchor ? { sourceAnchor: prior.sourceAnchor } : {}),
       };
       return {
         result: {

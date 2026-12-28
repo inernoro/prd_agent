@@ -2155,6 +2155,7 @@ export function projectKeyAllowsRequest(
       || normDesignPath === `${designRouteBase}/boards/map-import`
       || normDesignPath === `${designRouteBase}/boards/:boardId`
       || normDesignPath === `${designRouteBase}/boards/:boardId/merge`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/fidelity-check`
       || normDesignPath === `${designRouteBase}/boards/:boardId/sheets`
       || normDesignPath === `${designRouteBase}/boards/:boardId/sheets/:sheetId`
       || normDesignPath === `${designRouteBase}/boards/:boardId/export`
@@ -2267,7 +2268,7 @@ export function projectKeyAllowsRequest(
           || path === `${route}/boards/:boardId/export` || path === `${route}/boards/:boardId/versions`
           || path === `${route}/boards/:boardId/sheets`))
         || (method === 'POST' && (path === `${route}/boards-mcp` || path === `${route}/boards` || path === `${route}/boards/map-import`
-          || path === `${route}/boards/:boardId/merge` || path === `${route}/boards/:boardId/sheets`
+          || path === `${route}/boards/:boardId/merge` || path === `${route}/boards/:boardId/fidelity-check` || path === `${route}/boards/:boardId/sheets`
           || path === `${route}/boards/:boardId/frames` || path === `${route}/boards/:boardId/frames/:frameId/decide`
           || path === `${route}/boards/:boardId/notes`
           || path === `${route}/boards/:boardId/versions` || path === `${route}/boards/:boardId/versions/:version/rollback`
