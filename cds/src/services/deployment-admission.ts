@@ -1,5 +1,5 @@
 import type { CoolingReport } from './scheduler.js';
-import type { DeploymentFailure } from '../types.js';
+import type { DeploymentFailure, ServiceRuntimeRef, ServiceState } from '../types.js';
 import type { DeploymentPhase, DeploymentPhaseOwner } from './deployment-phase-budget.js';
 
 export interface QueuedPhase extends DeploymentPhaseOwner {
@@ -41,6 +41,42 @@ export class DeploymentPhaseTimeout extends Error {
       code: `cds.${phase}.${code}`, phase: `${phase}-admission`, serviceId: item.profileId,
       summary: this.message, owner: 'cds', retryable: true, suggestedAction, evidenceRefs: [],
     };
+  }
+}
+
+/**
+ * 每笔部署单独追踪准入超时。只沿本轮已经失败的依赖传播，保留根服务的证据。
+ * 历史失败、外部基础设施与无关服务不参与。
+ */
+export class DeploymentAdmissionFailures {
+  private readonly timeouts = new Map<string, DeploymentPhaseTimeout>();
+  private readonly skipped = new Set<ServiceState>();
+
+  record(profileId: string, error: unknown): void {
+    if (error instanceof DeploymentPhaseTimeout) this.timeouts.set(profileId, error);
+  }
+
+  get(profileId: string) { return this.timeouts.get(profileId); }
+
+  blockDependent(profile: { id: string; dependsOn?: readonly string[] }, service: ServiceState, infra: ReadonlySet<string>) {
+    const dependency = profile.dependsOn?.find(id => !infra.has(id) && this.timeouts.has(id));
+    if (!dependency) return;
+    const timeout = this.timeouts.get(dependency)!;
+    const blockedBy = timeout.failure.serviceId ?? dependency;
+    this.timeouts.set(profile.id, timeout);
+    this.skipped.add(service);
+    const message = `依赖服务 ${dependency} 未就绪，${profile.id} 未启动。受阻服务 ${blockedBy}。${timeout.message}`;
+    service.status = 'error';
+    service.errorMessage = message;
+    return { message, detail: { profileId: profile.id, dependency, blockedBy, code: timeout.failure.code } };
+  }
+
+  /** 其他服务仍需按预留身份解析同组网络。同组服务收尾后才归还本轮未使用的端口。 */
+  releaseSkipped(allocated: ReadonlySet<ServiceRuntimeRef>): void {
+    for (const service of this.skipped) {
+      const pending = service.pendingRuntime;
+      if (pending && allocated.has(pending) && !pending.creationIssued && !pending.containerId) service.pendingRuntime = undefined;
+    }
   }
 }
 
