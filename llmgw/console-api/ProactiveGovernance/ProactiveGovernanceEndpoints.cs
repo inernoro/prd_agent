@@ -396,12 +396,12 @@ public static class ProactiveGovernanceEndpoints
                 .ToList();
 
             var hasBackupRoute = routes.Count >= 2;
-            // 按真实 serving 规则校验每条启用路由的有效口袋组（显式 PocketGroupId / 无独立密钥时的平台默认组）是否具备 >=2 个启用密钥，或跨上游备份
+            // 按真实 serving 口袋资格策略校验每条启用路由的有效口袋组（排除 disabled/invalid 及未到刷新时间的 exhausted 槽位）是否具备 >=2 个可用密钥，或跨上游备份
             var hasEffectivePocketBackup = routes.Any(r =>
             {
                 var mDoc = modelById[r.GetStringOrEmpty("TargetId")];
                 var effectiveGroup = ResolveEffectivePocketGroup(mDoc, pocketDocs);
-                return CountConfiguredPocketSlots(effectiveGroup) >= 2;
+                return CountConfiguredPocketSlots(effectiveGroup, nowUtc) >= 2;
             });
             var hasBackupKey = hasEffectivePocketBackup || distinctPlatforms.Count >= 2;
 
@@ -550,14 +550,15 @@ public static class ProactiveGovernanceEndpoints
             .Find(fb.Eq("TenantId", tenantId))
             .ToListAsync(ct);
 
+        var nowUtc = DateTime.UtcNow;
         var correlationId = "drill-" + Guid.NewGuid().ToString("N")[..16];
         var steps = new List<FailoverDrillStepDto>(3);
 
         // Step 1: 备用密钥可用（只读鉴权探活，绝不修改任何口袋槽位状态）
-        steps.Add(await ProbeBackupKeyStepAsync(tenantId, correlationId, routes, modelById, platformById, pocketDocs, config, invoker, ct));
+        steps.Add(await ProbeBackupKeyStepAsync(tenantId, correlationId, routes, modelById, platformById, pocketDocs, nowUtc, config, invoker, ct));
 
         // Step 2: 备用线路可用（只读连通探活，绝不修改任何线路权重；支持口袋密钥与型号存在性核对）
-        steps.Add(await ProbeBackupRouteStepAsync(tenantId, correlationId, routes, modelById, platformById, pocketDocs, config, invoker, ct));
+        steps.Add(await ProbeBackupRouteStepAsync(tenantId, correlationId, routes, modelById, platformById, pocketDocs, nowUtc, config, invoker, ct));
 
         // Step 3: 手机提醒能收到（发出带 [测试] 前缀的 Bark 演练推送）
         var barkRes = await barkService.SendDrillTestPushAsync(tenantId, displayName, ct);
@@ -627,21 +628,47 @@ public static class ProactiveGovernanceEndpoints
             && pg.AsNullableBool("Enabled") != false);
     }
 
-    private static int CountConfiguredPocketSlots(BsonDocument? pocketGroup)
+    public static List<BsonDocument> GetEligiblePocketSlots(BsonDocument? pocketGroup, DateTime nowUtc)
     {
         if (pocketGroup is null || !pocketGroup.TryGetValue("Pockets", out var pv) || !pv.IsBsonArray)
-            return 0;
+            return new List<BsonDocument>();
         return pv.AsBsonArray
             .Where(x => x.IsBsonDocument)
             .Select(x => x.AsBsonDocument)
-            .Count(s => s.AsNullableBool("Enabled") != false
-                        && !string.IsNullOrWhiteSpace(s.AsNullableString("ApiKeyEncrypted")));
+            .Where(s =>
+            {
+                var slot = s.AsNullableInt("Slot") ?? 0;
+                var encrypted = s.AsNullableString("ApiKeyEncrypted");
+                var state = s.AsNullableString("State");
+                var nextRefill = s.AsNullableUtcDateTime("NextRefillAt");
+                return PocketSchedulePolicy.IsPocketEligible(slot, encrypted, state, nextRefill, nowUtc, out _);
+            })
+            .OrderBy(s => s.AsNullableInt("Slot") ?? 99)
+            .ToList();
+    }
+
+    public static int CountConfiguredPocketSlots(BsonDocument? pocketGroup, DateTime nowUtc)
+        => GetEligiblePocketSlots(pocketGroup, nowUtc).Count;
+
+    public static (BsonDocument? PrimarySlot, BsonDocument? BackupSlot) SelectPrimaryAndBackupPocketSlots(
+        BsonDocument? pocketGroup,
+        DateTime nowUtc)
+    {
+        var eligible = GetEligiblePocketSlots(pocketGroup, nowUtc);
+        if (eligible.Count == 0) return (null, null);
+        var activeSlot = pocketGroup?.AsNullableInt("ActivePocketSlot") ?? 1;
+        var primary = eligible.FirstOrDefault(s => (s.AsNullableInt("Slot") ?? 0) == activeSlot)
+                      ?? eligible[0];
+        var primarySlotNo = primary.AsNullableInt("Slot") ?? 0;
+        var backup = eligible.FirstOrDefault(s => (s.AsNullableInt("Slot") ?? 0) != primarySlotNo);
+        return (primary, backup);
     }
 
     private static string? ResolveActiveEncryptedKey(
         BsonDocument modelDoc,
         BsonDocument platformDoc,
-        List<BsonDocument> pocketDocs)
+        List<BsonDocument> pocketDocs,
+        DateTime nowUtc)
     {
         var explicitGroupId = modelDoc.AsNullableString("PocketGroupId")?.Trim();
         if (!string.IsNullOrWhiteSpace(explicitGroupId))
@@ -650,7 +677,7 @@ public static class ProactiveGovernanceEndpoints
             var explicitGroup = pocketDocs.FirstOrDefault(pg =>
                 string.Equals(pg.GetStringOrEmpty("_id"), explicitGroupId, StringComparison.Ordinal)
                 && pg.AsNullableBool("Enabled") != false);
-            return PickActivePocketEncryptedKey(explicitGroup);
+            return PickActivePocketEncryptedKey(explicitGroup, nowUtc);
         }
 
         var modelOwnKey = modelDoc.AsNullableString("ApiKeyEncrypted");
@@ -667,27 +694,16 @@ public static class ProactiveGovernanceEndpoints
         {
             if (defaultGroup.AsNullableBool("Enabled") == false)
                 return null;
-            return PickActivePocketEncryptedKey(defaultGroup);
+            return PickActivePocketEncryptedKey(defaultGroup, nowUtc);
         }
 
         return platformDoc.AsNullableString("ApiKeyEncrypted");
     }
 
-    private static string? PickActivePocketEncryptedKey(BsonDocument? pocketGroup)
+    private static string? PickActivePocketEncryptedKey(BsonDocument? pocketGroup, DateTime nowUtc)
     {
-        if (pocketGroup is null || !pocketGroup.TryGetValue("Pockets", out var pv) || !pv.IsBsonArray)
-            return null;
-        var activeSlot = pocketGroup.AsNullableInt("ActivePocketSlot") ?? 1;
-        var enabledSlots = pv.AsBsonArray
-            .Where(x => x.IsBsonDocument)
-            .Select(x => x.AsBsonDocument)
-            .Where(s => s.AsNullableBool("Enabled") != false
-                        && !string.IsNullOrWhiteSpace(s.AsNullableString("ApiKeyEncrypted")))
-            .OrderBy(s => s.AsNullableInt("Slot") ?? 99)
-            .ToList();
-        var picked = enabledSlots.FirstOrDefault(s => (s.AsNullableInt("Slot") ?? 1) == activeSlot)
-                     ?? enabledSlots.FirstOrDefault();
-        return picked?.AsNullableString("ApiKeyEncrypted");
+        var (primary, _) = SelectPrimaryAndBackupPocketSlots(pocketGroup, nowUtc);
+        return primary?.AsNullableString("ApiKeyEncrypted");
     }
 
     private static (BsonDocument? PrimaryRoute, BsonDocument? StandbyRoute) SplitPrimaryAndStandbyRoutes(List<BsonDocument> routes)
@@ -709,6 +725,7 @@ public static class ProactiveGovernanceEndpoints
         Dictionary<string, BsonDocument> modelById,
         Dictionary<string, BsonDocument> platformById,
         List<BsonDocument> pocketDocs,
+        DateTime nowUtc,
         IConfiguration config,
         UpstreamTestInvoker invoker,
         CancellationToken ct)
@@ -726,28 +743,18 @@ public static class ProactiveGovernanceEndpoints
         string? backupEncKey = null;
         string? backupLabel = null;
 
-        // 严格按主力模型实际生效的口袋组查找第 2/3 号备用密钥（与 serving ModelResolver 对齐）
+        // 严格按主力模型实际生效的口袋组与口袋资格策略查找备用密钥（排除 disabled/invalid 及未到刷新时间的 exhausted 槽位）
         if (primaryModel is not null && !string.IsNullOrWhiteSpace(primaryPlatformId))
         {
             var effectiveGroup = ResolveEffectivePocketGroup(primaryModel, pocketDocs);
-            if (effectiveGroup is not null && effectiveGroup.TryGetValue("Pockets", out var pv) && pv.IsBsonArray)
+            var (_, backupSlot) = SelectPrimaryAndBackupPocketSlots(effectiveGroup, nowUtc);
+            if (backupSlot is not null)
             {
-                var activeSlot = effectiveGroup.AsNullableInt("ActivePocketSlot") ?? 1;
-                var backupSlot = pv.AsBsonArray
-                    .Where(x => x.IsBsonDocument)
-                    .Select(x => x.AsBsonDocument)
-                    .OrderBy(s => s.AsNullableInt("Slot") ?? 99)
-                    .FirstOrDefault(s => (s.AsNullableInt("Slot") ?? 1) != activeSlot
-                                         && s.AsNullableBool("Enabled") != false
-                                         && !string.IsNullOrWhiteSpace(s.AsNullableString("ApiKeyEncrypted")));
-                if (backupSlot is not null)
-                {
-                    platformById.TryGetValue(primaryPlatformId, out targetPlatform);
-                    backupEncKey = backupSlot.AsNullableString("ApiKeyEncrypted");
-                    var slotNo = backupSlot.AsNullableInt("Slot") ?? 2;
-                    var pName = targetPlatform?.AsNullableString("Name") ?? "主力上游";
-                    backupLabel = $"{pName} 第 {slotNo} 号备用密钥";
-                }
+                platformById.TryGetValue(primaryPlatformId, out targetPlatform);
+                backupEncKey = backupSlot.AsNullableString("ApiKeyEncrypted");
+                var slotNo = backupSlot.AsNullableInt("Slot") ?? 2;
+                var pName = targetPlatform?.AsNullableString("Name") ?? "主力上游";
+                backupLabel = $"{pName} 第 {slotNo} 号备用密钥";
             }
         }
 
@@ -762,7 +769,7 @@ public static class ProactiveGovernanceEndpoints
                 var pid = mDoc.GetStringOrEmpty("PlatformId");
                 if (pid.Length == 0 || pid == primaryPlatformId) continue;
                 if (!platformById.TryGetValue(pid, out var pDoc)) continue;
-                var enc = ResolveActiveEncryptedKey(mDoc, pDoc, pocketDocs);
+                var enc = ResolveActiveEncryptedKey(mDoc, pDoc, pocketDocs, nowUtc);
                 if (!string.IsNullOrWhiteSpace(enc))
                 {
                     targetPlatform = pDoc;
@@ -829,6 +836,7 @@ public static class ProactiveGovernanceEndpoints
         Dictionary<string, BsonDocument> modelById,
         Dictionary<string, BsonDocument> platformById,
         List<BsonDocument> pocketDocs,
+        DateTime nowUtc,
         IConfiguration config,
         UpstreamTestInvoker invoker,
         CancellationToken ct)
@@ -876,7 +884,7 @@ public static class ProactiveGovernanceEndpoints
             };
         }
 
-        var enc = ResolveActiveEncryptedKey(mDoc, pDoc, pocketDocs);
+        var enc = ResolveActiveEncryptedKey(mDoc, pDoc, pocketDocs, nowUtc);
         var dec = GwApiKeyCrypto.Decrypt(enc ?? string.Empty, config);
         if (!dec.Success || string.IsNullOrWhiteSpace(dec.PlainText))
         {

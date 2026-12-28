@@ -32,6 +32,7 @@ test('主动治理前端闭环：概览异常横幅2小时静默、防中断纯�
     appliedPrices: [],
     savedBark: null,
     testedBark: [],
+    failUnpricedModels: false,
   };
   globalThis.__proactiveFixture = state;
 
@@ -137,12 +138,16 @@ test('主动治理前端闭环：概览异常横幅2小时静默、防中断纯�
                   }`;
                 }
                 if (name === 'getUnpricedModels') {
-                  return `export async function getUnpricedModels(){return {success:true,data:{
+                  return `export async function getUnpricedModels(){
+                    if (globalThis.__proactiveFixture.failUnpricedModels) {
+                      return {success:false,data:null,error:{code:"UPSTREAM_ERROR",message:"模拟扫描失败"}};
+                    }
+                    return {success:true,data:{
                     coveragePercent:66.7,pricedRequests30d:800,unpricedRequests30d:400,totalRequests30d:1200,
                     items:[
                       {modelId:"m1",modelName:"gpt-4o",displayName:"GPT-4o",platformId:"p1",platformName:"OpenAI",calls30d:400,suggestedInputPricePerMillion:2.5,suggestedOutputPricePerMillion:10,referenceSource:"OpenAI 官方参考价",canApplyDirectly:true}
                     ]
-                  }}}`;
+                  }};}`;
                 }
                 if (name === 'applyReferencePrices') {
                   return `export async function applyReferencePrices(items){
@@ -251,13 +256,26 @@ test('主动治理前端闭环：概览异常横幅2小时静默、防中断纯�
     await act(async () => rerunBtn.click());
     assert.equal(state.drillRequests.length, 2);
 
-    // 4. 请求详情纯平分栏模式（presentation="split"：零暗色遮罩）
+    // 4. 请求详情纯平分栏模式（presentation="split"：零暗色遮罩 + 输入框聚焦时不窃取左右方向键）
+    let prevCalls = 0;
+    let nextCalls = 0;
     await act(async () => {
       root.render(
         React.createElement(
           globalThis.__proactiveRouter.MemoryRouter,
           { initialEntries: ['/logs'] },
-          React.createElement(GenerationDetailsDrawer, { logId: 'log-split-1', presentation: 'split', onClose() {} }),
+          React.createElement(
+            'div',
+            null,
+            React.createElement('input', { id: 'split-filter-input', defaultValue: 'abc' }),
+            React.createElement(GenerationDetailsDrawer, {
+              logId: 'log-split-1',
+              presentation: 'split',
+              onClose() {},
+              onPrevious() { prevCalls += 1; },
+              onNext() { nextCalls += 1; },
+            }),
+          ),
         ),
       );
     });
@@ -265,8 +283,21 @@ test('主动治理前端闭环：概览异常横幅2小时静默、防中断纯�
     assert.ok(splitLogPane, '桌面请求记录分栏模式必须渲染纯平右栏');
     assert.equal(document.querySelector('[role="dialog"]'), null, 'split 模式下不得渲染模态对话框遮罩');
     assert.match(splitLogPane.textContent, /上游已经下线或找不到这个型号/);
+    const filterInput = document.getElementById('split-filter-input');
+    filterInput.focus();
+    await act(async () => {
+      filterInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+      filterInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    assert.equal(prevCalls, 0, '筛选输入框聚焦时 ArrowLeft 不得切换详情记录');
+    assert.equal(nextCalls, 0, '筛选输入框聚焦时 ArrowRight 不得切换详情记录');
+    filterInput.blur();
+    await act(async () => {
+      window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    assert.equal(nextCalls, 1, '非输入态下 ArrowRight 仍应正常切换下一条记录');
 
-    // 5. /settings 提醒与费用校准：紫胶囊开关、手机实时预览、补齐单价页签与外观主题页签
+    // 5. /settings 提醒与费用校准：紫胶囊开关、手机实时预览、默认页签预取补价角标、补齐单价与外观主题
     await act(async () => {
       root.render(
         React.createElement(
@@ -277,6 +308,9 @@ test('主动治理前端闭环：概览异常横幅2小时静默、防中断纯�
       );
     });
     assert.ok(document.querySelector('[data-a3="alerts-page"]'), '/settings 默认应展示手机提醒页签');
+    const pricingTabBeforeClick = document.querySelector('[data-a3="tab-pricing"]');
+    assert.ok(pricingTabBeforeClick, '应存在补齐模型单价页签');
+    assert.match(pricingTabBeforeClick.textContent, /1/, '默认停留在手机提醒页签时应已预取缺价数量角标');
     const barkCenter = document.querySelector('[data-testid="bark-alert-center"]');
     assert.ok(barkCenter);
     assert.equal(
@@ -333,6 +367,22 @@ test('主动治理前端闭环：概览异常横幅2小时静默、防中断纯�
     assert.match(document.body.textContent, /跟随系统/);
     assert.match(document.body.textContent, /浅色/);
     assert.match(document.body.textContent, /深色/);
+
+    // 6. 缺价模型扫描失败时，/settings?tab=pricing 页头主按钮绝不能误报「已全部填好」
+    state.failUnpricedModels = true;
+    await act(async () => {
+      root.render(
+        React.createElement(
+          globalThis.__proactiveRouter.MemoryRouter,
+          { key: 'pricing-load-fail', initialEntries: ['/settings?tab=pricing'] },
+          React.createElement(SettingsPage),
+        ),
+      );
+    });
+    const failedPricingBtn = document.querySelector('[data-a3="fill-all-prices-btn"]');
+    assert.ok(failedPricingBtn);
+    assert.equal(failedPricingBtn.textContent.trim(), '按参考价一键填好', '加载失败时主按钮不得误显示已全部填好');
+    assert.equal(failedPricingBtn.disabled, true);
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();

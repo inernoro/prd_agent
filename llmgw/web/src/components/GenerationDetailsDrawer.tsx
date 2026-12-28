@@ -436,7 +436,16 @@ export function GenerationDetailsDrawer({
 
   useEffect(() => {
     if (isPage) return;
+    const isEditableElement = (node: EventTarget | null): boolean => {
+      if (!(node instanceof HTMLElement)) return false;
+      const tag = node.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (node.isContentEditable) return true;
+      return Boolean(node.closest('input, textarea, select, [contenteditable="true"]'));
+    };
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
       if (e.key === 'Escape') onClose();
       if (e.key === 'ArrowLeft' && onPrevious) onPrevious();
       if (e.key === 'ArrowRight' && onNext) onNext();

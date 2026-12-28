@@ -1,3 +1,4 @@
+using MongoDB.Bson;
 using PrdAgent.LlmGw.ProactiveGovernance;
 using Xunit;
 
@@ -164,5 +165,46 @@ public class GatewayProactiveGovernanceTests
         Assert.Single(clusters);
         Assert.Equal("video-dub", clusters[0].CallerCode);
         Assert.Equal(8, clusters[0].FailureCount);
+    }
+
+    [Fact]
+    public void PocketSlotEligibility_ExcludesDisabledInvalidAndUnrefilledExhaustedSlots()
+    {
+        var now = new DateTime(2026, 12, 28, 6, 0, 0, DateTimeKind.Utc);
+        var groupWithInactiveBackups = new BsonDocument
+        {
+            { "ActivePocketSlot", 1 },
+            {
+                "Pockets", new BsonArray
+                {
+                    new BsonDocument { { "Slot", 1 }, { "ApiKeyEncrypted", "enc-1" }, { "State", "ready" } },
+                    new BsonDocument { { "Slot", 2 }, { "ApiKeyEncrypted", "enc-2" }, { "State", "disabled" } },
+                    new BsonDocument { { "Slot", 3 }, { "ApiKeyEncrypted", "enc-3" }, { "State", "exhausted" }, { "NextRefillAt", now.AddHours(2) } },
+                }
+            }
+        };
+
+        Assert.Equal(1, ProactiveGovernanceEndpoints.CountConfiguredPocketSlots(groupWithInactiveBackups, now));
+        var (primary1, backup1) = ProactiveGovernanceEndpoints.SelectPrimaryAndBackupPocketSlots(groupWithInactiveBackups, now);
+        Assert.Equal(1, primary1?["Slot"].AsInt32);
+        Assert.Null(backup1);
+
+        var groupWithRefilledAndInvalid = new BsonDocument
+        {
+            { "ActivePocketSlot", 1 },
+            {
+                "Pockets", new BsonArray
+                {
+                    new BsonDocument { { "Slot", 1 }, { "ApiKeyEncrypted", "enc-1" }, { "State", "ready" } },
+                    new BsonDocument { { "Slot", 2 }, { "ApiKeyEncrypted", "enc-2" }, { "State", "invalid" } },
+                    new BsonDocument { { "Slot", 3 }, { "ApiKeyEncrypted", "enc-3" }, { "State", "exhausted" }, { "NextRefillAt", now.AddMinutes(-5) } },
+                }
+            }
+        };
+
+        Assert.Equal(2, ProactiveGovernanceEndpoints.CountConfiguredPocketSlots(groupWithRefilledAndInvalid, now));
+        var (primary2, backup2) = ProactiveGovernanceEndpoints.SelectPrimaryAndBackupPocketSlots(groupWithRefilledAndInvalid, now);
+        Assert.Equal(1, primary2?["Slot"].AsInt32);
+        Assert.Equal(3, backup2?["Slot"].AsInt32);
     }
 }

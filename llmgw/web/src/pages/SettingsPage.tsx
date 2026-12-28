@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
+import { getUnpricedModels } from '@/lib/api';
 import { PageHead, useQuery } from '@/components/a3/kit';
 import { BarkAlertCenterCard, type BarkAlertCenterHandle } from '@/components/a3/BarkAlertCenterCard';
 import {
@@ -45,11 +46,40 @@ export function SettingsPage() {
   const [barkBusy, setBarkBusy] = useState(false);
   const [pricingMeta, setPricingMeta] = useState<QuickPricingFillMeta>({
     loaded: false,
+    hasError: false,
     busy: false,
     remainingCount: 0,
     batchCount: 0,
     coveragePercent: 0,
   });
+
+  // 默认停在「手机提醒（Bark）」页签时也预取一次缺价数量，避免「补齐模型单价」页签角标在点开前一直为空
+  useEffect(() => {
+    if (tab === 'pricing') return;
+    let alive = true;
+    void getUnpricedModels()
+      .then((res) => {
+        if (!alive || !res.success || !res.data || !Array.isArray(res.data.items)) return;
+        const items = res.data.items;
+        const batchCount = items.filter(
+          (item) => item.canApplyDirectly && item.modelId && item.suggestedInputPricePerMillion != null && item.suggestedOutputPricePerMillion != null,
+        ).length;
+        setPricingMeta((prev) => ({
+          ...prev,
+          loaded: true,
+          hasError: false,
+          remainingCount: items.length,
+          batchCount,
+          coveragePercent: Math.min(100, Math.max(0, res.data.coveragePercent ?? 0)),
+        }));
+      })
+      .catch(() => {
+        /* 静默降级：切到补价页签时由 QuickPricingFillPanel 给出可恢复报错 */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [tab]);
 
   const pageMarker = tab === 'pricing' ? 'pricing-page' : tab === 'appearance' ? 'appearance-page' : 'alerts-page';
 
@@ -77,7 +107,7 @@ export function SettingsPage() {
               disabled={pricingMeta.busy || pricingMeta.batchCount === 0}
               onClick={() => void pricingRef.current?.applyAll()}
             >
-              {pricingMeta.loaded && pricingMeta.remainingCount === 0 ? '已全部填好' : '按参考价一键填好'}
+              {pricingMeta.loaded && !pricingMeta.hasError && pricingMeta.remainingCount === 0 ? '已全部填好' : '按参考价一键填好'}
             </button>
           ) : null
         }

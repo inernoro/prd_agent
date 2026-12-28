@@ -16,6 +16,7 @@ export type QuickPricingFillHandle = {
 
 export type QuickPricingFillMeta = {
   loaded: boolean;
+  hasError?: boolean;
   busy: boolean;
   remainingCount: number;
   batchCount: number;
@@ -140,13 +141,14 @@ export const QuickPricingFillPanel = forwardRef<QuickPricingFillHandle, QuickPri
 
     useEffect(() => {
       onMetaChange?.({
-        loaded: !loading,
+        loaded: !loading && data !== null && !error,
+        hasError: Boolean(error),
         busy: savingKey !== null,
         remainingCount,
         batchCount: batchItems.length,
         coveragePercent: coverage,
       });
-    }, [batchItems.length, coverage, loading, onMetaChange, remainingCount, savingKey]);
+    }, [batchItems.length, coverage, data, error, loading, onMetaChange, remainingCount, savingKey]);
 
     useImperativeHandle(ref, () => ({
       applyAll: async () => {
@@ -222,7 +224,7 @@ export const QuickPricingFillPanel = forwardRef<QuickPricingFillHandle, QuickPri
           </p>
         ) : data ? (
           <div className={`a3-table-wrap${flat ? ' pg-table-bleed' : ''}`} style={{ marginTop: 10 }}>
-            <table className="a3-table a3-mini pg-table-price">
+            <table className={flat ? 'a3-table pg-table-price' : 'a3-table a3-mini pg-table-price'}>
               <colgroup>
                 <col style={{ width: '32%' }} />
                 <col style={{ width: '16%' }} />

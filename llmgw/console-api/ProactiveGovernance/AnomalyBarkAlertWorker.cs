@@ -127,48 +127,53 @@ public sealed class AnomalyBarkAlertWorker : BackgroundService
                 fb.Nin("RequestPurpose", OverviewConsolePolicy.ExcludedRequestPurposes),
                 businessOp);
 
-            var docs = await logsCol.Find(filter)
-                .Sort(Builders<BsonDocument>.Sort.Descending("StartedAt"))
-                .Project(projection)
-                .Limit(5000)
-                .ToListAsync(ct);
-
-            if (docs.Count == 0) continue;
-
-            var samples = new List<AnomalySample>(docs.Count);
-            foreach (var d in docs)
-            {
-                if (OverviewConsolePolicy.IsExcludedTestOrProbeTraffic(
-                        d.AsNullableBool("IsHealthProbe"),
-                        d.AsNullableString("RequestPurpose")))
-                {
-                    continue;
-                }
-
-                var startedAt = d.AsNullableUtcDateTime("StartedAt");
-                if (startedAt is null) continue;
-                var callerCode = d.AsNullableString("AppCallerCode")?.Trim() ?? string.Empty;
-                var callerName = d.AsNullableString("AppCallerCodeDisplayName")?.Trim() ?? callerCode;
-                var status = d.GetStringOrEmpty("Status").Trim().ToLowerInvariant();
-
-                samples.Add(new AnomalySample(
-                    StartedAtUtc: startedAt.Value,
-                    CallerCode: callerCode,
-                    CallerDisplayName: callerName,
-                    IsFailed: status == "failed",
-                    Provider: d.AsNullableString("Provider"),
-                    StatusCode: d.AsNullableInt("StatusCode"),
-                    Error: d.AsNullableString("Error"),
-                    IsFallback: d.AsNullableBool("IsFallback") == true));
-            }
-
-            var clusters = FailureDiagnosisPolicy.AggregateAnomalies(
-                samples,
+            // 流式游标累计完整配置窗口，不按固定条数截断，避免高吞吐租户下正常业务把低频持续失败业务挤出样本
+            var window = new FailureDiagnosisPolicy.StreamingAnomalyWindow(
                 nowUtc,
                 windowMinutes: windowMinutes,
                 minFailures: minFailures,
                 minFailureRatePercent: minFailureRate,
                 includeBusinessInput: includeBusinessInput);
+
+            var anySample = false;
+            using (var cursor = await logsCol.Find(filter)
+                .Project(projection)
+                .ToCursorAsync(ct))
+            {
+                while (await cursor.MoveNextAsync(ct))
+                {
+                    foreach (var d in cursor.Current)
+                    {
+                        if (OverviewConsolePolicy.IsExcludedTestOrProbeTraffic(
+                                d.AsNullableBool("IsHealthProbe"),
+                                d.AsNullableString("RequestPurpose")))
+                        {
+                            continue;
+                        }
+
+                        var startedAt = d.AsNullableUtcDateTime("StartedAt");
+                        if (startedAt is null) continue;
+                        anySample = true;
+                        var callerCode = d.AsNullableString("AppCallerCode")?.Trim() ?? string.Empty;
+                        var callerName = d.AsNullableString("AppCallerCodeDisplayName")?.Trim() ?? callerCode;
+                        var status = d.GetStringOrEmpty("Status").Trim().ToLowerInvariant();
+
+                        window.Add(new AnomalySample(
+                            StartedAtUtc: startedAt.Value,
+                            CallerCode: callerCode,
+                            CallerDisplayName: callerName,
+                            IsFailed: status == "failed",
+                            Provider: d.AsNullableString("Provider"),
+                            StatusCode: d.AsNullableInt("StatusCode"),
+                            Error: d.AsNullableString("Error"),
+                            IsFallback: d.AsNullableBool("IsFallback") == true));
+                    }
+                }
+            }
+
+            if (!anySample) continue;
+
+            var clusters = window.Build();
 
             foreach (var cluster in clusters.Take(3))
             {

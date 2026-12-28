@@ -1275,6 +1275,34 @@ export function LogsView() {
           : diag
             ? `${diag.whatHappened}（${diag.ownerLabel}）`
             : s.label;
+        if (diag && !rejection) {
+          const dotColor = diag.ownerTone === 'neutral'
+            ? 'var(--text-muted)'
+            : diag.ownerTone === 'warn'
+              ? 'var(--warn)'
+              : 'var(--err)';
+          const textColor = diag.ownerTone === 'neutral'
+            ? 'var(--text-secondary)'
+            : diag.ownerTone === 'warn'
+              ? 'var(--warn-text, var(--warn))'
+              : 'var(--err)';
+          return (
+            <span
+              title={tip}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                whiteSpace: 'nowrap',
+                color: textColor,
+                fontSize: 'var(--fs-secondary)',
+              }}
+            >
+              <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: dotColor, flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
+            </span>
+          );
+        }
         return <Chip label={label} title={tip} color={s.color} bg={s.bg} />;
       }
       case 'usage':
