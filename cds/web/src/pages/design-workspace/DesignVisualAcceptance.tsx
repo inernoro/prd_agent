@@ -82,7 +82,7 @@ export function DesignVisualAcceptance({ entry, version: declared, run, busy, wr
   const shown = filter === 'todo' ? pending : rows;
   const row = rows.find(row => row.screen.id === opened);
   const thumbnailState = thumbnails.status?.state;
-  const showReferenceStatus = !visualOnly && !program && shown.some(item => !item.reference);
+  const showReferenceStatus = !visualOnly && !program?.capture && shown.some(item => !item.reference);
   const thumbnailLabel = thumbnails.error ? '暂时读不到对照图进度'
     : thumbnailState ? thumbnailStatusLabels[thumbnailState] : '正在读取对照图状态';
   const thumbnailProgress = (thumbnailState === 'running' || thumbnailState === 'incomplete') && thumbnails.status
@@ -157,7 +157,7 @@ export function DesignVisualAcceptance({ entry, version: declared, run, busy, wr
         </button></div>
         <div role="cell" className="dw-vs-verdict">
           <span className="dw-status" data-state={row.verdict}>{verdictNames[row.verdict]}</span>
-          {!row.reference && !visualOnly && program && <small>待同条件截图</small>}
+          {!row.reference && !visualOnly && program?.capture && <small>待同条件截图</small>}
           {!row.implementation && <small>{row.screen.impl || hasDemo ? program?.capture ? '待程序实拍' : '实现方补实拍' : '实现方绑定画面'}</small>}
           {proof && <small>程序实拍 · {proof.commit.slice(0, 8)} · {proof.review ? proof.review.matched ? '复验一致' : '复验有差异' : '待设计方复验'}</small>}
           {proof?.dataset && <small title={proof.dataset}>数据集 {proof.dataset.slice(0, 12)}</small>}

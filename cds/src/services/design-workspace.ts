@@ -3425,8 +3425,10 @@ export class DesignWorkspaceService {
       const screen = byScreen.get(item.screenId);
       const slots = screen ? designVisualSlots(screen) : [];
       const slot = item.slot ? slots.find(value => value === item.slot) : slots[0];
-      if (slot && !run.programEvidence?.[designVisualKey(item.screenId, slot)]) {
-        captures.set(designVisualKey(item.screenId, slot), { screenId: item.screenId, slot });
+      const visualKey = slot ? designVisualKey(item.screenId, slot) : undefined;
+      if (slot && visualKey && !run.programEvidence?.[visualKey]
+        && !(designExternalAppVisualBackfillAllowed(version) && run.visual?.[visualKey]?.imageId)) {
+        captures.set(visualKey, { screenId: item.screenId, slot });
       }
     }
     const key = projectId + '/' + run.id;
