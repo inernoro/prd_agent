@@ -166,9 +166,14 @@ export type PlanningDecision = RecordBase & DecisionDraft & {
   status: 'proposed' | 'accepted' | 'superseded' | 'deprecated';
   supersededBy?: string;
   reviewedAt?: string;
+  /** The acceptance event can predate the board's recent event window. */
+  acceptedAt?: string;
   pullRequests?: PlanningPullRequest[];
 };
 export type PlanningDecisionSearch = { projectId: string; total: number; items: PlanningDecision[] };
+export type DecisionRecap = Pick<PlanningDecision, 'id' | 'title' | 'summary' | 'chosenOption' | 'rationale' | 'status' | 'aliases' | 'appliesTo'>
+  & { day: string; dateSource: 'decision' | 'acceptance' | 'entry' };
+export type PlanningDecisionHistory = { projectId: string; decisions: DecisionRecap[] };
 
 export type PlanningDesignLink = {
   id: string; title: string; version: number; decisionIds: string[]; frozen?: number;
@@ -197,7 +202,7 @@ export type PlanningRecordKind = ProposalDraft['kind'];
 export type PlanningProposal = RecordBase & ProposalDraft & ProposalMetadata & {
   source: PlanningProposalSource;
   author: PlanningIdentity;
-  status: 'pending' | 'accepted' | 'rejected';
+  status: 'pending' | 'accepted' | 'rejected' | 'withdrawn';
   suggest?: { dupOf: string; dupTitle: string };
   handledBy?: PlanningIdentity;
   reason?: string;
@@ -208,7 +213,7 @@ export type PlanningEventKind =
   | 'created' | 'imported' | 'updated' | 'deferred' | 'started' | 'progress' | 'repaid' | 'reopened'
   | 'dropped' | 'extinct' | 'merged' | 'merged_into' | 'hit' | 'branch_moved'
   | 'verified' | 'anchor_bound' | 'anchor_kept' | 'extinct_pending' | 'not_duplicate' | 'dup_flagged' | 'planned'
-  | 'proposed' | 'accepted' | 'rejected' | 'amended' | 'reviewed' | 'superseded' | 'deprecated' | 'step_added' | 'step_changed';
+  | 'proposed' | 'accepted' | 'rejected' | 'withdrawn' | 'amended' | 'reviewed' | 'superseded' | 'deprecated' | 'step_added' | 'step_changed';
 export type PlanningEvent = {
   id: string;
   projectId: string;
@@ -400,6 +405,8 @@ type PlanningCommandFields =
   | ({ type: 'proposal.submit'; source: PlanningProposalSource } & ProposalDraft & ProposalMetadata)
   | { type: 'proposal.accept'; proposalId: string; as?: 'hit' | 'new'; debtId?: string }
   | { type: 'proposal.reject'; proposalId: string; reason: string }
+  | { type: 'proposal.withdraw'; proposalId: string; expectedVersion: number; reason: string }
+  | { type: 'proposal.confirm-decision'; proposalId: string; expectedVersion: number }
   | ({ type: 'debt.create'; source: PlanningSource; distinction?: PlanningDebtDistinction; assignToSelf?: boolean } & DebtDraft)
   | { type: 'debt.import'; items: PlanningImportRow[] }
   | ({ type: 'debt.update'; patch: DebtPatch } & VersionedDebt)

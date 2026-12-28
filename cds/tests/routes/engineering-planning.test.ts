@@ -128,6 +128,39 @@ describe('engineering planning HTTP contracts', () => {
     return response.body.result;
   }
 
+  it('回顾只返回本项目确实采纳过的记录，成员确认后一次可见，草稿和债务不混入', async () => {
+    const draft = { title: '导出完成时发通知', rationale: '不用守在页面前等',
+      provenance: { level: 'original', url: 'https://example.com/notes/1', occurredOn: '2026-01-17' } };
+    const submitted = await call('/commands', { type: 'proposal.submit', requestId: 'recap-draft-new', kind: 'decision',
+      source: { type: 'manual', ref: 'export-notice' }, draft }, { actor: 'agent' });
+    expect(submitted.status).toBe(201);
+    const proposalId = submitted.body.result.id;
+    const confirm = { type: 'proposal.confirm-decision', requestId: 'recap-confirm-new', proposalId, expectedVersion: 1 };
+    const retired = await call('/commands', { type: 'decision.create', requestId: 'recap-unadopted',
+      title: '未确认过的草稿', source: { type: 'manual', ref: 'unadopted' } });
+    expect((await call('/commands', { type: 'decision.change', requestId: 'recap-retire-draft', expectedVersion: 1,
+      decisionId: retired.body.result.id, change: 'deprecated', reason: '停止讨论' })).status).toBe(201);
+    const history = '?view=history';
+    expect((await call(history, undefined, { actor: 'anonymous' })).status).toBe(404);
+    expect((await call(history)).body).toEqual({ projectId: projectA, decisions: [] });
+    for (const actor of ['agent', 'agent-with-approve', 'reader']) {
+      expect((await call('/commands', confirm, { actor })).status).toBe(403);
+    }
+    expect((await call('/commands', { ...confirm, expectedVersion: 3 })).status).toBe(409);
+    const confirmed = await call('/commands', confirm);
+    expect(confirmed.status).toBe(201);
+    expect((await call('/commands', confirm)).status).toBe(200);
+    const id = confirmed.body.result.result.id;
+    expect((await call(history, undefined, { actor: 'reader' })).body).toEqual({ projectId: projectA,
+      decisions: [{ id, title: draft.title, rationale: draft.rationale, status: 'accepted', day: '2026-01-17', dateSource: 'decision' }] });
+    expect((await call(history, undefined, { project: projectB })).body.decisions).toEqual([]);
+    expect((await call('/commands', { type: 'proposal.withdraw', proposalId, requestId: 'recap-after-confirm',
+      expectedVersion: 2, reason: '已经确认' }, { actor: 'agent' })).status).toBe(409);
+    expect((await call('/commands', { type: 'decision.change', requestId: 'recap-retire-accepted', expectedVersion: 1,
+      decisionId: id, change: 'deprecated', reason: '流程已变更' })).status).toBe(201);
+    expect((await call(history)).body.decisions).toMatchObject([{ id, status: 'deprecated' }]);
+  });
+
   it('finds decisions by everyday language and applicable objects within the authorized project', async () => {
     const historical = {
       title: '隔离子实例的登录凭据',
