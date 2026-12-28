@@ -1146,6 +1146,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
             onStage('open_design_delivery_repairing', {});
             // Only Codex edits the existing draft. Re-read the actual bytes and poll for new
             // author decisions before closing. A schema repair can never invent a receipt.
+            setActiveRunId(undefined);
             const repair = await client.odJson('/api/runs', {
               method: 'POST',
               body: buildRunBody(
@@ -1164,7 +1165,8 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
             });
             const repairId = typeof repair.runId === 'string' ? repair.runId : typeof repair.id === 'string' ? repair.id : '';
             if (!repairId) throw new AgentWorkspaceRuntimeError('open_design_contract_mismatch', 'Course review returned no run id');
-            activeRunId = finalRunId = repairId;
+            finalRunId = repairId;
+            setActiveRunId(finalRunId);
             const repaired = await client.waitForRun(repairId, executionDeadline, signal, onStage, previewPusher.poll);
             if (!repaired.deliverableValid && repaired.deliverableValidation !== 'no_artifact') throw error;
             if (repaired.deliverableValid) {
@@ -1203,6 +1205,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
           const before = fs.existsSync(entry) ? readRegularFileNoFollow(entry, transfer.maxPublicOutputBytes) : undefined;
           priorReaderText = before ? deliveryReaderText(before.toString('utf8'), courseText) : undefined;
           onStage('open_design_delivery_corrections', { count: feedback.messages.length });
+          setActiveRunId(undefined);
           const reply = await client.odJson('/api/runs', {
             method: 'POST',
             body: buildRunBody(
@@ -1222,7 +1225,8 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
           const replyRunId = typeof reply.runId === 'string' ? reply.runId : typeof reply.id === 'string' ? reply.id : '';
           if (!replyRunId)
             throw new AgentWorkspaceRuntimeError('open_design_contract_mismatch', 'OpenDesign correction returned no run id');
-          activeRunId = finalRunId = replyRunId;
+          finalRunId = replyRunId;
+          setActiveRunId(finalRunId);
           runOutcome = await client.waitForRun(replyRunId, executionDeadline, signal, onStage, previewPusher.poll);
           if (!runOutcome.deliverableValid) {
             if (runOutcome.deliverableValidation !== 'no_artifact' || !before
@@ -1328,7 +1332,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
     } finally {
       closeFilmNotes?.();
       previewPusher?.close();
-      if (activeRunId) await client.cancelRun(activeRunId);
+      if (activeRunId && !cancelledRunIds.has(activeRunId)) await client.cancelRun(activeRunId);
       await relay.close().catch(() => undefined);
       fs.rmSync(browserEvidenceDir, { recursive: true, force: true });
     }

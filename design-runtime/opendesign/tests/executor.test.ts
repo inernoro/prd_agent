@@ -30,6 +30,7 @@ import {
   waitFor,
   type BuiltPackage,
   type FakeMap,
+  type FakeRunOutcome,
   type Harness,
 } from './helpers.js';
 
@@ -1564,6 +1565,54 @@ describe('collecting the deliverable', () => {
 });
 
 describe('information delivery feedback', () => {
+  it.each(['repair', 'answer'])('rejects a delivery turn if the gateway refuses before its run ID arrives (%s)', async mode => {
+    let rejectGateway: () => void;
+    harness = await startHarness({ overrides: {
+      startRelay: async options => {
+        rejectGateway = () => options.onTerminalGatewayRejection!({ statusCode: 403, errorCode: 'TASK_PERMIT_INVALID' });
+        return { proxiedBaseUrl: 'http://127.0.0.1:54321/v1', port: 54321, close: async () => undefined };
+      },
+    } });
+    const pkg = buildPackage([]);
+    map = await startFakeMap(pkg);
+    map.correctionsResponder = request => ({
+      closed: request.close,
+      messages: mode === 'answer' && !request.peek && !request.appliedRevision
+        ? [{ id: 'a4d6ca34-c24b-447d-9707-f09eb7397714', revision: 1, text: '审核人逐包确认' }] : [],
+    });
+    harness.daemon.onRun = async ({ index, workspaceDir, signal }) => {
+      if (index === 3) {
+        // This callback runs before the POST /api/runs response is sent.
+        rejectGateway();
+        return new Promise<FakeRunOutcome>(resolve => {
+          const timer = setTimeout(() => resolve({ status: 'failed', error: 'cancel was missed' }), 2_000);
+          signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            resolve({ status: 'failed' });
+          }, { once: true });
+        });
+      }
+      fs.writeFileSync(path.join(workspaceDir, 'index.html'), '<!doctype html><main>归档审核</main>');
+      fs.writeFileSync(path.join(workspaceDir, 'assets/delivery.json'), JSON.stringify({
+        chapters: [{ title: '归档', narration: '审核人确认', basis: ['审核规则'], steps: ['审核'],
+          practice: { question: '谁确认？', answer: '审核人' } }],
+        openQuestions: mode === 'repair' ? undefined : ['哪一方确认？'],
+      }));
+      return { status: 'succeeded', deliverableEntryFile: 'index.html', deliverableValid: true };
+    };
+    const submission = await harness.request('POST', '/v1/tasks', taskRequest(map, pkg, { deliveryCorrections: true, timeoutSeconds: 900 }), auth);
+    expect(submission.status).toBe(202);
+    const view = await waitFor(async () => {
+      const { body } = await harness!.request('GET', `/v1/tasks/${pkg.runId}`, undefined, auth);
+      return body.task?.state === 'running' ? undefined : body.task;
+    }, 'gateway refusal to reach the new run', 15_000);
+    expect(harness.daemon.runBodies).toHaveLength(3);
+    expect(await statusReasons(pkg.runId)).toContain(mode === 'repair' ? 'open_design_delivery_repairing' : 'open_design_delivery_corrections');
+    expect(view.error?.code).toBe('open_design_run_cancelled');
+    expect(harness.daemon.cancels).toEqual(['od-run-3']);
+    expect(map.commits).toHaveLength(0);
+  });
+
   it.each([true, false])('does not deliver private citation paths, accepts a confirmed HTML-only repair=%s', async fixes => {
     harness = await startHarness({ overrides: { browserQualityRunner: { run: async job => passingBrowserResult(job) } } });
     const pkg = buildPackage([{ path: 'knowledge/01-test.md', content: '少于 78 条可单包。', mediaType: 'text/markdown' }]);
