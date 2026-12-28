@@ -1,3 +1,4 @@
+import { retiredExtraIds } from './branch-retirement.js';
 /*
  * branch-extra-services — 分支级「临时额外服务」合并的纯函数 SSOT。
  *
@@ -53,7 +54,7 @@ export function isValidServiceSubdomain(sub: string): boolean {
  */
 export function mergeBranchProfiles(
   projectProfiles: BuildProfile[],
-  branch: Pick<BranchEntry, 'extraProfiles' | 'excludedProjectProfileIds' | 'retiredExtraProfileIds'> | undefined,
+  branch: Pick<BranchEntry, 'extraProfiles' | 'excludedProjectProfileIds' | 'retiredExtraCount' | 'retiredExtraDigest'> | undefined,
 ): BuildProfile[] {
   const extras = branch && activeExtraProfiles(branch);
   const excluded = new Set(branch?.excludedProjectProfileIds || []);
@@ -71,14 +72,15 @@ export function mergeBranchProfiles(
 }
 
 /** Validate only explicitly isolated branches; legacy branches keep their existing behavior. */
-export function activeExtraProfiles(branch: Pick<BranchEntry, 'extraProfiles' | 'retiredExtraProfileIds'>): BuildProfile[] {
+export function activeExtraProfiles(branch: Pick<BranchEntry, 'extraProfiles' | 'retiredExtraCount' | 'retiredExtraDigest'>): BuildProfile[] {
   const extras = branch.extraProfiles || [];
-  return branch.retiredExtraProfileIds?.length ? extras.filter(p => !branch.retiredExtraProfileIds!.includes(p.id)) : extras;
+  const n = retiredExtraIds(branch).length;
+  return n ? extras.slice(0, -n) : extras;
 }
 
 /** Use only for actions / drift. Keep the complete inventory for stop, storage and ownership checks. */
-export function activeBranchServices(branch: Pick<BranchEntry, 'services' | 'retiredExtraProfileIds'>): BranchEntry['services'] {
-  const retired = branch.retiredExtraProfileIds;
+export function activeBranchServices(branch: Pick<BranchEntry, 'services' | 'extraProfiles' | 'retiredExtraCount' | 'retiredExtraDigest'>): BranchEntry['services'] {
+  const retired = retiredExtraIds(branch);
   if (!retired?.length) return branch.services;
   return Object.fromEntries(Object.entries(branch.services || {}).filter(([id, s]) =>
     !retired.includes(id) && !retired.includes(s.profileId)));
@@ -94,9 +96,10 @@ export function confirmRetirementDeployment(branch: BranchEntry, profiles: reado
 
 export function assertBranchServiceIsolation(
   projectProfiles: BuildProfile[], branch: BranchEntry, infraIds: string[] = [], idSuffix = '',
+  runtimeValues?: (profile: BuildProfile) => readonly string[],
 ): void {
   const excluded = branch.excludedProjectProfileIds ?? [];
-  const retired = branch.retiredExtraProfileIds ?? [];
+  const retired = retiredExtraIds(branch);
   if (Array.isArray(excluded) && excluded.length === 0 && Array.isArray(retired) && retired.length === 0) return;
   const baselineIds = new Set(projectProfiles.map(p => p.id));
   if (!Array.isArray(retired) || new Set(retired).size !== retired.length
@@ -124,7 +127,7 @@ export function assertBranchServiceIsolation(
   }
   for (const p of retained) {
     if (retired.length) {
-      const values = Object.values({ ...p.env, ...branch.profileOverrides?.[p.id]?.env });
+      const values = runtimeValues?.(p) ?? Object.values({ ...p.env, ...branch.profileOverrides?.[p.id]?.env });
       if (values.some(v => typeof v === 'string' && v.split(/[^a-zA-Z0-9_-]+/).some(token => retiredNames.has(token)))) {
         throw new Error(`服务 ${p.id} 的环境配置仍引用已退役服务，请先对账`);
       }

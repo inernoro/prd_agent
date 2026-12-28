@@ -1,3 +1,4 @@
+import { retirementDigest } from '../../src/services/branch-retirement.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -228,7 +229,10 @@ describe('正常部署入口的非容器前端', () => {
     f.entry.status = 'error';
     f.service.status = 'error';
     if (mode === 'archive') f.entry.archive = {archivedAt:'2026-01-01',retireAt:'2026-02-01',actor:'test',reason:'unused'};
-    else if (mode === 'retired') f.entry.retiredExtraProfileIds = [f.service.profileId];
+    else if (mode === 'retired') {
+      f.entry.extraProfiles = [f.profile]; f.entry.retiredExtraCount = 1;
+      f.entry.retiredExtraDigest = retirementDigest([f.service.profileId]);
+    }
     else f.entry.retirementNeedsDeploy = true;
     const saved = structuredClone(f.entry);
     const restored = new ContainerService(f.shell, f.config); managers.push(restored);

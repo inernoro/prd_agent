@@ -1,3 +1,4 @@
+import { retiredExtraIds } from './branch-retirement.js';
 /**
  * Secret masking helper for container exec / log output.
  *
@@ -396,18 +397,24 @@ export function maskEnvRecord(env: Record<string, string>, marker = '***'): Reco
 export function maskBranchExtraProfilesEnv<
   T extends {
     extraProfiles?: Array<{ id?: string; env?: Record<string, string> }>;
-    retiredExtraProfileIds?: string[];
+    retiredExtraCount?: number;
+    retiredExtraDigest?: string;
     retirementSnapshotDigest?: string;
     profileOverrides?: Record<string, { env?: Record<string, string> }>;
   },
 >(branch: T): T {
   const hasExtra = Array.isArray(branch.extraProfiles) && branch.extraProfiles.length > 0;
   const overrideEntries = branch.profileOverrides ? Object.entries(branch.profileOverrides) : [];
-  const retired = new Set(branch.retiredExtraProfileIds || []);
+  const retired = new Set(retiredExtraIds(branch));
   const hasMaskableOverride = retired.size > 0 || overrideEntries.some(([, ov]) => !!ov?.env);
   if (!hasExtra && !hasMaskableOverride && !branch.retirementSnapshotDigest) return branch;
 
   const masked: Record<string, unknown> = { ...branch };
+  if (retired.size) {
+    delete masked.retiredExtraCount;
+    delete masked.retiredExtraDigest;
+    masked.retiredExtraProfileIds = [...retired];
+  }
   if (branch.retirementSnapshotDigest) {
     delete masked.retirementSnapshotDigest;
     masked.retirementSnapshotPreserved = true;

@@ -1,3 +1,4 @@
+import { retiredExtraIds } from './branch-retirement.js';
 import type { BranchEntry } from '../types.js';
 
 /**
@@ -105,5 +106,5 @@ export function isAutoWakeEligible(
   // 所以真值一律当远端看（含协调器重启导致的暂时失联）。
   if (branch.executorId) return false;
   // 没有任何已建服务 = 从没成功部署过，restart 无物可重启，只能走完整部署。
-  return Object.keys(branch.services || {}).some(id => !branch.retiredExtraProfileIds?.includes(id));
+  return Object.keys(branch.services || {}).some(id => !retiredExtraIds(branch).includes(id));
 }

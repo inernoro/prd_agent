@@ -1,3 +1,4 @@
+import { retiredExtraIds } from '../services/branch-retirement.js';
 import { Router } from 'express';
 import type { StateService } from '../services/state.js';
 import type { BranchEntry } from '../types.js';
@@ -8,12 +9,13 @@ import { isPreviewInstance } from '../services/preview-instance.js';
 import { normalizeProjectProfileDependencies } from '../services/project-profile-dependencies.js';
 
 export function createBranchServiceIsolationRouter(state: StateService, coordinator?: BranchOperationCoordinator,
-  observeStopped?: (branch: BranchEntry, excluded: string[]) => Promise<void>): Router {
+  observeStopped?: (branch: BranchEntry, excluded: string[]) => Promise<void>,
+  runtime?: { jwtIssuer: string; previewHost?: string }): Router {
   const router = Router();
   const view = (branch: BranchEntry) => ({
     branchId: branch.id, projectId: branch.projectId,
     revision: state.getBranchServiceIsolationRevision(branch),
-    retiredExtraProfileIds: branch.retiredExtraProfileIds || [],
+    retiredExtraProfileIds: retiredExtraIds(branch),
     retiredExtraProfilesAt: branch.retiredExtraProfilesAt,
     retirementNeedsDeploy: !!branch.retirementNeedsDeploy,
     retirementSnapshotPreserved: !!branch.retirementSnapshotDigest,
@@ -62,7 +64,7 @@ export function createBranchServiceIsolationRouter(state: StateService, coordina
         throw new Error('分支已变化或有新的待部署任务，请先对账');
       }
       admission.lease.assertCurrent('service-isolation-observed');
-      const updated = state.setBranchServiceIsolation(branch.id, body);
+      const updated = state.setBranchServiceIsolation(branch.id, body, runtime);
       changed = true;
       await state.flush();
       res.json(view(updated));

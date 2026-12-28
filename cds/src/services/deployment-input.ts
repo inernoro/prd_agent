@@ -1,3 +1,4 @@
+import { retiredExtraIds } from './branch-retirement.js';
 import type { BranchEntry, BuildProfile } from '../types.js';
 import type { ManagedProjectPlan } from './managed-project.js';
 import type { ArtifactAdmission } from './artifact-admission.js';
@@ -24,8 +25,8 @@ export interface DeploymentInputSnapshot {
 export function captureDeploymentInput(
   branch: BranchEntry, profiles: BuildProfile[], configuredEnv: Record<string, string>, managedPlan?: ManagedProjectPlan | null, requestedCommitSha?: string,
 ): DeploymentInputSnapshot {
-  const overrides = branch.retiredExtraProfileIds?.length && branch.profileOverrides
-    ? Object.fromEntries(Object.entries(branch.profileOverrides).filter(([id]) => !branch.retiredExtraProfileIds!.includes(id)))
+  const overrides = retiredExtraIds(branch).length && branch.profileOverrides
+    ? Object.fromEntries(Object.entries(branch.profileOverrides).filter(([id]) => !retiredExtraIds(branch).includes(id)))
     : branch.profileOverrides;
   return structuredClone({ profiles, configuredEnv, profileOverrides: overrides, ciTargetSha: branch.ciTargetSha, managedPlan,
     ...(branch.retiredExtraProfilesAt ? { retiredExtraProfilesAt: branch.retiredExtraProfilesAt } : {}),

@@ -1,3 +1,4 @@
+import { retiredExtraIds } from '../services/branch-retirement.js';
 /**
  * Executor local API routes — called by the Scheduler to execute operations.
  * These endpoints are the "hands" that do the actual Docker/Git work.
@@ -263,7 +264,8 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
         ? ''
         : `-${executorProject?.slug || resolvedProjectId}`;
       profilesData = normalizeProjectProfileDependencies(profilesData, executorProfileSuffix);
-      if (currentEntry?.retiredExtraProfileIds?.length && (profilesData.some(p => currentEntry?.retiredExtraProfileIds?.includes(p.id))
+      const retiredIds = new Set(retiredExtraIds(currentEntry));
+      if (currentEntry && retiredIds.size && (profilesData.some(p => retiredIds.has(p.id))
         || (currentEntry.retirementNeedsDeploy && stateService.getEffectiveProfilesForBranch(currentEntry).some(p => !profilesData.some(row => p.id === row.id))))) {
         sendEvent('error', { accepted: false, message: '退役服务不可重启，请使用当前完整配置部署' }); return;
       }

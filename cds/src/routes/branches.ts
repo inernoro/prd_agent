@@ -1,3 +1,4 @@
+import { retiredExtraIds } from '../services/branch-retirement.js';
 import { assertExpressDefinition, githubExpressConflict, githubExpressLocked, hasExpressReceipt, isExpressTemplate, validExpressOverride, validExpressRuntime } from '../services/github-express-policy.js';
 import { ObservationExecutionError, OperationExecutionError } from '../services/isolated-shell-executor.js';
 import { canFinishWebhookDelete } from '../services/webhook-branch-cleanup.js';
@@ -2460,7 +2461,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
   const router = Router();
   router.use(createJanitorObservationRouter(janitorService));
   router.use(createBranchServiceIsolationRouter(stateService, branchOperationCoordinator,
-    (entry, excluded) => containerService.assertBranchStoppedForIsolation(entry, excluded)));
+    (entry, excluded) => containerService.assertBranchStoppedForIsolation(entry, excluded),
+    { jwtIssuer: config.jwt?.issuer || 'cds', previewHost: config.previewDomain || config.rootDomains?.[0] }));
   router.use((req, res, next) => {
     if (req.method === 'POST') {
       const match = /^\/branches\/([^/]+)\/(?:deploy(?:\/[^/]+)?|restart|force-rebuild\/[^/]+|prebuilt-image\/claim)\/?$/.exec(req.path);
@@ -4773,7 +4775,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
             }
             // ① patch 已存在 / upsert executor-only（executor 对远端分支权威；upsert 守 containerName 存在）
             for (const [pid, s] of Object.entries(svcMap)) {
-              if (entry.retiredExtraProfileIds?.includes(pid)) continue;
+              if (retiredExtraIds(entry).includes(pid)) continue;
               const existing = entry.services[pid];
               if (existing) {
                 // svcMap 是远端权威全量，存活行不能只同步 status/deployedMode —— containerName / hostPort /
@@ -7286,7 +7288,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           res.status(400).json({ error: `来源分支 "${sourceBranchId}" 不存在` });
           return;
         }
-        if (sourceBranch.excludedProjectProfileIds?.length || sourceBranch.retiredExtraProfileIds?.length) {
+        if (sourceBranch.excludedProjectProfileIds?.length || retiredExtraIds(sourceBranch).length) {
           res.status(409).json({ error: '隔离测试分支的配置不能直接派生，请单独配置目标分支' }); return;
         }
         // 跨项目派生禁止:profileOverrides 引用的 profileId、extraProfiles 的 projectId
@@ -13077,7 +13079,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return;
     }
     if (source.excludedProjectProfileIds?.length || entry.excludedProjectProfileIds?.length
-      || source.retiredExtraProfileIds?.length || entry.retiredExtraProfileIds?.length) {
+      || retiredExtraIds(source).length || retiredExtraIds(entry).length) {
       res.status(409).json({ error: '隔离测试分支不能直接复制配置，请沿本分支隔离入口调整' }); return;
     }
     try { stateService.assertProfileStorageDeclarationsPreserved([{...entry,
@@ -14418,7 +14420,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       deploymentInput.targetCommitSha = /^[0-9a-f]{40}$/i.test(selectedDeploymentVersion.commitSha)
         ? selectedDeploymentVersion.commitSha.toLowerCase() : undefined;
     }
-    if (entry.retiredExtraProfileIds?.length && (profiles.some(p => entry.retiredExtraProfileIds!.includes(p.id))
+    if (retiredExtraIds(entry).length && (profiles.some(p => retiredExtraIds(entry).includes(p.id))
       || (entry.retirementNeedsDeploy && stateService.getEffectiveProfilesForBranch(entry).some(p => !profiles.some(row => p.id === row.id))))) {
       res.status(409).json({ error: '分支已退役部分服务，首次恢复须使用当前完整的服务清单' }); return;
     }
@@ -16383,7 +16385,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       versionId: typeof req.body?.versionId === 'string' ? req.body.versionId : null,
       hasOneShotOptions: Boolean(req.query.force || req.query.ignoreRequired || req.body?.targetExecutorId), source: 'api.deploy-profile',
     }));
-    if (entry.retirementNeedsDeploy || entry.retiredExtraProfileIds?.includes(profileId)
+    if (entry.retirementNeedsDeploy || retiredExtraIds(entry).includes(profileId)
       || (replayInput && replayInput.retiredExtraProfilesAt !== entry.retiredExtraProfilesAt)) {
       res.status(409).json({ error: '分支服务已退役，请使用当前完整配置重新部署' }); return;
     }
@@ -19550,7 +19552,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       res.status(mGet.status).json(mGet.body);
       return;
     }
-    res.json({ retiredExtraProfileIds: entry.retiredExtraProfileIds || [], extraProfiles: (maskExtraProfilesEnv(activeExtraProfiles(entry)) || []).map(profile => profileForHumanView(req, profile)) });
+    res.json({ retiredExtraProfileIds: retiredExtraIds(entry), extraProfiles: (maskExtraProfilesEnv(activeExtraProfiles(entry)) || []).map(profile => profileForHumanView(req, profile)) });
   });
 
   router.put('/branches/:id/extra-services', async (req, res) => {
@@ -19582,7 +19584,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     //  2. **剥离掩码哨兵**：入参值命中 `***` / `***[masked]***` 等 → 保留旧值（基底里已有）；旧值不存在
     //     则不写入（绝不持久化字面哨兵）。
     const MASK_SENTINELS = new Set(['***', '***[masked]***', '****', '*****']);
-    if (entry.retiredExtraProfileIds?.length && list.some(p => p && entry.retiredExtraProfileIds!.includes(p.id))) {
+    if (retiredExtraIds(entry).length && list.some(p => p && retiredExtraIds(entry).includes(p.id))) {
       res.status(409).json({ error: '已退役的服务标识不可复用' }); return;
     }
     const prevExtraUpdateOrderById = new Map((entry.extraProfiles || []).map(profile => [profile.id, profile.updateOrder]));
@@ -22047,7 +22049,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         );
         const dropped: string[] = [];
         for (const profileId of Object.keys(entry.services || {})) {
-          if (!ownProfileIds.has(profileId) && !entry.retiredExtraProfileIds?.includes(profileId)) {
+          if (!ownProfileIds.has(profileId) && !retiredExtraIds(entry).includes(profileId)) {
             const svc = entry.services[profileId];
             const active = branchOperationCoordinator?.getActive(entry.id);
             if (active) {

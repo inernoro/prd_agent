@@ -1,3 +1,5 @@
+import { BSON } from 'mongodb';
+import policy from '../lint/storage/policy.json';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -122,6 +124,42 @@ describe('permanent extra-service retirement', () => {
     expectedRevision: state.getBranchServiceIsolationRevision(target()), excludedProjectProfileIds: [],
     retireExtraProfileIds: ids,
   });
+  it.each(['_global', 'p', 'target'])('rejects effective references from %s including template expansion', scope => {
+    if (scope === '_global') state.getProject('p')!.inheritGlobalEnv = true;
+    state.setCustomEnv({ END:'thetic', UPSTREAM:'http://syn${END}:8080' }, scope);
+    const before=structuredClone(target());
+    expect(() => retire()).toThrow('退役');
+    expect(target()).toEqual(before);
+  });
+  it('ignores unrelated scopes and shadowed variables but checks mode results', () => {
+    state.setCustomEnv({ UPSTREAM:'http://synthetic' }, '_global');
+    state.setCustomEnv({ API_URL:'http://synthetic' }, 'sibling');
+    state.setCustomEnv({ SERVER:'http://synthetic' }, 'p');
+    state.setCustomEnv({ SERVER:'http://other' }, 'target');
+    state.updateBuildProfile('help', { env: { HOST:'http://synthetic' }, activeDeployMode:'express',
+      deployModes:{express:{ env:{HOST:'http://other'} }} as BuildProfile['deployModes'] });
+    expect(() => retire()).not.toThrow();
+  });
+  it('rejects mode-only references, unresolved templates and credential leaks', () => {
+    state.updateBuildProfile('help', { activeDeployMode:'express',
+      deployModes:{express:{env:{HOST:'http://synthetic'}}} as BuildProfile['deployModes'] });
+    expect(() => retire()).toThrow('退役');
+    state.updateBuildProfile('help', {deployModes:undefined});
+    state.setCustomEnv({ API:'http://${UNRESOLVED_PRIVATE_KEY}/x' }, 'target');
+    expect(() => retire()).toThrow('无法核对');
+    expect(() => retire()).not.toThrow('UNRESOLVED_PRIVATE_KEY');
+  });
+  it('protects membership through partial changes and detects damaged tail records', () => {
+    state.setBranchExtraProfiles('target',[profile('synthetic'), profile('a'), profile('b')]);
+    retire(['a']);
+    expect(activeExtraProfiles(target()).map(p=>p.id)).toEqual(['synthetic','b']);
+    retire(['synthetic']);
+    expect(activeExtraProfiles(target()).map(p=>p.id)).toEqual(['b']);
+    const copy=structuredClone(target());
+    copy.extraProfiles!.reverse();
+    expect(()=>state.assertProfileStorageDeclarationsPreserved([copy])).toThrow('退役');
+    expect(()=>retire(['synthetic'])).toThrow('退役');
+  });
   it('keeps stopped identities and raw declarations, excludes them from plans and starts after a cold boot', async () => {
     const branch = target();
     branch.services.synthetic = { profileId: 'synthetic', status: 'stopped', containerName: 'unused', containerId: 'a'.repeat(64), hostPort: 12345 };
@@ -176,12 +214,12 @@ describe('permanent extra-service retirement', () => {
   it.each([{dependsOn:['synthetic']},{env:{ADDR:'http://synthetic:8080'}}])('blocks a live reference %j', override=>{
     state.setBranchProfileOverride('target','help',override);
     expect(()=>retire()).toThrow('退役');
-    expect(target().retiredExtraProfileIds).toBeUndefined();
+    expect(target().retiredExtraCount).toBeUndefined();
   });
   it.each([{pinnedByUser:true},{isFavorite:true},{branch:'main'},{executorId:'remote'},{isColorMarked:true},{replicaSets:{synthetic:{}}}])('preserves protected or remote branch %j', patch=>{
     Object.assign(target(),patch);
     expect(()=>retire()).toThrow();
-    expect(target().retiredExtraProfileIds).toBeUndefined();
+    expect(target().retiredExtraCount).toBeUndefined();
   });
 });
 
@@ -212,4 +250,18 @@ it('retains the exact archived backup under bounded rotation, keeps the archive,
   expect(cold.isRetirementSnapshot(current.id)).toBe(true);
   expect(cold.getBranch('target')?.archive).toEqual(archive);
   await cold.flush();
+});
+
+it('退役记录仅占五个有界当前值，不在分支或快照反复追加服务清单', () => {
+  const bounds = {
+    retiredExtraCount: Number.MAX_SAFE_INTEGER, retiredExtraDigest: 'a'.repeat(64),
+    retiredExtraProfilesAt: new Date(8640000000000000).toISOString(),
+    retirementNeedsDeploy: true, retirementSnapshotDigest: 'b'.repeat(64),
+  };
+  const size = (v: object) => BSON.calculateObjectSize(v) - BSON.calculateObjectSize({});
+  for (const [key,value] of Object.entries(bounds)) {
+    const k = ('BranchEntry.' + key) as keyof typeof policy;
+    expect(size({ [key]: value })).toBeLessThanOrEqual((policy[k] as {maxBytes: number}).maxBytes);
+  }
+  expect(size(bounds)).toBeLessThanOrEqual(320);
 });

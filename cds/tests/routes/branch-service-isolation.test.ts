@@ -116,6 +116,6 @@ describe('branch extra retirement contract',()=>{
     const old=plan();
     observe.mockImplementationOnce(async()=>{state.getBranch('target')!.lastAccessedAt=new Date().toISOString()});
     expect((await request('PUT',old)).status).toBe(409);
-    expect(state.getBranch('target')!.retiredExtraProfileIds).toBeUndefined();
+    expect(state.getBranch('target')!.retiredExtraCount).toBeUndefined();
   });
 });

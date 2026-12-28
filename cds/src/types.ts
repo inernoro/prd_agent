@@ -1111,7 +1111,8 @@ export interface BranchEntry {
    */
   extraProfiles?: BuildProfile[];
   /** Inactive branch-local declarations keep their original storage identity and stopped runtime. */
-  retiredExtraProfileIds?: string[];
+  retiredExtraCount?: number;
+  retiredExtraDigest?: string;
   retiredExtraProfilesAt?: string;
   /** Digest of an optional matching project backup. The raw snapshot id is not a branch capability. */
   retirementSnapshotDigest?: string;
@@ -3764,7 +3765,6 @@ export interface ConfigSnapshot {
     branchConfigs?: Record<string, {
       profileOverrides?: Record<string, BuildProfileOverride>;
       extraProfiles?: BuildProfile[];
-      retiredExtraProfileIds?: string[];
       excludedProjectProfileIds?: string[];
       derivedFromBranchId?: string;
       derivedFromBranchName?: string;
