@@ -185,32 +185,43 @@ export function DesignWorkspaceSkeleton({ search }: { search: URLSearchParams })
 
 export function EngineeringPlanningSkeleton({ view }: { view?: string | null }): JSX.Element {
   const debt = view === 'debts' || view === 'map' || view === 'evolution';
+  const history = !view || view === 'history';
   return <div className="flex min-w-0 flex-col" role="status" aria-label="加载工程规划" aria-busy="true" data-planning-skeleton>
     <header className="ep-workhead ep-workhead--v1" aria-hidden="true">
       <span className="cds-loading-skeleton-line block h-5 w-20" />
       <div className="ep-project-picker"><div className="cds-loading-skeleton-panel h-8 w-full rounded-md" /></div>
       <div className="ep-level-tabs">
-        <div className="cds-loading-skeleton-panel h-7 w-24 rounded-md" />
-        <div className="cds-loading-skeleton-panel h-7 w-24 rounded-md" />
+        {[0, 1, 2].map(index => <div key={index} className="cds-loading-skeleton-panel h-7 w-20 rounded-md" />)}
       </div>
-      <div className="ep-page-actions"><div className="cds-loading-skeleton-panel h-8 w-40 max-w-full rounded-md" /></div>
+      {!history && <div className="ep-page-actions"><div className="cds-loading-skeleton-panel h-8 w-40 max-w-full rounded-md" /></div>}
     </header>
-    <div className="ep-contextbar" aria-hidden="true">
-      <div className="flex h-[1.625rem] min-w-0 items-center"><div className="cds-loading-skeleton-line h-3 w-40 max-w-full" /></div>
-      <div className="ep-tabs flex min-h-8 items-center gap-2">
-        {Array.from({ length: debt ? 3 : 2 }, (_, index) => <div className="cds-loading-skeleton-panel h-7 w-16 rounded-md" key={index} />)}
+    {history ? <div className="mx-auto mt-6 grid w-full max-w-[58rem] gap-8" aria-hidden="true">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="cds-loading-skeleton-line h-5 w-28" />
+        <div className="cds-loading-skeleton-panel h-9 w-full rounded-md sm:w-64" />
       </div>
-    </div>
-    {debt && <div className="ep-debt-scope" aria-hidden="true"><div className="cds-loading-skeleton-panel h-8 w-44 rounded-md" /></div>}
-    <div className="pt" aria-hidden="true">
-      <div className="pt-toolbar"><div className="cds-loading-skeleton-panel h-8 w-40 rounded-md" /></div>
-      <div className="rounded-lg border border-border bg-card">
-        {[0, 1, 2].map(index => <div key={index} className="flex min-h-11 items-center gap-4 border-b border-border px-3 last:border-b-0">
-          <div className="cds-loading-skeleton-line h-3 w-20 shrink-0" />
-          <div className={`cds-loading-skeleton-line h-3 ${index === 1 ? 'w-1/3' : 'w-1/2'}`} />
-        </div>)}
+      {[0, 1].map(index => <div key={index} className="grid gap-2">
+        <div className="cds-loading-skeleton-line h-4 w-1/2" />
+        <div className="cds-loading-skeleton-line h-3 w-4/5" />
+      </div>)}
+    </div> : <>
+      <div className="ep-contextbar" aria-hidden="true">
+        <div className="flex h-[1.625rem] min-w-0 items-center"><div className="cds-loading-skeleton-line h-3 w-40 max-w-full" /></div>
+        <div className="ep-tabs flex min-h-8 items-center gap-2">
+          {Array.from({ length: debt ? 3 : 2 }, (_, index) => <div className="cds-loading-skeleton-panel h-7 w-16 rounded-md" key={index} />)}
+        </div>
       </div>
-    </div>
+      {debt && <div className="ep-debt-scope" aria-hidden="true"><div className="cds-loading-skeleton-panel h-8 w-44 rounded-md" /></div>}
+      <div className="pt" aria-hidden="true">
+        <div className="pt-toolbar"><div className="cds-loading-skeleton-panel h-8 w-40 rounded-md" /></div>
+        <div className="rounded-lg border border-border bg-card">
+          {[0, 1, 2].map(index => <div key={index} className="flex min-h-11 items-center gap-4 border-b border-border px-3 last:border-b-0">
+            <div className="cds-loading-skeleton-line h-3 w-20 shrink-0" />
+            <div className={`cds-loading-skeleton-line h-3 ${index === 1 ? 'w-1/3' : 'w-1/2'}`} />
+          </div>)}
+        </div>
+      </div>
+    </>}
     <LoadingWaitHint label="加载工程规划" />
   </div>;
 }

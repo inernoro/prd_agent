@@ -87,8 +87,12 @@ public class EmergenceMessage
     public string OwnerId { get; set; } = string.Empty;
     public string Role { get; set; } = EmergenceMessageRole.User;
     public string Text { get; set; } = string.Empty;
+    /// <summary>本轮可继续问的问题。只有点选后才会成为用户消息。</summary>
+    public List<string> FollowUps { get; set; } = new();
     public List<EmergenceRef> Refs { get; set; } = new();
     public string? RunId { get; set; }
+    /// <summary>用户提问的提交编号。回执丢失后区分同文的手写提问和追问，随消息删除。</summary>
+    public string? ClientRequestId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 

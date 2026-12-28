@@ -163,6 +163,33 @@ public sealed partial class EmergenceSources
         return (text.Trim(), refs);
     }
 
+    /// <summary>追问单独保存，不能混入正文、引用或下一轮的对话历史。流式输出也在同一位置截断。</summary>
+    public (string Text, List<EmergenceRef> Refs, List<string> FollowUps) Discussion(string raw, IEnumerable<string>? asked = null)
+    {
+        var start = FollowUpMarker().Match(raw);
+        var (text, refs) = Cite(start.Success ? raw[..start.Index] : raw);
+        var questions = new List<string>();
+        // 流式阶段只显示正文，完成后再用完整提问记录去重一次。
+        if (!start.Success || asked is null) return (text, refs, questions);
+
+        static string Key(string question) => question.Trim().TrimEnd('？', '?').TrimEnd();
+        var seen = asked.Select(Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in raw[start.Index..].Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var question = FollowUpMarker().Replace(line, "").Trim();
+            if (question.Length is < 3 or > 80 || question[^1] is not ('？' or '?')
+                || question[..^1].IndexOfAny(['？', '?', '。', '！', '[', '【']) >= 0 || SingleCode().IsMatch(question)
+                || !seen.Add(Key(question))) continue;
+            questions.Add(question);
+            if (questions.Count == 3) break;
+        }
+        return (text, refs, questions);
+    }
+
+    // 只认行首标记。分块可能恰好停在“追”或“追问”后，先不把半个标记显示给用户。
+    [GeneratedRegex(@"^[ \t]*追(?:问[:：]|问?\z)", RegexOptions.Multiline)]
+    private static partial Regex FollowUpMarker();
+
     public static EmergenceRef ToRef(LoadedMaterial source, int paragraph) => new()
     {
         MaterialId = source.Material.Id,

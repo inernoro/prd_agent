@@ -1,3 +1,4 @@
+import { retirementDigest } from '../../src/services/branch-retirement.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -217,6 +218,30 @@ describe('正常部署入口的非容器前端', () => {
     await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
     expect(await restored.restartServiceInPlace(f.service.containerName)).toBe(true);
     expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(200);
+    expect(f.shell.commands.length).toBe(before);
+  });
+
+  it.each(['archive', 'retired', 'pending-plan'] as const)('冷恢复 %s 历史报错不能复活静态监听，仍保留磁盘产物', async mode => {
+    const f = fixture();
+    await f.manager.runService(f.entry, f.profile, f.service);
+    const port = f.service.hostPort, root = f.service.staticWeb!.rootDirectory;
+    await f.manager.closeStaticWebRuntimes();
+    f.entry.status = 'error';
+    f.service.status = 'error';
+    if (mode === 'archive') f.entry.archive = {archivedAt:'2026-01-01',retireAt:'2026-02-01',actor:'test',reason:'unused'};
+    else if (mode === 'retired') {
+      f.entry.extraProfiles = [f.profile]; f.entry.retiredExtraCount = 1;
+      f.entry.retiredExtraDigest = retirementDigest([f.service.profileId]);
+    }
+    else f.entry.retirementNeedsDeploy = true;
+    const saved = structuredClone(f.entry);
+    const restored = new ContainerService(f.shell, f.config); managers.push(restored);
+    const before = f.shell.commands.length;
+    await restored.restoreStaticWebRuntimes([f.entry]);
+    expect(await restored.isRunning(f.service.containerName)).toBe(false);
+    await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
+    expect(fs.existsSync(root)).toBe(true);
+    expect(f.entry).toEqual(saved);
     expect(f.shell.commands.length).toBe(before);
   });
 

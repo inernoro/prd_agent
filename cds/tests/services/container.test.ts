@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import ts from 'typescript';
 import { clearContainerLifecycleIntentsForTest, findRecentContainerLifecycleIntent } from '../../src/services/container-diagnostics.js';
+import { computeCdsInstanceId } from '../../src/services/orphan-container-reaper.js';
 import { ContainerService, applyProfileOverride, resolveEffectiveProfile } from '../../src/services/container.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import type { CdsConfig, BranchEntry, BuildProfile, BuildProfileOverride, ServiceState } from '../../src/types.js';
@@ -1205,6 +1206,28 @@ describe('ContainerService', () => {
     });
 
 
+    it('重启只接受单个 Docker 名称或 ID，自动唤醒核实标签并绑定容器 ID',async()=>{
+      const context={projectId:'app',branchId:'app-main',profileId:'api',operation:'branch-auto-wake'};
+      const id='b'.repeat(64);
+      const row={id,managed:'true',type:'app',project:'app',branch:'app-main',profile:'api',
+        instance:computeCdsInstanceId(makeConfig().repoRoot)};
+      const before=mock.commands.length;
+      for (const input of ['', 'two words', '-option', 'line\nbreak']) {
+        expect(await service.restartServiceInPlace(input, undefined, context)).toBe(false);
+      }
+      expect(mock.commands).toHaveLength(before);
+      let result=JSON.stringify({...row,profile:'different'});
+      mock.addResponsePattern(/docker inspect --type container/,()=>({stdout:result,exitCode:0,stderr:''}));
+      expect(await service.restartServiceInPlace('app-api',undefined,context)).toBe(false);
+      expect(mock.commands.some(c=>c.startsWith('docker restart'))).toBe(false);
+      result=JSON.stringify(row);
+      mock.addResponsePattern(/^docker restart -- /,()=>({stdout:id,exitCode:0,stderr:''}));
+      vi.spyOn(service as any,'waitForContainerAlive').mockResolvedValue(undefined);
+      vi.spyOn(service as any,'captureContainerDiagnostics').mockResolvedValue({});
+      expect(await service.restartServiceInPlace('app-api',undefined,context)).toBe(true);
+      expect(mock.commands).toContain(`docker restart -- '${id}'`);
+    });
+
     it('records operationId on docker restart events', async () => {
       const records: Array<{ action: string; operationId?: string | null; branchId?: string | null; details?: Record<string, unknown> }> = [];
       service = new ContainerService(mock, makeConfig(), undefined, {
@@ -1218,12 +1241,12 @@ describe('ContainerService', () => {
         },
       }, undefined, undefined, unitBindMountInspector);
       vi.spyOn(service as any, 'waitForContainerAlive').mockResolvedValue(undefined);
-      mock.addResponse('docker inspect --format="{{.State.Status}}" cds-feature-a-api', {
+      mock.addResponse(`docker inspect --format="{{.State.Status}}" 'cds-feature-a-api'`, {
         stdout: 'exited',
         stderr: '',
         exitCode: 0,
       });
-      mock.addResponse('docker restart cds-feature-a-api', {
+      mock.addResponse("docker restart -- 'cds-feature-a-api'", {
         stdout: 'cds-feature-a-api',
         stderr: '',
         exitCode: 0,

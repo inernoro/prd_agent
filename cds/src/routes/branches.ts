@@ -1,3 +1,4 @@
+import { retiredExtraIds } from '../services/branch-retirement.js';
 import { assertExpressDefinition, githubExpressConflict, githubExpressLocked, hasExpressReceipt, isExpressTemplate, validExpressOverride, validExpressRuntime } from '../services/github-express-policy.js';
 import { ObservationExecutionError, OperationExecutionError } from '../services/isolated-shell-executor.js';
 import { canFinishWebhookDelete } from '../services/webhook-branch-cleanup.js';
@@ -84,7 +85,7 @@ import {
   PREBUILT_DEFINITION_FIELDS,
   withoutSourceFallback,
 } from '../services/agent-prebuilt-gate.js';
-import { isValidExtraProfileId, isValidServiceSubdomain, mergeBranchProfiles } from '../services/branch-extra-services.js';
+import { activeBranchServices, activeExtraProfiles, confirmRetirementDeployment, isValidExtraProfileId, isValidServiceSubdomain, mergeBranchProfiles } from '../services/branch-extra-services.js';
 import { resolveProfileRuntimeEnvWithProvenance, type EnvLayer } from '../services/env-provenance.js';
 import { ensurePerBranchDbInitialized } from '../services/per-branch-db-init.js';
 import { resolveInfraForDb } from '../services/replica-db-clone.js';
@@ -632,7 +633,7 @@ function summarizeBranchDeployRuntime(
       ? 'none'
       : prebuiltProfileIds.length === profiles.length ? 'all' : 'partial',
     // 漂移检测走 deploy-runtime.ts 的纯函数 SSOT(可单测、与本文件解耦)
-    drift: computeServiceDrift(profiles.map((p) => p.id), branch.services),
+    drift: computeServiceDrift(profiles.map((p) => p.id), activeBranchServices(branch)),
   };
 }
 
@@ -2460,7 +2461,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
   const router = Router();
   router.use(createJanitorObservationRouter(janitorService));
   router.use(createBranchServiceIsolationRouter(stateService, branchOperationCoordinator,
-    (entry, excluded) => containerService.assertBranchStoppedForIsolation(entry, excluded)));
+    (entry, excluded) => containerService.assertBranchStoppedForIsolation(entry, excluded),
+    { jwtIssuer: config.jwt?.issuer || 'cds', previewHost: config.previewDomain || config.rootDomains?.[0] }));
   router.use((req, res, next) => {
     if (req.method === 'POST') {
       const match = /^\/branches\/([^/]+)\/(?:deploy(?:\/[^/]+)?|restart|force-rebuild\/[^/]+|prebuilt-image\/claim)\/?$/.exec(req.path);
@@ -4609,6 +4611,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     };
     let proxyHasError = false;
     let remoteCompleted = false;
+    let confirmedCurrentPlan = false;
     let remoteArtifactCheck = false;
     let remoteDenial: DeploymentFailure | undefined;
     // 远端 error 事件携带的失败原因（executor SSE error.message），供 finally 把分支态从派发时的 building
@@ -4727,7 +4730,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           if (res.locals.cdsScopedHuman) sendSSE(res, eventName, parsed);
           return;
         }
-        if (eventName === 'complete') remoteCompleted = true;
+        if (eventName === 'complete') { remoteCompleted = true; confirmedCurrentPlan = false; }
         if (eventName === 'step') remoteArtifactCheck = parsed.step === 'artifact-preflight' && parsed.status === 'running';
         // Reuse complete frames already parsed for history; never forward raw
         // executor network chunks to members, including split credentials.
@@ -4768,11 +4771,17 @@ export function createBranchRouter(deps: RouterDeps): Router {
             //   - Bugbot「Remote complete skips service upsert」：executor 新建、master 没有的服务漏拷 → UI
             //     显示 running 但 services 空/不全，要等下次心跳才补
             const svcMap = parsed.services as Record<string, Partial<ServiceState>>;
+            if (entry.retirementNeedsDeploy && eventName === 'complete' && !Array.isArray(svcMap)) {
+              confirmedCurrentPlan = Object.keys(svcMap).length === profiles.length && profiles.every(p =>
+                Object.hasOwn(svcMap, p.id) && svcMap[p.id]?.status === 'running'
+                && (!svcMap[p.id].profileId || svcMap[p.id].profileId === p.id));
+            }
             if (Object.values(svcMap).some((s) => s?.status === 'error')) {
               proxyHasError = true;
             }
             // ① patch 已存在 / upsert executor-only（executor 对远端分支权威；upsert 守 containerName 存在）
             for (const [pid, s] of Object.entries(svcMap)) {
+              if (retiredExtraIds(entry).includes(pid)) continue;
               const existing = entry.services[pid];
               if (existing) {
                 // svcMap 是远端权威全量，存活行不能只同步 status/deployedMode —— containerName / hostPort /
@@ -4799,7 +4808,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
               }
             }
             // ② prune master-only（svcMap 为空=全部清掉，正是空清单清空场景；老执行器不带 services 则整段不进，不会误删）
-            for (const pid of Object.keys(entry.services)) {
+            for (const pid of Object.keys(activeBranchServices(entry))) {
               if (!Object.prototype.hasOwnProperty.call(svcMap, pid)) {
                 delete entry.services[pid];
               }
@@ -4933,6 +4942,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         // 陈旧检测、dispatch 对账与「最近部署」语义（Bugbot「Idle clear stamps lastDeployAt」）。
         // 故仅当确有期望部署的 profile 时才戳；profiles 为空 = 清空，跳过。
         if (profiles.length > 0) {
+          if (confirmedCurrentPlan) confirmRetirementDeployment(entry, profiles);
           stateService.stampBranchTimestamp(entry.id, 'lastDeployAt');
           // 戳远端就绪时刻，供 finally 采样部署耗时（见 remoteRuntimeReadyAt 声明处）。
           if (remoteRuntimeReadyAt) {
@@ -5189,7 +5199,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const dependsOnIds = new Set<string>();
     for (const p of [
       ...stateService.getBuildProfilesForProject(projectId),
-      ...(entry.extraProfiles ?? []),
+      ...activeExtraProfiles(entry),
     ]) {
       for (const dep of p.dependsOn ?? []) dependsOnIds.add(dep);
     }
@@ -6417,8 +6427,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const branches = stateService.getAllBranches().filter(
       (b) => !projectFilter || (b.projectId || 'default') === projectFilter,
     );
-    const runningNames = (await containerService.getRunningServiceNames?.()) ?? await containerService.getRunningContainerNames();
-    const discoveredApps = await containerService.discoverAppContainers();
+    // 静态站点监听与 Docker 进程分开对账。观测失败不能推断所有服务已停。
+    const runningNames = await containerService.getRunningContainerNamesSnapshot();
+    const discovery = await containerService.discoverAppContainersWithStatus();
+    const discoveredApps = discovery.containers;
+    const listeners = containerService.getRunningStaticServiceNames();
     const issues: Array<{
       severity: 'warn' | 'info';
       kind: string;
@@ -6445,6 +6458,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (statuses.some((status) => status === 'running')) return 'running';
       return 'idle';
     };
+    if (!runningNames) issues.push({ severity: 'warn', kind: 'docker-running-observation-unavailable' });
+    if (!discovery.ok) issues.push({ severity: 'warn', kind: 'docker-app-inventory-unavailable' });
     const stateServiceKeys = new Set<string>();
     for (const branch of branches) {
       const services = Object.values(branch.services || {});
@@ -6536,21 +6551,32 @@ export function createBranchRouter(deps: RouterDeps): Router {
       for (const service of services) {
         const key = `${branch.id}/${service.profileId}`;
         stateServiceKeys.add(key);
-        const dockerRunning = runningNames.has(service.containerName);
-        if (service.status === 'running' && !dockerRunning) {
+        const isStatic = service.runtimeKind === 'static' || !!service.staticWeb;
+        const observed = isStatic ? listeners : runningNames;
+        if (!observed) continue;
+        const live = observed.has(service.containerName);
+        if (service.status === 'running' && !live) {
           issues.push({
             severity: 'warn',
-            kind: 'service-state-running-docker-not-running',
+            kind: isStatic ? 'service-state-running-static-listener-missing' : 'service-state-running-docker-not-running',
             branchId: branch.id,
             branch: branch.branch,
             service: service.profileId,
             container: service.containerName,
           });
         }
-        if (service.status !== 'running' && dockerRunning) {
+        if (service.status !== 'running' && live) {
+          const serving = service.servingRuntime;
+          const container = discoveredApps.get(key);
+          // 旧版仍在跑也必须报告本次发布失败。仅凭同名不能判为已核对的旧版本。
+          const previous = !isStatic && service.status === 'error' && !!service.pendingRuntime
+            && serving?.containerName === service.containerName && !!serving.containerId
+            && /^[a-f0-9]{64}$/.test(serving.containerId) && container?.running
+            && container.containerName === service.containerName && container.containerId === serving.containerId;
           issues.push({
             severity: 'warn',
-            kind: 'service-state-not-running-docker-running',
+            kind: isStatic ? 'service-state-not-running-static-listener-active'
+              : previous ? 'deployment-failed-previous-runtime-running' : 'service-state-not-running-docker-running',
             branchId: branch.id,
             branch: branch.branch,
             service: service.profileId,
@@ -6617,7 +6643,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       let branchOperationLease: BranchOperationLease | null = null;
       let branchOperationFinalStatus: 'completed' | 'failed' | 'cancelled' = 'completed';
       let branchChanged = false;
-      const candidates = Object.entries(branch.services || {}).filter(([_, svc]) => {
+      const candidates = Object.entries(activeBranchServices(branch) || {}).filter(([_, svc]) => {
         if (!svc.containerName) return false;
         if (
           runningNames.has(svc.containerName)
@@ -7269,7 +7295,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           res.status(400).json({ error: `来源分支 "${sourceBranchId}" 不存在` });
           return;
         }
-        if (sourceBranch.excludedProjectProfileIds?.length) {
+        if (sourceBranch.excludedProjectProfileIds?.length || retiredExtraIds(sourceBranch).length) {
           res.status(409).json({ error: '隔离测试分支的配置不能直接派生，请单独配置目标分支' }); return;
         }
         // 跨项目派生禁止:profileOverrides 引用的 profileId、extraProfiles 的 projectId
@@ -13059,7 +13085,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
       res.status(400).json({ error: `来源分支 "${source.id}" 属于项目 "${source.projectId}",不能跨项目拷贝配置(profileId 引用与隔离语义均为项目内)` });
       return;
     }
-    if (source.excludedProjectProfileIds?.length || entry.excludedProjectProfileIds?.length) {
+    if (source.excludedProjectProfileIds?.length || entry.excludedProjectProfileIds?.length
+      || retiredExtraIds(source).length || retiredExtraIds(entry).length) {
       res.status(409).json({ error: '隔离测试分支不能直接复制配置，请沿本分支隔离入口调整' }); return;
     }
     try { stateService.assertProfileStorageDeclarationsPreserved([{...entry,
@@ -14327,6 +14354,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       kind: 'deploy', commitSha: requestedCommitForPlan, commitPinned: Boolean(requestedCommitForPlan),
       versionId: requestedVersionId || null, hasOneShotOptions: forceDeployWhilePaused || Boolean(req.query.ignoreRequired || req.body?.targetExecutorId), source: 'api.deploy-branch',
     }));
+    if ((requestedVersionId && entry.retirementNeedsDeploy)
+      || (replayInput && replayInput.retiredExtraProfilesAt !== entry.retiredExtraProfilesAt)) {
+      res.status(409).json({ error: '服务清单已经变更，请使用当前配置重新部署，不能重放旧配置' }); return;
+    }
     let managedPlan: ManagedProjectPlan | null = replayInput?.managedPlan || null;
     if (!replayInput && !requestedVersionId && managedProjectService) {
       try {
@@ -14369,6 +14400,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       res.status(404).json({ error: 'deployment_version_not_found', message: `部署版本不存在: ${requestedVersionId}` });
       return;
     }
+    if (selectedDeploymentVersion && entry.retiredExtraProfilesAt
+      && !(Date.parse(selectedDeploymentVersion.createdAt) > Date.parse(entry.retiredExtraProfilesAt))) {
+      res.status(409).json({ error: '版本早于本分支服务退役时间，请使用当前配置重新部署' }); return;
+    }
     if (selectedDeploymentVersion
       && (selectedDeploymentVersion.projectId !== (entry.projectId || 'default') || selectedDeploymentVersion.branchId !== entry.id)) {
       res.status(409).json({ error: 'deployment_version_scope_mismatch', message: '部署版本不属于当前分支' });
@@ -14392,6 +14427,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       deploymentInput.targetCommitSha = /^[0-9a-f]{40}$/i.test(selectedDeploymentVersion.commitSha)
         ? selectedDeploymentVersion.commitSha.toLowerCase() : undefined;
     }
+    if (retiredExtraIds(entry).length && (profiles.some(p => retiredExtraIds(entry).includes(p.id))
+      || (entry.retirementNeedsDeploy && stateService.getEffectiveProfilesForBranch(entry).some(p => !profiles.some(row => p.id === row.id))))) {
+      res.status(409).json({ error: '分支已退役部分服务，首次恢复须使用当前完整的服务清单' }); return;
+    }
     if (githubExpressLocked(gateProject) && !profiles.every(p => validExpressRuntime(selectedDeploymentVersion
       ? p : resolveEffectiveProfile(p, inputBranch(), {preserveImageTemplates: true})))) {
       res.status(409).json(githubExpressConflict);
@@ -14414,7 +14453,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 自己收敛），离线/查不到/registry 不可用一律 503、不动 state，等执行器恢复或重新归属后重试。
     {
       const desiredIds = new Set(profiles.map((p) => p.id));
-      const droppedExisting = Object.keys(entry.services).filter((sid) => !desiredIds.has(sid));
+      const droppedExisting = Object.keys(activeBranchServices(entry)).filter((sid) => !desiredIds.has(sid));
       // executorId 以 'master-' 开头 = 内嵌 master（本地）；其余非空值 = 远端归属（与 server.ts 心跳口径一致）。
       const remoteAttributed = isRemoteExecutorOwned(entry.executorId);
       if (droppedExisting.length > 0 && remoteAttributed) {
@@ -14439,7 +14478,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       //    400 跑路，那样旧容器 + entry.services 行会残留（清掉最后一个额外服务后容器还在跑）。这里把现存
       //    服务全部当孤儿下掉，再返回。用一个 deploy 租约保证拆除期间不与其它操作打架（fencing-safe，
       //    remove 前后各 assertBranchOperationCurrent，与孤儿清理同款）。
-      const existingServices = Object.entries(entry.services);
+      const existingServices = Object.entries(activeBranchServices(entry));
       if (existingServices.length === 0) {
         res.status(400).json({ error: '尚未配置构建配置，请先添加至少一个构建配置。' });
         return;
@@ -14927,10 +14966,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       // Clear previous error state on new deploy
       assertBranchOperationCurrent(branchOperationLease, 'before-deploy-state');
       entry.errorMessage = undefined;
-      for (const svc of Object.values(entry.services)) {
+      for (const svc of Object.values(activeBranchServices(entry))) {
         if (svc.errorMessage) svc.errorMessage = undefined;
       }
-      for (const service of Object.values(entry.services)) preserveServingRuntime(service);
+      for (const service of Object.values(activeBranchServices(entry))) preserveServingRuntime(service);
       const __prevStatus = entry.status;
       entry.status = 'building';
       entry.lastAccessedAt = new Date().toISOString();
@@ -15140,7 +15179,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       // 全图存储准入成功后才移除孤儿；准入失败时保留全部原运行实例。
       {
         const desiredIds = new Set(profiles.map((p) => p.id));
-        const orphans = Object.entries(entry.services).filter(([sid]) => !desiredIds.has(sid));
+        const orphans = Object.entries(activeBranchServices(entry)).filter(([sid]) => !desiredIds.has(sid));
         if (orphans.length > 0) {
           const oActor = resolveActorFromRequest(req);
           const oTrigger = triggerFromRequest(req);
@@ -15851,7 +15890,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const activeServices = Object.entries(entry.services).filter(([sid]) =>
         activeProfileIds.has(sid),
       );
-      const zombieServices = Object.entries(entry.services).filter(
+      const zombieServices = Object.entries(activeBranchServices(entry)).filter(
         ([sid]) => !activeProfileIds.has(sid),
       );
       // 服务已从「期望清单」移除(分支额外服务被清掉 / 项目 profile 被删) → **拆掉它的容器并删条目**,
@@ -15906,6 +15945,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         onFailureDiagnostics: snapshots => { opLog.containerLogSnapshots ||= snapshots; },
         onCleanupUnconfirmed: error => logEvent(cleanupUnconfirmedEvent(error)),
         container: containerService, assertCurrent: step => assertBranchOperationCurrent(branchOperationLease, step) });
+      confirmRetirementDeployment(entry, profiles);
       const activeStatuses = activeServices.map(([, s]) => s.status);
       const hasRunning = activeStatuses.some((s) => s === 'running');
       const hasStarting = activeStatuses.some((s) => s === 'starting');
@@ -16352,6 +16392,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       versionId: typeof req.body?.versionId === 'string' ? req.body.versionId : null,
       hasOneShotOptions: Boolean(req.query.force || req.query.ignoreRequired || req.body?.targetExecutorId), source: 'api.deploy-profile',
     }));
+    if (entry.retirementNeedsDeploy || retiredExtraIds(entry).includes(profileId)
+      || (replayInput && replayInput.retiredExtraProfilesAt !== entry.retiredExtraProfilesAt)) {
+      res.status(409).json({ error: '分支服务已退役，请使用当前完整配置重新部署' }); return;
+    }
     const deploymentInput = replayInput || captureDeploymentInput(entry, stateService.getEffectiveProfilesForBranch(entry),
       getConfiguredDeploymentEnv(entry.projectId || 'default', entry.id), undefined, profileRequestedSha);
     if (!replayInput) deploymentInput.environmentAuditIds = freezeEnvironmentAudit(
@@ -16882,7 +16926,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         container: containerService, assertCurrent: step => assertBranchOperationCurrent(branchOperationLease, step) });
       // Update overall status
       assertBranchOperationCurrent(branchOperationLease, 'before-profile-deploy-finalize');
-      const statuses = Object.values(entry.services).map(s => s.status);
+      const statuses = Object.values(activeBranchServices(entry)).map(s => s.status);
       const hasRunning = statuses.some(s => s === 'running');
       const hasStarting = statuses.some(s => s === 'starting');
       entry.status = hasRunning ? 'running' : hasStarting ? 'starting' : 'error';
@@ -17480,6 +17524,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const mismatch = assertProjectAccess(req as any, entry.projectId || 'default');
     if (mismatch) { res.status(mismatch.status).json(mismatch.body); return; }
     if (isRemoteExecutorOwned(entry.executorId)) { res.status(409).json({ error: '远端执行器恢复请在所属执行器执行' }); return; }
+    if (entry.retirementNeedsDeploy) { res.status(409).json({ error: '请先按退役后的当前配置重新部署' }); return; }
     const { expectedCommitSha, expectedContainers } = req.body || {};
     if (typeof expectedCommitSha !== 'string' || !expectedContainers || typeof expectedContainers !== 'object' || Array.isArray(expectedContainers)) {
       res.status(400).json({ error: '必须提供完整提交和逐服务完整容器身份' }); return;
@@ -17531,7 +17576,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
       res.status(409).json({ error: '该分支运行在远端执行器，请使用「重新部署」' });
       return;
     }
-    const services = Object.values(entry.services);
+    if (entry.retirementNeedsDeploy) { res.status(409).json({ error: '请先按退役后的当前配置重新部署' }); return; }
+    const services = Object.values(activeBranchServices(entry));
     if (services.length === 0) {
       res.status(409).json({ error: '还没有已构建的容器可重启，请先「重新部署」' });
       return;
@@ -19513,7 +19559,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       res.status(mGet.status).json(mGet.body);
       return;
     }
-    res.json({ extraProfiles: (maskExtraProfilesEnv(entry.extraProfiles || []) || []).map(profile => profileForHumanView(req, profile)) });
+    res.json({ retiredExtraProfileIds: retiredExtraIds(entry), extraProfiles: (maskExtraProfilesEnv(activeExtraProfiles(entry)) || []).map(profile => profileForHumanView(req, profile)) });
   });
 
   router.put('/branches/:id/extra-services', async (req, res) => {
@@ -19545,6 +19591,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
     //  2. **剥离掩码哨兵**：入参值命中 `***` / `***[masked]***` 等 → 保留旧值（基底里已有）；旧值不存在
     //     则不写入（绝不持久化字面哨兵）。
     const MASK_SENTINELS = new Set(['***', '***[masked]***', '****', '*****']);
+    if (retiredExtraIds(entry).length && list.some(p => p && retiredExtraIds(entry).includes(p.id))) {
+      res.status(409).json({ error: '已退役的服务标识不可复用' }); return;
+    }
     const prevExtraUpdateOrderById = new Map((entry.extraProfiles || []).map(profile => [profile.id, profile.updateOrder]));
     const prevExtraEnvById = new Map<string, Record<string, string>>(
       (entry.extraProfiles || []).map((p) => [p.id, (p.env || {}) as Record<string, string>]),
@@ -19753,7 +19802,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 无法真正下掉远端 worker 容器),master 端却已经丢了 profile 元数据,与仍在跑的 worker 容器永久脱节
     // (幽灵服务)。仅新增/暂停/纯改 env 这类「没删掉任何在跑服务」的变更不算破坏性,deploy 被拒也保留配置。
     const prevExtraProfilesSnapshot: BuildProfile[] = JSON.parse(
-      JSON.stringify(entry.extraProfiles || []),
+      JSON.stringify(activeExtraProfiles(entry)),
     );
     const sanitizedIds = new Set(sanitized.map((p) => p.id));
     const destructivelyDroppedIds = prevExtraProfilesSnapshot
@@ -19842,8 +19891,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
     }
     res.json({
-      extraProfiles: maskExtraProfilesEnv(updated.extraProfiles || []) || [],
-      count: (updated.extraProfiles || []).length,
+      extraProfiles: maskExtraProfilesEnv(activeExtraProfiles(updated)) || [],
+      count: activeExtraProfiles(updated).length,
       redeployTriggered,
       ...(redeployRejected ? { redeployRejected } : {}),
       ...(removalRolledBack ? { removalRolledBack, rolledBackServiceIds: destructivelyDroppedIds } : {}),
@@ -22007,7 +22056,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         );
         const dropped: string[] = [];
         for (const profileId of Object.keys(entry.services || {})) {
-          if (!ownProfileIds.has(profileId)) {
+          if (!ownProfileIds.has(profileId) && !retiredExtraIds(entry).includes(profileId)) {
             const svc = entry.services[profileId];
             const active = branchOperationCoordinator?.getActive(entry.id);
             if (active) {
@@ -24439,7 +24488,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       if (profiles.length > 0) {
         send('deploy', 'running', `正在部署 ${mainBranch} (${profiles.length} 个服务)...`);
 
-        for (const service of Object.values(entry.services)) preserveServingRuntime(service);
+        for (const service of Object.values(activeBranchServices(entry))) preserveServingRuntime(service);
         entry.status = 'building';
         // 本轮（首次 clone 后）构建起点锚点，供预览等待页 ETA（见 BranchEntry.lastDeployStartedAt）。
         entry.lastDeployStartedAt = new Date().toISOString();

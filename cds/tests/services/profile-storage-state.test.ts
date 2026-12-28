@@ -26,6 +26,27 @@ function own(){
  return{profile,entries,target,volumes,commands,shell,config,run,container};
 }
 describe('branch-private P with real State and JSON ACK',()=>{
+ it('retiring a branch extra preserves its P journal, binding, declaration, cold owner and volume without provisioning', async()=>{
+  const f=own(), b=f.entries[0], local={...f.profile,id:'extra'};
+  state.setBranchExtraProfiles(b.id,[local]);
+  const allocator=new ProfileStorageProvisionService(state,f.shell,f.config);
+  const target={...f.target(b),serviceId:local.id};
+  const row=await allocator.provisionNewProfile(b,local,[{mountKey:'data',containerPath:'/data',purpose:'persistent'}],'op_extra',()=>{});
+  const saved=state.getProfileStorageBinding(target),before=state.getProfileStorageDeclaration(target);
+  const commands=f.commands.length;
+  expect(()=>state.setBranchExtraProfiles(b.id,[])).toThrow('storage_retained_profile_mutation_refused');
+  state.setBranchServiceIsolation(b.id,{expectedRevision:state.getBranchServiceIsolationRevision(b),
+    excludedProjectProfileIds:[],retireExtraProfileIds:['extra']});
+  expect(state.getProfileStorageDeclaration(target)).toEqual(before);
+  expect(()=>state.assertFreshProfileStorageTarget(target)).toThrow('storage_provision_unconfirmed');
+  expect(()=>state.resolvePublishedProfileStorage(b,local)).toThrow('storage_provision_unconfirmed');
+  expect(()=>state.removeBranch(b.id)).toThrow('storage_retained_branch_delete_refused');
+  await state.flush();const cold=new StateService(path.join(root,'state.json'));cold.load();
+  expect(cold.getEffectiveProfilesForBranch(cold.getBranch(b.id)!).map(p=>p.id)).toEqual(['app']);
+  expect(cold.getProfileStorageBinding(target)).toEqual(saved);
+  expect(cold.getProfileStorageBirths(target).map(p=>p.name)).toEqual(row.names);
+  expect(f.volumes.size).toBe(1);expect(f.commands).toHaveLength(commands);await cold.flush();
+ });
  it('concurrent branches keep four distinct persistent/cache births, baseline and cold identities',async()=>{
   const f=own(),before=structuredClone(state.getBuildProfilesForProject('p'));
   const mounts=[{mountKey:'data',containerPath:'/data',purpose:'persistent' as const},{mountKey:'cache',containerPath:'/cache',purpose:'cache' as const}];
