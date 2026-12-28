@@ -212,7 +212,7 @@ function Story({ entry, thread, version, command, busy, canReply, canAgree, perm
     event.preventDefault();
     const body = draft.trim();
     if (!body || !command) return;
-    const checked = entry.versions.slice().reverse().find(row => Object.hasOwn(row.resolves, thread.id))?.version ?? version?.version ?? thread.version;
+    const checked = entry.versions.slice().reverse().find(row => Object.hasOwn(row.resolves ?? {}, thread.id))?.version ?? version?.version ?? thread.version;
     const ok = thread.kind === 'feedback'
       ? await command('feedback.resolve', { designId: entry.id, feedbackId: thread.id, body, decision: 'close' })
       : await command('comment.review', { designId: entry.id, version: checked, commentId: thread.id, body, decision: 'resolved' });
