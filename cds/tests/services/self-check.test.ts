@@ -607,6 +607,19 @@ describe('自检依赖预算', () => {
   });
 });
 
+it('内存报告单独发现、报警并恢复，不暴露探针异常', async () => {
+  const id = 'ops.memory-report';
+  const memoryReport = vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('hidden')).mockResolvedValue(true);
+  const check = () => buildSelfCheck(healthyDeps({ memoryReport }));
+  const doc = await check();
+  expect(doc.checks[id]).toMatchObject({status:'fail', observedValue:1});
+  expect(discoverMonitors(doc, URL_).monitors.find(m => m.componentId === id)).toMatchObject({intervalSeconds:300, failuresToAlarm:1});
+  const unavailable = (await check()).checks[id];
+  expect(unavailable.status).toBe('fail');
+  expect(JSON.stringify(unavailable)).not.toContain('hidden');
+  expect((await check()).checks[id]).toMatchObject({status:'pass', observedValue:0});
+});
+
 describe('运维历史告警', () => {
   const id = 'ops.history-storage';
   it('只在启用历史的主控声明，走常设监控发现，失败和恢复使用同一个检查项', async () => {
