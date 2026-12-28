@@ -13,7 +13,8 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { Dialog } from '@/components/ui/Dialog';
-import { createAgentApiKey, deleteAgentApiKey } from '@/services';
+import { createAgentApiKey } from '@/services';
+import { deleteMcpClients } from '@/services/real/mcpConsole';
 import type { McpCapabilityDto } from '@/services/contracts/mcpConsole';
 import { toast } from '@/lib/toast';
 import { copyToClipboard } from './clipboard';
@@ -238,7 +239,7 @@ export function ConnectAgentDialog({
     }
 
     const gen = sessionGenRef.current;
-    const prevKeyId = issuedRef.current?.keyId ?? null;
+    const prevCred = issuedRef.current;
     setCreating(true);
     setPairingUnavailable(false);
 
@@ -268,7 +269,7 @@ export function ConnectAgentDialog({
         const createdId = res.data.item?.id ?? '';
         if (gen !== sessionGenRef.current) {
           if (createdId) {
-            void deleteAgentApiKey({ id: createdId }).catch(() => {});
+            void deleteMcpClients({ keyIds: [createdId], unusedOnly: true }).catch(() => {});
           }
           return null;
         }
@@ -280,9 +281,14 @@ export function ConnectAgentDialog({
         };
         issuedRef.current = next;
         setIssued(next);
-        if (prevKeyId && prevKeyId !== createdId) {
+        // 仅当旧凭证尚未配对且从未使用时自动清理；若智能体已用旧指令连上或已有调用，服务端原子跳过，绝不误删在线客户端。
+        if (prevCred && prevCred.keyId && prevCred.keyId !== createdId) {
           try {
-            const delRes = await deleteAgentApiKey({ id: prevKeyId });
+            const delRes = await deleteMcpClients({
+              keyIds: [prevCred.keyId],
+              unusedOnly: true,
+              pendingOnly: Boolean(prevCred.pairingCode),
+            });
             if (!delRes.success && gen === sessionGenRef.current) {
               toast.error('旧凭证未能自动清理', '请在客户端列表中手动删除上一次生成的未使用条目');
             }

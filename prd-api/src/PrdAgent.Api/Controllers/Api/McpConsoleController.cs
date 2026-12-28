@@ -236,7 +236,10 @@ public class McpConsoleController : ControllerBase
         var usedKeys = await KeysWithCallHistoryAsync(userId, keys, ct);
         var now = DateTime.UtcNow;
         var filters = Builders<AgentApiKey>.Filter;
-        var updates = Builders<AgentApiKey>.Update.Set(key => key.IsActive, false).Set(key => key.RevokedAt, now);
+        var updates = Builders<AgentApiKey>.Update
+            .Set(key => key.IsActive, false)
+            .Set(key => key.RevokedAt, now)
+            .Unset(key => key.PendingPairExpiresAt);
         var candidates = new List<FilterDefinition<AgentApiKey>>();
         foreach (var key in keys)
         {
@@ -261,12 +264,12 @@ public class McpConsoleController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { revoked, skipped = request.Clients.Count - revoked }));
     }
 
-    public sealed record DeleteClientsRequest(List<string>? KeyIds = null, bool UnusedOnly = false);
+    public sealed record DeleteClientsRequest(List<string>? KeyIds = null, bool UnusedOnly = false, bool PendingOnly = false);
 
     /// <summary>
     /// 彻底删除客户端条目（从列表移除，保留历史调用日志供审计）。
     /// 支持两种模式：
-    /// 1. unusedOnly=true：一键清除所有从未配对/使用且无历史调用记录的条目；
+    /// 1. unusedOnly=true：一键清除所有从未配对/使用且无历史调用记录的条目（传 pendingOnly=true 时额外要求仍处于未配对等待期）；
     /// 2. keyIds=[...]：删除用户勾选的指定条目（含活跃、未使用、已过期或已停用条目）。
     /// </summary>
     [HttpPost("clients/delete")]
@@ -278,7 +281,7 @@ public class McpConsoleController : ControllerBase
         {
             var allKeys = await _keyService.ListByOwnerAsync(userId, ct);
             var usedKeys = await KeysWithCallHistoryAsync(userId, allKeys, ct);
-            var unusedIds = SelectUnusedDeletionIds(allKeys, now, usedKeys, request.KeyIds);
+            var unusedIds = SelectUnusedDeletionIds(allKeys, now, usedKeys, request.KeyIds, request.PendingOnly);
             if (unusedIds.Count == 0)
                 return Ok(ApiResponse<object>.Ok(new { deleted = 0, deletedIds = Array.Empty<string>(), skipped = 0 }));
 
@@ -286,9 +289,12 @@ public class McpConsoleController : ControllerBase
             var filter = f.And(
                 f.Eq(k => k.OwnerUserId, userId),
                 f.In(k => k.Id, unusedIds),
+                f.Eq(k => k.IsActive, true),
                 f.Eq(k => k.RevokedAt, null),
                 f.Eq(k => k.LastUsedAt, null),
                 f.Or(f.Eq(k => k.TotalRequests, 0), f.Exists(k => k.TotalRequests, false)));
+            if (request.PendingOnly)
+                filter = f.And(filter, f.Ne(k => k.PendingPairExpiresAt, null));
             var result = await _db.AgentApiKeys.DeleteManyAsync(filter, ct);
             return Ok(ApiResponse<object>.Ok(new
             {
@@ -344,7 +350,8 @@ public class McpConsoleController : ControllerBase
             f.Eq(k => k.RevokedAt, null));
         var update = Builders<AgentApiKey>.Update
             .Set(k => k.IsActive, false)
-            .Set(k => k.RevokedAt, now);
+            .Set(k => k.RevokedAt, now)
+            .Unset(k => k.PendingPairExpiresAt);
         var res = await _db.AgentApiKeys.UpdateManyAsync(filter, update, cancellationToken: ct);
         return Ok(ApiResponse<object>.Ok(new
         {
@@ -364,7 +371,8 @@ public class McpConsoleController : ControllerBase
         IEnumerable<AgentApiKey> allKeys,
         DateTime now,
         IReadOnlySet<string> usedKeys,
-        IEnumerable<string>? confirmedKeyIds)
+        IEnumerable<string>? confirmedKeyIds,
+        bool pendingOnly = false)
     {
         HashSet<string>? allowed = null;
         if (confirmedKeyIds != null)
@@ -376,7 +384,9 @@ public class McpConsoleController : ControllerBase
             if (allowed.Count == 0) return new List<string>();
         }
         return allKeys
-            .Where(k => (allowed == null || allowed.Contains(k.Id)) && CleanupReason(k, now, usedKeys) == "unused")
+            .Where(k => (allowed == null || allowed.Contains(k.Id))
+                && (!pendingOnly || k.PendingPairExpiresAt.HasValue)
+                && CleanupReason(k, now, usedKeys) == "unused")
             .Select(k => k.Id)
             .ToList();
     }

@@ -50,6 +50,7 @@ export function QuotaEditorDialog({
   const [modelsLoading, setModelsLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const sessionRef = useRef(0);
+  const initializedKeyIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     sessionRef.current += 1;
@@ -58,12 +59,20 @@ export function QuotaEditorDialog({
   }, [client?.keyId, open]);
 
   const changeOpen = (next: boolean) => {
-    if (!next) sessionRef.current += 1;
+    if (!next) {
+      sessionRef.current += 1;
+      initializedKeyIdRef.current = null;
+    }
     onOpenChange(next);
   };
 
   useEffect(() => {
-    if (!client || !open) return;
+    if (!open || !client) {
+      initializedKeyIdRef.current = null;
+      return;
+    }
+    if (initializedKeyIdRef.current === client.keyId) return;
+    initializedKeyIdRef.current = client.keyId;
     setScopeMode(client.scopeMode);
     setBlockDestructive(Boolean(client.blockDestructive));
     setReadOnly(Boolean(client.readOnly));

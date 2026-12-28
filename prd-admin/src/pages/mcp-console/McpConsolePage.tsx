@@ -170,6 +170,10 @@ export default function McpConsolePage() {
   useEffect(() => { void load(); }, [load, tab]);
 
   const clients = useMemo(() => [...(overview?.clients ?? []), ...(overview?.revokedClients ?? [])], [overview]);
+  const activeQuotaTarget = useMemo(() => {
+    if (!quotaTarget) return null;
+    return clients.find(c => c.keyId === quotaTarget.keyId) ?? quotaTarget;
+  }, [clients, quotaTarget]);
   const capabilities = useMemo(() => overview?.capabilities ?? [], [overview]);
 
   // 清除列表里已经消失的勾选 ID，避免删除后残留计数
@@ -662,13 +666,13 @@ export default function McpConsolePage() {
       )}
 
       <QuotaEditorDialog
-        client={quotaTarget}
-        open={quotaTarget !== null}
+        client={activeQuotaTarget}
+        open={activeQuotaTarget !== null}
         capabilities={capabilities}
         onOpenChange={next => { if (!next) setQuotaTarget(null); }}
         onSaved={refresh}
         onRevoke={() => {
-          if (quotaTarget) setRevokeTarget({ client: quotaTarget, mode: 'disable' });
+          if (activeQuotaTarget) setRevokeTarget({ client: activeQuotaTarget, mode: 'disable' });
           setQuotaTarget(null);
         }}
       />
@@ -750,7 +754,15 @@ export function ClientRow({
   const unavailable = !client.isActive
     ? client.unusableReason === 'revoked' ? '已停用' : client.unusableReason === 'expired' ? '已过期' : '已停用'
     : null;
-  const pendingHours = client.isActive && !client.lastUsedAt ? remainingHours(client.pendingPairExpiresAt) : null;
+  const effectivePendingDeadline = (() => {
+    if (!client.pendingPairExpiresAt) return null;
+    const pairMs = Date.parse(client.pendingPairExpiresAt);
+    if (!Number.isFinite(pairMs)) return null;
+    const expMs = client.expiresAt ? Date.parse(client.expiresAt) : Number.POSITIVE_INFINITY;
+    const minMs = Number.isFinite(expMs) ? Math.min(pairMs, expMs) : pairMs;
+    return new Date(minMs).toISOString();
+  })();
+  const pendingHours = client.isActive && !client.lastUsedAt ? remainingHours(effectivePendingDeadline) : null;
   const identity = clientVisual(client.name);
   const IdentityIcon = identity.icon;
 

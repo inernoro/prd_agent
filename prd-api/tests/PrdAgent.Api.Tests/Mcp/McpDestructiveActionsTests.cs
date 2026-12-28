@@ -335,6 +335,11 @@ public class McpDestructiveActionsTests
             McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Controllers/Api/WebPagesOpenApiController.FilesAndSharing.cs"));
         var updateBody = McpSourceGuard.Slice(shareUpdate, "public async Task<IActionResult> UpdatePageShare", "public sealed class RenewPageShareRequest");
         updateBody.ShouldContain("BlockDestructiveClaim");
+        updateBody.ShouldContain("external && request.ExpiresInDays != null");
+
+        var renewBody = McpSourceGuard.Slice(shareUpdate, "public async Task<IActionResult> RenewPageShare", "public sealed class RevokeShareRequest");
+        renewBody.ShouldContain("BlockDestructiveClaim");
+        renewBody.ShouldContain("IsExternallyAccessibleShare(share)");
 
         var shareCreate = McpSourceGuard.StripComments(
             McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Controllers/Api/WebPagesOpenApiController.cs"));

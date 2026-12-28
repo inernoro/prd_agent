@@ -3,7 +3,8 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ConnectAgentDialog } from '../ConnectAgentDialog';
-import { createAgentApiKey, deleteAgentApiKey } from '@/services';
+import { createAgentApiKey } from '@/services';
+import { deleteMcpClients } from '@/services/real/mcpConsole';
 import { copyToClipboard } from '../clipboard';
 import { toast } from '@/lib/toast';
 import type { McpCapabilityDto } from '@/services/contracts/mcpConsole';
@@ -13,8 +14,10 @@ vi.mock('@/services', () => ({
   createAgentApiKey: vi.fn().mockResolvedValue({
     success: true, data: { apiKey: 'sk-private-test', pairingCode: 't'.repeat(43), item: { id: 'key-test' } }, error: null,
   }),
-  deleteAgentApiKey: vi.fn().mockResolvedValue({
-    success: true, data: { deleted: true }, error: null,
+}));
+vi.mock('@/services/real/mcpConsole', () => ({
+  deleteMcpClients: vi.fn().mockResolvedValue({
+    success: true, data: { deleted: 1, deletedIds: ['key-first'], skipped: 0 }, error: null,
   }),
 }));
 vi.mock('../clipboard', () => ({ copyToClipboard: vi.fn().mockResolvedValue(true) }));
@@ -160,7 +163,7 @@ it('并发点击复制接入指令与复制密钥时只签发一次凭证，不�
   expect(vi.mocked(copyToClipboard)).toHaveBeenCalledWith('sk-single-flight');
 });
 
-it('签发后更改权限档位重新复制时自动删除旧的未使用密钥', async () => {
+it('签发后更改权限档位重新复制时仅按服务端未配对且未使用条件清理旧密钥，绝不误删已上线客户端', async () => {
   vi.mocked(createAgentApiKey)
     .mockResolvedValueOnce({
       success: true,
@@ -175,11 +178,15 @@ it('签发后更改权限档位重新复制时自动删除旧的未使用密钥'
 
   await act(async () => button('全部权限').click());
   await act(async () => button('复制接入指令').click());
-  expect(deleteAgentApiKey).not.toHaveBeenCalled();
+  expect(deleteMcpClients).not.toHaveBeenCalled();
 
   await act(async () => button('禁删除').click());
   await act(async () => button('复制接入指令').click());
-  expect(deleteAgentApiKey).toHaveBeenCalledWith({ id: 'key-first' });
+  expect(deleteMcpClients).toHaveBeenCalledWith({
+    keyIds: ['key-first'],
+    unusedOnly: true,
+    pendingOnly: true,
+  });
 });
 
 it('剪贴板失败时使用多行文本框保留接入指令换行，复制密钥失败时同样展示可手动复制的明文密钥', async () => {

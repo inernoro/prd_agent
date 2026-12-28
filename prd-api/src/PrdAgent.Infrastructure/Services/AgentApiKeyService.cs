@@ -84,17 +84,29 @@ public class AgentApiKeyService : IAgentApiKeyService
         var nowUtc = DateTime.UtcNow;
         if (key.IsPendingPairExpiredAt(nowUtc))
         {
-            try
+            var hasCallLog = await _db.McpCallLogs
+                .Find(l => l.OwnerUserId == key.OwnerUserId && l.KeyId == key.Id)
+                .AnyAsync(ct);
+            if (hasCallLog)
             {
-                await _db.AgentApiKeys.DeleteOneAsync(
-                    k => k.Id == key.Id && k.LastUsedAt == null && k.TotalRequests == 0 && k.PendingPairExpiresAt < nowUtc,
-                    ct);
+                await MarkPairedAsync(key.Id, ct);
+                key.PendingPairExpiresAt = null;
             }
-            catch (Exception ex)
+            else
             {
-                _logger.LogWarning(ex, "Auto-destroy expired pending-pair AgentApiKey failed id={Id}", key.Id);
+                try
+                {
+                    await _db.AgentApiKeys.DeleteOneAsync(
+                        k => k.Id == key.Id && k.IsActive && k.RevokedAt == null
+                             && k.LastUsedAt == null && k.TotalRequests == 0 && k.PendingPairExpiresAt < nowUtc,
+                        ct);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Auto-destroy expired pending-pair AgentApiKey failed id={Id}", key.Id);
+                }
+                return null;
             }
-            return null;
         }
 
         // 停用 / 撤销 / 过了宽限期 —— 判据在 AgentApiKey.IsUsableAt 一处，
@@ -123,13 +135,44 @@ public class AgentApiKeyService : IAgentApiKeyService
     {
         var f = Builders<AgentApiKey>.Filter;
         var filter = f.And(
+            f.Eq(k => k.IsActive, true),
+            f.Eq(k => k.RevokedAt, null),
             f.Ne(k => k.PendingPairExpiresAt, null),
             f.Lt(k => k.PendingPairExpiresAt, nowUtc),
             f.Eq(k => k.LastUsedAt, null),
             f.Or(f.Eq(k => k.TotalRequests, 0), f.Exists(k => k.TotalRequests, false)));
         if (!string.IsNullOrWhiteSpace(ownerUserId))
             filter = f.And(f.Eq(k => k.OwnerUserId, ownerUserId), filter);
-        var result = await _db.AgentApiKeys.DeleteManyAsync(filter, ct);
+
+        var candidates = await _db.AgentApiKeys.Find(filter)
+            .Project(k => k.Id)
+            .ToListAsync(ct);
+        if (candidates.Count == 0) return 0;
+
+        // 兜底核对调用日志：即使 TouchUsageAsync 曾因瞬时异常未写入 LastUsedAt/TotalRequests，
+        // 只要存在任一环境的历史调用记录，就视为已使用并清除待配对过期标记，绝不自动销毁。
+        var logFilter = Builders<McpCallLog>.Filter.In(log => log.KeyId, candidates);
+        if (!string.IsNullOrWhiteSpace(ownerUserId))
+            logFilter = Builders<McpCallLog>.Filter.And(
+                Builders<McpCallLog>.Filter.Eq(log => log.OwnerUserId, ownerUserId),
+                logFilter);
+        var seenCursor = await _db.McpCallLogs.DistinctAsync(
+            log => log.KeyId,
+            logFilter,
+            cancellationToken: ct);
+        var usedIds = (await seenCursor.ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+        if (usedIds.Count > 0)
+        {
+            await _db.AgentApiKeys.UpdateManyAsync(
+                f.In(k => k.Id, usedIds),
+                Builders<AgentApiKey>.Update.Unset(k => k.PendingPairExpiresAt),
+                cancellationToken: ct);
+        }
+
+        var deletableIds = candidates.Where(id => !usedIds.Contains(id)).ToList();
+        if (deletableIds.Count == 0) return 0;
+
+        var result = await _db.AgentApiKeys.DeleteManyAsync(f.And(filter, f.In(k => k.Id, deletableIds)), ct);
         return result.DeletedCount;
     }
 
@@ -161,7 +204,8 @@ public class AgentApiKeyService : IAgentApiKeyService
     {
         var update = Builders<AgentApiKey>.Update
             .Set(k => k.IsActive, false)
-            .Set(k => k.RevokedAt, DateTime.UtcNow);
+            .Set(k => k.RevokedAt, DateTime.UtcNow)
+            .Unset(k => k.PendingPairExpiresAt);
         var result = await _db.AgentApiKeys.UpdateOneAsync(k => k.Id == id, update, cancellationToken: ct);
         return result.MatchedCount > 0;
     }

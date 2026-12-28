@@ -114,7 +114,9 @@ public class AgentApiKey
         ExpiresAt is { } expiry && expiry.AddDays(Math.Max(0, GracePeriodDays)) < nowUtc;
 
     public bool IsPendingPairExpiredAt(DateTime nowUtc) =>
-        PendingPairExpiresAt is { } pairExpiry
+        IsActive
+        && !RevokedAt.HasValue
+        && PendingPairExpiresAt is { } pairExpiry
         && pairExpiry < nowUtc
         && LastUsedAt == null
         && TotalRequests == 0;

@@ -42,7 +42,7 @@ export const authorizeMcpCall = (id: string, scope: string) =>
 export const revokeMcpClients = (clients: Record<string, NonNullable<McpClientDto['cleanupReason']>>) =>
   apiRequest<{ revoked: number; skipped: number }>(api.mcpConsole.revokeClients(), { method: 'POST', body: { clients } });
 
-export const deleteMcpClients = (input: { keyIds?: string[]; unusedOnly?: boolean }) =>
+export const deleteMcpClients = (input: { keyIds?: string[]; unusedOnly?: boolean; pendingOnly?: boolean }) =>
   apiRequest<{ deleted: number; deletedIds: string[]; skipped: number }>(api.mcpConsole.deleteClients(), {
     method: 'POST',
     body: input,

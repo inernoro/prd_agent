@@ -227,8 +227,14 @@ public class AgentApiKeysController : ControllerBase
         }
 
         var ttl = req.TtlDays is > 0 and <= MaxTtlDays ? req.TtlDays.Value : DefaultTtlDays;
+        var pairingLifetime = McpPairingService.Lifetime;
+        if (ttl > 0)
+        {
+            var keyLifetime = TimeSpan.FromDays(ttl);
+            if (keyLifetime < pairingLifetime) pairingLifetime = keyLifetime;
+        }
         DateTime? pendingPairExpiresAt = req.IncludePairingCode
-            ? DateTime.UtcNow.Add(McpPairingService.Lifetime)
+            ? DateTime.UtcNow.Add(pairingLifetime)
             : null;
         var (entity, plaintext) = await _keyService.CreateAsync(
             userId, req.Name, req.Description, scopes, ttl, ct, scopeMode,
@@ -240,7 +246,7 @@ public class AgentApiKeysController : ControllerBase
         {
             try
             {
-                pairingCode = await HttpContext.RequestServices.GetRequiredService<McpPairingService>().IssueAsync(plaintext);
+                pairingCode = await HttpContext.RequestServices.GetRequiredService<McpPairingService>().IssueAsync(plaintext, pairingLifetime);
             }
             catch (StackExchange.Redis.RedisException)
             {
