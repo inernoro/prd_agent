@@ -169,6 +169,37 @@ public sealed class XiaoheSpeechTests
         Assert.Equal(503, error.StatusCode);
         Assert.Equal(other.Id, Assert.Single(await service.GetQuickCreationProfilesAsync(settings, other.Id)).Profile.Id);
         Assert.Empty(await service.GetQuickCreationProfilesAsync(settings, "missing"));
+
+        var projectError = await Assert.ThrowsAsync<SpeechException>(
+            () => service.GetQuickCreationProfilesAsync(settings, projectVideo: true));
+        Assert.Equal(503, projectError.StatusCode);
+        Assert.Equal("VOICE_UNAVAILABLE", projectError.Code);
+        Assert.Equal(other.Id, Assert.Single(await service.GetQuickCreationProfilesAsync(settings, other.Id, projectVideo: true)).Profile.Id);
+        Assert.Empty(await service.GetQuickCreationProfilesAsync(settings, "missing", projectVideo: true));
+    }
+
+    [Fact]
+    public async Task OnlyAnOptionalProjectListMaySkipAnIncompatibleVoice()
+    {
+        var primary = SpeechVoiceCatalog.DoubaoStarter("primary");
+        var other = SpeechVoiceCatalog.DoubaoStarter("other");
+        other.IsDefault = false;
+        var settings = new SpeechSettings { Profiles = [primary, other] };
+        var gateway = new Mock<ILlmGateway>(MockBehavior.Strict);
+        gateway.Setup(g => g.ResolveModelMetadataAsync(It.IsAny<string>(), It.IsAny<string>(), "primary", null, null, default))
+            .ReturnsAsync(new GatewayModelResolution { Success = false });
+        gateway.Setup(g => g.ResolveModelMetadataAsync(It.IsAny<string>(), It.IsAny<string>(), "other", null, null, default))
+            .ReturnsAsync(new GatewayModelResolution { Success = true, LogicalModelPublicId = "other", OfferingId = "stable",
+                IsExchange = true, ExchangeTransformerType = "doubao-tts" });
+        var service = new SpeechGenerationService(null!, gateway.Object, null!, null!, null!, null!, null!,
+            NullLogger<SpeechGenerationService>.Instance);
+
+        await Assert.ThrowsAsync<SpeechException>(() => service.GetQuickCreationProfilesAsync(settings));
+        await Assert.ThrowsAsync<SpeechException>(() => service.GetQuickCreationProfilesAsync(settings, primary.Id, projectVideo: true));
+        Assert.Equal(other.Id, Assert.Single(await service.GetQuickCreationProfilesAsync(settings, projectVideo: true)).Profile.Id);
+        Assert.Empty(await service.GetQuickCreationProfilesAsync(new SpeechSettings { Profiles = [primary] }, projectVideo: true));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.GetQuickCreationProfilesAsync(settings, projectVideo: true, ct: new CancellationToken(canceled: true)));
     }
 
     [Fact]

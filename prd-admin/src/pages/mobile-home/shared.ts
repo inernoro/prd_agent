@@ -14,7 +14,6 @@ import {
   Feather,
   FileText,
   FolderOpen,
-  Globe,
   Image as ImageIcon,
   Newspaper,
   Store,
@@ -22,6 +21,7 @@ import {
 } from 'lucide-react';
 import { listRecentWork } from '@/services';
 import { INK_HUES } from '@/lib/tileAccent';
+import { MOBILE_CREATION_APPS } from '@/lib/mobileEntries';
 import type { RecentWorkItemDto } from '@/services';
 import type { FeedItem, MobileStats } from '@/services/contracts/mobile';
 import { useHomePulse } from '@/lib/homePulse';
@@ -67,7 +67,7 @@ export const RECENT_AGENT_META: Record<string, { label: string; Icon: LucideIcon
   'document-store': { label: '知识库', Icon: BookOpen, hue: INK_HUES.olive },
   'defect-agent': { label: '缺陷管理', Icon: Bug, hue: INK_HUES.caramel },
   'report-agent': { label: '周报', Icon: FileText, hue: INK_HUES.slate },
-  'web-pages': { label: '网页托管', Icon: Globe, hue: INK_HUES.celadon },
+  ...Object.fromEntries(MOBILE_CREATION_APPS.map(({ key, title, Icon, hue }) => [key, { label: title, Icon, hue }])),
 };
 
 export function recentAgentMetaFor(agentKey: string): { label: string; Icon: LucideIcon; hue: number } {

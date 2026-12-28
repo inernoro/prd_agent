@@ -34,6 +34,8 @@
   overscroll-behavior: contain;
   padding: 0 20px 32px;
 }
+/* 仅 CDS 手机预览有浮条，末项上滑后仍可完整操作。 */
+body:has(> #cds-v13-widget) .mobile-home { max-height: calc(100% - 48px); }
 .mh-section { max-width: 470px; margin: 15px auto 0; }
 .mh-section:first-child { margin-top: 0; }
 .mh-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 55px; }

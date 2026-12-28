@@ -296,7 +296,8 @@ function Header({ step, connectionLabel, onClose, onSwitchAccount, switching, on
 }
 
 /** 第一步：Device Flow 授权。全程显示 user code、剩余时间与当前状态，不留静止等待。 */
-function ConnectStep({ oauthConfigured, replacing, onConnected, onError }: {
+export function ConnectStep({ oauthConfigured, replacing, onConnected, onError, description }: {
+  description?: string;
   /** 管理员配没配 GitHub 应用。没配时点「连接」只会失败，得当场说清而不是让用户空点 */
   oauthConfigured: boolean;
   /**
@@ -389,8 +390,7 @@ function ConnectStep({ oauthConfigured, replacing, onConnected, onError }: {
   return (
     <div className="flex-1" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
       <p className="text-[12px] leading-[1.7] mb-4" style={{ color: 'var(--text-muted)' }}>
-        连接你自己的 GitHub 账号后，就能同步你有权限的仓库（含私有仓）。授权只对你生效，
-        令牌加密保存在你名下，随时可以断开。
+        {description ?? '连接你自己的 GitHub 账号后，就能同步你有权限的仓库（含私有仓）。授权只对你生效，令牌加密保存在你名下，随时可以断开。'}
       </p>
 
       {phase === 'waiting' && flow ? (

@@ -1559,7 +1559,8 @@ public class GatewayDataDomainGuardTests
         Assert.Contains("Ascending(\"TenantId\").Ascending(\"NameNormalized\")", initializer);
         Assert.Contains("Filter.Type(\"TenantId\", BsonType.String)", initializer);
         Assert.Contains("body: req", api);
-        Assert.Contains("new UpstreamProxyClientScope(_httpClientFactory, IsExternalTenant(request.Context?.TenantId))", gateway);
+        Assert.Contains("new UpstreamProxyClientScope(_httpClientFactory, IsExternalTenant(request.Context?.TenantId), _openAIOnly)", gateway);
+        Assert.Contains("publicOnly ? factory.CreateClient(\"SafeOutbound\")", ReadRepoFile("prd-api/src/PrdAgent.Infrastructure/LlmGateway/UpstreamProxyClientScope.cs"));
         Assert.Contains("CreateClient(\"SafeOutbound\")", ReadRepoFile("prd-api/src/PrdAgent.Infrastructure/LlmGateway/UpstreamProxyClientScope.cs"));
         Assert.Contains("requirePublicPinnedWebSocket: externalTenant", gateway);
         Assert.Contains("AddHttpClient(\"SafeOutbound\")", serving);
@@ -4390,7 +4391,10 @@ public class GatewayDataDomainGuardTests
         Assert.Contains("OrderLogicalOfferings(logical, logicalOfferings)", catalog);
         Assert.Contains("x.HealthStatus == ModelHealthStatus.Unavailable", catalog);
         Assert.Contains("TryBuildLogicalOfferingResolutionAsync(logical, offering, logical.PublicId, ct)", catalog);
-        Assert.Contains("HealthStatus = catalogOffering?.HealthStatus.ToString() ?? \"Unavailable\"", catalog);
+        Assert.Contains("var health = catalogOffering?.HealthStatus ?? (bound && catalogResolution != null", catalog);
+        Assert.Contains("? ModelHealthStatus.Healthy : ModelHealthStatus.Unavailable)", catalog);
+        Assert.Contains("HealthStatus = health.ToString()", catalog);
+        Assert.Contains("HealthScore = health switch", catalog);
         Assert.DoesNotContain("if (catalogResolution is null)\n                continue;", catalog);
         Assert.DoesNotContain("availableIds.Contains", catalog);
     }

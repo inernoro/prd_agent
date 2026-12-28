@@ -28,7 +28,7 @@ export function UserTurn({ children, meta }: { children: ReactNode; meta?: React
   return (
     <div className="qc-rise ml-auto flex w-full max-w-[92%] flex-col items-end gap-1.5" data-turn="user">
       {/* 气泡按内容收宽：一句话就一句话的宽，带资料卡时才撑开 */}
-      <div className="flex w-fit max-w-full flex-col gap-2.5 rounded-[18px_18px_4px_18px] bg-[var(--selection-bg)] px-3 py-2.5">{children}</div>
+      <div className="flex w-fit max-w-full flex-col gap-2.5 rounded-[var(--radius-panel)_var(--radius-panel)_var(--radius-tag)_var(--radius-panel)] bg-[var(--selection-bg)] px-3 py-2.5">{children}</div>
       {meta && <div className="flex items-center gap-1.5 px-1 text-[11.5px] text-token-muted">{meta}</div>}
     </div>
   );

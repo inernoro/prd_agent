@@ -308,6 +308,15 @@ test('网页设置默认隐藏版本切换，开关可反复保存并看到原�
 });
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  const mobile = viewport.width <= 768;
+  const historyTrigger = (page: Page) => page.getByRole('button', {
+    name: mobile ? '更多' : '网页版本：V2', exact: true,
+  });
+  async function openHistory(page: Page) {
+    await historyTrigger(page).click();
+    if (mobile) await page.getByRole('menuitem', { name: '历史版本 · V2', exact: true }).click();
+  }
+
   test.describe(`托管对抗样本 ${viewport.width}px`, () => {
     test.use({ viewport });
 
@@ -318,8 +327,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await liveInput.fill('切回时保留原输入');
       const liveDocument = frame.locator('html');
       await liveDocument.evaluate(() => window.scrollTo(0, 400));
-      const version = page.getByRole('button', { name: '网页版本：V2', exact: true });
-      await version.click();
+      const version = historyTrigger(page);
+      await openHistory(page);
       const first = page.getByRole('dialog', { name: '历史版本', exact: true });
       await expect(first.frameLocator('iframe').getByRole('heading', { name: '仅保留 HTML 的旧版正文' })).toBeVisible();
       await expect(first.locator('strong').filter({ hasText: /^旧版意见与正文同时可读$/ })).toBeVisible();
@@ -368,7 +377,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.route('**/api/web-pages/qa-native/edits/revisions/inline-history/rollback', route => route.fulfill({ json: { success: false, data: null, error: { code: 'VERSION_CONFLICT', message: '版本已更新，请核对后重试恢复' } } }));
       await page.getByLabel('上传新版本文件', { exact: true }).setInputFiles({ name: 'new.html', mimeType: 'text/html', buffer: Buffer.from('<h1>新版</h1>') });
       await expect(page.getByRole('alert').filter({ hasText: '上传失败，请重新上传' })).toBeVisible();
-      await page.getByRole('button', { name: '网页版本：V2', exact: true }).click();
+      await openHistory(page);
       const dialog = page.getByRole('dialog', { name: '历史版本', exact: true });
       await expect(dialog.frameLocator('iframe').getByRole('heading', { name: '仅保留 HTML 的旧版正文' })).toBeVisible();
       await expect(dialog.getByRole('alert')).toHaveCount(0);
@@ -389,7 +398,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.keyboard.press('Escape');
       await expect(dialog.getByRole('alertdialog')).toHaveCount(0);
       await dialog.getByRole('button', { name: '关闭历史版本', exact: true }).click();
-      await page.getByRole('button', { name: '网页版本：V2', exact: true }).click();
+      await openHistory(page);
       await expect(dialog.frameLocator('iframe').getByRole('heading', { name: '仅保留 HTML 的旧版正文' })).toBeVisible();
       await expect(dialog.getByRole('alert')).toHaveCount(0);
     });
@@ -398,7 +407,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       test(`${modal ? '站内' : '分享'}的无直链历史正文保持内联与只读预览`, async ({ page }) => {
         const { frame, preview } = await serve(page, { modal, inlineHistory: true, shape: 'self-contained-html', html: '<h1>当前版正文</h1>' });
         await expect(frame.getByRole('heading', { name: '当前版正文' })).toBeVisible();
-        await page.getByRole('button', { name: '网页版本：V2', exact: true }).click();
+        await openHistory(page);
         const dialog = page.getByRole('dialog', { name: '历史版本', exact: true });
         const historical = dialog.locator('iframe');
         const historicalFrame = historical.contentFrame();
@@ -419,11 +428,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     for (const modal of [false, true]) {
       test(`${modal ? '站内' : '分享'}的历史多文件版本保留真实来源与同源 fetch`, async ({ page }) => {
         const { frame } = await serve(page, { modal, inlineHistory: true, multiFileHistory: true, shape: 'multi-file' });
-        await page.getByRole('button', { name: '网页版本：V2', exact: true }).click();
+        await openHistory(page);
         const dialog = page.getByRole('dialog', { name: '历史版本', exact: true });
         const historical = dialog.locator('iframe');
         const historicalFrame = historical.contentFrame();
-        await expect(page.getByRole('button', { name: '网页版本：V2', exact: true, includeHidden: true })).toBeAttached();
+        await expect(page.getByRole('button', { name: mobile ? '更多' : '网页版本：V2', exact: true, includeHidden: true })).toBeAttached();
         await expect(historicalFrame.locator('#result')).toHaveText('fetch-ok:entry');
         await expect(historical).not.toHaveAttribute('srcdoc');
         expect(await historicalFrame.locator('body').evaluate(() => location.href)).toBe(entry);
@@ -441,7 +450,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         if (failSnapshot) await route.fulfill({ status: 503, json: { success: false, error: { message: '快照暂不可用，请重试' } } });
         else await route.fallback();
       });
-      await page.getByRole('button', { name: '网页版本：V2', exact: true }).click();
+      await openHistory(page);
       const dialog = page.getByRole('dialog', { name: '历史版本', exact: true });
       await expect(dialog.getByRole('button', { name: '重试', exact: true })).toBeVisible();
       await expect(dialog.getByRole('alert')).toContainText('V1 载入失败');
@@ -458,7 +467,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     test('历史小窗的原文未归档版本仍可阅读独立意见，不请求或恢复旧原文', async ({ page }) => {
       const { frame } = await serve(page, { modal: true, inlineHistory: true, unarchivedHistory: true, shape: 'self-contained-html', html: '<h1>当前版正文</h1>' });
       const unavailable = page.waitForRequest('**/revisions/earlier-history/preview', { timeout: 1500 }).then(() => true, () => false);
-      await page.getByRole('button', { name: '网页版本：V2', exact: true }).click();
+      await openHistory(page);
       const dialog = page.getByRole('dialog', { name: '历史版本', exact: true });
       const list = dialog.getByRole('navigation', { name: '历史版本列表' });
       await list.getByRole('button', { name: /^V0 原文未归档/ }).click();
@@ -487,8 +496,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const original = await preview.elementHandle();
       const listed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/revisions'));
       releaseVersions(); await listed;
-      await page.getByRole('button', { name: '网页版本：加载中', exact: true }).click();
-      await expect(page.getByRole('option', { name: /V2/ })).toBeDisabled();
+      if (mobile) {
+        await historyTrigger(page).click();
+        await expect(page.getByRole('menuitem', { name: '正在读取历史版本…', exact: true })).toBeDisabled();
+      } else {
+        await page.getByRole('button', { name: '网页版本：加载中', exact: true }).click();
+        await expect(page.getByRole('option', { name: /V2/ })).toBeDisabled();
+      }
       await page.keyboard.press('Escape');
       expect(await original!.evaluate(element => element.isConnected)).toBe(true);
       await expect(frame.getByLabel('保留输入')).toHaveValue('等待版本记录时保留');
@@ -797,7 +811,7 @@ test.describe('长文批注连续跟随与菜单外点', () => {
       expect(action!.y + action!.height).toBeLessThanOrEqual(card!.y + card!.height);
     });
 
-    if (mobile) test('窄屏两行导航的评论角标包含已解决，回复头像不计入数量', async ({ page }) => {
+    if (mobile) test('窄屏单行导航的评论角标包含已解决，回复头像不计入数量', async ({ page }) => {
       await page.setViewportSize({ width: 320, height: 780 });
       await page.route('**/avatars/comment-character.webp', route => route.fulfill({
         contentType: 'image/webp', path: '../prd-admin/public/avatars/nohead.webp',
@@ -805,12 +819,13 @@ test.describe('长文批注连续跟随与菜单外点', () => {
       await open(page, 0, false, ['有头像的作者', '未设头像的作者'], 'avatars');
       const toolbar = page.locator('.review-reader-toolbar');
       const discussion = toolbar.getByRole('tab', { name: '讨论', exact: true });
-      const version = toolbar.getByRole('button', { name: '网页版本：V2', exact: true });
+      const documentTab = toolbar.getByRole('tab', { name: '正文', exact: true });
       const more = toolbar.getByRole('button', { name: '更多', exact: true });
       await expect(discussion).toHaveAccessibleDescription('2 条评论');
       await expect(discussion.locator('.review-discussion-badge')).toHaveText('2');
-      const [v, d, m] = await Promise.all([version.boundingBox(), discussion.boundingBox(), more.boundingBox()]);
-      expect(v && d && m && Math.abs(v.y - d.y) < 2 && m.y + m.height <= d.y).toBeTruthy();
+      const [v, d, m] = await Promise.all([documentTab.boundingBox(), discussion.boundingBox(), more.boundingBox()]);
+      expect(v && d && m && Math.abs(v.y - d.y) < 2 && Math.abs(m.y - d.y) < 2
+        && v.x + v.width <= d.x && d.x + d.width <= m.x).toBeTruthy();
       expect(v && d && m && Math.min(v.height, d.height, m.height) >= 44).toBeTruthy();
       expect(await toolbar.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       await discussion.tap();
@@ -1123,19 +1138,21 @@ test.describe('长文批注连续跟随与菜单外点', () => {
       const discussion = page.getByRole('button', { name: '批注与讨论', exact: true });
       const documentTab = page.getByRole('tab', { name: '正文', exact: true });
       const pinned = frame.getByRole('button', { name: '打开批注 2', exact: true });
-      const hide = page.getByRole('button', { name: '隐藏全部气泡', exact: true }).first();
-      const show = page.getByRole('button', { name: '显示全部气泡', exact: true }).first();
+      async function toggleBubbles(name: '隐藏全部气泡' | '显示全部气泡') {
+        if (mobile) await page.getByRole('button', { name: '更多', exact: true }).tap();
+        await tap(page.getByRole(mobile ? 'menuitem' : 'button', { name, exact: true }).first());
+      }
       await expect(page.getByRole('button', { name: '批注显示方式', exact: true })).toHaveCount(0);
-      await tap(hide);
+      await toggleBubbles('隐藏全部气泡');
       await expect(page.locator('.annotation-chat-bubble')).toHaveCount(0);
       await expect(frame.getByRole('button', { name: /打开批注/ })).toHaveCount(2);
       await tap(pinned);
       if (mobile) await expect(page.locator('.review-thread.is-active .review-anchor-number')).toHaveText('2');
       else await expect(page.getByRole('dialog', { name: '批注气泡 2', exact: true })).toBeVisible();
-      await tap(show);
+      await toggleBubbles('显示全部气泡');
       if (mobile) await documentTab.tap();
       else await expect(page.locator('.annotation-chat-bubble')).toHaveCount(2);
-      await tap(hide);
+      await toggleBubbles('隐藏全部气泡');
 
       const menu = page.getByRole('button', { name: '关联文档', exact: true });
       await tap(menu);

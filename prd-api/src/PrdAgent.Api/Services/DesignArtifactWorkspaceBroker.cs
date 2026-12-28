@@ -1364,6 +1364,8 @@ public static class DesignArtifactWorkspaceContract
         if (run.DesignDirection != null)
         {
             var completeTask = System.Text.Json.Nodes.JsonNode.Parse(task)!;
+            if (run.QuickCreation != null && run.ArtifactType == DesignArtifactTypes.WebPage && run.KnowledgeReferences.Count > 0)
+                completeTask["lessonContract"] = "map-interactive-lesson-v1";
             completeTask["designDirection"] = JsonSerializer.SerializeToNode(new
             {
                 schemaVersion = DesignDirectionSchemaVersion,

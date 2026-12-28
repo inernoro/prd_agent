@@ -28,10 +28,12 @@ export function ReviewVersionBar({ review, canUpload, renderPreview = true, read
   review: HostedReview; canUpload: boolean; renderPreview?: boolean; readerToolbar?: boolean; readerStage?: RefObject<HTMLElement>;
   /** 传了就由页头「⋯」里的 ReviewUploadMenuItem 打开文件框，页头不再单独放「替换内容」按钮 */
   inputRef?: RefObject<HTMLInputElement>;
-  mobileMenu?: boolean;
+  /** 版本入口收进菜单时，定位及关闭后的焦点都交给常驻的菜单按钮。 */
+  mobileMenu?: RefObject<HTMLButtonElement>;
 }) {
   const ownInput = useRef<HTMLInputElement>(null);
-  const input = inputRef ?? ownInput, trigger = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null);
+  const ownTrigger = useRef<HTMLButtonElement>(null);
+  const input = inputRef ?? ownInput, trigger = mobileMenu ?? ownTrigger, list = useRef<HTMLDivElement>(null);
   const historyPosition = useRef<{ x: number; y: number } | null>(null);
   const [open, setOpen] = useState(false);
   const [historyUpload, setHistoryUpload] = useState(false);

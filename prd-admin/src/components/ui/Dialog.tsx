@@ -31,6 +31,7 @@ export function Dialog({
   titleAction,
   titleCenter,
   onCloseAutoFocus,
+  onKeyDown,
   zIndex,
   closePlacement = 'right',
 }: {
@@ -57,6 +58,7 @@ export function Dialog({
   /** 标题栏居中的内容（如标签切换） */
   titleCenter?: React.ReactNode;
   onCloseAutoFocus?: React.ComponentProps<typeof DialogPrimitive.Content>['onCloseAutoFocus'];
+  onKeyDown?: React.ComponentProps<typeof DialogPrimitive.Content>['onKeyDown'];
   /** 覆盖 Overlay 的 z-index 层级（默认 z-100）；需要在更高层弹窗上方时使用 */
   zIndex?: number;
   /** 关闭按钮位置；沉浸式编辑器可放在左侧。 */
@@ -84,6 +86,7 @@ export function Dialog({
         >
         <DialogPrimitive.Content
           onCloseAutoFocus={onCloseAutoFocus}
+          onKeyDown={onKeyDown}
           {...(description ? {} : ({ 'aria-describedby': undefined } as const))}
           className={[
             'w-[92vw] rounded-3xl overflow-hidden flex flex-col prd-dialog-content',

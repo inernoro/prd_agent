@@ -1,6 +1,8 @@
+import * as Popover from '@radix-ui/react-popover';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { ArrowRight, Check, Circle, Clapperboard, Play, Sparkles } from 'lucide-react';
 import { Button } from '@/components/design/Button';
+import { Markdown } from '@/components/markdown/Markdown';
 import { StreamingText } from '@/components/streaming';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { AgentTurn, UserTurn } from './Conversation';
@@ -10,27 +12,49 @@ import type { QcBriefSession, QcTemplate } from './types';
 
 export const BRIEF_STARTERS = ['我想做一个宣传片', '给新同事做个培训短片', '不知道选什么风格'];
 
-export function BriefStrip({ session, ready }: { session: QcBriefSession; ready: boolean }) {
+export function BriefPill({ session, ready }: { session: QcBriefSession; ready: boolean }) {
   const { fields } = session.brief;
   const required = fields.filter(field => field.required);
   const filled = required.filter(field => field.value).length;
+  const progress = required.length ? `${filled}/${required.length}` : null;
+  const percent = required.length ? filled * 100 / required.length : ready ? 100 : 0;
   return (
-    <div className="mb-2 flex items-center gap-2 overflow-x-auto px-1 pb-0.5 text-[12px] [scrollbar-width:none]" aria-label="创作简报"
-      data-qc="brief" data-ready={ready} data-filled={filled}>
-      <span className="shrink-0 font-medium text-token-secondary max-md:hidden">创作简报</span>
-      <span className="min-w-0 truncate text-token-secondary md:hidden" data-qc="brief-line">
-        {required.map(field => field.value).filter(Boolean).join(' · ')}
-      </span>
-      {fields.map(field => (
-        <span key={field.key} data-brief-field={field.key} data-filled={!!field.value}
-          title={field.value || (field.required ? '待补' : '可选')}
-          className={`inline-flex h-6 max-w-[190px] shrink-0 items-center gap-1 rounded-md text-token-secondary max-md:hidden ${!field.value && field.required ? 'border border-dashed border-[var(--border-default)] px-1.5' : 'px-0.5'}`}>
-          {field.value ? <Check size={12} aria-hidden /> : <Circle size={10} aria-hidden />}
-          <span className="shrink-0 text-token-muted">{field.label}</span>
-          <span className="truncate">{field.value || (field.required ? '待补' : '可选')}{field.source === 'default' && '（默认）'}</span>
-        </span>
-      ))}
-    </div>
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button type="button" data-qc="brief" data-ready={ready} data-filled={filled}
+          className="qc-brief-pill" aria-label={`查看创作简报${progress ? `，必填 ${progress}` : ''}${ready ? '，已就绪' : ''}`}>
+          <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden>
+            <circle cx="10" cy="10" r="7" fill="none" stroke="var(--border-default)" strokeWidth="2.5" />
+            <circle cx="10" cy="10" r="7" fill="none" stroke={ready ? 'var(--accent-fg-success)' : 'var(--accent-primary)'}
+              strokeWidth="2.5" pathLength={100} strokeDasharray={`${percent} 100`} transform="rotate(-90 10 10)" />
+          </svg>
+          {progress ? `简报 ${progress}` : ready ? '简报已就绪' : '创作简报'}
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} aria-label="创作简报" data-qc="brief-popover"
+          className="qc-menu-surface z-[110] max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border border-token-subtle p-4 shadow-lg">
+          <h3 className="m-0 text-sm font-semibold">创作简报</h3>
+          {!fields.length ? (
+            <p className="mb-0 mt-2 text-[13px] text-token-secondary [overflow-wrap:anywhere]">
+              {session.brief.summary.join(' · ') || session.brief.title || (ready ? '创作要求已确认' : '等待补充创作要求')}
+            </p>
+          ) : <dl className="mb-0 mt-3 flex flex-col gap-2.5 text-[13px]" data-qc="brief-line">
+            {fields.map(field => (
+              <div key={field.key} className="flex items-start gap-2" data-brief-field={field.key} data-filled={!!field.value}>
+                <dt className="flex w-20 shrink-0 items-center gap-1.5 text-token-secondary">
+                  {field.value ? <Check size={14} className="text-[color:var(--accent-fg-success)]" aria-hidden /> : <Circle size={12} aria-hidden />}
+                  {field.label}
+                </dt>
+                <dd className="m-0 min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  {field.value || (field.required ? '待补充' : '可选')}{field.source === 'default' && '（默认）'}
+                </dd>
+              </div>
+            ))}
+          </dl>}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
@@ -41,6 +65,16 @@ export interface BriefPending {
   phase: string;
   model?: string;
   platform?: string;
+}
+
+function renderBriefReply(text: string) {
+  return (
+    <div data-qc="brief-reply" className="space-y-2 text-[14px] leading-6 [overflow-wrap:anywhere] [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5 [&_pre]:whitespace-pre-wrap">
+      <Markdown allowedElements={['p', 'br', 'strong', 'em', 'del', 'ul', 'ol', 'li', 'blockquote', 'code', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']} unwrapDisallowed>
+        {text}
+      </Markdown>
+    </div>
+  );
 }
 
 export function BriefConversation({ session, pending, templates, disabled, ready, onSend, onPick, onGenerate, targetDuration, trialControl, trialOn }: {
@@ -68,7 +102,7 @@ export function BriefConversation({ session, pending, templates, disabled, ready
         ? <UserTurn key={message.id}><p className="m-0 whitespace-pre-wrap text-[14px]">{message.text}</p></UserTurn>
         : (
           <AgentTurn key={message.id} status={message.model && [message.model, message.platform].filter(Boolean).join(' · ')}>
-            <p className="m-0 whitespace-pre-wrap text-[14px] leading-6">{message.text}</p>
+            {renderBriefReply(message.text)}
             {message === lastMessage && !pending && !!message.quickReplies?.length && (
               <div className="flex flex-wrap gap-1.5" aria-label="可以直接点的回答">
                 {message.quickReplies.map(value => <button key={value} type="button" className="qc-face qc-face-chip relative inline-flex items-center px-3 text-[12.5px] text-token-primary disabled:opacity-50"
@@ -82,7 +116,7 @@ export function BriefConversation({ session, pending, templates, disabled, ready
                   if (!template) return null;
                   return (
                     <div key={template.id} className="flex flex-col gap-2 max-sm:flex-row max-sm:gap-3" data-qc="rec-style" data-style={template.id}>
-                      <div className={`overflow-hidden rounded-xl max-sm:w-28 max-sm:shrink-0 max-sm:self-start ${session?.styleId === template.id ? 'shadow-[0_0_0_2px_var(--accent-primary)]' : 'shadow-[var(--shadow-card-sm)]'}`}><StyleFrame template={{ ...template, frame: undefined }} /></div>
+                      <div className={`overflow-hidden rounded-xl max-sm:w-28 max-sm:shrink-0 max-sm:self-start ${session?.styleId === template.id ? 'outline outline-2 outline-[color:var(--accent-primary)]' : 'shadow-[var(--shadow-card-sm)]'}`}><StyleFrame template={{ ...template, frame: undefined }} /></div>
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="text-[13px] font-medium">{index + 1}. {template.name}</div>
                         <p className="m-0 text-[12px] leading-5 text-token-secondary">{item.reason}</p>
@@ -102,7 +136,7 @@ export function BriefConversation({ session, pending, templates, disabled, ready
         {pending.mode === 'message' && <UserTurn><p className="m-0 whitespace-pre-wrap text-[14px]">{pending.text}</p></UserTurn>}
         <AgentTurn status={[pending.model, pending.platform].filter(Boolean).join(' · ')}>
           {pending.reply
-            ? <StreamingText text={pending.reply} streaming />
+            ? <StreamingText text={pending.reply} streaming markdown renderMarkdown={renderBriefReply} />
             : <span className="inline-flex items-center gap-2 text-[13px] text-token-secondary" role="status"><MapSpinner size={14} />{pending.phase}</span>}
         </AgentTurn>
       </>}

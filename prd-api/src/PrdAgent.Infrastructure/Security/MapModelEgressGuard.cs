@@ -4,6 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http;
 using PrdAgent.Core.Security;
+using PrdAgent.Core.Interfaces;
+using PrdAgent.Infrastructure.Services.InfraAgentSessions;
 using PrdAgent.GatewayTransport;
 
 namespace PrdAgent.Infrastructure.Security;
@@ -66,9 +68,17 @@ public sealed class MapModelEgressHandler(string clientName, Uri gatewayBase) : 
         }
         // 网关内部凭据不能被带往其它目的地；HTTP 自报许可不会放开供应商直连。
         if (request.Headers.Contains("X-Gateway-Key") || request.Headers.Contains("X-Gateway-Task-Permit")
-            || IsPaidModelProtocol(request))
+            || (IsPaidModelProtocol(request) && !IsPairedCdsTurn(request)))
             throw Denied();
     }
+
+    // CDS 会话派送也以 /messages 结尾。仍要求原任务许可、内部专用正文和配对目标一致。
+    private bool IsPairedCdsTurn(HttpRequestMessage request) =>
+        clientName == nameof(IInfraAgentSessionService)
+        && request.Content is InfraAgentSessionService.CdsAgentTurnContent turn && turn.Matches(request)
+        && !request.Headers.Contains("anthropic-version") && !request.Headers.Contains("x-api-key")
+        && !request.Headers.Contains("x-goog-api-key") && !request.Headers.Contains("X-Api-App-Key")
+        && !request.Headers.Contains("X-Api-Access-Key");
 
     private bool IsGateway(Uri uri) => SameAuthority(uri, gatewayBase);
 

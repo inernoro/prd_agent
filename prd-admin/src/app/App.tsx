@@ -454,7 +454,7 @@ export default function App() {
       {isAuthenticated
         && location.pathname !== '/home'
         && location.pathname !== '/login'
-        && !['/s/', '/shared/', '/join/', '/_dev/', '/cds-agent', '/u/', '/library/'].some((p) => location.pathname.startsWith(p))
+        && !['/s/', '/shared/', '/join/', '/_dev/', '/cds-agent', '/learn/', '/u/', '/library/'].some((p) => location.pathname.startsWith(p))
         && (
         <>
           <TipsDrawer />

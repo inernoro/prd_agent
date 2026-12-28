@@ -83,6 +83,9 @@ public class RequestResponseLoggingMiddleware
         "/api/product/claim-webhook",
         "/api/product/settings/scheduled-notifications",
         "/api/llm-gateway/sso/ticket",
+        // 专用编程池的初次配对及后续回收授权都包含凭据。
+        "/api/infra-connections/projects",
+        "/api/infra-agent-sessions/project-pool-access",
         // SSO 入站 body 是交换令牌 / 登录后签发的凭据；只由专用出站审计保存脱敏证据。
         "/api/v1/auth/miduo-planet",
         "/api/instance-sync/",

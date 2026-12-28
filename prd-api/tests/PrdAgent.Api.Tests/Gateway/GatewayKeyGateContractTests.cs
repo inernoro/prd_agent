@@ -44,7 +44,7 @@ namespace PrdAgent.Api.Tests.Gateway;
 /// 端点映射复用生产同一份 MapGatewayServingEndpoints（SSOT，见 GatewayHttpEndpoints）。
 /// 见 doc/design.platform.llm-gateway.physical-isolation.md。
 /// </summary>
-public class GatewayKeyGateContractTests
+public partial class GatewayKeyGateContractTests
 {
     [Theory]
     [InlineData(null, ModelTypes.Chat)]
@@ -615,6 +615,234 @@ public class GatewayKeyGateContractTests
         {
             await client.DropDatabaseAsync(databaseName);
         }
+    }
+
+    private static GatewayRuntimeGrantRecord ProjectGrant() => new()
+    {
+        Purpose = "task-sidecar", TenantId = "tenant-test", RunId = "project-run", UserId = "trusted-user",
+        AppCallerCode = AppCallerRegistry.InfraAgent.NativeProject.Chat, Model = "native-model", ModelType = ModelTypes.Chat,
+        MaxCalls = 2, ExpiresAt = DateTime.UtcNow.AddMinutes(10),
+    };
+
+    [Fact]
+    public async Task ProjectResponses_PreservesNativeToolRoundsUnderCompatibleRoutingAndAccounting()
+    {
+        const string stream = "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"delta\":\"{\"}\n\n"
+            + "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"delta\":\"}\"}\n\n"
+            + "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"name\":\"project_replace\",\"call_id\":\"call_1\",\"arguments\":\"{}\"}}\n\n"
+            + "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"native-model\",\"usage\":{\"input_tokens\":11,\"output_tokens\":7}}}\n\n";
+        var bodies = new List<JsonObject>();
+        var handler = new NativeResponsesHandler(async (request, ct) =>
+        {
+            request.RequestUri!.AbsolutePath.ShouldBe("/v1/responses");
+            request.Headers.Contains("X-MAP-Project-Responses").ShouldBeFalse();
+            bodies.Add(JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject());
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(stream, System.Text.Encoding.UTF8, "text/event-stream"),
+            };
+        });
+        var starts = new List<LlmLogStart>();
+        var dones = new List<LlmLogDone>();
+        var resolver = NativeResponsesResolver();
+        var gateway = NativeResponsesGateway(resolver, handler, NativeResponsesLogWriter(starts, dones).Object);
+        var grant = ProjectGrant();
+        var counter = new CapturingRuntimeGrantCallCounter();
+        var authorizer = new CapturingScopedKeyAuthorizer(scope => scope == "stream:invoke", runtimeGrant: grant);
+        await using var app = BuildHostWithGateway(gateway, keyAuthorizer: authorizer, runtimeGrantCallCounter: counter);
+        await app.StartAsync();
+        try
+        {
+            var client = GatewayAuthorizedTaskFixture.Client(app);
+            var first = JsonNode.Parse("""
+                {"model":"native-model","stream":true,"store":false,"input":"edit","tools":[
+                  {"type":"namespace","name":"message_user","tools":[{"type":"function","name":"request_user_input"}]},
+                  {"type":"function","name":"project_replace","parameters":{"type":"object"}}]}
+                """)!.AsObject();
+            var next = JsonNode.Parse("""
+                {"model":"native-model","stream":true,"store":false,"input":[
+                  {"type":"function_call","call_id":"call_1","name":"project_replace","arguments":"{}"},
+                  {"type":"function_call_output","call_id":"call_1","output":"saved"}]}
+                """)!.AsObject();
+            next["max_output_tokens"] = 12288;
+            foreach (var body in new[] { first, next })
+            {
+                using var response = await client.SendAsync(ProjectResponsesRequest(body));
+                response.StatusCode.ShouldBe(HttpStatusCode.OK);
+                (await response.Content.ReadAsStringAsync()).ShouldBe(stream);
+            }
+            authorizer.RequestPath.ShouldBe("/v1/responses");
+            authorizer.AppCallerCode.ShouldBe(grant.AppCallerCode);
+            JsonNode.DeepEquals(bodies[0]["tools"], first["tools"]).ShouldBeTrue();
+            JsonNode.DeepEquals(bodies[1]["input"], next["input"]).ShouldBeTrue();
+            bodies[0]["max_output_tokens"]!.GetValue<int>().ShouldBe(8192);
+            bodies[1]["max_output_tokens"]!.GetValue<int>().ShouldBe(12288);
+            starts.Count.ShouldBe(2);
+            starts.All(x => x.AppCallerCode == grant.AppCallerCode && x.ServiceKeyId == "capturing-key").ShouldBeTrue();
+            dones.Count.ShouldBe(2);
+            dones.All(x => x.Status == "succeeded" && x.EstimatedCost > 0 && x.OutputTokens == 7).ShouldBeTrue();
+            resolver.Verify(x => x.ResolveAsync(grant.AppCallerCode, ModelTypes.Chat, "native-model",
+                null, null, It.IsAny<CancellationToken>()), Times.Exactly(2));
+            counter.CallCount.ShouldBe(2);
+            first["model"] = "outside-scope";
+            using var rejected = await client.SendAsync(ProjectResponsesRequest(first));
+            (await rejected.Content.ReadAsStringAsync()).ShouldContain("GATEWAY_RUNTIME_GRANT_MODEL_DENIED");
+            first["model"] = grant.Model;
+            first["pinned_model_id"] = "forbidden";
+            using var denied = await client.SendAsync(ProjectResponsesRequest(first));
+            (await denied.Content.ReadAsStringAsync()).ShouldContain("GATEWAY_RUNTIME_GRANT_MODEL_DENIED");
+            next["previous_response_id"] = "forbidden";
+            using var stateful = await client.SendAsync(ProjectResponsesRequest(next));
+            stateful.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+            (await stateful.Content.ReadAsStringAsync()).ShouldContain("NATIVE_RESPONSES_STATELESS_REQUIRED");
+            counter.CallCount.ShouldBe(2);
+            handler.Count.ShouldBe(2);
+        }
+        finally { await app.StopAsync(); }
+    }
+
+    [Theory]
+    [InlineData(402, "Insufficient credits", "project_upstream_payment_required")]
+    [InlineData(402, "You requested up to 8192 tokens, but can only afford 200", "project_upstream_output_budget_exceeded")]
+    [InlineData(402, "", "project_upstream_payment_required")]
+    [InlineData(401, "Invalid key", "project_upstream_unauthorized")]
+    [InlineData(403, "Key limit exceeded. Check key settings", "project_upstream_key_limit_exceeded")]
+    [InlineData(403, "Forbidden", "project_upstream_unauthorized")]
+    [InlineData(403, "", "project_upstream_unauthorized")]
+    [InlineData(429, "Too many requests", "project_upstream_rate_limited")]
+    [InlineData(503, "Unavailable", "project_upstream_unavailable")]
+    [InlineData(400, "Invalid parameter", "project_upstream_request_rejected")]
+    public async Task ProjectResponses_KeepsSmallerModelLimitAndClassifiesRefusalOnce(int status, string detail, string code)
+    {
+        var bodies = new List<JsonObject>();
+        var handler = new NativeResponsesHandler(async (request, ct) =>
+        {
+            bodies.Add(JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject());
+            var data = detail == "" ? "" : JsonSerializer.Serialize(new { error = new { message = detail + " private-sentinel" } });
+            return new HttpResponseMessage((HttpStatusCode)status)
+            {
+                Content = new StringContent(data, System.Text.Encoding.UTF8, "application/json"),
+            };
+        });
+        var gateway = NativeResponsesGateway(NativeResponsesResolver(maxTokens: 4096), handler);
+        var authorizer = new CapturingScopedKeyAuthorizer(_ => true, runtimeGrant: ProjectGrant());
+        var counter = new CapturingRuntimeGrantCallCounter();
+        await using var app = BuildHostWithGateway(gateway, keyAuthorizer: authorizer, runtimeGrantCallCounter: counter);
+        await app.StartAsync();
+        try
+        {
+            var client = GatewayAuthorizedTaskFixture.Client(app);
+            var body = JsonNode.Parse("""
+                {"model":"native-model","stream":true,"store":false,"input":"edit",
+                 "tools":[{"type":"function","name":"project_replace"}]}
+                """)!.AsObject();
+            using var response = await client.SendAsync(ProjectResponsesRequest(body));
+            response.StatusCode.ShouldBe((HttpStatusCode)status);
+            var json = await response.Content.ReadAsStringAsync();
+            json.ShouldNotContain("private-sentinel");
+            var error = JsonNode.Parse(json)!["error"]!;
+            error["code"]!.GetValue<string>().ShouldBe(code);
+            error["message"]!.GetValue<string>().ShouldContain("[" + code + "]");
+            bodies.Single()["max_output_tokens"]!.GetValue<int>().ShouldBe(4096);
+            counter.CallCount.ShouldBe(1);
+            handler.Count.ShouldBe(1);
+        }
+        finally { await app.StopAsync(); }
+    }
+
+    [Theory]
+    [InlineData(true, true, 409)]
+    [InlineData(false, true, 409)]
+    [InlineData(true, false, 429)]
+    public async Task ProjectResponses_DistinguishesExhaustedGrantFromProviderRateLimit(
+        bool alreadyExhausted, bool native, int status)
+    {
+        const string code = "GATEWAY_RUNTIME_GRANT_EXHAUSTED";
+        var counter = new CapturingRuntimeGrantCallCounter { RuntimeAdmission = new(false, 429, code, "limit") };
+        var authorizer = new CapturingScopedKeyAuthorizer(_ => true, runtimeGrant: ProjectGrant())
+        {
+            Rejection = alreadyExhausted ? new(false, true, 429, code, "limit") : null,
+        };
+        var handler = new NativeResponsesHandler((_, _) => throw new InvalidOperationException("must not send"));
+        await using var app = BuildHostWithGateway(NativeResponsesGateway(NativeResponsesResolver(), handler),
+            keyAuthorizer: authorizer, runtimeGrantCallCounter: counter);
+        await app.StartAsync();
+        try
+        {
+            var request = ProjectResponsesRequest(JsonNode.Parse("""
+                {"model":"native-model","stream":true,"store":false,"input":"edit",
+                 "tools":[{"type":"function","name":"project_replace"}]}
+                """)!.AsObject());
+            if (!native) request.Headers.Remove("X-MAP-Project-Responses");
+            using var response = await GatewayAuthorizedTaskFixture.Client(app).SendAsync(request);
+            response.StatusCode.ShouldBe((HttpStatusCode)status);
+            var json = await response.Content.ReadAsStringAsync();
+            json.ShouldContain(code);
+            if (native) json.ShouldContain("[" + code + "]");
+            handler.Count.ShouldBe(0);
+            counter.CallCount.ShouldBe(alreadyExhausted ? 0 : 1);
+        }
+        finally { await app.StopAsync(); }
+    }
+
+    private static HttpRequestMessage ProjectResponsesRequest(JsonObject body)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/v1/responses") { Content = JsonContent.Create(body) };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", GatewayKey);
+        request.Headers.Add("X-Gateway-App-Caller", AppCallerRegistry.InfraAgent.NativeProject.Chat);
+        request.Headers.Add("X-MAP-Project-Responses", "native");
+        return request;
+    }
+
+    [Theory]
+    [InlineData("no-marker", null)]
+    [InlineData("no-grant", null)]
+    [InlineData("other-caller", null)]
+    [InlineData("no-tools", "PROJECT_RESPONSES_TOOLS_REQUIRED")]
+    [InlineData("no-stream", "PROJECT_RESPONSES_TOOLS_REQUIRED")]
+    [InlineData("missing-store", "NATIVE_RESPONSES_STATELESS_REQUIRED")]
+    [InlineData("hosted-tool", "PROJECT_RESPONSES_TOOLS_REQUIRED")]
+    [InlineData("nested-chat-tool", "PROJECT_RESPONSES_TOOLS_REQUIRED")]
+    public async Task ProjectResponses_RejectedBeforeReservationOrUnchangedCompatibleClient(string mode, string? error)
+    {
+        var gateway = new EchoingGateway();
+        var grant = mode == "no-grant" ? null : ProjectGrant();
+        if (mode == "other-caller") grant!.AppCallerCode = AppCallerRegistry.OpenApi.Proxy.Chat;
+        var counter = new CapturingRuntimeGrantCallCounter();
+        var authorizer = new CapturingScopedKeyAuthorizer(_ => true, runtimeGrant: grant);
+        await using var app = BuildHostWithGateway(gateway, keyAuthorizer: authorizer, runtimeGrantCallCounter: counter);
+        await app.StartAsync();
+        try
+        {
+            var client = GatewayAuthorizedTaskFixture.Client(app);
+            var body = JsonNode.Parse("""
+                {"model":"native-model","stream":true,"store":false,"input":"edit","tools":[{"type":"function","name":"project_replace"}]}
+                """)!.AsObject();
+            if (mode == "no-tools") body.Remove("tools");
+            if (mode == "no-stream") body["stream"] = false;
+            if (mode == "missing-store") body.Remove("store");
+            if (mode == "hosted-tool") body["tools"]!.AsArray().Add(new JsonObject { ["type"] = "web_search" });
+            if (mode == "nested-chat-tool") body["tools"] = JsonNode.Parse("""[{"type":"function","function":{"name":"replace"}}]""");
+            using var request = ProjectResponsesRequest(body);
+            if (mode == "no-marker") request.Headers.Remove("X-MAP-Project-Responses");
+            if (mode == "other-caller")
+            {
+                request.Headers.Remove("X-Gateway-App-Caller");
+                request.Headers.Add("X-Gateway-App-Caller", grant!.AppCallerCode);
+            }
+            using var response = await client.SendAsync(request);
+            if (error is not null)
+            {
+                response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+                (await response.Content.ReadAsStringAsync()).ShouldContain(error);
+                gateway.LastRequest.ShouldBeNull();
+                counter.CallCount.ShouldBe(0);
+                return;
+            }
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            gateway.LastRequest!.RequestBody!.ContainsKey("messages").ShouldBeTrue();
+        }
+        finally { await app.StopAsync(); }
     }
 
     [Fact]
@@ -1234,14 +1462,15 @@ public class GatewayKeyGateContractTests
     }
 
     private static Mock<IModelResolver> NativeResponsesResolver(bool? functionCalling = true,
-        string model = "native-model", bool? vision = true, string? logicalModelPublicId = null)
+        string model = "native-model", bool? vision = true, string? logicalModelPublicId = null, int? maxTokens = null,
+        string apiUrl = "https://upstream.test")
     {
         var resolver = new Mock<IModelResolver>();
         resolver.Setup(x => x.ResolveAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(),
             It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ModelResolutionResult
             {
-                Success = true, ActualModel = model, ActualPlatformId = "native-platform", ApiUrl = "https://upstream.test",
-                LogicalModelPublicId = logicalModelPublicId,
+                Success = true, ActualModel = model, ActualPlatformId = "native-platform", ApiUrl = apiUrl,
+                LogicalModelPublicId = logicalModelPublicId, MaxTokens = maxTokens,
                 ApiKey = "synthetic-provider-key", PlatformType = "openai", Protocol = "openai",
                 SupportsFunctionCalling = functionCalling, SupportsThinking = true, SupportsVision = vision,
                 InputPricePerMillion = 1, OutputPricePerMillion = 2,
@@ -3906,6 +4135,63 @@ public class GatewayKeyGateContractTests
         events.Last().GetProperty("type").GetString().ShouldBe("message_stop");
     }
 
+    [Theory]
+    [InlineData(true, true, GatewayBillingFailure.QuotaExceeded, 403, 402)]
+    [InlineData(false, true, GatewayBillingFailure.QuotaExceeded, 403, 402)]
+    [InlineData(true, true, GatewayBillingFailure.InsufficientBalance, 429, 402)]
+    [InlineData(true, true, GatewayBillingFailure.AccountOverdue, 402, 402)]
+    [InlineData(true, true, GatewayBillingFailure.PaymentRequired, 402, 402)]
+    [InlineData(false, true, "LLM_ERROR", 403, 403)]
+    [InlineData(false, true, "LLM_ERROR", 429, 429)]
+    [InlineData(true, false, GatewayBillingFailure.QuotaExceeded, 403, 200)]
+    [InlineData(false, false, GatewayBillingFailure.QuotaExceeded, 403, 403)]
+    public async Task ProjectClaude_ReportsConfirmedBillingFailureBeforeStartingStream(
+        bool stream, bool project, string errorCode, int upstreamStatus, int expectedStatus)
+    {
+        const string detail = "private-sentinel";
+        var gateway = new Mock<ILlmGateway>();
+        gateway.Setup(g => g.StreamAsync(It.IsAny<GatewayRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(RefuseBeforeFirstByte());
+        gateway.Setup(g => g.SendAsync(It.IsAny<GatewayRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GatewayResponse.Fail(errorCode, detail, upstreamStatus));
+        var authorizer = new CapturingScopedKeyAuthorizer(_ => true, runtimeGrant: project ? ProjectGrant() : null);
+        await using var app = BuildHostWithGateway(gateway.Object, keyAuthorizer: authorizer,
+            runtimeGrantCallCounter: new CapturingRuntimeGrantCallCounter());
+        await app.StartAsync();
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/v1/messages")
+            {
+                Content = JsonContent.Create(new { model = "native-model", max_tokens = 64,
+                    messages = new[] { new { role = "user", content = "edit" } }, stream }),
+            };
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", GatewayKey);
+            // 只凭调用方请求头不能改变普通会话的错误协议。
+            req.Headers.Add("X-Gateway-App-Caller", AppCallerRegistry.InfraAgent.NativeProject.Chat);
+            using var response = await GatewayAuthorizedTaskFixture.Client(app).SendAsync(req);
+            var body = await response.Content.ReadAsStringAsync();
+            ((int)response.StatusCode).ShouldBe(expectedStatus);
+            if (expectedStatus == 402)
+            {
+                response.Content.Headers.ContentType?.MediaType.ShouldBe("application/json");
+                body.ShouldNotContain("message_start");
+                body.ShouldNotContain(detail);
+                var error = JsonNode.Parse(body)!["error"]!;
+                error["code"]!.GetValue<string>().ShouldBe(errorCode);
+                error["message"]!.GetValue<string>().ShouldContain(GatewayBillingFailure.FromCode(errorCode)!.Reason);
+            }
+            else if (stream) body.ShouldContain("event: error");
+            else JsonNode.Parse(body)!["error"]!["code"]!.GetValue<string>().ShouldBe(errorCode);
+        }
+        finally { await app.StopAsync(); }
+
+        async IAsyncEnumerable<GatewayStreamChunk> RefuseBeforeFirstByte()
+        {
+            await Task.Yield();
+            yield return GatewayStreamChunk.Fail(detail, errorCode);
+        }
+    }
+
     private static async Task<List<JsonElement>> ReadClaudeStreamAsync(EchoingGateway gateway)
     {
         await using var app = BuildHostWithGateway(gateway);
@@ -4645,9 +4931,15 @@ public class GatewayKeyGateContractTests
         ILLMRequestContextAccessor? contextAccessor = null,
         LlmGatewayDataContext? gatewayData = null,
         IHttpContextAccessor? httpContextAccessor = null,
-        GatewayBudgetCoordinator? budgetCoordinator = null)
+        GatewayBudgetCoordinator? budgetCoordinator = null,
+        string? projectOpenAIModel = null)
     {
         var builder = WebApplication.CreateBuilder();
+        if (projectOpenAIModel is not null)
+        {
+            builder.Configuration["LlmGateway:InternalTenantId"] = "tenant-test";
+            builder.Configuration["LlmGateway:NativeProjectOpenAIModel"] = projectOpenAIModel;
+        }
         builder.Logging.ClearProviders();
         builder.WebHost.UseTestServer();
         builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.PropertyNamingPolicy = null);
@@ -4694,6 +4986,7 @@ public class GatewayKeyGateContractTests
         private readonly string? _resolvedAppCallerCode;
         private readonly GatewayRuntimeGrantRecord? _runtimeGrant;
         internal GatewayRuntimeGrantRecord? RuntimeGrantFixture => _runtimeGrant;
+        public GatewayKeyAuthorization? Rejection { get; init; }
 
         public CapturingScopedKeyAuthorizer(
             Func<string, bool> scopeAllowed,
@@ -4730,6 +5023,7 @@ public class GatewayKeyGateContractTests
             RequiredScope = requiredScope;
             RequestPath = requestPath;
             AllowSingleAppCallerInference = allowSingleAppCallerInference;
+            if (Rejection is not null) return Task.FromResult(Rejection);
             var allowed = _scopeAllowed(requiredScope);
             return Task.FromResult(new GatewayKeyAuthorization(
                 allowed,

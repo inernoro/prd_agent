@@ -5,6 +5,7 @@ import type { ApiResponse } from '@/types/api';
 import { apiRequest } from './apiClient';
 
 export interface InfraAgentSessionView {
+  clientApp?: string | null;
   id: string;
   userId: string;
   connectionId: string;
@@ -40,6 +41,7 @@ export interface InfraAgentSessionView {
   createdAt: string;
   updatedAt: string;
   startedAt?: string | null;
+  activeTurnStartedAt?: string | null;
   stoppedAt?: string | null;
 }
 
@@ -720,6 +722,12 @@ export async function listInfraAgentSessions(limit = 50): Promise<ApiResponse<Li
   return await apiRequest<ListResp>(`${api.infraAgentSessions.list()}?limit=${limit}`, { method: 'GET' });
 }
 
+export function getInfraAgentSession(id: string, signal?: AbortSignal): Promise<ApiResponse<ItemResp>> {
+  return apiRequest<ItemResp>(api.infraAgentSessions.byId(encodeURIComponent(id)), {
+    method: 'GET', signal, timeoutMs: 15000,
+  });
+}
+
 export async function getInfraAgentEventSchema(): Promise<ApiResponse<EventSchemaResp>> {
   return await apiRequest<EventSchemaResp>(api.infraAgentSessions.eventSchema(), { method: 'GET' });
 }
@@ -741,8 +749,22 @@ export async function getInfraAgentGovernanceDashboard(): Promise<ApiResponse<Go
   return await apiRequest<GovernanceDashboardResp>(api.infraAgentSessions.governanceDashboard(), { method: 'GET' });
 }
 
+export function getProjectSource(connectionId: string) {
+  return apiRequest<{ gitRepository: string | null; gitRef: string | null; available: boolean }>(
+    `${api.infraAgentSessions.projectSource()}?connectionId=${encodeURIComponent(connectionId)}`, { method: 'GET' });
+}
+
+export function listArchivedSessions(): Promise<ApiResponse<ListResp>> {
+  return apiRequest<ListResp>(`${api.infraAgentSessions.archived()}?limit=200`, { method: 'GET' });
+}
+
+export function restoreAgentSession(id: string): Promise<ApiResponse<ItemResp>> {
+  return apiRequest<ItemResp>(api.infraAgentSessions.restore(encodeURIComponent(id)), { method: 'POST', body: {} });
+}
+
 export async function createInfraAgentSession(input: {
   connectionId: string;
+  clientApp?: string;
   runtime?: string;
   model?: string;
   runtimeProfileId?: string;
@@ -766,10 +788,12 @@ export async function startInfraAgentSession(id: string): Promise<ApiResponse<It
   });
 }
 
-export async function sendInfraAgentMessage(id: string, content: string): Promise<ApiResponse<ItemResp>> {
+export type ProjectExecutor = 'codex' | 'claude';
+
+export async function sendInfraAgentMessage(id: string, content: string, executor?: ProjectExecutor): Promise<ApiResponse<ItemResp>> {
   return await apiRequest<ItemResp>(api.infraAgentSessions.messages(encodeURIComponent(id)), {
     method: 'POST',
-    body: { content },
+    body: executor ? { content, executor } : { content },
   });
 }
 
@@ -920,10 +944,11 @@ export async function streamInfraAgentEvents(
 export async function listInfraAgentMessages(
   id: string,
   limit = 200,
+  signal?: AbortSignal,
 ): Promise<ApiResponse<MessagesResp>> {
   return await apiRequest<MessagesResp>(
     `${api.infraAgentSessions.messageList(encodeURIComponent(id))}?limit=${limit}`,
-    { method: 'GET' },
+    { method: 'GET', signal, timeoutMs: signal ? 20000 : undefined },
   );
 }
 
@@ -1060,4 +1085,64 @@ export async function testInfraAgentRuntimeProfile(id: string): Promise<ApiRespo
     method: 'POST',
     body: {},
   });
+}
+
+export interface ProjectDraft {
+  verifyPreview?: boolean;
+  approvedPages?: { path: string; previewHtml: string }[] | null;
+  executors?: ProjectExecutor[];
+  executor?: ProjectExecutor | null;
+  model?: string | null;
+  executionId?: string | null;
+  executionStatus?: 'running' | 'completed' | 'failed' | null;
+  sdkVersion?: string | null;
+  container?: string | null;
+  volumeMounted?: boolean;
+  canRecycle?: boolean;
+  canSyncBase?: boolean;
+  recovering?: boolean;
+  branch: string;
+  base: string;
+  revision: string;
+  files: { path: string; diff: string; previewHtml?: string | null }[];
+  commit?: string | null;
+  previewUrl?: string | null;
+  warning?: string | null;
+}
+
+export interface ProjectRecovery {
+  pending?: boolean;
+  item?: { previous: string; current: string; revision: string } | null;
+}
+
+export function recycleProject(id: string, revision: string) {
+  const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
+  return apiRequest<ProjectRecovery>(url + '/recycle', { method: 'POST', body: { revision }, timeoutMs: 105000 });
+}
+
+/** 只核对已发起的回收，绝不在超时后重发部署请求。 */
+export function checkProjectRecovery(id: string, revision: string, signal?: AbortSignal) {
+  const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
+  return apiRequest<ProjectRecovery>(url + '/recycle/check', { method: 'POST', body: { revision }, timeoutMs: 25000, signal });
+}
+
+/** 核对原对话审批的提交。只读，不重试提交或部署。 */
+export function checkProjectPreview(id: string, commit: string, signal: AbortSignal) {
+  const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
+  return apiRequest<{ commit: string; previewUrl?: string | null; unavailable?: boolean; stage?: 'version' | 'entry' | 'assets' | null }>(
+    url + '/preview?commit=' + encodeURIComponent(commit), { method: 'GET', signal, timeoutMs: 17000 },
+  );
+}
+
+export function syncProjectDraftBase(id: string, revision: string) {
+  const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
+  return apiRequest<{ item: ProjectDraft | null }>(url + '/sync-base', {
+    method: 'POST', body: { revision }, timeoutMs: 105000,
+  });
+}
+
+export function reviewProjectDraft(id: string, revision?: string) {
+  const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
+  return apiRequest<{ item: ProjectDraft | null }>(revision ? url + '/approve' : url,
+    revision ? { method: 'POST', body: { revision } } : { method: 'GET' });
 }

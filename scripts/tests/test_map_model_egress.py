@@ -86,6 +86,24 @@ class MapModelEgressTests(unittest.TestCase):
                 future.write_text(source + '\nvar unapproved = new HttpClient();\n')
                 self.assertTrue(any('新增或变更' in failure for failure in GUARD.check(root, fixture_ledger)))
 
+    def test_openai_only_egress_is_bound_to_the_reviewed_calls(self):
+        ledger = json.loads((ROOT / 'scripts/fixtures/map-model-egress-audit.json').read_text())
+        gateway = 'prd-api/src/PrdAgent.Infrastructure/LlmGateway/'
+        for path, original, changed in [
+            (gateway + 'UpstreamProxyClientScope.cs', 'factory.CreateClient(OpenAIOnlyPolicy.ClientName)', 'factory.CreateClient("DifferentClient")'),
+            (gateway + 'OpenAIOnlyPolicy.cs', 'base.SendAsync(request, ct)', 'base.SendAsync(anotherRequest, ct)'),
+            ('llmgw/serving/Program.cs', 'new SocketsHttpHandler {', 'new HttpClientHandler {'),
+        ]:
+            with self.subTest(path=path):
+                source = (ROOT / path).read_text()
+                audit = ledger['files'][path]
+                self.assertEqual(audit['calls'], dict(GUARD.invocation_fingerprints(source)))
+                self.assertIn(original, source)
+                root, allowed = self.fixture(source.replace(original, changed, 1), granted={
+                    'prd-api/src/PrdAgent.Api/FutureBusiness.cs': audit,
+                })
+                self.assertTrue(any('新增或变更' in error for error in GUARD.check(root, allowed)))
+
     def fixture(self, source, *, granted=None, program=None, project=None, ci=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

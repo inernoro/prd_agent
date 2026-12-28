@@ -131,8 +131,11 @@ internal static class OpenDesignFailureMessage
         (["design_reference_visual_unavailable"],
             "这张参考网页缺少可量取的首屏",
             "请换一张参考网页后再生成"),
+        (["design_output_too_large"],
+            "网页交付包过大，未能保存成品",
+            "请按原要求重试，若仍然超限，可改用系统字体或压缩配图"),
         (["design_output_quality_rejected", "design_browser_quality_rejected", "design_output_invalid", "design_output_missing",
-          "design_output_too_large", "design_output_too_many_files"],
+          "design_output_too_many_files"],
             "生成出来的页面没有通过发布前的校验",
             "已保留最后一版预览；可按原要求重新发起，反复出现就缩小设计要求或减少引用的知识后再试"),
         (["browser_quality_unavailable"],
@@ -164,6 +167,9 @@ internal static class OpenDesignFailureMessage
     /// </summary>
     private static readonly (string[] Codes, string Reason, string NextStep)[] KnownCodeFilmRemoteCodes =
     [
+        (["design_output_too_large"],
+            "影片交付包过大，未能保存成片",
+            "请重试，若仍然超限，可降低素材分辨率后重新生成"),
         (["design_output_invalid"],
             "有一幕的动画代码没有通过打包检查，自动重写后仍未通过",
             "点「重新排队，从这里继续」，没通过的那一幕会重新生成，已完成的画面和配音保留"),

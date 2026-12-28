@@ -894,8 +894,14 @@ export const api = {
     visibleTools: (keyId: string) => `/api/mcp-console/keys/${keyId}/visible-tools`,
   },
 
+  projectLessons: {
+    list: () => '/api/project-lessons',
+    progress: (id: string) => '/api/project-lessons/' + encodeURIComponent(id) + '/progress',
+  },
+
   // ============ Infra Connections 基础设施连接（剪贴板配对密钥与 CDS 等部署平台建立信任） ============
   infraConnections: {
+    projects: () => '/api/infra-connections/projects',
     list: () => '/api/infra-connections',
     paste: () => '/api/infra-connections/paste',
     cdsAuthorizeStart: () => '/api/infra-connections/cds/authorize/start',
@@ -922,6 +928,7 @@ export const api = {
     list: () => '/api/infra-agent-sessions',
     create: () => '/api/infra-agent-sessions',
     byId: (id: string) => `/api/infra-agent-sessions/${id}`,
+    projectDraft: (id: string) => `/api/infra-agent-sessions/${id}/project-draft`,
     start: (id: string) => `/api/infra-agent-sessions/${id}/start`,
     messages: (id: string) => `/api/infra-agent-sessions/${id}/messages`,
     messageList: (id: string) => `/api/infra-agent-sessions/${id}/messages`,
@@ -929,6 +936,9 @@ export const api = {
     stream: (id: string) => `/api/infra-agent-sessions/${id}/stream`,
     stop: (id: string) => `/api/infra-agent-sessions/${id}/stop`,
     archive: (id: string) => `/api/infra-agent-sessions/${id}/archive`,
+    archived: () => '/api/infra-agent-sessions/archived',
+    projectSource: () => '/api/infra-agent-sessions/project-source',
+    restore: (id: string) => `/api/infra-agent-sessions/${id}/restore`,
     collectArtifacts: (id: string) => `/api/infra-agent-sessions/${id}/collect-artifacts`,
     traceBundle: (id: string) => `/api/infra-agent-sessions/${id}/trace-bundle`,
     runReadonlyChecks: (id: string) => `/api/infra-agent-sessions/${id}/run-readonly-checks`,

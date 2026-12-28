@@ -18,6 +18,18 @@ public class InfraAgentSession
 
     public string? CdsSessionId { get; set; }
 
+    public DateTime? ProjectReviewUntil { get; set; }
+    public string? ProjectRevision { get; set; }
+    public string? ProjectCommit { get; set; }
+    public string? ProjectPreviewPath { get; set; }
+    // 只保存当前已审批提交中可预览的网页。工作区清空后不从可变的预览地址取稿。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ProjectApprovedPage[]? ProjectApprovedPages { get; set; }
+    public InfraProjectRecovery? ProjectRecovery { get; set; }
+
+    // 仅旧版专用池重建后的第一条消息需要携带上下文。不会把历史内容存到会话元数据。
+    public bool NeedsResumeContext { get; set; }
+
     public string? CdsWorkerId { get; set; }
 
     public string? CdsContainerName { get; set; }
@@ -57,6 +69,9 @@ public class InfraAgentSession
 
     /// <summary>当前已被 MAP 接纳但尚未投影终态的用户消息 ID；用于把 CDS 事件绑定到唯一一轮。</summary>
     public string? ActiveMessageId { get; set; }
+
+    /// <summary>最近一次领取消息的时间。仅在该轮仍活跃时用于计时，首次启动时间保持不变。</summary>
+    public DateTime? LastTurnStartedAt { get; set; }
 
     /// <summary>MAP 事件序号的数据库原子计数器；所有事件写入必须先从这里预留序号。</summary>
     public long EventSeq { get; set; }
@@ -140,6 +155,19 @@ public class InfraAgentSession
     public DateTime? StartedAt { get; set; }
 
     public DateTime? StoppedAt { get; set; }
+}
+
+/// <summary>回收前先写入核验依据。Current 为空时只复核原请求，绝不重复部署。</summary>
+public sealed class InfraProjectRecovery
+{
+    // 仅持有专用池这次回收的部署编号，不保存回包、密钥或地址。
+    public string? DeploymentRunId { get; set; }
+    public string Previous { get; set; } = string.Empty;
+    public string Worker { get; set; } = string.Empty;
+    public string Revision { get; set; } = string.Empty;
+    // 仅用于在 CDS 重连后核对回收前的快照，不能替代当前会话的审批。
+    public string? RevisionSessionId { get; set; }
+    public string? Current { get; set; }
 }
 
 public static class InfraAgentRuntimes
@@ -257,3 +285,5 @@ public static class InfraAgentToolPolicies
         _ => false
     };
 }
+
+public sealed record ProjectApprovedPage(string Path, string PreviewHtml);

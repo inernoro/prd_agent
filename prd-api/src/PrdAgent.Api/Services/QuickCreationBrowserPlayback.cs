@@ -324,7 +324,7 @@ internal static class QuickCreationBrowserPlayback
         #film-cover{position:absolute;inset:0;pointer-events:none}
         [hidden]{display:none!important}
         figcaption{position:absolute;bottom:12%;left:8%;right:8%;text-align:center;white-space:pre-line;pointer-events:none}
-        figure:has(.controls:not([hidden])) figcaption{bottom:max(12%,4.5rem)}
+        figure:not(.controls-below):has(.controls:not([hidden])) figcaption{bottom:max(12%,4.5rem)}
         figcaption span{background:#171819e6;padding:.3em .65em;border-radius:.4em}
         button{background:transparent;border:0;color:inherit;cursor:pointer;border-radius:6px}
         button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:1px}
@@ -332,7 +332,7 @@ internal static class QuickCreationBrowserPlayback
         #play-film svg{width:24px;height:24px}
         #cover-duration{position:absolute;right:1rem;bottom:1rem;padding:.3rem .6rem;border-radius:6px;background:#131416eb}
         .controls{position:absolute;inset:auto 0 0;padding:.5rem .85rem .25rem;background:linear-gradient(transparent,#131416ed);transition:opacity .16s}
-        .playing:not(:hover):not(:has(:focus-visible)) .controls{opacity:0;pointer-events:none}
+        .playing:not(.controls-below):not(:hover):not(:has(:focus-visible)) .controls{opacity:0;pointer-events:none}
         @media(hover:none){.playing .controls{opacity:1!important;pointer-events:auto!important}}
         .controls input{display:block;width:100%;margin:.25rem 0;accent-color:#fff}
         .control-row{display:flex;align-items:center;gap:.45rem;min-height:44px}
@@ -341,6 +341,27 @@ internal static class QuickCreationBrowserPlayback
         .control-row button:disabled{opacity:.4;cursor:default}
         .control-row button:hover,.control-row button[aria-pressed="true"]{background:#ffffff24}
         #elapsed{margin-right:auto;font-variant-numeric:tabular-nums}
+        /* 仅为分配了独立控制区的项目播放器留位。封面、画布和字幕固定在同一格，全屏仍在 figure 内。 */
+        main:has(figure.controls-below){background:transparent}
+        figure.controls-below{
+          width:100%;height:100%;aspect-ratio:auto;display:grid;
+          grid-template: minmax(0,1fr) 84px / minmax(0,1fr);
+        }
+        .controls-below :is(canvas,#film-cover,figcaption,#play-film,#cover-duration){grid-area:1/1/2/2}
+        .controls-below canvas{min-width:0;min-height:0}
+        figure.controls-below figcaption{bottom:8%;line-height:1.5;font-size:clamp(12px,3.5vw,16px)}
+        .controls-below .controls{
+          grid-area:2/1;position:relative;inset:auto;padding:0 8px 4px;
+          background:Canvas;color:CanvasText;
+        }
+        .controls-below .controls input{height:36px;margin:0}
+        .controls-below .control-row button{min-width:44px}
+        @media(max-width:440px){
+          .controls-below .controls input{width:calc(100% - 96px)}
+          .controls-below #elapsed{position:absolute;top:0;right:8px;line-height:36px;font-size:12px}
+          .controls-below .control-row{gap:0}
+          .controls-below .control-row button{flex:1;min-width:0;padding:0;font-size:13px;white-space:nowrap}
+        }
         #status{margin:0}
         #status:not(:empty){padding:0 .6rem .55rem}
         </style></head>
@@ -375,6 +396,7 @@ internal static class QuickCreationBrowserPlayback
         const play=document.querySelector('#play-film');
         const picture=document.querySelector('figure');
         picture.classList.toggle('portrait',film.height>film.width);
+        if(!captureOnly && window.name==='map-film-controls-below')picture.classList.add('controls-below');
         const cover=document.querySelector('#film-cover');
         const coverDuration=document.querySelector('#cover-duration');
         const controls=document.querySelector('.controls');

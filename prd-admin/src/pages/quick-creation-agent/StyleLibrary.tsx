@@ -7,7 +7,8 @@
  */
 import { useMemo, useState, type ReactNode } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { Check, ChevronDown, PanelRight, Search, X } from 'lucide-react';
+import { SearchField } from '@/components/design/ListPage';
+import { Check, ChevronDown, PanelRight } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { cn } from '@/lib/cn';
 import { StyleFrame } from './TemplateFrames';
@@ -32,19 +33,8 @@ export function useStyleFilter(templates: QcTemplate[], categories: QcTemplateCa
 }
 
 function SearchBox({ value, onChange, id }: { value: string; onChange: (v: string) => void; id: string }) {
-  return (
-    <div className="relative min-w-0 flex-1">
-      <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-token-muted" aria-hidden />
-      <label htmlFor={id} className="sr-only">搜索风格</label>
-      <input id={id} value={value} onChange={e => onChange(e.target.value)} placeholder="搜风格名或类别，如：水墨、蓝图、像素"
-        className="h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] pl-8 pr-8 text-[13px] text-token-primary outline-none placeholder:text-token-muted focus:border-[color:var(--accent-primary)] max-md:h-11" />
-      {value && (
-        <button type="button" aria-label="清空搜索" onClick={() => onChange('')} className="absolute right-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-token-muted hover-bg-soft max-md:h-11 max-md:w-11">
-          <X size={13} />
-        </button>
-      )}
-    </div>
-  );
+  return <SearchField dataTourId={id} value={value} onChange={onChange} ariaLabel="搜索风格"
+    placeholder="搜索风格名或类别" className="min-w-0 flex-1 sm:w-full" />;
 }
 
 /** 类别：一行横向滚动，「全部」在最前，每类带数量 */
@@ -123,9 +113,9 @@ export function StylePickerChip({ templates, categories, selected, onSelect, onB
     }}>
       <Popover.Trigger asChild>
         <button type="button" data-qc="style-chip" data-template={selected?.id ?? ''} aria-label={`${outputLabel ? outputLabel + ' · ' : ''}风格：${selected?.name ?? '未选'}，点此更换`}
-          className="inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg pl-1 pr-1.5 text-[12px] text-token-primary hover-bg-soft max-md:h-11 max-md:w-11 max-md:justify-center max-md:px-0">
-          {selected && <span className="w-7 shrink-0 overflow-hidden rounded"><StyleFrame template={{ ...selected, frame: undefined }} /></span>}
-          <span className="min-w-0 truncate max-md:sr-only">{outputLabel && `${outputLabel} · `}{selected?.name ?? '选风格'}</span>
+          className="inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg pl-1 pr-1.5 text-[12px] text-token-primary hover-bg-soft max-md:h-11 max-md:justify-center max-md:px-1">
+          {selected && <span className="qc-style-thumb w-7 shrink-0 overflow-hidden rounded"><StyleFrame template={{ ...selected, frame: undefined }} /></span>}
+          <span className="min-w-0 truncate">{outputLabel && `${outputLabel} · `}{selected?.name ?? '选风格'}</span>
           <ChevronDown size={13} className="shrink-0 text-token-muted max-md:hidden" aria-hidden />
         </button>
       </Popover.Trigger>
@@ -172,7 +162,7 @@ export function StyleLibrary({ templates, categories, source, selected, onSelect
   return (
     <div className="h-full overflow-y-auto" style={{ overscrollBehavior: 'contain' }} data-qc="template-preview">
       <section className="grid gap-4 p-2.5 sm:p-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:p-5" aria-label="当前风格">
-        <div key={selected.id} className="qc-rise self-start overflow-hidden rounded-lg border border-token-subtle shadow-[var(--shadow-card-sm)]">
+        <div key={selected.id} className="qc-rise site-thumb self-start">
           <StyleFrame template={{ ...selected, frame: undefined }} />
         </div>
         <div className="flex min-w-0 flex-col">
@@ -195,7 +185,7 @@ export function StyleLibrary({ templates, categories, source, selected, onSelect
           {source && <div className="mt-auto pt-3 text-[11px] leading-4 text-token-muted">风格分类与样片：{source.name} · {source.posterLicense}</div>}
         </div>
       </section>
-      <div className="sticky top-0 z-10 border-y border-token-subtle bg-[var(--bg-card)] px-2.5 pb-1.5 pt-2.5 sm:px-4 lg:px-5">
+      <div className="sticky top-0 z-10 border-y border-token-subtle bg-[var(--dialog-surface)] px-2.5 pb-1.5 pt-2.5 sm:px-4 lg:px-5">
         <div className="flex items-center gap-2">
           <SearchBox id="qc-style-search" value={f.query} onChange={f.setQuery} />
           <span className="shrink-0 text-[12px] tabular-nums text-token-muted">{f.list.length} 种</span>
@@ -207,8 +197,8 @@ export function StyleLibrary({ templates, categories, source, selected, onSelect
           const on = t.id === selected.id;
           return (
             <button key={t.id} type="button" role="radio" aria-checked={on} onClick={() => onSelect(t.id)} data-template={t.id}
-              className={cn('group flex flex-col overflow-hidden rounded-lg border bg-[var(--bg-input)] text-left transition-[border-color,box-shadow]',
-                on ? 'border-[color:var(--accent-primary)] shadow-[0_0_0_1px_var(--accent-primary)]' : 'border-token-subtle hover:border-[var(--border-default)]')}>
+              className={cn('group flex flex-col overflow-hidden rounded-lg bg-[var(--bg-input)] text-left transition-colors',
+                on ? 'outline outline-2 -outline-offset-2 outline-[var(--accent-primary)]' : 'hover-bg-soft')}>
               <span className="relative block"><StyleFrame template={{ ...t, frame: undefined }} />
                 {on && <span className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[color:var(--accent-primary)] text-[color:var(--accent-on-primary)]"><Check size={12} strokeWidth={3} aria-hidden /></span>}
               </span>

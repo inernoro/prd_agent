@@ -22,9 +22,10 @@
         "dependency:AddScoped:87deb1e0730f71b4eabeb930": 1,
         "dependency:GetRequiredService:664d0f011014dc1ca726026f": 1,
         "dependency:GetRequiredService:90d2dee49fdf73bb2e4c8f6d": 1,
-        "new:LiveAsrSessionOrchestrator:7ab11f147c8be7e77fefffee": 1
+        "new:LiveAsrSessionOrchestrator:7ab11f147c8be7e77fefffee": 1,
+        "new:SocketsHttpHandler:999c359e710e3aa37d714929": 1
       },
-      "purpose": "既有 serving 宿主底层网关/ASR DI 装配，首发发送权限 IGatewayInvocationAuthority 强制注入编排器并沿可信 scope/context 校验；注册、解析与构造逐调用指纹锁定，新后台业务不能借宿主新增直连"
+      "purpose": "既有 serving 宿主底层网关/ASR DI 装配，首发发送权限 IGatewayInvocationAuthority 强制注入编排器并沿可信 scope/context 校验；注册、解析与构造逐调用指纹锁定，新后台业务不能借宿主新增直连。仅为 OpenAI 专用客户端装配关闭重定向、代理和 Cookie 的处理器，并经过 OpenAIOnlyPolicy 核对最终地址。"
     },
     "llmgw/serving/TaskBudgetGateway.cs": {
       "calls": {
@@ -570,9 +571,10 @@
         "call:GetAsync:872dddf6b8143162e729b678": 1,
         "call:GetAsync:9b1fb1ce4cd69429d6307cfb": 1,
         "call:GetAsync:a414a9c98e81befcacdcfb8a": 1,
-        "call:GetAsync:bfe9b8712b32e6dcd3e5f57f": 1
+        "call:GetAsync:bfe9b8712b32e6dcd3e5f57f": 1,
+        "call:SendAsync:fecc179b8ffa7d65b79da67f": 1
       },
-      "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝"
+      "purpose": "GitHub 用户授权与仓库读取。快速创作仅用 GitHubApi 读取指定版本的仓库文档，固定 api.github.com 的 Contents GET，禁止重定向，限制响应大小并脱敏审计。模型调用仍须经过统一网关。"
     },
     "prd-api/src/PrdAgent.Infrastructure/LLM/ClaudeClient.cs": {
       "calls": {
@@ -657,13 +659,20 @@
       },
       "purpose": "网关 serving 复用的统一发送源及既有 GatewayLLMClient 构造；代理客户端构造收敛至内部 UpstreamProxyClientScope，移除已迁出的旧工厂许可，发送前仍由授权叶子校验，新增运输逐调用审计。"
     },
+    "prd-api/src/PrdAgent.Infrastructure/LlmGateway/OpenAIOnlyPolicy.cs": {
+      "calls": {
+        "call:SendAsync:777ee246723036b42848cc4b": 1
+      },
+      "purpose": "统一网关的 OpenAI 专线校验处理器。只允许指定的官方 HTTPS POST 端点通过同一客户端向下发送一次，拒绝其他目标和 Host 覆盖。"
+    },
     "prd-api/src/PrdAgent.Infrastructure/LlmGateway/UpstreamProxyClientScope.cs": {
       "calls": {
         "call:CreateClient:007bf574b64ef30dbfccf6fc": 1,
+        "call:CreateClient:3b6d373b05d2410947cd33a7": 1,
         "call:CreateClient:c3dbeb32338105b6c2256b11": 1,
         "new:HttpClient:67d03578c837dfa85f7fae84": 1
       },
-      "purpose": "统一网关发送阶段的内部客户端作用域；只消费解析阶段已确定的代理快照，重试仍由原网关准入、发送授权及审计链路控制。MAP 不注册进程内发送器，不能从业务服务借此新建客户端；只登记当前构造与工厂调用，不放行后续新增调用。"
+      "purpose": "统一网关发送阶段的内部客户端作用域；只消费解析阶段已确定的代理快照，重试仍由原网关准入、发送授权及审计链路控制。MAP 不注册进程内发送器，不能从业务服务借此新建客户端；只登记当前构造与工厂调用，不放行后续新增调用。专线先校验解析结果，再选择已注册的 OpenAIOnlyPolicy.ClientName，不能转入代理或其他客户端。"
     },
     "prd-api/src/PrdAgent.Infrastructure/ModelPool/HttpPoolDispatcher.cs": {
       "calls": {
@@ -799,6 +808,27 @@
         "call:CreateClient:e92cb0318e8d700a44aeae4a": 1
       },
       "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝"
+    },
+    "prd-api/src/PrdAgent.Infrastructure/Services/InfraAgentSessions/InfraAgentSessionService.ApplicationPreview.cs": {
+      "calls": {
+        "call:SendAsync:a3851ba27f5f964ceb55f063": 1,
+        "new:HttpClient:d02297b03224b7ca78ab05a9": 1
+      },
+      "purpose": "仅供项目所有者核对已审批的多文件应用。对该项目配置的 HTTPS 预览站以无凭据 GET 读取运行版本、已提交入口和同源构建资源前缀。禁用重定向及 Cookie，限制读取量和总时长，审计响应摘要及判定。无模型请求或计费。"
+    },
+    "prd-api/src/PrdAgent.Infrastructure/Services/InfraAgentSessions/InfraAgentSessionService.Preview.cs": {
+      "calls": {
+        "call:SendAsync:a3851ba27f5f964ceb55f063": 1,
+        "new:HttpClient:6d718488ac2d0d2ef0d901de": 1
+      },
+      "purpose": "仅对项目所有者已审批的单个静态网页做无凭据 GET 核对。站点取自原项目 HTTPS 配置，路径来自提交快照，禁止重定向，限制响应读取并审计摘要。无模型请求或计费。"
+    },
+    "prd-api/src/PrdAgent.Infrastructure/Services/InfraAgentSessions/InfraAgentSessionService.Project.cs": {
+      "calls": {
+        "new:ProcessStartInfo:7f32383d46e787f70c9395ff": 1,
+        "static:Process.Start:5837e3d79eaf72047c9cdc4b": 1
+      },
+      "purpose": "仅限旧连接显式开启 UseGitHubCli 时，审批后通过固定的 gh api graphql 向 github.com 提交已审阅的文件。参数固定且禁用 Shell。项目专用连接无法使用该分支，模型调用仍由统一网关授权。"
     },
     "prd-api/src/PrdAgent.Infrastructure/Services/InfraAgentSessions/InfraAgentSessionService.cs": {
       "calls": {

@@ -129,6 +129,7 @@ describe('browser observation availability boundary', () => {
       expect(body.message).toContain(long ? 'Read all initial user entries in brief/user-web-notes.ndjson' : text);
       if (long) expect(body.message).not.toContain(text);
       expect(body.systemPrompt).not.toContain(text);
+      expect(body.systemPrompt).toContain('system font stacks');
     }
     expect(map!.commits[0].files.some((f: { path: string }) => f.path.includes('user-web-notes'))).toBe(false);
   });

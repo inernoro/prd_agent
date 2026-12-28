@@ -271,8 +271,11 @@ public sealed class GitHubConnectController : ControllerBase
         [FromQuery] string repo,
         [FromQuery] string? path,
         [FromQuery] string? branch,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        [FromQuery] bool documentsOnly = false)
     {
+        if (documentsOnly && !Services.QuickCreationGitHub.ValidLocation(owner, repo, branch, path ?? ""))
+            return BadRequest(ApiResponse<object>.Fail("GITHUB_DOCUMENT_PATH", "请重新选择仓库、分支和文件夹。"));
         if (!PrUrlParser.IsSafeOwnerRepo(owner, repo))
         {
             return BadRequest(ApiResponse<object>.Fail(GitHubErrorCodes.PR_URL_INVALID, "owner/repo 含非法字符"));
@@ -282,7 +285,7 @@ public sealed class GitHubConnectController : ControllerBase
         {
             var userId = this.GetRequiredUserId();
             var token = await _connections.ResolveTokenAsync(userId, ct);
-            var items = await _connections.ListDirectoryAsync(token, owner, repo, path, branch, ct);
+            var items = await _connections.ListDirectoryAsync(token, owner, repo, path, branch, ct, documentsOnly);
             await _connections.TouchLastUsedAsync(userId, ct);
             return Ok(ApiResponse<object>.Ok(new
             {

@@ -9,6 +9,9 @@ public class InfraAgentMessage : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     [System.Text.Json.Serialization.JsonIgnore]
     public string? TaskPermitId { get; set; }
 
+    // 仅服务端入队后使用。历史消息默认为普通 CDS 传输。
+    public string? ProjectExecutor { get; set; }
+
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
 
     public string SessionId { get; set; } = string.Empty;

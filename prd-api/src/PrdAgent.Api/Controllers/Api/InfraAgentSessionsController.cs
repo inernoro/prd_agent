@@ -3,9 +3,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using System.Diagnostics;
+using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
+using PrdAgent.Core.Security;
 
 namespace PrdAgent.Api.Controllers.Api;
 
@@ -1118,6 +1120,42 @@ public class InfraAgentSessionsController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { items }));
     }
 
+    [HttpGet("project-source")]
+    public async Task<IActionResult> ProjectSource([FromQuery] string connectionId, CancellationToken ct)
+    {
+        try
+        {
+            var providers = await _service.ListRuntimeProvidersAsync(this.GetRequiredUserId(), connectionId, ct);
+            var sdk = providers.FirstOrDefault(p => p.Id == InfraAgentRuntimes.ClaudeSdk
+                && p.WorkloadKinds.Contains(InfraAgentWorkloadKinds.RepositoryChange));
+            return Ok(ApiResponse<object>.Ok(new { gitRepository = sdk?.GitRepository,
+                gitRef = sdk?.GitRef, available = sdk?.Selectable == true }));
+        }
+        catch (InfraAgentSessionException ex)
+        {
+            return StatusCode(ex.HttpStatus, ApiResponse<object>.Fail(ex.ErrorCode,
+                ex.ErrorCode == InfraAgentSessionErrorCodes.CdsProjectNotFound
+                    ? "CDS 找不到这条连接绑定的项目。请管理员核对原项目和运行池绑定后重试。"
+                    : "暂时无法读取项目，请检查 CDS 授权后重试。"));
+        }
+    }
+
+    [HttpGet("archived")]
+    public async Task<IActionResult> Archived([FromQuery] int limit, CancellationToken ct)
+    {
+        var items = await _service.ListArchivedAsync(this.GetRequiredUserId(), limit, ct);
+        return Ok(ApiResponse<object>.Ok(new { items }));
+    }
+
+    [HttpPost("{id}/restore")]
+    public async Task<IActionResult> Restore(string id, CancellationToken ct)
+    {
+        var item = await _service.RestoreAsync(this.GetRequiredUserId(), id, ct);
+        if (item == null) return NotFound(ApiResponse<object>.Fail(
+            InfraAgentSessionErrorCodes.SessionNotFound, "找不到这条对话，请刷新归档列表后重试。"));
+        return Ok(ApiResponse<object>.Ok(new { item }));
+    }
+
     [HttpGet("sla-dashboard")]
     public async Task<IActionResult> SlaDashboard([FromQuery] int days = 7, CancellationToken ct = default)
     {
@@ -1177,6 +1215,113 @@ public class InfraAgentSessionsController : ControllerBase
         }
 
         return Ok(ApiResponse<object>.Ok(new { item }));
+    }
+
+    [HttpGet("{id}/project-draft")]
+    public Task<IActionResult> GetProjectDraft(string id, CancellationToken ct) => ReviewProject(id, null, ct);
+
+    [HttpPost("{id}/project-draft/sync-base")]
+    public async Task<IActionResult> SyncProjectBase(string id, [FromBody] ProjectBaseSync request, CancellationToken ct)
+    {
+        try
+        {
+            var item = await _service.SyncProjectBaseAsync(this.GetRequiredUserId(), id, request, ct);
+            return Ok(ApiResponse<object>.Ok(new { item }));
+        }
+        catch (InfraAgentSessionException ex)
+        {
+            return StatusCode(ex.HttpStatus, ApiResponse<object>.Fail(ex.ErrorCode, ex.Message));
+        }
+    }
+
+    public sealed class ProjectPoolPermission
+    {
+        public required string DeploymentKey { get; init; }
+    }
+
+    [HttpPut("project-pool-access/{id}")]
+    [RequestSizeLimit(2048)]
+    public Task<IActionResult> GrantPoolAccess(string id, [FromBody] ProjectPoolPermission request,
+        [FromServices] IAdminPermissionService permissions, CancellationToken ct)
+        => ChangePoolAccess(id, request.DeploymentKey ?? "", permissions, ct);
+
+    [HttpDelete("project-pool-access/{id}")]
+    public Task<IActionResult> RemovePoolAccess(string id, [FromServices] IAdminPermissionService permissions, CancellationToken ct)
+        => ChangePoolAccess(id, null, permissions, ct);
+
+    private async Task<IActionResult> ChangePoolAccess(string id, string? key, IAdminPermissionService permissions, CancellationToken ct)
+    {
+        if (!FederatedConsoleSessionPolicy.IsIndependentBrowserSession(User)) return Forbid();
+        var userId = this.GetRequiredUserId();
+        var grants = await permissions.GetEffectivePermissionsAsync(userId, User.HasClaim("isRoot", "1"), ct);
+        if (!grants.Contains(AdminPermissionCatalog.Super)) return Forbid();
+        try
+        {
+            await _service.SetProjectPoolAccessAsync(userId, id, key, ct);
+            return Ok(ApiResponse<object>.Ok(new { enabled = key != null }));
+        }
+        catch (InfraAgentSessionException ex)
+        {
+            return StatusCode(ex.HttpStatus, ApiResponse<object>.Fail(ex.ErrorCode, ex.Message));
+        }
+    }
+
+    [HttpPost("{id}/project-draft/recycle")]
+    public Task<IActionResult> RecycleProject(string id, [FromBody] ProjectApproval request, CancellationToken ct)
+        => RecoverDraft(id, request, ct, checkOnly: false);
+
+    // 单独的核对路由，旧版本即使收到轮询也不会误触发部署。
+    [HttpPost("{id}/project-draft/recycle/check")]
+    public Task<IActionResult> CheckProjectRecovery(string id, [FromBody] ProjectApproval request, CancellationToken ct)
+        => RecoverDraft(id, request, ct, checkOnly: true);
+
+    private async Task<IActionResult> RecoverDraft(string id, ProjectApproval request, CancellationToken ct, bool checkOnly)
+    {
+        try
+        {
+            var item = await _service.RecycleProjectAsync(this.GetRequiredUserId(), id, request, ct, checkOnly);
+            return Ok(ApiResponse<object>.Ok(new { item }));
+        }
+        catch (InfraAgentSessionException ex) when (ex.ErrorCode == "project_recycle_pending")
+        {
+            return Accepted(ApiResponse<object>.Ok(new { pending = true }));
+        }
+        catch (InfraAgentSessionException ex)
+        {
+            return StatusCode(ex.HttpStatus, ApiResponse<object>.Fail(ex.ErrorCode, ex.Message));
+        }
+    }
+
+    [HttpGet("{id}/project-draft/preview")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> CheckProjectPreview(string id, [FromQuery] string commit, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _service.CheckProjectPreviewAsync(this.GetRequiredUserId(), id, commit, ct);
+            return Ok(ApiResponse<ProjectPreviewStatus>.Ok(result));
+        }
+        catch (InfraAgentSessionException ex)
+        {
+            return StatusCode(ex.HttpStatus, ApiResponse<object>.Fail(ex.ErrorCode, ex.Message));
+        }
+    }
+
+    [HttpPost("{id}/project-draft/approve")]
+    public Task<IActionResult> ApproveProjectDraft(string id, [FromBody] ProjectApproval approval, CancellationToken ct)
+        => ReviewProject(id, approval, ct);
+
+    private async Task<IActionResult> ReviewProject(string id, ProjectApproval? approval, CancellationToken ct)
+    {
+        try
+        {
+            var item = await _service.ProjectDraftAsync(this.GetRequiredUserId(), id, approval, ct);
+            return Ok(ApiResponse<object>.Ok(new { item }));
+        }
+        catch (InfraAgentSessionException ex)
+        {
+            return StatusCode(ex.HttpStatus, ApiResponse<object>.Fail(ex.ErrorCode, ex.Message));
+        }
     }
 
     [HttpPost("{id}/start")]

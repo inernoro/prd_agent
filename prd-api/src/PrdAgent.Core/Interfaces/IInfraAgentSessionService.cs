@@ -3,9 +3,32 @@ using System.Text.Json.Serialization;
 
 namespace PrdAgent.Core.Interfaces;
 
+public sealed record ProjectFileChange(string Path, string Diff, string? PreviewHtml = null);
+public sealed record ProjectApproval(string Revision);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ProjectBaseSync([property: JsonRequired] string Revision);
+public sealed record ProjectRecycleResult(string Previous, string Current, string Revision);
+public sealed record ProjectPreviewStatus(string Commit, string? PreviewUrl, bool Unavailable = false, string? Stage = null);
+public sealed record ProjectDraftView(string Branch, string Base, string Revision, ProjectFileChange[] Files,
+    string? Commit, string? PreviewUrl, string? Warning,
+    string[]? Executors = null, string? Executor = null, string? Model = null, string? ExecutionId = null,
+    string? ExecutionStatus = null, string? SdkVersion = null, string? Container = null,
+    bool VolumeMounted = false, bool CanRecycle = false, bool Recovering = false, bool CanSyncBase = false,
+    ProjectApprovedPage[]? ApprovedPages = null, bool VerifyPreview = false);
+
 public interface IInfraAgentSessionService
 {
+    Task SetProjectPoolAccessAsync(string userId, string id, string? key, CancellationToken ct);
+    Task<ProjectDraftView> SyncProjectBaseAsync(string userId, string id, ProjectBaseSync request, CancellationToken ct);
+    Task<ProjectRecycleResult?> RecycleProjectAsync(string userId, string id, ProjectApproval request, CancellationToken ct, bool checkOnly = false);
+    Task<ProjectPreviewStatus> CheckProjectPreviewAsync(string userId, string id, string commit, CancellationToken ct);
+    Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct);
+
     Task<List<InfraAgentSessionView>> ListAsync(string userId, int limit, CancellationToken ct);
+
+    Task<List<InfraAgentSessionView>> ListArchivedAsync(string userId, int limit, CancellationToken ct);
+
+    Task<InfraAgentSessionView?> RestoreAsync(string userId, string id, CancellationToken ct);
 
     Task<List<InfraAgentRuntimeProviderView>> ListRuntimeProvidersAsync(
         string userId,
@@ -167,7 +190,8 @@ public sealed record InfraAgentWorkspaceTransferRequest(
 );
 
 public record SendInfraAgentMessageRequest(
-    string Content
+    string Content,
+    string? Executor = null
 );
 
 public record ManualTakeoverRequest(
@@ -239,7 +263,9 @@ public record InfraAgentSessionView(
     string? RuntimeProfileId = null,
     string? ModelBaseUrl = null,
     string WorkloadKind = "general",
-    string IsolationMode = "shared-runtime"
+    string IsolationMode = "shared-runtime",
+    string? ClientApp = null,
+    DateTime? ActiveTurnStartedAt = null
 );
 
 public record InfraAgentRuntimeProviderView(
@@ -259,7 +285,9 @@ public record InfraAgentRuntimeProviderView(
     string IsolationOwnedBy,
     bool ResourcePolicyEnforcedPerSession,
     string? Reason,
-    bool VerificationPending = false
+    bool VerificationPending = false,
+    string? GitRepository = null,
+    string? GitRef = null
 );
 
 public record InfraAgentEventView(
@@ -527,6 +555,7 @@ public static class InfraAgentSessionErrorCodes
 {
     public const string ConnectionIdRequired = "connection_id_required";
     public const string ConnectionNotFound = "connection_not_found";
+    public const string CdsProjectNotFound = "cds_project_not_found";
     public const string ConnectionNotActive = "connection_not_active";
     public const string SessionNotFound = "session_not_found";
     public const string TokenUnavailable = "token_unavailable";

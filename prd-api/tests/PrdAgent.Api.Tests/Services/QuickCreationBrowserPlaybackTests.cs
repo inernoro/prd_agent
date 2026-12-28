@@ -49,6 +49,26 @@ public sealed class QuickCreationBrowserPlaybackTests
         Assert.Equal(-1, player.Evaluate("pausedScene").AsNumber());
     }
 
+    [Theory]
+    [InlineData("map-film-controls-below", false, true)]
+    [InlineData("map-film-controls-below", true, false)]
+    [InlineData("", false, false)]
+    [InlineData("other", false, false)]
+    public void Player_ControlsUseSeparateSpaceOnlyForOptedInPlayback(string name, bool capture, bool separate)
+    {
+        var html = QuickCreationBrowserPlayback.RenderSandbox(Encoding.UTF8.GetBytes("{}"), captureOnly: capture);
+        var setup = html[html.IndexOf("picture.classList.toggle('portrait'", StringComparison.Ordinal)
+            ..html.IndexOf("const cover=document", StringComparison.Ordinal)];
+        using var player = new Engine();
+        player.SetValue("captureOnly", capture);
+        player.SetValue("frameName", name);
+        player.Execute("""
+            const film={width:1280,height:720},window={name:frameName},applied=[];
+            const picture={classList:{toggle(){},add(cls){applied.push(cls)}}};
+            """ + setup);
+        Assert.Equal(separate, player.Evaluate("applied.includes('controls-below')").AsBoolean());
+    }
+
     [Fact]
     public void HostedFilm_EmbedsTheExistingPlaybackInAnOpaqueSandbox()
     {

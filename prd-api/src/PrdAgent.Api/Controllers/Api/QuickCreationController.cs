@@ -256,7 +256,24 @@ public sealed partial class DesignArtifactsController
                 char.IsControl(c) || "<>:\"/\\|?*".Contains(c) ? ' ' : c)).Trim(' ', '.');
             name = (string.IsNullOrWhiteSpace(safeName) ? PastedManuscriptTitle : safeName) + ".md";
         }
-        return await SaveQuickCreationAttachmentAsync(name, "text/markdown", "doc", content, null, Encoding.UTF8.GetBytes(content), storage, ct);
+        QuickCreationProject? project = null;
+        if (request.Project is { } page)
+        {
+            if (!Guid.TryParseExact(page.SessionId, "N", out _)) return QuickCreationError("请重新打开项目页面后再取稿。");
+            try
+            {
+                var sessions = HttpContext.RequestServices.GetRequiredService<IInfraAgentSessionService>();
+                var draft = await sessions.ProjectDraftAsync(this.GetRequiredUserId(), page.SessionId, null, ct);
+                project = ResolveQuickProject(page, draft);
+            }
+            catch (InfraAgentSessionException)
+            {
+                return QuickCreationError("暂时无法核对项目版本。请保留视频稿，等工作区就绪后重试。");
+            }
+            if (project == null) return QuickCreationError("未能匹配当前项目页面。请刷新项目后重新取稿。");
+        }
+        return await SaveQuickCreationAttachmentAsync(name, "text/markdown", "doc", content, null,
+            Encoding.UTF8.GetBytes(content), storage, ct, project);
     }
 
     [HttpPost("/api/quick-creation/attachments/knowledge")]
@@ -358,6 +375,9 @@ public sealed partial class DesignArtifactsController
     {
         if (!QuickCreationEnabled()) return NotFound();
         if (request.Kind is not ("video" or "web")) return QuickCreationError("请选择网页或视频");
+        if (request.LessonEntries != null && (request.Kind != "web" || request.BriefId != null
+            || request.Source != null || request.EmergenceWorkId != null || request.DestinationTeamId != null))
+            return QuickCreationError("交互课只用于个人网页，请从知识库选择教材后再生成");
         if (!QuickCreationDuration.TryRead(request.Duration, out var durationChoice))
             return QuickCreationError("请选择有效的成片时长");
         if (filmComparison != null)
@@ -479,6 +499,17 @@ public sealed partial class DesignArtifactsController
                 && item.QuickCreationKind != null).ToListAsync(ct);
         if (rows.Count != ids.Count || rows.Any(row => row.QuickCreationReadError != null))
             return QuickCreationError("有资料没有读到，请在资料管理中检查后再生成");
+        // 只信任服务器保存的选稿快照。CreateRunCoreAsync 再按当前用户检查权限和版本，
+        // 正文走原生知识引用通道，附件仅供任务回看，不向工作区重复发送。
+        List<DesignKnowledgeReferenceRequest>? lessonReferences = null;
+        if (request.LessonEntries is { } entries)
+        {
+            lessonReferences = ResolveLessonReferences(entries, rows);
+            if (lessonReferences == null)
+                return QuickCreationError("教材与所选知识不一致，请从知识库重新选择后生成");
+        }
+        var projects = rows.Select(row => row.QuickCreationProject).OfType<QuickCreationProject>().Distinct().ToArray();
+        if (projects.Length > 1) return QuickCreationError("稿件来自不同的项目页面或版本。请只保留其中一个版本再生成。");
         var byId = rows.ToDictionary(row => row.AttachmentId);
         var sourceIds = ids.Where(id => byId[id].QuickCreationKind != "image").ToList();
         if (sourceIds.Count == 0) return QuickCreationError("至少需要一份稿件或知识库文档");
@@ -520,11 +551,12 @@ public sealed partial class DesignArtifactsController
         QuickCreationNarrationChoice? voice = null;
         if (browserFilm && filmComparison == null && narration != null)
         {
-            try { voice = await narration.ResolveAsync(request.Narration, required: false); }
+            try { voice = await narration.ResolveAsync(request.Narration, required: false, projectVideo: projects.Length == 1, ct: ct); }
             catch (SpeechException error) { return StatusCode(error.StatusCode, ApiResponse<object>.Fail(error.Code, error.Message)); }
         }
         var input = new QuickCreationInput
         {
+            Project = projects.SingleOrDefault(),
             TemplateId = template.Id, StyleSha256 = QuickCreationCatalog.Hash(guide), Ask = ask, AttachmentIds = ids,
             BriefId = brief?.Id, BriefRevision = brief?.Revision, BriefContentSource = brief == null ? null : brief.SourceTitle == null ? "chat" : "doc",
             BriefUserRequests = brief == null ? null : FreezeBriefUserRequests(brief.Messages),
@@ -564,9 +596,32 @@ public sealed partial class DesignArtifactsController
             Instruction = instruction,
             Title = ResolveQuickCreationTitle(byId[sourceIds[0]], film ? $"快速创作视频 · {template.Name}" : $"快速创作网页 · {template.Name}",
                 brief?.SourceTitle, brief?.Title, emergence?.Title ?? source?.Title, request.Title),
-            AttachmentIds = sourceIds,
+            AttachmentIds = lessonReferences == null ? sourceIds : null,
+            KnowledgeReferences = lessonReferences,
             DestinationTeamId = film ? null : request.DestinationTeamId,
-        }, input, images, film ? null : QuickCreationCatalog.FreezeWebDirection(template), emergenceWorkId: emergence?.Id);
+        }, input, images, film ? null : QuickCreationCatalog.FreezeWebDirection(template, lessonReferences != null), emergenceWorkId: emergence?.Id);
+    }
+
+    internal static List<DesignKnowledgeReferenceRequest>? ResolveLessonReferences(
+        List<LessonEntryRequest> entries, List<Attachment> rows)
+    {
+        if (entries.Count is < 1 or > 3 || entries.Count != rows.Count
+            || entries.Any(e => e == null || string.IsNullOrWhiteSpace(e.EntryId) || string.IsNullOrWhiteSpace(e.StoreId))
+            || entries.DistinctBy(e => e.AttachmentId).Count() != entries.Count
+            || entries.DistinctBy(e => e.EntryId).Count() != entries.Count) return null;
+
+        var references = new List<DesignKnowledgeReferenceRequest>();
+        foreach (var entry in entries)
+        {
+            var row = rows.Find(a => a.AttachmentId == entry.AttachmentId);
+            if (row?.QuickCreationKind != "kb" || string.IsNullOrWhiteSpace(row.ExtractedText)) return null;
+            references.Add(new DesignKnowledgeReferenceRequest
+            {
+                EntryId = entry.EntryId, StoreId = entry.StoreId,
+                ContentHash = QuickCreationCatalog.Hash(Encoding.UTF8.GetBytes(row.ExtractedText)),
+            });
+        }
+        return references;
     }
 
     [HttpGet("/api/quick-creation/runs/{runId}")]
@@ -592,7 +647,22 @@ public sealed partial class DesignArtifactsController
         return Ok(ApiResponse<object>.Ok(new { html = QuickCreationBrowserPlayback.RenderScenePreview(source, run.QuickCreation?.Aspect) }));
     }
 
-    private sealed record QuickSite(string Id, string? Cover);
+    internal sealed record WebCoverSite(string Id, string SiteUrl, string EntryFile, string ContentShape);
+    private sealed record QuickSite(string Id, string? Cover, WebCoverSite? WebPreview);
+
+    // 站点成品和分享状态分开。仅作者能用尚未分享的网页，团队封面必须是可见的那份站点。
+    internal static string? CoverSiteId(DesignArtifactRun run, string? viewer)
+        => run.ArtifactType == DesignArtifactTypes.WebPage && run.UserId == viewer
+            ? run.ArtifactSiteId ?? run.QuickCreationPublishedSiteId : run.QuickCreationPublishedSiteId;
+
+    internal static WebCoverSite? WebCover(DesignArtifactRun run, string viewer, string siteId,
+        string owner, string? source, string url, string entryFile, string shape)
+        => run.ArtifactType == DesignArtifactTypes.WebPage && run.Status == RunStatuses.Done
+            && owner == run.UserId && siteId == CoverSiteId(run, viewer)
+            && source?.StartsWith("code-film:", StringComparison.Ordinal) != true
+            && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http"
+            && string.IsNullOrEmpty(uri.UserInfo)
+            ? new(siteId, url, entryFile, shape) : null;
 
     private static bool MatchesQuickSite(DesignArtifactRun run, string owner, string? source)
         => owner == run.UserId && (run.ArtifactType != DesignArtifactTypes.CodeFilm || source == "code-film:" + run.Id);
@@ -601,32 +671,54 @@ public sealed partial class DesignArtifactsController
         => run.QuickCreationVideoHomeAt.HasValue
             || (run.QuickCreationPublishedAt.HasValue && (run.QuickCreation?.BrowserFilm != true || sites.ContainsKey(run.Id)));
 
+    // ContentShape 由入口和文件角色推断，不是 MongoDB 字段。列表只读取路径，不读取对象键或正文。
+    internal static ProjectionDefinition<HostedSite> QuickSiteFields(bool cover, bool web)
+    {
+        var fields = Builders<HostedSite>.Projection.Include(s => s.Id).Include(s => s.OwnerUserId).Include(s => s.SourceRef);
+        if (!cover) return fields;
+        fields = fields.Include(s => s.CoverImageUrl);
+        return web ? fields.Include(s => s.SiteUrl).Include(s => s.EntryFile)
+            .Include($"{nameof(HostedSite.Files)}.{nameof(HostedSiteFile.Path)}") : fields;
+    }
+
     // 托管页可以单独删除。历史发布记录继续保留，不能把旧编号当成可分享的站点，或触发自动重发。
     private async Task<Dictionary<string, QuickSite>> ExistingQuickSitesAsync(
-        IEnumerable<DesignArtifactRun> runs, CancellationToken ct, bool withCovers = false)
+        IEnumerable<DesignArtifactRun> runs, CancellationToken ct, string? viewer = null)
     {
-        var published = runs.Where(row => row.QuickCreationPublishedSiteId != null).ToArray();
+        var published = runs.Where(row => CoverSiteId(row, viewer) != null).ToArray();
         if (published.Length == 0) return [];
-        var ids = published.Select(row => row.QuickCreationPublishedSiteId!).Distinct().ToArray();
+        var ids = published.Select(row => CoverSiteId(row, viewer)!).Distinct().ToArray();
         var owners = published.Select(row => row.UserId).Distinct().ToArray();
         var sites = await _db.HostedSites.Find(site => ids.Contains(site.Id) && owners.Contains(site.OwnerUserId))
-            .Project(site => new { site.Id, site.OwnerUserId, site.SourceRef, Cover = withCovers ? site.CoverImageUrl : null })
+            .Project<HostedSite>(QuickSiteFields(viewer != null, published.Any(run => run.ArtifactType == DesignArtifactTypes.WebPage)))
             .ToListAsync(ct);
         var byId = sites.ToDictionary(site => site.Id, StringComparer.Ordinal);
         var matched = new Dictionary<string, QuickSite>(StringComparer.Ordinal);
         foreach (var run in published)
-            if (byId.TryGetValue(run.QuickCreationPublishedSiteId!, out var site)
+            if (byId.TryGetValue(CoverSiteId(run, viewer)!, out var site)
                 && MatchesQuickSite(run, site.OwnerUserId, site.SourceRef))
-                matched[run.Id] = new QuickSite(site.Id, site.Cover);
+            {
+                var web = viewer == null || run.ArtifactType != DesignArtifactTypes.WebPage ? null
+                    : WebCover(run, viewer, site.Id, site.OwnerUserId, site.SourceRef, site.SiteUrl, site.EntryFile,
+                        HostedSiteContentShapeRules.Resolve(site));
+                if (viewer != null && run.ArtifactType == DesignArtifactTypes.WebPage && web == null) continue;
+                matched[run.Id] = new QuickSite(site.Id, site.CoverImageUrl, web);
+            }
         return matched;
     }
 
     [HttpGet("/api/quick-creation/works")]
-    public async Task<IActionResult> ListQuickCreationWorks(CancellationToken ct, [FromQuery] bool activeWeb = false)
+    public async Task<IActionResult> ListQuickCreationWorks(CancellationToken ct, [FromQuery] bool activeWeb = false,
+        [FromQuery] string? projectSession = null)
     {
         if (!QuickCreationEnabled()) return NotFound();
         var userId = this.GetRequiredUserId();
         var owned = QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Eq(row => row.UserId, userId);
+        if (projectSession != null)
+        {
+            if (!Guid.TryParseExact(projectSession, "N", out _)) return QuickCreationError("请重新打开项目后查看作品。");
+            owned &= Builders<DesignArtifactRun>.Filter.Eq(row => row.QuickCreation!.Project!.SessionId, projectSession);
+        }
         if (activeWeb)
         {
             owned &= Builders<DesignArtifactRun>.Filter.Where(row => row.ArtifactType == DesignArtifactTypes.WebPage
@@ -634,15 +726,17 @@ public sealed partial class DesignArtifactsController
         }
         var runs = await _db.DesignArtifactRuns.Find(owned)
             .SortByDescending(row => row.CreatedAt).Limit(60).ToListAsync(ct);
-        var sites = await ExistingQuickSitesAsync(runs, ct, withCovers: true);
+        var sites = await ExistingQuickSitesAsync(runs, ct, userId);
         var direct = HttpContext.RequestServices?.GetService<IAssetStorage>()?.DirectFilms;
         return Ok(ApiResponse<object>.Ok(new
         {
             items = runs.Select(run => new
             {
                 runId = run.Id, run.Title, kind = QuickKind(run), templateId = run.QuickCreation!.TemplateId, aspect = run.QuickCreation.Aspect,
+                project = run.QuickCreation.Project,
                 status = QuickStatus(run), publishStatus = HasQuickPublication(run, sites) ? "done" : "none",
                 posterUrl = sites.TryGetValue(run.Id, out var site) ? direct.Resolve(site.Id, site.Cover) : null,
+                webPreview = site?.WebPreview,
                 summary = QuickStatus(run) is "failed" or "paused" ? "原稿和要求已保存" : run.Phase,
                 run.UpdatedAt,
             }),
@@ -700,7 +794,7 @@ public sealed partial class DesignArtifactsController
                     .Project(site => site.Id).ToListAsync(ct);
                 candidateIds.UnionWith(siteIds);
             }
-            var filmSites = await ExistingQuickSitesAsync(runs.Where(row => row.ArtifactType == DesignArtifactTypes.CodeFilm), ct, withCovers: true);
+            var sites = await ExistingQuickSitesAsync(runs, ct, userId);
             var direct = HttpContext.RequestServices?.GetService<IAssetStorage>()?.DirectFilms;
 
             foreach (var run in runs)
@@ -709,7 +803,8 @@ public sealed partial class DesignArtifactsController
                 var ownerName = "我";
                 if (!mine)
                 {
-                    if (run.QuickCreationVideoHomeTeamId is not { } homeTeamId || !teamIds.Contains(homeTeamId))
+                    if (run.ArtifactType == DesignArtifactTypes.WebPage
+                        || run.QuickCreationVideoHomeTeamId is not { } homeTeamId || !teamIds.Contains(homeTeamId))
                     {
                         // 历史网页式发布继续遵循站点分组可见性。
                         var siteId = run.QuickCreationPublishedSiteId;
@@ -723,16 +818,17 @@ public sealed partial class DesignArtifactsController
                 }
                 var input = run.QuickCreation!;
                 var template = QuickCreationCatalog.Find(input.TemplateId);
-                var filmSite = filmSites.GetValueOrDefault(run.Id);
-                var cover = filmSite?.Cover is { } poster ? direct.Resolve(filmSite.Id, poster) : null;
+                var hosted = sites.GetValueOrDefault(run.Id);
+                var cover = hosted?.Cover is { } poster ? direct.Resolve(hosted.Id, poster) : null;
                 result.Add(new
                 {
                     id = run.Id, runId = run.Id, run.Title, kind = QuickKind(run), templateId = input.TemplateId, aspect = input.Aspect,
                     ownerName, mine, durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
                     templateName = template?.Name,
-                    posterUrl = cover ?? template?.PosterUrl, homeAt = run.QuickCreationVideoHomeAt,
-                    publishStatus = HasQuickPublication(run, filmSites) ? "done" : "none",
-                    siteId = input.BrowserFilm ? filmSite?.Id : run.QuickCreationPublishedSiteId, run.UpdatedAt,
+                    posterUrl = run.ArtifactType == DesignArtifactTypes.WebPage ? cover : cover ?? template?.PosterUrl,
+                    webPreview = hosted?.WebPreview, homeAt = run.QuickCreationVideoHomeAt,
+                    publishStatus = HasQuickPublication(run, sites) ? "done" : "none",
+                    siteId = input.BrowserFilm ? hosted?.Id : run.QuickCreationPublishedSiteId, run.UpdatedAt,
                 });
                 if (result.Count == pageSize) break;
             }
@@ -845,11 +941,12 @@ public sealed partial class DesignArtifactsController
     }
 
     [HttpGet("/api/quick-creation/narration")]
-    public async Task<IActionResult> GetQuickCreationNarration([FromServices] QuickCreationNarrationService narration)
+    public async Task<IActionResult> GetQuickCreationNarration([FromServices] QuickCreationNarrationService narration,
+        [FromQuery] bool projectVideo = false)
     {
         if (!QuickCreationEnabled() || !BrowserFilmEnabled()) return NotFound();
         Response.Headers.CacheControl = "private, no-store";
-        try { return Ok(ApiResponse<object>.Ok(new { options = await narration.GetOptionsAsync(this.GetRequiredUserId()) })); }
+        try { return Ok(ApiResponse<object>.Ok(new { options = await narration.GetOptionsAsync(this.GetRequiredUserId(), projectVideo, HttpContext.RequestAborted) })); }
         catch (SpeechException error) { return StatusCode(error.StatusCode, ApiResponse<object>.Fail(error.Code, error.Message)); }
     }
 
@@ -1244,6 +1341,8 @@ public sealed partial class DesignArtifactsController
         {
             ArtifactType = run.ArtifactType, Instruction = run.Instruction, Title = run.Title,
             AttachmentIds = attachments,
+            KnowledgeReferences = run.KnowledgeReferences.Count == 0 ? null : run.KnowledgeReferences
+                .Select(k => new DesignKnowledgeReferenceRequest { StoreId = k.StoreId, EntryId = k.EntryId, ContentHash = k.ContentHash }).ToList(),
             DestinationTeamId = run.DestinationTeamId,
         }, run.QuickCreation, run.ReferenceImages, run.DesignDirection, retryOfRunId: run.Id, resumeFilm: revisionParent ?? (resume ? run : null),
             retryFilmScene: scene, quickCreationNotes: notes, emergenceWorkId: run.EmergenceWorkId);
@@ -1361,6 +1460,7 @@ public sealed partial class DesignArtifactsController
     {
         var reason = code switch
         {
+            "design_output_too_large" => film ? "影片交付包过大，未能保存成片。" : "网页交付包过大，未能保存成品。可尝试用系统字体和压缩后的配图。",
             "design_output_missing" => film ? "生成服务没有交回影片文件。" : "生成服务没有交回网页文件。",
             "design_output_invalid" => film ? "影片未通过打包校验。" : "网页未通过打包校验。",
             _ => null,
@@ -1489,9 +1589,10 @@ public sealed partial class DesignArtifactsController
         if (includePrivate && status == "failed")
             failureCode = await LastDesignProviderCodeAsync(run, ct) ?? failureCode;
         var classifiedFailure = DescribeQuickCreationFailure(failureCode);
+        var outputProblem = OutputProblem(failureCode, run.ArtifactType == DesignArtifactTypes.CodeFilm, checkpoint != null);
         object? failure = status is "failed" or "paused" ? new
         {
-            code = classifiedFailure == null ? null : failureCode,
+            code = classifiedFailure == null && outputProblem == null ? null : failureCode,
             stageKey = incompleteScene.HasValue ? "scene" : run.PhaseCode,
             unitIndex = incompleteScene,
             completedScenes = checkpoint?.CompletedScenes,
@@ -1502,7 +1603,7 @@ public sealed partial class DesignArtifactsController
                 : timedOut && checkpoint != null ? "生成超时，已完成的分镜仍保留，可以从断点继续"
                 : timedOut ? "生成在规定时间内没有交付成品。可用原稿重新排队"
                 : run.PhaseCode == DesignArtifactPhaseCodes.Interrupted ? "生成服务中途失去连接，稿件和要求仍保留"
-                : OutputProblem(failureCode, run.ArtifactType == DesignArtifactTypes.CodeFilm, checkpoint != null) is { } problem ? problem
+                : outputProblem != null ? outputProblem
                 : failureCode is "workspace_runtime_unavailable" or "open_design_not_ready" or "workspace_container_start_failed"
                     ? "生成服务当时没有就绪，请稍后用原稿重试"
                 : failureCode is "workspace_package_invalid" or "workspace_package_hash_mismatch" or "workspace_commit_invalid_response"
@@ -1525,7 +1626,10 @@ public sealed partial class DesignArtifactsController
             recoveryFromRunId = includePrivate ? run.ResumeFilmFromRunId : null,
             contentSource = includePrivate ? input.BriefContentSource : null,
             source = includePrivate ? input.Source : null,
+            lessonSources = includePrivate && run.ArtifactType == DesignArtifactTypes.WebPage && run.KnowledgeReferences.Count > 0
+                ? run.KnowledgeReferences.Select(k => new { k.StoreId, k.EntryId, k.Title, k.ContentHash }) : null,
             emergenceWorkId = includePrivate ? run.EmergenceWorkId : null,
+            project = includePrivate ? input.Project : null,
             carriedAttachmentIds = includePrivate ? input.CarriedAttachmentIds : null,
             linkedSource = includePrivate && run.QuickCreationSourceLinkedAt.HasValue && input.Source is { } origin ? new
             {
@@ -1634,8 +1738,19 @@ public sealed partial class DesignArtifactsController
     private static int ElapsedSeconds(DesignArtifactRun run, DateTime now) =>
         run.ExecutionStartedAt is { } started ? (int)Math.Max(0, ((run.CompletedAt ?? now) - started).TotalSeconds) : 0;
 
+    internal static QuickCreationProject? ResolveQuickProject(QuickCreationProject page, ProjectDraftView? draft)
+    {
+        if (draft == null || draft.Recovering || draft.ExecutionStatus is "failed" or "running"
+            || page.Revision != draft.Revision || page.Commit != draft.Commit) return null;
+        var path = draft.Commit != null
+            ? draft.ApprovedPages?.FirstOrDefault(f => f.Path == page.Path)?.Path
+            : draft.Files.FirstOrDefault(f => f.Path == page.Path && !string.IsNullOrWhiteSpace(f.PreviewHtml))?.Path;
+        return path == null ? null : new QuickCreationProject(page.SessionId, draft.Revision, path, draft.Commit);
+    }
+
     private async Task<IActionResult> SaveQuickCreationAttachmentAsync(
-        string name, string mime, string kind, string? content, string? issue, byte[] bytes, IAssetStorage storage, CancellationToken ct)
+        string name, string mime, string kind, string? content, string? issue, byte[] bytes, IAssetStorage storage, CancellationToken ct,
+        QuickCreationProject? project = null)
     {
         StoredAsset? stored = null;
         if (bytes.Length > 0)
@@ -1649,6 +1764,7 @@ public sealed partial class DesignArtifactsController
             AttachmentId = Guid.NewGuid().ToString("N"), UploaderId = this.GetRequiredUserId(), FileName = name,
             MimeType = mime, Size = bytes.Length, Url = stored?.Url ?? "", StorageKey = stored?.Key,
             Type = kind == "image" ? AttachmentType.Image : AttachmentType.Document,
+            QuickCreationProject = project,
             QuickCreationKind = kind, ExtractedText = issue == null ? content : null, QuickCreationReadError = issue,
         };
         await _db.Attachments.InsertOneAsync(attachment, cancellationToken: CancellationToken.None);
@@ -1658,7 +1774,11 @@ public sealed partial class DesignArtifactsController
     private static object ToQuickAttachment(Attachment attachment) => new
     {
         id = attachment.AttachmentId, kind = attachment.QuickCreationKind, name = attachment.FileName,
-        meta = $"{attachment.Size / 1024.0:0.#} KB", status = attachment.QuickCreationReadError == null ? "ready" : "failed",
+        github = attachment.QuickCreationGitHub,
+        meta = attachment.QuickCreationGitHub is { } file
+            ? $"GitHub · {file.Owner}/{file.Repo} · {file.Branch} · {file.Sha[..8]}"
+            : $"{attachment.Size / 1024.0:0.#} KB",
+        status = attachment.QuickCreationReadError == null ? "ready" : "failed",
         chars = attachment.ExtractedText?.Length, error = attachment.QuickCreationReadError,
         excerpt = attachment.QuickCreationReadError == null ? attachment.ExtractedText : null,
     };
@@ -1748,12 +1868,14 @@ public sealed partial class DesignArtifactsController
 }
 
 public sealed record QuickCreationPreferenceRequest(string? Aspect);
-public sealed record QuickCreationTextRequest(string? Name, string? Text);
+public sealed record QuickCreationTextRequest(string? Name, string? Text, QuickCreationProject? Project = null);
 public sealed record QuickCreationEstimateRequest(string? Kind, List<string>? AttachmentIds, JsonElement? Duration);
+public sealed record LessonEntryRequest(string AttachmentId, string StoreId, string EntryId);
 public sealed record QuickCreationRunRequest(string? Kind, string? TemplateId, string? Ask, List<string>? AttachmentIds, string? Title,
     string? DestinationTeamId = null, string? BriefId = null, int? BriefRevision = null, string? BriefMode = null, JsonElement? Duration = null, bool? Trial = null,
     QuickCreationVoiceRequest? Narration = null, string? Aspect = null, QuickCreationSourceRequest? Source = null,
-    /* 从涌现带来的；ReviseRunId 是从哪一支改一版，不传时已经做好的直接打开 */ string? EmergenceWorkId = null, string? ReviseRunId = null);
+    /* 从涌现带来的；ReviseRunId 是从哪一支改一版，不传时已经做好的直接打开 */ string? EmergenceWorkId = null, string? ReviseRunId = null,
+    List<LessonEntryRequest>? LessonEntries = null);
 public sealed record QuickCreationCoverRequest(int Scene);
 public sealed record QuickCreationRevisionRequest(string? Id, int Scene, string? Text);
 public sealed record QuickCreationNoteRequest(string? Id, string? Text);

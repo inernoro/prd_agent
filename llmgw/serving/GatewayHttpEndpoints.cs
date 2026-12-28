@@ -13,6 +13,7 @@ using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
 using PrdAgent.Infrastructure.LlmGateway;
+using PrdAgent.Infrastructure.LlmGateway.Adapters;
 using PrdAgent.Infrastructure.Services.AssetStorage;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.GatewayTransport;
@@ -25,7 +26,7 @@ namespace PrdAgent.LlmGatewayHost;
 /// PrdAgent.Infrastructure.LlmGateway.LlmGateway 类型的非限定引用在引用方撞车（CS0118）。Program.cs 与集成自测共用同一份端点映射，
 /// 避免端点逻辑在测试里复制一份导致漂移。设计见 doc/design.platform.llm-gateway.physical-isolation.md。
 /// </summary>
-public static class GatewayHttpEndpoints
+public static partial class GatewayHttpEndpoints
 {
     private const string GatewayRequestIdItemKey = "llmgw.request.id";
 
@@ -140,6 +141,8 @@ public static class GatewayHttpEndpoints
                         authorizationInputs,
                         path,
                         context.RequestAborted);
+                    if (await TryWriteProjectGrantExhaustedAsync(context, authorization.StatusCode, authorization.ErrorCode))
+                        return;
                     context.Response.StatusCode = authorization.StatusCode;
                     context.Response.ContentType = "application/json";
                     await context.Response.WriteAsync(JsonSerializer.Serialize(new
@@ -169,7 +172,9 @@ public static class GatewayHttpEndpoints
                 var paid = GatewayTaskRoutePolicy.IsAdmittedPaidOperation(context.Request.Method, path);
                 GatewayTaskAdmissionDecision admission;
                 var sidecarValidation = GatewayRuntimeGrantPurposePolicy.IsTaskSidecar(authorization.RuntimeGrant) && paid
-                    ? await ValidateTaskSidecarRequestAsync(context, authorization.RuntimeGrant!) : GatewayTaskAdmissionDecision.Allow();
+                    ? await ValidateTaskSidecarRequestAsync(context, authorization.RuntimeGrant!,
+                        authorization.TenantId == internalTenantId ? app.Configuration["LlmGateway:NativeProjectOpenAIModel"] : null)
+                    : GatewayTaskAdmissionDecision.Allow();
                 if (!sidecarValidation.Allowed) admission = sidecarValidation;
                 else if (!readOnly && !paid)
                     admission = GatewayTaskAdmissionDecision.Deny("GATEWAY_ROUTE_NOT_ADMITTED", "此操作尚未获准执行，已停止本次调用；请使用已开放的业务入口。");
@@ -206,6 +211,8 @@ public static class GatewayHttpEndpoints
                 {
                     await WriteRejectedGatewayRequestLogAsync(context, authorization, authorizationInputs, path,
                         CancellationToken.None, admission.StatusCode, admission.ErrorCode);
+                    if (await TryWriteProjectGrantExhaustedAsync(context, admission.StatusCode, admission.ErrorCode))
+                        return;
                     context.Response.StatusCode = admission.StatusCode;
                     context.Response.ContentType = "application/json";
                     await context.Response.WriteAsync(JsonSerializer.Serialize(new
@@ -494,7 +501,6 @@ public static class GatewayHttpEndpoints
             }
             var nativeBody = body!;
             var requestId = TrackGatewayRequestId(http);
-            var stream = ReadBool(nativeBody, "stream");
             var model = runtimeGrant is null ? ReadString(nativeBody, "model") : runtimeGrant.Model;
             var pool = runtimeGrant is null ? ResolveCompatModelPoolId(http, nativeBody) : runtimeGrant.ModelPoolId;
             // gw-native 是内部路：MAP 侧代理先剥掉运行时自带的 pin，再按自己冻结的快照盖上去。
@@ -511,17 +517,6 @@ public static class GatewayHttpEndpoints
             var strict = runtimeGrant?.RequireDeclaredParameters ?? ReadProviderRequireParameters(nativeBody);
             var runId = runtimeGrant?.RunId ?? ResolveCompatRunId(http, nativeBody);
             StripGatewayRoutingFields(nativeBody);
-            // provider 是本网关的路由信封，不属于原生 OpenAI JSON；未知选项不可悄悄丢弃。
-            if (nativeBody["provider"] is JsonObject provider)
-            {
-                provider.Remove("require_parameters");
-                if (provider.Count != 0)
-                {
-                    await WriteCompatErrorAsync(http, "原生通道不支持该 provider 选项", "invalid_request_error", "NATIVE_PROVIDER_OPTION_UNSUPPORTED", 400);
-                    return;
-                }
-                nativeBody.Remove("provider");
-            }
             // 图片属于输入能力，不改变已冻结的业务调用方类型；核心能力门会单独校验视觉支持。
             var requestType = runtimeGrant?.ModelType ?? ModelTypes.Chat;
             if (requestType is not (ModelTypes.Chat or ModelTypes.Code))
@@ -555,6 +550,32 @@ public static class GatewayHttpEndpoints
             {
                 await WriteCompatErrorAsync(http, "原生通道需要已授权调用方", "invalid_request_error", "APP_CALLER_REQUIRED", 400);
                 return;
+            }
+            await SendNativeResponsesAsync(http, gateway, accessor, services, ingress, runtimeGrant);
+        });
+
+        static async Task SendNativeResponsesAsync(
+            HttpContext http,
+            PrdAgent.Core.LlmGateway.ILlmGateway gateway,
+            ILLMRequestContextAccessor accessor,
+            IServiceProvider services,
+            GatewayIngressRequest ingress,
+            GatewayRuntimeGrantRecord? runtimeGrant)
+        {
+            var requestId = ingress.RequestId;
+            var nativeBody = ingress.RequestBody;
+            var requestType = ingress.RequestType;
+            var stream = ReadBool(nativeBody, "stream");
+            // provider 是本网关的路由信封，不属于原生 OpenAI JSON；未知选项不可悄悄丢弃。
+            if (nativeBody["provider"] is JsonObject provider)
+            {
+                provider.Remove("require_parameters");
+                if (provider.Count != 0)
+                {
+                    await WriteCompatErrorAsync(http, "原生通道不支持该 provider 选项", "invalid_request_error", "NATIVE_PROVIDER_OPTION_UNSUPPORTED", 400);
+                    return;
+                }
+                nativeBody.Remove("provider");
             }
             var governance = await RecordAndCheckAppCallerGovernanceAsync(http, services, ingress, CancellationToken.None);
             if (await TryWriteGovernanceErrorAsync(http, governance)) return;
@@ -610,11 +631,37 @@ public static class GatewayHttpEndpoints
                     };
                 }
                 var disconnected = false;
+                // 项目专用请求保留成功工具流。失败时仅读取有限的分类依据，不把供应商原文传入对话。
+                var route = http.Items[typeof(ProjectResponsesRoute)] as ProjectResponsesRoute;
+                if (route is not null && resolution.Success && !ModelResolver.MatchesProjectOpenAI(
+                        resolution.IsExchange, resolution.ActualModel, resolution.ApiUrl, route.Model))
+                {
+                    http.Items[GatewayBudgetCoordinator.HttpContextFinalStatusCodeKey] = 409;
+                    await WriteCompatErrorAsync(http, "项目指定的上游与当前线路不一致，修改未开始。请管理员核对项目的模型配置。",
+                        "api_error", "PROJECT_OPENAI_TARGET_MISMATCH", 409);
+                    return;
+                }
+                var claude = route?.Claude is { } bridge ? new ProjectClaudeWriter(http, bridge, requestId, stream) : null;
+                var projectNative = claude is not null || GetProjectNativeGrant(http) is not null;
+                using var projectError = projectNative ? new MemoryStream() : null;
+                var providerRefused = false;
                 var outcome = await gateway.SendNativeResponsesWithResolutionAsync(request, resolution, async (chunk, _) =>
                 {
                     if (disconnected) return;
+                    if (projectError is not null && chunk.StatusCode >= 400)
+                    {
+                        providerRefused = true;
+                        var limit = Math.Min(chunk.Data.Length, 8192 - (int)projectError.Length);
+                        if (limit > 0) projectError.Write(chunk.Data.Span[..limit]);
+                        return;
+                    }
                     try
                     {
+                        if (claude is not null)
+                        {
+                            await claude.WriteAsync(chunk);
+                            return;
+                        }
                         if (!http.Response.HasStarted)
                         {
                             http.Response.StatusCode = chunk.StatusCode;
@@ -644,9 +691,24 @@ public static class GatewayHttpEndpoints
                 http.Items[GatewayBudgetCoordinator.HttpContextFinalStatusCodeKey] = outcome.StatusCode;
                 if (!outcome.Success && outcome.ErrorCode is "NATIVE_RESPONSES_OUTCOME_UNKNOWN" or "NATIVE_RESPONSES_TRANSPORT_FAILED" or "NATIVE_RESPONSES_TIMEOUT" or "GATEWAY_REQUEST_CANCELLED")
                     http.Items[GatewayBudgetCoordinator.HttpContextOutcomeUnknownKey] = true;
+                if (claude is not null && !disconnected)
+                {
+                    await claude.FinishAsync(outcome, providerRefused ? projectError!.ToArray() : null);
+                    return;
+                }
                 if (!outcome.Success && !disconnected)
                 {
-                    if (!http.Response.HasStarted)
+                    if (providerRefused && !http.Response.HasStarted && outcome.ErrorCode == "NATIVE_RESPONSES_UPSTREAM_FAILED")
+                    {
+                        var (code, message) = ProjectProviderError(outcome.StatusCode, projectError!.ToArray());
+                        services.GetService<ILoggerFactory>()?.CreateLogger("GatewayProjectResponses")
+                            .LogWarning("项目模型请求被拒绝 RequestId={RequestId} LogId={LogId} Status={Status} Code={Code}",
+                                requestId, outcome.LogId, outcome.StatusCode, code);
+                        http.Response.Headers.CacheControl = "no-store";
+                        // 官方 App Server 只在错误事件中保留 message 和 HTTP 状态。
+                        await WriteCompatErrorAsync(http, $"[{code}] {message}", "api_error", code, outcome.StatusCode);
+                    }
+                    else if (!http.Response.HasStarted)
                         await WriteCompatErrorAsync(http, outcome.ErrorMessage ?? "原生请求失败", "api_error", outcome.ErrorCode, outcome.StatusCode);
                     else if (http.Response.StatusCode is >= 200 and < 300)
                         // 只有「看起来成功」的那种才需要补救。上游非 2xx 是原样透传的，状态码
@@ -654,10 +716,8 @@ public static class GatewayHttpEndpoints
                         await TerminateStartedNativeResponseAsync(http, outcome);
                 }
             });
-        });
+        }
 
-        // OpenAI Responses 兼容入口。外部仍按 OpenAI 心智传 input / instructions，
-        // 内部统一转成 chat-style GatewayRequest，router、日志、appCaller registry 不分叉。
         // OpenAI 标准的模型清单。对方把 base_url 指过来后，client.models.list() 直接可用。
         //
         // 这一条以前是缺的：四条 POST 兼容入口都有，唯独没有「列一下有哪些模型」，
@@ -741,6 +801,7 @@ public static class GatewayHttpEndpoints
                 "application/json; charset=utf-8");
         });
 
+        // 兼容入口默认走 Chat 转换，只有项目专用票据和显式标记同时存在时保留原始工具流。
         app.MapPost("/v1/responses", async (
             HttpContext http,
             PrdAgent.Core.LlmGateway.ILlmGateway gateway,
@@ -776,6 +837,7 @@ public static class GatewayHttpEndpoints
                 "pinned_platform_id", "pinnedPlatformId", "pinned_model_id", "pinnedModelId");
             var openAiBody = ConvertOpenAiResponsesToChatBody(body);
             var requestType = ContainsOpenAiImageInput(openAiBody) ? ModelTypes.Vision : ModelTypes.Chat;
+            var projectGrant = GetProjectNativeGrant(http);
             var defaultAppCaller = string.Equals(requestType, ModelTypes.Vision, StringComparison.OrdinalIgnoreCase)
                 ? AppCallerRegistry.OpenApi.Proxy.Vision
                 : AppCallerRegistry.OpenApi.Proxy.Chat;
@@ -794,8 +856,8 @@ public static class GatewayHttpEndpoints
                 ExpectedModel = string.IsNullOrWhiteSpace(requestedModel) ? null : requestedModel,
                 PinnedPlatformId = null,
                 PinnedModelId = null,
-                RequestBody = openAiBody,
-                DroppedParameters = droppedParameters,
+                RequestBody = projectGrant is null ? openAiBody : body,
+                DroppedParameters = projectGrant is null ? droppedParameters : new(),
                 Context = new GatewayRequestContext
                 {
                     RequestId = requestId,
@@ -810,6 +872,15 @@ public static class GatewayHttpEndpoints
                 return;
 
             ingress = ApplyTaskSidecarRouting(http, ingress);
+            if (projectGrant is not null)
+            {
+                // task-sidecar 在外部入口中间件已预留一次，不重复按内部设计授权计数。
+                // 只设置单次模型输出默认值，随后仍由任务授权和模型自身上限收紧。
+                body["max_output_tokens"] ??= 8192;
+                ApplyRuntimeGrantPolicy(body, projectGrant);
+                await SendNativeResponsesAsync(http, gateway, accessor, services, ingress, runtimeGrant: null);
+                return;
+            }
             var governance = await RecordAndCheckAppCallerGovernanceAsync(http, services, ingress, CancellationToken.None);
             if (await TryWriteGovernanceErrorAsync(http, governance)) return;
             var promptPolicy = await GatewayPromptPolicyApplier.ApplyAsync(services, ingress.ToGatewayRequest(stream), CancellationToken.None);
@@ -1029,6 +1100,10 @@ public static class GatewayHttpEndpoints
                 "model", "system", "messages", "max_tokens", "temperature", "top_p", "top_k",
                 "stream", "tools", "tool_choice", "stop_sequences", "model_policy", "modelPolicy", "model_pool_id", "modelPoolId",
                 "pinned_platform_id", "pinnedPlatformId", "pinned_model_id", "pinnedModelId");
+            var projectClaude = (http.Items[typeof(ProjectResponsesRoute)] as ProjectResponsesRoute)?.Claude;
+            if (projectClaude is not null)
+                droppedParameters = FindDroppedParameters(body, "model", "system", "messages", "max_tokens",
+                    "stream", "tools", "tool_choice", "store");
             var openAiBody = ConvertClaudeMessagesToOpenAiBody(body);
             openAiBody.Remove("model");
             var requestType = ContainsOpenAiImageInput(openAiBody) ? ModelTypes.Vision : ModelTypes.Chat;
@@ -1046,11 +1121,12 @@ public static class GatewayHttpEndpoints
                 RequestType = requestType,
                 ModelPolicy = modelPolicy,
                 ModelPoolId = modelPoolId,
-                ParameterPolicy = "default-drop",
+                ParameterPolicy = projectClaude is not null && GetVerifiedRuntimeGrant(http)?.RequireDeclaredParameters == true
+                    ? "strict-require" : "default-drop",
                 ExpectedModel = string.IsNullOrWhiteSpace(requestedModel) ? null : requestedModel,
                 PinnedPlatformId = null,
                 PinnedModelId = null,
-                RequestBody = openAiBody,
+                RequestBody = projectClaude?.Request ?? openAiBody,
                 DroppedParameters = droppedParameters,
                 Context = new GatewayRequestContext
                 {
@@ -1066,6 +1142,16 @@ public static class GatewayHttpEndpoints
                 return;
 
             ingress = ApplyTaskSidecarRouting(http, ingress);
+            if (projectClaude is not null)
+            {
+                var nativeBody = projectClaude.Request;
+                nativeBody["max_output_tokens"] ??= 8192;
+                ApplyRuntimeGrantPolicy(nativeBody, GetVerifiedRuntimeGrant(http)!);
+                StripGatewayRoutingFields(nativeBody);
+                // 外层短授权已计数。这里沿用原生通道的治理、并发、审计和用量结算。
+                await SendNativeResponsesAsync(http, gateway, accessor, services, ingress, runtimeGrant: null);
+                return;
+            }
             var governance = await RecordAndCheckAppCallerGovernanceAsync(http, services, ingress, CancellationToken.None);
             if (await TryWriteGovernanceErrorAsync(http, governance)) return;
             var promptPolicy = await GatewayPromptPolicyApplier.ApplyAsync(services, ingress.ToGatewayRequest(stream), CancellationToken.None);
@@ -2229,7 +2315,8 @@ public static class GatewayHttpEndpoints
             ? authorization.RuntimeGrant
             : null;
 
-    private static async Task<GatewayTaskAdmissionDecision> ValidateTaskSidecarRequestAsync(HttpContext http, GatewayRuntimeGrantRecord grant)
+    private static async Task<GatewayTaskAdmissionDecision> ValidateTaskSidecarRequestAsync(
+        HttpContext http, GatewayRuntimeGrantRecord grant, string? projectOpenAIModel)
     {
         http.Request.EnableBuffering();
         JsonObject? body;
@@ -2245,6 +2332,32 @@ public static class GatewayHttpEndpoints
             || body is not null && RejectClientSuppliedPinnedTarget(http, body) is not null)
             return GatewayTaskAdmissionDecision.Deny("GATEWAY_RUNTIME_GRANT_MODEL_DENIED",
                 "当前任务的模型选择超出已批准范围，已停止调用；请回到任务入口重新选择后发起。");
+        // 只有专线实例的内部项目短授权可以使用协议桥。未标记的 Responses 和 Chat 不能退回兼容通道。
+        if (projectOpenAIModel is not null && grant.AppCallerCode == AppCallerRegistry.InfraAgent.NativeProject.Chat)
+        {
+            ClaudeProjectResponses? claude = null;
+            if (http.Request.Path.Equals("/v1/messages", StringComparison.OrdinalIgnoreCase))
+            {
+                claude = ClaudeProjectResponses.Create(body!, projectOpenAIModel);
+                if (claude is null)
+                    return GatewayTaskAdmissionDecision.Deny("PROJECT_MESSAGES_INVALID",
+                        "本次编程对话的文本或工具记录不完整。未执行编辑，请检查项目工具配置后重试。", 400);
+            }
+            else if (GetProjectNativeGrant(http) is null)
+                return GatewayTaskAdmissionDecision.Deny("PROJECT_RESPONSES_REQUIRED",
+                    "此项目需要原生编程连接。未执行编辑，请管理员检查项目连接后重试。", 400);
+            http.Items[typeof(ProjectResponsesRoute)] = new ProjectResponsesRoute(projectOpenAIModel, claude);
+        }
+        // 在预留次数之前拒绝错误形态，避免丢失工具后看似正常结束。
+        if (GetProjectNativeGrant(http) is not null)
+        {
+            if (PrdAgent.Infrastructure.LlmGateway.LlmGateway.ValidateNativeResponsesBody(body) is { } invalid)
+                return GatewayTaskAdmissionDecision.Deny(invalid.ErrorCode!, invalid.ErrorMessage!, invalid.StatusCode);
+            if (!ReadBool(body!, "stream") || !HasProjectResponseTools(body!)
+                || ContainsOpenAiImageInput(ConvertOpenAiResponsesToChatBody(body!)))
+                return GatewayTaskAdmissionDecision.Deny("PROJECT_RESPONSES_TOOLS_REQUIRED",
+                    "本次编程请求缺少受支持的流式函数工具或执行结果。未开始修改，请核对项目连接后重试。", 400);
+        }
         return GatewayTaskAdmissionDecision.Allow();
     }
 
@@ -3940,7 +4053,7 @@ public static class GatewayHttpEndpoints
             messages.Add(new JsonObject
             {
                 ["role"] = "system",
-                ["content"] = systemNode.DeepClone(),
+                ["content"] = ConvertClaudeContentToOpenAiContent(systemNode),
             });
         }
 
@@ -4252,6 +4365,74 @@ public static class GatewayHttpEndpoints
         }
 
         return null;
+    }
+
+    private static async Task<bool> TryWriteProjectGrantExhaustedAsync(HttpContext http, int status, string? code)
+    {
+        // 仅调整已拒绝请求的呈现。Codex 会丢弃 429 正文，故将本轮授权耗尽单独表示为状态冲突。
+        // 真实上游限流和其他客户端仍返回 429。拒绝审计保留原始状态和原因。
+        var codex = http.Request.Path.Equals("/v1/responses", StringComparison.OrdinalIgnoreCase)
+            && ResolveHeader(http, "X-MAP-Project-Responses") == "native";
+        if (status != 429 || code != "GATEWAY_RUNTIME_GRANT_EXHAUSTED"
+            || ResolveHeader(http, "X-Gateway-App-Caller") != AppCallerRegistry.InfraAgent.NativeProject.Chat
+            || !codex && !http.Request.Path.Equals("/v1/messages", StringComparison.OrdinalIgnoreCase))
+            return false;
+        await WriteCompatErrorAsync(http, $"[{code}] 本轮授权次数已用完，请检查草稿后发送新要求。",
+            "api_error", code, codex ? StatusCodes.Status409Conflict : status);
+        return true;
+    }
+
+    private static (string Code, string Message) ProjectProviderError(int status, byte[] body)
+    {
+        string? detail = null;
+        if (status is 402 or 403)
+        {
+            try
+            {
+                if (JsonNode.Parse(body) is JsonObject root && root["error"] is JsonObject error)
+                    detail = ReadString(error, "message")?.Trim();
+            }
+            catch (JsonException) { /* 无法确认具体计费原因。 */ }
+        }
+        return status switch
+        {
+            403 when detail?.StartsWith("Key limit exceeded", StringComparison.OrdinalIgnoreCase) == true =>
+                ("project_upstream_key_limit_exceeded", "上游模型密钥已达到使用额度上限，请管理员检查该密钥的额度设置后重试。"),
+            402 when detail != null && (detail.Contains("fewer max_tokens", StringComparison.OrdinalIgnoreCase)
+                || detail.Contains("requested", StringComparison.OrdinalIgnoreCase)
+                    && detail.Contains("can only afford", StringComparison.OrdinalIgnoreCase)) =>
+                ("project_upstream_output_budget_exceeded", "本次请求按输出上限估算的费用超出上游可用额度，请管理员核对输出上限和余额。"),
+            402 => ("project_upstream_payment_required", "上游拒绝了本次计费请求，请管理员核对余额和可用额度后重试。"),
+            401 or 403 => ("project_upstream_unauthorized", "上游未通过模型授权，请管理员检查连接和访问权限后重试。"),
+            429 => ("project_upstream_rate_limited", "上游请求达到限流阈值，请稍后重试。"),
+            400 or 422 => ("project_upstream_request_rejected", "上游未接受请求，请检查所选模型是否支持本次操作。"),
+            _ => ("project_upstream_unavailable", "上游模型暂时无法使用，请稍后重试或更换模型。"),
+        };
+    }
+
+    private static GatewayRuntimeGrantRecord? GetProjectNativeGrant(HttpContext http)
+    {
+        var grant = GetVerifiedRuntimeGrant(http);
+        return GatewayRuntimeGrantPurposePolicy.IsTaskSidecar(grant)
+            && grant!.AppCallerCode == AppCallerRegistry.InfraAgent.NativeProject.Chat
+            && http.Request.Path.Equals("/v1/responses", StringComparison.OrdinalIgnoreCase)
+            && ResolveHeader(http, "X-MAP-Project-Responses") == "native" ? grant : null;
+    }
+
+    private static bool HasProjectResponseTools(JsonObject body)
+    {
+        static bool Function(JsonNode? item) => item is JsonObject function && ReadString(function, "type") == "function"
+            && !string.IsNullOrWhiteSpace(ReadString(function, "name")) && !function.ContainsKey("function");
+
+        // Codex 同时声明 message_user 等客户端函数组，不能把托管工具或 Chat 嵌套函数带入原生路径。
+        var tools = body["tools"] as JsonArray;
+        if (body["tools"] is not null && (tools is null || tools.Any(tool => !Function(tool)
+            && !(tool is JsonObject group && ReadString(group, "type") == "namespace"
+                 && group["tools"] is JsonArray nested && nested.All(Function)))))
+            return false;
+        return tools?.Any(Function) == true || body["input"] is JsonArray input && input.OfType<JsonObject>().Any(item =>
+            ReadString(item, "type") == "function_call_output" && !string.IsNullOrWhiteSpace(ReadString(item, "call_id"))
+            && item["output"] is not null);
     }
 
     private static JsonObject ConvertOpenAiResponsesToChatBody(JsonObject responsesBody)
@@ -5456,6 +5637,22 @@ public static class GatewayHttpEndpoints
         await http.Response.WriteAsync(raw.Content ?? string.Empty);
     }
 
+    // Claude 收到 message_start 之后的 error 会退回非流式再发一次。计费拒绝在首块即可确认，
+    // 只对已验证的项目执行授权返回 SDK 能识别的 402。上游原始状态和审计已在网关核心记录。
+    private static async Task<bool> TryWriteProjectClaudeBillingFailureAsync(HttpContext http, string? code)
+    {
+        var grant = GetVerifiedRuntimeGrant(http);
+        if (!GatewayRuntimeGrantPurposePolicy.IsTaskSidecar(grant)
+            || grant!.AppCallerCode != AppCallerRegistry.InfraAgent.NativeProject.Chat
+            || GatewayBillingFailure.FromCode(code) is not { } billing
+            || http.Response.HasStarted)
+            return false;
+
+        http.Response.Headers.CacheControl = "no-store";
+        await WriteCompatErrorAsync(http, billing.UserMessage, "api_error", billing.Code, StatusCodes.Status402PaymentRequired);
+        return true;
+    }
+
     private static async Task SendClaudeCompatibleAsync(
         HttpContext http,
         PrdAgent.Core.LlmGateway.ILlmGateway gateway,
@@ -5468,6 +5665,7 @@ public static class GatewayHttpEndpoints
         var model = response.Resolution?.ActualModel ?? requestedModel ?? "auto";
         if (!response.Success)
         {
+            if (await TryWriteProjectClaudeBillingFailureAsync(http, response.ErrorCode)) return;
             await WriteCompatErrorAsync(
                 http,
                 response.ErrorMessage ?? "上游模型调用失败",
@@ -5574,11 +5772,9 @@ public static class GatewayHttpEndpoints
             }
         }
 
-        public IEnumerable<ClaudeStreamEvent> Complete()
+        public IEnumerable<ClaudeStreamEvent> Complete(int index = 1)
         {
-            // Text owns index 0. Allocate unique sequential Claude indices independently of
-            // upstream indices (including parallel OpenAI tools 0 and 1).
-            var index = 1;
+            // No text prefix on a tool-only response. Otherwise text owns index 0.
             foreach (var tool in _tools.Values)
             {
                 yield return new ClaudeStreamEvent("content_block_start", new JsonObject
@@ -5647,6 +5843,8 @@ public static class GatewayHttpEndpoints
             {
                 if (!started)
                 {
+                    if (chunk.Type == GatewayChunkType.Error
+                        && await TryWriteProjectClaudeBillingFailureAsync(http, chunk.ErrorCode)) return;
                     started = true;
                     await WriteEventAsync("message_start", new
                     {

@@ -3,7 +3,7 @@ import { ApiDownloadError, apiDownload, apiRequest, resolveApiUrl } from '@/serv
 import { useAuthStore } from '@/stores/authStore';
 import { connectSse } from '@/lib/useSseStream';
 import { fail, type ApiResponse } from '@/types/api';
-import type { AssetScope, CreateRunInput, DurationChoice, QcAspect, QcAsset, QcAttachment, QcBriefContext, QcBriefEvent, QcBriefSession, QcEstimate, QcNarrationChoice, QcNarrationOptions, QcPlayBundle, QcRun, QcSourceDefaults, QcSourceIdentity, QcSourceVideoJob, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from '@/pages/quick-creation-agent/types';
+import type { AssetScope, CreateRunInput, DurationChoice, GitHubDocument, QcAspect, QcAsset, QcAttachment, QcBriefContext, QcBriefEvent, QcBriefSession, QcEstimate, QcNarrationChoice, QcNarrationOptions, QcPlayBundle, QcProjectSource, QcRun, QcSourceDefaults, QcSourceIdentity, QcSourceVideoJob, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from '@/pages/quick-creation-agent/types';
 
 /**
  * 快速创作接口。生成在服务端排队与执行（Run/Worker），离开页面不取消；页面按任务编号恢复。
@@ -16,8 +16,11 @@ export function listQuickCreationTemplates(signal?: AbortSignal) {
   return apiRequest<{ items: QcTemplate[]; categories: QcTemplateCategory[]; source: QcTemplateSource; browserFilm?: boolean }>(`${base}/templates`, { signal });
 }
 
-export function listQuickCreationWorks(options?: { activeWeb?: boolean }) {
-  return apiRequest<{ items: QcWork[]; total: number }>(`${base}/works${options?.activeWeb ? '?activeWeb=true' : ''}`);
+export function listQuickCreationWorks(options?: { activeWeb?: boolean; projectSession?: string }) {
+  const query = new URLSearchParams();
+  if (options?.activeWeb) query.set('activeWeb', 'true');
+  if (options?.projectSession) query.set('projectSession', options.projectSession);
+  return apiRequest<{ items: QcWork[]; total: number }>(base + '/works' + (query.size ? '?' + query : ''));
 }
 
 /* 产物按「我的 / 团队 / 作品广场」读取。 */
@@ -61,8 +64,8 @@ export function setQuickCreationPreferences(aspect: QcAspect) {
   return apiRequest<{ aspect: QcAspect }>(`${base}/preferences`, { method: 'PUT', body: { aspect } });
 }
 
-export function getQuickCreationNarration(signal?: AbortSignal) {
-  return apiRequest<{ options: QcNarrationOptions | null }>(`${base}/narration`, { signal });
+export function getQuickCreationNarration(signal?: AbortSignal, projectVideo = false) {
+  return apiRequest<{ options: QcNarrationOptions | null }>(`${base}/narration${projectVideo ? '?projectVideo=true' : ''}`, { signal });
 }
 
 export function sampleQuickCreationNarration(choice: QcNarrationChoice & { previewText?: string }) {
@@ -271,6 +274,10 @@ export function publishQuickCreationRun(runId: string) {
   return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/publish`, { method: 'POST', body: {} });
 }
 
+export function addGitHubDocument(file: GitHubDocument) {
+  return apiRequest<QcAttachment>(`${base}/attachments/github`, { method: 'POST', body: file, timeoutMs: 40000 });
+}
+
 export function addKnowledgeAttachment(entryId: string, storeId?: string) {
   return apiRequest<QcAttachment>(`${base}/attachments/knowledge`, { method: 'POST', body: { entryId, storeId } });
 }
@@ -299,7 +306,7 @@ export function retryAttachmentRead(attachmentId: string) {
 }
 
 /** 粘贴的长正文作为一份稿件附件保存，输入框只留给「要求」 */
-export function addTextAttachment(input: { name?: string; text: string }) {
+export function addTextAttachment(input: { name?: string; text: string; project?: QcProjectSource }) {
   return apiRequest<QcAttachment>(`${base}/attachments/text`, { method: 'POST', body: input });
 }
 

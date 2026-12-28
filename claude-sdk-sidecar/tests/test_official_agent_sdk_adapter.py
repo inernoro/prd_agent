@@ -176,6 +176,8 @@ class OfficialAgentSdkAdapterTests(unittest.IsolatedAsyncioTestCase):
         GIT_COMMANDS = []
         GIT_ENVS = []
         FAKE_RESULT_SUBTYPE = "success"
+        self.enterContext(patch.dict(os.environ, {"GIT_CONFIG_COUNT": "0"}))
+        self.enterContext(patch.dict(sys.modules))
         install_fake_sdk()
         os.environ.pop("CLAUDE_AGENT_SDK_ALLOWED_TOOLS", None)
         os.environ.pop("CLAUDE_AGENT_SDK_PERMISSION_MODE", None)

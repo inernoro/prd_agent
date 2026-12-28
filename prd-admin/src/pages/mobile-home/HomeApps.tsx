@@ -22,6 +22,8 @@ export function useHomeApps(userId: string) {
   const root = useAuthStore((s) => s.isRoot);
   const canOpen = useMemo(() => (route: string) => {
     const path = route.split('?')[0];
+    // 百宝箱在 App 单独注册，不能套用缺省的登录权限。
+    if (path === '/ai-toolbox') return hasEffectivePermission(permissions, 'ai-toolbox.use', root);
     const required = NAV_REGISTRY.find((entry) => entry.path === path)?.permission ?? 'access';
     if (!hasEffectivePermission(permissions, required, root)) return false;
     if (route.includes('quickRecord=') || route.includes('quickDoc=')) return hasEffectivePermission(permissions, 'document-store.write', root);
@@ -42,6 +44,15 @@ export function useHomeApps(userId: string) {
     }
   }
   return { available, favorites, more, save, temporary, canOpen };
+}
+
+export function BrowseLinks({ canOpen, openRoute }: { canOpen: (route: string) => boolean; openRoute: (route: string) => void }) {
+  return (
+    <div className="flex items-center">
+      {canOpen('/cds-agent') && <button type="button" className="mh-link" onClick={() => openRoute('/cds-agent?choose=1')}>项目创作<ChevronRight size={16} /></button>}
+      {canOpen('/ai-toolbox') && <button type="button" className="mh-link" onClick={() => openRoute('/ai-toolbox')}>全部工具<ChevronRight size={16} /></button>}
+    </div>
+  );
 }
 
 export function EditApps({ items, favorites, onSave }: {

@@ -27,6 +27,32 @@ public class InfraConnectionsController : ControllerBase
         _service = service;
     }
 
+    public sealed record ProjectPairRequest(string ClipboardText, string WorkerToken);
+
+    [HttpGet("projects")]
+    public async Task<IActionResult> ListProjects(CancellationToken ct)
+    {
+        var userId = this.GetRequiredUserId();
+        var items = await _service.ListCodeProjectsAsync(userId, ct);
+        return Ok(ApiResponse<object>.Ok(new { items, configured = _service.HasProjectConfiguration(userId) }));
+    }
+
+    [HttpPost("projects/{key}/pair")]
+    [RequestSizeLimit(16384)]
+    public async Task<IActionResult> PairProject(string key, [FromBody] ProjectPairRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var item = await _service.PairCodeProjectAsync(key, this.GetRequiredUserId(),
+                request.ClipboardText, request.WorkerToken, ct);
+            return StatusCode(StatusCodes.Status201Created, ApiResponse<object>.Ok(new { item }));
+        }
+        catch (InfraConnectionException ex)
+        {
+            return StatusCode(ex.HttpStatus, ApiResponse<object>.Fail(ex.ErrorCode, ex.Message));
+        }
+    }
+
     public class PasteRequest
     {
         public string ClipboardText { get; set; } = string.Empty;

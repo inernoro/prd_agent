@@ -65,6 +65,34 @@ public sealed class LogicalOfferingPricingTests
         });
     }
 
+    [Fact]
+    public Task 独立预览目录与实际请求共用专线_不继承其他线路的健康状态()
+        => WithRoutesAsync(async (resolver, db, config, _) =>
+        {
+            config["LlmGateway:OpenAIOnly"] = "true";
+            config["LlmGateway:OpenAIChatPublicId"] = UpstreamModel;
+            config["LlmGateway:OpenAIPlatformId"] = PlatformId;
+            config["LlmGateway:OpenAIChatModelId"] = PhysicalModelId;
+            await db.GetCollection<GatewayLogicalModel>("llmgw_logical_models").UpdateOneAsync(
+                x => x.Id == LogicalModelId, Builders<GatewayLogicalModel>.Update
+                    .Set(x => x.PublicId, UpstreamModel).Set(x => x.PublicIdNormalized, UpstreamModel));
+            var platforms = db.GetCollection<LLMPlatform>("llmgw_platforms");
+            (await resolver.GetAvailablePoolsAsync(Caller, ModelTypes.Chat)).Single().Models.Single()
+                .HealthStatus.ShouldBe("Unavailable");
+            (await resolver.ResolveAsync(Caller, ModelTypes.Chat)).Success.ShouldBeFalse();
+            await db.GetCollection<GatewayModelOffering>("llmgw_model_offerings").UpdateOneAsync(
+                x => x.LogicalModelId == LogicalModelId, Builders<GatewayModelOffering>.Update.Set(x => x.Enabled, false));
+            await platforms.UpdateOneAsync(x => x.Id == PlatformId,
+                Builders<LLMPlatform>.Update.Set(x => x.ApiUrl, "https://api.openai.com/v1"));
+            var listed = (await resolver.GetAvailablePoolsAsync(Caller, ModelTypes.Chat)).Single().Models.Single();
+            listed.HealthStatus.ShouldBe("Healthy");
+            var route = await resolver.ResolveAsync(Caller, ModelTypes.Chat);
+            route.Success.ShouldBeTrue(route.ErrorMessage);
+            route.ActualModel.ShouldBe(UpstreamModel);
+            route.ActualPlatformId.ShouldBe(listed.ActualPlatformId);
+            (route.RetryCandidates?.Count ?? 0).ShouldBe(0);
+        });
+
     [Theory]
     [InlineData(AppCallerRegistry.Admin.WebHosting.QuickCreationGenerate)]
     [InlineData(AppCallerRegistry.Admin.WebHosting.QuickCreationBrief)]

@@ -1,6 +1,6 @@
 import { useDockLens } from './useDockLens';
 import type { HomeDockActions } from '@/components/mobile/createSlot';
-import { useState, useCallback, type RefObject } from 'react';
+import { useState, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import './MobileTabBar.css';
 import { cn } from '@/lib/cn';
@@ -30,7 +30,7 @@ const FIXED_TABS: FixedTab[] = [
 interface MobileTabBarProps {
   className?: string;
   createSlotRef?: (node: HTMLDivElement | null) => void;
-  homeActions?: RefObject<HomeDockActions>;
+  onHomeAction?: (action: keyof HomeDockActions) => void;
 }
 
 /**
@@ -42,7 +42,7 @@ const TAB_ROOT_PATHS = new Set(
   FIXED_TABS.filter((t) => !t.isCenter && t.path).map((t) => t.path)
 );
 
-export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTabBarProps) {
+export function MobileTabBar({ className, onHomeAction, createSlotRef }: MobileTabBarProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { railRef, select } = useDockLens(location.pathname);
@@ -57,7 +57,7 @@ export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTa
 
   return (
     <>
-      {!homeActions && <MobileCreateSheet open={menuOpen} onClose={closeMenu} />}
+      {!onHomeAction && <MobileCreateSheet open={menuOpen} onClose={closeMenu} />}
 
       <nav aria-label="主导航" className={cn('mobile-dock fixed inset-x-0 bottom-0 z-100', className)}>
         <div className="mobile-dock-rail" ref={railRef}>
@@ -75,8 +75,8 @@ export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTa
               /* ── 中间 "+" 按钮（展开创建抽屉） ── */
               return (
                 <div key={tab.key} ref={createSlotRef} className="mobile-create-slot flex">
-                  <button type="button" onClick={homeActions ? () => homeActions.current?.create() : toggleMenu}
-                    aria-label="新建" aria-haspopup="dialog" aria-expanded={homeActions ? undefined : menuOpen} className="mobile-create-trigger">
+                  <button type="button" onClick={onHomeAction ? () => onHomeAction('create') : toggleMenu}
+                    aria-label="新建" aria-haspopup="dialog" aria-expanded={onHomeAction ? undefined : menuOpen} className="mobile-create-trigger">
                     <span><Icon size={24} strokeWidth={2.15} /></span>
                   </button>
                 </div>
@@ -88,10 +88,10 @@ export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTa
               <button
                 type="button" key={tab.key}
                 onClick={(event) => {
-                  if (homeActions && tab.key === 'explore') return homeActions.current?.browse();
+                  if (onHomeAction && tab.key === 'explore') return onHomeAction('browse');
                   // 阅读器与列表共用 pathname。重按知识库时清除详情参数，交给历史路由退出。
                   if (location.pathname === tab.path && !(tab.key === 'kb' && location.search)) {
-                    return homeActions?.current?.scrollTop();
+                    return onHomeAction?.('scrollTop');
                   }
                   // tab 根之间互切（首页/浏览/知识库/我的）用 replace：不把导航页压进
                   // history，手机右滑返回/浏览器返回直接回到进入 tab 前的真实上一页，

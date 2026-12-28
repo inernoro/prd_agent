@@ -36,6 +36,7 @@ export type ExecutionRunwayState = {
 export type SessionRuntimeStateInput = {
   status?: string | null;
   startedAt?: string | null;
+  activeTurnStartedAt?: string | null;
   stoppedAt?: string | null;
   timeoutSeconds?: number | null;
 };
@@ -53,7 +54,8 @@ export function resolveSessionRuntimeState(
   nowMs = Date.now(),
 ): SessionRuntimeState {
   const status = input?.status || 'idle';
-  const startedAt = input?.startedAt ? new Date(input.startedAt) : null;
+  const start = input?.activeTurnStartedAt ?? input?.startedAt;
+  const startedAt = start ? new Date(start) : null;
   const stoppedAt = input?.stoppedAt ? new Date(input.stoppedAt) : null;
   const timeoutSeconds = Math.max(0, Math.round(input?.timeoutSeconds ?? 0));
   const timeoutAt = startedAt && timeoutSeconds > 0
@@ -61,7 +63,8 @@ export function resolveSessionRuntimeState(
     : null;
   const rawLive = status === 'running' || status === 'creating' || status === 'stopping';
   const timedOut = Boolean(rawLive && timeoutAt && nowMs >= timeoutAt.getTime());
-  const endMs = stoppedAt?.getTime() ?? (timedOut && timeoutAt ? timeoutAt.getTime() : nowMs);
+  // 续聊复用会话时，上一轮结束时间可能仍在。活动轮次只按本轮开始和截止时间计时。
+  const endMs = rawLive ? timedOut && timeoutAt ? timeoutAt.getTime() : nowMs : stoppedAt?.getTime() ?? nowMs;
   const elapsedSeconds = startedAt
     ? Math.max(0, Math.round((endMs - startedAt.getTime()) / 1000))
     : 0;

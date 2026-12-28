@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { AgentWorkspaceRuntimeError } from './errors.js';
 
-export const OPEN_DESIGN_CODEX_VERSION = '0.143.0';
+export const OPEN_DESIGN_CODEX_VERSION = '0.179.0';
 /** 镜像里固定的 OpenDesign 版本；能力自检拿 daemon /api/health 报的版本与它比对。 */
 export const OPEN_DESIGN_ENGINE_VERSION = '0.21.1';
 export const OPEN_DESIGN_WEB_PROTOTYPE_SKILL = 'web-prototype';
@@ -35,7 +35,7 @@ export function buildOpenDesignCodexConfig(baseUrl: string, model: string): stri
     'env_key = "MAP_CODEX_MODEL_TOKEN"',
     'wire_api = "responses"',
     'requires_openai_auth = false',
-    // Codex 0.143.0 HTTP requests carry full local history with store:false.
+    // Use stateless Responses over HTTP with full local history.
     // previous_response_id is exclusive to its WebSocket incremental path.
     'supports_websockets = false',
     '',
@@ -93,6 +93,7 @@ export interface BrandPackage {
 }
 
 export interface DesignTaskContext {
+  interactiveLesson?: boolean;
   direction?: DesignDirection;
   brief?: DesignBrief;
   brand?: BrandPackage;
@@ -178,7 +179,10 @@ export function collectDesignTaskContext(workspaceDir: string): DesignTaskContex
     );
   }
   const presentation = parsePresentationContract(task.presentationContract);
-  return { direction, brief, brand, presentation };
+  return {
+    direction, brief, brand, presentation,
+    ...(task.lessonContract === 'map-interactive-lesson-v1' && !presentation ? { interactiveLesson: true } : {}),
+  };
 }
 
 export function parsePresentationContract(value: unknown): PresentationContract | undefined {
@@ -414,6 +418,8 @@ const PRESENTATION_EDIT_CONTENT_RULE =
 /** 安全交付约束与上游任务要求；正文、设计和自查由 OpenDesign 的原生技能负责。 */
 export function buildPlatformRules(input: {
   knowledgeFiles: readonly string[];
+  interactiveLesson?: boolean;
+  quickPagePublicBytes?: number;
   editingExistingPage: boolean;
   presentation?: PresentationContract;
 }): string[] {
@@ -442,6 +448,13 @@ export function buildPlatformRules(input: {
   }
   return [
     'The workspace is already prepared by MAP. Read /workspace/brief/task.json first; its operation, instruction, and title are authoritative.',
+    ...(input.quickPagePublicBytes && !editingExistingPage && !input.interactiveLesson ? [
+      `Quick page delivery limit: ${input.quickPagePublicBytes} bytes in total. Before completing each pass, measure index.html and assets/ together and leave space for runtime reports. Keep all source content and interactions.`,
+      'Use system font stacks for live text. Do not download, embed or package font files even if a style guide requests self-hosted lettering. Keep the requested visual character with local type choices, inline SVG illustrations, strokes and annotations. Compress large images if necessary.',
+    ] : []),
+    ...(input.interactiveLesson && !editingExistingPage ? [
+      'Give each lesson surface a solid, opaque CSS background-color matching its intended palette. Layer grids, textures and gradients with background-image. Keep headings, links and buttons readable with images both on and off. Use the lesson subject for illustrations, not the sample subject in a style guide.',
+    ] : []),
     'Work in three explicit production steps: first plan the hierarchy, required facts, brand constraints, and responsive structure from the frozen task package; then form the page using the selected OpenDesign design system; finally inspect the saved file and correct proven mismatches before stopping.',
     'Use the active OpenDesign skill to plan, author, and check the requested page against the supplied sources and user intent. Content accuracy, placeholders, structure, responsive design, and interactions belong to that native self-check; MAP checks safe complete delivery and does not grade the copy or appearance.',
     knowledgeFiles.length > 0

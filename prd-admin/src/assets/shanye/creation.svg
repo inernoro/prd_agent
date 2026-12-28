@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <defs>
+    <linearGradient id="slate" x2=".76" y2="1">
+      <stop stop-color="#79b6a1"/><stop offset=".5" stop-color="#337e74"/><stop offset="1" stop-color="#1a4847"/>
+    </linearGradient>
+    <linearGradient id="paper" x2=".76" y2="1">
+      <stop stop-color="#fffef7"/><stop offset=".5" stop-color="#f5eddb"/><stop offset="1" stop-color="#e0cdb0"/>
+    </linearGradient>
+    <linearGradient id="brass" x2=".76" y2="1">
+      <stop stop-color="#fff2ad"/><stop offset=".5" stop-color="#e7a451"/><stop offset="1" stop-color="#9a5c21"/>
+    </linearGradient>
+    <filter id="sh" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="0" dy="2.5" stdDeviation="2.2" flood-color="#402611" flood-opacity=".25"/>
+    </filter>
+  </defs>
+  <g transform="rotate(-4 48 48)" filter="url(#sh)">
+    <rect x="11" y="34" width="74" height="49" rx="7" fill="url(#slate)"/>
+    <path d="M13 45h70" stroke="#1a4847" opacity=".6" stroke-width="3"/>
+    <g fill="#3c413d">
+      <rect x="10" y="32" width="76" height="12" rx="3"/>
+      <g transform="rotate(-14 13 32)">
+        <rect x="10" y="20" width="76" height="12" rx="3"/>
+        <path d="M20 20h10l8 12H28zm20 0h10l8 12H48zm20 0h10l8 12H68z" fill="url(#paper)"/>
+      </g>
+    </g>
+    <path d="M28 32h10l-8 12H20zm20 0h10l-8 12H40zm20 0h10l-8 12H60z" fill="url(#paper)"/>
+    <circle cx="15" cy="33" r="4" fill="url(#brass)"/>
+    <path d="M42 53q0-4 4-2l16 10q3 2 0 4L46 75q-4 2-4-2z" fill="url(#paper)"/>
+  </g>
+</svg>

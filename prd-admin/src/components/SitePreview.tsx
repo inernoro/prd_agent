@@ -50,6 +50,7 @@ export function SitePreview({
   className,
   style,
   decorative = false,
+  staticCover,
   paused = false,
 }: {
   url: string;
@@ -61,6 +62,8 @@ export function SitePreview({
   className?: string;
   style?: React.CSSProperties;
   decorative?: boolean;
+  /** 作品卡只展示首屏。禁用脚本、弹窗和表单，避免批量运行网页或抢走编辑器焦点。 */
+  staticCover?: { title: string };
   /** 搜索框聚焦时保留占位，避免托管页面脚本抢走输入焦点。 */
   paused?: boolean;
 }) {
@@ -80,7 +83,7 @@ export function SitePreview({
   const active = inView && !paused;
 
   // 只有进入视口才去取正文，和 iframe 懒挂同一个开关，列表不会一次性打几十个接口
-  const { srcDoc, error: htmlError, loading: htmlLoading } = useSitePreviewHtml(site ?? null, active);
+  const { srcDoc, error: htmlError, loading: htmlLoading, settled } = useSitePreviewHtml(site ?? null, active);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -176,6 +179,9 @@ export function SitePreview({
         }}
       >
         <LayoutTemplate size={22} style={{ color: 'var(--text-tertiary)' }} />
+        {staticCover && containerW >= 120 && !htmlError && (
+          <span aria-hidden className="line-clamp-2 max-w-full break-words px-3 text-center text-xs text-token-muted">{staticCover.title}</span>
+        )}
         {active && htmlError && !srcDoc && (
           <span
             className="inline-flex items-center gap-1"
@@ -189,19 +195,20 @@ export function SitePreview({
             <AlertTriangle size={10} /> 取不到正文 · 显示占位
           </span>
         )}
-        {active && htmlLoading && !srcDoc && (
+        {active && !srcDoc && (htmlLoading || (staticCover && !htmlError && !loaded && !revealed)) && (
           <span className="site-preview-shimmer pointer-events-none absolute inset-0" aria-hidden />
         )}
       </div>
-      {active && (
+      {active && (!staticCover || (settled && !htmlError)) && (
         <iframe
           key={srcDoc ? 'srcdoc' : `direct-${attempt}`}
           src={srcDoc ? undefined : src}
           srcDoc={srcDoc || undefined}
           title="preview"
           tabIndex={decorative ? -1 : undefined}
-          sandbox={srcDoc ? SRCDOC_PREVIEW_SANDBOX : directPreviewSandbox(src)}
-          loading="lazy"
+          sandbox={staticCover ? '' : srcDoc ? SRCDOC_PREVIEW_SANDBOX : directPreviewSandbox(src)}
+          // 作品首屏已有视口门槛，避免浏览器再排一次懒加载队列。其余托管场景沿用原策略。
+          loading={staticCover ? 'eager' : 'lazy'}
           onLoad={() => setLoaded(true)}
           onError={() => setAttempt((a) => (a < MAX_RETRIES ? a + 1 : a))}
           style={{
@@ -215,7 +222,7 @@ export function SitePreview({
             top: 0,
             left: 0,
             // srcDoc 的内容已经在手里，渲染是同步的，不需要等首绘窗口
-            opacity: srcDoc || visible ? 1 : 0,
+            opacity: staticCover || srcDoc || visible ? 1 : 0,
             transition: 'opacity 0.3s',
           }}
         />

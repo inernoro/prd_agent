@@ -1,4 +1,7 @@
 import { PageHeader } from '@/components/design/PageHeader';
+import { ProjectDraftReview } from './ProjectDraftReview';
+import { CloudProjectActions, CloudProjectLinks } from './CloudProjectActions';
+import { CLOUD_APP, idleProjectLabel, projectLinks, projectProfile } from './cloudProject';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { Button } from '@/components/design/Button';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -8,7 +11,7 @@ import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import { StreamingText } from '@/components/streaming/StreamingText';
 import { MarkdownContent } from '@/components/ui/MarkdownContent';
 import { toast } from '@/lib/toast';
-import { listInfraConnections, type InfraConnectionPublicView } from '@/services/real/infraConnections';
+import { listCodeProjects, listInfraConnections, type InfraConnectionPublicView } from '@/services/real/infraConnections';
 import {
   approveInfraAgentTool,
   archiveInfraAgentSession,
@@ -62,10 +65,10 @@ const EVENT_PAGE_LIMIT = 500;
 const EVENT_MAX_BATCHES_PER_REFRESH = 20;
 const ANTHROPIC_OFFICIAL_PROFILE_TEMPLATE_ID = 'anthropic-official-claude-sonnet-4';
 
-function statusLabel(status: string): string {
+function statusLabel(status: string, session: InfraAgentSessionView | null = null): string {
   if (status === 'creating') return '准备中';
   if (status === 'running') return '运行中';
-  if (status === 'idle') return '待启动';
+  if (status === 'idle') return idleProjectLabel(session, status) ?? '待启动';
   if (status === 'stopping') return '停止中';
   if (status === 'stopped') return '已停止';
   if (status === 'failed') return '失败';
@@ -922,6 +925,9 @@ function summarizeProcessEvents(items: InfraAgentEventView[]): {
 }
 
 export default function CdsAgentPage() {
+  const [codeConnections, setCodeConnections] = useState<InfraConnectionPublicView[] | null>([]);
+  const [projectConnectionError, setProjectConnectionError] = useState('');
+  const [projectProfiles, setProjectProfiles] = useState<InfraAgentRuntimeProfileView[]>([]);
   const [connections, setConnections] = useState<InfraConnectionPublicView[]>([]);
   const [profiles, setProfiles] = useState<InfraAgentRuntimeProfileView[]>([]);
   const [profileTemplates, setProfileTemplates] = useState<InfraAgentRuntimeProfileTemplateView[]>([]);
@@ -971,6 +977,15 @@ export default function CdsAgentPage() {
   const [testingProfile, setTestingProfile] = useState(false);
   const [profileTest, setProfileTest] = useState<string>('');
   const [prompt, setPrompt] = useState('');
+  const projectInput = useRef<HTMLTextAreaElement>(null);
+  const insertCreation = (text: string) => {
+    setPrompt(current => current.trim() ? current + '\n\n' + text : text);
+    requestAnimationFrame(() => {
+      const input = projectInput.current;
+      input?.focus();
+      input?.setSelectionRange(input.value.length, input.value.length);
+    });
+  };
   const [contextDraft, setContextDraft] = useState({
     files: '',
     urls: '',
@@ -1054,14 +1069,20 @@ export default function CdsAgentPage() {
     }).length,
     [nowTick, sessions],
   );
-  const activeSession = sessions.find((item) => item.id === activeSessionId) ?? sortedSessions[0] ?? null;
+  const activeSession = activeSessionId ? sessions.find(item => item.id === activeSessionId) ?? null : sortedSessions[0] ?? null;
+  const cloudProject = activeSession?.clientApp === CLOUD_APP;
+  const selectedId = useRef(activeSession?.id);
+  selectedId.current = activeSession?.id;
   const activeSessionRuntimeState = useMemo(
     () => resolveSessionRuntimeState(activeSession, nowTick),
     [activeSession, nowTick],
   );
   const activeSessionEffectiveStatus = activeSessionRuntimeState.effectiveStatus;
   const activeSessionTimedOut = activeSessionRuntimeState.timedOut;
-  const activeSessionProfile = activeSession?.runtimeProfileId
+  const cloudConnections = codeConnections ?? connections;
+  const pinnedProfile = cloudProject && codeConnections?.find(item => item.id === activeSession.connectionId)?.codeRuntimeProfileId;
+  const sessionStatusText = statusLabel(activeSessionEffectiveStatus, activeSession);
+  const activeSessionProfile = pinnedProfile ? projectProfile(pinnedProfile, projectProfiles) : activeSession?.runtimeProfileId
     ? profiles.find((item) => item.id === activeSession.runtimeProfileId)
       ?? (runtimeStatusDefaultProfile?.id === activeSession.runtimeProfileId ? runtimeStatusDefaultProfile : null)
     : activeProfile;
@@ -1069,15 +1090,23 @@ export default function CdsAgentPage() {
   // Lite 兜底可用时，整套「模型 profile」前置都不该挡路——Lite 只读审查走现有 LLM Gateway，
   // 不依赖 profile 的 baseUrl/key/兼容性。没 profile、profile 不兼容、缺 key 都自动降级为 Lite。
   const liteReviewAvailable = Boolean(runtimeStatus?.liteReviewAvailable);
+  const projectReady = Boolean(runtimeStatus?.healthyCount && activeProfile?.runtime === 'claude-sdk'
+    && !profileBlockReason(activeProfile) && !profileCompatibilityBlockReason(activeProfile, desiredRuntimeAdapterForProfile));
+  const projectBlocked = cloudProject && (!projectLinks(cloudConnections, activeSession) ||
+    cloudConnections.some(item => item.id === activeSession.connectionId && item.workspaceOnly) ||
+    (pinnedProfile ? !activeSessionProfile || pinnedProfile !== activeSession.runtimeProfileId
+      : !runtimeStatus?.healthyCount || activeSessionProfile?.runtime !== 'claude-sdk' ||
+        !!profileBlockReason(activeSessionProfile) || !!profileCompatibilityBlockReason(activeSessionProfile, desiredRuntimeAdapterForProfile)));
   const activeProfileBlockReason = liteReviewAvailable
     ? ''
     : profileBlockReason(activeProfile)
       || profileCompatibilityBlockReason(activeProfile, desiredRuntimeAdapterForProfile);
-  const activeSessionProfileBlockReason = !activeSession || liteReviewAvailable
+  const activeSessionProfileBlockReason = !activeSession || pinnedProfile || liteReviewAvailable
     ? ''
     : profileBlockReason(activeSessionProfile)
       || profileCompatibilityBlockReason(activeSessionProfile, desiredRuntimeAdapterForProfile);
-  const activeRuntimePoolBlockReason = runtimePoolBlockReason(runtimeStatus);
+  const sharedPoolBlockReason = runtimePoolBlockReason(runtimeStatus);
+  const activeRuntimePoolBlockReason = pinnedProfile ? '' : sharedPoolBlockReason;
   const canReuseActiveProfileSecret = Boolean(activeProfile?.hasApiKey && !profileDraft.apiKey.trim());
   const canUpdateActiveProfile = Boolean(
     activeProfile
@@ -1091,7 +1120,7 @@ export default function CdsAgentPage() {
   const canCreateSession = Boolean(
     activeConnection
     && !activeProfileBlockReason
-    && !activeRuntimePoolBlockReason,
+    && !sharedPoolBlockReason,
   );
   const canRunActiveSession = Boolean(activeSession && !activeSessionProfileBlockReason && !activeRuntimePoolBlockReason);
   const canStartActiveSession = Boolean(activeSession && !activeSessionTimedOut && !activeSession.manualTakeoverEnabled && canRunActiveSession && canStartFromStatus(activeSessionEffectiveStatus));
@@ -1180,6 +1209,7 @@ export default function CdsAgentPage() {
       options.skipEvents ? Promise.resolve([]) : fetchEventsSince(sessionId, afterSeq),
       getInfraAgentLogs(sessionId),
     ]);
+    if (selectedId.current !== sessionId) return;
     if (messagesRes.success) setMessages(messagesRes.data?.items ?? []);
     if (!options.skipEvents) {
       setEvents((prev) => {
@@ -2088,8 +2118,8 @@ export default function CdsAgentPage() {
   const runwaySteps = [
     {
       label: 'MAP 会话',
-      value: activeSession ? statusLabel(activeSessionEffectiveStatus) : '未创建',
-      detail: activeSessionTimedOut ? `trace ${activeSession.traceId.slice(0, 12)} · 已到达 timeout` : activeSession ? `trace ${activeSession.traceId.slice(0, 12)}` : '先新建远程任务',
+      value: activeSession ? sessionStatusText : '未创建',
+      detail: activeSession ? `trace ${activeSession.traceId.slice(0, 12)}${activeSessionTimedOut ? ' · 已到达 timeout' : ''}` : '先新建远程任务',
       icon: MessageSquare,
       state: activeSessionTimedOut ? 'warn' : activeSession ? 'pass' : 'pending',
     },
@@ -2335,11 +2365,14 @@ export default function CdsAgentPage() {
   // 运行中自动刷新会话元数据；事件优先走 SSE afterSeq 续读，异常时由 refreshDetail 兜底。
   const activeSessionForPoll = sessions.find((item) => item.id === activeSessionId) ?? null;
   const isLiveStatus = resolveSessionRuntimeState(activeSessionForPoll, nowTick).isLive;
+  const cloudSession = activeSessionForPoll?.clientApp === CLOUD_APP;
+  const cloudTurn = cloudSession ? activeSessionForPoll?.activeTurnStartedAt : null;
   // 轻量时钟 + 节流的元数据轮询。事件不在这里拉（由下面的 SSE pump 独占），
   // 会话列表也不再每 3s 拉 100 个——12s 一次足够刷新左侧状态。跑完即停。
   useEffect(() => {
     if (!isLiveStatus || !activeSessionId) return;
     pollTickRef.current = 0;
+    let disposed = false;
     const tick = window.setInterval(() => {
       setNowTick(Date.now());
       if (runFinishedRef.current) return;
@@ -2352,12 +2385,15 @@ export default function CdsAgentPage() {
       if (n % 4 === 0) {
         // 12s：同步左侧列表状态，替代原来每 3s 拉 100 个会话的请求风暴
         void listInfraAgentSessions(100).then((res) => {
-          if (res.success && res.data?.items) setSessions(sortSessions(res.data.items));
+          if (disposed || !res.success || !res.data?.items) return;
+          const latest = res.data.items.find((item) => item.id === activeSessionId);
+          if (cloudSession && latest && !resolveSessionRuntimeState(latest).isLive) void refreshDetail(activeSessionId);
+          setSessions(sortSessions(res.data.items));
         });
       }
     }, 3000);
-    return () => window.clearInterval(tick);
-  }, [isLiveStatus, activeSessionId, refreshDetail]);
+    return () => { disposed = true; window.clearInterval(tick); };
+  }, [isLiveStatus, activeSessionId, cloudSession, cloudTurn, refreshDetail]);
 
   useEffect(() => {
     if (!isLiveStatus || !activeSessionId) {
@@ -2377,9 +2413,35 @@ export default function CdsAgentPage() {
       }, { once: true });
     });
 
+    // 同一条编程对话会先回放旧代的 stopped / done，SSE 的时间戳是接收时间。
+    // 合并同批回放后取一次真实状态；当前轮仍在运行时保留流和轮询。
+    let syncTimer: number | undefined;
+    const syncCloudTurn = () => {
+      window.clearTimeout(syncTimer);
+      syncTimer = window.setTimeout(async () => {
+        if (stopped) return;
+        try {
+          const res = await listInfraAgentSessions(100);
+          if (stopped || !res.success || !res.data?.items) return;
+          await refreshDetail(activeSessionId);
+          if (!stopped) setSessions(sortSessions(res.data.items));
+        } catch {
+          // 元数据轮询仍在运行，下一轮同步会补齐。
+        }
+      }, 180);
+    };
+
     const mergeStreamEvent = (event: InfraAgentEventView) => {
       // 收到 done / error / 终态 status 立即标记结束，停掉 pump 与轮询，杜绝跑完后空转。
-      if (isRunFinishedEvent(event)) runFinishedRef.current = true;
+      if (stopped || runFinishedRef.current) return;
+      if (isRunFinishedEvent(event)) {
+        if (cloudSession) {
+          syncCloudTurn();
+        } else {
+          runFinishedRef.current = true;
+          controller.abort();
+        }
+      }
       setEvents((prev) => {
         const next = mergeEventsBySeq(prev, [event]);
         eventsRef.current = next;
@@ -2416,7 +2478,7 @@ export default function CdsAgentPage() {
         }
       }
       // 跑完做一次最终同步 + 翻转左侧列表状态，让 isLiveStatus 落到终态后自然拆除两个 effect。
-      if (runFinishedRef.current && !controller.signal.aborted && !stopped) {
+      if (runFinishedRef.current && !stopped) {
         setEventStreamHealthy(false);
         await refreshDetail(activeSessionId).catch(() => {});
         await listInfraAgentSessions(100)
@@ -2428,9 +2490,10 @@ export default function CdsAgentPage() {
     void pump();
     return () => {
       stopped = true;
+      window.clearTimeout(syncTimer);
       controller.abort();
     };
-  }, [isLiveStatus, activeSessionId, refreshDetail]);
+  }, [isLiveStatus, activeSessionId, cloudSession, cloudTurn, refreshDetail]);
 
   useEffect(() => {
     if (!activeSession?.id) {
@@ -2448,6 +2511,8 @@ export default function CdsAgentPage() {
     eventsRef.current = [];
     runFinishedRef.current = false;
     pollTickRef.current = 0;
+    setMessages([]);
+    setLogs('');
     setEvents([]);
     void refreshDetail(activeSession.id, { resetEvents: true });
   }, [activeSession?.id, refreshDetail]);
@@ -2501,7 +2566,7 @@ export default function CdsAgentPage() {
 
   async function loadAll() {
     const requestedSessionId = readRequestedSessionId();
-    const [connRes, profileRes, profileTemplateRes, adapterCompatibilityRes, adapterMatrixRes, slaDashboardRes, scheduleDashboardRes, governanceDashboardRes, sessionRes, runtimeRes] = await Promise.all([
+    const [connRes, profileRes, profileTemplateRes, adapterCompatibilityRes, adapterMatrixRes, slaDashboardRes, scheduleDashboardRes, governanceDashboardRes, sessionRes, runtimeRes, projectRes] = await Promise.all([
       listInfraConnections(),
       listInfraAgentRuntimeProfiles(),
       listInfraAgentRuntimeProfileTemplates(),
@@ -2512,7 +2577,13 @@ export default function CdsAgentPage() {
       getInfraAgentGovernanceDashboard(),
       listInfraAgentSessions(100),
       getInfraAgentRuntimeStatus(true),
+      listCodeProjects().catch(() => null),
     ]);
+    const projectData = projectRes?.success ? projectRes.data : null;
+    const scoped = projectData?.configured === false ? null : projectData?.items ?? [];
+    setCodeConnections(scoped);
+    setProjectConnectionError(!projectData ? '暂时无法读取项目授权，请刷新重试。'
+      : scoped?.length === 0 ? '开发项目还未配对，请管理员核对项目连接。' : '');
     if (connRes.success) {
       const items = (connRes.data?.items ?? []).filter((item) => item.status !== 'revoked');
       setConnections(items);
@@ -2520,7 +2591,10 @@ export default function CdsAgentPage() {
       if (preferred) setDraft((prev) => ({ ...prev, connectionId: prev.connectionId || preferred.id }));
     }
     if (profileRes.success) {
-      const items = profileRes.data?.items ?? [];
+      const all = profileRes.data?.items ?? [];
+      const pinnedIds = new Set(scoped?.map(item => item.codeRuntimeProfileId));
+      setProjectProfiles(all.filter(profile => pinnedIds.has(profile.id)));
+      const items = all.filter(profile => !pinnedIds.has(profile.id));
       setProfiles(items);
       const preferred = items.find((item) => item.isDefault) ?? items[0];
       if (preferred) setDraft((prev) => ({ ...prev, runtimeProfileId: prev.runtimeProfileId || preferred.id }));
@@ -2809,7 +2883,11 @@ export default function CdsAgentPage() {
       return;
     }
 
-    let session = activeSessionTimedOut ? null : activeSession;
+    if (projectBlocked || (cloudProject && activeSessionTimedOut) || (activeSessionId && !activeSession)) {
+      toast.warning('无法连接原对话', '请刷新任务列表并检查编程服务，原对话不会被替换。');
+      return;
+    }
+    let session = activeSessionTimedOut && !cloudProject ? null : activeSession;
     if (!session && !activeConnection && !liteReviewAvailable) {
       toast.warning('没有可用 CDS 连接', '请先到设置里的基础设施服务完成系统级授权');
       return;
@@ -2835,7 +2913,7 @@ export default function CdsAgentPage() {
       setPrompt('');
       setSimplePhase('submitting', '请求已提交', '1 秒内已进入 CDS Agent 提交流程', session);
       setSimpleSubmitStatus(session ? '正在发送给 Agent…' : '正在创建 CDS Agent 会话…');
-      const simplePrompt = simpleTaskMode === 'code'
+      const simplePrompt = cloudProject ? normalizedPrompt : simpleTaskMode === 'code'
         ? `【Code 巡检模式】请优先围绕代码仓库、文件、测试、构建和提交建议处理：\n${normalizedPrompt}`
         : `【对话模式】请直接回答用户问题；只有用户明确要求检查代码时才进入代码巡检：\n${normalizedPrompt}`;
 
@@ -2872,7 +2950,19 @@ export default function CdsAgentPage() {
       // 仅「从未启动过」(无 cdsSessionId)才走启动；已провизион过的会话(含一轮回复后转 idle 的)
       // 直接发消息——SendMessage 内部会在 CDS 会话被回收时按同一个 MAP 会话重建,历史保留。
       // 旧实现对 idle 会话也 re-start,CDS 会话被回收时 start 报 not-found → 兜底新建会话 → 上一轮历史丢失。
-      if (canStartFromStatus(session.status) && !session.cdsSessionId) {
+      if (cloudProject && (session.status === 'stopped' || session.status === 'failed' || session.status === 'timed_out')) {
+        setSimpleSubmitStatus('正在重新连接原工作区…');
+        const start = await startInfraAgentSession(session.id);
+        if (!start.success || start.data?.item?.id !== session.id) {
+          setPrompt(normalizedPrompt);
+          updateLocalMessageStatus(optimisticMessageId, 'failed');
+          setSimplePhase('failed', '未能连接原工作区', '需求已留在输入框，请刷新后重试。', session);
+          return;
+        }
+        session = start.data.item;
+        upsertSession(session);
+      }
+      if (!cloudProject && canStartFromStatus(session.status) && !session.cdsSessionId) {
         setSimplePhase('starting', '正在启动远程 runtime', 'CDS 正在准备容器、workspace 和 runtime transport', session);
         setSimpleSubmitStatus('正在启动远程 runtime…');
         const startRes = await startInfraAgentSession(session.id);
@@ -2921,6 +3011,12 @@ export default function CdsAgentPage() {
       setSimpleSubmitStatus('请求已提交，等待 Agent 首个事件…');
       const messageRes = await sendInfraAgentMessage(session.id, buildPromptWithContext(simplePrompt, contextDraft));
       if (!messageRes.success || !messageRes.data?.item) {
+        if (cloudProject) {
+          setPrompt(normalizedPrompt);
+          updateLocalMessageStatus(optimisticMessageId, 'failed');
+          setSimplePhase('failed', '未确认消息是否送达', '请先刷新原对话，确认未收到后再发送。', session);
+          return;
+        }
         if (isSessionNotFoundFailure(messageRes)) {
           removeMissingSession(session.id);
           session = await createSimpleSession();
@@ -2969,6 +3065,12 @@ export default function CdsAgentPage() {
       setSimplePhase('completed', '请求已进入运行队列', 'Agent 已接收任务，后续结果会在当前会话流式出现', messageRes.data.item);
       clearSimplePhaseAfterSuccess();
     } catch (err) {
+      if (cloudProject) {
+        setPrompt(normalizedPrompt);
+        updateLocalMessageStatus(optimisticMessageId, 'failed');
+        setSimplePhase('failed', '连接中断', '请先刷新原对话并核对发送结果。', session);
+        return;
+      }
       setSimplePhase('failed', '启动巡检失败', err instanceof Error ? err.message : '请稍后重试', session);
       toast.error('启动巡检失败', err instanceof Error ? err.message : '请稍后重试');
       updateLocalMessageStatus(optimisticMessageId, 'failed');
@@ -3020,6 +3122,9 @@ export default function CdsAgentPage() {
       }
       setSessions((prev) => sortSessions(prev.filter((item) => item.id !== sessionId)));
       setActiveSessionId((prev) => (prev === sessionId ? null : prev));
+      setPrompt('');
+      setContextDraft({ files: '', urls: '', notes: '' });
+      setSimpleRunState(null);
       setMessages([]);
       setEvents([]);
       setLogs('');
@@ -3625,23 +3730,28 @@ export default function CdsAgentPage() {
     const canRunSimplePrompt = Boolean(
       prompt.trim()
       && !busy
+      && !projectBlocked && (!activeSessionId || activeSession)
+      && !(cloudProject && activeSessionTimedOut)
       && (
-        (activeSession && !activeSessionTimedOut && (canSendActiveSession || canStartActiveSession || canRecordManualInput))
+        (cloudProject && activeSessionEffectiveStatus === 'timed_out' && !activeSession.manualTakeoverEnabled)
+        || (activeSession && !activeSessionTimedOut && (canSendActiveSession || canStartActiveSession || canRecordManualInput))
         || ((!activeSession || activeSessionTimedOut) && canCreateSession)
       ),
     );
     const sendDisabled = !canRunSimplePrompt;
 
-    // 左侧任务分组：运行中 vs 已完成。
-    const runningSessions = visibleSessions.filter((s) => {
-      const state = resolveSessionRuntimeState(s, nowTick).effectiveStatus;
-      return state === 'running' || state === 'creating' || state === 'idle';
-    });
-    const finishedSessions = visibleSessions.filter((s) => {
-      const state = resolveSessionRuntimeState(s, nowTick).effectiveStatus;
-      return state === 'stopped' || state === 'failed' || state === 'stopping' || state === 'timed_out';
-    });
-    const promptPresets = simpleTaskMode === 'code'
+    const runningSessions: InfraAgentSessionView[] = [];
+    const waitingProjects: InfraAgentSessionView[] = [];
+    const finishedSessions: InfraAgentSessionView[] = [];
+    for (const session of visibleSessions) {
+      const state = resolveSessionRuntimeState(session, nowTick).effectiveStatus;
+      if (idleProjectLabel(session, state)) waitingProjects.push(session);
+      else if (state === 'running' || state === 'creating' || state === 'idle') runningSessions.push(session);
+      else finishedSessions.push(session);
+    }
+    const promptPresets = cloudProject
+      ? ['先介绍这个项目和可以修改的范围', '按现有风格添加一个活动报名表', '检查刚才的改动并总结验证结果']
+      : simpleTaskMode === 'code'
       ? [
         '巡检当前仓库，找一个小问题并给出修复计划',
         '读取 README 和最近 changelog，总结这个功能怎么验收',
@@ -3730,16 +3840,17 @@ export default function CdsAgentPage() {
       : simpleTaskMode === 'code'
         ? `${draft.gitRepository.trim() || '默认 workspace'} · ${draft.gitRef.trim() || 'main'}`
         : '对话模式 · 不要求仓库';
+	    const sessionReady = cloudProject ? !projectBlocked : canCreateSession;
 	    const readinessChecklist = [
 	      { label: simpleTaskMode === 'code' || activeSession ? '目标仓库' : '交互模式', detail: activeTargetLabel, state: 'pass' },
 	      {
-	        label: canCreateSession ? '运行环境就绪' : '等待模型配置',
-	        detail: canCreateSession ? '模型与远程运行环境可用' : (activeProfileBlockReason || activeRuntimePoolBlockReason || '需要可用模型后才能创建任务'),
-	        state: canCreateSession ? 'pass' : 'warn',
+	        label: sessionReady ? '运行环境就绪' : '等待模型配置',
+	        detail: sessionReady ? '模型与远程运行环境可用' : (activeProfileBlockReason || activeRuntimePoolBlockReason || '需要可用模型后才能创建任务'),
+	        state: sessionReady ? 'pass' : 'warn',
 	      },
 	      {
 	        label: activeSession ? '任务已创建' : '等待发起巡检',
-	        detail: activeSession ? statusLabel(activeSessionEffectiveStatus) : '输入任务后点击运行',
+	        detail: activeSession ? sessionStatusText : '输入任务后点击运行',
 	        state: activeSession ? 'pass' : 'pending',
 	      },
 	    ] as const;
@@ -3775,7 +3886,7 @@ export default function CdsAgentPage() {
       { label: '事件流', value: eventStreamHealthy ? 'SSE live' : events.length > 0 ? '分页回放' : '暂无事件' },
     ];
     const simpleRunSummary = [
-      { label: '当前状态', value: activeSession ? executionKind : '未创建', detail: activeSessionTimedOut ? '旧任务已超时；再次运行会创建新会话' : executionDetail },
+      { label: '当前状态', value: activeSession ? executionKind : '未创建', detail: activeSessionTimedOut ? (cloudProject ? '工作区已超时，请先停止，再继续原对话' : '旧任务已超时；再次运行会创建新会话') : executionDetail },
       { label: '已经用时', value: sessionStartedAt ? formatHumanDuration(elapsedSeconds) : '未启动', detail: sessionStartedAt ? `从 ${formatRelativePast(sessionStartedAt, nowTick)} 开始` : '启动后开始计时' },
       { label: '超时', value: timeoutState, detail: '这是任务超时，不是容器存活时间' },
       { label: '停止', value: stopState, detail: activeSessionRuntimeState.isLive ? '可以随时停止当前运行' : '当前没有活动运行' },
@@ -3801,15 +3912,15 @@ export default function CdsAgentPage() {
 	      </div>
 	    );
 	    const officialPoolReady = Boolean(runtimeStatus && runtimeStatus.instanceCount > 0 && runtimeStatus.healthyCount > 0);
-	    const liteModeActive = Boolean(runtimeStatus?.liteReviewAvailable && !officialPoolReady);
+	    const liteModeActive = Boolean(!cloudProject && runtimeStatus?.liteReviewAvailable && !officialPoolReady);
 	    const simpleComposer = (
 	      <div className="mx-auto w-full max-w-[820px] rounded-2xl p-3 transition focus-within:ring-1 focus-within:ring-[color:var(--border-focus)]" style={{ background: 'var(--nested-block-bg)' }}>
-	        {liteModeActive && (
+	        {projectBlocked ? <p role="status" className="mb-2 text-xs text-token-secondary">编程服务暂不可用。请检查授权与模型配置后刷新，原对话会保留。</p> : liteModeActive && (
 	          <div className="mb-2 rounded-lg px-3 py-2 text-[11px] leading-relaxed text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(59,130,246,0.1)', border: '1px solid transparent' }}>
 	            当前为 <strong>Lite 预览模式</strong>：尚未配置 Claude/Anthropic provider，系统改用现有模型做<strong>只读</strong>代码审查（不修改文件、不执行命令、无需审批）。结果为预览级，配置官方 provider 后自动升级为商业级审查。
 	          </div>
 	        )}
-	        <textarea
+	        <textarea ref={projectInput}
 	          value={prompt}
 	          onChange={(e) => setPrompt(e.target.value)}
 	          onKeyDown={(e) => {
@@ -3822,7 +3933,7 @@ export default function CdsAgentPage() {
 	          }}
 	          rows={2}
 	          autoFocus
-	          placeholder={simpleTaskMode === 'code'
+	          placeholder={cloudProject ? '描述要开发的功能，或继续修改这个应用' : simpleTaskMode === 'code'
 	            ? '在此输入：告诉 Agent 要巡检什么，例如「找出当前仓库最值得修复的一个小问题，并说明如何提交 PR」'
 	            : '在此输入你的问题，回车发送（无需先填仓库）'}
 	          className="no-focus-ring min-h-[60px] max-h-[200px] w-full resize-none bg-transparent px-1 pt-0.5 text-base leading-relaxed text-token-primary outline-none placeholder:text-token-muted"
@@ -3872,7 +3983,7 @@ export default function CdsAgentPage() {
           )}
 	        {/* Codex 风:控件融合一行(模式/工作区/模型/停止/发送),不臃肿。代码模式工作区以知识库/文件夹为主,GitHub 降为可选钩子。 */}
 	        <div className="mt-1.5 flex items-center gap-2">
-	          <div className="inline-flex shrink-0 rounded-lg p-0.5" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+	          {cloudProject ? <span className="text-xs text-token-muted">多轮编程智能体</span> : <div className="inline-flex shrink-0 rounded-lg p-0.5" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
 	            {([{ value: 'chat', label: '对话', icon: MessageSquare }, { value: 'code', label: '代码', icon: Terminal }] as const).map((mode) => {
 	              const Icon = mode.icon;
 	              const active = simpleTaskMode === mode.value;
@@ -3884,8 +3995,8 @@ export default function CdsAgentPage() {
 	                </button>
 	              );
 	            })}
-	          </div>
-	          {simpleTaskMode === 'code' && (
+	          </div>}
+	          {!cloudProject && simpleTaskMode === 'code' && (
 	            <>
 	              {/* 知识库注入：UI 先占位但后端尚未支持把知识库灌进 CDS Agent 会话上下文,
 	                  createInfraAgentSession 也没有这个字段。为避免"选了却不生效"误导用户,
@@ -3902,9 +4013,9 @@ export default function CdsAgentPage() {
 	            </>
 	          )}
 	          <div className="flex-1" />
-	          {activeSession && activeSessionRuntimeState.isLive ? (
+	          {activeSession && (cloudProject || activeSessionRuntimeState.isLive) ? (
 	            <span className="hidden sm:inline-flex h-7 max-w-[190px] items-center gap-1 truncate rounded-md px-2.5 text-[11px] text-token-muted"
-	              style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }} title="本会话运行中，模型已固定；新建会话可改">
+	              style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }} title={cloudProject ? '由开发项目指定模型' : '运行中的会话不能更换模型'}>
 	              <ShieldCheck size={11} className="shrink-0 text-[color:var(--accent-fg-success)]" />{activeSessionProfile?.model || activeSession.model || '默认'}
 	            </span>
 	          ) : profiles.length > 0 ? (
@@ -3945,11 +4056,11 @@ export default function CdsAgentPage() {
 	    return (
 	      <div className="h-full min-h-0 text-token-primary">
 	        <div className={`grid h-full min-h-0 auto-rows-max gap-8 overflow-y-auto xl:auto-rows-auto xl:overflow-hidden ${rightPanelCollapsed ? "xl:grid-cols-[248px_minmax(0,1fr)]" : "xl:grid-cols-[248px_minmax(0,1fr)_300px]"}`}>
-	          <aside className="min-h-0 overflow-hidden">
+	          <aside className="flex min-h-0 flex-col overflow-hidden">
 	            <div className="flex items-center justify-between gap-2 pb-2">
 	              <div className="min-w-0">
 	                <div className="text-[18px] font-semibold leading-7 text-token-primary">CDS Agent</div>
-	                <div className="mt-0.5 truncate text-xs text-token-muted">{sortedSessions.length} 个会话 · {activeSession ? statusLabel(activeSessionEffectiveStatus) : '待运行'}</div>
+	                <div className="mt-0.5 truncate text-xs text-token-muted">{sortedSessions.length} 个会话 · {activeSession ? sessionStatusText : '待运行'}</div>
 	              </div>
 	              <button
 	                type="button"
@@ -3962,7 +4073,16 @@ export default function CdsAgentPage() {
 	                <Plus size={15} />
 	              </button>
 	            </div>
-	            {!canCreateSession && (
+              <CloudProjectActions connections={cloudConnections} profile={activeProfile} ready={projectReady}
+                projectProfiles={projectProfiles} connectionError={projectConnectionError}
+                busy={busy || bootLoading} onSelect={item => {
+                  setPrompt('');
+                  setSessionQuery('');
+                  setContextDraft({ files: '', urls: '', notes: '' });
+                  setSimpleRunState(null);
+                  upsertSession(item);
+                }} />
+	            {!cloudProject && !canCreateSession && (
 	              <div className="m-3 rounded-lg px-3 py-2 text-xs leading-relaxed text-[color:var(--accent-fg-amber)]" style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid transparent' }}>
 	                {activeProfileBlockReason || activeRuntimePoolBlockReason || '请先在专业模式选择 CDS 连接和模型配置。'}
 	                {activeProfileBlockReason && (
@@ -3986,7 +4106,7 @@ export default function CdsAgentPage() {
 	                placeholder="搜索任务、模型、状态"
 	              />
 	            </label>
-	            <div className="space-y-3 overflow-y-auto pb-3 pt-3 xl:h-[calc(100%-116px)]" style={{ overscrollBehavior: 'contain' }}>
+	            <div className="max-h-48 space-y-3 overflow-y-auto pb-3 pt-3 xl:max-h-none xl:flex-1" style={{ overscrollBehavior: 'contain' }}>
 	              {sortedSessions.length === 0 ? (
 	                <div className="flex h-full min-h-[72px] items-center xl:min-h-[180px] justify-center text-center text-xs text-token-muted">
 	                  还没有任务
@@ -3998,6 +4118,7 @@ export default function CdsAgentPage() {
 	              ) : (
                 ([
                   ['运行中', runningSessions],
+                  ['等待操作', waitingProjects],
                   ['已完成', finishedSessions],
                 ] as const).filter(([, list]) => list.length > 0).map(([groupLabel, list]) => (
 	                  <div key={groupLabel} className="space-y-1.5">
@@ -4005,12 +4126,19 @@ export default function CdsAgentPage() {
 	                    {list.map((session) => {
 	                      const selected = session.id === activeSession?.id;
 	                      const sessionState = resolveSessionRuntimeState(session, nowTick);
-	                      const live = sessionState.isLive;
+	                      const live = sessionState.isLive && !idleProjectLabel(session, sessionState.effectiveStatus);
 	                      return (
                         <button
                           key={session.id}
 	                          type="button"
-	                          onClick={() => setActiveSessionId(session.id)}
+	                          disabled={busy}
+	                          onClick={() => {
+                              if (activeSession?.id === session.id) return;
+                              setActiveSessionId(session.id);
+                              setPrompt('');
+                              setContextDraft({ files: '', urls: '', notes: '' });
+                              setSimpleRunState(null);
+                            }}
 	                          className="block w-full rounded-xl px-3 py-2.5 text-left"
 	                          style={{
 	                            background: selected ? 'var(--bg-tertiary)' : 'transparent',
@@ -4021,7 +4149,7 @@ export default function CdsAgentPage() {
 	                            <span className={`h-2 w-2 shrink-0 rounded-full ${live ? 'animate-pulse bg-sky-400' : selected ? 'bg-sky-400/80' : 'bg-token-muted'}`} />
 	                            <span className="truncate text-sm font-medium text-token-secondary">{session.title}</span>
 	                          </div>
-	                          <div className="mt-1 truncate pl-4 text-xs text-token-muted">{statusLabel(sessionState.effectiveStatus)} · {formatRelativePast(session.updatedAt, nowTick)}</div>
+	                          <div className="mt-1 truncate pl-4 text-xs text-token-muted">{statusLabel(sessionState.effectiveStatus, session)} · {formatRelativePast(session.updatedAt, nowTick)}</div>
 	                        </button>
 	                      );
 	                    })}
@@ -4039,7 +4167,7 @@ export default function CdsAgentPage() {
 	                  <h1 className="truncate text-base font-semibold text-token-primary">{activeSession ? activeSession.title : 'CDS Agent 只读巡检'}</h1>
 	                </div>
 	                <div className="mt-1 truncate text-xs text-token-muted">
-	                  {activeSession ? `${statusLabel(activeSessionEffectiveStatus)} · ${activeTargetLabel}` : '填写目标和任务，点击运行后自动创建 CDS 会话'}
+	                  {activeSession ? `${sessionStatusText} · ${activeTargetLabel}` : '填写目标和任务，点击运行后自动创建 CDS 会话'}
 	                </div>
 	              </div>
 	              <div className="flex items-center gap-2">
@@ -4063,7 +4191,7 @@ export default function CdsAgentPage() {
 	                >
 	                  <ListChecks size={14} />
 	                </button>
-	                {activeSession && canStartActiveSession && (
+	                {activeSession && !cloudProject && canStartActiveSession && (
 	                  <button
 	                    type="button"
 	                    onClick={() => void startSession()}
@@ -4088,6 +4216,15 @@ export default function CdsAgentPage() {
 	              </div>
 	            </div>
 
+                {cloudProject && <div className="flex flex-wrap items-center gap-3 border-b border-token-subtle pb-2">
+                  <CloudProjectLinks connections={cloudConnections} session={activeSession} />
+                  <ProjectDraftReview key={activeSession.id} session={activeSession}
+                    onInsert={!projectBlocked && activeSession.connectionId.startsWith('project-') ? insertCreation : undefined} />
+                  {activeSessionTimedOut && <Button size="sm" disabled={busy} onClick={() => void stopSession()}>停止超时的工作区</Button>}
+                  <Button size="sm" variant="ghost" disabled={busy || !activeSession.cdsSessionId} onClick={() => { setRightPanelCollapsed(false); void collectArtifacts(); }}>收集产物</Button>
+                  <Button size="sm" variant="ghost" disabled={busy || activeSessionRuntimeState.isLive || activeSessionTimedOut}
+                    onClick={() => void archiveSession()}>归档对话</Button>
+                </div>}
 	            <div ref={timelineRef} onScroll={handleTimelineScroll} className="mx-auto mt-4 min-h-0 w-full max-w-[980px] flex-1 space-y-3 overflow-y-auto px-4 pb-5 pt-4" style={{ overscrollBehavior: 'contain' }}>
 	              {bootLoading && messages.length === 0 && visibleLocalMessages.length === 0 ? (
 	                <div className="flex h-full min-h-[360px] items-center justify-center">
@@ -4096,9 +4233,9 @@ export default function CdsAgentPage() {
 	              ) : !hasConversation ? (
 	                <div className="flex h-full min-h-[360px] flex-col items-center justify-center gap-6 text-center">
 	                  <div>
-	                    <h2 className="text-2xl font-semibold text-token-primary">{simpleTaskMode === 'code' ? '要在这个仓库里检查什么？' : '想让 Agent 做什么？'}</h2>
+	                    <h2 className="text-2xl font-semibold text-token-primary">{cloudProject ? '想给这个应用加什么功能？' : simpleTaskMode === 'code' ? '要在这个仓库里检查什么？' : '想让 Agent 做什么？'}</h2>
 	                    <div className="mt-2 text-sm text-token-muted">
-                        {simpleTaskMode === 'code'
+                        {cloudProject ? '可接着上轮讨论修改。只读时会给出建议，分支预览显示已部署的版本。' : simpleTaskMode === 'code'
                           ? '输入代码巡检任务后，CDS 会创建只读 Agent 会话并沉淀过程、结果和产物。'
                           : '可以先直接对话；需要仓库、测试或 PR 建议时再切到「代码」模式。'}
                       </div>
@@ -4314,7 +4451,7 @@ export default function CdsAgentPage() {
 	                  </div>
 	                </div>
 	                <span className="rounded-full px-2.5 py-1 text-xs font-semibold" style={{ background: isLiveStatus ? 'rgba(96,165,250,0.14)' : 'var(--nested-block-bg)', color: isLiveStatus ? 'var(--accent-fg-blue)' : 'var(--text-secondary)' }}>
-	                  {activeSession ? statusLabel(activeSessionEffectiveStatus) : '待运行'}
+	                  {activeSession ? sessionStatusText : '待运行'}
 	                </span>
 	              </div>
 	              <div className="mt-4 space-y-3">
@@ -4479,7 +4616,7 @@ export default function CdsAgentPage() {
           <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_auto]">
             <div className="grid gap-2 md:grid-cols-4">
               {[
-                { label: '当前会话', value: activeSession ? statusLabel(activeSessionEffectiveStatus) : '未选择', hint: activeSession ? shortId(activeSession.traceId, 12) : '先选择或新建' },
+                { label: '当前会话', value: activeSession ? sessionStatusText : '未选择', hint: activeSession ? shortId(activeSession.traceId, 12) : '先选择或新建' },
                 { label: '模型', value: activeProfile?.model ?? '未配置', hint: activeProfile ? protocolLabel(activeProfile.protocol) : '同步系统主模型' },
                 { label: '运行中', value: metrics.running, hint: `${metrics.totalSessions} 个会话` },
                 { label: '产物', value: metrics.artifactCount, hint: `${metrics.eventCount} 事件` },
@@ -5128,7 +5265,7 @@ export default function CdsAgentPage() {
                     }}
                   >
                     <div className="truncate text-sm font-medium text-token-primary">{session.title}</div>
-                    <div className="mt-1 text-xs text-token-muted">{statusLabel(resolveSessionRuntimeState(session, nowTick).effectiveStatus)} · {session.model ?? '未配置模型'}</div>
+                    <div className="mt-1 text-xs text-token-muted">{statusLabel(resolveSessionRuntimeState(session, nowTick).effectiveStatus, session)} · {session.model ?? '未配置模型'}</div>
                     {(session.gitRepository || session.gitRef || session.workspaceRoot) && (
                       <div className="mt-1 truncate text-[11px] text-token-muted">
                         {session.gitRepository || session.cdsProjectId} · {session.gitRef || 'ref 未指定'} · {session.workspaceRoot || '默认 workspace'}
@@ -5151,7 +5288,7 @@ export default function CdsAgentPage() {
               <div>
                 <div className="text-sm font-semibold text-token-primary">{activeSession?.title ?? '未选择会话'}</div>
                 <div className="mt-1 text-xs text-token-muted">
-                  {activeSession ? `${statusLabel(activeSessionEffectiveStatus)} · ${activeSession.runtime} · ${runtimeDiagnostics.adapter} · ${activeSession.modelBaseUrl ?? activeProfile?.baseUrl ?? '未配置 baseUrl'} · trace ${activeSession.traceId}` : '选择或新建一个远程会话'}
+                  {activeSession ? `${sessionStatusText} · ${activeSession.runtime} · ${runtimeDiagnostics.adapter} · ${activeSession.modelBaseUrl ?? activeProfile?.baseUrl ?? '未配置 baseUrl'} · trace ${activeSession.traceId}` : '选择或新建一个远程会话'}
                 </div>
                 {activeSession && primaryActionHint(activeSessionEffectiveStatus) && (
                   <div className="mt-1 text-xs text-token-muted">{primaryActionHint(activeSessionEffectiveStatus)}</div>

@@ -81,6 +81,7 @@ const WebPagesPage = lazy(() => import('@/pages/WebPagesPage'));
 const VideoLibraryPage = lazy(() => import('@/pages/video-library/VideoLibraryPage'));
 const CdsDesignSharePage = lazy(() => import('@/pages/CdsDesignSharePage'));
 const MyAssetsPage = lazy(() => import('@/pages/MyAssetsPage'));
+const ProjectLessonPage = lazy(() => import('@/pages/cds-agent/ProjectLessonPage'));
 const CdsAgentPage = lazy(() => import('@/pages/cds-agent').then(m => ({ default: m.CdsAgentPage })));
 const InfraServicesPage = lazy(() => import('@/pages/infra-services').then(m => ({ default: m.InfraServicesPage })));
 const OpenPlatformTabsPage = lazy(() => import('@/pages/OpenPlatformTabsPage'));
@@ -1001,13 +1002,19 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
     },
   },
   {
+    path: '/learn/:lessonId',
+    placement: 'fullscreen',
+    permission: 'access',
+    element: fullscreenGuarded('access', <ProjectLessonPage />),
+  },
+  {
     path: '/cds-agent',
     permission: 'access',
     element: shellGuarded('access', <CdsAgentPage />),
     nav: {
-      label: 'CDS Agent',
-      shortLabel: 'CDS',
-      description: '远程 Claude Code / Codex 类 sandbox 智能体',
+      label: '项目创作',
+      shortLabel: '创作',
+      description: '用网页和视频做参考，对话修改项目并审阅草稿',
       icon: 'Terminal',
       section: 'agent',
       appKey: 'cds-agent',
@@ -1019,7 +1026,7 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
         text: '#7DD3FC',
       },
       statLabel: '远程',
-      tags: ['cds', 'agent', 'claude code', 'codex', 'sandbox', '远程智能体'],
+      tags: ['CDS Agent', 'cds', 'agent', '网页', '视频', '轻应用', '代码巡检', 'sandbox', '远程智能体'],
       wip: true,
     },
   },

@@ -19,7 +19,23 @@ export interface QcEstimate {
 export type AttachmentKind = 'doc' | 'kb' | 'image';
 export type AttachmentStatus = 'reading' | 'ready' | 'failed';
 
+export interface LessonEntry {
+  storeId: string;
+  entryId: string;
+}
+
+export interface GitHubDocument {
+  owner: string;
+  repo: string;
+  branch: string;
+  path: string;
+  /** 选中文件的 blob，不是分支的提交号。 */
+  sha: string;
+}
+
 export interface QcAttachment {
+  github?: GitHubDocument;
+  knowledge?: LessonEntry;
   id: string;
   kind: AttachmentKind;
   name: string;
@@ -225,7 +241,16 @@ export interface QcSourceVideoJob {
   siteId?: string | null;
 }
 
+export interface QcProjectSource {
+  sessionId: string;
+  revision: string;
+  path: string;
+  commit?: string | null;
+}
+
 export interface QcRun {
+  lessonSources?: (LessonEntry & { title: string; contentHash: string })[] | null;
+  project?: QcProjectSource | null;
   /** 从涌现的一条方向带来的 */
   emergenceWorkId?: string | null;
   /** 服务端替这条方向放进来的资料，改一版时会重新放 */
@@ -286,7 +311,16 @@ export interface QcRun {
   updatedAt: string;
 }
 
+export type QcWebPreview = {
+  id: string;
+  siteUrl: string;
+  entryFile: string;
+  contentShape: 'self-contained-html' | 'multi-file';
+};
+
 export interface QcWork {
+  webPreview?: QcWebPreview | null;
+  project?: QcProjectSource | null;
   aspect?: QcAspect;
   posterUrl?: string | null;
   runId: string;
@@ -305,6 +339,7 @@ export interface QcWork {
  * 只列已生成的成品；进行中、失败的任务在「我的作品」里管理。
  */
 export interface QcAsset {
+  webPreview?: QcWebPreview | null;
   aspect?: QcAspect;
   id: string;
   /** 打开这个产物对应的任务 */
@@ -360,6 +395,7 @@ export interface QcNarrationOptions extends QcNarrationProfile {
 }
 
 export interface CreateRunInput {
+  lessonEntries?: (LessonEntry & { attachmentId: string })[];
   source?: QcSourceIdentity & { contentHash: string };
   aspect?: QcAspect;
   kind: OutputKind;

@@ -100,7 +100,8 @@ export function useSitePreviewHtml(site: SitePreviewHtmlSite | null, enabled: bo
 
   useEffect(() => {
     if (!site || !enabled || !fetchable) {
-      setEntry({ key, srcDoc: null, error: null });
+      // 离屏不算取回正文。下一次进入视口时，先等待当前站点的读取结果。
+      setEntry({ key: '', srcDoc: null, error: null });
       setLoading(false);
       return;
     }

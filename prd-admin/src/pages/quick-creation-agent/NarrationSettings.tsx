@@ -19,8 +19,9 @@ export function refreshNarrationChoice(options: QcNarrationOptions, choice: QcNa
     speed: Math.min(profile.maxSpeed, Math.max(profile.minSpeed, choice.speed)) };
 }
 
-export function NarrationSettings({ options, value, onChange, disabled, previewText }: {
+export function NarrationSettings({ options, value, onChange, disabled, previewText, projectVideo = false }: {
   previewText?: string;
+  projectVideo?: boolean;
   options: QcNarrationOptions;
   value: QcNarrationChoice;
   onChange: (value: QcNarrationChoice) => void;
@@ -89,7 +90,7 @@ export function NarrationSettings({ options, value, onChange, disabled, previewT
       setError(result.success ? '试听音频暂时无法打开' : result.error?.message || '这次没有生成试听，请稍后重试');
     }
     if (quota) {
-      const latest = await getQuickCreationNarration().catch(() => null);
+      const latest = await getQuickCreationNarration(undefined, projectVideo).catch(() => null);
       if (latest?.success && latest.data.options) {
         const fresh = latest.data.options;
         setSnapshot({ source: options, profiles: fresh.profiles ?? [fresh] });

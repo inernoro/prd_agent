@@ -22,6 +22,7 @@
 
 
 - [MAP 运营工作区改造目标 · 计划](./plan.frontend.workspace.md) `plan.frontend.workspace`
+- [MAP 项目创作与验收路线图](./plan.platform.project-creation.md) `plan.platform.project-creation`
 - [CDS / LLMGW 磁盘治理与交接 · 计划](./plan.cds.disk-governance-20261113.md) `plan.cds.disk-governance-20261113`
 
 

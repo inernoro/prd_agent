@@ -26,6 +26,7 @@ docs:
   design.platform.log-cold-storage: "日志完整保留与冷存储 · 设计"
 
   plan.frontend.workspace: "MAP 运营工作区改造目标 · 计划"
+  plan.platform.project-creation: "MAP 项目创作与验收路线图"
   plan.cds.disk-governance-20261113: "CDS / LLMGW 磁盘治理与交接 · 计划"
 
   guide.platform.capacity: "MAP 与 CDS 磁盘容量治理 · 指南"

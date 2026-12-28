@@ -74,6 +74,7 @@ export default function SitePreviewModal({
   const theme = useResolvedThemeMode();
   const dialogRef = useRef<HTMLDivElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
   const readerWidth = useReviewReaderWidth(dialogRef);
   const isMobile = readerWidth < 768;
   const sideBySide = readerWidth >= 1024;
@@ -306,7 +307,7 @@ export default function SitePreviewModal({
             <RelatedDocumentsBar siteId={originalSite.id} variant="toolbar" reviewReader collectionNavigation
               onNavigate={onNavigateRelated ? item => onNavigateRelated(item.id) : undefined} />
           </div>
-          {!originalSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={canToggleComments} readerToolbar mobileMenu={isMobile} readerStage={iframeRef} inputRef={replaceInputRef} />}
+          {!originalSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={canToggleComments} readerToolbar mobileMenu={isMobile ? moreButtonRef : undefined} readerStage={iframeRef} inputRef={replaceInputRef} />}
           {isMobile && <ReviewReaderTabs discussion={showComments} count={commentCount} asking={rightPanel === 'ask'}
             documentId={documentPanelId} discussionId={discussionPanelId} onChange={setShowComments} />}
           <div className="review-reader-actions">
@@ -321,7 +322,7 @@ export default function SitePreviewModal({
               }} />}
             {!isMobile && <ReviewToolbarControls review={review} canUpload={canToggleComments} onOpen={() => setShowComments(value => !value)}
               expanded={showComments} count={commentCount} showVersions={false} showBubbleToggle={!originalSite.wrappedAssetType} readerLayout />}
-            <ShareMoreMenu adaptive>
+            <ShareMoreMenu adaptive menuAnchor={moreButtonRef}>
               {textEdit.menu}
               {isMobile && !originalSite.wrappedAssetType && <ReviewMobileMenuItems review={review} />}
               {review.showVersionHistory && isMobile && historyHint && !review.historical && <ReviewHistoryHint menu value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}

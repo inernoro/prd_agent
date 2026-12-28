@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { Send } from 'lucide-react';
+import { ArrowUp, ScanLine } from 'lucide-react';
+import { Composer, useComposerVoice } from './Composer';
 import { Button } from '@/components/design/Button';
 import { addQuickCreationRunNote, retryQuickCreationRun, reviseQuickCreationFilm } from '@/services/real/quickCreation';
 import type { QcRun, QcRunNote } from './types';
@@ -54,6 +55,8 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration
   onChangeNarration?: (text: string) => Promise<{ message: string; applied?: boolean }> | undefined;
 }) {
   const [text, setText] = useState('');
+  const form = useRef<HTMLFormElement>(null);
+  const voice = useComposerVoice(text, setText);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const finished = run.status === 'done';
@@ -74,6 +77,7 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration
     const recovery = paused && submitter instanceof HTMLButtonElement ? submitter.value : '';
     const recover = (recovery === 'resume' || recovery === 'requeue') && run.failure?.actions.includes(recovery) ? recovery : null;
     if (busy || run.pausing || (!ready && !recover)) return;
+    voice.cancel();
     if (paused) { onBusy?.(true); onActionError?.(''); }
     const failure = (reason: string) => recover && onActionError ? onActionError(reason) : setMessage(reason);
     const submission = attempt.current?.text === text ? attempt.current : { id: crypto.randomUUID().replaceAll('-', ''), text };
@@ -126,26 +130,29 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration
     }
   };
   return (
-    <form id={'qc-notes-' + run.id} onSubmit={event => void send(event)} className="rounded-xl border border-token-subtle p-2" data-qc="run-note-composer">
-      {finished && run.kind === 'video' && (run.sceneCount ?? 0) > 0 && (
-        <label className="mb-1 flex items-center gap-2 px-2 text-xs text-token-secondary">
-          修改范围
-          <select aria-label="修改范围" value={scene ?? ''} onChange={event => setScene(Number(event.target.value) || undefined)}
-            className="rounded border border-token-subtle bg-[var(--bg-input)] px-1 py-0.5 text-token-primary">
-            <option value="">从要求中识别</option>
-            {Array.from({ length: run.sceneCount ?? 0 }, (_, index) => <option key={index} value={index + 1}>{index === 0 ? '片头' : `第 ${index} 幕`}</option>)}
-          </select>
-        </label>
-      )}
-      <div className="flex items-end gap-2">
-        <textarea aria-label={placeholder} placeholder={placeholder} rows={2}
-          value={text} onChange={event => setText(event.target.value)} disabled={busy || run.pausing}
-          className="min-h-11 min-w-0 flex-1 resize-y bg-transparent px-2 py-1 text-sm text-token-primary placeholder:text-token-muted" />
-        {canSend && <Button type="submit" size="sm" variant="secondary" className="shrink-0 max-md:min-h-11" disabled={!ready}>
-          <Send size={14} aria-hidden />{busy ? '提交中' : '发送'}
-        </Button>}
-      </div>
-      {message && <p className="m-0 px-2 text-xs text-token-muted" role="status">{message}</p>}
+    <form ref={form} id={'qc-notes-' + run.id} onSubmit={event => void send(event)} data-qc="run-note-composer">
+      <Composer compact label={placeholder} placeholder={placeholder} value={text} onChange={setText}
+        voice={voice} disabled={busy || run.pausing}
+        onEnter={() => { if (ready) form.current?.requestSubmit(); }}
+        shortcut={canSend ? 'Enter 发送，Shift + Enter 换行' : '点继续时一起提交'}
+        context={message && <p className="qc-composer-context m-0" role="status">{message}</p>}
+        tools={finished && run.kind === 'video' && (run.sceneCount ?? 0) > 0 ? (
+          <label className="qc-change-scope">
+            <ScanLine size={15} aria-hidden />
+            <select aria-label="修改范围" value={scene ?? ''} disabled={busy}
+              onChange={event => setScene(Number(event.target.value) || undefined)}>
+              <option value="">从要求中识别</option>
+              {Array.from({ length: run.sceneCount ?? 0 }, (_, index) => <option key={index} value={index + 1}>{index === 0 ? '片头' : `第 ${index} 幕`}</option>)}
+            </select>
+          </label>
+        ) : (
+          <span className="min-w-0 truncate px-2 text-xs text-token-muted">
+            {paused ? '继续时生效' : failed ? '恢复任务' : finished ? '创建新版本' : '补充要求'}
+          </span>
+        )}
+        action={canSend && <Button type="submit" size="sm" variant="primary" className="qc-face qc-face-primary relative shrink-0 px-3" disabled={!ready}>
+          <ArrowUp size={16} aria-hidden />{busy ? '提交中' : '发送'}
+        </Button>} />
     </form>
   );
 }

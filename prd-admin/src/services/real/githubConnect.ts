@@ -129,6 +129,20 @@ export function listGitHubBranches(owner: string, repo: string) {
   );
 }
 
+export interface GitHubDocumentNode {
+  path: string;
+  name: string;
+  type: 'file' | 'dir';
+  size?: number | null;
+  sha?: string | null;
+}
+
+export function listGitHubDocuments(owner: string, repo: string, branch: string, path: string, signal?: AbortSignal) {
+  return apiRequest<{ items: GitHubDocumentNode[] }>(
+    api.github.tree(owner, repo, path, branch) + '&documentsOnly=true', { method: 'GET', signal },
+  );
+}
+
 /** 扫描整个仓库的目录，返回可勾选清单 + 默认预勾选路径（所有 doc / docs 目录，递归） */
 export function scanGitHubDocDirectories(owner: string, repo: string, branch?: string) {
   return apiRequest<GitHubDirectoryScan>(

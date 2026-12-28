@@ -93,7 +93,7 @@ public class ModelResolver : IModelResolver
         var resolved = await ResolveCoreAsync(appCallerCode, modelType, expectedModel, pinnedPlatformId, pinnedModelId, ct);
         // 钉了具体成员的请求不许在门内换人：用户点名要 A，给他 B 就是「选 A 给 B」，
         // 那是本仓库专门立过规矩要防的事（llm-gateway 规则 1/2）。宁可如实报这条钉住的用不了。
-        return await ApplyProxySettingsAsync(await ApplyCatalogGateAsync(
+        return await ApplyProxySettingsAsync(appCallerCode, await ApplyCatalogGateAsync(
             resolved, appCallerCode, allowPromotion: string.IsNullOrWhiteSpace(pinnedModelId), ct), ct);
     }
 
@@ -107,11 +107,11 @@ public class ModelResolver : IModelResolver
     {
         var resolved = await ResolveCoreAsync(
             appCallerCode, modelType, expectedModel, pinnedPlatformId, pinnedModelId, ct, readOnlyMetadata: true);
-        return await ApplyProxySettingsAsync(await ApplyCatalogGateAsync(
+        return await ApplyProxySettingsAsync(appCallerCode, await ApplyCatalogGateAsync(
             resolved, appCallerCode, allowPromotion: string.IsNullOrWhiteSpace(pinnedModelId), ct), ct);
     }
 
-    private async Task<ModelResolutionResult> ApplyProxySettingsAsync(ModelResolutionResult resolved, CancellationToken ct)
+    private async Task<ModelResolutionResult> ApplyProxySettingsAsync(string appCallerCode, ModelResolutionResult resolved, CancellationToken ct)
     {
         if (!resolved.Success || _gatewayDb is null) return resolved;
         var fb = Builders<BsonDocument>.Filter;
@@ -127,7 +127,7 @@ public class ModelResolver : IModelResolver
         ApplyProxySnapshots(resolved, docs, global,
             encrypted => ApiKeyCryptoKeyRing.DecryptPlainOrNull(encrypted, _config),
             (candidate, ex) => _logger.LogWarning(ex, "[ModelResolver] 跳过代理配置不可用的备用上游 {PlatformId}", candidate.ActualPlatformId));
-        return resolved;
+        return OpenAIOnlyPolicy.Enabled(_config) ? OpenAIOnlyPolicy.Restrict(resolved, appCallerCode) : resolved;
     }
 
     internal static void ApplyProxySnapshots(ModelResolutionResult resolved, IReadOnlyDictionary<string, BsonDocument> docs,
@@ -150,6 +150,32 @@ public class ModelResolver : IModelResolver
         resolved.RetryCandidates = usable;
     }
 
+    public static bool MatchesProjectOpenAI(bool isExchange, string? actualModel, string? apiUrl, string openAiModel) =>
+        !isExchange && !string.IsNullOrWhiteSpace(openAiModel) && actualModel == openAiModel
+        && Uri.TryCreate(apiUrl, UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.UserInfo.Length == 0
+        && uri.IdnHost.Equals("api.openai.com", StringComparison.OrdinalIgnoreCase);
+
+    // 在名录检查可能提升备用线路前，限制专用实例的原生项目请求。配置缺失的其他实例沿用原策略。
+    internal static ModelResolutionResult RestrictNativeProjectUpstream(
+        ModelResolutionResult resolved, string appCallerCode, string? openAiModel)
+    {
+        if (!resolved.Success || openAiModel is null
+            || !string.Equals(appCallerCode, AppCallerRegistry.InfraAgent.NativeProject.Chat, StringComparison.OrdinalIgnoreCase))
+            return resolved;
+
+        bool Allowed(ModelResolutionResult candidate) => candidate.Success
+            && MatchesProjectOpenAI(candidate.IsExchange, candidate.ActualModel, candidate.ApiUrl, openAiModel);
+
+        if (!Allowed(resolved))
+            return ModelResolutionResult.NotFound(resolved.ExpectedModel,
+                "项目指定的上游与当前线路不一致，修改未开始。请管理员核对项目的模型配置。",
+                GatewayRouteFailure.RouteConfigIncompatible, "native-project-upstream", appCallerCode,
+                resolved.LogicalModelPublicId, resolved.OfferingId);
+        resolved.RetryCandidates?.RemoveAll(candidate => !Allowed(candidate));
+        return resolved;
+    }
+
     /// <summary>
     /// 名录门（白名单的第二道，也是最后一道）。
     ///
@@ -168,6 +194,11 @@ public class ModelResolver : IModelResolver
         bool allowPromotion,
         CancellationToken ct)
     {
+        if (CurrentTenantId == _internalTenantId && string.Equals(appCallerCode,
+                AppCallerRegistry.InfraAgent.NativeProject.Chat, StringComparison.OrdinalIgnoreCase))
+            resolved = RestrictNativeProjectUpstream(resolved, appCallerCode, _config["LlmGateway:NativeProjectOpenAIModel"]);
+        if (OpenAIOnlyPolicy.Enabled(_config))
+            resolved = OpenAIOnlyPolicy.Restrict(resolved, appCallerCode);
         if (!resolved.Success) return resolved;
 
         // 主选与整条重试链一次取回。逐个判的话，一个成员全是名录外私有模型的大池
@@ -575,6 +606,8 @@ public class ModelResolver : IModelResolver
           说清是谁的什么配置不再生效、于是这次按什么解析、下一步该做什么
           （external-cause-first：第一句给外因，技术细节靠后）。
         */
+        if (caller.Target == null && NeedsDedicatedTarget(appCallerCode))
+            caller = caller with { Target = InstanceTarget(modelType) };
         if (caller.Target != null || NeedsDedicatedTarget(appCallerCode))
         {
             if (caller.Target is { } target
@@ -659,7 +692,7 @@ public class ModelResolver : IModelResolver
     {
         var resolved = await ResolveOfferingCoreAsync(appCallerCode, modelType, offeringId, ct);
         // 调用方点名了某个 offering，门内不许换成别的：他要的就是这一个。
-        return await ApplyProxySettingsAsync(await ApplyCatalogGateAsync(resolved, appCallerCode, allowPromotion: false, ct), ct);
+        return await ApplyProxySettingsAsync(appCallerCode, await ApplyCatalogGateAsync(resolved, appCallerCode, allowPromotion: false, ct), ct);
     }
 
     private async Task<ModelResolutionResult> ResolveOfferingCoreAsync(
@@ -765,6 +798,8 @@ public class ModelResolver : IModelResolver
     {
         var caller = await TryGetGatewayAppCallerStatusAsync(appCallerCode, modelType, ct);
         if (caller.TrafficRejected) return [];
+        if (caller.Target == null && NeedsDedicatedTarget(appCallerCode))
+            caller = caller with { Target = InstanceTarget(modelType) };
         if (caller.Target != null || NeedsDedicatedTarget(appCallerCode))
         {
             if (caller.Target is not { } target
@@ -1096,7 +1131,8 @@ public class ModelResolver : IModelResolver
 
     private async Task<bool> IsLogicalOfferingAllowedForRequestAsync(
         ModelResolutionResult resolution, IReadOnlyCollection<ModelGroup>? allowedGroups, CancellationToken ct)
-        => IsLogicalOfferingAllowed(resolution, allowedGroups)
+        => (!OpenAIOnlyPolicy.Enabled(_config) || OpenAIOnlyPolicy.CanUse(resolution))
+            && IsLogicalOfferingAllowed(resolution, allowedGroups)
             && (await JudgeAsync(resolution.ActualModel, resolution.ActualPlatformId, ct) != CatalogVerdict.Blocked
                 || !await CatalogGateEnforcesAsync(ct));
 
@@ -1167,7 +1203,12 @@ public class ModelResolver : IModelResolver
             // HealthStatus 禁用不可用项，深度健康检查则把它计为运行时故障。
             ModelResolutionResult? catalogResolution = null;
             GatewayModelOffering? catalogOffering = null;
-            var logicalOfferings = routableOfferingsByLogicalModel.GetValueOrDefault(logical.Id) ?? [];
+            // 实例绑定按与实际请求相同的准入条件构建，不能借用共享线路的健康状态。
+            var dedicated = InstanceTarget(logical.ModelType);
+            var bound = dedicated != null && logical.PublicId == dedicated.PublicId;
+            if (bound)
+                catalogResolution = await ResolveInstanceTargetAsync(appCallerCode, logical.ModelType, dedicated!, allowedGroups, ct);
+            var logicalOfferings = bound ? [] : routableOfferingsByLogicalModel.GetValueOrDefault(logical.Id) ?? [];
             // 常规队列会有意排除 Unavailable；但 logicalOfferings 已经用同一半开判据筛出
             // “冷却结束且未被认领”的恢复候选。目录是只读路径，不能抢租约，也不能再把这些候选
             // 丢掉，否则只剩半开线路时会发布一个没有能力快照的假空目录，真实请求也无从触发恢复。
@@ -1193,6 +1234,8 @@ public class ModelResolver : IModelResolver
                 catalogOffering = offering;
                 break;
             }
+            var health = catalogOffering?.HealthStatus ?? (bound && catalogResolution != null
+                ? ModelHealthStatus.Healthy : ModelHealthStatus.Unavailable);
             result.Add(new AvailableModelPool
             {
                 Id = logical.Id,
@@ -1219,13 +1262,13 @@ public class ModelResolver : IModelResolver
                         PlatformId = "logical-model",
                         PlatformName = "LLM Gateway",
                         Priority = 1,
-                        HealthStatus = catalogOffering?.HealthStatus.ToString() ?? "Unavailable",
+                        HealthStatus = health.ToString(),
                         IsRecoveryProbeAvailable = catalogOffering is not null
                             && GatewayCircuitBreakerPolicy.IsHalfOpenEligible(
                                 catalogOffering.HealthStatus, catalogOffering.HalfOpenLeaseUntil,
                                 catalogOffering.ManualRecoveryAt, catalogOffering.LastFailedAt,
                                 nowUtc, halfOpenCutoff),
-                        HealthScore = catalogOffering?.HealthStatus switch
+                        HealthScore = health switch
                         {
                             ModelHealthStatus.Healthy => 100,
                             ModelHealthStatus.Degraded => 50,
@@ -1407,6 +1450,15 @@ public class ModelResolver : IModelResolver
                 "logical-model-capability",
                 appCallerCode,
                 logicalModelPublicId: logical.PublicId);
+        }
+
+        if (InstanceTarget(logical.ModelType) is { } dedicated && logical.PublicId == dedicated.PublicId)
+        {
+            var route = await ResolveInstanceTargetAsync(appCallerCode, logical.ModelType, dedicated, allowedGroups, ct);
+            if (route != null) return route;
+            return ModelResolutionResult.NotFound(expectedModel,
+                "OpenAI 专线暂不可用，请管理员核对已登记的模型和上游。", GatewayRouteFailure.OfferingUnresolvable,
+                "openai-only", appCallerCode, logical.PublicId);
         }
 
         var offerings = _gatewayDb.Context.Database.GetCollection<GatewayModelOffering>("llmgw_model_offerings");
@@ -2079,6 +2131,22 @@ public class ModelResolver : IModelResolver
         internal static CallerTarget? Read(GatewayAppCallerRecord record) =>
             record.DedicatedModelId == null && record.DedicatedPublicId == null && record.DedicatedPlatformId == null
                 ? null : new(record.DedicatedPublicId ?? "", record.DedicatedPlatformId ?? "", record.DedicatedModelId ?? "");
+    }
+
+    // 独立实例沿用现有的调用方绑定契约。未绑定时只能选择已登记、同名、同租户的物理模型。
+    private CallerTarget? InstanceTarget(string modelType)
+    {
+        if (CurrentTenantId != _internalTenantId || !OpenAIOnlyPolicy.Enabled(_config)
+            || modelType != ModelTypes.Chat || _config["LlmGateway:OpenAIChatPublicId"] is not { Length: > 0 } id)
+            return null;
+        return new(id, _config["LlmGateway:OpenAIPlatformId"] ?? "", _config["LlmGateway:OpenAIChatModelId"] ?? "");
+    }
+
+    private async Task<ModelResolutionResult?> ResolveInstanceTargetAsync(string caller, string modelType,
+        CallerTarget target, IReadOnlyCollection<ModelGroup>? allowedGroups, CancellationToken ct)
+    {
+        var route = await ResolveCallerTargetAsync(caller, modelType, target, ct);
+        return route != null && IsLogicalOfferingAllowed(route, allowedGroups) ? route : null;
     }
 
     private static bool NeedsDedicatedTarget(string caller) =>

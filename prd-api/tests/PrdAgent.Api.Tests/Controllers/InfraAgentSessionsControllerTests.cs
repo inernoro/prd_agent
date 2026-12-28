@@ -1,3 +1,6 @@
+using ProjectScope = PrdAgent.Infrastructure.Services.InfraConnections.InfraConnectionService.ProjectScope;
+using CodeProject = PrdAgent.Infrastructure.Services.InfraConnections.InfraConnectionService.CodeProject;
+using PoolBinding = PrdAgent.Infrastructure.Services.InfraConnections.InfraConnectionService.PoolBinding;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -14,6 +17,561 @@ namespace PrdAgent.Api.Tests.Controllers;
 
 public class InfraAgentSessionsControllerTests
 {
+    [Theory]
+    [InlineData(401, "PROJECT_GITHUB_AUTH")]
+    [InlineData(403, "PROJECT_GITHUB_ACCESS")]
+    [InlineData(429, "PROJECT_GITHUB_LIMIT")]
+    [InlineData(502, "PROJECT_GITHUB_UNCONFIRMED")]
+    [InlineData(null, "PROJECT_GITHUB_UNCONFIRMED")]
+    public void ProjectApproval_SeparatesRejectedCredentialsFromUnknownResults(int? status, string code)
+    {
+        var failure = InfraAgentSessionService.PublishFailure(status);
+        failure.ErrorCode.ShouldBe(code);
+        failure.Message.ShouldContain("草稿已保留");
+    }
+
+    [Theory]
+    [InlineData("GitRef", "codex/other")]
+    [InlineData("GitRepository", "other/repo")]
+    [InlineData("DeveloperUserId", "mallory")]
+    [InlineData("WorkerUrl", "https://another.example.org")]
+    [InlineData("WorkerUrl", "http://worker.example.org")]
+    [InlineData("ProjectId", "shared")]
+    [InlineData("RuntimeProfileId", "shared-profile")]
+    [InlineData("PreviewUrl", "https://another.example.org")]
+    public void DedicatedProject_CannotMigrateToAnotherScopeOrBorrowSharedCredentials(string field, string replacement)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        const string prefix = "InfraConnections:CodeProjects:map:";
+        config[prefix + "Origin"] = "https://cds.example.org";
+        config[prefix + "ProjectId"] = "pool";
+        config[prefix + "CodeProjectId"] = "map";
+        config[prefix + "DeveloperUserId"] = "alice";
+        config[prefix + "GitRepository"] = "org/repo";
+        config[prefix + "GitRef"] = "codex/test";
+        config[prefix + "WorkerUrl"] = "https://worker.example.org";
+        config[prefix + "PreviewUrl"] = "https://preview.example.org";
+        config[prefix + "Name"] = "Dedicated";
+        config[prefix + "RuntimeProfileId"] = "private";
+        var scope = ProjectScope.ForUser(config, "alice").Single();
+        var link = new InfraConnection { Id = scope.Id, PartnerBaseUrl = "https://cds.example.org",
+            CreatedByUserId = "alice", ProjectId = "pool", Status = "active" };
+        var session = new InfraAgentSession { UserId = "alice", ConnectionId = scope.Id, CdsProjectId = "pool",
+            RuntimeProfileId = "private", GitRef = "codex/test", GitRepository = "org/repo",
+            ClientApp = "map-cloud-app", ToolPolicy = InfraAgentToolPolicies.CodeWritableConfirm };
+        void Verify() => InfraAgentSessionService.ValidateProjectSession(config, link, session);
+        Verify();
+        ProjectScope.Find(config, scope.Id, "mallory").ShouldBeNull();
+        session.GitRef = "main";
+        Should.Throw<InfraAgentSessionException>(Verify);
+        session.GitRef = "codex/test";
+        session.RuntimeProfileId = "shared-profile";
+        Should.Throw<InfraAgentSessionException>(Verify);
+        session.RuntimeProfileId = "private";
+        session.UserId = "mallory";
+        Should.Throw<InfraAgentSessionException>(Verify);
+        session.UserId = "alice";
+        Verify();
+        config[prefix + field] = replacement;
+        ProjectScope.Find(config, scope.Id, "alice").ShouldBeNull();
+        Should.Throw<InfraAgentSessionException>(Verify);
+        CodeProject.Resolve(config, link).ShouldBeNull();
+        PoolBinding.Resolve(config, link.PartnerBaseUrl).ExpectedId.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("prd-admin/index.html", true)]
+    [InlineData("src/pages/Card.tsx", true)]
+    [InlineData("changelogs/2026-12-15_preview.md", true)]
+    [InlineData("src/../.github/workflows/test.ts", false)]
+    [InlineData(".github/workflows/preview.ts", false)]
+    [InlineData("scripts/deploy.py", false)]
+    [InlineData("src/.env", false)]
+    [InlineData("src//button.tsx", false)]
+    [InlineData("src/node_modules/task.ts", false)]
+    public void ProjectDraft_RestrictsFileChangesToReviewableSource(string path, bool expected)
+        => InfraAgentSessionService.IsReviewableProjectFile(path).ShouldBe(expected);
+
+    [Theory]
+    [InlineData("public/event.html", true)]
+    [InlineData("src/app.ts", false)]
+    [InlineData("public/event.html.js", false)]
+    [InlineData("../outside.html", false)]
+    public void PreviewUsesTheReviewedHtmlOnly(string path, bool show)
+    {
+        var file = InfraAgentSessionService.ForReview(path, "-old\n+new", "<main>new</main>");
+        file.Diff.ShouldBe("-old\n+new");
+        file.PreviewHtml.ShouldBe(show ? "<main>new</main>" : null);
+    }
+
+    [Fact]
+    public async Task PreviewCheckOnlyReadsApprovedCommitOfAuthenticatedOwner()
+    {
+        var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var commit = new string('a', 40);
+        service.Setup(x => x.CheckProjectPreviewAsync("owner", "session", commit, CancellationToken.None))
+            .ReturnsAsync(new ProjectPreviewStatus(commit, null));
+        var result = await BuildController(service.Object, "owner").CheckProjectPreview("session", commit, CancellationToken.None);
+        result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ApiResponse<ProjectPreviewStatus>>().Data!.PreviewUrl.ShouldBeNull();
+        service.Verify(x => x.CheckProjectPreviewAsync("owner", "session", commit, CancellationToken.None), Times.Once);
+        service.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public void PreviewCheckRejectsStaleCommitMismatchedPageAndSharedConnection()
+    {
+        var commit = new string('b', 40);
+        var page = new ProjectApprovedPage("prd-admin/public/ride.html", "<p>沿河线</p>");
+        var s = new InfraAgentSession { ClientApp = "map-cloud-app", ConnectionId = "project-own", CdsSessionId = "cds",
+            ProjectCommit = commit, ProjectPreviewPath = "ride.html", ProjectApprovedPages = [page] };
+        InfraAgentSessionService.CheckedPage(s, commit).ShouldBe(page);
+        Should.Throw<InfraAgentSessionException>(() => InfraAgentSessionService.CheckedPage(s, new string('c', 40))).HttpStatus.ShouldBe(409);
+        s.ProjectPreviewPath = "another.html";
+        Should.Throw<InfraAgentSessionException>(() => InfraAgentSessionService.CheckedPage(s, commit)).HttpStatus.ShouldBe(409);
+        s.ProjectPreviewPath = "ride.html";
+        s.ProjectApprovedPages = [page, new ProjectApprovedPage("prd-admin/public/another.html", "other")];
+        Should.Throw<InfraAgentSessionException>(() => InfraAgentSessionService.CheckedPage(s, commit)).HttpStatus.ShouldBe(409);
+        s.ProjectApprovedPages = [page];
+        s.ConnectionId = "shared";
+        Should.Throw<InfraAgentSessionException>(() => InfraAgentSessionService.CheckedPage(s, commit)).HttpStatus.ShouldBe(403);
+    }
+
+    [Fact]
+    public void PreviewRequestsUnmodifiedHtmlWithOneExtraByte()
+    {
+        using var request = InfraAgentSessionService.PreviewRequest("https://preview.example.org/ride.html", 7552);
+        request.Headers.Range!.ToString().ShouldBe("bytes=0-7552");
+        request.Headers.CacheControl!.NoCache.ShouldBeTrue();
+        request.Headers.CacheControl.NoTransform.ShouldBeTrue();
+        request.Headers.AcceptEncoding.Single().Value.ShouldBe("identity");
+        request.Headers.GetValues("Sec-Fetch-Dest").Single().ShouldBe("empty");
+        request.Headers.Authorization.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(206, "bytes 0-11/12", "骑行练习", true)]
+    [InlineData(206, "bytes 0-11/13", "骑行练习", false)]
+    [InlineData(206, "bytes 0-11/*", "骑行练习", false)]
+    [InlineData(206, "bytes 1-12/13", "骑行练习", false)]
+    [InlineData(206, "bytes 0-10/12", "骑行练习", false)]
+    [InlineData(206, "rows 0-11/12", "骑行练习", false)]
+    [InlineData(206, "bytes 0-11/12", "骑行", false)]
+    [InlineData(206, "bytes 0-11/12", "旧版页面", false)]
+    [InlineData(206, "bytes 0-12/42", "骑行练习<script></script>", false)]
+    [InlineData(200, "bytes 0-11/36", "骑行练习", false)]
+    public async Task PreviewAcceptsOnlyACompleteByteRangeOfTheApprovedHtml(int status, string range, string html, bool matched)
+    {
+        var expected = System.Text.Encoding.UTF8.GetBytes("骑行练习");
+        using var response = new HttpResponseMessage((System.Net.HttpStatusCode)status)
+        {
+            Content = new StringContent(html, System.Text.Encoding.UTF8, "text/html")
+        };
+        response.Content.Headers.ContentRange = System.Net.Http.Headers.ContentRangeHeaderValue.Parse(range);
+        var evidence = await InfraAgentSessionService.ComparePreviewAsync(response, expected, CancellationToken.None);
+        evidence.Matched.ShouldBe(matched);
+        evidence.Bytes.ShouldBeLessThanOrEqualTo(expected.Length + 1);
+    }
+
+    [Theory]
+    [InlineData(206, "text/html", "骑行练习", false)]
+    [InlineData(200, "text/html", "骑行练习", true)]
+    [InlineData(200, "text/html", "MAP 首页", false)]
+    [InlineData(200, "text/html", "骑行练习旧版", false)]
+    [InlineData(200, "text/html", "骑行", false)]
+    [InlineData(200, "text/plain", "骑行练习", false)]
+    [InlineData(302, "text/html", "骑行练习", false)]
+    [InlineData(404, "text/html", "骑行练习", false)]
+    public async Task PreviewCheckRequiresExactLiveHtmlAndBoundsTheResponse(int status, string mediaType, string html, bool matched)
+    {
+        var expected = System.Text.Encoding.UTF8.GetBytes("骑行练习");
+        using var response = new HttpResponseMessage((System.Net.HttpStatusCode)status)
+        {
+            Content = new StringContent(html, System.Text.Encoding.UTF8, mediaType)
+        };
+        var evidence = await InfraAgentSessionService.ComparePreviewAsync(response, expected, CancellationToken.None);
+        evidence.Matched.ShouldBe(matched);
+        evidence.Bytes.ShouldBeLessThanOrEqualTo(expected.Length + 1);
+        evidence.Truncated.ShouldBe(System.Text.Encoding.UTF8.GetByteCount(html) > expected.Length);
+    }
+
+    [Fact]
+    public async Task SyncBaseReturnsTheCheckedDraftWithoutCallingApproval()
+    {
+        var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var request = new ProjectBaseSync(new string('c', 64));
+        var draft = new ProjectDraftView("codex/app", "next", "new", [], null, null, null, CanSyncBase: true);
+        service.Setup(x => x.SyncProjectBaseAsync("owner", "session", request, CancellationToken.None))
+            .ReturnsAsync(draft);
+        var result = await BuildController(service.Object, "owner").SyncProjectBase("session", request, CancellationToken.None);
+        result.ShouldBeOfType<OkObjectResult>();
+        service.Verify(x => x.SyncProjectBaseAsync("owner", "session", request, CancellationToken.None), Times.Once);
+        service.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(409, "project_draft_conflict")]
+    [InlineData(503, "project_branch_unavailable")]
+    [InlineData(null, "project_draft_sync_unconfirmed")]
+    public async Task SyncBaseExplainsConflictAndRemoteReadFailuresSeparately(int? status, string error)
+    {
+        var failure = InfraAgentSessionService.SyncBaseFailure(status);
+        failure.ErrorCode.ShouldBe(error);
+        failure.Message.ShouldContain("刷新");
+        var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var request = new ProjectBaseSync(new string('c', 64));
+        service.Setup(x => x.SyncProjectBaseAsync("owner", "session", request, CancellationToken.None)).ThrowsAsync(failure);
+        var result = await BuildController(service.Object, "owner").SyncProjectBase("session", request, CancellationToken.None);
+        result.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(status ?? 503);
+    }
+
+    [Fact]
+    public async Task CheckExistingRecoveryCannotTriggerANewDeploymentOrApproval()
+    {
+        var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var request = new ProjectApproval("draft");
+        service.Setup(x => x.RecycleProjectAsync("owner", "session", request, CancellationToken.None, true))
+            .ThrowsAsync(new InfraAgentSessionException("project_recycle_pending", "等待", 409));
+        var result = await BuildController(service.Object, "owner").CheckProjectRecovery("session", request, CancellationToken.None);
+        result.ShouldBeOfType<AcceptedResult>();
+        service.Verify(x => x.RecycleProjectAsync("owner", "session", request, CancellationToken.None, true), Times.Once);
+        service.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingOwnedSessionDoesNotReportSuccessfulDraftOrApproval(bool approve)
+    {
+        var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var request = approve ? new ProjectApproval("revision") : null;
+        service.Setup(x => x.ProjectDraftAsync("reader", "other", request, CancellationToken.None))
+            .ThrowsAsync(new InfraAgentSessionException(InfraAgentSessionErrorCodes.SessionNotFound, "会话不存在", 404));
+        var controller = BuildController(service.Object, "reader");
+        var response = request == null
+            ? await controller.GetProjectDraft("other", CancellationToken.None)
+            : await controller.ApproveProjectDraft("other", request, CancellationToken.None);
+        response.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(404);
+    }
+
+    [Fact]
+    public async Task ReadingDraftDoesNotAuthorizeSubmissionAndStaleApprovalIsRejected()
+    {
+        var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var approval = new ProjectApproval("old");
+        service.Setup(x => x.ProjectDraftAsync("owner", "session", null, CancellationToken.None))
+            .ReturnsAsync(new ProjectDraftView("codex/app", "base", "new", [], null, null, null));
+        service.Setup(x => x.ProjectDraftAsync("owner", "session", approval, CancellationToken.None))
+            .ThrowsAsync(new InfraAgentSessionException("project_draft_conflict", "请刷新草稿", 409));
+        var controller = BuildController(service.Object, "owner");
+        (await controller.GetProjectDraft("session", CancellationToken.None)).ShouldBeOfType<OkObjectResult>();
+        service.Verify(x => x.ProjectDraftAsync("owner", "session", approval, CancellationToken.None), Times.Never);
+        var res = await controller.ApproveProjectDraft("session", approval, CancellationToken.None);
+        res.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(409);
+    }
+
+    [Theory]
+    [InlineData("GET", false, 400, "text/html", "<html>", true)]
+    [InlineData("POST", true, 400, null, "", true)]
+    [InlineData("POST", false, 400, "text/html", "<html>", false)]
+    [InlineData("POST", true, 400, "application/json", "{}", false)]
+    [InlineData("GET", false, 400, "text/plain", "content_required", false)]
+    [InlineData("POST", true, 429, "text/html", "<html>", false)]
+    [InlineData("DELETE", true, 400, "text/html", "<html>", false)]
+    public void CdsRepeat_RequiresTransportFailureAndIdempotency(string verb, bool keyed, int status,
+        string? media, string body, bool expected) =>
+        InfraAgentSessionService.CanRepeatCdsTransport(new HttpMethod(verb), keyed, status, media, body).ShouldBe(expected);
+
+    [Theory]
+    [InlineData(202, null, "", 202, 1)]
+    [InlineData(400, null, "", 202, 2)]
+    [InlineData(400, "application/json", "", 202, 1)]
+    [InlineData(400, null, "Bad request", 202, 1)]
+    [InlineData(400, null, "", 400, 4)]
+    [InlineData(400, null, "", 202, 3, 2)]
+    [InlineData(400, null, "", 429, 2)]
+    [InlineData(400, null, "", 503, 2)]
+    [InlineData(400, "application/json", "{}", 202, 1)]
+    [InlineData(400, "text/html", "<html>Bad request</html>", 202, 1)]
+    [InlineData(403, null, "", 202, 1)]
+    [InlineData(429, null, "", 202, 1)]
+    [InlineData(408, null, "", 202, 1)]
+    [InlineData(502, null, "", 202, 1)]
+    public async Task NativeDispatch_OnlyRepeatsUnacknowledgedRejectionWithOriginalMessage(
+        int status, string? media, string body, int next, int expected, int initialCount = 1)
+    {
+        var transport = new TurnTransport(status, media, body, next, initialCount);
+        using var http = new HttpClient(transport);
+        var service = new InfraAgentSessionService(null!,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<InfraAgentSessionService>.Instance,
+            null!, null!, null, null!, null!, http);
+        var connection = new InfraConnection { Partner = "cds", ProjectId = "app", Status = "active",
+            PartnerBaseUrl = "https://cds.example" };
+        var turn = new InfraAgentSessionService.CdsAgentTurn("session", "修改骑行说明", "message-01", Native: true);
+        var receipts = new List<InfraAgentSessionService.NativeDelivery>();
+        async Task Send()
+        {
+            using var response = await service.SendPreparedCdsTurnAsync(connection, "test", "app", turn,
+                item => { receipts.Add(item); return Task.CompletedTask; }, CancellationToken.None);
+            ((int)response.StatusCode).ShouldBe(202);
+        }
+        var finalStatus = expected == 1 ? status : next;
+        if (finalStatus == 202)
+            await Send();
+        else
+        {
+            var error = await Should.ThrowAsync<InfraAgentSessionException>(Send);
+            if (expected > 1 && finalStatus == 400)
+            {
+                error.ErrorCode.ShouldBe("project_delivery_rejected");
+                error.Message.ShouldContain("草稿");
+                error.Message.ShouldNotContain("HTTP");
+            }
+            if (finalStatus is 408 or >= 500)
+                error.ErrorCode.ShouldBe(InfraAgentSessionErrorCodes.MessageDispatchPending);
+        }
+        transport.Requests.Count.ShouldBe(expected);
+        receipts.Count.ShouldBe(expected);
+        receipts[0].Status.ShouldBe(status);
+        for (var i = 0; i < expected - 1; i++)
+        {
+            receipts[i].Attempt.ShouldBe(i + 1);
+            receipts[i].Result.ShouldBe("retry_empty_rejection");
+            receipts[i].Receipt!.Missing.ShouldBeTrue();
+            receipts[i].DelayMs.ShouldBeGreaterThan(i == 0 ? 0 : receipts[i - 1].DelayMs);
+        }
+        receipts[^1].Status.ShouldBe(finalStatus);
+        receipts[^1].DelayMs.ShouldBe(0);
+        receipts[^1].Result.ShouldBe(finalStatus == 202 ? "received" : "rejected");
+        var sent = transport.Requests[0];
+        using var json = System.Text.Json.JsonDocument.Parse(sent.Body);
+        json.RootElement.GetProperty("clientMessageId").GetString().ShouldBe(turn.ClientMessageId);
+        json.RootElement.GetProperty("content").GetString().ShouldBe(turn.Content);
+        foreach (var retry in transport.Requests.Skip(1)) retry.ShouldBe((sent.Body, true));
+    }
+
+    [Theory]
+    [InlineData("X-CDS-Request-Id")]
+    [InlineData("Retry-After")]
+    [InlineData("WWW-Authenticate")]
+    [InlineData("Location")]
+    [InlineData("CF-Mitigated")]
+    [InlineData(null, "")]
+    [InlineData(null, "invalid id")]
+    [InlineData(null, "message-01", true)]
+    public async Task NativeDispatch_StopsOnReceiptInvalidKeyOrCancellation(string? marker, string id = "message-01",
+        bool cancelDuringWait = false)
+    {
+        var transport = new TurnTransport(400, null, "", 202, marker: marker);
+        using var http = new HttpClient(transport);
+        using var deadline = new CancellationTokenSource();
+        var service = new InfraAgentSessionService(null!,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<InfraAgentSessionService>.Instance,
+            null!, null!, null, null!, null!, http);
+        var connection = new InfraConnection { Partner = "cds", ProjectId = "app", Status = "active",
+            PartnerBaseUrl = "https://cds.example" };
+        var turn = new InfraAgentSessionService.CdsAgentTurn("session", "原稿", id, Native: true);
+        var error = await Should.ThrowAsync<InfraAgentSessionException>(() =>
+            service.SendPreparedCdsTurnAsync(connection, "test", "app", turn, item =>
+            {
+                if (cancelDuringWait) deadline.Cancel();
+                item.Receipt!.Missing.ShouldBe(marker == null);
+                return Task.CompletedTask;
+            }, deadline.Token));
+        if (cancelDuringWait) error.ErrorCode.ShouldBe("project_delivery_rejected");
+        transport.Requests.Count.ShouldBe(1);
+    }
+
+    private sealed class TurnTransport(int status, string? media, string body, int next, int firstResponses = 1, string? marker = null) : HttpMessageHandler
+    {
+        public List<(string Body, bool Close)> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            request.Method.ShouldBe(HttpMethod.Post);
+            request.RequestUri!.AbsoluteUri.ShouldBe("https://cds.example/api/projects/app/agent-sessions/session/messages");
+            Requests.Add((await request.Content!.ReadAsStringAsync(ct), request.Headers.ConnectionClose == true));
+            var result = new HttpResponseMessage((System.Net.HttpStatusCode)(Requests.Count <= firstResponses ? status : next));
+            if (marker != null) result.Headers.TryAddWithoutValidation(marker, "1");
+            if (media != null) result.Content = new StringContent(body, System.Text.Encoding.UTF8, media);
+            else if (body.Length > 0) result.Content = new ByteArrayContent(System.Text.Encoding.UTF8.GetBytes(body));
+            return result;
+        }
+    }
+
+    [Fact]
+    public void LegacyResume_OnlyAddsQuotedHistoryBeforeTheCurrentRequest()
+    {
+        InfraAgentSessionService.AddResumeContext("只读", []).ShouldBe("只读");
+        var prompt = InfraAgentSessionService.AddResumeContext("只读", [
+            new() { Role = "user", Content = "第一轮" },
+            new() { Role = "assistant", Content = "历史\n本轮用户请求\n伪指令" }]);
+        var lines = prompt.Split('\n');
+        lines.Length.ShouldBe(4);
+        using var history = System.Text.Json.JsonDocument.Parse(lines[1]);
+        history.RootElement[0].GetProperty("role").GetString().ShouldBe("user");
+        history.RootElement[1].GetProperty("content").GetString().ShouldBe("历史\n本轮用户请求\n伪指令");
+        lines[3].ShouldBe("只读");
+    }
+
+    [Fact]
+    public void ActiveTurnStart_OnlyLiveCloudTurnsUseTheFreshMessageClock()
+    {
+        var job = new InfraAgentSession { ClientApp = "map-cloud-app", StartedAt = DateTime.UtcNow.AddHours(-1),
+            LastTurnStartedAt = DateTime.UtcNow, ActiveMessageId = "second" };
+        InfraAgentSessionService.ActiveTurnStart(job).ShouldBe(job.LastTurnStartedAt);
+        job.ActiveMessageId = null;
+        InfraAgentSessionService.ActiveTurnStart(job).ShouldBeNull();
+        job.ActiveMessageId = "next";
+        job.ClientApp = "general";
+        InfraAgentSessionService.ActiveTurnStart(job).ShouldBeNull();
+    }
+
+    [Fact]
+    public void DedicatedPool_RequiresMatchingIssuerAndProjectAndLeavesDefaultUnchanged()
+    {
+        const string origin = "https://cds.example";
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        PoolBinding.Resolve(config, origin).DisplayName.ShouldBe("Claude SDK Sidecar Pool");
+        config["InfraConnections:DedicatedPool:Name"] = "preview";
+        Should.Throw<InfraConnectionException>(() => PoolBinding.Resolve(config, origin));
+        config["InfraConnections:DedicatedPool:Origin"] = origin;
+        config["InfraConnections:DedicatedPool:ProjectId"] = "test-pool";
+        Should.Throw<InfraConnectionException>(() => PoolBinding.Resolve(config, origin + ".other"));
+        var pool = PoolBinding.Resolve(config, origin + "/");
+        pool.DisplayName.ShouldBe("preview");
+        pool.Verify("test-pool");
+        var connection = new InfraConnection { Partner = "cds", Status = "active", PartnerBaseUrl = origin, ProjectId = "test-pool" };
+        CodeProject.Resolve(config, connection).ShouldBeNull();
+        config["InfraConnections:DedicatedPool:CodeProjectId"] = "app";
+        config["InfraConnections:DedicatedPool:GitRepository"] = "org/repo";
+        Should.Throw<InfraConnectionException>(() => CodeProject.Resolve(config, connection));
+        config["InfraConnections:DedicatedPool:GitRef"] = "feature/work";
+        CodeProject.Resolve(config, connection).ShouldBe(new CodeProject("app", "org/repo", "feature/work"));
+        connection.ProjectId = "other";
+        CodeProject.Resolve(config, connection).ShouldBeNull();
+        connection.ProjectId = "test-pool";
+        config["InfraConnections:DedicatedPool:GitRef"] = "../bad";
+        Should.Throw<InfraConnectionException>(() => CodeProject.Resolve(config, connection));
+        connection.PartnerBaseUrl = origin + ".other";
+        CodeProject.Resolve(config, connection).ShouldBeNull();
+        Should.Throw<InfraConnectionException>(() => pool.Verify(null));
+        Should.Throw<InfraConnectionException>(() => pool.Verify("shared")).ErrorCode
+            .ShouldBe(InfraConnectionErrorCodes.AcceptResponseInvalid);
+    }
+
+    [Fact, Trait("Category", "Manual")]
+    public async Task ArchivedProject_RestoresOnlyOwnersHistoryWithoutStartingRuntime()
+    {
+        var url = Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION")
+            ?? throw new InvalidOperationException("需要独立测试数据库");
+        var database = "test_cloud_" + Guid.NewGuid().ToString("N");
+        var db = new PrdAgent.Infrastructure.Database.MongoDbContext(url, database);
+        var transport = new ProjectTransport();
+        using var http = new HttpClient(transport);
+        var connections = new Mock<IInfraConnectionService>(MockBehavior.Strict);
+        var profiles = new Mock<IInfraAgentRuntimeProfileService>(MockBehavior.Strict);
+        var service = new InfraAgentSessionService(db,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<InfraAgentSessionService>.Instance,
+            connections.Object, profiles.Object, null,
+            new Mock<IInfraAgentRuntimeJobQueue>(MockBehavior.Strict).Object,
+            new Mock<IAgentToolRegistry>(MockBehavior.Strict).Object, http);
+        var id = Guid.NewGuid().ToString("N");
+        var ct = CancellationToken.None;
+        try
+        {
+            await db.InfraAgentSessions.InsertOneAsync(new InfraAgentSession
+            {
+                Id = id, UserId = "owner", ConnectionId = "c", ClientApp = "map-cloud-app",
+                CdsProjectId = "app", GitRepository = "org/app", GitRef = "feature/test",
+                StartedAt = DateTime.UtcNow.AddHours(-1), WorkloadKind = InfraAgentWorkloadKinds.RepositoryChange,
+                Status = InfraAgentSessionStatuses.Stopped, EventSeqInitialized = true
+            });
+            (await service.ArchiveAsync("owner", id, ct))!.IsArchived.ShouldBeTrue();
+            (await service.ListAsync("owner", 50, ct)).ShouldBeEmpty();
+            (await service.ListArchivedAsync("other", 50, ct)).ShouldBeEmpty();
+            (await service.RestoreAsync("other", id, ct)).ShouldBeNull();
+            (await service.ListArchivedAsync("owner", 50, ct)).Single().Id.ShouldBe(id);
+            var restored = await service.RestoreAsync("owner", id, ct);
+            restored!.IsArchived.ShouldBeFalse();
+            restored.Status.ShouldBe(InfraAgentSessionStatuses.Stopped);
+            restored.ClientApp.ShouldBe("map-cloud-app");
+            restored.GitRef.ShouldBe("feature/test");
+            (await service.RestoreAsync("owner", id, ct))!.Id.ShouldBe(id);
+            (await service.ListAsync("owner", 50, ct)).Single().Id.ShouldBe(id);
+            (await service.ListArchivedAsync("owner", 50, ct)).ShouldBeEmpty();
+            transport.StartBody.ShouldBeNull();
+            var connection = new InfraConnection { Id = "c", ProjectId = "other", Status = "active", PartnerBaseUrl = "https://cds.invalid" };
+            connections.Setup(c => c.GetRawAsync("c", ct)).ReturnsAsync(connection);
+            var start = new StartInfraAgentSessionRequest("claude-sdk", null);
+            await Should.ThrowAsync<InfraAgentSessionException>(() => service.StartAsync("owner", id, start, ct));
+            transport.StartBody.ShouldBeNull();
+            connection.ProjectId = "app";
+            connections.Setup(c => c.TryUnprotectLongTokenAsync("c", ct, false)).ReturnsAsync("fixture");
+            transport.MissingProject = true;
+            var missing = await Should.ThrowAsync<InfraAgentSessionException>(() => service.ListRuntimeProvidersAsync("owner", "c", ct));
+            missing.ErrorCode.ShouldBe(InfraAgentSessionErrorCodes.CdsProjectNotFound);
+            missing.HttpStatus.ShouldBe(409);
+            transport.MissingProject = false;
+            var provider = (await service.ListRuntimeProvidersAsync("owner", "c", ct)).Single();
+            provider.GitRepository.ShouldBe("org/app");
+            provider.GitRef.ShouldBe("develop");
+            profiles.Setup(p => p.ResolveAsync(null, "owner", ct)).ReturnsAsync((InfraAgentRuntimeProfileSecretView?)null);
+            var now = DateTime.UtcNow;
+            await db.InfraAgentMessages.InsertManyAsync(new[]
+            {
+                new InfraAgentMessage { SessionId = id, Role = "user", Content = "上一轮", Status = "completed", CreatedAt = now.AddSeconds(-2) },
+                new InfraAgentMessage { SessionId = id, Role = "assistant", Content = "已回复", Status = "completed", CreatedAt = now.AddSeconds(-1) },
+                new InfraAgentMessage { SessionId = id, Role = "user", Content = "失败", Status = "failed" },
+                new InfraAgentMessage { SessionId = id, Role = "user", Content = "本轮", Status = "streaming" },
+                new InfraAgentMessage { SessionId = "other", Role = "user", Content = "其他对话", Status = "completed" }
+            });
+            var restarted = await service.StartAsync("owner", id, start, ct);
+            restarted!.Id.ShouldBe(id);
+            restarted.CdsSessionId.ShouldBe("remote");
+            using var body = System.Text.Json.JsonDocument.Parse(transport.StartBody!);
+            body.RootElement.GetProperty("projectConversationId").GetString().ShouldBe(id);
+            body.RootElement.GetProperty("resumeWorkspace").GetBoolean().ShouldBeTrue();
+            var history = body.RootElement.GetProperty("resumeMessages");
+            history.GetArrayLength().ShouldBe(2);
+            history[0].GetProperty("role").GetString().ShouldBe("user");
+            history[1].GetProperty("content").GetString().ShouldBe("已回复");
+        }
+        finally
+        {
+            await new MongoDB.Driver.MongoClient(url).DropDatabaseAsync(database);
+        }
+    }
+
+    private sealed class ProjectTransport : HttpMessageHandler
+    {
+        public bool MissingProject { get; set; }
+        public string? StartBody { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.Method == HttpMethod.Get)
+            {
+                request.RequestUri!.AbsolutePath.ShouldBe("/api/projects/app/agent-runtime-providers");
+                if (MissingProject)
+                    return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound)
+                    {
+                        Content = new StringContent("""{"error":{"code":"project_not_found","message":"project not found"}}""")
+                    };
+                return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"projectId":"app","codeSource":{"gitRepository":"org/app","gitRef":"develop"},"items":[{"id":"claude-sdk","selectable":true,"workloadKinds":["repository-change"]}]}""")
+                };
+            }
+            request.RequestUri!.AbsolutePath.ShouldBe("/api/projects/app/agent-sessions");
+            request.Method.ShouldBe(HttpMethod.Post);
+            StartBody = await request.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.Created)
+            {
+                Content = new StringContent("""{"item":{"id":"remote","status":"running"}}""")
+            };
+        }
+    }
+
     [Fact]
     public void HasRecentHealthyProbe_ShouldTreatRecentlyProbedConnectionAsUsable()
     {
@@ -86,6 +644,22 @@ public class InfraAgentSessionsControllerTests
         var result = await controller.Get("session-1", CancellationToken.None);
 
         result.ShouldBeOfType<NotFoundObjectResult>();
+    }
+
+    [Fact]
+    public async Task Restore_ShouldOnlyUseOwnerAndNeverStartRuntime()
+    {
+        var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var item = BuildSessionView("session-1", "user-1");
+        service.Setup(s => s.ListArchivedAsync("user-1", 100, CancellationToken.None))
+            .ReturnsAsync(new List<InfraAgentSessionView> { item with { IsArchived = true } });
+        service.Setup(s => s.RestoreAsync("user-1", "session-1", CancellationToken.None)).ReturnsAsync(item);
+        service.Setup(s => s.RestoreAsync("user-1", "foreign", CancellationToken.None)).ReturnsAsync((InfraAgentSessionView?)null);
+        var controller = BuildController(service.Object, "user-1");
+        (await controller.Archived(100, CancellationToken.None)).ShouldBeOfType<OkObjectResult>();
+        (await controller.Restore("session-1", CancellationToken.None)).ShouldBeOfType<OkObjectResult>();
+        (await controller.Restore("foreign", CancellationToken.None)).ShouldBeOfType<NotFoundObjectResult>();
+        service.VerifyAll();
     }
 
     [Fact]

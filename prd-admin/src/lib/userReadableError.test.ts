@@ -7,6 +7,39 @@ const options = {
 };
 
 describe('toUserReadableErrorMessage', () => {
+  it.each([
+    ['project_recycle_unconfirmed', '核对恢复结果'],
+    ['project_recycle_absent', '刷新原对话'],
+    ['project_recycle_queue_timeout', '启动排队超时'],
+    ['project_recycle_not_replaced', '重新发起回收'],
+  ])('回收核对结果不误报为输入错误 %s', (code, recovery) => {
+    const text = toUserReadableErrorMessage({ code, message: 'upstream detail' }, options);
+    expect(text).toContain(recovery);
+    expect(text).not.toMatch(/检查输入|upstream detail/);
+  });
+  it.each([
+    ['PROJECT_GITHUB_AUTH', '重新连接 GitHub'],
+    ['PROJECT_GITHUB_ACCESS', '写入权限'],
+    ['PROJECT_GITHUB_LIMIT', '稍后再批准'],
+    ['PROJECT_GITHUB_UNCONFIRMED', '先核对分支记录'],
+  ])('项目审批失败保留明确原因与恢复动作 %s', (code, recovery) => {
+    const text = toUserReadableErrorMessage({ code, message: 'upstream detail' }, options);
+    expect(text).toContain(recovery);
+    expect(text).toContain('草稿已保留');
+    expect(text).not.toContain('upstream detail');
+  });
+
+  it.each(['上游暂时没有响应，请检查输入后重试。', 'HttpRequestException at http://internal.invalid/capabilities'])(
+    '生成服务未就绪时保留服务故障提示，不让用户修改稿件或看到诊断信息（%s）', message => {
+      const text = toUserReadableErrorMessage({ code: 'RUNTIME_NOT_READY', message }, {
+        fallbackMessage: '操作未完成', recoveryMessage: '请检查输入后重试。',
+      });
+      expect(text).toContain('生成服务暂时不可用');
+      expect(text).toContain('请稍后重试');
+      expect(text).not.toMatch(/检查输入|HttpRequestException|internal\.invalid/);
+    },
+  );
+
   it('从标准错误响应中提取用户文案并补充恢复动作', () => {
     const message = toUserReadableErrorMessage(
       '{"success":false,"data":null,"error":{"code":"INVALID_FORMAT","message":"文件内容无法解析"},"traceId":"trace-1"}',

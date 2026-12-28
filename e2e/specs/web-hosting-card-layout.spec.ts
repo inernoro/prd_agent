@@ -3,6 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import type { QcAttachment } from '../../prd-admin/src/pages/quick-creation-agent/types';
 
+// 只模拟 MAP 业务接口，保留 CDS 预览工具自身的状态流和真实布局。
+const mapApi = (url: URL) => url.pathname.startsWith('/api/');
+
 // 布局与阅读回归使用静止背景；动态画布单独由三档演示用例验证。
 test.beforeEach(async ({ page }) => { await page.emulateMedia({ reducedMotion: 'reduce' }); });
 
@@ -19,9 +22,12 @@ test('代码视频播放器用空格暂停和继续，焦点在字幕按钮时�
   const film = sandbox.replace('__MAP_FILM_COVER__', 'hidden')
     .replace('__MAP_CAPTURE_ONLY__', 'false')
     .replace('__MAP_USE_SELECTED_COVER__', 'false')
+    .replace('__MAP_SUPPRESS_CAPTION_OVERLAY__', 'false')
     .replace('__MAP_FILM_DATA__', JSON.stringify({
-      durationSec: 18, width: 1920, height: 1080, scenes: [{ code, durationSec: 18 }], captions: [], aac: '', opus: '',
+      durationSec: 18, width: 1920, height: 1080, scenes: [{ code, durationSec: 18 }],
+      captions: [{ fromSec: 0, toSec: 18, text: '测试字幕' }], aac: '', opus: '',
     })).replace('<script type="module">', `${controls}<script type="module">`);
+  expect(film).not.toMatch(/__MAP_[A-Z_]+__/);
   await page.setContent('<iframe title="播放器" sandbox="allow-scripts"></iframe>');
   await page.locator('iframe').evaluate((iframe: HTMLIFrameElement, html) => { iframe.srcdoc = html; }, film);
   const player = page.frameLocator('iframe');
@@ -34,6 +40,7 @@ test('代码视频播放器用空格暂停和继续，焦点在字幕按钮时�
   await page.keyboard.press('Space');
   await expect.poll(paused).toBe(false);
   const captions = player.getByRole('button', { name: '字幕' });
+  await expect(captions).toHaveAttribute('aria-pressed', 'true');
   await captions.focus();
   await page.keyboard.press('Space');
   await expect(captions).toHaveAttribute('aria-pressed', 'false');
@@ -56,7 +63,14 @@ for (const surface of ['网页托管', '原分享链接']) {
     });
     let finishContent!: () => void;
     const contentGate = new Promise<void>(resolve => { finishContent = resolve; });
-    await page.context().route(site.siteUrl, route => route.fulfill({ contentType: 'text/html', body: '<h1>旧播放器</h1>' }));
+    await page.route('**/qa-code-film-cover.webp', route => route.fulfill({
+      contentType: 'image/webp', path: '../prd-admin/public/avatars/nohead.webp',
+    }));
+    let oldPlayerRequests = 0;
+    await page.context().route(site.siteUrl, route => {
+      oldPlayerRequests++;
+      return route.fulfill({ contentType: 'text/html', body: '<h1>旧播放器</h1>' });
+    });
     await page.route('**/api/**', async route => {
       const path = new URL(route.request().url()).pathname;
       let data: unknown = { items: [], folders: [], tags: [], teams: [], total: 0 };
@@ -75,13 +89,28 @@ for (const surface of ['网页托管', '原分享链接']) {
       const hosting = surface === '网页托管';
       await page.goto(hosting ? `/web-pages?openSite=${site.id}` : '/s/wp/qa-retained-video');
       const reader = hosting ? page.getByRole('dialog', { name: site.title, exact: true }) : page;
-      await expect(reader.getByText('正在加载视频播放器…', { exact: true })).toBeVisible();
+      const cover = reader.locator('[data-film-start]');
+      const poster = cover.getByRole('img', { name: site.title + ' 封面', exact: true });
+      await expect(poster).toBeVisible();
+      await expect.poll(() => poster.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+      const start = cover.getByRole('button', { name: '播放', exact: true });
+      await expect(start).toBeEnabled();
+      const hint = cover.getByRole('status').filter({ hasText: '正在准备影片' });
+      await expect(hint).toHaveCount(0);
+      if (hosting) {
+        await expect(hint).toHaveText('正在准备影片，就绪后自动打开', { timeout: 8_000 });
+      } else {
+        await start.click();
+        await cover.getByRole('button', { name: '取消播放', exact: true }).click();
+        await expect(start).toHaveAttribute('aria-pressed', 'false');
+      }
       const player = reader.locator(`iframe[title="${site.title}"]`);
-      if (hosting) await expect(player).toHaveCount(0);
-      else await expect(player).not.toHaveAttribute('src', site.siteUrl);
+      await expect(player).toHaveCount(0);
       finishContent();
       await expect(player.contentFrame().getByRole('heading', { name: '新版播放器' })).toBeVisible();
       await expect(player).not.toHaveAttribute('src', site.siteUrl);
+      await expect(cover).toHaveCount(0);
+      expect(oldPlayerRequests).toBe(0);
     } finally {
       finishContent();
     }
@@ -118,7 +147,7 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   const share = { id: 'code-video-share', token: 'code-video-share', siteId: hostedSiteId, siteIds: [hostedSiteId],
     shareType: 'single', visibility: 'logged-in', viewCount: 0, isRevoked: false,
     expiresAt: new Date(Date.now() + 7 * 86400_000).toISOString() };
-  await page.route('**/api/**', async route => {
+  await page.route(mapApi, async route => {
     const path = new URL(route.request().url()).pathname;
     let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
     if (path === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
@@ -205,9 +234,18 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(desktopGenerate).toHaveAttribute('data-tour-id', 'webpages-generate-primary');
   await desktopGenerate.click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
-  const landingBackground = page.locator('img.qc-landing-background');
-  await expect(landingBackground).toBeVisible();
-  await expect.poll(() => landingBackground.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+  const landing = page.locator('[data-qc=landing]');
+  await expect(landing.locator('img.qc-landing-background')).toHaveCount(0);
+  await expect(landing).toHaveCSS('background-image', 'none');
+  await expect(landing.getByRole('textbox', { name: '发给快速创作', exact: true })).toBeInViewport();
+  const starters = landing.locator('[data-qc=starter]');
+  await expect(starters).toHaveCount(3);
+  await starters.first().focus();
+  expect(await starters.first().evaluate(el => {
+    const row = el.parentElement!;
+    const style = getComputedStyle(row);
+    return style.overflowX === 'visible' && style.overflowY === 'visible';
+  })).toBe(true);
   await expect(page.getByRole('heading', { name: '把一份文档，变成视频或网页' })).toBeInViewport();
   await testInfo.attach('快速创作首页', { body: await page.screenshot(), contentType: 'image/png' });
   await page.getByRole('button', { name: '返回网页托管', exact: true }).click();
@@ -217,11 +255,12 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(mobileGenerate, '视频小技巧的手机生成按钮需要保留锚点').toHaveAttribute('data-tour-id', 'webpages-mobile-generate');
   await mobileGenerate.click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
-  await expect(landingBackground).toBeInViewport();
-  await expect.poll(() => landingBackground.evaluate((image: HTMLImageElement) => {
-    const { width, height } = image.getBoundingClientRect();
-    return image.naturalWidth > 0 && Math.abs(height - width * image.naturalHeight / image.naturalWidth) < 1;
-  })).toBe(true);
+  await expect(landing).toHaveCSS('background-image', 'none');
+  await expect(landing).toBeInViewport();
+  await expect(page.getByRole('button', { name: '返回网页托管', exact: true })).toHaveCount(1);
+  await expect(landing.getByRole('button', { name: '从知识库选', exact: true })).toBeInViewport();
+  await expect(landing.locator('[data-qc=style-chip]')).toBeInViewport();
+  await expect.poll(() => landing.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   const tools = page.locator('[data-qc=composer-tools]');
   await expect(tools.getByRole('button')).toHaveCount(5);
   const submit = tools.locator('[data-qc=submit]');
@@ -241,8 +280,9 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(plus.getByRole('button')).toHaveText(['上传稿件或图片', '从知识库选择', '用示例稿件试一下']);
   await testInfo.attach('手机添加资料', { body: await page.screenshot(), contentType: 'image/png' });
   await plus.getByRole('button', { name: '从知识库选择' }).click();
-  const docs = page.getByRole('dialog', { name: '选择知识库稿件' });
+  const docs = page.getByRole('dialog', { name: '从知识库选择' });
   await expect(docs).toBeVisible();
+  await expect(docs.getByRole('button', { name: '放入', exact: true })).toBeInViewport();
   await page.keyboard.press('Escape');
   await expect(docs).toBeHidden();
   await tools.locator('[data-qc=composer-plus]').click();
@@ -254,13 +294,19 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   const outputChip = tools.locator('[data-qc=output-chip]');
   const styleChip = tools.locator('[data-qc=style-chip]');
   await outputChip.click();
-  const output = page.locator('[data-qc=output-popover]').getByRole('radiogroup', { name: '选择产出' });
+  const outputMenu = page.locator('[data-qc=output-popover]');
+  const output = outputMenu.getByRole('group', { name: '选择产出' });
   await expect(output).toBeVisible();
+  // 时长面板滚动到底时，背景作品仍留在原位。
+  await expect(outputMenu).toHaveCSS('overscroll-behavior-y', 'contain');
   await testInfo.attach('手机切换产出和风格', { body: await page.screenshot(), contentType: 'image/png' });
-  await output.getByRole('radio', { name: '视频', exact: true }).click();
+  await output.getByRole('button', { name: '视频', exact: true }).click();
   await expect(outputChip).toHaveAttribute('data-output', 'video');
   await expect(styleChip).toHaveAttribute('aria-label', /视觉笔记/);
   await page.keyboard.press('Escape');
+  await expect(landing).toHaveCSS('overflow-y', 'auto');
+  await expect(outputChip).toBeFocused();
+  await expect(outputMenu).toBeHidden();
   await page.locator('[data-qc=sample-doc]').click();
   await expect(outputChip).toContainText('3 分钟');
   await expect(styleChip).toHaveAttribute('aria-label', /视觉笔记/);
@@ -272,8 +318,14 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(send).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
-  await page.locator('[data-qc=works-link]').click();
-  await expect(page.locator('[data-qc=recent-works]')).toBeInViewport();
+  const worksLink = page.locator('[data-qc=works-link]');
+  expect(await worksLink.evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+  await worksLink.click();
+  const recent = page.locator('[data-qc=recent-works]');
+  await expect(recent).toBeInViewport();
+  const tabs = recent.getByRole('tab');
+  await expect(tabs).toHaveCount(2);
+  expect(await tabs.evaluateAll(nodes => nodes.every(n => n.getBoundingClientRect().height >= 44))).toBe(true);
   const work = page.locator(`[data-work="${runId}"]`);
   await expect(work).toContainText('生成中');
   await work.click();
@@ -303,7 +355,8 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(page.locator('[data-qc-ready=compose]')).toBeVisible();
   await page.goto(taskUrl);
   await expect(page.locator('[data-qc=stage-title]')).toHaveText('正在创作');
-  await expect(landingBackground).toHaveCount(0);
+  await expect(landing).toHaveCount(0);
+  await expect(page.locator('img.qc-landing-background')).toHaveCount(0);
 
   trialReady = true;
   await page.reload();
@@ -334,6 +387,22 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await page.reload();
   await expect(shareCard.getByRole('textbox', { name: '分享链接' })).toHaveValue(/\/s\/wp\/code-video-share$/);
   expect(hostingRequests).toBe(1);
+
+  // 切回输入区时，不能只露出正文而把模板名称留在屏外。这里不主动滚动输入框。
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/quick-creation-agent?webdev=lesson');
+  const lessonInput = landing.getByRole('textbox', { name: '发给快速创作' });
+  const lessonGoal = '给新同事讲解一次慢请求，先让大家猜原因，再展示每一步的证据。'.repeat(4);
+  await lessonInput.fill(lessonGoal);
+  for (const name of ['决策工作坊', '案例推演']) {
+    await landing.getByRole('button', { name: `使用${name}模板` }).click();
+    await expect(landing.getByRole('button', { name: `移除${name}模板` })).toBeInViewport({ ratio: 0.99 });
+    await expect(lessonInput).toHaveValue(lessonGoal);
+    await expect(lessonInput).not.toBeFocused();
+    await expect(landing.getByRole('button', { name: '选教材' })).toBeInViewport({ ratio: 0.99 });
+    await expect(landing.locator('[data-qc=submit]')).toBeInViewport({ ratio: 0.99 });
+    await expect(landing.locator('[data-qc=submit]')).toBeDisabled();
+  }
 });
 
 for (const resume of ['点重试', '读回已保存回复']) {
@@ -358,7 +427,7 @@ for (const resume of ['点重试', '读回已保存回复']) {
         menuCatalog: [], menuCatalogLoaded: true,
       }, version: 0 }));
     });
-    await page.route('**/api/**', async route => {
+    await page.route(mapApi, async route => {
       const request = route.request();
       const pathname = new URL(request.url()).pathname;
       let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
@@ -399,6 +468,17 @@ for (const resume of ['点重试', '读回已保存回复']) {
     await page.goto(`/quick-creation-agent?from=web-pages&brief=${briefId}`);
     const composerStatus = page.locator('[data-qc=composer-status]');
     await expect(composerStatus).toContainText('简报已就绪');
+    await expect(composerStatus).not.toContainText('0/0');
+    await expect(composerStatus).toContainText('可以生成分镜');
+    const briefPill = composerStatus.getByRole('button', { name: '查看创作简报，已就绪' });
+    await briefPill.click();
+    const briefPopover = page.locator('[data-qc=brief-popover]');
+    const summary = briefPopover.getByText('视频 · 需求评审 · 视觉笔记', { exact: true });
+    await expect(summary).toBeInViewport({ ratio: 0.99 });
+    await summary.hover();
+    await expect(briefPopover).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(briefPopover).toBeHidden();
     const primaryAction = page.locator('[data-qc=submit]');
     await expect(primaryAction).toHaveText('生成分镜');
     await expect(primaryAction).toBeEnabled();
@@ -1264,7 +1344,7 @@ test('首页作品广场和视频资产都能预览团队发布的成片', async
       menuCatalog: [], menuCatalogLoaded: true,
     }, version: 0 }));
   });
-  await page.route('**/api/**', async route => {
+  await page.route(mapApi, async route => {
     const url = new URL(route.request().url());
     let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
     if (url.pathname === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };

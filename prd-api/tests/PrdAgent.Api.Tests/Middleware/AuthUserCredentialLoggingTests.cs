@@ -25,6 +25,8 @@ public sealed class AuthUserCredentialLoggingTests
     [InlineData("/api/v1/auth")]
     [InlineData("/api/v1/auth/")]
     [InlineData("/api/v1/auth/login")]
+    [InlineData("/api/infra-agent-sessions/project-pool-access/session")]
+    [InlineData("/api/infra-connections/projects/map/pair")]
     [InlineData("/api/v1/auth/register")]
     [InlineData("/api/v1/auth/refresh")]
     [InlineData("/api/v1/auth/reset-password")]

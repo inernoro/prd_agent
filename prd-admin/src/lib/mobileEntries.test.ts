@@ -3,7 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { resolveMobileCompat } from '@/lib/mobileCompatibility';
-import { HOME_APPS, MOBILE_APPS, MOBILE_CREATE, resolveHomeApps } from '@/lib/mobileEntries';
+import { HOME_APPS, MOBILE_APPS, MOBILE_CREATE, MOBILE_CREATION_APPS, mobileCreationTools, resolveHomeApps } from '@/lib/mobileEntries';
+import { BUILTIN_TOOLS } from '@/stores/toolboxStore';
 
 const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file: string) => readFileSync(path.join(src, file), 'utf8');
@@ -19,15 +20,33 @@ describe('手机入口', () => {
     }
   });
 
+  it('手机首页和百宝箱共享授权与直达入口，底部传网页继续新建', () => {
+    const visible = (permissions: string[], root = false) =>
+      mobileCreationTools(BUILTIN_TOOLS, permissions, root).map(({ app, tool }) => {
+        expect(tool).toMatchObject({ routePath: app.route, name: app.title, agentKey: app.key });
+        return app.route;
+      });
+    expect(visible([])).toEqual([]);
+    expect(visible(['access'])).toEqual(['/quick-creation-agent']);
+    expect(visible(['web-pages.read'])).toEqual(['/web-pages']);
+    expect(visible(['access', 'web-pages.read'])).toEqual(['/quick-creation-agent', '/web-pages']);
+    expect(visible([], true)).toEqual(visible(['super']));
+    expect(visible([], true)).toHaveLength(2);
+    expect(MOBILE_CREATE.find((app) => app.key === 'web')?.route).toBe('/web-pages?new=1');
+  });
+
   it('常用应用按选择顺序恢复，排除失效、重复和无权入口', () => {
     const visible = HOME_APPS.filter((app) => app.key !== 'record');
     const keys = ['record', 'my-assets', 'my-assets', 'obsolete', 'report-agent'];
     expect(resolveHomeApps(keys, visible).map((app) => app.key)).toEqual(['my-assets', 'report-agent']);
-    expect(resolveHomeApps(null, visible)).toEqual(MOBILE_APPS);
-    expect(resolveHomeApps(['record'], visible)).toEqual(MOBILE_APPS);
+    const defaults = [...MOBILE_CREATION_APPS, ...MOBILE_APPS].slice(0, 8);
+    expect(resolveHomeApps(null, visible)).toEqual(defaults);
+    expect(resolveHomeApps(null, MOBILE_APPS)).toEqual(MOBILE_APPS);
+    expect(resolveHomeApps(['record'], visible)).toEqual(defaults);
     expect(resolveHomeApps(visible.map((app) => app.key), visible)).toEqual(visible.slice(0, 8));
     expect(resolveHomeApps([], [])).toEqual([]);
-    expect(new Set(HOME_APPS.map((app) => app.key)).size).toBe(12);
+    expect(HOME_APPS).toHaveLength(13);
+    expect(new Set(HOME_APPS.map((app) => app.key)).size).toBe(HOME_APPS.length);
   });
 
   it('两处都刚好两行，不重复', () => {

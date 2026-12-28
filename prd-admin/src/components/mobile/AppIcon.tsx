@@ -24,7 +24,7 @@ const art: Record<string, string> = {
   'document-store': 'knowledge', 'report-agent': 'report', 'visual-agent': 'image',
   'defect-agent': 'defect', 'literary-agent': 'writing', marketplace: 'market',
   'daily-post': 'news', bookshelf: 'library', changelog: 'updates', 'my-assets': 'files',
-  'web-pages': 'slides', record: 'record', doc: 'knowledge', image: 'image',
+  'web-pages': 'slides', 'quick-creation-agent': 'creation', quick: 'creation', record: 'record', doc: 'knowledge', image: 'image',
   article: 'writing', defect: 'defect', 'daily-log': 'report', web: 'slides',
 };
 const illustrations = import.meta.glob<string>('../../assets/shanye/*.svg', { eager: true, query: '?url', import: 'default' });

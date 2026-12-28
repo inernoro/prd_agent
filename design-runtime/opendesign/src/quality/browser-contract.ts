@@ -15,6 +15,7 @@ export const BROWSER_QUALITY_VIEWPORTS = [
 
 export type BrowserQualityViewportName = typeof BROWSER_QUALITY_VIEWPORTS[number]['name'];
 export type BrowserQualityIssueCode =
+  | 'lesson_action_unresponsive'
   | 'horizontal_overflow'
   | 'main_content_clipped'
   | 'primary_cta_clipped'
@@ -53,6 +54,7 @@ export interface BrowserViewportMeasurement {
   height: number;
   slideIndex?: number;
   documentWidth: number;
+  lessonAction?: 'missing' | 'unchanged' | 'updated' | 'unavailable';
   h1Count: number;
   visibleHeadingCount: number;
   visibleCtaCount: number;
@@ -113,6 +115,7 @@ export interface BrowserQualityFailureEvidence {
 }
 
 export interface BrowserQualityWorkerJob {
+  interactiveLesson?: boolean;
   workspaceDir: string;
   evidenceDir: string;
   repairAttempt: number;

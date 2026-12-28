@@ -18,11 +18,11 @@ public sealed class QuickCreationNarrationService(
     private static readonly JsonSerializerOptions Json = QuickCreationBrowserPlayback.CompactJsonOptions;
     private static readonly string SampleText = "大家好，接下来用一个简短的故事，和你一起了解今天的重点。";
 
-    public async Task<object?> GetOptionsAsync(string owner)
+    public async Task<object?> GetOptionsAsync(string owner, bool projectVideo = false, CancellationToken ct = default)
     {
         var settings = await speech.GetSettingsAsync();
         var quotas = await speech.GetQuotasAsync(settings, owner);
-        var profiles = (await speech.GetQuickCreationProfilesAsync(settings)).Select(entry => new
+        var profiles = (await speech.GetQuickCreationProfilesAsync(settings, projectVideo: projectVideo, ct: ct)).Select(entry => new
         {
             profileId = entry.Profile.Id, profileRevision = entry.Profile.Revision, profileName = entry.Profile.Name,
             quota = quotas[entry.Profile.Id],
@@ -40,9 +40,12 @@ public sealed class QuickCreationNarrationService(
         };
     }
 
-    internal async Task<QuickCreationNarrationChoice?> ResolveAsync(QuickCreationVoiceRequest? request, bool required)
+    internal async Task<QuickCreationNarrationChoice?> ResolveAsync(QuickCreationVoiceRequest? request, bool required,
+        bool projectVideo = false, CancellationToken ct = default)
     {
-        var entry = (await speech.GetQuickCreationProfilesAsync(profileId: request?.ProfileId)).FirstOrDefault();
+        // 只有服务端已核对来源的项目稿件，才以「未选择替换」表示沿用原音轨。
+        if (projectVideo && !required && request == null) return null;
+        var entry = (await speech.GetQuickCreationProfilesAsync(profileId: request?.ProfileId, ct: ct)).FirstOrDefault();
         if (entry == null)
         {
             if (required || request != null) throw new SpeechException("VOICE_UNAVAILABLE", "当前环境暂未配置豆包配音。", 503);

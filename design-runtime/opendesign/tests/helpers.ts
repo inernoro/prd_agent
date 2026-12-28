@@ -11,6 +11,7 @@ import { createDesignRuntime, type DesignRuntime, type DesignRuntimeOverrides } 
 import type { ServiceConfig } from '../src/config.js';
 import type { DaemonExit, DaemonHandle, EngineDaemon } from '../src/engine/daemon.js';
 import { OPEN_DESIGN_PRESENTATION_SKILL_FILES } from '../src/engine/presentation-skill.js';
+import { OPEN_DESIGN_CODEX_VERSION } from '../src/prompts.js';
 import { MAP_DESIGN_WORKSPACE_SCHEMA } from '../src/workspace/transfer.js';
 
 export const FIXTURES = path.join(__dirname, 'fixtures');
@@ -437,9 +438,9 @@ export async function startHarness(options: { apiKey?: string; overrides?: Desig
     pollIntervalMs: 5,
     resetRetryBaseMs: 20,
     selfCheck: {
-      codexVersion: 'codex-cli 0.143.0',
+      codexVersion: `codex-cli ${OPEN_DESIGN_CODEX_VERSION}`,
       codexMatches: true,
-      codexObservation: 'codex-cli 0.143.0',
+      codexObservation: `codex-cli ${OPEN_DESIGN_CODEX_VERSION}`,
       missingSkillFiles: [],
       designSystems: ['default', 'editorial'],
       browserQuality: { ready: true, executablePath: '/test/chromium', observation: 'test Chromium' },

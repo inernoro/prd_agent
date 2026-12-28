@@ -98,21 +98,41 @@ public sealed class SpeechGenerationService(
         return starters;
     }
 
-    internal async Task<IEnumerable<SpeechVoiceCatalog.Entry>> GetQuickCreationProfilesAsync(SpeechSettings? settings = null, string? profileId = null)
+    internal async Task<IEnumerable<SpeechVoiceCatalog.Entry>> GetQuickCreationProfilesAsync(SpeechSettings? settings = null, string? profileId = null,
+        bool projectVideo = false, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         settings ??= await GetSettingsAsync();
-        var available = new List<SpeechVoiceCatalog.Entry>();
-        foreach (var entry in SpeechVoiceCatalog.Read(settings.Profiles, quickCreationOnly: true))
+        var catalog = SpeechVoiceCatalog.Read(settings.Profiles, quickCreationOnly: true);
+        // 只有项目的可选替换列表可以跳过失效配置。普通创作及已点选的声音不得静默换成别的音色。
+        if (projectVideo && profileId == null)
         {
+            var candidates = catalog.ToArray();
+            try
+            {
+                var choices = await FilterProjectVoicesAsync(candidates.Select(entry => entry.Profile).ToArray(),
+                    model => gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, model, ct: ct), ct);
+                return candidates.Where(entry => choices.Contains(entry.Profile));
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TimeoutException or TaskCanceledException)
+            {
+                logger.LogWarning("项目配音线路检查失败 {Reason}", ex.GetType().Name);
+                throw new SpeechException("VOICE_UNAVAILABLE", "暂时无法确认项目的配音选项，请稍后重新加载音色。", 503);
+            }
+        }
+        var available = new List<SpeechVoiceCatalog.Entry>();
+        foreach (var entry in catalog)
+        {
+            ct.ThrowIfCancellationRequested();
             if (profileId != null && entry.Profile.Id != profileId) continue;
             try
             {
                 var route = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize,
-                    ModelTypes.Tts, entry.Profile.ModelPoolId, ct: CancellationToken.None);
+                    ModelTypes.Tts, entry.Profile.ModelPoolId, ct: ct);
                 ValidateResolution(entry.Profile, route);
                 available.Add(entry);
             }
-            catch (Exception ex) when (ex is SpeechException or HttpRequestException or TimeoutException or TaskCanceledException)
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is SpeechException or HttpRequestException or TimeoutException or TaskCanceledException)
             {
                 logger.LogWarning("配音线路未通过校验 {ProfileId} {Reason}", entry.Profile.Id, ex.GetType().Name);
                 // 首项是已配置的推荐音色，或用户明确选择的音色。不能把下一项悄悄提升为默认。
@@ -124,6 +144,24 @@ public sealed class SpeechGenerationService(
             }
         }
         return available;
+    }
+
+    internal static async Task<IReadOnlyList<SpeechProfile>> FilterProjectVoicesAsync(
+        IReadOnlyList<SpeechProfile> profiles, Func<string, Task<GatewayModelResolution>> resolve, CancellationToken ct)
+    {
+        var choices = new List<SpeechProfile>();
+        var metadata = new Dictionary<string, GatewayModelResolution>(StringComparer.Ordinal);
+        foreach (var profile in profiles)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!metadata.TryGetValue(profile.ModelPoolId, out var route))
+                metadata[profile.ModelPoolId] = route = await resolve(profile.ModelPoolId);
+            ct.ThrowIfCancellationRequested();
+            try { ValidateResolution(profile, route); }
+            catch (SpeechException) { continue; }
+            choices.Add(profile);
+        }
+        return choices;
     }
 
     private static void RequireOwner(string owner)
