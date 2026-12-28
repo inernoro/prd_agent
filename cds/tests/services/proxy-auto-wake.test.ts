@@ -1,3 +1,4 @@
+import { probeRequestHeaders } from '../../src/services/probe-marker.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ProxyService } from '../../src/services/proxy.js';
 import { StateService } from '../../src/services/state.js';
@@ -69,6 +70,18 @@ describe('ProxyService preview auto-wake scoping', () => {
       headersSent: false,
     } as unknown as http.ServerResponse;
   }
+
+  it('受信任的 HTML 探测不能唤醒已休眠的预览，正常访问仍可继续', async () => {
+    addBranch({});
+    const resume = vi.fn(async () => {});
+    proxy.setOnReviveCooled(resume);
+    await proxy.handleRequest(makeReq('/', probeRequestHeaders()), makeRes());
+    // A waiting-page fallback passes the public purpose but no private token.
+    await proxy.handleRequest(makeReq('/', { 'x-purpose': 'preview' }), makeRes());
+    expect(resume).not.toHaveBeenCalled();
+    await proxy.handleRequest(makeReq('/', { 'x-cds-poll': 'true' }), makeRes());
+    expect(resume).toHaveBeenCalledTimes(1);
+  });
 
   it('fires revive for a scheduler-cooled idle branch on navigation', async () => {
     addBranch({});
