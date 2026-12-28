@@ -451,7 +451,7 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
 
       const allocated = reserveServiceReplacements({ entry, profileIds: profilesData.map(profile => profile.id), state: stateService,
         portStart: config.portStart, operationId: operationId || undefined });
-      await stateService.flush();
+      await stateService.flush(entry.projectId);
       // Build and run each profile
       // PR #498 round-6 review (Bugbot): env scope must follow the
       // entry's actual projectId (preserved as source of truth), not
@@ -509,7 +509,7 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
               operationId: operationId || undefined, assertCurrent });
             if (target !== svc) {
               svc.pendingRuntime = runtimeRef(target);
-              stateService.save([{ kind: 'branches', id: entry.id }]); await stateService.flush();
+              stateService.save([{ kind: 'branches', id: entry.id }]); await stateService.flush(entry.projectId);
             }
             await containerService.runService(replacementLaunchEntry(entry), profileWithProject, target, (chunk) => {
               sendEvent('log', { profileId: profile.id, chunk });
@@ -527,14 +527,14 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
               readinessFollows: true,
               onRuntimeCreated: target !== svc ? async runtime => {
                 assertCurrent(); svc.pendingRuntime = runtimeRef(runtime);
-                stateService.save([{ kind: 'branches', id: entry.id }]); await stateService.flush(); assertCurrent();
+                stateService.save([{ kind: 'branches', id: entry.id }]); await stateService.flush(entry.projectId); assertCurrent();
               } : undefined,
             });
 
             assertCurrent();
             if (target !== svc) { Object.assign(svc, target); svc.pendingRuntime = undefined; }
             svc.status = 'starting';
-            stateService.save([{ kind: 'branches', id: entry.id }]); await stateService.flush();
+            stateService.save([{ kind: 'branches', id: entry.id }]); await stateService.flush(entry.projectId);
             const signalReady = !profile.startupSignal || await containerService.waitForStartupSignal(svc.containerName, profile.startupSignal);
             const ready = signalReady && await containerService.waitForReadiness(svc.hostPort,
               applyDeployReadinessFloor(profile.readinessProbe, resolveDeployReadinessFloorSeconds(
