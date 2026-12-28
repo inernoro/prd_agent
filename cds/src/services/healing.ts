@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { HEALING_LIVE_LIMIT, healingCutoff, type HealingLive, type HealingOverview } from '../shared/healing.js';
 import { localDiagnosticAgent, type DiagnosticAgent } from './healing-agent.js';
 import { HealingQueue, HEARTBEAT_MS, fingerprint, type HealingSignal } from './healing-queue.js';
-import type { HealingQuery, HealingStore } from './healing-store.js';
+import { HealingCapacityError, type HealingQuery, type HealingStore } from './healing-store.js';
 
 const MAX_PENDING = 4096;
 type Batch = { id: string; key: string; events: HealingSignal[]; successAt?: number };
@@ -89,18 +89,25 @@ export class HealingService {
     while (this.retry || this.pending.size) {
       const batch = this.retry ?? this.pending.values().next().value!;
       if (!this.retry) this.pending.delete(batch.key);
+      const count = batch.events.length + Number(batch.successAt !== undefined);
+      let remaining = count;
       try {
         await this.queue.append(batch.id, batch.events);
+        remaining -= batch.events.length;
         if (batch.successAt !== undefined) await this.queue.success(batch.key, batch.successAt);
-        this.retry = undefined;
-        this.failures = 0;
-        this.pendingCount -= batch.events.length + Number(batch.successAt !== undefined);
       } catch (error) {
-        // Preserve the same id if the acknowledgement, rather than the write, was lost.
-        this.retry = batch;
-        this.failures++;
-        throw error;
+        if (!(error instanceof HealingCapacityError)) {
+          // Preserve the same id if the acknowledgement, rather than the write, was lost.
+          this.retry = batch;
+          this.failures++;
+          throw error;
+        }
+        // Retrying a permanent capacity rejection would starve unrelated fingerprints.
+        this.dropped += remaining;
       }
+      this.retry = undefined;
+      this.failures = 0;
+      this.pendingCount -= count;
     }
   }
 

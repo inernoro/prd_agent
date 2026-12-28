@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { MongoClient, type Collection, type Filter } from 'mongodb';
+import { BSON, MongoClient, type Collection, type Filter } from 'mongodb';
 import type { HealingIssue, HealingIssueSummary, HealingOverview, HealingSource, HealingState } from '../shared/healing.js';
 import { HEALING_SLOT_MS, HEALING_LIVE_LIMIT, healingCutoff, type HealingLiveIssue, type HealingSlot } from '../shared/healing.js';
 import { mongoReadMeter } from './mongo-read-meter.js';
@@ -90,6 +90,18 @@ function liveIssue(row: HealingRow): HealingLiveIssue {
 }
 
 type Doc = HealingRow & { _id: string };
+const MAX_DOCUMENT_BYTES = 128 * 1024;
+export class HealingCapacityError extends RangeError {}
+
+/** Apply the same per-issue budget in both modes, including Mongo's document key. */
+function checkedDocument(row: HealingRow): Doc {
+  const doc = { ...row, _id: row.id };
+  if (BSON.calculateObjectSize(doc, { ignoreUndefined: true }) > MAX_DOCUMENT_BYTES) {
+    throw new HealingCapacityError('healing_document_too_large');
+  }
+  return doc;
+}
+
 export class MongoHealingStore implements HealingStore {
   private ready?: Promise<{ client: MongoClient; collection: Collection<Doc> }>;
   private closed = false;
@@ -132,8 +144,8 @@ export class MongoHealingStore implements HealingStore {
   read(id: string) { return this.first({ _id: id }); }
 
   async save(row: HealingRow, lease?: LiveLease) {
+    const doc = checkedDocument(row);
     const { collection } = await this.init();
-    const doc = { ...row, _id: row.id };
     if (row.revision === 1) {
       try { await collection.insertOne(doc); return true; }
       catch (error) {
@@ -248,6 +260,7 @@ export class LocalHealingStore implements HealingStore {
         if ((previous?.revision ?? 0) !== row.revision - 1) return false;
         if (lease && (previous?.state !== 'diagnosing' || previous.leaseHash !== lease.hash
           || (previous.nextAt ?? 0) <= Math.max(lease.at, now))) return false;
+        checkedDocument(row);
         snapshot.set(row.id, structuredClone(row));
         nextExpiry = Math.min(nextExpiry, row.purgeAt?.getTime() ?? Infinity);
       } else if (snapshot.size === rows.size) {

@@ -246,6 +246,19 @@ describe('自愈问题池与只读任务', () => {
     expect((await service.detail(fingerprint(signal())))?.state).toBe('needs-human');
   });
 
+  it('超出单条容量的批次记为丢弃，保留原始记录且不阻塞后续问题', async () => {
+    const id = service.capture(signal())!;
+    await service.flush();
+    service.capture(signal({ evidence: { at: clock, runId: '界'.repeat(50_000) } }));
+    service.capture(signal({ code: 'next' }));
+    await service.flush();
+    expect((await service.detail(id))?.count).toBe(1);
+    expect(await service.list({})).toMatchObject({
+      matching: 2, totals: { events: 2 }, collector: { pending: 0, dropped: 1, degraded: false },
+    });
+    expect(await service.runAvailable()).toBe(2);
+  });
+
   it('确认写入前断开时原批次重试不重计，暂停不影响收集', async () => {
     service = new HealingService(store, { now, paused: true });
     const realSave = store.save.bind(store);

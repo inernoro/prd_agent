@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { MongoClient } from 'mongodb';
+import { BSON, MongoClient } from 'mongodb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HealingService } from '../../src/services/healing.js';
 import { HealingQueue, LEASE_MS, type HealingSignal } from '../../src/services/healing-queue.js';
 import { MongoHealingStore } from '../../src/services/healing-store.js';
 import { localDiagnosticAgent } from '../../src/services/healing-agent.js';
+import policy from '../lint/storage/policy.json';
 
 const uri = process.env.CDS_TEST_MONGO_URI;
 describe.skipIf(!uri)('自愈中心 · 真实 MongoDB', () => {
@@ -34,6 +35,26 @@ describe.skipIf(!uri)('自愈中心 · 真实 MongoDB', () => {
     await Promise.all(services.splice(0).map(s => s.close()));
     await client.db(database).dropDatabase();
     await client.close();
+  });
+
+  it('完整 BSON 达到预算仍可写入，新增或替换超出一字节即拒绝且保留上一版', async () => {
+    const { store, service } = open();
+    const id = service.capture(sample())!;
+    await service.flush();
+    const row = (await store.read(id))!;
+    const { maxBytes } = policy['Mongo.src/services/healing-store.ts#connect.1'];
+    const size = () => BSON.serialize({ ...row, _id: id }).byteLength;
+    row.revision++;
+    row.operation += 'x'.repeat(maxBytes - size());
+    expect(size()).toBe(maxBytes);
+    expect(await store.save(row)).toBe(true);
+    row.operation += 'x';
+    row.revision++;
+    await expect(store.save(row)).rejects.toThrow('healing_document_too_large');
+    expect((await store.read(id))?.revision).toBe(2);
+    const other = 'b'.repeat(id.length);
+    await expect(store.save({ ...row, id: other, revision: 1 })).rejects.toThrow('healing_document_too_large');
+    expect(await store.read(other)).toBeUndefined();
   });
 
   it('首次连库失败会关闭半开连接，再次写入仍保留原有观测', async () => {
