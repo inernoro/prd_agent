@@ -65,14 +65,6 @@ const TABS: Array<{ key: Tab; label: string; icon: typeof Plug }> = [
   { key: 'settings', label: '接入配置', icon: Settings2 },
 ];
 
-const READONLY_SCOPES = new Set([
-  'document-store:read',
-  'web-pages:read',
-  'mcp-speech:read',
-  'marketplace.skills:read',
-  'defect-agent:share',
-]);
-
 function remainingHours(iso?: string | null): number | null {
   if (!iso) return null;
   const ms = Date.parse(iso) - Date.now();
@@ -81,10 +73,7 @@ function remainingHours(iso?: string | null): number | null {
 }
 
 function isReadOnlyClient(client: McpClientDto): boolean {
-  if (client.readOnly) return true;
-  return client.scopeMode === 'manual'
-    && client.scopes.length > 0
-    && client.scopes.every(scope => READONLY_SCOPES.has(scope));
+  return Boolean(client.readOnly);
 }
 
 /** Reuses the authenticated app shell, backend capability catalog and key lifecycle. */

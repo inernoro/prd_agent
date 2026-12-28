@@ -335,6 +335,7 @@ public class McpDestructiveActionsTests
 
     [Theory]
     [InlineData("POST", "/api/mcp", "api/mcp", false)]
+    [InlineData("GET", "/api/mcp", "api/mcp", false)]
     [InlineData("GET", "/api/open/web-pages/pages", "api/open/web-pages/pages", false)]
     [InlineData("GET", "/api/open/speech/runs/r1/audio", "api/open/speech/runs/{runId}/audio", false)]
     [InlineData("GET", "/api/defect-agent/defects", "api/defect-agent/defects", false)]

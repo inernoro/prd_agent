@@ -171,7 +171,8 @@ public static class McpDestructiveActions
         bool isGatewayLoopback = false)
     {
         if (IsMcpGatewayPath(path)
-            && string.Equals(httpMethod?.Trim(), "POST", StringComparison.OrdinalIgnoreCase))
+            && (string.Equals(httpMethod?.Trim(), "POST", StringComparison.OrdinalIgnoreCase)
+                || IsReadOnlyMethod(httpMethod)))
             return true;
         if (IsBlockedUnderReadOnly(httpMethod, path)) return false;
         if (string.IsNullOrWhiteSpace(path)) return false;
