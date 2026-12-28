@@ -22,7 +22,7 @@ import type {
   ModelOfferingItem,
   PlatformItem,
 } from '@/lib/types';
-import { upstreamModelName, fmtCompact, fmtDate, fmtMs, statusBadgeStyle } from '@/lib/logsHelpers';
+import { requestModelQuery, upstreamModelName, fmtCompact, fmtDate, fmtMs, statusBadgeStyle } from '@/lib/logsHelpers';
 
 type EntityKind = 'model' | 'provider' | 'app';
 
@@ -268,7 +268,7 @@ export function ModelDetailsPage() {
   }, [physicalModels, platforms, requestedPlatformId]);
   const providerGroups = useMemo(() => groupModelProviders(logical?.offerings || [], models, platforms), [logical, models, platforms]);
   const providerGroupByRoute = new Map(providerGroups.flatMap((group) => group.offerings.map((route) => [route.id, group] as const)));
-  const registeredModel = Boolean(logical || primaryModel);
+  const registeredModel = Boolean(primaryModel || (!fromRequest && logical));
   const title = fromRequest ? requestedModel : logical?.name || primaryModel?.name || primaryModel?.modelName || requestedModel;
   const identifier = fromRequest ? requestedModel : logical?.publicId || primaryModel?.modelName || requestedModel;
   const capabilities = !fromRequest && logical?.capabilities.length
@@ -286,7 +286,7 @@ export function ModelDetailsPage() {
       title={title || '未命名模型'}
       identifier={identifier || '未标注模型'}
       subtitle={fromRequest ? [requestProvider, '本次请求的上游型号'].filter(Boolean).join(' · ') : logical ? '公开模型' : registeredModel ? '上游模型' : '请求中的模型标识 · 当前配置未解析'}
-      description={!registeredModel ? '无法确定对应的上游配置，仅展示已记录的请求。'
+      description={!registeredModel ? (logical ? '原路由仍可查看，但无法确定当时的上游配置。能力和价格暂不可用。' : '无法确定对应的上游配置，仅展示已记录的请求。')
         : fromRequest && logicalModelId && !logical ? '原路由已删除或不可见。下方按当次请求的型号匹配当前配置，实际费用以请求记录为准。'
         : fromRequest ? '型号取自这次请求。下方显示当前配置的线路和价格，实际费用以请求记录为准。'
         : logical?.description || primaryModel?.remark || '查看当前可用的供应方、能力、价格和最近请求。'}
@@ -305,7 +305,8 @@ export function ModelDetailsPage() {
       backHref={back.href} backLabel={back.label}
       primaryHref={`/logs?model=${encodeURIComponent(identifier || requestedModel)}`}
       primaryLabel="查看模型日志"
-      management={registeredModel ? { href: logical ? `/logical-models?publicId=${encodeURIComponent(logical.publicId)}` : `/models?search=${encodeURIComponent(primaryModel!.id)}`, label: logical ? '查看此公开模型配置' : '查看此上游型号配置' } : undefined}
+      management={logical ? { href: `/logical-models?publicId=${encodeURIComponent(logical.publicId)}`, label: '查看此公开模型配置' }
+        : primaryModel ? { href: `/models?search=${encodeURIComponent(primaryModel.id)}`, label: '查看此上游型号配置' } : undefined}
       sections={[
         {
           id: 'providers',
@@ -418,11 +419,12 @@ export function ProviderDetailsPage() {
 
   const providerRows = useMemo(() => provider ? collectProviderModels(provider.id, models, logicalModels || []) : [], [provider, models, logicalModels]);
   const totalCalls = models.reduce((sum, item) => sum + item.callCount, 0);
-  const observedModels = Array.from(new Set(
-    recent
-      .map(upstreamModelName)
-      .filter((model): model is string => Boolean(model)),
-  ));
+  const latestByModel = new Map<string, LlmLogListItem>();
+  for (const item of recent) {
+    const model = upstreamModelName(item);
+    if (model && !latestByModel.has(model)) latestByModel.set(model, item);
+  }
+  const observedModels = Array.from(latestByModel.keys());
   const observedProtocol = recent.find((item) => item.protocol)?.protocol || provider?.platformType || '未标注';
   const observedTransport = recent.find((item) => item.transport)?.transport || '未标注';
   if (loading) return <SectionLoader text="正在加载 Provider 详情" />;
@@ -483,7 +485,7 @@ export function ProviderDetailsPage() {
           content: registered ? <CollectionView initialView={hostedView} onViewChange={setHostedView} items={providerRows} placeholder="搜索模型名称、标识或协议" searchText={({ model, publicIds }) => `${model.name} ${model.modelName} ${model.protocol || ''} ${publicIds.join(' ')}`} filters={logicalModels ? [{ value: 'registered', label: '已登记', matches: (row) => row.publicIds.length > 0 }, { value: 'unregistered', label: '未登记', matches: (row) => row.publicIds.length === 0 }] : []}>
             {(pageRows) => <table className="lg-collection-entity-table lg-collection-hosted-table"><colgroup><col style={{width: '47%'}}/><col style={{width: '19%'}}/><col style={{width: '19%'}}/><col style={{width: '15%'}}/></colgroup><thead><tr><th>模型</th><th>协议</th><th>登记状态</th><th>操作</th></tr></thead><tbody>{pageRows.map(({ model, publicIds }) => <tr key={model.id} className={model.id === restoredCollection.focus ? 'lg-collection-selected-row' : undefined}><td><strong className="lg-collection-model-id" title={`${model.modelName} · ${model.name}`}>{model.modelName || model.name}</strong></td><td>{model.protocol || '继承协议'}</td><td><StatusPill label={logicalModels ? publicIds.length ? `已登记 · ${publicIds.length}` : '未登记' : '登记状态未读取'} tone={logicalModels ? publicIds.length ? 'good' : 'warning' : 'neutral'} /></td><td><Link to={providerModelDetailHref({ modelId: model.id, model: model.modelName || model.name, platformId: provider.id }, 'provider-detail', hostedView, params)}>模型详情<ArrowUpRight size={13} /></Link></td></tr>)}</tbody></table>}
           </CollectionView> : <CollectionView items={observedModels} placeholder="搜索日志观察到的模型" searchText={(model) => model}>
-            {(pageModels) => <>{pageModels.map((model) => <Link className="lg-collection-detail-card" key={model} to={`/models/view?model=${encodeURIComponent(model)}`}><ModelEntityIcon model={model} /><div><strong>{model}</strong><span>日志观测 · 非配置关系</span></div><ArrowUpRight size={15} /></Link>)}</>}
+            {(pageModels) => <>{pageModels.map((model) => <Link className="lg-collection-detail-card" key={model} to={`/models/view?${requestModelQuery(model, latestByModel.get(model))}`}><ModelEntityIcon model={model} /><div><strong>{model}</strong><span>日志观测 · 非配置关系</span></div><ArrowUpRight size={15} /></Link>)}</>}
           </CollectionView>,
         },
         {

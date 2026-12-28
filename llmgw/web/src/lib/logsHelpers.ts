@@ -198,6 +198,14 @@ export function upstreamModelName(item: Pick<LlmLogListItem, 'model' | 'provider
   return actual && actual !== DASH ? actual : '';
 }
 
+/** 从日志出发必须保留型号的来源，避免配置中同名的公开路由遮住实际型号。 */
+export function requestModelQuery(model: string, item?: Pick<LlmLogListItem, 'logicalModelId' | 'platformId'>) {
+  const query = new URLSearchParams({ model, modelSource: 'request' });
+  if (item?.logicalModelId) query.set('logicalModelId', item.logicalModelId);
+  if (item?.platformId) query.set('platformId', item.platformId);
+  return query;
+}
+
 /**
  * App 列/抽屉里显示的 App 名。
  *

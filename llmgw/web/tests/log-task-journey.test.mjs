@@ -281,9 +281,9 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.match(document.querySelector('#route').textContent, /group=none/);
 
     // 沿用上面逐条记录生成的真实链接。历史请求和配置页对缺失路由的处理不同。
-    const { ModelDetailsPage } = await server.ssrLoadModule('/src/pages/EntityDetailsPages.tsx');
-    const showModel = async key => act(async () => root.render(React.createElement(MemoryRouter,
-      { key, initialEntries: [modelLink.pathname + modelLink.search] }, React.createElement(ModelDetailsPage))));
+    const { ModelDetailsPage, ProviderDetailsPage } = await server.ssrLoadModule('/src/pages/EntityDetailsPages.tsx');
+    const showModel = async (key, href = modelLink.pathname + modelLink.search, View = ModelDetailsPage) =>
+      act(async () => root.render(React.createElement(MemoryRouter, { key, initialEntries: [href] }, React.createElement(View))));
     const upstream = { id: 'physical', platformId: 'upstream', modelName: 'sample-model', enabled: true, pricePerCall: 0.03,
       capabilities: [{ type: 'vision', value: true }, { type: 'tools', value: false }] };
     const catalog = globalThis.__journey.catalog = {
@@ -293,6 +293,11 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     };
     await showModel('visible');
     assert.equal(document.querySelector('#capabilities .lg-entity-detail-capabilities')?.textContent, 'vision');
+    catalog.getLogicalModels[0].offerings[0].upstreamModelId = 'another-version';
+    await showModel('reassigned');
+    assert.match(document.querySelector('#capabilities').textContent, /未取得/);
+    assert.doesNotMatch(document.querySelector('#routing').textContent, /继承 Provider/);
+    assert.doesNotMatch(document.body.textContent, /USD 0\.03\/次|当前模型尚未声明能力/);
     catalog.getLogicalModels = [];
     await showModel('removed');
     assert.equal(document.querySelector('h1')?.textContent, 'sample-model');
@@ -304,6 +309,19 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.equal(document.querySelector('h1')?.textContent, 'sample-model');
     assert.match(document.body.textContent, /当前配置未解析/);
     assert.doesNotMatch(document.body.textContent, /USD 0\.03\/次|unrelated/);
+
+    // 日志中观测到的供应方没有配置。同名公开模型不能成为这条记录的路由。
+    globalThis.__journey.rows = [{ ...base, id: 'observed', logicalModelId: null }];
+    catalog.getLogicalModels = [{ id: 'other-logical', publicId: base.model, name: '同名公开模型', capabilities: [], offerings: [] }];
+    catalog.getModels = [upstream];
+    await showModel('observed', '/platforms/view?name=example-upstream', ProviderDetailsPage);
+    const observed = document.querySelector('#models a.lg-collection-detail-card').getAttribute('href');
+    const query = new URL(observed, 'http://local').searchParams;
+    assert.equal(query.get('modelSource'), 'request');
+    assert.equal(query.get('platformId'), 'upstream');
+    await showModel('observed-model', observed);
+    assert.equal(document.querySelector('h1').textContent, base.model);
+    assert.match(document.body.textContent, /USD 0\.03\/次/);
   } finally {
     if (root) await act(async () => root.unmount()); await server.close(); dom.window.close();
     for (const name of names) globalThis[name] = previous[name];

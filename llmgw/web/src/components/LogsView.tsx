@@ -54,6 +54,7 @@ import {
   statusBadgeStyle,
   shortModelName,
   upstreamModelName,
+  requestModelQuery,
   userLabel,
   deriveLifecycle,
   getProtocolMeta,
@@ -157,16 +158,6 @@ function formatThroughput(item: LlmLogListItem) {
   return DASH;
 }
 
-function modelDetailsHref(item: LlmLogListItem, context: LogTaskContext) {
-  const query = new URLSearchParams();
-  if (item.logicalModelId) query.set('logicalModelId', item.logicalModelId);
-  // 日志查询按上游型号过滤。精确的逻辑模型 ID 仍保留，避免同型号多条路由时串到其他配置。
-  query.set('model', upstreamModelName(item));
-  query.set('modelSource', 'request');
-  if (item.platformId) query.set('platformId', item.platformId);
-  return withLogTaskContext('/models/view', query, context);
-}
-
 function RequestModelCell({ item, context }: { item: LlmLogListItem; context: LogTaskContext }) {
   const model = upstreamModelName(item);
   if (!model) return <span title="未记录上游型号">{DASH}</span>;
@@ -174,7 +165,7 @@ function RequestModelCell({ item, context }: { item: LlmLogListItem; context: Lo
   const transport = getTransportMeta(item.transport)?.label;
   return (
     <LogEntityHoverCard
-      href={modelDetailsHref(item, { ...context, selectedLogId: item.id })}
+      href={withLogTaskContext('/models/view', requestModelQuery(model, item), { ...context, selectedLogId: item.id })}
       label={model}
       subtitle={['上游模型', protocol, transport].filter(Boolean).join(' · ')}
       description="查看供应方、价格、路由和最近请求。"
@@ -1379,7 +1370,7 @@ export function LogsView() {
       case 'primaryModel':
         return it.primaryModel ? (
           <LogEntityHoverCard
-            href={withLogTaskContext('/models/view', new URLSearchParams({ model: it.primaryModel, modelSource: 'request' }), listContext)}
+            href={withLogTaskContext('/models/view', requestModelQuery(it.primaryModel), listContext)}
             label={it.primaryModel}
             subtitle="会话主要模型"
             description="进入详情可查看该模型的能力、Provider、路由和最近请求。"
