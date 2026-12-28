@@ -1459,6 +1459,27 @@ describe('Branch Routes', () => {
       stateService.setBranchProfileOverride(b.id, id, {env:{FEATURE:'ok'}});
       expect(resolveEffectiveProfile(raw,b)).toMatchObject({env:{FEATURE:'ok'},prebuiltImage:true,command:''});
     });
+    it('Compose 新服务只声明 express 模式时，预检、预览与正式写入统一选择它且不修改输入',async () => {
+      const b=seed();
+      const {parseCdsCompose}=await import('../../src/services/compose-parser.js');
+      const parsed=parseCdsCompose([
+        'x-cds-deploy-modes:', '  worker:', '    express:', '      prebuilt: true',
+        '      image: "ghcr.io/inernoro/prd_agent/prdagent-worker:sha-${CDS_COMMIT_SHA}"',
+        'services:', '  worker:', '    image: node:20', '    ports: ["3000"]', '    volumes: [".:/repo"]', '    command: pnpm build',
+      ].join('\n'))!;
+      expect(parsed.buildProfiles).toHaveLength(1);
+      const incoming: import('../../src/types.js').BuildProfile={...parsed.buildProfiles[0],id:'worker-prd-agent',projectId};
+      expect(incoming.activeDeployMode).toBeUndefined();
+      stateService.assertBuildProfileBatchStorageAllowed([incoming]);
+      expect(stateService.previewImportedProfilesForProject(projectId,[incoming]).find(p=>p.id===incoming.id)?.activeDeployMode).toBe('express');
+      stateService.addBuildProfile(incoming);
+      expect(incoming.activeDeployMode).toBeUndefined();
+      const saved=stateService.getBuildProfile(incoming.id)!;
+      expect(saved.activeDeployMode).toBe('express');
+      expect(resolveEffectiveProfile(saved,b)).toMatchObject({command:'',prebuiltImage:true,
+        dockerImage:'ghcr.io/inernoro/prd_agent/prdagent-worker:sha-'+sha});
+      expect(()=>stateService.updateBuildProfile(incoming.id,{activeDeployMode:''})).toThrow(/GitHub 极速版/);
+    });
     it('旧回执必须属于同一服务并含固定摘要，停机不误报源码或正在运行', async () => {
       const b = seed();
       b.status = 'running';

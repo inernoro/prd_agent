@@ -52,16 +52,14 @@ function validFallbacks(id: string, value: BuildProfile['fallbackImage']): boole
   });
 }
 
-// The original design service used an unlabelled, already prebuilt baseline.
-// Keep the stored document and CI receipt intact. Never promote an empty
-// source baseline or an unrelated image to "express".
+// Compose declares selectors without choosing a mode. An omitted selection
+// may inherit only a verified express contract. Never trust the source baseline,
+// change a caller's input, or accept an explicit reset to the default mode.
 export function expressBaseline(p: BuildProfile): BuildProfile {
-  if (p.activeDeployMode == null && p.prebuiltImage === true && !p.managedBuild && !p.command
-      && tag(p.id, p.dockerImage) === template && p.deployModes?.express?.prebuilt === true
-      && deployModeImage(p.deployModes.express) === p.dockerImage) {
-    return { ...p, activeDeployMode: 'express' };
-  }
-  return p;
+  if (p.activeDeployMode !== undefined) return p;
+  const mode = p.deployModes?.express;
+  return mode?.prebuilt === true && !mode.command && !p.managedBuild && !p.entrypoint
+    && tag(p.id, deployModeImage(mode)) === template ? { ...p, activeDeployMode: 'express' } : p;
 }
 
 export function assertExpressDefinition(original: BuildProfile): void {

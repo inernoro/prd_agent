@@ -1675,10 +1675,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!Object.values(branch.profileOverrides || {}).every(validExpressOverride)) throw new GithubExpressError();
   }
 
-  private guardExpressProfile(next: BuildProfile, previous?: BuildProfile): void {
+  private guardExpressProfile(next: BuildProfile, previous?: BuildProfile): BuildProfile {
     if (previous && githubExpressLocked(this.getProject(previous.projectId))
       && (next.projectId !== previous.projectId || next.id !== previous.id)) throw new GithubExpressError();
-    if (githubExpressLocked(this.getProject(next.projectId))) assertExpressDefinition(next);
+    if (!githubExpressLocked(this.getProject(next.projectId))) return next;
+    const normalized = expressBaseline(next);
+    assertExpressDefinition(normalized);
+    return normalized;
   }
 
   /** Simulate every import prefix before publishing the first profile or allocating storage. */
@@ -1689,8 +1692,8 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       const index = rows.findIndex(p=>p.id===input.id);
       const candidate = index >= 0 ? {...rows[index],...input} : {...input,
         projectId:input.projectId || this.resolveOrphanFallbackProject()?.id || 'default'};
-      this.guardExpressProfile(candidate, rows[index]);
-      rows = index >= 0 ? rows.map((p,i)=>i===index?candidate:p) : [...rows,candidate];
+      const normalized = this.guardExpressProfile(candidate, rows[index]);
+      rows = index >= 0 ? rows.map((p,i)=>i===index?normalized:p) : [...rows,normalized];
       this.assertProfileStorageDeclarationsPreserved(undefined,rows);
     }
   }
@@ -2114,7 +2117,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     // PR_B.1: 兜底到 legacy project 的真实 id（不是硬编码 'default'）。
     if (!profile.projectId) profile.projectId = this.resolveOrphanFallbackProject()?.id ?? 'default';
     if (profile.deployModes) profile.deployModes = normalizeDeployModeImages(profile.deployModes);
-    this.guardExpressProfile(profile);
+    profile = this.guardExpressProfile(profile);
     this.assertBuildProfileRuntimeBoundary(profile);
     this.assertProfileStorageDeclarationsPreserved(undefined,[...this.state.buildProfiles,profile]);
     this.state.buildProfiles.push(profile);
@@ -2124,7 +2127,8 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const idx = this.state.buildProfiles.findIndex(p => p.id === id);
     if (idx === -1) throw new Error(`构建配置 "${id}" 不存在`);
     if (updates.deployModes) updates = { ...updates, deployModes: normalizeDeployModeImages(updates.deployModes) };
-    this.guardExpressProfile({ ...this.state.buildProfiles[idx], ...updates }, this.state.buildProfiles[idx]);
+    const normalized = this.guardExpressProfile({ ...this.state.buildProfiles[idx], ...updates }, this.state.buildProfiles[idx]);
+    if (githubExpressLocked(this.getProject(normalized.projectId))) updates = { ...updates, activeDeployMode: normalized.activeDeployMode };
     this.assertBuildProfileRuntimeBoundary({ ...this.state.buildProfiles[idx], ...updates });
     this.assertProfileStorageDeclarationsPreserved(undefined,this.state.buildProfiles.map((p,i)=>i===idx?{...p,...updates}:p));
     Object.assign(this.state.buildProfiles[idx], updates);
@@ -4634,7 +4638,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       const existing = profiles.get(profile.id);
       const next = {...existing, ...structuredClone(profile)} as BuildProfile;
       if (!existing && !next.projectId) next.projectId = this.resolveOrphanFallbackProject()?.id ?? 'default';
-      profiles.set(profile.id, next);
+      profiles.set(profile.id, githubExpressLocked(this.getProject(next.projectId)) ? expressBaseline(next) : next);
     }
     return [...profiles.values()];
   }
