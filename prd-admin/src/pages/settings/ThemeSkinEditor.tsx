@@ -65,8 +65,8 @@ export function ThemeSkinEditor() {
           description="白天、黑夜，或跟随系统，全站生效"
         >
           <div className="flex flex-wrap items-center gap-x-9 gap-y-5 px-1 py-2 max-md:justify-center">
-            <DaylightSwitch dark={dark} onSelectMode={(mode, event) =>
-              transitionThemeMode({ mode, pathname: window.location.pathname, origin: event, commit: setAppearance })} />
+            <DaylightSwitch dark={dark} onSelectMode={(mode, origin) =>
+              transitionThemeMode({ mode, pathname: window.location.pathname, origin, commit: setAppearance })} />
             <div className="flex max-w-full gap-1 rounded-full bg-token-nested p-1">
               {APPEARANCE_OPTIONS.map(({ value, label, icon: Icon, description }) => (
                 <button key={value} type="button" title={description} aria-pressed={appearance === value}

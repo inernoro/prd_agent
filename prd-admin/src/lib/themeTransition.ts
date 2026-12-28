@@ -15,6 +15,8 @@ export type ThemeTransitionOrigin = {
   clientX?: number;
   clientY?: number;
   currentTarget?: EventTarget | null;
+  /** 只延后扩散画面，偏好仍在快照回调中同步提交。 */
+  revealDelay?: number;
 };
 
 type ThemeModeTransitionOptions = {
@@ -104,28 +106,34 @@ export function transitionThemeMode({ mode, pathname, origin, commit }: ThemeMod
   try {
     const transition = transitionDocument.startViewTransition(apply);
     activeTransition = transition;
+    let reveal: Animation | undefined;
 
     void transition.ready
       .then(() => {
+        if (activeTransition !== transition) return;
         root.classList.remove('theme-transition-snapshotting');
-        root.animate(
+        reveal = root.animate(
           {
             clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`],
           },
           {
             duration: 520,
+            ...(origin?.revealDelay ? { delay: origin.revealDelay, fill: 'backwards' as const } : {}),
             easing: 'cubic-bezier(.16, 1, .3, 1)',
             pseudoElement: '::view-transition-new(root)',
           },
         );
       })
       .catch(() => {
-        root.classList.remove('theme-transition-snapshotting');
+        if (activeTransition === transition) root.classList.remove('theme-transition-snapshotting');
       });
 
     void transition.finished.finally(() => {
+      // 连续切换时 skipTransition 不会停止手动创建的扩散动画。
+      reveal?.cancel();
+      if (activeTransition !== transition) return;
       root.classList.remove('theme-transition-snapshotting');
-      if (activeTransition === transition) activeTransition = null;
+      activeTransition = null;
     });
   } catch {
     root.classList.remove('theme-transition-snapshotting');
