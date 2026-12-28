@@ -43,9 +43,11 @@ export function reserveServiceReplacements(options: {
   entry: BranchEntry; profileIds: readonly string[]; state: StateService; portStart: number; operationId?: string;
   staticProfileIds?: readonly string[];
   liveUsedPorts?: ReadonlySet<number>;
-}): void {
+}): ReadonlySet<ServiceRuntimeRef> {
+  // 仅返回本轮新分配的对象。调用方不得据此清除历史候选或已经发出创建命令的候选。
+  const allocated = new Set<ServiceRuntimeRef>();
   const { entry, state, profileIds } = options;
-  if (!profileIds.length || (profileIds.length === 1 && !entry.services[profileIds[0]]?.servingRuntime)) return;
+  if (!profileIds.length || (profileIds.length === 1 && !entry.services[profileIds[0]]?.servingRuntime)) return allocated;
   const generation = options.operationId || randomUUID().replaceAll('-', '');
   const staticIds = new Set(options.staticProfileIds);
   let allocatedPort = false;
@@ -65,9 +67,11 @@ export function reserveServiceReplacements(options: {
     if (service.pendingRuntime) service.retainedRuntimes = [...(service.retainedRuntimes || []), runtimeRef(service.pendingRuntime)];
     service.pendingRuntime = { containerName: `${service.containerName.slice(0, 92)}-r-${randomUUID().replaceAll('-', '')}`,
       hostPort: state.allocatePort(options.portStart, options.liveUsedPorts), networkName: isStatic ? undefined : entry.replacementNetwork, runtimeKind: isStatic ? 'static' : undefined };
+    allocated.add(service.pendingRuntime);
     allocatedPort = true;
   }
   saveCandidate(state, entry, allocatedPort);
+  return allocated;
 }
 
 /** 容器环境解析使用本轮已预约身份，入口仍从原Entry的servingRuntime读取。 */

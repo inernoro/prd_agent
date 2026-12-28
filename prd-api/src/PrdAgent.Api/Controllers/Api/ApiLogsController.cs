@@ -343,6 +343,7 @@ public class ApiLogsController : ControllerBase
         {
             log.Id,
             log.RequestId,
+            log.EmergencyLoginRequestId,
             log.StartedAt,
             log.EndedAt,
             log.DurationMs,
