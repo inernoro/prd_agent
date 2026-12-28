@@ -36,7 +36,9 @@ test('普通项目成员不能通过环境接入读取系统服务器列表',asy
   const systemReads:string[]=[];
   page.on('request',request=>{if(new URL(request.url()).pathname==='/api/cds-system/remote-hosts')systemReads.push(request.url());});
   await page.goto(`http://127.0.0.1:5273/release-center?project=${target.projectId}`);
-  await expect(page.getByRole('heading',{name:'此页面仅系统所有者可用',exact:true})).toBeVisible();
+  const denied = page.locator('[role="alert"][data-access-boundary="system-admin"]');
+  await expect(denied.getByRole('heading',{name:'此页面仅系统管理员可用',exact:true})).toBeVisible();
+  await expect(denied.getByRole('link',{name:'返回项目列表'})).toHaveAttribute('href','/project-list');
   expect(systemReads).toEqual([]);
 });
 
