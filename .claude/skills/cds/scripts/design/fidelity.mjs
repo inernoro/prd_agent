@@ -630,7 +630,7 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
   };
 }
 
-function callCdsCli(args) {
+function callCdsCli(args, opts = {}) {
   const toolsDir = path.dirname(fileURLToPath(import.meta.url));
   const cliPath = process.env.CDS_DESIGN_CLI ?? path.join(toolsDir, '..', '..', 'cli', 'cdscli.py');
   const python = process.env.CDSCLI_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
@@ -653,7 +653,9 @@ function callCdsCli(args) {
       : process.cwd();
   const res = spawnSync(python, cliArgs, { cwd: cliCwd, encoding: 'utf8', maxBuffer: 1 << 26 });
   if (res.status !== 0) {
-    fail(`执行 cdscli ${args.join(' ')} 失败（退出码 ${res.status}）：${(res.stderr || res.stdout || '').trim()}`);
+    const errMsg = `执行 cdscli ${args.join(' ')} 失败（退出码 ${res.status}）：${(res.stderr || res.stdout || '').trim()}`;
+    if (opts.throwOnError) throw new Error(errMsg);
+    fail(errMsg);
   }
   const parsed = JSON.parse(res.stdout);
   return parsed?.data ?? parsed;
@@ -1258,7 +1260,8 @@ function contrastRatioHex(hexA, hexB) {
   return Math.round(((hi + 0.05) / (lo + 0.05)) * 10) / 10;
 }
 
-// 基于真实 Chromium DOM 与像素实测生成满足 design-visual.ts concreteVisualEvidence 的 V-01..V-10 对象
+// 基于真实 Chromium DOM 与像素实测生成严格符合服务端 parseVisualChecks({ status, evidence }) 的 V-01..V-10 对象；
+// 诚实原则：仅将本轮真机实际测量过的检查项标为 passed/failed，未执行专门测试的项一律保持 missing。
 function buildVisualChecksFromRealCapture({ screen, slot, width, height, candFp, liveMeta, evaluated }) {
   const r = liveMeta?.regions ?? {};
   const blocking = (evaluated.unexplainedDrifts ?? []).filter(d => d.severity === 'error');
@@ -1275,8 +1278,10 @@ function buildVisualChecksFromRealCapture({ screen, slot, width, height, candFp,
       evidence: `实拍 ${width}x${height}：页头${r.header ? '存在' : '无'}、标签${r.tabs ? '存在' : '无'}、主体${r.main ? '存在' : '无'}、浮层${r.overlay ? '存在' : '无'}、底部${r.footer ? '存在' : '无'}，像素相似度 ${visualSim}%，导航与结构得分 ${evaluated.scores.structure}%。`,
     },
     'V-02': {
-      status: (candFp.unstyledUaButtonCount ?? 0) === 0 ? 'passed' : 'failed',
-      evidence: `实拍控件样式校验：检测到 ${candFp.unstyledUaButtonCount ?? 0} 个未样式化原生按钮、${candFp.columnEstimate ?? 1} 列布局骨架。`,
+      status: (candFp.unstyledUaButtonCount ?? 0) > 0 ? 'failed' : 'missing',
+      evidence: (candFp.unstyledUaButtonCount ?? 0) > 0
+        ? `实拍检出 ${candFp.unstyledUaButtonCount} 个未样式化浏览器原生按钮，需修复样式后重测同行控件对齐。`
+        : `实拍检出 0 个未样式化原生按钮，但本轮尚未逐行测量同行控件顶底边 <= 1px 对齐，暂标缺证据。`,
     },
     'V-03': {
       status: !scrimErr && overflowPx <= 2 ? 'passed' : 'failed',
@@ -1301,20 +1306,23 @@ function buildVisualChecksFromRealCapture({ screen, slot, width, height, candFp,
         }
       : {
           status: 'missing',
-          evidence: '浅色槽位由同画面深色实拍槽位单独核验对比度。',
-          useDarkCapture: true,
+          evidence: '浅色槽位不直接替代深色对比度测量，需以同画面深色实拍槽位核验。',
         },
     'V-08': {
-      status: overflowPx <= 2 ? 'passed' : 'failed',
-      evidence: isPhone ? `手机 375x812 视口实拍横向溢出 ${overflowPx}px，内容自适应排版。` : `桌面 ${width}x${height} 视口实拍横向溢出 ${overflowPx}px。`,
+      status: overflowPx > 2 ? 'failed' : 'missing',
+      evidence: overflowPx > 2
+        ? `${isPhone ? '手机 375x812' : `桌面 ${width}x${height}`} 实拍出现 ${overflowPx}px 横向溢出。`
+        : `${isPhone ? '手机 375x812' : `桌面 ${width}x${height}`} 实拍横向溢出 ${overflowPx}px，尚未覆盖 Windows 125%/150% 缩放，暂标缺证据。`,
     },
     'V-09': {
-      status: 'passed',
-      evidence: `已对真实预览路由 ${screen.impl || screen.route || '/'} 采集实拍状态并完成就绪检查。`,
+      status: 'missing',
+      evidence: `仅采集了 ${screen.impl || screen.route || '当前路由'} 默认实拍，尚未逐一覆盖空/加载/出错/过期/无权限全部状态，暂标缺证据。`,
     },
     'V-10': {
-      status: evaluated.overallScore >= 80 && overflowPx <= 2 ? 'passed' : 'failed',
-      evidence: `真实数据规模实拍综合保真 ${evaluated.overallScore}%，横向溢出 ${overflowPx}px。`,
+      status: overflowPx > 2 ? 'failed' : 'missing',
+      evidence: overflowPx > 2
+        ? `当前真实数据下出现 ${overflowPx}px 横向溢出。`
+        : `当前默认实拍综合保真 ${evaluated.overallScore}%、溢出 ${overflowPx}px，尚未注入长标题与高数据量压测，暂标缺证据。`,
     },
   };
 }
@@ -1344,9 +1352,16 @@ async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDev
     fail('--upload-visual 需要同时提供 --design <DSN-XXXX>、--run <runId> 和 --commit <sha>');
   }
 
-  // 若配置了 --live-reference draft 或有源草稿映射，按需拉取草稿 HTML
+  // 若配置了 --live-reference draft 且声明了任意源草稿引用字段，按需拉取草稿 HTML
   const draftHtmlByScreen = new Map();
-  if (liveRefMode === 'draft' && (manifest.sourceBoard || opt('board') || opt('anchor-file'))) {
+  const hasDraftRef = Boolean(
+    manifest.sourceBoard ||
+      manifest.sourceAnchor ||
+      (Array.isArray(manifest.sourceFrames) && manifest.sourceFrames.length > 0) ||
+      opt('board') ||
+      opt('anchor-file'),
+  );
+  if (liveRefMode === 'draft' && hasDraftRef) {
     const resolved = resolveSources();
     for (const p of resolved.pairs) {
       if (p.screen?.id && p.sourceHtml) {
@@ -1355,7 +1370,31 @@ async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDev
     }
   }
 
-  const manifestScreens = Array.isArray(manifest.screens) ? manifest.screens : [];
+  // 若传入 --design 且本地 design.json 存在未绑定 impl 的画面，优先回读 CDS 服务端 design bind 绑定地址
+  const boundScreensById = new Map();
+  if (uploadDesignId) {
+    try {
+      const deliveryVer = opt('version');
+      const deliveryData = callCdsCli(
+        ['design', 'delivery', String(uploadDesignId), ...(deliveryVer ? ['--version', String(deliveryVer)] : [])],
+        { throwOnError: true },
+      );
+      const srvScreens = deliveryData?.version?.screens ?? deliveryData?.screens ?? [];
+      for (const s of srvScreens) {
+        if (s?.id) boundScreensById.set(s.id, s);
+      }
+    } catch { /* 服务端不可达时回退本地 design.json */ }
+  }
+
+  const manifestScreens = (Array.isArray(manifest.screens) ? manifest.screens : []).map(s => {
+    const bound = boundScreensById.get(s.id);
+    if (!bound) return s;
+    return {
+      ...s,
+      ...(!s.impl && bound.impl ? { impl: bound.impl } : {}),
+      ...(!s.readySelector && bound.readySelector ? { readySelector: bound.readySelector } : {}),
+    };
+  });
   let targetScreens = manifestScreens.filter(s => !screenFilter || screenFilter.has(s.id));
   if (!allScreensMode && !screenFilter && Array.isArray(manifest.sourceFrames) && manifest.sourceFrames.length > 0) {
     const mapped = new Set(manifest.sourceFrames.map(m => m.screenId));
@@ -1398,7 +1437,33 @@ async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDev
       const width = vpKind === 'phone' ? 375 : 1280;
       const height = vpKind === 'phone' ? 812 : 800;
       const screenThemes = forcedThemes ?? (Array.isArray(screen.themes) && screen.themes.length > 0 ? screen.themes : ['light']);
-      const implPath = typeof screen.impl === 'string' && screen.impl.trim() ? screen.impl.trim() : '/';
+      const implPath = typeof screen.impl === 'string' && screen.impl.trim() ? screen.impl.trim() : '';
+      if (!implPath) {
+        for (const theme of screenThemes) {
+          const slot = `${vpKind}-${theme}`;
+          screenReports.push({
+            screenId: screen.id,
+            screenName: screen.name,
+            slot,
+            liveUrl: '',
+            implPath: '',
+            frameCode: screen.id,
+            frameTitle: screen.name,
+            status: 'failed',
+            overallScore: 0,
+            scores: { structure: 0, copy: 0, palette: 0, borders: 0, visual: 0 },
+            unexplainedDrifts: [{
+              id: 'impl-route-unbound',
+              dimension: 'layout',
+              severity: 'error',
+              summary: `画面 ${screen.id} 未绑定实现地址（impl 为空），请先在 design.json 声明或执行 cdscli design bind 后重跑`,
+              expected: '已绑定的实现路由 path',
+              actual: '未绑定（空）',
+            }],
+          });
+        }
+        continue;
+      }
       const liveTargetUrl = implPath.startsWith('http://') || implPath.startsWith('https://')
         ? implPath
         : `${liveOrigin}${implPath.startsWith('/') ? implPath : `/${implPath}`}`;
@@ -1459,6 +1524,10 @@ async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDev
         await livePage.goto(liveTargetUrl, { waitUntil: 'networkidle', timeout: 25_000 }).catch(async () => {
           await livePage.goto(liveTargetUrl, { waitUntil: 'load', timeout: 20_000 });
         });
+        const readySelector = screen.readySelector ?? screen.entryReadySelector;
+        if (readySelector) {
+          await livePage.waitForSelector(readySelector, { timeout: screen.entryTimeoutMs ?? 10_000 }).catch(() => {});
+        }
         await livePage.evaluate(t => {
           document.documentElement.setAttribute('data-theme', t);
           if (t === 'dark') document.documentElement.classList.add('dark');
@@ -1499,22 +1568,42 @@ async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDev
           writeFileSync(pngPath, livePng);
           writeFileSync(checksPath, JSON.stringify(visualChecks, null, 2), 'utf8');
           try {
-            callCdsCli([
-              'design', 'visual', String(uploadDesignId),
-              '--run', String(uploadRunId),
-              '--commit', String(uploadCommit),
-              '--screen', String(screen.id),
-              '--slot', slot,
-              '--implementation', pngPath,
-              '--path', implPath,
-              '--file', checksPath,
-            ]);
+            callCdsCli(
+              [
+                'design', 'visual', String(uploadDesignId),
+                '--run', String(uploadRunId),
+                '--commit', String(uploadCommit),
+                '--screen', String(screen.id),
+                '--slot', slot,
+                '--implementation', pngPath,
+                '--path', implPath,
+                '--file', checksPath,
+              ],
+              { throwOnError: true },
+            );
             uploaded = true;
             uploadedVisuals.succeeded += 1;
-            uploadedVisuals.details.push({ slotKey, ok: true });
+            uploadedVisuals.details.push({ slotKey, ok: true, method: 'design.visual' });
           } catch (uploadErr) {
-            uploadedVisuals.failed += 1;
-            uploadedVisuals.details.push({ slotKey, ok: false, error: uploadErr instanceof Error ? uploadErr.message : String(uploadErr) });
+            const msg = uploadErr instanceof Error ? uploadErr.message : String(uploadErr);
+            // 若稿件启用了程序取证门禁（program_evidence / 程序取证），回退触发服务端 cdscli design capture
+            if (/程序取证|program_evidence|design capture/i.test(msg)) {
+              try {
+                callCdsCli(
+                  ['design', 'capture', String(uploadDesignId), '--run', String(uploadRunId), '--screen', String(screen.id), '--slot', slot],
+                  { throwOnError: true },
+                );
+                uploaded = true;
+                uploadedVisuals.succeeded += 1;
+                uploadedVisuals.details.push({ slotKey, ok: true, method: 'design.capture' });
+              } catch (capErr) {
+                uploadedVisuals.failed += 1;
+                uploadedVisuals.details.push({ slotKey, ok: false, error: capErr instanceof Error ? capErr.message : String(capErr) });
+              }
+            } else {
+              uploadedVisuals.failed += 1;
+              uploadedVisuals.details.push({ slotKey, ok: false, error: msg });
+            }
           }
         }
 

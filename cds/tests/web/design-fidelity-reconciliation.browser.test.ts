@@ -985,12 +985,18 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
 
       const okReport = JSON.parse(await fs.readFile(path.join(dir, 'checks', 'real-page-fidelity.json'), 'utf8'));
       const checks = okReport.screenReports[0].visualChecks;
-      // 核对自动产出的全部 V-01..V-10 均通过 design-visual.ts 的 concreteVisualEvidence 严检
+      // 核对自动产出的全部 V-01..V-10 仅含服务端 parseVisualChecks 允许的 { status, evidence } 键，
+      // 通过 concreteVisualEvidence 严检，且未单独执行的 V-02/V-07(浅)/V-08/V-09/V-10 诚实标为 missing
       for (const [vid] of designVisualStandard) {
         const entry = checks[vid as DesignVisualCheckId];
         expect(entry).toBeTruthy();
+        expect(Object.keys(entry).sort()).toEqual(['evidence', 'status']);
         expect(concreteVisualEvidence(vid as DesignVisualCheckId, entry.evidence)).toBe(true);
       }
+      expect(checks['V-01'].status).toBe('passed');
+      expect(checks['V-04'].status).toBe('passed');
+      expect(checks['V-07'].status).toBe('missing');
+      expect(checks['V-09'].status).toBe('missing');
 
       // 2. 存在横向溢出 + 原生黑三角 <details> 的手机真页面必须被自动阻断并报精确问题 ID
       let brokenFailed = false;
