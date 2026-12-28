@@ -222,6 +222,12 @@ public sealed class McpWebHostingPermissionTests
         var file = new FormFile(ms, 0, ms.Length, "file", "index.html");
         var reuploadResp = await controller.ReuploadFile("s", file, null, null);
         reuploadResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+
+        var updateMetaResp = await controller.UpdatePage("s", new() { Title = "hacked" });
+        updateMetaResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+
+        var commentsResp = await controller.SetPageCommentsEnabled("s", new() { Enabled = false }, CancellationToken.None);
+        commentsResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
         sites.VerifyAll();
     }
 

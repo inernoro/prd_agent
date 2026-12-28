@@ -1,5 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Security.Claims;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using PrdAgent.Api.Authentication;
+using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Api.Mcp;
 using Shouldly;
 using Xunit;
@@ -241,12 +251,25 @@ public class McpDestructiveActionsTests
     [InlineData("POST", "/api/open/document-store/publisher/stores/s1/tutorial-link-graph/publish")]
     [InlineData("POST", "/api/open/document-store/publisher/stores/s1/tutorial-link-graph/rollback")]
     [InlineData("PATCH", "/api/open/web-pages/pages/s1/visibility")]
+    [InlineData("GET", "/api/open/marketplace/skills/upload-info")]
+    [InlineData("GET", "/api/open/marketplace/skills/upload-info/?slug=demo")]
+    [InlineData("POST", "/api/open/marketplace/skills/upload")]
+    [InlineData("POST", "/api/open/marketplace/skills/upload/")]
+    [InlineData("POST", "/api/defect-agent/shares")]
+    [InlineData("POST", "/api/defect-agent/shares/batch")]
+    [InlineData("POST", "/api/document-store/share-links/l1/short-link")]
     public void 防破坏保护开启时_连开放层删除撤销与公开覆盖一并拦截(string method, string path)
         => McpDestructiveActions.IsBlockedUnderNoDelete(method, path).ShouldBeTrue();
 
     [Theory]
     [InlineData("GET", "/api/defect-agent/defects/trash")]
+    [InlineData("GET", "/api/defect-agent/shares")]
+    [InlineData("GET", "/api/defect-agent/shares/sh1/reports")]
+    [InlineData("POST", "/api/defect-agent/share/view/tok/comments")]
+    [InlineData("POST", "/api/defect-agent/share/view/tok/report")]
     [InlineData("GET", "/api/open/web-pages/shares")]
+    [InlineData("GET", "/api/open/marketplace/skills")]
+    [InlineData("POST", "/api/open/marketplace/skills/s1/favorite")]
     [InlineData("POST", "/api/open/speech/runs")]
     [InlineData("POST", "/api/open/web-pages/pages")]
     [InlineData("POST", "/api/open/web-pages/pages/s1/share")]
@@ -254,6 +277,71 @@ public class McpDestructiveActionsTests
     [InlineData("POST", "/api/open/visual/images")]
     public void 防破坏保护开启时_正常读写与生成不误拦(string method, string path)
         => McpDestructiveActions.IsBlockedUnderNoDelete(method, path).ShouldBeFalse();
+
+    [Fact]
+    public async Task 防破坏保护开启时_海鲜市场开放控制器直接拒绝签票上传与删除()
+    {
+        var claims = new List<Claim>
+        {
+            new("boundUserId", "u1"),
+            new("agentApiKeyId", "k1"),
+            new("scope", McpCapabilityCatalog.ScopeMarketplaceWrite),
+            new(ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1"),
+        };
+        var httpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(claims, "ApiKey")),
+        };
+        httpContext.Request.Headers.Authorization = "Bearer sk-ak-test";
+        var controller = new MarketplaceSkillsOpenApiController(null!, null!, null!, null!, null!, null!)
+        {
+            ControllerContext = new ControllerContext { HttpContext = httpContext },
+        };
+
+        var provider = new EphemeralDataProtectionProvider();
+        var uploadInfoResp = controller.UploadInfo(provider);
+        uploadInfoResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+
+        using var ms = new MemoryStream(Encoding.UTF8.GetBytes("PK\x03\x04"));
+        var zip = new FormFile(ms, 0, ms.Length, "file", "skill.zip");
+        var uploadResp = await controller.Upload(zip, "demo", "desc", null, null, "my-skill", "1.0.0", "auto", CancellationToken.None);
+        uploadResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+
+        var deleteResp = await controller.Delete("skill-1", CancellationToken.None);
+        deleteResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+    }
+
+    [Fact]
+    public async Task 防破坏保护开启时_教程链接图发布与回滚控制器直接拒绝()
+    {
+        var claims = new List<Claim>
+        {
+            new("boundUserId", "u1"),
+            new("agentApiKeyId", "k1"),
+            new("scope", McpCapabilityCatalog.ScopeDocStoreWrite),
+            new(ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1"),
+        };
+        var httpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(claims, "ApiKey")),
+        };
+        var controller = new DocumentStorePublisherTutorialLinkGraphController(null!, null!)
+        {
+            ControllerContext = new ControllerContext { HttpContext = httpContext },
+        };
+
+        var pubResp = await controller.Publish("s1", new TutorialLinkGraphPublishRequest
+        {
+            Publisher = "demo", ExpectedDraftSha256 = new string('a', 64),
+        }, CancellationToken.None);
+        pubResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+
+        var rbResp = await controller.Rollback("s1", new TutorialLinkGraphRollbackRequest
+        {
+            Publisher = "demo", VersionId = "v1", ExpectedPublishedSha256 = new string('b', 64),
+        }, CancellationToken.None);
+        rbResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+    }
 
     [Theory]
     [InlineData("POST", "/api/open/tasks")]
@@ -372,5 +460,29 @@ public class McpDestructiveActionsTests
             McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Controllers/Api/WebPagesOpenApiController.cs"));
         var createBody = McpSourceGuard.Slice(shareCreate, "public async Task<IActionResult> CreateShare", "BuildSiteManagementUrl");
         createBody.ShouldContain("BlockDestructiveClaim");
+
+        var docOpenApi = McpSourceGuard.StripComments(
+            McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Controllers/Api/DocumentStoreOpenApiController.cs"));
+        var docWritable = McpSourceGuard.Slice(docOpenApi, "LoadWritableStoreAsync(", "GetActorAsync(");
+        docWritable.ShouldContain("BlockDestructiveClaim");
+        docWritable.ShouldContain("IsExternallyAccessibleAsync(");
+
+        var docPub = McpSourceGuard.StripComments(
+            McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Controllers/Api/DocumentStorePublisherController.cs"));
+        var putBody = McpSourceGuard.Slice(docPub, "public async Task<IActionResult> PutNode(", "public async Task<IActionResult> DeleteCreatedNode(");
+        putBody.ShouldContain("BlockDestructiveClaim");
+        putBody.ShouldContain("IsExternallyAccessibleAsync(");
+        var setPrimaryBody = McpSourceGuard.Slice(docPub, "public async Task<IActionResult> SetPrimary(", "private async Task<IActionResult> CreateNodeAsync(");
+        setPrimaryBody.ShouldContain("BlockDestructiveClaim");
+        setPrimaryBody.ShouldContain("IsExternallyAccessibleAsync(");
+
+        var docAssets = McpSourceGuard.StripComments(
+            McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Controllers/Api/DocumentStorePublisherAssetsController.cs"));
+        var imgInfoBody = McpSourceGuard.Slice(docAssets, "public async Task<IActionResult> ImageUploadInfo(", "public async Task<IActionResult> UploadImage(");
+        imgInfoBody.ShouldContain("BlockDestructiveClaim");
+        imgInfoBody.ShouldContain("IsExternallyAccessibleAsync(");
+        var imgUpBody = McpSourceGuard.Slice(docAssets, "public async Task<IActionResult> UploadImage(", "DetectImageMime(");
+        imgUpBody.ShouldContain("BlockDestructiveClaim");
+        imgUpBody.ShouldContain("IsExternallyAccessibleAsync(");
     }
 }

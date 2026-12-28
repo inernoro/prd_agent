@@ -217,6 +217,13 @@ public partial class WebPagesOpenApiController
         if (error != null) return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, error));
         var target = await _sites.GetByIdAsync(siteId, GetBoundUserId(), CancellationToken.None);
         if (target == null || !await _sites.CanEditSiteAsync(target, GetBoundUserId(), CancellationToken.None)) return MissingSite();
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+            && await IsSiteExternallyAccessibleAsync(target, CancellationToken.None))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
+                ErrorCodes.PERMISSION_DENIED,
+                "当前客户端已开启防破坏保护（禁删除），已拦截修改公开或对外分享站点资料的操作。如需放行，请在智能体接入台调整该客户端权限。"));
+        }
         var site = await _sites.UpdateAsync(siteId, GetBoundUserId(), request.Title, request.Description,
             request.Tags, request.Folder, null, CancellationToken.None);
         return site == null ? MissingSite() : Ok(ApiResponse<object>.Ok(SiteDto(site)));
@@ -276,10 +283,17 @@ public partial class WebPagesOpenApiController
         if (request.Enabled is not bool enabled)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请指定 enabled=true 或 false"));
         var userId = GetBoundUserId();
-        if (enabled)
+        var blockDestructive = User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1");
+        if (enabled || blockDestructive)
         {
             var site = await _sites.GetByIdAsync(siteId, userId, ct);
             if (site == null || !await _sites.CanEditSiteAsync(site, userId, ct)) return MissingSite();
+            if (blockDestructive && await IsSiteExternallyAccessibleAsync(site, ct))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
+                    ErrorCodes.PERMISSION_DENIED,
+                    "当前客户端已开启防破坏保护（禁删除），已拦截修改公开或对外分享站点评论开关的操作。如需放行，请在智能体接入台调整该客户端权限。"));
+            }
         }
         var updated = await _sites.SetCommentsEnabledAsync(siteId, userId, enabled, ct);
         return updated == null ? MissingSite() : Ok(ApiResponse<object>.Ok(new { siteId, updated.CommentsEnabled }));

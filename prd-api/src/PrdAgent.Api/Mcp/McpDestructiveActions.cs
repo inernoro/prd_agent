@@ -110,8 +110,21 @@ public static class McpDestructiveActions
 
     private static readonly string[] NoDeleteLastSegments =
     {
-        "delete", "revoke", "rollback", "trash", "batch-delete", "bulk-delete", "delete-all", "purge", "visibility",
+        "delete", "revoke", "rollback", "trash", "batch-delete", "bulk-delete", "delete-all", "purge", "visibility", "short-link",
     };
+
+    /// <summary>
+    /// 一上传即公开且默认覆盖已有公开条目的上传/发票路径（如海鲜市场技能 ZIP 发布）：
+    /// 开启防破坏保护（BlockDestructive）时，连同 GET upload-info 签票与 POST upload 一并拦截。
+    /// </summary>
+    private static bool IsAlwaysPublicUploadPath(string normalized)
+        => normalized.Equals("/api/open/marketplace/skills/upload-info", StringComparison.OrdinalIgnoreCase)
+           || normalized.Equals("/api/open/marketplace/skills/upload", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>创建对外分享链接（不含 owner-only 模式的端点，如缺陷分享创建）。</summary>
+    private static bool IsExternalShareCreationPath(string normalized)
+        => normalized.Equals("/api/defect-agent/shares", StringComparison.OrdinalIgnoreCase)
+           || normalized.Equals("/api/defect-agent/shares/batch", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>纯只读 HTTP 方法。</summary>
     public static bool IsReadOnlyMethod(string? httpMethod)
@@ -195,20 +208,32 @@ public static class McpDestructiveActions
 
     /// <summary>
     /// 密钥开启防破坏保护（BlockDestructive=true）时的严格拦截判据。
-    /// 与通用规则的区别：连开放层（/api/open/）内的 DELETE、撤销分享、公开可见性修改、发布与回滚一并拦下，
-    /// 只放行读取和非破坏性写入（创建、编辑、生图、配音等）。
+    /// 与通用规则的区别：连开放层（/api/open/）内的 DELETE、撤销分享、公开可见性修改、发布、回滚、
+    /// 海鲜市场公开上传/签票（GET upload-info / POST upload）以及对外缺陷分享创建一并拦下，
+    /// 只放行读取和非破坏性私有写入（创建私有站点/知识库、生图、配音等）。
     /// </summary>
     public static bool IsBlockedUnderNoDelete(string? httpMethod, string? path)
     {
         if (IsDestructiveMethod(httpMethod)) return true;
+
+        string? normalized = null;
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            normalized = path;
+            var cut = normalized.IndexOfAny(new[] { '?', '#' });
+            if (cut >= 0) normalized = normalized[..cut];
+            normalized = normalized.TrimEnd('/');
+        }
+
+        if (!string.IsNullOrEmpty(normalized) && IsAlwaysPublicUploadPath(normalized))
+            return true;
+
         if (IsReadOnlyMethod(httpMethod)) return false;
         if (IsDestructiveRequest(httpMethod, path)) return true;
-        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (string.IsNullOrEmpty(normalized)) return false;
 
-        var normalized = path;
-        var cut = normalized.IndexOfAny(new[] { '?', '#' });
-        if (cut >= 0) normalized = normalized[..cut];
-        normalized = normalized.TrimEnd('/');
+        if (IsExternalShareCreationPath(normalized)) return true;
+
         var slash = normalized.LastIndexOf('/');
         var last = slash >= 0 ? normalized[(slash + 1)..] : normalized;
 
