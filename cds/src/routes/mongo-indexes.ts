@@ -1,7 +1,7 @@
 // 待建索引（替代人手动用 mongosh 跑 scripts/mongodb-indexes.js）
 //
 //   GET  /api/branches/:id/index-plan            → 比对清单与库里实际索引，列出待建项（只读）
-//   POST /api/branches/:id/index-plan/apply      → 人点确定：body { ids: string[] }，后台逐条建
+//   POST /api/branches/:id/index-plan/apply      → 人点确定：body { ids: string[], revision: string }，后台逐条建
 //   GET  /api/index-apply-jobs/:jobId            → 执行进度
 //   GET  /api/branches/:id/index-apply-audits    → 这条分支的执行审计
 //   GET  /api/projects/:projectId/index-plan-summaries → 发布页提醒用：各分支最近一次比对摘要
@@ -56,7 +56,7 @@ export function createMongoIndexRouter(deps: MongoIndexRouterDeps): Router {
     if (!branch) return;
     const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((x: unknown) => typeof x === 'string') : [];
     try {
-      const job = await startIndexApply(svc, branch.id, ids, actorOf(req));
+      const job = await startIndexApply(svc, branch.id, ids, actorOf(req), req.body?.revision);
       res.status(202).json(job);
     } catch (err) {
       if (err instanceof IndexApplyRejected) { res.status(err.status).json({ error: err.message }); return; }

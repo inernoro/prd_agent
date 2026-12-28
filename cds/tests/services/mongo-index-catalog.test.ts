@@ -132,12 +132,13 @@ describe('点确定后的执行流程（桩 docker exec）', () => {
   });
 
   it('重新检查后只建勾选且仍缺、未被拦的项，并写审计', async () => {
-    const { startIndexApply, getIndexApplyJob } = await import('../../src/services/mongo-index-catalog.js');
+    const { startIndexApply, getIndexApplyJob, planBranchIndexes } = await import('../../src/services/mongo-index-catalog.js');
     const tmp = fs.mkdtempSync(path.join(repoRoot, 'cds', '.tmp-idx-'));
     try {
       fs.mkdirSync(path.join(tmp, 'scripts'));
       fs.writeFileSync(path.join(tmp, 'scripts/mongodb-indexes.js'), 'db.a.createIndex({X:1},{name:"ix1"})');
       let created = 0;
+      let infraContainer = 'mongo-c';
       let planCalls = 0;
       const audits: unknown[] = [];
       const exec = async (argv: string[]) => {
@@ -148,9 +149,10 @@ describe('点确定后的执行流程（桩 docker exec）', () => {
           const missing = created === 0;
           const items = [
             { id: 'a.ix1', collection: 'a', name: 'ix1', keys: { X: 1 }, options: { name: 'ix1' }, unique: false, status: missing ? 'missing' : 'present', collectionExists: true, docCount: 3 },
+            { id: 'a.ix2', collection: 'a', name: 'ix2', keys: { Z: -1 }, options: { name: 'ix2' }, unique: false, status: 'missing', collectionExists: true, docCount: 3 },
             { id: 'a.ux', collection: 'a', name: 'ux', keys: { Y: 1 }, options: { name: 'ux', unique: true }, unique: true, status: 'missing', collectionExists: true, docCount: 3, duplicateCheck: 'duplicates', duplicateGroups: [{ values: ['Y=1'], count: 2 }] },
           ];
-          return { code: 0, stdout: `CDSIDX_PLAN ${JSON.stringify({ dbName: 'prdagent', serverVersion: '7.0', catalogError: null, otherSteps: [], declared: 2, items })}`, stderr: '', truncated: false };
+          return { code: 0, stdout: `CDSIDX_PLAN ${JSON.stringify({ dbName: 'prdagent', serverVersion: '7.0', catalogError: null, otherSteps: [], declared: 3, items })}`, stderr: '', truncated: false };
         }
         return { code: 0, stdout: '', stderr: '', truncated: false };
       };
@@ -161,17 +163,32 @@ describe('点确定后的执行流程（桩 docker exec）', () => {
         recordIndexApplyAudit: async (j: unknown) => { audits.push(j); },
       };
       const resolveConnection = async () => ({
-        connection: { profileId: 'api', infraContainer: 'mongo-c', port: 27017, dbName: 'prdagent', user: '', password: '', authSource: 'admin', credentialSource: 'none' as const },
+        connection: { profileId: 'api', infraContainer, port: 27017, dbName: 'prdagent', user: '', password: '', authSource: 'admin', credentialSource: 'none' as const },
       });
-      const job = await startIndexApply({ stateService: state as never, repoRoot: tmp, exec: exec as never, resolveConnection }, 'b1', ['a.ix1', 'a.ux'], 'alice');
+      const deps = { stateService: state as never, repoRoot: tmp, exec: exec as never, resolveConnection };
+      const plan = await planBranchIndexes(deps, 'b1');
+      expect(plan).not.toHaveProperty('connection');
+      expect(plan.totals.ready).toBe(2);
+      await expect(startIndexApply(deps, 'b1', [], 'alice', plan.revision)).rejects.toThrow('没有勾选');
+      await expect(startIndexApply(deps, 'b1', ['a.ix1'], 'alice', '')).rejects.toThrow('刷新');
+      infraContainer = 'other-container';
+      await expect(startIndexApply(deps, 'b1', ['a.ix1'], 'alice', plan.revision)).rejects.toThrow('已变更');
+      infraContainer = 'mongo-c';
+      fs.appendFileSync(path.join(tmp, 'scripts/mongodb-indexes.js'), '\n// changed');
+      await expect(startIndexApply(deps, 'b1', ['a.ix1'], 'alice', plan.revision)).rejects.toThrow('已变更');
+      expect(created).toBe(0);
+      expect(audits).toHaveLength(0);
+      const current = await planBranchIndexes(deps, 'b1');
+      const job = await startIndexApply(deps, 'b1', ['a.ix1', 'a.ux', 'a.ix1'], 'alice', current.revision);
+      expect(job.items.map(i => i.id)).toEqual(['a.ix1', 'a.ux']);
       expect(job.items.find((i) => i.id === 'a.ux')).toMatchObject({ status: 'skipped' });
       for (let i = 0; i < 50 && getIndexApplyJob(job.id)?.status === 'running'; i++) await new Promise((r) => setTimeout(r, 10));
       const done = getIndexApplyJob(job.id)!;
       expect(done.status).toBe('done');
       expect(done.items.find((i) => i.id === 'a.ix1')!.status).toBe('done');
-      expect(done.remainingAfter).toBe(1);
+      expect(done.remainingAfter).toBe(2);
       expect(created).toBe(1);
-      expect(planCalls).toBe(2);
+      expect(planCalls).toBe(6);
       expect(audits.length).toBe(2);
       expect((audits[1] as { actor: string }).actor).toBe('alice');
     } finally {
