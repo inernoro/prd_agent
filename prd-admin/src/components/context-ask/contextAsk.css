@@ -68,6 +68,13 @@
 @container ask (height < 380px) {
   .context-skill-results { max-height:var(--skill-row); }
 }
+/* 键盘把对话压到不足一屏时，候选借用工具栏的位置，保留一条完整结果和原来的输入落点。 */
+@container ask (height < 325px) {
+  .context-ask-input:has(.context-skills) > .context-ask-tools { visibility:hidden; }
+  .context-skills { bottom:calc(100% - 44px); padding-block:4px; max-height:none; }
+  .context-skills .context-ask-tools { margin-bottom:2px; }
+  .context-skill-results { margin:3px 0 0; }
+}
 
 /* 两个阅读器共用纸面层级。纸面比输入框暗一档，保留宿主文档和网页的底色。 */
 .reader-ask-paper {

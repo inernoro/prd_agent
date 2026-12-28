@@ -2866,10 +2866,10 @@ export function DocBrowser({
   // 直接用阅读器当前选中的条目。与目录右键共用正文判定，分享阅读器不传 onReprocess。
   const askAction = !editMode && onReprocess && selectedEntryData && canReprocess(selectedEntryData) ? (
     isMobile ? (
-      <button type="button" aria-label="问问 AI" aria-haspopup="dialog" title="向当前文档提问"
+      <button type="button" aria-label="提问" aria-haspopup="dialog" title="向当前文档提问"
         className="reader-ask inline-grid h-11 min-w-11 shrink-0 place-items-center"
         onClick={() => onReprocess(selectedEntryData.id)}>
-        <span><MessageCircleQuestion size={16} aria-hidden />AI</span>
+        <span>提问</span>
       </button>
     ) : <Button variant="primary" size="xs" className="shrink-0 whitespace-nowrap gap-1.5 min-h-[34px] max-md:h-11 max-md:w-11 max-md:px-0"
       title="问问 AI，可引用技能向当前文档提问" aria-haspopup="dialog"

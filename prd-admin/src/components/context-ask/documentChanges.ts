@@ -46,19 +46,8 @@ export async function documentChanges(
     fragments.push({ offset, text });
   }
 
-  if (initial && initial.offset >= prefix && raw.slice(initial.offset, initial.offset + initial.text.length) === initial.text) {
-    // 用阅读器捕获的精确位置，不能用 indexOf 猜测重复句子。
-    const first = fragments.findIndex(f => f.offset + f.text.length > initial.offset);
-    if (first >= 0 && (fragments[first].offset > initial.offset ||
-      fragments[first].offset + fragments[first].text.length < initial.offset + initial.text.length)) {
-      const end = initial.offset + initial.text.length;
-      let count = 0;
-      while (fragments[first + count]?.offset < end) count++;
-      fragments.splice(first, count, initial);
-    }
-  }
   return {
-    fragments, initial, pickOnPage: documentPicker(entryId, body, prefix),
+    fragments, initial, documentText: raw, pickOnPage: documentPicker(entryId, body, prefix),
     locate: paragraph => {
       // 从原文搜索进入时没有浏览器选区。只认当前文档中完整、唯一、仍然可见的原句。
       const paper = Array.from(document.querySelectorAll<HTMLElement>('[data-document-entry]'))

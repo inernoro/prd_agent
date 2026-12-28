@@ -41,3 +41,16 @@ it('网页同文出现次数变动、错误下标与过期偏移都不猜落点'
   expect(resolveTextHit(parts, { text: '37', occurrence: { index: 3, total: 3 } })).toBeUndefined();
   expect(resolveTextHit(parts, { text: '37' })).toBeUndefined();
 });
+
+it('选区跨越软换行时按原文验证换行和偏移，重选不会改变原来的分段', () => {
+  const body = '# 示例\r\n第一行\r\n  第二行\r\n下一段';
+  const fragments = ['# 示例', '第一行', '第二行', '下一段'].map(text => ({ text, offset: body.indexOf(text) }));
+  const hit = { text: '一行\r\n  第二', offset: body.indexOf('一行') };
+  const range = resolveTextHit(fragments, hit, body);
+  expect(range).toMatchObject({ index: 1, start: 1, end: 9, lastIndex: 2,
+    merged: { text: '第一行\r\n  第二行', offset: fragments[1].offset } });
+  expect(range?.merged?.text.slice(range.start, range.end)).toBe(hit.text);
+  expect(resolveTextHit(fragments, hit, body.replace('第二行', '已修改'))).toBeUndefined();
+  expect(resolveTextHit(fragments, hit)).toBeUndefined();
+  expect(resolveTextHit(fragments, { text: '第二行', offset: body.indexOf('第二行') }, body)).toMatchObject({ index: 2, start: 0, end: 3 });
+});

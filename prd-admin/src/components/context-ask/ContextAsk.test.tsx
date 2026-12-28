@@ -7,9 +7,11 @@ import { ContextAsk, agentSkillOptions } from './ContextAsk';
 import { MicroReplace } from './MicroReplace';
 import { publishTextChange } from './SiteMicroReplace';
 import { streamDirectChat } from '@/services/real/aiToolbox';
+import { streamSelectionRewrite } from '@/services/real/documentStore';
 import { listMarketplaceSkillsReal } from '@/services/real/marketplaceSkills';
 
 vi.mock('@/services/real/aiToolbox', () => ({ streamDirectChat: vi.fn(), listToolboxItems: vi.fn() }));
+vi.mock('@/services/real/documentStore', () => ({ streamSelectionRewrite: vi.fn(), listReprocessAgents: vi.fn(), listSelectionRewriteActions: vi.fn() }));
 const web = vi.hoisted(() => ({
   prepareSiteTextChange: vi.fn(), getRevisionPrivateSources: vi.fn(),
   publishHostedSiteRevision: vi.fn(), rejectHostedSiteRevision: vi.fn(),
@@ -111,19 +113,22 @@ it.each(['55', '55个名额'])('原句内核对模型返回的 %s，确认后只
 
 it('替换提示自动收起后仍可从改写记录撤回，冲突保留重试入口和原提问草稿', async () => {
   const { root, el, input, type, button, dispose } = editor();
+  const onShowSource = vi.fn();
   const item = { offset: 0, text: '37' };
   const undo = vi.fn().mockRejectedValueOnce(new Error('保存超时')).mockResolvedValueOnce('v3');
   const apply = vi.fn().mockResolvedValue({ version: 'v2', undo });
   vi.useFakeTimers();
   try {
     await act(async () => root.render(<ContextAsk title="示例" draft="怎么去？" onDraft={vi.fn()}
-      edit={{ sourceKey: 'one', startOpen: true, canGenerate: false,
+      edit={{ onShowSource, sourceKey: 'one', startOpen: true, canGenerate: false,
         load: async () => ({ fragments: [item], initial: item, apply }) }}
       messages={[]} placeholder="提问" isBusy={false} onPick={vi.fn()}
       openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()}
       phaseMessage="" elapsedSeconds={0} />));
     type('55');
+    expect(onShowSource).not.toHaveBeenCalled();
     await act(async () => button('替换原文').click());
+    expect(onShowSource).toHaveBeenCalledTimes(1);
     const trigger = button('一键撤回');
     expect(trigger.closest('.rewrite-corner')).toBeTruthy();
     act(() => vi.advanceTimersByTime(9000));
@@ -133,7 +138,9 @@ it('替换提示自动收起后仍可从改写记录撤回，冲突保留重试�
     expect(el.querySelector('.rewrite-log')?.textContent).toContain('37 → 55');
     await act(async () => button('撤回上次').click());
     expect(el.querySelector('[role=alert]')).toBeTruthy();
+    expect(onShowSource).toHaveBeenCalledTimes(1);
     await act(async () => button('撤回上次').click());
+    expect(onShowSource).toHaveBeenCalledTimes(2);
     expect(undo.mock.calls).toEqual([['v2'], ['v2']]);
     expect(button('一键撤回')).toBeUndefined();
     expect(input().value).toBe('怎么去？');
@@ -524,5 +531,28 @@ it.each(['monthly-report', 'goal-pipeline-board'])('选择 %s 后明确发送才
     type('分析 项目风险'); enter();
     expect(run).toHaveBeenLastCalledWith(selected, '分析 项目风险');
     expect(run).toHaveBeenCalledTimes(2);
+  } finally { dispose(); }
+});
+
+it.each([['## ', '## 新标题'], ['1. ', '2. 新标题']])('知识库作者没有百宝箱权限也可改写，保留已有前缀 %s', async (prefix, result) => {
+  const { root, type, button, enter, dispose } = editor();
+  const fragment = { text: prefix + '原标题', offset: 20 };
+  const apply = vi.fn().mockResolvedValue({ version: 'v2', undo: vi.fn() });
+  const load = vi.fn(async () => ({
+    fragments: [fragment], apply, initial: { text: '原标题', offset: 20 + prefix.length },
+  }));
+  const before = vi.mocked(streamDirectChat).mock.calls.length;
+  try {
+    await act(async () => root.render(<MicroReplace sourceKey="one" documentRewriteId="one" canGenerate
+      startOpen load={load} />));
+    type('更新标题'); enter();
+    const req = vi.mocked(streamSelectionRewrite).mock.calls.at(-1)!;
+    expect(req[0]).toBe('one');
+    expect(req[1]).toMatchObject({ selectedText: '原标题', startOffset: 20 + prefix.length, actionKey: 'custom', instruction: '更新标题' });
+    expect(vi.mocked(streamDirectChat).mock.calls.length).toBe(before);
+    await act(async () => { req[1].onText(result); req[1].onDone?.(); });
+    expect(apply).not.toHaveBeenCalled();
+    await act(async () => button('替换原文').click());
+    expect(apply).toHaveBeenCalledWith(fragment, prefix.length, fragment.text.length, '新标题');
   } finally { dispose(); }
 });

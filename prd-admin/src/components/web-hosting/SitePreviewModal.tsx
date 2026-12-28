@@ -118,7 +118,7 @@ export default function SitePreviewModal({
   const textEdit = useSiteTextEdit(review, canToggleComments && !site.wrappedAssetType, () => {
     setAskEverOpened(true);
     setRightPanel(current => current === 'comments' ? 'none' : current);
-  });
+  }, isMobile ? () => setRightPanel(panel => panel === 'ask' ? 'none' : panel) : undefined);
   const [commentsEnabled, setCommentsEnabled] = useState(site.commentsEnabled !== false);
   const [togglingComments, setTogglingComments] = useState(false);
 

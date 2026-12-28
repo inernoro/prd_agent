@@ -65,6 +65,8 @@ export type ReprocessChatDrawerProps = {
   drafts?: Map<string, ReadingDraft>;
   saveSelection?: SaveTextChange;
   initialSelection?: TextSelection;
+  sourceVisible?: boolean;
+  onShowSource?: () => void;
   entryId?: string;
   entryTitle?: string;
   storeId: string;
@@ -679,7 +681,7 @@ function buildShortVideoQuickActions(result: ShortVideoResultLike): ChatQuickAct
 // 走对应交互（视觉创作=文生图、文学/周报=聊天流、缺陷=结构化），不再喂通用 chat。
 
 export function ReprocessChatDrawer({
-  saveSelection, initialSelection, docked = false, drafts, canWrite = true,
+  saveSelection, initialSelection, sourceVisible, onShowSource, docked = false, drafts, canWrite = true,
   entryId,
   entryTitle = '短视频素材解析',
   storeId,
@@ -2020,9 +2022,10 @@ export function ReprocessChatDrawer({
     }
   }, [active, general]);
 
+  const hidden = editingText || !!initialSelection || !!sourceVisible;
   // 停靠时左侧正文独立接收快捷键，不让问答抢走正文的 Esc。
   useEffect(() => {
-    if (editingText || initialSelection) return;
+    if (hidden) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
       if (docked && !pickerOpen && !showCreateAgent && e.target instanceof Element
@@ -2032,7 +2035,7 @@ export function ReprocessChatDrawer({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dispatchLayer, docked, pickerOpen, showCreateAgent, editingText, initialSelection]);
+  }, [dispatchLayer, docked, pickerOpen, showCreateAgent, hidden]);
 
   const threadMessages = useMemo(() => messages.map(m => ({
     ...m, error: m.phase === 'error' ? '回答未完成' : undefined,
@@ -2060,7 +2063,7 @@ export function ReprocessChatDrawer({
   const modal = (
     <motion.div
       className={docked ? 'reader-ask-docked reader-ask-width' : 'surface-backdrop fixed inset-0 z-[1200] flex justify-end'}
-      style={editingText || initialSelection ? { display: 'none' } : undefined}
+      style={hidden ? { display: 'none' } : undefined}
       data-drawer="reprocess-chat"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -2402,7 +2405,7 @@ export function ReprocessChatDrawer({
             </div>
           )}
             </>}
-            visible={!editingText && !initialSelection}
+            visible={!hidden}
             draft={input}
             cursor={cursor}
             onDraft={setInput}
@@ -2413,8 +2416,10 @@ export function ReprocessChatDrawer({
             disableSend={loadingAgents || loadingDoc}
             sendLabel={isShortVideoMode ? '解析' : activeCapability?.actionLabel ?? '发送'}
             edit={canEditText && saveSelection && entryId ? {
-              onEditingChange: setEditingText, onDismiss: initialSelection ? onClose : undefined, reveal: initialSelection?.reveal,
-              sourceKey: entryId, startOpen: !!initialSelection, openRequest: initialSelection, canGenerate: canUseToolbox,
+              onEditingChange: setEditingText, onShowSource, onDismiss: initialSelection || sourceVisible ? onClose : undefined,
+              reveal: initialSelection?.reveal,
+              sourceKey: entryId, startOpen: !!initialSelection, openRequest: initialSelection, canGenerate: true,
+              documentRewriteId: canUseToolbox ? undefined : entryId,
               load: useSelection => documentChanges(entryId, useSelection ? initialSelection : undefined, saveSelection, raw => {
                 if (entryIdRef.current !== entryId) return;
                 setDocContent(raw.slice(0, MAX_DOC_CHARS));

@@ -11,15 +11,31 @@ export type TextHit = {
 };
 export type PagePicker = (picked: (hit: TextHit | null) => void, invalid: (message: string) => void) => () => void;
 
-export function resolveTextHit(fragments: Fragment[], hit: TextHit) {
+export type ResolvedHit = {
+  index: number; start: number; end: number; locate?: EditTarget;
+  merged?: Fragment; lastIndex?: number;
+};
+
+export function resolveTextHit(fragments: Fragment[], hit: TextHit, documentText?: string): ResolvedHit | undefined {
   const { text, offset, occurrence, locate } = hit;
   if (!text.trim()) return;
-  const matches: { index: number; start: number; end: number; locate?: EditTarget }[] = [];
+  if (offset != null && documentText != null && !documentText.startsWith(text, offset)) return;
+  const matches: ResolvedHit[] = [];
   for (const [index, part] of fragments.entries()) {
     if (offset != null) {
       const start = offset - part.offset;
-      if (start >= 0 && part.text.startsWith(text, start)) return { index, start, end: start + text.length, locate };
-      continue;
+      if (start < 0) return;
+      if (start >= part.text.length) continue;
+      const end = start + text.length;
+      if (part.text.startsWith(text, start)) return { index, start, end, locate };
+      // 划词和点段共用这条路径。只有文档有可信的完整快照，不能靠拼接行猜测换行和空白。
+      if (documentText == null || end <= part.text.length) return;
+      let lastIndex = index;
+      while (fragments[lastIndex + 1]?.offset < offset + text.length) lastIndex++;
+      const last = fragments[lastIndex];
+      if (last.offset + last.text.length < offset + text.length) return;
+      const merged = { offset: part.offset, text: documentText.slice(part.offset, last.offset + last.text.length) };
+      return { index, start, end, locate, merged, lastIndex };
     }
     let start = part.text.indexOf(text);
     while (start >= 0) {

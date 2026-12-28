@@ -30,7 +30,7 @@ export async function publishTextChange(siteId: string, body: Parameters<typeof 
 }
 
 /** 更多菜单和问答里的入口复用同一份编辑状态。手机点选时才让出正文。 */
-export function useSiteTextEdit(review: HostedReview, enabled: boolean, mountEditor: () => void) {
+export function useSiteTextEdit(review: HostedReview, enabled: boolean, mountEditor: () => void, onShowSource?: () => void) {
   const [request, setRequest] = useState<{ siteId: string; hit?: TextHit }>();
   const [editing, setEditing] = useState(false);
   const wasEditing = useRef(false);
@@ -48,7 +48,7 @@ export function useSiteTextEdit(review: HostedReview, enabled: boolean, mountEdi
     openRequest: request?.siteId === siteId ? request : undefined,
     initialHit: request?.siteId === siteId ? request.hit : undefined,
     startOpen: request?.siteId === siteId && !!request.hit,
-    onEditingChange: setEditing, reveal: bridge.revealText,
+    onEditingChange: setEditing, onShowSource, reveal: bridge.revealText,
     pickOnPage: bridge.ready ? picked => bridge.selectForEdit((anchor, locate, occurrence) => {
       picked(anchor ? { text: (anchor.text || anchor.elementText).trim(), locate, occurrence } : null);
     }) : undefined,

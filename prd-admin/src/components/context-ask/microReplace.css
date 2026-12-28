@@ -89,17 +89,21 @@ body:has(.rewrite-surface) .reader-ask-room { padding-inline-end:0; }
 [data-rewrite-pick], [data-rewrite-pick] * { cursor:crosshair !important; }
 [data-rewrite-hover], .rewrite-highlight {
   background:color-mix(in srgb, var(--accent-primary) 15%, transparent);
-  outline:1.5px solid color-mix(in srgb, var(--accent-primary) 74%, transparent);
-  outline-offset:2px; border-radius:var(--radius-tag);
+  box-shadow:var(--edge-selected-soft); border-radius:var(--radius-tag);
 }
-.rewrite-highlight { position:fixed; z-index:1301; pointer-events:none; }
+.rewrite-reticle {
+  position:fixed; z-index:1301; width:20px; height:20px; pointer-events:none;
+  color:var(--text-primary); background:var(--dialog-surface); border-radius:50%; box-shadow:var(--edge-selected);
+}
+.rewrite-reticle svg { width:100%; height:100%; }
+.rewrite-highlight { position:fixed; z-index:1301; pointer-events:none; box-sizing:content-box; padding:3px; margin:-3px; }
 .rewrite-surface,.rewrite-corner {
   position:fixed; z-index:1302; color:var(--text-primary); font:inherit;
-  --rewrite-paper:color-mix(in srgb,var(--dialog-surface) 90%,var(--bg-tertiary));
+  --rewrite-paper:var(--dialog-surface);
 }
 .rewrite-surface,.rewrite-log,.rewrite-record,.rewrite-corner .micro-result {
   background:var(--rewrite-paper); border-radius:var(--radius-panel);
-  box-shadow:var(--paper-lift-2),0 0 0 1px var(--border-subtle);
+  box-shadow:var(--paper-lift-2),var(--edge-subtle);
 }
 .rewrite-surface {
   width:min(440px,calc(100vw - 24px)); max-height:var(--rewrite-height,78dvh);
@@ -112,7 +116,7 @@ body:has(.rewrite-surface) .reader-ask-room { padding-inline-end:0; }
 .rewrite-surface .micro-toolbar strong { font-size:13px; }
 .rewrite-presets { display:inline-flex; align-items:center; gap:3px; position:relative; min-height:32px; white-space:nowrap; }
 .rewrite-presets select { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
-.rewrite-presets:focus-within { outline:2px solid var(--border-focus); outline-offset:1px; border-radius:var(--radius-control); }
+.rewrite-presets:focus-within { box-shadow:var(--edge-focus); border-radius:var(--radius-control); }
 .rewrite-surface .micro-toolbar > svg { color:var(--accent-primary); }
 .rewrite-surface .micro-toolbar button { padding-inline:6px; }
 .rewrite-surface .micro-preview { min-height:45px; padding-bottom:2px; }

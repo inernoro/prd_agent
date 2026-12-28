@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Crosshair } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import type { EditTarget } from './editMotion';
 
@@ -8,6 +9,27 @@ export function RewriteSurface({ children, locate, picking, onCancel }: {
 }) {
   const card = useRef<HTMLDivElement>(null);
   const mark = useRef<HTMLDivElement>(null);
+  const reticle = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const pointer = reticle.current;
+    if (!picking || !pointer) return;
+    const hide = () => { pointer.hidden = true; };
+    const track = (event: PointerEvent) => {
+      const block = event.target instanceof Element && event.target.closest('[data-rewrite-hover]');
+      if (!block || event.pointerType === 'touch' || event.buttons) return hide();
+      pointer.hidden = false;
+      pointer.style.left = Math.min(event.clientX + 12, window.innerWidth - 22) + 'px';
+      pointer.style.top = Math.min(event.clientY + 12, window.innerHeight - 22) + 'px';
+    };
+    document.addEventListener('pointermove', track);
+    document.addEventListener('pointerleave', hide);
+    window.addEventListener('scroll', hide, true);
+    return () => {
+      document.removeEventListener('pointermove', track);
+      document.removeEventListener('pointerleave', hide);
+      window.removeEventListener('scroll', hide, true);
+    };
+  }, [picking]);
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
   useLayoutEffect(() => {
@@ -63,6 +85,7 @@ export function RewriteSurface({ children, locate, picking, onCancel }: {
     };
   }, [locate, picking]);
   return createPortal(<>
+    {picking && <div className="rewrite-reticle" ref={reticle} hidden aria-hidden="true"><Crosshair size={20} /></div>}
     <div className="rewrite-highlight" ref={mark} hidden aria-hidden="true" />
     <div ref={card} className="rewrite-surface" data-picking={picking || undefined}
       onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>

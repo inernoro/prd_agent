@@ -346,7 +346,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
   const textEdit = useSiteTextEdit(review, !!readsSingleSite && data?.sites[0]?.viewerCanEdit === true && !data.sites[0].wrappedAssetType,
     () => {
       setShowComments(false); setAskEverOpened(true);
-    });
+    }, isMobile ? () => setShowAsk(false) : undefined);
   useEffect(() => { if (showComments || review.historical) setShowAsk(false); }, [showComments, review.historical]);
   const pdfDownload = useHostedPdfDownload(review.historical || data?.sites.length !== 1 ? null : { ...data.sites[0], ...review.liveSite },
     token ? { token, password: password || undefined } : undefined, reviewFrameRef);
