@@ -31,6 +31,7 @@ mkdirSync(output, { recursive: true });
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'], executablePath: process.env.CDS_CHROMIUM_PATH || undefined });
 const results: { name: string; status: string; detail?: string; geometry?: Record<string, unknown> }[] = [];
 const externalRequests: string[] = [];
+const speedSamples: unknown[] = [];
 const pageErrors: string[] = [];
 const script = buildWidgetScript('fixture-branch', 'fixture/mobile', 'a'.repeat(40))
   .replace(/^\s*<script data-cds-widget>/, '').replace(/<\/script>\s*$/, '');
@@ -42,14 +43,25 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
   const context = sibling?.context() ?? await browser.newContext({ viewport: { width, height: 664 } });
   const page = await context.newPage();
   page.on('pageerror', error => { pageErrors.push(error.message); });
-  await page.route('**/*', route => {
+  await page.route('**/*', route => { externalRequests.push(route.request().url()); return route.abort(); });
+  // V13 在页面隐藏或打开 8 秒后上报。只在夹具内接收这个精确的同源端点，绝不转发到网络。
+  await page.route(new URL('/_cds/speed', fixtureLoginUrl).href, route => {
     const request = route.request();
-    // 徽标脚本每次打开页面报一次耗时，只许报到预览自己的域名，且只带约定的五个字段。
-    if (request.method() === 'POST' && request.url() === 'https://preview.example.test/_cds/speed') {
-      assert.deepEqual(Object.keys(JSON.parse(request.postData() ?? '{}')).sort(), ['kb', 'ms', 'path', 'reqs', 'ttfb'], '耗时上报不得带其他内容');
-      return route.fulfill({ status: 204 });
+    const body = request.postDataBuffer();
+    if (request.method() !== 'POST' || !body || body.length > 2048) return route.fallback();
+    try {
+      const sample = JSON.parse(body.toString());
+      assert.deepEqual(Object.keys(sample).sort(), ['kb', 'ms', 'path', 'reqs', 'ttfb']);
+      assert.equal(sample.path, firstLogin ? '/login' : '/');
+      for (const field of ['kb', 'ms', 'reqs', 'ttfb']) {
+        assert(Number.isSafeInteger(sample[field]) && sample[field] >= 0);
+      }
+      assert(sample.reqs >= 1);
+      speedSamples.push(sample);
+    } catch {
+      return route.fallback();
     }
-    externalRequests.push(request.url()); return route.abort();
+    return route.fulfill({ status: 204 });
   });
   const pageHtml = '<html><head><meta charset="utf-8"><title>deterministic-fixture</title></head><body style="margin:0;min-height:1200px;background:#faf9f6"><h1 style="margin:16px;font:20px sans-serif">业务主任务</h1>';
   if (firstLogin) {
@@ -751,7 +763,7 @@ try {
   });
 } finally {
   await browser.close();
-  writeFileSync(path.join(output, 'report.json'), JSON.stringify({ provenance: 'deterministic-fixture', scriptSha256, externalRequests, pageErrors, results }, null, 2));
+  writeFileSync(path.join(output, 'report.json'), JSON.stringify({ provenance: 'deterministic-fixture', scriptSha256, speedSamples, externalRequests, pageErrors, results }, null, 2));
 }
 console.log(JSON.stringify({ provenance: 'deterministic-fixture', output, scriptSha256, externalRequests: externalRequests.length, pageErrors, results }, null, 2));
 assert.deepEqual(externalRequests, [], '禁止任何外部业务请求');

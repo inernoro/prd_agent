@@ -79,7 +79,12 @@ if (command === 'sync') {
   if (manifest.sourceAnchor || manifest.sourceBoard || (Array.isArray(manifest.sourceFrames) && manifest.sourceFrames.length > 0)) {
     const staleFidelity = path.join(dir, 'checks/fidelity.json');
     if (existsSync(staleFidelity)) rmSync(staleFidelity, { force: true });
-    if (run('fidelity.mjs', ['--dir', dir, ...(argv.includes('--workspace-credential') ? ['--workspace-credential'] : [])])) {
+    const fidelityCheckout = opt('checkout') ?? process.env.CDS_WEB_CHECKOUT;
+    if (run('fidelity.mjs', [
+      '--dir', dir,
+      ...(fidelityCheckout ? ['--checkout', fidelityCheckout] : []),
+      ...(argv.includes('--workspace-credential') ? ['--workspace-credential'] : []),
+    ])) {
       process.exit(1);
     }
   }

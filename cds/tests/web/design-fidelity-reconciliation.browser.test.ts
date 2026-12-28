@@ -1,4 +1,6 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+const execFileAsync = promisify(execFile);
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +27,8 @@ import {
 import { projectKeyAllowsRequest } from '../../src/server.js';
 import { designContentDigest, inspectDesignPublication } from '../../src/shared/design-publication-rules.mjs';
 import { normalizedDesignPath } from '../../src/routes/design-workspace.js';
+import { concreteVisualEvidence, designVisualStandard, type DesignVisualCheckId } from '../../src/shared/design-visual.js';
+import http from 'node:http';
 
 const tmpDirs: string[] = [];
 afterEach(async () => {
@@ -829,7 +833,11 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
     const driftedHtml = dualThemeLight
       .replace('<a href="#/12">防中断检查</a>', '')
       .replace('<a href="#/14">提醒与控制台</a>', '')
-      .replace('<h1>概览</h1>', '<h1>概览</h1><button type="button">未样式化原生按钮</button>')
+      .replace('<h1>概览</h1>', `<h1>概览</h1>
+        <button type="button">未样式化原生按钮</button>
+        <button type="button" style="color-scheme:dark" disabled>深色原生按钮</button>
+        <button type="button" style="background:ButtonFace;border:0;border-radius:8px">已定制的灰色按钮</button>
+        <button type="button" hidden>隐藏按钮</button>`)
       .replace('<div class="bar"></div>'.repeat(24), '<div class="bar" style="width:55px"></div>'.repeat(12));
     await fs.writeFile(path.join(driftedDir, 'design.json'), JSON.stringify(manifest), 'utf8');
     await fs.writeFile(path.join(driftedDir, 'dist', 'index.html'), driftedHtml, 'utf8');
@@ -849,6 +857,8 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
     const driftIds = driftedReceipt.unexplainedDrifts.map((d: { id: string }) => d.id);
     expect(driftIds).toContain('nav-items-missing');
     expect(driftIds).toContain('layout-unstyled-controls');
+    expect(driftedReceipt.unexplainedDrifts.find((d: { id: string }) => d.id === 'layout-unstyled-controls').actual)
+      .toBe('2 个原生灰底按钮');
     expect(driftIds).toContain('layout-chart-density-drift');
 
     // (c) 显式标记的黑色主按钮（无根强调色变量）改为浅灰时，不得退回默认橙色掩盖漂移
@@ -894,5 +904,119 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
     expect(monoFailed).toBe(true);
     const monoReceipt = JSON.parse(await fs.readFile(path.join(monoDir, 'checks', 'fidelity.json'), 'utf8'));
     expect(monoReceipt.unexplainedDrifts.some((d: { id: string; expected: string; actual: string }) => d.id === 'palette-accent-drift' && d.expected === '#111111' && d.actual === '#bbbbbb')).toBe(true);
+  }, 30_000);
+
+  it('真实线上预览页保真（--live-url）与 0.27.38 实测反馈修复：BOM 兼容、summary CTA、exemptLabels 精细豁免、溢出/黑三角探针与 V-01..V-10 实测证据', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cds-live-url-fidelity-'));
+    tmpDirs.push(dir);
+    await fs.mkdir(path.join(dir, 'dist'), { recursive: true });
+    await fs.mkdir(path.join(dir, 'tools'), { recursive: true });
+
+    const protoHtml = `<!doctype html>
+<html lang="zh-CN" data-theme="light"><head><meta charset="utf-8" /><style>
+  body { margin: 0; background: #f8fafc; color: #111827; font-family: sans-serif; display: flex; min-height: 100vh; }
+  aside.sb { width: 200px; min-height: 100vh; display: flex; flex-direction: column; padding: 12px; gap: 6px; }
+  main { flex: 1; padding: 20px; }
+  .a3-btn.is-primary { background: #7c3aed; color: #fff; border: 0; padding: 8px 14px; text-decoration: none; display: inline-block; }
+  details summary { list-style: none; cursor: pointer; }
+</style></head><body>
+  <aside class="sb"><a href="#/">概览</a><a href="#/logs">请求记录</a><a href="#/gov">防中断检查</a></aside>
+  <main>
+    <header><details><summary>组织 MAP Internal</summary></details><button type="button">蒋云峰</button><button type="button">关键操作</button><button type="button">排查失败</button></header>
+    <h1>概览</h1>
+    <a class="a3-btn is-primary" href="#/logs">排查失败请求</a>
+    <details><summary>高级选项</summary><p>内容</p></details>
+  </main>
+</body></html>`;
+
+    const manifest = {
+      project: 'prd-agent',
+      title: '真实预览页保真测试',
+      prototype: 'dist/index.html',
+      screens: [
+        { id: 'overview', name: '概览', route: '#/', impl: '/overview', viewport: 'desktop', themes: ['light'] },
+        { id: 'overview-phone', name: '概览手机', route: '#/', impl: '/phone-broken', viewport: 'phone', themes: ['light'] },
+      ],
+    };
+    await fs.writeFile(path.join(dir, 'design.json'), JSON.stringify(manifest), 'utf8');
+    await fs.writeFile(path.join(dir, 'dist', 'index.html'), protoHtml, 'utf8');
+
+    // 带 Windows UTF-8 BOM 的偏离声明，仅精细豁免「蒋云峰」脱敏，不得打包放过其他真实缺失按钮
+    const bomDev = '\uFEFF' + JSON.stringify({
+      deviations: [
+        {
+          screenId: 'overview',
+          dimension: 'copy',
+          exemptLabels: ['蒋云峰'],
+          what: '将演示账号姓名蒋云峰脱敏为演示管理员',
+          why: '对外展示需去除个人真实姓名',
+        },
+      ],
+    });
+    await fs.writeFile(path.join(dir, 'tools', 'fidelity-deviations.json'), bomDev, 'utf8');
+
+    // 启动真实本地 HTTP 预览服务：/overview 干净匹配（脱敏蒋云峰为演示管理员），/phone-broken 故意带横向溢出 + 原生黑三角 details
+    const liveOkHtml = protoHtml.replace('蒋云峰', '演示管理员');
+    const liveBrokenPhoneHtml = protoHtml
+      .replace('details summary { list-style: none; cursor: pointer; }', '')
+      .replace('<h1>概览</h1>', '<h1>概览</h1><div style="width:900px;height:20px;background:#ccc">超宽溢出块</div>');
+
+    const liveServer = http.createServer((req, res) => {
+      const p = (req.url ?? '/').split('?')[0];
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(p === '/phone-broken' ? liveBrokenPhoneHtml : liveOkHtml);
+    });
+    await new Promise<void>(ok => liveServer.listen(0, '127.0.0.1', ok));
+    const port = (liveServer.address() as { port: number }).port;
+
+    try {
+      const repoRoot = path.resolve(process.cwd(), '..');
+      const fidelityScript = path.join(repoRoot, '.claude', 'skills', 'cds', 'scripts', 'design', 'fidelity.mjs');
+
+      // 1. 干净真页面（overview）应 0 误报通过（识别 summary + 精细豁免 蒋云峰 + UTF-8 BOM 兼容）
+      const { stdout: okOut } = await execFileAsync(
+        process.execPath,
+        [fidelityScript, '--dir', dir, '--live-url', `http://127.0.0.1:${port}`, '--screens', 'overview', '--checkout', repoRoot],
+        { encoding: 'utf8' },
+      );
+      const okSummary = JSON.parse(okOut.trim().split('\n').pop()!);
+      expect(okSummary.fidelity).toBe('passed');
+      expect(okSummary.overallScore).toBeGreaterThanOrEqual(90);
+
+      const okReport = JSON.parse(await fs.readFile(path.join(dir, 'checks', 'real-page-fidelity.json'), 'utf8'));
+      const checks = okReport.screenReports[0].visualChecks;
+      // 核对自动产出的全部 V-01..V-10 仅含服务端 parseVisualChecks 允许的 { status, evidence } 键，
+      // 通过 concreteVisualEvidence 严检，且未单独执行的 V-02/V-07(浅)/V-08/V-09/V-10 诚实标为 missing
+      for (const [vid] of designVisualStandard) {
+        const entry = checks[vid as DesignVisualCheckId];
+        expect(entry).toBeTruthy();
+        expect(Object.keys(entry).sort()).toEqual(['evidence', 'status']);
+        expect(concreteVisualEvidence(vid as DesignVisualCheckId, entry.evidence)).toBe(true);
+      }
+      expect(checks['V-01'].status).toBe('passed');
+      expect(checks['V-04'].status).toBe('passed');
+      expect(checks['V-07'].status).toBe('missing');
+      expect(checks['V-09'].status).toBe('missing');
+
+      // 2. 存在横向溢出 + 原生黑三角 <details> 的手机真页面必须被自动阻断并报精确问题 ID
+      let brokenFailed = false;
+      try {
+        await execFileAsync(
+          process.execPath,
+          [fidelityScript, '--dir', dir, '--live-url', `http://127.0.0.1:${port}`, '--screens', 'overview-phone', '--checkout', repoRoot],
+          { encoding: 'utf8' },
+        );
+      } catch (err: unknown) {
+        brokenFailed = (err as { code?: number })?.code === 1;
+      }
+      expect(brokenFailed).toBe(true);
+      const brokenReport = JSON.parse(await fs.readFile(path.join(dir, 'checks', 'real-page-fidelity.json'), 'utf8'));
+      const driftIds = brokenReport.screenReports[0].unexplainedDrifts.map((d: { id: string }) => d.id);
+      expect(driftIds).toContain('layout-horizontal-overflow');
+      expect(driftIds).toContain('layout-native-details-marker');
+      expect(brokenReport.screenReports[0].visualChecks['V-04'].status).toBe('failed');
+    } finally {
+      liveServer.close();
+    }
   }, 30_000);
 });
