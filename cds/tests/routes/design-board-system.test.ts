@@ -32,11 +32,18 @@ import { designPngDimensions } from '../../src/services/design-package.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import {
+  BOARD_FINE_PINCH_SENSITIVITY,
+  BOARD_PINCH_MAX_STEP,
+  MAX_PRESENT_ZOOM,
+  MIN_PRESENT_ZOOM,
   alignNotesToFrames,
   applyJsonCanvasDocument,
   arrangeBoardFrames,
   cleanBoardSheetTitle,
+  computeBoardPinchZoomStep,
   computeFrameMaxHeaderScale,
+  computeNextPresentZoom,
+  computeNextPresentZoomByRatio,
   defaultBoardSheetTitle,
   attachBoardDesignReferences,
   buildBoardFrameRuntimeBridge,
@@ -5017,7 +5024,18 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     );
     expect(pinchRes.action).toBe('zoom');
     expect(pinchRes.source).toBe('pinch');
-    expect(pinchRes.zoomSensitivity).toBeCloseTo(0.0095, 4);
+    expect(pinchRes.zoomSensitivity).toBeCloseTo(BOARD_FINE_PINCH_SENSITIVITY, 4);
+
+    // Fine Mac trackpad pinch step & Present mode multiplier bounds [0.5, 3]
+    expect(computeBoardPinchZoomStep(-4, 0)).toBeCloseTo(4 * BOARD_FINE_PINCH_SENSITIVITY, 4);
+    expect(computeBoardPinchZoomStep(-200, 0)).toBe(BOARD_PINCH_MAX_STEP);
+    expect(computeBoardPinchZoomStep(200, 0)).toBe(-BOARD_PINCH_MAX_STEP);
+    expect(computeNextPresentZoom(1, -10, 0)).toBeGreaterThan(1.1);
+    expect(computeNextPresentZoom(MAX_PRESENT_ZOOM, -100, 0)).toBe(MAX_PRESENT_ZOOM);
+    expect(computeNextPresentZoom(MIN_PRESENT_ZOOM, 100, 0)).toBe(MIN_PRESENT_ZOOM);
+    expect(computeNextPresentZoomByRatio(1, 1.4)).toBeCloseTo(1.4, 4);
+    expect(computeNextPresentZoomByRatio(2.5, 2)).toBe(MAX_PRESENT_ZOOM);
+    expect(computeNextPresentZoomByRatio(0.6, 0.5)).toBe(MIN_PRESENT_ZOOM);
 
     const cmdScrollRes = classifyBoardWheelEvent(
       { deltaX: 0, deltaY: -22, deltaMode: 0, metaKey: true, timeStamp: 1045, isMac: true },
@@ -5078,6 +5096,8 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(sheetsDialogHtml).toContain('data-testid="board-input-mode-btn"');
     const bridgeMarkup = buildBoardFrameRuntimeBridge('__cdsBoardBridge', 'f-1');
     expect(bridgeMarkup).toContain('safari-pinch');
+    expect(bridgeMarkup).toContain('lastClientX');
+    expect(bridgeMarkup).toContain('safariPinchActive');
     expect(bridgeMarkup).toContain('overscroll-behavior:none');
     const portableMarkup = toPortableDcHtml(finalDraft);
     expect(portableMarkup).toContain('gesturechange');
