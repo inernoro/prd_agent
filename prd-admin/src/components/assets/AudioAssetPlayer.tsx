@@ -27,6 +27,7 @@ export function AudioAssetPlayer({ url, title, variant = 'native', actions, onMe
   const objectUrl = useRef<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   const autoPlayRef = useRef(false);
+  const inFlightRef = useRef<Promise<LoadedAudio | null> | null>(null);
   const generation = useRef(0);
   const privateApi = url.startsWith('/api/');
   const studio = variant === 'studio';
@@ -34,6 +35,7 @@ export function AudioAssetPlayer({ url, title, variant = 'native', actions, onMe
   useEffect(() => {
     generation.current += 1;
     autoPlayRef.current = false;
+    inFlightRef.current = null;
     setSource(null);
     setLoadingPlay(false);
     setDownloading(false);
@@ -43,6 +45,7 @@ export function AudioAssetPlayer({ url, title, variant = 'native', actions, onMe
     setDuration(0);
     return () => {
       generation.current += 1;
+      inFlightRef.current = null;
       if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
       objectUrl.current = null;
     };
@@ -50,24 +53,31 @@ export function AudioAssetPlayer({ url, title, variant = 'native', actions, onMe
 
   const loaded = source?.original === url && source.session === session ? source : null;
 
-  const ensureLoaded = async (): Promise<LoadedAudio | null> => {
-    if (loaded) return loaded;
+  const ensureLoaded = (): Promise<LoadedAudio | null> => {
+    if (loaded) return Promise.resolve(loaded);
+    if (inFlightRef.current) return inFlightRef.current;
     const current = generation.current;
     setError(null);
-    try {
-      const file = await apiDownload(url, title);
-      if (generation.current !== current) return null;
-      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
-      const blobUrl = URL.createObjectURL(file.blob);
-      objectUrl.current = blobUrl;
-      const next: LoadedAudio = { url: blobUrl, original: url, session, fileName: file.fileName, sizeBytes: file.blob.size };
-      setSource(next);
-      return next;
-    } catch (cause) {
-      if (generation.current === current)
-        setError(cause instanceof Error ? cause.message : '音频加载失败，请重试。');
-      return null;
-    }
+    const task = (async (): Promise<LoadedAudio | null> => {
+      try {
+        const file = await apiDownload(url, title);
+        if (generation.current !== current) return null;
+        if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+        const blobUrl = URL.createObjectURL(file.blob);
+        objectUrl.current = blobUrl;
+        const next: LoadedAudio = { url: blobUrl, original: url, session, fileName: file.fileName, sizeBytes: file.blob.size };
+        setSource(next);
+        return next;
+      } catch (cause) {
+        if (generation.current === current)
+          setError(cause instanceof Error ? cause.message : '音频加载失败，请重试。');
+        return null;
+      } finally {
+        if (generation.current === current) inFlightRef.current = null;
+      }
+    })();
+    inFlightRef.current = task;
+    return task;
   };
 
   const loadAndPlay = async () => {

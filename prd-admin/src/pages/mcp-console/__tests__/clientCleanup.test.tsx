@@ -4,7 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import McpConsolePage from '../McpConsolePage';
-import { getMcpConsoleOverview } from '@/services';
+import { RevokeClientDialog } from '../RevokeClientDialog';
+import { deleteAgentApiKey, getMcpConsoleOverview, revokeAgentApiKey } from '@/services';
 import { deleteMcpClients, disableMcpClients } from '@/services/real/mcpConsole';
 import type { McpClientDto } from '@/services/contracts/mcpConsole';
 
@@ -86,7 +87,22 @@ it('展示防破坏徽标与待接入 48 小时自动清理倒计时，并支持
   expect(document.body.textContent).toContain('从列表永久移除');
 
   await act(async () => findButton('确认删除 2 个条目')!.click());
-  expect(deleteMcpClients).toHaveBeenCalledWith({ unusedOnly: true });
+  expect(deleteMcpClients).toHaveBeenCalledWith({ keyIds: ['u1', 'u2'], unusedOnly: true });
+});
+
+it('受控打开 RevokeClientDialog 且 defaultMode=disable 时重置为停用模式，不误走永久删除', async () => {
+  const onOpenChange = vi.fn();
+  const onRevoked = vi.fn();
+  await act(async () => root.render(
+    <RevokeClientDialog client={null} open={false} defaultMode="delete" onOpenChange={onOpenChange} onRevoked={onRevoked} />,
+  ));
+  await act(async () => root.render(
+    <RevokeClientDialog client={baseClient} open defaultMode="disable" onOpenChange={onOpenChange} onRevoked={onRevoked} />,
+  ));
+  expect(document.body.textContent).toContain('确认停用凭证');
+  await act(async () => findButton('确认停用凭证')!.click());
+  expect(revokeAgentApiKey).toHaveBeenCalledWith({ id: baseClient.keyId });
+  expect(deleteAgentApiKey).not.toHaveBeenCalled();
 });
 
 it('支持勾选多个客户端条目进行彻底删除或仅停用凭证', async () => {

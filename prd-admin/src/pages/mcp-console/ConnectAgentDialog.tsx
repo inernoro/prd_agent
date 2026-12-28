@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   Check,
@@ -103,13 +103,21 @@ export function ConnectAgentDialog({
     [availableCapabilities],
   );
 
+  const modulesInitializedRef = useRef(false);
+
   useEffect(() => {
-    if (selectedModules.length === 0 && availableCapabilities.length > 0) {
+    if (!open) {
+      modulesInitializedRef.current = false;
+      return;
+    }
+    if (!modulesInitializedRef.current && availableCapabilities.length > 0) {
+      modulesInitializedRef.current = true;
       setSelectedModules(availableCapabilities.map((cap) => cap.key));
     }
-  }, [availableCapabilities, selectedModules.length]);
+  }, [open, availableCapabilities]);
 
   const reset = useCallback(() => {
+    modulesInitializedRef.current = false;
     setClientName('我的办公智能体');
     setPreset('no-delete');
     setSelectedModules(availableCapabilities.map((cap) => cap.key));

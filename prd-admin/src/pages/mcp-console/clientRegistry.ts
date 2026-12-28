@@ -70,15 +70,17 @@ export function buildConnectionPrompt(
   return mapTaskPrompt(`接入 MAP 到 ${CLIENT_REGISTRY[client].label} 并自检。一次性配对码 ${pairingCode}${task}`, endpointUrl);
 }
 
-/** 统一零代码接入指令：将一次性配对码作为参数交给 SKILL.md，由智能体自动识别宿主一步完成配置与自检。 */
+/** 统一零代码接入指令：通过 SKILL.md?task=connect 下发统一接入指引，一次性配对码放在正文行而非 URL 查询串中，避免泄露到访问日志。 */
 export function buildUnifiedConnectionPrompt(
   endpointUrl: string,
   pairingCode: string,
   shareUrl?: string,
 ): string {
   if (!/^[A-Za-z0-9_-]{43}$/.test(pairingCode)) throw new Error('配对码无效，请使用手动配置');
-  const guideUrl = `${mapSkillUrl(endpointUrl, 'SKILL.md')}?code=${encodeURIComponent(pairingCode)}`;
-  return shareUrl ? `read ${guideUrl}\n${defectShareTask(shareUrl)}` : `read ${guideUrl}`;
+  const guideUrl = `${mapSkillUrl(endpointUrl, 'SKILL.md')}?task=connect`;
+  const lines = [`read ${guideUrl}`, `一次性配对码：${pairingCode}`];
+  if (shareUrl) lines.push(defectShareTask(shareUrl));
+  return lines.join('\n');
 }
 
 export type SpeechQuickTask = 'tts' | 'doc' | 'video';

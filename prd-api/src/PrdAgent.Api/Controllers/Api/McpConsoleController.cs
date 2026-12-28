@@ -277,10 +277,7 @@ public class McpConsoleController : ControllerBase
         {
             var allKeys = await _keyService.ListByOwnerAsync(userId, ct);
             var usedKeys = await KeysWithCallHistoryAsync(userId, allKeys, ct);
-            var unusedIds = allKeys
-                .Where(k => CleanupReason(k, now, usedKeys) == "unused")
-                .Select(k => k.Id)
-                .ToList();
+            var unusedIds = SelectUnusedDeletionIds(allKeys, now, usedKeys, request.KeyIds);
             if (unusedIds.Count == 0)
                 return Ok(ApiResponse<object>.Ok(new { deleted = 0, deletedIds = Array.Empty<string>(), skipped = 0 }));
 
@@ -359,6 +356,27 @@ public class McpConsoleController : ControllerBase
         var filters = Builders<AgentApiKey>.Filter;
         var same = filters.Eq(item => item.GracePeriodDays, key.GracePeriodDays);
         return key.GracePeriodDays == 7 ? same | filters.Exists(item => item.GracePeriodDays, false) : same;
+    }
+
+    internal static List<string> SelectUnusedDeletionIds(
+        IEnumerable<AgentApiKey> allKeys,
+        DateTime now,
+        IReadOnlySet<string> usedKeys,
+        IEnumerable<string>? confirmedKeyIds)
+    {
+        HashSet<string>? allowed = null;
+        if (confirmedKeyIds != null)
+        {
+            allowed = confirmedKeyIds
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Select(id => id.Trim())
+                .ToHashSet(StringComparer.Ordinal);
+            if (allowed.Count == 0) return new List<string>();
+        }
+        return allKeys
+            .Where(k => (allowed == null || allowed.Contains(k.Id)) && CleanupReason(k, now, usedKeys) == "unused")
+            .Select(k => k.Id)
+            .ToList();
     }
 
     internal static string? CleanupReason(AgentApiKey key, DateTime now, IReadOnlySet<string> usedKeys)

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Ban, Trash2 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { deleteMcpClients, disableMcpClients, revokeMcpClients } from '@/services/real/mcpConsole';
@@ -27,6 +27,10 @@ export function RevokeClientDialog({
 }) {
   const [mode, setMode] = useState<SingleActionMode>(defaultMode);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) setMode(defaultMode);
+  }, [open, defaultMode, client?.keyId]);
 
   const effectiveMode: SingleActionMode = client?.unusableReason === 'revoked' ? 'delete' : mode;
 
@@ -181,8 +185,7 @@ export function BatchDeleteClientsDialog({
     try {
       const ids = selectedClients.map(c => c.keyId);
       if (action === 'delete') {
-        const useUnusedEndpoint = mode === 'unused' && ids.length === clients.length;
-        const res = await deleteMcpClients(useUnusedEndpoint ? { unusedOnly: true } : { keyIds: ids });
+        const res = await deleteMcpClients(mode === 'unused' ? { keyIds: ids, unusedOnly: true } : { keyIds: ids });
         if (!res.success || !res.data) {
           setError(res.error?.message || '删除失败，请刷新客户端列表后重试。');
           return;

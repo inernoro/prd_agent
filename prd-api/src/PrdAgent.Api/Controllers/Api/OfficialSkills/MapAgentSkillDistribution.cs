@@ -14,16 +14,14 @@ public partial class OfficialSkillsController
 {
     private const string MapAgentKey = "map-agent";
     private const string MapAgentInstallerPath = "scripts/skill_manager.py";
-    private static readonly Regex PairingCodePattern = new("^[A-Za-z0-9_-]{43}$", RegexOptions.Compiled);
     private static readonly Regex SafeVoicePattern = new(@"^[\p{L}\p{N}_.\-\s]{1,48}$", RegexOptions.Compiled);
 
     // 接入短口令、安装包和 MCP 指引都读这一份技能正文，不在前端复写连接协议。
     // 不传参数时返回技能原文一字不差（保持与安装包和校验摘要完全一致）；
-    // 传入 ?code=<43位一次性配对码> 或 ?task=tts|doc|video 时，在文首注入本次参数化执行块。
+    // 传入 ?task=connect|tts|doc|video 时，在文首注入本次参数化执行块（敏感配对码严禁进入 URL 查询串）。
     [AllowAnonymous]
     [HttpGet("map-agent/SKILL.md")]
     public IActionResult MapAgentGuide(
-        [FromQuery] string? code = null,
         [FromQuery] string? task = null,
         [FromQuery] string? voice = null)
     {
@@ -32,44 +30,31 @@ public partial class OfficialSkillsController
         Response.Headers.CacheControl = "no-store";
         Response.Headers["Referrer-Policy"] = "no-referrer";
 
-        var trimmedCode = code?.Trim();
         var trimmedTask = task?.Trim().ToLowerInvariant();
-        if (string.IsNullOrEmpty(trimmedCode) && string.IsNullOrEmpty(trimmedTask))
+        if (string.IsNullOrEmpty(trimmedTask))
             return Content(guide.Content, "text/markdown; charset=utf-8");
 
         var baseUrl = Request.ResolveExternalBaseUrl().TrimEnd('/');
         var prefix = new StringBuilder();
 
-        if (!string.IsNullOrEmpty(trimmedCode))
+        if (trimmedTask == "connect")
         {
-            if (PairingCodePattern.IsMatch(trimmedCode))
-            {
-                prefix.AppendLine("## 本次一次性接入任务（已附配对参数）");
-                prefix.AppendLine();
-                prefix.AppendLine($"- **实例地址**：`{baseUrl}`");
-                prefix.AppendLine($"- **MCP 服务地址**：`{baseUrl}/api/mcp`（Streamable HTTP，服务名建议 `map`）");
-                prefix.AppendLine($"- **一次性配对兑换**：向 `{baseUrl}/api/mcp/pair` 发送一次禁止重定向的 `POST` 请求，`Content-Type: application/json`，请求体为 `{{\"code\":\"{trimmedCode}\"}}`（48 小时内有效，单次消费；超期未接入则客户端条目自动销毁）。");
-                prefix.AppendLine("- **自动识别当前宿主并一步写入私有配置（只配置当前宿主，不扫描其他客户端目录，不翻找历史会话）**：");
-                prefix.AppendLine("  - **Antigravity**：写入 `~/.gemini/config/mcp_config.json` 的 `mcpServers.map`（`serverUrl` + `headers.Authorization`）。");
-                prefix.AppendLine("  - **Cursor**：写入 `~/.cursor/mcp.json` 的 `mcpServers.map`（`url` + `headers.Authorization`）。");
-                prefix.AppendLine("  - **Codex**：写入 `~/.codex/config.toml` 的 `[mcp_servers.map]`（`url` + `http_headers` 或宿主机密变量）。");
-                prefix.AppendLine("  - **Claude Code**：写入本机私有范围 MCP 配置（`type: \"http\"`, `url`, `headers.Authorization`）。");
-                prefix.AppendLine("  - **WorkBuddy**：写入 `mcpServers.map`（`type: \"streamableHttp\"`, `url`, `headers.Authorization`）。");
-                prefix.AppendLine("- **安全要求**：在内存中提取 `data.apiKey` 并直接写入本机私有配置，禁止把配对码或密钥打印到对话、日志、项目文件或命令行历史。");
-                prefix.AppendLine("- **自检**：重载宿主连接后执行 `tools/list` 与一次只读工具调用（如 `map_market_list_tags` 或 `map_speech_capabilities`），向用户简洁汇报连接结果与可用工具数。");
-                prefix.AppendLine();
-                prefix.AppendLine("---");
-                prefix.AppendLine();
-            }
-            else
-            {
-                prefix.AppendLine("## 配对码格式无效");
-                prefix.AppendLine();
-                prefix.AppendLine("当前链接附带的 `code` 参数格式无效。请提醒用户返回 MAP「智能体接入台」重新点击「复制接入指令」。");
-                prefix.AppendLine();
-                prefix.AppendLine("---");
-                prefix.AppendLine();
-            }
+            prefix.AppendLine("## 本次一次性接入任务");
+            prefix.AppendLine();
+            prefix.AppendLine($"- **实例地址**：`{baseUrl}`");
+            prefix.AppendLine($"- **MCP 服务地址**：`{baseUrl}/api/mcp`（Streamable HTTP，服务名建议 `map`）");
+            prefix.AppendLine($"- **一次性配对兑换**：从用户本条消息中读取 43 位一次性配对码，仅向 `{baseUrl}/api/mcp/pair` 发送一次禁止重定向的 `POST` 请求，`Content-Type: application/json`，请求体为 `{{\"code\":\"<一次性配对码>\"}}`（48 小时内有效，单次消费；超期未接入则客户端条目自动销毁；禁止将配对码放进 URL 查询串）。");
+            prefix.AppendLine("- **自动识别当前宿主并一步写入私有配置（只配置当前宿主，不扫描其他客户端目录，不翻找历史会话）**：");
+            prefix.AppendLine("  - **Antigravity**：写入 `~/.gemini/config/mcp_config.json` 的 `mcpServers.map`（`serverUrl` + `headers.Authorization`）。");
+            prefix.AppendLine("  - **Cursor**：写入 `~/.cursor/mcp.json` 的 `mcpServers.map`（`url` + `headers.Authorization`）。");
+            prefix.AppendLine("  - **Codex**：写入 `~/.codex/config.toml` 的 `[mcp_servers.map]`（`url` + `http_headers` 或宿主机密变量）。");
+            prefix.AppendLine("  - **Claude Code**：写入本机私有范围 MCP 配置（`type: \"http\"`, `url`, `headers.Authorization`）。");
+            prefix.AppendLine("  - **WorkBuddy**：写入 `mcpServers.map`（`type: \"streamableHttp\"`, `url`, `headers.Authorization`）。");
+            prefix.AppendLine("- **安全要求**：在内存中提取 `data.apiKey` 并直接写入本机私有配置，禁止把配对码或密钥打印到对话、日志、URL、项目文件或命令行历史。");
+            prefix.AppendLine("- **自检**：重载宿主连接后执行 `tools/list` 与一次只读工具调用（如 `map_market_list_tags` 或 `map_speech_capabilities`），向用户简洁汇报连接结果与可用工具数。");
+            prefix.AppendLine();
+            prefix.AppendLine("---");
+            prefix.AppendLine();
         }
 
         if (trimmedTask is "tts" or "doc" or "video")

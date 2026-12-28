@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ConnectAgentDialog } from '../ConnectAgentDialog';
 import { createAgentApiKey } from '@/services';
 import { copyToClipboard } from '../clipboard';
+import { toast } from '@/lib/toast';
 import type { McpCapabilityDto } from '@/services/contracts/mcpConsole';
 
 vi.mock('@/components/ui/Dialog', () => ({ Dialog: ({ content }: { content: ReactNode }) => <div>{content}</div> }));
@@ -59,7 +60,8 @@ it('默认开启「禁删除」防破坏保护，一步复制参数化接入指�
     includePairingCode: true,
   }));
   const copied = vi.mocked(copyToClipboard).mock.calls[0][0];
-  expect(copied).toBe(`read https://map.example.test/api/official-skills/map-agent/SKILL.md?code=${'t'.repeat(43)}`);
+  expect(copied).toBe(`read https://map.example.test/api/official-skills/map-agent/SKILL.md?task=connect\n一次性配对码：${'t'.repeat(43)}`);
+  expect(copied).not.toContain('?code=');
   expect(copied).not.toContain('sk-private-test');
 
   // 未改动设置时重复点击不重复创建密钥
@@ -87,6 +89,15 @@ it('切换「自选模块」仅授予勾选模块，并默认叠加防破坏保�
     scopes: ['document-store:read', 'document-store:write'],
     blockDestructive: true,
   }));
+});
+
+it('自选模块取消勾选全部模块后保持空选并提示校验错误，不自动回填全选', async () => {
+  await act(async () => button('自选模块').click());
+  await act(async () => button('知识库').click());
+  await act(async () => button('语音配音').click());
+  await act(async () => button('复制接入指令').click());
+  expect(createAgentApiKey).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith('至少选择一个模块', expect.any(String));
 });
 
 it('切换「全部权限」关闭防破坏保护', async () => {

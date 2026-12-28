@@ -60,10 +60,11 @@ describe('统一 MAP 短口令', () => {
     expect(prompt).not.toMatch(/Bearer|配对码/);
   });
 
-  it('统一零代码接入指令将一次性配对码注入 SKILL.md 查询参数，不包含长期密钥', () => {
+  it('统一零代码接入指令通过 task=connect 参数读取指引，配对码单独放在正文行而非 URL 查询串', () => {
     const code = 'a'.repeat(43);
     const prompt = buildUnifiedConnectionPrompt(endpoint, code);
-    expect(prompt).toBe(`read https://map.example.test/prefix/api/official-skills/map-agent/SKILL.md?code=${code}`);
+    expect(prompt).toBe(`read https://map.example.test/prefix/api/official-skills/map-agent/SKILL.md?task=connect\n一次性配对码：${code}`);
+    expect(prompt).not.toContain('?code=');
     expect(prompt).not.toMatch(/Bearer|sk-ak-/);
     expect(() => buildUnifiedConnectionPrompt(endpoint, 'sk-ak-invalid')).toThrow();
   });
