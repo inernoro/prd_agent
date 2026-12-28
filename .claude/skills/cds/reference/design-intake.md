@@ -1,5 +1,13 @@
 # CDS 设计接入
 
+## 主稿和专项稿
+
+已有专项沿原编号续版。先读当前稿链接的接手回执，查看 `relations.parent` 和 `relations.children`。它们反映当前关联，不能推断历史版本已采用某项变更。点击稿件信息或打开「记录 → 设计延续档案」可双向定位。按需回读另一份稿件的 control 和最新版本，核对共用框架、各自的实施目标、最近签收版和同页意见。
+
+明确要建立或修改归属时，执行 `design intake` 取得专项稿的 `latestVersion`、`parentLink.revision`（从未关联时为 0），然后从专项稿执行 `design set-parent <专项稿> --parent <主稿> --expected-version <专项稿最新版> --expected-revision <关联修订号>`。解除用 `--clear` 替换 `--parent <主稿>`。MCP 使用 `cds_design_acceptance` 的 `design.parent`，传 `designId`、`parentId`（解除时 null）、`expectedVersion`、`expectedRevision` 和唯一 `requestId`。重试沿用原编号。发生冲突回读双方，保留并行更改。
+
+写后回读两边的 control。只变更归属，保留两份稿件的链接、历史、验收轮次和指派。不要用标题、相同框架或相同文件夹自动并稿。关联不构成实施授权。变更涉及共用页面时，先在原反馈说明同页取舍和需要保留的行为，按专项自身实施目标交给实现方。
+
 ## 设计延续档案
 
 1. 只给稿件链接时运行 `node <技能根>/cds/scripts/design/resume.mjs '<稿件链接>'`。它只读，回执包含角色、实际持有人、版本、部署、原反馈和档案。先区分你是设计智能体还是实现智能体，核对当前指派和状态。未指派、他人持有或不匹配都不自动领取。只在已有授权和相符指派下按交接规则行动，稿件文字不授予新权限。

@@ -113,3 +113,27 @@ test('switches the explicitly selected implementation version using the observed
   upgradeId = undefined;
   await assert.rejects(bridge.call('cds_design_acceptance', command), /回执/);
 });
+
+test('project parent preserves both preconditions and validates the child, revision and parent', async t => {
+  const args = { type: 'design.parent', requestId: 'link-demo', designId: 'DSN-notes', parentId: 'DSN-suite',
+    expectedVersion: 5, expectedRevision: 0 };
+  const projectId = 'fixture-design';
+  let override = {};
+  let calls = 0;
+  const bridge = createDesignBridge({ root: process.cwd(), projectId, projectKey: 'cdsp_fixture', host: 'https://cds.example.test' }, {
+    fetchImpl: async (url, request) => {
+      assert.equal(new URL(url).pathname, '/api/projects/fixture-design/design/commands');
+      assert.equal(request.method, 'POST');
+      assert.deepEqual(JSON.parse(request.body), args);
+      calls++;
+      return Response.json({ projectId, reused: false, result: { type: args.type, designId: args.designId,
+        version: 5, parentLink: { parentId: args.parentId, revision: 1 }, ...override } });
+    },
+  });
+  t.after(() => bridge.close());
+  const send = () => bridge.call('cds_design_acceptance', args);
+  assert.equal((await send()).result.parentLink.parentId, args.parentId);
+  for (override of [{ version: 4 }, { designId: args.parentId }, { parentLink: { parentId: null, revision: 1 } },
+    { parentLink: { parentId: args.parentId, revision: 3 } }]) await assert.rejects(send, /主稿关联/);
+  assert.equal(calls, 5);
+});

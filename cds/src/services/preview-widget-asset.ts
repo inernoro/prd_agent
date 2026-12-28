@@ -54,6 +54,20 @@ export function servePreviewWidgetAsset(req: IncomingMessage, res: ServerRespons
   return true;
 }
 
+/** 浏览器上报的页面打开耗时。只收同源、2 KB 以内的内容，永远不回显。 */
+export function servePageSpeed(req: IncomingMessage, res: ServerResponse, record: (raw: unknown) => void): boolean {
+  if ((req.url || '').split('?', 1)[0] !== '/_cds/speed') return false;
+  const site = req.headers['sec-fetch-site'];
+  if (req.method !== 'POST' || (site && site !== 'same-origin')) { res.writeHead(405, { 'Cache-Control': 'no-store' }).end(); return true; }
+  let body = '', dropped = false;
+  req.on('data', (chunk: Buffer | string) => { if (body.length + chunk.length > 2048) dropped = true; else body += chunk; });
+  req.on('end', () => {
+    if (!dropped) { try { record(JSON.parse(body)); } catch { /* 坏数据直接丢 */ } }
+    res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+  });
+  return true;
+}
+
 export function previewLoginDocument(req: IncomingMessage): boolean {
   return req.method === 'GET' && req.headers['save-data'] !== 'on' && /^\/login\/?(?:\?returnUrl=[^&#]*)?$/.test(req.url || '')
     && (!req.headers['sec-fetch-dest'] || req.headers['sec-fetch-dest'] === 'document');

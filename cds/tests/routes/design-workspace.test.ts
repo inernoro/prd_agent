@@ -235,6 +235,66 @@ describe('private CDS design workspace', () => {
     });
   }
 
+  describe('design.parent', () => {
+    async function create(name: string) {
+      const bytes = draft(name);
+      const response = await publish('create-' + name, bytes, { ...gitSource(bytes, 'design/' + name),
+        intent: 'create', designKey: 'fixture/' + name });
+      expect(response.status).toBe(201);
+      return (await response.json()).result.designId as string;
+    }
+    const link = (designId: string, parentId: string | null, expectedRevision = 0, expectedVersion = 1) =>
+      ({ designId, parentId, expectedVersion, expectedRevision });
+    const detail = async (id: string) => (await (await get('?designId=' + id)).json()).designs[0];
+
+    it('projects both directions from the child without inheriting baselines, updates or signoff', async () => {
+      const main = await create('suite');
+      const child = await create('notes');
+      const fields = link(child, main);
+      const first = await command('design.parent', fields, 'designer', 'link-notes');
+      expect(first.status).toBe(201);
+      expect((await first.json()).result).toMatchObject({ designId: child, parentLink: { parentId: main, revision: 1 } });
+      expect((await command('design.parent', fields, 'designer', 'link-notes')).status).toBe(200);
+      expect((await detail(child)).relations.parent).toMatchObject({ designId: main, latestVersion: 1, targetVersion: null });
+      expect((await detail(main)).relations.children).toHaveLength(1);
+      const archive = await (await get('?view=archive&version=1&designId=' + child, 'reading-member')).json();
+      expect(archive.relations.parent.designId).toBe(main);
+      const control = await (await get('?view=control&designId=' + main, 'reading-member')).json();
+      expect(control.continuation.relations.children[0].designId).toBe(child);
+      const intake = await (await get('/intake')).json();
+      expect(intake.designs.find((row: { designId: string }) => row.designId === child).parentLink)
+        .toEqual({ parentId: main, revision: 1 });
+      const bytes = draft('revised');
+      expect((await publish('revise-notes', bytes, { ...gitSource(bytes, 'design/notes', 'b'),
+        intent: 'revise', designId: child, expectedVersion: '1' })).status).toBe(201);
+      const row = await detail(main);
+      expect(row.versions).toHaveLength(1);
+      expect(row.relations.children).toEqual([expect.objectContaining({ designId: child, latestVersion: 2, title: 'revised' })]);
+      expect(row.relations.children[0].versions).toBeUndefined();
+      expect((await command('design.parent', link(child, null, 1))).status).toBe(409);
+      expect((await command('design.parent', link(child, null, 1, 2))).status).toBe(201);
+      expect((await detail(main)).relations).toBeUndefined();
+      expect((await detail(child)).parentLink).toEqual({ parentId: null, revision: 2 });
+      expect((await command('design.parent', link(child, main, 0, 2))).status).toBe(409);
+    });
+
+    it('rejects circular, missing, cross-project, stale and read-only edits', async () => {
+      const a = await create('one'), b = await create('two'), c = await create('three');
+      expect((await command('design.parent', link(a, a))).status).toBe(409);
+      expect((await command('design.parent', link(a, 'DSN-0000ABCD'))).status).toBe(404);
+      expect((await command('design.parent', link(a, b), 'reading-member')).status).toBe(403);
+      expect((await command('design.parent', link(a, b), 'author', 'wrong-project', otherProjectId)).status).toBe(404);
+      expect((await command('design.parent', link(a, b))).status).toBe(201);
+      expect((await command('design.parent', link(b, c))).status).toBe(201);
+      expect((await command('design.parent', link(c, a))).status).toBe(409);
+      expect((await command('design.parent', link(a, c))).status).toBe(409);
+      expect((await detail(b)).relations.parent.designId).toBe(c);
+      expect((await detail(b)).relations.children[0].designId).toBe(a);
+      const intake = await (await get('/intake')).json();
+      expect(intake.designs.find((d: { designId: string }) => d.designId === b).parentLink).toEqual({ parentId: c, revision: 1 });
+    });
+  });
+
   it('returns the design content while the individual shipping lookup is pending', async () => {
     const uploaded = await publish('content-with-slow-shipping', draft());
     const { designId, version } = (await uploaded.json()).result;

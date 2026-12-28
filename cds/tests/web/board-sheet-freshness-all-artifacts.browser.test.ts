@@ -561,6 +561,10 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       // 3. Open Rich Sheet Popover: verify newest-first ordering puts Agent-updated sheet-2 first, toggle order sort
       await page.getByTestId('board-sheet-switcher').click();
       await page.getByTestId('board-sheet-popover').waitFor();
+      const sheetMenu = page.getByTestId('board-sheet-popover');
+      expect(await sheetMenu.getAttribute('data-cds-anchored-popover')).toBe('');
+      const lightBackground = await sheetMenu.evaluate(el => getComputedStyle(el).backgroundColor);
+      expect(lightBackground).not.toBe('rgba(0, 0, 0, 0)');
       const recentOrderIds = await page.locator('[data-testid^="sheet-popover-item-"]').evaluateAll(els =>
         els.map(e => e.getAttribute('data-testid')),
       );
@@ -682,6 +686,26 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
         hasAllBtn: true,
         hasSheetBtn: true,
       });
+
+      await page.locator('html').evaluate(el => el.setAttribute('data-theme', 'dark'));
+      await page.getByTestId('board-sheet-switcher').click();
+      await sheetMenu.waitFor();
+      const mobileSheet = await sheetMenu.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        return {
+          inside: rect.left >= 0 && rect.right <= window.innerWidth && rect.top >= 0 && rect.bottom <= window.innerHeight,
+          rect: rect.toJSON(),
+          boxSizing: getComputedStyle(el).boxSizing,
+          background: getComputedStyle(el).backgroundColor,
+        };
+      });
+      expect(mobileSheet.inside, JSON.stringify(mobileSheet)).toBe(true);
+      expect(mobileSheet.background).not.toBe('rgba(0, 0, 0, 0)');
+      expect(mobileSheet.background).not.toBe(lightBackground);
+      await page.getByTestId('sheet-popover-sort-order').click();
+      await page.keyboard.press('Escape');
+      await sheetMenu.waitFor({ state: 'detached' });
+      expect(await page.getByTestId('board-sheet-switcher').evaluate(el => el === document.activeElement)).toBe(true);
 
       // Regression (Bugbot 5062857187): mobile overview switcher returns to canvas instead of opening popover
       await page.getByTestId('board-all-artifacts-btn').click();

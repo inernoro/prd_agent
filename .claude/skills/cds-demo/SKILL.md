@@ -43,7 +43,10 @@ description: "指向性设计草稿绘制技能（主命令 /cds-demo，好记�
 4. **禁止擅自建文件夹与破坏人类手工坐标（`manualPos: true` 协作约定）**：
    - 未明确指定已有文件夹时，`--group` 一律留空（归入外层根目录），**严禁智能体擅自新增文件夹**；
    - 人类在画布上手动拖拽过的画框会在服务端持久化 `manualPos: true` 锁定；智能体增量更新该画框 HTML 时，**必须省略 `x/y`（或原样回传相同 `x/y`）**，服务端会自动原地更新 HTML 并保住人类坐标；**严禁智能体擅自改写人类摆好的坐标或触发整纸重排**。
-5. **必须套用真实系统框架与企业标识**：绘制前先拉取项目权威框架模板（`FW-MAP-ADMIN` / `FW-CDS-UI` / `FW-LLMGW` / `FW-FIELD-MOBILE`），使用框架自带的双主题令牌与真实品牌图标，严禁手捏虚假 Logo。
+5. **必须套用真实系统框架、项目真实 CSS 令牌与企业标识**：绘制前先调用 `cds_framework_get_template`（自动直读并注入项目真实 CSS 令牌，根节点带 `data-cds-token-source="canonical"`）获取 `FW-MAP-ADMIN` / `FW-CDS-UI` / `FW-LLMGW` / `FW-FIELD-MOBILE` 模板，严禁手捏虚假 Logo 或堆叠密集 `<hr>` 分割线。
+6. **拍板后按双轨闭环防迁移跑偏**：
+   - 中小规模已有页面改版或样式重构：草稿拍板冻结 `sourceAnchor` 后直接进入代码修改，并调用 `cds_draft_fidelity_check`（或实景卷帘对照）自查还原度，免做一次性 `DSN-*` 壳层二翻；
+   - 大型新模块需转 `DSN-*` 正式稿时：拍板「转需求」会自动冻结 `sourceAnchor`，正式稿发布受 **G-15 源草稿保真门禁** 约束并在验收页提供「与源草稿对账」卷帘拉杆。
 
 ## 全量增删改查速查（MCP & CLI 对称）
 
@@ -53,6 +56,7 @@ description: "指向性设计草稿绘制技能（主命令 /cds-demo，好记�
 | **纸张 (`Sheet`)** | `cds_draft_sheet_create` / `design draft sheet-create` | `cds_draft_sheet_list` / `design draft sheets` | `cds_draft_sheet_update` / `design draft sheet-update` | `cds_draft_sheet_delete` / `design draft sheet-delete` |
 | **画面 (`Frame`)** | `cds_draft_put_frame` / `design draft put-frame` | `cds_draft_get`、`cds_draft_pull_winner` / `design draft pull` | `cds_draft_put_frame`、`cds_draft_replace_frames`、`cds_draft_decide_frame` | `cds_draft_delete_frame` / `design draft delete-frame` |
 | **便签与连线** | `cds_draft_put_note` / `design draft put-note` | `cds_draft_get` / `design draft show` | `cds_draft_put_note` / `design draft put-note` | `cds_draft_delete_note` / `design draft delete-note` |
+| **源锚点保真对账** | — | `cds_draft_fidelity_check` / `POST /boards/:id/fidelity-check` | `fidelity.mjs --dir <目录> --board <BRD-ID>`（生成 `checks/fidelity.json` 过 G-15） | — |
 
 ## 标准执行流程
 

@@ -200,6 +200,19 @@ describe('human project grants through the production server', () => {
     expect(active.map(g => g.projectId)).toEqual(previous ? ['concurrent'] : []);
   });
 
+  it('成员只看得到获准项目的接口快慢，不能改全局标准', async () => {
+    expect((await grant(['project-a'])).status).toBe(200);
+    const seen = await call('GET', '/api/speed', member);
+    expect(seen.status).toBe(200);
+    expect(seen.body.projects.map((p: any) => p.id)).toEqual(['project-a']);
+    expect((await call('GET', '/api/speed', owner)).body.projects.map((p: any) => p.id)).toEqual(expect.arrayContaining(['project-a', 'project-b']));
+    expect((await call('GET', '/api/speed?project=project-b', member)).status).toBe(404);
+    expect((await call('GET', '/api/projects/project-b/speed/endpoint?key=GET%20/a', member)).status).toBe(403);
+    expect((await call('PUT', '/api/projects/project-b/speed/kind', member, { key: 'GET /a', kind: 'read' })).status).toBe(403);
+    expect((await call('GET', '/api/projects/project-a/speed/endpoint?key=GET%20/a', member)).body.error).not.toBe('project_access_denied');
+    expect((await call('PUT', '/api/speed/standards', member, { read: 900 })).status).toBe(403);
+  });
+
   it('uses the effective verdict in both member reports and project improvements', async () => {
     expect((await grant(['project-a'])).status).toBe(200);
     for (const severity of ['P0', 'P1', 'P2']) {

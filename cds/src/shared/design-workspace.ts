@@ -181,6 +181,10 @@ export type DesignVersion = {
   handoff?: DesignHandoffState;
   /** 由模型写、但出稿时没有凭据、还没用真实模型跑过的内容。补齐前不能开始实施。 */
   modelGaps?: string[];
+  /** 冻结的源草稿视觉与结构锚点（拍板转需求或声明 sourceBoard 时写入） */
+  sourceAnchor?: import('./design-fidelity.js').DesignSourceAnchor;
+  /** 本版正式稿相对于源草稿的保真对账报告（G-15 回执沉淀） */
+  fidelityReport?: import('./design-fidelity.js').DesignFidelityReport;
   demo?: DesignDemoStep[];
   goals?: DesignGoal[];
   demoData?: DesignDemoData;
@@ -300,7 +304,19 @@ export function designVersionGap(baseline?: number, implemented?: number): Desig
   return { direction: difference > 0 ? 'behind' : difference < 0 ? 'ahead' : 'aligned', count: Math.abs(difference) };
 }
 
+// Only the child's parent link is stored. The two directions and their version labels
+// are projected together when the reader opens a draft, never copied into a version.
+export type DesignParentLink = { parentId: string | null; revision: number };
+export type DesignPeer = {
+  handoff?: { role: string; received: boolean };
+  designId: string; title: string; latestVersion: number; targetVersion: number | null;
+  implementedVersion?: number; framework?: string; frameworkVersion?: number;
+};
+export type DesignRelations = { parent?: DesignPeer; children: DesignPeer[] };
+
 export type DesignEntry = {
+  parentLink?: DesignParentLink;
+  relations?: DesignRelations;
   readOnlyDemo?: true;
   recordTopics?: import('./design-record.js').RecordTopic[];
   /** 详情读取时由 CDS 核对。commit 仅指本次查到的实际部署，runId 指被比对的验收轮次。 */
@@ -386,6 +402,8 @@ export type DesignRequirement = {
   designKey: string; planId: string; planVersion: number; proposalId: string;
   title: string; requirements: string; sharedAt: string;
   scope?: DesignScope; owner?: DesignReviewer; assignee?: DesignReviewer;
+  /** 从草稿拍板转入时自动冻结的不可变源锚点 */
+  sourceAnchor?: import('./design-fidelity.js').DesignSourceAnchor;
   replies?: Array<{ id: string; author: DesignAuthor; body: string; at: string; planVersion: number }>;
 };
 export type DesignIntake = {
@@ -402,6 +420,7 @@ export type DesignIntake = {
   requirements: DesignRequirement[];
   designs: Array<{
     designId: string; designKey?: string; title: string; latestVersion: number;
+    parentLink?: DesignParentLink;
     sourceCommit: string; sourcePaths: string[]; scope?: DesignScope; canRevise: boolean; openFeedbackCount?: number;
     baselineVersion?: number; implementationTargetVersion: number | null; handoffStatus?: DesignHandoffState['status'];
     implementedVersion?: number; versionGap?: DesignVersionGap; upgrade?: DesignUpgrade;

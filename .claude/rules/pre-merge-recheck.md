@@ -1,3 +1,9 @@
+---
+paths:
+  - ".claude/skills/game-over/SKILL.md"
+  - ".claude/skills/game-over/references/behavior-cases.md"
+---
+
 # 合并前必须重新拉一次 review（Pre-Merge Re-Check）
 
 **一句话**：按下合并那一刻的复核，必须包含「重新拉一次 review 线程」——CI 绿、范围对、全量过都证明不了「刚才没有新意见到达」。
