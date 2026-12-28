@@ -20,7 +20,8 @@ import { canAccessPage, canUseCapability, type ConsolePage } from '@/lib/access'
 import { useThemePreference } from '@/lib/theme';
 import { canOpenTutorials, resolveMapHomeHref, resolveTutorialHref, usePlatformMapHome } from '@/lib/mapNavigation';
 
-type NavItem = { to: string; label: string; icon: ReactNode; page: ConsolePage; end?: boolean };
+/** also：同属这一入口的其他路由（例如「上游」下的上游模型 /models、转接上游 /exchanges），在这些页面同样高亮该入口 */
+type NavItem = { to: string; label: string; icon: ReactNode; page: ConsolePage; end?: boolean; also?: string[] };
 type NavGroup = { label: string; items: NavItem[] };
 
 const NAV_GROUPS: NavGroup[] = [
@@ -37,7 +38,7 @@ const NAV_GROUPS: NavGroup[] = [
   // 旧地址仍然可达（/pools 重定向到 /logical-models），只是不再占导航。
   { label: '路由', items: [
     { to: '/logical-models', label: '公开模型', icon: <Layers3 size={16} />, page: 'routeConfig' },
-    { to: '/platforms', label: '上游', icon: <Server size={16} />, page: 'routeConfig' },
+    { to: '/platforms', label: '上游', icon: <Server size={16} />, page: 'routeConfig', also: ['/models', '/exchanges'] },
   ] },
   { label: '开发者', items: [
     { to: '/service-keys', label: '接入密钥', icon: <KeyRound size={16} />, page: 'serviceKeys' },
@@ -49,13 +50,13 @@ const NAV_GROUPS: NavGroup[] = [
   { label: '治理', items: [
     { to: '/usage', label: '预算与用量', icon: <CircleDollarSign size={16} />, page: 'usage' },
     { to: '/audits', label: '审计', icon: <FileClock size={16} />, page: 'audits' },
-    { to: '/governance', label: '系统运维', icon: <ShieldCheck size={16} />, page: 'governance' },
+    { to: '/governance', label: '防中断检查', icon: <ShieldCheck size={16} />, page: 'governance' },
   ] },
   { label: '设置', items: [
-    // 服务网关设置排在控制台设置之前：它管的是「网关自己怎么调模型」，
+    // 服务网关设置排在提醒与控制台之前：它管的是「网关自己怎么调模型」，
     // 比个人偏好更常被找（401 类问题的唯一自救入口就在这一页）。
     { to: '/gateway-settings', label: '服务网关设置', icon: <SlidersHorizontal size={16} />, page: 'gatewaySettings' },
-    { to: '/settings', label: '控制台设置', icon: <Settings size={16} />, page: 'settings' },
+    { to: '/settings', label: '提醒与控制台', icon: <Settings size={16} />, page: 'settings' },
   ] },
 ];
 
@@ -227,8 +228,8 @@ export function ConsoleLayout() {
               {mobileSearchOpen ? <X size={18} /> : <Search size={18} />}
             </button>
           ) : null}
-          {!isQuickstart && canOpenMapTutorials ? <a className="lg-header-link" href={mapTutorialHref}><BookOpen size={15} /><span>相关教程</span><ExternalLink size={12} /></a> : null}
-          {!isQuickstart && <NavLink className="lg-header-link" to="/learn"><BookOpen size={15} /><span>文档</span></NavLink>}
+          {!isQuickstart && canOpenMapTutorials ? <a className="lg-header-link" href={mapTutorialHref} title="相关教程" aria-label="相关教程"><BookOpen size={15} /><span>相关教程</span><ExternalLink size={12} /></a> : null}
+          {!isQuickstart && <NavLink className="lg-header-link" to="/learn" title="文档" aria-label="文档"><BookOpen size={15} /><span>文档</span></NavLink>}
           {isQuickstart && <GatewaySoundToggle />}
           <details className="lg-user-menu">
             <summary aria-label="打开用户菜单"><span>{who.slice(0, 1).toUpperCase()}</span><strong>{who}</strong><ChevronDown size={13} /></summary>
@@ -297,7 +298,7 @@ export function ConsoleLayout() {
               <div className="lg-nav-group" key={group.label}>
                 <div className="lg-nav-group-label">{group.label}</div>
                 {group.items.map((item) => (
-                  <NavLink key={`${group.label}:${item.to}:${item.label}`} to={item.to} end={item.end} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} onClick={() => setMobileOpen(false)} className={({ isActive }) => isActive ? 'is-active' : undefined}>
+                  <NavLink key={`${group.label}:${item.to}:${item.label}`} to={item.to} end={item.end} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} onClick={() => setMobileOpen(false)} className={({ isActive }) => isActive || item.also?.some((path) => location.pathname === path || location.pathname.startsWith(`${path}/`)) ? 'is-active' : undefined}>
                     {item.icon}<span>{item.label}</span>
                   </NavLink>
                 ))}

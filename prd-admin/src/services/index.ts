@@ -328,6 +328,7 @@ import {
   updateUserRoleReal,
   updateUserStatusReal,
   unlockUserReal,
+  unlockEmergencyPasswordReal,
   forceExpireUserReal,
   forceExpireAllReal,
   bulkDeleteUsersReal,
@@ -887,6 +888,7 @@ export const updateUserPassword: UpdateUserPasswordContract = withAuth(updateUse
 export const updateUserAvatar: UpdateUserAvatarContract = withAuth(updateUserAvatarReal);
 export const updateUserDisplayName: UpdateUserDisplayNameContract = withAuth(updateUserDisplayNameReal);
 export const unlockUser: UnlockUserContract = withAuth(unlockUserReal);
+export const unlockEmergencyPassword = withAuth(unlockEmergencyPasswordReal);
 export const generateInviteCodes: GenerateInviteCodesContract = withAuth(generateInviteCodesReal);
 export const forceExpireUser: ForceExpireUserContract = withAuth(forceExpireUserReal);
 export const forceExpireAll: ForceExpireAllContract = withAuth(forceExpireAllReal);

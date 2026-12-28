@@ -25,7 +25,7 @@ const CSS = `
 }
 .lqm-trigger:hover { background: var(--bg-input-hover); border-color: var(--border-default); }
 .lqm-trigger[data-state="open"] { border-color: var(--accent-primary); background: var(--bg-input-hover); }
-.lqm-trigger:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
+.lqm-trigger:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
 .lqm-trigger[data-set="true"] { color: var(--text-primary); }
 .lqm-trigger[data-warning="true"] { border-color: var(--accent-fg-amber); color: var(--accent-fg-amber); }
 .lqm-trigger-value { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }

@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { getLogs } from '@/lib/api';
-import { appDisplayName, gatewayRejection, DASH, fmtCompact, fmtCost, fmtMs, fmtShortTime, shortModelName, statusBadgeStyle, type ColumnDef } from '@/lib/logsHelpers';
+import { appDisplayName, gatewayRejection, DASH, fmtCompact, fmtCost, fmtMs, fmtShortTime, shortModelName, upstreamModelName, statusBadgeStyle, type ColumnDef } from '@/lib/logsHelpers';
+import { diagnoseFailure } from '@/lib/failureDiagnosis';
 import type { LlmLogListItem, LogsListParams, LogTaskSummary } from '@/lib/types';
 import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
 import { Button, Chip, Spinner } from './ui';
@@ -49,13 +50,18 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
   const [more, setMore] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const syncSeq = useRef(0);
+  const refreshSignature = JSON.stringify([anchor.id, summary, params]);
+  const prevSignatureRef = useRef(refreshSignature);
   const app = appDisplayName(anchor);
   const load = async () => {
+    const seq = ++syncSeq.current;
     setLoading(true);
     setError('');
     const pageSize = 50;
     try {
       const res = await getLogs({ ...params, taskAnchor: anchor.id, page: page + 1, pageSize });
+      if (seq !== syncSeq.current) return;
       if (!res.success || !res.data) {
         setError(res.error?.message || '加载任务请求失败');
         return;
@@ -65,18 +71,57 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
       setPage(page + 1);
       setMore(incoming.length > 0 && (page + 1) * pageSize < res.data.total);
     } catch {
-      setError('加载任务请求失败');
+      if (seq === syncSeq.current) setError('加载任务请求失败');
     } finally {
-      setLoading(false);
+      if (seq === syncSeq.current) setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (prevSignatureRef.current === refreshSignature) return;
+    prevSignatureRef.current = refreshSignature;
+    if (!expanded) {
+      if (page > 0 || items.length > 0 || loading) {
+        syncSeq.current++;
+        setLoading(false);
+        setItems([]);
+        setPage(0);
+        setMore(true);
+        setError('');
+      }
+      return;
+    }
+
+    const loadedPages = Math.max(1, page);
+    const fetchSize = loadedPages * 50;
+    const seq = ++syncSeq.current;
+    setLoading(true);
+    setError('');
+    void getLogs({ ...params, taskAnchor: anchor.id, page: 1, pageSize: fetchSize })
+      .then((res) => {
+        if (seq !== syncSeq.current) return;
+        if (!res.success || !res.data) {
+          setError(res.error?.message || '加载任务请求失败');
+          return;
+        }
+        setItems(res.data.items);
+        setPage(loadedPages);
+        setMore(res.data.items.length > 0 && fetchSize < res.data.total);
+      })
+      .catch(() => {
+        if (seq === syncSeq.current) setError('加载任务请求失败');
+      })
+      .finally(() => {
+        if (seq === syncSeq.current) setLoading(false);
+      });
+  }, [refreshSignature, expanded, page, items.length, params, anchor.id]);
   const toggle = () => {
     if (!expanded && !loading && !page) void load();
     setExpanded(!expanded);
   };
   const span = summary.running ? null : summary.elapsedMs;
   const other = summary.count - summary.failed - summary.running - summary.succeeded;
-  const model = anchor.logicalModelPublicId || anchor.model || DASH;
+  const model = upstreamModelName(anchor) || DASH;
   const provider = anchor.platformName || anchor.provider || DASH;
   const hasStatus = columns.some(c => c.key === 'status');
   const state = (
@@ -147,7 +192,7 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
           </div>
           {items.map(item => {
             const status = statusBadgeStyle(item.status, item.status === 'failed' && (item.statusCode ?? 0) < 400 ? null : item.statusCode);
-            const model = item.logicalModelPublicId || item.model;
+            const model = upstreamModelName(item) || DASH;
             const offset = Date.parse(item.startedAt) - Date.parse(anchor.startedAt);
             const duration = item.durationMs;
             return (
@@ -163,7 +208,12 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
                 </span>
                 <span>{fmtMs(duration)}</span>
                 <span>{item.inputTokens == null && item.outputTokens == null ? DASH : fmtCompact((item.inputTokens ?? 0) + (item.outputTokens ?? 0)) + ' Token'}</span>
-                <span>{status.quiet ? status.label : <Chip label={gatewayRejection(item)?.label ?? status.label} title={status.label} color={status.color} bg={status.bg} />}</span>
+                <span>{status.quiet ? status.label : (() => {
+                  const diag = item.status === 'failed' ? diagnoseFailure(item) : null;
+                  const label = gatewayRejection(item)?.label ?? diag?.shortLabel ?? status.label;
+                  const tip = diag ? `${diag.whatHappened}（${diag.ownerLabel}）` : status.label;
+                  return <Chip label={label} title={tip} color={status.color} bg={status.bg} />;
+                })()}</span>
                 <ChevronRight size={14} />
               </button>
             );

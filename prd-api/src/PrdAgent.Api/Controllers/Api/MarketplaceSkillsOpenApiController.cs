@@ -253,12 +253,23 @@ public class MarketplaceSkillsOpenApiController : ControllerBase
     // 上传（简化版，不含封面/预览 URL；需要这些的请走 UI 上传）
     // ======================================================================
 
+    private bool IsBlockDestructive() =>
+        User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1");
+
+    private IActionResult BlockDestructiveResponse() =>
+        StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
+            ErrorCodes.PERMISSION_DENIED,
+            "当前客户端已开启防破坏保护（禁删除），已拦截公开发布、覆盖或删除海鲜市场技能包的操作。如需放行，请在智能体接入台调整该客户端权限。"));
+
     [HttpGet("upload-info")]
     [RequireScope(ScopeWrite)]
-    public IActionResult UploadInfo([FromServices] IDataProtectionProvider provider) =>
-        McpHostedSiteUploadTicket.UploadInfo(this, provider, "/api/open/marketplace/skills/upload", MaxZipBytes,
+    public IActionResult UploadInfo([FromServices] IDataProtectionProvider provider)
+    {
+        if (IsBlockDestructive()) return BlockDestructiveResponse();
+        return McpHostedSiteUploadTicket.UploadInfo(this, provider, "/api/open/marketplace/skills/upload", MaxZipBytes,
             ["file", "title", "description", "tagsJson", "slug", "version", "replaceMode"],
             "上传用户确认公开的 ZIP，移除凭据与私有文件。同 slug 默认更新，replaceMode=always-new 则新建。");
+    }
 
     [HttpPost("upload")]
     [RequireScope(ScopeWrite)]
@@ -284,6 +295,7 @@ public class MarketplaceSkillsOpenApiController : ControllerBase
         [FromForm] string? replaceMode,
         CancellationToken ct)
     {
+        if (IsBlockDestructive()) return BlockDestructiveResponse();
         var userId = GetBoundUserId();
 
         if (file == null || file.Length == 0)
@@ -493,6 +505,7 @@ public class MarketplaceSkillsOpenApiController : ControllerBase
     [RequireScope(ScopeWrite)]
     public async Task<IActionResult> Delete(string id, CancellationToken ct)
     {
+        if (IsBlockDestructive()) return BlockDestructiveResponse();
         var userId = GetBoundUserId();
 
         // 官方虚拟条目不允许删除

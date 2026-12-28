@@ -17,7 +17,7 @@ import { CDS_SKILL_KEYS } from '../shared/agent-setup.js';
 import { recoverBranchRuntime } from '../services/branch-runtime-recovery.js';
 import { isObservationUnknown } from '../services/observation-recheck.js';
 import { prepareServiceReplacement, commitServiceReplacements, preserveReplacementNames, reserveServiceReplacements, replacementLaunchEntry } from '../services/service-replacement.js';
-import { DeploymentPhaseTimeout } from '../services/deployment-admission.js';
+import { DeploymentAdmissionFailures, DeploymentPhaseTimeout, startupWarnings } from '../services/deployment-admission.js';
 import { DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS, deploymentPhaseBudget, type SourceStartAdmission } from '../services/deployment-phase-budget.js';
 import { remoteProxyOwner, readOwnedRemoteChunk, remoteIdentity, sameRemoteOwner, type RemoteDeploymentIdentity } from '../services/remote-deployment-owner.js';
 import { internalPendingReplayAuth } from '../services/internal-pending-replay-auth.js';
@@ -108,6 +108,7 @@ import { RESOURCE_TCP_PROXY_SCRIPT, resourceTcpAccessConfig } from '../services/
 import { databaseApprovalBinding } from '../services/database-approval-binding.js';
 import { UnsupportedDatabaseApproval } from '../services/operator-approval.js';
 import { DatabaseApprovalError } from '../services/operator-receipt.js';
+import { attachSqlServerPreview, requiresLocalSqlServerPreview, sqlServerPreviewOperation } from '../services/sqlserver-preview.js';
 import { createSqlServerDatabase, resolveSqlServerCreation } from '../services/sqlserver-database-approval.js';
 import { operatorOpRegistry } from '../services/operator-console.js';
 import { explainMissingTable, foreignSchemaRefusal } from '../services/db-error-explain.js';
@@ -1880,8 +1881,9 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
       options.assertCurrent?.(`before-run-${options.profile.id}`);
       if (replacing) {
         options.service.pendingRuntime = runtimeRef(target);
-        options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush();
+        options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush(options.entry.projectId);
       }
+      let grantReads: (() => Promise<void>) | undefined;
       await options.containerService.runService(
         replacing ? replacementLaunchEntry(options.entry) : options.entry,
         options.profile,
@@ -1899,7 +1901,7 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
           onRuntimeCreated: replacing ? async runtime => {
             options.assertCurrent?.('before created runtime receipt');
             options.service.pendingRuntime = runtimeRef(runtime);
-            options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush();
+            options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush(options.entry.projectId);
             options.assertCurrent?.('after created runtime receipt');
           } : undefined,
           sourceCheckout: options.sourceCheckout,
@@ -1911,12 +1913,20 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
           latestCommitSha: options.latestCommitSha,
           onLatestCommitImage: options.onLatestCommitImage,
           artifactCommitSha: options.artifactCommitSha,
+          prepareMigration: async runtime => {
+            grantReads = await attachSqlServerPreview(options, options.profile.id, runtime);
+          },
         },
       );
+      if (grantReads) {
+        options.onOutput?.('正在核对 SQL Server 预览库迁移历史和业务表。\n');
+        await grantReads();
+        options.onOutput?.('已授予审批清单中的业务表查询权限。\n');
+      }
       options.assertCurrent?.(`after candidate start ${options.profile.id}`);
       if (replacing) {
         Object.assign(options.service, target); options.service.pendingRuntime = undefined;
-        options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush();
+        options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush(options.entry.projectId);
       }
       return;
     } catch (err) {
@@ -2667,6 +2677,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (!context.waitForIdleWindow) closeAdmission();
     const drainSince = Date.now();
     let lastProgressAt = -Infinity;
+    const blockerLabel = (run: DrainableRun) => {
+      const branch = run.branchId ? stateService.getBranch(run.branchId) : undefined;
+      const project = branch && stateService.getProject(branch.projectId || 'default');
+      return branch ? [project?.name, branch.branch].filter(Boolean).join(' / ') : run.id;
+    };
+    const handoff = context.waitForIdleWindow && deploymentRunService
+      ? branchOperationCoordinator?.holdForMemoryDrain(drainSince + timeoutMs, deploymentPhaseBudget) : undefined;
     const outcome = await drainInFlightDeploys({
       listRuns: () => [
         ...collectDrainableRuns({
@@ -2684,6 +2701,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
       timeoutMs,
       onIdle: closeAdmission,
       onWait: (pending, waitedMs) => {
+        const starts = deploymentPhaseBudget.startQueueSnapshot();
+        handoff?.observe(starts);
+        const progress = summarizeDrain(pending, starts, DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS);
+        const held = handoff?.count();
+        if (held) progress.heldWebhooks = held;
         const state = {
           source: context.source,
           phase: 'draining-deploys' as const,
@@ -2691,12 +2713,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
           waitedMs,
           timeoutMs,
           pendingRuns: pending.map((r) => r.id),
-          progress: summarizeDrain(pending, deploymentPhaseBudget.startQueueSnapshot(), DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS),
-          blockers: [...new Set(pending.map(run => {
-            const branch = run.branchId ? stateService.getBranch(run.branchId) : undefined;
-            const project = branch && stateService.getProject(branch.projectId || 'default');
-            return branch ? [project?.name, branch.branch].filter(Boolean).join(' / ') : run.id;
-          }))].slice(0, 3),
+          progress,
+          blockers: [...new Set(pending.map(blockerLabel))].slice(0, 3),
         };
         setRestartWait(state);
         if (waitedMs - lastProgressAt >= 10_000) {
@@ -2706,7 +2724,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           if (first) return context.onFirstWait?.();
         }
       },
-    });
+    }).finally(() => handoff?.dispose());
     serverEventLogStore?.record({
       category: 'system', severity: outcome.drained ? 'info' : 'warn', source: 'self-update',
       action: outcome.drained ? 'self-update.deploy-drain.completed' : 'self-update.deploy-drain.cancelled',
@@ -2899,7 +2917,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }): Promise<BoundedFlushResult> {
     const timeoutMs = getBranchStateFlushTimeoutMs();
     const result = await waitForFlushWithTimeout(
-      () => stateService.flush(),
+      () => stateService.flush(context.branch.projectId),
       timeoutMs,
       (err) => {
         serverEventLogStore?.record({
@@ -3445,6 +3463,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
         : conflict.kind === 'platform-different' ? 'platform-mismatch' : 'revision-mismatch') ? conflict : undefined };
   }
 
+  function manifestReadFailure(): DeploymentFailure {
+    return {
+      code: 'registry.manifest_unavailable', owner: 'unknown', retryable: true, phase: 'artifact-wait-ended', evidenceRefs: [],
+      summary: '未能读取镜像清单，未进入应用启动，原服务保留',
+      suggestedAction: '请核对仓库访问记录中的清单检查结果与执行器连接。尚不能判定权限不足。',
+    };
+  }
+
   // 仅在本次核验明确返回 access-denied 时调用。错误原文可能包含凭据，不能进入回执。
   function registryAccessFailure(measurement?: ArtifactVerificationAttempt): DeploymentFailure {
     const missingCredentials = measurement?.hasSignal('registry-no-credentials');
@@ -3514,6 +3540,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
         const advanced = result.artifacts.some(artifact => artifact.profileIds.some(profileId => !previousRoles.has(profileId)));
         if (!advanced && !isArtifactConflict(result) && isArtifactVerifierWait(result.reason) && stalledSince !== undefined && Date.now() - stalledSince >= ARTIFACT_STALL_STOP_MS) {
           const capacity = result.reason === 'cache-budget' || measurement?.hasSignal('image-budget');
+          if (result.reason === 'verification-unavailable' && measurement?.manifestReadFailed()) {
+            await finishWait({ ...manifestReadFailure(), code: ARTIFACT_STALL_FAILURE });
+            return result;
+          }
           await finishWait({ code: ARTIFACT_STALL_FAILURE, owner: 'unknown',
             summary: '执行器镜像核验持续无进展，未进入应用启动，原服务保留',
             suggestedAction: capacity
@@ -3626,13 +3656,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
   function rejectedArtifactPreflight(req: Request, entry: BranchEntry, operationId: string, result: ArtifactAdmission,
     required: BuildProfile[], measurement: ArtifactVerificationAttempt | undefined, startedAt: number) {
     const reason = result.reason && ARTIFACT_WAIT_REASONS.includes(result.reason) ? result.reason : 'verification-unavailable';
+    const manifest = reason === 'verification-unavailable' && measurement?.manifestReadFailed();
     const hints = {
       'revision-mismatch': '镜像的提交标识缺失或不匹配，请核对部署模式的镜像配置与目标提交',
       'platform-mismatch': '镜像平台与执行器不匹配，请核对系统和架构',
       'target-unresolved': '目标提交尚未确认，请核对完整提交号',
       'image-unresolved': '镜像引用尚未确认，请核对部署模式的镜像模板',
       'cache-budget': '宿主镜像预算不足，请检查镜像占用和预留',
-      'verification-unavailable': '执行器未完成镜像核验，请核对镜像拉取和回执状态',
+      'verification-unavailable': manifest
+        ? '未能读取镜像清单，请核对仓库访问记录和执行器连接'
+        : '执行器未完成镜像核验，请核对镜像拉取和回执状态',
       'access-denied': '镜像仓库拒绝拉取，请核对访问权限',
       missing: '未找到所需镜像，请核对镜像名称、标签和发布结果',
     };
@@ -3643,6 +3676,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       .flatMap(item => Array.isArray(item?.profileIds) ? item.profileIds : []).filter(id => ids.has(id))).size;
     const code = 'deployment.artifact_preflight_rejected';
     const artifactCheck = { reason, profileId, verifiedProfiles, requiredProfiles: ids.size,
+      ...(manifest && { stage: 'manifest' }),
       ...(result.conflict && { conflict: readArtifactConflict(result.conflict) }) };
     const message = `部署未受理，未排队。已核验 ${verifiedProfiles}/${ids.size}。${profileId ? `服务 ${profileId} ` : ''}${hints[reason]}。`;
     if (measurement) {
@@ -3780,7 +3814,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           run = legacyId ? deploymentRunService?.get(legacyId) : undefined;
         }
         if (run) await deploymentRunService?.waitForAcceptance(run.id);
-        if (decision.cancelledPending) await deploymentRunService?.flush();
+        if (decision.cancelledPending) await deploymentRunService?.flush(entry.projectId);
       } else if (run) {
         // 内部重放复用原排队记录，不能再创建一条与调用方脱节的 run。
         await deploymentRunService?.waitForAcceptance(run.id);
@@ -4470,6 +4504,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
     } = {},
   ): Promise<'completed' | 'failed'> {
     // Refuse before ownership/status changes, SSE or the remote deploy request.
+    const rawProfiles = context.profiles || stateService
+      .getEffectiveProfilesForBranch(entry)
+      .map((p) => resolveEffectiveProfile(p, entry));
+    const env = context.env || getMergedEnv(entry.projectId || 'default', entry.id);
+    if (requiresLocalSqlServerPreview(stateService, entry, rawProfiles, env)) {
+      const message = '已审批的 SQL Server 预览库迁移仅支持主控本机，请选择主控执行器。';
+      failDeploymentRun(context.deploymentRunId, message, 'remote-proxy');
+      res.status(409).json({ error: 'sqlserver_preview_local_only', message });
+      return 'failed';
+    }
     if (hasMasterLocalProfileStorage(entry)) {
       const message = 'storage_provision_target_daemon_unconfirmed';
       failDeploymentRun(context.deploymentRunId, message, 'storage-preflight');
@@ -4578,9 +4622,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 有 override → branchAutoPublishConverged 误判收敛、不再重试，
     // auto-publish 表面成功实际没切容器。
     // 分支实际部署清单 = 项目底座 + 本分支临时额外服务(branch-local);未声明额外服务 = 项目原样。
-    const rawProfiles = context.profiles || stateService
-      .getEffectiveProfilesForBranch(entry)
-      .map((p) => resolveEffectiveProfile(p, entry));
     const remoteProjectId = entry.projectId || 'default';
     const remoteProject = stateService.getProject(remoteProjectId);
     const remoteProfileSuffix = remoteProjectId === 'default'
@@ -4589,8 +4630,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const profiles = normalizeProjectProfileDependencies(rawProfiles, remoteProfileSuffix);
     // 2026-06-27：回填本次（远端）部署的部署模式，供构建历史展示「部署类型」。
     opLog.deployMode = deriveDeployMode(profiles);
-    const env = context.env || getMergedEnv(entry.projectId || 'default', entry.id);
-
     const payload = {
       branchId: entry.id,
       branchName: entry.branch,
@@ -5365,7 +5404,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           // Raw chunks can split a credential across writes; keep progress but
           // do not attempt per-chunk credential parsing for project members.
           ? { profileId: data && typeof data === 'object' ? (data as { profileId?: string }).profileId : undefined,
-            chunk: '[原始输出仅系统所有者可查看]\n', text: '[原始输出仅系统所有者可查看]' }
+            chunk: '[原始输出仅系统管理员可查看]\n', text: '[原始输出仅系统管理员可查看]' }
           : logPayloadForHumanView(res.locals.cdsHumanRequest, data))
         : data;
       res.write(`event: ${event}\ndata: ${JSON.stringify(visible)}\n\n`);
@@ -7654,7 +7693,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         ready: false,
         writeSupported: false,
         customPanels: ['schema', 'ddl', 'backup'],
-        note: '此工作台暂不支持 T-SQL。托管实例可由项目 Agent 单独申请建库，系统所有者批准后执行一次。',
+        note: '此工作台暂不支持 T-SQL。托管实例可由项目 Agent 单独申请建库，系统管理员批准后执行一次。',
       };
     }
     if (runtimeKey === 'mongodb') {
@@ -11030,10 +11069,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
   }
 
+  operatorOpRegistry.register(sqlServerPreviewOperation({ shell, config, stateService }));
+
   operatorOpRegistry.register({
     id: 'database.sql',
     name: '执行项目数据库 SQL',
-    description: '项目 Agent 提交具体数据库操作。SQL Server 仅支持单次建库。系统所有者批准后核对原实例，再执行。',
+    description: '项目 Agent 提交具体数据库操作。SQL Server 仅支持单次建库。系统管理员批准后核对原实例，再执行。',
     danger: 'destructive',
     confirmText: '确认执行数据库 SQL',
     estimatedSeconds: 10,
@@ -11071,7 +11112,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   operatorOpRegistry.register({
     id: 'database.mongo',
     name: '执行项目 MongoDB 结构化写入',
-    description: '项目 Agent 提交明确的数据库、collection、固定动作与 JSON；所有者批准本次请求后执行。',
+    description: '项目 Agent 提交明确的数据库、collection、固定动作与 JSON；系统管理员批准本次请求后执行。',
     danger: 'destructive',
     confirmText: '确认执行 MongoDB 写入',
     estimatedSeconds: 10,
@@ -14661,7 +14702,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (!admission.started) return;
     const deploymentRun = admission.run;
     const branchOperationLease = admission.lease;
-    const serviceWaitErrors = new Map<string, DeploymentPhaseTimeout>();
+    const serviceWaitErrors = new DeploymentAdmissionFailures();
     if (managedPlan && deploymentRun) managedProjectService?.persistPlan(managedPlan);
 
     // 记一次构建活动。**必须在拿到分支操作租约之后**——这个账本同时喂着资源面板的
@@ -15309,9 +15350,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
       if (firstStartProfileIds.size) stateService.save([{ kind: 'branches', id: entry.id }, { kind: 'global' }]);
 
-      reserveServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), staticProfileIds: profiles.filter(profile => acceptedProfiles.get(profile.id)?.staticWeb).map(profile => profile.id), state: stateService,
+      const allocated = reserveServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), staticProfileIds: profiles.filter(profile => acceptedProfiles.get(profile.id)?.staticWeb).map(profile => profile.id), state: stateService,
         portStart: config.portStart, operationId: branchOperationLease?.operationId, liveUsedPorts });
-      await stateService.flush();
+      await stateService.flush(entry.projectId);
       // 仅当本轮依赖图和最终配置一致、全部服务可先启新再停旧时，允许已就绪链路独立推进。
       // 源码构建、独占数据卷、依赖歧义仍按层串行。最终入口切换继续等待整组服务。
       const overlap = topoWarnings.length === 0 && layers.length > 1 && acceptedProfiles.size === profiles.length
@@ -15328,6 +15369,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
           // Agent 极速版门禁下摘掉 sourceFallbackProfile：镜像拉不到就失败等 CI，
           // 不在宿主上回退源码编译（那正是门禁要禁的事，Codex PR #1513 P1）。
           const effectiveProfile = acceptedProfiles.get(profile.id)!;
+          // 使用与分层相同的项目化依赖 ID。保留正常失败收尾，其他依赖链仍须准入和就绪探测。
+          const blocked = serviceWaitErrors.blockDependent(profile, entry.services[profile.id], infraIds);
+          if (blocked) {
+            logEvent({ step: `build-${profile.id}`, status: 'error', title: `${profile.name} 因依赖未就绪而停止`,
+              log: blocked.message, detail: blocked.detail, timestamp: new Date().toISOString() });
+            stateService.save([{ kind: 'branches', id: entry.id }]);
+            return;
+          }
           const branchOverride = selectedDeploymentVersion ? undefined : deploymentInput.profileOverrides?.[profile.id];
           const activeMode = effectiveProfile.activeDeployMode;
           const modeLabel = activeMode && effectiveProfile.deployModes?.[activeMode]
@@ -15711,7 +15760,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
             assertBranchOperationCurrent(branchOperationLease, `before-service-error-${profile.id}`);
             svc.status = 'error';
             svc.errorMessage = (err as Error).message;
-            if (err instanceof DeploymentPhaseTimeout) serviceWaitErrors.set(profile.id, err);
+            serviceWaitErrors.record(profile.id, err);
             const elapsed = Date.now() - serviceStartTime;
             logEvent({
               step: `build-${profile.id}`,
@@ -15763,6 +15812,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
       // ── Update overall status ──
       assertBranchOperationCurrent(branchOperationLease, 'before-deploy-finalize');
+      serviceWaitErrors.releaseSkipped(allocated);
       advanceDeploymentRun(deploymentRun?.id, 'verifying', {
         phase: 'ready',
         message: '服务构建与启动阶段结束，开始汇总就绪结果',
@@ -21592,7 +21642,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   //   unknown 撞名 → 全局删 + 项目保持原值
   //
   // dryRun=true 只返回 plan 不改 state；false 则按 plan 真改 + save。
-  router.post('/env/categorize', (req, res) => {
+  router.post('/env/categorize', async (req, res) => {
     const body = (req.body || {}) as { targetProjectId?: string; dryRun?: boolean };
     const projectSelector = (body.targetProjectId || '').trim();
     const dryRun = body.dryRun === true;
@@ -21641,25 +21691,35 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
     if (!dryRun) {
       if (!allowEnvironmentScope(req, res, '_global') || !allowEnvironmentScope(req, res, targetProject.id)) return;
-      for (const entry of plan) {
-        if (entry.flow === 'duplicate') {
-          // 两边都写：全局原本就有，项目复制
-          stateService.setCustomEnvVar(entry.key, entry.value, targetProjectId);
-        } else if (entry.flow === 'move') {
-          // 移：项目写 + 全局删
-          stateService.setCustomEnvVar(entry.key, entry.value, targetProjectId);
-          stateService.removeCustomEnvVar(entry.key, '_global');
-        } else if (entry.flow === 'move-skip') {
-          // 撞名 + unknown：项目保留原值，全局删
-          stateService.removeCustomEnvVar(entry.key, '_global');
-        }
-        // global-only / duplicate-skip：什么都不做
-      }
+      // A project write and a global write have independent failure domains.
+      // Keep the source copy until the destination is durable, including collisions.
+      const copies = plan.filter(entry => entry.flow === 'duplicate' || entry.flow === 'move');
+      const moves = plan.filter(entry => entry.flow === 'move' || entry.flow === 'move-skip');
+      for (const { key, value } of copies) stateService.setCustomEnvVar(key, value, targetProjectId);
       appendEnvironmentAudit(stateService, req, targetProjectId, 'set', projectEnv, stateService.getCustomEnvScope(targetProjectId),
-        plan.filter(entry => entry.flow === 'duplicate' || entry.flow === 'move').map(entry => entry.key));
-      appendEnvironmentAudit(stateService, req, '_global', 'delete', globalEnv, stateService.getCustomEnvScope('_global'),
-        plan.filter(entry => entry.flow === 'move' || entry.flow === 'move-skip').map(entry => entry.key));
-      stateService.save();
+        copies.map(entry => entry.key));
+      try {
+        stateService.save([{ kind: 'projects', id: targetProjectId }]);
+        await stateService.flush(targetProjectId);
+        const source = stateService.getCustomEnvScope('_global');
+        const destination = stateService.getCustomEnvScope(targetProjectId);
+        if (stateService.getProject(targetProjectId) !== targetProject ||
+            moves.some(({ key, value, flow, projectExisting }) =>
+              source[key] !== value || destination[key] !== (flow === 'move' ? value : projectExisting))) {
+          res.status(409).json({ error: '迁移期间配置发生变化，全局变量已保留，请重新核对。' });
+          return;
+        }
+        if (moves.length) {
+          for (const { key } of moves) stateService.removeCustomEnvVar(key, '_global');
+          appendEnvironmentAudit(stateService, req, '_global', 'delete', source, stateService.getCustomEnvScope('_global'),
+            moves.map(entry => entry.key));
+          stateService.save([{ kind: 'global' }]);
+          await stateService.flush(null);
+        }
+      } catch {
+        res.status(503).json({ error: '环境变量迁移保存未确认，请核对项目和全局设置后重试。' });
+        return;
+      }
     }
 
     // 给前端友好的统计 + 分组
@@ -23351,7 +23411,7 @@ router.post('/branches/:id/storage/provision',async(req,res)=>{
           assertProjectCurrent();if(stateService.getInfraServiceForProjectAndId(effectiveProjectId,service.id)!==published || storageProvisionDigest(published)!==frozenDigest)throw reject();
           stateService.updateInfraService(service.id,{status:'running'},effectiveProjectId);
           stateService.save([{kind:'global'}]);
-          await stateService.flush();assertProjectCurrent();
+          await stateService.flush(effectiveProjectId);assertProjectCurrent();
           if(stateService.getInfraServiceForProjectAndId(effectiveProjectId,service.id)!==published || storageProvisionDigest(published)!==storageProvisionDigest({...service,status:'running'}))throw reject();
           results.push({id:service.id,status:'started'});
         }
@@ -24282,8 +24342,9 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       const measurement = artifactVerificationMonitorEnabled() ? new ArtifactVerificationAttempt() : undefined;
       const importAdmission = await containerService.inspectDeploymentArtifacts(importEffective,
         importTarget.afterFull, () => {}, { projectId: entry.projectId, measurement });
-      if (importAdmission.state === 'waiting' && importAdmission.reason === 'access-denied') {
-        const failure = registryAccessFailure(measurement);
+      const manifest = importAdmission.reason === 'verification-unavailable' && measurement?.manifestReadFailed();
+      if (importAdmission.state === 'waiting' && (importAdmission.reason === 'access-denied' || manifest)) {
+        const failure = manifest ? manifestReadFailure() : registryAccessFailure(measurement);
         const message = `${failure.summary}。${failure.suggestedAction}`;
         send('error', 'error', message);
         sendSSE(res, 'error', { code: failure.code, message, failure });
@@ -24352,13 +24413,20 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         }
         stateService.save();
 
-        reserveServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), staticProfileIds: profiles.filter(profile => importProfiles.get(profile.id)?.staticWeb).map(profile => profile.id), state: stateService,
+        const allocated = reserveServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), staticProfileIds: profiles.filter(profile => importProfiles.get(profile.id)?.staticWeb).map(profile => profile.id), state: stateService,
           portStart: config.portStart });
-        await stateService.flush();
+        await stateService.flush(entry.projectId);
         const mergedEnv = getMergedEnv(entry.projectId, entry.id);
-
+        const waits = new DeploymentAdmissionFailures();
+        const runningInfra = new Set(stateService.getInfraServicesForProject(owner.id)
+          .filter(service => service.status === 'running').map(service => service.id));
         for (const profile of profiles) {
           const svc = entry.services[profile.id];
+          const blocked = waits.blockDependent(importProfiles.get(profile.id)!, svc, runningInfra);
+          if (blocked) {
+            send(`deploy-${profile.id}`, 'error', blocked.message);
+            continue;
+          }
           send(`deploy-${profile.id}`, 'running', `正在构建 ${profile.name}...`);
           svc.status = 'building';
 
@@ -24402,12 +24470,14 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
             svc.deployedMode = importProfiles.get(profile.id)!.activeDeployMode || '';
             send(`deploy-${profile.id}`, 'done', `${profile.name} 就绪 → :${svc.hostPort}`);
           } catch (err) {
+            waits.record(profile.id, err);
             svc.status = 'error';
             entry.errorMessage = (err as Error).message;
             send(`deploy-${profile.id}`, 'error', `${profile.name} 构建失败: ${(err as Error).message}`);
           }
         }
 
+        waits.releaseSkipped(allocated);
         await commitServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), state: stateService, container: containerService,
           onCleanupUnconfirmed: error => { const event = cleanupUnconfirmedEvent(error); send(event.step, event.status, `${event.title}（${event.log}）`); } });
         const hasError = Object.values(entry.services).some(s => s.status === 'error');
@@ -24581,14 +24651,14 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
   // 全局迁移任务/远端连接含跨项目能力，必须由所有者操作；peer 数据面沿用明确项目资源绑定。
   router.use('/data-migrations', (req, res, next) => {
     if (req.path === '/local-restore' && !isHumanSystemOwner(req)) {
-      res.status(403).json({ error: 'migration_restore_approval_required', message: '数据库覆盖恢复需要目标系统所有者授权。请由目标所有者发起拉取迁移；常规机器 Key（含 peer 标记）不能直接上传覆盖。' });
+      res.status(403).json({ error: 'migration_restore_approval_required', message: '数据库覆盖恢复需要目标系统管理员授权。请由目标系统管理员发起拉取迁移；常规机器 Key（含 peer 标记）不能直接上传覆盖。' });
       return;
     }
     if (req.path === '/local-dump' || isHumanSystemOwner(req)) { next(); return; }
-    res.status(403).json({ error: 'migration_owner_required', message: '迁移管理仅系统所有者可用；Agent 请先通过数据库具体操作审批入口。' });
+    res.status(403).json({ error: 'migration_owner_required', message: '迁移管理仅系统管理员可用；Agent 请先通过数据库具体操作审批入口。' });
   });
 
-  const peerPushRestoreMessage = '跨 CDS 覆盖恢复需要目标系统所有者发起拉取。请登录目标 CDS，将来源设为原 CDS、目标设为本机数据库，再执行迁移；当前端不能通过机器 Key 推送覆盖。';
+  const peerPushRestoreMessage = '跨 CDS 覆盖恢复需要目标系统管理员发起拉取。请登录目标 CDS，将来源设为原 CDS、目标设为本机数据库，再执行迁移；当前端不能通过机器 Key 推送覆盖。';
   function rejectPeerPushRestore(res: Response): void {
     res.status(409).json({ code: 'migration_peer_push_requires_target_pull', error: peerPushRestoreMessage });
   }
@@ -28312,7 +28382,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       const actor = branchPinActor(req);
       const source = req.body?.source ?? 'user';
       if (!['user', 'config'].includes(source)) { res.status(400).json({ error: 'source 必须为 user 或 config' }); return; }
-      if (source === 'config' && !isHumanSystemOwner(req)) { res.status(403).json({ error: '配置保护复核须由已登录的系统所有者明确授权' }); return; }
+      if (source === 'config' && !isHumanSystemOwner(req)) { res.status(403).json({ error: '配置保护复核须由已登录的系统管理员明确授权' }); return; }
       if (source === 'user' && !mayChangePin(branch.pinnedByUser, branch.userPin, req, actor)) {
         res.status(403).json({ error: '旧保护或其他操作者的保护须由人类明确处理' }); return;
       }
@@ -28442,7 +28512,15 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       };
     });
 
+    const deploymentPhases = deploymentPhaseBudget.snapshot();
     const warnings: Array<{ level: 'critical' | 'warning'; code: string; message: string }> = [];
+    const activityMissing = scheduler.enabled && snap?.previewActivity?.status === 'unknown';
+    warnings.push(...startupWarnings(deploymentPhases.start.queued,
+      scheduler.enabled && !activityMissing && snap?.memoryCapacity ? snap.lastCooling : undefined));
+    if (activityMissing && deploymentPhases.start.queued.some(item => item.reason === 'memory-headroom')) {
+      warnings.push({ level: 'warning', code: 'scheduler-activity-unavailable',
+        message: '预览访问记录暂时不可用，已暂停自动休眠，避免中断使用中的分支。请检查访问采集。' });
+    }
     if (scheduler.wired && !scheduler.enabled) {
       warnings.push({ level: 'critical', code: 'scheduler-disabled', message: '预览自动冷却已停用。请在调度器设置中启用空闲预览的自动冷却。' });
     } else if (snap?.memoryCapacity === null) {
@@ -28487,7 +28565,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       build,
       eventLoop,
       buildGate: { active: gate.active, queued: gate.queued, max: gate.max, load: gate.load },
-      deploymentPhases: deploymentPhaseBudget.snapshot(),
+      deploymentPhases,
       deploymentMemoryReservations: deploymentPhaseBudget.memorySnapshot(),
       deploymentMemoryReconciliation: containerService.deploymentMemoryReconciliation,
       warnings,

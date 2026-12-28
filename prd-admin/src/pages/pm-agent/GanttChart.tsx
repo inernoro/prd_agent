@@ -101,7 +101,7 @@ export function GanttChart({ tasks, milestones, onOpen, onMilestoneMove }: Props
                       onPointerDown={canDrag ? (e) => { e.preventDefault(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); setDrag({ id: m.id, startX: e.clientX, startOff: off, off }); } : undefined}
                       onPointerMove={canDrag ? (e) => { if (!drag || drag.id !== m.id) return; const dd = Math.round((e.clientX - drag.startX) / COL_W); const no = Math.min(days - 1, Math.max(0, drag.startOff + dd)); if (no !== drag.off) setDrag({ ...drag, off: no }); } : undefined}
                       onPointerUp={canDrag ? (e) => { if (!drag || drag.id !== m.id) return; const finalOff = drag.off; setDrag(null); (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId); if (finalOff !== off) onMilestoneMove!(m.id, new Date(min + finalOff * DAY_MS).toISOString()); } : undefined}>
-                      <span style={{ width: 11, height: 11, background: color, transform: 'rotate(45deg)', display: 'inline-block', borderRadius: 2, cursor: canDrag ? (dragging ? 'grabbing' : 'grab') : 'default', boxShadow: dragging ? `0 0 0 3px ${color}55` : undefined }} />
+                      <span style={{ width: 11, height: 11, background: color, transform: dragging ? 'rotate(45deg) scale(1.22)' : 'rotate(45deg)', display: 'inline-block', borderRadius: 2, cursor: canDrag ? (dragging ? 'grabbing' : 'grab') : 'default', transition: 'transform 120ms ease' }} />
                       <span className="text-[10px] whitespace-nowrap" style={{ color: dragging ? color : 'var(--text-secondary)' }}>{m.title}{dragging ? ` · ${fmt(liveDate)}` : ''}</span>
                     </div>
                   );

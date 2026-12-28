@@ -1,0 +1,73 @@
+import { createHash } from 'node:crypto';
+import { BSON } from 'mongodb';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { expect, it } from 'vitest';
+import { inspect, evaluate } from './schema.mjs';
+import policy from './policy.json';
+import legacy from './legacy.json';
+import driverLegacy from './driver-legacy.json';
+
+it('主干新增的缓冲区和备份指标满足每份采样记录的增量预算', () => {
+  const contract = policy['Mongo.src/services/ops-history.ts#flush.1'];
+  const extra = { buffers: Number.MAX_VALUE, backupTransfers: Number.MAX_VALUE };
+  expect(Object.keys(extra)).toEqual(contract.budgetScope);
+  expect(BSON.calculateObjectSize(extra) - BSON.calculateObjectSize({})).toBeLessThanOrEqual(contract.maxBytes);
+});
+
+// The legacy inventory is frozen at 6191c81f0. Add explicit reviewed policy
+// entries, never regenerate this file from the PR head to make a check pass.
+it('每项持久化模型变动都经过容量、保留周期和超限处置评审', () => {
+  const raw = readFileSync(new URL('./legacy.json', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  expect(createHash('sha256').update(raw).digest('hex')).toBe('4bf892708fd0e2eb6631d84f620855204bbf75e25a0229ab270a28bda0d92d8d');
+  const access = readFileSync(new URL('./driver-legacy.json', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  expect(createHash('sha256').update(access).digest('hex')).toBe('56681c34a3dfb90a13f9eed1acd5a7dc77e32d5468e3bb5a9a579ea034319b60');
+  const before = Object.fromEntries(Object.entries({ ...JSON.parse(raw), ...driverLegacy }).map(([key, shape]) => [key, { shape }]));
+  const current = inspect(process.cwd());
+  const { issues, list } = evaluate(before, current, policy);
+  expect(issues, JSON.stringify(list)).toEqual([]);
+}, 90_000);
+
+it('检查穿透别名和已有嵌套对象，缺任何声明或将历史装进配置都不能通过', () => {
+  const types = resolve('src/types.ts');
+  const mongo = resolve('src/infra/state-store/mongo-split-store.ts');
+  const driver = resolve('src/infra/state-store/mongo-split-handle.ts');
+  const speed = resolve('src/services/speed-store.ts');
+  const fields = inspect(process.cwd(), {
+    [speed]: readFileSync(speed, 'utf8').replace('interface SpeedDoc extends SpeedStat {', 'interface SpeedDoc extends SpeedStat { extraHistory?: string[];'),
+    [driver]: readFileSync(driver, 'utf8').replace('interface ProjectDoc {', 'interface ProjectDoc { recent?: string[];'),
+    [resolve('src/new-store.ts')]: "db.collection<{ _id:string, trail: string[] }>('new_history')",
+    [mongo]: readFileSync(mongo, 'utf8')
+      .replace('interface ISplitMongoHandle {', 'interface ISplitMongoHandle { audits?(): ISplitMongoCollection<{_id:string, trail:string[]}>;')
+      .replace('releaseRunOverflow?: ReleaseRunOverflow;', 'releaseRunOverflow?: ReleaseRunOverflow; addedHistory?: string[];'),
+    [types]: readFileSync(types, 'utf8') + `
+      type Trail = ReadonlyArray<{ when: number }>;
+      export interface ServiceState { addedHistory?: Trail }
+      export interface Project { exampleLink?: string; unbounded?: Record<string, number> }
+    `,
+  });
+  const check = (path: string, overrides = {}) => {
+    const field = fields[path];
+    expect(field).toBeDefined();
+    const entry = { shape: field.shape, owner: 'test', growth: 'current', location: 'document',
+      maxBytes: 128, retentionDays: 'while-current', overflow: 'external-reference', evidence: 'fixed id', ...overrides };
+    return evaluate({}, { [path]: field }, { [path]: entry }).issues;
+  };
+  expect(check('Project.exampleLink')).toEqual([]);
+  expect(fields['ISplitMongoHandle.audits'].flags).toContain('list');
+  expect(fields['Mongo.src/new-store.ts#module.1']).toBeDefined();
+  const actualProject = 'Mongo.src/infra/state-store/mongo-split-handle.ts#connect.2';
+  expect(fields[actualProject].shape).not.toBe(driverLegacy[actualProject]);
+  const speedModel = 'Mongo.src/services/speed-store.ts#col.1';
+  expect(fields[speedModel].shape).not.toBe(driverLegacy[speedModel]);
+  const unchanged = 'Mongo.src/services/http-log-store.ts#init.1';
+  expect(fields[unchanged].shape).toBe(driverLegacy[unchanged]);
+  for (const key of ['maxBytes', 'retentionDays', 'overflow', 'owner', 'evidence', 'shape']) {
+    expect(check('Project.exampleLink', { [key]: undefined })).not.toEqual([]);
+  }
+  expect(check('Project.unbounded')).not.toEqual([]);
+  expect(check('BranchEntry.services')).not.toEqual([]);
+  expect(fields['BranchEntry.services'].shape).not.toBe(legacy['BranchEntry.services']);
+  expect(fields['GlobalRest.addedHistory'].flags).toContain('list');
+  expect(check('GlobalRest.addedHistory')).not.toEqual([]);
+}, 90_000);

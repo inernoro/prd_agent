@@ -412,6 +412,31 @@ describe('ContainerService', () => {
         mock.addResponsePattern(/docker run/, () => ({ stdout: 'cid', stderr: '', exitCode: 0 }));
       };
 
+      it('迁移配置只写入受限的运行时文件，容器环境回读不显示连接凭据', async () => {
+        stubDocker(() => true);
+        const write = vi.spyOn(fs, 'writeFileSync');
+        try {
+          const profile = expressProfile();
+          await service.runService({ ...makeEntry(), githubCommitSha: recorded }, profile, makeService(), undefined, undefined, {
+            prepareMigration: async runtime => {
+              expect(runtime.defaultEntrypoint).toBe(true);
+              expect(runtime.imageId).toBe('sha256:' + 'a'.repeat(64));
+              runtime.env.DatabaseMigration__ConnectionString = 'sensitive-sql';
+              runtime.env.DatabaseMigration__Redis = 'sensitive-redis';
+            },
+          });
+          const file = write.mock.calls.find(([, body]) => String(body).includes('sensitive-sql'));
+          expect(file?.[2]).toMatchObject({ mode: 0o600, flag: 'wx' });
+          expect(fs.existsSync(String(file?.[0]))).toBe(false);
+          expect(JSON.stringify([mock.commands, profile])).not.toContain('sensitive-');
+          mock.addResponsePatternFirst(/docker inspect .*\.Config.Env/, () => ({
+            stdout: 'DatabaseMigration__ConnectionString=sensitive-sql\nDatabaseMigration__Redis=sensitive-redis\nOTHER=value\n',
+            stderr: '', exitCode: 0,
+          }));
+          expect(await service.getEnv('api')).toBe('DatabaseMigration__ConnectionString=***\nDatabaseMigration__Redis=***\nOTHER=value\n');
+        } finally { write.mockRestore(); }
+      });
+
       it('最新提交有 CI 镜像：直接用它，不回退编译，容器里的提交号也是最新的', async () => {
         stubDocker((image) => image.endsWith(`sha-${latest}`));
         const writeSpy = vi.spyOn(fs, 'writeFileSync');
@@ -1343,6 +1368,39 @@ describe('ContainerService', () => {
         expect(previewRuntime(branches[1], false)).toBeUndefined();
         expect(heal).toHaveBeenCalledOnce();
       } finally { release(); clock.mockRestore(); await first; }
+    });
+
+    it('候选启动排队期间继续核对原容器，不能启动恢复或拿替代容器报正常', async () => {
+      const svc = { profileId: 'api', containerId: 'original', containerName: 'api', status: 'running' };
+      const branch = { id: 'b', projectId: 'p', status: 'building', services: { api: svc } } as BranchEntry;
+      const current = { containerId: svc.containerId, containerName: svc.containerName, running: true };
+      const heal = vi.fn();
+      const tick = createTick({
+        config: { mode: 'scheduler' }, shutdownInProgress: false, isSelfUpdateDraining: () => false, isRemoteExecutorOwned,
+        computeCdsInstanceId: () => 'instance', beginRuntimeScan, healPreviewService: heal, resolveEffectiveProfile,
+        stateService: { getAllBranches: () => [branch], getBranch: () => branch, getProject: () => ({}),
+          getEffectiveProfilesForBranch: () => [{ id: 'api' }], getInfraServices: () => [] },
+        branchOperationCoordinator: { getActiveOperations: () => [] }, completeBackgroundBranchOperation() {},
+        containerService: { discoverAppContainersWithStatus: async () => ({ ok: true, containers: new Map([['b/api', current]]) }),
+          discoverInfraContainers: async () => new Map() },
+      });
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+      try {
+        await tick();
+        branch.services.api.pendingRuntime = { ...branch.services.api, containerName: 'candidate' };
+        clock.mockReturnValue(122000);
+        expect(previewRuntime(branch, false)).toBe('unknown');
+        await tick();
+        expect(previewRuntime(branch, false)).toBeUndefined();
+        current.running = false;
+        await tick();
+        expect(previewRuntime(branch, false)).toBe('down');
+        current.containerId = 'other';
+        current.running = true;
+        await tick();
+        expect(previewRuntime(branch, false)).toBe('unknown');
+        expect(heal).not.toHaveBeenCalled();
+      } finally { clock.mockRestore(); }
     });
 
     it('巡检按不可变 ID 恢复分支额外服务，重置替换容器预算并应用分支探针', async () => {

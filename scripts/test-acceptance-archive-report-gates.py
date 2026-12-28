@@ -289,6 +289,25 @@ P1: 报告页右侧为空且遮挡正文，没有截图锚点。
         raise AssertionError("standard interactive HTML is missing the acceptance template marker")
     if html.count('class="edition-version">v0.9</small>') != 2:
         raise AssertionError("report version must be visible in the sidebar and masthead")
+    expected_skill_ver = archive.get_skill_version()
+    if not expected_skill_ver or expected_skill_ver == "0.0.0-unknown":
+        raise AssertionError(f"cannot resolve SKILL.md version: {expected_skill_ver!r}")
+    if f'data-skill-version="{expected_skill_ver}"' not in html:
+        raise AssertionError("interactive HTML must bind current SKILL.md version")
+    if f'<meta name="acceptance-skill-version" content="{expected_skill_ver}"/>' not in html:
+        raise AssertionError("interactive HTML missing acceptance-skill-version meta tag")
+    if '<meta name="acceptance-quality-gate" content="vr-1.0:enforced"/>' not in html:
+        raise AssertionError("interactive HTML missing acceptance-quality-gate meta tag")
+    if html.count(f'class="skill-version" data-skill-version="{expected_skill_ver}"') != 2:
+        raise AssertionError("skill template version must be visible in both hero and footer")
+    import json as _json, re as _re
+    ssot_m = _re.search(r'<script type="application/json" id="report-ssot-summary">(.*?)</script>', html, _re.S)
+    if not ssot_m:
+        raise AssertionError("interactive HTML missing report-ssot-summary JSON")
+    ssot_obj = _json.loads(ssot_m.group(1))
+    gen_obj = ssot_obj.get("generator") or {}
+    if gen_obj.get("skillVersion") != expected_skill_ver or gen_obj.get("gateMode") != "enforced":
+        raise AssertionError(f"report-ssot-summary generator mismatch: {gen_obj!r}")
 
     business_report = """
 ## 结论与处理顺序

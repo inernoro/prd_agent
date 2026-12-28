@@ -40,6 +40,20 @@ describe('独立批准与连续调试的服务层约束', () => {
       state: 'open', headSha: B, baseRef: 'main', checkedAt: new Date(now).toISOString() }), () => new Date(now));
   });
   afterEach(async () => { await state.flush(); fs.rmSync(root,{ recursive: true, force: true }); resetReleaseTargetLocksForTest(); vi.restoreAllMocks(); });
+  it('无关项目保存失败不绕过本项目的独立审批和共享存储确认', async () => {
+    const original = state.flush.bind(state);
+    const flush = vi.spyOn(state, 'flush').mockImplementation(async projectId => {
+      if (projectId !== 'p') throw new Error('unrelated project unavailable');
+      await original(projectId);
+    });
+    try {
+      await expect(service.authorize(input())).rejects.toThrow('独立批准');
+      const record = await approve();
+      expect((await service.authorize(input())).authorizationId).toBe(record.id);
+      expect(flush).toHaveBeenCalledWith('p');
+    } finally { flush.mockRestore(); }
+  });
+
   it('无批准时拒绝，并持久记录拦截原因', async () => {
     await expect(service.authorize(input())).rejects.toThrow('独立批准');
     expect(service.list('p').attempts[0]).toMatchObject({ result: 'denied', candidateSha: B, operator: alice });

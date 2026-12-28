@@ -74,7 +74,7 @@
 ```bash
 grep -rInE "skills/<name>|<name>|<trigger>|<name> 技能|走 <name>" . \
   --exclude-dir=.git --exclude-dir=node_modules \
-  | grep -vE "CHANGELOG\.md|doc/report\.|<本次 changelog 碎片>|已下线|已删除|曾合并"
+  | grep -vE "CHANGELOG\.md|doc/report\.|已下线|已删除|曾合并"
 ```
 
 把命中逐条判定为：① 作为技能的悬空引用（必须改）② 同名功能/API/代码（保留）③ 历史记录（保留）。**只有把三类都判完才算扫干净。**

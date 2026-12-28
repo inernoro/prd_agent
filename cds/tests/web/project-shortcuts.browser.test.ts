@@ -37,8 +37,9 @@ it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试�
       import { UsersTab } from './src/pages/cds-settings/tabs/UsersTab';
       import { ProjectCard } from './src/pages/ProjectListPage';
       import { ConsoleAuthContext } from './src/lib/consoleAuthContext';
-      const owner = location.search === '?owner';
-      const status = { enabled: true, user: { id: 'viewer', isSystemOwner: owner } };
+      const role = location.search.slice(1) || 'member';
+      const owner = role === 'owner' || role === 'admin';
+      const status = { enabled: true, user: { id: 'viewer', role, isSystemOwner: owner } };
       const project = { id: 'demo', name: '示例', slug: 'demo', branchCount: 0, runningServiceCount: 0 };
       const noop = () => {};
       createRoot(document.getElementById('root')).render(<MemoryRouter>
@@ -64,11 +65,13 @@ it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试�
     const projects = [{ id: 'demo', name: '示例' }, { id: 'other', name: '其他' }];
     const pathToActivate = '/activate#invite=fixture';
     let attempts = 0;
+    const createdRoles: string[] = [];
     await page.route('**/*', serve((route, api) => {
       const req = route.request();
       if (req.method() === 'GET') return route.fulfill({ json: { users: [], sessions: [], requests: [], projects } });
       writes.push(req.method() + ' ' + api);
       if (req.method() === 'POST' && api === '/api/auth/users') {
+        createdRoles.push(req.postDataJSON().role);
         return route.fulfill({ json: { user: { id: 'new', username: 'example' },
           invitation: { path: pathToActivate, expiresAt: '2099-01-01T00:00:00Z' } } });
       }
@@ -89,7 +92,7 @@ it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试�
       for (const axis of [0, 1]) expect(new Set(positions.map(p => p[axis])).size).toBe(3);
       expect(await cells.evaluateAll(items => items.map(el => el.getAttribute('href')))).toEqual([
         '/branches/demo', '/release-center?project=demo', '/task-schedule?project=demo', '/reports?project=demo',
-        '/status/demo', '/improvements?project=demo', '/code-reviews?project=demo', '/engineering-planning?project=demo', '/design?project=demo',
+        '/status/demo', '/perf?project=demo', '/code-reviews?project=demo', '/engineering-planning?project=demo', '/design?project=demo',
       ]);
       expect(await page.getByRole('menuitem', { name: '删除项目' }).count()).toBe(owner ? 1 : 0);
       await cells.first().focus();
@@ -124,6 +127,21 @@ it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试�
       expect(writes).toHaveLength(3);
       expect(copies).toHaveLength(1);
     }
+
+    // The role-switch must discard the stale member selection at submit time.
+    allowCopy = true;
+    await page.goto('https://cds.example.test/?admin');
+    await page.getByRole('button', { name: '邀请成员' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('用户名').fill('next-admin');
+    await dialog.getByText('示例', { exact: true }).click();
+    await dialog.getByText('管理员', { exact: true }).click();
+    await dialog.getByText(/管理员可管理全部现有及未来项目/).waitFor();
+    expect(await dialog.getByText('自动授权未来所有项目').count()).toBe(0);
+    await dialog.getByRole('button', { name: '创建并复制邀请链接' }).click();
+    await dialog.getByText(/激活后可管理全部项目/).waitFor();
+    expect(createdRoles).toEqual(['member', 'admin']);
+    expect(writes.slice(3)).toEqual(['POST /api/auth/users']);
   } finally { await browser.close(); }
 }, 30_000);
 
@@ -141,6 +159,7 @@ it('激活时密码被拒后原地重试，只有结果未知时才建议登录�
     page.setDefaultTimeout(6_000);
     const policy = '口令需为 8–512 位且不含换行';
     let attempts = 0;
+    const createdRoles: string[] = [];
     await page.route('**/*', serve((route, pathname) => {
       if (pathname === '/api/auth/invitations/preview') return route.fulfill({ json: { username: 'example', providers: {} } });
       if (pathname !== '/api/auth/invitations/activate') return route.fulfill({ status: 404 });
@@ -179,7 +198,7 @@ const projectActivityFixture = () => browserFixture(`
     );
   `);
 
-it('成员从验收与持续优化打开报告证据时保留阅读器隔离', async () => {
+it('成员从验收中心打开报告证据时保留阅读器隔离', async () => {
   const { browser, serve } = await projectActivityFixture();
   try {
     const page = await browser.newPage();
@@ -195,7 +214,7 @@ it('成员从验收与持续优化打开报告证据时保留阅读器隔离', a
         body: '<a href="' + evidence + '" target="_blank" rel="noopener noreferrer">查看证据</a>' });
       return route.fulfill({ json: {} });
     }));
-    for (const area of ['reports', 'improvements']) {
+    for (const area of ['reports']) {
       await page.goto('https://cds.example.test/' + area);
       await page.getByRole('button', { name: '查看报告' }).click();
       const frame = page.locator('iframe[title="示例报告"]');
@@ -215,7 +234,7 @@ it('成员从验收与持续优化打开报告证据时保留阅读器隔离', a
   } finally { await browser.close(); }
 }, 30_000);
 
-it('持续优化轮询短暂失败时保留报告并标记旧数据，恢复后移除提示，撤权后清空', async () => {
+it('监控中心轮询短暂失败时保留报告并标记旧数据，恢复后移除提示，撤权后清空', async () => {
   const { browser, serve } = await projectActivityFixture();
   try {
     const page = await browser.newPage();
@@ -225,7 +244,7 @@ it('持续优化轮询短暂失败时保留报告并标记旧数据，恢复后�
     await page.route('**/*', serve((route, path) => {
       if (path === '/api/projects') return route.fulfill({ json: { projects: [{ id: 'demo', name: '示例' }] } });
       if (path === '/api/reports/r1/raw') return route.fulfill({ contentType: 'text/html', body: '<p>报告详情</p>' });
-      if (path === '/api/projects/demo/activity/improvements') {
+      if (path === '/api/projects/demo/activity/status') {
         if (response === 'offline') return route.abort('internetdisconnected');
         if (response !== 200) return route.fulfill({ status: response, json: { error: '读取失败' } });
         return route.fulfill({ json: {
@@ -234,7 +253,7 @@ it('持续优化轮询短暂失败时保留报告并标记旧数据，恢复后�
       }
       return route.fulfill({ json: {} });
     }));
-    await page.goto('https://cds.example.test/improvements');
+    await page.goto('https://cds.example.test/status');
     await page.getByRole('button', { name: '查看报告' }).click();
     const frame = page.frameLocator('iframe[title="示例报告"]');
     await frame.getByText('报告详情').waitFor();

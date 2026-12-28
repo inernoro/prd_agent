@@ -59,7 +59,7 @@
 .collection-danger-actions .button-danger { background: transparent; color: var(--hosting-danger); border: 1px solid var(--hosting-border-strong); }
 .collection-checkbox { display: flex; align-items: center; gap: 8px; }
 .collection-generated-link { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; padding: 12px; border: 1px solid var(--border-default); border-radius: var(--radius-tag); color: var(--text-primary); }
-.collection-manager button:focus-visible, .collection-manager input:focus-visible, .collection-manager select:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.collection-manager button:focus-visible, .collection-manager input:focus-visible, .collection-manager select:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
 .collection-share-dialog .collection-manager { padding: 24px; }
 @media (max-width: 700px) {
   .hosted-collection-dialog > div:first-child { padding: 16px; }

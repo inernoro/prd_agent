@@ -25,7 +25,7 @@ const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =
 const violations = [];
 
 for (const full of walk(SRC)) {
-  const rel = path.relative(SRC, full);
+  const rel = path.relative(SRC, full).replace(/\\/g, '/');
   if (!/\.(css|tsx|ts)$/.test(rel)) continue;
   const lines = fs.readFileSync(full, 'utf8').split('\n');
 
@@ -79,7 +79,7 @@ function declarationBlock(lines, start) {
 }
 
 for (const full of walk(SRC)) {
-  const rel = path.relative(SRC, full);
+  const rel = path.relative(SRC, full).replace(/\\/g, '/');
   if (!/\.tsx?$/.test(rel) || rel === 'lib/typography.ts') continue;
   const lines = fs.readFileSync(full, 'utf8').split('\n');
   lines.forEach((line, i) => {
@@ -119,7 +119,7 @@ function enclosingBlock(lines, index) {
 const smallProseHits = {};
 
 for (const full of walk(SRC)) {
-  const rel = path.relative(SRC, full);
+  const rel = path.relative(SRC, full).replace(/\\/g, '/');
   if (!/\.(tsx?|css)$/.test(rel) || rel === 'lib/typography.ts') continue;
   const lines = fs.readFileSync(full, 'utf8').split('\n');
   const flagged = new Set();

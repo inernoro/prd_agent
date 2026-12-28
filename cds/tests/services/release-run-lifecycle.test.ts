@@ -173,6 +173,30 @@ describe('ReleaseService 阶段一止血', () => {
     });
   }
 
+  it.each(['发布', '回滚'])('%s 在保存期间被取消或换目标时不派发执行器', async action => {
+    const { service, calls } = createService(async () => 'unused');
+    const target = releaseTarget(healthUrl);
+    target.ssh!.rollbackCommand = './rollback.sh';
+    stateService.upsertReleaseTarget(target);
+    seedRun({ releaseId: 'previous', status: 'success' });
+    seedRun({ releaseId: 'current', status: 'success', previousReleaseId: 'previous' });
+    let runId = '';
+    service.onRunStarted(run => { runId = run.releaseId; });
+    const flush = stateService.flush.bind(stateService);
+    const gate = vi.spyOn(stateService, 'flush').mockImplementation(async id => {
+      if (!runId) return flush(id);
+      expect(id).toBe('p1');
+      if (action === '回滚') expect(service.cancelRelease(runId, 'tester').ok).toBe(true);
+      else stateService.upsertReleaseTarget({ ...target, ssh: { ...target.ssh!, host: 'changed.invalid' } });
+    });
+    try {
+      const outcome = action === '回滚' ? service.startRollback('current', 'tester', 'previous') : start(service);
+      await expect(outcome).rejects.toThrow(/状态已变更|配置已变化/);
+      expect(runId).toBeTruthy();
+      expect(calls.filter(req => isDeployCommand(req.command) || req.command.includes('./rollback.sh'))).toEqual([]);
+    } finally { gate.mockRestore(); }
+  });
+
   it('生产入口已有 503 时允许发布，并保留故障证据', async () => {
     seedRun({ releaseId: 'rel_previous', status: 'success' });
     healthServer.removeAllListeners('request');

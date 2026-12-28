@@ -73,15 +73,15 @@ interface FlatEntry extends ChangelogEntry {
 type HistorySubtab = 'releases' | 'fragments' | 'github_logs' | 'github_pending_review' | 'hotfix';
 
 const HISTORY_TABS: { value: HistorySubtab; label: string }[] = [
-  { value: 'releases', label: '已发布' },
-  { value: 'fragments', label: '未发布' },
+  { value: 'releases', label: '版本记录' },
+  { value: 'fragments', label: '待发版' },
   { value: 'github_logs', label: '代码提交' },
   { value: 'github_pending_review', label: '待审核' },
   { value: 'hotfix', label: '缺陷修复' },
 ];
 const HISTORY_TAB_SOURCE: Record<HistorySubtab, string> = {
-  releases: '已经上线的改动',
-  fragments: '合并了、还没上线的改动',
+  releases: '按版本查看更新说明和历史改动',
+  fragments: '当前分支尚未纳入版本的改动',
   github_logs: '最近一周的提交，35 秒自动同步一次',
   github_pending_review: '还在等审核的合并请求',
   hotfix: '为同事上报的缺陷做的修复，点编号看缺陷',
@@ -612,7 +612,7 @@ export default function ChangelogPage() {
   }, []);
 
   // 只在用户进入「GitHub 提交」子 tab 时才启动 35s 轮询；
-  // 默认子 tab 是「已发布」，否则首屏 mount 时 requestIdleCallback 会与初始渲染抢主线程
+  // 默认子 tab 是「版本记录」，否则首屏 mount 时 requestIdleCallback 会与初始渲染抢主线程
   // 实时性兜底：handleServerUpdate (SSE push) 仍在常驻，后端有更新会主动推。
   useEffect(() => {
     if (activeTab !== 'update_center') return;
@@ -1021,9 +1021,9 @@ export default function ChangelogPage() {
   const activeSummaryThinking = summaryThinking[historySubtab];
   const activeSummaryError = summaryError[historySubtab];
   const activeSummaryLabel = historySubtab === 'releases'
-    ? '已发布'
+    ? '版本记录'
     : historySubtab === 'fragments'
-      ? '未发布'
+      ? '待发版'
       : historySubtab === 'github_logs'
         ? 'GitHub 提交'
         : historySubtab === 'github_pending_review'
@@ -1285,11 +1285,11 @@ export default function ChangelogPage() {
 
         {historySubtab === 'releases' && (
           <>
-            {loadingReleases && !releases && <MapSectionLoader text="正在加载已发布流水…" />}
+            {loadingReleases && !releases && <MapSectionLoader text="正在加载版本记录…" />}
 
             {!loadingReleases && releases && publishedTimelineGroups.length === 0 && (
               <div className="py-20 text-center text-[13px] text-token-muted">
-                暂无已发布流水
+                暂无版本记录
               </div>
             )}
 
@@ -1308,7 +1308,7 @@ export default function ChangelogPage() {
                             key={version}
                             className="text-[12px] text-token-muted"
                           >
-                            {version} 上线
+                            {version}
                           </span>
                         ))}
                       </div>
@@ -1340,7 +1340,7 @@ export default function ChangelogPage() {
                 <IncrementalSentinel
                   refEl={releaseList.sentinelRef}
                   show={releaseList.hasMore}
-                  text={`继续加载已发布流水 ${Math.min(RELEASES_VISIBLE_STEP, publishedTimelineGroups.length - releaseList.visibleCount)} 个日期…`}
+                  text={`继续加载版本记录 ${Math.min(RELEASES_VISIBLE_STEP, publishedTimelineGroups.length - releaseList.visibleCount)} 个日期…`}
                 />
               </div>
             )}
@@ -1349,17 +1349,17 @@ export default function ChangelogPage() {
 
         {historySubtab === 'fragments' && (
           <>
-            {!currentWeek && <MapSectionLoader text="正在加载未发布改动…" />}
+            {!currentWeek && <MapSectionLoader text="正在加载待发版改动…" />}
 
             {currentWeek && (currentWeek.fragments?.length ?? 0) === 0 && (
               <div className="py-20 text-center text-[13px] text-token-muted">
-                暂无未发布改动
+                暂无待发版改动
               </div>
             )}
 
             {currentWeek && (currentWeek.fragments?.length ?? 0) > 0 && fragmentGroups.length === 0 && (
               <div className="py-20 text-center text-[13px] text-token-muted">
-                当前筛选条件下暂无未发布改动
+                当前筛选条件下暂无待发版改动
               </div>
             )}
 
@@ -1389,7 +1389,7 @@ export default function ChangelogPage() {
                   show={fragmentList.hasMore || (currentWeek?.hasMore ?? false)}
                   text={
                     fragmentList.hasMore
-                      ? `继续加载未发布日期 ${Math.min(FRAGMENT_GROUPS_VISIBLE_STEP, fragmentGroups.length - fragmentList.visibleCount)} 组…`
+                      ? `继续加载待发版日期 ${Math.min(FRAGMENT_GROUPS_VISIBLE_STEP, fragmentGroups.length - fragmentList.visibleCount)} 组…`
                       : `从服务器加载更多日期组…`
                   }
                 />

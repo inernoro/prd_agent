@@ -103,7 +103,7 @@ export const ECOSYSTEM_SYNERGY_ROWS: EcosystemSynergyRow[] = [
   {
     dimension: '03 边框与表面层次',
     mapSpec: '一个面最多一圈边（R-11）；靠 --paper-lift-1..3 明度分层，浅色绝不发黄',
-    cdsSpec: 'base / raised / sunken 三层表面 + 1px --hairline 发丝线，剥除灰框套娃',
+    cdsSpec: 'base / raised / sunken 三层暖石与石墨表面 + 同面无横竖分割线、toolbar-fill 浅底无框控件与无腰斩抬升卡',
     llmgwSpec: '贴边全宽日志表 + 42em 正文阅读带；零卡片阴影，详情一律走右侧深投影抽屉',
     sharedInvariant: '100% 走根主题 CSS 变量，白天主题严禁暗色背景，双主题正文对比度 >= 4.5:1',
   },

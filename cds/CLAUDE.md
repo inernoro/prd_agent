@@ -119,9 +119,11 @@ Agent 通过 CDS 操作用户浏览器的规范见仓库根 `.claude/rules/bridg
 
 | 规则 | 所在 | 触发范围 | 核心 |
 |------|------|---------|------|
+| `borderless-surface.md` | `cds/.claude/rules/` | `cds/web/src/pages/**/*.tsx`, `cds/web/src/styles/` | **CDS 无横线表面与交互品味**：减法优先，复用 `.cds-bl-*` 共享原语，禁横竖线与双箭头，返回微高亮锚定，弹窗一步极简配「让 Agent 帮你」栏，成熟核心页改前必先走 `/cds-contrast` 出对照组 |
 | `scope-naming.md` | `cds/.claude/rules/` | 任何 UI 文案 / API 路径 / 状态字段 / commit | **强命名规范**：「CDS 系统设置」vs「项目设置」必须明示，禁裸用「设置」「用户设置」「全局设置」 |
 | `settings-taxonomy.md` | `cds/.claude/rules/` | 系统与项目设置页签、导航文案 | 复用常用、接入、运行、数据、观测、危险区六组词表，遵循各组适用范围。 |
 | `mobile-layout-fallback.md` | `cds/.claude/rules/` | `cds/web/src/**/*.tsx`, `cds/web/src/index.css` | desktop-fill 必须配 mobile-flow 兜底：< lg 从「填满」切到「自然流」（`flex flex-col` + 限高滚动区 + 模态 body 可滚 + 浮层限宽截断），desktop 用 `lg:` 叠回 fill；防止富面板在手机重叠/塌陷/溢出 |
+| `gesture-unification.md` | 仓库根 `.claude/rules/` | `cds/web/src/pages/design-workspace/`, 任意 2D 画布 | Mac 触控板双指平移/捏合缩放统一 + 2D 画布持久化、增量 `keepalive` 落盘、`manualPos` 锁定与防越界黑屏铁律 |
 | `cds-theme-tokens.md` | 仓库根 `.claude/rules/` | `cds/web-legacy/*.css`, `cds/web/src/index.css`, 新 modal/弹窗 | token 双主题 + 禁暗色 fallback + z-index 表 |
 | `frontend-modal.md` | 仓库根 `.claude/rules/` | React 和 legacy 的弹层 | 核实 inline style 尺寸、根挂载和 `min-height: 0` 滚动链，使用 shadcn Dialog 也要核对最终渲染和移动端表现 |
 | `bridge-ops.md` | 仓库根 `.claude/rules/` | `cds/src/routes/bridge.ts` | 仅已启用且获准时使用，命令分支 ID 放 URL，中文 description 必填，登录后用 spa-navigate |

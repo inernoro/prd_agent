@@ -1,3 +1,4 @@
+import { DesignRelations } from './design-workspace/DesignRelations';
 import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -13,7 +14,7 @@ import { DesignBoardStudioSkeleton, DesignWorkspaceSkeleton } from '@/components
 import { ApiError, apiRequest, apiUrl } from '@/lib/api';
 import { requestAgentAccess } from '@/lib/agent-onboarding';
 import type { DesignComment, DesignEntry, DesignReviewer, DesignScreen, DesignTheme, DesignUpgrade, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../src/shared/design-workspace';
-import { adoptedFrameworkVersion, currentDesignRun, designProgramEvidenceRequired, frameworkInUse, frameworkMaterialCandidates, isDesignRecordDelivery, latestDesignFeedbackAt, latestDesignRecordAt, type DesignMaterialKey, type FrameworkResolutions } from '../../../src/shared/design-workspace';
+import { adoptedFrameworkVersion, currentDesignRun, designProgramEvidenceRequired, frameworkInUse, frameworkMaterialCandidates, isDesignRecordDelivery, latestDesignRecordAt, type DesignMaterialKey, type FrameworkResolutions } from '../../../src/shared/design-workspace';
 import { workspaceProjects, type PlanningProject, type WorkspaceProjectList, usePlanningRead } from './engineering-planning/planning-ui';
 import type { SidePin } from './design-workspace/DesignCanvas';
 import { arrangeScreens, DesignDeliverySide, readScreenOrder, saveScreenOrder, type DesignFullView, type ScreenOrder, type SideTab } from './design-workspace/DesignDeliverySide';
@@ -29,7 +30,9 @@ import { AgentAssistBar } from './design-workspace/AgentAssistBar';
 import type {
   BoardFrameDecisionInput,
   BoardPanelKind,
+  BoardSaveStatus,
   BoardShareCreationResult,
+  BoardUpdateOptions,
 } from './design-workspace/DesignBoardCanvas';
 import {
   alignNotesToFrames,
@@ -37,6 +40,7 @@ import {
   attachBoardDesignReferences,
   canActorManageBoardOwnership,
   canActorMutateBoard,
+  isDesignBoardLayoutMode,
   isFullBoardSnapshot,
   mergeParsedPortableBoards,
   parseBoardZipBytes,
@@ -46,6 +50,7 @@ import {
   syncBoardSheetsFromActiveRoot,
   zipContainsDesignManifest,
   type DesignBoardEntry,
+  type DesignBoardFrame,
   type DesignBoardLayoutMode,
   type DesignBoardListResponse,
   type ParsedPortableBoard,
@@ -57,7 +62,7 @@ import {
   DesignFrameworkView, DesignRecord, DesignReviewDialog, FrameworkFullscreenCanvas, RecordTimeline, useDesignPanelStatus,
 } from './design-workspace/DesignPanels';
 import { CopyDesignBuildPrompt, designBuildPrompt, DesignDemoOnboardingTutorial, DesignSkillsMenu, SkillGuide } from './design-workspace/SkillGuide';
-import { defaultDesignScreen, designDate, designDetailPath, designFeedbackAwaitsViewer, designPath, designPublisherLabel, designSourceNames, designStatus, emptyDesignViewer, failedBaseline, latestDesign, legacyRequirementGroup, materialNames, openReviews, scopePath, statusNames, type DesignCommand } from './design-workspace/design-ui';
+import { defaultDesignScreen, designDate, designDetailPath, designFeedbackAwaitsViewer, designPath, designPublisherLabel, designSourceNames, designStatus, effectiveDesignFeedbackAt, emptyDesignViewer, failedBaseline, latestDesign, legacyRequirementGroup, materialNames, openReviews, scopePath, statusNames, type DesignCommand } from './design-workspace/design-ui';
 import './engineering-planning/planning.css';
 import './design-workspace/design.css';
 import './design-workspace/design-v17-delivery.css';
@@ -260,7 +265,32 @@ export function DesignWorkspacePage() {
   const boardSaveInFlightRef = useRef<Record<string, Promise<void> | undefined>>({});
   const pendingBoardDraftRef = useRef<Record<string, DesignBoardEntry>>({});
   const dirtyBoardRef = useRef<Record<string, DesignBoardEntry>>({});
+  const inFlightSaveEntryRef = useRef<
+    Record<string, { snapshot: DesignBoardEntry; payload: DesignBoardEntry & { requestId: string } }>
+  >({});
   const latestServerRevisionRef = useRef<Record<string, number>>({});
+  const syncedServerBoardHtmlRef = useRef<Record<string, Map<string, string>>>({});
+  const [boardSaveStatusByKey, setBoardSaveStatusByKey] = useState<Record<string, BoardSaveStatus>>({});
+  const recordSyncedBoardHtml = useCallback((bKey: string, board: DesignBoardEntry) => {
+    const map = new Map<string, string>();
+    const activeSheet =
+      board.viewedSheetId ?? board.sheetId ?? board.activeSheetId ?? board.sheets?.[0]?.id ?? 'sheet-1';
+    for (const f of board.frames ?? []) {
+      if (!f.htmlOmitted && typeof f.html === 'string') {
+        map.set(`${activeSheet}:${f.id}`, f.html);
+      }
+    }
+    for (const s of board.sheets ?? []) {
+      for (const f of s.frames ?? []) {
+        if (!f.htmlOmitted && typeof f.html === 'string') {
+          map.set(`${s.id}:${f.id}`, f.html);
+        }
+      }
+    }
+    if (map.size > 0) {
+      syncedServerBoardHtmlRef.current[bKey] = map;
+    }
+  }, []);
   const sideMutationInFlightRef = useRef<Record<string, number>>({});
   const acquireSideMutationLock = useCallback((lockKey: string) => {
     sideMutationInFlightRef.current[lockKey] = (sideMutationInFlightRef.current[lockKey] ?? 0) + 1;
@@ -411,6 +441,7 @@ export function DesignWorkspacePage() {
         const known = latestServerRevisionRef.current[bKey] ?? 0;
         if (b.revision >= known && !fullUpdates.has(bKey)) {
           latestServerRevisionRef.current[bKey] = b.revision;
+          recordSyncedBoardHtml(bKey, b);
           fullUpdates.set(bKey, b);
         }
       } else if (!fullUpdates.has(bKey)) {
@@ -549,8 +580,51 @@ export function DesignWorkspacePage() {
       if (typeof serverBoard.revision === 'number') {
         latestServerRevisionRef.current[bKey] = serverBoard.revision;
       }
+      recordSyncedBoardHtml(bKey, serverBoard);
       setBoardEdits(prev => ({ ...prev, [bKey]: serverBoard }));
       return serverBoard;
+    },
+    [recordSyncedBoardHtml],
+  );
+
+  const buildDeltaSavePayloadForKey = useCallback(
+    (bKey: string, snapshot: DesignBoardEntry, opts?: { stripAllUnchanged?: boolean }): DesignBoardEntry => {
+      const expectedRevision = latestServerRevisionRef.current[bKey] ?? snapshot.revision;
+      const effectiveEditSheetId = snapshot.viewedSheetId ?? snapshot.sheetId ?? snapshot.activeSheetId;
+      const { versions: _v, ...base } = snapshot;
+      const rawPayload: DesignBoardEntry = {
+        ...base,
+        ...(effectiveEditSheetId ? { sheetId: effectiveEditSheetId } : {}),
+        ...(expectedRevision !== undefined ? { revision: expectedRevision } : {}),
+      };
+      const syncedMap = syncedServerBoardHtmlRef.current[bKey];
+      if (!syncedMap || syncedMap.size === 0) return rawPayload;
+      const minStripChars = opts?.stripAllUnchanged || rawPayload.frames.length > 24 ? 0 : 1024;
+      const sheetKeyForRoot = effectiveEditSheetId || rawPayload.sheets?.[0]?.id || 'sheet-1';
+      const stripFrames = (frames: DesignBoardFrame[], sKey: string): DesignBoardFrame[] =>
+        frames.map(f => {
+          if (
+            typeof f.html === 'string' &&
+            f.html.length >= minStripChars &&
+            syncedMap.get(`${sKey}:${f.id}`) === f.html
+          ) {
+            const { html: _h, ...light } = f;
+            return light;
+          }
+          return f;
+        });
+      return {
+        ...rawPayload,
+        frames: stripFrames(rawPayload.frames, sheetKeyForRoot),
+        ...(rawPayload.sheets?.length
+          ? {
+              sheets: rawPayload.sheets.map(s => ({
+                ...s,
+                frames: stripFrames(s.frames, s.id),
+              })),
+            }
+          : {}),
+      };
     },
     [],
   );
@@ -564,15 +638,14 @@ export function DesignWorkspacePage() {
     }
     const snapshot = pendingBoardDraftRef.current[bKey];
     if (!snapshot) return !dirtyBoardRef.current[bKey];
-    const expectedRevision = latestServerRevisionRef.current[bKey] ?? snapshot.revision;
-    const effectiveEditSheetId = snapshot.viewedSheetId ?? snapshot.sheetId ?? snapshot.activeSheetId;
-    const payload: DesignBoardEntry = {
-      ...snapshot,
-      ...(effectiveEditSheetId ? { sheetId: effectiveEditSheetId } : {}),
-      ...(expectedRevision !== undefined ? { revision: expectedRevision } : {}),
+    const payload = {
+      ...buildDeltaSavePayloadForKey(bKey, snapshot),
+      requestId: crypto.randomUUID(),
     };
+    inFlightSaveEntryRef.current[bKey] = { snapshot, payload };
     let shouldFlushFollowup = false;
     let succeeded = false;
+    setBoardSaveStatusByKey(prev => (prev[bKey] === 'saving' ? prev : { ...prev, [bKey]: 'saving' }));
     const task = (async () => {
       try {
         const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
@@ -584,6 +657,7 @@ export function DesignWorkspacePage() {
         );
         if (res?.board) {
           succeeded = true;
+          recordSyncedBoardHtml(bKey, res.board);
           setIssue(prev =>
             prev.startsWith('草稿自动保存') || prev.startsWith('草稿保存失败') ? '' : prev,
           );
@@ -595,6 +669,7 @@ export function DesignWorkspacePage() {
             delete pendingBoardDraftRef.current[bKey];
             delete dirtyBoardRef.current[bKey];
             setBoardEdits(prev => ({ ...prev, [bKey]: res.board }));
+            setBoardSaveStatusByKey(prev => ({ ...prev, [bKey]: 'saved' }));
           } else {
             const merged = mergeServerMetaIntoPendingDraft(currentPending, res.board, 'put', true);
             pendingBoardDraftRef.current[bKey] = merged;
@@ -606,6 +681,7 @@ export function DesignWorkspacePage() {
           }
         }
       } catch (err) {
+        setBoardSaveStatusByKey(prev => ({ ...prev, [bKey]: 'error' }));
         const currentPending = pendingBoardDraftRef.current[bKey];
         if (err instanceof ApiError && err.status === 409) {
           delete pendingBoardDraftRef.current[bKey];
@@ -627,6 +703,7 @@ export function DesignWorkspacePage() {
           );
         }
       } finally {
+        delete inFlightSaveEntryRef.current[bKey];
         delete boardSaveInFlightRef.current[bKey];
       }
     })();
@@ -636,8 +713,89 @@ export function DesignWorkspacePage() {
       return flushBoardSave(targetProject, targetBoardId);
     }
     return succeeded && !dirtyBoardRef.current[bKey];
-  }, []);
+  }, [buildDeltaSavePayloadForKey, recordSyncedBoardHtml]);
   flushBoardSaveRef.current = flushBoardSave;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const utf8ByteLength = (value: string): number => new TextEncoder().encode(value).byteLength;
+    const dispatchedKeepalivePayloads = new Map<string, string>();
+    const collectUnsavedBoardKeys = (): string[] =>
+      Array.from(
+        new Set([
+          ...Object.keys(pendingBoardDraftRef.current),
+          ...Object.keys(dirtyBoardRef.current),
+        ]),
+      );
+    const dispatchUnloadSaves = (event?: BeforeUnloadEvent, isFinalPageHide = false) => {
+      const unsavedKeys = collectUnsavedBoardKeys();
+      if (!unsavedKeys.length) return;
+      let hasOversizeUnsaved = false;
+      for (const bKey of unsavedKeys) {
+        const snapshot = pendingBoardDraftRef.current[bKey] ?? dirtyBoardRef.current[bKey];
+        if (!snapshot) continue;
+        const sep = bKey.indexOf(':');
+        if (sep <= 0) continue;
+        const targetProject = bKey.slice(0, sep);
+        const targetBoardId = bKey.slice(sep + 1);
+        const inFlightEntry = inFlightSaveEntryRef.current[bKey];
+        let serialized = '';
+        if (inFlightEntry && inFlightEntry.snapshot === snapshot) {
+          const candidate = JSON.stringify(inFlightEntry.payload);
+          if (utf8ByteLength(candidate) <= 60_000) {
+            serialized = candidate;
+          }
+        }
+        if (!serialized) {
+          const deltaPayload = {
+            ...buildDeltaSavePayloadForKey(bKey, snapshot, { stripAllUnchanged: true }),
+            requestId: crypto.randomUUID(),
+          };
+          serialized = JSON.stringify(deltaPayload);
+        }
+        if (utf8ByteLength(serialized) <= 60_000) {
+          if (boardSaveTimersRef.current[bKey]) {
+            window.clearTimeout(boardSaveTimersRef.current[bKey]);
+            delete boardSaveTimersRef.current[bKey];
+          }
+          if (isFinalPageHide) {
+            delete pendingBoardDraftRef.current[bKey];
+          }
+          if (dispatchedKeepalivePayloads.get(bKey) !== serialized) {
+            dispatchedKeepalivePayloads.set(bKey, serialized);
+            try {
+              void window.fetch(
+                apiUrl(`${designPath(targetProject)}/boards/${encodeURIComponent(targetBoardId)}`),
+                {
+                  method: 'PUT',
+                  credentials: 'include',
+                  keepalive: true,
+                  headers: { 'Content-Type': 'application/json' },
+                  body: serialized,
+                },
+              );
+            } catch {
+              /* ignore unload network errors */
+            }
+          }
+        } else {
+          hasOversizeUnsaved = true;
+        }
+      }
+      if (event && hasOversizeUnsaved && 'returnValue' in event) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    const onBeforeUnload = (event: BeforeUnloadEvent) => dispatchUnloadSaves(event, false);
+    const onPageHide = () => dispatchUnloadSaves(undefined, true);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [buildDeltaSavePayloadForKey]);
 
   const ensureCleanBoardBeforeSideAction = useCallback(async (targetProject: string, targetBoardId: string): Promise<number | undefined> => {
     const bKey = boardStateKey(targetProject, targetBoardId);
@@ -657,7 +815,7 @@ export function DesignWorkspacePage() {
     return latestServerRevisionRef.current[bKey];
   }, [flushBoardSave]);
 
-  const persistBoardUpdate = useCallback((updated: DesignBoardEntry) => {
+  const persistBoardUpdate = useCallback((updated: DesignBoardEntry, options?: BoardUpdateOptions) => {
     const targetProject = effectiveBoardProject || updated.projectId;
     if (!targetProject) return;
     const bKey = boardStateKey(targetProject, updated.id);
@@ -675,13 +833,19 @@ export function DesignWorkspacePage() {
     pendingBoardDraftRef.current[bKey] = nextDraft;
     setBoardEdits(prev => ({ ...prev, [bKey]: nextDraft }));
     if (isIsolatedOfflineCapture()) return;
+    setBoardSaveStatusByKey(prev => (prev[bKey] === 'saving' ? prev : { ...prev, [bKey]: 'saving' }));
     if (boardSaveTimersRef.current[bKey]) {
       window.clearTimeout(boardSaveTimersRef.current[bKey]);
+      delete boardSaveTimersRef.current[bKey];
+    }
+    if (options?.immediate) {
+      void flushBoardSave(targetProject, updated.id);
+      return;
     }
     boardSaveTimersRef.current[bKey] = window.setTimeout(() => {
       delete boardSaveTimersRef.current[bKey];
       void flushBoardSave(targetProject, updated.id);
-    }, 320);
+    }, 80);
   }, [effectiveBoardProject, flushBoardSave]);
 
   const decideBoardFrame = useCallback(async (frameId: string, input: BoardFrameDecisionInput) => {
@@ -1069,7 +1233,10 @@ export function DesignWorkspacePage() {
     if (demo || !effectiveBoardProject || !activeBoard || isIsolatedOfflineCapture()) return undefined;
     const targetProject = effectiveBoardProject;
     const activeKey = boardStateKey(targetProject, activeBoard.id);
-    const timer = window.setInterval(() => {
+    const pollOnce = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
       if (
         boardSaveTimersRef.current[activeKey] ||
         boardSaveInFlightRef.current[activeKey] ||
@@ -1098,8 +1265,16 @@ export function DesignWorkspacePage() {
           }
         })
         .catch(() => {});
-    }, 6000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(pollOnce, 6000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') pollOnce();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [demo, activeBoard?.id, activeBoard?.revision, activeBoard?.updatedAt, effectiveBoardProject]);
   useExperienceReady('design', `${params.get('project') ?? ''}:${draftId ?? (boardId || 'workspace')}`,
     Boolean(workspace || activeBoardReady) && !boardDeepLinkLoading && panels.ready, panels.failed);
@@ -1347,11 +1522,13 @@ export function DesignWorkspacePage() {
     const baseViewer = read?.key === readKey && read ? read.viewer : workspace.viewer ?? emptyDesignViewer;
     const unreadEntries: Array<{ id: string; version: number; feedbackAt?: string; recordAt?: string }> = [];
     const optimisticDesigns = { ...baseViewer.designs };
+    const cachedSummaryDesigns = previousList?.summary?.projectId === project ? previousList.summary.designs : undefined;
     for (const item of workspace.designs) {
       if (item.readOnlyDemo) continue;
       if (allowedDesigns && !allowedDesigns.has(item.id)) continue;
       const latestVer = latestDesign(item).version;
-      const fbAt = latestDesignFeedbackAt(item) || item.librarySummary?.latestFeedbackAt || undefined;
+      const cachedSummaryFeedbackAt = cachedSummaryDesigns?.find(row => row.id === item.id)?.librarySummary?.latestFeedbackAt;
+      const fbAt = effectiveDesignFeedbackAt(item, cachedSummaryFeedbackAt);
       const recAt = latestDesignRecordAt(item) || undefined;
       const old = optimisticDesigns[item.id];
       if (
@@ -1410,7 +1587,7 @@ export function DesignWorkspacePage() {
         }
       })();
     }
-  }, [boardReadStorageKey, boards, project, read, readKey, serverReading, workspace]);
+  }, [boardReadStorageKey, boards, previousList, project, read, readKey, serverReading, workspace]);
   const dismissedStatusStorageKey = project ? `cds.design.dismissed-status.${project}.${permissions?.actorId ?? 'anon'}` : '';
   const [dismissedStatusState, setDismissedStatusState] = useState<{
     key: string;
@@ -1464,8 +1641,16 @@ export function DesignWorkspacePage() {
   const isViewingLatestVersion = Boolean(version && currentVersion !== undefined && version.version >= currentVersion);
   const viewedVersion = draftVisible ? version?.version : undefined;
   const viewedDesign = draftVisible ? entry?.id : undefined;
+  const summaryEntryForViewed = entry
+    ? (previousList?.summary?.projectId === project
+      ? previousList.summary.designs.find(row => row.id === entry.id)
+      : undefined)
+      ?? workspace?.designs.find(row => row.id === entry.id)
+    : undefined;
   const viewedFeedback = draftVisible && entry && isViewingLatestVersion
-    && (params.get('part') !== 'files' && !params.has('file')) ? latestDesignFeedbackAt(entry) || undefined : undefined;
+    && (params.get('part') !== 'files' && !params.has('file'))
+    ? effectiveDesignFeedbackAt(entry, summaryEntryForViewed?.librarySummary?.latestFeedbackAt)
+    : undefined;
   const viewedRecord = draftVisible && entry && isViewingLatestVersion ? latestDesignRecordAt(entry) || undefined : undefined;
   const viewedBrief = requirement?.designKey;
   const viewedBriefAt = requirement?.sharedAt;
@@ -1701,7 +1886,7 @@ export function DesignWorkspacePage() {
       return true;
     } catch (error) {
       setIssue(error instanceof Error ? error.message : '未能保存操作，请重试');
-      if (type === 'implementation.switch' || type === 'framework.adopt') refreshWorkspace();
+      if (type === 'implementation.switch' || type === 'framework.adopt' || type === 'design.parent') refreshWorkspace();
       return false;
     }
     finally { writing.current = false; setBusy(false); }
@@ -1738,11 +1923,21 @@ export function DesignWorkspacePage() {
     : folder && folder !== '未分组' ? { name: folder, href: scopePath(project, undefined, folder) }
     : undefined;
   const inDetail = authorized && Boolean(entry || activeBoard || (!draftId && boardId) || requirementKey || framework || frameworkList || waysLibrary || group || module);
-  const projectSwitcher = options.length > 0 && <select className="dw-crumb-project" aria-label="设计项目" value={authorized ? project : ''}
-    onChange={event => setParams(new URLSearchParams({ project: event.target.value }))}>
-    {!authorized && <option value="" disabled>选择设计项目</option>}
-    {options.map(option => <option key={option.id} value={option.id}>{option.aliasName || option.name}</option>)}
-  </select>;
+  const activeProjectOption = authorized ? options.find(option => option.id === project) : undefined;
+  const activeProjectLabel = activeProjectOption ? (activeProjectOption.aliasName || activeProjectOption.name) : '选择设计项目';
+  const projectSwitcher = options.length > 0 && (
+    <span className="dw-select-shell dw-crumb-project-shell">
+      <span className="dw-select-shell-display" aria-hidden="true">
+        <span className="dw-select-shell-text">{activeProjectLabel}</span>
+        <span className="dw-select-shell-arrow" />
+      </span>
+      <select className="dw-crumb-project dw-select-shell-native" aria-label="设计项目" value={authorized ? project : ''}
+        onChange={event => setParams(new URLSearchParams({ project: event.target.value }))}>
+        {!authorized && <option value="" disabled>选择设计项目</option>}
+        {options.map(option => <option key={option.id} value={option.id}>{option.aliasName || option.name}</option>)}
+      </select>
+    </span>
+  );
   const failingVersion = entry && failedBaseline(entry);
   const draftState = entry && designStatus(entry);
   const statusText = draftState === 'failed' && failingVersion
@@ -1843,21 +2038,29 @@ export function DesignWorkspacePage() {
   };
   const switchFrom = activeUpgrade && canSwitch && tab === 'delivery' && !comparing && version && activeUpgrade.targetVersion !== version.version
     ? activeUpgrade : undefined;
-  const draftActions = entry && version && <div className="dw-tools dw-draft-actions">
-    <select className="dw-version-select" value={version.version} aria-label="稿件版本" disabled={comparing}
-      title={comparing ? '对比时请在画布选择左右版本' : undefined}
-      onChange={event => onChange({ version: event.target.value, screen: '', compareFrom: '', from: '', run: '', panel: '',
-        ...deliveryQuery, ...(fullView === 'need' || fullView === 'notes' ? { full: fullView } : {}) })}>
-      {[...entry.versions].reverse().map(row => {
-        const implementation = activeUpgrade
-          ? activeUpgrade.targetVersion === row.version ? ' · 正在实施'
-            : row.version === version.version ? ` · 实施 V${activeUpgrade.targetVersion}` : ''
-          : entry.frozen === row.version ? ' · 实施基线'
-            : row.version === version.version && entry.frozen !== undefined ? ` · 基线 V${entry.frozen}` : '';
-        const label = `V${row.version}${row.version === currentVersion ? ' · 最新' : ''}${implementation}`;
-        return <option key={row.version} value={row.version}>{label}</option>;
-      })}
-    </select>
+  const versionOptions = entry && version ? [...entry.versions].reverse().map(row => {
+    const implementation = activeUpgrade
+      ? activeUpgrade.targetVersion === row.version ? ' · 正在实施'
+        : row.version === version.version ? ` · 实施 V${activeUpgrade.targetVersion}` : ''
+      : entry.frozen === row.version ? ' · 实施基线'
+        : row.version === version.version && entry.frozen !== undefined ? ` · 基线 V${entry.frozen}` : '';
+    return { version: row.version, label: `V${row.version}${row.version === currentVersion ? ' · 最新' : ''}${implementation}` };
+  }) : [];
+  const activeVersionLabel = versionOptions.find(row => row.version === version?.version)?.label ?? (version ? `V${version.version}` : '');
+  const renderDraftActions = (reminder: ReactNode) => entry && version && <div className="dw-tools dw-draft-actions">
+    <span className="dw-select-shell dw-version-select-shell" data-disabled={comparing || undefined}
+      title={comparing ? '对比时请在画布选择左右版本' : undefined}>
+      <span className="dw-select-shell-display" aria-hidden="true">
+        <span className="dw-select-shell-text">{activeVersionLabel}</span>
+        <span className="dw-select-shell-arrow" />
+      </span>
+      <select className="dw-version-select dw-select-shell-native" value={version.version} aria-label="稿件版本" disabled={comparing}
+        title={comparing ? '对比时请在画布选择左右版本' : undefined}
+        onChange={event => onChange({ version: event.target.value, screen: '', compareFrom: '', from: '', run: '', panel: '',
+          ...deliveryQuery, ...(fullView === 'need' || fullView === 'notes' ? { full: fullView } : {}) })}>
+        {versionOptions.map(row => <option key={row.version} value={row.version}>{row.label}</option>)}
+      </select>
+    </span>
     {tab === 'delivery' && <CopyDesignBuildPrompt key={buildPrompt?.path ?? entry.id} prompt={buildPrompt} />}
     <button className="ep-button ep-icon-button" type="button" aria-label="大屏" title="大屏" onClick={() => openLarge(entry, version)}><Maximize /></button>
     <details className="ep-new dw-info" data-design-panel="design-info" open={panel === 'design-info' || undefined}
@@ -1865,8 +2068,11 @@ export function DesignWorkspacePage() {
       <summary className="ep-button ep-icon-button" aria-label="更多稿件操作" title="稿件信息和更多操作" data-action="design-info"><MoreHorizontal /></summary>
       <div className="dw-info-body dw-info-panel" role="dialog" aria-label="稿件信息和操作">
         <header className="dw-row"><strong>{entry.id}</strong><small>V{version.version} · {designDate(version.createdAt)}</small></header>
+        {reminder}
         <dl>
           <dt>稿件</dt><dd>{version.title}</dd>
+          <DesignRelations key={entry.id + '/' + (entry.parentLink?.revision ?? 0)} entry={entry}
+            write={!!permissions?.write && !demo} busy={busy} command={command} />
           <dt>发布</dt><dd>{designPublisherLabel(version.publisher.label)}</dd>
           <dt>来源</dt><dd><code>{version.sourceCommit.slice(0, 12)}</code> · {designSourceNames[version.sourceVerification ?? 'declared']}</dd>
           <dt>{activeUpgrade ? '实施' : '基线'}</dt><dd>{activeUpgrade ? `正在实施 V${activeUpgrade.targetVersion}`
@@ -1912,13 +2118,13 @@ export function DesignWorkspacePage() {
     </details>
   </div>;
   const timeline = tab === 'log' && logView === 'timeline';
-  const draftHeader = entry && version && <header className="dw-head dw-head--draft dw-head--v18">
+  const renderDraftHeader = (reminder: ReactNode) => entry && version && <header className="dw-head dw-head--draft dw-head--v18">
     <div className="dw-draft-bar">
       <div className="dw-draft-heading">
         <h1 title={version.title}>{version.title}</h1>
         <span className="dw-status" data-state={draftState}>{statusText}</span>
       </div>
-      {draftActions}
+      {renderDraftActions(reminder)}
     </div>
     <div className="dw-draft-tabbar">
       {summaryTabLinks}
@@ -1953,7 +2159,7 @@ export function DesignWorkspacePage() {
   const isEntryReminderDismissed = Boolean(
     entry && dismissedStatusMap[entry.id] === designStatusReminderSignature(entry),
   );
-  const quickStatusStrip = (() => {
+  const quickStatus = (() => {
     if (!draftVisible || !entry || !version || isEntryReminderDismissed) return null;
     const ctl = entry.control;
     const waitingMine = Boolean(
@@ -2110,7 +2316,11 @@ export function DesignWorkspacePage() {
             type="button"
             className="ep-button ep-button--primary"
             data-testid="quick-status-jump-accept-btn"
-            onClick={() => onChange({ ...deliveryQuery, tab: 'accept', version: String(failingVersion) })}
+            onClick={event => {
+              const menu = event.currentTarget.closest<HTMLDetailsElement>('details[data-design-panel="design-info"]');
+              if (menu) menu.open = false;
+              onChange({ ...deliveryQuery, tab: 'accept', version: String(failingVersion), panel: '' });
+            }}
           >
             查看未通过验收项
           </button>,
@@ -2145,7 +2355,7 @@ export function DesignWorkspacePage() {
       return null;
     }
 
-    return (
+    const strip = (
       <section
         className="dw-quick-status-strip"
         data-tone={tone}
@@ -2174,7 +2384,11 @@ export function DesignWorkspacePage() {
         </div>
       </section>
     );
+    // 记录页已在页头和验收标签展示失败状态。只收起重复提醒，接手和评审操作仍然常驻。
+    return { strip, inMenu: timeline && tone === 'warn' };
   })();
+  const draftHeader = renderDraftHeader(quickStatus?.inMenu ? quickStatus.strip : null);
+  const quickStatusStrip = quickStatus?.inMenu ? null : quickStatus?.strip;
   const messages = <>
     {issue && <div className="dw-message ep-error" role="alert">{issue}</div>}
     {notice && <p className="dw-message" role="status">{notice}</p>}
@@ -2274,8 +2488,12 @@ export function DesignWorkspacePage() {
           panel=""
           onSelectBoard={() => {}}
           onOpenPanel={() => {}}
-          onTogglePresent={(nextPresent, frameCode) =>
-            onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '' })
+          onTogglePresent={(nextPresent, frameCode, nextSheetId) =>
+            onChange({
+              mode: nextPresent ? 'present' : '',
+              frame: frameCode ?? '',
+              ...(nextSheetId ? { sheet: nextSheetId } : {}),
+            })
           }
           onOpenDesign={designId => selectEntry(designId)}
           onUpdateBoard={next => {
@@ -2318,13 +2536,19 @@ export function DesignWorkspacePage() {
           panel={boardPanel}
           onSelectBoard={nextId => onChange({ board: nextId, draft: '', sheet: '', frame: '', mode: '', panel: '' })}
           onOpenPanel={nextPanel => onChange({ panel: nextPanel }, true)}
-          onTogglePresent={(nextPresent, frameCode) =>
-            onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
+          onTogglePresent={(nextPresent, frameCode, nextSheetId) =>
+            onChange({
+              mode: nextPresent ? 'present' : '',
+              frame: frameCode ?? '',
+              panel: '',
+              ...(nextSheetId ? { sheet: nextSheetId } : {}),
+            })
           }
           onBackToLibrary={backFromBoard}
           onOpenDesign={designId => selectEntry(designId)}
           onOpenBrief={designKey => onChange({ board: '', draft: '', sheet: '', frame: '', mode: '', panel: '', brief: designKey })}
           onUpdateBoard={persistBoardUpdate}
+          saveStatus={boardSaveStatusByKey[boardStateKey(workspace?.projectId ?? effectiveBoardProject, activeBoard.id)] ?? 'idle'}
           onForkBoard={forkPersonalBoard}
           onDecideFrame={decideBoardFrame}
           onCreateShare={createBoardShare}
@@ -2339,6 +2563,28 @@ export function DesignWorkspacePage() {
         />
       );
     }
+
+    const linkedDesignIds = new Set<string>([
+      ...(activeBoard.referencedByDesignIds ?? []),
+      ...(activeBoard.referencedByDesignId ? [activeBoard.referencedByDesignId] : []),
+    ]);
+    const linkedDesigns = (workspace?.designs ?? [])
+      .filter(d => linkedDesignIds.has(d.id))
+      .map(d => {
+        const latest = latestDesign(d);
+        return {
+          id: d.id,
+          title: latest.title || d.designKey || d.id,
+          status: statusNames[designStatus(d)] ?? designStatus(d),
+          version: latest.version,
+        };
+      });
+    const matchedReq = activeBoard.promotedDesignKey
+      ? workspace?.requirements?.find(r => r.designKey === activeBoard.promotedDesignKey)
+      : undefined;
+    const linkedRequirement = matchedReq
+      ? { designKey: matchedReq.designKey, title: matchedReq.title || matchedReq.designKey }
+      : undefined;
 
     const studioNode = (
       <main
@@ -2355,6 +2601,8 @@ export function DesignWorkspacePage() {
           activeBoard={activeBoard}
           frameworks={workspace?.frameworks}
           teams={workspace?.libraryOrganization?.teams}
+          linkedDesigns={linkedDesigns}
+          linkedRequirement={linkedRequirement}
           initialFrameCode={params.get('frame') ?? undefined}
           initialNoteId={params.get('note') ?? undefined}
           initialMinimapOpen={params.get('minimap') === '1'}
@@ -2375,13 +2623,19 @@ export function DesignWorkspacePage() {
           panel={boardPanel}
           onSelectBoard={nextId => onChange({ board: nextId, draft: '', sheet: '', frame: '', note: '', minimap: '', mode: '', panel: '' })}
           onOpenPanel={nextPanel => onChange({ panel: nextPanel, ...(nextPanel ? {} : { note: '' }) }, true)}
-          onTogglePresent={(nextPresent, frameCode) =>
-            onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
+          onTogglePresent={(nextPresent, frameCode, nextSheetId) =>
+            onChange({
+              mode: nextPresent ? 'present' : '',
+              frame: frameCode ?? '',
+              panel: '',
+              ...(nextSheetId ? { sheet: nextSheetId } : {}),
+            })
           }
           onBackToLibrary={backFromBoard}
           onOpenDesign={designId => selectEntry(designId)}
           onOpenBrief={designKey => onChange({ board: '', draft: '', sheet: '', frame: '', mode: '', panel: '', brief: designKey })}
           onUpdateBoard={persistBoardUpdate}
+          saveStatus={boardSaveStatusByKey[boardStateKey(workspace?.projectId ?? effectiveBoardProject, activeBoard.id)] ?? 'idle'}
           onForkBoard={forkPersonalBoard}
           onDecideFrame={decideBoardFrame}
           onCreateShare={createBoardShare}
@@ -2876,8 +3130,12 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
     try {
       const preferredLayout: DesignBoardLayoutMode = (() => {
         try {
-          const saved = typeof window !== 'undefined' ? window.localStorage?.getItem('cds.design.board.preferred-layout') : null;
-          if (saved === 'grid' || saved === 'row' || saved === 'freeform') return saved;
+          const saved =
+            typeof window !== 'undefined'
+              ? window.localStorage?.getItem('cds-board-preferred-layout') ??
+                window.localStorage?.getItem('cds.design.board.preferred-layout')
+              : null;
+          if (isDesignBoardLayoutMode(saved)) return saved;
         } catch {
           /* ignore storage access errors */
         }

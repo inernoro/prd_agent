@@ -35,7 +35,10 @@ public static class SpendQueries
     {
         var f = Builders<BsonDocument>.Filter;
         var filter = TenantAccess.FilterTeamScope(http, f.And(
-            GatewaySpendWindow.BusinessRequests(), f.Gte("StartedAt", window.FromUtc), f.Lt("StartedAt", window.AsOfUtc)));
+            GatewaySpendWindow.BusinessRequests(),
+            f.Nin("RequestPurpose", PrdAgent.LlmGw.KeyLoop.KeyLoopPolicy.ExcludedRequestPurposes),
+            f.Gte("StartedAt", window.FromUtc),
+            f.Lt("StartedAt", window.AsOfUtc)));
         return await logs.Aggregate().Match(filter).WithAmounts()
             .Group<BsonDocument>(GatewaySpendWindow.DayGroup()).ToListAsync(http.RequestAborted);
     }

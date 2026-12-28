@@ -17,7 +17,7 @@ export function createDtsRouter(input: { service: DtsService; state: StateServic
     return id;
   };
   const owner = (req: Request) => {
-    if (!isHumanSystemOwner(req) && input.actor(req).kind !== 'static') dtsReject('owner_required', '数据服务连接需由系统所有者管理，请联系管理员', 403);
+    if (!isHumanSystemOwner(req) && input.actor(req).kind !== 'static') dtsReject('owner_required', '数据服务连接需由系统管理员管理，请联系管理员', 403);
   };
   const writer = (req: Request) => {
     // Project credentials operate only on connections already approved by the owner.

@@ -8,6 +8,7 @@ import { getCostReconciliations, getLogsSummary, getTenantGovernance, importCost
 import type { CostReconciliationItem, CostReconciliationSummary, LogsSummaryData, TenantGovernanceData } from '@/lib/types';
 import { Button, Card, InlineAlert, ReadOnlyNotice, SectionLoader } from '@/components/ui';
 import { DetailsBlock, FormGrid, HelpPopover, PageBody, PageHeader, PageShell, Prose, TutorialLink } from '@/components/PageShell';
+import { QuickPricingFillPanel } from '@/components/a3/QuickPricingFillPanel';
 import { fmtCost, fmtCompact, fmtShortTime } from '@/lib/logsHelpers';
 import { useAuth } from '@/lib/auth';
 import { useDialogFocus } from '@/lib/useDialogFocus';
@@ -263,6 +264,7 @@ export function UsagePage() {
         <div className="lg-usage-evidence-heading"><strong>费用证据</strong><HelpPopover label="金额证据四状态"><dl><dt>可估算</dt><dd>优先使用上游回报金额，其余采用请求时估算或适用的公开价。</dd><dt>供应商实际</dt><dd>可来自供应商响应或账单导入，不覆盖估算；本页账单金额统计已导入记录。</dd><dt>估算未知</dt><dd>缺 token 或价格保持未知，不显示为金额 0。</dd><dt>已对账</dt><dd>同币种或具备明确 FX 凭证才计算差额。</dd></dl></HelpPopover></div>
         <dl className="lg-usage-evidence"><div><dt>已计价业务请求</dt><dd>{!summary ? (summaryLoading ? '正在读取' : '未知') : fmtCompact(summary.pricedRequests)}</dd></div><div><dt>待计价或待核对</dt><dd>{!summary ? (summaryLoading ? '正在读取' : '未知') : fmtCompact(summary.unknownCostRequests - (summary.noUsageRequests ?? 0))}</dd></div><div><dt>无可计费用量</dt><dd>{!summary || summary.noUsageRequests == null ? '—' : fmtCompact(summary.noUsageRequests)}</dd></div><div><dt>已计价占全部请求</dt><dd>{!summary ? (summaryLoading ? '正在读取' : '未知') : summary.total ? `${summary.priceCoveragePercent}%` : '暂无请求'}</dd></div><div><dt>可比较账单</dt><dd>{reconciliationStateValue(reconciliation, reconciliationLoading, reconciliationError, () => reconciledCount)}</dd></div></dl>
       </section>
+      <QuickPricingFillPanel onApplied={() => setRefresh((value) => value + 1)} />
       {(summary?.topUnpricedModels?.length ?? 0) > 0 ? (
         <Card style={CARD_BODY} aria-labelledby="unpriced-title">
           <div style={cardHeadStyle}>

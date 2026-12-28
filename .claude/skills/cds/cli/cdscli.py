@@ -58,9 +58,9 @@ import webbrowser
 import zipfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.35"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.42"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1119,14 +1119,14 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
         recovery = {
             "revoked": "凭据已被吊销，停止复用旧凭据，按 CDS 页面批准流程重新连接。",
             "expired": "凭据已过期，按 CDS 页面批准流程重新连接。",
-            "principal-disabled": "凭据所属账号已停用，请由系统所有者恢复账号；不要反复申请新凭据。",
+            "principal-disabled": "凭据所属账号已停用，请由系统管理员恢复账号；不要反复申请新凭据。",
             "grant-revoked": "目标项目的授权已撤销，请由项目所有者恢复授权后再自检。",
             "never-issued": "当前 CDS 不认识这把凭据，先核对主机与凭据来源，再决定是否重新连接。",
             "not-checkable": "当前 CDS 无法确认此凭据状态，请先检查服务版本与身份服务，不要反复重新授权。",
             "malformed": "凭据格式无效，请按 CDS 页面批准流程重新连接，不手工拼写凭据。",
         }
         if implementation:
-            recovery["revoked"] = ("凭据已吊销时停止申请，请系统所有者在原项目「Agent Key → 已签发密钥」核对撤销记录。"
+            recovery["revoked"] = ("凭据已吊销时停止申请，请系统管理员在原项目「Agent Key → 已签发密钥」核对撤销记录。"
                                    "仍获授权的项目成员可在原稿同版「交付 → 反馈」接续。")
         fail("authorization", reason if reason in recovery else "invalid_response",
              recovery.get(reason, "凭据自检返回无法识别的结果，请先确认服务版本与网络。"))
@@ -1667,7 +1667,7 @@ def cmd_branch_status(args: argparse.Namespace) -> None:
 
 
 _OPERATOR_BASE = "/api/cds-system/operator"
-_DB_OPS = ("database.sql", "database.mongo")
+_DB_OPS = ("database.sql", "database.mongo", "database.sqlserver-preview")
 _REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _OP_ID = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)+")
 # 旧站的 error、args、result 可能包含 SQL、凭据和原始输出。只解释已知的结构化状态。
@@ -1688,6 +1688,12 @@ _OPERATOR_REASONS = {
     "unknown_operation": "请用 operator capabilities 核对当前站点支持的操作。",
     "operator_queue_full": "审批队列已满，请等待队列释放。",
     "database_engine_unsupported": "当前站点不支持该数据库操作。SQL Server 建库需要支持此能力的控制面。",
+    "sqlserver_preview_invalid": "只提交结构化预览库参数，核对库名、登录名、归属属性和 dbo 表名，勿提交凭据或 SQL。",
+    "sqlserver_preview_config": "核对 CdsPreview 分支配置、提交镜像、迁移开关、业务配置和 Redis 资源。",
+    "sqlserver_preview_local_only": "预览库初始化和迁移仅支持主控本机。请核对分支所在的执行器。",
+    "sqlserver_preview_shared": "请先隔离共用业务配置或目标库的其他分支，包括停机分支。",
+    "sqlserver_preview_conflict": "核实目标为空且独占，检查已有账号和归属。请勿覆盖账号或清库。",
+    "sqlserver_preview_unknown": "初始化结果未知，请核实数据库、账号和授权记录，不得自动重试。",
     "sqlserver_create_only": "SQL Server 仅允许单条 CREATE DATABASE 和合法的非系统库名，请修正申请内容。",
     "sqlserver_target_unavailable": "请核实 SQL Server 资源绑定及实例是否已就绪。",
     "sqlserver_client_unavailable": "请由管理员核对 SQL Server 实例中的管理客户端。",
@@ -1763,6 +1769,9 @@ def _operator_verification(raw, status, code):
     proof = raw.get("verification")
     if not isinstance(proof, dict) or status not in ("completed", "failed"):
         return None
+    if (raw["opId"] == "database.sqlserver-preview" and status == "completed"
+            and proof.get("kind") == "sqlserver_preview" and proof.get("prepared") is True):
+        return {"kind": "sqlserver_preview", "prepared": True}
     if raw["opId"] == "shell.run" and proof.get("kind") == "process_exit":
         value = proof.get("exitCode")
         if type(value) is int and abs(value) < 2 ** 53 and (value == 0) == (status == "completed"):
@@ -1836,7 +1845,7 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
             "nextAction": action, "message": message,
             "retryable": modern and raw.get("retryable") is True and status in ("expired", "not_accepted")}
     if ((modern and "verification" in raw and op in ("shell.run", "host.stats") and status in ("completed", "failed"))
-            or (op == "release.restore-logs" and status == "completed")):
+            or (op in ("release.restore-logs", "database.sqlserver-preview") and status == "completed")):
         proof = _operator_verification(raw, status, code)
         if proof is not None and op == "shell.run" and "result" in legacy:
             result = legacy["result"]
@@ -1846,6 +1855,8 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
                 proof = None
         if proof is not None:
             data["verification"] = proof
+            if proof["kind"] == "sqlserver_preview":
+                data["message"] = "预览库与账号已准备。请在授权窗口内按批准的提交部署，核实迁移、授权和业务结果。"
         elif status == "completed":
             data.update(status="unknown", code="execution_unknown", nextAction="verify_result",
                         message="回执与执行证据不一致，请核实结果，禁止重放。", retryable=False)
@@ -1934,8 +1945,9 @@ def _operator_status(rid: str, timeout: int | None, *, op: str | None = None, db
     _operator_finish(data, db=db, timed_out=deadline is not None and time.monotonic() >= deadline)
 
 
-def _operator_capabilities() -> list[dict[str, Any]]:
-    payload = _operator_http("GET", _OPERATOR_BASE + "/capabilities")
+def _operator_capabilities(payload: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    if payload is None:
+        payload = _operator_http("GET", _OPERATOR_BASE + "/capabilities")
     ops = payload.get("ops")
     if payload.get("ok") is not True or not isinstance(ops, list):
         _operator_problem("invalid_capabilities", "无法确认当前站点的操作目录，未提交。请核对站点版本和权限。", "check_access")
@@ -2012,6 +2024,155 @@ def cmd_operator(args: argparse.Namespace) -> None:
         print(f"[WAIT] 原请求编号 {data['id']}，正在查询执行结果。", file=sys.stderr, flush=True)
         _operator_status(data["id"], timeout, op=args.op_id, last_status=data["status"])
     _operator_finish(data)
+
+
+def _preview_block(message: str, code: str = "sqlserver_preview_config") -> NoReturn:
+    die(message, code=2, extra={"data": {"status": "blocked", "code": code, "message": message}})
+
+
+def _preview_read(path: str) -> dict[str, Any]:
+    # A failed inspection cannot have created an approval. Don't suggest receipt recovery or a replay.
+    try:
+        result = _call("GET", path, quiet=True, protected=True)
+    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        result = None
+    if isinstance(result, dict) and not result.get("__error__"):
+        return result
+    if isinstance(result, dict) and result.get("status") in (401, 403):
+        _preview_block("当前身份无法读取项目配置，请先核对原工作区的项目授权。未提交申请。", "check_access")
+    _preview_block("暂时无法完成只读检查，未提交申请。请核对站点后重查。", "check_unavailable")
+
+
+def _preview_profiles(project: str, branch: str):
+    """Only read the masked effective config. Never return a raw response to the caller."""
+    cfg = _preview_read(f"/api/branches/{branch}/effective-config")
+    if cfg.get("projectId") != project or cfg.get("branchId") != branch:
+        _preview_block("无法确认分支所属项目，已停止检查。", "project_mismatch")
+    if not isinstance(cfg.get("profiles"), list):
+        _preview_block(f"未读到分支 {branch} 的服务配置，无法判断是否共享。")
+    for profile in cfg["profiles"]:
+        if not isinstance(profile, dict) or profile.get("envError") or not isinstance(profile.get("envProvenance"), list):
+            _preview_block(f"分支 {branch} 的生效配置不完整，无法判断是否共享。")
+        env = {}
+        for item in profile["envProvenance"]:
+            if (not isinstance(item, dict) or not isinstance(item.get("key"), str)
+                    or not isinstance(item.get("value"), str) or item["key"] in env):
+                _preview_block(f"分支 {branch} 的环境变量无法核对。")
+            env[item["key"]] = item["value"]
+        yield profile, env
+
+
+def _preview_host(value: str) -> str | None:
+    try:
+        return urllib.parse.urlsplit(value).hostname
+    except ValueError:
+        return None
+
+
+def _preview_target(args: argparse.Namespace) -> tuple[str, str, list[str]]:
+    auth = _credential_summary(getattr(args, "instance", None), workspace=getattr(args, "workspace_binding", None))
+    project = args.project or auth["projectId"]
+    if auth["conflicts"] or (auth["projectId"] and project != auth["projectId"]):
+        _preview_block("当前绑定与目标项目不一致，已停止检查。", "project_mismatch")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}", project or ""):
+        _preview_block("未能定位项目，请先核对已有项目绑定。", "project_mismatch")
+    name = None
+    if not args.branch:
+        try:
+            name = subprocess.check_output(["git", "branch", "--show-current"], text=True,
+                                           stderr=subprocess.DEVNULL).strip()
+        except (subprocess.CalledProcessError, OSError):
+            pass
+        if not name:
+            _preview_block("未找到当前 Git 分支，请从项目分支列表确定预览分支。")
+    branches = _preview_read(f"/api/branches?project={project}").get("branches")
+    if (not isinstance(branches, list) or any(
+            not isinstance(b, dict) or b.get("projectId") != project or not isinstance(b.get("id"), str)
+            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}", b["id"]) for b in branches)):
+        _preview_block("项目分支列表不完整，无法判断是否共享。", "project_mismatch")
+    field, value = ("id", args.branch) if args.branch else ("branch", name)
+    targets = [b for b in branches if b.get(field) == value]
+    if len(targets) != 1:
+        _preview_block("没有唯一匹配的预览分支，请核对项目分支列表。")
+    branch = targets[0]["id"]
+    if sum(b["id"] == branch for b in branches) != 1:
+        _preview_block("项目分支记录重复，无法确认目标。")
+    return project, branch, [b["id"] for b in branches if b["id"] != branch]
+
+
+def _preview_check_peers(project: str, peers: list[str], aliases: set[str], sql: str, database: str) -> None:
+    # Include idle branches. This is an early warning; the server rechecks unmasked bindings at approval.
+    conflicts = []
+    for other in peers:
+        for _, peer in _preview_profiles(project, other):
+            if any(_preview_host(v) in aliases for v in peer.values()):
+                conflicts.append(other + "（共用配置服务）")
+                break
+            if (peer.get("CDS_SQL_RESOURCE") == sql
+                    and peer.get("DatabaseMigration__TargetDatabase", "").lower() == database.lower()):
+                conflicts.append(other + "（共用目标库）")
+                break
+    if conflicts:
+        _preview_block("初始化可能影响分支 " + "、".join(conflicts) + "。请先隔离，未提交申请。",
+                       "sqlserver_preview_shared")
+
+
+def cmd_db_preview_plan(args: argparse.Namespace) -> None:
+    """Collect unambiguous inputs for the existing approval flow. No provisioning or request."""
+    project, branch, peers = _preview_target(args)
+    profiles = [(profile, env) for profile, env in _preview_profiles(project, branch)
+                if env.get("CDS_SQL_RESOURCE") and env.get("DatabaseMigration__TargetDatabase")
+                and (not args.profile or profile.get("profileId") == args.profile)]
+    if len(profiles) != 1:
+        _preview_block("未找到绑定预览库的服务。" if not profiles else "多个服务绑定了预览库，请确定要初始化的服务。")
+    profile, env = profiles[0]
+    profile_id = profile.get("profileId")
+    sql, database = env["CDS_SQL_RESOURCE"], env["DatabaseMigration__TargetDatabase"]
+    if (not isinstance(profile_id, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}", profile_id)
+            or not re.fullmatch(r"infra:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", sql)
+            or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,127}", database)
+            or env.get("CDS_PROJECT_ID") != project or env.get("CDS_BRANCH") != branch
+            or env.get("DatabaseMigration__Server") != sql[6:] + ",1433"):
+        _preview_block("服务配置和目标项目、分支或数据库不一致。")
+    services = _preview_read(f"/api/infra?project={project}").get("services")
+    if not isinstance(services, list) or not all(isinstance(s, dict) for s in services):
+        _preview_block("未读到项目资源，无法识别配置服务。")
+    resources = [s for s in services if s.get("projectId") == project and s.get("scope") != "system"
+                 and isinstance(s.get("id"), str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", s["id"])]
+    meta = {_preview_host(v) for k, v in env.items() if k.lower() in ("apollo__metaserver", "apollo:metaserver")}
+    configs = [(s, {s["id"].lower(), str(s.get("containerName") or "").lower()}) for s in resources]
+    matched = [(s, aliases) for s, aliases in configs if meta & aliases]
+    if len(matched) != 1 or not meta <= matched[0][1] or matched[0][0]["id"] == sql[6:]:
+        _preview_block("无法把所有 Apollo 地址对应到同一个项目配置服务。")
+    config, aliases = matched[0]
+    _preview_check_peers(project, peers, aliases, sql, database)
+    if profile.get("prebuilt") is not True or profile.get("isExtra") or any(
+            env.get(k) != v for k, v in {"ASPNETCORE_ENVIRONMENT": "CdsPreview", "DOTNET_ENVIRONMENT": "CdsPreview",
+                                         "current_env": "cds", "DatabaseMigration__Enabled": "false",
+                                         "DatabaseMigration__SeedEnabled": "false"}.items()):
+        _preview_block("请核对预构建服务的预览环境，迁移和样本开关需要保持关闭。")
+    if config.get("status") != "running" or not any(
+            s["id"] == sql[6:] and s.get("status") == "running" and s.get("containerPort") == 1433 for s in resources):
+        _preview_block("未找到运行中的目标 SQL Server 或配置服务。")
+    draft = {"projectId": project, "branchId": branch, "profileId": profile_id, "database": database,
+             "resourceId": sql, "configResourceId": "infra:" + config["id"]}
+    redis = [s for s in resources if s["id"] not in (config["id"], sql[6:]) and s.get("containerPort") == 6379
+             and "redis" in str(s.get("dockerImage")).lower()]
+    if len(redis) == 1 and redis[0].get("status") == "running":
+        draft["redisResourceId"] = "infra:" + redis[0]["id"]
+    op = "database.sqlserver-preview"
+    capabilities = _operator_capabilities(_preview_read(_OPERATOR_BASE + "/capabilities"))
+    capability = next((o for o in capabilities if o["id"] == op), None)
+    if not capability:
+        _preview_block("当前 CDS 尚未提供预览库初始化，请核对站点版本。", "unsupported")
+    expected = set(draft) | {"redisResourceId", "mode", "login", "ownerProperty", "readTables"}
+    if set(capability["requiredArgs"]) != expected or not capability["requiresProjectKey"]:
+        _preview_block("当前站点与预览库申请格式不一致，未提交申请。", "unsupported")
+    missing = [k for k in capability["requiredArgs"] if k not in draft]
+    if _HUMAN:
+        ok(note=f"已定位分支 {branch} 的目标库 {database}，未提交申请。仍需核实库内状态和外部使用方。")
+    ok({"status": "draft", "opId": op, "args": draft, "unresolved": missing, "requestable": capability["requestable"]},
+       note="只读草稿，未申请或修改数据库。请从项目配置和迁移代码补齐缺项，另核对空库与外部使用方。")
 
 
 def cmd_db(args: argparse.Namespace) -> None:
@@ -5288,6 +5449,21 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             intake = {**intake, "defaultBinding": _design_default_binding(intake, *args.check_default)}
         ok(intake)
 
+    if action == "set-parent":
+        if (args.expected_revision < 0 or args.expected_version < 1
+                or (not args.clear and (not args.parent.strip() or args.id == args.parent))):
+            die("请核对专项稿、主稿和关联修订号")
+        receipt = send({"type": "design.parent", "designId": args.id, "parentId": args.parent,
+                        "expectedRevision": args.expected_revision, "expectedVersion": args.expected_version})
+        result = receipt.get("result")
+        link = result.get("parentLink") if isinstance(result, dict) else None
+        if (not isinstance(link, dict) or result.get("type") != "design.parent"
+                or result.get("designId") != args.id or result.get("version") != args.expected_version
+                or "parentId" not in link or link["parentId"] != args.parent or type(link.get("revision")) is not int
+                or link["revision"] not in (args.expected_revision, args.expected_revision + 1)):
+            die("CDS 返回的主稿关联与提交不符，请用 design control 核对原稿")
+        ok(receipt)
+
     if action in ("handoff", "delivery"):
         if args.version < 1:
             die("请指定已发布的正整数版本")
@@ -6943,7 +7119,7 @@ def _register_design_parser(sub: Any) -> None:
             s_parser.add_argument("--title", help="新页面名称（如 '双栏分屏方案'；留空默认 '纸张 N'，勿加 '纸张 N · ' 前缀）")
             s_parser.add_argument("--from-sheet", help="可选：从已有纸张复制副本")
             s_parser.add_argument("--html", action="append", help="可选：直接推入新纸张的 .html 文件（可重复指定）")
-            s_parser.add_argument("--layout", choices=("row", "grid", "freeform"), help="排布预设")
+            s_parser.add_argument("--layout", choices=("grid", "compare-2", "grid-4", "autofit", "row", "freeform"), help="排布预设")
             s_parser.add_argument("--width", type=int)
             s_parser.add_argument("--height", type=int)
             s_parser.add_argument("--no-activate", action="store_true", help="创建后不自动切换到新纸张")
@@ -6953,7 +7129,7 @@ def _register_design_parser(sub: Any) -> None:
             s_parser.add_argument("--title", help="新纸张名称")
             s_parser.add_argument("--order", type=int, help="调整纸张顺序（1, 2, 3...）")
             s_parser.add_argument("--activate", action="store_true", help="将该纸张切换为当前激活纸张")
-            s_parser.add_argument("--layout", choices=("row", "grid", "freeform"))
+            s_parser.add_argument("--layout", choices=("grid", "compare-2", "grid-4", "autofit", "row", "freeform"))
             s_parser.add_argument("--arrange", action="store_true", help="按排布预设重新对齐该纸张画面")
             s_parser.add_argument("--expected-revision", type=int)
         if s_action == "delete":
@@ -6984,7 +7160,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--clear-group", action="store_true", help="移出文件夹回根目录")
             b_parser.add_argument("--tags", help="逗号分隔的草稿标签列表")
             b_parser.add_argument("--active-sheet", help="切换当前激活纸张 ID")
-            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"))
+            b_parser.add_argument("--layout", choices=("grid", "compare-2", "grid-4", "autofit", "row", "freeform"))
             b_parser.add_argument("--expected-revision", type=int)
         if b_action == "merge":
             b_parser.add_argument("--from", dest="source", required=True, help="要并入本草稿的来源草稿编号（如 BRD-1EAC59）")
@@ -6994,7 +7170,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--title", help="新页面名称（如 '双栏分屏方案'；留空默认 '纸张 N'，勿加 '纸张 N · ' 前缀）")
             b_parser.add_argument("--from-sheet", help="可选：从已有纸张复制副本")
             b_parser.add_argument("--html", action="append", help="可选：直接推入新纸张的 .html 文件（可重复指定）")
-            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), help="排布预设")
+            b_parser.add_argument("--layout", choices=("grid", "compare-2", "grid-4", "autofit", "row", "freeform"), help="排布预设")
             b_parser.add_argument("--width", type=int)
             b_parser.add_argument("--height", type=int)
             b_parser.add_argument("--no-activate", action="store_true", help="创建后不自动切换到新纸张")
@@ -7004,7 +7180,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--title", help="新纸张名称")
             b_parser.add_argument("--order", type=int, help="调整纸张顺序（1, 2, 3...）")
             b_parser.add_argument("--activate", action="store_true", help="将该纸张切换为当前激活纸张")
-            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"))
+            b_parser.add_argument("--layout", choices=("grid", "compare-2", "grid-4", "autofit", "row", "freeform"))
             b_parser.add_argument("--arrange", action="store_true", help="按排布预设重新对齐该纸张画面")
             b_parser.add_argument("--expected-revision", type=int)
         if b_action == "sheet-delete":
@@ -7059,7 +7235,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--team-id", help="可选团队空间编号")
             b_parser.add_argument("--team-label", help="可选团队空间展示名")
             b_parser.add_argument("--empty", action="store_true", help="创建 0 占位画框的纯净空草稿，随后用 put-frame 推入")
-            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), default="grid", help="默认 grid 双排矩阵适配屏幕")
+            b_parser.add_argument("--layout", choices=("grid", "compare-2", "grid-4", "autofit", "row", "freeform"), default="grid", help="默认 grid 双排矩阵适配屏幕")
             b_parser.add_argument("--tag-version", nargs="?", const="true", help="历史兼容参数")
             b_parser.add_argument("--version-note", help="历史兼容参数")
             b_parser.add_argument("--dc-html", help="从便携多画框 .dc.html 创建整份草稿")
@@ -7096,7 +7272,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--as-new-sheet", action="store_true", help="保留原纸张不变，直接新增一张新纸张承载这组画面")
             b_parser.add_argument("--sheet-title", help="纸张名称")
             b_parser.add_argument("--html", action="append", required=True, help="按顺序传入全部 .html 文件（可重复指定）")
-            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), help="可选：排布预设（grid 双排矩阵 / row 一行并排 / freeform 适屏顺序铺满）")
+            b_parser.add_argument("--layout", choices=("grid", "compare-2", "grid-4", "autofit", "row", "freeform"), help="可选：排布预设（grid 双排矩阵 / row 一行并排 / freeform 适屏顺序铺满）")
             b_parser.add_argument("--width", type=int, help="画框宽度（桌面默认 1280，移动 9:16 推荐 390）")
             b_parser.add_argument("--height", type=int, help="画框高度（桌面默认 800，移动 9:16 推荐 844）")
             b_parser.add_argument("--expected-revision", type=int, help="可选乐观锁修订号")
@@ -7138,7 +7314,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--bg", choices=("dots", "solid"), default="dots", help="PNG 导出背景")
 
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
-    for routes, actions in ((design, ("archive", "records", "record-append", "intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
+    for routes, actions in ((design, ("archive", "set-parent", "records", "record-append", "intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
                             (framework, ("show", "list", "publish", "import"))):
         for action in actions:
             parser = routes.add_parser(action, help="发布项目框架版本" if action == "publish" and routes is framework else None)
@@ -7148,6 +7324,13 @@ def _register_design_parser(sub: Any) -> None:
             parser.add_argument("--as-user", help="由 CDS 成员在交互终端登录后执行")
             if action not in ("intake", "list", "publish", "reviewers", "scaffold", "inbox", "feedback-assignees", "control") or (routes is framework and action == "publish"):
                 parser.add_argument("id")
+            if action == "set-parent":
+                choice = parser.add_mutually_exclusive_group(required=True)
+                choice.add_argument("--parent", help="同项目主稿编号，传入原有稿件")
+                choice.add_argument("--clear", action="store_true", help="只解除当前关联")
+                parser.add_argument("--expected-revision", required=True, type=int, help="接入清单 parentLink.revision，首次为 0")
+                parser.add_argument("--expected-version", required=True, type=int, help="专项稿的 latestVersion")
+                parser.add_argument("--request-id")
             if action == "intake":
                 parser.add_argument("--check-default", nargs=2, metavar=("SYSTEM_ID", "FRAMEWORK_ID"),
                                     help="只读核对系统默认框架，首次采用且系统未绑定时给出确认提示")
@@ -8492,7 +8675,7 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
                   f"使用自己的 CDS 账号登录，输入本机确认码 {confirmation_code}，核对项目后确认。"
                   "确认码有效期 15 分钟，请只在此 CDS 页面输入。", file=sys.stderr)
         else:
-            print(f"设备接入申请 {body['requestId']} 已提交。请系统所有者打开 "
+            print(f"设备接入申请 {body['requestId']} 已提交。请系统管理员打开 "
                   f"{host}/cds-settings?accountView=recovery#users，在「设备接入与身份恢复」核对原账号和原项目。"
                   "申请有效期 15 分钟，无需复制密钥。", file=sys.stderr)
 
@@ -8949,7 +9132,7 @@ def cmd_connect(args: argparse.Namespace) -> None:
             known_errors = {"account-disabled", "project-access-revoked", "access-update-pending", "recovery_credential_invalid", "design_key_revoked"}
             error = body.get("error") if isinstance(body, dict) else None
             if error == "design_key_revoked":
-                die("原设计凭据已吊销，请由 CDS 系统所有者核对发布身份。", code=2, extra={"reason": error})
+                die("原设计凭据已吊销，请由 CDS 系统管理员核对发布身份。", code=2, extra={"reason": error})
             die(f"设计授权申请未受理（HTTP {status}）。", code=2,
                 extra={"reason": error} if isinstance(error, str) and error in known_errors else None)
         die(f"发起授权失败: HTTP {status} {body}", code=2)
@@ -13737,7 +13920,7 @@ def cmd_sync_from_cds(args: argparse.Namespace) -> None:
             f"[WARN] CLI/docs 里 {len(removed_from_cds)} 个端点在 CDS 已删除，"
             f"删 CLI 命令 or 标 DEPRECATED")
     if missing_in_cli or missing_in_docs or removed_from_cds:
-        suggestions.append("改完 bump cdscli.py 的 VERSION + 加 changelog 碎片")
+        suggestions.append("更新 CLI 与技能版本及分发清单，在提交和 PR 说明影响。长期接口或权限取舍先查 CDS 工程规划。")
     if not suggestions:
         suggestions.append("[OK] CDS / CLI / docs 三边同步，无需更新")
 
@@ -15038,7 +15221,7 @@ def cmd_instance_connect(args: argparse.Namespace) -> None:
         ok(result, note="已复用集群统一授权并选择目标节点；未申请独立授权")
         return
     if _instance_catalog().get("cluster") and entry["role"] != "primary":
-        die("备用节点尚未完成集群统一授权，请由系统所有者核对成员登记；不再申请独立授权。", code=2)
+        die("备用节点尚未完成集群统一授权，请由系统管理员核对成员登记；不再申请独立授权。", code=2)
     previous = {
         name: _read_instance_private(name, {}) if _private_instance_file(name).exists() else None
         for name in ("credentials.json", "connection.json", "active-instance.json")
@@ -15192,6 +15375,11 @@ def _build_parser() -> argparse.ArgumentParser:
     pd.set_defaults(func=cmd_project_delete)
 
     db = sub.add_parser("db", help="项目数据库：查询或提交具体 SQL 审批").add_subparsers(dest="db_action", required=True)
+    plan = db.add_parser("preview-plan", help="只读核对 SQL Server 预览库，自动整理申请草稿")
+    plan.add_argument("--project", help="默认使用已绑定的项目")
+    plan.add_argument("--branch", help="CDS 分支 ID，默认匹配当前 Git 分支")
+    plan.add_argument("--profile", help="多个服务绑定预览库时指定目标服务 ID")
+    plan.set_defaults(func=cmd_db_preview_plan)
     for action in ("resources", "tables", "query", "execute"):
         command = db.add_parser(action)
         command.add_argument("branch", help="CDS canonical branch id")
@@ -15729,7 +15917,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sm.set_defaults(func=cmd_smoke)
 
     account = sub.add_parser("account", help="提交及回读已授权项目范围的账号操作提案").add_subparsers(dest="account_action", required=True)
-    propose = account.add_parser("propose", help="登记待系统所有者逐次确认的请求")
+    propose = account.add_parser("propose", help="登记待系统管理员逐次确认的请求")
     propose.add_argument("action", choices=["reset-password", "disable-user", "revoke-sessions"])
     propose.add_argument("--target", required=True, help="当前授权项目中成员的 CDS 账号编号")
     propose.add_argument("--reason", required=True, help="变更原因，不包含任何凭据")
@@ -15981,7 +16169,7 @@ def _refresh_installed_skills(args: argparse.Namespace) -> None:
     if (refreshed not in (None, "1") or os.environ.get("CDSCLI_NO_AUTO_UPDATE")
             or args.instance or args.cmd in {"instance", "version", "update", "connect", "init",
                                              "auth", "setup-check", "scan"}
-            or args.func is cmd_design_preview):
+            or args.func in (cmd_design_preview, cmd_db_preview_plan)):
         return
     root = Path(_workspace_root()).resolve()
     helper = Path(__file__).resolve().with_name("skill_update.py")

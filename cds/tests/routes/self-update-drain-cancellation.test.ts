@@ -10,6 +10,8 @@ import { StateService } from '../../src/services/state.js';
 import { WorktreeService } from '../../src/services/worktree.js';
 import { ContainerService } from '../../src/services/container.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
+import { captureDeploymentInput } from '../../src/services/deployment-input.js';
+import { deploymentPhaseBudget, setDeploymentPhaseMemoryProvider } from '../../src/services/deployment-phase-budget.js';
 import { DeploymentRunService } from '../../src/services/deployment-run.js';
 import { BranchOperationCoordinator } from '../../src/services/branch-operation-coordinator.js';
 import { endSelfUpdateDrain, selfUpdateDrainBlockReason } from '../../src/services/deploy-drain.js';
@@ -89,6 +91,45 @@ describe('self-update cancels before replacing code when other work is active', 
       expect(selfUpdateDrainBlockReason(Date.now())).toBeNull();
     });
   }
+  it('HTTP 自更新等待时保留缺内存分支的后续推送，超时后原进程仍能派发', async () => {
+    vi.stubEnv('CDS_SECRET_KEY', '19'.repeat(32));
+    setDeploymentPhaseMemoryProvider(() => 1080);
+    const abort = new AbortController();
+    try {
+      state.addProject({ id: 'app02', name: 'App', slug: 'app02' } as any);
+      const scope = { branchId: 'other-project', projectId: 'app02' };
+      const blocker = coordinator.begin({ ...scope, trigger: 'manual', kind: 'deploy' }).lease!;
+      const request = { ...scope, kind: 'deploy', trigger: 'webhook', commitPinned: true, configHash: 'cfg',
+        commitSha: 'a'.repeat(40) } as const;
+      const decision = coordinator.begin(request);
+      const input = captureDeploymentInput(state.getBranch(scope.branchId)!, [], {});
+      input.configHash = request.configHash;
+      const queued = await runs.begin({ ...scope, trigger: 'webhook', initialStatus: 'queued',
+        operationId: decision.operationId, operationGeneration: decision.generation, operationAdmissionGeneration: decision.generation,
+        configHash: request.configHash, commitSha: request.commitSha, executionInput: { request, input } });
+      expect(runs.canPreserveQueuedRun(queued.id, coordinator)).toBe(true);
+      const start = deploymentPhaseBudget.acquire('start', { ...scope, profileId: 'api', operationId: blocker.operationId,
+        operationGeneration: blocker.generation }, { memoryMB: 512, signal: abort.signal }).catch(() => null);
+      const other = coordinator.begin({ branchId: 'separate', projectId: 'app02', kind: 'pull', trigger: 'manual' });
+      const response = fetch(`${url}/api/self-update`, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ branch: 'main', force: true, drainTimeoutMs: 800 }) });
+      await vi.waitFor(() => expect(getRestartWait()?.progress?.startMemory?.services).toBe(1), { timeout: 600, interval: 5 });
+      abort.abort();
+      expect(await start).toBeNull();
+      expect(coordinator.completeAll(blocker, 'failed').length).toBe(0);
+      expect(coordinator.drainReady().length).toBe(0);
+      expect((await (await response).text())).toContain('self_update_restart_cancelled');
+      expect(getRestartWait()).toBeNull();
+      expect(runs.get(queued.id)?.status).toBe('queued');
+      expect(coordinator.drainReady()).toMatchObject([{ operationId: queued.operationId, generation: decision.generation }]);
+      expect(coordinator.drainReady()).toEqual([]);
+      expect(coordinator.isCurrent('separate', other.operationId, other.generation)).toBe(true);
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      abort.abort(); setDeploymentPhaseMemoryProvider(null); vi.unstubAllEnvs();
+    }
+  });
+
   it('zero wait cannot bypass an active branch operation with no deployment record', async () => {
     const decision = coordinator.begin({ branchId: 'other', projectId: 'app02', kind: 'pull', trigger: 'manual' });
     expect(decision.status).toBe('started');

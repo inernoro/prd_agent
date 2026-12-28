@@ -7,6 +7,7 @@ import { RegistryCredentialStore } from '../../src/services/registry-credentials
 import { MockShellExecutor, ShellExecutor } from '../../src/services/shell-executor.js';
 import { configureImageCacheGovernance, ImageCacheGovernance } from '../../src/services/image-cache-governance.js';
 import { inspectDeploymentArtifacts } from '../../src/services/artifact-admission.js';
+import { ArtifactVerificationAttempt } from '../../src/services/artifact-verification-probe.js';
 import type { BuildProfile } from '../../src/types.js';
 
 const dirs: string[] = [];
@@ -40,6 +41,55 @@ afterEach(() => {
 });
 
 describe('managed CNB pull path', () => {
+  it('单独计量清单读取，未识别的响应保持未知，下一轮恢复后只拉取一次', async () => {
+    const { store, shell } = setup();
+    const failed = ok({ code: 'registry_unavailable', stage: 'manifest', signal: 'unknown', exitCode: 1,
+      httpStatus: null, stderrBytes: 135, bytes: 136, sha256: '5'.repeat(64), stderr: override.token });
+    const replies = [failed, probe('registry_ok'), probe('registry_ok')];
+    shell.addResponsePattern(/^python3/, () => replies.shift()!);
+    const verify = (measurement: ArtifactVerificationAttempt) =>
+      inspectDeploymentArtifacts(shell, [profile, { ...profile, id: 'second' }], target, () => {},
+        { registryStore: store, projectId, registryRunId: 'dr_test', measurement });
+    const first = new ArtifactVerificationAttempt();
+    expect(await verify(first)).toMatchObject({ state: 'waiting', reason: 'verification-unavailable' });
+    expect(first.snapshot()).toMatchObject({ lastStep: 'authorize', stepsMs: { authorize: expect.any(Number) },
+      signals: ['registry-manifest-unavailable'], pullRequests: 0, pullsSucceeded: 0 });
+    expect(store.recentAudit(projectId)).toMatchObject([{ action: 'authorize', stage: 'manifest', signal: 'unknown' }]);
+    const second = new ArtifactVerificationAttempt(true);
+    expect(await verify(second)).toMatchObject({ state: 'ready' });
+    expect(second.snapshot()).toMatchObject({ stepsMs: { authorize: expect.any(Number) }, pullRequests: 1, pullsSucceeded: 1 });
+    expect(second.snapshot().signals).toBeUndefined();
+    expect(store.recentAudit(projectId).map(item => item.action).sort()).toEqual(['authorize', 'authorize', 'pull']);
+    const record = JSON.stringify([first.snapshot(), second.snapshot(), store.recentAudit(projectId)]);
+    for (const secret of [override.token, login.token]) expect(record).not.toContain(secret);
+  });
+
+  it.each(['config', 'worker', 'parse', 'pull'])('授权在 %s 失败不能归入仓库清单故障', async stage => {
+    const { store, shell } = setup();
+    shell.addResponsePattern(/^python3/, () => ok({ code: 'registry_unavailable', stage, signal: 'unknown',
+      bytes: 12, sha256: '4'.repeat(64) }));
+    const measurement = new ArtifactVerificationAttempt();
+    const result = await inspectDeploymentArtifacts(shell, [profile], target, () => {}, { registryStore: store, projectId, measurement });
+    expect(result.reason).toBe('verification-unavailable');
+    expect(measurement.snapshot()).toMatchObject({ lastStep: 'authorize', pullRequests: 0 });
+    expect(measurement.snapshot().signals).toBeUndefined();
+  });
+
+  it('不将普通仓库的空操作或真正拉取失败误记成清单读取失败', async () => {
+    const { store, shell } = setup();
+    const plain = new ArtifactVerificationAttempt();
+    await inspectDeploymentArtifacts(shell, [{ ...profile, dockerImage: 'ghcr.io/org/web:sha-' + target }], target, () => {},
+      { registryStore: store, projectId, measurement: plain });
+    expect(plain.snapshot().stepsMs).not.toHaveProperty('authorize');
+    const replies = [probe('registry_ok'), ok({ code: 'registry_unavailable', stage: 'manifest', signal: 'unknown',
+      bytes: 136, sha256: '4'.repeat(64) })];
+    shell.addResponsePattern(/^python3/, () => replies.shift()!);
+    const measurement = new ArtifactVerificationAttempt();
+    await inspectDeploymentArtifacts(shell, [profile], target, () => {}, { registryStore: store, projectId, measurement });
+    expect(measurement.snapshot()).toMatchObject({ lastStep: 'pull', pullRequests: 1 });
+    expect(measurement.snapshot().signals).toBeUndefined();
+  });
+
   it('advances only on a missing candidate, blocking cache reuse or fallback on denied and unknown access', async () => {
     const { store, shell, dir } = setup();
     const scope = { store, projectId, requestId: 'req-test' };

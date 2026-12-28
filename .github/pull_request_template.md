@@ -3,12 +3,16 @@ PR 标准格式（本系统所有 PR 的 SSOT）。任何人 / 任何 Agent 新�
 GitHub 网页或 `gh pr create` 新建 PR 时会自动用本文件预填描述框。
 规则见 AGENTS.md §5.4 和 §0。禁止 emoji。正文须有摘要、分组差异、测试、风险与已知边界。
 无适用内容的必填段落写“无”。按需要补充细节与截图，不能只列标题或一行差异。
+提交类型可用 feat/fix/perf/refactor/docs/chore/test/ci/security/ops/style/polish/rule/merge/revert/build/release。
 提交前删除本段注释与用不到的占位行。
 -->
 
 ## 摘要
 <!-- 1-3 句：本 PR 解决什么问题、用什么方案。 -->
 
+
+<!-- 重要取舍写明沿用、新增或取代、理由与重议条件，引用真实 ADR/PDR 或 CDS 提案链接。
+     已核实 CDS 编号时单独写一行 ADR: 后接真实编号。普通变更删除本段，无需建决策或本地碎片。 -->
 
 ## 改动 diff
 <!-- 按实际模块分组，例如 prd-api、prd-admin、llmgw、CDS、文档。

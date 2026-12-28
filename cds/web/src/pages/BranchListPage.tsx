@@ -1954,7 +1954,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const groupSaveBatchRef = useRef(0);
   const saveBranchGroups = useCallback((update: (groups: BranchGroup[]) => BranchGroup[]): Promise<boolean> => {
     if (!canManageConsole) {
-      setGroupsSaveError('分组仅供查看，修改请联系系统所有者');
+      setGroupsSaveError('分组仅供查看，修改请联系系统管理员');
       return Promise.resolve(false);
     }
     const requestProject = projectId;
@@ -5155,10 +5155,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   {viewMode === 'groups' && groupsReadOnly ? (
                     <span
                       className="inline-flex h-8 items-center rounded-md border border-dashed border-border px-2.5 text-xs text-muted-foreground"
-                      title={canManageConsole ? '这是从父实例镜像来的项目，分组跟着镜像走，要在父实例上改' : '分组仅供查看，修改请联系系统所有者'}
+                      title={canManageConsole ? '这是从父实例镜像来的项目，分组跟着镜像走，要在父实例上改' : '分组仅供查看，修改请联系系统管理员'}
                       data-branch-groups-readonly
                     >
-                      {canManageConsole ? '分组只读（镜像项目）' : '分组只读（仅系统所有者可编辑）'}
+                      {canManageConsole ? '分组只读（镜像项目）' : '分组只读（仅系统管理员可编辑）'}
                     </span>
                   ) : viewMode === 'groups' && groupList.length > 0 ? (
                     <DropdownMenu
@@ -5420,7 +5420,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                       <h2 className="mt-5 text-lg font-semibold">还没有分支</h2>
                       <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
                         {state.buildProfilesLoaded && state.buildProfiles.length === 0 && !canManageConsole
-                          ? '请联系系统所有者完成项目构建配置，再创建分支预览。'
+                          ? '请联系系统管理员完成项目构建配置，再创建分支预览。'
                           : '在顶部搜索框粘贴远程分支名，或在下拉中选择已有远程分支，CDS 会自动创建工作树并打开预览。'}
                       </p>
                     </>
@@ -5479,7 +5479,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   ) : !branchGroups ? (
                     <ContentLoading label="读取分支分组" />
                   ) : groupList.length === 0 && groupsReadOnly ? (
-                    <div className="px-2 text-sm text-muted-foreground">{canManageConsole ? '这是从父实例镜像来的项目，父实例上还没有建分组；分组要在父实例上建。' : '项目还没有分组，请联系系统所有者创建；你可以按状态查看分支。'}</div>
+                    <div className="px-2 text-sm text-muted-foreground">{canManageConsole ? '这是从父实例镜像来的项目，父实例上还没有建分组；分组要在父实例上建。' : '项目还没有分组，请联系系统管理员创建；你可以按状态查看分支。'}</div>
                   ) : groupList.length === 0 ? (
                     <BranchGroupSuggestions
                       /* 建出来的前缀规则作用于项目全部分支，建议也按全部分支数（Codex P2，PR #1647） */

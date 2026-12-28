@@ -1,6 +1,6 @@
 import type { DeploymentRun } from '../types.js';
 import type { DeploymentPath } from '../shared/deployment-path.js';
-import { readArtifactVerificationProbe } from './artifact-verification-probe.js';
+import { manifestReadFailed, readArtifactVerificationProbe } from './artifact-verification-probe.js';
 import { ARTIFACT_STALL_FAILURE } from './artifact-verification-stall.js';
 import { ARTIFACT_CONFLICT_FAILURE, explainArtifactConflict } from './artifact-conflict.js';
 import { readArtifactConflict } from '../shared/artifact-verification-metrics.js';
@@ -62,6 +62,11 @@ function identify(run: DeploymentRun, last: DeploymentRun['events'][number] | un
       actions: ['核对该提交的构建结果、推送地址与镜像标签，再检查拉取权限。'],
     };
     const probe = readArtifactVerificationProbe(last?.detail);
+    if (reason === 'verification-unavailable' && last?.detail?.outcome === 'waiting' && probe && manifestReadFailed(probe)) {
+      return { stop: 'image', title: '未能读取镜像清单', handler: 'CDS 运维先排查',
+        evidence: `最后一轮核验停在仓库访问检查，耗时 ${probe.stepsMs.authorize} 毫秒。尚不能确认是权限、网络还是仓库响应问题。`,
+        actions: ['按部署编号查看仓库访问记录中的清单检查结果，核对执行器连接和仓库响应。'] };
+    }
     const failedPull = probe && probe.pullRequests > probe.pullsSucceeded;
     const receipt = probe?.signals?.some(signal => signal === 'pull-result-unknown' || signal === 'receipt-unconfirmed');
     return {

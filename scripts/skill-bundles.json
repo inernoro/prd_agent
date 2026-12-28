@@ -136,6 +136,11 @@
       "pm",
       "dev",
       "qa"
+    ],
+    "cds-contrast": [
+      "pm",
+      "dev",
+      "qa"
     ]
   },
   "skillRequires": {

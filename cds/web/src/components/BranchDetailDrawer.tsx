@@ -3517,7 +3517,7 @@ export function BranchDetailDrawer({
                         />
                       </Suspense>
                     ) : <section className="cds-surface-raised cds-hairline px-5 py-8 text-sm text-muted-foreground">
-                      副本管理仅系统所有者可用，请联系所有者配置副本、分流实测或数据库保护。已授权分支的部署、启停和资源只读查看仍可使用。
+                      副本管理仅系统管理员可用，请联系管理员配置副本、分流实测或数据库保护。已授权分支的部署、启停和资源只读查看仍可使用。
                     </section>}
                     {canManageConsole ? <BranchServiceMaintenanceBar
                       key={branch.id}
@@ -3774,7 +3774,7 @@ export function BranchDetailDrawer({
                         busyVersionId={versionBusyId}
                         disabled={Boolean(error || versions.error)}
                         onDeploy={(version, rollback) => void deployVersion(version, rollback)}
-                      /> : <p className="px-1 text-sm text-muted-foreground">{canManageConsole ? '版本记录尚未确认。' : '不可变部署版本仅系统所有者可用；你仍可部署此分支并查看上方运行历史。'}</p>
+                      /> : <p className="px-1 text-sm text-muted-foreground">{canManageConsole ? '版本记录尚未确认。' : '不可变部署版本仅系统管理员可用；你仍可部署此分支并查看上方运行历史。'}</p>
                     ) : null}
                   </div>
                 ) : null}
@@ -5261,7 +5261,7 @@ function resourcePermissionReason(permissions: ResourcePermissionSummary | null,
 }
 
 export function formatResourcePermissionRoleLabel(role: ResourcePermissionRole | string | null | undefined): string {
-  if (role === 'admin') return '系统所有者';
+  if (role === 'admin') return '系统管理员';
   if (role === 'developer') return '开发者权限';
   if (role === 'member') return '只读成员';
   return '权限待确认';
@@ -8187,7 +8187,7 @@ function SqlResourceDataPanel({ resource, adapter, onWorkbenchDismiss }: { resou
                 </div>
               </div>
             </details>
-          </section> : <p className="border-t border-[hsl(var(--hairline))] p-3 text-xs text-muted-foreground lg:col-span-2">普通账号仅支持只读查询；写入、初始化和迁移请联系系统所有者。</p>}
+          </section> : <p className="border-t border-[hsl(var(--hairline))] p-3 text-xs text-muted-foreground lg:col-span-2">普通账号仅支持只读查询；写入、初始化和迁移请联系系统管理员。</p>}
         </div>
   );
 
@@ -9441,7 +9441,7 @@ export function VariablesPanel({
             <HelpCircle className="h-3.5 w-3.5" />
           </button>
           <span className="pointer-events-none absolute left-0 top-7 z-20 hidden w-72 rounded-md border border-[hsl(var(--hairline))] bg-popover p-3 text-xs leading-5 text-popover-foreground shadow-xl group-hover/help:block group-focus-within/help:block">
-            {canManageConsole ? '这里显示本分支部署时最终进入容器的变量。点击“编辑本分支”只会写入当前分支覆盖，不会修改项目变量；重新部署本分支后生效。' : '这里只读展示生效变量；修改或查看密钥请联系系统所有者。'}
+            {canManageConsole ? '这里显示本分支部署时最终进入容器的变量。点击“编辑本分支”只会写入当前分支覆盖，不会修改项目变量；重新部署本分支后生效。' : '这里只读展示生效变量；修改或查看密钥请联系系统管理员。'}
           </span>
         </span>
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label="按变量来源筛选" data-testid="env-source-filter-pills">
@@ -9477,7 +9477,7 @@ export function VariablesPanel({
       <div className="border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-4 py-2 text-[0.6875rem] leading-5 text-muted-foreground">
         当前编辑范围:<span className="mx-1 rounded border border-warn/35 bg-warn-soft px-1.5 py-0.5 font-medium text-warn">仅本分支</span>
         。分支覆盖优先级最高，左侧出现橙色“分支覆盖”即表示该 key 被当前分支改写。
-        {canManageConsole ? <>项目级默认值仍在 <a className="text-primary underline-offset-2 hover:underline" href={`/settings/${encodeURIComponent(projectId)}?tab=env`}>项目环境变量</a> 中维护。</> : '变量仅供查看，修改或查看密钥请联系系统所有者。'}
+        {canManageConsole ? <>项目级默认值仍在 <a className="text-primary underline-offset-2 hover:underline" href={`/settings/${encodeURIComponent(projectId)}?tab=env`}>项目环境变量</a> 中维护。</> : '变量仅供查看，修改或查看密钥请联系系统管理员。'}
       </div>
       {canManageConsole && editorOpen ? (
         <div className="border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/18 px-4 py-3">
@@ -9643,7 +9643,7 @@ export function VariablesPanel({
 
       <footer className="border-t border-[hsl(var(--hairline))] px-4 py-2 text-[0.6875rem] leading-5 text-muted-foreground">
         优先级:project &gt; global &gt; mirror &gt; cds-derived &gt; cds-builtin。同名 key 后写覆盖前写。
-        {canManageConsole ? '敏感值默认隐藏,点眼睛图标按条解锁。' : '敏感值保持隐藏，查看请联系系统所有者。'}
+        {canManageConsole ? '敏感值默认隐藏,点眼睛图标按条解锁。' : '敏感值保持隐藏，查看请联系系统管理员。'}
       </footer>
     </section>
   );
@@ -9708,7 +9708,7 @@ function EnvRow({
       </button>
       <span
         className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
-        title={effectiveIsSecret && !isRevealed ? (canRevealSecrets ? '点击右侧眼睛查看真实值' : '敏感值仅系统所有者可查看') : safeDisplayValue}
+        title={effectiveIsSecret && !isRevealed ? (canRevealSecrets ? '点击右侧眼睛查看真实值' : '敏感值仅系统管理员可查看') : safeDisplayValue}
       >
         {safeDisplayValue}
       </span>
@@ -9868,7 +9868,7 @@ export function SettingsPanel({
             </div>
             <div className="mt-1 text-xs text-muted-foreground">
               {canManageConsole ? '这里写入当前分支的容器覆盖，不会修改项目 BuildProfile 或其它分支。'
-                : '配置仅供查看，修改运行模式或数据库隔离请联系系统所有者。'}
+                : '配置仅供查看，修改运行模式或数据库隔离请联系系统管理员。'}
             </div>
           </div>
           <span

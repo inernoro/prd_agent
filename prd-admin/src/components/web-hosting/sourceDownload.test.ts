@@ -85,6 +85,12 @@ describe('源文件形态判定', () => {
     }).kind).toBe('html');
   });
 
+  it('编辑者可以下载超过单文件限制的源文件包', () => {
+    expect(planSourceDownload({
+      entryFile: 'index.html', fileCount: 2, entrySize: OFFLINE_EXPORT_MAX_BYTES + 1, viewerCanEdit: true,
+    }).kind).toBe('html');
+  });
+
   /**
    * 判据只认入口自己的大小，与站点有几个文件、总共多大无关：目录里躺着一个没被引用的大视频，
    * 不该把整站拦掉——引用了什么只有服务端量得准。
@@ -148,7 +154,8 @@ describe('下载源文件的取法', () => {
     expect(page).toContain('downloadShareOfflineHtml');
     expect(page).toContain('useOfflineExport');
     const hook = readFileSync(new URL('./useOfflineExport.ts', import.meta.url), 'utf8');
-    expect(hook).toContain('saveBlobAsFile(file.blob, file.fileName)');
+    expect(hook).toContain('saveBlobAsFile(file.blob, fileName)');
+    expect(page).toContain('plan.fileName, site.viewerCanEdit === true');
   });
 
   /**

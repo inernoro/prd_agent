@@ -27,19 +27,42 @@ public static class CallTracePlanner
     /// <summary>与 GatewayRouteSelection.SkipTargetDisabled 逐字相同。</summary>
     public const string SkipTargetDisabled = "上游那个模型被停用了";
 
+    public const string StrategyPriority = "priority";
+    public const string StrategyWeighted = "weighted";
+    public const string StrategyRoundRobin = "round_robin";
+    public const string StrategyLeastLatency = "least_latency";
+
+    public static bool IsSupportedStrategy(string? routingStrategy)
+        => NormalizeStrategy(routingStrategy) is not null;
+
+    public static string? NormalizeStrategy(string? routingStrategy)
+    {
+        var raw = routingStrategy?.Trim().ToLowerInvariant();
+        return raw switch
+        {
+            StrategyPriority => StrategyPriority,
+            StrategyWeighted => StrategyWeighted,
+            StrategyRoundRobin or "round-robin" or "roundrobin" => StrategyRoundRobin,
+            StrategyLeastLatency or "least-latency" or "leastlatency" or "latency" => StrategyLeastLatency,
+            _ => null,
+        };
+    }
+
     /// <param name="Id">线路标识，排序最后一级 tie-break。</param>
     /// <param name="Priority">顺位，小的先。</param>
-    /// <param name="Weight">权重，小于 1 的按 1 算。</param>
+    /// <param name="Weight">权重；存在正数权重时 0 表示池内宕机兜底位。</param>
     /// <param name="HealthStatus">0 健康 / 1 降级 / 2 熔断。</param>
     /// <param name="Enabled">线路自己有没有被停用。</param>
     /// <param name="TargetUsable">它指向的上游模型与所属上游都还启用着吗。</param>
+    /// <param name="AvgLatencyMs">可选的近期平均响应耗时（毫秒），供最低延迟优先策略排序。</param>
     public readonly record struct RouteCandidate(
         string Id,
         int Priority,
         int Weight,
         int HealthStatus,
         bool Enabled,
-        bool TargetUsable = true);
+        bool TargetUsable = true,
+        long? AvgLatencyMs = null);
 
     /// <summary>这条线路为什么不参与；null 表示参与。停用排在熔断前面。</summary>
     public static string? SkipReason(in RouteCandidate candidate)
@@ -73,6 +96,28 @@ public static class CallTracePlanner
         if (tierCount < 2) return ordered;
 
         var head = ordered.Take(tierCount).ToList();
+        var hasExplicitZeroStandby = head.Any(x => x.Weight > 0) && head.Any(x => x.Weight == 0);
+        if (hasExplicitZeroStandby)
+        {
+            var activeHead = head.Where(x => x.Weight != 0).ToList();
+            var zeroStandby = head.Where(x => x.Weight == 0).ToList();
+            if (activeHead.Count < 2)
+                return activeHead.Concat(zeroStandby).Concat(ordered.Skip(tierCount)).ToList();
+            var activeTotal = activeHead.Sum(x => Math.Max(1, x.Weight));
+            var activeCursor = (int)(seed % (uint)activeTotal);
+            var activeFirst = 0;
+            for (var i = 0; i < activeHead.Count; i++)
+            {
+                activeCursor -= Math.Max(1, activeHead[i].Weight);
+                if (activeCursor < 0) { activeFirst = i; break; }
+            }
+            return activeHead.Skip(activeFirst)
+                .Concat(activeHead.Take(activeFirst))
+                .Concat(zeroStandby)
+                .Concat(ordered.Skip(tierCount))
+                .ToList();
+        }
+
         var totalWeight = head.Sum(x => Math.Max(1, x.Weight));
         var cursor = (int)(seed % (uint)totalWeight);
         var firstIndex = 0;
@@ -91,6 +136,42 @@ public static class CallTracePlanner
             .ToList();
     }
 
+    public static List<RouteCandidate> QueueByStrategy(IReadOnlyList<RouteCandidate> all, string? routingStrategy, uint seed)
+    {
+        var strategy = NormalizeStrategy(routingStrategy) ?? StrategyPriority;
+        if (strategy == StrategyWeighted)
+            return Queue(all, weighted: true, seed);
+
+        if (strategy == StrategyLeastLatency)
+        {
+            return Eligible(all)
+                .OrderBy(x => HealthTier(x))
+                .ThenBy(x => x.AvgLatencyMs is > 0 ? x.AvgLatencyMs.Value : long.MaxValue)
+                .ThenBy(x => x.Priority)
+                .ThenBy(x => x.Id, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        var ordered = Eligible(all)
+            .OrderBy(x => HealthTier(x))
+            .ThenBy(x => x.Priority)
+            .ThenBy(x => x.Id, StringComparer.Ordinal)
+            .ToList();
+        if (strategy != StrategyRoundRobin || ordered.Count < 2)
+            return ordered;
+
+        var bestTier = HealthTier(ordered[0]);
+        var tierCount = ordered.Count(x => HealthTier(x) == bestTier);
+        if (tierCount < 2) return ordered;
+
+        var head = ordered.Take(tierCount).ToList();
+        var startIndex = (int)(seed % (uint)head.Count);
+        return head.Skip(startIndex)
+            .Concat(head.Take(startIndex))
+            .Concat(ordered.Skip(tierCount))
+            .ToList();
+    }
+
     /// <summary>健康档：0 = 健康，1 = 降级。Unavailable 已被 Eligible 挡在外面。</summary>
     private static int HealthTier(RouteCandidate candidate) => candidate.HealthStatus == 0 ? 0 : 1;
 
@@ -104,6 +185,8 @@ public static class CallTracePlanner
         if (eligible.Count == 0) return [];
         var bestTier = eligible.Min(HealthTier);
         var share = eligible.Where(x => HealthTier(x) == bestTier).ToList();
+        if (share.Any(x => x.Weight > 0) && share.Any(x => x.Weight == 0))
+            share = share.Where(x => x.Weight != 0).ToList();
         var total = share.Sum(x => Math.Max(1, x.Weight));
         if (total <= 0) return [];
         return share
@@ -111,18 +194,28 @@ public static class CallTracePlanner
             .ToList();
     }
 
+    /// <summary>
+    /// 均匀轮询时最健康那一档每条线路被选为队首的占比（百分比，一位小数）。
+    /// </summary>
+    public static IReadOnlyList<(string Id, double Percent)> RoundRobinShare(IReadOnlyList<RouteCandidate> all)
+    {
+        var ordered = Eligible(all)
+            .OrderBy(x => HealthTier(x))
+            .ThenBy(x => x.Priority)
+            .ThenBy(x => x.Id, StringComparer.Ordinal)
+            .ToList();
+        if (ordered.Count == 0) return [];
+        var bestTier = HealthTier(ordered[0]);
+        var head = ordered.Where(x => HealthTier(x) == bestTier).ToList();
+        if (head.Count == 0) return [];
+        var pct = Math.Round(100.0 / head.Count, 1);
+        return head.Select(x => (x.Id, Percent: pct)).ToList();
+    }
+
     /// <summary>是不是按权重分配。</summary>
     public static bool IsWeighted(string? routingStrategy)
         => string.Equals(routingStrategy, "weighted", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// 面板第一屏那句结论。
-    ///
-    /// 三种形态，刻意分开：
-    ///   - 按顺位：能指名道姓说落到谁。
-    ///   - 按权重：**不许**指名道姓，只能给分配比例——说「会落到 A」在按权重时就是编的。
-    ///   - 一条都不参与：直说这个模型现在调不通，以及为什么。
-    /// </summary>
     /// <summary>
     /// 熔断后要冷却多久才允许半开试探。镜像 GatewayCircuitBreakerPolicy.DefaultHalfOpenAfterSeconds。
     /// </summary>
@@ -130,21 +223,6 @@ public static class CallTracePlanner
 
     /// <summary>
     /// 这条已被摘掉的线路，下一条请求有没有可能先拿它去做半开试探。
-    ///
-    /// 为什么面板非说这一句不可：运行时在挑常规队列**之前**会先试着认领一条不可用线路
-    /// 放到发送队列首位（ModelResolver.TryClaimHalfOpenOfferingAsync）。而推演这一侧
-    /// 把所有不可用线路整个排除掉，于是面板指着一条健康线路说「下一跳是它」，
-    /// 实际那次请求先打的是另一条——面板的全部意义就是回答这一句，答错了比不答糟
-    /// （第 75 轮 review）。
-    ///
-    /// **只说「可能」，不指名道姓说一定是它**：认领是一次带租约的条件写，谁抢到看竞态，
-    /// 而且试探失败之后照样回落到下面那条队列。把它说成确定的下一跳，是拿一个猜测换另一个
-    /// （与按权重那一档同一条规矩：说不准就别装作说得准）。
-    ///
-    /// 判据逐条对齐 TryClaimHalfOpenOfferingAsync 的过滤器：启用着、当前是不可用、
-    /// 没有还没过期的半开租约、而且「人工点了恢复」或「上次失败已过冷却/根本没失败过」。
-    /// 其中除 Enabled 之外的三条与运行时的纯函数 ModelResolver.IsHalfOpenEligible 逐字相同，
-    /// 由 GatewayCallTraceMirrorTests 逐例对照。
     /// </summary>
     public static bool IsHalfOpenProbeCandidate(
         int healthStatus,
@@ -169,7 +247,15 @@ public static class CallTracePlanner
         bool weighted,
         Func<string, string> describeRoute,
         IReadOnlyList<string>? halfOpenProbeLabels = null)
+        => ConclusionByStrategy(all, weighted ? StrategyWeighted : StrategyPriority, describeRoute, halfOpenProbeLabels);
+
+    public static string ConclusionByStrategy(
+        IReadOnlyList<RouteCandidate> all,
+        string? routingStrategy,
+        Func<string, string> describeRoute,
+        IReadOnlyList<string>? halfOpenProbeLabels = null)
     {
+        var strategy = NormalizeStrategy(routingStrategy) ?? StrategyPriority;
         // 半开那一句排在最前面：运行时也是先试探再走常规队列，顺序说反了等于换了一个答案。
         var probePrefix = halfOpenProbeLabels is { Count: > 0 }
             ? $"有 {halfOpenProbeLabels.Count} 条已摘掉的线路过了冷却期"
@@ -180,13 +266,6 @@ public static class CallTracePlanner
         var eligible = Eligible(all);
         if (eligible.Count == 0)
         {
-            // 三种跳过原因逐项计数，一种都不能漏。
-            //
-            // 原先只数了「停用」与「摘掉」两种：目标被停用时两个计数都是 0，
-            // else 分支照样输出「0 条全被停用」——一句病句，而且把运维真正要修的那条
-            // 原因（上游模型或平台被停用了）整个藏了起来。
-            // 写成「逐项列出非零的」而不是 if/else 穷举组合，是为了下一种跳过原因加进来时
-            // 不会再漏一次（形状 1：判据只覆盖了想得到的那几种输入）。
             var reasons = new (string Reason, int Count)[]
             {
                 (SkipDisabled, all.Count(x => SkipReason(x) == SkipDisabled)),
@@ -205,29 +284,39 @@ public static class CallTracePlanner
             var why = described.Count > 0 ? string.Join("、", described) : $"{all.Count} 条都用不了";
             return probePrefix + $"现在调它会失败：{all.Count} 条线路里{why}。";
         }
-        /*
-          「按权重分到 N 条」里的 N 必须是**真正参与轮转的那几条**，不是全部可用线路。
 
-          权重轮转只在最健康的那一档里进行（见 WeightShare：先取 bestTier 再按权重分），
-          健康档更低的线路是后备、不分流量。拿 eligible.Count 当 N，就会说出
-          「按权重分到 2 条线路：A 100%」这种自相矛盾的话——数字说两条，比例只列一条。
-          比例列表本身一直是对的，错的是那个数字，而读者更信数字。
-        */
+        var weighted = strategy == StrategyWeighted;
         var weightShare = WeightShare(all).OrderByDescending(x => x.Percent).ToList();
         if (weighted && weightShare.Count > 1)
         {
             var share = weightShare.Select(x => $"{describeRoute(x.Id)} {x.Percent}%");
-            // 没参与轮转的那几条要说出来，否则面板看起来像是把它们弄丢了。
             var standby = eligible.Count - weightShare.Count;
             var standbyNote = standby > 0
-                ? $"；另有 {standby} 条健康档更低的线路不参与分流，只在这几条都失败后才顶上"
+                ? $"；另有 {standby} 条健康档更低的线路或 0% 兜底位不参与分流，只在这几条都失败后才顶上"
                 : string.Empty;
             return probePrefix + $"现在发一个请求，按权重分到 {weightShare.Count} 条线路：{string.Join("、", share)}{standbyNote}。";
         }
-        var head = Queue(all, weighted, 0)[0];
+        if (strategy == StrategyRoundRobin)
+        {
+            var rrShare = RoundRobinShare(all);
+            if (rrShare.Count > 1)
+            {
+                var share = rrShare.Select(x => $"{describeRoute(x.Id)} {x.Percent}%");
+                var standby = eligible.Count - rrShare.Count;
+                var standbyNote = standby > 0
+                    ? $"；另有 {standby} 条健康档更低的线路不参与常规轮询，只在这几条都失败后才顶上"
+                    : string.Empty;
+                return probePrefix + $"现在发一个请求，按均匀轮询分到 {rrShare.Count} 条线路：{string.Join("、", share)}{standbyNote}。";
+            }
+        }
+
+        var head = QueueByStrategy(all, strategy, 0)[0];
         var rest = eligible.Count - 1;
         var tail = rest > 0 ? $"，它失败了再往下换，还有 {rest} 条后备" : "，它是唯一一条，失败就没有后备了";
-        return probePrefix + $"现在发一个请求，会落到 {describeRoute(head.Id)}{tail}。";
+        var latencyHint = strategy == StrategyLeastLatency && head.AvgLatencyMs is > 0
+            ? $"（近期平均延迟 {head.AvgLatencyMs.Value} ms 最低）"
+            : string.Empty;
+        return probePrefix + $"现在发一个请求，会落到 {describeRoute(head.Id)}{latencyHint}{tail}。";
     }
 
     /// <summary>

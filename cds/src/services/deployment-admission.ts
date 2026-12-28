@@ -1,4 +1,5 @@
-import type { DeploymentFailure } from '../types.js';
+import type { CoolingReport } from './scheduler.js';
+import type { DeploymentFailure, ServiceRuntimeRef, ServiceState } from '../types.js';
 import type { DeploymentPhase, DeploymentPhaseOwner } from './deployment-phase-budget.js';
 
 export interface QueuedPhase extends DeploymentPhaseOwner {
@@ -41,4 +42,65 @@ export class DeploymentPhaseTimeout extends Error {
       summary: this.message, owner: 'cds', retryable: true, suggestedAction, evidenceRefs: [],
     };
   }
+}
+
+/**
+ * 每笔部署单独追踪准入超时。只沿本轮已经失败的依赖传播，保留根服务的证据。
+ * 历史失败、外部基础设施与无关服务不参与。
+ */
+export class DeploymentAdmissionFailures {
+  private readonly timeouts = new Map<string, DeploymentPhaseTimeout>();
+  private readonly skipped = new Set<ServiceState>();
+
+  record(profileId: string, error: unknown): void {
+    if (error instanceof DeploymentPhaseTimeout) this.timeouts.set(profileId, error);
+  }
+
+  get(profileId: string) { return this.timeouts.get(profileId); }
+
+  blockDependent(profile: { id: string; dependsOn?: readonly string[] }, service: ServiceState, infra: ReadonlySet<string>) {
+    const dependency = profile.dependsOn?.find(id => !infra.has(id) && this.timeouts.has(id));
+    if (!dependency) return;
+    const timeout = this.timeouts.get(dependency)!;
+    const blockedBy = timeout.failure.serviceId ?? dependency;
+    this.timeouts.set(profile.id, timeout);
+    this.skipped.add(service);
+    const message = `依赖服务 ${dependency} 未就绪，${profile.id} 未启动。受阻服务 ${blockedBy}。${timeout.message}`;
+    service.status = 'error';
+    service.errorMessage = message;
+    return { message, detail: { profileId: profile.id, dependency, blockedBy, code: timeout.failure.code } };
+  }
+
+  /** 其他服务仍需按预留身份解析同组网络。同组服务收尾后才归还本轮未使用的端口。 */
+  releaseSkipped(allocated: ReadonlySet<ServiceRuntimeRef>): void {
+    for (const service of this.skipped) {
+      const pending = service.pendingRuntime;
+      if (pending && allocated.has(pending) && !pending.creationIssued && !pending.containerId) service.pendingRuntime = undefined;
+    }
+  }
+}
+
+/** Read the live admission decision. A low host percentage does not mean a
+ * queued service fits. Never combine one waiter's balance with another's cost. */
+export function startupWarnings(queue: readonly QueuedPhase[], last?: CoolingReport, now = Date.now()) {
+  const warnings: Array<{ level: 'warning'; code: string; message: string }> = [];
+  const waits = queue.flatMap(item => item.reason === 'memory-headroom' && item.memory ? [item.memory] : []);
+  const known = waits.filter(m => m.availableMB !== null && m.deficitMB !== null && m.deficitMB > 0);
+  const cpu = queue.filter(item => item.reason === 'cpu-startup-capacity').length;
+  if (known.length) {
+    const m = known.reduce((best, next) => next.deficitMB! < best.deficitMB! ? next : best);
+    const c = last?.candidates;
+    const sameWait = last && queue.some(item => item.memory === m && item.enqueuedAt <= last.observedAt);
+    const decision = last && sameWait && last.trigger === 'startup' && now >= last.observedAt && now - last.observedAt < 120_000 && c
+      ? last.outcome === 'no-candidate'
+        ? ` 最近一次调度没有符合条件的预览。保护 ${c.protected}，在途 ${c.busy}，未满 ${last.idleSeconds % 3600 === 0 ? last.idleSeconds / 3600 + ' 小时' : Math.ceil(last.idleSeconds / 60) + ' 分钟'} ${c.recent}，访问时间缺失 ${c.unobserved}，状态不明 ${c.unknown}。`
+        : last.outcome === 'failed' ? ' 最近一次休眠未确认成功，请核对系统事件。' : ''
+      : '';
+    warnings.push({ level: 'warning', code: 'startup-memory',
+      message: `${known.length} 个服务等启动内存。最接近启动的服务还差 ${Math.ceil(m.deficitMB!)} MB，预算可用 ${Math.floor(m.availableMB!)} MB，需要 ${Math.ceil(m.requiredMB)} MB（申请 ${m.requestedMB}、余量 ${m.headroomMB}、其他预留 ${m.reservedMB} MB）。${decision}` });
+  }
+  if (waits.length > known.length) warnings.push({ level: 'warning', code: 'startup-sample',
+    message: `${waits.length - known.length} 个服务缺少启动内存采样，请检查主机和执行器采集。` });
+  if (cpu) warnings.push({ level: 'warning', code: 'startup-cpu', message: `${cpu} 个服务正在等待 CPU 启动名额，请查看在途启动与负载。` });
+  return warnings;
 }

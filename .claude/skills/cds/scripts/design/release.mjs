@@ -6,7 +6,7 @@
 //     （handoff-run.mjs，G-12，检出取 --checkout 或 CDS_WEB_CHECKOUT）、模型写的内容拿真实模型跑（model-run.mjs，G-14），再跑门禁。
 //     没变的画面和没改的提示词沿用上一次的结果。还会生成 交接清单.md（handoff.mjs）：按目标列验收项、相对实施基线的变化、源码和回复模板。
 //     版本号 = versions.json 最后一版 + 1（没有登记过就是 V1；新稿件先写一份空的 versions.json）。
-//     先生成 changes/（每个旧版本到这一版的净变化，V1 时为空索引；--full 列出的起点附完整源码差异），再跑门禁 G-01 到 G-14。
+//     先生成 changes/（每个旧版本到这一版的净变化，V1 时为空索引；--full 列出的起点附完整源码差异），再跑门禁 G-01 到 G-15（含源草稿保真）。
 //     CDS 发布接口运行同一份判据：本地通过的，不会因为同一条规则再被退回。
 //     通过后打印这次该用的发布命令；驳回就按规则编号修，修完重跑。
 //
@@ -25,7 +25,7 @@
 // 退出码：0 成功；1 门禁驳回或核对不一致；2 参数错误。
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -76,6 +76,18 @@ if (command === 'sync') {
   }
   /* 三项检查各写回执，过没过由门禁一次说全。画面检查量处理器占用，不和别的一起跑 */
   if (Array.isArray(manifest.modelOutputs)) run('model-run.mjs', ['--dir', dir]);
+  if (manifest.sourceAnchor || manifest.sourceBoard || (Array.isArray(manifest.sourceFrames) && manifest.sourceFrames.length > 0)) {
+    const staleFidelity = path.join(dir, 'checks/fidelity.json');
+    if (existsSync(staleFidelity)) rmSync(staleFidelity, { force: true });
+    const fidelityCheckout = opt('checkout') ?? process.env.CDS_WEB_CHECKOUT;
+    if (run('fidelity.mjs', [
+      '--dir', dir,
+      ...(fidelityCheckout ? ['--checkout', fidelityCheckout] : []),
+      ...(argv.includes('--workspace-credential') ? ['--workspace-credential'] : []),
+    ])) {
+      process.exit(1);
+    }
+  }
   run('states.mjs', ['--dir', dir]);
   if (run('gate.mjs', ['--dir', dir, '--expect', String(version)])) process.exit(1);
   console.log(`发布前检查用了 ${Math.round((Date.now() - started) / 1000)} 秒。`);

@@ -10,6 +10,7 @@
 // （minimal-user-input：系统自己知道的值，不许摆成输入框）。
 // 连带义务同样落在这一页：能当场测一次、看得到系统替你配了什么、失败给得出下一步。
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { PlugZap } from 'lucide-react';
 import { getSystemSettings, saveSystemSettings, testSystemSettings } from '@/lib/api';
 import type { SystemGatewaySettings, SystemGatewayTestResult } from '@/lib/types';
@@ -231,6 +232,7 @@ export function GatewaySettingsPage() {
       <PageHeader
         title="服务网关设置"
         subtitle="选择网关内部功能使用的模型。"
+        actions={<Link className="lg-text-link" to="/settings">手机提醒与补齐单价</Link>}
       />
       <PageBody>
         {error ? <InlineAlert tone="error">{error} <Button variant="ghost" disabled={saving || testing} onClick={() => void load(false, modelQuery, true)}>重新读取配置</Button></InlineAlert> : null}

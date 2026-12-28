@@ -355,7 +355,7 @@ function ActionResults({ items }: { items: PmAssistantActionResult[] }) {
           <button
             key={i}
             onClick={() => open(r)}
-            className="group flex items-center gap-2 px-3 py-2 rounded-lg border border-token-subtle bg-token-nested hover:bg-blue-500/10 hover:border-blue-500/30 text-left"
+            className="group flex items-center gap-2 px-3 py-2 rounded-lg border border-token-subtle bg-token-nested hover-bg-soft text-left transition-colors"
           >
             <span className="text-[10px] px-1.5 py-0.5 rounded shrink-0" style={{ color: meta.color, background: `${meta.color}1a` }}>
               已创建{meta.label}

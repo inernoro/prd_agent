@@ -68,7 +68,10 @@
 
 | 类 | 用在哪 |
 |---|---|
-| `toolbar-fill` | 页头和筛选行里的输入框、下拉、小按钮：一块浅底，聚焦才出边 |
+| `toolbar-fill` | 页头和筛选行里的输入框、下拉、小按钮：一块浅底，聚焦切白底并显 1px 柔和中性内边 |
+| `surface-composer` | 创作类多段输入盒（`--edge-subtle` -> `--edge-focus`），纯内收零裁边 |
+| `surface-selectable`、`surface-selectable--soft` | 可选卡片/缩略图/选项，选中态用 `::after` 覆盖式内边 `--edge-selected` / `--edge-selected-soft`，不裁边也不被图片遮挡 |
+| `surface-thumb-hover` | 可点击缩略图与附件芯片，悬停柔和明度变化，替代外扩 `hover:ring-2` |
 | `toolbar-actions` | 包住页头右侧的按钮，让它们和分段控件等高 |
 | `side-nav`、`side-nav-item`、`side-nav-count`、`side-nav-heading` | 左侧目录 |
 | `list-row` | 不用 `ListRow` 时的列表行 |
@@ -99,4 +102,7 @@
 | 顶部两个标题、底部两颗加号 | 标题交给 `MobilePageTitle`，创建动作交给 `MobileCreateSlot`（R-24、R-33） |
 | 只有在卡片之间才能上下滑 | 检查手势捕获和滚动容器，拖动限制在手柄，给竖滑留路（R-35） |
 | 手机上把电脑弹窗缩小了用 | 选项用底部面板，填写用整页（R-28） |
+| 输入盒、搜索框聚焦画外扩 box-shadow 环或粗彩框，被滚动容器裁成断边 | 改用框架原语 `.surface-composer`、`toolbar-fill` 或 `--edge-focus`（纯内收，零外扩） |
+| 卡片、缩略图选中态或悬停用 `shadow-[0_0_0_2px_...]`、`hover:ring-2`、`hover:border-[var(--border-focus)]` | 选中态用 `.surface-selectable`（`::after` 内边 `--edge-selected`），悬停用 `.hover-bg-soft` / `.surface-thumb-hover`，不画彩边不外扩 |
+| 点开用户头像菜单或弹窗时，关闭按钮 ×、头像或弹层外框误亮绿框 | 遵守全局鼠键分离（data-focus-modality），弹层容器不画焦点框，仅键盘 Tab 导航时显示内收焦点线（R-11） |
 | 页面看着冷清 | 用 `PersonLine` 露出人和刚发生的事，不加大图、排行和彩色大卡 |

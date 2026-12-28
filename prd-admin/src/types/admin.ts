@@ -24,6 +24,7 @@ export type AdminUser = {
   lockoutRemainingSeconds?: number;
   /** 系统角色 key（用于权限管理） */
   systemRoleKey?: string | null;
+  emergencyPasswordRemaining?: number | null;
   miduoSsoSubjectType?: string | null;
   miduoSsoSubjectMasked?: string | null;
   miduoSsoDisplayNameSnapshot?: string | null;

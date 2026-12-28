@@ -174,8 +174,9 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
   if (!pending) return null;
   const pendingUnconfirmed = unknownResults.current.has(pending.id);
   const meta = DANGER_META[pending.opDanger] ?? DANGER_META.safe;
-  const target = pending.args?.databaseTarget as { runtime?: string; database?: string; port?: number; containerId?: string } | undefined;
+  const target = pending.args?.databaseTarget as { runtime?: string; database?: string; port?: number; containerId?: string; migrationLogin?: string; commitSha?: string; owner?: string } | undefined;
   const createDatabase = pending.opId === 'database.sql' && target?.runtime === 'sqlserver';
+  const initPreview = pending.opId === 'database.sqlserver-preview';
   const restoreLogs = pending.opId === 'release.restore-logs';
   const visibleArgs = pending.args && Object.fromEntries(Object.entries(pending.args).filter(([key]) => key !== 'databaseTarget'));
 
@@ -231,6 +232,12 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
             {target ? <p className="mt-2 break-words text-xs" role="note">
               {createDatabase ? '仅创建 SQL Server 数据库' : '审批目标 · ' + target.runtime} · {target.database}{target.port ? ' · 端口 ' + target.port : ''} · 实例 {target.containerId?.slice(0, 12)}
             </p> : null}
+            {initPreview && <div className="mt-2 space-y-1 break-all text-xs leading-5">
+              <p>{pending.args?.mode === 'create' ? '新建专用空库' : '使用现有空库'}，创建业务登录 <code>{String(pending.args?.login)}</code> 和迁移登录 <code>{target?.migrationLogin}</code>。</p>
+              <p>归属值 <code>{target?.owner}</code></p>
+              <p>仅向提交 <code>{target?.commitSha}</code> 的指定服务交付迁移连接和 Redis 配置。迁移账号可建表、修改 dbo 架构、读取及插入数据。</p>
+              <p>检测到 EF 迁移后，业务账号仅获准查询 <code>{Array.isArray(pending.args?.readTables) && pending.args.readTables.join('、')}</code>。</p>
+            </div>}
             {restoreLogs ? <LogRestoreSummary args={pending.args ?? {}} /> : visibleArgs && Object.keys(visibleArgs).length > 0 ? (
               <details className="mt-2" open={pending.opId.startsWith('database.') ? true : undefined}>
                 <summary className="cursor-pointer text-xs text-foreground/70">参数</summary>
@@ -245,6 +252,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
             关闭会收起当前这批提醒，不会批准或拒绝。可从信息中心按编号逐笔处理。<br />
             选择「<strong>允许本次</strong>」只放行这一次请求。<br />
             {restoreLogs ? '仅补回缺失的日志前缀。请核对备份来源、发布编号、行号及摘要。主控重启后需要重新提交原文。' :
+              initPreview ? '请确认业务配置、数据库和登录名均已隔离。批准后 24 小时内可交付迁移配置。不会自动部署或开启迁移，窗口结束后需撤回迁移权限。' :
               createDatabase ? '建库仅限本次。建表、写入数据和开放公网访问均不在本次授权范围内。' :
               <>选择「<strong>授权 7 天</strong>」仅放行接下来 7 天内同一发起方、同一操作且参数完全相同的请求。更换目标或 SQL 需要重新批准。</>}
           </p>
@@ -258,7 +266,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
           <Button type="button" variant="outline" onClick={reject} disabled={busy || pendingUnconfirmed}>
             拒绝
           </Button>
-          {!createDatabase && !restoreLogs && <Button
+          {!createDatabase && !initPreview && !restoreLogs && <Button
             type="button"
             variant={pending.opDanger === 'destructive' ? 'destructive' : 'outline'}
             onClick={() => approve('session')}

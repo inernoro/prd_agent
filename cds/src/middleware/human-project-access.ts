@@ -29,12 +29,13 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
     if (device && method === 'GET' && path === '/api/credentials/self-check') { next(); return; }
     const deny = () => res.status(403).json({
       error: 'human_project_forbidden',
-      message: '你没有此项目或系统操作的权限，请联系系统所有者分配项目授权。',
+      message: '你没有此项目或系统操作的权限，请联系系统管理员分配项目授权。',
     });
     if ((method === 'GET' && ['/api/me', '/api/auth/status', '/api/auth/activity', '/api/auth/design/notices'].includes(path))
       || (method === 'GET' && path === '/api/access-requests' && req.query.queue === 'mine')
       || (method === 'GET' && path === '/api/cds-events' && req.query.scope === ACCOUNT_NOTIFICATION_SCOPE)
       || (method === 'POST' && path === '/api/client-performance')
+      || (method === 'POST' && !device && !quarantine && req.path === '/api/healing/observations')
       || (method === 'POST' && ['/api/auth/logout', '/api/logout', '/api/auth/change-password', '/api/auth/sso/logout'].includes(path))) {
       next(); return;
     }
@@ -55,13 +56,16 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
     // Review handlers resolve task/report ownership after their bounded upload parser.
     // They apply canHumanAccessProject to every read, mutation and report body.
     if (kind?.toLowerCase() === 'code-reviews') { next(); return; }
+    // 接口快慢按成员能看的项目过滤；改标准由路由限定系统所有者。
+    if (!device && !quarantine && path === '/api/speed' && method === 'GET'
+      && (req.query.project === undefined || (typeof req.query.project === 'string'))) { next(); return; }
     const checkProject = (value: unknown): boolean => {
       if (typeof value !== 'string' || !value) return false;
       const project = state.getProject(value);
       if (!project || !canHumanAccessProject(req, state, project.id)) return false;
       return true;
     };
-    // The account router bounds both the subject and the operation against current administrator grants.
+    // The account router verifies system administrator access or a specific preview approval.
     if (kind === 'auth' && id === 'users' && segments.length === 4 && segments[3] === 'projects'
       && (method === 'GET' || method === 'PUT')) { next(); return; }
     if (kind === 'auth' && id === 'users' && segments.length === 5 && segments[3] === 'projects'
@@ -196,6 +200,8 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
         res.status(404).json({ error: 'design_not_found', message: '没有可访问的设计项目' }); return;
       }
       if (!id && method === 'GET') { next(); return; }
+      if (!device && !quarantine && action?.toLowerCase() === 'speed' && segments.length === 4 && checkProject(id)
+        && ((method === 'GET' && /^(endpoint|report)$/i.test(segments[3])) || (method === 'PUT' && /^kind$/i.test(segments[3])))) { next(); return; }
       // Credentials and cross-project migration remain system-owner actions.
       if (!id || /^(agent-keys|migration|migrate|github)$/i.test(action || '') || !checkProject(id)) { deny(); return; }
       // Project settings/creation/deletion require the owner; members operate its branches.
@@ -218,7 +224,7 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
       const isBuildRequest = method === 'POST' && /^(deploy|force-rebuild)$/i.test(action || '');
       if (isBuildRequest && (req.query.force === '1' || req.query.force === 'true')) { deny(); return; }
       if (isBuildRequest && state.getProject(branch.projectId || 'default')?.paused === true) {
-        res.status(423).json({ error: 'project_paused', message: '项目已被系统所有者暂停，不能部署。请联系所有者恢复项目后重试。' });
+        res.status(423).json({ error: 'project_paused', message: '项目已被系统管理员暂停，不能部署。请联系所有者恢复项目后重试。' });
         return;
       }
       if (action === 'copy-config-from') {

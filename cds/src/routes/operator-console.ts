@@ -16,7 +16,7 @@ import { resolveActorFromRequest } from '../services/actor-resolver.js';
 import { operatorApprovalService, OperatorQueueFull } from '../services/operator-approval.js';
 import { isAuthenticatedHuman, isHumanSystemOwner } from '../services/human-auth.js';
 import { trustedClusterIdentity } from '../services/cluster-identity-context.js';
-import { messages, noRequestReceipt, operatorReceipt, unreadableReceipt } from '../services/operator-receipt.js';
+import { isDatabaseOp, SQLSERVER_PREVIEW, sqlServerPreviewArgs, messages, noRequestReceipt, operatorReceipt, unreadableReceipt } from '../services/operator-receipt.js';
 import { assertProjectAccess } from './projects.js';
 
 type OperatorCaller = Request & {
@@ -56,10 +56,6 @@ function callerKeyFor(req: OperatorCaller): string | null {
   return raw ? crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16) : null;
 }
 
-function isDatabaseOp(opId: string) {
-  return opId === 'database.sql' || opId === 'database.mongo';
-}
-
 function canRequestLogRestore(req: OperatorCaller): boolean {
   // A deployment permission or access to a project's logs does not grant historical import rights.
   return isHumanSystemOwner(req) || (!trustedClusterIdentity(req) && !req.cdsProjectKey && !req.cdsAccess &&
@@ -93,7 +89,8 @@ function agentCapabilities(req: OperatorCaller) {
   const createOnly = access?.canCreateProjects && Array.isArray(access.projects) && !access.projects.length;
   return operatorOpRegistry.list().map(({ id, name, danger }) => {
     const requiresProjectKey = isDatabaseOp(id);
-    const requiredArgs = requiresProjectKey ? ['projectId', 'branchId', 'resourceId', id === 'database.sql' ? 'sql' : 'write']
+    const requiredArgs = id === SQLSERVER_PREVIEW ? [...sqlServerPreviewArgs]
+      : requiresProjectKey ? ['projectId', 'branchId', 'resourceId', id === 'database.sql' ? 'sql' : 'write']
       : id === RESTORE_LOGS ? ['projectId', 'windows'] : id === 'shell.run' ? ['command'] : [];
     return { id, name: name.split(/[（(]/, 1)[0].trim(), danger, requiredArgs, optionalArgs: [], requiresProjectKey,
       requestable: !createOnly && (id !== RESTORE_LOGS || canRequestLogRestore(req)) && (!requiresProjectKey || !!req.cdsProjectKey || isHumanSystemOwner(req)) };
@@ -131,7 +128,7 @@ export function createOperatorConsoleRouter(deps: {
   //   1. POST /operator/run 直接以 root 跑任意 shell
   //   2. POST /operator/request 自己发请求,再 POST /approve 自审自批,绕过弹窗
   //   3. GET /operator/ops 读到 destructive op 的 confirmText token
-  // 修复:这些"管理员动作"必须由已验证的 system owner 执行。普通持久化账号、AI / project key 一律
+  // 修复:这些"管理员动作"必须由已登录的系统管理员执行。普通成员、AI / project key 一律
   // 403。`/operator/request`(AI 发起待批)与 `/operator/requests/:id`(查自己请求
   // 状态)保持对 AI 开放 —— 这正是"AI 请求 → 人类审批"流程的入口。
   const requireHuman = (req: Request, res: Response, next: () => void): void => {
@@ -139,7 +136,7 @@ export function createOperatorConsoleRouter(deps: {
     res.status(403).json({
       ok: false,
       error: 'human_owner_required',
-      message: '该运维操作只允许已登录的 CDS 系统所有者执行，普通账号、AI 与项目级密钥均无权操作。',
+      message: '该运维操作只允许已登录的 CDS 系统管理员执行，普通账号、AI 与项目级密钥均无权操作。',
     });
   };
 
@@ -315,7 +312,7 @@ export function createOperatorConsoleRouter(deps: {
       res.status(400).json({ ok: false, error: 'opId is required' });
       return;
     }
-    if (opId === RESTORE_LOGS) {
+    if (opId === RESTORE_LOGS || opId === SQLSERVER_PREVIEW) {
       res.status(403).json({ ok: false, error: 'separate_approval_required' });
       return;
     }

@@ -21,7 +21,7 @@
 .gen-style-row__name:enabled:hover,
 .gen-style-row__desc:enabled:hover { background: var(--bg-tertiary); }
 .gen-style-row__name:focus-visible,
-.gen-style-row__desc:focus-visible { border-color: var(--border-focus); background: var(--panel-solid); }
+.gen-style-row__desc:focus-visible { border-color: var(--border-strong); background: var(--panel-solid); }
 .gen-style-row__actions { display: flex; flex-shrink: 0; align-items: center; gap: 8px; }
 .gen-style-row__default { padding: 2px 8px; border-radius: var(--radius-tag); background: var(--selection-bg); color: var(--selection-text); font-size: 12px; font-weight: 600; }
 .gen-style-row__toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
@@ -39,4 +39,4 @@
 .gen-prompt__custom { font-size: 11px; color: var(--semantic-warning-text); }
 .gen-prompt__actions { display: flex; gap: 2px; margin-left: auto; }
 .gen-prompt__text { min-height: 140px; resize: vertical; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--radius-control); background: var(--bg-secondary); color: var(--text-primary); font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; line-height: 1.6; outline: none; }
-.gen-prompt__text:focus-visible { border-color: var(--border-focus); background: var(--panel-solid); box-shadow: 0 0 0 2px var(--selection-bg); }
+.gen-prompt__text:focus-visible { border-color: var(--border-strong); background: var(--panel-solid); box-shadow: none; }

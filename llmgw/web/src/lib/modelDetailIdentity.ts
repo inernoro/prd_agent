@@ -11,6 +11,16 @@ export function logicalForDetail(items: readonly LogicalModelItem[], logicalId: 
 export function physicalForDetail(items: readonly ModelItem[], id: string, platformId: string, name: string) {
   return items.filter((item) => (id ? item.id === id : item.id === name || item.modelName === name || item.name === name) && (!platformId || item.platformId === platformId));
 }
+/** 请求里的型号可能由具体线路覆写。不能用路由下第一条模型的价格代表这次请求。 */
+export function modelForRequest(items: readonly ModelItem[], logical: LogicalModelItem | null, platformId: string, model: string) {
+  const matches = items.filter((item) => {
+    if (platformId && item.platformId !== platformId) return false;
+    if (!logical) return item.modelName === model;
+    return logical.offerings.some((route) => route.targetKind === 'model' && route.targetId === item.id
+      && (route.upstreamModelId?.trim() || item.modelName) === model);
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
 export function traceRouteStatus(route: ModelOfferingItem) {
   return route.skipReason || (route.healthStatus === 1 ? `降级 · 连续失败 ${route.consecutiveFailures} 次` : '健康');
 }

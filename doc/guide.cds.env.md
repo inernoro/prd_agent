@@ -10,6 +10,23 @@
 
 CDS 中有三类容易混淆的信息：CDS 服务自身配置、业务应用运行变量、Agent 项目凭据。三者作用范围、保存位置和使用方式不同，不能放在同一个文件或当成同一把 Key 使用。
 
+## 操作前核对目标和身份
+
+以下是操作约定。工具读取的名称以各自说明为准。禁止写入敏感值或打印整份环境、凭据文件和认证响应。
+
+| 变量/环境 | 用途 |
+|---|---|
+| 本地开发 | 当前 checkout 与本地依赖；不能代表线上版本。 |
+| `CDS_HOST` / `CDS_TEST_HOST` | CDS 控制面 / CDS 测试控制面；查询项目、分支、状态、日志，均不是 MAP 业务入口。 |
+| CDS 功能分支预览 | 当前分支的业务验收入口，从 CDS 查询，禁止拼域名或 branch ID。 |
+| `MAP_CDS_MAIN_HOST` | MAP 的 CDS main 业务入口；main 分支、运行 SHA 与正式版本分别核对。 |
+| `MAP_PROD_HOST` | MAP 正式业务入口；main 更新不等于正式已发布。 |
+| `CDS_USER` / `CDS_PASSWORD` | CDS 人类登录账号；旧文档的 `CDS_USERNAME` 是服务端配置名，不假定 CLI 自动读取 `CDS_USER`。 |
+| `MAP_USERNAME` / `MAP_PASSWORD` | MAP 页面登录账号，与 CDS 账号分开使用。 |
+| `AI_ACCESS_KEY` | 自动化 API 鉴权；CDS 管理层与 MAP 业务层分别校验，不假定接受同一值或同一权限。 |
+
+人类从 CDS `/login` 或 MAP 业务入口分别登录。Agent 复用已授权凭据，换设备先核对环境与项目授权。缺失时按 [认证说明](../.claude/skills/cds/reference/auth.md) 的 `connect` 流程接入。`.cds/credentials.json` 不提交、不展示，不改 shell profile。缺配置或认证失败时报告原因，不猜地址或账号。只核对存在性或脱敏结果。
+
 ## 先看区别
 
 | 类型 | 作用对象 | 用户在哪里管理 | 是否进入业务容器 |
@@ -178,6 +195,8 @@ GitHub App 授权也不是项目运行变量。
 - 不把 GitHub App 私钥下发到业务容器或 Agent。
 
 详细操作见 [CDS GitHub App 接入](guide.cds.github-app.md)。
+
+MAP 更新中心在 CDS 预览中通过 GitHub 官方接口读取公开的 `inernoro/prd_agent`，默认不发送项目通用凭据。公开请求受 GitHub 共享出口限额约束。确需提高限额时，由管理员通过密钥管理配置专用只读凭据 `Changelog__PreviewGitHubToken`。认证失败后保留失败记录和同分支已有快照，不切换身份重试。非 CDS 部署、其他仓库或自定义 API、原文地址继续使用原有的 `Changelog__GitHubToken` 配置。
 
 ## 如何判断放在哪里
 

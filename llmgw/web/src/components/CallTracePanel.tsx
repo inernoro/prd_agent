@@ -39,6 +39,10 @@ export function CallTracePanel({ logicalModelId }: { logicalModelId: string }) {
   const extraById = new Map(data.routeExtras.map((x) => [x.offeringId, x]));
   const eligible = data.routes.filter((x) => !x.skipReason);
   const weighted = data.routingStrategy === 'weighted';
+  const roundRobin = data.routingStrategy === 'round_robin';
+  const leastLatency = data.routingStrategy === 'least_latency';
+  const sharedCount = data.routeExtras.filter((x) => x.weightPercent != null).length;
+  const multiHead = weighted || (roundRobin && sharedCount > 1);
 
   return (
     <div data-testid="call-trace-panel" style={{ display: 'flex', flexDirection: 'column', gap: GAP.section }}>
@@ -147,20 +151,32 @@ export function CallTracePanel({ logicalModelId }: { logicalModelId: string }) {
 
       <Step
         index={4}
-        title={weighted ? '挑一条：按权重分配' : '挑一条：按顺位'}
+        title={
+          weighted
+            ? '挑一条：按权重分配'
+            : roundRobin
+              ? '挑一条：按均匀轮询分配'
+              : leastLatency
+                ? '挑一条：按近期最低延迟优先'
+                : '挑一条：按顺位'
+        }
         testId="call-trace-routes"
       >
         <p style={HINT_TEXT}>
           {weighted
             ? '按权重分到各条线路。每次请求的落点由请求本身决定，所以这里只给比例，不指名道姓。'
-            : '健康的排在降级的前面，然后按顺位。队首就是这次会落到的那一条。'}
+            : roundRobin
+              ? '同健康档的线路按 1:1 均匀轮询分配。每次请求的落点由请求本身决定，不指名道姓固定死守单一顺位。'
+              : leastLatency
+                ? '健康的排在降级的前面，然后按近期实测最低延迟优先排序（无样本按顺位兜底）。队首就是这次会落到的那一条。'
+                : '健康的排在降级的前面，然后按顺位。队首就是这次会落到的那一条。'}
         </p>
         {data.routes.length === 0 ? <span role="alert" style={{ ...HINT_TEXT, color: 'var(--warn)' }}>一条线路都没有，现在调它一定失败。</span> : <CollectionView className="lg-collection-trace" items={[...data.routes].sort((a, b) => (a.queuePosition || 999) - (b.queuePosition || 999))} placeholder="搜索线路模型、供应方或状态" searchText={(route) => [route.providerName, route.upstreamModelId, route.targetName, route.skipReason, traceRouteStatus(route)].filter(Boolean).join(' ')}>
           {(routes) => <>
           {routes.map((route) => {
                 const extra = extraById.get(route.id);
                 const skipped = Boolean(route.skipReason);
-                const head = !weighted && route.queuePosition === 1;
+                const head = !multiHead && route.queuePosition === 1;
                 return (
                   <div key={route.id} style={{
                     ...INSET_BLOCK,
@@ -174,10 +190,10 @@ export function CallTracePanel({ logicalModelId }: { logicalModelId: string }) {
                     <span style={{ ...MONO_META, flex: 1, minWidth: 160 }}>
                       {route.providerName ? `${route.providerName} · ` : ''}{route.upstreamModelId || route.targetName}
                     </span>
-                    <span style={{ ...HINT_TEXT, fontSize: 'var(--fs-caption)', width: 130, flexShrink: 0 }}>
-                      顺位 {route.priority}{weighted ? ` · 权重 ${route.weight}` : ''}
+                    <span style={{ ...HINT_TEXT, fontSize: 'var(--fs-caption)', width: 150, flexShrink: 0 }}>
+                      顺位 {route.priority}{weighted ? ` · 权重 ${route.weight}` : ''}{leastLatency && route.avgLatencyMs ? ` · ${route.avgLatencyMs}ms` : ''}
                     </span>
-                    {weighted && extra?.weightPercent != null && !skipped
+                    {(weighted || roundRobin) && extra?.weightPercent != null && !skipped
                       ? <Chip label={`分到 ${extra.weightPercent}%`} color="var(--accent)" bg="var(--accent-soft)" />
                       : null}
                     <span style={{ width: 220, flexShrink: 0, ...HINT_TEXT, fontSize: 'var(--fs-caption)' }}>

@@ -86,7 +86,232 @@ export function buildWorkspaceModel(targets: readonly UptimeTargetSummary[], now
     result.services.push(service);
     result.counts[state]++;
   }
+  for (const category of result.categories) {
+    disambiguateDuplicateServiceNames(category.services);
+  }
   return result;
+}
+
+const GENERIC_URL_SEGMENTS = new Set(['api', 'v1', 'v2', 'health', 'healthz', 'ready', 'readyz', 'live', 'livez', 'status', 'metrics', 'self', 'check', 'self-check']);
+
+function parseProbeUrlParts(rawUrl?: string): { host: string; port: string; segments: string[]; query: string } | null {
+  if (!rawUrl?.trim()) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const segments = parsed.pathname.split('/').map(seg => seg.trim()).filter(Boolean);
+    const query = [...parsed.searchParams.entries()]
+      .filter(([, v]) => v.trim().length > 0)
+      .map(([k, v]) => `${k}=${v.trim()}`)
+      .join('&');
+    return { host: parsed.hostname, port: parsed.port, segments, query };
+  } catch {
+    return null;
+  }
+}
+
+function extractUrlCues(group: readonly WorkspaceService[]): string[] {
+  const parsed = group.map(s => parseProbeUrlParts(s.target.probeUrl));
+  if (parsed.every(p => !p)) return group.map(() => '');
+
+  const hostPorts = parsed.map(p => (p ? (p.port ? `${p.host}:${p.port}` : p.host) : ''));
+  const distinctHosts = new Set(hostPorts.filter(Boolean));
+  if (distinctHosts.size > 1) {
+    const splitHosts = parsed.map(p => (p ? p.host.split('.') : []));
+    const sharedTail = (() => {
+      const nonEmpty = splitHosts.filter(parts => parts.length > 1);
+      if (nonEmpty.length < 2) return 0;
+      let shared = 0;
+      const minLen = Math.min(...nonEmpty.map(parts => parts.length));
+      while (shared < minLen - 1) {
+        const candidate = nonEmpty[0][nonEmpty[0].length - 1 - shared];
+        if (nonEmpty.every(parts => parts[parts.length - 1 - shared] === candidate)) shared++;
+        else break;
+      }
+      return shared;
+    })();
+    return parsed.map(p => {
+      if (!p) return '';
+      const parts = p.host.split('.');
+      const shortHost = sharedTail > 0 && parts.length > sharedTail
+        ? parts.slice(0, parts.length - sharedTail).join('.')
+        : p.host;
+      return p.port ? `${shortHost}:${p.port}` : shortHost;
+    });
+  }
+
+  const paths = parsed.map(p => p?.segments ?? []);
+  const pathStrings = paths.map(segs => segs.join('/'));
+  if (new Set(pathStrings.filter(Boolean)).size > 1) {
+    const nonEmptyPaths = paths.filter(segs => segs.length > 0);
+    let commonPrefix = 0;
+    if (nonEmptyPaths.length >= 2) {
+      const minLen = Math.min(...nonEmptyPaths.map(segs => segs.length));
+      while (commonPrefix < minLen && nonEmptyPaths.every(segs => segs[commonPrefix] === nonEmptyPaths[0][commonPrefix])) {
+        commonPrefix++;
+      }
+    }
+    return paths.map(segs => {
+      if (!segs.length) return '';
+      const tail = segs.slice(commonPrefix);
+      const meaningful = tail.filter(seg => !GENERIC_URL_SEGMENTS.has(seg.toLowerCase()));
+      const picked = (meaningful.length ? meaningful : tail.length ? tail : segs.slice(-1)).slice(-2);
+      return picked.join('/');
+    });
+  }
+
+  const queries = parsed.map(p => p?.query ?? '');
+  if (new Set(queries.filter(Boolean)).size > 1) return queries;
+  return group.map(() => '');
+}
+
+function extractCollectionMemberCues(group: readonly WorkspaceService[]): string[] {
+  const memberLists = group.map(s => s.target.collectionMembers ?? []);
+  if (memberLists.every(list => list.length === 0)) return group.map(() => '');
+  const firstNames = memberLists.map(list => list[0]?.name?.trim() ?? '');
+  if (new Set(firstNames.filter(Boolean)).size > 1) {
+    return memberLists.map((list, idx) => {
+      const first = firstNames[idx];
+      if (!first) return '';
+      return list.length > 1 ? `${first} 等${list.length}项` : first;
+    });
+  }
+  const counts = memberLists.map(list => (list.length ? `${list.length} 项检查` : ''));
+  if (new Set(counts.filter(Boolean)).size > 1) return counts;
+  return group.map(() => '');
+}
+
+function shortIdSuffixes(group: readonly WorkspaceService[]): string[] {
+  const ids = group.map(s => s.id);
+  let prefix = 0;
+  const minLen = Math.min(...ids.map(id => id.length));
+  while (prefix < minLen && ids.every(id => id[prefix] === ids[0][prefix])) prefix++;
+  const rawTails = ids.map(id => id.slice(prefix).replace(/^[@:/_-]+/, ''));
+
+  const pickDistinct = (candidates: string[]): string[] | null =>
+    candidates.every(c => c.length > 0) && new Set(candidates).size === candidates.length ? candidates : null;
+
+  // Prefer short trailing slice when unique, then leading slice of differing tail, then wider slices, then full differing tail.
+  const trailing6 = rawTails.map(tail => (tail.length > 8 ? tail.slice(-6) : tail));
+  const uniqueTrailing6 = pickDistinct(trailing6);
+  if (uniqueTrailing6) return uniqueTrailing6;
+
+  // Strip shared suffix as well so IDs like `monitor@alpha-123456` / `monitor@beta-123456` reduce cleanly to `alpha` / `beta`.
+  let sharedEnd = 0;
+  const minTailLen = Math.min(...rawTails.map(t => t.length));
+  while (
+    sharedEnd < minTailLen &&
+    rawTails.every(t => t[t.length - 1 - sharedEnd] === rawTails[0][rawTails[0].length - 1 - sharedEnd])
+  ) {
+    sharedEnd++;
+  }
+  if (sharedEnd > 0) {
+    const sharedSuffix = rawTails[0].slice(rawTails[0].length - sharedEnd);
+    const delimIdx = sharedSuffix.search(/[@:/_-]/);
+    const stripLengths = delimIdx >= 0 ? [sharedEnd - delimIdx, sharedEnd] : [sharedEnd];
+    for (const stripLen of stripLengths) {
+      if (stripLen <= 0) continue;
+      const trimmed = rawTails.map(t => t.slice(0, t.length - stripLen).replace(/[@:/_-]+$/, ''));
+      const uniqueTrimmed = pickDistinct(trimmed.map(t => (t.length > 12 ? t.slice(0, 12) : t)));
+      if (uniqueTrimmed) return uniqueTrimmed;
+      const uniqueFullTrimmed = pickDistinct(trimmed);
+      if (uniqueFullTrimmed) return uniqueFullTrimmed;
+    }
+  }
+
+  for (const width of [8, 12, 16]) {
+    const leading = pickDistinct(rawTails.map(tail => (tail.length > width ? tail.slice(0, width) : tail)));
+    if (leading) return leading;
+    const trailing = pickDistinct(rawTails.map(tail => (tail.length > width ? tail.slice(-width) : tail)));
+    if (trailing) return trailing;
+  }
+
+  const fullUnique = pickDistinct(rawTails);
+  if (fullUnique) return fullUnique;
+
+  const fullIdUnique = pickDistinct(ids);
+  if (fullIdUnique) return fullIdUnique;
+
+  // Defensive final guarantee when malformed input repeats identical IDs.
+  const seen = new Map<string, number>();
+  return rawTails.map((tail, idx) => {
+    const base = tail || ids[idx] || `#${idx + 1}`;
+    const count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+    return count === 1 ? base : `${base} #${count}`;
+  });
+}
+
+function ensurePairwiseUnique(labels: string[], fallbacks: readonly string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  if ([...counts.values()].every(c => c === 1) && labels.every(l => l.length > 0)) return labels;
+
+  const resolved = labels.map((label, idx) => {
+    if (!label) return fallbacks[idx];
+    return (counts.get(label) ?? 0) > 1 ? `${label} · ${fallbacks[idx]}` : label;
+  });
+
+  const finalSeen = new Map<string, number>();
+  return resolved.map((label, idx) => {
+    const base = label || `#${idx + 1}`;
+    const count = (finalSeen.get(base) ?? 0) + 1;
+    finalSeen.set(base, count);
+    return count === 1 ? base : `${base} #${count}`;
+  });
+}
+
+/**
+ * Computes concise, metadata-backed distinguishing suffixes for services that
+ * share an identical display name within the same monitoring group.
+ */
+export function computeDuplicateServiceSuffixes(group: readonly WorkspaceService[]): string[] {
+  if (group.length <= 1) return group.map(() => '');
+  const dimensions: string[][] = [
+    group.map(s => s.target.healthCheck?.componentId?.trim() ?? ''),
+    extractUrlCues(group),
+    group.map(s => s.target.branchName?.trim() ?? ''),
+    group.map(s => s.target.environmentLabel?.trim() ?? ''),
+    extractCollectionMemberCues(group),
+    group.map(s => s.target.probeKind ? s.target.probeKind.toUpperCase() : ''),
+  ];
+
+  const isUnique = (labels: readonly string[]): boolean =>
+    labels.every(label => label.length > 0) && new Set(labels).size === labels.length;
+
+  for (const dim of dimensions) {
+    if (isUnique(dim)) return dim;
+  }
+
+  // Combine up to two informative dimensions (e.g. environment + URL cue) when no single field separates all duplicates.
+  const informative = dimensions.filter(dim => new Set(dim.filter(Boolean)).size > 1);
+  for (let i = 0; i < informative.length; i++) {
+    for (let j = i + 1; j < informative.length; j++) {
+      const combined = group.map((_, idx) => [informative[i][idx], informative[j][idx]].filter(Boolean).join(' · '));
+      if (isUnique(combined)) return combined;
+    }
+  }
+
+  const bestSingle = informative[0];
+  const fallbacks = shortIdSuffixes(group);
+  if (!bestSingle) return ensurePairwiseUnique(fallbacks, fallbacks);
+  return ensurePairwiseUnique(bestSingle, fallbacks);
+}
+
+export function disambiguateDuplicateServiceNames(services: WorkspaceService[]): void {
+  const byName = new Map<string, WorkspaceService[]>();
+  for (const service of services) {
+    const bucket = byName.get(service.name);
+    if (bucket) bucket.push(service);
+    else byName.set(service.name, [service]);
+  }
+  for (const [baseName, group] of byName) {
+    if (group.length <= 1) continue;
+    const suffixes = computeDuplicateServiceSuffixes(group);
+    group.forEach((service, index) => {
+      const suffix = suffixes[index];
+      if (suffix) service.name = `${baseName} · ${suffix}`;
+    });
+  }
 }
 
 /** Initial truncation prioritizes attention; subsequent polling preserves existing slots. */

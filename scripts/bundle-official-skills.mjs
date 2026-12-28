@@ -77,6 +77,7 @@ const INCLUDE = new Set([
   'kill-debt',               // 通用债务核实、目标任务发收
   'create-debt',             // 通用债务记录与关闭标准
   'first-principles',        // 通用精简总结与第一性原理分析
+  'cds-contrast',            // 视觉对照先行界面改造（支持 CDS 草稿纸张与离线双列对照 HTML）
 ]);
 
 // 友好显示名（key → 中文备注名）。缺省用 frontmatter name（多为英文 key）。
@@ -113,6 +114,7 @@ const DISPLAY_NAME = {
   'theme-transition': 'theme-transition · 主题切换水波纹动效',
   'ui-ux-pro-max': 'UI/UX Pro Max · 设计智能',
   'ios-style-mobile-frontend': 'ios-style-mobile-frontend · 苹果风移动端前端',
+  'cds-contrast': 'cds-contrast · 视觉对照先行改造',
 };
 
 // ── 中文一句话简介（key → 用途）───────────────────────────────────────
@@ -148,11 +150,12 @@ const DISPLAY_SUMMARY = {
   'scope-check': '结合仓库规则、目录边界和所有权证据识别越界与未知变更',
   'sdd-init': '把刚装的技能套装落到你的项目：生成协作规则、七类文档骨架和下一步路线图',
   'skill-validation': '需求上马前先验一遍：八种气味检测、与已有功能查重、七维度评分',
-  'task-handoff-checklist': '把改动、用户路径、验收证据、发布风险和后续行动完整交接',
+  'task-handoff-checklist': '后台完成自查并默认输出一屏交接摘要（总结报告、预览地址、风险与待办），按需展开明细',
   'theme-transition': '给前端加主题切换的圆形水波纹动效，含降级方案',
   'ui-ux-pro-max': '设计智能：67 种风格、96 种配色、57 种字体搭配，覆盖 13 种技术栈',
   'ios-style-mobile-frontend': '先明确手机任务与取舍，再实现触屏交互、苹果风界面并检查多端表现',
   'findmapskills': '操作海鲜市场，区分用户上传与官方目录分发，验证搜索、版本及下载内容',
+  'cds-contrast': '改界面前先走查全视口并输出左旧右新 1:1 双列对照与可开关红绿标 Tips，拍板再动源码',
 };
 
 // ── tag 分类启发式 ────────────────────────────────────────────────────────
@@ -200,6 +203,7 @@ const TAG_OVERRIDE = {
   cds: ['部署'],
   'ui-ux-pro-max': ['创意'],
   'ios-style-mobile-frontend': ['创意'],
+  'cds-contrast': ['创意', '分析'],
 };
 
 // 不可移植文件排除：官方包面向外部用户，不能夹带绑定本仓库数据/第三方 URL 的临时取证 driver。

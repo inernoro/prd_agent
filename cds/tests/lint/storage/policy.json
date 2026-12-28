@@ -1,0 +1,77 @@
+{
+  "Mongo.src/services/healing-store.ts#connect.1": {
+    "owner": "cds/services/healing-store",
+    "location": "collection",
+    "growth": "history",
+    "collection": "cds_healing_issues",
+    "partition": "每个项目、分支、来源、操作、错误码及目标的组合按指纹独立成文档",
+    "maxBytes": 131072,
+    "retentionDays": 30,
+    "overflow": "reject-before-change",
+    "evidence": "每条最多保留 100 条证据、10 次领取、64 个批次标识和 720 个五秒计数。排队和诊断期间保留，其他状态按 purgeAt 过期。healing-mongo.test.ts 按含 _id 的 BSON 实测写入边界，超限保留上一版。",
+    "shape": "3d5e7b2b21a3b5e9f53402ddef727aa4ebf260653bfd826af0b57f9116d02e08"
+  },
+  "Mongo.src/services/ops-history.ts#flush.1": {
+    "owner": "cds/services/ops-history",
+    "location": "collection",
+    "growth": "history",
+    "collection": "cds_ops_points",
+    "partition": "每个采样时间戳一份文档",
+    "budgetScope": ["buffers", "backupTransfers"],
+    "maxBytes": 64,
+    "retentionDays": "while-referenced",
+    "overflow": "reject-before-change",
+    "evidence": "主干 #2678 的两个数值随采样记录同存同删，无单独 TTL。每个值至多 8 B，连同键名和类型增量共 42 B。CI 验证双精度上界，结构变化须先重新评审。",
+    "shape": "c3b6af4381c4698d62d5f80b5864aae4d6ef8c772abdd468214a1b250a6e8fe6"
+  },
+  "Stored.historyV1": {
+    "owner": "cds/infra/state-store",
+    "location": "document",
+    "growth": "current",
+    "maxBytes": 4096,
+    "retentionDays": "while-current",
+    "overflow": "external-reference",
+    "evidence": "项目最多 3 个引用，全局最多 21 个，每个摘要为 64 个 ASCII 字符。storage-boundaries.test.ts 验证所有引用同时存在时的实际 BSON。",
+    "shape": "6bc91427ac190f70838b8c010b4a63b42b8fe9c33a5943685396c52d757a5b46"
+  },
+  "ISplitMongoHandle.historyPartsCollection": {
+    "owner": "cds/infra/state-store",
+    "location": "collection",
+    "growth": "history",
+    "collection": "cds_state_history",
+    "partition": "owner + field + kind + content digest",
+    "maxBytes": 1048576,
+    "retentionDays": "while-referenced",
+    "overflow": "chunk",
+    "evidence": "每页最多 262144 个 UTF-16 码元，每个索引最多 1024 个摘要。首次导入期间另有一条固定标记，完成后删除，中断时保留并拒绝启动。",
+    "shape": "7a89b403ce8421fa446bb423050759af71a0ef6e65b70e3b59fdc098902a05cd"
+  },
+  "ISplitMongoHandle.migrationAuthCollection": {
+    "owner": "cds/infra/state-store",
+    "location": "collection",
+    "growth": "current",
+    "collection": "cds_migration_auth",
+    "partition": "global + 私有字段 + kind + content digest",
+    "maxBytes": 1048576,
+    "retentionDays": "while-referenced",
+    "overflow": "chunk",
+    "evidence": "迁移凭据、导入原文和配对记录按相同页上限独立保存，随引用释放，禁止复制到普通历史集合。",
+    "shape": "7a89b403ce8421fa446bb423050759af71a0ef6e65b70e3b59fdc098902a05cd"
+  },
+  "Mongo.src/infra/state-store/mongo-split-handle.ts#capacityPage.1": {
+    "owner": "cds/infra/state-store",
+    "location": "read-only",
+    "evidence": "按 _id 翻页，仅返回文档标识和字节数。后台采样不会写入目标集合。",
+    "shape": "3dcabe1e00d824c55292c5b7abe1e71f5dcb7950900af17a6a06d3c3cc893b75"
+  },
+  "Mongo.src/infra/state-store/mongo-split-handle.ts#historyPartsCollection.1": {
+    "owner": "cds/infra/state-store",
+    "contract": "ISplitMongoHandle.historyPartsCollection",
+    "shape": "ccf375207518f33893a866ba15d7089082073df74341824939cde973749c7d1b"
+  },
+  "Mongo.src/infra/state-store/mongo-split-handle.ts#migrationAuthCollection.1": {
+    "owner": "cds/infra/state-store",
+    "contract": "ISplitMongoHandle.migrationAuthCollection",
+    "shape": "ccf375207518f33893a866ba15d7089082073df74341824939cde973749c7d1b"
+  }
+}

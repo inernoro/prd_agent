@@ -7,10 +7,10 @@ export function createBackupRetentionRouter(service?: BackupRetentionService): R
   router.use('/janitor/backups', (req, res, next) => {
     if (!service) { res.status(503).json({ error: '本实例未接入宿主备份回收；无法判断占用。' }); return; }
     if ((req as any).cdsProjectKey || (isAuthenticatedHuman(req) && !isHumanSystemOwner(req))) {
-      res.status(403).json({ error: '全局备份盘点需要系统所有者或全局诊断授权。' }); return;
+      res.status(403).json({ error: '全局备份盘点需要系统管理员或全局诊断授权。' }); return;
     }
     if (req.method !== 'GET' && !isHumanSystemOwner(req)) {
-      res.status(403).json({ error: '备份退役和归属登记需要系统所有者操作，Agent不能自批。' }); return;
+      res.status(403).json({ error: '备份退役和归属登记需要系统管理员操作，Agent不能自批。' }); return;
     }
     next();
   });

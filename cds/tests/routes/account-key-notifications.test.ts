@@ -308,12 +308,13 @@ describe('CDS account-scoped Key notifications', () => {
     const untouched = await call('GET', listRoute, recipient);
     expect(untouched.status).toBe(200);
     expect(untouched.body).toMatchObject({ requests: [], pendingCount: 0 });
-    expect((await call('GET', '/api/cds-events', recipient)).status).toBe(403);
+    expect((await call('GET', '/api/cds-events', stranger)).status).toBe(403);
     expect((await call('GET', personalEventsRoute, { key: plaintext })).status).toBe(401);
 
     const abort = new AbortController();
     try {
-      const [oldEvents, recipientEvents, strangerEvents] = await Promise.all([
+      const [administratorEvents, oldEvents, recipientEvents, strangerEvents] = await Promise.all([
+        subscribe(recipient, abort.signal),
         subscribe(issuer, abort.signal),
         subscribe(recipient, abort.signal, personalEventsRoute),
         subscribe(stranger, abort.signal, personalEventsRoute),
@@ -337,7 +338,8 @@ describe('CDS account-scoped Key notifications', () => {
       const systemMarker = 'fixture-owner-only-system-notice';
       cdsEventsBus.publish('notice.created', { fixtureMarker: systemMarker });
       cdsEventsBus.publish('heartbeat', { fixtureMarker: marker });
-      const [oldStream, recipientStream, strangerStream] = await Promise.all([
+      const [administratorStream, oldStream, recipientStream, strangerStream] = await Promise.all([
+        readThroughMarker(administratorEvents, marker),
         readThroughMarker(oldEvents, marker), readThroughMarker(recipientEvents, marker), readThroughMarker(strangerEvents, marker),
       ]);
       expect(recipientStream).toContain('"stage":"notification-handoff"');
@@ -345,6 +347,7 @@ describe('CDS account-scoped Key notifications', () => {
       expect(oldStream).not.toContain(requestId);
       expect(strangerStream).not.toContain(requestId);
       expect(oldStream).toContain(systemMarker);
+      expect(administratorStream).toContain(systemMarker);
       for (const personalStream of [recipientStream, strangerStream]) {
         expect(personalStream).not.toContain(systemMarker);
         expect(personalStream).not.toContain('self.status');
@@ -362,12 +365,12 @@ describe('CDS account-scoped Key notifications', () => {
       expect(transferred.body.requests).toMatchObject([{ id: requestId, status: 'pending', notificationAccountId: recipient.id }]);
       const visible = await call('GET', ownershipRoute, recipient);
       expect(visible.status).toBe(200);
-      expect(visible.body).toMatchObject({ keys: [receipt.body.key], accounts: [] });
+      expect(visible.body).toEqual((await call('GET', ownershipRoute, owner)).body);
       const invisible = await call('GET', ownershipRoute, stranger);
       expect(invisible.status).toBe(200);
       expect(invisible.body).toEqual({ keys: [], accounts: [] });
-      expect((await call('POST', '/api/access-requests/' + requestId + '/approve', recipient)).status).toBe(403);
-      const all = await call('GET', '/api/access-requests?queue=all', owner);
+      expect((await call('POST', '/api/access-requests/' + requestId + '/approve', stranger)).status).toBe(403);
+      const all = await call('GET', '/api/access-requests?queue=all', recipient);
       expect(all.status).toBe(200);
       expect(all.body.requests).toMatchObject([{ id: requestId, notificationAccountId: recipient.id }]);
       const hash = createHash('sha256').update(plaintext).digest('hex');
@@ -412,17 +415,17 @@ describe('CDS account-scoped Key notifications', () => {
     expect((await call('GET', ownershipRoute)).status).toBe(401);
     expect((await assign({})).status).toBe(401);
     expect((await assign(member)).status).toBe(403);
-    expect((await assign(otherProjectAdmin)).status).toBe(403);
-    for (const target of [member, otherProjectAdmin, disabledAdmin]) {
+    for (const target of [member, disabledAdmin]) {
       expect((await assign(owner, { ...valid, recipientAccountId: target.id })).status).toBe(403);
     }
     expect((await assign(owner, { ...valid, expectedRecipientAccountId: member.id })).status).toBe(409);
     expect((await assign(owner, { ...valid, ref: { ...valid.ref, id: legacyId } })).status).toBe(409);
     expect(state.getAgentKeys(projectId).find(key => key.id === id)).not.toHaveProperty('notificationHandoff');
-    const assignment = await assign(owner);
+    const assignment = await assign(otherProjectAdmin);
     expect(assignment.status).toBe(200);
     expect(assignment.body.key).toMatchObject({ issuedByAccountId: owner.id, recipientAccountId: nextOwner.id, state: 'assigned' });
     expect((await assign(owner)).status).toBe(409);
+    expect((await assign(owner, { ...valid, expectedRecipientAccountId: nextOwner.id, recipientAccountId: otherProjectAdmin.id })).status).toBe(200);
 
     const list = await call('GET', ownershipRoute, owner);
     expect(list.status).toBe(200);

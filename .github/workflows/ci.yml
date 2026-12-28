@@ -128,6 +128,9 @@ jobs:
               - '.claude/rules/admin-surface-hierarchy.md'
               # 录音链路的接线守卫（recordingWriteAndPollWiring.test.ts）读 e2e 下的用例。
               - 'e2e/**'
+              # AppShell.cdsCompatibility.test.ts 直接读取 CDS 预览注入浮窗源码校验侧栏账户区避让接线。
+              - 'cds/src/widget-script.ts'
+              - 'cds/src/widget-v13/**'
               - '.github/workflows/ci.yml'
             # 设计执行服务（design-runtime/opendesign）：tsc + vitest。移植过来的纯函数测试读
             # 仓库根 scripts/fixtures 下的三份共享夹具，夹具改了也要跑。
@@ -245,8 +248,12 @@ jobs:
               - 'scripts/gw-smoke.py'
               - 'scripts/host-capacity.py'
               - 'scripts/capacity-behavior-proof.py'
-              # changelog 碎片合并的被测文件：不登记的话，只改合并逻辑的 PR
-              # 完全跳过这道闸，而它要防的重复日期段恰恰是在那里长出来的（形状 7）。
+              # 版本范围与历史归档都在隔离的 Git 仓库演练。
+              - 'CHANGELOG.md'
+              - 'quick.sh'
+              - 'scripts/release-prepare.sh'
+              - 'scripts/lib/changelog_history.py'
+              - 'scripts/validate-changelog-fragments.sh'
               - 'scripts/assemble-changelog.sh'
               - 'scripts/lib/changelog_merge.py'
               - 'scripts/tests/test_*.py'
@@ -326,6 +333,7 @@ jobs:
               - '.github/workflows/ci.yml'
             playwright_checks:
               - 'scripts/tests/recording-pointer.test.mjs'
+              - 'scripts/tests/visual-harness-window.test.mjs'
               - 'scripts/tests/stable-smoke-diagnostics.test.mjs'
               - 'scripts/stable-smoke*.mjs'
               - 'e2e/utils/stableSmokeDiagnostics.mjs'
@@ -342,12 +350,8 @@ jobs:
               - 'scripts/test-acceptance-archive-report-gates.py'
               - 'scripts/check-acceptance-rule-ssot.py'
               - 'scripts/sync-acceptance-rule-snapshots.py'
-              - '.claude/skills/create-visual-test-to-kb/scripts/archive_report.py'
-              - '.claude/skills/create-visual-test-to-kb/scripts/prepare_video.py'
-              - '.claude/skills/create-visual-test-to-kb/scripts/prepare_walkthrough.py'
-              - '.claude/skills/create-visual-test-to-kb/scripts/design-acceptance.mjs'
-              - '.claude/skills/create-visual-test-to-kb/scripts/design_acceptance_bridge.py'
-              - '.claude/skills/create-visual-test-to-kb/scripts/test_archive_report_verdict_contract.py'
+              - '.claude/skills/create-visual-test-to-kb/SKILL.md'
+              - '.claude/skills/create-visual-test-to-kb/scripts/**'
               - 'scripts/tests/test_design_acceptance_bridge.py'
               - 'scripts/tests/test_visual_video_compaction.py'
               - '.claude/skills/create-visual-test-to-kb/reference/**'
@@ -378,6 +382,7 @@ jobs:
         run: |
           python3 scripts/tests/test_root_layout_contract.py
           python3 scripts/tests/test_root_document_locations.py
+          bash scripts/validate-changelog-fragments.sh
 
       # 监控自发现的跨语言契约。挂在这个 job 是因为它无 needs、无 if，每次 CI 都跑——
       # 挂到带 path filter 的 job 上，只改自检端点的 PR 就会绕过守卫
@@ -585,6 +590,12 @@ jobs:
       - name: Verify the recording pointer and diagnostic reporters
         if: needs.changes.outputs.playwright_checks == 'true'
         run: node --test scripts/tests/recording-pointer.test.mjs scripts/tests/stable-smoke-diagnostics.test.mjs
+      - name: Verify sandbox clicks in full Chromium
+        if: needs.changes.outputs.playwright_checks == 'true'
+        run: |
+          chrome="$(node -p "require('./cds/node_modules/playwright').chromium.executablePath()")"
+          test -x "$chrome"
+          ACC_BROWSER_EXECUTABLE="$chrome" node --test scripts/tests/visual-harness-window.test.mjs
 
   acceptance-report-gate:
     name: Acceptance Report Gate
@@ -595,15 +606,29 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Acceptance rule SSOT wiring
-        run: python3 scripts/check-acceptance-rule-ssot.py
+      - name: Fetch base branch for skill version bump guard
+        if: github.event_name == 'pull_request' && github.base_ref != ''
+        run: git fetch --no-tags origin "${{ github.base_ref }}:refs/remotes/origin/base"
+
+      - name: Acceptance rule SSOT wiring and skill version bump guard
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "${{ github.base_ref }}" ]; then
+            python3 scripts/check-acceptance-rule-ssot.py --require-bump-against origin/base
+          else
+            python3 scripts/check-acceptance-rule-ssot.py
+          fi
 
       - name: Archive report gates
         run: python3 scripts/test-acceptance-archive-report-gates.py
 
       - name: Daily verdict and plain-summary contract
         run: python3 .claude/skills/create-visual-test-to-kb/scripts/test_archive_report_verdict_contract.py
+
+      - name: Report quality rules and version provenance tests
+        run: python3 -m unittest discover -s .claude/skills/create-visual-test-to-kb/scripts -p "test_report_quality_rules.py"
 
       - name: Design acceptance skill bridge contract
         run: python3 scripts/tests/test_design_acceptance_bridge.py

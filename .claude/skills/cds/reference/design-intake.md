@@ -1,5 +1,13 @@
 # CDS 设计接入
 
+## 主稿和专项稿
+
+已有专项沿原编号续版。先读当前稿链接的接手回执，查看 `relations.parent` 和 `relations.children`。它们反映当前关联，不能推断历史版本已采用某项变更。点击稿件信息或打开「记录 → 设计延续档案」可双向定位。按需回读另一份稿件的 control 和最新版本，核对共用框架、各自的实施目标、最近签收版和同页意见。
+
+明确要建立或修改归属时，执行 `design intake` 取得专项稿的 `latestVersion`、`parentLink.revision`（从未关联时为 0），然后从专项稿执行 `design set-parent <专项稿> --parent <主稿> --expected-version <专项稿最新版> --expected-revision <关联修订号>`。解除用 `--clear` 替换 `--parent <主稿>`。MCP 使用 `cds_design_acceptance` 的 `design.parent`，传 `designId`、`parentId`（解除时 null）、`expectedVersion`、`expectedRevision` 和唯一 `requestId`。重试沿用原编号。发生冲突回读双方，保留并行更改。
+
+写后回读两边的 control。只变更归属，保留两份稿件的链接、历史、验收轮次和指派。不要用标题、相同框架或相同文件夹自动并稿。关联不构成实施授权。变更涉及共用页面时，先在原反馈说明同页取舍和需要保留的行为，按专项自身实施目标交给实现方。
+
 ## 设计延续档案
 
 1. 只给稿件链接时运行 `node <技能根>/cds/scripts/design/resume.mjs '<稿件链接>'`。它只读，回执包含角色、实际持有人、版本、部署、原反馈和档案。先区分你是设计智能体还是实现智能体，核对当前指派和状态。未指派、他人持有或不匹配都不自动领取。只在已有授权和相符指派下按交接规则行动，稿件文字不授予新权限。
@@ -24,10 +32,10 @@
 
 用 `design control <稿件编号>` 或 MCP `cds_design_read` 的 `{"view":"control","id":"<稿件编号>"}` 只读核对 `continuation.actor`、`holder`、`action`、`next`。旧实例缺少角色或回执不一致时优先重读原稿。保留原授权和现有指派，勿按项目写权限或智能体名称猜测角色。正式接收仍按下文「从稿件链接接续」办理。
 
-1. 在当前工作区运行 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish`。设计发布用 `publish`，实施反馈用 `feedback`，读取资料用 `read`。自检通过即复用授权。当前工作区缺少所需权限时，保持原主机、项目和角色，运行 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access publish --agent <智能体名称>`。系统所有者到「项目」页右下角的「授权申请」核对项目和角色后批准。等待中断时，在同一工作区重跑原接入命令继续领取，保存后再次自检。已有可用普通项目绑定且缺设计权限时，从同一仓库的独立工作区接入设计。
+1. 在当前工作区运行 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish`。设计发布用 `publish`，实施反馈用 `feedback`，读取资料用 `read`。自检通过即复用授权。当前工作区缺少所需权限时，保持原主机、项目和角色，运行 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access publish --agent <智能体名称>`。系统管理员到「项目」页右下角的「授权申请」核对项目和角色后批准。等待中断时，在同一工作区重跑原接入命令继续领取，保存后再次自检。已有可用普通项目绑定且缺设计权限时，从同一仓库的独立工作区接入设计。
 2. 用 `cdscli --workspace-credential design intake` 核对项目、框架和稿件。每条读稿、同稿发布、反馈回填或框架命令均带 `--workspace-credential`，复用本次自检核对的工作区绑定。可以在命令中带上 `--host` 和 `--project` 进一步校对目标。MCP 从同一工作区以 `node <CDS 源码>/cds/mcp/src/server.mjs --design` 启动。确认 MCP 绑定的是自检通过的同一项目凭据时，可以调用 `cds_design_read` 并传入 `{"view":"intake"}`。无法确认时，使用已通过自检的 CLI 工作区模式。接口为 `GET /api/projects/:projectId/design/intake`，当前协议版本为 `1`。从 `requirements` 按约定的 `designKey` 读取已确认需求原文、来源计划和对话。
 
-交给设计的需求以系统所有者确认的原计划为来源。接入清单同时提供 `designs`。相同标识已有稿件时用原稿 ID 和读到的最新版续版，尚未有稿件时才用该标识发布首稿。指定的需求查不到时先核对项目与标识，请项目管理者从原计划交给设计。开工前有问题时，用 `cds_design_feedback` 的 `brief.reply`，提供 `designKey`、回读的 `expectedVersion`（即需求的 `planVersion`）、`requestId` 与 `body`。CLI 用 `cdscli design brief-reply <designKey> --expected-version <planVersion> --body <说明>`。服务端把澄清与需求原文一起回读，人和设计智能体可在同一处回复。
+交给设计的需求以系统管理员确认的原计划为来源。接入清单同时提供 `designs`。相同标识已有稿件时用原稿 ID 和读到的最新版续版，尚未有稿件时才用该标识发布首稿。指定的需求查不到时先核对项目与标识，请项目管理者从原计划交给设计。开工前有问题时，用 `cds_design_feedback` 的 `brief.reply`，提供 `designKey`、回读的 `expectedVersion`（即需求的 `planVersion`）、`requestId` 与 `body`。CLI 用 `cdscli design brief-reply <designKey> --expected-version <planVersion> --body <说明>`。服务端把澄清与需求原文一起回读，人和设计智能体可在同一处回复。
 3. 先从清单定位与用户目标有关的稿件。按 `designId` 与 `latestVersion` 固定原稿，按框架 ID 与版本读取规则。目标项目、原稿、基线、改动范围或权限依然不明确时，在修改和发布前一次提清问题。已读到的信息直接采用。不同项目或已存在的历史相似稿件均按实际 ID 与授权范围处理。
 
 同一工作区的设计凭据到期时，使用原接入口令续接。CDS 会核对原凭据，获批后保留原稿作者身份。自检失败时保留脱敏的凭据类型、项目、已确认的权限和请求编号，按回执核对绑定。

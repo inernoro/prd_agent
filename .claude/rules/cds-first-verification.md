@@ -1,3 +1,12 @@
+---
+paths:
+  - ".github/workflows/{ci,branch-image,cds,cds-prebuilt,cds-skill}.yml"
+  - "prd-api/*.sln"
+  - "doc/rule.platform.test-organization.md"
+  - "prd-admin/src/lib/bookshelf/__tests__/bookshelfContext.test.ts"
+  - ".claude/skills/{dev-setup,cds-build}/SKILL.md"
+---
+
 # 编译、测试和运行的验证依据
 
 **一句话**：每条结论对应实际执行的检查、版本与范围，明确哪些仍未验证。

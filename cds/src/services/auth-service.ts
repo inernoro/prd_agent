@@ -291,7 +291,7 @@ export class AuthService {
       userId: finalUser.id,
       userLogin: finalUser.githubLogin,
       action: 'login',
-      summary: `GitHub 登录${bootstrapped ? '（首次，已设为系统所有者）' : ''}`,
+      summary: `GitHub 登录${bootstrapped ? '（首次，已设为系统管理员）' : ''}`,
       ip: params.ipAddress,
     }, now);
 

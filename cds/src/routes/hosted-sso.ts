@@ -1,15 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { Router, urlencoded, type Request, type RequestHandler, type Response } from 'express';
-import { GH_SESSION_COOKIE, sessionCookieName } from './auth.js';
+import { buildAccountSessionCookies, GH_SESSION_COOKIE, sessionCookieName } from './auth.js';
 import { isRecentAuthentication, readAuthCookie, trustedAuthOrigin } from './passkeys.js';
 import { PROJECT_SITE_PREFIX, isApplicationPath, preferenceKey, siteReturnPath, type HostedSso, type Site } from '../services/hosted-sso.js';
 import type { AuthService } from '../services/auth-service.js';
 import type { ServerEventLogSink } from '../services/server-event-log-store.js';
 import type { StateService } from '../services/state.js';
-import type { CdsUser } from '../domain/auth.js';
+import { isSystemAdministrator, type CdsUser } from '../domain/auth.js';
 import type { Collection } from 'mongodb';
 import type Provider from 'oidc-provider';
-import { loadOidcSigningMaterial, mongoOidcAdapter, type OidcArtifact } from '../infra/auth-store/oidc-store.js';
+import { loadOidcSigningMaterial, mongoOidcAdapter, OIDC_SESSION_SECONDS, type OidcArtifact } from '../infra/auth-store/oidc-store.js';
 import { protectControlBrowser } from '../middleware/browser-origin.js';
 import { supportsHumanProjectGrant } from '../services/human-project-access.js';
 
@@ -48,7 +48,7 @@ const PANEL_SESSION_PATH = '/hosted-sso/panel/session';
 const CURRENT_ACCOUNT_HINT = 'cds-current-account';
 const PRODUCTION_READY_PATH = '/hosted-sso/project-ready';
 const PRODUCTION_SESSION_PATH = '/hosted-sso/project-session';
-const OIDC_SESSION_MS = 8 * 60 * 60_000;
+export const OIDC_SESSION_MS = OIDC_SESSION_SECONDS * 1000;
 
 function panelSessionSite(req: Request, sso: HostedSso): Site | undefined {
   if (req.get('x-cds-internal') === '1' || req.get('host')?.toLowerCase() !== sso.authority.host) return;
@@ -137,6 +137,7 @@ async function createOidcProvider(sso: HostedSso, auth: AuthService, store: Coll
         const binding = grant?.authorization;
         const site = binding ? sso.site(binding.siteId) : undefined;
         if (!binding || !site?.application || site.revision !== binding.revision || ctx.oidc.client?.clientId !== `${CLIENT_PREFIX}${site.id}`) return undefined;
+        // 后台 UserInfo 校验无法向用户浏览器下发 Set-Cookie，此处不消费续期窗口，避免浏览器 Cookie 错过滑动刷新。
         const verified = await sso.authorized(site, binding.cdsToken);
         if (verified?.user.id !== userId) return undefined;
         user = verified.user;
@@ -303,10 +304,14 @@ export function createHostedSsoRouter(deps: {
       const selectExplicitly = reauthenticate || prompts.includes('select_account');
       const automatic = detail.params.login_hint === CURRENT_ACCOUNT_HINT ? current : browser.accounts.preferences.get(preferenceKey(site));
       const selected = req.method === 'POST' ? req.body?.account : selectExplicitly ? undefined : automatic;
+      const activeBrowserToken = readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true));
       if (typeof selected === 'string') {
         const cdsToken = browser.accounts.sessions.get(selected);
-        const verified = cdsToken && await sso.authorized(site, cdsToken);
+        const verified = cdsToken && await sso.authorized(site, cdsToken, { renew: cdsToken === activeBrowserToken });
         if (cdsToken && verified) {
+          if (verified.renewed && cdsToken === activeBrowserToken) {
+            for (const cookie of buildAccountSessionCookies(verified.session, true, true)) res.append('Set-Cookie', cookie);
+          }
           const authenticatedAt = Math.floor(Date.parse(verified.session.createdAt) / 1000);
           const maxAge = detail.params.max_age === undefined ? undefined : Number(detail.params.max_age);
           const freshEnough = maxAge === 0 || reauthenticate
@@ -340,7 +345,7 @@ export function createHostedSsoRouter(deps: {
 
   router.get('/hosted-sso/sites', (req, res, next) => { void (async () => {
     const verified = primaryHost(req) ? await validate(req) : null;
-    if (!verified?.user.isSystemOwner) { res.sendStatus(403); return; }
+    if (!verified || !isSystemAdministrator(verified.user)) { res.sendStatus(403); return; }
     const users = (await auth.listUsers()).map(user => ({ id: user.id, name: user.name, username: user.username ?? user.githubLogin }));
     const projects = state.getProjects().flatMap(project => {
       if (project.mirror) return [];
@@ -365,14 +370,14 @@ export function createHostedSsoRouter(deps: {
 
   router.put('/hosted-sso/projects/:projectId', (req, res, next) => { void (async () => {
     const verified = primaryHost(req) && req.get('origin') === sso.authority.origin ? await validate(req) : null;
-    if (!verified?.user.isSystemOwner) {
-      res.status(403).json({ error: '请使用 CDS 系统所有者账号审批项目接入。', code: 'hosted_sso_owner_required' });
+    if (!verified || !isSystemAdministrator(verified.user)) {
+      res.status(403).json({ error: '请使用 CDS 系统管理员账号审批项目接入。', code: 'hosted_sso_owner_required' });
       return;
     }
     const freshLocal = verified.user.authProvider === 'local' && !verified.user.temporaryPassword
       && isRecentAuthentication(verified.session, false);
     if (!freshLocal && !isRecentAuthentication(verified.session, true)) {
-      res.status(403).json({ error: '请重新登录系统所有者账号，再保存项目登录授权。', code: 'fresh_owner_login_required' });
+      res.status(403).json({ error: '请重新登录系统管理员账号，再保存项目登录授权。', code: 'fresh_owner_login_required' });
       return;
     }
     const project = state.getProject(req.params.projectId);
@@ -401,12 +406,12 @@ export function createHostedSsoRouter(deps: {
     const verified = primaryHost(req) && req.get('origin') === sso.authority.origin ? await validate(req) : null;
     const siteId = req.params.siteId;
     const projectScoped = siteId.startsWith(PROJECT_SITE_PREFIX);
-    const freshPasswordOwner = verified && verified.user.isSystemOwner && verified.user.authProvider === 'local'
+    const freshPasswordOwner = verified && isSystemAdministrator(verified.user) && verified.user.authProvider === 'local'
       && !verified.user.temporaryPassword && isRecentAuthentication(verified.session, false);
-    const freshPasskeyOwner = verified?.user.isSystemOwner && isRecentAuthentication(verified.session, true);
+    const freshPasskeyOwner = verified && isSystemAdministrator(verified.user) && isRecentAuthentication(verified.session, true);
     if (!freshPasskeyOwner && !(projectScoped && freshPasswordOwner)) {
       res.status(403).json(projectScoped
-        ? { error: '请重新登录个人系统所有者账号，再保存项目登录授权。', code: 'fresh_owner_login_required' }
+        ? { error: '请重新登录个人系统管理员账号，再保存项目登录授权。', code: 'fresh_owner_login_required' }
         : { error: '请先在 CDS 用户菜单重新验证通行密钥，再修改站点授权。', code: 'passkey_verification_required' });
       return;
     }

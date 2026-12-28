@@ -17,11 +17,10 @@ vi.mock('@/services/real/mcpSpeech', () => ({
   getSpeechRun: async (id: string) => ok({ id, title: '配音样例', status: 'failed', text: '朗读稿', format: 'mp3', speed: 1, createdAt: '2026-11-09T00:00:00Z' }),
 }));
 vi.mock('../MapAgentSkillPanel', () => ({ MapAgentSkillPanel: () => null, useMapAgentSkillManifest: () => ({}) }));
-vi.mock('../McpSummaryRail', () => ({ McpSummaryRail: () => null }));
 vi.mock('../McpCallTrendChart', () => ({ McpCallTrendChart: () => null }));
 vi.mock('../ConnectAgentDialog', () => ({ ConnectAgentDialog: ({ open }: { open: boolean }) => open ? <div role="dialog">接入客户端</div> : null }));
 vi.mock('../QuotaEditorDialog', () => ({ QuotaEditorDialog: () => null }));
-vi.mock('../RevokeClientDialog', () => ({ RevokeClientDialog: () => null }));
+vi.mock('../RevokeClientDialog', () => ({ RevokeClientDialog: () => null, BatchDeleteClientsDialog: () => null }));
 
 let root: ReturnType<typeof createRoot> | undefined;
 afterEach(async () => { if (root) await act(async () => root!.unmount()); root = undefined; document.body.innerHTML = ''; vi.unstubAllGlobals(); });
@@ -31,7 +30,7 @@ function Location() { return <output>{useLocation().search}</output>; }
 async function renderConsole(path: string) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.mocked(getMcpConsoleOverview).mockResolvedValue({ success: true, error: null, data: {
-    endpointUrl: 'https://map.example.test/mcp', clients: [], capabilities: [], recentCalls: [],
+    endpointUrl: 'https://map.example.test/api/mcp', clients: [], capabilities: [], recentCalls: [],
     hasHistory: false, today: { sinceUtc: '2026-11-09T00:00:00Z', calls: 0, failed: 0, denied: 0, images: 0, writes: 0 },
   } });
   const container = document.createElement('div'); document.body.append(container);
@@ -40,37 +39,19 @@ async function renderConsole(path: string) {
   return container;
 }
 
-it('新版接入台保留语音历史深链，并能从客户端页签再次进入', async () => {
+it('单页语音工作台直接展示深链任务，并能与客户端页签平滑切换', async () => {
   const container = await renderConsole('/mcp-console?tab=speech&run=existing-run');
-  expect(container.querySelector('.speech-history')).toBeTruthy();
+  expect(container.querySelector('.speech-onepage')).toBeTruthy();
+  expect(container.querySelector('#speech-run-existing-run')?.textContent).toContain('配音样例');
   expect(container.querySelectorAll('header')).toHaveLength(1);
   expect(container.querySelector('button[aria-label="接入客户端"]')).toBeNull();
   const tab = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(item => item.textContent?.startsWith(label))!;
   await act(async () => tab('客户端').click());
   expect(container.textContent).toContain('当前没有已接入的客户端');
   expect(container.querySelector('button[aria-label="接入客户端"]')).toBeTruthy();
-  expect(container.querySelector('output')?.textContent).toBe('?run=existing-run');
   await act(async () => tab('语音创作').click());
-  expect(container.querySelector('.speech-history')).toBeTruthy();
-  expect(container.querySelector('output')?.textContent).toContain('run=existing-run');
+  expect(container.querySelector('.speech-onepage')).toBeTruthy();
   expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('语音创作');
-});
-
-it('手机从任务深链逐级返回历史和工作台，回到工作台后恢复普通顶栏', async () => {
-  const width = window.innerWidth;
-  try {
-    window.innerWidth = 375;
-    window.dispatchEvent(new Event('resize'));
-    const container = await renderConsole('/mcp-console?tab=speech&run=existing-run');
-    expect(container.querySelector('.speech-detail')?.textContent).toContain('配音样例');
-    await act(async () => container.querySelector<HTMLButtonElement>('header [aria-label="返回历史记录"]')!.click());
-    expect(container.querySelector('.speech-library')).toBeTruthy();
-    await act(async () => container.querySelector<HTMLButtonElement>('header [aria-label="返回创作工作台"]')!.click());
-    expect(container.querySelector('output')?.textContent).toBe('?tab=speech');
-    expect(container.querySelector('header [aria-label^="返回"]')).toBeNull();
-  } finally {
-    await act(async () => { window.innerWidth = width; window.dispatchEvent(new Event('resize')); });
-  }
 });
 
 it.each([false, true])('手机打开配置深链，顶栏返回动作与实际管理权限一致（canManage=%s）', async canManage => {
@@ -81,12 +62,12 @@ it.each([false, true])('手机打开配置深链，顶栏返回动作与实际�
     vi.mocked(getSpeechSettings).mockResolvedValueOnce(ok({ environment: 'preview', revision: 0, profiles: [], canManage }));
     const container = await renderConsole('/mcp-console?tab=speech&view=settings');
     expect(!!container.querySelector('.speech-setup')).toBe(canManage);
-    const back = container.querySelector<HTMLButtonElement>('header [aria-label="返回创作工作台"]');
+    const back = container.querySelector<HTMLButtonElement>('header [aria-label="返回语音创作"]');
     expect(!!back).toBe(canManage);
     if (back) {
       await act(async () => back.click());
       expect(container.querySelector('output')?.textContent).toBe('?tab=speech');
-      expect(container.querySelector('header [aria-label="返回创作工作台"]')).toBeNull();
+      expect(container.querySelector('header [aria-label^="返回"]')).toBeNull();
     } else {
       expect(container.textContent).toContain('请联系管理员配置语音模型');
     }
