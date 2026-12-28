@@ -139,6 +139,16 @@ describe('SchedulerService', () => {
       expect(stateService.getBranch('two')?.services.api.containerId).toBe('two');
     });
 
+    it.each(['master-local', 'embedded'])('持续阻塞时只允许有本机运行证据的 %s 分支', async executorId => {
+      preview('remote', 18, { executorId: 'worker-other' });
+      preview('mirror', 17, { mirror: {} as NonNullable<BranchEntry['mirror']> });
+      preview('redirect', 16, { remoteDeployment: {} as NonNullable<BranchEntry['remoteDeployment']> });
+      preview('local', 15, { executorId });
+      await scheduler.tick();
+      await minutes(2);
+      expect(cooled).toEqual(['local']);
+    });
+
     it('不沿用前一笔任务的等待时间，读数缺失和时间断档后重新计算', async () => {
       preview('eligible',14);
       await scheduler.tick();

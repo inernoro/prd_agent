@@ -5,6 +5,7 @@ import { resolveBranchProtection } from './branch-protection.js';
 import { resolvePreviewActivity, type PreviewActivityUnknownReason } from '../forwarder/preview-activity.js';
 import { serviceRuntimeRefs } from './service-runtime.js';
 import type { PreviewMemoryCapacity } from './deployment-phase-budget.js';
+import { isRemoteExecutorOwned } from './executor-ownership.js';
 import { isAutoWakeEligible } from './branch-wake-eligibility.js';
 
 /**
@@ -699,7 +700,8 @@ export class SchedulerService {
     // Never evict a static-only placeholder, remote host, failed deploy, or
     // config-only row. Require a local running container and an open project.
     const project = this.stateService.getProject(branch.projectId);
-    if (!project || project.paused || branch.archive || branch.executorId || branch.status !== 'running'
+    if (!project || project.paused || branch.archive || branch.status !== 'running'
+      || isRemoteExecutorOwned(branch.executorId) || branch.remoteDeployment || branch.mirror
       || !(Date.parse(branch.lastAccessedAt || '') > 0)
       || this.waking.has(branch.id) || !this.hasResidentRuntime(branch)) return false;
     const services = Object.values(branch.services || {});
