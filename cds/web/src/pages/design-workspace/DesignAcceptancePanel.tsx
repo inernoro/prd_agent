@@ -4,7 +4,7 @@ import { Check, Copy, FileCheck2, RefreshCw, ScrollText } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { designAcceptanceTarget, designDemoImplementationPath, designProgramEvidenceRequired, designSlots, type DesignCell, type DesignEntry, type DesignRequirement, type DesignRun, type DesignVersion } from '../../../../src/shared/design-workspace';
+import { designAcceptanceTarget, designDemoImplementationPath, designExternalAppVisualBackfillAllowed, designProgramEvidenceRequired, designSlots, type DesignCell, type DesignEntry, type DesignRequirement, type DesignRun, type DesignVersion } from '../../../../src/shared/design-workspace';
 import { designProgramStatus, designVisualKey, designVisualRequired, designVisualSlots, designVisualSummary } from '../../../../src/shared/design-visual';
 import { designMethodPlanEnabled, designMethodsState, designRuleApplicable, type DesignMethodStatus } from '../../../../src/shared/design-methods';
 import { AcceptanceMethodDetails, AcceptanceMethodIntro, AcceptanceMethodOverview, AcceptanceMethodTabs,
@@ -360,7 +360,9 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   const bindingChoices = runs.length ? version.screens.filter(screen => !screen.impl
     && !designVisualSlots(screen).some(slot => latestEvidence?.[designVisualKey(screen.id, slot)])) : version.screens;
   const canBindMissing = (requiresVisual || methodData) && runs.length > 0 && !runs.some(row => row.signed) && bindingChoices.length > 0;
-  const visualWritable = evidenceWritable && isBaseline && run?.id === entry.runs.at(-1)?.id;
+  const externalVisualBackfill = designExternalAppVisualBackfillAllowed(version);
+  const visualWritable = (evidenceWritable || (canWrite && activeRun && externalVisualBackfill))
+    && isBaseline && run?.id === entry.runs.at(-1)?.id;
   const verdictWord = linkedChanged ? '针对旧 PR' : locationChanged ? '针对旧预览' : stale ? '针对旧提交' : run?.signed ? '已签收' : run ? verdictNames[state] : '还没开始';
   const lead = linkedChanged ? '关联的 PR 已经换了，这次结果只针对旧 PR。请对当前 PR 重新运行。'
     : locationChanged ? '预览地址已经变化，这次证据对应原预览。请重新运行。'
@@ -688,7 +690,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
         <small>{visualOnly ? '按画面记录实际截图和十项检查' : methodData ? '查看同条件的两张图和对照结论' : requiresVisual ? '缺实拍或缺证据的画面需补齐后签收' : '选择画面查看同条件下的两张截图'}</small></h4>
         <DesignVisualAcceptance key={version.version} entry={entry} version={version} run={run} busy={busy} writable={visualWritable}
           canGenerateReferences={canReview} onOpenPrototype={onOpenPrototype}
-          program={programRequired ? { capture: canWrite && activeRun && !proof.invalid,
+          program={programRequired ? { capture: canWrite && activeRun && !proof.invalid && !externalVisualBackfill,
             recheck: Boolean((version.publisher.id === actorId || canReview && entry.reviewers?.some(reviewer => reviewer.id === actorId))
               && activeRun && !proof.invalid), actor: actorId } : undefined}
           command={command} onRule={setSelected} visualOnly={visualOnly} />
