@@ -1,4 +1,5 @@
 import type { DeploymentFailure, DeploymentRun } from '../types.js';
+import { deploymentReason } from '../shared/healing.js';
 
 // Only declaration errors are deterministic. Lack of a daemon, receipt or image
 // identity is not evidence of an invalid mount declaration.
@@ -154,7 +155,7 @@ const RULES: FailureRule[] = [
 
 /** Only the classifier's closed vocabulary can enter long-lived diagnostics. */
 export function deploymentDiagnosticCode(code?: string): string {
-  if (code && (RULES.some(rule => rule.code === code) || reasonsByCode.has(code) ||
+  if (code && (deploymentReason(code) || RULES.some(rule => rule.code === code) || reasonsByCode.has(code) ||
     ['cds.run.interrupted', 'cds.run.interrupted-by-restart', 'cds.intent.unrecoverable'].includes(code))) return code;
   return 'deploy.unknown';
 }

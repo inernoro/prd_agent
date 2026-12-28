@@ -144,7 +144,8 @@ interface BranchDetailData {
   errorMessage?: string;
   currentVersionId?: string;
   deployRuntime?: {
-    kind: 'source' | 'release' | 'mixed';
+    kind: 'source' | 'release' | 'mixed' | 'inactive';
+    githubExpressLocked?: boolean;
     prebuilt?: boolean;
     label: string;
     title: string;
@@ -9794,7 +9795,7 @@ function hasProfileOverrideFields(override: BuildProfileOverride): boolean {
   return Object.keys(compactProfileOverride(override)).length > 0;
 }
 
-function runtimeClass(kind?: 'source' | 'release' | 'mixed'): string {
+function runtimeClass(kind?: NonNullable<BranchDetailData['deployRuntime']>['kind']): string {
   if (kind === 'release') return 'border-ok/35 bg-ok/10 text-ok';
   if (kind === 'mixed') return 'border-violet-400/35 bg-violet-400/10 text-violet-700 dark:text-violet-300';
   return 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground';
@@ -9857,6 +9858,7 @@ export function SettingsPanel({
   const isError = branch.status === 'error';
   const isAnyBusy = busy !== null;
   const runtime = branch.deployRuntime;
+  const locked = runtime?.githubExpressLocked === true;
 
   return (
     <section className="space-y-4">
@@ -9867,7 +9869,8 @@ export function SettingsPanel({
               本分支运行模式
             </div>
             <div className="mt-1 text-xs text-muted-foreground">
-              {canManageConsole ? '这里写入当前分支的容器覆盖，不会修改项目 BuildProfile 或其它分支。'
+              {locked ? 'GitHub 极速版 · 已锁定。所有分支使用 GitHub Actions 构建的镜像。'
+                : canManageConsole ? '这里写入当前分支的容器覆盖，不会修改项目 BuildProfile 或其它分支。'
                 : '配置仅供查看，修改运行模式或数据库隔离请联系系统管理员。'}
             </div>
           </div>
@@ -9910,7 +9913,7 @@ export function SettingsPanel({
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       <span className="font-mono">{profile.profileId}</span>
                       <span className={`rounded border px-1.5 py-0.5 ${hasBranchModeOverride ? 'border-warn/40 bg-warn-soft text-warn' : 'border-[hsl(var(--hairline))]'}`}>
-                        {hasBranchModeOverride ? '本分支覆盖' : '继承默认'}
+                        {locked ? '项目锁定' : hasBranchModeOverride ? '本分支覆盖' : '继承默认'}
                       </span>
                       {/* 数据库隔离来源必须一眼可辨：项目默认 vs 本分支覆盖（层级别再倒置） */}
                       <span
@@ -9924,20 +9927,26 @@ export function SettingsPanel({
                       </span>
                     </div>
                   </div>
-                  <select
-                    className="h-8 min-w-[9.5rem] rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))] px-2.5 text-xs font-medium text-foreground"
-                    value={activeMode}
-                    onChange={(event) => { if (canManageConsole) onSetProfileDeployMode(profile, event.target.value); }}
-                    disabled={!canManageConsole || entries.length === 0 || modeSavingProfileId === profile.profileId}
-                    title="只切换当前分支的这个容器"
-                  >
-                    <option value="">热加载 / 源码</option>
-                    {entries.map(([modeId, mode]) => (
-                      <option key={modeId} value={modeId}>
-                        {mode.label || modeId}
-                      </option>
-                    ))}
-                  </select>
+                  {locked ? (
+                    <span className="inline-flex h-8 items-center gap-1.5 text-xs font-medium" data-mode-lock="github">
+                      <Rocket aria-hidden className="h-3 w-3" />GitHub 极速版
+                    </span>
+                  ) : (
+                    <select
+                      className="h-8 min-w-[9.5rem] rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))] px-2.5 text-xs font-medium text-foreground"
+                      value={activeMode}
+                      onChange={(event) => { if (canManageConsole) onSetProfileDeployMode(profile, event.target.value); }}
+                      disabled={!canManageConsole || entries.length === 0 || modeSavingProfileId === profile.profileId}
+                      title="只切换当前分支的这个容器"
+                    >
+                      <option value="">热加载 / 源码</option>
+                      {entries.map(([modeId, mode]) => (
+                        <option key={modeId} value={modeId}>
+                          {mode.label || modeId}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <select
                     className="h-8 min-w-[11rem] rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))] px-2.5 text-xs font-medium text-foreground"
                     value={dbScopeOverride ?? ''}

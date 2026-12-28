@@ -45,6 +45,7 @@ export function createSnapshotsRouter(deps: SnapshotsRouterDeps): Router {
         label: s.label,
         triggeredBy: s.triggeredBy,
         sizeBytes: s.sizeBytes ?? 0,
+        retainedForRetirement: stateService.isRetirementSnapshot(s.id),
         counts: {
           buildProfiles: s.payload.buildProfiles.length,
           infraServices: s.payload.infraServices.length,
@@ -97,6 +98,9 @@ export function createSnapshotsRouter(deps: SnapshotsRouterDeps): Router {
   });
 
   router.delete('/config-snapshots/:id', (req, res) => {
+    if (stateService.isRetirementSnapshot(req.params.id)) {
+      res.status(409).json({error:'退役分支仍引用此快照，已保留以供核对'}); return;
+    }
     const removed = stateService.deleteConfigSnapshot(req.params.id);
     if (!removed) {
       res.status(404).json({ error: '快照不存在' });

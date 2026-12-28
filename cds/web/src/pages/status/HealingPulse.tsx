@@ -1,12 +1,20 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Activity, Search, X } from 'lucide-react';
-import type { HealingLiveIssue, HealingState } from '../../../../src/shared/healing';
+import type { HealingCoverage, HealingLiveIssue } from '../../../../src/shared/healing';
 import { spacerHeight, usePulseWindow } from './usePulseWindow';
-import { number, sourcesByKey, statesByKey } from './HealingFlow';
-import { GRID_CAPACITY, issueTitle, sameIssueDisplay, type LiveWindow } from './healing-live';
+import { number, sourcesByKey, stageLabel, stageNames } from './HealingFlow';
+import { displayStage, type DisplayStage, duration, GRID_CAPACITY, issueScope, issueTitle, sameIssueDisplay, type LiveWindow } from './healing-live';
 
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 export const hhmmss = (at: number) => clock.format(at);
+const taskStates = { waiting: '等待首轮', running: '执行中', attention: '需关注', failed: '运行失败', success: '已通过' };
+const checkTime = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+export function PlatformChecks({ tasks }: { tasks: HealingCoverage['tasks'] }) {
+  return <>{[...tasks].sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0)).map(task =>
+    <div className="pulse-check" key={task.name} data-status={task.status}>
+      <span>{task.name}</span><small>{task.finishedAt && checkTime.format(task.finishedAt)}</small><b>{taskStates[task.status]}</b>
+    </div>)}</>;
+}
 
 function MiniChart({ values, bars }: { values: number[]; bars?: boolean }) {
   const id = useId().replaceAll(':', '');
@@ -32,7 +40,7 @@ export const PulseMetrics = memo(function PulseMetrics({ data }: { data: LiveWin
   const n = total - grouped.size;
   return <div className="pulse-metrics">
     <div className="cds-bl-card">
-      <span>异常次数</span><strong>{number(total)}</strong><small>峰值 {number(Math.max(...data.events))} 次 / {data.step / 1000} 秒</small>
+      <span>异常次数</span><strong>{number(total)}</strong><small>峰值 {number(Math.max(...data.events))} 次 / {duration(data.step)}</small>
       <MiniChart values={counts} />
     </div>
     <div className="cds-bl-card">
@@ -47,7 +55,7 @@ export const PulseMetrics = memo(function PulseMetrics({ data }: { data: LiveWin
   </div>;
 });
 
-const states: HealingState[] = ['queued', 'diagnosing', 'diagnosed', 'watching', 'needs-human'];
+const states: DisplayStage[] = ['queued', 'diagnosing', 'diagnosed', 'watching', 'needs-human', 'past', 'followed', 'verified'];
 interface PickProps {
   highlight?: string;
   onHighlight: (id?: string) => void;
@@ -68,19 +76,19 @@ export function PulseMatrix({ data, onPick, highlight, onHighlight }: PickProps 
   const shapes = useMemo(() => Array.from({ length: cols * rows }, (_, i) =>
     `M${(i % cols) * 16 + 3.5} ${Math.floor(i / cols) * 16 + 1}` + square), [cols, rows]);
   const { groups, shown } = useMemo(() => {
-    const byIssue = new Map<string, { state?: HealingState; path: string; count: number }>();
-    const tally = new Map<HealingState, number>();
+    const byIssue = new Map<string, { state?: DisplayStage; path: string; count: number }>();
+    const tally = new Map<DisplayStage, number>();
     for (let i = 0; i < shapes.length; i++) {
       const issue = cells[i]?.issue;
       const id = issue?.id ?? '';
       let group = byIssue.get(id);
       if (!group) {
-        group = { state: issue?.state, path: '', count: 0 };
+        group = { state: issue && displayStage(issue), path: '', count: 0 };
         byIssue.set(id, group);
       }
       group.path += shapes[i];
       group.count++;
-      if (issue) tally.set(issue.state, (tally.get(issue.state) ?? 0) + 1);
+      if (group.state) tally.set(group.state, (tally.get(group.state) ?? 0) + 1);
     }
     const shown = states.filter(s => tally.has(s)).map(s => [s, tally.get(s)!] as const);
     return { groups: [...byIssue], shown };
@@ -103,13 +111,13 @@ export function PulseMatrix({ data, onPick, highlight, onHighlight }: PickProps 
     return Math.floor((event.clientY - rect.top) * rows / rect.height) * cols
       + Math.floor((event.clientX - rect.left) * cols / rect.width);
   };
-  const description = selected && `${hhmmss(selected.at)} 起 5 秒 · ${issueTitle(selected.issue)} · ${statesByKey[selected.issue.state]}`;
+  const description = selected && `${hhmmss(selected.at)} 起 ${duration(data.slot)} · ${issueTitle(selected.issue)} · ${stageLabel(selected.issue)}`;
   return <section className="cds-bl-card pulse-matrix" aria-label="异常分布">
     <div className="pulse-section-head">
       <h2>异常分布</h2>
       <span className="pulse-meta">{total > GRID_CAPACITY ? '最近 1,000 次' : '每格 1 次'}</span>
       <div className="pulse-legend">
-        {shown.map(([state, n]) => <span key={state} data-stage={state}><i />{statesByKey[state]} <b>{number(n)}</b></span>)}
+        {shown.map(([state, n]) => <span key={state} data-stage={state}><i />{stageNames[state]} <b>{number(n)} 次</b></span>)}
       </div>
     </div>
     <button type="button" className="pulse-grid" disabled={!cells.length}
@@ -148,7 +156,7 @@ export const PulseTrend = memo(function PulseTrend({ data }: { data: LiveWindow 
   const [bar, setBar] = useState<number>();
   return <section className="cds-bl-card pulse-trend" aria-label="异常趋势">
     <div className="pulse-section-head"><h2>异常趋势</h2>
-      <span className="pulse-meta">{bar === undefined ? `每 ${step / 1000} 秒` :
+      <span className="pulse-meta">{bar === undefined ? `每 ${duration(step)}` :
         `${hhmmss(start + bar * step)} · ${number(events[bar])} 次`}</span>
     </div>
     <div className="pulse-plot">
@@ -165,8 +173,9 @@ export const PulseTrend = memo(function PulseTrend({ data }: { data: LiveWindow 
 
 interface ListProps extends PickProps {
   rows: HealingLiveIssue[];
-  stage?: HealingState;
-  setStage: (stage?: HealingState) => void;
+  checks?: HealingCoverage['tasks'];
+  stage?: DisplayStage;
+  setStage: (stage?: DisplayStage) => void;
   query: string;
   setQuery: (q: string) => void;
 }
@@ -176,22 +185,22 @@ const IssueRow = memo(function IssueRow({ row, active, onHighlight, onPick, spac
 }) {
   const name = issueTitle(row);
   return <button className="pulse-record" style={spacer ? { height: spacer } : undefined}
-    aria-label={spacer ? `${hhmmss(row.lastSeenAt)} ${name} ${row.branchId || row.projectId || 'CDS 全局'} ${sourcesByKey[row.source]} ${number(row.count)} ${statesByKey[row.state]}` : undefined}
+    aria-label={spacer ? `${hhmmss(row.lastSeenAt)} ${name} ${issueScope(row)} ${sourcesByKey[row.source]} ${number(row.count)} ${stageLabel(row)}` : undefined}
     onClick={() => onPick(row.id)}
     onPointerEnter={() => onHighlight(row.id)} onPointerLeave={() => onHighlight()}
     onFocus={() => onHighlight(row.id)} onBlur={() => onHighlight()} data-active={active}>
     {!spacer && <>
       <time>{hhmmss(row.lastSeenAt)}</time><span title={name}>{name}
-        <small>{row.branchId || row.projectId || 'CDS 全局'}</small></span>
+        <small>{issueScope(row)}</small></span>
       <span>{sourcesByKey[row.source]}</span><b>{number(row.count)}</b>
-      <span className="pulse-badge" data-stage={row.state}>{statesByKey[row.state]}</span>
+      <span className="pulse-badge" data-stage={displayStage(row)}>{stageLabel(row)}</span>
     </>}
   </button>;
 }, (a, b) => a.onHighlight === b.onHighlight && a.onPick === b.onPick
   && a.spacer === b.spacer && a.active === b.active && sameIssueDisplay(a.row, b.row));
 
-export function PulseList({ rows, stage, setStage, query, setQuery, onPick, onHighlight, highlight }: ListProps) {
-  const shown = rows.filter(row => !stage || row.state === stage);
+export function PulseList({ rows, checks, stage, setStage, query, setQuery, onPick, onHighlight, highlight }: ListProps) {
+  const shown = rows.filter(row => !stage || displayStage(row) === stage);
   const ref = useRef<HTMLElement>(null);
   const [area] = usePulseWindow(ref, '.pulse-table', !!shown.length);
   return <section ref={ref} className="pulse-bottom" aria-label="问题明细">
@@ -201,17 +210,20 @@ export function PulseList({ rows, stage, setStage, query, setQuery, onPick, onHi
         {query && <button aria-label="清空搜索" onClick={() => setQuery('')}><X size={16} /></button>}
       </label>
       <div className="pulse-chips" aria-label="按状态查看明细">
-        {[undefined, ...states.filter(s => rows.some(r => r.state === s) || stage === s)].map(s =>
+        {[undefined, ...states.filter(s => rows.some(r => displayStage(r) === s) || stage === s)].map(s =>
           <button key={s ?? 'all'} aria-pressed={stage === s} onClick={() => setStage(s)}>
-            {s ? statesByKey[s] : '全部'} <b>{s ? rows.filter(r => r.state === s).length : rows.length}</b>
+            {s ? stageNames[s] : '全部'} <b>{s ? rows.filter(r => displayStage(r) === s).length : rows.length}</b>
           </button>)}
       </div>
     </div>
-    <div className="pulse-table cds-bl-card">
+    {checks?.length && !stage && !query && !rows.length ? <div className="pulse-table cds-bl-card pulse-task-table">
+      <div className="pulse-check pulse-labels"><span>平台巡检</span><span>上次完成</span><span>当前状态</span></div>
+      <PlatformChecks tasks={checks} />
+    </div> : <div className="pulse-table cds-bl-card">
       <div className="pulse-record pulse-labels"><span>最近发生</span><span>问题 / 分支</span><span>来源</span><span>累计</span><span>当前状态</span></div>
       {shown.length ? shown.map((row, i) => <IssueRow key={row.id} spacer={spacerHeight(area, i)} row={row} active={highlight === row.id}
         onPick={onPick} onHighlight={onHighlight} />)
         : <p className="pulse-empty">{stage || query ? '没有匹配的问题' : '新问题会按最近发生时间出现在这里'}</p>}
-    </div>
+    </div>}
   </section>;
 }

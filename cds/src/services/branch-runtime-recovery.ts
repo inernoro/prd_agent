@@ -1,3 +1,4 @@
+import { activeBranchServices } from './branch-extra-services.js';
 import { randomUUID } from 'node:crypto';
 import type { BranchEntry, BuildProfile, ServiceState } from '../types.js';
 import type { ContainerService } from './container.js';
@@ -17,7 +18,7 @@ export async function recoverBranchRuntime(options: {
     assertCurrent(step);
     if (!/^[a-f0-9]{40}$/.test(options.expectedCommitSha) || entry.githubCommitSha !== options.expectedCommitSha)
       throw new Error('恢复目标提交已变化，拒绝操作');
-    const ids = Object.keys(entry.services).sort();
+    const ids = Object.keys(activeBranchServices(entry)).sort();
     if (ids.join('|') !== Object.keys(options.expectedContainers).sort().join('|') || ids.join('|') !== profiles.map(p => p.id).sort().join('|'))
       throw new Error('恢复服务范围已变化，拒绝操作');
     for (const id of ids) if (!/^[a-f0-9]{64}$/.test(options.expectedContainers[id]) || entry.services[id].containerId !== options.expectedContainers[id])

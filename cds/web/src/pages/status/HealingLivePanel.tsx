@@ -2,11 +2,12 @@ import { memo, useMemo, useState } from 'react';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Filter, List, Pause, Play, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { Dialog, DialogBody, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/components/ui/dropdown-menu';
-import { HEALING_SOURCES, type HealingLive, type HealingState, type HealingSource } from '../../../../src/shared/healing';
+import { DAY_MINUTES, HEALING_SOURCES, type HealingLive, type HealingSource } from '../../../../src/shared/healing';
 import { sourcesByKey, number } from './HealingFlow';
 import { HealingLanes } from './HealingLanes';
+import { HealingDay } from './HealingDay';
 import { PulseList, PulseMatrix, PulseMetrics, PulseTrend, hhmmss } from './HealingPulse';
-import { liveWindow, matchesText, maxOffset, windows, type Minutes } from './healing-live';
+import { laneFor, liveWindow, matchesText, maxOffset, period, windows, type DisplayStage, type Minutes } from './healing-live';
 import './healing-live.css';
 
 const tabs = { all: '全部问题', active: '处理中', attention: '待跟进' };
@@ -23,6 +24,7 @@ function SensingHelp() {
         <p>即使服务探活通过，用户打开备份列表时仍可能遇到 500 错误。CDS 会在操作失败时留下脱敏证据，无需等人截图报障。</p>
         <h3>把重复请求归成一个问题</h3>
         <p>左边每格代表一次异常，颜色表示所属问题的当前状态。同一分支、资源和操作连续失败 100 次，可以只排一个诊断任务。另一份资源单独跟踪。</p>
+        <p>时间范围只改变左侧统计。右侧保留当前问题，点开 24 小时摘要可查看跨分支异常、巡检状态和流转记录。上线前的历史观察不重复派单。</p>
         <h3>让 Agent 按顺序检查</h3>
         <p>排队时兼顾优先级和等待时间。低频网络异常先观察，诊断连续失败三次会转为需人工跟进。点击卡片可查看证据、判断和下一步建议。</p>
         <h3>区分诊断和恢复</h3>
@@ -42,28 +44,35 @@ interface Props {
   onPool: () => void;
 }
 
-function notice({ collector: c, truncated, issues }: HealingLive) {
+function notice({ collector: c, truncated, issues, coverage }: HealingLive) {
+  if (coverage?.stale) return '历史数据刷新失败，正在展示上次检查的结果，将自动重试';
+  if (coverage?.incidents === 'failed') return '接口历史读取失败，其他来源仍可查看，将自动重试';
   if (c.degraded || c.dropped) return `采集或诊断遇到异常，待写入 ${number(c.pending)} 次，本次启动以来丢弃 ${number(c.dropped)} 次`;
   if (c.paused) return 'Agent 已暂停领取，异常仍会采集和排队';
-  if (truncated) return `看板只显示最近 ${number(issues.length)} 个问题，完整记录请查看问题池`;
+  if (truncated) return `看板仅统计最近 ${number(issues.length)} 个问题，实时采集记录可在问题池中查看`;
+  if (coverage?.incidents === 'limited') return '接口历史日志有合并或截断，仅统计可确认的异常记录';
   return '';
 }
 
 export const HealingLivePanel = memo(function HealingLivePanel({ data, paused, error, onPause, onRefresh, onPick, onPool }: Props) {
-  const [minutes, setMinutes] = useState<Minutes>(5);
+  const hasDay = !!(data.coverage || data.preview || data.issues.some(row => row.dayActivity));
+  const [minutes, setMinutes] = useState<Minutes>(hasDay ? DAY_MINUTES : 5);
   const [offset, setOffset] = useState(0);
   const [source, setSource] = useState<HealingSource>();
   const [high, setHigh] = useState(false);
-  const [stage, setStage] = useState<HealingState>();
+  const [stage, setStage] = useState<DisplayStage>();
   const [query, setQuery] = useState('');
   const [compact, setCompact] = useState(false);
   const [tab, setTab] = useState<Tab>('all');
   const [highlight, setHighlight] = useState<string>();
   const rows = useMemo(() => data.issues.filter(row => (!source || source === row.source)
     && (!high || row.priority < 2) && matchesText(row, query)), [data.issues, high, source, query]);
-  const windowData = useMemo(() => liveWindow(rows, data.asOf, minutes, offset), [rows, data.asOf, minutes, offset]);
-  const laneRows = useMemo(() => rows.filter(({ state }) => tab === 'all' || (tab === 'active'
-    ? state === 'queued' || state === 'diagnosing' : state === 'watching' || state === 'needs-human')), [rows, tab]);
+  const day = useMemo(() => liveWindow(rows, data.asOf, DAY_MINUTES, 0), [rows, data.asOf]);
+  const windowData = useMemo(() => minutes === DAY_MINUTES ? day : liveWindow(rows, data.asOf, minutes, offset),
+    [day, rows, data.asOf, minutes, offset]);
+  const laneRows = useMemo(() => rows.filter(row => tab === 'all' || (tab === 'active'
+    ? row.state === 'queued' || row.state === 'diagnosing'
+    : laneFor(row) === 'waiting' && (row.state === 'watching' || row.state === 'needs-human'))), [rows, tab]);
   const filters = JSON.stringify([query, high, source, tab, compact, paused]);
   const pick = { highlight, onHighlight: setHighlight, onPick };
   const message = error ?? (notice(data) || (windowData.partial ? '部分历史只保留了最近的证据，次数可能偏低' : ''));
@@ -77,7 +86,7 @@ export const HealingLivePanel = memo(function HealingLivePanel({ data, paused, e
   };
   const active = Number(!!source) + Number(high);
   const { total, grouped, start, end } = windowData;
-  const summary = !data.issues.length ? '日常操作出现异常时，系统会自动记录并归集'
+  const summary = !data.issues.length ? '持续感知中，暂无异常记录'
     : !rows.length ? '没有符合筛选条件的问题'
     : !total ? '这段时间没有新异常，仍可查看已有问题'
     : `${number(total)} 次异常归为 ${number(grouped.size)} 个问题`;
@@ -100,20 +109,21 @@ export const HealingLivePanel = memo(function HealingLivePanel({ data, paused, e
               <button aria-label="下一时段" onClick={() => changeOffset(offset - 1)} disabled={!offset}><ChevronRight /></button>
             </div>
             <DropdownMenu width={146} trigger={<button className="cds-bl-fill pulse-period" aria-label="选择时间范围">
-              <b>{minutes === 60 ? '1 小时' : minutes + ' 分钟'}</b>
-              <time>{hhmmss(start).slice(0, 5)} – {offset || paused || error ? hhmmss(Math.min(end, data.asOf)).slice(0, 5) : '现在'}</time>
+              <b>{period(minutes)}</b>
+              <time>{minutes === DAY_MINUTES && new Date(start).getDate() !== new Date(data.asOf).getDate() && '昨日 '}{hhmmss(start).slice(0, 5)} – {offset || paused || error ? hhmmss(Math.min(end, data.asOf)).slice(0, 5) : '现在'}</time>
               <ChevronDown size={14} /></button>}>
-              {windows.map(n => <DropdownItem key={n} onSelect={() => { setMinutes(n); setOffset(0); }}>
-                {n === 60 ? '1 小时' : n + ' 分钟'}{n === minutes && <Check size={15} />}</DropdownItem>)}
+              {windows.filter(n => hasDay || n !== DAY_MINUTES).map(n => <DropdownItem key={n} onSelect={() => { setMinutes(n); setOffset(0); }}>
+                {period(n)}{n === minutes && <Check size={15} />}</DropdownItem>)}
             </DropdownMenu>
           </div>
         </header>
         <PulseMetrics data={windowData} />
         <PulseMatrix data={windowData} {...pick} />
         <PulseTrend data={windowData} />
-        <PulseList rows={rows} query={query} setQuery={setQuery} stage={stage} setStage={setStage} {...pick} />
+        <PulseList rows={rows} checks={!active && !data.issues.length ? data.coverage?.tasks : undefined}
+          query={query} setQuery={setQuery} stage={stage} setStage={setStage} {...pick} />
       </section>
-      <section aria-label="Agent 诊断看板" className="pulse-kanban">
+      <section aria-label="Agent 诊断看板" className="pulse-kanban" data-day={hasDay}>
         <header className="pulse-heading">
           <div className="pulse-tabs">
             {(Object.keys(tabs) as Tab[]).map(key => <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>
@@ -138,9 +148,10 @@ export const HealingLivePanel = memo(function HealingLivePanel({ data, paused, e
               <List size={16} /><span>问题池</span></button>
           </div>
         </header>
+        {hasDay && <HealingDay data={data} rows={rows} day={day} filtered={!!(active || query)} offline={!!error} onPick={onPick} />}
         <HealingLanes rows={laneRows} filters={filters} compact={compact} asOf={data.asOf} {...pick} />
         <footer className="pulse-footer">
-          <span>{data.preview && '演示数据 · '}只读 Agent · 已诊断仍需验证恢复</span>
+          <span>{data.preview && '演示数据 · '}只读 Agent · 已诊断仍需验证恢复{data.issues.some(r => r.pastCount) && ' · 历史观察不派单'}</span>
           <time>{error ? '上次成功读取' : '更新于'} {hhmmss(data.asOf)}</time>
         </footer>
       </section>

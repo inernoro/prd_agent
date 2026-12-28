@@ -1,3 +1,4 @@
+import { retirementDigest } from '../../src/services/branch-retirement.js';
 import { describe, it, expect } from 'vitest';
 import {
   isSensitiveKey,
@@ -467,6 +468,21 @@ describe('secret-masker.maskSecrets PEM block', () => {
 });
 
 describe('secret-masker.maskBranchExtraProfilesEnv', () => {
+  it('retired services remain in storage but never return as editable overrides or snapshot references', () => {
+    const branch = {
+      extraProfiles: [{ id: 'web' }, { id: 'legacy', env: { TEMP: 'private' } }],
+      profileOverrides: { legacy: { env: { TEMP: 'private' } } },
+      retiredExtraCount: 1, retiredExtraDigest: retirementDigest(['legacy']), retirementSnapshotDigest: 'test-only',
+    };
+    const masked = maskBranchExtraProfilesEnv(branch);
+    expect(maskBranchExtraProfilesEnv(masked)).toEqual({
+      extraProfiles: [{ id: 'web' }], profileOverrides: {}, retiredExtraProfileIds: ['legacy'],
+      retirementSnapshotPreserved: true,
+    });
+    expect(branch.retirementSnapshotDigest).toBe('test-only');
+    expect(branch.extraProfiles).toHaveLength(2);
+  });
+
   it('masks extraProfiles[].env and leaves other fields + branches without extras untouched', () => {
     const branch = {
       id: 'b1',
