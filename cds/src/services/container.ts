@@ -1,3 +1,4 @@
+import { ownershipFormat, parseOwnershipHints } from './host-memory-inventory.js';
 import { retiredExtraIds } from './branch-retirement.js';
 import { GithubExpressError, validExpressRuntime } from './github-express-policy.js';
 import { pullRegistryCandidate, registryStore } from './registry-access.js';
@@ -3614,6 +3615,12 @@ export class ContainerService {
    * 与 getRunningContainerNames 相同的单次运行态采样，但保留 Docker 不可读的 unknown。
    * 健康检查必须区分“确认没有运行”和“根本没读到”，不能把探测失败伪装成空集合。
    */
+  async getRunningOwnershipHints() {
+    const result = await this.shell.exec('docker ps --format ' + this.shellQuote(ownershipFormat),
+      { timeout: 5000, executionLane: 'observation' });
+    return result.exitCode === 0 ? parseOwnershipHints(result.stdout) : null;
+  }
+
   async getRunningContainerNamesSnapshot(): Promise<Set<string> | null> {
     const result = await this.shell.exec(`docker ps --format "{{.Names}}"`, { timeout: 5000, executionLane: 'observation' });
     if (result.exitCode !== 0) return null;

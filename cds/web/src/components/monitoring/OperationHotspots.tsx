@@ -21,10 +21,16 @@ const memoryGroups = {
   unmatched: '未匹配登记', ambiguous: '归属待核实',
 };
 type MemoryGroup = keyof typeof memoryGroups;
+const labelNames = {
+  application: 'CDS 应用标记', infrastructure: 'CDS 基础设施标记', job: 'CDS 任务标记', agent: 'CDS 智能体标记',
+  managed: '其他 CDS 托管标记', typed: '有 CDS 类型标记', compose: '有 Compose 标记',
+  unlabeled: '未见上述标记', unknown: '未能核对身份',
+};
 type MemoryTotals = { running: number; measured: number; memMiB: number };
 type HostMemory = MemoryTotals & {
   sampledAt: number; intervalMs: number; hostUsedMiB: number | null; differenceMiB: number | null;
   groups: Record<MemoryGroup, MemoryTotals>;
+  unmatchedByLabel?: Record<keyof typeof labelNames, MemoryTotals>;
 };
 interface Hotspots {
   hostMemory?: HostMemory | null;
@@ -165,6 +171,23 @@ function HostMemoryUsage({ frame }: { frame: HostMemory | null }) {
         value={r.running && !r.measured ? '缺读数' : formatMemory(r.memMiB)}
         detail={'已测 ' + r.measured + '/' + r.running + ' 个容器'} />;
     })}</ol>
+    {!!frame.groups.unmatched.running && frame.unmatchedByLabel && (
+      <div className="rounded-md border border-[hsl(var(--hairline))] p-2 text-xs">
+        <p className="font-medium">未匹配登记的容器 · 按标签核对</p>
+        <ul className="mt-1 space-y-1">
+          {(Object.keys(labelNames) as (keyof typeof labelNames)[]).map(key => {
+            const r = frame.unmatchedByLabel?.[key];
+            if (!r?.running) return null;
+            return <li key={key} className="flex flex-wrap justify-between gap-x-2">
+              <span>{labelNames[key]} · {r.running} 个</span>
+              <span className="font-mono tabular-nums">{r.measured ? formatMemory(r.memMiB) : '缺读数'}
+                {r.measured < r.running && `（已测 ${r.measured}/${r.running}）`}</span>
+            </li>;
+          })}
+        </ul>
+        <p className={hint}>优先显示 CDS 托管标记。标签只供排查，无法证明容器可停。</p>
+      </div>
+    )}
     {frame.hostUsedMiB != null && <p className={hint}>主机已用 {formatMemory(frame.hostUsedMiB)}
       {frame.differenceMiB != null && <> · 与容器合计相差 {formatMemory(frame.differenceMiB)}。差值含系统进程、缓存口径和采样时间差。</>}</p>}
     <p className={hint}>未匹配表示本机运行容器未在分支或基础设施清单中找到。可能包含构建和辅助服务，清理前需核实归属。</p>
