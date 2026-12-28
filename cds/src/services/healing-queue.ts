@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { HealingDiagnosis, HealingEvidence, HealingIssue, HealingPriority, HealingSource, HealingTask } from '../shared/healing.js';
-import { issueSummary, type HealingRow, type HealingStore } from './healing-store.js';
+import { healingRank } from '../shared/healing.js';
+import { countActivity, issueSummary, type HealingRow, type HealingStore } from './healing-store.js';
 
 export const LEASE_MS = 5 * 60_000;
 export const HEARTBEAT_MS = 60_000;
@@ -62,8 +63,7 @@ function apply(row: HealingRow, event: HealingSignal) {
   if (row.state === 'diagnosed' && at - (row.history.at(-1)?.endedAt ?? at) >= 86_400_000
     && (!event.noisy || burst >= 3)) enqueue(row, at);
   if (row.state === 'queued') {
-    // Half an hour of waiting offsets one priority level. Retries retain their age.
-    row.rankAt = row.queuedAt! + row.priority * 30 * 60_000;
+    row.rankAt = healingRank(row.queuedAt!, row.priority);
   }
   if (row.state === 'watching' || row.state === 'diagnosed' || row.state === 'needs-human') {
     row.purgeAt = new Date(row.lastSeenAt + RETENTION_MS);
@@ -92,6 +92,7 @@ export class HealingQueue {
       };
       if (row.recentBatches.includes(batchId)) return;
       row.recentBatches = [...row.recentBatches, batchId].slice(-32);
+      Object.assign(row, countActivity(row, signals.map(event => event.evidence)));
       for (const event of signals) apply(row, event);
       row.revision++;
       if (await this.store.save(row)) return;

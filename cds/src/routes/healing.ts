@@ -1,8 +1,12 @@
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { Router, type Request, type Response } from 'express';
-import { BROWSER_AREAS, BROWSER_FAILURES, HEALING_SOURCES, HEALING_STATES } from '../shared/healing.js';
+import { BROWSER_AREAS, BROWSER_FAILURES, HEALING_SOURCES, HEALING_STATES, type HealingLive } from '../shared/healing.js';
 import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId } from '../services/human-auth.js';
 import type { HealingService } from '../services/healing.js';
 import type { createHealingPreview } from '../services/healing-preview.js';
+
+const compress = promisify(gzip);
 
 function human(req: Request) {
   const caller = req as Request & { cdsProjectKey?: unknown; cdsAccess?: unknown; cdsMemberDevice?: unknown };
@@ -22,7 +26,9 @@ export function createHealingRouter(service: HealingService | undefined, authEna
   preview?: { sample: ReturnType<typeof createHealingPreview>; publicMode: () => boolean }): Router {
   const router = Router();
   const canRead = (req: Request) => preview?.publicMode() || canInspectHealing(req);
-  const reader = () => preview ? preview.sample.read() : Promise.resolve(service!);
+  const reader = (live = false) => preview ? preview.sample.read(live) : Promise.resolve(service!);
+  // One encoded payload per short-lived snapshot, even with multiple tabs polling at once.
+  const wire = new WeakMap<HealingLive, { json: string; gzip?: Promise<Buffer> }>();
   const budgets = new Map<string, number>();
   let minute = 0;
   router.use('/healing', (req, res, next) => {
@@ -59,6 +65,23 @@ export function createHealingRouter(service: HealingService | undefined, authEna
       source: 'browser', projectId, operation: area, code, noisy, priority: noisy ? 3 : 2, evidence: { at },
     });
     res.sendStatus(accepted ? 202 : 503);
+  });
+
+  router.get('/healing/live', async (req, res) => {
+    if (!canRead(req)) { res.sendStatus(403); return; }
+    try {
+      const data = await (await reader(true)).live();
+      let body = wire.get(data);
+      if (!body) {
+        body = { json: JSON.stringify(preview ? { ...data, preview: true } : data) };
+        wire.set(data, body);
+      }
+      res.vary('Accept-Encoding').type('json');
+      if (body.json.length >= 4096 && req.acceptsEncodings('gzip', 'identity') === 'gzip') {
+        const bytes = await (body.gzip ??= compress(body.json));
+        res.set('Content-Encoding', 'gzip').send(bytes);
+      } else res.send(body.json);
+    } catch { unavailable(res); }
   });
 
   router.get('/healing/issues', async (req, res) => {

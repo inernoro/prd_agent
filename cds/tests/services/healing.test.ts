@@ -8,6 +8,8 @@ import { HealingService } from '../../src/services/healing.js';
 import { fingerprint, HealingQueue, LEASE_MS, type HealingSignal } from '../../src/services/healing-queue.js';
 import { healingSources } from '../../src/services/healing-sources.js';
 import { LocalHealingStore } from '../../src/services/healing-store.js';
+import { createHealingPreview } from '../../src/services/healing-preview.js';
+import { HEALING_LIVE_LIMIT, HEALING_SLOT_MS } from '../../src/shared/healing.js';
 import { localDiagnosticAgent } from '../../src/services/healing-agent.js';
 import { PlatformTaskRegistry } from '../../src/services/platform-tasks.js';
 import type { DeploymentRun, ScheduledJobRun } from '../../src/types.js';
@@ -32,6 +34,70 @@ describe('自愈问题池与只读任务', () => {
   afterEach(async () => {
     await service.close();
     await rm(root, { recursive: true, force: true });
+  });
+
+  it('同一批次重放不增加分桶，迟到的旧数据不会冲掉最近一小时的计数', async () => {
+    const at = Math.floor(clock / HEALING_SLOT_MS) * HEALING_SLOT_MS;
+    const rows = [at, at - 3_600_000, at - 3_595_000, at, at - 5_000].map(at => signal({ evidence: { at } }));
+    await queue.append('events', rows);
+    await queue.append('events', rows);
+    const page = await service.live();
+    expect(page.issues).toMatchObject([{ count: 5, activity: [[at - 3_595_000, 1], [at - 5_000, 1], [at, 2]] }]);
+    const previous = await store.read(page.issues[0].id);
+    delete previous!.activity;
+    previous!.count = 130;
+    previous!.evidence = previous!.evidence.slice(-3);
+    previous!.revision++;
+    expect(await store.save(previous!)).toBe(true);
+    clock += 2_000;
+    expect((await service.live()).issues[0].incompleteBefore).toBe(at - 5_000);
+    clock += 3_600_000;
+    expect((await service.live()).issues[0]).toMatchObject({ count: 130, activity: [] });
+    expect((await service.detail(page.issues[0].id))?.evidence).toHaveLength(3);
+  });
+
+  it('慢读取超过缓存窗口仍复用在途请求，读取成功后再开始计时', async () => {
+    const recent = vi.spyOn(store, 'recent');
+    const first = service.live();
+    clock += 2_000;
+    expect(service.live()).toBe(first);
+    expect((await first).asOf).toBe(clock);
+    clock += 999;
+    expect(service.live()).toBe(first);
+    clock += 1;
+    await service.live();
+    expect(recent).toHaveBeenCalledTimes(2);
+  });
+
+  it('多个看板合并短时间内的读取，失败可重试，截断明确且不影响问题池分页', async () => {
+    const memory = new LocalHealingStore(null);
+    const live = new HealingService(memory, { now });
+    try {
+      for (let i = 0; i <= HEALING_LIVE_LIMIT; i++) live.capture(signal({ target: String(i), evidence: { at: clock - i } }));
+      await live.flush();
+      const recent = vi.spyOn(memory, 'recent').mockRejectedValueOnce(new Error('offline'));
+      await expect(live.live()).rejects.toThrow('offline');
+      const pages = await Promise.all([live.live(), live.live(), live.live()]);
+      expect(recent).toHaveBeenCalledTimes(2);
+      expect(pages[0].truncated).toBe(true);
+      expect(pages[0].issues).toHaveLength(HEALING_LIVE_LIMIT);
+      expect(pages[0].issues[0].lastSeenAt).toBe(clock);
+      expect((await live.list({})).matching).toBe(HEALING_LIVE_LIMIT + 1);
+    } finally { await live.close(); }
+  });
+
+  it('预览按访问推进隔离队列，相同 ID 确实经历领取、完成和结果回读', async () => {
+    const preview = createHealingPreview(now);
+    try {
+      const first = await (await preview.read(true)).live();
+      const steps = new Map(first.issues.map(row => [row.id, row.state]));
+      clock += 2_000;
+      const next = await (await preview.read(true)).live();
+      expect(next.issues.some(row => steps.get(row.id) === 'queued' && row.state === 'diagnosing')).toBe(true);
+      const done = next.issues.find(row => steps.get(row.id) === 'diagnosing' && row.state === 'diagnosed')!;
+      expect((await (await preview.read()).detail(done.id))?.history.at(-1)?.diagnosis).toBeDefined();
+      expect((await service.live()).issues).toEqual([]);
+    } finally { await preview.close(); }
   });
 
   it('同类备份页错误 100 次只生成一条问题，日志照常限流，恢复信号不等于修复', async () => {

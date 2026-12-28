@@ -103,6 +103,26 @@ describe.skipIf(!uri)('自愈中心 · 真实 MongoDB', () => {
     expect(history.map(attempt => attempt.status)).toEqual(['expired', 'completed']);
   });
 
+  it('高频计数与问题原子落库，跨进程只读投影保留起止时间和完整分桶', async () => {
+    const { service: first } = open();
+    const { service: second } = open();
+    const at = Math.floor(clock / 5_000) * 5_000;
+    for (let i = 0; i < 500; i++) {
+      const row = sample();
+      row.evidence.at = at - (i % 2) * 5_000;
+      (i % 2 ? first : second).capture(row);
+    }
+    await Promise.all([first.flush(), second.flush()]);
+    const before = await first.live();
+    expect(before.issues).toMatchObject([{ count: 500, state: 'queued', activity: [[at - 5_000, 250], [at, 250]] }]);
+    expect((await first.detail(before.issues[0].id))!.evidence).toHaveLength(100);
+    expect(await second.runAvailable()).toBe(1);
+    const after = await open().service.live();
+    expect(after.issues).toMatchObject([{ count: 500, state: 'diagnosed', startedAt: clock, endedAt: clock,
+      activity: before.issues[0].activity }]);
+    expect(JSON.stringify(after)).not.toMatch(/evidence|leaseHash|recentBatches|history|diagnosis|rankAt/);
+  });
+
   it('只读 Agent 连续处理 30 条问题，重启后无重复，列表分页可读', async () => {
     const { service } = open();
     for (let i = 0; i < 30; i++) service.capture(sample(i));

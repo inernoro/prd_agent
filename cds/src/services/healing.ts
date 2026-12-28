@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { HealingOverview } from '../shared/healing.js';
+import { HEALING_LIVE_LIMIT, healingCutoff, type HealingLive, type HealingOverview } from '../shared/healing.js';
 import { localDiagnosticAgent, type DiagnosticAgent } from './healing-agent.js';
 import { HealingQueue, HEARTBEAT_MS, fingerprint, type HealingSignal } from './healing-queue.js';
 import type { HealingQuery, HealingStore } from './healing-store.js';
@@ -28,6 +28,7 @@ export class HealingService {
   private flushTimer?: NodeJS.Timeout;
   private workerTimer?: NodeJS.Timeout;
   private working?: Promise<number>;
+  private snapshot?: { expiresAt: number; read: Promise<HealingLive> };
   private active?: AbortController;
   private closed = false;
   private started = false;
@@ -105,8 +106,32 @@ export class HealingService {
 
   async list(query: HealingQuery): Promise<HealingOverview> {
     const result = await this.store.list(query);
-    return { ...result, collector: { pending: this.pendingCount, dropped: this.dropped,
-      degraded: this.failures > 0 || this.workerError, paused: Boolean(this.options.paused) } };
+    return { ...result, collector: this.collector() };
+  }
+
+  private collector() {
+    return { pending: this.pendingCount, dropped: this.dropped,
+      degraded: this.failures > 0 || this.workerError, paused: Boolean(this.options.paused) };
+  }
+
+  /** Share one bounded read across open dashboards. Never reuse a failed or stale snapshot. */
+  live(): Promise<HealingLive> {
+    const now = this.options.now ?? Date.now;
+    if (this.snapshot && now() < this.snapshot.expiresAt) return this.snapshot.read;
+    const read = this.store.recent().then(rows => {
+      const asOf = now();
+      const cutoff = healingCutoff(asOf);
+      const issues = rows.slice(0, HEALING_LIVE_LIMIT).map(row => ({
+        ...row,
+        // A quiet issue still belongs on the board. Its old buckets need not cross the wire.
+        activity: row.activity.filter(([at]) => at >= cutoff),
+      }));
+      if (this.snapshot?.read === read) this.snapshot.expiresAt = asOf + 1_000;
+      return { asOf, issues, truncated: rows.length > HEALING_LIVE_LIMIT, collector: this.collector() };
+    });
+    this.snapshot = { expiresAt: Infinity, read };
+    void read.catch(() => { if (this.snapshot?.read === read) this.snapshot = undefined; });
+    return read;
   }
 
   detail(id: string) { return this.queue.detail(id); }

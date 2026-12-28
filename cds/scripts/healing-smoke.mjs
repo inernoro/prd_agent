@@ -10,11 +10,15 @@ import { chromium } from 'playwright';
 import { createHealingRouter } from '../src/routes/healing.ts';
 import { LocalHealingStore } from '../src/services/healing-store.ts';
 import { HealingService } from '../src/services/healing.ts';
+import { HealingQueue } from '../src/services/healing-queue.ts';
+import { localDiagnosticAgent } from '../src/services/healing-agent.ts';
 import { resolveFixture, isEventStream } from './fixtures/mobile-layout-fixtures.mjs';
 
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url));
 const root = await mkdtemp(path.join(tmpdir(), 'healing-dashboard-'));
-const service = new HealingService(new LocalHealingStore(path.join(root, 'issues.json')));
+const store = new LocalHealingStore(path.join(root, 'issues.json'));
+const service = new HealingService(store);
+const queue = new HealingQueue(store);
 const app = express();
 app.use(express.json());
 app.use('/api', (req, _res, next) => {
@@ -50,11 +54,78 @@ try {
       ['job', '计划任务', 'timeout'], ['platform', 'infra-backup', 'task_failed'],
     ][i % 4];
     service.capture({ source, operation, code, projectId: source === 'platform' ? null : 'fixture-' + i,
-      target: String(i), priority: 2, evidence: { at: at - i * 65_000 } });
+      target: String(i), priority: 2, evidence: { at: at - i * 55_000 } });
   }
   await service.flush();
-  assert.equal(await service.runAvailable(), 30);
   browser = await chromium.launch({ executablePath: process.env.CDS_CHROMIUM_PATH || undefined, headless: true });
+  // Exercise actual queue transitions, including a completion faster than a refresh.
+  const player = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference' });
+  const faults = [];
+  player.on('pageerror', error => faults.push(error.message));
+  await player.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+  await player.goto(origin + '/status?view=healing');
+  await player.locator('[data-lane=waiting] .pulse-ticket').first().waitFor();
+  await player.evaluate(() => {
+    window.transfers = [];
+    new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node instanceof HTMLElement && node.matches('.pulse-transfer')) window.transfers.push(node.dataset.stage);
+      }
+    }).observe(document.querySelector('.pulse-lanes'), { childList: true });
+  });
+  const first = await queue.claim(localDiagnosticAgent.name);
+  assert.equal(first.task.count, 100);
+  const selector = '[data-issue="' + first.task.id + '"]';
+  await player.locator('[data-lane=running] ' + selector).waitFor();
+  assert(await queue.complete(first, await localDiagnosticAgent.diagnose(first.task, new AbortController().signal)));
+  await player.locator('[data-lane=done] ' + selector).waitFor();
+  assert.deepEqual(await player.evaluate(() => window.transfers), ['diagnosing', 'diagnosed']);
+  await player.getByRole('button', { name: '暂停实时刷新' }).click();
+  assert.equal(await service.runAvailable(), 29);
+  await player.getByRole('button', { name: '为什么需要感知' }).click();
+  await player.getByRole('dialog').getByText('区分诊断和恢复').waitFor();
+  const guide = await player.getByRole('dialog').boundingBox();
+  assert(Math.abs(guide.x + guide.width / 2 - 720) < 1 && Math.abs(guide.y + guide.height / 2 - 450) < 1,
+    'help should stay centered during its entrance ' + JSON.stringify(guide));
+  await player.keyboard.press('Escape');
+  await player.getByRole('dialog').waitFor({ state: 'hidden' });
+  await player.getByRole('button', { name: '选择时间范围' }).click();
+  await player.getByRole('menuitem', { name: '15 分钟' }).click();
+  await player.getByText('每 15 秒', { exact: true }).waitFor();
+  await player.getByRole('button', { name: '上一时段' }).click();
+  assert.equal(await player.locator('.pulse-metrics strong').first().innerText(), '13');
+  await player.getByRole('button', { name: '下一时段' }).click();
+  assert.equal(await player.locator('[data-lane=waiting] [data-issue]').count(), 29);
+  const cell = player.locator('.pulse-grid [data-cell="0"]');
+  await cell.hover();
+  await player.locator('.pulse-tip').waitFor();
+  assert.equal(await player.locator('.pulse-lanes [data-active=true]').count(), 1);
+  assert.equal(await player.locator('.pulse-record[data-active=true]').count(), 1);
+  assert.equal(await player.locator('.pulse-grid g[data-muted=false] [data-cell]').count(), 1);
+  await player.locator('.pulse-heading h1').hover();
+  await player.locator('.pulse-tip').waitFor({ state: 'hidden' });
+  await player.getByRole('button', { name: '恢复实时刷新' }).click();
+  await player.waitForFunction(() => document.querySelectorAll('[data-lane=done] [data-issue]').length === 30);
+  await player.getByRole('button', { name: '筛选问题' }).click();
+  await player.getByRole('menuitem', { name: '接口失败' }).click();
+  assert.equal(await player.locator('[data-issue]').count(), 1);
+  await player.getByRole('button', { name: '显示方式' }).click();
+  await player.getByRole('menuitem', { name: '紧凑卡片' }).click();
+  await player.locator('.pulse-lanes[data-compact=true]').waitFor();
+  await player.locator('.pulse-grid [data-cell="0"]').click();
+  await player.getByRole('dialog').getByText('只读诊断结果', { exact: true }).waitFor();
+  await player.keyboard.press('Escape');
+  await player.getByRole('dialog').waitFor({ state: 'hidden' });
+  // Unavailable data may be shown as stale. Permission loss must remove it immediately.
+  await player.route('**/api/healing/live', route => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
+  await player.getByText(/读取失败，当前显示上次/).waitFor();
+  assert.equal(await player.locator('[data-issue]').count(), 1);
+  await player.route('**/api/healing/live', route => route.fulfill({ status: 403, json: { error: 'forbidden' } }));
+  await player.getByText(/当前会话已无法读取/).waitFor();
+  assert.equal(await player.locator('[data-issue]').count(), 0);
+  assert.deepEqual(faults, []);
+  await player.close();
+  console.log('queue transfers, pause/resume, scope, details, stale data and permission loss OK');
   for (const [width, height, theme] of [[1440, 960, 'dark'], [1280, 768, 'light'], [1024, 768, 'dark'],
     [768, 1024, 'light'], [390, 844, 'light'], [320, 680, 'dark']]) {
     const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
@@ -68,6 +139,25 @@ try {
         path: path.join(process.env.HEALING_SCREENSHOTS, 'healing-' + width + suffix + '.png'), animations: 'disabled',
       });
     };
+    await page.locator('.pulse-lanes [data-issue]').first().waitFor({ timeout: 15_000 });
+    await page.evaluate(() => document.fonts.ready);
+    await take('-live');
+    const spill = await page.evaluate(() => [...document.querySelectorAll(
+      '.cds-main, .pulse-screen, .pulse-list-tools, .pulse-metrics, .pulse-lane, .pulse-heading, .pulse-ticket',
+    )].filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.className));
+    assert.deepEqual(spill, [], 'live overflow ' + width);
+    await page.getByLabel('搜索问题').fill('7111bafc');
+    assert.equal(await page.locator('[data-issue]').count(), 1);
+    assert.equal(await page.locator('.pulse-metrics strong').first().innerText(), '100');
+    await page.locator('.pulse-grid').focus();
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Enter');
+    await page.getByRole('dialog').getByText('只读诊断结果', { exact: true }).waitFor();
+    const box = await page.getByRole('dialog').boundingBox();
+    assert(box.x >= 0 && box.x + box.width <= width + 1 && box.y >= 0 && box.y + box.height <= height + 1,
+      'detail outside viewport ' + width + ' ' + JSON.stringify(box));
+    await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
+    await page.getByRole('button', { name: '打开问题池' }).click();
     await page.locator('.heal-row[aria-pressed=true]').waitFor({ timeout: 15_000 }).catch(async error => {
       await take('-error');
       console.error(errors, (await page.locator('body').innerText()).slice(-350));

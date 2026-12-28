@@ -82,6 +82,8 @@ describe('自愈中心访问边界', () => {
     expect(await (await request('/api/auth/status', auth)).json()).toMatchObject({ healingAccess: true, healingObservations: true });
     expect((await request('/api/healing/issues')).status).toBe(401);
     expect((await request('/api/healing/issues', { 'X-AI-Access-Key': 'fixture-key' })).status).toBe(403);
+    expect((await request('/api/healing/live')).status).toBe(401);
+    expect((await request('/api/healing/live', { 'X-AI-Access-Key': 'fixture-key' })).status).toBe(403);
     const observation = { area: 'branch-detail', code: 'render' };
     expect((await request('/api/healing/observations', auth, { ...observation, message: 'private' })).status).toBe(400);
     expect((await request('/api/healing/observations', auth, observation)).status).toBe(202);
@@ -90,6 +92,16 @@ describe('自愈中心访问边界', () => {
     expect(list.headers.get('cache-control')).toContain('no-store');
     const page = await list.json();
     expect(page).toMatchObject({ matching: 1, collector: { paused: true } });
+    const live = await request('/api/healing/live', auth);
+    expect(live.headers.get('cache-control')).toContain('no-store');
+    const snapshot = await live.json();
+    expect(snapshot).toMatchObject({ collector: { paused: true }, truncated: false,
+      issues: [{ id: page.issues[0].id, state: 'queued', activity: [[expect.any(Number), 1]] }] });
+    expect(JSON.stringify(snapshot)).not.toMatch(/leaseHash|history|recentBatches|evidence|revision|purgeAt/);
+    vi.spyOn(service, 'live').mockRejectedValueOnce(new Error('private database path'));
+    const failed = await request('/api/healing/live', auth);
+    expect(failed.status).toBe(503);
+    expect(await failed.text()).not.toContain('private');
     expect((await request('/api/healing/issues?requestId=private', auth)).status).toBe(400);
     const detail = await request('/api/healing/issues/' + page.issues[0].id, auth);
     expect(await detail.json()).toMatchObject({ source: 'browser', state: 'queued', operation: 'branch-detail' });
@@ -120,6 +132,7 @@ describe('自愈中心访问边界', () => {
     expect((await service.list({})).matching).toBe(2);
     expect((await request('/disabled/healing/observations', {}, data)).status).toBe(403);
     expect((await request('/api/healing/issues')).status).toBe(403);
+    expect((await request('/api/healing/live')).status).toBe(403);
     expect((await request('/api/healing/issues/' + 'a'.repeat(64))).status).toBe(403);
   });
 
@@ -132,7 +145,18 @@ describe('自愈中心访问边界', () => {
     const response = await request('/api/healing/issues?requestId=c05dcafe');
     const data = await response.json();
     expect(data).toMatchObject({ preview: true, matching: 1, issues: [{ count: 100, state: 'diagnosed' }] });
-    expect(data.totals.byState).toMatchObject({ watching: 1, diagnosed: 5 });
+    expect(data.totals.byState).toMatchObject({ watching: 1, diagnosed: 23, queued: 14, diagnosing: 9 });
+    const responseLive = await request('/api/healing/live', { 'Accept-Encoding': 'gzip' });
+    expect(responseLive.headers.get('vary')).toContain('Accept-Encoding');
+    expect(responseLive.headers.get('content-encoding')).toBe('gzip');
+    const live = await responseLive.json();
+    expect(live.preview).toBe(true);
+    expect(live.issues).toHaveLength(47);
+    const plain = await request('/api/healing/live', { 'Accept-Encoding': 'gzip;q=0, identity' });
+    expect(plain.headers.get('content-encoding')).toBeNull();
+    expect((await plain.json()).issues.find((row: { lastRequestId?: string }) => row.lastRequestId === 'c05dcafe'))
+      .toMatchObject({ count: 100, state: 'diagnosed' });
+    expect(JSON.stringify(live)).not.toMatch(/private-project|leaseHash|history|evidence|recentBatches/);
     expect(JSON.stringify(data)).not.toContain('private-project');
     expect((await request('/api/healing/issues/' + realId)).status).toBe(404);
     expect((await request('/api/healing/observations', {}, { code: 'render', area: 'other' })).status).toBe(403);

@@ -72,6 +72,31 @@ export interface HealingOverview {
   collector: { pending: number; dropped: number; degraded: boolean; paused: boolean };
 }
 
+/** Keep the time series independent from the (intentionally short) evidence history. */
+export const HEALING_SLOT_MS = 5_000;
+export const HEALING_SLOTS = 720;
+export const HEALING_LIVE_LIMIT = 256;
+export const healingCutoff = (at: number) =>
+  (Math.floor(at / HEALING_SLOT_MS) + 1 - HEALING_SLOTS) * HEALING_SLOT_MS;
+/** Half an hour in the queue offsets one priority level. Retries keep their age. */
+export const healingRank = (queuedAt: number, priority: HealingPriority) => queuedAt + priority * 30 * 60_000;
+export type HealingSlot = [start: number, events: number];
+export interface HealingLiveIssue extends HealingIssueSummary {
+  activity: HealingSlot[];
+  /** Older records may have lost evidence before the first counter was recorded. */
+  incompleteBefore?: number;
+  startedAt?: number;
+  endedAt?: number;
+}
+
+export interface HealingLive {
+  preview?: true;
+  asOf: number;
+  issues: HealingLiveIssue[];
+  truncated: boolean;
+  collector: HealingOverview['collector'];
+}
+
 /** The diagnostic agent receives only a frozen evidence snapshot, never a StateService or shell. */
 export type HealingTask = Readonly<Pick<HealingIssueSummary,
   'id' | 'source' | 'projectId' | 'branchId' | 'operation' | 'code' | 'priority' | 'count' |

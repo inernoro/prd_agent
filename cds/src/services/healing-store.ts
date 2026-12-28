@@ -3,11 +3,14 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { MongoClient, type Collection, type Filter } from 'mongodb';
 import type { HealingIssue, HealingIssueSummary, HealingOverview, HealingSource, HealingState } from '../shared/healing.js';
+import { HEALING_SLOT_MS, HEALING_LIVE_LIMIT, healingCutoff, type HealingLiveIssue, type HealingSlot } from '../shared/healing.js';
 import { mongoReadMeter } from './mongo-read-meter.js';
 
 // A problem, its pending task, the current lease and its outcomes have ONE atomic
 // update boundary. There is no second queue record to lose between two writes.
 export interface HealingRow extends HealingIssue {
+  activity?: HealingSlot[];
+  incompleteBefore?: number;
   revision: number;
   rankAt?: number;
   leaseHash?: string;
@@ -29,6 +32,7 @@ export interface HealingStore {
   save(row: HealingRow, lease?: LiveLease): Promise<boolean>;
   next(now: number, projectId?: string): Promise<HealingRow | undefined>;
   list(filter: HealingQuery): Promise<HealingPage>;
+  recent(): Promise<HealingLiveIssue[]>;
   close(): Promise<void>;
 }
 
@@ -53,6 +57,36 @@ export function issueSummary(row: HealingRow): HealingIssueSummary {
     firstSeenAt, lastSeenAt, lastSuccessAt, nextAt, queuedAt, attempts, lastRequestId } = row;
   return { id, source, projectId, branchId, operation, code, priority, state, count,
     firstSeenAt, lastSeenAt, lastSuccessAt, nextAt, queuedAt, attempts, lastRequestId };
+}
+
+/** A sparse counter per five seconds, persisted by the same CAS as the batch.
+ * Rebuild old installations from retained evidence without inventing missing timestamps. */
+export function countActivity(row: HealingRow, events: { at: number }[]) {
+  const bins = new Map(row.activity);
+  let incompleteBefore = row.incompleteBefore;
+  const add = ({ at }: { at: number }) => {
+    const slot = Math.floor(at / HEALING_SLOT_MS) * HEALING_SLOT_MS;
+    bins.set(slot, (bins.get(slot) ?? 0) + 1);
+  };
+  if (!row.activity) {
+    row.evidence.forEach(add);
+    if (row.count > row.evidence.length) incompleteBefore = row.evidence[0]?.at ?? row.lastSeenAt;
+  }
+  let last = row.lastSeenAt;
+  for (const event of events) { add(event); last = Math.max(last, event.at); }
+  const cutoff = healingCutoff(last);
+  return {
+    activity: [...bins].filter(([at]) => at >= cutoff).sort(([a], [b]) => a - b),
+    incompleteBefore: incompleteBefore && incompleteBefore >= cutoff ? incompleteBefore : undefined,
+  };
+}
+
+function liveIssue(row: HealingRow): HealingLiveIssue {
+  const last = row.history.at(-1);
+  const counters = row.activity
+    ? { activity: row.activity, incompleteBefore: row.incompleteBefore }
+    : countActivity(row, []);
+  return { ...issueSummary(row), ...counters, startedAt: last?.startedAt, endedAt: last?.endedAt };
 }
 
 type Doc = HealingRow & { _id: string };
@@ -131,7 +165,7 @@ export class MongoHealingStore implements HealingStore {
       ...(requestId && { 'evidence.requestId': requestId }) };
     const [rows, matching, buckets] = await Promise.all([
       mongoReadMeter.read(COLLECTION, collection.find(match, {
-        projection: { evidence: 0, history: 0, recentBatches: 0, leaseHash: 0 },
+        projection: { evidence: 0, history: 0, recentBatches: 0, leaseHash: 0, activity: 0 },
         sort: state === 'queued' ? { rankAt: 1, _id: 1 } : { lastSeenAt: -1, _id: 1 },
         skip: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE,
       })),
@@ -141,6 +175,17 @@ export class MongoHealingStore implements HealingStore {
       ])),
     ]);
     return { page, pageSize: PAGE_SIZE, matching, issues: rows.map(issueSummary), totals: totals(buckets) };
+  }
+
+  async recent() {
+    const { collection } = await this.init();
+    const rows = await mongoReadMeter.read(COLLECTION, collection.find({}, {
+      projection: { id: 1, source: 1, projectId: 1, branchId: 1, operation: 1, code: 1, priority: 1, state: 1,
+        count: 1, firstSeenAt: 1, lastSeenAt: 1, lastSuccessAt: 1, nextAt: 1, queuedAt: 1, attempts: 1,
+        lastRequestId: 1, 'history.startedAt': 1, 'history.endedAt': 1, 'evidence.at': 1, activity: 1, incompleteBefore: 1 },
+      sort: { lastSeenAt: -1, _id: 1 }, limit: HEALING_LIVE_LIMIT + 1,
+    }));
+    return rows.map(liveIssue);
   }
 
   async close() {
@@ -242,6 +287,12 @@ export class LocalHealingStore implements HealingStore {
     return { page, pageSize: PAGE_SIZE, matching: matching.length,
       issues: matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(issueSummary),
       totals: totals(rows.map(row => ({ _id: { source: row.source, state: row.state }, count: 1, events: row.count }))) };
+  }
+
+  async recent() {
+    return [...(await this.current()).values()]
+      .sort((a, b) => b.lastSeenAt - a.lastSeenAt || a.id.localeCompare(b.id))
+      .slice(0, HEALING_LIVE_LIMIT + 1).map(liveIssue);
   }
 
   async close() { await this.writing; }

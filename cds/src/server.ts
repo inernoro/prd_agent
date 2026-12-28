@@ -808,6 +808,7 @@ function requestPathForLogs(req: express.Request, res: express.Response): string
   const raw = req.originalUrl || req.url || '/';
   if (/^\/(?:_cds\/)?api\/healing(?:\/|\?|$)/i.test(raw)) {
     if (/\/healing\/observations(?:\/|\?|$)/i.test(raw)) return '/api/healing/observations';
+    if (/\/healing\/live(?:\/|\?|$)/i.test(raw)) return '/api/healing/live';
     return /\/healing\/issues\/[^/?]/i.test(raw) ? '/api/healing/issues/:id' : '/api/healing/issues';
   }
   const planning = normalizedPrivateWorkspacePath(raw);
@@ -1404,6 +1405,7 @@ function buildApiLabelIndex() {
     'GET /cds-system/diagnostics/browser-evidence': '浏览器观测记录',
     'POST /client-performance': '页面性能观测',
     'POST /healing/observations': '上报页面异常',
+    'GET /healing/live': '查看实时感知',
     'GET /healing/issues': '查看自愈问题池',
     'GET /healing/issues/:id': '查看只读诊断记录',
     'POST /cds-system/diagnostics/cpu-profile': '采样主线程CPU',

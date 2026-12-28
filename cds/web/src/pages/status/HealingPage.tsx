@@ -6,34 +6,22 @@ import { Button } from '@/components/ui/button';
 import { ApiError, apiRequest } from '@/lib/api';
 import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import type {
-  HealingAttempt, HealingIssue, HealingIssueSummary, HealingOverview, HealingSource, HealingState,
+  HealingAttempt, HealingIssue, HealingLive, HealingLiveIssue, HealingOverview, HealingSource, HealingState,
 } from '../../../../src/shared/healing';
 import { HealingFlow, number, sourcesByKey, statesByKey } from './HealingFlow';
+import { useSearchParams } from 'react-router-dom';
+import { Dialog, DialogBody, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { issueTitle as title } from './healing-live';
+import { HealingLivePanel } from './HealingLivePanel';
 import './healing.css';
 
 const clock = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
 });
 const when = (at?: number) => at === undefined ? '—' : clock.format(at);
-const browserLabels: Record<string, string> = {
-  network: '网络请求失败', gateway: '网关响应异常', render: '页面渲染中断',
-  script: '未处理的脚本错误', promise: '异步操作异常',
-};
 const attemptStates: Record<HealingAttempt['status'], string> = {
   running: '诊断中', completed: '已诊断', failed: '执行失败', expired: '租约到期',
 };
-
-function title(issue: HealingIssueSummary) {
-  if (issue.source === 'browser') return browserLabels[issue.code] ?? '页面异常';
-  if (issue.source === 'job') return '计划任务未完成';
-  if (issue.source === 'platform') return '平台任务失败 · ' + issue.operation;
-  if (issue.source === 'deployment') return '分支部署失败 · ' + issue.code;
-  if (issue.operation.endsWith('/backups')) {
-    if (issue.code === 'backup_name_conflict') return '备份名称冲突';
-    return issue.operation.startsWith('GET ') ? '备份列表查询失败' : '备份操作失败';
-  }
-  return issue.operation;
-}
 
 function headline({ totals: { byState }, collector }: HealingOverview) {
   if (collector.degraded || collector.dropped) return '采集或诊断出现异常，请检查存储和积压';
@@ -52,11 +40,13 @@ function Loading() {
   </div>;
 }
 
-function useRead<T>(url: string | undefined, revision: number, onDenied: () => void) {
+function useRead<T>(url: string | undefined, revision: number, onDenied: () => void, pollMs = 0, paused = false) {
   const [current, setCurrent] = useState<{ url: string; data?: T; error?: string; updatedAt?: number }>();
   const [busy, setBusy] = useState(false);
+  const [cycle, setCycle] = useState(0);
   useEffect(() => {
     if (!url) { setCurrent(undefined); setBusy(false); return; }
+    if (paused) { setBusy(false); return; }
     const controller = new AbortController();
     const { signal } = controller;
     const timeout = window.setTimeout(() => controller.abort('deadline'), 12_000);
@@ -71,7 +61,7 @@ function useRead<T>(url: string | undefined, revision: number, onDenied: () => v
         onDenied();
         return;
       }
-      const missing = error instanceof ApiError && error.status === 404;
+      const missing = url.includes('/issues/') && error instanceof ApiError && error.status === 404;
       setCurrent(old => ({
         ...(old?.url === url && !missing ? old : {}), url,
         error: missing ? '这条问题已不在问题池中。' : '暂时无法读取诊断数据，请重试。',
@@ -81,7 +71,17 @@ function useRead<T>(url: string | undefined, revision: number, onDenied: () => v
       if (!cancelled) setBusy(false);
     });
     return () => { cancelled = true; window.clearTimeout(timeout); controller.abort(); };
-  }, [url, revision, onDenied]);
+  }, [url, revision, onDenied, paused, cycle]);
+  useEffect(() => {
+    if (!pollMs || !url || paused || busy) return;
+    const next = () => { if (!document.hidden) setCycle(c => c + 1); };
+    const timer = window.setTimeout(next, pollMs);
+    document.addEventListener('visibilitychange', next);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', next);
+    };
+  }, [url, pollMs, paused, busy, current, cycle]);
   return { current: current?.url === url ? current : undefined, busy };
 }
 
@@ -106,7 +106,7 @@ function Attempt({ attempt }: { attempt: HealingAttempt }) {
 
 function Detail({ issue, onProject }: { issue: HealingIssue; onProject: (projectId: string) => void }) {
   const latest = issue.history.at(-1);
-  const result = latest?.diagnosis;
+  const result = issue.state === 'diagnosed' ? latest?.diagnosis : undefined;
   const prompt = {
     watching: '五分钟内出现三次同类异常后进入诊断队列。',
     queued: issue.attempts ? '上次诊断未完成，正在等待重试。' : '已归集，等待 Agent 领取。',
@@ -125,7 +125,7 @@ function Detail({ issue, onProject }: { issue: HealingIssue; onProject: (project
       <h4><ShieldCheck size={18} />{result ? '只读诊断结果' : '诊断进度'}</h4>
       <p>{result?.finding ?? prompt[issue.state]}</p>
       {result && <><p className="heal-subtle">{result.evidence}</p><strong>建议核对</strong><p>{result.nextStep}</p></>}
-      {latest && issue.count > latest.observedCount && <p>领取后又记录到 {number(issue.count - latest.observedCount)} 次异常。</p>}
+      {!!issue.attempts && latest && issue.count > latest.observedCount && <p>领取后又记录到 {number(issue.count - latest.observedCount)} 次异常。</p>}
       {issue.nextAt !== undefined && <p>{issue.state === 'diagnosing' ? '租约到期' : '最早可领取'} {when(issue.nextAt)}</p>}
       {issue.lastSuccessAt !== undefined && <p>{issue.lastSuccessAt >= issue.lastSeenAt ? '后续请求成功' : '上次成功后又出现失败'} · {when(issue.lastSuccessAt)}</p>}
       <p className="heal-subtle">仅分析脱敏证据，未执行修复或验证恢复。</p>
@@ -165,8 +165,8 @@ interface Filters {
   page: number;
 }
 
-function HealingBoard() {
-  const [filters, setFilters] = useState<Filters>({ page: 1 });
+function HealingBoard({ projectId, onLive }: { projectId?: string; onLive: () => void }) {
+  const [filters, setFilters] = useState<Filters>({ page: 1, projectId });
   const [draft, setDraft] = useState('');
   const [selection, setSelection] = useState<string>();
   const [revision, setRevision] = useState(0);
@@ -175,17 +175,12 @@ function HealingBoard() {
   const panel = useRef<HTMLElement>(null);
   const selectedRow = useRef<HTMLButtonElement>(null);
   const refresh = () => setRevision(value => value + 1);
-  useEffect(() => {
-    if (denied) return;
-    const tick = window.setInterval(() => { if (!document.hidden) setRevision(value => value + 1); }, 15_000);
-    return () => window.clearInterval(tick);
-  }, [denied]);
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) if (value) query.set(key, String(value));
-  const { current, busy } = useRead<HealingOverview>(denied ? undefined : '/api/healing/issues?' + query, revision, deny);
+  const { current, busy } = useRead<HealingOverview>(denied ? undefined : '/api/healing/issues?' + query, revision, deny, 15_000);
   const data = current?.data;
   const id = selection ?? data?.issues[0]?.id;
-  const { current: detail } = useRead<HealingIssue>(!denied && id ? '/api/healing/issues/' + id : undefined, revision, deny);
+  const { current: detail } = useRead<HealingIssue>(!denied && id ? '/api/healing/issues/' + id : undefined, revision, deny, 15_000);
 
   function change(values: Partial<Filters>) {
     setSelection(undefined);
@@ -201,7 +196,7 @@ function HealingBoard() {
   if (!data && !current?.error) return <Loading />;
   return <div className="heal-board" data-selected={!!selection && selection === id}>
     <div className="heal-heading">
-      <h1>自愈中心</h1>
+      <Button variant="outline" onClick={onLive}><ArrowLeft />实时感知</Button><h1>问题池</h1>
       <p role="status" className="heal-line" data-warn={!!(data?.collector.degraded || data?.collector.dropped || current?.error)}>
         {current?.error ?? (data?.preview ? '预览演示 · 仅使用样例数据，不接入真实项目' : data && headline(data))}
       </p>
@@ -275,12 +270,55 @@ function HealingBoard() {
   </div>;
 }
 
+function LiveBoard({ onPool }: { onPool: (projectId?: string) => void }) {
+  const [selected, setSelected] = useState<string>();
+  const pick = useCallback((row: HealingLiveIssue) => setSelected(row.id), []);
+  const [paused, setPaused] = useState(false);
+  const [denied, setDenied] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const deny = useCallback(() => setDenied(true), []);
+  const refresh = () => { setPaused(false); setRevision(value => value + 1); };
+  const { current, busy } = useRead<HealingLive>(denied ? undefined : '/api/healing/live', revision, deny, 2_000, paused);
+  const { current: detail } = useRead<HealingIssue>(
+    !denied && selected ? '/api/healing/issues/' + selected : undefined, revision, deny, paused ? 0 : 5_000);
+  if (denied) return <p role="alert">当前会话已无法读取问题池。请重新登录。</p>;
+  if (!current?.data) return current?.error
+    ? <div role="alert" className="heal-empty">{current.error}<Button onClick={refresh} disabled={busy}>重试</Button></div>
+    : <Loading />;
+  return <>
+    <HealingLivePanel data={current.data} paused={paused} onPause={setPaused} onRefresh={refresh}
+      onPick={pick} onPool={() => onPool()}
+      error={current.error && '读取失败，当前显示上次成功刷新的数据。'} />
+    <Dialog open={!!selected} onOpenChange={open => { if (!open) setSelected(undefined); }}>
+      <DialogContent frame className="heal-workspace pulse-dialog" style={{ width: '36rem', maxHeight: '88dvh' }}
+        aria-describedby={undefined}>
+        <DialogTitle className="px-5 pt-4">问题详情</DialogTitle>
+        <DialogBody className="heal-detail">
+          {detail?.error && <p className="heal-warning" role="alert">{detail.error}</p>}
+          {detail?.data ? <Detail issue={detail.data} onProject={onPool} /> : !detail?.error && <Loading />}
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
+  </>;
+}
+
 function HealingAccess() {
+  const [params, setParams] = useSearchParams();
+  const navigate = (pool: boolean, projectId?: string) => {
+    const next = new URLSearchParams(params);
+    if (pool) next.set('panel', 'pool'); else next.delete('panel');
+    if (projectId) next.set('poolProject', projectId); else next.delete('poolProject');
+    setParams(next);
+  };
   const { status, pending, retry } = useContext(ConsoleAuthContext);
   if (pending) return <Loading />;
   if (!status) return <div className="heal-empty" role="alert">无法确认登录状态。<Button onClick={retry}>重新确认</Button></div>;
   if (!status.healingAccess) return <p role="alert">本实例尚未开放自愈中心，或当前账号没有系统所有者权限。</p>;
-  return <HealingBoard key={consoleAccountIdentity(status)} />;
+  const identity = consoleAccountIdentity(status);
+  const project = params.get('poolProject') || undefined;
+  return params.get('panel') === 'pool'
+    ? <HealingBoard key={identity + '/' + project} projectId={project} onLive={() => navigate(false)} />
+    : <LiveBoard key={identity} onPool={projectId => navigate(true, projectId)} />;
 }
 
 export function HealingPage() {
