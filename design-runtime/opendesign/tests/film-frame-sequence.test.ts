@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { frameConcurrency, sendFrameSequence, type FrameSource } from '../src/engine/film-frame-sequence.js';
+import { frameConcurrency, prepareFrameSources, sendFrameSequence, type FrameSource } from '../src/engine/film-frame-sequence.js';
 
 function source(failAt = -1) {
   return {
@@ -12,6 +12,57 @@ function source(failAt = -1) {
 }
 
 describe('bounded parallel frame capture', () => {
+  it.each([512, 1536, 3000, NaN])('stops opening tabs if memory drops to %s MiB during setup', async remaining => {
+    const mib = 1024 * 1024;
+    const primary = source();
+    const memory = vi.fn().mockReturnValueOnce(26000 * mib).mockReturnValue(remaining * mib);
+    const extra = source();
+    const openExtra = vi.fn(async () => extra);
+    const pages = await prepareFrameSources(primary, 18, memory, 8 * mib, openExtra);
+    expect(openExtra).toHaveBeenCalledTimes(1);
+    expect(pages).toHaveLength(remaining > 1536 ? 2 : 1);
+    expect(extra.close).toHaveBeenCalledTimes(remaining > 1536 ? 0 : 1);
+    expect(pages[0]).toBe(primary);
+  });
+
+  it('releases auxiliary pages before opening the encoder even on the last allocation', async () => {
+    const mib = 1024 * 1024;
+    const primary = source();
+    const extra = source();
+    const available = vi.fn().mockReturnValueOnce(16000 * mib).mockReturnValue(0);
+    const pages = await prepareFrameSources(primary, 8, available, 8 * mib, async () => extra);
+    expect(pages).toEqual([primary]);
+    expect(extra.close).toHaveBeenCalledOnce();
+    expect(primary.close).not.toHaveBeenCalled();
+  });
+
+  it('respects the initial CPU budget and stops on an unavailable optional page', async () => {
+    const mib = 1024 * 1024;
+    const openExtra = vi.fn(async () => source());
+    const pages = await prepareFrameSources(source(), 12, () => 26000 * mib, 8 * mib, openExtra);
+    expect(pages).toHaveLength(3);
+    expect(openExtra).toHaveBeenCalledTimes(2);
+    const unavailable = vi.fn(async () => null);
+    const single = await prepareFrameSources(source(), 18, () => 26000 * mib, 8 * mib, unavailable);
+    expect(single).toHaveLength(1);
+    expect(unavailable).toHaveBeenCalledOnce();
+  });
+
+  it('does not expand the initial budget and drains a low-memory export in frame order', async () => {
+    const mib = 1024 * 1024;
+    const memory = vi.fn().mockReturnValueOnce(7400 * mib).mockReturnValue(26000 * mib);
+    const sources = await prepareFrameSources(source(), 18, memory, 8 * mib, async () => source());
+    expect(sources).toHaveLength(3);
+    const frames: number[] = [];
+    await sendFrameSequence(sources, 49, async (_, block) => { frames.push(block[0]); }, () => {}, () => false);
+    expect(frames).toEqual(Array.from({ length: 49 }, (_, index) => index));
+    expect(sources[0].close).not.toHaveBeenCalled();
+    for (const extra of sources.slice(1)) {
+      expect(extra.close).toHaveBeenCalledOnce();
+      expect(extra.capture).not.toHaveBeenCalled();
+    }
+  });
+
   it('reserves memory for the renderer, accounts for the input and caps CPU usage', () => {
     const mib = 1024 * 1024;
     expect(frameConcurrency(18, 26000 * mib, 8 * mib)).toBe(4);

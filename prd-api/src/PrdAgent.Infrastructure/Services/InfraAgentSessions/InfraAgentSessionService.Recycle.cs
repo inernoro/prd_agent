@@ -376,6 +376,16 @@ public partial class InfraAgentSessionService
         }
     }
 
+    internal static async Task CheckContinuedProjectAsync(InfraAgentSession session, Func<Task<bool>> readMountedDraft)
+    {
+        // 首轮准备时也已有远端会话和启动时间。受控回收仍走下方原有的容器和草稿版本核对。
+        if (!ProjectScope.IsProject(session.ConnectionId) || session.ClientApp != "map-cloud-app"
+            || session.ProjectRecovery != null || (string.IsNullOrWhiteSpace(session.LastCompletedMessageId)
+                && string.IsNullOrWhiteSpace(session.ProjectCommit))) return;
+        // 新挂载的空卷没有旧卷上的就绪标记。原草稿不存在或读取失败时不能继续绑定、授权或重新克隆。
+        if (!await readMountedDraft()) throw DraftConflict("未确认原工作区，已暂停修改。请管理员恢复原项目工作卷后重试。");
+    }
+
     private async Task CheckRecoveredProjectAsync(InfraAgentSession session, ProjectBinding binding, CancellationToken ct)
     {
         if (!ProjectScope.IsProject(session.ConnectionId)) return;
@@ -386,6 +396,7 @@ public partial class InfraAgentSessionService
             throw DraftConflict("专用编程池正在核对工作区，请稍后再发送。");
         var s = await FindOwnedSessionAsync(session.UserId, session.Id, ct);
         if (s == null || s.ConnectionId != session.ConnectionId || s.CdsSessionId != binding.Session) throw ProjectAccessDenied();
+        await CheckContinuedProjectAsync(s, async () => (await ReadProjectDraft(s, binding, ct)).VolumeMounted);
         if (s.ProjectRecovery is not { } record) return;
         if (record.Current == null) throw RecycleUnconfirmed();
         var draft = await ReadProjectDraft(s, binding, ct);

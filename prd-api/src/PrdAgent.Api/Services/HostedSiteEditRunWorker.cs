@@ -356,6 +356,15 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             var output = new StringBuilder();
             var sawFirstText = false;
             IReadOnlyList<DesignWorkspaceFile>? verifiedFiles = null;
+            if (OpenDesignServiceArtifactExecutor.NeedsFilmSlotTransfer(run, _codeFilmSlots))
+            {
+                // 导入也是一次外发。导入完成后，下面的统一派发门仍会再检查一次访问权限。
+                await RevalidateKnowledgeForDispatchAsync(knowledgeSnapshots, run.UserId, run.KnowledgeReferences, executionCts.Token);
+                var parentRun = await scope.ServiceProvider.GetRequiredService<QuickCreationFilmCheckpointStorage>()
+                    .FindParentAsync(run, executionCts.Token);
+                await TransferFilmSlotAsync(db.DesignArtifactRuns, executor, run, parentRun, leaseOwner, codeFilmSlot, executionCts.Token);
+                _logger.LogInformation("原视频执行槽已撤下，已在当前执行槽恢复快照 run={RunId} parent={ParentRunId}", run.Id, run.ResumeFilmFromRunId);
+            }
             // 统一 dispatch 门必须紧贴 ExecuteAsync；OpenDesign 的 workspace Prepare/上传和
             // MapGateway 的 LLM 调用都发生在 ExecuteAsync 内，因此撤权失败时两条路径均为 0 次外发。
             await foreach (var chunk in ExecuteWithKnowledgeDispatchGuardAsync(
@@ -746,6 +755,28 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             @"</?[a-zA-Z][a-zA-Z0-9-]*(?:\s[^<>]*)?>",
             System.Text.RegularExpressions.RegexOptions.CultureInvariant,
             TimeSpan.FromSeconds(1));
+
+    internal static async Task TransferFilmSlotAsync(IMongoCollection<DesignArtifactRun> runs,
+        IDesignArtifactExecutor executor, DesignArtifactRun run, DesignArtifactRun? parent,
+        string leaseOwner, Uri? claimedSlot, CancellationToken ct)
+    {
+        // 与实际派发共用同一执行器。旧会话传输面没有项目快照导入协议。
+        var selected = executor is OpenDesignSelectedExecutor wrapper ? wrapper.Selected : executor;
+        if (selected is not OpenDesignServiceArtifactExecutor direct)
+            throw new InvalidOperationException("暂时无法取回已保存的分镜，稍后可再次续做");
+        await direct.RestoreRetiredFilmSlotAsync(run, parent, claimedSlot, ct);
+        var now = DateTime.UtcNow;
+        var previousSlot = run.CodeFilmRuntimeSlot;
+        var assigned = await runs.UpdateOneAsync(
+            item => item.Id == run.Id && item.DeploymentSlug == DeploymentScope.Current && item.UserId == run.UserId
+                && item.Status == RunStatuses.Running && item.LeaseOwnerId == leaseOwner && item.LeaseExpiresAt > now
+                && item.CancelRequestedAt == null && item.WorkspaceResultAssetKey == null
+                && item.ResumeFilmFromRunId == run.ResumeFilmFromRunId && item.CodeFilmRuntimeSlot == previousSlot,
+            Builders<DesignArtifactRun>.Update.Set(item => item.CodeFilmRuntimeSlot, claimedSlot?.AbsoluteUri),
+            cancellationToken: ct);
+        if (assigned.ModifiedCount != 1) throw new DesignArtifactRunLeaseLostException(run.Id);
+        run.CodeFilmRuntimeSlot = claimedSlot?.AbsoluteUri;
+    }
 
     internal static async Task RevalidateKnowledgeForDispatchAsync(
         IDesignKnowledgeSnapshotResolver resolver,

@@ -12,6 +12,34 @@ export interface FrameSource {
   close(): Promise<void>;
 }
 
+export function canContinueParallelFrames(bytes: number) {
+  return Number.isFinite(bytes) && bytes > 1536 * 1024 * 1024;
+}
+
+async function closeExtraPages(sources: readonly FrameSource[]) {
+  await Promise.allSettled(sources.slice(1).map(source => source.close()));
+  return sources.slice(0, 1);
+}
+
+export async function prepareFrameSources(
+  primary: FrameSource, cpus: number, available: () => number, htmlBytes: number,
+  openExtra: () => Promise<FrameSource | null>,
+): Promise<FrameSource[]> {
+  const sources = [primary];
+  // Opening a page loads a complete film and may take seconds. Recheck the
+  // budget after each allocation. A brief recovery must not expand this job.
+  let lanes = frameConcurrency(cpus, available(), htmlBytes);
+  while (sources.length < lanes) {
+    const extra = await openExtra();
+    if (!extra) break;
+    sources.push(extra);
+    const remaining = available();
+    if (!canContinueParallelFrames(remaining)) return closeExtraPages(sources);
+    lanes = Math.min(lanes, frameConcurrency(cpus, remaining, htmlBytes));
+  }
+  return sources;
+}
+
 // Render contiguous half-seconds. Each block starts with its own VP8 keyframe
 // so the decoder never needs a reference from another page. Wait for writes to
 // drain before asking for another batch. The PNG fallback stays single-frame.
@@ -23,15 +51,11 @@ export async function sendFrameSequence(
 ) {
   if (!sources.length || sources.length > 4) throw Error('Invalid frame source count');
   let active = sources;
-  const reduce = async () => {
-    await Promise.allSettled(active.slice(1).map(source => source.close()));
-    active = sources.slice(0, 1);
-  };
   let next = 0;
   let reset = false;
   while (next < count) {
     if (active.length > 1 && !canContinueParallel()) {
-      await reduce();
+      active = await closeExtraPages(active);
       reset = true;
     }
     if (active.length === 1) {
@@ -57,7 +81,7 @@ export async function sendFrameSequence(
         if (lane === 0) throw block.reason;
         // An optional tab failed. Discard uncommitted packets and restart
         // exactly at the first missing frame in the original page.
-        await reduce();
+        active = await closeExtraPages(active);
         reset = true;
         break;
       }

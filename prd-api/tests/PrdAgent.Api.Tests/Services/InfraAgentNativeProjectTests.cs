@@ -65,6 +65,59 @@ public class InfraAgentNativeProjectTests
         return (cfg, session, connections);
     }
 
+    [Fact]
+    public async Task FirstTurnAndRetryBeforeCheckoutDoNotRequireAnExistingWorkspace()
+    {
+        var (_, session, _) = ProjectFixture();
+        session.ActiveMessageId = "first";
+        session.LastTurnStartedAt = DateTime.UtcNow;
+        await Service.CheckContinuedProjectAsync(session, () => throw new InvalidOperationException());
+        session.NeedsResumeContext = true;
+        session.CdsSessionId = "reconnected";
+        session.LastCompletedMessageId = " ";
+        await Service.CheckContinuedProjectAsync(session, () => throw new InvalidOperationException());
+    }
+
+    [Theory]
+    [InlineData("previous", null)]
+    [InlineData(null, "previous-commit")]
+    public async Task ContinuedProjectRequiresOriginalWorkspaceEvenAfterRemoteSessionChanges(string? completed, string? commit)
+    {
+        var (_, session, _) = ProjectFixture();
+        session.CdsSessionId = "reconnected";
+        session.ActiveMessageId = "next";
+        session.LastCompletedMessageId = completed;
+        session.ProjectCommit = commit;
+        var reads = 0;
+        await Service.CheckContinuedProjectAsync(session, () => Task.FromResult(++reads == 1));
+        Assert.Equal(1, reads);
+        var unmounted = await Assert.ThrowsAsync<InfraAgentSessionException>(() =>
+            Service.CheckContinuedProjectAsync(session, () => Task.FromResult(false)));
+        Assert.Equal("project_draft_conflict", unmounted.ErrorCode);
+        // 空卷读取草稿会在确认挂载前失败，此时禁止继续执行本轮。
+        var missing = new InfraAgentSessionException("project_draft_conflict", "未找到原工作区", 409);
+        Assert.Same(missing, await Assert.ThrowsAsync<InfraAgentSessionException>(() =>
+            Service.CheckContinuedProjectAsync(session, () => Task.FromException<bool>(missing))));
+    }
+
+    [Fact]
+    public async Task ControlledRecycleAndUnrelatedSessionsDoNotUseTheOrdinaryDraftProbe()
+    {
+        var (_, session, _) = ProjectFixture();
+        session.LastCompletedMessageId = "previous";
+        Task Probe() => Service.CheckContinuedProjectAsync(session, () => throw new InvalidOperationException());
+        session.ProjectRecovery = new();
+        await Probe();
+        session.ProjectRecovery.Current = "bbbbbbbbbbbb";
+        await Probe();
+        session.ProjectRecovery = null;
+        session.ClientApp = "other";
+        await Probe();
+        session.ClientApp = "map-cloud-app";
+        session.ConnectionId = "shared";
+        await Probe();
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData(true)]

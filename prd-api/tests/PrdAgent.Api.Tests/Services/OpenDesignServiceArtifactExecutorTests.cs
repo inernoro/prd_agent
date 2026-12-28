@@ -3,15 +3,19 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 using Moq;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.Speech;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Services;
+using PrdAgent.Infrastructure.Services.AssetStorage;
 using Shouldly;
 using Xunit;
 
@@ -94,6 +98,143 @@ public sealed class OpenDesignServiceArtifactExecutorTests
         Should.Throw<InvalidOperationException>(() => OpenDesignTransportResolver.CodeFilmSlots(config));
         config[OpenDesignTransportResolver.CodeFilmSlotsKey] = "http://film:8093,http://film:8093/";
         Should.Throw<InvalidOperationException>(() => OpenDesignTransportResolver.CodeFilmSlots(config));
+    }
+
+    [Theory]
+    [InlineData("claimed-slot", 2)]
+    [InlineData("default-service", 2)]
+    [InlineData("old-still-configured", 0)]
+    [InlineData("unclaimed-default", 0)]
+    [InlineData("unknown-slot", 0)]
+    [InlineData("other-owner", 0)]
+    [InlineData("other-parent", 0)]
+    [InlineData("changed-instruction", 0)]
+    [InlineData("missing", 0)]
+    [InlineData("empty", 0)]
+    [InlineData("missing-asset", 0)]
+    [InlineData("expired", 0)]
+    [InlineData("bad-digest", 0)]
+    [InlineData("import-rejected", 1)]
+    [InlineData("different-snapshot", 2)]
+    [InlineData("lease-lost", 2)]
+    public async Task RetiredFilmSlot_OnlyBindsVerifiedParentProgressUnderCurrentLease(string scenario, int requests)
+    {
+        const string old = "http://retired:8093/";
+        var target = new Uri("http://film-new:8093/");
+        var slots = scenario switch
+        {
+            "default-service" => null,
+            "old-still-configured" => old + "," + target.AbsoluteUri,
+            _ => target.AbsoluteUri,
+        };
+        var claimed = scenario switch
+        {
+            "default-service" or "unclaimed-default" => null,
+            "unknown-slot" => new Uri("http://other:8093/"),
+            _ => target,
+        };
+        var parent = BuildRun();
+        parent.ArtifactType = DesignArtifactTypes.CodeFilm;
+        parent.CodeFilmRuntimeSlot = old;
+        parent.QuickCreation = new() { BrowserFilm = true };
+        var run = BuildRun();
+        run.Id = Guid.NewGuid().ToString("N");
+        run.ArtifactType = DesignArtifactTypes.CodeFilm;
+        run.QuickCreation = new() { BrowserFilm = true };
+        run.CodeFilmRuntimeSlot = old;
+        run.ResumeFilmFromRunId = parent.Id;
+        parent.Instruction = "ride";
+        run.Instruction = scenario == "changed-instruction" ? "another ride" : parent.Instruction;
+        run.LeaseOwnerId = "consumer";
+        run.LeaseExpiresAt = DateTime.UtcNow.AddMinutes(2);
+        run.DeploymentSlug = DeploymentScope.Current;
+
+        static string Digest(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+        static object FileEntry(string path, byte[] data) => new { path, sha = Digest(data), bytes = data };
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            owner = parent.UserId, project = "ride", inputHash = Digest(Encoding.UTF8.GetBytes("""["ride",[]]""")),
+            files = new[]
+            {
+                FileEntry("TREATMENT.md", Encoding.UTF8.GetBytes("# Ride")),
+                FileEntry("voice/out/1.wav", SpeechAudioMedia.WrapPcm16(new byte[1600], 24000, 1)),
+            },
+        });
+        var digest = Digest(bytes);
+        var captured = DateTime.UtcNow.AddHours(scenario == "expired" ? -25 : -1);
+        var protection = new EphemeralDataProtectionProvider();
+        var protectedBytes = protection.CreateProtector("map.quick-creation.film-project.v1", parent.UserId, parent.Id).Protect(bytes);
+        var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+        storage.Setup(s => s.TryDownloadBytesAsync("parent.bin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(scenario == "missing-asset" ? null : protectedBytes);
+        var snapshots = new QuickCreationFilmCheckpointStorage(null!, storage.Object, protection,
+            NullLogger<QuickCreationFilmCheckpointStorage>.Instance);
+        if (scenario != "missing") parent.BrowserFilmCheckpoint = new("parent.bin",
+            scenario == "bad-digest" ? new string('0', 64) : digest, captured, 0, scenario == "empty" ? 0 : 1, null);
+        if (scenario == "other-owner") parent.UserId = "another-owner";
+        if (scenario == "other-parent") parent.Id = "another-film";
+
+        using var service = new FakeDesignService();
+        var calls = new List<HttpMethod>();
+        service.Transfer = async request =>
+        {
+            calls.Add(request.Method);
+            Assert.Equal((claimed ?? new Uri(BaseUrl)).Host, request.RequestUri!.Host);
+            if (request.Method == HttpMethod.Put)
+            {
+                Assert.Equal(bytes, await request.Content!.ReadAsByteArrayAsync());
+                Assert.Equal(digest, request.Headers.GetValues("X-Content-Sha256").Single());
+                Assert.Equal(new DateTimeOffset(captured).ToUnixTimeMilliseconds().ToString(),
+                    request.Headers.GetValues("X-Film-Captured-At").Single());
+                return new HttpResponseMessage(scenario == "import-rejected" ? HttpStatusCode.UnprocessableEntity : HttpStatusCode.NoContent);
+            }
+            Assert.Equal("?snapshot=true", request.RequestUri.Query);
+            Assert.Equal($"\"{digest}\"", request.Headers.IfNoneMatch.Single().Tag);
+            return new HttpResponseMessage(scenario == "different-snapshot" ? HttpStatusCode.OK : HttpStatusCode.NotModified);
+        };
+        var config = Config(new()
+        {
+            [OpenDesignTransportResolver.BaseUrlKey] = BaseUrl, [OpenDesignTransportResolver.ApiKeyKey] = ApiKey,
+            [OpenDesignTransportResolver.CodeFilmSlotsKey] = slots,
+        });
+        var executor = new OpenDesignSelectedExecutor(new OpenDesignServiceArtifactExecutor(new SingleClientFactory(service), BuildBroker().Object,
+            Mock.Of<IDesignArtifactGatewayGrantService>(), config, NullLogger<OpenDesignServiceArtifactExecutor>.Instance, snapshots));
+        Assert.Equal(scenario != "old-still-configured", OpenDesignServiceArtifactExecutor.NeedsFilmSlotTransfer(
+            run, OpenDesignTransportResolver.CodeFilmSlots(config)));
+        var runs = new Mock<IMongoCollection<DesignArtifactRun>>(MockBehavior.Strict);
+        runs.Setup(r => r.UpdateOneAsync(It.IsAny<FilterDefinition<DesignArtifactRun>>(), It.IsAny<UpdateDefinition<DesignArtifactRun>>(),
+                It.IsAny<UpdateOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UpdateResult.Acknowledged(1, scenario == "lease-lost" ? 0 : 1, null));
+        Task Transfer() => HostedSiteEditRunWorker.TransferFilmSlotAsync(runs.Object, executor, run, parent, "consumer", claimed, CancellationToken.None);
+        if (scenario is "claimed-slot" or "default-service")
+        {
+            await Transfer();
+            Assert.Equal(claimed?.AbsoluteUri, run.CodeFilmRuntimeSlot);
+            var write = Assert.Single(runs.Invocations);
+            var args = new RenderArgs<DesignArtifactRun>(BsonSerializer.LookupSerializer<DesignArtifactRun>(), BsonSerializer.SerializerRegistry);
+            var match = ((FilterDefinition<DesignArtifactRun>)write.Arguments[0]).Render(args);
+            Assert.Equal("consumer", match["LeaseOwnerId"].AsString);
+            Assert.Equal(old, match["CodeFilmRuntimeSlot"].AsString);
+            Assert.Equal(parent.Id, match["ResumeFilmFromRunId"].AsString);
+            Assert.True(match["CancelRequestedAt"].IsBsonNull);
+            Assert.True(match["LeaseExpiresAt"].AsBsonDocument.Contains("$gt"));
+            var update = ((UpdateDefinition<DesignArtifactRun>)write.Arguments[1]).Render(args);
+            var slot = update["$set"]["CodeFilmRuntimeSlot"];
+            Assert.Equal(claimed?.AbsoluteUri, slot.IsBsonNull ? null : slot.AsString);
+        }
+        else
+        {
+            if (scenario == "lease-lost") await Assert.ThrowsAsync<DesignArtifactRunLeaseLostException>(Transfer);
+            else
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(Transfer);
+                Assert.Empty(runs.Invocations);
+            }
+            Assert.Equal(old, run.CodeFilmRuntimeSlot);
+        }
+        Assert.Equal(old, parent.CodeFilmRuntimeSlot);
+        Assert.Equal(new[] { HttpMethod.Put, HttpMethod.Get }.Take(requests), calls);
+        Assert.Empty(service.Submissions);
     }
 
     [Theory]
@@ -1240,6 +1381,7 @@ public sealed class OpenDesignServiceArtifactExecutorTests
         public int CancelCalls { get; private set; }
         public string? CancelAuthorization { get; private set; }
         public string? CapabilityAuthorization { get; private set; } = "not-called";
+        public Func<HttpRequestMessage, Task<HttpResponseMessage>>? Transfer { get; set; }
 
         public void OnSubmit(Func<JsonObject?, HttpResponseMessage> respond) => _submit = respond;
         public void OnEvents(Func<string?, HttpResponseMessage> respond) => _events = respond;
@@ -1251,6 +1393,7 @@ public sealed class OpenDesignServiceArtifactExecutorTests
         {
             var path = request.RequestUri!.AbsolutePath;
             var authorization = request.Headers.Authorization?.ToString();
+            if (Transfer != null && path == $"/v1/tasks/{RunId}/film-project") return await Transfer(request);
             if (request.Method == HttpMethod.Get && path == "/v1/capabilities")
             {
                 CapabilityAuthorization = authorization;

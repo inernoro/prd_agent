@@ -2,12 +2,12 @@ import { execFile, fork, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
-import { availableParallelism, freemem } from 'node:os';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { chromium, type Page } from 'playwright-core';
 import { resolveBrowserExecutablePath } from '../quality/browser-runner.js';
-import { frameConcurrency, sendFrameSequence, type FrameSource } from './film-frame-sequence.js';
+import { canContinueParallelFrames, prepareFrameSources, sendFrameSequence, type FrameSource } from './film-frame-sequence.js';
 import { createFrameTransport, ivfFrame } from './film-frame-transport.js';
 
 const exec = promisify(execFile);
@@ -262,20 +262,21 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
   try {
     const count = Math.ceil(job.durationSec * fps);
     const primary = await createFrameSource(page, job.html, count);
-    const sources: FrameSource[] = [primary];
-    const available = () => process.availableMemory?.() ?? freemem();
-    const lanes = primary.useVideo && count >= fps
-      ? frameConcurrency(availableParallelism(), available(), Buffer.byteLength(job.html)) : 1;
-    for (let i = 1; i < lanes; i++) {
+    // Host free memory can exceed this container's limit on older runtimes.
+    const available = () => process.availableMemory?.() ?? 0;
+    const openExtra = async () => {
       const extra = await context.newPage().catch(() => null);
-      if (!extra) break;
+      if (!extra) return null;
       const source = await createFrameSource(extra, job.html, count).catch(() => null);
       if (!source?.useVideo) {
         await extra.close().catch(() => {});
-        break;
+        return null;
       }
-      sources.push(source);
-    }
+      return source;
+    };
+    const sources = primary.useVideo && count >= fps
+      ? await prepareFrameSources(primary, availableParallelism(), available, Buffer.byteLength(job.html), openExtra)
+      : [primary];
     const ffmpeg = child = openEncoder(primary.useVideo);
     const encoderDone = once(ffmpeg, 'exit');
     ffmpeg.stdin.on('error', () => { /* encoderDone reports the cause */ });
@@ -287,7 +288,7 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
       frame = index;
       stage = 'capture_frame';
       process.send?.(index);
-    }, () => available() > 1536 * MiB);
+    }, () => canContinueParallelFrames(available()));
     stage = 'finish_encoder';
     process.send?.(stage);
     ffmpeg.stdin.end();

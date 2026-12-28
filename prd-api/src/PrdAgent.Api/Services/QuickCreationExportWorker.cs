@@ -49,7 +49,7 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
     }
 
-    private async Task ProcessNextAsync(CancellationToken stoppingToken)
+    internal async Task ProcessNextAsync(CancellationToken stoppingToken)
     {
         try
         {
@@ -300,6 +300,17 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
     {
         using var bundle = JsonDocument.Parse(bytes);
         var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(config, run.CodeFilmRuntimeSlot);
+        // 已校验的成片包自带画面、音轨和时间轴。原槽撤下后，只用当前项目的直连服务导出，
+        // 不改变作品绑定，也不在原槽繁忙或拒绝请求时换线路。
+        if (transport.Problem != null && run.Status == RunStatuses.Done && run.ArtifactType == DesignArtifactTypes.CodeFilm
+            && run.Runtime == DesignArtifactRuntimes.OpenDesign && run.QuickCreation is { BrowserFilm: true, Trial: false }
+            && Uri.TryCreate(run.CodeFilmRuntimeSlot, UriKind.Absolute, out var original))
+        {
+            var project = OpenDesignTransportResolver.Resolve(config);
+            if (project is { Transport: OpenDesignTransport.Service, Problem: null, BaseUrl: not null }
+                && Uri.Compare(project.BaseUrl, original, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) != 0)
+                transport = project;
+        }
         if (transport.BaseUrl == null || transport.ApiKey == null || transport.Problem != null)
             throw new InvalidOperationException("Cloud film export service is unavailable");
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(transport.BaseUrl, "/v1/film-exports"))

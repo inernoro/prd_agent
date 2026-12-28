@@ -304,6 +304,48 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
         await RestoreSavedProjectAsync(transport, parent, checkpoint, run.Id, ct);
     }
 
+    internal static bool NeedsFilmSlotTransfer(DesignArtifactRun run, IReadOnlyList<Uri> slots) =>
+        run.ArtifactType == DesignArtifactTypes.CodeFilm && run.Operation == DesignArtifactOperations.Generate
+        && run.Runtime == DesignArtifactRuntimes.OpenDesign && run.QuickCreation?.BrowserFilm == true
+        && run.ResumeFilmFromRunId != null && run.CodeFilmRuntimeSlot != null
+        && run.WorkspaceResultAssetKey == null && !slots.Any(slot => slot.AbsoluteUri == run.CodeFilmRuntimeSlot);
+
+    internal async Task RestoreRetiredFilmSlotAsync(DesignArtifactRun run, DesignArtifactRun? parent, Uri? claimedSlot,
+        CancellationToken ct)
+    {
+        const string unavailable = "未能在新的执行服务恢复原进度。请稍后再续做，或用原稿重新排队。";
+        var slots = OpenDesignTransportResolver.CodeFilmSlots(_configuration);
+        if (_filmCheckpoints == null || !NeedsFilmSlotTransfer(run, slots)
+            || (claimedSlot == null ? slots.Count != 0 : !slots.Contains(claimedSlot))
+            || parent == null || parent.Id != run.ResumeFilmFromRunId || parent.Id == run.Id
+            || parent.UserId != run.UserId || parent.Instruction != run.Instruction
+            || parent.ArtifactType != DesignArtifactTypes.CodeFilm || parent.Runtime != run.Runtime
+            || parent.QuickCreation?.BrowserFilm != true || parent.CodeFilmRuntimeSlot != run.CodeFilmRuntimeSlot
+            || QuickCreationFilmCheckpointStorage.Available(parent) is not { } checkpoint
+            || (checkpoint.CompletedScenes <= 0 && checkpoint.NarrationClips <= 0))
+            throw new InvalidOperationException(unavailable);
+
+        var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(_configuration, claimedSlot?.AbsoluteUri);
+        if (transport.Transport != OpenDesignTransport.Service || transport.Problem != null
+            || transport.BaseUrl == null || transport.ApiKey == null)
+            throw new InvalidOperationException(unavailable);
+
+        // 即使新服务已有相同幕数，也须解密并校验原任务的快照。导入可能保留本地进度，
+        // 因此按完整内容摘要复核，不能仅凭 204 或分镜计数改写执行槽。
+        await RestoreSavedProjectAsync(transport, parent, checkpoint, run.Id, ct);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(ProbeTimeout);
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            Endpoint(transport, $"v1/tasks/{Uri.EscapeDataString(parent.Id)}/film-project?snapshot=true"));
+        request.Headers.IfNoneMatch.Add(new EntityTagHeaderValue($"\"{checkpoint.ContentSha256}\""));
+        Authorize(request, transport);
+        using var response = await CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        _logger.LogInformation("新执行槽核对影片快照 run={RunId} parent={ParentRunId} status={Status}",
+            run.Id, parent.Id, (int)response.StatusCode);
+        if (response.StatusCode != HttpStatusCode.NotModified || QuickCreationFilmCheckpointStorage.Available(parent) == null)
+            throw new InvalidOperationException(unavailable);
+    }
+
     private async Task RestoreSavedProjectAsync(OpenDesignTransportResolution transport, DesignArtifactRun parent,
         QuickCreationFilmCheckpoint checkpoint, string requestingRunId, CancellationToken ct)
     {
