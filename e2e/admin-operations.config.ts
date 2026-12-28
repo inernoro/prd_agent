@@ -39,7 +39,7 @@ export default defineConfig({
   webServer: [
     {
       command:
-        "pnpm --dir ../cds/web preview --host 127.0.0.1 --strictPort --port 5273",
+        "pnpm --dir ../cds/web preview --config ../../e2e/fixtures/admin-operations-preview.mjs --host 127.0.0.1 --strictPort --port 5273",
       url: "http://127.0.0.1:5273",
       reuseExistingServer: true,
     },
