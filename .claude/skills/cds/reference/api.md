@@ -161,11 +161,19 @@ HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全
 
 本入口面向使用 Apollo 业务配置、Redis 迁移锁和 EF Core 的 CdsPreview 服务。普通服务类型也可能是受管 SQL Server。控制面核对官方镜像、运行容器、项目及分支。数据面板的通用 SQL 浏览、任意脚本导入与本入口分开。
 
+用户只需说明“帮我初始化当前分支的预览库”。先核实使用 SQL Server，复用原项目绑定。仅咨询、排查或查看方案时止于只读检查，不提交申请。
+
+- Agent 运行 `cdscli db preview-plan`，默认匹配当前 Git 分支。用户已指定其他目标时，从当前项目查得实际 ID 后按需传 `--branch`、`--profile`。没有默认项目时用已核实的 `--project`。无需专用接入包，不让用户在模板之间做选择。
+- 检查覆盖当前项目的生效配置，包括休眠分支。遇到共享就先报告实际影响，例如“旧分支仍在使用这套配置。为了避免它连到新库，已暂停初始化，两个分支都没改。” 若没有隔离授权且需要用户决定，只问“要给当前分支单独配一套，保留旧分支原样吗？” 说明实际资源成本。已有隔离授权时直接在授权范围内办理。不要申请数据库写权限来处理配置问题。
+- `draft` 只表示已整理资料。由 Agent 用 `args` 起草，按 `unresolved` 从项目配置、建库回执、启动校验、迁移代码和业务查询补齐。不要把缺项列表或权限代码抛给用户。核对 Redis 实际绑定、业务登录名、归属属性和最小只读表清单。缺少证据时不猜测，不照抄示例，不默认授予所有迁移表的权限。把无法自行查清且影响本次操作的业务选择一次问清。
+- 仅在准备提交时处理缺少的权限。`requestable=false` 时先核实是否已在原项目工作区使用正确凭据。有待批申请就跟踪原编号。确实缺少项目授权时，按[原项目接入流程](auth.md)说明需谁批准、对应哪个项目和本次用途，不要求粘贴密钥或授予管理员权限。申请初始化与申请项目访问是两件事。
+- 用户已要求初始化、范围明确并完成以下核对时，由 Agent 将核实过的参数对象写入本地私有临时文件，提交一次并跟踪。用户和系统所有者只需了解实际影响，例如“给当前分支的空库建立迁移和查询账号。迁移完成后，查询账号只读指定的两张表。这一步不会启动迁移。” 按实际库名、建库方式与表数表述，不承诺部署或迁移已完成。
+
 初始化和迁移部署仅支持主控本机。分支归属远端执行器时不能申请。审批后若迁移部署被调度至远端，CDS 会在交接前拒绝，请选择主控本机重新部署同一提交。不要向执行器手动转交连接配置。
 
 1. 项目方核对分支独占配置与目标库、备份、所有消费者和休眠分支的唤醒路径，确认 Apollo 中的业务主从、登录和数据库与申请一致。共享时先隔离。CDS 检查其他分支生效环境中的配置服务地址和显式数据库绑定，无法发现外部消费者或代读 Apollo 的业务路由。
 2. 项目方准备本机已有 `:sha-<完整提交>` 镜像的服务，使用镜像默认启动命令。两项 .NET 环境为 `CdsPreview`，`current_env=cds`，`CDS_PROJECT_ID`、`CDS_BRANCH`、`CDS_SQL_RESOURCE` 对应项目、分支 ID 和资源 ID。`DatabaseMigration__Server` 为资源 ID 去掉 `infra:` 后加 `,1433`，`DatabaseMigration__TargetDatabase` 为库名，`DatabaseMigration__Enabled` 和 `DatabaseMigration__SeedEnabled` 均为 `false`。`apollo__MetaServer` 或 `apollo:MetaServer` 指向该项目的配置服务。服务现有 `DB_PASSWORD` 须满足 SQL Server 口令策略且为 8 至 128 个可打印 ASCII 字符。Redis 使用项目内 6379 端口与逻辑库 0。
-3. 项目 Agent 用 `operator capabilities` 核对 `requestable`。仅通过 `operator request database.sqlserver-preview --args-file preview.json --wait 60` 提交一次。系统所有者复核提交、空库、业务登录、归属、服务与表清单后只批准本次。`existing` 要求现有独占空库，`create` 要求库不存在。登录已存在、有用户对象、其他会话或库级扩展属性时停止，禁止自动清库、重置登录或重复建库。
+3. 项目 Agent 确认 `database.sqlserver-preview` 的 `requestable=true`。已有草稿记录了该值，换凭据后用 `operator capabilities` 复核。仅通过 `operator request database.sqlserver-preview --args-file preview.json --wait 60` 提交一次。系统所有者复核提交、空库、业务登录、归属、服务与表清单后只批准本次。`existing` 要求现有独占空库，`create` 要求库不存在。登录已存在、有用户对象、其他会话或库级扩展属性时停止，禁止自动清库、重置登录或重复建库。
 
 ```json
 {

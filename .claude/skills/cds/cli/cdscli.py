@@ -58,9 +58,9 @@ import webbrowser
 import zipfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.40"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.41"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1945,8 +1945,9 @@ def _operator_status(rid: str, timeout: int | None, *, op: str | None = None, db
     _operator_finish(data, db=db, timed_out=deadline is not None and time.monotonic() >= deadline)
 
 
-def _operator_capabilities() -> list[dict[str, Any]]:
-    payload = _operator_http("GET", _OPERATOR_BASE + "/capabilities")
+def _operator_capabilities(payload: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    if payload is None:
+        payload = _operator_http("GET", _OPERATOR_BASE + "/capabilities")
     ops = payload.get("ops")
     if payload.get("ok") is not True or not isinstance(ops, list):
         _operator_problem("invalid_capabilities", "无法确认当前站点的操作目录，未提交。请核对站点版本和权限。", "check_access")
@@ -2023,6 +2024,155 @@ def cmd_operator(args: argparse.Namespace) -> None:
         print(f"[WAIT] 原请求编号 {data['id']}，正在查询执行结果。", file=sys.stderr, flush=True)
         _operator_status(data["id"], timeout, op=args.op_id, last_status=data["status"])
     _operator_finish(data)
+
+
+def _preview_block(message: str, code: str = "sqlserver_preview_config") -> NoReturn:
+    die(message, code=2, extra={"data": {"status": "blocked", "code": code, "message": message}})
+
+
+def _preview_read(path: str) -> dict[str, Any]:
+    # A failed inspection cannot have created an approval. Don't suggest receipt recovery or a replay.
+    try:
+        result = _call("GET", path, quiet=True, protected=True)
+    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        result = None
+    if isinstance(result, dict) and not result.get("__error__"):
+        return result
+    if isinstance(result, dict) and result.get("status") in (401, 403):
+        _preview_block("当前身份无法读取项目配置，请先核对原工作区的项目授权。未提交申请。", "check_access")
+    _preview_block("暂时无法完成只读检查，未提交申请。请核对站点后重查。", "check_unavailable")
+
+
+def _preview_profiles(project: str, branch: str):
+    """Only read the masked effective config. Never return a raw response to the caller."""
+    cfg = _preview_read(f"/api/branches/{branch}/effective-config")
+    if cfg.get("projectId") != project or cfg.get("branchId") != branch:
+        _preview_block("无法确认分支所属项目，已停止检查。", "project_mismatch")
+    if not isinstance(cfg.get("profiles"), list):
+        _preview_block(f"未读到分支 {branch} 的服务配置，无法判断是否共享。")
+    for profile in cfg["profiles"]:
+        if not isinstance(profile, dict) or profile.get("envError") or not isinstance(profile.get("envProvenance"), list):
+            _preview_block(f"分支 {branch} 的生效配置不完整，无法判断是否共享。")
+        env = {}
+        for item in profile["envProvenance"]:
+            if (not isinstance(item, dict) or not isinstance(item.get("key"), str)
+                    or not isinstance(item.get("value"), str) or item["key"] in env):
+                _preview_block(f"分支 {branch} 的环境变量无法核对。")
+            env[item["key"]] = item["value"]
+        yield profile, env
+
+
+def _preview_host(value: str) -> str | None:
+    try:
+        return urllib.parse.urlsplit(value).hostname
+    except ValueError:
+        return None
+
+
+def _preview_target(args: argparse.Namespace) -> tuple[str, str, list[str]]:
+    auth = _credential_summary(getattr(args, "instance", None), workspace=getattr(args, "workspace_binding", None))
+    project = args.project or auth["projectId"]
+    if auth["conflicts"] or (auth["projectId"] and project != auth["projectId"]):
+        _preview_block("当前绑定与目标项目不一致，已停止检查。", "project_mismatch")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}", project or ""):
+        _preview_block("未能定位项目，请先核对已有项目绑定。", "project_mismatch")
+    name = None
+    if not args.branch:
+        try:
+            name = subprocess.check_output(["git", "branch", "--show-current"], text=True,
+                                           stderr=subprocess.DEVNULL).strip()
+        except (subprocess.CalledProcessError, OSError):
+            pass
+        if not name:
+            _preview_block("未找到当前 Git 分支，请从项目分支列表确定预览分支。")
+    branches = _preview_read(f"/api/branches?project={project}").get("branches")
+    if (not isinstance(branches, list) or any(
+            not isinstance(b, dict) or b.get("projectId") != project or not isinstance(b.get("id"), str)
+            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}", b["id"]) for b in branches)):
+        _preview_block("项目分支列表不完整，无法判断是否共享。", "project_mismatch")
+    field, value = ("id", args.branch) if args.branch else ("branch", name)
+    targets = [b for b in branches if b.get(field) == value]
+    if len(targets) != 1:
+        _preview_block("没有唯一匹配的预览分支，请核对项目分支列表。")
+    branch = targets[0]["id"]
+    if sum(b["id"] == branch for b in branches) != 1:
+        _preview_block("项目分支记录重复，无法确认目标。")
+    return project, branch, [b["id"] for b in branches if b["id"] != branch]
+
+
+def _preview_check_peers(project: str, peers: list[str], aliases: set[str], sql: str, database: str) -> None:
+    # Include idle branches. This is an early warning; the server rechecks unmasked bindings at approval.
+    conflicts = []
+    for other in peers:
+        for _, peer in _preview_profiles(project, other):
+            if any(_preview_host(v) in aliases for v in peer.values()):
+                conflicts.append(other + "（共用配置服务）")
+                break
+            if (peer.get("CDS_SQL_RESOURCE") == sql
+                    and peer.get("DatabaseMigration__TargetDatabase", "").lower() == database.lower()):
+                conflicts.append(other + "（共用目标库）")
+                break
+    if conflicts:
+        _preview_block("初始化可能影响分支 " + "、".join(conflicts) + "。请先隔离，未提交申请。",
+                       "sqlserver_preview_shared")
+
+
+def cmd_db_preview_plan(args: argparse.Namespace) -> None:
+    """Collect unambiguous inputs for the existing approval flow. No provisioning or request."""
+    project, branch, peers = _preview_target(args)
+    profiles = [(profile, env) for profile, env in _preview_profiles(project, branch)
+                if env.get("CDS_SQL_RESOURCE") and env.get("DatabaseMigration__TargetDatabase")
+                and (not args.profile or profile.get("profileId") == args.profile)]
+    if len(profiles) != 1:
+        _preview_block("未找到绑定预览库的服务。" if not profiles else "多个服务绑定了预览库，请确定要初始化的服务。")
+    profile, env = profiles[0]
+    profile_id = profile.get("profileId")
+    sql, database = env["CDS_SQL_RESOURCE"], env["DatabaseMigration__TargetDatabase"]
+    if (not isinstance(profile_id, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}", profile_id)
+            or not re.fullmatch(r"infra:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", sql)
+            or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,127}", database)
+            or env.get("CDS_PROJECT_ID") != project or env.get("CDS_BRANCH") != branch
+            or env.get("DatabaseMigration__Server") != sql[6:] + ",1433"):
+        _preview_block("服务配置和目标项目、分支或数据库不一致。")
+    services = _preview_read(f"/api/infra?project={project}").get("services")
+    if not isinstance(services, list) or not all(isinstance(s, dict) for s in services):
+        _preview_block("未读到项目资源，无法识别配置服务。")
+    resources = [s for s in services if s.get("projectId") == project and s.get("scope") != "system"
+                 and isinstance(s.get("id"), str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", s["id"])]
+    meta = {_preview_host(v) for k, v in env.items() if k.lower() in ("apollo__metaserver", "apollo:metaserver")}
+    configs = [(s, {s["id"].lower(), str(s.get("containerName") or "").lower()}) for s in resources]
+    matched = [(s, aliases) for s, aliases in configs if meta & aliases]
+    if len(matched) != 1 or not meta <= matched[0][1] or matched[0][0]["id"] == sql[6:]:
+        _preview_block("无法把所有 Apollo 地址对应到同一个项目配置服务。")
+    config, aliases = matched[0]
+    _preview_check_peers(project, peers, aliases, sql, database)
+    if profile.get("prebuilt") is not True or profile.get("isExtra") or any(
+            env.get(k) != v for k, v in {"ASPNETCORE_ENVIRONMENT": "CdsPreview", "DOTNET_ENVIRONMENT": "CdsPreview",
+                                         "current_env": "cds", "DatabaseMigration__Enabled": "false",
+                                         "DatabaseMigration__SeedEnabled": "false"}.items()):
+        _preview_block("请核对预构建服务的预览环境，迁移和样本开关需要保持关闭。")
+    if config.get("status") != "running" or not any(
+            s["id"] == sql[6:] and s.get("status") == "running" and s.get("containerPort") == 1433 for s in resources):
+        _preview_block("未找到运行中的目标 SQL Server 或配置服务。")
+    draft = {"projectId": project, "branchId": branch, "profileId": profile_id, "database": database,
+             "resourceId": sql, "configResourceId": "infra:" + config["id"]}
+    redis = [s for s in resources if s["id"] not in (config["id"], sql[6:]) and s.get("containerPort") == 6379
+             and "redis" in str(s.get("dockerImage")).lower()]
+    if len(redis) == 1 and redis[0].get("status") == "running":
+        draft["redisResourceId"] = "infra:" + redis[0]["id"]
+    op = "database.sqlserver-preview"
+    capabilities = _operator_capabilities(_preview_read(_OPERATOR_BASE + "/capabilities"))
+    capability = next((o for o in capabilities if o["id"] == op), None)
+    if not capability:
+        _preview_block("当前 CDS 尚未提供预览库初始化，请核对站点版本。", "unsupported")
+    expected = set(draft) | {"redisResourceId", "mode", "login", "ownerProperty", "readTables"}
+    if set(capability["requiredArgs"]) != expected or not capability["requiresProjectKey"]:
+        _preview_block("当前站点与预览库申请格式不一致，未提交申请。", "unsupported")
+    missing = [k for k in capability["requiredArgs"] if k not in draft]
+    if _HUMAN:
+        ok(note=f"已定位分支 {branch} 的目标库 {database}，未提交申请。仍需核实库内状态和外部使用方。")
+    ok({"status": "draft", "opId": op, "args": draft, "unresolved": missing, "requestable": capability["requestable"]},
+       note="只读草稿，未申请或修改数据库。请从项目配置和迁移代码补齐缺项，另核对空库与外部使用方。")
 
 
 def cmd_db(args: argparse.Namespace) -> None:
@@ -15225,6 +15375,11 @@ def _build_parser() -> argparse.ArgumentParser:
     pd.set_defaults(func=cmd_project_delete)
 
     db = sub.add_parser("db", help="项目数据库：查询或提交具体 SQL 审批").add_subparsers(dest="db_action", required=True)
+    plan = db.add_parser("preview-plan", help="只读核对 SQL Server 预览库，自动整理申请草稿")
+    plan.add_argument("--project", help="默认使用已绑定的项目")
+    plan.add_argument("--branch", help="CDS 分支 ID，默认匹配当前 Git 分支")
+    plan.add_argument("--profile", help="多个服务绑定预览库时指定目标服务 ID")
+    plan.set_defaults(func=cmd_db_preview_plan)
     for action in ("resources", "tables", "query", "execute"):
         command = db.add_parser(action)
         command.add_argument("branch", help="CDS canonical branch id")
@@ -16014,7 +16169,7 @@ def _refresh_installed_skills(args: argparse.Namespace) -> None:
     if (refreshed not in (None, "1") or os.environ.get("CDSCLI_NO_AUTO_UPDATE")
             or args.instance or args.cmd in {"instance", "version", "update", "connect", "init",
                                              "auth", "setup-check", "scan"}
-            or args.func is cmd_design_preview):
+            or args.func in (cmd_design_preview, cmd_db_preview_plan)):
         return
     root = Path(_workspace_root()).resolve()
     helper = Path(__file__).resolve().with_name("skill_update.py")

@@ -145,6 +145,108 @@ def test_sqlserver_database_approval_and_owner_recovery(site):
         ("GET", BASE + "/mine?limit=2", {}), ("GET", BASE + "/requests/req-1", {})]
 
 
+def preview_site(site, *, peer=None, available=True, second_redis=False):
+    def config(branch, env):
+        return {"branchId": branch, "projectId": "p", "profiles": [{
+            "profileId": "api", "prebuilt": True, "isExtra": False,
+            "dockerImage": "test/api:sha-" + "a" * 40,
+            "envProvenance": [{"key": k, "value": v} for k, v in env.items()],
+        }]}
+
+    def service(name, port):
+        return {"id": name, "projectId": "p", "scope": "project", "status": "running",
+                "containerName": "container-" + name, "containerPort": port, "dockerImage": name + ":7",
+                "env": {"DB_PASSWORD": PRIVATE}}
+
+    env = {"CDS_SQL_RESOURCE": "infra:sql", "DatabaseMigration__TargetDatabase": "trial",
+           "DatabaseMigration__Enabled": "false", "DatabaseMigration__SeedEnabled": "false",
+           "apollo__MetaServer": f"http://container-config:8080/?hidden={PRIVATE}",
+           "CDS_PROJECT_ID": "p", "CDS_BRANCH": "b", "DatabaseMigration__Server": "sql,1433",
+           "ASPNETCORE_ENVIRONMENT": "CdsPreview", "DOTNET_ENVIRONMENT": "CdsPreview", "current_env": "cds"}
+    redis = service("redis", 6379)
+    services = [service("sql", 1433), service("config", 8080), redis]
+    if second_redis:
+        services.append({**redis, "id": "redis2", "containerName": "another"})
+    branches = [{"projectId": "p", "id": "b", "branch": "feature/test"},
+                {"projectId": "p", "id": "old", "status": "idle"}]
+    fields = ["projectId", "branchId", "profileId", "resourceId", "configResourceId", "redisResourceId",
+              "database", "mode", "login", "ownerProperty", "readTables"]
+    site.replies.extend([(200, {"branches": branches}), (200, config("b", env)),
+                         (200, {"services": services}), (200, config("old", peer or {})),
+                         (200, {"ok": True, "ops": [{**DB, "id": "database.sqlserver-preview",
+                                                     "requiredArgs": fields, "requestable": available}]})])
+
+
+def test_preview_plan_discovers_from_current_branch_without_files_or_approval(site, monkeypatch):
+    monkeypatch.setattr(cdscli.subprocess, "check_output", lambda *a, **kw: "feature/test\n")
+    preview_site(site)
+    result = site.run(0, "db", "preview-plan")
+    assert result["status"] == "draft" and result["requestable"] is True
+    assert result["args"] == {"projectId": "p", "branchId": "b", "profileId": "api", "database": "trial",
+                              "resourceId": "infra:sql", "configResourceId": "infra:config", "redisResourceId": "infra:redis"}
+    assert set(result["unresolved"]) == {"mode", "login", "ownerProperty", "readTables"}
+    assert [path for _, path, _ in site.calls] == [
+        "/api/branches?project=p", "/api/branches/b/effective-config", "/api/infra?project=p",
+        "/api/branches/old/effective-config", BASE + "/capabilities"]
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+@pytest.mark.parametrize("peer", [{"APOLLO:MetaServer": "http://config:8080"},
+                                  {"CDS_SQL_RESOURCE": "infra:sql", "DatabaseMigration__TargetDatabase": "TRIAL"}])
+def test_preview_plan_reports_idle_peer_without_requesting_more_access(site, peer):
+    preview_site(site, peer=peer, available=False)
+    result = site.run(2, "db", "preview-plan", "--branch", "b")
+    assert result["code"] == "sqlserver_preview_shared" and "old" in result["message"]
+    assert all(method == "GET" and not path.startswith(BASE) for method, path, _ in site.calls)
+
+
+def test_preview_plan_human_shows_impact_without_a_permission_prompt_or_form(site):
+    preview_site(site, available=False)
+    summary = site.run(0, "--human", "db", "preview-plan", "--branch", "b")
+    assert "trial" in summary and "未提交申请" in summary
+    assert not any(key in summary for key in ("requestable", "readTables", "configResourceId", "授权", "同意"))
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+def test_preview_plan_does_not_guess_redis_or_request_access(site):
+    preview_site(site, available=False, second_redis=True)
+    result = site.run(0, "db", "preview-plan", "--branch", "b")
+    assert result["requestable"] is False and "redisResourceId" in result["unresolved"]
+    assert "redisResourceId" not in result["args"]
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+def test_preview_plan_rejects_mismatched_scope_and_incomplete_inspection(site):
+    preview_site(site)
+    assert site.run(2, "db", "preview-plan", "--project", "other", "--branch", "b")["code"] == "project_mismatch"
+    assert not site.calls
+    site.replies[3][1]["projectId"] = "other"
+    assert site.run(2, "db", "preview-plan", "--branch", "b")["code"] == "project_mismatch"
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+@pytest.mark.parametrize("status,code", [(403, "check_access"), (503, "check_unavailable")])
+def test_preview_plan_read_failure_is_not_a_pending_request(site, status, code):
+    preview_site(site)
+    site.replies[3] = status, {"message": PRIVATE}
+    result = site.run(2, "db", "preview-plan", "--branch", "b")
+    assert result["code"] == code and "未提交申请" in result["message"]
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
+def test_preview_plan_never_picks_the_first_profile_or_a_conflicting_apollo_alias(site):
+    preview_site(site)
+    profiles = site.replies[1][1]["profiles"]
+    profiles.append({**profiles[0], "profileId": "worker"})
+    assert "多个服务" in site.run(2, "db", "preview-plan", "--branch", "b")["message"]
+    assert len(site.calls) == 2
+    site.replies.clear()
+    preview_site(site)
+    site.replies[1][1]["profiles"][0]["envProvenance"].append({"key": "apollo:MetaServer", "value": "http://other"})
+    assert "Apollo" in site.run(2, "db", "preview-plan", "--branch", "b", "--profile", "api")["message"]
+    assert all(method == "GET" for method, *_ in site.calls)
+
+
 def test_sqlserver_preview_requires_preparation_proof(site):
     op = "database.sqlserver-preview"
     proof = {"kind": "sqlserver_preview", "prepared": True}
