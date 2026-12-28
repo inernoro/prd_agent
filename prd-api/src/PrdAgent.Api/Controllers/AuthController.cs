@@ -307,7 +307,7 @@ public class AuthController : ControllerBase
             await EmergencyPasswordLogin.ReleaseAsync(_db.Users, user, requestId);
             throw;
         }
-        if (remaining.HasValue)
+        if (remaining.HasValue && PrdAgent.Infrastructure.Security.DeploymentAuthority.IsAuthoritativeDeployment(_cfg))
             await EmergencyPasswordLogin.NotifyAsync(HttpContext.RequestServices.GetRequiredService<AdminNotificationEventService>(),
                 _logger, user.UserId, requestId, remaining.Value);
         if (emergency == null && ct == "admin" && user.UserType == UserType.Human && !user.MustResetPassword
