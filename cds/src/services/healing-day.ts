@@ -16,7 +16,7 @@ type Outcome = { lastSuccessAt?: number; verifiedAt?: number; failedAt?: number;
 export interface DaySnapshot {
   coverage: HealingCoverage;
   observations: Observation[];
-  outcomes: Map<string, Outcome>;
+  outcomes: ReadonlyMap<string, Outcome>;
 }
 const timestamp = (value?: string) => value ? Date.parse(value) : NaN;
 const INCIDENT_LIMIT = 1000;
@@ -185,7 +185,7 @@ export function healingDayReader(state: Pick<StateService, 'getState'>, tasks: P
       if (observe) retained.push({ id, signal });
     }
     baseline = retained;
-    ledgerResults = new Map(outcomes); // The HTTP archive has its own time window.
+    ledgerResults = outcomes;
     const observations = retained.slice();
     if (cutoff < attachedAt) {
       if (fullAtStartup) coverage.deploymentLimit = deploymentLimit;
@@ -198,7 +198,6 @@ export function healingDayReader(state: Pick<StateService, 'getState'>, tasks: P
           for (const item of archived.observations) {
             if (item.signal.evidence.at < cutoff) continue;
             observations.push(item);
-            if (item.successAt) outcomes.set(item.id, { lastSuccessAt: item.successAt });
           }
         }
       }
@@ -255,24 +254,58 @@ function correctedDeployments(rows: RecentIssue[], observations: Observation[]) 
   return corrected;
 }
 
+function sameRequest(row: RecentIssue, signal: HealingSignal) {
+  return row.source === 'http' && row.code === signal.code && row.operation === signal.operation
+    && (!signal.projectId || signal.projectId === row.projectId) && (!signal.branchId || signal.branchId === row.branchId);
+}
+
+// A dynamic route's archived correlation ID is not the resource ID used by the
+// collector. Find the unique live owner of a chain before folding its failures
+// and successes. The log is newest first, so the matching failure may come last.
+function matchReferences(rows: RecentIssue[], observations: Observation[]) {
+  const known = new Map<string, RecentIssue | null>();
+  const chains = new Map<string, RecentIssue | null>();
+  if (!observations.length || !rows.length) return { known, chains };
+  const associate = (index: typeof known, key: string, row: RecentIssue | null) => {
+    const previous = index.get(key);
+    index.set(key, previous === undefined || previous === row ? row : null);
+  };
+  for (const row of rows) for (const ref of row.references ?? []) associate(known, ref, row);
+  for (const { id, signal } of observations) {
+    const { requestId, at } = signal.evidence;
+    if (signal.source !== 'http' || !requestId) continue;
+    const row = known.get(requestId + '/' + at);
+    if (row !== undefined) associate(chains, id, row && sameRequest(row, signal) ? row : null);
+  }
+  return { known, chains };
+}
+
 export function projectDay(rows: RecentIssue[], snapshot: DaySnapshot | undefined, now: number) {
   const cutoff = dayCutoff(now);
   const active = new Map(rows.map(row => [row.id, row]));
-  const corrected = correctedDeployments(rows, snapshot?.observations ?? []);
+  const observations = snapshot?.observations ?? [];
+  const corrected = correctedDeployments(rows, observations);
+  const { known, chains } = matchReferences(rows, observations);
   const aliases = new Map<string, string>();
   for (const [id, item] of corrected) if (!active.has(item.id)) aliases.set(item.id, id);
-  const known = new Set(rows.flatMap(row => row.references ?? []));
+  for (const [id, row] of chains) if (row && !active.has(id)) aliases.set(id, row.id);
+  const successes = new Map<string, number>();
   const past = new Map<string, HealingEvidence[]>();
   const uncertain = new Set<string>();
   const requests = rows.filter(row => row.source === 'http');
   const incomplete = (row: RecentIssue) => row.count > (row.references?.length ?? 0);
   const evicted = requests.filter(incomplete);
   const newest = new Map<string, number>();
-  for (const item of snapshot?.observations ?? []) {
+  for (const item of observations) {
     const { signal } = item;
     const id = aliases.get(item.id) ?? item.id;
     const { at, requestId, runId } = signal.evidence;
     if (at < cutoff || at > now) continue;
+    // Even if the failure was already persisted, the process may have stopped
+    // between logging the successful response and flushing it to the issue.
+    if (item.successAt && item.successAt > at && item.successAt <= now && chains.get(item.id) !== null) {
+      successes.set(id, Math.max(successes.get(id) ?? 0, item.successAt));
+    }
     // Run ids survive a restart and classifier upgrades. Match a request id
     // together with its timestamp, since the id alone is only eight hex digits.
     const ref = runId || (requestId && requestId + '/' + at);
@@ -284,14 +317,12 @@ export function projectDay(rows: RecentIssue[], snapshot: DaySnapshot | undefine
     // HTTP logs can lack the target needed to reconstruct the full fingerprint.
     const overlaps = (r: RecentIssue) => at >= r.firstSeenAt && at <= r.lastSeenAt;
     const ambiguous = row?.count && overlaps(row) && (!ref || incomplete(row)) ? row
-      : signal.source === 'http' && (requestId ? evicted : requests).find(r => overlaps(r)
-        && r.code === signal.code && r.operation === signal.operation
-        && (!signal.projectId || signal.projectId === r.projectId) && (!signal.branchId || signal.branchId === r.branchId));
+      : signal.source === 'http' && (requestId ? evicted : requests).find(r => overlaps(r) && sameRequest(r, signal));
     if (ambiguous) {
       uncertain.add(ambiguous.id);
       continue;
     }
-    if (ref) known.add(ref);
+    if (ref) known.set(ref, null);
     if (row && at > row.lastSeenAt) newest.set(id, Math.max(at, newest.get(id) ?? 0));
     if (!row) {
       const { projectId, branchId, source, code, operation, priority } = signal;
@@ -330,11 +361,12 @@ export function projectDay(rows: RecentIssue[], snapshot: DaySnapshot | undefine
     if (correction) row.code = correction.signal.code;
     const outcome = snapshot?.outcomes.get(row.source === 'deployment' && row.projectId && row.branchId
       ? branchKey(row.projectId, row.branchId) : row.id);
-    if (outcome?.lastSuccessAt && outcome.lastSuccessAt >= cutoff && outcome.lastSuccessAt > row.lastSeenAt
-      && outcome.lastSuccessAt > (row.lastSuccessAt ?? 0)) row.lastSuccessAt = outcome.lastSuccessAt;
+    const successAt = successes.get(row.id) ?? outcome?.lastSuccessAt;
+    if (successAt && successAt >= cutoff && successAt > row.lastSeenAt
+      && successAt > (row.lastSuccessAt ?? 0)) row.lastSuccessAt = successAt;
     if (outcome?.verifiedAt && outcome.verifiedAt >= cutoff && outcome.verifiedAt > row.lastSeenAt && outcome.runId
       && outcome.runId === lastRun) row.verifiedAt = outcome.verifiedAt;
-    if (latest || outcome || correction) extras.set(row.id, added.slice(-100));
+    if (latest || outcome || successAt || correction) extras.set(row.id, added.slice(-100));
     issues.push(row);
   }
   issues.sort(byTime);

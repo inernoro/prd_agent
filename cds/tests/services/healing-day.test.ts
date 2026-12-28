@@ -207,6 +207,50 @@ describe('24 小时只读归集', () => {
     expect(JSON.stringify(data)).not.toMatch(/private|secret|verifiedAt/);
   });
 
+  it.each([0, 1])('按请求编号与时间接回日志中的后续成功，补齐同一链漏采的 %i 次失败，不改实时问题', async missing => {
+    const service = open();
+    const first = incident('abbacafe', 'failed', now - hour);
+    const capture = (target: string, at: number) => service.capture({ source: 'http', projectId: 'one', branchId: 'a',
+      operation: 'GET ' + first.details!.route, code: 'backup_storage_unwritable', target, priority: 1,
+      evidence: { at, requestId: 'abbacafe', status: 500 } })!;
+    const id = capture('mysql', now - hour);
+    const other = capture('redis', now - hour + 1);
+    await service.flush();
+    const stored = await service.detail(id);
+    const records = [incident('aaaaaaaa', 'recovered', now - 500), first];
+    if (missing) records.splice(1, 0, incident('bbbbbbbb', 'repeated', now - 10_000));
+    service.start(healingDayReader(state([]), tasks, { findRecent: async () => records }, now));
+    const { issues } = await service.live();
+    expect(issues).toHaveLength(2);
+    expect(issues.find(r => r.id === id)).toMatchObject({ count: 1 + missing, lastSuccessAt: now - 500 });
+    expect(issues.find(r => r.id === id)?.pastCount ?? 0).toBe(missing);
+    expect(issues.find(r => r.id === other)?.lastSuccessAt).toBeUndefined();
+    const day = liveWindow(issues, now, 1440, 0);
+    expect(day.total).toBe(2 + missing);
+    expect(dayReport(issues, day).followed.map(row => row.id)).toEqual([id]);
+    expect(dayReport(issues, day).verified).toHaveLength(0);
+    expect(await service.detail(id, true)).toMatchObject({ count: 1 + missing, lastSuccessAt: now - 500 });
+    expect(await service.detail(id)).toEqual(stored);
+    expect((await service.list({})).totals.events).toBe(2);
+  });
+
+  it('请求证据有冲突时不把后续成功交给任意一个资源', async () => {
+    const service = open();
+    const first = incident('abcdef01', 'failed', now - hour);
+    for (const target of ['mysql', 'redis']) {
+      service.capture({ source: 'http', projectId: 'one', operation: 'GET ' + first.details!.route,
+        code: 'backup_storage_unwritable', target, priority: 1,
+        evidence: { at: now - hour, status: 500, requestId: 'abcdef01' } });
+    }
+    await service.flush();
+    service.start(healingDayReader(state([]), tasks, {
+      findRecent: async () => [first, incident('cccccccc', 'recovered', now - 500)],
+    }, now));
+    const { issues } = await service.live();
+    expect(issues).toHaveLength(2);
+    expect(issues.every(row => row.count === 1 && !row.lastSuccessAt)).toBe(true);
+  });
+
   it('实时证据滚动淘汰后，范围未记录的旧接口日志不能把同一分钟重复计入', async () => {
     const service = open();
     const at = now - hour;
