@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
 import { describe, expect, it, vi } from 'vitest';
-import { MongoSplitStateBackingStore, type GlobalUpdate, type ISplitMongoCollection, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
+import { MongoSplitStateBackingStore, type GlobalUpdate, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
 import type { BranchEntry, CdsState, DeploymentRun, DeploymentVersion, GithubWebhookDelivery, Project, ProjectActivityLog, SelfUpdateRecord, PersistedDeploymentIntent } from '../../src/types.js';
 import { getExperienceSamples } from '../../src/services/experience-diagnostics.js';
 import { MAX_DEPLOYMENT_RUNS_PER_PROJECT, StateService } from '../../src/services/state.js';
@@ -22,96 +22,12 @@ import { captureDeploymentInput } from '../../src/services/deployment-input.js';
 import { readDeploymentIntent } from '../../src/services/deployment-intent.js';
 import { BSON } from 'mongodb';
 
-function emptyState(): CdsState {
-  return {
-    routingRules: [],
-    buildProfiles: [],
-    branches: {},
-    nextPortIndex: 0,
-    logs: {},
-    defaultBranch: null,
-    customEnv: {},
-    infraServices: [],
-    previewMode: 'multi',
-    projects: [],
-  };
-}
+import { emptyState, FakeSplitCollection, FakeSplitHandle } from '../helpers/split-mongo.js';
 
-class FakeSplitCollection<TDoc extends { _id: string }> implements ISplitMongoCollection<TDoc> {
-  docs = new Map<string, TDoc>();
-  bulkWrites: unknown[][] = [];
-  replaceWrites: TDoc[] = [];
-  findCalls = 0;
-  bulkWriteGate: Promise<void> | null = null;
-  failNextBulkWrite: Error | null = null;
-
-  async findOne(filter: { _id: string }, _options?: Parameters<ISplitMongoCollection<TDoc>['findOne']>[1]): Promise<TDoc | null> {
-    return this.docs.get(filter._id) || null;
-  }
-
-  find(): { toArray(): Promise<TDoc[]> } {
-    this.findCalls++;
-    return { toArray: async () => [...this.docs.values()] };
-  }
-
-  async replaceOne(filter: { _id: string }, doc: TDoc, _options?: Parameters<ISplitMongoCollection<TDoc>['replaceOne']>[2]): Promise<void> {
-    this.docs.set(filter._id, doc);
-    this.replaceWrites.push(doc);
-  }
-
-  async deleteOne(filter: { _id: string }): Promise<void> {
-    this.docs.delete(filter._id);
-  }
-
-  async bulkWrite(operations: Array<unknown>, _options?: { ignoreUndefined: boolean }): Promise<void> {
-    if (this.bulkWriteGate) {
-      const gate = this.bulkWriteGate;
-      this.bulkWriteGate = null;
-      await gate;
-    }
-    if (this.failNextBulkWrite) {
-      const err = this.failNextBulkWrite;
-      this.failNextBulkWrite = null;
-      throw err;
-    }
-    this.bulkWrites.push(operations);
-    for (const op of operations as Array<any>) {
-      if (op.replaceOne) {
-        this.docs.set(op.replaceOne.filter._id, op.replaceOne.replacement);
-      } else if (op.deleteOne) {
-        this.docs.delete(op.deleteOne.filter._id);
-      }
-    }
-  }
-
-  async countDocuments(): Promise<number> {
-    return this.docs.size;
-  }
-}
-
-class FakeSplitHandle implements ISplitMongoHandle {
-  global = new FakeSplitCollection<{ _id: string; state: Omit<CdsState, 'projects' | 'branches'>; updatedAt: string }>();
-  projects = new FakeSplitCollection<{ _id: string; doc: Project; updatedAt: string }>();
-  branches = new FakeSplitCollection<{ _id: string; projectId: string; doc: BranchEntry; updatedAt: string }>();
-  deploymentRuns = new FakeSplitCollection<{ _id: string; projectId: string; branchId: string; doc: DeploymentRun; executionIntent?: PersistedDeploymentIntent; updatedAt: string }>();
-  deploymentVersions = new FakeSplitCollection<{ _id: string; projectId: string; doc: DeploymentVersion; updatedAt: string }>();
-  selfUpdateHistory = new FakeSplitCollection<{ _id: string; ts: string; doc: SelfUpdateRecord; updatedAt: string }>();
-  webhookDeliveries = new FakeSplitCollection<{ _id: string; receivedAt: string; doc: GithubWebhookDelivery; updatedAt: string }>();
-  activityLogs = new FakeSplitCollection<{ _id: string; projectId: string; at: string; doc: ProjectActivityLog; updatedAt: string }>();
-  acceptanceTasks = new FakeSplitCollection<{ _id: string; projectId: string; doc: StoredAcceptanceTask; updatedAt: string }>();
-
-  async connect(): Promise<void> {}
-  globalCollection() { return this.global; }
-  projectsCollection() { return this.projects; }
-  branchesCollection() { return this.branches; }
-  deploymentRunsCollection() { return this.deploymentRuns; }
-  deploymentVersionsCollection() { return this.deploymentVersions; }
-  selfUpdateHistoryCollection() { return this.selfUpdateHistory; }
-  webhookDeliveriesCollection() { return this.webhookDeliveries; }
-  activityLogsCollection() { return this.activityLogs; }
-  acceptanceTasksCollection() { return this.acceptanceTasks; }
-  async close(): Promise<void> {}
-  async ping(): Promise<boolean> { return true; }
+async function coldState(handle: FakeSplitHandle) {
+  const reopened = new MongoSplitStateBackingStore(handle);
+  await reopened.init();
+  return reopened.load()!;
 }
 
 function makeRun(id: string, branchId: string, updatedAt = '2026-07-21T00:00:01.000Z'): DeploymentRun {
@@ -1936,10 +1852,11 @@ describe('MongoSplitStateBackingStore', () => {
 
     const global = handle.global.docs.get('global')!.state;
     expect(Buffer.byteLength(JSON.stringify(global), 'utf8')).toBeLessThanOrEqual(12 * 1024 * 1024);
-    expect((global.scheduledJobRuns || []).length).toBeLessThan(4000);
+    expect(global.scheduledJobRuns).toBeUndefined();
     // 留下来的必须是最新的那些（越新越该留）
-    const kept = global.scheduledJobRuns || [];
+    const kept = (await coldState(handle)).scheduledJobRuns || [];
     expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(4000);
     expect(kept[0].id).toBe('run-3999');
   });
 
@@ -1980,7 +1897,7 @@ describe('MongoSplitStateBackingStore', () => {
 
     const global = handle.global.docs.get('global')!.state;
     expect(Buffer.byteLength(JSON.stringify(global), 'utf8')).toBeLessThanOrEqual(12 * 1024 * 1024);
-    const kept = global.scheduledJobRuns || [];
+    const kept = (await coldState(handle)).scheduledJobRuns || [];
     expect(kept.filter((r: { jobId: string }) => r.jobId === 'job_rare').length,
       '低频活任务的历史在落库时被全局排序抹掉了').toBe(3);
   });
@@ -2218,10 +2135,11 @@ describe('MongoSplitStateBackingStore', () => {
     const persisted = handle.global.docs.get('global')!.state;
     expect(Buffer.byteLength(JSON.stringify(persisted))).toBeLessThanOrEqual(12 * 1024 * 1024);
     for (const runId of ['rel-0', 'rel-1', 'rel-2', 'rel-3']) expect(persisted.releaseRuns?.[runId]).toBeDefined();
-    expect(persisted.releaseBatches?.batch.requests['start-request']).toEqual({ action: 'start' });
+    expect(persisted.releaseBatches).toBeUndefined();
     const reopened = new MongoSplitStateBackingStore(handle);
     await reopened.init();
     expect(reopened.load()?.releaseBatches?.batch.status).toBe('interrupted');
+    expect(reopened.load()?.releaseBatches?.batch.requests['start-request']).toEqual({ action: 'start' });
   });
 
   it.each(['global', 'full'] as const)('keeps release receipts through the zero-log tier and restarts (%s)', async (mode) => {
@@ -2538,11 +2456,11 @@ describe('MongoSplitStateBackingStore', () => {
     }
     expect(write).toHaveBeenCalledTimes(3);
     expect(handle.projects.bulkWrites).toHaveLength(0);
-    expect(handle.projects.docs.get('p')!.doc).toEqual(project);
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(project);
     // A real project change still has to go through the ordinary write path.
     state.updateProject('p', { name: 'changed' }); await state.flush();
     expect(handle.projects.bulkWrites).toHaveLength(1);
-    expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(state.getProject('p'));
     await store.close();
   });
 
@@ -2562,7 +2480,7 @@ describe('MongoSplitStateBackingStore', () => {
     keys[1].lastUsedAt = '2020-01-01T00:00:00.000Z';
     state.save(); await state.flush();
     expect(handle.projects.bulkWrites).toHaveLength(1);
-    expect(handle.projects.docs.get('p')!.doc).toEqual(project);
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(project);
     await store.close();
   });
 
@@ -2578,7 +2496,7 @@ describe('MongoSplitStateBackingStore', () => {
     state.save(); const next = state.flush();
     resume(); await Promise.all([first, next]);
     expect(handle.projects.bulkWrites).toHaveLength(1);
-    expect(handle.projects.docs.get('p')!.doc).toEqual(project);
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(project);
     await store.close();
   });
 
@@ -2591,7 +2509,7 @@ describe('MongoSplitStateBackingStore', () => {
     // An explicit settings edit is a full project operation.
     state.updateProject('p', { name: 'new settings' }); await state.flush();
     expect(handle.projects.bulkWrites).toHaveLength(1);
-    expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(state.getProject('p'));
     await store.close();
   });
 
@@ -2614,7 +2532,7 @@ describe('MongoSplitStateBackingStore', () => {
     // A restore to the bytes from before the stamp must not hit the stale diff cache.
     Object.assign(project, base);
     state.save([{ kind: 'projects', id: 'p' }]); await state.flush();
-    expect(handle.projects.docs.get('p')!.doc).toEqual(base);
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(base);
     expect(handle.projects.bulkWrites).toHaveLength(1);
     await store.close();
   });
@@ -2633,7 +2551,7 @@ describe('MongoSplitStateBackingStore', () => {
       if (mode === 'revoke') state.revokeAgentKey('p', 'key');
       await state.flush();
       expect(write).not.toHaveBeenCalled();
-      expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+      expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(state.getProject('p'));
       if (mode === 'renew') expect(Date.parse(project.agentKeys![0].expiresAt!)).toBeGreaterThan(Date.now() + 86400000);
       if (mode === 'revoke') expect(handle.projects.docs.get('p')!.doc.agentKeys![0].revokedAt).toBeTruthy();
       await store.close();
@@ -2649,7 +2567,7 @@ describe('MongoSplitStateBackingStore', () => {
     state.touchAgentKeyLastUsed('p', 'key'); const third = state.flush();
     release(); await Promise.all([first, second, third]);
     expect(write).not.toHaveBeenCalled();
-    expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(state.getProject('p'));
     expect(handle.projects.docs.get('p')!.doc.name).toBe('latest');
     await store.close();
   });
@@ -2675,7 +2593,7 @@ describe('MongoSplitStateBackingStore', () => {
     state.touchAgentKeyLastUsed('p', 'key');
     await expect(state.flush()).rejects.toThrow('stamp IO');
     await state.flush();
-    expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+    expect((await coldState(handle)).projects!.find(p => p.id === 'p')).toEqual(state.getProject('p'));
     await store.close();
   });
 
