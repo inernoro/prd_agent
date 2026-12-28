@@ -418,20 +418,40 @@ public sealed partial class TencentCosStorage : IAssetStorage, IDisposable
     {
         ThrowIfDisposed();
         var k = NormalizeKey(key);
-        if (!k.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) return null;
+        var ext = Path.GetExtension(k).ToLowerInvariant();
+        var safeFileName = string.IsNullOrWhiteSpace(ext) || ext.Length > 12 ? "object.bin" : $"object{ext}";
+        var mime = ext switch
+        {
+            ".mp4" => "video/mp4",
+            ".pdf" => "application/pdf",
+            ".zip" => "application/zip",
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".webp" => "image/webp",
+            ".txt" => "text/plain; charset=utf-8",
+            ".md" => "text/markdown; charset=utf-8",
+            ".json" => "application/json",
+            _ => "application/octet-stream",
+        };
         var dir = Directory.CreateTempSubdirectory("map-export-");
         try
         {
-            var request = new GetObjectRequest(_bucket, k, dir.FullName, "export.mp4");
+            var request = new GetObjectRequest(_bucket, k, dir.FullName, safeFileName);
             await Task.Run(() => _cos.GetObject(request), ct);
             ct.ThrowIfCancellationRequested();
-            var stream = new FileStream(Path.Combine(dir.FullName, "export.mp4"), FileMode.Open, FileAccess.Read,
+            var fullPath = Path.Combine(dir.FullName, safeFileName);
+            if (!File.Exists(fullPath)) return null;
+            var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read,
                 FileShare.Read | FileShare.Delete, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.DeleteOnClose);
-            return new AssetReadHandle(stream, "video/mp4", stream.Length);
+            return new AssetReadHandle(stream, mime, stream.Length);
+        }
+        catch (CosServerException ex) when (LooksLikeNotFound(ex))
+        {
+            return null;
         }
         finally
         {
-            // Linux 立即移除目录项，已打开的只读句柄在响应结束时释放。
+            // Linux/macOS 立即移除目录项，已打开的只读句柄在响应结束时释放。
             try { dir.Delete(recursive: true); } catch (IOException) { }
         }
     }

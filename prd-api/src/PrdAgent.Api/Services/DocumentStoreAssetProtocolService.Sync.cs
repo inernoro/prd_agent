@@ -529,6 +529,9 @@ public sealed partial class DocumentStoreAssetProtocolService
                 return new UpsertProtocolNodeOutcome(false, 409, "KIND_MISMATCH", "该 lineageId 已存在且是文件夹，禁止用文件覆盖目录", false, null, permAudit);
 
             var mergedMeta = BuildProtocolMetadata(existing.Metadata, cleanLineage, req.SourcePlatform, contentSha, attSha);
+            var attachmentReplaced = boundAttachment != null
+                && !string.Equals(existing.AttachmentId, boundAttachment.AttachmentId, StringComparison.Ordinal);
+
             if (!string.IsNullOrEmpty(req.Content))
             {
                 var writeRes = await _entryContentWriter.WriteAsync(
@@ -546,6 +549,23 @@ public sealed partial class DocumentStoreAssetProtocolService
                     return new UpsertProtocolNodeOutcome(false, 409, "ENTRY_CHANGED_SINCE_READ", "写入期间节点发生并发更新，请重读后重试", false, null, permAudit);
             }
 
+            string? replacedDocId = null;
+            string? replacedContentIndex = null;
+            string? replacedAutoSummary = null;
+            if (string.IsNullOrEmpty(req.Content) && attachmentReplaced)
+            {
+                if (!string.IsNullOrWhiteSpace(boundAttachment!.ExtractedText))
+                {
+                    var extracted = boundAttachment.ExtractedText;
+                    var parsed = await _documentService.ParseAsync(extracted);
+                    parsed.Title = req.Title.Trim();
+                    await _documentService.SaveAsync(parsed);
+                    replacedDocId = parsed.Id;
+                    replacedContentIndex = extracted.Length > 2000 ? extracted[..2000].Trim() : extracted.Trim();
+                    replacedAutoSummary = extracted.Length > 200 ? extracted[..200].Trim() : extracted.Trim();
+                }
+            }
+
             var upd = Builders<DocumentEntry>.Update
                 .Set(e => e.Title, req.Title.Trim())
                 .Set(e => e.ParentId, resolvedParentId)
@@ -554,13 +574,26 @@ public sealed partial class DocumentStoreAssetProtocolService
                 .Set(e => e.UpdatedBy, userId)
                 .Set(e => e.UpdatedByName, userDisplayName)
                 .Set(e => e.UpdatedAt, DateTime.UtcNow);
-            if (req.Summary != null) upd = upd.Set(e => e.Summary, req.Summary.Trim());
+            if (req.Summary != null)
+            {
+                upd = upd.Set(e => e.Summary, req.Summary.Trim());
+            }
+            else if (string.IsNullOrEmpty(req.Content) && attachmentReplaced)
+            {
+                upd = upd.Set(e => e.Summary, replacedAutoSummary);
+            }
             if (req.Tags != null) upd = upd.Set(e => e.Tags, req.Tags);
             if (boundAttachment != null)
             {
                 upd = upd
                     .Set(e => e.AttachmentId, boundAttachment.AttachmentId)
                     .Set(e => e.FileSize, boundAttachment.Size);
+            }
+            if (string.IsNullOrEmpty(req.Content) && attachmentReplaced)
+            {
+                upd = upd
+                    .Set(e => e.DocumentId, replacedDocId)
+                    .Set(e => e.ContentIndex, replacedContentIndex);
             }
 
             var reloaded = await _db.DocumentEntries.FindOneAndUpdateAsync<DocumentEntry>(

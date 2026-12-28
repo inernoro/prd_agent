@@ -2,7 +2,7 @@
 name: map-agent
 description: 当用户提供 MAP 接入口令或要求操作 MAP 平台时使用。用一条 MAP 口令配置和自检 MCP，按账号授权管理缺陷、任务、知识库、技能市场、创作、模型调用和网页托管。支持每日缺陷修复和分享协作。
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
 ---
 
 # MAP 技能

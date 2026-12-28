@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using PrdAgent.Api.Authentication;
+using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Api.Mcp;
 using PrdAgent.Api.Services;
 using PrdAgent.Api.Services.Mcp;
@@ -358,5 +359,37 @@ public sealed class DocumentStoreAssetProtocolTests
         complete.RequiredScope.ShouldBe(McpCapabilityCatalog.ScopeDocStoreWrite);
         McpUsageService.IsWriteTool(complete).ShouldBeFalse("单次分片上传不重复扣除两次写入配额");
         McpUsageService.ProducesArtifacts(complete).ShouldBeTrue("分片收尾返回正式知识库条目地址，必须保留产物记录");
+    }
+
+    [Fact]
+    public void ShareDownloadTicket_RoundTripsAndRejectsTamperedOrExpiredTokens()
+    {
+        var provider = new EphemeralDataProtectionProvider();
+        var link = new DocumentStoreShareLink
+        {
+            Id = "share-1",
+            Token = "tok-abc",
+            StoreId = "store-1",
+            AccessLevel = DocumentStoreShareAccessLevels.Team,
+        };
+        link.SetAccessCode("code8888");
+
+        var ticket = DocumentStoreController.IssueShareDownloadTicket(provider, link, "entry-1", "user-42");
+        ticket.ShouldNotContain("code8888");
+
+        var decoded = DocumentStoreController.TryUnprotectShareDownloadTicket(provider, ticket);
+        decoded.ShouldNotBeNull();
+        decoded!.ShareId.ShouldBe("share-1");
+        decoded.Token.ShouldBe("tok-abc");
+        decoded.EntryId.ShouldBe("entry-1");
+        decoded.ViewerUserId.ShouldBe("user-42");
+        decoded.AccessLevel.ShouldBe(DocumentStoreShareAccessLevels.Team);
+        decoded.AccessCodeHash.ShouldBe(link.AccessCodeHash);
+
+        // 篡改或已过期的票据必须返回 null
+        DocumentStoreController.TryUnprotectShareDownloadTicket(provider, ticket + "x").ShouldBeNull();
+        var expired = DocumentStoreController.IssueShareDownloadTicket(
+            provider, link, "entry-1", "user-42", TimeSpan.FromMilliseconds(-100));
+        DocumentStoreController.TryUnprotectShareDownloadTicket(provider, expired).ShouldBeNull();
     }
 }

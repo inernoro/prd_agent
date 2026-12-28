@@ -79,9 +79,10 @@ export function LibraryShareViewPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
-  const [accessCode, setAccessCode] = useState<string>('');
+  const [unlockedCode, setUnlockedCode] = useState<{ token: string; code: string } | null>(null);
   const [draftAccessCode, setDraftAccessCode] = useState<string>('');
   const [selectedEntryId, setSelectedEntryId] = useState<string | undefined>(undefined);
+  const activeAccessCode = token && unlockedCode?.token === token ? unlockedCode.code : '';
   const [galaxyLabelMode, setGalaxyLabelMode] = useState<GalaxyLabelMode>('content');
   const [canOpenStore, setCanOpenStore] = useState(false);
 
@@ -111,6 +112,13 @@ export function LibraryShareViewPage() {
     [entries, sortFromUrl],
   );
 
+  // 切换分享 token 时立即清空草稿与旧分享解锁态，避免把上一个分享的提取码误发给新分享
+  useEffect(() => {
+    setDraftAccessCode('');
+    setUnlockedCode((prev) => (prev && prev.token === token ? prev : null));
+    setSelectedEntryId(undefined);
+  }, [token]);
+
   useEffect(() => {
     if (!token) return;
     let mounted = true;
@@ -118,8 +126,8 @@ export function LibraryShareViewPage() {
     setError(null);
     setErrorCode(null);
     Promise.all([
-      getDocStoreShareView(token, accessCode || undefined),
-      listDocStoreShareEntries(token, accessCode || undefined),
+      getDocStoreShareView(token, activeAccessCode || undefined),
+      listDocStoreShareEntries(token, activeAccessCode || undefined),
     ]).then(([viewRes, entriesRes]) => {
       if (!mounted) return;
       if (viewRes.success) {
@@ -132,7 +140,7 @@ export function LibraryShareViewPage() {
       setLoading(false);
     });
     return () => { mounted = false; };
-  }, [token, accessCode]);
+  }, [token, activeAccessCode]);
 
   // 分享 token 只授权匿名分享端点，不能推导登录用户也能读取后台知识库详情。
   // 复用 GetStore 的服务端权限判断（owner/public/team/project）；失败时保持安全回退列表。
@@ -207,32 +215,27 @@ export function LibraryShareViewPage() {
 
   const loadContent = useCallback(async (entryId: string): Promise<EntryPreview | null> => {
     if (!token) return null;
-    const res = await getDocStoreShareEntryContent(token, entryId, accessCode || undefined);
+    const res = await getDocStoreShareEntryContent(token, entryId, activeAccessCode || undefined);
     if (!res.success) return null;
     const allowDownload = view?.allowDownload ?? true;
-    let resolvedFileUrl = allowDownload ? res.data.fileUrl : null;
-    if (resolvedFileUrl && accessCode) {
-      const sep = resolvedFileUrl.includes('?') ? '&' : '?';
-      resolvedFileUrl = `${resolvedFileUrl}${sep}code=${encodeURIComponent(accessCode)}`;
-    }
     return {
       text: res.data.hasContent ? res.data.content : null,
-      fileUrl: resolvedFileUrl,
+      fileUrl: allowDownload ? res.data.fileUrl : null,
       contentType: res.data.contentType,
     };
-  }, [token, accessCode, view?.allowDownload]);
+  }, [token, activeAccessCode, view?.allowDownload]);
 
   const loadGalaxyContent = useCallback((entryId: string) => {
-    return getDocStoreShareEntryContent(token ?? '', entryId, accessCode || undefined);
-  }, [token, accessCode]);
+    return getDocStoreShareEntryContent(token ?? '', entryId, activeAccessCode || undefined);
+  }, [token, activeAccessCode]);
 
   const listGalaxyEntries = useCallback(() => {
-    return listDocStoreShareEntries(token ?? '', accessCode || undefined);
-  }, [token, accessCode]);
+    return listDocStoreShareEntries(token ?? '', activeAccessCode || undefined);
+  }, [token, activeAccessCode]);
 
   const loadShareGraph = useCallback(() => {
-    return getDocStoreShareGraph(token ?? '', accessCode || undefined);
-  }, [token, accessCode]);
+    return getDocStoreShareGraph(token ?? '', activeAccessCode || undefined);
+  }, [token, activeAccessCode]);
 
   const setShareViewMode = useCallback((mode: LibraryShareViewMode) => {
     // 视图模式切换用 replace，避免每次切换都往 history 堆条目
@@ -275,7 +278,9 @@ export function LibraryShareViewPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (draftAccessCode.trim()) setAccessCode(draftAccessCode.trim());
+            if (token && draftAccessCode.trim()) {
+              setUnlockedCode({ token, code: draftAccessCode.trim() });
+            }
           }}
           style={{ display: 'flex', gap: 8, width: '100%', maxWidth: 320 }}
         >
@@ -509,7 +514,7 @@ export function LibraryShareViewPage() {
           <DocBrowser
             entries={browserEntries}
             onSearch={async (keyword, _content, cursor) => {
-              const result = await searchDocStoreShareEntries(token ?? '', keyword, cursor);
+              const result = await searchDocStoreShareEntries(token ?? '', keyword, cursor, activeAccessCode || undefined);
               if (!result.success) throw new Error(result.error.message);
               return result.data;
             }}

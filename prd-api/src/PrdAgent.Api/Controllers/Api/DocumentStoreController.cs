@@ -6,6 +6,7 @@ using System.Net.WebSockets;
 using Amazon.S3;
 using COSXML.CosException;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -140,7 +141,8 @@ public partial class DocumentStoreController : ControllerBase
         GitHubUserConnectionService githubConnections,
         ILogger<DocumentStoreController> logger,
         KnowledgeIndexRefreshQueue? knowledgeIndexRefresh = null,
-        DocumentStoreAssetProtocolService? assetProtocol = null)
+        DocumentStoreAssetProtocolService? assetProtocol = null,
+        IDataProtectionProvider? dataProtectionProvider = null)
     {
         _db = db;
         _assetStorage = assetStorage;
@@ -167,11 +169,13 @@ public partial class DocumentStoreController : ControllerBase
         _logger = logger;
         _knowledgeIndexRefresh = knowledgeIndexRefresh ?? new KnowledgeIndexRefreshQueue(db, config);
         _assetProtocol = assetProtocol;
+        _dataProtectionProvider = dataProtectionProvider;
     }
 
     private readonly EntryContentWriteService _entryContentWriter;
     private readonly KnowledgeIndexRefreshQueue _knowledgeIndexRefresh;
     private readonly DocumentStoreAssetProtocolService? _assetProtocol;
+    private readonly IDataProtectionProvider? _dataProtectionProvider;
 
     private readonly IConfiguration _config;
 
@@ -7286,9 +7290,25 @@ public partial class DocumentStoreController : ControllerBase
         if (entry == null || (entry.Writing != null && entry.Writing.Published == null))
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "文档不存在"));
 
-        var controlledDownloadUrl = link.AllowDownload && !string.IsNullOrEmpty(entry.AttachmentId)
-            ? Request.ResolveAbsoluteUrl($"/api/document-store/public/share/{Uri.EscapeDataString(link.Token)}/entries/{Uri.EscapeDataString(entry.Id)}/download")
-            : null;
+        string? controlledDownloadUrl = null;
+        if (link.AllowDownload && !string.IsNullOrEmpty(entry.AttachmentId))
+        {
+            var baseUrl = Request.ResolveAbsoluteUrl(
+                $"/api/document-store/public/share/{Uri.EscapeDataString(link.Token)}/entries/{Uri.EscapeDataString(entry.Id)}/download");
+            // 签发短时单条下载票据，令受限分享（登录/团队/提取码）下的浏览器原生 <img>/<video>/<iframe>/<a> 无需在 URL 暴露 JWT 或提取码即可加载附件
+            var protector = _dataProtectionProvider ?? HttpContext?.RequestServices?.GetService<IDataProtectionProvider>();
+            if (protector != null)
+            {
+                string? viewerId = null;
+                try { viewerId = this.GetRequiredUserId(); } catch { }
+                var ticket = IssueShareDownloadTicket(protector, link, entry.Id, viewerId);
+                controlledDownloadUrl = $"{baseUrl}?dlTicket={Uri.EscapeDataString(ticket)}";
+            }
+            else
+            {
+                controlledDownloadUrl = baseUrl;
+            }
+        }
         return Ok(ApiResponse<object>.Ok(await BuildEntryContentPayloadAsync(entry, overrideFileUrl: controlledDownloadUrl, forceOverrideFileUrl: true)));
     }
 
@@ -7297,7 +7317,17 @@ public partial class DocumentStoreController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> DownloadShareEntryAttachment(string token, string entryId, CancellationToken ct)
     {
-        var (link, _, gateError) = await EvaluateShareAccessGateAsync(token);
+        var dlTicket = Request?.Query["dlTicket"].FirstOrDefault();
+        DocumentStoreShareLink? link;
+        IActionResult? gateError;
+        if (!string.IsNullOrWhiteSpace(dlTicket))
+        {
+            (link, _, gateError) = await EvaluateShareDownloadTicketAsync(token, entryId, dlTicket);
+        }
+        else
+        {
+            (link, _, gateError) = await EvaluateShareAccessGateAsync(token);
+        }
         if (gateError != null || link == null)
             return gateError ?? NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享链接不存在或已撤销"));
 

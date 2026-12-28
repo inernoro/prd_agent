@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using PrdAgent.Api.Services;
@@ -199,5 +202,135 @@ public partial class DocumentStoreController
             attachmentId = outcome.Attachment?.AttachmentId,
             sha256 = outcome.Attachment?.Sha256,
         }));
+    }
+
+    // ======================================================================
+    // 短时单条受控分享附件下载票据（解决受限分享下浏览器原生 <img>/<video>/<iframe>/<a> 无法携带 Bearer/提取码的问题）
+    // ======================================================================
+
+    private const string ShareDownloadTicketPurpose = "MAP.DocumentStore.ShareDownloadTicket.v1";
+    private static readonly TimeSpan ShareDownloadTicketLifetime = TimeSpan.FromMinutes(15);
+
+    internal sealed record ShareDownloadTicketPayload(
+        string ShareId,
+        string Token,
+        string EntryId,
+        string? ViewerUserId,
+        string AccessLevel,
+        string? AccessCodeHash);
+
+    internal static string IssueShareDownloadTicket(
+        IDataProtectionProvider provider,
+        DocumentStoreShareLink link,
+        string entryId,
+        string? viewerUserId,
+        TimeSpan? lifetime = null)
+    {
+        var protector = provider.CreateProtector(ShareDownloadTicketPurpose).ToTimeLimitedDataProtector();
+        var payload = new ShareDownloadTicketPayload(
+            link.Id,
+            link.Token,
+            entryId,
+            string.IsNullOrWhiteSpace(viewerUserId) ? null : viewerUserId.Trim(),
+            DocumentStoreShareAccessLevels.Normalize(link.AccessLevel),
+            string.IsNullOrWhiteSpace(link.AccessCodeHash) ? null : link.AccessCodeHash);
+        var json = JsonSerializer.Serialize(payload);
+        return protector.Protect(json, lifetime ?? ShareDownloadTicketLifetime);
+    }
+
+    internal static ShareDownloadTicketPayload? TryUnprotectShareDownloadTicket(
+        IDataProtectionProvider provider,
+        string rawTicket)
+    {
+        if (string.IsNullOrWhiteSpace(rawTicket)) return null;
+        try
+        {
+            var protector = provider.CreateProtector(ShareDownloadTicketPurpose).ToTimeLimitedDataProtector();
+            var json = protector.Unprotect(rawTicket.Trim());
+            return JsonSerializer.Deserialize<ShareDownloadTicketPayload>(json);
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<(DocumentStoreShareLink? Link, DocumentStore? Store, IActionResult? Error)> EvaluateShareDownloadTicketAsync(
+        string token,
+        string entryId,
+        string rawTicket)
+    {
+        var protector = _dataProtectionProvider ?? HttpContext?.RequestServices?.GetService<IDataProtectionProvider>();
+        if (protector == null)
+        {
+            return (null, null, StatusCode(StatusCodes.Status401Unauthorized,
+                ApiResponse<object>.Fail("SHARE_DOWNLOAD_TICKET_INVALID", "下载票据服务未就绪，请刷新页面重试")));
+        }
+
+        var ticket = TryUnprotectShareDownloadTicket(protector, rawTicket);
+        if (ticket == null
+            || !string.Equals(ticket.Token, token, StringComparison.Ordinal)
+            || !string.Equals(ticket.EntryId, entryId, StringComparison.Ordinal))
+        {
+            return (null, null, StatusCode(StatusCodes.Status401Unauthorized,
+                ApiResponse<object>.Fail("SHARE_DOWNLOAD_TICKET_INVALID", "附件下载凭证已过期或无效，请刷新页面后重试")));
+        }
+
+        var link = await _db.DocumentStoreShareLinks.Find(l => l.Token == token).FirstOrDefaultAsync();
+        if (link == null || link.IsRevoked || !string.Equals(link.Id, ticket.ShareId, StringComparison.Ordinal))
+            return (null, null, NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享链接不存在或已撤销")));
+
+        if (link.ExpiresAt.HasValue && link.ExpiresAt.Value < DateTime.UtcNow)
+            return (null, null, NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享链接已过期")));
+
+        var store = await _db.DocumentStores.Find(s => s.Id == link.StoreId).FirstOrDefaultAsync();
+        if (store == null || store.Trash != null)
+            return (null, null, NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "关联知识库已删除")));
+
+        // 实时复核分享门槛、提取码哈希与团队成员身份，防止改权/改码/移出团队后旧票据继续下载
+        var currentLevel = DocumentStoreShareAccessLevels.Normalize(link.AccessLevel);
+        if (!string.Equals(currentLevel, ticket.AccessLevel, StringComparison.Ordinal))
+        {
+            return (null, null, StatusCode(StatusCodes.Status401Unauthorized,
+                ApiResponse<object>.Fail("SHARE_DOWNLOAD_TICKET_INVALID", "分享访问权限已变更，请刷新页面重新验证")));
+        }
+
+        var currentCodeHash = string.IsNullOrWhiteSpace(link.AccessCodeHash) ? null : link.AccessCodeHash;
+        if (!string.Equals(currentCodeHash, ticket.AccessCodeHash, StringComparison.Ordinal))
+        {
+            return (null, null, StatusCode(StatusCodes.Status403Forbidden,
+                ApiResponse<object>.Fail("SHARE_CODE_REQUIRED", "分享提取码已变更，请刷新页面重新输入提取码")));
+        }
+
+        if (currentLevel == DocumentStoreShareAccessLevels.Authenticated && string.IsNullOrWhiteSpace(ticket.ViewerUserId))
+        {
+            return (null, null, StatusCode(StatusCodes.Status401Unauthorized,
+                ApiResponse<object>.Fail("SHARE_LOGIN_REQUIRED", "该分享仅限登录用户访问，请先登录账号")));
+        }
+
+        if (currentLevel == DocumentStoreShareAccessLevels.Team)
+        {
+            if (string.IsNullOrWhiteSpace(ticket.ViewerUserId))
+            {
+                return (null, null, StatusCode(StatusCodes.Status401Unauthorized,
+                    ApiResponse<object>.Fail("SHARE_LOGIN_REQUIRED", "该分享仅限团队成员访问，请先登录账号")));
+            }
+            if (store.OwnerId != ticket.ViewerUserId)
+            {
+                var viewerTeams = await _teams.GetMyTeamIdsAsync(ticket.ViewerUserId);
+                var inTeam = store.SharedTeamIds != null && store.SharedTeamIds.Any(viewerTeams.Contains);
+                if (!inTeam)
+                {
+                    return (null, null, StatusCode(StatusCodes.Status403Forbidden,
+                        ApiResponse<object>.Fail("SHARE_TEAM_RESTRICTED", "当前账号已不在授权团队中，无法下载附件")));
+                }
+            }
+        }
+
+        return (link, store, null);
     }
 }
