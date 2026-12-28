@@ -552,6 +552,38 @@ class VisualVideoCompactionTests(unittest.TestCase):
             # 操作前 1.2s 与结果观察窗受保护：intent 的 actionSec - startSec 保持 >= 0.8s
             intent = next(x for x in meta["subtitles"] if x.get("phase") == "intent")
             self.assertGreaterEqual(intent["actionSec"] - intent["startSec"], 0.8)
+            # 长结果文案（28 字需 >= 3.5s 阅读时长）经快进后仍完整保留结果阅读驻留，仅加速超出阅读时长后的纯闲置
+            long_actual = "模型列表悬浮卡和详情页三处字段核验一致且链路正常显示"
+            plan_long = json.loads(json.dumps(plan))
+            plan_long["runs"][0]["steps"][0]["actual"] = long_actual
+            out_long = tdir / "demo_long.mp4"
+            prepare_walkthrough.render(plan_long, out_long, auto_accelerate_idle=True)
+            meta_long = json.loads(out_long.with_suffix(".meta.json").read_text(encoding="utf-8"))
+            verify_cue = next(x for x in meta_long["subtitles"] if x.get("phase") == "verify" and x.get("stepNo") == 1)
+            self.assertGreaterEqual(verify_cue["endSec"] - verify_cue["startSec"], len(long_actual) / 8.0 - 0.05)
+            self.assertGreaterEqual(meta_long["acceleratedIdleCount"], 1)
+
+            # 失败步骤（整步下限 >= 5s）在动作与结果之间存在较长加载静止时，自动补足阅读时长而不抛异常
+            plan_fail = json.loads(json.dumps(plan))
+            plan_fail["runs"][0]["steps"][0].update(
+                {
+                    "actionSec": 1.0,
+                    "resultSec": 4.2,
+                    "endSec": 10.5,
+                    "actual": "提交后出现报错弹窗",
+                    "status": "fail",
+                    "severity": "P1",
+                    "impact": "阻塞发布",
+                }
+            )
+            out_fail = tdir / "demo_fail.mp4"
+            prepare_walkthrough.render(plan_fail, out_fail, auto_accelerate_idle=True)
+            meta_fail = json.loads(out_fail.with_suffix(".meta.json").read_text(encoding="utf-8"))
+            intent_fail = next(x for x in meta_fail["subtitles"] if x.get("phase") == "intent" and x.get("stepNo") == 1)
+            verify_fail = next(x for x in meta_fail["subtitles"] if x.get("phase") == "verify" and x.get("stepNo") == 1)
+            self.assertGreaterEqual(verify_fail["endSec"] - intent_fail["startSec"], 5.0 - 0.05)
+            self.assertGreaterEqual(verify_fail["endSec"] - verify_fail["startSec"], 1.2 - 0.05)
+            self.assertGreaterEqual(meta_fail["acceleratedIdleCount"], 1)
 
 
 if __name__ == "__main__":

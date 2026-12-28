@@ -298,18 +298,30 @@ def render(
         session_cues = [c for c in cues if c["session"] == i + 1]
         if auto_accelerate_idle and clip_dur > max_static:
             preserve_ranges = []
+            cue_budgets = []
             for c in session_cues:
                 # 保护操作前提示窗口 + 点击动作瞬间，确保操作提示不少于 0.8 秒
+                s0 = c["sourceStartSec"]
+                sa = c["sourceActionSec"]
+                sr = c["sourceResultSec"]
+                se = c["sourceEndSec"]
                 preserve_ranges.append((
-                    max(0.0, c["sourceStartSec"] - start),
-                    min(clip_dur, c["sourceActionSec"] - start + 0.35),
+                    max(0.0, s0 - start),
+                    min(clip_dur, min(se, sa + 0.35) - start),
                 ))
-                # 保护结果出现后的原速观察窗口（失败/受阻延长至 1.6s）
-                obs_win = 1.6 if c["status"] in ("fail", "blocked") else 1.25
+                # 按结果字幕与整步实际字数阅读时长计算原速观察窗口（不低于 step_timing 既有约束）
+                min_result_read = max(1.2, len(c["actual"]) / 8.0)
+                min_step_read = max(
+                    5.0 if c["status"] in ("fail", "blocked") else 3.0,
+                    (len(c["action"]) + len(c["actual"])) / 8.0,
+                )
+                base_obs = 1.6 if c["status"] in ("fail", "blocked") else 1.25
+                post_end = min(se, sr + max(base_obs, min_result_read))
                 preserve_ranges.append((
-                    max(0.0, c["sourceResultSec"] - start),
-                    min(clip_dur, c["sourceResultSec"] - start + obs_win),
+                    max(0.0, sr - start),
+                    min(clip_dur, post_end - start),
                 ))
+                cue_budgets.append((c, min_result_read, min_step_read, post_end))
             freezes = detect_freezes(src, start, clip_dur, min_freeze=min(0.72, max_static * 0.85))
             segs, acc_count = compute_accelerated_intervals(
                 clip_dur,
@@ -320,6 +332,37 @@ def render(
                 max_accel_span=max_accel_span,
                 preserve_ranges=preserve_ranges,
             )
+            # 若动作到结果之间的闲置快进导致整步输出时长低于阅读下限，优先顺延结果观察窗，仍不足则保护该步最小阅读区间
+            for _attempt in range(2):
+                expanded = False
+                for c, _min_res, min_step_read, post_end in cue_budgets:
+                    out_s0 = remap_timestamp_segments(c["sourceStartSec"] - start, segs)
+                    out_se = remap_timestamp_segments(c["sourceEndSec"] - start, segs)
+                    deficit = min_step_read - (out_se - out_s0)
+                    if deficit > 0.01:
+                        if _attempt == 0 and post_end < c["sourceEndSec"]:
+                            extra_end = min(c["sourceEndSec"], post_end + deficit * 1.35 + 0.2)
+                            preserve_ranges.append((
+                                max(0.0, c["sourceResultSec"] - start),
+                                min(clip_dur, extra_end - start),
+                            ))
+                        else:
+                            preserve_ranges.append((
+                                max(0.0, c["sourceStartSec"] - start),
+                                min(clip_dur, min(c["sourceEndSec"], c["sourceStartSec"] + min_step_read) - start),
+                            ))
+                        expanded = True
+                if not expanded:
+                    break
+                segs, acc_count = compute_accelerated_intervals(
+                    clip_dur,
+                    freezes,
+                    max_static=max_static,
+                    keep_static=0.35,
+                    accel_rate=accel_rate,
+                    max_accel_span=max_accel_span,
+                    preserve_ranges=preserve_ranges,
+                )
             total_accelerated_count += acc_count
         else:
             segs = [
@@ -342,6 +385,18 @@ def render(
                 c["resultSec"] = round(cursor_out + remap_timestamp_segments(c["sourceResultSec"] - start, segs), 3)
                 if c.get("shotName") and c["shotName"] in chapters_by_shot:
                     chapters_by_shot[c["shotName"]]["timeSec"] = c["startSec"]
+                # 时间重映射后复核操作预告与结果字幕阅读时长，禁止快进压缩必要阅读时间
+                min_result_read = max(1.2, len(c["actual"]) / 8.0)
+                min_step_read = max(
+                    5.0 if c["status"] in ("fail", "blocked") else 3.0,
+                    (len(c["action"]) + len(c["actual"])) / 8.0,
+                )
+                if c["actionSec"] - c["startSec"] < MIN_CUE_LEAD_SEC - 0.02:
+                    raise ValueError(f"闲置快进后操作提示不足 {MIN_CUE_LEAD_SEC} 秒：{c['action']}")
+                if c["endSec"] - c["resultSec"] < min_result_read - 0.02:
+                    raise ValueError(f"闲置快进后结果展示时间不足阅读时长：{c['actual']}")
+                if c["endSec"] - c["startSec"] < min_step_read - 0.02:
+                    raise ValueError(f"闲置快进后步骤驻留时间不足阅读时长：{c['action']}")
         for seg in segs:
             if float(seg["rate"]) > 1.05:
                 speed_segments.append(
