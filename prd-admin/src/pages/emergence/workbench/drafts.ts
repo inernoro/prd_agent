@@ -21,7 +21,7 @@ export function draftKey(tree: string, node = '') {
   return base && base + node;
 }
 
-type StoredDraft = { draft: Draft; action?: string; before?: string[]; requestId?: string; scope?: string };
+type StoredDraft = { draft: Draft; action?: string; before?: string[]; requestId?: string; scope?: string; requireId?: boolean };
 
 function readStored(key?: string): StoredDraft | undefined {
   if (!key) return;
@@ -31,7 +31,7 @@ function readStored(key?: string): StoredDraft | undefined {
     const kind = typeof value.kind === 'string' && Object.hasOwn(NOTE_LABEL, value.kind) ? value.kind : undefined;
     if (value.text || kind) return {
       draft: { text: value.text, kind }, action: value.action, before: value.before,
-      requestId: value.requestId, scope: value.scope,
+      requestId: value.requestId, scope: value.scope, requireId: value.requireId === true,
     };
   } catch { /* 存储不可用或旧数据损坏时，仍允许正常输入 */ }
 }
@@ -40,12 +40,12 @@ export function readDraft(key?: string) {
   return readStored(key)?.draft;
 }
 
-// 追问和手动提问共用讨论消息。同文的「开始涌现」仍需原请求编号核对和重试。
+// 同文追问已受理，旧消息的文字不再能证明手写问题也已送达。手写稿仍用原编号核对和重试。
 export function confirmFollowUp(key: string | undefined, input: StartEmergenceRunInput) {
   const entry = readStored(key);
-  if (input.kind === 'discuss' && entry?.action === input.kind && entry.draft.text.trim() === input.prompt) {
-    writeDraft(key, entry.draft);
-  }
+  if (!key || input.kind !== 'discuss' || entry?.action !== input.kind || entry.draft.text.trim() !== input.prompt) return;
+  const { draft, ...pending } = entry;
+  try { sessionStorage.setItem(key, JSON.stringify({ ...draft, ...pending, requireId: true })); } catch { /* 保留原稿和提交编号 */ }
 }
 
 export function writeDraft(key: string | undefined, draft: Draft) {
@@ -104,7 +104,7 @@ export function markSubmission(s: Session, input: StartEmergenceRunInput, follow
     && /^[a-f0-9-]{36}$/i.test(stored.requestId) ? stored.requestId : crypto.randomUUID();
   // 再涌现会另开画布，不能拿原画布的内容作证。
   const before = action === 'launch' && s.directions.length ? undefined : [...matchingRuns(s, action, node, draft, requestId)];
-  const marked = JSON.stringify({ ...draft, action, before, requestId, scope });
+  const marked = JSON.stringify({ ...draft, action, before, requestId, scope, requireId: stored?.requireId && stored.requestId === requestId });
   try { sessionStorage.setItem(key, marked); } catch { return; }
   const unmark = () => {
     try { if (sessionStorage.getItem(key) === marked) writeDraft(key, followUp ? { text: '' } : draft); } catch { /* 保留原稿 */ }
@@ -127,7 +127,7 @@ export function reconcileSubmissions(s: Session) {
       // 旧消息没有提交编号。若两个同文请求都没有回执，不能凭一条消息清掉其中任何一份。
       const other = action === 'discuss' ? readStored(followUp ? base : base + followUpSlot(draft.text)) : undefined;
       const ambiguous = other?.action === 'discuss' && other.draft.text.trim() === draft.text.trim();
-      const accepted = [...matchingRuns(s, action, followUp ? '' : node, draft, entry.requestId, !ambiguous)].some(id => !before.includes(id));
+      const accepted = [...matchingRuns(s, action, followUp ? '' : node, draft, entry.requestId, !ambiguous && !entry.requireId)].some(id => !before.includes(id));
       if (!accepted) { result.pending = true; continue; }
       writeDraft(key, { text: '' });
       if (followUp) continue;

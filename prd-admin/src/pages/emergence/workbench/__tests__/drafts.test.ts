@@ -258,6 +258,29 @@ it.each([
   await current().open('t');
   expect(current().draft).toBe(draft);
   expect(readDraft(draftKey('t'))?.text).toBe(draft);
+  api.start.mockResolvedValueOnce({ success: false, error: { code: 'TIMEOUT' } });
+  await current().ask(draft);
+  expect(api.start.mock.calls[2][2]).toBe(api.start.mock.calls[0][2]);
+});
+
+it('同文追问已经成功，手动提交稍后入库仍能凭自己的编号清稿', async () => {
+  const text = '怎么限流？';
+  await current().open('t');
+  current().patch({ draft: text });
+  api.start.mockResolvedValueOnce({ success: false, error: { code: 'DISCONNECTED' } }).mockResolvedValueOnce(accepted);
+  await current().ask(text);
+  await current().ask(text, 'followUp');
+  const messages = api.start.mock.calls.map((call, i) => ({
+    role: 'user', runId: 'r' + i, text, clientRequestId: call[2],
+  }));
+  const data = { tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [] };
+  api.get.mockResolvedValueOnce({ success: true, data: { ...data, messages: [messages[1]] } });
+  await current().refresh();
+  expect(current().draft).toBe(text);
+  api.get.mockResolvedValueOnce({ success: true, data: { ...data, messages } });
+  await current().refresh();
+  expect(current().draft).toBe('');
+  expect(api.start).toHaveBeenCalledTimes(2);
 });
 
 it.each(['INVALID_FORMAT', 'DISCONNECTED'])('同文追问失败（%s）后，仍能核对上次超时的手动发送', async code => {
