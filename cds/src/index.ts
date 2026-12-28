@@ -105,6 +105,7 @@ import { AutoLifecycleService } from './services/auto-lifecycle.js';
 import { InfraFlapWatchdog } from './services/infra-flap-watchdog.js';
 import { InfraLifecycleWatcher } from './services/infra-lifecycle-watcher.js';
 import { BackupRetentionOperationError } from './services/backup-retention.js';
+import { runMysqlExport, type ExportProgress } from './services/infra-backup-progress.js';
 import { runBackupTargetWithLease } from './services/infra-backup-target.js';
 import { BridgeService } from './services/bridge.js';
 import { buildPreviewUrlForProject } from './services/comment-template.js';
@@ -402,6 +403,7 @@ const ENTRYPOINT_SELF_CHECK_STARTUP_DELAY_MS = 90_000;
 // 启动后延迟首备：等 infra 起齐，也避开自更新重启时的资源尖峰。
 const INFRA_BACKUP_STARTUP_DELAY_MS = 10 * 60_000;
 // 单个库的导出超时。大库慢，但卡住不放会拖住后面所有目标。
+// 周期 MySQL 只有在同一文件继续增长时可续时，最长为这里的两倍。
 const INFRA_BACKUP_TIMEOUT_MS = 20 * 60_000;
 const INFRA_HEALTH_INTERVAL_MS = 15 * 60_000;
 const INFRA_HEALTH_STARTUP_DELAY_MS = 2 * 60_000;
@@ -843,6 +845,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
         const finalOut = `${dir}/${t.fileName}`;
         let maintenanceJobId: string | null = null;
         let maintenanceCompleted = false;
+        let exportProgress: ExportProgress | undefined;
         await runBackupTargetWithLease({ retention: backupRetentionService, directory: dir, projectId: t.projectId, serviceId: t.id, outcomes,
         onUnconfirmed: error => store?.record({
           category: 'system', severity: 'warn', source: 'infra-backup', action: 'infra.backup.target-unconfirmed',
@@ -997,7 +1000,11 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
           if (!capped) {
             throw new Error(`可用空间 ${(lastFreeBytes / 1024 / 1024 / 1024).toFixed(1)} GiB 不足以在保留安全余量后写入，跳过`);
           }
-          const r = await shell.exec(capped.command, { timeout: INFRA_BACKUP_TIMEOUT_MS, stdin: commandStdin });
+          if (t.kind === 'mysql') exportProgress = {};
+          const r = exportProgress
+            ? await runMysqlExport(out, INFRA_BACKUP_TIMEOUT_MS,
+              options => shell.exec(capped.command, { ...options, stdin: commandStdin }), exportProgress)
+            : await shell.exec(capped.command, { timeout: INFRA_BACKUP_TIMEOUT_MS, stdin: commandStdin });
           if (r.exitCode !== 0) {
             if (stateMongoDatabase) throw new Error('状态库备份导出失败，请检查控制面 MongoDB 的连接、权限及可用空间。');
             const capGiB = (capped.capBytes / 1024 / 1024 / 1024).toFixed(1);
@@ -1088,6 +1095,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
               ? undefined
               : `离机副本缺失：${offsiteError}（本地副本已保留：${t.fileName}）`,
             fileName: t.fileName,
+            ...(exportProgress && { exportProgress }),
             bytes,
             pruned: [],
             remoteObjectKey: remote?.objectKey,
@@ -1099,7 +1107,8 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
           // 走到这里说明**本地这份就没成**（导出失败/空文件/gzip 校验不过），
           // 那才是真残骸，删掉；离机失败已经在上面单独处理，不会落到这条路径。
           // Retire only the registered native output identity; unknown replacements remain protected.
-          outcomes.push({ id: t.id, projectId: t.projectId, ok: false, error: (err as Error).message });
+          outcomes.push({ id: t.id, projectId: t.projectId, ok: false, error: (err as Error).message,
+            ...(exportProgress && { exportProgress }) });
         } finally {
           await backupRetentionService.closeOutput(out).catch(() => undefined);
           if (maintenanceJobId) {
