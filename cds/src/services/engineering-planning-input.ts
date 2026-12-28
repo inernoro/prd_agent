@@ -405,6 +405,13 @@ export function parsePlanningCommand(input: unknown): PlanningCommand {
     case 'proposal.reject':
       fields('proposalId', 'reason');
       return { type, requestId, proposalId: planningId(value.proposalId, 'proposalId'), reason: reason() };
+    case 'proposal.withdraw':
+      fields('proposalId', 'expectedVersion', 'reason');
+      return { type, requestId, proposalId: planningId(value.proposalId, 'proposalId'),
+        expectedVersion: version(value.expectedVersion), reason: reason() };
+    case 'proposal.confirm-decision':
+      fields('proposalId', 'expectedVersion');
+      return { type, requestId, proposalId: planningId(value.proposalId, 'proposalId'), expectedVersion: version(value.expectedVersion) };
     case 'debt.create': {
       const draft = debtDraft(fields('source', 'distinction', 'assignToSelf', ...debtFields));
       if (value.assignToSelf !== undefined && typeof value.assignToSelf !== 'boolean') invalid('assignToSelf', '应为布尔值');

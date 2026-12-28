@@ -118,6 +118,7 @@ export class BranchLifecycleService {
   start(): void { if (!this.timer) { this.timer = setInterval(() => { if (!this.sweeping) this.cycle = this.sweep(); }, MINUTE); this.timer.unref?.(); } }
   async close(): Promise<void> { if (this.timer) clearInterval(this.timer); this.timer = undefined; await this.cycle; }
   private protection(branch: BranchEntry): string | null {
+    if (branch.archive && branch.retirementNeedsDeploy && branch.retirementSnapshotDigest) return '已保留退役前快照和停止的容器';
     if (branch.mirror) return '只读镜像分支';
     if (this.options.state.getProject(branch.projectId)?.kind === 'shared-service') return '共享服务项目';
     const result = resolveBranchProtection(branch, this.options.state, this.options.pinnedBranches);
@@ -211,7 +212,8 @@ export class BranchLifecycleService {
       branch.archive = null;
       // 恢复给出新的观察窗口，避免下一轮按历史时间立即再次归档。
       branch.restoredFromArchiveAt = new Date(this.now()).toISOString();
-      await this.persist(branch, 'restored', '从归档恢复，容器由用户按需启动', actor);
+      await this.persist(branch, 'restored', branch.retirementNeedsDeploy
+        ? '从归档恢复，退役服务仍停用，请按当前完整配置重新部署' : '从归档恢复，容器由用户按需启动', actor);
       failed = false;
     } finally { lock?.release(failed); this.pending.delete(id); }
   }

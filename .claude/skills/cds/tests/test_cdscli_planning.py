@@ -63,6 +63,8 @@ class PlanningCliTest(unittest.TestCase):
         self.sweep_result = {"projectId": PROJECT, "at": "2026-11-20T22:00:00.000Z",
                              "pending": ["DEBT-pending"], "closed": ["DEBT-closed"]}
         self.sweep_receipt_overrides = {}
+        self.existing_decisions = []
+        self.proposal_override = {}
         self.sweep_statuses = []
         fixture = self
 
@@ -93,7 +95,8 @@ class PlanningCliTest(unittest.TestCase):
                     return
                 is_sweep = url.path == BASE + "/commands" and self.command == "POST" and body.get("type") == "debt.sweep"
                 human_sweep = is_sweep and not key and self.headers.get("Cookie") == SESSION
-                if not human_sweep and key != KEY:
+                human_confirmation = body.get("type") == "proposal.confirm-decision" and not key and self.headers.get("Cookie") == SESSION
+                if not human_sweep and not human_confirmation and key != KEY:
                     self.respond(401, {"error": "unauthorized"})
                     return
 
@@ -108,7 +111,7 @@ class PlanningCliTest(unittest.TestCase):
                         "projectId": PROJECT, "capabilities": fixture.permissions,
                         "decisions": [{"id": "ADR-1", "projectId": project, "title": "采用导出任务"}],
                         "proposals": [{"id": "P-0001", "projectId": project, "status": "pending"},
-                                      {"id": "P-0002", "projectId": project, "status": "accepted"}],
+                                      {"id": "P-0002", "projectId": project, "status": "accepted"}, *fixture.existing_decisions],
                         "pullRequests": [{"number": 42, "projectId": project, "decisionIds": ["ADR-1"]},
                                          {"number": 43, "projectId": project, "decisionIds": ["ADR-2"]}],
                         "plans": [], "events": [],
@@ -129,7 +132,11 @@ class PlanningCliTest(unittest.TestCase):
                         detail["brief"] = BRIEF
                     self.respond(200, detail)
                 elif url.path == BASE + "/commands" and self.command == "POST":
-                    permission = {"proposal.submit": "propose", "debt.create": "write", "debt.sweep": "write"}.get(body.get("type"))
+                    permission = {"proposal.submit": "propose", "proposal.withdraw": "propose", "proposal.confirm-decision": "approve",
+                                  "debt.create": "write", "debt.sweep": "write"}.get(body.get("type"))
+                    if permission == "approve" and not human_confirmation:
+                        self.respond(403, {"error": "write_forbidden"})
+                        return
                     if fixture.reject_write or permission not in fixture.permissions or (is_sweep and not human_sweep):
                         self.respond(403, {"error": "write_forbidden", "message": KEY, "details": "upstream fixture detail"})
                         return
@@ -148,6 +155,13 @@ class PlanningCliTest(unittest.TestCase):
                         self.close_connection = True
                         return
                     result = {"id": "P-0001", "projectId": project, "status": "pending"} if permission == "propose" else debt
+                    if body.get("kind") == "decision":
+                        result.update({"kind": "decision", "source": body["source"], "draft": body["draft"], "version": 1})
+                    if body.get("type") in ("proposal.withdraw", "proposal.confirm-decision"):
+                        result = {"id": body["proposalId"], "kind": "decision", "projectId": project,
+                                  "version": body["expectedVersion"] + 1, "status": "withdrawn", **fixture.proposal_override}
+                        if human_confirmation:
+                            result.update({"status": "accepted", "result": {"kind": "decision", "id": "ADR-2"}})
                     status = 200 if previous else 201
                     receipt = {"projectId": PROJECT, "result": result, "reused": previous is not None}
                     if is_sweep:
@@ -369,6 +383,60 @@ class PlanningCliTest(unittest.TestCase):
         retried = self.assert_ok(self.call(*arguments))
         self.assertTrue(retried["reused"])
         self.assertEqual(retried["result"]["id"], first["result"]["id"])
+
+    def test_decision_record_is_scoped_deduplicated_and_never_self_approves(self):
+        arguments = ("decision", "record", "--title", "完成后通知", "--why", "不用在页面等", "--ref", "export-notice")
+        receipt = self.assert_ok(self.call(*arguments))
+        self.assertEqual([request[0] for request in self.requests], ["GET", "POST"])
+        first = self.requests[-1][2]
+        self.assertEqual(first["type"], "proposal.submit")
+        self.assertEqual(first["kind"], "decision")
+        self.assertEqual(first["draft"], {"title": "完成后通知", "rationale": "不用在页面等"})
+        self.assertEqual(first["source"], {"type": "manual", "ref": "export-notice"})
+        self.assertEqual(receipt["result"]["status"], "pending")
+        self.assertTrue(self.assert_ok(self.call(*arguments))["reused"])
+        self.assertEqual(self.requests[-1][2], first)
+        self.existing_decisions = [{**receipt["result"], "status": "withdrawn"}]
+        self.assertEqual(self.assert_ok(self.call(*arguments))["result"]["status"], "withdrawn")
+        self.assertEqual(self.requests[-1][0], "GET")
+        self.assertEqual(self.assert_ok(self.call("proposal", "list", "--status", "withdrawn"))["items"], self.existing_decisions)
+        for title in ("采用导出任务", "完成后通知", "改个标题"):
+            args = list(arguments)
+            args[3] = title
+            if title != "改个标题":
+                args[-1] = "different-ref"
+            outcome = self.call(*args)
+            self.assert_error(outcome)
+            self.assertEqual(outcome[1]["errorCode"], "decision_exists")
+            self.assertEqual(self.requests[-1][0], "GET")
+        self.foreign = True
+        self.assert_error(self.call(*arguments))
+        self.assertEqual(self.requests[-1][0], "GET")
+
+    def test_decision_withdraw_checks_receipt_and_uses_stable_request_id(self):
+        args = ("proposal", "withdraw", "P-0003", "--if-version", "1", "--reason", "与已有记录重复")
+        self.assertEqual(self.assert_ok(self.call(*args))["result"]["status"], "withdrawn")
+        self.assertTrue(self.assert_ok(self.call(*args))["reused"])
+        body = self.requests[-1][2]
+        self.assertEqual(body, {"type": "proposal.withdraw", "proposalId": "P-0003", "expectedVersion": 1,
+                                "reason": "与已有记录重复", "requestId": body["requestId"]})
+        for override in ({"id": "P-0004"}, {"status": "pending"}, {"kind": "debt"}, {"version": 1}):
+            self.proposal_override = override
+            self.assert_error(self.call(*args))
+        self.assert_error(self.call(*args[:-1], " "))
+        self.assert_error(self.call(*args, "--project", "another"))
+
+    def test_decision_confirmation_is_a_separate_member_action(self):
+        self.permissions.append("approve")
+        command = ("decision", "confirm", "P-0003", "--if-version", "1", "--as-user", MEMBER)
+        result = self.assert_ok(self.call(*command, password=PASSWORD))["result"]
+        self.assertEqual(result["result"], {"kind": "decision", "id": "ADR-2"})
+        _, url, body, key = self.requests[-1]
+        self.assertEqual(url.path, BASE + "/commands")
+        self.assertEqual(key, "")
+        self.assertEqual(body["type"], "proposal.confirm-decision")
+        self.assertEqual(body["expectedVersion"], 1)
+        self.assertEqual(body["proposalId"], "P-0003")
 
     def test_adr_proposal_links_the_document_and_pull_request(self):
         self.assert_ok(self.call("proposal", "create", "--kind", "decision", "--title", "采用导出任务", "--trigger", "adr-file",

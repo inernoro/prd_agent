@@ -1,3 +1,4 @@
+import { retiredExtraIds } from './branch-retirement.js';
 import { isRemoteExecutorOwned } from './executor-ownership.js';
 import type { BranchEntry } from '../types.js';
 
@@ -94,7 +95,7 @@ export function isAutoWakeEligible(
   },
 ): boolean {
   // 归档保留容器元数据，但恢复前不得因被动预览访问重新占用资源。
-  if (branch.archive) return false;
+  if (branch.archive || branch.retirementNeedsDeploy) return false;
   // 项目暂停是人明确表达的「让它停着」，优先级高于任何停机来源分档。
   if (opts?.projectPaused === true) return false;
 
@@ -105,5 +106,5 @@ export function isAutoWakeEligible(
   // 远端部署记录和镜像分支即使缺 executorId 也不能在此重启。
   if (isRemoteExecutorOwned(branch.executorId) || branch.remoteDeployment || branch.mirror) return false;
   // 没有任何已建服务 = 从没成功部署过，restart 无物可重启，只能走完整部署。
-  return Object.keys(branch.services || {}).length > 0;
+  return Object.keys(branch.services || {}).some(id => !retiredExtraIds(branch).includes(id));
 }

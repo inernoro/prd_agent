@@ -96,6 +96,14 @@ describe('verified build reuse', () => {
     expect(Number(publication![1])).toBeGreaterThan(2);
   });
 
+  it('changes to the published MAP index catalog invalidate reuse and stage the exact source', () => {
+    expect(workflow.on.push.paths).toContain('scripts/mongodb-indexes.js');
+    const build = workflow.jobs['build-and-push'].steps;
+    const sparse = build.find(step => step.name === 'Checkout')?.with?.['sparse-checkout'];
+    if (typeof sparse === 'string') expect(sparse.trim().split(/\s+/)).toContain('scripts');
+    expect(run('build-and-push')).toContain('cmp scripts/mongodb-indexes.js cds/dist/services/map-index-catalog.txt');
+  });
+
   it('fingerprints exactly the inputs that trigger a build', () => {
     const listed = run('prepare').match(/git ls-tree HEAD -- ([\s\S]*?) \| sha256sum/)?.[1].split(/[\s\\]+/).filter(Boolean);
     expect(listed).toEqual(workflow.on.push.paths.map(pattern => pattern.replace(/\/\*\*$/, '')));
@@ -247,7 +255,7 @@ describe('parallel build and promotion gates', () => {
     expect(steps.indexOf(design)).toBeLessThan(steps.findIndex(step => step.name === 'Push design cover candidate'));
   });
 
-  it.each(['', 'pull', 'install', 'chromium', 'backend', 'vitest', 'web'])('requires the browser and the full build (%s)', failure => {
+  it.each(['', 'pull', 'install', 'chromium', 'backend', 'catalog', 'vitest', 'web'])('requires the browser and the full build (%s)', failure => {
     const result = check(build.run!, `
       docker() { [[ "$1" == pull && "$FAILURE" != pull ]]; }
       pnpm() {
@@ -259,6 +267,7 @@ describe('parallel build and promotion gates', () => {
       }
       timeout() { [[ "$FAILURE" != chromium ]]; }
       node() { [[ "$FAILURE" != backend ]]; }
+      cmp() { [[ "$FAILURE" != catalog ]]; }
     `, failure);
     expect(result.status).toBe(failure ? 1 : 0);
     expect(result.stdout.includes('built')).toBe(['', 'pull', 'web'].includes(failure));

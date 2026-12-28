@@ -1,3 +1,5 @@
+import { retiredExtraIds } from './branch-retirement.js';
+import { GithubExpressError, validExpressRuntime } from './github-express-policy.js';
 import { pullRegistryCandidate, registryStore } from './registry-access.js';
 import {withWritableSourceLayer, sourceWorkspaceCommand} from './source-workspace.js';
 import { nativeBindMountInspector, guardBindMountShell, type BindMountInspector } from './deployment-bind-mount-proof.js';
@@ -81,6 +83,7 @@ export interface ProjectNetworkResolver {
    * fallback 到 projectId)。
    */
   getProjectSlug?(projectId: string): string | undefined;
+  isGithubExpressLocked?(projectId: string): boolean;
   /**
    * 返回「本分支已发布入口表」的 env 片段(CDS_PREVIEW_URL / CDS_SERVICE_URLS)。
    *
@@ -785,7 +788,8 @@ export class ContainerService {
           try {
             if (runtime.staticWeb.branchId !== branch.id || runtime.staticWeb.projectId !== branch.projectId
               || runtime.staticWeb.profileId !== service.profileId || runtime.containerId !== runtime.staticWeb.id) throw new Error('静态预览恢复归属不一致');
-            if (['idle', 'stopped', 'stopping'].includes(service.status)) {
+            if (branch.archive || branch.retirementNeedsDeploy || retiredExtraIds(branch).includes(service.profileId)
+              || ['idle', 'stopped', 'stopping'].includes(service.status)) {
               this.stoppedStaticSites.set(runtime.staticWeb.id, { runtime: runtime.staticWeb, port: runtime.hostPort });
             } else await this.staticWebService().start(runtime.staticWeb, runtime.hostPort);
             restored.add(runtime.staticWeb.id);
@@ -1667,6 +1671,7 @@ export class ContainerService {
       return copy;
     });
     const accepted: BuildProfile[] = [];
+    if (this.networkResolver?.isGithubExpressLocked?.(entry.projectId) && !profiles.every(validExpressRuntime)) throw new GithubExpressError();
     for (let profile of profiles) {
       if (profile.managedBuild) {
         if (!context.sourceCommitSha || !/^[a-f0-9]{40}$/.test(context.sourceCommitSha)) throw new UnsafeDeploymentStorageError(profile.id, 'storage-runtime-artifact-required');
@@ -1708,6 +1713,10 @@ export class ContainerService {
     const prior = this.admittedProfileStorage.get(input);
     const initial = structuredClone(input), acceptedEntry = {...entry};
     const profile = this.networkResolver?.resolveProfileStorage?.(acceptedEntry,initial) || initial;
+    if (this.networkResolver?.isGithubExpressLocked?.(acceptedEntry.projectId)) {
+      if (!validExpressRuntime(profile)) throw new GithubExpressError();
+      delete profile.sourceFallbackProfile;
+    }
     const shell = this.qualifiedShell(context.assertCurrent);
     assertProfileStorageBoundary(profile, acceptedEntry.worktreePath);
     if (profile.managedBuild) throw new UnsafeDeploymentStorageError(profile.id, 'storage-runtime-artifact-required');
@@ -1804,6 +1813,10 @@ export class ContainerService {
     profile = structuredClone(profile);
     entry = {...entry};
     profile = this.networkResolver?.resolveProfileStorage?.(entry,profile) || profile;
+    if (this.networkResolver?.isGithubExpressLocked?.(entry.projectId)) {
+      if (!validExpressRuntime(profile)) throw new GithubExpressError();
+      delete profile.sourceFallbackProfile;
+    }
     const resourceFlags = [...workloadCgroupFlags(), ...dockerRuntimeResourceFlags(profile.resources)];
     if (customEnv) customEnv = {...customEnv};
     if (profile.staticWeb) {
@@ -3126,6 +3139,9 @@ export class ContainerService {
     const stoppedStatic = [...this.stoppedStaticSites.values()].find(site => site.runtime.id === containerName || site.runtime.serviceName === containerName);
     const staticSite = activeStatic || stoppedStatic;
     if (staticSite) {
+      if (context.operation === 'branch-auto-wake' && (!context.projectId || !context.branchId || !context.profileId
+        || staticSite.runtime.projectId !== context.projectId || staticSite.runtime.branchId !== context.branchId
+        || staticSite.runtime.profileId !== context.profileId)) return false;
       context.assertCurrent?.('before static preview restart');
       await this.staticWebService().stop(staticSite.runtime.id);
       context.assertCurrent?.('after static preview stop');
@@ -3135,9 +3151,26 @@ export class ContainerService {
       this.stoppedStaticSites.delete(staticSite.runtime.id);
       return true;
     }
+    // Every later diagnostic helper expects one Docker name or ID. Reject malformed or option-shaped targets.
+    if (typeof containerName !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(containerName)) return false;
     const shell = this.qualifiedShell(context.assertCurrent);
     context.assertCurrent?.('before restart identity');
-    const inspect = await shell.exec(`docker inspect --format="{{.State.Status}}" ${containerName}`);
+    const waking = context.operation === 'branch-auto-wake';
+    const format = '{"id":{{json .Id}},"managed":{{json (index .Config.Labels "cds.managed")}},"type":{{json (index .Config.Labels "cds.type")}},"project":{{json (index .Config.Labels "cds.project.id")}},"branch":{{json (index .Config.Labels "cds.branch.id")}},"profile":{{json (index .Config.Labels "cds.profile.id")}},"instance":{{json (index .Config.Labels "cds.instance")}}}';
+    const inspect = await shell.exec(waking
+      ? `docker inspect --type container --format ${this.shellQuote(format)} -- ${this.shellQuote(containerName)}`
+      : `docker inspect --format="{{.State.Status}}" ${this.shellQuote(containerName)}`);
+    let target = containerName;
+    if (waking && inspect.exitCode === 0) {
+      // Resolve once, verify the managed service, then restart that immutable container ID only.
+      let value;
+      try { value = JSON.parse(inspect.stdout); } catch { return false; }
+      if (!context.branchId || !context.projectId || !context.profileId || typeof value?.id !== 'string'
+          || !/^[a-f0-9]{64}$/.test(value.id) || value.managed !== 'true' || value.type !== 'app'
+          || value.instance !== computeCdsInstanceId(this.config.repoRoot)
+          || value.project !== context.projectId || value.branch !== context.branchId || value.profile !== context.profileId) return false;
+      target = value.id;
+    }
     context.assertCurrent?.('after restart identity');
     if (inspect.exitCode !== 0) {
       onOutput?.(`── 容器 ${containerName} 不存在，无法原地重启 ──\n`);
@@ -3168,7 +3201,7 @@ export class ContainerService {
     let restartIntent: ReturnType<typeof recordContainerLifecycleIntent>;
     let result: Awaited<ReturnType<IShellExecutor['exec']>>;
     try {
-      result = await shell.exec(`docker restart ${containerName}`, {
+      result = await shell.exec(`docker restart -- ${this.shellQuote(target)}`, {
         beforeStart: () => {
           context.assertCurrent?.('restart execution admitted');
           restartIntent = this.noteLifecycleIntent(containerName, 'cds-restart', context.reason || '原地重启现有容器', context);
@@ -3564,6 +3597,10 @@ export class ContainerService {
    */
   async getRunningContainerNames(): Promise<Set<string>> {
     return (await this.getRunningContainerNamesSnapshot()) ?? new Set<string>();
+  }
+
+  getRunningStaticServiceNames(): Set<string> {
+    return new Set(this.staticSites?.names() || []);
   }
 
   /** Application liveness includes static listeners; physical container accounting remains Docker-only. */
