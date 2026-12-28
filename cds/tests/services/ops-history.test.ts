@@ -117,3 +117,77 @@ describe('运营时间轴的证据边界',()=>{
     expect((await store.trend('1h')).points.reduce((n,p)=>n+p.count,0)).toBe(2);
   });
 });
+
+describe('运维历史的常设探针', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  function fixture() {
+    const clock = vi.spyOn(Date,'now').mockReturnValue(now);
+    const record = vi.fn(), findRecent = vi.fn().mockResolvedValue([]);
+    const ops = new OpsHistory(()=>state,'mock',undefined,false,undefined,{record,findRecent});
+    const trend = vi.fn().mockResolvedValue([]);
+    const events = vi.fn().mockResolvedValue([]);
+    const aggregate = vi.fn(()=>({toArray:trend}));
+    const find = vi.fn(()=>({sort:()=>({limit:()=>({toArray:events})})}));
+    vi.spyOn(ops as any,'connection').mockResolvedValue({collection:()=>({aggregate,find})});
+    return {clock, record, findRecent, ops, trend, events, aggregate, find};
+  }
+
+  it('无需打开页面即可发现降级，并发探针共用有界读取，瞬时故障不能被紧随的恢复吞掉', async () => {
+    const { ops, record, clock, trend } = fixture();
+    trend.mockRejectedValueOnce(new Error('driver-secret'));
+    expect(await Promise.all([ops.opsHistoryDegraded(now-1),ops.opsHistoryDegraded(now-1)])).toEqual([true,true]);
+    expect(trend).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({action:'degraded',details:{lane:'trend:1h'}}));
+    expect(JSON.stringify(record.mock.calls)).not.toContain('driver-secret');
+    clock.mockReturnValue(now+61_000);
+    expect(await ops.opsHistoryDegraded(now-1)).toBe(true);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({action:'recovered',details:{lane:'trend:1h'}}));
+    clock.mockReturnValue(now+661_000);
+    expect(await ops.opsHistoryDegraded(now+61_000)).toBe(false);
+    expect(record).toHaveBeenCalledTimes(2);
+  });
+  it('按读失败的原路径轮流复测，另一时段正常不提前恢复，保留原事件查询', async () => {
+    const { ops, record, clock, trend, events, find } = fixture();
+    trend.mockRejectedValue(new Error('unavailable'));
+    events.mockRejectedValueOnce(new Error('unavailable'));
+    expect((await ops.trend('7d')).persistence).toBe('unavailable');
+    expect((await ops.events('24h')).persisted).toBe(false);
+    expect((await ops.events('1h')).persisted).toBe(true);
+    expect(record).toHaveBeenCalledTimes(2);
+    clock.mockReturnValue(now+61_000);
+    expect(await ops.opsHistoryDegraded(now-1)).toBe(true);
+    expect(record).toHaveBeenCalledTimes(2);
+    clock.mockReturnValue(now+122_000);
+    expect(await ops.opsHistoryDegraded(now-1)).toBe(true);
+    expect(find).toHaveBeenLastCalledWith({at:{$gte:now+122_000-86400_000,$lte:now+122_000}},expect.anything());
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({action:'recovered',details:{lane:'events:24h'}}));
+    trend.mockResolvedValue([]);
+    clock.mockReturnValue(now+183_000);
+    expect(await ops.opsHistoryDegraded(now-1)).toBe(true);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({action:'recovered',details:{lane:'trend:7d'}}));
+  });
+  it('重启后承接短窗口内的故障，日志组件异常也保留本进程告警', async () => {
+    const { ops, record, clock, findRecent, trend } = fixture();
+    findRecent.mockResolvedValueOnce([{}]);
+    expect(await ops.opsHistoryDegraded(now-600_000)).toBe(true);
+    expect(findRecent).toHaveBeenCalledWith(expect.objectContaining({action:'degraded',limit:1}));
+    clock.mockReturnValue(now+700_000);
+    record.mockImplementation(()=>{throw Error('sink');});
+    trend.mockRejectedValue(new Error('driver'));
+    expect(await ops.opsHistoryDegraded(now+100_000)).toBe(true);
+  });
+  it('只有实际完成写回才能解除写入异常，未配置数据库不产生故障事件', async () => {
+    const {ops,record,clock} = fixture();
+    vi.spyOn(ops as any,'flush').mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(async () => { (ops as any).pending=[]; });
+    await (ops as any).capture(); await (ops as any).writing;
+    expect(await ops.opsHistoryDegraded(now-1)).toBe(true);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({action:'degraded',details:{lane:'write'}}));
+    clock.mockReturnValue(now+62_000);
+    await (ops as any).capture(); await (ops as any).writing;
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({action:'recovered',details:{lane:'write'}}));
+    const local=new OpsHistory(()=>state,undefined,undefined,false,undefined,{record});
+    await local.trend('24h');await local.events('24h');
+    expect(record).toHaveBeenCalledTimes(2);
+  });
+});
