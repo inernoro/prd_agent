@@ -24,6 +24,7 @@ public sealed class HuggingFaceLeaderboardFetcher(
     private const int PageSize = 100;
     private const int MaximumRows = 50000;
     private const int MaximumResponseBytes = 2 * 1024 * 1024;
+    private const string FallbackEligibleDataKey = "ModelLeaderboard.FallbackEligible";
 
     private static readonly IReadOnlyDictionary<string, string> Configs = new Dictionary<string, string>
     {
@@ -65,7 +66,9 @@ public sealed class HuggingFaceLeaderboardFetcher(
     {
         try { return await FetchOfficialAsync(board, ct); }
         catch (Exception ex) when (fallback is not null && !ct.IsCancellationRequested
-            && ex is HttpRequestException or TimeoutException or TaskCanceledException)
+            && ex is not AuditException
+            && (ex is HttpRequestException or TimeoutException or TaskCanceledException or IOException
+                || ex.Data[FallbackEligibleDataKey] is true))
         {
             return await fallback.FetchAsync(board, ct);
         }
@@ -264,7 +267,20 @@ public sealed class HuggingFaceLeaderboardFetcher(
             errorType = ex.GetType().Name;
             failure = SafeError(ex.Message);
             if (ex is JsonException or KeyNotFoundException or FormatException or OverflowException)
-                throw new InvalidOperationException("官方数据集响应格式无效，本次保留旧快照。", ex);
+            {
+                var formatError = new InvalidOperationException("官方数据集响应格式无效，本次保留旧快照。", ex);
+                // 出口拦截或错误代理返回 HTML 等非 JSON 正文时，在留存响应审计的前提下允许回退到备用源；
+                // 已是合法 JSON 但缺少或畸形字段（KeyNotFound/Format/Overflow）仍按官方结构变更拒收。
+                if (ex is JsonException)
+                    formatError.Data[FallbackEligibleDataKey] = true;
+                throw formatError;
+            }
+
+            // SafeOutboundHttpHandlerFactory 在 DNS 解析为空或被污染到保留/内网 IP 时直接抛
+            // InvalidOperationException（不会被 SocketsHttpHandler 包装成 HttpRequestException）。
+            // 尚未收到上游 HTTP 响应且并非调用方取消时归为官方源不可达，留存审计并允许回退备用源。
+            if (response is null && !ct.IsCancellationRequested && !ex.Data.IsReadOnly)
+                ex.Data[FallbackEligibleDataKey] = true;
             throw;
         }
         finally
