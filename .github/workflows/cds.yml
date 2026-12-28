@@ -71,6 +71,13 @@ jobs:
               - 'cds/src/domain/release-script-contract.ts'
               - 'cds/src/services/acceptance-overview.ts'
               - 'cds/src/services/acceptance-pipeline.ts'
+              - 'cds/src/routes/healing.ts'
+              - 'cds/src/services/healing.ts'
+              - 'cds/src/services/healing-agent.ts'
+              - 'cds/src/services/healing-queue.ts'
+              - 'cds/src/services/healing-store.ts'
+              - 'cds/src/services/human-auth.ts'
+              - 'cds/src/services/mongo-read-meter.ts'
               - 'cds/src/services/monitor-incident-link.ts'
               - '.claude/skills/cds/reference/menu-intents.json'
               - 'cds/package.json'
@@ -111,7 +118,7 @@ jobs:
       - name: Read and write records against a real MongoDB
         env:
           CDS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/?directConnection=true
-        run: pnpm -C cds exec vitest run tests/integration/agent-activity-mongo.test.ts
+        run: pnpm -C cds exec vitest run tests/integration/agent-activity-mongo.test.ts tests/integration/healing-mongo.test.ts
 
   build-and-test:
     name: Build & Smoke
@@ -310,13 +317,18 @@ jobs:
         if: matrix.part == 1
         run: pnpm run smoke:mobile-layout:offline
 
+      - name: Build web and check healing diagnostics (offline)
+        if: matrix.part == 3
+        run: |
+          pnpm --dir web typecheck
+          pnpm --dir web build
+          pnpm run smoke:healing
+
       - name: Project and branch search and card navigation (offline)
         if: matrix.part == 3
         env:
           CDS_CARD_EVIDENCE: ${{ runner.temp }}/cds-card-navigation
         run: |
-          pnpm --dir web typecheck
-          pnpm --dir web build
           pnpm exec vitest run tests/web/{palette-contrast-guard,page-enter-containing-block,navigation-receipt,surface-motion,theme-ripple,topbar-actions-right}.test.ts
           pnpm run smoke:card-navigation
 
