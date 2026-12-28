@@ -3138,6 +3138,17 @@ deploymentPhaseBudget.setRecoveredMemoryPressureHandler(reconcileRecoveredMemory
 const schedulerService = new SchedulerService(stateService, config.scheduler);
 schedulerService.setRuntimePresenceProvider(getObservedRunningContainerNames);
 schedulerService.setResourcePressureProvider(schedulerResourcePressure);
+schedulerService.setCoolingReporter(report => {
+  const waiting = deploymentPhaseBudget.startQueueSnapshot().filter(item => item.reason === 'memory-headroom');
+  const deficit = waiting.flatMap(item => item.memory?.deficitMB == null ? [] : [item.memory.deficitMB]);
+  activeServerEventLogStore?.record({
+    category: 'system', source: 'preview-retention', action: 'preview.memory-decision',
+    severity: report.outcome === 'no-candidate' || report.outcome === 'failed' ? 'warn' : 'info',
+    message: { 'no-candidate': '预览内存紧张，暂无符合休眠条件的分支', cooled: '预览内存调度已休眠一个分支',
+      failed: '预览内存调度未能确认休眠', clear: '预览内存压力已解除' }[report.outcome],
+    details: { ...report, waiting: waiting.length, minDeficitMB: deficit.length ? Math.ceil(Math.min(...deficit)) : null },
+  });
+});
 schedulerService.setMemoryCapacityProvider(deploymentPreviewMemoryCapacity,
   (limitMB, requestedWakeMB) => deploymentPhaseBudget.hasStartupMemoryPressure(limitMB, requestedWakeMB));
 schedulerService.setOperationProtection(slug => branchOperationCoordinator.getActiveOperations(slug)
