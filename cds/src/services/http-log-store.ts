@@ -103,12 +103,15 @@ export interface HttpLogStoreOptions {
   connectTimeoutMs?: number;
 }
 
+type SelfCheckHttpRow = Pick<HttpLogRecord, 'method' | 'path' | 'status' | 'durationMs'>;
+
 export interface HttpLogSink {
   record(record: Omit<HttpLogRecord, '_id' | 'ts'> & { ts?: Date | string }): void;
   beginActive?(record: Omit<ActiveHttpRequestRecord, 'id' | 'startedAt' | 'ageMs'> & { startedAt?: Date | string }): string;
   completeActive?(id: string): void;
   findActive?(filter?: HttpActiveRequestFilter): ActiveHttpRequestRecord[];
   findRecent?(filter?: HttpRecentLogFilter): Promise<HttpLogRecord[]>;
+  findRecentForSelfCheck?(filter: HttpRecentLogFilter): Promise<SelfCheckHttpRow[]>;
   /** 持续优化计时：每条转发请求都并进接口直方图，与日志抽样无关。 */
   speed?: SpeedRecorder;
 }
@@ -799,8 +802,8 @@ export class HttpLogStore {
     return true;
   }
 
-  async findRecent(filter: HttpRecentLogFilter = {}): Promise<HttpLogRecord[]> {
-    if (!this.collection) return [];
+  private recentCursor(filter: HttpRecentLogFilter) {
+    if (!this.collection) return null;
     const query: Record<string, unknown> = {};
     if (filter.requestId) query.requestId = filter.requestId;
     if (filter.host) query.host = filter.host;
@@ -829,7 +832,21 @@ export class HttpLogStore {
     const sort: Sort = filter.sort === 'duration'
       ? { durationMs: -1 as const, ts: -1 as const }
       : { ts: -1 as const };
-    return await mongoReadMeter.read('http-history', this.collection.find(query).sort(sort).limit(limit));
+    return this.collection.find(query).sort(sort).limit(limit);
+  }
+
+  async findRecent(filter: HttpRecentLogFilter = {}): Promise<HttpLogRecord[]> {
+    const cursor = this.recentCursor(filter);
+    return cursor ? mongoReadMeter.read('http-history', cursor) : [];
+  }
+
+  async findRecentForSelfCheck(filter: HttpRecentLogFilter): Promise<SelfCheckHttpRow[]> {
+    const cursor = this.recentCursor(filter);
+    if (!cursor) throw new Error('HTTP 日志库尚未连接，巡检暂时无法读取');
+    // 与详情共用筛选、排序和上限。只在数据库端挑出巡检需要的字段。
+    return mongoReadMeter.read('http-self-check', cursor.project<SelfCheckHttpRow>({
+      _id: 0, method: 1, path: 1, status: 1, durationMs: 1,
+    }));
   }
 
   async flush(): Promise<void> {
@@ -872,17 +889,20 @@ export class HttpLogStore {
   }
 
   private async pruneByCount(): Promise<void> {
-    if (!this.collection) return;
+    const collection = this.collection;
+    if (!collection) return;
     try {
-      const count = await this.collection.countDocuments();
-      if (count <= this.maxDocuments) return;
+      // 精确计算超额条数。空过滤走内建主键索引，避免每轮把日志正文读进缓存。
+      const count = await mongoReadMeter.count('http-prune-count', () =>
+        collection.countDocuments({}, { hint: '_id_' }));
+      if (collection !== this.collection || count <= this.maxDocuments) return;
       const overflow = count - this.maxDocuments;
-      const old = await mongoReadMeter.read('http-prune', this.collection
+      const old = await mongoReadMeter.read('http-prune', collection
         .find({}, { projection: { _id: 1 } })
         .sort({ ts: 1 })
         .limit(overflow));
-      if (old.length > 0) {
-        await this.collection.deleteMany({ _id: { $in: old.map((doc) => doc._id) } });
+      if (collection === this.collection && old.length > 0) {
+        await collection.deleteMany({ _id: { $in: old.map((doc) => doc._id) } });
       }
     } catch (err) {
       console.warn(`[http-log] prune failed: ${(err as Error).message}`);

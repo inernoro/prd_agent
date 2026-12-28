@@ -148,12 +148,14 @@ export interface SelfCheckDeps {
 /** 初始化未成功时真实日志类会返回空数组；必须保留未知，不能把不可读解释为零故障。 */
 export async function readHttpSelfCheckStats(store: HttpLogSink | null, initialized: boolean, sinceMs: number,
   nowMs = Date.now()): Promise<Awaited<ReturnType<SelfCheckDeps['httpStats']>>> {
-  if (!initialized || !store?.findRecent) return null;
+  if (!initialized || !store) return null;
+  const read = store.findRecentForSelfCheck?.bind(store) ?? store.findRecent?.bind(store);
+  if (!read) return null;
   // 上限 5000 条：30 分钟里超过这个量的实例，统计会截到最近 5000 条，
   // 比例仍然成立，只是样本量少报——宁可少报也不拉整个集合。
-  const rows = await store.findRecent({ layer: 'master', since: new Date(sinceMs), limit: 5000, sort: 'recent' });
+  const rows = await read({ layer: 'master', since: new Date(sinceMs), limit: 5000, sort: 'recent' });
   // 恢复流可能给浏览器200，但原上游失败必须被常设监控读到；有限查询不扫描整个集合。
-  const streamErrors = await store.findRecent({ layer: 'forwarder', minStatus: 500,
+  const streamErrors = await read({ layer: 'forwarder', minStatus: 500,
     pathContains: '/_cds/api/', since: new Date(nowMs - 6 * 60 * 60_000), limit: 5000, sort: 'recent' });
   const branches = rows
     .filter((r) => r.method === 'GET' && (r.path === '/api/branches' || r.path.startsWith('/api/branches?')))
