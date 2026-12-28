@@ -1,3 +1,4 @@
+import { isSystemAdministrator } from '../domain/auth.js';
 import { createHmac, randomBytes } from 'node:crypto';
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import type { CdsPasskeyStore } from '../domain/passkey.js';
@@ -44,7 +45,7 @@ export function createSystemPasswordApproval(origin: URL, auth: AuthService, sto
       }).catch(() => null);
       if (!result?.verified || !await store.advanceCounter(key.id, key.counter, result.authenticationInfo.newCounter)) return null;
       const approver = await auth.findUserById(key.userId);
-      return approver?.isSystemOwner && approver.status === 'active' && (approver.username || approver.githubLogin)
+      return approver && isSystemAdministrator(approver) && approver.status === 'active' && (approver.username || approver.githubLogin)
         ? approver
         : null;
     },

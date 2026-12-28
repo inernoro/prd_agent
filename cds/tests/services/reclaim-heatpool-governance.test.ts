@@ -116,7 +116,7 @@ describe('回收与热池治理不变量', () => {
     f.scheduler.pin(branch.id, createBranchPin({ ttlSeconds: 60, reason: '本次验收' }, {}, 'agent:fixture', f.now()));
     f.add('legacy', { pinnedByUser: true }); f.add('main', { branch: 'main' }); f.config.pinnedBranches = ['configured']; f.add('configured');
     expect(f.scheduler.isPinned(branch)).toBe(true);
-    expect(() => createBranchPin({ permanent: true, reason: 'x', authorizationRef: 'owner said so' }, { cdsUser: { isSystemOwner: true } }, 'agent')).toThrow('系统所有者');
+    expect(() => createBranchPin({ permanent: true, reason: 'x', authorizationRef: 'owner said so' }, { cdsUser: { isSystemOwner: true } }, 'agent')).toThrow('系统管理员');
     expect(mayChangePin(true, undefined, {}, 'agent')).toBe(false);
     expect(mayChangePin(true, undefined, { _cdsBasicHumanAuth: true, cdsUser: { username: 'reader', isSystemOwner: false } }, 'reader')).toBe(false);
     f.advance(61000); await flushAllJsonStateStores();

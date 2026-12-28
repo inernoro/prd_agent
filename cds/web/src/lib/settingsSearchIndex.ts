@@ -446,7 +446,7 @@ export const PROJECT_SETTINGS_INDEX: SettingsIndexEntry[] = [
   {
     id: 'proj:delivery:registry-credentials',
     label: 'CNB 镜像拉取凭据',
-    hint: '交付模式 · 系统所有者管理本项目的默认凭据和仓库专用凭据',
+    hint: '交付模式 · 系统管理员管理本项目的默认凭据和仓库专用凭据',
     tab: 'delivery',
     scope: 'project',
     keywords: ['交付模式', 'CNB', 'docker.cnb.cool', 'registry', 'pull', '私有镜像', '镜像仓库', '镜像凭据', '拉取凭据', '访问令牌'],

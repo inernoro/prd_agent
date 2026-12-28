@@ -25,7 +25,7 @@ export function createSystemPasswordRouter(deps: SystemPasswordDeps): Router {
     return async (req: Request, res: Response): Promise<void> => {
       const user = (req as Request & { cdsUser?: CdsUser }).cdsUser;
       if (!user || !isHumanSystemOwner(req)) {
-        res.status(user ? 403 : 401).json({ code: 'system_owner_required', error: '此操作需要已验证的系统所有者' });
+        res.status(user ? 403 : 401).json({ code: 'system_owner_required', error: '此操作需要已验证的系统管理员' });
         return;
       }
       res.setHeader('Cache-Control', 'private, no-store');
@@ -93,7 +93,7 @@ export function createSystemPasswordRouter(deps: SystemPasswordDeps): Router {
       throw new AccountActionError(404, 'account_action_not_found', '未找到这次系统账号变更');
     }
     if (request.requestedByAccountId !== user.id) {
-      throw new AccountActionError(403, 'approval_actor_mismatch', '请由发起本次更改的所有者逐次确认');
+      throw new AccountActionError(403, 'approval_actor_mismatch', '请由发起本次更改的系统管理员逐次确认');
     }
     if (request.status === 'completed') {
       res.json({ request: publicAccountAction(request) });

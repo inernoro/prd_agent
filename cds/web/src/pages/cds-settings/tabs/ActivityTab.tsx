@@ -10,7 +10,7 @@ import { AccountAudit } from '../components/AccountAudit';
 const ACTION_LABEL: Record<string, string> = {
   login: '登录',
   logout: '退出登录',
-  bootstrap: '初始化系统所有者',
+  bootstrap: '初始化系统管理员',
   'change-password': '修改密码',
   'system-password.rotate': '批准并修改系统密码',
   'create-user': '创建用户',
@@ -42,7 +42,7 @@ export function ActivityTab({ canViewAll, canFilterAccounts }: { canViewAll: boo
       if (!signal.aborted) setRows(next);
     } catch (err) {
       if (!signal.aborted) {
-        setError(err instanceof ApiError && err.status === 403 ? '没有读取操作记录的权限，请联系系统所有者。' : err instanceof ApiError && err.status === 401 ? '未登录，请登录后重新读取操作记录。' : '操作记录读取失败，请重新读取。');
+        setError(err instanceof ApiError && err.status === 403 ? '没有读取操作记录的权限，请联系系统管理员。' : err instanceof ApiError && err.status === 401 ? '未登录，请登录后重新读取操作记录。' : '操作记录读取失败，请重新读取。');
         setErrorDetail(err instanceof Error ? err.message : String(err));
       }
     } finally { if (!signal.aborted) setRefreshing(false); }
@@ -59,8 +59,8 @@ export function ActivityTab({ canViewAll, canFilterAccounts }: { canViewAll: boo
       title="用户操作痕迹"
       description={
         canViewAll
-          ? '系统所有者可查看全部用户的关键操作记录（登录、改密、用户管理等）。'
-          : '展示你自己的关键操作记录。系统所有者可查看全部用户记录。'
+          ? '系统管理员可查看全部用户的关键操作记录（登录、改密、用户管理等）。'
+          : '展示你自己的关键操作记录。系统管理员可查看全部用户记录。'
       }
     >
       <div className="space-y-4">

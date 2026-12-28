@@ -29,7 +29,7 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
     if (device && method === 'GET' && path === '/api/credentials/self-check') { next(); return; }
     const deny = () => res.status(403).json({
       error: 'human_project_forbidden',
-      message: '你没有此项目或系统操作的权限，请联系系统所有者分配项目授权。',
+      message: '你没有此项目或系统操作的权限，请联系系统管理员分配项目授权。',
     });
     if ((method === 'GET' && ['/api/me', '/api/auth/status', '/api/auth/activity', '/api/auth/design/notices'].includes(path))
       || (method === 'GET' && path === '/api/access-requests' && req.query.queue === 'mine')
@@ -65,7 +65,7 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
       if (!project || !canHumanAccessProject(req, state, project.id)) return false;
       return true;
     };
-    // The account router bounds both the subject and the operation against current administrator grants.
+    // The account router verifies system administrator access or a specific preview approval.
     if (kind === 'auth' && id === 'users' && segments.length === 4 && segments[3] === 'projects'
       && (method === 'GET' || method === 'PUT')) { next(); return; }
     if (kind === 'auth' && id === 'users' && segments.length === 5 && segments[3] === 'projects'
@@ -224,7 +224,7 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
       const isBuildRequest = method === 'POST' && /^(deploy|force-rebuild)$/i.test(action || '');
       if (isBuildRequest && (req.query.force === '1' || req.query.force === 'true')) { deny(); return; }
       if (isBuildRequest && state.getProject(branch.projectId || 'default')?.paused === true) {
-        res.status(423).json({ error: 'project_paused', message: '项目已被系统所有者暂停，不能部署。请联系所有者恢复项目后重试。' });
+        res.status(423).json({ error: 'project_paused', message: '项目已被系统管理员暂停，不能部署。请联系所有者恢复项目后重试。' });
         return;
       }
       if (action === 'copy-config-from') {

@@ -106,7 +106,7 @@ describe('主线程诊断路由', () => {
     expect(JSON.stringify(res.body.experience)).not.toContain('/home/');
   });
 
-  it('健康失败阶段仅人类系统所有者可见，混入项目密钥也拒绝', async () => {
+  it('健康失败阶段仅人类系统管理员可见，混入项目密钥也拒绝', async () => {
     const path = '/api/cds-system/diagnostics/main-thread';
     expect((await call(server, 'GET', path)).body).not.toHaveProperty('readiness');
     const owner = await call(server, 'GET', path, { 'x-test-owner': '1' });
@@ -241,7 +241,7 @@ describe('正式浏览器样本收据', () => {
   });
   afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); });
 
-  it('历史和实测证据只对系统所有者开放，拒绝任意时间范围和数据源',async()=>{
+  it('历史和实测证据只对系统管理员开放，拒绝任意时间范围和数据源',async()=>{
     const base='/api/cds-system/diagnostics/ops-';
     for (const view of ['trend','visits','events']) {
       for (const role of ['project','member','unknown','sso','both']) {
@@ -256,7 +256,7 @@ describe('正式浏览器样本收据', () => {
     expect((await call(server,'GET',base+'benchmark',owner)).status).toBe(404);
   });
 
-  it('操作热点仅允许系统所有者读取，拒绝混合身份、重复项目参数，不回传路径和追踪信息', async () => {
+  it('操作热点仅允许系统管理员读取，拒绝混合身份、重复项目参数，不回传路径和追踪信息', async () => {
     const url = '/api/cds-system/diagnostics/operation-hotspots';
     for (const role of ['project', 'member', 'unknown', 'sso', 'both']) {
       expect((await call(server, 'GET', url, { role })).status).toBe(403);
@@ -285,7 +285,7 @@ describe('正式浏览器样本收据', () => {
     expect(res.body.services).toBeNull();
   });
 
-  it('仅系统所有者可回读，旧标签和接收版本分列，拒绝项不阻塞其他样本', async () => {
+  it('仅系统管理员可回读，旧标签和接收版本分列，拒绝项不阻塞其他样本', async () => {
     const rejected = 'f'.repeat(32);
     expect((await post([event, { ...event, id: rejected, sample: { ...event.sample, route: 'unwanted' } }])).body)
       .toEqual({ acknowledged: [id], rejected: [rejected] });

@@ -49,7 +49,7 @@ export function PreviewAccessPage() {
     finally { setBusy(''); }
   }
   const info = access.data;
-  const approver = info?.approver ?? 'CDS 系统所有者';
+  const approver = info?.approver ?? 'CDS 系统管理员';
   useEffect(() => {
     if (info?.state === 'requested') setWaiting(true);
     if (info?.state === 'ready' || access.error) setWaiting(false);
@@ -141,7 +141,7 @@ function PreviewApprovalSettings({ projects }: { projects: NamedOption[] }) {
       }}>{projects.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label>
       <label>项目审批人<select aria-label="项目审批人" disabled={saving || current.loading || !current.data} value={selected}
         onChange={event => { setSelection(event.target.value); setStatus(''); setError(''); }}>
-        <option value="">CDS 系统所有者</option>
+        <option value="">CDS 系统管理员</option>
         {current.data?.members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
       </select></label>
       {current.loading && <ContentLoading label="正在读取项目成员" />}
