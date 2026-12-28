@@ -406,6 +406,15 @@ export async function uploadAndVerifyR2Backup(opts: {
     } as RequestInit & { duplex: 'half' });
     if (!put.ok) throw await r2HttpFailure('离机备份上传失败', put);
     await put.body?.cancel().catch(() => undefined);
+    // A peer may reply after Content-Length bytes, before the async EOF read.
+    // Only wait once all expected bytes have actually left the local queue.
+    if (stream.bytesRead !== digest.bytes || stream.readableLength) throw new Error('离机备份上传未完整读取文件');
+    if (!stream.readableEnded) {
+      // An additional byte means the file changed. Do not drain a growing file.
+      stream.once('data', () => stream.destroy(new Error('离机备份上传期间文件增长')));
+      stream.resume();
+    }
+    await closed;
     if (stream.errored) throw stream.errored;
     if (!stream.readableEnded || stream.bytesRead !== digest.bytes) throw new Error('离机备份上传未完整读取文件');
   } finally {

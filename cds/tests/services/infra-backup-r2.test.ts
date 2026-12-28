@@ -170,6 +170,36 @@ describe('R2 离机备份', () => {
     }
   });
 
+  it('最后一块已交付但 end 尚未触发时，等待真实 EOF 后再回读', async () => {
+    const file = path.join(os.tmpdir(), `cds-r2-eof-${process.pid}.bin`);
+    created.push(file);
+    const body = Buffer.alloc(64 * 1024, 42);
+    fs.writeFileSync(file, body);
+    let stream: fs.ReadStream | undefined;
+    const calls: string[] = [];
+    await uploadAndVerifyR2Backup({
+      config: { endpoint: 'https://storage.invalid', bucket: 'b', prefix: '', accessKeyId: 'fake', secretAccessKey: 'fake' },
+      filePath: file, fileName: 'snapshot', fetchImpl: async (_input, init) => {
+        calls.push(String(init?.method));
+        if (init?.method === 'PUT') {
+          const source = stream = init.body as unknown as fs.ReadStream;
+          await new Promise<void>((resolve, reject) => {
+            source.once('error', reject);
+            source.once('data', () => { source.pause(); resolve(); });
+          });
+          expect(source.bytesRead).toBe(body.length);
+          expect(source.readableEnded).toBe(false);
+          return new Response(null);
+        }
+        expect(stream?.readableEnded).toBe(true);
+        return new Response(null, { headers: {
+          'content-length': String(body.length), 'x-amz-meta-sha256': crypto.createHash('sha256').update(body).digest('hex'),
+        } });
+      },
+    });
+    expect(calls).toEqual(['PUT', 'HEAD']);
+  });
+
   it('上传没有消耗完文件就提前返回成功时，不能凭历史回读放行', async () => {
     const file = path.join(os.tmpdir(), `cds-r2-incomplete-${process.pid}.bin`);
     created.push(file);
