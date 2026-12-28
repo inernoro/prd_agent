@@ -19,7 +19,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
   dom.window.HTMLElement.prototype.scrollTo = () => {};
   const router = await import('react-router-dom'); globalThis.__journeyRouter = { ...router.default, ...router };
   const base = { appCallerCode: 'shared-code', requestType: 'chat', platformId: 'upstream', status: 'failed', statusCode: 403, model: 'sample-model', logicalModelPublicId: 'business-route', logicalModelId: 'route-id', provider: 'example-upstream', operation: 'invoke', startedAt: new Date(Date.now() - 60 * 60_000).toISOString(), upstreamCallCount: 1, error: '账户额度不足', providerAttempts: [] };
-  globalThis.__journey = { calls: [], rows: [1, 2, 3, 4].map(i => ({ ...base, id: `row-${i}`, requestId: `request-${i}` })) };
+  globalThis.__journey = { calls: [], rows: [1, 2, 3, 4].map(i => ({ ...base, isFallback: i === 4, expectedModel: 'business-route', id: `row-${i}`, requestId: `request-${i}` })) };
   const apiSource = await readFile(new URL('../src/lib/api.ts', import.meta.url), 'utf8');
   const apiNames = [...apiSource.matchAll(/^export (?:async )?function (\w+)/gm)].map(match => match[1]);
   const server = await createServer({ root: process.env.W2_TEST_ROOT || fileURLToPath(new URL('../', import.meta.url)), server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent', optimizeDeps: { noDiscovery: true, include: [] }, ssr: { noExternal: ['react-router-dom'] }, plugins: [{ name: 'journey-api', enforce: 'pre', resolveId(id) { if (id === 'react-router-dom') return '\0journey-router'; }, load(id) {
@@ -64,6 +64,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.equal(globalThis.__journey.calls.length, callsBeforeBack, 'Back keeps the same query window and does not load page 1');
     const lastRow = document.querySelectorAll('.lg-log-table-row')[3];
     assert.equal(lastRow.querySelector('.lg-log-model-name').textContent, 'sample-model');
+    assert.equal(lastRow.querySelector('[title*="business-route"]'), null);
     const modelAnchor = lastRow.querySelector('a[href^="/models/view"]');
     assert.equal(modelAnchor.querySelector('.lg-log-entity').title, 'sample-model');
     await act(async () => modelAnchor.focus());

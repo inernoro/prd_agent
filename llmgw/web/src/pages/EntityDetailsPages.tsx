@@ -254,6 +254,8 @@ export function ModelDetailsPage() {
     return physicalForDetail(models, '', requestedPlatformId, requestedModel);
   }, [logical, logicalModelId, models, physicalModelId, requestedModel, requestedPlatformId]);
   const primaryModel = fromRequest ? modelForRequest(physicalModels, logical, requestedPlatformId, requestedModel) : physicalModels[0] ?? null;
+  const requestProvider = fromRequest && requestedPlatformId ? platforms.find(item => item.id === requestedPlatformId)?.name : null;
+  const enabled = logical?.enabled ?? primaryModel?.enabled ?? true;
   const relatedPlatforms = useMemo(() => {
     const ids = new Set([
       requestedPlatformId,
@@ -280,13 +282,13 @@ export function ModelDetailsPage() {
       kind="model"
       title={title || '未命名模型'}
       identifier={identifier || '未标注模型'}
-      subtitle={fromRequest ? '本次请求的上游型号' : logical ? '公开模型' : registeredModel ? '上游模型' : '请求中的模型标识 · 当前配置未解析'}
+      subtitle={fromRequest ? [requestProvider, '本次请求的上游型号'].filter(Boolean).join(' · ') : logical ? '公开模型' : registeredModel ? '上游模型' : '请求中的模型标识 · 当前配置未解析'}
       description={!registeredModel ? '当前配置中未找到该型号，仅展示已记录的请求。'
         : fromRequest ? '型号取自这次请求。下方显示当前配置的线路和价格，实际费用以请求记录为准。'
         : logical?.description || primaryModel?.remark || '查看当前可用的供应方、能力、价格和最近请求。'}
       icon={<ModelEntityIcon model={identifier} size="lg" />}
       status={!registeredModel ? [{ label: '当前配置未解析', tone: 'neutral' }] : [
-        { label: (logical?.enabled ?? primaryModel?.enabled ?? true) ? '已启用' : '已停用', tone: (logical?.enabled ?? primaryModel?.enabled ?? true) ? 'good' : 'warning' },
+        { label: (fromRequest && logical ? '原路由' : '') + (enabled ? '已启用' : '已停用'), tone: enabled ? 'good' : 'warning' },
         { label: logical ? `${providerGroups.length} 个供应方 · ${logical.offerings.length} 条上游线路` : `${relatedPlatforms.length} 个可见上游`, tone: 'neutral' },
         { label: capabilities.length ? `${capabilities.length} 项能力` : '能力未标注', tone: capabilities.length ? 'good' : 'warning' },
       ]}
