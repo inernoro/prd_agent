@@ -137,7 +137,7 @@ it('短轨减速到星核落点，星空原尺寸停留后单独淡出，清理�
   expect(field.isConnected).toBe(false);
 });
 
-it('入夜落定后少数亮星错峰明灭，反向切换清除闪烁，天亮不重播', () => {
+it('入夜落定后少数亮星错峰明灭，中途反向接续当前亮度和闪烁相位', () => {
   render().click();
   const button = render(true);
   const dust = document.querySelector<HTMLElement>('.eclipse-dust')!;
@@ -154,11 +154,47 @@ it('入夜落定后少数亮星错峰明灭，反向切换清除闪烁，天亮�
     expect(Number(frames[1].opacity)).toBeLessThan(0.5);
     expect(frames.every((f) => !f.transform)).toBe(true);
   }
+  const night = animations.find((a) => a.target === dust && a.onfinish)!;
+  Object.assign(night, { currentTime: 5000 });
+  dust.style.opacity = '0.55';
   Object.assign(animations.find((a) => a.target.className === 'eclipse-shade')!, { playState: 'finished' });
   button.click();
   render(false);
   for (const a of twinkles) expect(a.cancel).toHaveBeenCalledOnce();
-  expect(document.querySelector('.eclipse-dust')!.childElementCount).toBe(0);
+  const dawn = animations.find((a) => a.target === dust && a.onfinish)!;
+  expect(dawn.frames[0].opacity).toBeCloseTo(0.55);
+  const resumed = animations.filter((a) => a.target.parentElement === dust);
+  expect(resumed.map((a) => a.timing.delay)).toEqual(twinkles.map((a) => Number(a.timing.delay) - 5000));
+  dawn.onfinish!();
+  expect(dust.childElementCount).toBe(0);
+});
+
+it('从静止黑夜切回白天时，星空先闪现，星点与短轨对齐后一起收回', () => {
+  render(true).click();
+  render(false);
+  const dust = document.querySelector('.eclipse-dust')!;
+  const glints = animations.filter((a) => a.target.parentElement === dust);
+  expect(glints.length).toBeGreaterThan(1);
+  expect(glints.length).toBeLessThanOrEqual(18);
+  expect(glints.every((a) => a.timing.iterations === 1)).toBe(true);
+  expect(new Set(glints.map((a) => a.timing.delay)).size).toBeGreaterThan(1);
+  const fade = animations.find((a) => a.target === dust && a.onfinish)!;
+  const motion = animations.find((a) => a.target === dust && !a.onfinish)!;
+  const short = animations.find((a) => a.target === document.querySelector('.eclipse-trails img:last-child'))!;
+  expect(fade.timing).toMatchObject({ direction: 'normal', duration: 2000 });
+  expect(fade.frames[0].opacity).toBe(0);
+  expect(fade.frames.at(-1)?.opacity).toBe(0);
+  expect(motion.timing.direction).toBe('reverse');
+  expect(short.timing).toEqual(motion.timing);
+  expect(short.frames.map((f) => f.offset)).toEqual(motion.frames.map((f) => f.offset));
+  const gather = (1 - Number(short.frames.at(-1)?.offset)) * eclipseMs;
+  expect(gather).toBeCloseTo(400);
+  expect(Number(fade.frames.find((f) => f.opacity === 1)?.offset) * eclipseMs).toBeCloseTo(gather);
+  expect(short.frames.at(-1)?.opacity).toBe(0);
+  expect(motion.frames.at(-1)?.transform).toBe('rotate(0deg) scale(1)');
+  expect(document.querySelectorAll('.daylight-eclipse')).toHaveLength(1);
+  fade.onfinish!();
+  expect(dust.isConnected).toBe(false);
 });
 
 it('星轨慢放不延长月面与换色，余辉中再点击仍按正常速度切换', () => {

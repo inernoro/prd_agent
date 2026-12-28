@@ -29,7 +29,6 @@ export function starField(
   y: number,
   radius: number,
   rotation: number,
-  dark: boolean,
 ) {
   const stars: string[] = [];
   const glints: { left: number; top: number; image: string }[] = [];
@@ -38,8 +37,8 @@ export function starField(
     const px = Math.floor(x + radius * d * Math.cos(angle + turn)) + 0.5;
     const py = Math.floor(y + radius * d * Math.sin(angle + turn)) + 0.5;
     if (px < 0 || py < 0 || px > width || py > height) return;
-    // 仅入夜时单独合成少数亮星，其余星点共用一张静态图。
-    const twinkle = dark && energy > 0.71 && glints.length < 18;
+    // 昼夜共用同一组亮星，其余星点合成一张静态图。
+    const twinkle = energy > 0.71 && glints.length < 18;
     const sx = twinkle ? glintSize / 2 : px;
     const sy = twinkle ? glintSize / 2 : py;
     const color = tint < 0.25 ? '#ffe3bd' : tint < 0.74 ? '#c0dcff' : '#f4f5ff';

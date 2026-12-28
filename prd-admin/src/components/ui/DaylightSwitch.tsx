@@ -45,6 +45,7 @@ function mountEclipse(image: HTMLImageElement, initial: boolean) {
   }
   function play(dark: boolean, controller?: AbortController) {
     const pos = position();
+    const previous = controller && !dark ? sky.settledSky() : undefined;
     stop();
     from = pos;
     destination = Number(dark);
@@ -92,7 +93,7 @@ function mountEclipse(image: HTMLImageElement, initial: boolean) {
     document.addEventListener('visibilitychange', finish, options);
     window.addEventListener('resize', finish, options);
     window.addEventListener('scroll', finish, { ...options, capture: true });
-    sky.play(box, dark, finish);
+    sky.play(box, dark, finish, previous);
   }
   return {
     position,
