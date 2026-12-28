@@ -5837,7 +5837,9 @@ startEventLoopLagMonitor();
 // ── Master server (dashboard + API on masterPort) ──
 // serverDeps 保留引用：uptimeMonitor 在下面才构造，建好后回填给 /healthz 用。
 const routeProbeTiming = new RouteProbeTiming();
+let healingHealth: SelfCheckDeps['healingHealth'];
 const serverDeps: ServerDeps = {
+  registerHealingHealth: read => { healingHealth = { read, config: uptimeConfig }; },
   routeProbeTiming,
   branchLifecycleService,
   getPublishedRoutes: host => forwarderRoutePublisher?.getPublishedRoutes(host) ?? [],
@@ -6720,6 +6722,7 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
    * 一律 401，文档一个字都不吐。用户 2026-09-16：「免登录不行，泄漏数据。」
    */
   const selfCheckDeps: SelfCheckDeps = {
+    healingHealth,
     now: () => Date.now(),
     ...(previewActivitySelfCheck ? { previewActivity: previewActivitySelfCheck } : {}),
     ...(resourceUsageSampler ? { resourceSample: getLatestResourceUsage } : {}),
