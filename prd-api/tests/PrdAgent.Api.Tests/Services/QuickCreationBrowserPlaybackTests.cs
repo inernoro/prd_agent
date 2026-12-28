@@ -9,6 +9,153 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class QuickCreationBrowserPlaybackTests
 {
+    [Theory]
+    [InlineData("aac", "AAC+保留", "")]
+    [InlineData("opus", "", "Opus-original")]
+    [InlineData(null, "AAC+保留", "Opus-original")]
+    [InlineData("unknown", "AAC+保留", "Opus-original")]
+    public void QuickPreviewOnlyOmitsAnUnneededTopLevelTrack(string? codec, string aac, string opus)
+    {
+        var bundle = """
+            { "version":1, "opus": "Opus-original", "scenes":[{"aac":"不是音轨","code":"</script>"}],
+              "aac": "AAC+保留", "captions": [ "第一句" ] }
+            """u8.ToArray();
+        var original = bundle.ToArray();
+        var html = Encoding.UTF8.GetString(QuickCreationBrowserPlayback.PlaybackHtml(bundle, null, false, codec));
+        const string marker = "<script type=\"application/json\" id=\"film\">";
+        var start = html.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
+        using var film = JsonDocument.Parse(html[start..html.IndexOf("</script>", start, StringComparison.Ordinal)]);
+        var data = film.RootElement;
+        Assert.Equal(aac, data.GetProperty("aac").GetString());
+        Assert.Equal(opus, data.GetProperty("opus").GetString());
+        Assert.Equal("不是音轨", data.GetProperty("scenes")[0].GetProperty("aac").GetString());
+        Assert.Equal("</script>", data.GetProperty("scenes")[0].GetProperty("code").GetString());
+        Assert.Equal("第一句", data.GetProperty("captions")[0].GetString());
+        Assert.Equal(original, bundle);
+    }
+
+    [Theory]
+    [InlineData("""{"version":1,"aac":"ONLY"}""", "opus")]
+    [InlineData("""{"version":1,"aac":"","opus":"ONLY"}""", "aac")]
+    [InlineData("""{"version":1,"aac":"ONLY","opus":null}""", "opus")]
+    [InlineData("""{"version":1,"aac":"ONLY","aac":"SECOND","opus":"OTHER"}""", "opus")]
+    public void QuickPreviewPreservesSingleAndAmbiguousAudio(string json, string codec)
+    {
+        var bundle = Encoding.UTF8.GetBytes(json);
+        Assert.Equal(QuickCreationBrowserPlayback.PlaybackHtml(bundle, null, false),
+            QuickCreationBrowserPlayback.PlaybackHtml(bundle, null, false, codec));
+    }
+
+    [Theory]
+    [InlineData("quick")]
+    [InlineData("project")]
+    [InlineData("direct")]
+    [InlineData("hosted")]
+    public void EarlyPlaybackOnlyAcceptsTheOwningFrame(string source)
+    {
+        var html = source is "quick" or "project"
+            ? Encoding.UTF8.GetString(QuickCreationBrowserPlayback.PlaybackHtml("{}"u8.ToArray(), null, false))
+            : QuickCreationFilmDelivery.PlaybackShell(null, null, hosted: source == "hosted");
+        var listener = html[html.IndexOf("window.addEventListener('message'", StringComparison.Ordinal)
+            ..html.IndexOf("window.parent.postMessage({type:'map-film-ready'", StringComparison.Ordinal)];
+        using var js = new Engine();
+        js.Execute("""
+            let plays=0, asked=false, started=false, receive;
+            const audio={paused:true}, parent={parent:{}}, window={addEventListener(_,fn){receive=fn}};
+            function togglePlayback(){plays++}
+            function ask(source){receive({source,data:{type:'map-film-play'}})}
+            """);
+        if (source == "project") js.Execute("window.name='map-film-controls-below'");
+        else if (source != "hosted") js.Execute("window.name='map-quick-film'");
+        js.Execute(listener);
+        var owner = source == "hosted" ? "parent.parent" : "parent";
+        var other = source == "hosted" ? "parent" : "parent.parent";
+        js.Execute($"ask({other}); ask(window); ask({{}});");
+        Assert.Equal(0, js.Evaluate("plays").AsNumber());
+        js.Execute($"ask({owner}); started=true; ask({owner}); started=false; asked=true; ask({owner});");
+        Assert.Equal(1, js.Evaluate("plays").AsNumber());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OpeningSilenceOnlyOffsetsFirstSceneAfterMappingTheSelectedVoice(bool capture)
+    {
+        var html = QuickCreationBrowserPlayback.RenderSandbox(Encoding.UTF8.GetBytes("{}"), captureOnly: capture);
+        var source = html[html.IndexOf("function sourceTime(", StringComparison.Ordinal)
+            ..html.IndexOf("async function paint()", StringComparison.Ordinal)];
+        using var player = new Engine();
+        player.Execute("""
+            const film={openingHoldSeconds:2,scenes:[{durationSec:12},{durationSec:5}],
+              captions:[{fromSec:3,toSec:6,text:'第一句'}]};
+            const end=[12,17],duration=17,sceneAt=t=>t<12?0:1;
+            const caption={},canvas={},selectedCoverReady=false;
+            let activeScene=0,lastTime=-1;
+            const getScene=async()=>({prepare:async()=>{},renderFrame:async(_,s)=>{lastTime=s;}});
+            """);
+        player.Execute(source);
+        double Frame(string t)
+        {
+            player.Evaluate($"draw({t},true)").UnwrapIfPromise();
+            return player.Evaluate("lastTime").AsNumber();
+        }
+
+        // 老片只有封面停留时间，不能据此推断曾给音轨补过静音。
+        Assert.Equal(3, Frame("3"));
+        player.Execute("film.introPaddingSec=1.25");
+        Assert.Equal(0, Frame("1.9"));
+        Assert.Equal(0.75, Frame("2"));
+        Assert.Equal(1.75, Frame("3"));
+        Assert.Equal("第一句", player.Evaluate("caption.textContent").AsString());
+        player.Execute("film.scenes[0].timeMap=[{at:0,source:0},{at:2,source:2},{at:12,source:17}]");
+        Assert.Equal(3.75, Frame("4"));
+        Assert.Equal("第一句", player.Evaluate("caption.textContent").AsString());
+        Assert.Equal(15.75, Frame("12-1e-10"), 8);
+        Assert.Equal(0, Frame("12"));
+        Assert.Equal(1, Frame("13"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PlaybackAndExport_ReplaceOnlyShortBrokenFramesWithinTheSameCue(bool capture)
+    {
+        var html = QuickCreationBrowserPlayback.RenderSandbox(Encoding.UTF8.GetBytes("{}"), captureOnly: capture);
+        var source = html[html.IndexOf("function sourceTime(", StringComparison.Ordinal)
+            ..html.IndexOf("async function paint()", StringComparison.Ordinal)];
+        using var player = new Engine();
+        player.Execute("""
+            const film={scenes:[{durationSec:2},{durationSec:3,timeMap:[{at:0,source:0},{at:3,source:6}]}],
+              captions:[{fromSec:2,toSec:3.06,text:'本句'},{fromSec:3.06,toSec:5,text:'下一句'}]};
+            const end=[2,5],duration=5,sceneAt=t=>t<2?0:1;
+            const caption={},canvas={dataset:{},resets:0,set width(value){this.resets++},get width(){return 1920}};
+            let activeScene=1,attempts=[];
+            const getScene=async()=>({renderFrame:async(_,s)=>{
+              attempts.push(s);
+              if(Math.abs(s-2)<0.12)throw Error('glyph unavailable');
+            }});
+            """);
+        player.Execute(source);
+        player.Evaluate("draw(3,true)").UnwrapIfPromise();
+        Assert.Equal("1", player.Evaluate("canvas.dataset.recoveredFrames").AsString());
+        Assert.Equal(3, player.Evaluate("canvas.resets").AsNumber());
+        Assert.Equal("本句", player.Evaluate("caption.textContent").AsString());
+        Assert.Equal(2 - 4.0 / 24, player.Evaluate("attempts.at(-1)").AsNumber(), 8);
+
+        // A valid next scene or subtitle cannot stand in for an unavailable one.
+        player.Execute("""
+            const missing={renderFrame:async(_,s)=>{attempts.push(s);throw Error('broken')}};
+            attempts=[];
+            """);
+        Assert.True(player.Evaluate("renderScene(missing,1,0).then(()=>false,()=>true)").UnwrapIfPromise().AsBoolean());
+        Assert.Equal(3, player.Evaluate("attempts.length").AsNumber());
+        Assert.True(player.Evaluate("attempts.every(s=>s>=0&&s<=4/24)").AsBoolean());
+        player.Execute("attempts=[]");
+        Assert.True(player.Evaluate("renderScene(missing,1,1.05).then(()=>false,()=>true)").UnwrapIfPromise().AsBoolean());
+        Assert.True(player.Evaluate("attempts.every(s=>s<=2.1)").AsBoolean());
+        Assert.Equal("1", player.Evaluate("canvas.dataset.recoveredFrames").AsString());
+    }
+
     [Fact]
     public void PausedPlayback_RoundTripsFractionalSceneBoundariesWithMicrosecondAudioClock()
     {
@@ -123,6 +270,8 @@ public sealed class QuickCreationBrowserPlaybackTests
         var player = QuickCreationBrowserPlayback.RenderSandbox(bundle, "data:image/webp;base64,abcd");
         Assert.Contains("src=\"data:image/webp;base64,abcd\"", player);
         Assert.Contains("aria-label=\"播放进度\"", player);
+        Assert.Contains("#cover-duration{position:absolute;pointer-events:none", player);
+        Assert.Contains("#cover-duration,#previous-scene,#next-scene{display:none}", player);
         Assert.Contains("const captureOnly=false;", player);
         Assert.DoesNotContain("<audio controls", player);
         var unsafeCover = QuickCreationBrowserPlayback.RenderSandbox(bundle, "https://example.test/poster.webp");

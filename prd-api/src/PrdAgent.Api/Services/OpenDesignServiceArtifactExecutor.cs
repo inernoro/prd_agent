@@ -238,6 +238,15 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
         }
     }
 
+    internal async Task SaveStoppedFilmProjectAsync(DesignArtifactRun run)
+    {
+        var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(_configuration, run.CodeFilmRuntimeSlot);
+        if (transport.Transport != OpenDesignTransport.Service || transport.Problem != null
+            || transport.BaseUrl == null || transport.ApiKey == null) return;
+        using var save = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await PersistFilmProjectAsync(transport, run, save.Token);
+    }
+
     private async Task PersistFilmProjectAsync(OpenDesignTransportResolution transport, DesignArtifactRun run, CancellationToken ct)
     {
         if (_filmCheckpoints is null || run.QuickCreation?.BrowserFilm != true) return;
@@ -788,7 +797,19 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
             // 服务其实没接下时取消返回 404，只记日志，无副作用；取消按 taskId 定位，碰不到别的任务。
             // 用 CancellationToken.None：这一步恰恰要在调用方已取消之后做完。
             if ((accepted || dispatched) && !remoteTerminal)
+            {
                 await CancelRemoteTaskAsync(transport, run.Id);
+                // 读流异常时补取最后一次快照。用户暂停由调度方确认，已被撤销的执行许可不能再写入。
+                if (accepted && !ct.IsCancellationRequested && _filmCheckpoints != null && run.QuickCreation?.BrowserFilm == true)
+                {
+                    using var save = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    try { await PersistFilmProjectAsync(transport, run, save.Token); }
+                    catch (Exception error) when (save.IsCancellationRequested)
+                    {
+                        _logger.LogWarning("断线后保存影片快照超时 run={RunId} error={ErrorType}", run.Id, error.GetType().Name);
+                    }
+                }
+            }
             try
             {
                 await _gatewayGrants.ObserveAsync(workspace.ModelGrantId, run, CancellationToken.None);

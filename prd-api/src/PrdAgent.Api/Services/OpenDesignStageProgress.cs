@@ -68,6 +68,9 @@ public sealed class OpenDesignStageProgress
             _resumingFilm = true;
             return new OpenDesignProgressUpdate(_progress, DesignArtifactPhaseCodes.PreparingWorkspace, "已取回上次保存的内容，正在继续");
         }
+        if (_codeFilm && reason == "code_film_delivery_repair_requested")
+            return new OpenDesignProgressUpdate(_progress, DesignArtifactPhaseCodes.ComposingPage,
+                "正在补齐影片文件，保留已完成的分镜");
         var next = MacroOf(reason);
         if (next == null)
             return null;

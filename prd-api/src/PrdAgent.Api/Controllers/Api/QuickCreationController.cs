@@ -735,6 +735,7 @@ public sealed partial class DesignArtifactsController
                 runId = run.Id, run.Title, kind = QuickKind(run), templateId = run.QuickCreation!.TemplateId, aspect = run.QuickCreation.Aspect,
                 project = run.QuickCreation.Project,
                 status = QuickStatus(run), publishStatus = HasQuickPublication(run, sites) ? "done" : "none",
+                continued = CompletedFilmRetry(run, runs) != null,
                 posterUrl = sites.TryGetValue(run.Id, out var site) ? direct.Resolve(site.Id, site.Cover) : null,
                 webPreview = site?.WebPreview,
                 summary = QuickStatus(run) is "failed" or "paused" ? "原稿和要求已保存" : run.Phase,
@@ -883,7 +884,8 @@ public sealed partial class DesignArtifactsController
             return new JsonResult(delivery.Access(run, cover, Request.Query["filmAudio"].ToString(), hosted: false))
                 { ContentType = "application/vnd.map.film+json" };
         var bytes = await narration.ReadPlaybackAsync(run, broker, ct);
-        return File(QuickCreationBrowserPlayback.PlaybackHtml(bytes, cover, run.BrowserFilmCover?.Scene > 1), "text/html; charset=utf-8");
+        return File(QuickCreationBrowserPlayback.PlaybackHtml(bytes, cover, run.BrowserFilmCover?.Scene > 1,
+            Request.Query["filmAudio"].ToString()), "text/html; charset=utf-8");
     }
 
     [HttpPost("/api/quick-creation/runs/{runId}/cover")]
@@ -1289,7 +1291,8 @@ public sealed partial class DesignArtifactsController
         if (!string.IsNullOrWhiteSpace(request.Note) && (!Guid.TryParseExact(request.NoteId, "N", out _)
             || run.QuickCreationNotes.Any(note => note.Id == request.NoteId && note.Text != request.Note)))
             return QuickCreationError("补充要求未保存，请重新发送。");
-        var already = await _db.DesignArtifactRuns.Find(row => row.UserId == run.UserId
+        // 旧标签页也可能在升级后再次点继续。先认领本分支已经交付的结果，排队和运行中的任务仍按提交隔离。
+        var already = await ReadCompletedFilmRetryAsync(run, ct) ?? await _db.DesignArtifactRuns.Find(row => row.UserId == run.UserId
                 && row.QuickCreation != null && row.RetryOfRunId == run.Id && row.DeploymentSlug == DeploymentScope.Current
                 && ((row.ResumeFilmFromRunId == resumeFrom && row.RetryFilmSceneIndex == scene)
                     || (run.Status == RunStatuses.Cancelled && (row.Status == RunStatuses.Queued || row.Status == RunStatuses.Running || row.Status == RunStatuses.Committing)))
@@ -1403,6 +1406,61 @@ public sealed partial class DesignArtifactsController
             & (scope == null ? f.Eq(row => row.DeploymentSlug, null) : DesignArtifactTimingStats.ScopeFilter(scope));
     }
 
+    internal sealed record FilmAttempt(DateTime CreatedAt, string? RetryOfRunId, string? ResumeFilmFromRunId,
+        bool Trial, string Status);
+
+    // 仅在本人查看成片时沿实际重试关系回溯。当前轮次的执行时间仍用于计算进度和预计剩余时间。
+    internal static async Task<int?> SubmissionToFilmSecondsAsync(DesignArtifactRun run,
+        Func<string, CancellationToken, Task<FilmAttempt?>> lookup, CancellationToken ct)
+    {
+        if (run.Status != RunStatuses.Done || run.CompletedAt is not { } completed || completed < run.CreatedAt
+            || run.QuickCreation is not { BrowserFilm: true, Trial: false, Revision: null }) return null;
+
+        var first = new FilmAttempt(run.CreatedAt, run.RetryOfRunId, run.ResumeFilmFromRunId, false, run.Status);
+        if (first.RetryOfRunId != null || first.ResumeFilmFromRunId != null)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromMilliseconds(750));
+            var seen = new HashSet<string>(StringComparer.Ordinal) { run.Id };
+            while ((first.RetryOfRunId ?? first.ResumeFilmFromRunId) is { } parentId)
+            {
+                if (string.IsNullOrWhiteSpace(parentId) || !seen.Add(parentId)
+                    || (first.ResumeFilmFromRunId != null && first.ResumeFilmFromRunId != parentId)) return null;
+                var parent = await lookup(parentId, deadline.Token);
+                if (parent == null || parent.CreatedAt > first.CreatedAt) return null;
+                // 完成的试看只有通过「继续制作」才能进入全片，不能串入另一部已完成的作品。
+                if (parent.Trial != first.Trial)
+                {
+                    if (!parent.Trial || parent.Status != RunStatuses.Done || first.ResumeFilmFromRunId != parentId) return null;
+                }
+                else if (parent.Status is not (RunStatuses.Cancelled or RunStatuses.Error)) return null;
+                first = parent;
+            }
+        }
+        var seconds = (completed - first.CreatedAt).TotalSeconds;
+        return seconds is > 0 and <= int.MaxValue ? (int)Math.Ceiling(seconds) : null;
+    }
+
+    private async Task<int?> ReadSubmissionToFilmSecondsAsync(DesignArtifactRun run, CancellationToken ct)
+    {
+        try
+        {
+            return await SubmissionToFilmSecondsAsync(run, async (id, token) =>
+                await _db.DesignArtifactRuns.Find(QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Where(row =>
+                        row.Id == id && row.UserId == run.UserId && row.QuickCreation!.BrowserFilm
+                        && row.QuickCreation.Revision == null && row.QuickCreation.BriefId == run.QuickCreation!.BriefId))
+                    .Project(row => new FilmAttempt(row.CreatedAt, row.RetryOfRunId, row.ResumeFilmFromRunId,
+                        row.QuickCreation!.Trial, row.Status))
+                    .FirstOrDefaultAsync(token), ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && ex is MongoException or TimeoutException or OperationCanceledException)
+        {
+            _logger?.LogWarning("影片首次提交时间暂不可读 run={RunId}", run.Id);
+            return null;
+        }
+    }
+
     private async Task<bool> ContinuesApprovedTrialAsync(DesignArtifactRun run, CancellationToken ct)
     {
         // 只沿本人的实际续做链回查。重新排队、单幕修改和跨环境记录不能继承确认状态。
@@ -1455,6 +1513,30 @@ public sealed partial class DesignArtifactsController
     internal static bool UserPaused(DesignArtifactRun run) => run.IsPausedByOwner();
 
     internal static bool CanRecoverQuickRun(DesignArtifactRun run) => run.Status == RunStatuses.Error || UserPaused(run);
+
+    private static bool CanHaveFilmRetry(DesignArtifactRun run) =>
+        CanRecoverQuickRun(run) && run.ArtifactType == DesignArtifactTypes.CodeFilm
+        && run.QuickCreation is { BrowserFilm: true, Revision: null }
+        && !string.IsNullOrWhiteSpace(run.UserId) && !string.IsNullOrWhiteSpace(run.Id);
+
+    // 两个入口都只传入 QuickCreationScope 内按时间倒序的本人记录。只认明确的重试关系，不用标题猜测。
+    internal static DesignArtifactRun? CompletedFilmRetry(DesignArtifactRun run, IEnumerable<DesignArtifactRun> scopedRuns) =>
+        !CanHaveFilmRetry(run) ? null : scopedRuns.FirstOrDefault(row =>
+            row.RetryOfRunId == run.Id && row.UserId == run.UserId && row.Id != run.Id
+            && (row.ResumeFilmFromRunId == null || row.ResumeFilmFromRunId == run.Id)
+            && row.Status == RunStatuses.Done && row.ArtifactType == DesignArtifactTypes.CodeFilm
+            && row.QuickCreation is { BrowserFilm: true, Revision: null } input
+            && input.BriefId == run.QuickCreation!.BriefId && input.Trial == run.QuickCreation.Trial
+            && row.QuickCreationMedia?.BundleBytes > 0);
+
+    private async Task<DesignArtifactRun?> ReadCompletedFilmRetryAsync(DesignArtifactRun run, CancellationToken ct)
+    {
+        if (!CanHaveFilmRetry(run)) return null;
+        var rows = await _db.DesignArtifactRuns.Find(QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Where(row =>
+                row.UserId == run.UserId && row.RetryOfRunId == run.Id && row.Status == RunStatuses.Done))
+            .SortByDescending(row => row.CreatedAt).ToListAsync(ct);
+        return CompletedFilmRetry(run, rows);
+    }
 
     internal static string? OutputProblem(string? code, bool film, bool checkpoint)
     {
@@ -1552,7 +1634,8 @@ public sealed partial class DesignArtifactsController
         }
         var elapsedSec = ElapsedSeconds(run, now);
         var remainSec = status == "running" && estimate.HasValue ? Math.Max(0, estimate.Value - elapsedSec) : (int?)null;
-        var sceneProgress = includePrivate && CanReadQuickScene(run)
+        var delivered = includePrivate ? await ReadCompletedFilmRetryAsync(run, ct) : null;
+        var sceneProgress = includePrivate && delivered == null && CanReadQuickScene(run)
             ? await HttpContext.RequestServices.GetRequiredService<OpenDesignServiceArtifactExecutor>().ReadFilmSceneProgressAsync(run, ct)
             : null;
         var scenes = sceneProgress?.Select(scene => new
@@ -1561,19 +1644,20 @@ public sealed partial class DesignArtifactsController
             title = scene.Index == 1 ? "片头" : $"第 {scene.Index - 1} 幕",
         });
         var stageStatus = status switch { "done" or "trial-ready" => "done", "failed" => "failed", "running" => "running", _ => "pending" };
-        var checkProgress = includePrivate && CanRecoverQuickRun(run) && run.ArtifactType == DesignArtifactTypes.CodeFilm
+        var checkProgress = includePrivate && delivered == null && CanRecoverQuickRun(run) && run.ArtifactType == DesignArtifactTypes.CodeFilm
             && (run.Status == RunStatuses.Error || run.ExecutionStartedAt.HasValue);
         var recovery = checkProgress
             ? await HttpContext.RequestServices.GetRequiredService<OpenDesignServiceArtifactExecutor>().ReadFilmProjectAsync(run, ct)
             : default;
         var checkpoint = recovery.Checkpoint;
-        var pause = includePrivate && status == "paused" ? new
+        var pause = includePrivate && delivered == null && status == "paused" ? new
         {
             at = run.CancelledAt ?? run.UpdatedAt,
             from = run.ExecutionStartedAt.HasValue ? "running" : "queued",
             total = sceneProgress?.Count is > 0 ? sceneProgress.Count : input.Trial ? 2 : input.PlannedScenes,
             // A network timeout is not proof that a checkpoint was deleted.
             progressUnknown = checkProgress && checkpoint == null && !recovery.NotRetained,
+            progressExpiresAt = checkpoint == null ? null : QuickCreationFilmCheckpointStorage.ExpiresAt(run),
         } : null;
         var saved = new List<string> { "稿件", "创作要求", "所选风格" };
         if (checkpoint is { CompletedScenes: > 0 }) saved.Add($"已完成的 {checkpoint.CompletedScenes} 幕");
@@ -1582,15 +1666,17 @@ public sealed partial class DesignArtifactsController
         var incompleteScene = timedOut || status == "paused" ? null : checkpoint?.IncompleteScene;
         var hostedSiteId = run.QuickCreationPublishedSiteId
             ?? (status == "done" && run.ArtifactType == DesignArtifactTypes.WebPage ? run.ArtifactSiteId : null);
-        var hostingUnavailable = input.BrowserFilm && hostedSiteId != null
-            && !(await ExistingQuickSitesAsync([run], ct)).ContainsKey(run.Id);
+        var filmSite = input.BrowserFilm && hostedSiteId != null
+            ? (await ExistingQuickSitesAsync([run], ct, viewer: status == "done" ? this.GetRequiredUserId() : null)).GetValueOrDefault(run.Id)
+            : null;
+        var hostingUnavailable = input.BrowserFilm && hostedSiteId != null && filmSite == null;
         if (hostingUnavailable) hostedSiteId = null;
         var failureCode = run.RuntimeFailure?.Code ?? run.LifecycleFailureCode;
-        if (includePrivate && status == "failed")
+        if (includePrivate && delivered == null && status == "failed")
             failureCode = await LastDesignProviderCodeAsync(run, ct) ?? failureCode;
         var classifiedFailure = DescribeQuickCreationFailure(failureCode);
         var outputProblem = OutputProblem(failureCode, run.ArtifactType == DesignArtifactTypes.CodeFilm, checkpoint != null);
-        object? failure = status is "failed" or "paused" ? new
+        object? failure = delivered == null && status is ("failed" or "paused") ? new
         {
             code = classifiedFailure == null && outputProblem == null ? null : failureCode,
             stageKey = incompleteScene.HasValue ? "scene" : run.PhaseCode,
@@ -1624,6 +1710,7 @@ public sealed partial class DesignArtifactsController
             videoHome = includePrivate && run.QuickCreationVideoHomeAt.HasValue
                 ? new { at = run.QuickCreationVideoHomeAt, teamId = run.QuickCreationVideoHomeTeamId } : null,
             recoveryFromRunId = includePrivate ? run.ResumeFilmFromRunId : null,
+            continuation = delivered == null ? null : new { delivered.Id, status = QuickStatus(delivered) },
             contentSource = includePrivate ? input.BriefContentSource : null,
             source = includePrivate ? input.Source : null,
             lessonSources = includePrivate && run.ArtifactType == DesignArtifactTypes.WebPage && run.KnowledgeReferences.Count > 0
@@ -1641,12 +1728,13 @@ public sealed partial class DesignArtifactsController
             revision = includePrivate ? input.Revision : null,
             canPause = includePrivate && !run.CancelRequestedAt.HasValue && run.Status is RunStatuses.Running or RunStatuses.Queued,
             pausing = includePrivate && run.CancelRequestedAt.HasValue && run.Status == RunStatuses.Running,
-            canAddNotes = includePrivate && (input.BrowserFilm || run.ArtifactType == DesignArtifactTypes.WebPage)
+            canAddNotes = includePrivate && delivered == null && (input.BrowserFilm || run.ArtifactType == DesignArtifactTypes.WebPage)
                 && (status == "paused" || (!run.CancelRequestedAt.HasValue && status is "queued" or "running" or "trial-ready")),
             ask = includePrivate ? input.Ask : string.Empty,
             briefUserRequests = includePrivate ? input.BriefUserRequests : null,
             attachments = input.AttachmentIds.Where(byId.ContainsKey).Select(id => ToQuickAttachment(byId[id])),
             status, queue, elapsedSec, failure, remainSec, pause,
+            submissionToFilmSec = includePrivate && status == "done" ? await ReadSubmissionToFilmSecondsAsync(run, ct) : null,
             expectedCompleteAt = remainSec is > 0 && run.ExecutionStartedAt.HasValue ? now.AddSeconds(remainSec.Value) : (DateTime?)null,
             estimateBasis = workEstimate?.Basis,
             durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
@@ -1661,6 +1749,8 @@ public sealed partial class DesignArtifactsController
             cover = input.BrowserFilm && status == "done" ? new
             {
                 scene = run.BrowserFilmCover?.Scene, revision = run.BrowserFilmCover?.ContentSha256,
+                posterUrl = filmSite == null ? null : (HttpContext.RequestServices?.GetService<IAssetStorage>()?.DirectFilms)
+                    .Resolve(filmSite.Id, filmSite.Cover),
             } : null,
             trial = input.Trial || trialApproved
                 ? new { status = input.Trial ? status == "trial-ready" ? "ready" : "making" : "approved",

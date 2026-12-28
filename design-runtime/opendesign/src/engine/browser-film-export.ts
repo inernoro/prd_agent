@@ -2,10 +2,13 @@ import { execFile, fork, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import { availableParallelism, freemem } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { chromium, type Page } from 'playwright-core';
 import { resolveBrowserExecutablePath } from '../quality/browser-runner.js';
+import { frameConcurrency, sendFrameSequence, type FrameSource } from './film-frame-sequence.js';
+import { createFrameTransport, ivfFrame } from './film-frame-transport.js';
 
 const exec = promisify(execFile);
 const fps = 24;
@@ -176,42 +179,25 @@ async function renderCover(job: BrowserFilmCoverRequest, work: string) {
   } finally { await browser.close(); }
 }
 
-async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: string): Promise<ExportResult> {
-  const audio = Buffer.from(job.aac, 'base64');
-  if (audio.toString('ascii', 4, 8) !== 'ftyp') throw new Error('Invalid film audio');
-  const audioPath = path.join(work, 'voice.m4a');
-  fs.writeFileSync(audioPath, audio, { flag: 'wx' });
-  const browser = await chromium.launch({ headless: true, executablePath: resolveBrowserExecutablePath(),
-    args: ['--disable-dev-shm-usage', '--disable-background-networking'] });
-  const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1920, height: 1080 } });
-  await context.route('**/*', route => route.abort());
-  const page = await context.newPage();
-  const output = path.join(work, 'film.mp4');
-  const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-nostdin', '-protocol_whitelist', 'file,pipe',
-    '-f', 'image2pipe', '-framerate', String(fps), '-vcodec', 'png', '-i', 'pipe:0', '-i', audioPath,
-    '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
-    '-pix_fmt', 'yuv420p', '-threads', '2', '-c:a', 'copy', '-movflags', '+faststart', '-t', String(job.durationSec), output],
-    { stdio: ['pipe', 'ignore', 'ignore'] });
-  const encoderDone = once(ffmpeg, 'exit');
-  ffmpeg.stdin.on('error', () => { /* encoderDone reports the cause */ });
-  let frame = 0;
-  let stage: ExportStage = 'renderer_ready';
-  try {
-    await openFrameHost(page, 1920, 1080);
-    await page.evaluate(html => new Promise<void>((resolve, reject) => {
-      const iframe = document.querySelector('iframe')!;
-      const timeout = setTimeout(() => { removeEventListener('message', ready); reject(new Error('Playback renderer unavailable')); }, 15_000);
-      const ready = (event: MessageEvent) => {
-        if (event.source !== iframe.contentWindow || event.data?.type !== 'map-film-ready') return;
-        clearTimeout(timeout); removeEventListener('message', ready); resolve();
-      };
-      addEventListener('message', ready);
-      iframe.srcdoc = html;
-    }), job.html);
-    for (frame = 0; frame < Math.ceil(job.durationSec * fps); frame++) {
-      process.send?.(frame);
-      stage = 'capture_frame';
-      const png = await page.evaluate(({ time, id }) => new Promise<string>((resolve, reject) => {
+async function createFrameSource(page: Page, html: string, count: number): Promise<FrameSource & { useVideo: boolean }> {
+  await openFrameHost(page, 1920, 1080);
+  const transport = await page.evaluateHandle(createFrameTransport, fps);
+  const useVideo = await transport.evaluate(encode => encode !== null);
+  await page.evaluate(html => new Promise<void>((resolve, reject) => {
+    const iframe = document.querySelector('iframe')!;
+    const timeout = setTimeout(() => { removeEventListener('message', ready); reject(new Error('Playback renderer unavailable')); }, 15_000);
+    const ready = (event: MessageEvent) => {
+      if (event.source !== iframe.contentWindow || event.data?.type !== 'map-film-ready') return;
+      clearTimeout(timeout); removeEventListener('message', ready); resolve();
+    };
+    addEventListener('message', ready);
+    iframe.srcdoc = html;
+  }), html);
+  return {
+    useVideo,
+    close: () => page.close(),
+    async capture(frame, independent) {
+      const packet = await page.evaluate(({ time, id, index, independent, encode }) => new Promise<{ data: string; width: number; height: number }>((resolve, reject) => {
         const iframe = document.querySelector('iframe')!;
         const canvas = document.querySelector('canvas')!;
         const context = canvas.getContext('2d')!;
@@ -223,6 +209,7 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
           const bitmap = event.data.bitmap;
           if (event.data.type !== 'map-film-bitmap' || !(bitmap instanceof ImageBitmap)) { reject(new Error('Invalid frame')); return; }
           try {
+            if (!bitmap.width || !bitmap.height || bitmap.width > 1920 || bitmap.height > 1920) throw Error('Invalid frame size');
             if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
               canvas.width = bitmap.width;
               canvas.height = bitmap.height;
@@ -236,15 +223,71 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
               context.fillStyle = '#171819e6'; context.fillRect((canvas.width - width) / 2, y - 22, width, 44);
               context.fillStyle = '#fff'; context.fillText(line, canvas.width / 2, y, canvas.width * .8);
             }
-            resolve(canvas.toDataURL('image/png').split(',')[1]);
+            const { width, height } = canvas;
+            if (encode) encode(canvas, index, independent).then(data => resolve({ data, width, height }), reject);
+            else resolve({ data: canvas.toDataURL('image/png').split(',')[1], width, height });
+          } catch (error) {
+            reject(error);
           } finally { bitmap.close(); }
         };
         addEventListener('message', receive);
         iframe.contentWindow!.postMessage({ type: 'map-film-frame', id, time }, '*');
-      }), { time: frame / fps, id: randomUUID() });
-      stage = 'encode_frame';
-      await new Promise<void>((resolve, reject) => ffmpeg.stdin.write(Buffer.from(png, 'base64'), error => error ? reject(error) : resolve()));
+      }), { time: frame / fps, id: randomUUID(), index: frame, independent, encode: transport });
+      const bytes = Buffer.from(packet.data, 'base64');
+      return useVideo ? ivfFrame(bytes, frame, packet.width, packet.height, fps, count) : bytes;
+    },
+  };
+}
+
+async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: string): Promise<ExportResult> {
+  const audio = Buffer.from(job.aac, 'base64');
+  if (audio.toString('ascii', 4, 8) !== 'ftyp') throw new Error('Invalid film audio');
+  const audioPath = path.join(work, 'voice.m4a');
+  fs.writeFileSync(audioPath, audio, { flag: 'wx' });
+  const browser = await chromium.launch({ headless: true, executablePath: resolveBrowserExecutablePath(),
+    args: ['--disable-dev-shm-usage', '--disable-background-networking'] });
+  const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1920, height: 1080 } });
+  await context.route('**/*', route => route.abort());
+  const page = await context.newPage();
+  const output = path.join(work, 'film.mp4');
+  const openEncoder = (useVideo: boolean) => spawn('ffmpeg', ['-v', 'error', '-nostdin', '-protocol_whitelist', 'file,pipe',
+    '-threads', '2', ...(useVideo ? ['-f', 'ivf'] : ['-f', 'image2pipe', '-framerate', String(fps), '-vcodec', 'png']),
+    '-i', 'pipe:0', '-i', audioPath,
+    '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
+    '-pix_fmt', 'yuv420p', '-threads', '2', '-c:a', 'copy', '-movflags', '+faststart', '-t', String(job.durationSec), output],
+    { stdio: ['pipe', 'ignore', 'ignore'] });
+  let child: ReturnType<typeof openEncoder> | undefined;
+  let frame = 0;
+  let stage: ExportStage = 'renderer_ready';
+  try {
+    const count = Math.ceil(job.durationSec * fps);
+    const primary = await createFrameSource(page, job.html, count);
+    const sources: FrameSource[] = [primary];
+    const available = () => process.availableMemory?.() ?? freemem();
+    const lanes = primary.useVideo && count >= fps
+      ? frameConcurrency(availableParallelism(), available(), Buffer.byteLength(job.html)) : 1;
+    for (let i = 1; i < lanes; i++) {
+      const extra = await context.newPage().catch(() => null);
+      if (!extra) break;
+      const source = await createFrameSource(extra, job.html, count).catch(() => null);
+      if (!source?.useVideo) {
+        await extra.close().catch(() => {});
+        break;
+      }
+      sources.push(source);
     }
+    const ffmpeg = child = openEncoder(primary.useVideo);
+    const encoderDone = once(ffmpeg, 'exit');
+    ffmpeg.stdin.on('error', () => { /* encoderDone reports the cause */ });
+    await sendFrameSequence(sources, count, async (index, input) => {
+      frame = index;
+      stage = 'encode_frame';
+      await new Promise<void>((resolve, reject) => ffmpeg.stdin.write(input, error => error ? reject(error) : resolve()));
+    }, index => {
+      frame = index;
+      stage = 'capture_frame';
+      process.send?.(index);
+    }, () => available() > 1536 * MiB);
     stage = 'finish_encoder';
     process.send?.(stage);
     ffmpeg.stdin.end();
@@ -259,7 +302,7 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
   } catch {
     return { ok: false, frame, stage };
   } finally {
-    ffmpeg.kill('SIGKILL');
+    child?.kill('SIGKILL');
     await browser.close();
   }
 }

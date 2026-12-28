@@ -103,7 +103,7 @@ describe('browser scene packaging check', () => {
     expect(browserFilmCaptionSource(fallback, { root: '', ...manifest! })).toBe(expected);
   });
 
-  it('carries captionsInFrame from the manifest into the packaged bundle', async () => {
+  it.each([0, 0.75, 2])('keeps the caption source and records only added silence for a %s second lead-in', async (leadIn) => {
     if (spawnSync('ffmpeg', ['-version']).status !== 0 || spawnSync('ffprobe', ['-version']).status !== 0) {
       console.warn('[skip] ffmpeg/ffprobe not on PATH; the pure overlay decision is covered by the previous case');
       return;
@@ -117,6 +117,7 @@ describe('browser scene packaging check', () => {
         wav.write('RIFF'); wav.writeUInt32LE(36 + samples * 2, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
         wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(48_000, 24); wav.writeUInt32LE(96_000, 28);
         wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(samples * 2, 40);
+        wav.writeInt16LE(1000, 44 + Math.round(leadIn * 48_000) * 2);
         fs.writeFileSync(path.join(root, 'voice', 'out', `${index}.wav`), wav);
       }
       fs.writeFileSync(path.join(root, 'subtitles_zh.srt'), '1\n00:00:03,000 --> 00:00:06,000\n玩具城的早高峰\n');
@@ -125,6 +126,10 @@ describe('browser scene packaging check', () => {
       expect(bundle.captionSource).toBe('embedded');
       expect(bundle.defaultCaptions).toBe(false);
       expect(bundle.captions.length).toBe(1);
+      const added = 2 - leadIn;
+      expect(bundle.introPaddingSec).toBe(added);
+      expect(bundle.captions[0].fromSec).toBe(3 + added);
+      expect(bundle.scenes.map((scene: { durationSec: number }) => scene.durationSec)).toEqual([15 + added, 15]);
     } finally {
       fs.rmSync(workspace, { recursive: true, force: true });
     }

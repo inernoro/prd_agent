@@ -91,8 +91,9 @@ export function approveQuickCreationTrial(runId: string) {
   });
 }
 
-async function loadQuickFilm(runId: string, codec: 'aac' | 'opus', player: boolean, signal?: AbortSignal) {
-  const path = `${base}/runs/${encodeURIComponent(runId)}/film-bundle?player=${player}&filmAudio=${codec}`;
+async function loadQuickFilm(runId: string, codec: 'aac' | 'opus' | undefined, player: boolean, signal?: AbortSignal) {
+  const audio = codec ? `&filmAudio=${codec}` : '';
+  const path = `${base}/runs/${encodeURIComponent(runId)}/film-bundle?player=${player}${audio}`;
   const request = () => withFilmRequestTimeout(
     requestSignal => apiDownload(path, 'film-bundle', false, false, requestSignal), signal,
   ).catch((error: unknown) => {
@@ -127,7 +128,7 @@ export async function readQuickCreationBundle(runId: string, signal?: AbortSigna
 }
 
 export async function readQuickCreationPlayer(runId: string, signal?: AbortSignal) {
-  return (await loadQuickFilm(runId, preferredFilmAudio() ?? 'aac', true, signal)).html;
+  return (await loadQuickFilm(runId, preferredFilmAudio(), true, signal)).html;
 }
 
 export async function readQuickCreationExport(runId: string, container: 'mp4' | 'webm', signal: AbortSignal) {

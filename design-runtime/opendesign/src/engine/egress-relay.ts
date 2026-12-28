@@ -17,6 +17,7 @@ import type { AddressInfo } from 'node:net';
 
 import { AgentWorkspaceRuntimeError } from '../errors.js';
 import { validateTransferUrl } from '../workspace/transfer.js';
+import { observeFilmBalance, type BalanceCode } from './film-balance.js';
 
 const DENIED_SUBNETS: ReadonlyArray<readonly [string, number, 'ipv4' | 'ipv6']> = [
   ['0.0.0.0', 8, 'ipv4'], ['10.0.0.0', 8, 'ipv4'], ['100.64.0.0', 10, 'ipv4'],
@@ -66,6 +67,7 @@ export interface EgressRelayOptions {
   appCallerCode?: string;
   userId?: string;
   runId?: string;
+  browserFilm?: boolean;
   /** 仅供服务配置中钉死的内部 LLMGW 地址；任务自报的任意私网地址仍然拒绝。 */
   allowPrivateTarget?: boolean;
   /** 测试注入：默认使用上面的保留段判据。生产代码不传。 */
@@ -147,6 +149,9 @@ export async function startEgressRelay(options: EgressRelayOptions): Promise<Egr
   const isDenied = options.isDeniedAddress ?? isDeniedEgressAddress;
   const maxRequestsPerMinute = options.maxRequestsPerMinute ?? 240;
   const requestStarts: number[] = [];
+  // One relay belongs to one task. A new submission or resume gets a fresh
+  // relay, even when the user, project and selected pool are unchanged.
+  let balanceRefusal: BalanceCode | undefined;
   const expected = Buffer.from(`Bearer ${options.relayClientToken}`, 'utf8');
   let latchedTerminalAuth: { statusCode: number; contentType: string; body: Buffer; errorCode: string } | null = null;
   let notifiedTerminalAuth = false;
@@ -194,6 +199,14 @@ export async function startEgressRelay(options: EgressRelayOptions): Promise<Egr
         'X-Egress-Terminal-Shortcircuit': latchedTerminalAuth.errorCode,
       });
       res.end(latchedTerminalAuth.body);
+      return;
+    }
+    if (balanceRefusal) {
+      req.resume();
+      res.writeHead(402, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({ error: {
+        type: 'insufficient_quota', code: balanceRefusal, message: 'The video provider has insufficient balance.',
+      } }));
       return;
     }
     dns.lookup(target.hostname, { all: true, verbatim: true }, (lookupError, addresses) => {
@@ -301,6 +314,8 @@ export async function startEgressRelay(options: EgressRelayOptions): Promise<Egr
           return;
         }
 
+        if (options.browserFilm && options.runId && options.sourceSystem === 'map')
+          observeFilmBalance(upstreamResponse, code => { balanceRefusal = code; });
         res.writeHead(statusCode, responseHeaders);
         upstreamResponse.pipe(res);
         // pipe 不会把上游响应体的中断传给下游：MAP 发完响应头后断流，下游要等 90 秒超时才知道。

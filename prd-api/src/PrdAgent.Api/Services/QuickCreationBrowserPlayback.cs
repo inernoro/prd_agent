@@ -242,18 +242,23 @@ internal static class QuickCreationBrowserPlayback
         return Compose(before, bundle, after, hosted: true);
     }
 
-    internal static byte[] PlaybackHtml(byte[] bundle, string? cover, bool selected)
+    internal static byte[] PlaybackHtml(byte[] bundle, string? cover, bool selected, string? filmAudio = null)
     {
         var shell = PlayerShell(cover, false, selected, false).Split("__MAP_FILM_DATA__", StringSplitOptions.None);
-        return Compose(Encoding.UTF8.GetBytes(shell[0]), bundle, Encoding.UTF8.GetBytes(shell[1]), hosted: false);
+        return Compose(Encoding.UTF8.GetBytes(shell[0]), bundle, Encoding.UTF8.GetBytes(shell[1]), hosted: false, filmAudio);
     }
 
-    private static byte[] Compose(byte[] prefix, byte[] bundle, byte[] suffix, bool hosted)
+    private static byte[] Compose(byte[] prefix, byte[] bundle, byte[] suffix, bool hosted, string? filmAudio = null)
     {
         // 只压缩 JSON 字符串之外的空白，原始 Base64 片段不转成 UTF-16。
         var data = new byte[bundle.Length];
         var reader = new Utf8JsonReader(bundle);
         var length = 0;
+        // 只在两条顶层音轨都有数据且浏览器明确选定编码时，省去另一条的内容。
+        // 在临时缓冲区定位，不解码音频，也不改动原包、嵌套场景或托管快照。
+        var singleAudio = !hosted && filmAudio is "aac" or "opus";
+        Range? aac = null, opus = null;
+        string? track = null;
         while (reader.Read())
         {
             var start = checked((int)reader.TokenStartIndex);
@@ -262,9 +267,30 @@ internal static class QuickCreationBrowserPlayback
                 data[length++] = (byte)',';
             int count = reader.TokenType == JsonTokenType.PropertyName
                 ? checked(reader.ValueSpan.Length + 2) : checked((int)reader.BytesConsumed - start);
+            if (singleAudio && reader.CurrentDepth == 1)
+            {
+                if (reader.TokenType == JsonTokenType.PropertyName)
+                {
+                    track = reader.ValueTextEquals("aac"u8) ? "aac" : reader.ValueTextEquals("opus"u8) ? "opus" : null;
+                }
+                else if (track != null)
+                {
+                    if (reader.TokenType != JsonTokenType.String || count <= 2) singleAudio = false;
+                    else if (track == "aac" && aac == null) aac = (length + 1)..(length + count - 1);
+                    else if (track == "opus" && opus == null) opus = (length + 1)..(length + count - 1);
+                    else singleAudio = false;
+                    track = null;
+                }
+            }
             bundle.AsSpan(start, count).CopyTo(data.AsSpan(length));
             length += count;
             if (reader.TokenType == JsonTokenType.PropertyName) data[length++] = (byte)':';
+        }
+        if (singleAudio && aac.HasValue && opus.HasValue)
+        {
+            var omit = filmAudio == "aac" ? opus.Value : aac.Value;
+            data.AsSpan(omit.End.Value, length - omit.End.Value).CopyTo(data.AsSpan(omit.Start.Value));
+            length -= omit.End.Value - omit.Start.Value;
         }
         var escaped = new byte[checked(length + data.AsSpan(0, length).Count((byte)'<') * 5)];
         int pos = 0;
@@ -330,7 +356,7 @@ internal static class QuickCreationBrowserPlayback
         button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:1px}
         #play-film{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:grid;place-items:center;width:56px;height:56px;border:1px solid #ffffff70;border-radius:50%;background:#131416eb}
         #play-film svg{width:24px;height:24px}
-        #cover-duration{position:absolute;right:1rem;bottom:1rem;padding:.3rem .6rem;border-radius:6px;background:#131416eb}
+        #cover-duration{position:absolute;pointer-events:none;right:1rem;bottom:1rem;padding:.3rem .6rem;border-radius:6px;background:#131416eb}
         .controls{position:absolute;inset:auto 0 0;padding:.5rem .85rem .25rem;background:linear-gradient(transparent,#131416ed);transition:opacity .16s}
         .playing:not(.controls-below):not(:hover):not(:has(:focus-visible)) .controls{opacity:0;pointer-events:none}
         @media(hover:none){.playing .controls{opacity:1!important;pointer-events:auto!important}}
@@ -338,6 +364,15 @@ internal static class QuickCreationBrowserPlayback
         .control-row{display:flex;align-items:center;gap:.45rem;min-height:44px}
         .control-row button{min-height:44px;min-width:36px;padding:0 .25rem}
         @media(max-width:360px){.control-row{gap:.15rem;font-size:12px}.control-row button{min-width:32px}}
+        @media(max-width:320px){.controls{padding-inline:.25rem}#elapsed{display:none}.control-row{justify-content:space-between}}
+        @media(max-width:240px){
+          #cover-duration,#previous-scene,#next-scene{display:none}
+          main:not(.capture) #play-film{width:44px;height:44px}
+          .controls{padding:0 .15rem}
+          .controls input{margin:0}
+          .control-row button{min-width:0;flex:1;padding:0}
+        }
+        @media(max-width:155px){#caption-toggle{display:none}}
         .control-row button:disabled{opacity:.4;cursor:default}
         .control-row button:hover,.control-row button[aria-pressed="true"]{background:#ffffff24}
         #elapsed{margin-right:auto;font-variant-numeric:tabular-nums}
@@ -440,24 +475,54 @@ internal static class QuickCreationBrowserPlayback
           }
           return modules.get(i);
         }
+        function sourceTime(i,local){
+          // 换配音的映射指向补过静音的原音轨。只有第一幕的绘图模块使用补静音之前的时钟。
+          const t=originalAudioTime(i,local);
+          const pad=film.introPaddingSec;
+          return i===0&&Number.isFinite(pad)&&pad>0&&pad<=film.openingHoldSeconds?Math.max(0,t-pad):t;
+        }
+        function originalAudioTime(i,local){
+          const anchors=film.scenes[i].timeMap;
+          if(!anchors?.length)return local;
+          const j=anchors.findIndex(anchor=>anchor.at>local);
+          if(j<0)return anchors.at(-1).source;
+          if(j===0)return anchors[0].source;
+          const a=anchors[j-1],b=anchors[j];
+          return a.source+(b.source-a.source)*(local-a.at)/(b.at-a.at);
+        }
+        const cueAt=t=>film.captions.find(item=>item.fromSec<=t&&t<item.toSec);
+        async function renderScene(module,i,local){
+          try{await module.renderFrame(canvas,sourceTime(i,local));return;}
+          catch(error){
+            // 个别动画在笔画交界处抛错。只允许同一幕、同一句内的邻帧补画，
+            // 绝不移动音轨、字幕和导出时间戳，连续坏帧仍须报告失败。
+            const start=i?end[i-1]:0;
+            const cue=cueAt(start+local);
+            for(const step of [-1,1,-2,2]){
+              const nearby=local+step/24;
+              if(nearby<0||start+nearby>=end[i]||cueAt(start+nearby)!==cue
+                ||(i===0&&start+nearby<(film.openingHoldSeconds??0)))continue;
+              // 出错的脚本可能遗留 clip、变换和未配对的 save，不能叠在半帧上。
+              canvas.width=canvas.width;
+              try{await module.renderFrame(canvas,sourceTime(i,nearby));}
+              catch{continue;}
+              canvas.dataset.recoveredFrames=String(1+Number(canvas.dataset.recoveredFrames||0));
+              return;
+            }
+            throw error;
+          }
+        }
         async function draw(time,subtitles,stillScene=-1){
           const t=Math.max(0,Math.min(time,duration));const i=sceneAt(t);
           const module=await getScene(i);
           if(activeScene!==i){await module.prepare(canvas);activeScene=i;}
           // 暂停换幕时避开转场白帧。只替换画布预览，配音、字幕、进度和导出仍用原时间。
           const local=i===stillScene?stillOffset(i):t-(i?end[i-1]:0);
-          const anchors=film.scenes[i].timeMap;
-          let frameTime=local;
-          if(anchors?.length){
-            const j=anchors.findIndex(anchor=>anchor.at>local);
-            if(j<0)frameTime=anchors.at(-1).source;
-            else if(j===0)frameTime=anchors[0].source;
-            else {const a=anchors[j-1],b=anchors[j];frameTime=a.source+(b.source-a.source)*(local-a.at)/(b.at-a.at);}
-          }
           const opening=i===0&&t<(film.openingHoldSeconds??0);
           if(opening&&await selectedCoverReady)canvas.getContext('2d').drawImage(cover,0,0,canvas.width,canvas.height);
-          else await module.renderFrame(canvas,opening?0:frameTime);
-          const cue=subtitles?film.captions.find(item=>item.fromSec<=t&&t<item.toSec):null;
+          else if(opening)await module.renderFrame(canvas,0);
+          else await renderScene(module,i,local);
+          const cue=subtitles?cueAt(t):null;
           caption.hidden=!cue;caption.textContent=cue?.text??'';
         }
         async function paint(){
@@ -531,7 +596,10 @@ internal static class QuickCreationBrowserPlayback
         let frames=Promise.resolve();
         window.addEventListener('message',event=>{
           const req=event.data;
-          if(req?.type==='map-film-play'&&event.source===parent.parent&&parent!==parent.parent){
+          // 创作页直接嵌入，托管页多一层站点窗口。仅接受对应窗口的一次点播，不转发其他消息。
+          if(req?.type==='map-film-play'&&((window.name==='map-quick-film'||window.name==='map-film-controls-below')
+            ?event.source===parent&&parent!==window
+            :event.source===parent.parent&&parent!==parent.parent)){
             if(!asked&&!started&&audio.paused)void togglePlayback();
             return;
           }

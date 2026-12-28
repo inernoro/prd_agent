@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Download } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
+import { PublishedPreviewFrame } from '@/components/web-hosting/PublishedPreviewFrame';
 import { FilmDeliveryError } from '@/services/real/directFilm';
 import { downloadCloudFilmExport, getCloudFilmExport, queueCloudFilmExport, readCloudFilmFile, readQuickCreationExport, readQuickCreationPlayer } from '@/services/real/quickCreation';
 import { detectBrowserExport, exportFilmInBrowser, type ExportContainer, type ExportProgress } from './filmExportRuntime';
@@ -10,6 +11,11 @@ import { formatClock } from './format';
 import type { QcRun } from './types';
 
 export function BrowserFilmPlayer({ run, controlsBelow = false }: { run: QcRun; controlsBelow?: boolean }) {
+  // 更换作品或版本时，旧播放包和未执行的点播操作一起释放。
+  return <FilmPreview key={JSON.stringify([run.id, run.narrationRevision, run.cover?.revision])} run={run} controlsBelow={controlsBelow} />;
+}
+
+function FilmPreview({ run, controlsBelow }: { run: QcRun; controlsBelow: boolean }) {
   const [html, setHtml] = useState('');
   const [error, setError] = useState<string>();
   const [slow, setSlow] = useState(false);
@@ -31,23 +37,24 @@ export function BrowserFilmPlayer({ run, controlsBelow = false }: { run: QcRun; 
   }, [attempt, run.id, run.narrationRevision, run.cover?.revision]);
   const portrait = run.aspect === 'portrait';
   // 项目原作的封面和播放画面始终等大。独立控制区的 84px 与播放器模板的第二行一致。
-  const frame = html && <iframe title={run.status === 'trial-ready' ? '试看' : run.title} sandbox="allow-scripts" allowFullScreen
-    name={controlsBelow ? 'map-film-controls-below' : undefined} srcDoc={html}
-    className={`block w-full shrink-0 rounded-xl border-0 bg-transparent ${controlsBelow
-      ? 'absolute inset-x-0 top-0 h-[calc(100%_+_84px)]'
-      : portrait ? 'aspect-[9/16] max-w-[22rem] lg:max-w-[min(22rem,calc(100cqh*9/16))]'
-        : 'aspect-video lg:max-w-[calc(100cqh*16/9)]'}`} />;
+  const size = controlsBelow
+    ? portrait ? 'aspect-[9/16] max-w-[22rem] lg:max-w-[min(22rem,calc((100cqh_-_84px)*9/16))]'
+      : 'aspect-video lg:max-w-[calc((100cqh_-_84px)*16/9)]'
+    : portrait ? 'aspect-[9/16] max-w-[22rem] lg:max-w-[min(22rem,calc(100cqh*9/16))]'
+      : 'aspect-video lg:max-w-[calc(100cqh*16/9)]';
   return (
     <div className="flex min-h-0 flex-col items-center lg:h-full lg:[container-type:size]" data-qc="browser-player" data-aspect={portrait ? 'portrait' : 'landscape'}>
-      {html ? (controlsBelow
-        ? <div className={`relative mb-[84px] w-full min-w-[min(100%,288px)] shrink-0 ${portrait
-          ? 'aspect-[9/16] max-w-[22rem] lg:max-w-[min(22rem,calc((100cqh_-_84px)*9/16))]'
-          : 'aspect-video lg:max-w-[calc((100cqh_-_84px)*16/9)]'}`}>{frame}</div>
-        : frame)
-        : error ? <p role="status" className="flex items-center gap-2 text-sm">{error}<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新打开</Button></p>
-          : <div role="status" className="flex flex-wrap items-center gap-2 text-sm"><MapSpinner size={14} />
-            {slow ? <>预览仍在读取，重新读取不会打断导出。<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新读取预览</Button></> : '正在读影片画面和配音'}
-          </div>}
+      {error ? <p role="status" className="flex items-center gap-2 text-sm">{error}<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新打开</Button></p> : (
+        <div className={`relative w-full shrink-0 rounded-xl ${controlsBelow ? 'mb-[84px] min-w-[min(100%,288px)]' : 'overflow-hidden'} ${size}`}>
+          <PublishedPreviewFrame frameKey={String(attempt)} pending={!html} name={controlsBelow ? 'map-film-controls-below' : 'map-quick-film'}
+            film={{ id: run.id, title: run.title, coverImageUrl: run.cover?.posterUrl, quickAspect: portrait ? 'portrait' : 'landscape' }}
+            title={run.status === 'trial-ready' ? '试看' : run.title} sandbox="allow-scripts" allowFullScreen srcDoc={html || undefined}
+            className={`block w-full rounded-xl border-0 bg-transparent ${controlsBelow ? 'absolute inset-x-0 top-0 h-[calc(100%_+_84px)]' : 'h-full'}`} />
+        </div>
+      )}
+      {slow && !html && !error && <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+        预览仍在读取，重新读取不会打断导出。<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新读取预览</Button>
+      </div>}
     </div>
   );
 }

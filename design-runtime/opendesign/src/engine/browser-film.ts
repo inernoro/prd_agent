@@ -11,6 +11,7 @@ import { parseFilmCaptions } from './code-film.js';
 
 const exec = promisify(execFile);
 const MiB = 1024 * 1024;
+export const BROWSER_FILM_MANIFEST_MAX_BYTES = 8 * 1024;
 
 /**
  * The single source of the scene module limits. The delivery contract tells the agent exactly
@@ -149,7 +150,8 @@ export function makeBrowserFilmContract(target: number, scenes: number, trial: b
       readyManifest: 'browser-film.json (JSON object: { "scenes": number[], "captionsInFrame": boolean }; scenes in exact consecutive 1-based'
         + ' playback order. Use one narration subtitle source for the whole film. Set captionsInFrame true when the scene modules draw all narration cues.'
         + ' Set it false when the player should draw the timed cues, and leave narration subtitles out of the scene modules. Keep ordinary titles and graphic text in the scene.)',
-      sceneModule: 'scenes/<number>.mjs (self-contained ES module, exports async prepare(canvas) and renderFrame(canvas, seconds); preload any assets from data URLs. No I/O, clocks, random, or animation loops.)',
+      sceneModule: 'scenes/<number>.mjs (self-contained ES module, exports async prepare(canvas) and renderFrame(canvas, seconds); preload any assets from data URLs. No I/O, clocks, random, or animation loops.)'
+        + ' Each timestamp must draw a complete frame independently, including transitions and partial text. If a glyph is missing from a strokes table, draw the character with fillText instead of indexing missing data.',
       voiceFile: 'voice/out/<number>.wav (natural narration and any soundtrack for that scene, already aligned). Use the language requested by the user, or the main language of the source. Never narrate a second translation solely because a style sample uses bilingual graphics.',
       captions: 'subtitles_zh.srt (complete timed cues containing only the words spoken in each cue, regardless of the style sample. Put any visual translation in the scene only. For a silent title, the voice WAV still sets its actual duration.)',
     },
@@ -213,7 +215,7 @@ export function findBrowserFilm(workspace: string): BrowserFilmProject | undefin
   if (!roots.length) return undefined;
   if (roots.length !== 1) invalid('Provide one browser film project');
   const root = roots[0];
-  const manifest = parseBrowserFilmManifest(regular(path.join(root, 'browser-film.json'), 8 * 1024).toString('utf8'));
+  const manifest = parseBrowserFilmManifest(regular(path.join(root, 'browser-film.json'), BROWSER_FILM_MANIFEST_MAX_BYTES).toString('utf8'));
   if (!manifest) invalid('Browser film scene order is invalid');
   return { root, ...manifest };
 }
@@ -396,7 +398,7 @@ export async function packageBrowserFilm(project: BrowserFilmProject, target: nu
     if (!captions.length) invalid('Browser film is missing timed captions');
     const metadata = { durationSec: elapsed, sceneCount: scenes.length, hasAudio: true, captionsBurnedIn: false, hasSubtitleFreePreview: false, captions };
     const captionSource = browserFilmCaptionSource(defaultCaptions, project);
-    const bundle = { version: 1, ...filmCanvas(aspect), durationSec: elapsed, openingCover: true, openingHoldSeconds,
+    const bundle = { version: 1, ...filmCanvas(aspect), durationSec: elapsed, openingCover: true, openingHoldSeconds, introPaddingSec,
       captionSource, defaultCaptions: captionSource === 'overlay', scenes,
       aac: aac.toString('base64'), opus: opus.toString('base64'), captions };
     return [file('film-bundle.json', 'application/json', Buffer.from(JSON.stringify(bundle))),

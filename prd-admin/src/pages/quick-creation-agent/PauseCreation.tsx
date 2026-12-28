@@ -61,6 +61,26 @@ export function PauseCreation({ run, onPending }: { run: QcRun; onPending?: (pen
 
 type RecoveryProps = { run: QcRun; busy: boolean; error?: string; onRefresh: () => void };
 
+export function ContinuedFilm({ result, onOpen, onRevise }: {
+  result: NonNullable<QcRun['continuation']>;
+  onOpen: (id: string) => void;
+  onRevise: () => void;
+}) {
+  const trial = result.status === 'trial-ready';
+  return (
+    <section className="space-y-2 text-token-primary" data-qc="continued-film">
+      <strong className="text-lg">{trial ? '已有试看' : '已有成片'}</strong>
+      <p className="m-0 text-sm leading-5">{trial ? '可以直接查看试看，确认后再制作剩余内容。' : '这份原稿已经生成了影片，可以直接播放、编辑或下载。'}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="primary" size="sm" className="max-lg:min-h-11" data-qc="open-continuation" onClick={() => onOpen(result.id)}>
+          <Play size={14} aria-hidden />{trial ? '查看试看' : '查看成片'}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" className="max-lg:min-h-11" data-qc="revise-original" onClick={onRevise}>用原稿新建</Button>
+      </div>
+    </section>
+  );
+}
+
 export function PausedCreation({ mobileActions, ...props }: RecoveryProps & { mobileActions?: boolean }) {
   const { run } = props;
   const pause = run.pause;
@@ -79,9 +99,14 @@ export function PausedCreation({ mobileActions, ...props }: RecoveryProps & { mo
           : resume ? <>{done != null && done > 0 && <>已完成 {done}{pause?.total ? ' / ' + pause.total : ''} 幕{run.scenes?.[0]?.index === 1 ? '（含片头）' : ''}。</>}
             {waiting ? '接下来制作' + waiting.title + '。' : '继续时会沿用已保存的进度。'}</>
           : pause?.from === 'queued' ? '已退出排队，原稿和要求已保留。重新排队后会按新的位置等待。'
+          : run.kind === 'video' && pause?.from === 'running' ? '没有可续做的进度。原稿和要求已保留，可以重新生成。'
           : '继续时会用原稿和要求重新制作。'}
       </p>
-      {resume && <p className="m-0 text-xs leading-5 text-token-secondary">原稿和要求已保留，已完成的画面和配音不会重做。</p>}
+      {resume && <p className="m-0 text-xs leading-5 text-token-secondary">
+        {pause?.progressExpiresAt ? <>请在 <time dateTime={pause.progressExpiresAt}>{new Date(pause.progressExpiresAt).toLocaleString('zh-CN', {
+          month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+        })}</time> 前继续，之后可用原稿重新生成。</> : '原稿和要求已保留，已完成的画面和配音不会重做。'}
+      </p>}
       {!mobileActions && <PauseActions {...props} />}
     </section>
   );
@@ -104,7 +129,7 @@ export function PauseActions({ run, busy, error, onRefresh }: RecoveryProps) {
         </> : <>
           {pause?.progressUnknown ? <Button size="sm" disabled={busy} className="max-md:min-h-11" onClick={onRefresh}>重新检查进度</Button> :
             <Button type="submit" form={form} name="action" value={resume ? 'resume' : 'requeue'} variant="primary" size="sm" className="max-md:min-h-11" disabled={busy}>
-              <Play size={14} aria-hidden />{pause?.from === 'queued' ? '重新排队' : '继续'}
+              <Play size={14} aria-hidden />{pause?.from === 'queued' ? '重新排队' : !resume && run.kind === 'video' && pause?.from === 'running' ? '用原稿重新生成' : '继续'}
             </Button>}
           {(resume || pause?.progressUnknown) && requeue && <Button variant="ghost" size="sm" className="max-md:min-h-11" disabled={busy} key="ask-restart" onClick={() => setRestart(true)}>从头重新做</Button>}
         </>}

@@ -3,9 +3,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DesignTaskExecutor } from '../src/executor.js';
 
 import { codeFilmDefaultAnswers, parseFilmCaptions, readFilmCaptionSidecar } from '../src/engine/code-film.js';
+import { findBrowserFilm } from '../src/engine/browser-film.js';
 import { MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES, parseBrowserFilmCover, parseBrowserFilmExport } from '../src/engine/browser-film-export.js';
 import { FilmRecoveryStore } from '../src/engine/film-recovery.js';
 import { FilmProjectCheckpointStore, filmProjectInputHash } from '../src/engine/film-project-checkpoint.js';
@@ -417,6 +419,72 @@ describe('POST /v1/tasks', () => {
     }
   });
 
+  it.each(['absent', 'partial'])('keeps verified pairs across a cold pause when the manifest is %s, without declaring a completed film', state => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'film-before-manifest-'));
+    try {
+      const work = path.join(directory, 'work');
+      const root = path.join(work, 'draft');
+      const voice = path.join(root, 'voice', 'out');
+      const scenes = path.join(root, 'scenes');
+      fs.mkdirSync(scenes, { recursive: true });
+      fs.mkdirSync(voice, { recursive: true });
+      fs.writeFileSync(path.join(root, 'TREATMENT.md'), 'A film in progress');
+      const clip = Buffer.alloc(46);
+      clip.write('RIFF');
+      clip.writeUInt32LE(38, 4);
+      clip.write('WAVEfmt ', 8);
+      clip.writeUInt32LE(16, 16);
+      clip.write('data', 36);
+      clip.writeUInt32LE(2, 40);
+      const program = 'export async function prepare(canvas) {} export function renderFrame(canvas, seconds) {}';
+      for (const index of [1, 2, 3, 4]) {
+        fs.writeFileSync(path.join(scenes, index + '.mjs'), index === 2 ? 'export async function prepare(' : program);
+        if (index !== 4) fs.writeFileSync(path.join(voice, index + '.wav'), clip);
+      }
+      const store = new FilmProjectCheckpointStore(path.join(directory, 'store'));
+      const hash = filmProjectInputHash('test movie', []);
+      const owner = sha256(Buffer.from('alice'));
+      if (state === 'partial') {
+        fs.writeFileSync(path.join(root, 'browser-film.json'), '{"scenes":[1,');
+        expect(() => findBrowserFilm(work)).toThrow(/scene order/);
+      }
+      expect(store.capture('run', 'alice', hash, work, 4)).toBe(true);
+      expect(store.inspect('run')).toEqual({ completedScenes: 2, narrationClips: 3 });
+      const cold = new FilmProjectCheckpointStore(path.join(directory, 'cold'));
+      expect(cold.importSnapshot('run', store.exportSnapshot('run')!)).toBe(true);
+      expect(cold.preview('run', owner)?.snapshot().map(s => s.status)).toEqual(['ready', 'waiting', 'ready', 'waiting']);
+      expect(cold.preview('run', sha256(Buffer.from('bob')))).toBeUndefined();
+      const next = path.join(directory, 'next');
+      fs.mkdirSync(next);
+      const restored = cold.restore('run', 'alice', hash, next)!;
+      expect(restored.completedScenes).toBe(2);
+      expect(restored.protectedMedia).toHaveLength(5);
+      expect(findBrowserFilm(next)).toBeUndefined();
+      expect(restored.protectedMedia.filter(f => f.absolute.endsWith('.mjs')).map(f => path.basename(f.absolute)).sort())
+        .toEqual(['1.mjs', '3.mjs']);
+      expect(fs.existsSync(path.join(restored.root, 'browser-film.json'))).toBe(false);
+      expect(fs.existsSync(path.join(restored.root, 'scenes', '2.mjs'))).toBe(false);
+      expect(store.capture('trial', 'alice', hash, work, 2)).toBe(true);
+      expect(store.preview('trial', owner)?.snapshot().map(s => s.status)).toEqual(['ready', 'waiting']);
+      expect(store.capture('native', 'alice', hash, work)).toBe(true);
+      expect(store.inspect('native')?.completedScenes).toBe(0);
+      expect(store.preview('native', owner)).toBeUndefined();
+      fs.writeFileSync(path.join(root, 'browser-film.json'), '{"scenes":[1,3]}');
+      expect(store.capture('invalid', 'alice', hash, work, 4)).toBe(true);
+      expect(store.preview('invalid', owner)).toBeUndefined();
+      if (state === 'partial') {
+        const corrupt = JSON.parse(store.exportSnapshot('run')!.toString('utf8'));
+        corrupt.files.find((file: { path: string }) => file.path === 'browser-film.json').sha = 'invalid';
+        expect(() => store.inspectSnapshot(Buffer.from(JSON.stringify(corrupt)))).toThrow('digest mismatch');
+        fs.writeFileSync(path.join(root, 'browser-film.json'), ' '.repeat(8192) + '{"scenes":[1,');
+        expect(store.capture('oversized', 'alice', hash, work, 4)).toBe(true);
+        expect(store.preview('oversized', owner)).toBeUndefined();
+      }
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('drops scene programs that fail the packaging check on resume and protects completed scene/audio pairs', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-film-checkpoint-'));
     try {
@@ -717,6 +785,37 @@ describe('POST /v1/tasks', () => {
     expect(tail.body.events.map((event: { seq: number }) => event.seq)).toEqual([total - 1, total]);
     expect(tail.body.events.at(-1).type).toBe('done');
     expect((await harness.request('GET', '/v1/tasks/unknown-task/events', undefined, auth)).status).toBe(404);
+  });
+
+  it('waits for the final browser film checkpoint before acknowledging a pause', async () => {
+    harness = await startHarness();
+    const pkg = buildPackage([]);
+    map = await startFakeMap(pkg);
+    const request = taskRequest(map, pkg);
+    let retained = false;
+    const run = vi.spyOn(DesignTaskExecutor.prototype, 'run').mockImplementationOnce(async (_, signal, _creating, stage) => {
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      await new Promise(resolve => setTimeout(resolve, 40));
+      retained = true;
+      stage('code_film_workspace_retained');
+      throw new Error('cancelled');
+    });
+    try {
+      const response = await harness.request('POST', '/v1/tasks', {
+        ...request,
+        envelope: { schemaVersion: 'map-code-film-command-v1', runId: pkg.runId, command: '制作视频',
+          browserFilm: { target: 120, scenes: 9, trial: false } },
+        transfer: { ...request.transfer, allowedOutputPaths: ['film-bundle.json', 'film.json'] },
+      }, auth);
+      expect(response.status).toBe(202);
+      const cancelled = await harness.request('POST', '/v1/tasks/map-run-1/cancel', undefined, auth);
+      expect(cancelled.status).toBe(200);
+      expect(retained).toBe(true);
+      expect((await terminalView(harness, pkg.runId)).state).toBe('cancelled');
+      expect(map.commits).toHaveLength(0);
+    } finally {
+      run.mockRestore();
+    }
   });
 
   it('cancels a running task, cancels the OpenDesign run, reports task_cancelled and still empties the workspace', async () => {

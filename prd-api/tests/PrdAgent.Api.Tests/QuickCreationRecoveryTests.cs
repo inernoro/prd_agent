@@ -7,6 +7,104 @@ namespace PrdAgent.Api.Tests;
 
 public sealed class QuickCreationRecoveryTests
 {
+    [Fact]
+    public void PausedOrFailedFilmCanOpenItsDeliveredRetryAcrossVersionsEvenAfterTheCheckpointExpires()
+    {
+        var parent = new DesignArtifactRun
+        {
+            Id = "original", UserId = "owner", ArtifactType = DesignArtifactTypes.CodeFilm,
+            Status = RunStatuses.Cancelled, CancelRequestedAt = DateTime.UtcNow, CancelRequestedByUserId = "owner",
+            DeploymentSlug = "project::preview::revision::first",
+            QuickCreation = new() { BrowserFilm = true, BriefId = "brief" },
+        };
+        DesignArtifactRun Child() => new()
+        {
+            Id = "film", UserId = "owner", ArtifactType = DesignArtifactTypes.CodeFilm,
+            Status = RunStatuses.Done, RetryOfRunId = parent.Id, ResumeFilmFromRunId = parent.Id,
+            DeploymentSlug = "project::preview::revision::second",
+            QuickCreation = new() { BrowserFilm = true, BriefId = "brief" },
+            QuickCreationMedia = new() { BundleBytes = 100 },
+        };
+        var completed = Child();
+        Assert.Same(completed, Quick.CompletedFilmRetry(parent, [completed]));
+        foreach (var change in new Action<DesignArtifactRun>[]
+        {
+            row => row.UserId = "other", row => row.RetryOfRunId = "other", row => row.Id = parent.Id,
+            row => row.ResumeFilmFromRunId = "other", row => row.QuickCreation!.BriefId = "other",
+            row => row.QuickCreation!.Trial = true, row => row.QuickCreation!.BrowserFilm = false,
+            row => row.QuickCreation!.Revision = new("film", 1, "id", 1, 3, "修改"),
+            row => row.Status = RunStatuses.Running, row => row.Status = RunStatuses.Error,
+            row => row.QuickCreationMedia = null, row => row.QuickCreationMedia!.BundleBytes = 0,
+            row => row.ArtifactType = DesignArtifactTypes.WebPage,
+        })
+        {
+            var other = Child();
+            change(other);
+            Assert.Null(Quick.CompletedFilmRetry(parent, [other]));
+            Assert.Same(completed, Quick.CompletedFilmRetry(parent, [other, completed]));
+        }
+        parent.CancelRequestedByUserId = "other";
+        Assert.Null(Quick.CompletedFilmRetry(parent, [completed]));
+        parent.Status = RunStatuses.Error;
+        completed.ResumeFilmFromRunId = null;
+        parent.QuickCreation.Trial = completed.QuickCreation!.Trial = true;
+        Assert.Same(completed, Quick.CompletedFilmRetry(parent, [completed]));
+        parent.Status = RunStatuses.Done;
+        Assert.Null(Quick.CompletedFilmRetry(parent, [completed]));
+    }
+
+    [Fact]
+    public async Task FilmTimeIncludesQueueAndPauseWithoutChangingTheLastAttempt()
+    {
+        var at = DateTime.UtcNow;
+        var run = new DesignArtifactRun
+        {
+            Id = "film", CreatedAt = at.AddSeconds(520), ExecutionStartedAt = at.AddSeconds(521),
+            CompletedAt = at.AddSeconds(686.603), Status = RunStatuses.Done,
+            QuickCreation = new() { BrowserFilm = true },
+        };
+        Assert.Equal(167, await Quick.SubmissionToFilmSecondsAsync(run, (_, _) => throw new Exception("No parent"), default));
+        run.RetryOfRunId = run.ResumeFilmFromRunId = "paused";
+        var parent = new Quick.FilmAttempt(at, null, null, false, RunStatuses.Cancelled);
+        Assert.Equal(687, await Quick.SubmissionToFilmSecondsAsync(run, (id, _) =>
+            Task.FromResult(id == "paused" ? parent : null), default));
+        Assert.Equal(at.AddSeconds(521), run.ExecutionStartedAt);
+    }
+
+    [Fact]
+    public async Task FilmTimeFollowsTheApprovedTrialAndRequeueButNeverUsesAPartialHistory()
+    {
+        var at = DateTime.UtcNow;
+        var run = new DesignArtifactRun
+        {
+            Id = "completed", CreatedAt = at.AddMinutes(80), CompletedAt = at.AddMinutes(88).AddSeconds(18),
+            Status = RunStatuses.Done, RetryOfRunId = "failed", QuickCreation = new() { BrowserFilm = true },
+        };
+        var prior = new Quick.FilmAttempt(at.AddMinutes(13), "trial", "trial", false, RunStatuses.Error);
+        var parents = new Dictionary<string, Quick.FilmAttempt> { ["failed"] = prior,
+            ["trial"] = new(at, null, null, true, RunStatuses.Done) };
+        Task<int?> Elapsed() => Quick.SubmissionToFilmSecondsAsync(run, (key, _) =>
+            Task.FromResult(parents.GetValueOrDefault(key)), default);
+        Assert.Equal(5298, await Elapsed());
+        foreach (var invalid in new[]
+        {
+            prior with { RetryOfRunId = "missing", ResumeFilmFromRunId = null },
+            prior with { RetryOfRunId = "completed", ResumeFilmFromRunId = null },
+            prior with { Status = RunStatuses.Done }, prior with { ResumeFilmFromRunId = null },
+            prior with { CreatedAt = run.CreatedAt.AddSeconds(1) }, prior with { ResumeFilmFromRunId = "other" },
+        })
+        {
+            parents["failed"] = invalid;
+            Assert.Null(await Elapsed());
+        }
+        parents["failed"] = prior;
+        run.QuickCreation.Trial = true;
+        Assert.Null(await Elapsed());
+        run.QuickCreation.Trial = false;
+        run.QuickCreation.Revision = new("other-film", 2, "request", 1, 3, "改标题");
+        Assert.Null(await Elapsed());
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
