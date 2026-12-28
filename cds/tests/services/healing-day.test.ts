@@ -107,7 +107,7 @@ describe('24 小时只读归集', () => {
     expect(issues).toHaveLength(3);
     expect(issues.find(r => r.branchId === 'a')?.lastSuccessAt).toBe(now + 5000);
     expect(issues.find(r => r.source === 'job')?.verifiedAt).toBe(now + 5000);
-    const expired = await read(now + 24 * hour);
+    const expired = await read(now + 24 * hour + 10_000);
     expect(expired.coverage.deploymentLimit).toBeUndefined();
     expect(expired.observations).toHaveLength(0);
     expect(expired.outcomes.size).toBe(0);
@@ -240,6 +240,62 @@ describe('24 小时只读归集', () => {
     await service.flush();
     service.start(async () => snapshot);
     expect((await service.live()).issues[0].verifiedAt).toBeUndefined();
+  });
+
+  it('启动后核验的任务退出源账本仍能回看，复发按运行编号判定，核验到期退出', async () => {
+    const clock = Math.floor(now / hour) * hour;
+    const runs: ScheduledJobRun[] = [];
+    const read = healingDayReader(state([], runs), tasks, null, clock - 12 * hour);
+    await read(clock - 12 * hour);
+    const store = new LocalHealingStore(null);
+    const service = new HealingService(store, { now: () => clock, paused: true });
+    instances.push(service);
+    const failed = clock - 11 * hour, verified = failed + 60_000;
+    service.capture(jobSignal(job(1, failed), failed));
+    await service.flush();
+    runs.push(job(1, failed, verified));
+    const rows = await store.recent();
+    expect(projectDay(rows, await read(verified), verified).issues[0].verifiedAt).toBe(verified);
+    runs.length = 0;
+    const afterRotation = await read(clock);
+    const { issues } = projectDay(rows, afterRotation, clock);
+    expect(issues[0]).toMatchObject({ verifiedAt: verified, count: 1 });
+    expect(issues[0].pastCount).toBeUndefined();
+    expect(dayReport(issues, liveWindow(issues, clock, 1440, 0)).verified).toHaveLength(1);
+    service.capture(jobSignal(job(2, failed + 10_000), failed + 10_000));
+    await service.flush();
+    const next = await store.recent();
+    expect(projectDay(next, afterRotation, clock).issues[0].verifiedAt).toBeUndefined();
+    runs.push(job(2, failed + 10_000, clock - hour), job(1, failed, clock - 5_000));
+    expect(projectDay(next, await read(clock), clock).issues[0].verifiedAt).toBe(clock - hour);
+    runs.length = 0;
+    const expired = clock + 23 * hour;
+    const lastMinute = await read(expired - 60_000);
+    expect(projectDay(next, lastMinute, expired - 60_000).issues[0].verifiedAt).toBe(clock - hour);
+    expect(projectDay(next, lastMinute, expired).issues[0].verifiedAt).toBeUndefined();
+    expect((await read(expired)).outcomes.size).toBe(0);
+  });
+
+  it('启动后部署的后续成功不因部署轮换消失，也不计入核验恢复', async () => {
+    const runs: DeploymentRun[] = [];
+    const read = healingDayReader(state(runs), tasks, null, now - 4 * hour);
+    await read(now - 4 * hour);
+    const store = new LocalHealingStore(null);
+    const service = new HealingService(store, { now: () => now, paused: true });
+    instances.push(service);
+    const failure = deployment(3);
+    const success = deployment(1, 'a', '');
+    runs.push(failure, success);
+    service.capture(deploymentSignal(failure, now - 3 * hour));
+    await service.flush();
+    await read(now - hour);
+    runs.length = 0;
+    const { issues } = projectDay(await store.recent(), await read(now), now);
+    const report = dayReport(issues, liveWindow(issues, now, 1440, 0));
+    expect(report.followed).toHaveLength(1);
+    expect(report.verified).toHaveLength(0);
+    expect(report.past).toHaveLength(0);
+    expect((await read(now + 23 * hour)).outcomes.size).toBe(0);
   });
 
   it('无需打开页面，历史读取失败会进入常设探针，恢复后保留故障时间', async () => {

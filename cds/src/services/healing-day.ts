@@ -12,7 +12,7 @@ import type { ServerEventLogSink, ServerEventRecord } from './server-event-log-s
 import type { StateService } from './state.js';
 
 type Observation = { id: string; signal: HealingSignal; successAt?: number };
-type Outcome = { lastSuccessAt?: number; verifiedAt?: number; runId?: string };
+type Outcome = { lastSuccessAt?: number; verifiedAt?: number; failedAt?: number; runId?: string };
 export interface DaySnapshot {
   coverage: HealingCoverage;
   observations: Observation[];
@@ -99,7 +99,7 @@ export function healingDayReader(state: Pick<StateService, 'getState'>, tasks: P
   // The source ledgers rotate by count, often in less than a day. Pin only
   // pre-attachment projections, never raw logs or a second copy of live traffic.
   let baseline: Observation[] | undefined;
-  let baselineResults = new Map<string, Outcome>();
+  let ledgerResults = new Map<string, Outcome>();
   let fullAtStartup = false;
   let archived: ReturnType<typeof readIncidents> | undefined;
   let reading = false;
@@ -127,6 +127,12 @@ export function healingDayReader(state: Pick<StateService, 'getState'>, tasks: P
     const initial = !baseline;
     const retained = baseline?.filter(item => item.signal.evidence.at >= cutoff) ?? [];
     const outcomes = new Map<string, Outcome>();
+    // Both ledgers rotate independently of the live issue store. Keep only the
+    // latest outcome per fingerprint, including runs witnessed after startup.
+    // This is not another observation and must never increment a counter.
+    for (const [id, outcome] of ledgerResults) {
+      if ((outcome.verifiedAt ?? outcome.lastSuccessAt ?? 0) >= cutoff) outcomes.set(id, outcome);
+    }
     const data = state.getState();
     const coverage: HealingCoverage = {
       checkedAt: now, projects: data.projects?.length ?? 0, branches: Object.keys(data.branches).length,
@@ -150,15 +156,18 @@ export function healingDayReader(state: Pick<StateService, 'getState'>, tasks: P
       const key = branchKey(run.projectId, run.branchId);
       successes.set(key, Math.max(at, successes.get(key) ?? 0));
     }
+    const followDeployment = (id: string, projectId: string, branchId: string) => {
+      const successAt = successes.get(branchKey(projectId, branchId));
+      if (successAt && successAt > (outcomes.get(id)?.lastSuccessAt ?? 0)) outcomes.set(id, { lastSuccessAt: successAt });
+    };
     for (const run of deployments) {
       const at = timestamp(run.finishedAt || run.updatedAt);
       if (run.status !== 'failed' || !(at >= cutoff && at <= now)) continue;
       if (at < attachedAt && !initial) continue;
       const signal = deploymentSignal(run, at);
       const id = fingerprint(signal);
-      const successAt = successes.get(branchKey(run.projectId, run.branchId));
-      if (successAt) outcomes.set(id, { lastSuccessAt: successAt });
       if (at < attachedAt) retained.push({ id, signal });
+      else followDeployment(id, run.projectId, run.branchId);
     }
     for (const run of data.scheduledJobRuns ?? []) {
       const recovery = run.status === 'success' ? run.recovery : undefined;
@@ -167,26 +176,22 @@ export function healingDayReader(state: Pick<StateService, 'getState'>, tasks: P
       const signal = jobSignal(run, at);
       const id = fingerprint(signal);
       const verifiedAt = timestamp(recovery?.verifiedAt);
-      if (verifiedAt > at && verifiedAt <= now && verifiedAt > (outcomes.get(id)?.verifiedAt ?? 0)) {
-        outcomes.set(id, { verifiedAt, runId: signal.evidence.runId });
+      const previous = outcomes.get(id);
+      // A late verification for an older failure must not replace the verdict
+      // on the latest run. projectDay also checks the live row's last run ID.
+      if (signal.evidence.runId && verifiedAt > at && verifiedAt <= now
+        && (at > (previous?.failedAt ?? 0) || (at === previous?.failedAt && verifiedAt > (previous.verifiedAt ?? 0)))) {
+        outcomes.set(id, { verifiedAt, failedAt: at, runId: signal.evidence.runId });
       }
       if (initial && at < attachedAt) retained.push({ id, signal });
     }
-    const preserved = new Map<string, Outcome>();
     for (const { id, signal } of retained) {
-      const previous = baselineResults.get(id);
       if (signal.source === 'deployment' && signal.projectId && signal.branchId) {
-        const lastSuccessAt = Math.max(previous?.lastSuccessAt ?? 0,
-          successes.get(branchKey(signal.projectId, signal.branchId)) ?? 0);
-        if (lastSuccessAt >= cutoff) outcomes.set(id, { lastSuccessAt });
-      } else if (previous?.verifiedAt && previous.verifiedAt > (outcomes.get(id)?.verifiedAt ?? 0)) {
-        outcomes.set(id, previous);
+        followDeployment(id, signal.projectId, signal.branchId);
       }
-      const outcome = outcomes.get(id);
-      if (outcome) preserved.set(id, outcome);
     }
     baseline = retained;
-    baselineResults = preserved;
+    ledgerResults = new Map(outcomes); // The HTTP archive has its own time window.
     const observations = retained.slice();
     if (cutoff < attachedAt) {
       if (fullAtStartup) coverage.deploymentLimit = deploymentLimit;
@@ -331,7 +336,7 @@ export function projectDay(rows: RecentIssue[], snapshot: DaySnapshot | undefine
     if (correction) row.code = correction.signal.code;
     const outcome = snapshot?.outcomes.get(correction?.id ?? row.id);
     if (outcome?.lastSuccessAt && outcome.lastSuccessAt > (row.lastSuccessAt ?? 0)) row.lastSuccessAt = outcome.lastSuccessAt;
-    if (outcome?.verifiedAt && outcome.verifiedAt > row.lastSeenAt && outcome.runId
+    if (outcome?.verifiedAt && outcome.verifiedAt >= cutoff && outcome.verifiedAt > row.lastSeenAt && outcome.runId
       && outcome.runId === lastRun) row.verifiedAt = outcome.verifiedAt;
     if (latest || outcome || correction) extras.set(row.id, added.slice(-100));
     issues.push(row);
