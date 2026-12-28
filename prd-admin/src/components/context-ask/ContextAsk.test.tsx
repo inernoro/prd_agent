@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ContextAsk, agentSkillOptions } from './ContextAsk';
 import { MicroReplace } from './MicroReplace';
-import { RewriteSurface } from './RewriteSurface';
+import { RewriteCorner, RewritePortalHost, RewriteSurface } from './RewriteSurface';
 import { publishTextChange } from './SiteMicroReplace';
 import { streamDirectChat } from '@/services/real/aiToolbox';
 import { streamSelectionRewrite } from '@/services/real/documentStore';
@@ -66,6 +66,32 @@ function editor() {
   const dispose = () => { act(() => root.unmount()); el.remove(); vi.unstubAllGlobals(); };
   return { root, el: document.body, input, type, enter, button, dispose };
 }
+
+it('预览隐藏提问栏后，改写、确认和撤回都在当前对话框的焦点范围内', () => {
+  const { root, dispose } = editor();
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  const host = document.createElement('div');
+  dialog.append(host);
+  document.body.append(dialog);
+  const draw = (saved: boolean) => act(() => root.render(
+    <RewritePortalHost.Provider value={host}>
+      <aside hidden>
+        {!saved && <RewriteSurface picking={false} onCancel={vi.fn()}><textarea /><button>确认</button></RewriteSurface>}
+        <RewriteCorner><button>{saved ? '撤回' : '记录'}</button></RewriteCorner>
+      </aside>
+    </RewritePortalHost.Provider>));
+  try {
+    draw(false);
+    expect(dialog.querySelector('textarea')).toBeTruthy();
+    expect([...dialog.querySelectorAll('button')].map(b => b.textContent)).toEqual(['确认', '记录']);
+    draw(true);
+    const undo = dialog.querySelector('button')!;
+    expect(undo.textContent).toBe('撤回');
+    undo.focus();
+    expect(document.activeElement).toBe(undo);
+  } finally { dispose(); dialog.remove(); }
+});
 
 it('手机改写框贴住可视底边，记录收起无须等测量，键盘和宽屏切换不残留偏移', () => {
   const { root, el, dispose } = editor();

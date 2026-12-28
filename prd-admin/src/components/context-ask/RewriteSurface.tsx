@@ -1,12 +1,16 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Crosshair } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import type { EditTarget } from './editMotion';
+
+/** 有模态阅读器时，浮层和撤回回执都应留在它的键盘与读屏范围内。 */
+export const RewritePortalHost = createContext<HTMLElement | null>(null);
 
 /** 编辑器留在阅读器的上下文中，挂载在正文外避免受 iframe、抽屉滚动和裁切影响。 */
 export function RewriteSurface({ children, locate, picking, onCancel }: {
   children: ReactNode; locate?: EditTarget; picking: boolean; onCancel: () => void;
 }) {
+  const host = useContext(RewritePortalHost);
   const card = useRef<HTMLDivElement>(null);
   const mark = useRef<HTMLDivElement>(null);
   const reticle = useRef<HTMLDivElement>(null);
@@ -101,10 +105,11 @@ export function RewriteSurface({ children, locate, picking, onCancel }: {
       onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
       {children}
     </div>
-  </>, document.body);
+  </>, host ?? document.body);
 }
 
 export function RewriteCorner({ children }: { children: ReactNode }) {
+  const host = useContext(RewritePortalHost);
   const corner = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = corner.current;
@@ -124,5 +129,5 @@ export function RewriteCorner({ children }: { children: ReactNode }) {
     return () => { observer?.disconnect(); window.removeEventListener('resize', place); };
   }, []);
   return createPortal(<div ref={corner} className="rewrite-corner" onClick={event => event.stopPropagation()}
-    onPointerDown={event => event.stopPropagation()}>{children}</div>, document.body);
+    onPointerDown={event => event.stopPropagation()}>{children}</div>, host ?? document.body);
 }

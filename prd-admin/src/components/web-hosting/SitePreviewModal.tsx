@@ -1,4 +1,5 @@
 import { MicroReplace } from '@/components/context-ask/MicroReplace';
+import { RewritePortalHost } from '@/components/context-ask/RewriteSurface';
 import { PublishedPreviewFrame } from './PublishedPreviewFrame';
 import { useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
 import { ReviewHistoryHint, ReviewReaderTabs, useReviewReaderWidth, type ReviewHistoryHintValue } from './ReviewReaderChrome';
@@ -73,6 +74,7 @@ export default function SitePreviewModal({
   const viewportMobile = useIsMobile();
   const theme = useResolvedThemeMode();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const [rewriteHost, setRewriteHost] = useState<HTMLDivElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const readerWidth = useReviewReaderWidth(dialogRef);
   const isMobile = readerWidth < 768;
@@ -225,7 +227,8 @@ export default function SitePreviewModal({
       }
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (document.activeElement === dialog) {
+      // 确认或撤回会卸载当前按钮，此时焦点可能短暂退回 body。
+      if (document.activeElement === dialog || document.activeElement === document.body) {
         e.preventDefault();
         (e.shiftKey ? last : first).focus();
       } else if (e.shiftKey && document.activeElement === first) {
@@ -493,6 +496,8 @@ export default function SitePreviewModal({
           )}
 
         </div>
+        {/* 改写期间提问侧栏会被隐藏，浮层必须在侧栏外、对话框内。 */}
+        <div ref={setRewriteHost} className="contents" />
       </div>
 
       {showSettings && canToggleComments && <Suspense fallback={<MapSectionLoader text="正在打开设置…" />}>
@@ -518,5 +523,5 @@ export default function SitePreviewModal({
     </div>
   );
 
-  return createPortal(modal, document.body);
+  return createPortal(<RewritePortalHost.Provider value={rewriteHost}>{modal}</RewritePortalHost.Provider>, document.body);
 }
