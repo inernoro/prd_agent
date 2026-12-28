@@ -69,6 +69,15 @@ describe('缺失资源响应头', () => {
 });
 
 describe('下载结论', () => {
+  it('ZIP 引导完整解压后打开实际入口，不承诺全部资源断网可用', () => {
+    const summary = readOfflineExportSummary(new Headers({ 'Content-Type': 'application/zip' }));
+    const result = describeOfflineExportResult(summary, 'slides/start.html');
+    expect(result.text).toContain('ZIP');
+    expect(result.text).toContain('完整解压');
+    expect(result.text).toContain('slides/start.html');
+    expect(result.text).not.toContain('断网也能打开');
+  });
+
   it('外部依赖头解析：总数以计数头为准，主机逐条解码', () => {
     const headers = new Headers({
       [OFFLINE_EXPORT_EXTERNAL_COUNT_HEADER]: '5',
@@ -180,10 +189,11 @@ describe('打包进度文案', () => {
 describe('工作台接线（形状 2：建了没人用）', () => {
   const stage = readFileSync(new URL('./workbench/SiteEditStage.tsx', import.meta.url), 'utf8');
 
-  it('线上版操作区有「下载离线 HTML」，走站内导出端点与共用 hook', () => {
+  it('线上版操作区的下载入口说明两种格式，走站内导出端点与共用 hook', () => {
     expect(stage).toContain('downloadSiteOfflineHtml(site.id');
     expect(stage).toContain('useOfflineExport()');
-    expect(stage).toContain("'下载离线 HTML'");
+    expect(stage).toContain("'下载源文件'");
+    expect(stage).toContain("超过 20 MB 时改为下载完整源文件 ZIP");
     // 打包中按钮换成会动的进度文字，而不是一个静止的「加载中」
     expect(stage).toContain('exportingOffline ? offlineExportLabel');
   });
