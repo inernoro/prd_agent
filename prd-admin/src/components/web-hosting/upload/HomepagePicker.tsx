@@ -76,7 +76,7 @@ function PageThumb({ page, files, selected, suggested }: { page: ZipFileEntry; f
       <span
         ref={boxRef}
         data-active={selected || undefined}
-        className="site-thumb block w-full peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2"
+        className="site-thumb block w-full peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-[-2px]"
         style={{ aspectRatio: `${PAGE_WIDTH} / ${PAGE_HEIGHT}` }}
       >
         {preview?.html && inView && (

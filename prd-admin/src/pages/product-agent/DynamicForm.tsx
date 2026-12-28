@@ -222,7 +222,7 @@ function FileField({ value, onChange, uploadHint = '点击或拖拽上传附件�
           if (e.dataTransfer.files.length) void addFiles(e.dataTransfer.files);
         }}
         onClick={() => inputRef.current?.click()}
-        className={`flex items-center justify-center gap-2 rounded-lg border border-dashed border-token-subtle text-token-secondary text-sm hover:border-cyan-500/40 hover-text-primary cursor-pointer ${uploadHint === '' ? 'px-3 py-2' : 'px-3 py-3'}`}
+        className={`flex items-center justify-center gap-2 rounded-lg border border-dashed border-token-subtle text-token-secondary text-sm hover-bg-soft hover-text-primary cursor-pointer transition-colors ${uploadHint === '' ? 'px-3 py-2' : 'px-3 py-3'}`}
       >
         {uploading ? <MapSpinner size={14} /> : <Upload size={15} />}
         {uploading ? '上传中…' : uploadHint}

@@ -30,7 +30,7 @@ import type { Socket } from 'node:net';
 import type { ProxyStats, RouteRecord } from './types.js';
 import { isPreviewWidgetNavigation } from '../widget-script.js';
 import { applyPreviewCachePolicy } from '../services/preview-cache-policy.js';
-import { buildPreviewWidgetTag, previewLoginDocument, servePreviewWidgetAsset } from '../services/preview-widget-asset.js';
+import { buildPreviewWidgetTag, previewLoginDocument, servePageSpeed, servePreviewWidgetAsset } from '../services/preview-widget-asset.js';
 import { buildForwarderWaitingPageHtml } from './waiting-page.js';
 import { PROBE_MARKER_HEADER } from '../services/probe-marker.js';
 import { PreviewActivityCollector, type PreviewActivitySnapshot } from './preview-activity.js';
@@ -196,6 +196,7 @@ export class ProxyHandler {
   ): Promise<void> {
     if (refusePublicApiDocs(req.url, res)) return;
     if (servePreviewWidgetAsset(req, res)) return;
+    if (servePageSpeed(req, res, raw => { if (route?.branchId) this.opts.httpLogStore?.speed?.page(route.branchId, raw); })) return;
     const t0 = Date.now();
     const host = (req.headers.host ?? '').split(':')[0];
     const requestId = String(req.headers['x-cds-request-id'] || '').trim() || createRequestId();

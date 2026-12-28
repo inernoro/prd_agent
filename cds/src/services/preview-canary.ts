@@ -1,9 +1,35 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { DNS_LABEL_MAX_LENGTH } from './preview-slug.js';
+import { probeRequestHeaders } from './probe-marker.js';
 import { cdsEventsBus } from './cds-events-bus.js';
 
+// Provenance stays in the process. A label, a URL from the environment or a
+// public User-Agent is never authority to attach the scheduler's probe header.
+const verifiedRoot = Symbol('verified preview root');
 export interface PreviewCanaryTarget {
   url: string;
   label?: string;
+  [verifiedRoot]?: string;
+}
+
+export function branchProbeTarget(host: string, built: { url: string; previewSlug: string },
+  label: string): PreviewCanaryTarget | undefined {
+  const { url, previewSlug } = built;
+  if (!url || !host || !previewSlug || previewSlug.length > DNS_LABEL_MAX_LENGTH
+    || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(previewSlug)) return;
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return; }
+  if (parsed.protocol !== 'https:' || parsed.port || parsed.hostname !== (previewSlug + '.' + host).toLowerCase()
+    || (url.toLowerCase() !== parsed.origin && url.toLowerCase() !== parsed.origin + '/')) return;
+  return { url, label, [verifiedRoot]: url };
+}
+
+/** Only an exact match with a live branch's own root may inherit its identity. */
+export function selectCanaryTargets(known: PreviewCanaryTarget[], explicit: string[]) {
+  if (!explicit.length) return known;
+  const roots = new Set(known.flatMap(target => target[verifiedRoot] ? [target[verifiedRoot].replace(/\/$/, '')] : []));
+  return explicit.map(url => roots.has(url.replace(/\/$/, ''))
+    ? { url, label: url, [verifiedRoot]: url } : { url, label: url });
 }
 
 export interface PreviewCanaryResult {
@@ -165,6 +191,10 @@ export class PreviewCanaryService {
         signal: controller.signal,
         headers: {
           'User-Agent': 'CDS-Preview-Canary/1.0',
+          // Forwarders strip the private marker. Mark the HTML request as a
+          // preview too so a fallback waiting page does not treat it as a visit.
+          'x-purpose': 'preview',
+          ...(target[verifiedRoot] === target.url ? probeRequestHeaders() : {}),
           Accept: 'text/html,application/json;q=0.9,*/*;q=0.8',
         },
       });

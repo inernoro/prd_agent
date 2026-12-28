@@ -40,6 +40,38 @@ export const events: Record<PlanningEventKind, string> = {
 };
 export const shortId = (id: string) => id.split('-').slice(0, 2).join('-');
 export const closedDebt = (status: DebtStatus) => status === 'repaid' || status === 'dropped';
+
+export interface StrikethroughSegment {
+  text: string;
+  struck: boolean;
+}
+
+/**
+ * Splits Markdown `~~strikethrough~~` spans into renderable segments so settled
+ * debt titles render semantic `<del>` elements instead of raw `~~` syntax.
+ */
+export function parseStrikethroughSegments(title: string): StrikethroughSegment[] {
+  if (!title.includes('~~')) return [{ text: title, struck: false }];
+  const segments: StrikethroughSegment[] = [];
+  const pattern = /~~((?:(?!~~)[^\n])+?)~~/g;
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(title)) !== null) {
+    if (match.index > cursor) {
+      segments.push({ text: title.slice(cursor, match.index), struck: false });
+    }
+    segments.push({ text: match[1], struck: true });
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < title.length) {
+    segments.push({ text: title.slice(cursor), struck: false });
+  }
+  return segments.length ? segments : [{ text: title, struck: false }];
+}
+
+export function stripStrikethroughSyntax(title: string): string {
+  return parseStrikethroughSegments(title).map(segment => segment.text).join('');
+}
 export const planningPath = (id: string) => `/api/projects/${encodeURIComponent(id)}/planning`;
 export const dateLabel = (at: string) => new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,

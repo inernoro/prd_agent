@@ -1,3 +1,11 @@
+---
+paths:
+  - "e2e/specs/**/*.spec.ts"
+  - ".claude/skills/{acceptance-test-design,acceptance-scenario-orchestrator,create-visual-test-to-kb,issues-visual-run}/SKILL.md"
+  - "doc/rule.acceptance.*.md"
+  - "cds/tests/web/design-v2-workspace.test.ts"
+---
+
 # 端到端验收原则
 
 **一句话**：界面交付要在真实页面核实渲染、新旧数据兼容和兜底路径，单独的接口状态码无法证明这些结果。

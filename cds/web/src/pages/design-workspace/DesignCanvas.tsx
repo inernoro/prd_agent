@@ -547,7 +547,7 @@ export function DesignCanvas({ entry, version, comparing, active, full, command,
           <button className="ep-button ep-button--primary" type="submit" disabled={commandBusy}>保存评论</button>
         </form>}
         {marks.map((comment, i) => {
-          const claimed = [...entry.versions].reverse().find(row => Object.hasOwn(row.resolves, comment.id));
+          const claimed = [...entry.versions].reverse().find(row => Object.hasOwn(row.resolves ?? {}, comment.id));
           return <article key={comment.id} className="dw-comment" data-selected={focused?.id === comment.id}>
             <button type="button" className="dw-change-list" onClick={() => setComment(comment.id)}>
               <b>{i + 1}. {comment.author.label}</b><small>{comment.closed ? '已关闭' : designDate(comment.createdAt)}</small></button>

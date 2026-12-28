@@ -95,6 +95,53 @@ describe('isolated design reference capture', () => {
     expect(attempts.every(({ retry, timeout }) => retry === true && (timeout ?? 0) > 40_000)).toBe(true);
     expect(result.map(item => [item.screen.id, item.bytes])).toEqual([['second', thumbnail], ['third', thumbnail]]);
   });
+
+  it('falls back to a locally cached design-cover image when the exact sha image cannot be pulled', async () => {
+    const cachedImage = 'ghcr.io/example/cds/cds-design-cover:sha-' + 'e'.repeat(40);
+    const shell = new MockShellExecutor();
+    shell.addResponsePattern(/^docker create .*--pull=missing /, () => ({ stdout: '', stderr: 'manifest unknown', exitCode: 1 }));
+    shell.addResponsePattern(/^docker images /, () => ({ stdout: `${cachedImage}\n`, stderr: '', exitCode: 0 }));
+    shell.addResponsePattern(/^docker create .*--pull=never /, () => ({ stdout: id, stderr: '', exitCode: 0 }));
+    shell.addResponsePattern(/^docker start /, () => ({ stdout: JSON.stringify([thumbnail.toString('base64')]), stderr: '', exitCode: 0 }));
+    shell.addResponse('docker rm -f ' + id, { stdout: '', stderr: '', exitCode: 0 });
+    const diagnostic = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const capture = createDesignReferenceContainer(shell, async () => image);
+    const result = [];
+    for await (const item of capture(Buffer.from('fixture prototype'), targets.slice(0, 1))) result.push(item);
+    expect(result).toEqual([expect.objectContaining({ bytes: thumbnail })]);
+    expect(shell.commands.some(command => command.includes('--pull=never') && command.includes(cachedImage))).toBe(true);
+    expect(diagnostic).toHaveBeenCalledWith(
+      '[design-browser] exact image unavailable, falling back to cached image',
+      expect.objectContaining({ cachedTag: 'sha-' + 'e'.repeat(40) }),
+    );
+  });
+
+  it('falls back to a cached image when pulling the exact sha image times out, but not when the exact image is already local', async () => {
+    const cachedImage = 'ghcr.io/example/cds/cds-design-cover:sha-' + 'f'.repeat(40);
+    const timeoutShell = new MockShellExecutor();
+    timeoutShell.addResponsePattern(/^docker create .*--pull=missing /, () => { throw Object.assign(new Error('pull timeout'), { code: 'deadline' }); });
+    timeoutShell.addResponsePattern(/^docker images /, () => ({ stdout: `${cachedImage}\n`, stderr: '', exitCode: 0 }));
+    timeoutShell.addResponsePattern(/^docker create .*--pull=never /, () => ({ stdout: id, stderr: '', exitCode: 0 }));
+    timeoutShell.addResponsePattern(/^docker start /, () => ({ stdout: JSON.stringify([thumbnail.toString('base64')]), stderr: '', exitCode: 0 }));
+    timeoutShell.addResponse('docker rm -f ' + id, { stdout: '', stderr: '', exitCode: 0 });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const timeoutResult = [];
+    for await (const item of createDesignReferenceContainer(timeoutShell, async () => image)(Buffer.from('fixture prototype'), targets.slice(0, 1))) {
+      timeoutResult.push(item);
+    }
+    expect(timeoutResult).toEqual([expect.objectContaining({ bytes: thumbnail })]);
+
+    const localShell = new MockShellExecutor();
+    localShell.addResponsePattern(/^docker create .*--pull=missing /, () => ({ stdout: '', stderr: 'transient daemon error', exitCode: 1 }));
+    localShell.addResponsePattern(/^docker images /, () => ({ stdout: `${image}\n${cachedImage}\n`, stderr: '', exitCode: 0 }));
+    localShell.addResponsePattern(/^docker rm -f /, () => ({ stdout: '', stderr: '', exitCode: 0 }));
+    const localResult = [];
+    for await (const item of createDesignReferenceContainer(localShell, async () => image)(Buffer.from('fixture prototype'), targets.slice(0, 1))) {
+      localResult.push(item);
+    }
+    expect(localResult).toEqual([]);
+    expect(localShell.commands.some(command => command.includes('--pull=never'))).toBe(false);
+  });
 });
 
 describe('isolated installed design acceptance', () => {

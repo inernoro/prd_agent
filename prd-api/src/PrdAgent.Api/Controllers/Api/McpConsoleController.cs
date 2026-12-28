@@ -157,6 +157,11 @@ public class McpConsoleController : ControllerBase
                 // 旁边却列一串它根本调不动的能力，是同一行自己说两种话。
                 scopes,
                 scopeMode = k.ScopeMode == AgentApiKeyScopeMode.Auto ? "auto" : "manual",
+                blockDestructive = k.BlockDestructive,
+                readOnly = k.ReadOnly,
+                pendingPairExpiresAt = k.PendingPairExpiresAt,
+                createdAt = k.CreatedAt,
+                totalRequests = k.TotalRequests,
                 webPublicExposureAllowed = scopes
                     .Contains(McpCapabilityCatalog.ScopeWebPagesWrite, StringComparer.OrdinalIgnoreCase),
                 mcpLiteraryImageModelMode = k.McpLiteraryImageModelMode == McpLiteraryImageModelMode.Fixed
@@ -231,7 +236,10 @@ public class McpConsoleController : ControllerBase
         var usedKeys = await KeysWithCallHistoryAsync(userId, keys, ct);
         var now = DateTime.UtcNow;
         var filters = Builders<AgentApiKey>.Filter;
-        var updates = Builders<AgentApiKey>.Update.Set(key => key.IsActive, false).Set(key => key.RevokedAt, now);
+        var updates = Builders<AgentApiKey>.Update
+            .Set(key => key.IsActive, false)
+            .Set(key => key.RevokedAt, now)
+            .Unset(key => key.PendingPairExpiresAt);
         var candidates = new List<FilterDefinition<AgentApiKey>>();
         foreach (var key in keys)
         {
@@ -256,6 +264,102 @@ public class McpConsoleController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { revoked, skipped = request.Clients.Count - revoked }));
     }
 
+    public sealed record DeleteClientsRequest(List<string>? KeyIds = null, bool UnusedOnly = false, bool PendingOnly = false);
+
+    /// <summary>
+    /// 彻底删除客户端条目（从列表移除，保留历史调用日志供审计）。
+    /// 支持两种模式：
+    /// 1. unusedOnly=true：一键清除所有从未配对/使用且无历史调用记录的条目（传 pendingOnly=true 时额外要求仍处于未配对等待期）；
+    /// 2. keyIds=[...]：删除用户勾选的指定条目（含活跃、未使用、已过期或已停用条目）。
+    /// </summary>
+    [HttpPost("clients/delete")]
+    public async Task<IActionResult> DeleteClients([FromBody] DeleteClientsRequest request, CancellationToken ct)
+    {
+        var userId = this.GetRequiredUserId();
+        var now = DateTime.UtcNow;
+        if (request.UnusedOnly)
+        {
+            var allKeys = await _keyService.ListByOwnerAsync(userId, ct);
+            var usedKeys = await KeysWithCallHistoryAsync(userId, allKeys, ct);
+            var unusedIds = SelectUnusedDeletionIds(allKeys, now, usedKeys, request.KeyIds, request.PendingOnly);
+            if (unusedIds.Count == 0)
+                return Ok(ApiResponse<object>.Ok(new { deleted = 0, deletedIds = Array.Empty<string>(), skipped = 0 }));
+
+            var f = Builders<AgentApiKey>.Filter;
+            var filter = f.And(
+                f.Eq(k => k.OwnerUserId, userId),
+                f.In(k => k.Id, unusedIds),
+                f.Eq(k => k.IsActive, true),
+                f.Eq(k => k.RevokedAt, null),
+                f.Eq(k => k.LastUsedAt, null),
+                f.Or(f.Eq(k => k.TotalRequests, 0), f.Exists(k => k.TotalRequests, false)));
+            if (request.PendingOnly)
+                filter = f.And(filter, f.Ne(k => k.PendingPairExpiresAt, null));
+            var result = await _db.AgentApiKeys.DeleteManyAsync(filter, ct);
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                deleted = result.DeletedCount,
+                deletedIds = unusedIds,
+                skipped = Math.Max(0, unusedIds.Count - (int)result.DeletedCount),
+            }));
+        }
+
+        var ids = (request.KeyIds ?? new List<string>())
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (ids.Count == 0)
+            return BadRequest(ApiResponse<object>.Fail("INVALID_REQUEST", "请先勾选要删除的客户端条目。"));
+
+        var deleteFilter = Builders<AgentApiKey>.Filter.And(
+            Builders<AgentApiKey>.Filter.Eq(k => k.OwnerUserId, userId),
+            Builders<AgentApiKey>.Filter.In(k => k.Id, ids));
+        var res = await _db.AgentApiKeys.DeleteManyAsync(deleteFilter, ct);
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            deleted = res.DeletedCount,
+            deletedIds = ids,
+            skipped = Math.Max(0, ids.Count - (int)res.DeletedCount),
+        }));
+    }
+
+    public sealed record DisableClientsRequest(List<string> KeyIds);
+
+    /// <summary>
+    /// 批量停用客户端凭证（作废密钥并保留在已停用列表，不删除条目）。
+    /// 与 clients/delete 明确分离，避免用户误解「断开」是保留还是删除。
+    /// </summary>
+    [HttpPost("clients/disable")]
+    public async Task<IActionResult> DisableClients([FromBody] DisableClientsRequest request, CancellationToken ct)
+    {
+        var userId = this.GetRequiredUserId();
+        var ids = (request.KeyIds ?? new List<string>())
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (ids.Count == 0)
+            return BadRequest(ApiResponse<object>.Fail("INVALID_REQUEST", "请先勾选要停用的客户端条目。"));
+
+        var now = DateTime.UtcNow;
+        var f = Builders<AgentApiKey>.Filter;
+        var filter = f.And(
+            f.Eq(k => k.OwnerUserId, userId),
+            f.In(k => k.Id, ids),
+            f.Eq(k => k.RevokedAt, null));
+        var update = Builders<AgentApiKey>.Update
+            .Set(k => k.IsActive, false)
+            .Set(k => k.RevokedAt, now)
+            .Unset(k => k.PendingPairExpiresAt);
+        var res = await _db.AgentApiKeys.UpdateManyAsync(filter, update, cancellationToken: ct);
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            disabled = res.ModifiedCount,
+            skipped = Math.Max(0, ids.Count - (int)res.ModifiedCount),
+        }));
+    }
+
     private static FilterDefinition<AgentApiKey> SameGracePeriod(AgentApiKey key)
     {
         var filters = Builders<AgentApiKey>.Filter;
@@ -263,11 +367,35 @@ public class McpConsoleController : ControllerBase
         return key.GracePeriodDays == 7 ? same | filters.Exists(item => item.GracePeriodDays, false) : same;
     }
 
+    internal static List<string> SelectUnusedDeletionIds(
+        IEnumerable<AgentApiKey> allKeys,
+        DateTime now,
+        IReadOnlySet<string> usedKeys,
+        IEnumerable<string>? confirmedKeyIds,
+        bool pendingOnly = false)
+    {
+        HashSet<string>? allowed = null;
+        if (confirmedKeyIds != null)
+        {
+            allowed = confirmedKeyIds
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Select(id => id.Trim())
+                .ToHashSet(StringComparer.Ordinal);
+            if (allowed.Count == 0) return new List<string>();
+        }
+        return allKeys
+            .Where(k => (allowed == null || allowed.Contains(k.Id))
+                && (!pendingOnly || k.PendingPairExpiresAt.HasValue)
+                && CleanupReason(k, now, usedKeys) == "unused")
+            .Select(k => k.Id)
+            .ToList();
+    }
+
     internal static string? CleanupReason(AgentApiKey key, DateTime now, IReadOnlySet<string> usedKeys)
     {
         if (key.RevokedAt.HasValue) return null;
         if (key.HasExpiredAt(now)) return "expired";
-        return key.LastUsedAt == null && key.TotalRequests == 0 && !usedKeys.Contains(key.Id) ? "unused" : null;
+        return key.IsActive && key.LastUsedAt == null && key.TotalRequests == 0 && !usedKeys.Contains(key.Id) ? "unused" : null;
     }
 
     private async Task<HashSet<string>> KeysWithCallHistoryAsync(string userId, IEnumerable<AgentApiKey> keys, CancellationToken ct)
@@ -496,6 +624,8 @@ public class McpConsoleController : ControllerBase
         var scopes = EffectiveScopesOf(key, ownedPermissions, McpCapabilityCatalog.WithRegistered(endpoints))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var visible = McpBuiltinTools.All
+            .Where(t => !(key.ReadOnly && McpDestructiveActions.IsBlockedUnderReadOnly(t.Method, t.PathTemplate)))
+            .Where(t => !(key.BlockDestructive && McpDestructiveActions.IsBlockedUnderNoDelete(t.Method, t.PathTemplate)))
             .Where(t => McpCapabilityCatalog.ScopeSatisfies(scopes, t.RequiredScope))
             .Select(t => new VisibleTool(
                 t.Name, t.Description, McpCapabilityCatalog.ByScope(t.RequiredScope)?.Key, McpUsageService.IsWriteTool(t)))
@@ -506,7 +636,7 @@ public class McpConsoleController : ControllerBase
         // 而它连上去其实好好的 —— 自检的用处就是回答「授权对不对」，报少了比不报还糟。
         // 可见性判据复用网关那一处 McpGatewayController.DynamicToolVisible，不另写一份。
         visible.AddRange(endpoints
-            .Where(e => McpGatewayController.DynamicToolVisible(e, scopes, key.OwnerUserId))
+            .Where(e => McpGatewayController.DynamicToolVisible(e, scopes, key.OwnerUserId, key.BlockDestructive, key.ReadOnly))
             .Select(e => new VisibleTool(
                 McpGatewayController.DynamicToolName(e),
                 string.IsNullOrWhiteSpace(e.Description) ? e.Title : $"{e.Title} — {e.Description}",
@@ -520,6 +650,8 @@ public class McpConsoleController : ControllerBase
             keyName = key.Name,
             keyPrefix = key.KeyPrefix,
             isActive = true,
+            blockDestructive = key.BlockDestructive,
+            readOnly = key.ReadOnly,
             expiresAt = key.ExpiresAt,
             // 宽限期内还能用，但用户得知道它正在倒计时 —— 不说的话，某天突然全部调不动。
             unusableReason = inGrace ? "这把钥匙已经过期，正在宽限期里，续期之前随时会停" : null,

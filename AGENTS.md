@@ -6,7 +6,14 @@ PRD Agent / MAP 的共用规则在这里维护，根 `CLAUDE.md` 直接导入。
 
 - 以本次最新明确指令确定交付范围，遵守安全、权限和业务硬约束。授权充分时直接推进，先评估、只读、仅本地或先确认等限制优先于默认流程。工具可用或允许列表不代表获准操作。发布、合并、删除、停服务、付费等授权不跨任务沿用。
 - 涉及仓库时确认 Git 根目录、分支、当前提交与现有改动，保护他人工作。路径相对当前 worktree 根目录，依赖按实际系统与构建清单定位，不假定用户名、设备路径或已装插件。
-- 修改模块前读其 `AGENTS.md`，仅有 `CLAUDE.md` 时读后者。先按任务选择末尾的专项入口，避免全量加载。
+- 修改模块前读其 `AGENTS.md`，仅有 `CLAUDE.md` 时读后者。按任务读取下文对应规则，新增文件、跨模块和无文件操作也适用。路径匹配仅辅助发现。
+
+## 跨任务底线
+
+- 改共享配置、密钥、数据库、队列等全局状态前，按[跨项目隔离](.claude/rules/cross-project-isolation.md)列明所有消费方。先隔离或逐一确认兼容，改后逐一验证。
+- 写兜底、重试回退、监控或验收有降级路径的功能时，按[降级告警](.claude/rules/degradation-must-alarm.md)区分主路径与降级结果。降级必须留痕并由常设探针自动告警。
+- 存储报告、附件或生成物时，按[持久化规则](.claude/rules/durable-payload-storage.md)保证实体与元数据的持久等级一致。报告始终存对象存储，凭据不全禁止静默回退本地盘。
+- 让用户能预判操作影响、了解进展和结果。定向修改只动指定部分，其余逐字保留，完成声明要有证据。设计交互、等待或反馈时读[预期管理](.claude/rules/expectation-management.md)。
 
 ## 项目与模块
 
@@ -44,7 +51,7 @@ PRD Agent 是工程名称，MAP 是产品平台：围绕产品知识、需求、
 只收稿件链接时运行 `node .claude/skills/cds/scripts/design/resume.mjs '<完整链接>'`，从原站只读核对角色、目标、证据和下一手。反馈不授予权限，历史副本不能证明当前进度。
 
 使用仓库 [CDS CLI](.claude/skills/cds/cli/cdscli.py) 与 [命令索引](.claude/skills/cds/SKILL.md)。按环境选择 Python 3，按需查 `--help`，ID 和 profile 从实例返回值获取。`history` 查操作，`logs` 查容器，`deployment-run` 查阶段与失败，入口见 §11。所有输出脱敏。
-查询不触发推送、部署、重启、回滚或配置变更。已关联 GitHub 的项目 push 可能自动部署，先核对同一 SHA 的运行状态，避免重复操作。
+查询不触发推送、部署、重启、回滚或配置变更。推送、查询部署、排查 webhook 或交付预览时读[分支自动部署](.claude/rules/cds-auto-deploy.md)。已关联 GitHub 的项目 push 可能自动部署，先核对同一 SHA 的运行状态，避免重复操作。
 
 ## 0. 禁止 Emoji
 
@@ -63,9 +70,9 @@ PRD Agent 是工程名称，MAP 是产品平台：围绕产品知识、需求、
 ### 3. 项目执行原则与交接
 
 - 明确目标和验证方式后，完成授权内的实现、回归与交付。正常等待和可自行修复的失败继续推进，不逐步请示。计划、状态和交接共用同一份证据。
-- 仅对缺权限、凭据、外部资源或触发安全、预算、评审上限的部分说明证据、最小所需输入和续接动作，继续独立工作。用户暂停或取消时立即遵从。
+- 请求外部协助前核对[授权与能力边界](.claude/rules/self-imposed-blockers.md)，长任务反复受阻时读[阻塞处理](.claude/rules/blocked-state-circuit-breaker.md)。仅对缺权限、凭据、外部资源或触发安全、预算、评审上限的部分说明证据、最小所需输入和续接动作，继续独立工作。用户暂停或取消时立即遵从。
 - 交付前亲查最终产物、真实路径和遗留风险，安全清理归属明确的本任务临时资源，保留用户改动、共享资源及诊断证据。不得把自测转交用户。
-- 涉及 3+ 文件 / API 端点 / UI 页面变更，主动用 [task-handoff-checklist](.claude/skills/task-handoff-checklist/SKILL.md) 交接。1–2 个文件的小改可简要交付。PR 收尾按 §5。
+- 涉及 3+ 文件 / API 端点 / UI 页面变更，按 [task-handoff-checklist](.claude/skills/task-handoff-checklist/SKILL.md) 后台自查并默认输出一屏摘要（总结报告、预览地址、风险与待办），与 PR 收尾合并展示不重复贴表；可自行处理项直接完成。1–2 文件小改简要交付，PR 收尾按 §5。
 
 ### 4. Changelog
 
@@ -86,9 +93,9 @@ PRD Agent 是工程名称，MAP 是产品平台：围绕产品知识、需求、
 | `prd-api/tests/PrdAgent.Tests/` | 不引用 API 项目；测试 API 源文件时核对 csproj 的链接编译项，防止只编生产镜像遗漏测试编译错误。 |
 | `llmgw/` | 按 [模块校验表](llmgw/AGENTS.md)；`cds/` 与其他模块以其约定、package scripts 和实际 workflow 为准。 |
 
-自动构建按改动选择任务，单次 CI 从开始执行到汇总限十分钟，超时失败。分支运行轻量回归，重型验证留在相关主干提交或手动演练。触发与验收判据见 [验证规则](.claude/rules/cds-first-verification.md)，已有自动 CI 时勿重复触发，勿为触发擅建 PR。生产热修须在 CDS 取得绑定正式目标与完整提交的单次批准，由批准人本人点击「确认批准」。详见 [线上热修发布](.claude/skills/production-hotfix-release/SKILL.md)。
+自动构建按改动选择任务，单次 CI 从开始执行到汇总限十分钟，超时失败。分支运行轻量回归，重型验证留在相关主干提交或手动演练。改代码、配置、脚本或报告构建、测试与部署结果时读[验证规则](.claude/rules/cds-first-verification.md)，已有自动 CI 时勿重复触发，勿为触发擅建 PR。生产热修须在 CDS 取得绑定正式目标与完整提交的单次批准，由批准人本人点击「确认批准」。详见 [线上热修发布](.claude/skills/production-hotfix-release/SKILL.md)。
 
-**5.3 PR 授权** 默认开发交付为 commit + push，仅包含本任务可交付变更。用户限定只读、先审视、仅本地或暂缓合并时按其要求。显式委托 [game-over](.claude/skills/game-over/SKILL.md) 即授权本任务创建或复用 PR、跟踪 CI 和评审、修复并在门禁通过后合并。创建 PR 无需另行授权；其他情况合并需要明确授权。新建 PR 用 Ready 状态并关闭 GitHub 自动合并，由受托 Agent 按[合并前复核](.claude/rules/pre-merge-recheck.md) 核对当前提交再合并。授权不延伸到历史 PR、删除分支或正式发布。
+**5.3 PR 授权** 默认开发交付为 commit + push，仅包含本任务可交付变更。用户限定只读、先审视、仅本地或暂缓合并时按其要求。显式委托 [game-over](.claude/skills/game-over/SKILL.md) 即授权本任务创建或复用 PR、跟踪 CI 和评审、修复并在门禁通过后合并。创建 PR 无需另行授权；其他情况合并需要明确授权。新建 PR 用 Ready 状态并关闭 GitHub 自动合并。复核或合并 PR 时读[合并前复核](.claude/rules/pre-merge-recheck.md)。紧挨合并前重查当前 head 和未解决线程，已启用的自动评审须完成本轮，新意见按 §5.5 处理。授权不延伸到历史 PR、删除分支或正式发布。
 
 **5.4 PR 描述**：使用 [.github/pull_request_template.md](.github/pull_request_template.md)，包含摘要、按端分组的改动 diff、测试、风险与已知边界；无适用内容写“无”，自动生成的简略描述也须补全。
 
@@ -113,7 +120,7 @@ LLM 调用必须展示流式内容、可用的 thinking 内容、批次进度或
 | 交付目标 | 完成证据 |
 |---|---|
 | 只读审计 | 给出可复核的位置、依据与缺口，核对工作区未被本任务改变。 |
-| 文档、规则或技能 | 核对差异、约束、引用与适用的契约测试。技能检查发现条件、正反例、相关分发包和离线快照。仅文档、Agent 元数据或 changelog 无需部署。 |
+| 文档、规则或技能 | 核对差异、约束、引用与适用的契约测试。改书架引用的规则时按[验证规则](.claude/rules/cds-first-verification.md#适用例外)核对精读稿与真实案例。技能检查发现条件、正反例、相关分发包和离线快照。仅文档、Agent 元数据或 changelog 无需部署。 |
 | 工程改动 | 执行 §2、§5.2 的适用检查和 §8.1 自测。涉及业务交付时验证外部依赖与端到端核心流程，不能只查 CRUD。CDS 运行状态不能替代编译结论。 |
 | 页面或功能入口 | 在交付实例、账号和数据上下文中直连真实预览域名完成主体任务，核对页面渲染、双主题及适用的移动端表现。空态或缺权限仅算冒烟。其他环境和 container-exec 仅供诊断。 |
 | 正式验收 | 用户要求页面验收、功能验收、回归验收或验收报告，或交付需要这些产物时，按下方验收链执行。 |
@@ -150,16 +157,16 @@ LLM 调用必须展示流式内容、可用的 thinking 内容、批次进度或
 代码 push 后或需人工验收时，用 [preview-url](.claude/skills/preview-url/SKILL.md) 取得 CDS 返回的全部公开入口，按各自真实路由追加页面、query 或锚点。不得猜域名、暴露内部入口或用历史 URL 替代本次查询。取不到时说明缺凭据、未部署或查询失败。仅文档、Agent 元数据或 changelog 变更不要求部署预览。
 
 ### 12. 跨系统故障归因与第三方响应审计
-- 所有开发 Agent 遇到跨系统失败、卡顿或结果未知时，执行[跨系统故障归因原则](.claude/rules/external-cause-first.md#跨系统故障归因)。首接方负责推进恢复，按实际链路标出中断和证据缺口，凭证据分派修复并复验。
-- 每次第三方调用必须持久化可关联业务请求的脱敏响应证据。成功、失败、超时和解析异常均须可追溯，禁止只记 HTTP 状态或归一化错误。完整约束见[第三方响应审计原则](.claude/rules/external-response-audit.md)，验收必须证明能从本系统查询上游返回与本地判定。
+- 写日志、报错、告警或回答故障原因时，按[故障归因](.claude/rules/external-cause-first.md)说明已知原因、影响和行动。跨系统失败、卡顿或结果未知时，首接方负责推进恢复，按实际链路标出中断和证据缺口，凭证据分派修复并复验。
+- 接入第三方、处理回调、解析响应或改调用日志时读[第三方响应审计](.claude/rules/external-response-audit.md)。每次调用须在转换结果前持久化可关联业务请求的脱敏响应证据。成功、失败、超时和解析异常均须可追溯，禁止只记 HTTP 状态或归一化错误。验收必须证明能从本系统查询上游返回与本地判定。
 
 ## 按任务读取规则与技能
 
 - MAP 后台页面的设计只有一套标准 [.design/map-admin](.design/map-admin/rules.md)，新建、改版或出稿前先用 [map-design](.claude/skills/map-design/SKILL.md)；新增或调整 CDS 页面导航前必读[页面切换动效规范](.claude/rules/cds-page-motion.md)。凡与 Demo 演示、前端界面探索、多方案对比有关的任务优先在 CDS 创建设计草稿（`BRD-*`，见 [cds-design](.claude/skills/cds-design/SKILL.md) 与 [cds-demo](.claude/skills/cds-demo/SKILL.md)）；对既有页面做去横线降噪、表面统一或体验改版前，先用 [cds-contrast](.claude/skills/cds-contrast/SKILL.md)（`/cds-contrast`）在同一草稿内产出带可开关红绿标 Tips 的「左现状 Before / 右改造后 After」双列对照纸张，经批准后再动源码以保护成熟页面零回归。草稿免申请 `design-publish` 权限、默认随 CDS 项目权限共享（同仓联合项目共享单槽位），同一对话或功能主题只用一份草稿并通过草稿内新增「纸张」承载多轮演进，仅正式验收设计稿（`DSN-*`）及转需求需 `design-publish` 权限。
-- 按任务检查 `.claude/rules/` 的“一句话 / 什么时候撞上”。新增文件、跨模块改动、无文件操作也按语义选规则，路径匹配仅辅助发现。涉及枚举、引用、模型与展示先查 `enum-ripple-audit`、`no-rootless-tree`、`llm-gateway`、`ai-model-visibility`。涉及手势、弹窗、画布或成果阅读查 `gesture-unification`、`frontend-modal`、`content-fills-canvas`、`artifact-is-experience`。
+- 按任务查 `.claude/rules/` 的“一句话 / 什么时候撞上”，只读相关正文。涉及枚举、引用、模型与展示先查 `enum-ripple-audit`、`no-rootless-tree`、`llm-gateway`、`ai-model-visibility`。涉及手势、弹窗、画布或成果阅读查 `gesture-unification`、`frontend-modal`、`content-fills-canvas`、`artifact-is-experience`。
 - 表单与导入查 `minimal-user-input`、`zero-friction-input`、`anti-detour`。页面外壳、首次访问与空状态查 `full-height-layout`、`guided-exploration`。视觉方向与方案评审查 `visual-anchor-first`、`chief-designer-usability`。
-- 运行时集成及说明查 `agent-runtime-sdk-boundary`，新增判定、接线、回归与 CI 守卫查 `predicate-and-wiring-discipline`，改启动入口查 `quickstart-zero-friction`。CDS 多出口查 `cds-dual-exit-topology`，已启用并获准的 Bridge 操作查 `bridge-ops`。
-- 交互、指标、演示与体验评审按场景查 `expectation-management`、`conclusion-before-numbers`、`demo-causality-contract`、`miduo-review-lens`。所有 UI 交付与执行验收前必读 `closed-loop-acceptance`、`e2e-verification`、`real-visual-acceptance` 的相应条款，按 §8 取证。模块剥离查 `extraction-readiness-gate`。预计至少三阶段、三天以上或需并线的工程按 `living-status-board` 维护六列看板。多轨工程按 `parallel-workstreams` 隔离并行，合流前回归。
+- 运行时集成及说明查 `agent-runtime-sdk-boundary`，新增或修改判定、接线、测试、CI 守卫或失败回退时读[判据与接线纪律](.claude/rules/predicate-and-wiring-discipline.md)，改启动入口查 `quickstart-zero-friction`。CDS 多出口查 `cds-dual-exit-topology`，已启用并获准的 Bridge 操作查 `bridge-ops`。
+- 指标和演示按场景查 `conclusion-before-numbers`、`demo-causality-contract`。交付 UI、出截图、评审体验、编写定向修改提示词或验收前读[米多审查镜头](.claude/rules/miduo-review-lens.md)。所有 UI 交付与执行验收前必读 `closed-loop-acceptance`、[端到端验收](.claude/rules/e2e-verification.md)、`real-visual-acceptance` 的相应条款，按 §8 取证。模块剥离查 `extraction-readiness-gate`。预计至少三阶段、三天以上或需并线的工程按 `living-status-board` 维护六列看板。多轨工程按 `parallel-workstreams` 隔离并行，合流前回归。
 - Codex 连调、视觉修复、接口排查先读 [.Codex/rules/local-debugging.md](.Codex/rules/local-debugging.md)，仅按授权同步分支。
 - 修改用户可见错误时，读 [.Codex/rules/user-readable-errors.md](.Codex/rules/user-readable-errors.md)：说明结果与恢复动作，原始诊断仅留在脱敏日志或管理员详情中。
 - 改发布脚本、nginx、compose 或发布 workflow 前，必读 [.Codex/rules/production-release-safety.md](.Codex/rules/production-release-safety.md)，再读其指向的生产安全合同。公网 HTML 与入口资源可用才算发布完成。

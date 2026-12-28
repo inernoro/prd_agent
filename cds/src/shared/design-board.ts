@@ -19,6 +19,12 @@ export type DesignBoardTemplateKind =
   | 'cds-table'
   | 'cds-lanes';
 
+export interface DesignBoardActorBrief {
+  id: string;
+  label: string;
+  kind?: 'human' | 'agent';
+}
+
 export interface DesignBoardFrameVote {
   actorId: string;
   label: string;
@@ -79,6 +85,9 @@ export interface DesignBoardFrame {
   votes?: DesignBoardFrameVote[];
   /** 画框级一句话评审简评 */
   comments?: DesignBoardFrameComment[];
+  /** 单帧最近内容更新时间戳与更新人（用于跨稿纸与画布内标出刚改过的画面） */
+  updatedAt?: string;
+  updatedBy?: DesignBoardActorBrief;
 }
 
 export type DesignBoardNoteColor = 'neutral' | 'violet' | 'amber' | 'emerald';
@@ -185,6 +194,10 @@ export interface DesignBoardSheetSummary {
   noteCount?: number;
   winnerFrameId?: string;
   updatedAt: string;
+  updatedBy?: DesignBoardActorBrief;
+  lastChangeSummary?: string;
+  lastChangedFrameCodes?: string[];
+  previewPalette?: Array<{ bg?: string; accent?: string; dark?: boolean }>;
 }
 
 export interface DesignBoardSheet {
@@ -193,6 +206,9 @@ export interface DesignBoardSheet {
   order: number;
   createdAt: string;
   updatedAt: string;
+  updatedBy?: DesignBoardActorBrief;
+  lastChangeSummary?: string;
+  lastChangedFrameCodes?: string[];
   defaultLayout: DesignBoardLayoutMode;
   deviceHint: string;
   winnerFrameId?: string;
@@ -1613,6 +1629,33 @@ export function detectMacLikePlatform(nav?: {
 }
 
 /**
+ * Shared Apple Mac trackpad pinch sensitivity & Present mode zoom bounds
+ * (SSOT per `.claude/rules/gesture-unification.md`).
+ */
+export const BOARD_FINE_PINCH_SENSITIVITY = 0.015;
+export const BOARD_COARSE_PINCH_SENSITIVITY = 0.0065;
+export const BOARD_PINCH_MAX_STEP = 0.28;
+export const MIN_PRESENT_ZOOM = 0.5;
+export const MAX_PRESENT_ZOOM = 3;
+
+export function computeBoardPinchZoomStep(deltaY: number, deltaMode = 0): number {
+  const normDy = deltaMode === 1 ? deltaY * 18 : deltaMode === 2 ? deltaY * 120 : deltaY;
+  const finePinch = deltaMode === 0 && Math.abs(normDy) < 28;
+  const sensitivity = finePinch ? BOARD_FINE_PINCH_SENSITIVITY : BOARD_COARSE_PINCH_SENSITIVITY;
+  return Math.max(-BOARD_PINCH_MAX_STEP, Math.min(BOARD_PINCH_MAX_STEP, -normDy * sensitivity));
+}
+
+export function computeNextPresentZoom(currentZoom: number, deltaY: number, deltaMode = 0): number {
+  const step = computeBoardPinchZoomStep(deltaY, deltaMode);
+  return Number(Math.min(MAX_PRESENT_ZOOM, Math.max(MIN_PRESENT_ZOOM, currentZoom * Math.exp(step))).toFixed(4));
+}
+
+export function computeNextPresentZoomByRatio(currentZoom: number, scaleRatio: number): number {
+  if (!Number.isFinite(scaleRatio) || scaleRatio <= 0) return currentZoom;
+  return Number(Math.min(MAX_PRESENT_ZOOM, Math.max(MIN_PRESENT_ZOOM, currentZoom * scaleRatio)).toFixed(4));
+}
+
+/**
  * Classifies a 2D canvas wheel event so Apple Mac trackpads (two-finger 2D pan + two-finger pinch zoom)
  * and physical notched mouse wheels (wheel zoom + drag/Shift+wheel pan) coexist without mid-swipe conflict.
  */
@@ -1643,7 +1686,7 @@ export function classifyBoardWheelEvent(
       normY,
       panDx: 0,
       panDy: 0,
-      zoomSensitivity: finePinch ? 0.0095 : 0.0055,
+      zoomSensitivity: finePinch ? BOARD_FINE_PINCH_SENSITIVITY : BOARD_COARSE_PINCH_SENSITIVITY,
     };
   }
 
@@ -2164,28 +2207,48 @@ window.addEventListener('keydown',function(e){
     if(!editing){send({kind:'arrow-step',key:e.key});}
   }
 });
+var lastClientX=null,lastClientY=null;
+window.addEventListener('pointermove',function(e){
+  if(typeof e.clientX==='number'&&typeof e.clientY==='number'){lastClientX=e.clientX;lastClientY=e.clientY;}
+},{passive:true});
+var safariPinchActive=false,safariPinchLastAt=0;
+function isSafariBridgePinchActive(){
+  if(!safariPinchActive)return false;
+  if(Date.now()-safariPinchLastAt>1500){safariPinchActive=false;lastSafariGs=1;return false;}
+  return true;
+}
+window.addEventListener('blur',function(){safariPinchActive=false;lastSafariGs=1;});
 window.addEventListener('wheel',function(e){
   if(e.ctrlKey||e.metaKey){
     e.preventDefault();
+    if(isSafariBridgePinchActive())return;
     send({kind:'pinch',deltaY:e.deltaY,deltaMode:e.deltaMode,clientX:e.clientX,clientY:e.clientY});
   }
 },{passive:false});
 var lastSafariGs=1;
 window.addEventListener('gesturestart',function(e){
   e.preventDefault();
+  safariPinchActive=true;
+  safariPinchLastAt=Date.now();
   lastSafariGs=(typeof e.scale==='number'&&e.scale>0)?e.scale:1;
 },{passive:false});
 window.addEventListener('gesturechange',function(e){
   e.preventDefault();
+  safariPinchLastAt=Date.now();
   var s=(typeof e.scale==='number'&&e.scale>0)?e.scale:1;
   var ratio=lastSafariGs>0?(s/lastSafariGs):1;
   lastSafariGs=s;
   if(Math.abs(ratio-1)>0.0005){
-    send({kind:'safari-pinch',scaleRatio:ratio,clientX:e.clientX||0,clientY:e.clientY||0});
+    var hasEvPt=typeof e.clientX==='number'&&typeof e.clientY==='number'&&(e.clientX!==0||e.clientY!==0);
+    var cx=hasEvPt?e.clientX:(lastClientX!==null?lastClientX:0);
+    var cy=hasEvPt?e.clientY:(lastClientY!==null?lastClientY:0);
+    send({kind:'safari-pinch',scaleRatio:ratio,clientX:cx,clientY:cy});
   }
 },{passive:false});
 window.addEventListener('gestureend',function(e){
   e.preventDefault();
+  safariPinchActive=false;
+  safariPinchLastAt=0;
   lastSafariGs=1;
 },{passive:false});
 window.addEventListener('message',function(ev){
@@ -3166,8 +3229,9 @@ ${framesHtml}
         safariLastScale=s;
         if(Math.abs(ratio-1)<=0.0005)return;
         var nz=Math.max(0.12,Math.min(2,zoom*ratio));
-        var cx=typeof e.clientX==='number'?e.clientX:window.innerWidth/2;
-        var cy=typeof e.clientY==='number'?e.clientY:window.innerHeight/2;
+        var hasEvPt=typeof e.clientX==='number'&&typeof e.clientY==='number'&&(e.clientX!==0||e.clientY!==0);
+        var cx=hasEvPt?e.clientX:window.innerWidth/2;
+        var cy=hasEvPt?e.clientY:window.innerHeight/2;
         var wx=(cx-panX)/zoom,wy=(cy-panY)/zoom;
         zoom=nz;panX=cx-wx*nz;panY=cy-wy*nz;
         markStageMoving();
@@ -3179,12 +3243,16 @@ ${framesHtml}
         safariLastScale=1;
         safariCooldownUntil=performance.now()+120;
       },{passive:false});
+      window.addEventListener('blur',function(){
+        safariPinchActive=false;
+        safariLastScale=1;
+      });
 
       stage.addEventListener('wheel',function(e){
         e.preventDefault();
         var now=performance.now();
         var isPinch=Boolean(e.ctrlKey||e.metaKey);
-        if(!isPinch&&(safariPinchActive||now<safariCooldownUntil))return;
+        if(safariPinchActive||(!isPinch&&now<safariCooldownUntil))return;
         stopMotion();
         userMoved=true;
         markStageMoving();
@@ -3192,8 +3260,8 @@ ${framesHtml}
         var normX=e.deltaX*unit,normY=e.deltaY*unit;
         if(isPinch){
           if(e.deltaMode===0&&Math.abs(normY)<28&&e.ctrlKey&&!e.metaKey)wheelStream.lastTrackpadAt=now;
-          var pSens=(e.deltaMode===0&&Math.abs(normY)<28)?0.0095:0.0055;
-          var pStep=Math.max(-0.22,Math.min(0.22,-normY*pSens));
+          var pSens=(e.deltaMode===0&&Math.abs(normY)<28)?0.015:0.0065;
+          var pStep=Math.max(-0.28,Math.min(0.28,-normY*pSens));
           var pNz=Math.max(0.12,Math.min(2,zoom*Math.exp(pStep)));
           var pWx=(e.clientX-panX)/zoom,pWy=(e.clientY-panY)/zoom;
           zoom=pNz;panX=e.clientX-pWx*pNz;panY=e.clientY-pWy*pNz;
@@ -3336,8 +3404,8 @@ ${framesHtml}
             if(vp){var vr=vp.getBoundingClientRect();sx=vr.left+d.clientX*zoom;sy=vr.top+d.clientY*zoom;}
           }
           var ny=d.deltaMode===1?d.deltaY*18:(d.deltaMode===2?d.deltaY*120:d.deltaY);
-          var pSens=(d.deltaMode===0&&Math.abs(ny)<28)?0.0095:0.006;
-          var nz=Math.max(0.12,Math.min(2,zoom*Math.exp(Math.max(-0.22,Math.min(0.22,-ny*pSens)))));
+          var pSens=(d.deltaMode===0&&Math.abs(ny)<28)?0.015:0.0065;
+          var nz=Math.max(0.12,Math.min(2,zoom*Math.exp(Math.max(-0.28,Math.min(0.28,-ny*pSens)))));
           var wx=(sx-panX)/zoom,wy=(sy-panY)/zoom;
           zoom=nz;panX=sx-wx*nz;panY=sy-wy*nz;
           markStageMoving();
@@ -5268,25 +5336,33 @@ export function cleanBoardSheetTitle(rawTitle: string | undefined | null, indexZ
   return cur || trimmed;
 }
 
-export function ensureBoardSheets(
-  board: Pick<
-    DesignBoardEntry,
-    | 'createdAt'
-    | 'updatedAt'
-    | 'defaultLayout'
-    | 'deviceHint'
-    | 'winnerFrameId'
-    | 'notes'
-    | 'edges'
-    | 'frames'
-    | 'sheets'
-    | 'activeSheetId'
-  >,
-): DesignBoardSheet[] {
+type BoardSheetSource = Pick<
+  DesignBoardEntry,
+  | 'createdAt'
+  | 'updatedAt'
+  | 'defaultLayout'
+  | 'deviceHint'
+  | 'winnerFrameId'
+  | 'notes'
+  | 'edges'
+  | 'frames'
+  | 'sheets'
+  | 'activeSheetId'
+>;
+
+export function ensureBoardSheets(board: BoardSheetSource): DesignBoardSheet[] {
+  return normalizeBoardSheets(board, structuredClone);
+}
+
+// Only the synchronous library projection borrows immutable input. Editor and
+// persistence callers keep the existing detached materialization.
+const borrow = <T>(value: T): T => value;
+
+function normalizeBoardSheets(board: BoardSheetSource, copy: typeof borrow): DesignBoardSheet[] {
   if (Array.isArray(board.sheets) && board.sheets.length > 0) {
     const sorted = [...board.sheets]
       .map((sheet, idx) => ({
-        ...structuredClone(sheet),
+        ...copy(sheet),
         id: sheet.id?.trim() || `sheet-${idx + 1}`,
         title: cleanBoardSheetTitle(sheet.title, idx),
         order: Number.isFinite(sheet.order) ? sheet.order : idx + 1,
@@ -5309,23 +5385,37 @@ export function ensureBoardSheets(
       defaultLayout: board.defaultLayout || 'grid',
       deviceHint: board.deviceHint || summarizeBoardDeviceHint(board.frames ?? []),
       ...(board.winnerFrameId ? { winnerFrameId: board.winnerFrameId } : {}),
-      ...(board.notes?.length ? { notes: structuredClone(board.notes) } : {}),
-      ...(board.edges?.length ? { edges: structuredClone(board.edges) } : {}),
-      frames: structuredClone(board.frames ?? []),
+      ...(board.notes?.length ? { notes: copy(board.notes) } : {}),
+      ...(board.edges?.length ? { edges: copy(board.edges) } : {}),
+      frames: copy(board.frames ?? []),
     },
   ];
 }
 
 export function buildBoardSheetSummaries(sheets: readonly DesignBoardSheet[]): DesignBoardSheetSummary[] {
-  return sheets.map((sheet, idx) => ({
-    id: sheet.id,
-    title: cleanBoardSheetTitle(sheet.title, idx),
-    order: idx + 1,
-    frameCount: sheet.frames.length,
-    ...(sheet.notes?.length ? { noteCount: sheet.notes.length } : {}),
-    ...(sheet.winnerFrameId ? { winnerFrameId: sheet.winnerFrameId } : {}),
-    updatedAt: sheet.updatedAt,
-  }));
+  return sheets.map((sheet, idx) => {
+    const palette = sheet.frames.slice(0, 4).map(f => ({
+      ...(f.previewMeta?.bg ? { bg: f.previewMeta.bg } : {}),
+      ...(f.previewMeta?.accent ? { accent: f.previewMeta.accent } : {}),
+      ...(f.previewMeta?.dark ? { dark: true } : {}),
+    }));
+    const hasPalette = palette.some(p => p.bg || p.accent || p.dark);
+    return {
+      id: sheet.id,
+      title: cleanBoardSheetTitle(sheet.title, idx),
+      order: idx + 1,
+      frameCount: sheet.frames.length,
+      ...(sheet.notes?.length ? { noteCount: sheet.notes.length } : {}),
+      ...(sheet.winnerFrameId ? { winnerFrameId: sheet.winnerFrameId } : {}),
+      updatedAt: sheet.updatedAt,
+      ...(sheet.updatedBy ? { updatedBy: { ...sheet.updatedBy } } : {}),
+      ...(sheet.lastChangeSummary ? { lastChangeSummary: sheet.lastChangeSummary } : {}),
+      ...(sheet.lastChangedFrameCodes?.length
+        ? { lastChangedFrameCodes: [...sheet.lastChangedFrameCodes] }
+        : {}),
+      ...(hasPalette ? { previewPalette: palette } : {}),
+    };
+  });
 }
 
 export function materializeBoardWithSheets(
@@ -5333,8 +5423,17 @@ export function materializeBoardWithSheets(
   rawSheets: readonly DesignBoardSheet[],
   preferredActiveSheetId?: string,
 ): DesignBoardEntry {
+  return materializeSheets(board, rawSheets, preferredActiveSheetId, structuredClone);
+}
+
+function materializeSheets(
+  board: DesignBoardEntry,
+  rawSheets: readonly DesignBoardSheet[],
+  preferredActiveSheetId: string | undefined,
+  copy: typeof borrow,
+): DesignBoardEntry {
   const sheets = (rawSheets.length > 0 ? rawSheets : ensureBoardSheets(board)).map((sheet, idx) => ({
-    ...structuredClone(sheet),
+    ...copy(sheet),
     id: sheet.id?.trim() || `sheet-${idx + 1}`,
     title: cleanBoardSheetTitle(sheet.title, idx),
     order: idx + 1,
@@ -5366,10 +5465,34 @@ export function materializeBoardWithSheets(
     defaultLayout: active.defaultLayout,
     deviceHint: active.deviceHint,
     ...(active.winnerFrameId ? { winnerFrameId: active.winnerFrameId } : { winnerFrameId: undefined }),
-    ...(active.notes?.length ? { notes: structuredClone(active.notes) } : { notes: undefined }),
-    ...(active.edges?.length ? { edges: structuredClone(active.edges) } : { edges: undefined }),
-    frames: structuredClone(active.frames),
+    ...(active.notes?.length ? { notes: copy(active.notes) } : { notes: undefined }),
+    ...(active.edges?.length ? { edges: copy(active.edges) } : { edges: undefined }),
+    frames: copy(active.frames),
   };
+}
+
+/** Apply exactly the editor's sheet ordering, selection and counters. Only
+ * detach the compact result, never the discarded sheets or frame bodies. */
+export function projectBoardLibraryCard(
+  board: DesignBoardEntry,
+  summarizeFrame: (frame: DesignBoardFrame) => DesignBoardFrame,
+): DesignBoardEntry {
+  const sheets = normalizeBoardSheets(board, borrow);
+  const view = materializeSheets(board, sheets, board.activeSheetId, borrow);
+  return structuredClone({
+    ...view,
+    sheets: undefined,
+    summaryProjection: true,
+    frames: view.frames.map(summarizeFrame),
+    ...(view.shares?.length ? {
+      shares: view.shares.map(s => ({
+        id: s.id, tokenHash: '', tokenPrefix: s.tokenPrefix,
+        ...(s.label ? { label: s.label } : {}),
+        createdAt: s.createdAt, expiresAt: s.expiresAt, createdBy: s.createdBy,
+        ...(s.revokedAt ? { revokedAt: s.revokedAt } : {}),
+      })),
+    } : {}),
+  });
 }
 
 /**

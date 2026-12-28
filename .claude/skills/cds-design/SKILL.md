@@ -20,12 +20,14 @@ description: "用于 /cds-design、项目设计草稿（亦可直接用指向性
 ### 接续已有设计
 单链接回执会附[设计延续档案](../cds/reference/design-intake.md#设计延续档案)。先说明自己是谁、当前由谁处理、查看哪一版和接下来做什么。按画面读原规则、框架、实现方交付和同页决策。保留同事刚更新的可用交互和已选方案，已否决或存在缺陷的样式不可当作模板。遇到待合并意见，先在原讨论核对同一区域的来源、原因和保留范围，再在原稿续版。交付时写明保留、修改、放弃的内容和理由，附同条件前后证据，留给下一位设计者。链接没有授权写入。
 
+接手主稿或专项稿时，检查 control 的 `continuation.relations`，按[主稿和专项稿](../cds/reference/design-intake.md#主稿和专项稿)核对双方最新同页改动、框架和各自目标。只接正式指派给自己的任务，保留对方更新，不跨稿复制签收或替换基线。
+
 ## 零、先选对轨道：设计草稿优先（免申权 · 单草稿多纸张） vs 正式设计稿（需申权 · 客观验收）
 
 | 轨道 | 适用场景 | 权限要求 | 归属与纸张存取规则 | 交付方式 |
 | --- | --- | --- | --- | --- |
 | **设计草稿（`草稿` / `BRD-*`，类 Figma Pages 多纸张 2D 画布，前端与 Demo 默认首选；可直接用指向性技能 [`/cds-demo`](../cds-demo/SKILL.md) 或别名 `/cds-draft`、`/cds-draw`、「画一下」触发）** | 凡与 **Demo 演示、前端新页面/组件探索、多方案对比（如基准 + 2–4 个方向）、视觉样张预演** 有关的任务（**即使用户完全没提「草稿」二字**），**一律优先做设计草稿** | **免申请 `design-publish` 权限** —— 默认使用 CDS 项目权限：拥有该项目（或同仓联合项目）权限的成员与项目凭据（`cdsp_`）均共享查看与编辑；同仓联合项目共用同一草稿池、仅占一份存储槽位 | **单对话单草稿 + 多张「纸张」（去掉旧版本机制）**：(1) **同一对话或同一功能主题只允许使用一份草稿**（传入稳定 `topicKey` / `--topic` 自动复用）；(2) 草稿内每张「纸张」（Sheet）就是一块独立 2D 草稿画布（最多 24 张纸 × 每张 40 帧），同屏小改复用原 `code` 原地覆盖，新一轮多屏改版或新探索方向必须调用 `cds_draft_sheet_create` / `sheet-create` **在同一份草稿内新增纸张**，**严禁另建第二份 `BRD-*` 草稿，也严禁把新旧两轮画面混堆在同一张纸上**；(3) 严禁擅自新增 `group` 文件夹；(4) 用 `order`（1, 2, 3...）规定顺序，桌面 `1280x800` / 移动 `9:16`（`390x844`）成组排列 | CLI：`cdscli design draft frameworks` → `template --framework <FW-ID> --out ...` → `validate --file ... --strict` → `create --topic <主题> --layout grid --empty` + `put-frame --order <N>`（新一轮新增纸张用 `sheet-create`，改标题用 `update`，删多余框用 `delete-frame`，合并重复草稿用 `merge`）；MCP：`cds_framework_list` → `cds_framework_get_template` → `cds_framework_validate` → `cds_draft_create` / `cds_draft_update` / `cds_draft_delete` / `cds_draft_merge` / `cds_draft_sheet_create` / `cds_draft_sheet_update` / `cds_draft_sheet_delete` / `cds_draft_put_frame` / `cds_draft_replace_frames` / `cds_draft_delete_frame` |
-| **正式设计稿（`设计稿` / `DSN-*`，基线与验收专用）** | 方案方向已拍板、需要锁定实施基线、生成正式 `交接清单.md` 并走 14 道门禁与 7 种客观验收闭环（或从草稿胜出帧「转需求」） | **必须具备 `design-publish` 权限**（缺权限时先发起 `design-publish` 审批） | 纳入项目共享《设计》主页、模块文件夹、版本记录与评审流转 | `prototype-build.mjs` + `release.mjs check` + `cdscli design publish --private` + `release.mjs register` |
+| **正式设计稿（`设计稿` / `DSN-*`，基线与验收专用）** | 仅用于**大型新模块 / 跨多页正式交付**（方案拍板后需锁定实施基线、生成正式 `交接清单.md` 并走 15 道门禁与 7 种客观验收闭环）。**中小规模已有页面改版 / 去横线样式优化**：拍板草稿并冻结源锚点（`sourceAnchor`）后直接改业务源码 + 实景卷帘对照，不再绕道建一次性 `DSN-*` 壳层二翻 | **必须具备 `design-publish` 权限**（缺权限时先发起 `design-publish` 审批） | 纳入项目共享《设计》主页、模块文件夹、版本记录与评审流转；若从草稿转入，须在 `src/overrides/` 按可复用正式 React 组件架构编写，并通过 **G-15 源草稿保真门禁** | `prototype-build.mjs` + `fidelity.mjs` + `release.mjs check` + `cdscli design publish --private` + `release.mjs register` |
 
 多人接力或阶段迭代时先按[同一画框的续改流程](../cds/reference/design-loop.md#多人续改同一画框)读原草稿与纸张目录（`cdscli design draft sheets <BRD-XXXX>` 或 `show <BRD-XXXX> --sheet <sheetId>`）。单屏更新带上 `--expected-revision` 并复用原 `code`；新一轮改版用 `sheet-create` / `cds_draft_sheet_create` 在原草稿内新增一张纸张，**严禁同一主题新建两份草稿，严禁把新旧两轮画框并排堆叠在同一张纸，严禁重排用户已手工摆好的坐标，严禁智能体擅自创建新文件夹。**
 
@@ -52,6 +54,10 @@ description: "用于 /cds-design、项目设计草稿（亦可直接用指向性
 - **应用框架是硬性条件**（门禁 G-10）：用 `prototype-build.mjs --dir design/<目录> --checkout <正式仓库检出>` 在正式代码上构建，页面挂在正式的 AppShell 里，不手写 HTML，不抄令牌。前端和起步页面由 `cdscli design scaffold` 按框架写好；改动的正式文件放 `src/overrides/` 并在 `prototype.json` 登记。`spec/rules.md` 的每条框架规则都要有通过的自检项。
 - **全能力独立画面展开是硬性规定**：稿件承诺或与用户对齐的每一项独立视图、关键弹窗、抽屉与视口状态（如新建/导入窗、编辑器窗、选型拍板窗、检查器态、只读嵌入态、375 窄屏态等），必须在 `design.json` 的 `screens[]` 与 `demo[]` 中展开为可由 URL 或 `entryActions` 直达的独立画面，确保审阅者在右侧画面栏与缩略图一眼看全全部交付范围，严禁只登记少数基础页而把其余界面藏在二次点击后。
 - **七种验收方式与逐项检查默认开启（默认即开启，例外才申明）**：所有客观验收稿件默认启用分方式逐项检查工作台（`冒烟 / 对照图 / 视觉 / 流程 / 历史易错 / 人工 / MECE 覆盖` 自动按 `acceptancePlan`、全部画面、主题、交互场景与风险生成检查项），无需在 `design.json` 额外手写 `ways` 申明；仅在某一方式确不适用或本轮暂停时，通过 `acceptancePlan.<方式>.applicable = false` / `enabled = false` 或 `waysOff` 写明理由。
+- **源锚点保真门禁（G-15）与双轨防漂移纪律**：
+  - 草稿画框拍板转为正式需求（`promote-requirement`）瞬间，CDS 自动冻结不可篡改的 `sourceAnchor`（含结构骨架、导航入口、标题/按钮文案、配色主题、无横线边框密度及无暗色遮罩层指纹）；若直接基于多屏草稿出正式稿 `DSN-*`，须在 `design.json` 声明 `sourceBoard` 与多屏映射 `sourceFrames: [{ screenId, frameCode }]`（覆盖纸张里的全部画面，禁止只对照 1 屏）；
+  - 凡关联源草稿的 `DSN-*` 发布前必须运行 `node <技能根>/cds/scripts/design/fidelity.mjs --dir design/<目录> --board <BRD-ID> --render`（或由 `release.mjs check` 自动执行）生成 `checks/fidelity.json`：对 React/Vite 单文件 SPA 自动启动 Chromium 真机双渲染源草稿与正式稿每一屏，核验导航项完整性、禁止擅加全屏暗色遮罩层挡表、配色/无横线密度及同视口像素视觉相似度，要求综合与每一屏均达标（>= 80%）且零未声明高危偏离；合理调整（如安全脱敏身份）必须白纸黑字写入 `tools/fidelity-deviations.json`（写清「改了什么」与「原因」，禁止写「整体微调」「全页重写」敷衍放过）；
+  - 审阅者在正式稿「验收」页顶部可直接用 **「与源草稿对账」逐屏切换 + 卷帘拉杆 / 半透明叠影 / 并排** 3 秒验明还原度，在逐画面视觉验收弹窗也可使用同款卷帘拉杆对照真实实现。
 
 ## 发布框架
 

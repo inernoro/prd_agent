@@ -886,7 +886,7 @@ export function ReleaseWorkflowDetail({
                   <div className="mb-2 flex items-center justify-between">
                     <span className="text-xs text-token-secondary">追加需求</span>
                     <button type="button" onClick={() => setShowRequirementPicker((v) => !v)} aria-label="搜索并新增需求"
-                      className="flex h-7 w-7 items-center justify-center rounded-md border border-token-subtle bg-token-nested text-token-secondary hover:border-cyan-400/40 hover:text-cyan-200">
+                      className="flex h-7 w-7 items-center justify-center rounded-md border border-token-subtle bg-token-nested text-token-secondary hover-bg-soft hover:text-token-primary">
                       <Plus size={14} />
                     </button>
                   </div>
@@ -1024,7 +1024,7 @@ function FeatureManifestPanel({
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-token-secondary">纳入功能</span>
           <button type="button" onClick={() => setShowPicker((v) => !v)}
-            className="flex h-8 items-center gap-1 rounded-lg border border-token-subtle bg-token-nested px-2.5 text-xs text-token-secondary hover:border-cyan-400/40 hover:text-cyan-200">
+            className="flex h-8 items-center gap-1 rounded-lg border border-token-subtle bg-token-nested px-2.5 text-xs text-token-secondary hover-bg-soft hover:text-token-primary">
             <Plus size={14} /> 添加功能
           </button>
         </div>
@@ -1275,7 +1275,7 @@ function MemberChecks({ members, selected, onChange, pastedMatches, onChoosePast
           : <div role="list" className="flex min-h-0 flex-wrap items-start gap-2" style={{ maxHeight: 200, overflowY: 'auto', overscrollBehavior: 'contain' }}>
               {selected.map((id) => <div role="listitem" key={id} className="inline-flex max-w-full items-center gap-1 rounded-md border border-token-subtle py-0.5 pl-2.5 pr-0.5">
                 <span title={memberName(id)} className="min-w-0 truncate text-xs text-token-primary">{memberName(id)}</span>
-                <button type="button" aria-label={`移除成员 ${memberName(id)}`} title={`移除成员 ${memberName(id)}`} onClick={() => onChange(selected.filter((value) => value !== id))} className="inline-flex shrink-0 items-center justify-center rounded p-1.5 text-token-muted hover-bg-soft hover:text-[color:var(--semantic-danger-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+                <button type="button" aria-label={`移除成员 ${memberName(id)}`} title={`移除成员 ${memberName(id)}`} onClick={() => onChange(selected.filter((value) => value !== id))} className="inline-flex shrink-0 items-center justify-center rounded p-1.5 text-token-muted hover-bg-soft hover:text-[color:var(--semantic-danger-text)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">
                   <X size={12} aria-hidden="true" />
                 </button>
               </div>)}
