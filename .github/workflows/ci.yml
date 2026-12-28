@@ -149,6 +149,7 @@ jobs:
             cds:
               - 'cds/**'
               - 'cds-instances.json'
+              - 'scripts/mongodb-indexes.js'
               - 'scripts/ci/normalize-ubuntu-apt-sources.py'
               - '.github/workflows/ci.yml'
               # 下面两份是 cds/tests 里守卫的被守文件：全量用例只在这个 job 跑，

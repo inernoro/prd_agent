@@ -281,6 +281,7 @@ describe('human project access UI wiring', () => {
               createElement(Route, { path: '/', element: createElement('div', null, 'owner-content-mounted') }))))));
     const member = render({ enabled: true, user: { isSystemOwner: false } });
     expect(member).toContain('此页面仅系统管理员可用');
+    expect(member).toContain('data-access-boundary="system-admin"');
     expect(member).not.toContain('owner-content-mounted');
     expect(member).not.toContain('打开命令面板');
     const pending = render(null, true);
