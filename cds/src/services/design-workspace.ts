@@ -41,7 +41,7 @@ import {
   parseDesignDimension, parseDesignHandoffPlan, parseDesignScope, parseFrameworkCharter, readArchivedDesignFile, readDesignFrameworkSource, readDesignPackage,
 } from './design-package.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
-import { addReviewNotices, DesignReviewIndex, type DesignWorkspaceStore } from './design-review-notices.js';
+import { addReviewNotices, DesignReviewIndex, type DesignWorkspaceStore, type ReviewDirectory } from './design-review-notices.js';
 import type { DesignLibraryDelta } from './design-library-store.js';
 import { encodeLibrarySnapshot, recordLibraryRestore } from './design-library-checkpoint.js';
 import type { ProjectRevisionAsset } from './project-revision-store.js';
@@ -856,7 +856,7 @@ export class DesignWorkspaceService {
 
   constructor(private readonly store: DesignWorkspaceStore, private readonly deps: {
     readOnlyExample?: (projectId: string) => DesignEntry | undefined;
-    reviewer?: (projectId: string, actorId: string) => Promise<DesignReviewer | undefined>;
+    reviewer?: (projectId: string, actorId: string, directory?: ReviewDirectory) => Promise<DesignReviewer | undefined>;
     feedbackAssignees?: (projectId: string) => Promise<DesignAuthor[]>;
     sourcePackage?: (projectId: string, commit: string, sourcePath: string) => Promise<Buffer | undefined>;
     frameworkProbe?: DesignFrameworkProbe;
@@ -1510,15 +1510,23 @@ export class DesignWorkspaceService {
     return { projectId, viewer: structuredClone(state.viewers.get(actor.id) ?? { designs: {}, briefs: {} }) };
   }
 
-  async reviewNotices(projectId: string, actor: DesignActor): Promise<DesignReviewNotice[]> {
-    if (actor.kind !== 'human' || !actor.permissions.includes('read') || !actor.permissions.includes('approve')
-      || !await this.deps.reviewer?.(projectId, actor.id)) return [];
-    if (this.store.readReviews) {
-      return this.reviewIndex.list(projectId, actor.id, this.store.readReviews.bind(this.store));
-    }
-    const state = await this.load(projectId);
-    return (state.reviewNotices.get(actor.id) ?? []).filter(notice =>
-      state.designs.get(notice.designId)?.reviewers?.some(reviewer => reviewer.id === actor.id));
+  reviewNotices(projectId: string, actor: DesignActor): Promise<DesignReviewNotice[]> {
+    return this.reviewInbox([{ projectId, actor }]);
+  }
+
+  async reviewInbox(scope: readonly { projectId: string; actor: DesignActor }[]): Promise<DesignReviewNotice[]> {
+    // Admission is per request and per project. Never use an old inbox as proof of membership.
+    const directory: ReviewDirectory = new Map();
+    const grants = await Promise.all(scope.map(async ({ projectId, actor }) =>
+      actor.kind === 'human' && actor.permissions.includes('read') && actor.permissions.includes('approve')
+        && (await this.deps.reviewer?.(projectId, actor.id, directory))?.id === actor.id));
+    const allowed = scope.filter((_, i) => grants[i]);
+    if (this.store.readReviewsMany || this.store.readReviews) return this.reviewIndex.list(allowed, this.store);
+    return (await Promise.all(allowed.map(async ({ projectId, actor }) => {
+      const state = await this.load(projectId);
+      return (state.reviewNotices.get(actor.id) ?? []).filter(notice =>
+        state.designs.get(notice.designId)?.reviewers?.some(reviewer => reviewer.id === actor.id));
+    }))).flat();
   }
 
   private async reviewers(projectId: string, value: unknown): Promise<DesignReviewer[]> {

@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
 import { DesignLibraryCheckpoints, encodeLibrarySnapshot, libraryCheckpointStats } from '../../src/services/design-library-checkpoint.js';
 import { DesignBoardService } from '../../src/services/design-board.js';
-import { MongoDesignWorkspaceStore } from '../../src/services/design-review-notices.js';
+import { MongoDesignWorkspaceStore, projectReviewerLookup } from '../../src/services/design-review-notices.js';
 import type { DesignReferenceCapture } from '../../src/services/design-framework-browser.js';
 import { readDesignPackage } from '../../src/services/design-package.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
@@ -1041,6 +1041,115 @@ describe('评审通知的独立冷读', () => {
   });
   const first = make(1, { version: published(1), reviewers: [subject], reviewRequested: true, notifyReviewersAt: publishedAt });
   const second = make(2, { version: published(2), notifyReviewersAt: '2026-11-25T00:19:00Z' });
+  it('一次收件箱轮询合并跨项目增量，重复鉴权，移除成员后不再读取或返回', async () => {
+    const source = new MongoDesignWorkspaceStore('mongodb://invalid', 'fixture', 'cds_design_workspace_commits');
+    const history = ['p1', 'p2'].map(projectId => ({ ...first, projectId }));
+    const queries: Array<Record<string, unknown>> = [];
+    const find = vi.fn((filter: Record<string, unknown>, options: { projection: Record<string, number> }) => {
+      queries.push(filter);
+      expect(options.projection).toMatchObject({ _id: 0, projectId: 1, 'design.reviewers.id': 1 });
+      expect(JSON.stringify(options.projection)).not.toMatch(/comment|delivery|asset|request\./i);
+      return { sort: vi.fn().mockReturnThis(), batchSize: vi.fn().mockReturnThis(),
+        async *[Symbol.asyncIterator]() { for (const row of history) yield row; } };
+    });
+    vi.spyOn(source as unknown as { collection: () => Promise<{ find: typeof find }> }, 'collection').mockResolvedValue({ find });
+    const allowed = new Set(['p1', 'p2', 'p3']);
+    const auth = vi.fn(async (id: string) => allowed.has(id) ? subject : undefined);
+    const service = new DesignWorkspaceService(source, { reviewer: auth });
+    const entries = ['p1', 'denied', 'p2', 'p3', 'unreadable'].map(projectId => ({ projectId,
+      actor: projectId === 'unreadable' ? { ...reviewer, permissions: [] } : reviewer }));
+    expect((await service.reviewInbox(entries)).map(row => row.projectId)).toEqual(['p1', 'p2']);
+    expect(queries).toHaveLength(1);
+    expect(JSON.stringify(queries)).not.toMatch(/denied|unreadable/);
+    history.length = 0;
+    history.push({ ...make(2, { reviewers: [] }), projectId: 'p2' });
+    allowed.delete('p1');
+    expect(await service.reviewInbox(entries)).toEqual([]);
+    expect(queries).toHaveLength(2);
+    expect(queries[1]).toEqual({ $or: [
+      { projectId: 'p2', revision: { $gt: 1 } }, { projectId: 'p3', revision: { $gt: 0 } },
+    ] });
+    expect(auth).toHaveBeenCalledTimes(8);
+    allowed.clear();
+    expect(await service.reviewInbox(entries)).toEqual([]);
+    expect(queries).toHaveLength(2);
+  });
+
+  it('只在本次请求复用同一身份，逐项目校验权限，下一轮重新查账号', async () => {
+    let active = true;
+    const load = vi.fn(async (id: string) => {
+      const snapshot = active;
+      return (pid: string) => snapshot && pid === (id === reviewer.id ? 'left' : 'right') ? { ...subject, id } : undefined;
+    });
+    const seen: string[][] = [];
+    const other = { ...reviewer, id: 'another' };
+    const history = new MongoDesignWorkspaceStore('mongodb://invalid', 'fixture', 'x');
+    vi.spyOn(history, 'readReviewsMany').mockImplementation(async (windows, visit) => {
+      seen.push([...windows.keys()]);
+      for (const [projectId, after] of windows) if (!after) visit({ ...first, projectId });
+    });
+    const lookup = projectReviewerLookup(load);
+    const service = new DesignWorkspaceService(history, { reviewer: lookup });
+    const scope = ['left', 'right', 'removed'].flatMap(projectId =>
+      [reviewer, other].map(actor => ({ projectId, actor })));
+    expect((await service.reviewInbox(scope)).map(n => n.projectId)).toEqual(['left']);
+    expect(seen).toEqual([['left', 'right']]);
+    expect(load).toHaveBeenCalledTimes(2);
+    active = false;
+    expect(await service.reviewInbox(scope)).toEqual([]);
+    expect(load).toHaveBeenCalledTimes(4);
+    expect(seen).toHaveLength(1);
+    expect(await lookup('left', reviewer.id)).toBeUndefined();
+    expect(load).toHaveBeenCalledTimes(5);
+  });
+
+  it('一次至多查询 64 个项目，保留每个项目的独立起点和顺序', async () => {
+    const store = new MongoDesignWorkspaceStore('mongodb://invalid', 'fixture', 'x');
+    const find = vi.fn(() => ({ sort: vi.fn().mockReturnThis(), batchSize: vi.fn().mockReturnThis(),
+      async *[Symbol.asyncIterator]() { /* empty */ } }));
+    vi.spyOn(store as unknown as { collection: () => Promise<{ find: typeof find }> }, 'collection').mockResolvedValue({ find });
+    const ranges = new Map(Array.from({ length: 129 }, (_, i) => ['p' + i, i] as const));
+    await store.readReviewsMany(ranges, () => { throw new Error('unexpected row'); });
+    expect(find).toHaveBeenCalledTimes(3);
+    const expected = Array.from(ranges, ([projectId, revision]) => ({ projectId, revision: { $gt: revision } }));
+    for (let i = 0; i < 3; i++) {
+      expect(find).toHaveBeenNthCalledWith(i + 1, i < 2 ? { $or: expected.slice(64 * i, 64 * i + 64) } : expected[128],
+        expect.objectContaining({ projection: expect.anything() }));
+      expect(find.mock.results[i].value.sort).toHaveBeenCalledWith({ projectId: 1, revision: 1 });
+    }
+  });
+
+  it('并发冷读后补查新增撤销，游标中断或跨界行不发布半份索引', async () => {
+    let enter!: () => void, release!: () => void;
+    const started = new Promise<void>(r => { enter = r; });
+    const barrier = new Promise<void>(r => { release = r; });
+    let pass = 0;
+    const scans: Array<Array<[string, number]>> = [];
+    const store = {
+      read: async () => { throw new Error('unexpected full scan'); }, append: async () => false,
+      readReviews: async () => { throw new Error('unexpected single-project scan'); },
+      readReviewsMany: async (windows: ReadonlyMap<string, number>, visit: (v: DesignWorkspaceCommit) => void) => {
+        scans.push([...windows]);
+        const n = ++pass;
+        if (n === 1) { visit({ ...first, projectId: 'outside' }); return; }
+        if (n === 2) { visit({ ...first, projectId: 'p1' }); throw new Error('interrupted'); }
+        if (n === 3) { enter(); await barrier; visit({ ...first, projectId: 'p1' }); return; }
+        visit({ ...make(2, { reviewers: [] }), projectId: 'p1' });
+      },
+    };
+    const service = new DesignWorkspaceService(store, { reviewer: async () => subject });
+    const scope = ['p1', 'p2'].map(projectId => ({ projectId, actor: reviewer }));
+    await expect(service.reviewInbox(scope)).rejects.toThrow(/inconsistent/);
+    await expect(service.reviewInbox(scope)).rejects.toThrow('interrupted');
+    const a = service.reviewInbox(scope);
+    await started;
+    const b = service.reviewInbox(scope);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(pass).toBe(3); release();
+    expect(await a).toHaveLength(1); expect(await b).toEqual([]);
+    expect(scans.map(s => s.map(v => v[1]))).toEqual([[0,0], [0,0], [0,0], [1,0]]);
+  });
+
   it('仅需通知时不读取完整设计，增量保留合并、冻结、移除和再次授权规则', async () => {
     const rows = [first, second];
     let member = true;
