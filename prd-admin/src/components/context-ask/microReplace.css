@@ -134,7 +134,9 @@ body:has(.rewrite-surface) .reader-ask-room { padding-inline-end:0; }
 }
 .rewrite-actions .rewrite-cancel { margin-inline-start:auto; }
 .rewrite-corner {
-  bottom:max(18px,env(safe-area-inset-bottom)); right:18px; width:max-content;
+  /* 回执与底栏之间的留白也属于固定容器，避免悬浮控件在两者之间反复避让。
+     只有可见的子元素拦截点击，底栏仍可操作。 */
+  bottom:0; padding-bottom:max(18px,env(safe-area-inset-bottom)); right:18px; width:max-content;
   max-width:min(420px,calc(100vw - 32px)); display:flex; flex-direction:column; align-items:flex-end; gap:8px;
   pointer-events:none;
 }
@@ -154,9 +156,9 @@ body:has(.rewrite-surface) .reader-ask-room { padding-inline-end:0; }
   .rewrite-surface .micro-edit { padding:6px 12px max(12px,env(safe-area-inset-bottom)); }
   .rewrite-surface .context-ask-row textarea { max-height:78px; }
   .rewrite-actions button:not(.micro-apply),.rewrite-record,.micro-search button,.rewrite-log button { min-height:44px; }
-  .rewrite-corner { bottom:max(12px,env(safe-area-inset-bottom)); right:12px; max-width:calc(100vw - 24px); }
+  .rewrite-corner { padding-bottom:max(12px,env(safe-area-inset-bottom)); right:12px; max-width:calc(100vw - 24px); }
   body:has(.mobile-reader-bar):has(.mobile-dock) .rewrite-corner {
-    bottom:calc(var(--mobile-tab-height,70px) + env(safe-area-inset-bottom) + 8px);
+    padding-bottom:calc(var(--mobile-tab-height,70px) + env(safe-area-inset-bottom) + 8px);
   }
   /* 改写时记录跟着工具栏，给原文和页面标题让出空间。 */
   .micro-toolbar .rewrite-record { gap:3px; background:none; box-shadow:none; flex:none; }

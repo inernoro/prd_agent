@@ -120,7 +120,7 @@ export function RewriteCorner({ children }: { children: ReactNode }) {
         .find(node => node.offsetWidth && node.offsetHeight);
       const rect = composer?.getBoundingClientRect();
       el.style.right = rect && rect.left > 470 ? (window.innerWidth - rect.left + 14) + 'px' : '';
-      el.style.bottom = rect && rect.left <= 470 ? Math.max(12, window.innerHeight - rect.top + 6) + 'px' : '';
+      el.style.paddingBottom = rect && rect.left <= 470 ? Math.max(12, window.innerHeight - rect.top + 6) + 'px' : '';
     };
     place();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);

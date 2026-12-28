@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { previewGutter } from './AskViewport';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -91,6 +93,38 @@ it('预览隐藏提问栏后，改写、确认和撤回都在当前对话框的�
     undo.focus();
     expect(document.activeElement).toBe(undo);
   } finally { dispose(); dialog.remove(); }
+});
+
+it('回执在提问框上方预留透明内距，不在固定容器与视口底边之间留下悬浮按钮可进入的空隙', () => {
+  const { root, el, dispose } = editor();
+  const sheet = document.createElement('style');
+  sheet.textContent = readFileSync(resolve(__dirname, 'microReplace.css'), 'utf8');
+  document.head.append(sheet);
+  const ask = document.createElement('div');
+  ask.className = 'context-ask-viewport';
+  const composer = document.createElement('div');
+  composer.className = 'context-ask-input';
+  ask.append(composer);
+  el.append(ask);
+  vi.stubGlobal('innerHeight', 844);
+  let shown = true;
+  Object.defineProperties(composer, {
+    offsetHeight: { get: () => shown ? 144 : 0 },
+    offsetWidth: { get: () => 390 },
+  });
+  vi.spyOn(composer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 700, 390, 144));
+  try {
+    act(() => root.render(<RewriteCorner><span role="status">已替换</span></RewriteCorner>));
+    const corner = el.querySelector<HTMLElement>('.rewrite-corner')!;
+    expect(getComputedStyle(corner).bottom).toBe('0px');
+    expect(getComputedStyle(corner).pointerEvents).toBe('none');
+    expect(getComputedStyle(corner.firstElementChild!).pointerEvents).toBe('auto');
+    expect(corner.style.paddingBottom).toBe('150px');
+    shown = false;
+    act(() => { window.dispatchEvent(new Event('resize')); });
+    expect(corner.style.paddingBottom).toBe('');
+    expect(getComputedStyle(corner).bottom).toBe('0px');
+  } finally { sheet.remove(); ask.remove(); dispose(); }
 });
 
 it('手机改写框贴住可视底边，记录收起无须等测量，键盘和宽屏切换不残留偏移', () => {
