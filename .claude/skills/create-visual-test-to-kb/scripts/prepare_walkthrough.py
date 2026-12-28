@@ -14,6 +14,7 @@ from prepare_video import (
     CDS_VIDEO_MAX_BYTES,
     MIN_CUE_LEAD_SEC,
     clip_spec,
+    coalesce_badge_windows,
     compute_accelerated_intervals,
     detect_freezes,
     format_speed_rate,
@@ -166,9 +167,10 @@ def ass_time(seconds):
 def captions(plan, cues, speed_segments=None):
     """将结论、来源和字幕写入画面外留出的区域。另保留供报告、读屏及简单模型使用的文字轨。"""
     card_sec = resolve_card_sec(plan)
+    badge_windows = coalesce_badge_windows(speed_segments) if speed_segments else []
     accel_style = (
-        "\nStyle: Accel,Noto Sans CJK SC,24,&H00271811,&H00271811,&H0E0B9EF5,&H40000000,-1,0,0,0,100,100,0,0,3,8,0,9,24,24,20,1"
-        if speed_segments else ""
+        "\nStyle: Accel,Noto Sans CJK SC,22,&H00F1F5F9,&H00F1F5F9,&H38271811,&H40000000,0,0,0,0,100,100,0,0,3,7,0,9,24,24,20,1"
+        if badge_windows else ""
     )
     events = [f"""[Script Info]
 PlayResX: 1440
@@ -231,15 +233,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         verification = dict(c, startSec=c["resultSec"], sourceStartSec=c["sourceResultSec"], text=c["actual"])
         draw(verification, 38, 141, size, result, color, bold=1)
         track.extend([intent, verification])
-    for seg in speed_segments or []:
-        s_val = float(seg.get("startSec") or 0.0)
-        e_val = float(seg.get("endSec") or 0.0)
-        rt = float(seg.get("rate") or 1.0)
-        if e_val > s_val and rt > 1.05:
-            events.append(
-                f"Dialogue: 2,{ass_time(s_val)},{ass_time(e_val)},Accel,,0,0,0,,"
-                f"{{\\an9\\pos(1414,198)}}>> 快进 {format_speed_rate(rt)}"
-            )
+    for win in badge_windows:
+        events.append(
+            f"Dialogue: 2,{ass_time(win['startSec'])},{ass_time(win['endSec'])},Accel,,0,0,0,,"
+            f"{{\\an9\\pos(1416,196)\\fad(220,220)}}>> 快进 {format_speed_rate(win['rate'])}"
+        )
     return "\n".join(events) + "\n", [*track, cards[1]]
 
 
@@ -432,7 +430,7 @@ def render(
             burnedIn=True,
             idleMode="accelerate" if total_accelerated_count else "native",
             acceleratedIdleCount=total_accelerated_count,
-            burnedAccelBadge=bool(speed_segments),
+            burnedAccelBadge=bool(coalesce_badge_windows(speed_segments)),
             speedSegments=speed_segments,
             crops=[run.get("crop") for run in plan["runs"]],
         )

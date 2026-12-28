@@ -348,13 +348,46 @@ class VisualVideoCompactionTests(unittest.TestCase):
         self.assertEqual(len(accel_segs), 1)
         self.assertGreaterEqual(accel_segs[0]["start"], 3.80)
         self.assertAlmostEqual(accel_segs[0]["end"], 15.0, places=2)
-        self.assertGreaterEqual(accel_segs[0]["rate"], 20.0)
-        self.assertLessEqual(accel_segs[0]["outEnd"] - accel_segs[0]["outStart"], 0.55)
+        self.assertGreaterEqual(accel_segs[0]["rate"], 12.0)
+        self.assertLessEqual(accel_segs[0]["outEnd"] - accel_segs[0]["outStart"], 0.75)
         # 豁免窗 2.0..3.5 保持 1:1 映射
         self.assertEqual(prepare_video.remap_timestamp_segments(2.0, segs), 2.0)
         self.assertEqual(prepare_video.remap_timestamp_segments(3.5, segs), 3.5)
-        # 15.0s 之后大幅前移（原 15.0s -> <= 4.5s）
-        self.assertLess(prepare_video.remap_timestamp_segments(15.0, segs), 4.5)
+        # 15.0s 之后大幅前移（16x 上限下原 15.0s -> ~4.55s < 4.7s）
+        self.assertLess(prepare_video.remap_timestamp_segments(15.0, segs), 4.7)
+
+    def test_freeze_bridging_and_badge_coalescing_prevent_strobe(self):
+        # 仅桥接极短光标微抖（<= 0.12s），绝不吞掉 0.3s+ 真实点击/页面切换；大于 0.12s 的真实操作保持原速
+        segs_bridged, acc_bridged = prepare_video.compute_accelerated_intervals(
+            12.0,
+            [(1.0, 4.0), (4.10, 8.0)],
+            max_static=0.85,
+            keep_static=0.35,
+            freeze_bridge_gap=0.12,
+        )
+        self.assertEqual(acc_bridged, 1)
+        segs_split, acc_split = prepare_video.compute_accelerated_intervals(
+            12.0,
+            [(1.0, 4.0), (4.45, 8.0)],
+            max_static=0.85,
+            keep_static=0.35,
+            freeze_bridge_gap=0.12,
+        )
+        self.assertEqual(acc_split, 2)
+        # 多段间隔 <= 1.4s 的碎快进窗应合并为单一平稳淡入淡出徽标窗；节省 < 1.5s 的极短加速不弹窗
+        windows = prepare_video.coalesce_badge_windows(
+            [
+                {"startSec": 1.0, "endSec": 1.35, "rate": 6.0, "savedSec": 1.8},
+                {"startSec": 1.75, "endSec": 2.10, "rate": 9.0, "savedSec": 2.6},
+                {"startSec": 6.0, "endSec": 6.20, "rate": 3.0, "savedSec": 0.6},
+            ]
+        )
+        self.assertEqual(len(windows), 1)
+        self.assertAlmostEqual(windows[0]["startSec"], 1.0, places=2)
+        self.assertAlmostEqual(windows[0]["endSec"], 2.1, places=2)
+        self.assertEqual(windows[0]["rate"], 9.0)
+        ass_text = prepare_video.build_accel_badge_ass(windows)
+        self.assertIn(r"\fad(220,220)", ass_text)
 
     def test_ffmpeg_e2e_accelerate_mode_burns_badge_and_writes_speed_segments(self):
         caps = prepare_video.detect_video_capabilities()

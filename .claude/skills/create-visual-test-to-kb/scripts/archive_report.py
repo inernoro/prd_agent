@@ -3254,6 +3254,7 @@ def build_interactive_html(
         stage_shot_by_name = {s["name"]: s for s in stage_shots if s.get("name")}
 
         chapter_btns = []
+        step_menu_items = []
         first_ch_label = ""
         for idx, ch in enumerate(effective_chapters):
             t_sec = float(ch.get("timeSec") or 0.0)
@@ -3302,20 +3303,48 @@ def build_interactive_html(
                 f'<i class="vw-seg-track">{"".join(fast_ticks)}<em class="vw-seg-fill" style="width:0%"></em></i>'
                 f'<span class="vw-seg-cap"><b>{idx + 1}</b><span>{short_lbl}</span></span></button>'
             )
+            pick_thumb = (
+                f'<img class="vw-step-pick-thumb" src="{linked_shot["src"]}" alt="" loading="lazy"/>'
+                if linked_shot.get("src") else ""
+            )
+            pick_flag = (
+                '<em class="vw-step-pick-flag is-fail">不通过</em>' if seg_status == "fail"
+                else ('<em class="vw-step-pick-flag is-risk">风险</em>' if seg_status == "risk" else "")
+            )
+            step_menu_items.append(
+                f'<button type="button" class="vw-step-pick{" is-active" if idx == 0 else ""}{seg_status_cls}" '
+                f'data-vw-step-pick="{idx}" role="menuitem">'
+                f'<b class="vw-step-pick-no">{idx + 1:02d}</b>{pick_thumb}'
+                f'<span class="vw-step-pick-lbl">{html.escape(raw_lbl)}</span>{pick_flag}'
+                f'<time class="vw-step-pick-time">{_fmt_mmss(t_sec)}</time></button>'
+            )
+        is_dense_scrubber = len(chapter_btns) > 6
+        scrubber_cls = "vw-scrubber is-dense" if is_dense_scrubber else "vw-scrubber"
+        steps_menu_html = (
+            f'<details class="vw-steps-menu" data-vw-steps-menu>'
+            f'<summary class="vw-steps-trigger">全部 {len(chapter_btns)} 步</summary>'
+            f'<div class="vw-steps-pop" role="menu" aria-label="全部关键步骤">{"".join(step_menu_items)}</div>'
+            '</details>'
+            if is_dense_scrubber else ""
+        )
         fast_pill_html = (
             f'<span class="vw-scrubber-fast-pill" data-vw-fast-pill '
-            f'data-default-text="闲置加速 {len(normalized_speed_segs)} 段" '
-            f'title="已自动加速视频内超过 1 秒的闲置等待片段">'
+            f'title="已对视频中超过 1 秒的无意义闲置等待做平滑快进">'
             f'闲置加速 {len(normalized_speed_segs)} 段</span>'
             if normalized_speed_segs else ""
         )
         chapters_html = (
-            '<div class="vw-scrubber" data-vw-scrubber aria-label="关键步骤分段进度条">'
+            f'<div class="{scrubber_cls}" data-vw-scrubber aria-label="关键步骤分段进度条">'
             '<div class="vw-scrubber-head">'
+            '<div class="vw-scrubber-nav">'
+            '<button type="button" class="vw-step-arrow" data-vw-seg-prev aria-label="上一步" title="上一步" disabled>&#8249;</button>'
             f'<span class="vw-scrubber-now" data-vw-scrubber-now><b>1/{len(chapter_btns)}</b>'
             f'<span>{html.escape(first_ch_label)}</span></span>'
+            f'<button type="button" class="vw-step-arrow" data-vw-seg-next aria-label="下一步" title="下一步"{" disabled" if len(chapter_btns) <= 1 else ""}>&#8250;</button>'
+            '</div>'
             f'<span class="vw-scrubber-meta">{fast_pill_html}'
-            f'<span class="vw-scrubber-time" data-vw-scrubber-time>0:00 / {_fmt_mmss(est_total_dur)}</span></span>'
+            f'<span class="vw-scrubber-time" data-vw-scrubber-time>0:00 / {_fmt_mmss(est_total_dur)}</span>'
+            f'{steps_menu_html}</span>'
             '</div>'
             f'<div class="vw-chapters vw-scrubber-bar" role="group" aria-label="视频步骤跳点">{"".join(chapter_btns)}</div>'
             '<div class="vw-seg-tooltip" data-vw-seg-tooltip hidden aria-hidden="true">'
@@ -3380,7 +3409,7 @@ def build_interactive_html(
             '<div class="vw-stage-deck">'
             '<div class="vw-vmedia">'
             f'<video data-acceptance-video aria-labelledby="acceptance-video-title" autoplay muted playsinline controls preload="metadata"{poster_attr} src="{html.escape(video_src, quote=True)}">{track_html}</video>'
-            '<div class="vw-accel-badge" data-vw-accel-badge hidden aria-live="polite">'
+            '<div class="vw-accel-badge" data-vw-accel-badge aria-live="polite">'
             '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
             '<polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/></svg>'
             '<strong data-vw-accel-rate>快进 6x</strong><span data-vw-accel-label>跳过闲置</span></div>'
@@ -3870,7 +3899,7 @@ def build_interactive_html(
     primary_lead_pairs = lead_pairs[:1]
     extra_lead_pairs = lead_pairs[1:]
     primary_lead_html = "".join(
-        f'<p class="lead">{"<b>" + html.escape(name) + "</b>" if name else ""}{html.escape(text)}</p>'
+        f'<p class="lead">{"<b>" + html.escape(name) + "</b>" if name else "<em class=\"lead-tag\">实测结论</em>"}{html.escape(text)}</p>'
         for name, text in primary_lead_pairs
     )
     if verdict != "pass" and extra_lead_pairs:
@@ -4487,31 +4516,68 @@ def build_interactive_html(
         var s=Math.max(0,Math.floor(Number(sec)||0));
         return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
       }}
-      var fastPillEl=scrubberEl?scrubberEl.querySelector('[data-vw-fast-pill]'):null;
-      function syncAccelBadgeAt(t){{
-        var hit=null;
-        for(var k=0;k<speedSegments.length;k+=1){{
-          var seg=speedSegments[k];
-          if(t>=seg.startSec&&t<seg.endSec){{hit=seg;break;}}
-        }}
-        if(fastPillEl){{
-          fastPillEl.classList.toggle('is-live',!!hit);
-          if(hit){{
-            var rStr=String(hit.rate)+'x';
-            var hLbl=String(hit.label||'跳过闲置').trim();
-            fastPillEl.textContent=hLbl.indexOf(rStr)>=0?hLbl:('快进 '+rStr+' · '+hLbl);
+      var segPrevBtn=scrubberEl?scrubberEl.querySelector('[data-vw-seg-prev]'):null;
+      var segNextBtn=scrubberEl?scrubberEl.querySelector('[data-vw-seg-next]'):null;
+      var stepsMenuEl=scrubberEl?scrubberEl.querySelector('[data-vw-steps-menu]'):null;
+      var stepPickBtns=scrubberEl?Array.prototype.slice.call(scrubberEl.querySelectorAll('[data-vw-step-pick]')):[];
+      var currentSegIdx=0;
+      var overlaySpeedWindows=[];
+      (function buildOverlaySpeedWindows(){{
+        var raw=speedSegments.filter(function(s){{return !s.burnedIn&&s.endSec>s.startSec&&s.rate>1.05;}});
+        raw.sort(function(a,b){{return a.startSec-b.startSec;}});
+        raw.forEach(function(seg){{
+          var prev=overlaySpeedWindows[overlaySpeedWindows.length-1];
+          if(prev&&seg.startSec-prev.endSec<=1.25){{
+            prev.endSec=Math.max(prev.endSec,seg.endSec);
+            prev.rate=Math.max(prev.rate,seg.rate);
           }}else{{
-            fastPillEl.textContent=fastPillEl.getAttribute('data-default-text')||'';
+            overlaySpeedWindows.push({{startSec:seg.startSec,endSec:Math.max(seg.endSec,seg.startSec+0.65),rate:seg.rate,label:seg.label||'跳过闲置'}});
           }}
-        }}
+        }});
+      }})();
+      function syncAccelBadgeAt(t){{
         if(!accelBadge) return;
-        if(hit&&!hit.burnedIn){{
-          accelBadge.hidden=false;
+        var hit=null;
+        for(var k=0;k<overlaySpeedWindows.length;k+=1){{
+          var win=overlaySpeedWindows[k];
+          if(t>=win.startSec&&t<win.endSec){{hit=win;break;}}
+        }}
+        if(hit){{
+          accelBadge.classList.add('is-visible');
           if(accelRateEl) accelRateEl.textContent='快进 '+hit.rate+'x';
           if(accelLabelEl) accelLabelEl.textContent=hit.label||'跳过闲置';
         }}else{{
-          accelBadge.hidden=true;
+          accelBadge.classList.remove('is-visible');
         }}
+      }}
+      function jumpToSegmentIndex(idx){{
+        if(!chapterBtns.length) return;
+        var safeIdx=Math.max(0,Math.min(chapterBtns.length-1,idx));
+        var btn=chapterBtns[safeIdx];
+        var s0=parseFloat(btn.getAttribute('data-seg-start')||btn.getAttribute('data-vw-seek')||'0')||0;
+        setStageMode('video');
+        lastVideoTime=s0;
+        try{{accVideo.currentTime=s0;}}catch(err){{}}
+        checkSceneSwitchOnSeek(s0);
+        syncSubtitleAt(s0);
+        syncAccelBadgeAt(s0);
+        syncScrubberAt(s0);
+        var p=accVideo.play();
+        if(p&&p.catch) p.catch(function(){{}});
+      }}
+      if(segPrevBtn) segPrevBtn.addEventListener('click',function(){{jumpToSegmentIndex(currentSegIdx-1);}});
+      if(segNextBtn) segNextBtn.addEventListener('click',function(){{jumpToSegmentIndex(currentSegIdx+1);}});
+      stepPickBtns.forEach(function(pbtn){{
+        pbtn.addEventListener('click',function(){{
+          var idx=parseInt(pbtn.getAttribute('data-vw-step-pick')||'0',10)||0;
+          if(stepsMenuEl) stepsMenuEl.open=false;
+          jumpToSegmentIndex(idx);
+        }});
+      }});
+      if(stepsMenuEl){{
+        document.addEventListener('click',function(ev){{
+          if(stepsMenuEl.open&&!stepsMenuEl.contains(ev.target)) stepsMenuEl.open=false;
+        }});
       }}
       function syncScrubberAt(t){{
         var dur=(accVideo.duration&&isFinite(accVideo.duration)&&accVideo.duration>0)?accVideo.duration:0;
@@ -4524,6 +4590,9 @@ def build_interactive_html(
           var st=parseFloat(chapterBtns[i].getAttribute('data-seg-start')||chapterBtns[i].getAttribute('data-vw-seek')||'0')||0;
           if(t+0.15>=st) activeIdx=i;
         }}
+        currentSegIdx=activeIdx;
+        if(segPrevBtn) segPrevBtn.disabled=activeIdx<=0;
+        if(segNextBtn) segNextBtn.disabled=activeIdx>=chapterBtns.length-1;
         chapterBtns.forEach(function(b,idx){{
           var s0=parseFloat(b.getAttribute('data-seg-start')||b.getAttribute('data-vw-seek')||'0')||0;
           var s1=parseFloat(b.getAttribute('data-seg-end')||'0')||(s0+1);
@@ -4536,6 +4605,7 @@ def build_interactive_html(
           b.classList.toggle('is-active',idx===activeIdx);
           b.classList.toggle('is-done',idx<activeIdx);
         }});
+        stepPickBtns.forEach(function(pb,idx){{pb.classList.toggle('is-active',idx===activeIdx);}});
         var curBtn=chapterBtns[activeIdx];
         if(scrubberNowEl&&curBtn){{
           var bEl=scrubberNowEl.querySelector('b');

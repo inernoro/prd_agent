@@ -1043,6 +1043,41 @@ class SkillVersionBindingAndCohortAuditTests(unittest.TestCase):
             self.assertEqual(len(resolved), 2)
             self.assertTrue(all(item.get("burnedIn") is True for item in resolved))
 
+    def test_v170_dense_scrubber_switches_to_full_width_bar_with_steps_menu(self):
+        """超过 6 步时进度条自动切入紧凑全宽模式（不横向溢出），提供上/下一步按钮与全部步骤弹层。"""
+        manifest = [{"name": f"{i:02d}-step", "caption": f"步骤 {i} 核验页面状态正常"} for i in range(1, 13)]
+        img_md = {m["name"]: f"![{m['caption']}](https://cdn.example.test/{m['name']}.png)" for m in manifest}
+        figure_srcs = {f"fig-{m['name']}": f"https://cdn.example.test/{m['name']}.png" for m in manifest}
+        chapters = [{"name": m["name"], "label": f"执行第 {i} 项交互核验", "timeSec": float((i - 1) * 3)} for i, m in enumerate(manifest, 1)]
+        steps_md = "\n\n".join(f"## 步骤 {i}：核验 {i}\n\n{{{{IMG:{m['name']}}}}}" for i, m in enumerate(manifest, 1))
+        cases_md = "\n".join(f"| 用例 {i} | pass | [图{i:02d}](#fig-{m['name']}) |" for i, m in enumerate(manifest, 1))
+        raw_md = f"> Verdict: PASS\n\n## 验收结论\n\n12 个关键步骤全部通过。\n\n## 验收用例\n\n| 用例 | 结果 | 证据 |\n| --- | --- | --- |\n{cases_md}\n\n{steps_md}\n\n## 缺陷清单\n\n无。\n"
+        md = archive_report.assemble(
+            "功能验收 · 多步骤分段进度条契约 · 2026-12-28",
+            raw_md,
+            "",
+            "",
+            img_md=img_md,
+            manifest_names=[m["name"] for m in manifest],
+        )
+        html = archive_report.build_interactive_html(
+            "功能验收 · 多步骤分段进度条契约 · 2026-12-28",
+            "pass",
+            md,
+            manifest,
+            figure_srcs=figure_srcs,
+            video_src="data:video/mp4;base64,AAAA",
+            video_chapters=chapters,
+        )
+        self.assertIn('class="vw-scrubber is-dense"', html)
+        self.assertIn('data-vw-seg-prev', html)
+        self.assertIn('data-vw-seg-next', html)
+        self.assertIn('data-vw-steps-menu', html)
+        self.assertIn('全部 12 步', html)
+        self.assertEqual(html.count('data-vw-step-pick='), 12)
+        audit = qr.audit_report_html(html, verdict="pass", metadata={"branch": "main"})
+        self.assertTrue(audit["ok"], f"expected zero VR errors on dense scrubber, got: {audit['errors']}")
+
 
 if __name__ == "__main__":
     unittest.main()

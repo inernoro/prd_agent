@@ -336,14 +336,15 @@ def compute_accelerated_intervals(
     accel_rate: float = 6.0,
     max_accel_span: float = 0.50,
     min_accel_span: float = 0.18,
+    freeze_bridge_gap: float = 0.0,
     preserve_ranges: list[tuple[float, float]] | None = None,
     min_segment: float = 0.08,
 ) -> tuple[list[dict], int]:
-    """将超过 max_static 的非豁免闲置等待段转为带倍率快进区间，确保人类观看无 >1s 干等。
+    """将超过 max_static 的非豁免闲置等待段转为带倍率快进区间，确保人类观看无 >1s 干等且不碎闪。
 
     返回 (segments, accel_count)：
     - segments 完整覆盖 [0, duration]，每项含 start/end/rate/outStart/outEnd/savedSec；
-    - rate == 1.0 表示原速，rate >= 2.0 表示闲置快进段。
+    - 相邻间距 <= freeze_bridge_gap 且中间无豁免动作窗的静止段自动桥接为一段平滑快进，避免频繁启停闪烁。
     """
     if duration <= 0:
         return [], 0
@@ -351,6 +352,7 @@ def compute_accelerated_intervals(
     base_rate = max(2.0, float(accel_rate))
     max_out = max(0.24, float(max_accel_span))
     min_out = max(0.10, min(float(min_accel_span), max_out))
+    bridge_gap = max(0.0, float(freeze_bridge_gap))
 
     raw_preserved = sorted(
         (max(0.0, float(ps)), min(duration, float(pe)))
@@ -364,10 +366,28 @@ def compute_accelerated_intervals(
         else:
             merged_preserved.append((ps, pe))
 
+    def _has_preserved_in_gap(g_start: float, g_end: float) -> bool:
+        return any(max(g_start, ps) < min(g_end, pe) for ps, pe in merged_preserved)
+
+    # 先将中间无豁免动作、仅隔极短光标/微抖动（<= bridge_gap）的相邻静止段合为一段，根治频繁一闪一闪
+    clamped_freezes = sorted(
+        (max(0.0, min(duration, float(fs))), max(0.0, min(duration, float(fe))))
+        for fs, fe in freezes
+        if float(fe) > float(fs)
+    )
+    bridged_freezes: list[tuple[float, float]] = []
+    for fs_c, fe_c in clamped_freezes:
+        if (
+            bridged_freezes
+            and fs_c - bridged_freezes[-1][1] <= bridge_gap
+            and not _has_preserved_in_gap(bridged_freezes[-1][1], fs_c)
+        ):
+            bridged_freezes[-1] = (bridged_freezes[-1][0], max(bridged_freezes[-1][1], fe_c))
+        else:
+            bridged_freezes.append((fs_c, fe_c))
+
     accel_spans: list[tuple[float, float, float]] = []
-    for fs, fe in sorted(freezes):
-        fs_c = max(0.0, min(duration, float(fs)))
-        fe_c = max(fs_c, min(duration, float(fe)))
+    for fs_c, fe_c in bridged_freezes:
         for us, ue in _subtract_ranges((fs_c, fe_c), merged_preserved):
             if ue - us <= max_static:
                 continue
@@ -381,7 +401,7 @@ def compute_accelerated_intervals(
                 eff_rate = idle_len / max_out
             if idle_len / eff_rate < min_out:
                 eff_rate = max(2.0, idle_len / min_out)
-            eff_rate = max(2.0, min(60.0, eff_rate))
+            eff_rate = max(2.0, min(16.0, eff_rate))
             eff_rate = float(round(eff_rate)) if eff_rate >= 10.0 else round(eff_rate * 2.0) / 2.0
             if idle_len / eff_rate < min_segment:
                 continue
@@ -406,7 +426,7 @@ def compute_accelerated_intervals(
             comb_e = max(prev_e, ae_)
             comb_len = comb_e - prev_s
             comb_rate = max(base_rate, comb_len / max_out)
-            comb_rate = max(2.0, min(60.0, comb_rate))
+            comb_rate = max(2.0, min(16.0, comb_rate))
             comb_rate = float(round(comb_rate)) if comb_rate >= 10.0 else round(comb_rate * 2.0) / 2.0
             merged_accel[-1] = (prev_s, comb_e, comb_rate)
         else:
@@ -481,14 +501,73 @@ def _ass_time_cs(seconds: float) -> str:
     return f"{cs // 360000}:{cs // 6000 % 60:02}:{cs // 100 % 60:02}.{cs % 100:02}"
 
 
+def coalesce_badge_windows(
+    speed_segments: list[dict],
+    *,
+    merge_gap_sec: float = 1.4,
+    min_saved_sec: float = 1.5,
+    min_display_sec: float = 0.80,
+) -> list[dict]:
+    """合并间隔过近的快进提示窗并过滤极短抖动，杜绝画面上加速提示一闪一闪。
+
+    规则：
+    - 两段快进在成片里相隔 <= merge_gap_sec 时合并为同一段平稳提示窗（持续柔和显示，不反复闪烁）；
+    - 仅当该窗累计节省 >= min_saved_sec（真实明显闲置）时才显示提示，且最短驻留 >= min_display_sec。
+    """
+    valid = sorted(
+        (
+            {
+                "startSec": float(seg.get("startSec") or 0.0),
+                "endSec": float(seg.get("endSec") or 0.0),
+                "rate": float(seg.get("rate") or 1.0),
+                "savedSec": float(seg.get("savedSec") or 0.0),
+            }
+            for seg in (speed_segments or [])
+            if float(seg.get("endSec") or 0.0) > float(seg.get("startSec") or 0.0)
+            and float(seg.get("rate") or 1.0) > 1.05
+        ),
+        key=lambda item: item["startSec"],
+    )
+    if not valid:
+        return []
+    merged: list[dict] = []
+    for item in valid:
+        if merged and item["startSec"] - merged[-1]["endSec"] <= merge_gap_sec:
+            prev = merged[-1]
+            prev["endSec"] = max(prev["endSec"], item["endSec"])
+            prev["savedSec"] = round(prev["savedSec"] + item["savedSec"], 2)
+            # 用累计原时长 / 输出时长计算代表倍率，视觉更稳
+            prev["rate"] = max(prev["rate"], item["rate"])
+            prev["count"] += 1
+        else:
+            merged.append({**item, "count": 1})
+    result: list[dict] = []
+    for win in merged:
+        if win["savedSec"] < min_saved_sec:
+            continue
+        s_val = round(win["startSec"], 2)
+        e_val = round(max(win["endSec"], s_val + min_display_sec), 2)
+        result.append(
+            {
+                "startSec": s_val,
+                "endSec": e_val,
+                "rate": win["rate"],
+                "savedSec": win["savedSec"],
+                "count": win["count"],
+            }
+        )
+    return result
+
+
 def build_accel_badge_ass(
     speed_segments: list[dict],
     *,
     play_res: tuple[int, int] = (1440, 900),
     pos_xy: tuple[int, int] | None = None,
 ) -> str:
-    """生成烧录于视频右上角的高对比度闲置快进徽标 ASS 字幕（无 Emoji，双底色清晰可读）。"""
-    px, py = pos_xy if pos_xy is not None else (play_res[0] - 26, 22)
+    """生成烧录于视频右上角的柔和半透明深色快进提示（平滑淡入淡出 + 防闪烁合并，无刺眼高亮闪动）。"""
+    px, py = pos_xy if pos_xy is not None else (play_res[0] - 24, 20)
+    windows = coalesce_badge_windows(speed_segments)
     lines = [
         "[Script Info]",
         f"PlayResX: {play_res[0]}",
@@ -496,20 +575,16 @@ def build_accel_badge_ass(
         "WrapStyle: 2",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: Accel,Noto Sans CJK SC,24,&H00271811,&H00271811,&H0E0B9EF5,&H40000000,-1,0,0,0,100,100,0,0,3,8,0,9,24,24,20,1",
+        # 柔和深灰半透明毛玻璃底（#111827 @ 78%）+ 柔白文字，淡入淡出 180ms，不刺眼、不抢画面主体
+        "Style: Accel,Noto Sans CJK SC,22,&H00F1F5F9,&H00F1F5F9,&H38271811,&H40000000,0,0,0,0,100,100,0,0,3,7,0,9,24,24,20,1",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
-    for seg in speed_segments:
-        s_val = float(seg.get("startSec") or 0.0)
-        e_val = float(seg.get("endSec") or 0.0)
-        rate = float(seg.get("rate") or 1.0)
-        if e_val <= s_val or rate <= 1.05:
-            continue
-        r_txt = format_speed_rate(rate)
+    for win in windows:
+        r_txt = format_speed_rate(win["rate"])
         lines.append(
-            f"Dialogue: 2,{_ass_time_cs(s_val)},{_ass_time_cs(e_val)},Accel,,0,0,0,,"
-            f"{{\\an9\\pos({px},{py})}}>> 快进 {r_txt}"
+            f"Dialogue: 2,{_ass_time_cs(win['startSec'])},{_ass_time_cs(win['endSec'])},Accel,,0,0,0,,"
+            f"{{\\an9\\pos({px},{py})\\fad(220,220)}}>> 快进 {r_txt}"
         )
     return "\n".join(lines) + "\n"
 
@@ -763,7 +838,8 @@ def compact_and_transcode(
     mapped_actions = [mapped(t) for t in action_times or []]
     check_action_timing(intents, mapped_actions)
 
-    will_burn_accel = bool(speed_segments) and can_burn_badge
+    badge_windows = coalesce_badge_windows(speed_segments) if speed_segments else []
+    will_burn_accel = bool(badge_windows) and can_burn_badge
     badge_pos = None
     if will_burn_accel and unique_inputs:
         try:
