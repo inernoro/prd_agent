@@ -15,6 +15,7 @@ import { LogEntityHoverCard } from './LogEntityHoverCard';
 import { LogTableSettings } from './LogTableSettings';
 import { ConsumptionAlertsPanel } from './ConsumptionAlertsPanel';
 import './LogsView.css';
+import './a3/proactive.css';
 import {
   mergeTopLogRows,
   readCachedLogsMeta,
@@ -60,6 +61,7 @@ import {
   getProtocolMeta,
   requestPurposeLabel,
 } from '@/lib/logsHelpers';
+import { diagnoseFailure } from '@/lib/failureDiagnosis';
 
 const PAGE_SIZE = 30;
 // v4：默认可见列集合调整（隐藏用途/结束原因/客户端用户）+ 列宽改等比摊分。
@@ -637,15 +639,26 @@ export function LogsView() {
   const [settingsTab, setSettingsTab] = useState<'columns' | 'density'>('columns');
   const [showExampleGuide, setShowExampleGuide] = useState(false);
   const [isNarrowViewport, setIsNarrowViewport] = useState(() => (
-    typeof window !== 'undefined' && window.matchMedia('(max-width: 680px)').matches
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 680px)').matches
+  ));
+  const [isDesktopSplit, setIsDesktopSplit] = useState(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 960px)').matches
   ));
 
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const media = window.matchMedia('(max-width: 680px)');
+    const splitMedia = window.matchMedia('(min-width: 960px)');
     const update = () => setIsNarrowViewport(media.matches);
+    const updateSplit = () => setIsDesktopSplit(splitMedia.matches);
     update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
+    updateSplit();
+    media.addEventListener?.('change', update);
+    splitMedia.addEventListener?.('change', updateSplit);
+    return () => {
+      media.removeEventListener?.('change', update);
+      splitMedia.removeEventListener?.('change', updateSplit);
+    };
   }, []);
 
   useEffect(() => {
@@ -1250,7 +1263,42 @@ export function LogsView() {
         // 表达留给真正需要人看一眼的失败与进行中（风格调性原则 4）。
         if (s.quiet) return <span className="tabular" style={{ color: 'var(--text-muted)' }}>{s.label}</span>;
         const rejection = gatewayRejection(it);
-        return <Chip label={rejection?.label ?? s.label} title={rejection ? 'HTTP 429 · ' + rejection.hint : s.label} color={s.color} bg={s.bg} />;
+        const diag = it.status === 'failed' ? diagnoseFailure(it) : null;
+        const label = rejection?.label ?? diag?.shortLabel ?? s.label;
+        const tip = rejection
+          ? 'HTTP 429 · ' + rejection.hint
+          : diag
+            ? `${diag.whatHappened}（${diag.ownerLabel}）`
+            : s.label;
+        if (diag && !rejection) {
+          const dotColor = diag.ownerTone === 'neutral'
+            ? 'var(--text-muted)'
+            : diag.ownerTone === 'warn'
+              ? 'var(--warn)'
+              : 'var(--err)';
+          const textColor = diag.ownerTone === 'neutral'
+            ? 'var(--text-secondary)'
+            : diag.ownerTone === 'warn'
+              ? 'var(--warn-text, var(--warn))'
+              : 'var(--err)';
+          return (
+            <span
+              title={tip}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                whiteSpace: 'nowrap',
+                color: textColor,
+                fontSize: 'var(--fs-secondary)',
+              }}
+            >
+              <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: dotColor, flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
+            </span>
+          );
+        }
+        return <Chip label={label} title={tip} color={s.color} bg={s.bg} />;
       }
       case 'usage':
         return <span style={{ color: 'var(--log-text-muted)' }}>{it.requestType || DASH}</span>;
@@ -1491,8 +1539,25 @@ export function LogsView() {
     { label: 'Token', value: fmtCompact(summary?.totalTokens) },
   ].filter((fact) => fact.value !== DASH);
 
-  return (
-    <div className="lg-logs-view" style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
+  const detailDrawer = selectedLogId ? (
+    <GenerationDetailsDrawer
+      logId={selectedLogId}
+      presentation={isDesktopSplit ? 'split' : 'drawer'}
+      navigationContext={{ ...listContext, selectedLogId }}
+      onClose={closeLogDetail}
+      onPrevious={(() => {
+        const index = navigation.indexOf(selectedLogId);
+        return index > 0 ? () => openLogDetail(navigation[index - 1]) : undefined;
+      })()}
+      onNext={(() => {
+        const index = navigation.indexOf(selectedLogId);
+        return index >= 0 && index < navigation.length - 1 ? () => openLogDetail(navigation[index + 1]) : undefined;
+      })()}
+    />
+  ) : null;
+
+  const mainLogsView = (
+    <div className="lg-logs-view" data-a3="logs-page" data-ready="true" style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
       <header className="lg-logs-heading">
         <div className="lg-logs-title-line">
           <h1>请求记录</h1>
@@ -1806,22 +1871,18 @@ export function LogsView() {
 
       {showExampleGuide ? <div className="lg-example-guide" role="dialog" aria-modal="true" aria-label="请求记录示例说明"><button className="lg-example-backdrop" type="button" aria-label="关闭示例说明" onClick={() => setShowExampleGuide(false)} /><Card><div className="lg-section-heading"><div><div className="lg-card-kicker">示例说明</div><h2>一条请求记录能回答什么</h2></div><button className="lg-secondary-action" type="button" onClick={() => setShowExampleGuide(false)}>关闭</button></div><div className="lg-example-fields"><div><strong>请求 ID</strong><span>用于从客户端错误定位到这一条调用。</span></div><div><strong>应用与模型</strong><span>说明谁发起请求，以及平台最终选择了哪个模型。</span></div><div><strong>状态与耗时</strong><span>判断调用是否成功、失败发生在哪里、响应用了多久。</span></div><div><strong>Token 与金额口径</strong><span>明确区分实际、估算、未计价和无用量，未知不显示为 0。</span></div></div><p>这只是字段说明，不会在当前租户中写入或伪造示例数据。</p></Card></div> : null}
 
-      {selectedLogId ? (
-        <GenerationDetailsDrawer
-          logId={selectedLogId}
-          navigationContext={{ ...listContext, selectedLogId }}
-          onClose={closeLogDetail}
-          onPrevious={(() => {
-            const index = navigation.indexOf(selectedLogId);
-            return index > 0 ? () => openLogDetail(navigation[index - 1]) : undefined;
-          })()}
-          onNext={(() => {
-            const index = navigation.indexOf(selectedLogId);
-            return index >= 0 && index < navigation.length - 1 ? () => openLogDetail(navigation[index + 1]) : undefined;
-          })()}
-        />
-      ) : null}
-
+      {!isDesktopSplit ? detailDrawer : null}
     </div>
   );
+
+  if (isDesktopSplit && detailDrawer) {
+    return (
+      <div className="pg-logs-shell">
+        {mainLogsView}
+        {detailDrawer}
+      </div>
+    );
+  }
+
+  return mainLogsView;
 }

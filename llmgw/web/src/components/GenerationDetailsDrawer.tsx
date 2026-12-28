@@ -15,7 +15,9 @@ import type { LlmLogDetail } from '@/lib/types';
 import { Chip, SectionLoader } from './ui';
 import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
 import './GenerationDetailsDrawer.css';
+import './a3/proactive.css';
 import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, upstreamModelName, DASH, appDisplayName, gatewayRejection, describeGatewayAuthDetail, computeTokPerSec, costKindBadgeLabel, costKindLabel, spendEvidence, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta, requestPurposeLabel } from '@/lib/logsHelpers';
+import { diagnoseFailure } from '@/lib/failureDiagnosis';
 
 function MetricCard({ title, value, note, icon }: { title: string; value: string; note?: ReactNode; icon: ReactNode }) {
   return (
@@ -357,11 +359,12 @@ export function GenerationDetailsDrawer({
   onClose: () => void;
   onPrevious?: () => void;
   onNext?: () => void;
-  presentation?: 'drawer' | 'page';
+  presentation?: 'drawer' | 'page' | 'split';
   returnLabel?: string;
   navigationContext?: LogTaskContext;
 }) {
   const isPage = presentation === 'page';
+  const isSplit = presentation === 'split';
   const location = useLocation();
   const context = { ...(navigationContext || getLogTaskContext(location.search)), selectedLogId: getLogTaskContext(location.search).selectedLogId || logId };
   const auth = typeof AuthModule.useOptionalAuth === 'function'
@@ -433,10 +436,24 @@ export function GenerationDetailsDrawer({
 
   useEffect(() => {
     if (isPage) return;
+    const isEditableElement = (node: EventTarget | null): boolean => {
+      if (!(node instanceof HTMLElement)) return false;
+      const tag = node.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (node.isContentEditable) return true;
+      return Boolean(node.closest('input, textarea, select, [contenteditable="true"]'));
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-      if (e.key === 'ArrowLeft' && onPrevious) onPrevious();
-      if (e.key === 'ArrowRight' && onNext) onNext();
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
+        if (e.key === 'ArrowLeft' && onPrevious) onPrevious();
+        if (e.key === 'ArrowRight' && onNext) onNext();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -462,39 +479,35 @@ export function GenerationDetailsDrawer({
       ].join('\n')
     : null;
 
-  const node = (
+  const panel = (
     <div
-      className={isPage ? 'lg-generation-page' : undefined}
-      style={isPage
-        ? { position: 'relative', height: '100%', minHeight: 0, background: 'var(--bg-page)' }
-        : { position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(0,0,0,0.58)', backdropFilter: 'blur(2px)' }}
-      onClick={isPage ? undefined : onClose}
+      role={isPage ? undefined : isSplit ? 'region' : 'dialog'}
+      aria-modal={isPage || isSplit ? undefined : true}
+      aria-label={isPage ? undefined : '请求详情'}
+      data-a3="log-drawer"
+      data-testid={isSplit ? 'log-split-pane' : undefined}
+      className={isSplit ? 'pg-logs-pane' : undefined}
+      onClick={(e) => e.stopPropagation()}
+      style={isPage ? {
+        position: 'relative',
+        height: '100%',
+        width: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        background: 'var(--bg-page)',
+      } : isSplit ? undefined : {
+        position: 'absolute',
+        top: 0,
+        right: 0,
+        height: '100vh',
+        width: 'min(820px, 100vw)',
+        display: 'flex',
+        flexDirection: 'column',
+        background: 'var(--bg-page)',
+        borderLeft: '1px solid var(--border-subtle)',
+        boxShadow: 'var(--shadow-drawer)',
+      }}
     >
-      <div
-        role={isPage ? undefined : 'dialog'}
-        aria-modal={isPage ? undefined : true}
-        aria-label={isPage ? undefined : '请求详情'}
-        onClick={(e) => e.stopPropagation()}
-        style={isPage ? {
-          position: 'relative',
-          height: '100%',
-          width: '100%',
-          display: 'flex',
-          flexDirection: 'column',
-          background: 'var(--bg-page)',
-        } : {
-          position: 'absolute',
-          top: 0,
-          right: 0,
-          height: '100vh',
-          width: 'min(820px, 100vw)',
-          display: 'flex',
-          flexDirection: 'column',
-          background: 'var(--bg-page)',
-          borderLeft: '1px solid var(--border-subtle)',
-          boxShadow: 'var(--shadow-drawer)',
-        }}
-      >
         <div
           style={{
             flexShrink: 0,
@@ -602,16 +615,52 @@ export function GenerationDetailsDrawer({
               </div>
 
                   {hasFailureEvidence ? (() => {
+                    const diag = diagnoseFailure(detail);
                     const authHint = rejection?.hint || describeGatewayAuthDetail(detail);
                     const isGatewayAuth = detail.provider === 'gateway-auth';
                     return (
-                      <div className="lg-generation-error">
-                        <div>{deriveLifecycle(detail).label}{detail.statusCode != null ? ` · HTTP ${detail.statusCode}` : ''}</div>
-                        {authHint && <div>{authHint}</div>}
-                        <pre>{detail.error || '错误原因未记录，请核对逐次上游尝试的状态与证据。'}</pre>
-                        <Link to={buildLogTraceHref(detail.id, context)}>
-                          {isGatewayAuth ? '查看完整关联调用链' : '核对上游尝试与失败依据'}
-                        </Link>
+                      <div className="lg-generation-error" data-testid="plain-failure-diagnosis">
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                          <strong>{diag.whatHappened}</strong>
+                          <span style={{ fontSize: 'var(--fs-caption)', color: 'var(--text-muted)' }}>
+                            责任归属：{diag.ownerLabel}{detail.statusCode != null ? ` · HTTP ${detail.statusCode}` : ''}
+                          </span>
+                        </div>
+                        <div style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-secondary)', marginTop: 4 }}>
+                          {authHint || diag.explanation}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 10 }}>
+                          {diag.actionLabel && diag.actionTo ? (
+                            <Link
+                              to={diag.actionTo}
+                              onClick={onClose}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                height: 'var(--control-h-sm)',
+                                padding: '0 12px',
+                                borderRadius: 'var(--radius)',
+                                background: 'var(--accent-fill)',
+                                color: 'var(--accent-contrast)',
+                                fontWeight: 600,
+                                fontSize: 'var(--fs-secondary)',
+                                textDecoration: 'none',
+                              }}
+                            >
+                              {diag.actionLabel}
+                            </Link>
+                          ) : null}
+                          <Link to={buildLogTraceHref(detail.id, context)}>
+                            {isGatewayAuth ? '查看完整关联调用链' : '核对上游尝试与失败依据'}
+                          </Link>
+                        </div>
+                        <details className="pg-details" style={{ marginTop: 10 }}>
+                          <summary>
+                            <ChevronRight size={14} className="pg-details-chev" aria-hidden="true" />
+                            <span>查看技术详情与原始错误（供研发核对）</span>
+                          </summary>
+                          <pre style={{ marginTop: 6 }}>{detail.error || '错误原因未记录，请核对逐次上游尝试的状态与证据。'}</pre>
+                        </details>
                       </div>
                     );
                   })() : null}
@@ -866,7 +915,20 @@ export function GenerationDetailsDrawer({
             <button type="button" disabled={!onNext} onClick={onNext} aria-label="下一条请求">下一条<ChevronRight size={17} /></button>
           </div>
         ) : null}
-      </div>
+    </div>
+  );
+
+  if (isSplit) return panel;
+
+  const node = (
+    <div
+      className={isPage ? 'lg-generation-page' : undefined}
+      style={isPage
+        ? { position: 'relative', height: '100%', minHeight: 0, background: 'var(--bg-page)' }
+        : { position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(0,0,0,0.58)', backdropFilter: 'blur(2px)' }}
+      onClick={isPage ? undefined : onClose}
+    >
+      {panel}
     </div>
   );
 

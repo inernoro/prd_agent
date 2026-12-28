@@ -393,7 +393,7 @@ public sealed class PocketGroupService
         CancellationToken ct)
     {
         if (slot is < 1 or > PocketSchedulePolicy.MaxPockets)
-            throw new KeyLoopException("INVALID_SLOT", "口袋编号仅支持 1、2、3。", 400);
+            throw new KeyLoopException("INVALID_SLOT", $"口袋编号仅支持 1 ~ {PocketSchedulePolicy.MaxPockets}。", 400);
 
         var access = TenantAccess.GetRequired(http);
         var tenantId = access.TenantId;
@@ -827,7 +827,7 @@ public sealed class PocketGroupService
         foreach (var input in inputs.OrderBy(x => x.Slot))
         {
             if (input.Slot is < 1 or > PocketSchedulePolicy.MaxPockets)
-                throw new KeyLoopException("INVALID_SLOT", "每个额度口袋组最多支持 3 个口袋（槽位 1、2、3）。", 400);
+                throw new KeyLoopException("INVALID_SLOT", $"每个额度口袋组最多支持 {PocketSchedulePolicy.MaxPockets} 个口袋（槽位 1 ~ {PocketSchedulePolicy.MaxPockets}）。", 400);
             if (!seenSlots.Add(input.Slot))
                 throw new KeyLoopException("DUPLICATE_SLOT", $"口袋槽位 {input.Slot} 重复提交。", 400);
             if (input.ClearKey)

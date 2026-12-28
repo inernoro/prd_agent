@@ -1,0 +1,329 @@
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { applyReferencePrices, getUnpricedModels } from '@/lib/api';
+import type { ApplyReferencePriceItem, UnpricedModelCandidate, UnpricedModelsResponse } from '@/lib/types';
+import { fmtCalls } from '@/components/a3/kit';
+import { InlineAlert, Spinner } from '@/components/ui';
+import { useAuth } from '@/lib/auth';
+import { canUseCapability } from '@/lib/access';
+import './proactive.css';
+
+type DraftPrice = { input: string; output: string; applied?: boolean };
+
+export type QuickPricingFillHandle = {
+  applyAll: () => Promise<void>;
+};
+
+export type QuickPricingFillMeta = {
+  loaded: boolean;
+  hasError?: boolean;
+  busy: boolean;
+  remainingCount: number;
+  batchCount: number;
+  coveragePercent: number;
+};
+
+export type QuickPricingFillProps = {
+  onApplied?: () => void;
+  /** 纯平嵌入 /settings?tab=pricing 页签时使用贴边排布 */
+  flat?: boolean;
+  /** 无缺价模型时是否仍展示完整覆盖率状态（/settings 页签为 true，/usage 默认 false） */
+  showWhenComplete?: boolean;
+  /** 由外层页头承载唯一主按钮「按参考价一键填好」时隐藏内部页头按钮 */
+  hideHeaderAction?: boolean;
+  /** 同步覆盖率、待补数量与忙态给外层页签和页头主按钮 */
+  onMetaChange?: (meta: QuickPricingFillMeta) => void;
+};
+
+export const QuickPricingFillPanel = forwardRef<QuickPricingFillHandle, QuickPricingFillProps>(
+  function QuickPricingFillPanel(
+    { onApplied, flat = false, showWhenComplete = false, hideHeaderAction = false, onMetaChange },
+    ref,
+  ) {
+    let canWrite = true;
+    try {
+      const { tenant } = useAuth();
+      canWrite = canUseCapability(tenant?.role, 'configWrite');
+    } catch {
+      canWrite = true;
+    }
+
+    const [data, setData] = useState<UnpricedModelsResponse | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+    const [drafts, setDrafts] = useState<Record<string, DraftPrice>>({});
+    const [savingKey, setSavingKey] = useState<string | null>(null);
+    const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+
+    const rowKey = (item: UnpricedModelCandidate) => item.modelId || `${item.modelName}:${item.platformId || ''}`;
+
+    const load = useCallback(async () => {
+      setLoading(true);
+      setError(null);
+      const res = await getUnpricedModels().catch(() => ({
+        success: false as const,
+        data: null,
+        error: { code: 'NETWORK_ERROR', message: '缺价模型读取中断，请稍后重试' },
+      }));
+      setLoading(false);
+      if (!res.success || !res.data) {
+        setError(res.error?.message || '缺价模型加载失败');
+        return;
+      }
+      setData(res.data);
+      const nextDrafts: Record<string, DraftPrice> = {};
+      for (const item of res.data.items) {
+        nextDrafts[rowKey(item)] = {
+          input: item.suggestedInputPricePerMillion != null ? String(item.suggestedInputPricePerMillion) : '',
+          output: item.suggestedOutputPricePerMillion != null ? String(item.suggestedOutputPricePerMillion) : '',
+        };
+      }
+      setDrafts(nextDrafts);
+    }, []);
+
+    useEffect(() => {
+      void load();
+    }, [load]);
+
+    function parseDraftItem(item: UnpricedModelCandidate): ApplyReferencePriceItem | null {
+      const key = rowKey(item);
+      const d = drafts[key];
+      if (!d || d.applied) return null;
+      const inputVal = Number(d.input);
+      const outputVal = Number(d.output);
+      if (!Number.isFinite(inputVal) || !Number.isFinite(outputVal) || inputVal < 0 || outputVal < 0) return null;
+      if (d.input.trim() === '' || d.output.trim() === '') return null;
+      if (!item.canApplyDirectly || !item.modelId) return null;
+      return {
+        modelId: item.modelId,
+        modelName: item.modelName,
+        platformId: item.platformId ?? undefined,
+        inputPricePerMillion: inputVal,
+        outputPricePerMillion: outputVal,
+      };
+    }
+
+    async function applyItems(key: string, payload: ApplyReferencePriceItem[], appliedKeys: string[]) {
+      if (!canWrite || payload.length === 0) return;
+      setSavingKey(key);
+      setFeedback(null);
+      const res = await applyReferencePrices(payload).catch(() => ({
+        success: false as const,
+        data: null,
+        error: { code: 'NETWORK_ERROR', message: '保存参考单价中断，请重试' },
+      }));
+      setSavingKey(null);
+      if (!res.success || !res.data) {
+        setFeedback({ tone: 'error', text: res.error?.message || '补齐单价失败，请稍后重试' });
+        return;
+      }
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const k of appliedKeys) {
+          if (next[k]) next[k] = { ...next[k], applied: true };
+        }
+        return next;
+      });
+      setFeedback({ tone: 'ok', text: res.data.message });
+      onApplied?.();
+      void load();
+    }
+
+    const batchItems: { payload: ApplyReferencePriceItem; key: string }[] = (data?.items ?? [])
+      .map((item) => {
+        const payload = parseDraftItem(item);
+        return payload ? { payload, key: rowKey(item) } : null;
+      })
+      .filter((x): x is { payload: ApplyReferencePriceItem; key: string } => x !== null);
+
+    const remainingCount = (data?.items ?? []).filter((item) => !drafts[rowKey(item)]?.applied).length;
+    const coverage = Math.min(100, Math.max(0, data?.coveragePercent ?? 0));
+
+    useEffect(() => {
+      onMetaChange?.({
+        loaded: !loading && data !== null && !error,
+        hasError: Boolean(error),
+        busy: savingKey !== null,
+        remainingCount,
+        batchCount: batchItems.length,
+        coveragePercent: coverage,
+      });
+    }, [batchItems.length, coverage, data, error, loading, onMetaChange, remainingCount, savingKey]);
+
+    useImperativeHandle(ref, () => ({
+      applyAll: async () => {
+        await applyItems(
+          'batch',
+          batchItems.map((x) => x.payload),
+          batchItems.map((x) => x.key),
+        );
+      },
+    }));
+
+    if (!loading && data && data.items.length === 0 && !showWhenComplete) {
+      return null;
+    }
+
+    return (
+      <section
+        id="unpriced-fill"
+        data-testid="quick-pricing-fill-panel"
+        style={flat ? undefined : { borderBottom: '1px solid var(--border-subtle)', paddingBottom: 'var(--space-6)' }}
+      >
+        {!hideHeaderAction ? (
+          <div className="a3-head" style={{ padding: 0, marginBottom: 14 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 'var(--fs-heading)', fontWeight: 600 }}>补齐模型单价</h2>
+              <p className="a3-meta" style={{ marginTop: 4 }}>
+                <span>
+                  当前近 30 天 <b data-a3="pricing-coverage-pct">{coverage.toFixed(1)}%</b> 的请求已算入估算账单
+                  {remainingCount > 0 ? ` · 还有 ${remainingCount} 个常用模型未填单价` : ' · 常用模型单价已全部补齐'}
+                </span>
+              </p>
+            </div>
+            <div className="a3-actions">
+              {canWrite ? (
+                <button
+                  type="button"
+                  className="a3-btn is-primary"
+                  data-a3="fill-all-prices-btn"
+                  disabled={savingKey !== null || batchItems.length === 0}
+                  onClick={() => void applyItems('batch', batchItems.map((x) => x.payload), batchItems.map((x) => x.key))}
+                >
+                  {savingKey === 'batch' ? <Spinner size={14} /> : null}
+                  按参考价一键填好{batchItems.length > 0 ? ` (${batchItems.length})` : ''}
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <div className="pg-coverage-head">
+            <span>
+              当前近 30 天 <b data-a3="pricing-coverage-pct">{coverage.toFixed(1)}%</b> 的请求已算入估算账单
+              {remainingCount > 0
+                ? `，补齐下方 ${remainingCount} 个常用模型后即可提升估算账单覆盖率。`
+                : '，常用模型单价已全部补齐。'}
+            </span>
+            <span className="a3-num a3-t2">{coverage.toFixed(1)}%</span>
+          </div>
+        )}
+
+        <div className="a3-meter" style={{ marginBottom: 16 }} aria-hidden="true">
+          <i style={{ width: `${coverage}%`, background: 'var(--ok)' }} />
+          <i style={{ width: `${Math.max(0, 100 - coverage)}%`, background: 'var(--warn)' }} />
+        </div>
+
+        {error ? <InlineAlert tone="error">{error}</InlineAlert> : null}
+        {feedback ? <InlineAlert tone={feedback.tone}>{feedback.text}</InlineAlert> : null}
+
+        {loading && !data ? (
+          <p className="a3-t2 a3-small" style={{ marginTop: 10 }}>正在扫描近 30 天缺少单价的常用模型…</p>
+        ) : data && data.items.length === 0 ? (
+          <p className="a3-t2 a3-small" style={{ marginTop: 10 }}>
+            当前没有缺少单价的近 30 天常用模型，估算账单口径已完整。
+          </p>
+        ) : data ? (
+          <div className={`a3-table-wrap${flat ? ' pg-table-bleed' : ''}`} style={{ marginTop: 10 }}>
+            <table className={flat ? 'a3-table pg-table-price' : 'a3-table a3-mini pg-table-price'}>
+              <colgroup>
+                <col style={{ width: '32%' }} />
+                <col style={{ width: '16%' }} />
+                <col />
+                <col style={{ width: 108 }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>缺少单价的常用模型</th>
+                  <th>近 30 天调用</th>
+                  <th>参考单价（美元 / 百万 Token，输入 / 输出）</th>
+                  <th className="a3-r">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map((item) => {
+                  const key = rowKey(item);
+                  const draft = drafts[key] ?? { input: '', output: '' };
+                  const parsed = parseDraftItem(item);
+                  return (
+                    <tr key={key} className="a3-row" data-a3="pricing-row" data-id={key}>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{item.displayName || item.modelName}</div>
+                        <div className="a3-t3 a3-small">
+                          {item.platformName || '上游模型'}
+                          {item.referenceSource ? ` · ${item.referenceSource}` : ''}
+                        </div>
+                      </td>
+                      <td className="a3-num a3-t2">{item.calls30d > 0 ? `${fmtCalls(item.calls30d)} 次` : '已启用'}</td>
+                      <td>
+                        {item.canApplyDirectly && canWrite ? (
+                          <span className="pg-price-inputs">
+                            <label className="pg-price-box">
+                              <span>$</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                aria-label={`${item.modelName} 输入单价`}
+                                value={draft.input}
+                                disabled={Boolean(draft.applied)}
+                                placeholder="输入"
+                                onChange={(e) =>
+                                  setDrafts((prev) => ({ ...prev, [key]: { ...draft, input: e.target.value, applied: false } }))
+                                }
+                              />
+                            </label>
+                            <span className="a3-t3">/</span>
+                            <label className="pg-price-box">
+                              <span>$</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                aria-label={`${item.modelName} 输出单价`}
+                                value={draft.output}
+                                disabled={Boolean(draft.applied)}
+                                placeholder="输出"
+                                onChange={(e) =>
+                                  setDrafts((prev) => ({ ...prev, [key]: { ...draft, output: e.target.value, applied: false } }))
+                                }
+                              />
+                            </label>
+                          </span>
+                        ) : (
+                          <span className="a3-t3 a3-small">
+                            {item.suggestedInputPricePerMillion != null
+                              ? `参考 $${item.suggestedInputPricePerMillion} / $${item.suggestedOutputPricePerMillion}`
+                              : '需手动填价'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="a3-r">
+                        {draft.applied ? (
+                          <span className="a3-ok a3-small" data-a3={`applied-${key}`}>已填好</span>
+                        ) : item.canApplyDirectly && canWrite ? (
+                          <button
+                            type="button"
+                            className="a3-link is-accent"
+                            data-a3={`apply-${key}`}
+                            disabled={savingKey !== null || !parsed}
+                            onClick={() => parsed && void applyItems(key, [parsed], [key])}
+                          >
+                            {savingKey === key ? '保存中…' : '套用'}
+                          </button>
+                        ) : (
+                          <Link className="a3-link is-sub" to={`/models?${new URLSearchParams({ search: item.modelName })}`}>
+                            去模型页
+                          </Link>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </section>
+    );
+  },
+);

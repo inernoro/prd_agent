@@ -5,18 +5,18 @@ namespace PrdAgent.Core.Models;
 
 /// <summary>
 /// 上游供应方下的独立额度口袋组（方案 A：一个上游可配置多个独立口袋组以隔离财务结算卡，如「主力对话组」「生图隔离组」）。
-/// 每个口袋组最多 3 个口袋（1 号主力口袋 -> 2 号超限口袋 -> 3 号兜底口袋）：
+/// 每个口袋组支持最多 6 个口袋（1 号主力口袋 -> 2 号超限口袋 -> 3~6 号备用兜底口袋按槽位顺延）：
 ///   - 平时固定走 1 号主力口袋（不乱轮询，保护上游 Prompt Cache 命中率与单卡财务对账）；
 ///   - 仅当当前口袋触发额度/余额不足（402 或 403/429 计费拒绝）时，当次请求内无感切入下一口袋；
-///   - 遇到上游 5xx 全网宕机或连接超时，绝不在同上游的 2、3 号口袋浪费重试，直接由扁平模型池切其他上游；
-///   - 每个口袋配置独立的财务自动充值刷新时间，到点自动恢复归位 1 号主力口袋。
+///   - 遇到上游 5xx 全网宕机或连接超时，绝不在同上游的备用口袋浪费重试，直接由扁平模型池切其他上游；
+///   - 每个口袋配置独立的财务自动充值刷新时间，到点自动恢复归位靠前口袋。
 /// </summary>
 [AppOwnership(AppNames.Llm, AppNames.LlmDisplay, IsPrimary = true)]
 [BsonIgnoreExtraElements]
 public sealed class GatewayKeyPocketGroup
 {
     public const string CollectionName = "llmgw_key_pocket_groups";
-    public const int MaxPockets = 3;
+    public const int MaxPockets = 6;
 
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string TenantId { get; set; } = string.Empty;
