@@ -139,7 +139,7 @@ export function CodeReviewsPage(): JSX.Element {
         : listError ? <div className="cr-stack"><ErrorNotice message={listError} /><ReviewButton onClick={back}>返回审查列表</ReviewButton></div> : <CodeReviewsSkeleton detail />
       : <>
         <header className="cr-page-header"><div><h1>代码审查</h1><p className="cr-subtitle">选择项目与分支开始审查，在这里跟进进度、查看问题和阅读报告。</p></div><div className="cr-page-actions">
-          <span className="cr-desktop"><ReviewButton tone="ghost" onClick={() => navigateView('mcp')}><Plug />MCP 接入</ReviewButton></span>
+          <span className="cr-desktop"><ReviewButton onClick={() => navigateView('mcp')}><Plug />MCP 接入</ReviewButton></span>
           <ReviewButton onClick={() => navigateView('import')}>导入报告</ReviewButton>
           <ReviewButton tone="primary" onClick={() => navigateView('source')}><Plus />发起审查</ReviewButton>
           <details className="cr-mobile"><summary className="cr-button cr-icon-button" aria-label="更多审查操作"><MoreHorizontal /></summary><div className="cr-overflow-menu"><ReviewButton tone="ghost" onClick={() => navigateView('mcp')}>MCP 接入</ReviewButton></div></details>
@@ -149,7 +149,7 @@ export function CodeReviewsPage(): JSX.Element {
           <select aria-label="筛选任务状态" className="cr-input cr-filter-state" value={status} onChange={e => updateList({ status: e.target.value })}><option value="all">全部状态</option><option value="active">处理中</option><option value="partial">部分覆盖</option><option value="attention">需处理</option><option value="completed">已完成 / 已保存</option><option value="failed">失败</option><option value="cancelled">已取消</option><option value="queued">排队中</option></select>
           <label className="cr-search cr-filter-query"><Search aria-hidden="true" /><span className="sr-only">搜索审查任务</span><input type="search" className="cr-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索报告、分支、SHA" maxLength={300} /></label>
           <ReviewButton tone="ghost" className="cr-end cr-history-pill" onClick={() => updateList({ history: history ? undefined : '1' })}>
-            {history ? '返回最近审查' : data && data.historyCount > 0 ? <>历史执行 · <span className="cr-num">{data.historyCount.toLocaleString()}</span><ChevronRight aria-hidden="true" /></> : '查看历史审查'}
+            {history ? '返回最近审查' : data && data.historyCount > 0 ? <><span className="cr-history-label-full">历史执行</span><span className="cr-history-label-short">历史</span> · <span className="cr-num">{data.historyCount.toLocaleString()}</span><ChevronRight aria-hidden="true" /></> : '查看历史审查'}
           </ReviewButton>
         </div>
         {listError ? <div className="cr-row-inline"><ErrorNotice message={listError} title="审查记录暂时无法读取" next={data ? "以下保留上次读取结果，可继续阅读或重试读取。" : "请重试读取，或稍后返回。"} /><ReviewButton onClick={requestRefresh}>重试读取</ReviewButton></div> : null}

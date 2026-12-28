@@ -4022,7 +4022,7 @@ export function DesignBoardCanvas({
               <select
                 aria-label="切换演示纸张"
                 data-testid="present-sheet-switcher"
-                className="ep-select"
+                className="db-present-sheet-select"
                 value={displayedSheetId ?? presentSheets[0]?.id}
                 onChange={event => {
                   const targetSheetId = event.target.value;

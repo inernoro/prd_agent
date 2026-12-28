@@ -84,4 +84,41 @@ describe('真实监控工作区', () => {
     expect(model.categories[0].custom).toBe(false);
     expect(model.services.map(s => s.custom)).toEqual([false, true]);
   });
+
+  it('同分组重名探针自动补真实来源后缀以区分，唯一名称保持原样', () => {
+    const sameNameProbes = [
+      target('monitor@health-collection-111111', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取', probeUrl: 'https://map.miduo.org/api/v1/health/api' }),
+      target('monitor@health-collection-222222', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取', probeUrl: 'https://map.miduo.org/api/v1/health/mongo' }),
+      target('monitor@health-collection-333333', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取', probeUrl: 'https://map.miduo.org/api/v1/health/redis' }),
+      target('monitor@health-collection-444444', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取', probeUrl: 'https://map.miduo.org/api/v1/health/web' }),
+      target('monitor@unique-service', { projectId: 'map', projectName: 'MAP', name: '知识库向量检索服务' }),
+    ];
+    const model = buildWorkspaceModel(sameNameProbes, now);
+    expect(model.services.map(s => s.name)).toEqual([
+      'MAP · 自检数据获取 · api',
+      'MAP · 自检数据获取 · mongo',
+      'MAP · 自检数据获取 · redis',
+      'MAP · 自检数据获取 · web',
+      '知识库向量检索服务',
+    ]);
+
+    const byEnvAndUrl = buildWorkspaceModel([
+      target('m-a', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取', environmentLabel: '生产', probeUrl: 'https://api.miduo.org/health' }),
+      target('m-b', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取', environmentLabel: '生产', probeUrl: 'https://web.miduo.org/health' }),
+      target('m-c', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取', environmentLabel: '测试', probeUrl: 'https://api.miduo.org/health' }),
+      target('m-d', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取', environmentLabel: '测试', probeUrl: 'https://web.miduo.org/health' }),
+    ], now);
+    expect(new Set(byEnvAndUrl.services.map(s => s.name)).size).toBe(4);
+    expect(byEnvAndUrl.services[0].name).toContain('api');
+    expect(byEnvAndUrl.services[0].name).toContain('生产');
+
+    const fallbackById = buildWorkspaceModel([
+      target('monitor@health-collection-aaaa11', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取' }),
+      target('monitor@health-collection-bbbb22', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取' }),
+    ], now);
+    expect(fallbackById.services.map(s => s.name)).toEqual([
+      'MAP · 自检数据获取 · aaaa11',
+      'MAP · 自检数据获取 · bbbb22',
+    ]);
+  });
 });

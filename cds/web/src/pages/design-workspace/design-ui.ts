@@ -1,7 +1,7 @@
 import { feedbackRecipient } from '../../../../src/shared/design-continuation';
 import type { DesignModuleRef, DesignRequirement, DesignViewerState } from '../../../../src/shared/design-workspace';
 import { apiUrl } from '@/lib/api';
-import { currentDesignRun, type DesignEntry, type DesignVersion } from '../../../../src/shared/design-workspace';
+import { currentDesignRun, latestDesignFeedbackAt, type DesignEntry, type DesignVersion } from '../../../../src/shared/design-workspace';
 
 export const designPath = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/design`;
 export function designDetailPath(projectId: string, designId: string, version?: number, fromVersion?: number) {
@@ -147,4 +147,18 @@ export function newDesignLabel(entry: DesignEntry, viewer: DesignViewerState): s
 export function isNewDesignRequirement(requirement: DesignRequirement, viewer: DesignViewerState): boolean {
   const seen = viewer.briefs?.[requirement.designKey] ?? viewer.firstVisitAt ?? viewer.lastVisitAt ?? '';
   return requirement.sharedAt > seen;
+}
+
+/**
+ * Returns the latest non-empty feedback timestamp across hydrated feedback rows
+ * and the library list summary so directly opening a design immediately clears
+ * the unread feedback badge even before full comments finish hydrating.
+ */
+export function effectiveDesignFeedbackAt(entry: DesignEntry): string | undefined {
+  const fromFeedback = latestDesignFeedbackAt(entry);
+  const fromSummary = entry.librarySummary?.latestFeedbackAt ?? '';
+  if (fromFeedback && fromSummary) {
+    return fromFeedback >= fromSummary ? fromFeedback : fromSummary;
+  }
+  return fromFeedback || fromSummary || undefined;
 }
