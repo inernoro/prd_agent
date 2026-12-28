@@ -3,11 +3,11 @@
 > 版本说明由发布工具生成。普通变更按 Git 和 PR 查询，历史表格保留供追溯。
 > [关键决策与证据](doc/guide.platform.decision-practice.md)
 
-<!-- changelog-base: 1a39d953be8f3f0e527db68536f1b46031b0392e -->
+<!-- changelog-base: 0b6af55a9bdacdc0dd8af76da4498828caefe377 -->
 
 ## [未发布]
 
-<!-- changelog-archive: 389422409c431c75f397fd064867efb49dcb09c2237b8430d532d7fa90aaf412 -->
+<!-- changelog-archive: efe55ca6ac0dca3120d73b08ed582d6756900bd5ba671c027a8967c1eb0153f1 -->
 ### 2026-12-28
 
 | 类型 | 模块 | 描述 |
@@ -26,6 +26,7 @@
 | feat | cds | 上线「正式稿到真实部署预览页」保真对账与自动实拍回填（fidelity.mjs --live-url / --upload-visual），并落地 LLMGW 试跑反馈的 5 项平台修复（技能包升版 0.27.39、release.mjs 透传 --checkout、UTF-8 BOM 兼容、summary CTA 与 exemptLabels 精细豁免、横向溢出与原生 details 探针） |
 | fix | cds | 记录侧栏和样式使用相同的相对单位断点，关联主稿时显示统一的行内加载骨架。 |
 | fix | cds | 镜像核验单列仓库访问耗时，清单读取失败可在部署链路、预检和导入回执中定位，不误报成凭据或拉取故障 |
+| fix | cds | 主控自检自动发现资源采样过期和近期缺测，启动首轮明确标为等待。复用后台读数，不额外访问 Docker。 |
 | perf | cds | 设计评审通知按本次登录身份核实每个项目的权限，合并读取已授权项目的变更，减少打开页面和后台轮询时的重复查询 |
 | feat | cds | 持续优化改为三层：全局看托管多少系统、整体趋势和离目标差多少，点进系统看六类标准哪些达标，再点进接口看原因 |
 | docs | cds | 记录持续优化的原始问题与关键决策 |
