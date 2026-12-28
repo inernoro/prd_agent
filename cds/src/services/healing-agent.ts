@@ -1,4 +1,4 @@
-import type { HealingDiagnosis, HealingTask } from '../shared/healing.js';
+import { deploymentReason, type HealingDiagnosis, type HealingTask } from '../shared/healing.js';
 
 export interface DiagnosticAgent {
   readonly name: string;
@@ -30,6 +30,8 @@ function finding({ source, operation, code }: HealingTask): Finding {
       nextStep: '使用相同页面和客户端版本复现，确认页面是否可继续操作。' };
   }
   if (source === 'deployment') {
+    const reason = deploymentReason(code);
+    if (reason) return { area: 'infrastructure', finding: reason.finding, nextStep: reason.nextStep };
     if (code.startsWith('build.')) return { area: 'application', finding: '部署在构建阶段失败。',
       nextStep: '核对本次提交与最近成功版本的依赖和首个编译错误。' };
     if (code.startsWith('config.')) return { area: 'application', finding: '部署被配置检查阻断。',
@@ -52,6 +54,7 @@ function summarizeEvidence(task: HealingTask) {
   const latest = task.evidence.at(-1);
   const observations = task.evidence.length;
   const facts = ['累计 ' + task.count + ' 次'];
+  if (task.related) facts.push(`同一项目近 24 小时内有 ${task.related.branches} 个分支发生同类异常，共 ${task.related.occurrences} 次`);
   if (latest && observations > 1) {
     const span = Math.ceil((latest.at - task.evidence[0].at) / 1000);
     const elapsed = span < 60 ? span + ' 秒' : span < 3600 ? Math.ceil(span / 60) + ' 分钟' : Math.ceil(span / 3600) + ' 小时';

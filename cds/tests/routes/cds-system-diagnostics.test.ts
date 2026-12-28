@@ -270,6 +270,7 @@ describe('正式浏览器样本收据', () => {
     recordMainThreadSection('state.snapshot.global.runs', 37);
     await mongoReadMeter.read('cds_design_workspace_commits', { toArray: async () => [{ note: 'private-branch' }] });
     const res = await call(server, 'GET', url + '?project=proj_1', owner);
+    expect(res.body).toHaveProperty('hostMemory');
     expect(res.status).toBe(200);
     const text = JSON.stringify(res.body);
     expect(text).not.toMatch(/private-branch|caller|stream-server|proj_1|\/api\/branches/);

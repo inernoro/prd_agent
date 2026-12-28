@@ -205,6 +205,17 @@ describe('human project access UI wiring', () => {
     expect(owner.match(/<select[^>]*disabled=""/g)).toBeNull();
     expect(owner).toContain('恢复继承');
     expect(owner).toContain('href="/settings/project');
+    props.branch!.deployRuntime={kind:'inactive', label:'未运行', title:'已锁定', githubExpressLocked:true};
+    for (const canManage of [true,false]) {
+      const locked = render(canManage);
+      expect(locked).toContain('GitHub 极速版 · 已锁定');
+      expect(locked).toContain('未运行');
+      expect(locked).not.toContain('热加载 / 源码');
+      expect(locked).not.toContain('验收发布模式');
+      expect(locked.match(/<select\b/g)).toHaveLength(1);
+      expect(locked).toContain('value="per-branch"');
+      expect(!!locked.match(/<select[^>]*disabled=""/)).toBe(!canManage);
+    }
   });
   it.each(['multi', 'simple', 'port'] as const)('keeps owner previews and limits member controls to supported %s mode', mode => {
     expect(canUseConsolePreview(mode, true)).toBe(true);
@@ -281,6 +292,7 @@ describe('human project access UI wiring', () => {
               createElement(Route, { path: '/', element: createElement('div', null, 'owner-content-mounted') }))))));
     const member = render({ enabled: true, user: { isSystemOwner: false } });
     expect(member).toContain('此页面仅系统管理员可用');
+    expect(member).toContain('data-access-boundary="system-admin"');
     expect(member).not.toContain('owner-content-mounted');
     expect(member).not.toContain('打开命令面板');
     const pending = render(null, true);

@@ -94,6 +94,8 @@
 | 方法 | 路径 | CLI 等价 |
 |------|------|----------|
 | GET | `/api/projects/:id/planning` | `planning show`、`proposal list`、`decision show`、`pr list`、`pr show` |
+| GET | `/api/projects/:id/planning?view=history` | 回顾已确认的决定，按决定日、确认日或录入日倒序，标明日期来源，不含提案、计划或债务 |
+| GET | `/api/projects/:id/planning/decisions` | `decision search` 按日常说法、适用对象查找已有记录，含提议中记录 |
 | GET | `/api/projects/:id/planning/capabilities` | `planning capabilities` |
 | GET | `/api/projects/:id/planning/duplicates?title=...` | `debt duplicates --title` |
 | GET | `/api/projects/:id/planning/checkup` | `debt checkup` |
@@ -101,11 +103,13 @@
 
 项目内的技能可以提交结构化 `proposal.submit`。`skill`、`confidence` 和 `source.excerpt` 为可选字段，提案身份由 CDS 授权确定。同一来源编号和标题的同类新提案返回原有记录。待确认的债务提案可能含有 CDS 查出的 `suggest.dupOf`。
 
+Agent 用 `decision record --title <结论> --why <原因> --ref <稳定来源>` 先查重再提交 `proposal.submit`，可附 `--url` 和有原始依据的 `--occurred-on`。成员本人用 `decision confirm <提案编号> --if-version <版本> --as-user <本人用户名>` 提交 `proposal.confirm-decision`，新决定一次确认后进入回顾。`proposal.withdraw` 仅允许原 Agent 撤回自己待确认的决策提案，保留原因和事件。两者都要传 `proposalId`、`expectedVersion` 和 `requestId`。撤回还需 `reason`，回执状态为 `withdrawn`。
+
 决策提案可附上 `decisionChange`，指定同项目的 `decisionId`、`expectedVersion` 及 `change`（`amended` 或 `accepted`）。成员确认时再次核对当前版本，更新原决策并记录提案来源。债务草稿以 `module` 填写所属模块，`GET /api/projects/:id/planning/debts?module=...` 按同名模块筛选。
 
 普通登记遇到高度相似的债务会返回 `possible_duplicate` 和该项目的候选。核对后决定单独登记时，在 `debt.create` 提交 `distinction: { debtIds, reason }`。保存时系统会再核对候选，并把区别写入记录历史。
 
-有审批权限的项目成员在页面调用 `proposal.accept` 或 `proposal.reject`。确认疑似重复时发送 `as: 'hit'` 和页面显示的 `debtId`，服务器在原债追加一次踩坑。`as: 'new'` 表示明确新记一笔。
+计划和债务提案仍由有审批权限的项目成员在页面调用 `proposal.accept` 或 `proposal.reject`。确认疑似重复时发送 `as: 'hit'` 和页面显示的 `debtId`，服务器在原债追加一次踩坑。`as: 'new'` 表示明确新记一笔。
 
 ## 分支
 

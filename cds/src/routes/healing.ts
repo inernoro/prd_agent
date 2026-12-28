@@ -105,7 +105,8 @@ export function createHealingRouter(service: HealingService | undefined, authEna
   router.get('/healing/issues/:id', async (req, res) => {
     if (!canRead(req)) { res.sendStatus(403); return; }
     try {
-      const issue = /^[0-9a-f]{64}$/.test(req.params.id) ? await (await reader()).detail(req.params.id) : undefined;
+      const issue = /^[0-9a-f]{64}$/.test(req.params.id)
+        ? await (await reader()).detail(req.params.id, req.query.view === 'live') : undefined;
       if (!issue) { res.status(404).json({ error: 'issue_missing', message: '没有找到这条问题。' }); return; }
       res.json(issue);
     } catch { unavailable(res); }

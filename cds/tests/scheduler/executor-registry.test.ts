@@ -300,6 +300,19 @@ describe('ExecutorRegistry', () => {
   // ── heartbeat() ──
 
   describe('heartbeat()', () => {
+    it('心跳不能变更本机或其他执行器的现有归属', () => {
+      registry.register({ id:'worker',host:'worker.local',port:9900,capacity:{maxBranches:3,memoryMB:4096,cpuCores:2} });
+      for (const [id, executorId] of [['local',undefined],['other','worker-two'],['old','embedded']] as const) {
+        stateService.addBranch({ id,branch:id,projectId:'default',worktreePath:'',services:{},executorId,
+          status:'idle',createdAt:new Date().toISOString() });
+        expect(registry.heartbeat('worker',{ load:{memoryUsedMB:1,cpuPercent:1},
+          branches:{ [id]:{status:'running',services:{}} } })).toBe(true);
+        expect(stateService.getBranch(id)?.status).toBe('idle');
+        expect(stateService.getBranch(id)?.executorId).toBe(executorId);
+        expect(stateService.getExecutor('worker')?.branches).toEqual([]);
+      }
+    });
+
     it('updates load, branches, and marks executor online', () => {
       registry.register({
         id: 'a',

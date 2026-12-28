@@ -42,6 +42,7 @@ import { ContainerLogStreamHub } from './services/container-log-stream-hub.js';
 import { ObservationStreamExecutor } from './services/observation-stream-executor.js';
 import { StateService } from './services/state.js';
 import { DEPLOYMENT_RUN_TERMINAL_STATUSES, DeploymentRunService } from './services/deployment-run.js';
+import { activeBranchServices } from './services/branch-extra-services.js';
 import { isAutoWakeEligible } from './services/branch-wake-eligibility.js';
 import { branchUsesPrebuiltMode } from './services/deploy-runtime.js';
 import { runEntrypointSelfCheck, resolveSelfCheckBaseUrl } from './services/entrypoint-reachability.js';
@@ -3168,7 +3169,8 @@ schedulerService.setCoolingReporter(report => {
   });
 });
 schedulerService.setMemoryCapacityProvider(deploymentPreviewMemoryCapacity,
-  (limitMB, requestedWakeMB) => deploymentPhaseBudget.hasStartupMemoryPressure(limitMB, requestedWakeMB));
+  (limitMB, requestedWakeMB) => deploymentPhaseBudget.hasStartupMemoryPressure(limitMB, requestedWakeMB),
+  limitMB => deploymentPhaseBudget.blockedStartupWait(limitMB));
 schedulerService.setOperationProtection(slug => branchOperationCoordinator.getActiveOperations(slug)
   .some(operation => operation.request.kind !== 'scheduler-cooling'));
 let previewActivitySelfCheck: SelfCheckDeps['previewActivity'];
@@ -3180,7 +3182,7 @@ if (process.env.CDS_USE_FORWARDER === '1') {
 // coolFn: stop all containers of a branch but keep the branch entry in state.
 // A later explicit deploy/webhook/cdscli action can bring it back to HOT;
 // passive preview requests must only show state and must not start containers.
-schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
+schedulerService.setCoolFn(async (slug: string, cause = 'capacity', policy) => {
   const branch = stateService.getBranch(slug);
   if (!branch) return;
   const explicit = cause === 'manual' || cause === 'api';
@@ -3190,7 +3192,7 @@ schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
     manual: '用户手动休眠', api: '通过 API 请求休眠',
     idle: '调度器自动降温，超过空闲时间上限', capacity: '调度器自动降温，热分支数量达到上限',
     memory: '调度器自动降温，预览内存达到上限', startup: '调度器自动降温，为等待启动的部署释放内存',
-  }[cause];
+  }[cause] + (policy ? `（同一服务等待内存 ${policy.blockedSeconds} 秒，本次空闲门槛 ${policy.idleSeconds / 3600} 小时，常规 ${policy.configuredIdleSeconds / 60} 分钟）` : '');
   const branchOperationLease = beginBackgroundBranchOperation({
     branchId: slug,
     kind: 'scheduler-cooling',
@@ -3307,7 +3309,7 @@ schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
   rememberReclaim(branch, { at: branch.lastStoppedAt, cause, result: 'cooled', reason: branch.lastStopReason, operationId });
   activeServerEventLogStore?.record({ category: 'container', severity: 'info', source: 'preview-retention',
     action: 'preview.cooled', projectId: branch.projectId, branchId: branch.id, message: branch.lastStopReason,
-    operationId, details: { cause, actor, trigger, services: Object.keys(branch.services) } });
+    operationId, details: { cause, actor, trigger, ...policy, services: Object.keys(branch.services) } });
   // This field identifies the cooling mechanism for wake/reconciliation. The
   // bounded receipt above identifies who requested it, even after revival.
   branch.lastStopSource = 'scheduler';
@@ -3373,7 +3375,7 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
       });
       return;
     }
-    const services = Object.values(branch.services);
+    const services = Object.values(activeBranchServices(branch));
 
     // executorId（远端执行器）那一条已经在 isAutoWakeEligible 里了，不在这里重复判——
     // 理由是本机 restartServiceInPlace 对跑在别处的容器是注定失败的空操作，失败还会把
@@ -4156,7 +4158,8 @@ janitorService.setOrphanInfraScan(async () => {
 
 const removeExpiredLifecycleBranch = async (id: string): Promise<void> => {
   const branch = stateService.getBranch(id);
-  if (!branch?.archive || Date.now() < Date.parse(branch.archive.retireAt)) return;
+  if (!branch?.archive || (branch.retirementNeedsDeploy && branch.retirementSnapshotDigest)
+    || Date.now() < Date.parse(branch.archive.retireAt)) return;
   if (isRemoteExecutorOwned(branch.executorId)) throw new Error('远端分支归档仍保留，需要在所属执行器确认回收，未删除本地记录');
   stateService.assertBranchStorageRemovalAllowed(id);
   const lease = beginBackgroundBranchOperation({ branchId: id, kind: 'janitor-remove', trigger: 'janitor',
@@ -5840,6 +5843,7 @@ startEventLoopLagMonitor();
 // serverDeps 保留引用：uptimeMonitor 在下面才构造，建好后回填给 /healthz 用。
 const routeProbeTiming = new RouteProbeTiming();
 let healingHealth: SelfCheckDeps['healingHealth'];
+let opsHistoryCheck: SelfCheckDeps['opsHistory'];
 const serverDeps: ServerDeps = {
   registerHealingHealth: read => { healingHealth = { read, config: uptimeConfig }; },
   routeProbeTiming,
@@ -5864,10 +5868,12 @@ const serverDeps: ServerDeps = {
   authStore: activeAuthStore,
   gracefulShutdown: gracefulShutdownController,
   registerResourceShutdown: close => resourceShutdownTasks.add(close),
+  registerOpsHistoryCheck: check => { opsHistoryCheck = check; },
   httpLogStore: activeHttpLogStore,
   speedStore: activeHttpLogStore?.speedStore,
   agentActivityStore,
   serverEventLogStore: activeServerEventLogStore,
+  healingLogStatus: () => !localServerEventLogStore ? 'disabled' : localServerEventLogReady ? 'available' : 'failed',
   branchOperationCoordinator,
   offhostAudit: activeServerEventLogStore instanceof OffHostAuditLogSink ? activeServerEventLogStore : null,
 };
@@ -6727,6 +6733,7 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
     healingHealth,
     now: () => Date.now(),
     ...(previewActivitySelfCheck ? { previewActivity: previewActivitySelfCheck } : {}),
+    opsHistory: opsHistoryCheck,
     ...(resourceUsageSampler ? { resourceSample: getLatestResourceUsage } : {}),
     deploymentRuns: () => stateService.getDeploymentRuns(),
     unresolvedWebhookDispatches: () => unresolvedWebhookDispatches(stateService.getAllBranches()),

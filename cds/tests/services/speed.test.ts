@@ -9,6 +9,7 @@ import {
 import { SpeedRecorder } from '../../src/services/speed-recorder.js';
 import { MemorySpeedStore } from '../../src/services/speed-store.js';
 import { SpeedService } from '../../src/services/speed.js';
+import { readMemoryProgress } from '../../src/services/memory-progress.js';
 import { createSpeedRouter } from '../../src/routes/speed.js';
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -246,7 +247,9 @@ describe('从转发记录到页面', () => {
     const s = setup();
     s.hit('/Order/List', 700); await s.recorder.flush();
     const app = express();
-    app.use('/api', createSpeedRouter({ service: s.service, projects: req => req.get('who') ? [P] : [], canEditStandards: req => req.get('who') === 'owner', host: () => 'https://cds.test',
+    app.use('/api', createSpeedRouter({ service: s.service,
+      memory:(ids,host,all,period)=>readMemoryProgress(ids,host,all,()=>[],period),
+      projects: req => req.get('who') ? [P] : [], canEditStandards: req => req.get('who') === 'owner', host: () => 'https://cds.test',
       access: (req, id) => ({ read: req.get('who') && id === 'imp' ? P : null, write: req.get('who') !== 'agent' }) }));
     const server = createServer(app); await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
     const call = (path: string, who: string, body?: unknown) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api${path}`,
@@ -255,6 +258,15 @@ describe('从转发记录到页面', () => {
       expect(((await (await call('/speed', 'agent')).json()) as SpeedOverview).items).toHaveLength(1);
       expect(((await (await call('/speed', '')).json()) as SpeedOverview).items).toHaveLength(0);
       expect((await call('/speed?project=other', 'agent')).status).toBe(404);
+      for (const path of ['/speed/memory?period=all','/speed/memory?project=imp&project=other']) {
+        expect((await call(path,'owner')).status).toBe(400);
+      }
+      expect((await call('/speed/memory?project=other','agent')).status).toBe(404);
+      expect((await call('/speed/memory','')).status).toBe(404);
+      const memory = await call('/speed/memory?project=imp&period=now','member');
+      expect(memory.headers.get('Cache-Control')).toContain('no-store');
+      expect((await memory.json()).current).not.toHaveProperty('budget');
+      expect((await (await call('/speed/memory?project=imp','owner')).json()).current).toHaveProperty('budget');
       expect((await call('/projects/other/speed/report', 'agent')).status).toBe(404);
       expect(await (await call('/projects/imp/speed/report', 'agent')).text()).toContain('/Order/List');
       expect((await call('/projects/imp/speed/kind', 'agent', { key: 'GET /Order/List', kind: 'heavy' })).status).toBe(403);

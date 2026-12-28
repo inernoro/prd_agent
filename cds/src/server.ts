@@ -14,6 +14,7 @@ import { HealingService } from './services/healing.js';
 import { createHealingPreview } from './services/healing-preview.js';
 import { LocalHealingStore, MongoHealingStore } from './services/healing-store.js';
 import { healingSources } from './services/healing-sources.js';
+import { healingDayReader, relatedDeployments, type HealingLogStatus } from './services/healing-day.js';
 import { platformTasks } from './services/platform-tasks.js';
 import { canInspectHealing, createHealingRouter } from './routes/healing.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog, registryCredentialLogPath } from './services/hosted-site-preview-log-policy.js';
@@ -152,6 +153,7 @@ import { createCdsSystemConnectionsRouter } from './routes/cds-system-connection
 import { CLUSTER_MAP_SCOPES, clusterMapOrigin, sha256Hex, type PairingMember } from './services/connection/pairing-service.js';
 import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
 import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
+import { readMemoryProgress } from './services/memory-progress.js';
 import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
 import { ReadinessMonitor, RouteProbeTiming, expectedSpaPaths, probeRouteHttp, type RouteCheck } from './services/readiness-monitor.js';
@@ -236,7 +238,7 @@ import { ARTIFACT_VERIFICATION_SOURCE } from './shared/artifact-verification-met
 import { createProjectActivityRouter } from './routes/project-activity.js';
 import { createUserProjectAccessRouter } from './routes/user-project-access.js';
 import { resolveActorFromRequest } from './services/actor-resolver.js';
-import { selfUpdateCompletionAt, type StateService } from './services/state.js';
+import { MAX_DEPLOYMENT_RUNS_PER_PROJECT, selfUpdateCompletionAt, type StateService } from './services/state.js';
 import type { WorktreeService } from './services/worktree.js';
 import type { ContainerService } from './services/container.js';
 import type { ProxyService } from './services/proxy.js';
@@ -697,6 +699,7 @@ export interface ServerDeps {
   gracefulShutdown?: GracefulShutdownController;
   /** Resources must settle before the shared execution pools close. */
   registerResourceShutdown?: (close: () => Promise<void>) => void;
+  registerOpsHistoryCheck?: (check: (since: number) => Promise<boolean>) => void;
   /** 同一服务器的维护owner、执行能力与纯状态/健康投影。 */
   selfMaintenanceRuntime?: SelfMaintenanceRuntime;
   /** Optional per-request persistent HTTP logger. Writes one Mongo document per request. */
@@ -708,6 +711,7 @@ export interface ServerDeps {
   /** Optional persistent diagnostics logger for container/docker/system events. */
   serverEventLogStore?: ServerEventLogSink | null;
   healing?: HealingService;
+  healingLogStatus?: () => HealingLogStatus;
   registerHealingHealth?: (read: HealingService['health']) => void;
   /** Serializes/fences branch container lifecycle writes. */
   branchOperationCoordinator?: BranchOperationCoordinator;
@@ -1066,6 +1070,7 @@ function buildApiLabelIndex() {
   // Static exact matches
   const staticMap: Record<string, string> = {
     'GET /speed': '查看接口快慢',
+    'GET /speed/memory': '查看内存排队与休眠趋势',
     'PUT /speed/standards': '修改速度标准',
     'GET /dts/capabilities': '查看同步能力',
     'GET /dts/connections': '列出数据连接',
@@ -2699,12 +2704,14 @@ export function createServer(deps: ServerDeps): express.Express {
     ? new HealingService(planningMongoUri
       ? new MongoHealingStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db')
       : new LocalHealingStore(path.join(workspaceStateDirectory, 'healing', 'issues.json')),
-    { paused: process.env.CDS_HEALING_AGENT === '0' }) : undefined);
+    { paused: process.env.CDS_HEALING_AGENT === '0',
+      related: (task, at, day) => relatedDeployments(deps.stateService, task, at, day) }) : undefined);
   const observations = healing && healingSources(healing, deps.stateService);
   if (healing && observations) {
     deps.registerHealingHealth?.(() => healing.health());
     const unsubscribe = platformTasks.onFailure(observations.platform);
-    healing.start();
+    healing.start(healingDayReader(deps.stateService, platformTasks, deps.serverEventLogStore,
+      Date.now(), MAX_DEPLOYMENT_RUNS_PER_PROJECT, deps.healingLogStatus));
     deps.registerResourceShutdown?.(async () => { unsubscribe(); await healing.close(); });
   }
   const acceptanceTaskService = new AcceptanceTaskService(deps.stateService);
@@ -6395,8 +6402,10 @@ export function createServer(deps: ServerDeps): express.Express {
   if (archive) deps.registerResourceShutdown?.(() => archive.close());
   const operations = !isPreviewInstance() && deps.registerResourceShutdown
     ? new OpsHistory(() => deps.stateService.getState(), planningMongoUri,
-      process.env.CDS_MONGO_DB || 'cds_state_db', Boolean(archive), new SignalSampler(deps.config.repoRoot,controlTraffic)) : undefined;
+      process.env.CDS_MONGO_DB || 'cds_state_db', Boolean(archive), new SignalSampler(deps.config.repoRoot,controlTraffic),
+      deps.serverEventLogStore) : undefined;
   if (operations) {
+    if (planningMongoUri) deps.registerOpsHistoryCheck?.(since => operations.opsHistoryDegraded(since));
     operations.start();
     deps.registerResourceShutdown?.(() => operations.close());
   }
@@ -6572,6 +6581,8 @@ export function createServer(deps: ServerDeps): express.Express {
   };
   app.use('/api', createSpeedRouter({
     service: speedService,
+    memory: (projects, includeHost, global, period) => readMemoryProgress(projects,includeHost,global,
+      () => deps.stateService.getAllBranches(),period,operations),
     projects: req => deps.stateService.getProjects().flatMap(p => speedAccess(req, p.id).read ?? []),
     access: speedAccess,
     canEditStandards: req => authMode === 'disabled' || isHumanSystemOwner(req),
