@@ -18,10 +18,21 @@ public sealed record InformationDeliveryTemplate(
 {
     internal const string FocusMarker = "\n\n作者希望突出的重点\n";
 
+    private const string CourseShape = """{"chapters":[{"title":"","narration":"","steps":[""],"basis":[""],"practice":{"question":"","answer":""}}],"openQuestions":[""],"appliedCorrections":[]}""";
+
+    internal static string InteractiveInstructions(string input)
+    {
+        // Work only on the platform-generated part. Keep the author's words, including quoted schema examples.
+        var at = input.IndexOf(FocusMarker, StringComparison.Ordinal);
+        var instructions = at < 0 ? input : input[..at];
+        return instructions.Replace("练习章先读题，留给学员判断，再说明答案和依据。", "讲解实际做法，练习题与解答留在独立的互动区。")
+            .Replace("assets/delivery.json 的格式为 " + CourseShape + "。", "assets/delivery.json 采用互动课程格式，按下方分镜与练习约定填写。")
+            + (at < 0 ? "" : input[at..]);
+    }
+
     public string BuildInstructions(string? authorFocus)
     {
         var outline = string.Join('\n', Sections.Select(section => $"- {section.Title}：{section.Purpose}"));
-        const string courseShape = """{"chapters":[{"title":"","narration":"","steps":[""],"basis":[""],"practice":{"question":"","answer":""}}],"openQuestions":[""],"appliedCorrections":[]}""";
         var instructions = $$"""
             按平台模板《{{Title}}》组织这次的资料。先给结论和下一步，再提供可定位的详情与原文依据。
             保留关键数字、适用范围、条件、例外、行动角色和作者确认的判断。引用必须指向实际使用的来源和位置。
@@ -41,7 +52,7 @@ public sealed record InformationDeliveryTemplate(
             平台模板规定结构，业务事实只能来自本次资料和作者裁定。编辑指令不属于来源，不写入成品。凡标为作者裁定的结论都要逐条对照实际补答，未经作者确认不得归给作者。清单和练习中若一条来自原文、另一条来自补答，分别写明依据。共同归纳的规则用“生效规则”作标题，不能把整行都署为作者裁定。
             尽早在工作区生成 index.html 和 assets/delivery.json。先写入课程初稿和待裁定问题，便于作者在运行中查看。
             收到作者裁定后更新这两个实际文件，并移除已解决的问题。保留未解决事项和其来源。
-            assets/delivery.json 的格式为 {{courseShape}}。
+            assets/delivery.json 的格式为 {{CourseShape}}。
             用 UTF-8 保存课程文件，大小不超过 24000 字节。安排 1 至 12 章，每章标题不超过 100 字、讲解不超过 1600 字。
             steps 和 basis 各列 1 至 12 项，每项不超过 800 字。待裁定问题最多 12 条，每条不超过 800 字。练习题不超过 300 字，参考答案不超过 800 字。
             每章讲稿用短句讲全该章的条件、行动、例外和关键出处，单独听讲也能执行。basis 写可定位的资料名与段落或作者裁定。至少一章用原文条件提问并给出有依据的答案。练习优先问角色、行动和未满足条件时的处理。openQuestions 只有在关键问题均得到裁定时才为空数组。
@@ -65,7 +76,7 @@ internal sealed record SpokenPractice(IReadOnlyList<string> Titles, string Bridg
         Array.AsReadOnly(new[] { "练习与原文", "练习和依据", "练习与依据", "练习" }), "请先想一想。参考答案是，");
 
     internal static SpokenPractice? For(DesignArtifactRun run) =>
-        run.DeliverySpokenPractice && run.DeliverySessionContainers && run.DeliveryTemplateId == "team-tutorial"
+        !run.DeliveryInteractiveLesson && run.DeliverySpokenPractice && run.DeliverySessionContainers && run.DeliveryTemplateId == "team-tutorial"
             && run.DeliveryMediaFormats is { Count: > 0 } ? Format : null;
 
     private bool Dedicated(JsonElement chapter) =>
@@ -119,13 +130,14 @@ public static class InformationDeliveryTemplates
     public static void EnsureReadyCourse(ParsedDesignWorkspaceResult result)
         => _ = ReadReadyCourse(result);
 
-    public static IReadOnlyList<InformationDeliveryChapter> ReadReadyCourse(ParsedDesignWorkspaceResult result)
+    public static IReadOnlyList<InformationDeliveryChapter> ReadReadyCourse(ParsedDesignWorkspaceResult result, bool interactive = false)
     {
         using var json = ReadCourse(result);
         var course = json.RootElement;
         if (ReadQuestions(course).GetArrayLength() != 0)
             throw new InvalidOperationException("课程仍有待作者裁定的问题");
-        return ReadChapters(course, requirePractice: true);
+        var chapters = ReadChapters(course, requirePractice: true);
+        return interactive ? DeliveryLesson.Bind(course, chapters) : chapters;
     }
 
     internal static string? OutlineProblem(ParsedDesignWorkspaceResult result, DesignArtifactRun run, JsonElement? course = null)
@@ -133,11 +145,12 @@ public static class InformationDeliveryTemplates
         var revision = run.DeliverySessionContainers ? run.DeliveryTurnRevision : run.DeliveryAppliedRevision;
         var plan = InformationDeliveryOutline.From(run, revision);
         var practice = SpokenPractice.For(run);
-        if (plan == null && practice == null) return null;
+        if (plan == null && practice == null && !run.DeliveryInteractiveLesson) return null;
         using var json = course.HasValue ? null : ReadCourse(result);
         var content = course ?? json!.RootElement;
         var expected = run.DeliveryOutlineRepair?.TurnRevision == revision ? run.DeliveryOutlineRepair.PracticeHash : null;
-        return plan?.Problem(content, result.IndexHtml) ?? practice?.Problem(content, expected);
+        return plan?.Problem(content, result.IndexHtml) ?? practice?.Problem(content, expected)
+            ?? (run.DeliveryInteractiveLesson ? DeliveryLesson.Problem(content) : null);
     }
 
     // 只修配音时，输入已核实的题解不能随讲稿一起缩短。新补答及未通过来源校验的题解不锁定。
@@ -327,6 +340,8 @@ public static class InformationDeliveryTemplates
             var parts = practice.EnumerateObject()
                 .Where(p => p.Name is "question" or "answer" && p.Value.ValueKind == JsonValueKind.String)
                 .Select(p => p.Value.GetString()!);
+            if (run.DeliveryInteractiveLesson && practice.TryGetProperty("choices", out var options) && options.ValueKind == JsonValueKind.Array)
+                parts = parts.Concat(options.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.String).Select(v => v.GetString()!));
             var quantities = HostedSiteRevisionRules.MeasuredValues(string.Join('\n', parts));
             if (quantities.Count == 0) continue;
             supported ??= PracticeEvidence(run, replies);
@@ -425,4 +440,7 @@ public static class InformationDeliveryTemplates
         All.SingleOrDefault(template => template.Id == id && template.Version == version);
 }
 
-public sealed record InformationDeliveryChapter(string Title, string Narration, IReadOnlyList<string> Steps);
+public sealed record InformationDeliveryChapter(string Title, string Narration, IReadOnlyList<string> Steps)
+{
+    internal DeliveryScene? Scene { get; init; }
+}

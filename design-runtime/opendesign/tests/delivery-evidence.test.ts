@@ -292,3 +292,16 @@ describe('practice narration must do more than restate the scenario', () => {
     expect(check('说明', {practice:{question:'',answer:''}, steps:['阅读'],narration:'介绍时间冲突的处理方式。'})).toBeUndefined();
   });
 });
+
+describe('interactive exercises', () => {
+  it('does not mistake a distractor for an instruction but still detects private paths in it', () => {
+    const checkChoice = (choice:string, body = '逐包确认') => deliveryEvidenceProblem(body, JSON.stringify({
+      lessonVersion: 2, chapters: [{ narration:'审核人逐包确认。', steps:['逐包确认'], practice: {
+        question:'执行人交来后如何处理？', answer:'审核人逐包确认。', choices:[choice, '审核人逐包确认'], correct:1,
+      }}],
+    }), '执行人提交，审核人逐包确认。', []);
+    expect(checkChoice('审核人审查内容是否合规。')).toBeUndefined();
+    expect(checkChoice('打开 /workspace/knowledge/author-corrections.md')).toContain('工作区路径');
+    expect(checkChoice('不处理', '审核人审查内容是否合规。')).toContain('合规');
+  });
+});

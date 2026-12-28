@@ -52,9 +52,12 @@ internal static class InformationDeliveryMediaRenderer
             var needsGaplessEncode = false;
             var family = formats.Contains("video") ? new FontCollection().Add(
                 Path.Combine(AppContext.BaseDirectory, "Assets", "Fonts", "default.ttf")) : default;
+            var motion = chapters.Any(c => c.Scene != null) && formats.Contains("video")
+                ? new DeliveryMotion(family) : null;
             for (var i = 0; i < chapters.Count; i++)
             {
                 var audioCues = new List<InformationDeliveryCue>();
+                var spans = new List<(string Text, double Duration)>();
                 var audioBegin = audioStart;
                 while (voiceIndex < segments.Count && segments[voiceIndex].Chapter == i)
                 {
@@ -68,11 +71,17 @@ internal static class InformationDeliveryMediaRenderer
                     audioCues.Add(new(audioStart, segment.Offset, segment.Text.Length));
                     audioStart += duration;
                     if (!formats.Contains("video")) continue;
+                    if (motion != null)
+                    {
+                        spans.Add((segment.Text, duration));
+                        continue;
+                    }
                     var frame = $"frame-{n}.png";
                     DrawNarration(family, chapters[i].Title, segment, chapters.Count, Path.Combine(working.FullName, frame));
                     frames.Add($"file '{frame}'");
                     frames.Add("duration " + duration.ToString("F6", CultureInfo.InvariantCulture));
                 }
+                motion?.Draw(working.FullName, frames, chapters[i], i, chapters.Count, spans, ct);
                 audioChapters.Add(new(chapters[i].Title, audioBegin, audioStart - audioBegin) { Cues = audioCues });
             }
             if (formats.Contains("audio"))
@@ -102,7 +111,7 @@ internal static class InformationDeliveryMediaRenderer
                     // Trim the picture stream only. Never cut off the last spoken word.
                     "-map", "1:v:0", "-map", "0:a:0", "-vf", "fps=12:round=down,trim=duration=" + audioStart.ToString("F6", CultureInfo.InvariantCulture),
                     "-af", "asetpts=N/SR/TB",
-                    "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                     "-threads", "2", "-c:a", "aac", "-ar", "48000", "-ac", "1", "-movflags", "+faststart",
                 ], ct);
                 await CheckVideoTimelineAsync(working.FullName, audioStart, ct);

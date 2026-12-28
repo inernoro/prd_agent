@@ -1,0 +1,96 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace PrdAgent.Api.Services;
+
+internal sealed record DeliveryScene(string Kind, string[] Labels, string? Value);
+
+/// <summary>Only the server enables this contract. A lesson can describe actions but cannot supply drawing or scoring code.</summary>
+internal static class DeliveryLesson
+{
+    internal const int Version = 2;
+    internal const string Brief = """
+
+        这是 MAP 互动教程。定稿按 input.deliveryCourse.lessonVersion = 2，课程根对象只写 lessonVersion、chapters、openQuestions、appliedCorrections。
+        每章只写 title、narration、steps、basis、scene 和可选 practice。先教做法再让学员到独立的练习区做判断。每章只讲一个新动作，先后章不要整段重复。没有指定长度时讲稿每章约 40 至 75 字，重要例外不能删，细节保留在步骤和出处。练习章的讲稿用一个具体做法讲清易错点，不念问题、选项或答案。网页里的解答用原生 details 折叠。
+        每章的 scene 只含 kind、labels 和必要时的 value。用最贴切的动作分镜，交接用 handoff（两端是人物角色，按交付方向），有明确时间用 clock，明确数量拆分用 split，条件分叉用 decision，连续步骤用 sequence。选择不同镜头讲不同动作，不把各章都做成顺序图。
+        labels 是本章 narration 中逐字连续出现的 2 至 3 个不同短语，每个 1 至 14 字，保留必要的否定与条件。split 仅用于确实要拆分的总量，value 是讲稿中出现的 2 至 400 的整数字符串。clock 的 value 是讲稿中实际时刻的 HH:mm 字符串。其他镜头不要写 value。
+        教程至少出两道不同情境的单选题，只有一章时出一道。把题分配在相关章节，每章最多一道，没有题时省略 practice。每题只含 question、answer、choices、correct。题干给具体条件，不透露正确选项。choices 是 2 至 4 个不同的简短行动（每项不超过 48 字），正确位置要有变化。干扰项是可能的误操作，不加新数字或假设。correct 是从 0 开始的整数下标。answer 必须以正确选项的原文起头，再说明理由和例外。basis 标出可查证的原文小节或作者裁定。选项不要带序号或对错提示。
+        定稿先运行预检。待作者补答的草稿可暂缺分镜和选择题，不替作者填答案。作者补答后逐章重查场景、题目和答案。
+        """;
+
+    internal static bool Marked(JsonElement course) => course.ValueKind == JsonValueKind.Object
+        && course.TryGetProperty("lessonVersion", out var version) && version.ValueKind == JsonValueKind.Number
+        && version.TryGetInt32(out var value) && value == Version;
+
+    private static string Compact(string value) =>
+        string.Concat(value.Normalize(NormalizationForm.FormKC).Where(c => !char.IsWhiteSpace(c))).ToUpperInvariant();
+
+    private static bool Labels(JsonElement obj, string name, int maxCount, int length, out string[] result)
+    {
+        result = [];
+        if (!obj.TryGetProperty(name, out var items) || items.ValueKind != JsonValueKind.Array
+            || items.GetArrayLength() < 2 || items.GetArrayLength() > maxCount
+            || items.EnumerateArray().Any(v => v.ValueKind != JsonValueKind.String || v.GetString() is not { } s
+                || s.Length > length || s.Trim() != s || s.Length == 0 || s.Any(char.IsControl))) return false;
+        result = items.EnumerateArray().Select(v => v.GetString()!).ToArray();
+        return result.Select(Compact).Distinct().Count() == result.Length;
+    }
+
+    private static DeliveryScene? Scene(JsonElement chapter)
+    {
+        var line = chapter.GetProperty("narration").GetString()!;
+        if (!chapter.TryGetProperty("scene", out var scene) || scene.ValueKind != JsonValueKind.Object
+            || !scene.TryGetProperty("kind", out var kind) || kind.ValueKind != JsonValueKind.String
+            || !Labels(scene, "labels", 3, 14, out var names) || names.Any(s => !line.Contains(s, StringComparison.Ordinal))) return null;
+        var type = kind.GetString()!;
+        var hasValue = scene.TryGetProperty("value", out var node);
+        if (type is "handoff" or "sequence" or "decision")
+            return !hasValue ? new(type, names, null) : null;
+        if (!hasValue || node.ValueKind != JsonValueKind.String || node.GetString() is not { Length: > 0 and <= 5 } v) return null;
+        if (type == "clock")
+        {
+            if (!TimeOnly.TryParseExact(v, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) return null;
+        }
+        else if (type != "split" || v.StartsWith('0') || !int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var count)
+            || count is < 2 or > 400) return null;
+        return Regex.IsMatch(line, @"(?<![0-9.:])" + Regex.Escape(v) + @"(?![0-9]|[.:][0-9])", RegexOptions.CultureInvariant,
+            TimeSpan.FromMilliseconds(200)) ? new(type, names, v) : null;
+    }
+
+    internal static string? Problem(JsonElement course)
+    {
+        if (!Marked(course)) return "教程未包含本次要求的互动版本，请按分镜和练习要求重新核对。";
+        var questions = new HashSet<string>();
+        int i = 0;
+        foreach (var ch in course.GetProperty("chapters").EnumerateArray())
+        {
+            i++;
+            if (Scene(ch) == null) return $"第 {i} 章的分镜缺失或与讲稿不符，请用本章原句中的短语和数值。";
+            if (!ch.TryGetProperty("practice", out var p) || p.ValueKind == JsonValueKind.Null) continue;
+            if (p.ValueKind != JsonValueKind.Object || !InformationDeliveryTemplates.IsText(p, "question", 300)
+                || !InformationDeliveryTemplates.IsText(p, "answer", 800) || !Labels(p, "choices", 4, 48, out var choices)
+                || !p.TryGetProperty("correct", out var correct) || correct.ValueKind != JsonValueKind.Number
+                || !correct.TryGetInt32(out var index) || index < 0 || index >= choices.Length
+                || !p.GetProperty("answer").GetString()!.TrimStart().StartsWith(choices[index], StringComparison.Ordinal))
+                return $"第 {i} 章的选项或答案未对齐，请核对正确选项和依据。";
+            var speech = Compact(ch.GetProperty("narration").GetString()!);
+            var question = Compact(p.GetProperty("question").GetString()!);
+            var explanation = Compact(p.GetProperty("answer").GetString()!);
+            if (!questions.Add(question) || speech.Contains(question)
+                || Regex.IsMatch(speech, @"参考答案|正确答案|正确选项|本题(答案|选)|答案是")
+                || (explanation.Length > Compact(choices[index]).Length + 3 && speech.Contains(explanation)))
+                return $"第 {i} 章请单独出题，讲解操作时不重复题目或念出答案。";
+        }
+        return questions.Count >= Math.Min(i, 2) ? null : "请在不同章节补齐两道有原文依据的互动练习。";
+    }
+
+    internal static IReadOnlyList<InformationDeliveryChapter> Bind(JsonElement course, IReadOnlyList<InformationDeliveryChapter> chapters)
+    {
+        if (Problem(course) is { } reason) throw new InvalidOperationException(reason);
+        return course.GetProperty("chapters").EnumerateArray()
+            .Select((ch, i) => chapters[i] with { Scene = Scene(ch) }).ToArray();
+    }
+}

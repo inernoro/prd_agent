@@ -9,6 +9,43 @@ namespace PrdAgent.Api.Tests.Services;
 public sealed class InformationDeliveryMediaTests
 {
     [Fact]
+    public async Task InteractiveCourseDrawsChangingDiagramsWithinOneContinuousVoiceCue()
+    {
+        var dir = Directory.CreateTempSubdirectory("map-motion-test-");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        var ct = timeout.Token;
+        try
+        {
+            await Run(dir, ct, "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                "sine=frequency=220:sample_rate=24000:duration=1.4", "-b:a", "64k", "tone.mp3");
+            var audio = await File.ReadAllBytesAsync(Path.Combine(dir.FullName, "tone.mp3"), ct);
+            DeliveryScene[] scenes = [
+                new("split", ["数量达到", "分批交接"], "126"),
+                new("clock", ["当班", "登记"], "13:45"),
+                new("handoff", ["值班员", "管理员"], null),
+                new("sequence", ["登记", "取单", "交接"], null),
+                new("decision", ["书面确认", "等待确认"], null)
+            ];
+            var chapters = scenes.Select(scene => new InformationDeliveryChapter("现场交接",
+                string.Join("，", scene.Labels) + scene.Value, ["交接"]) { Scene = scene }).ToArray();
+            var segments = InformationDeliveryMediaRenderer.MatchNarration(chapters, chapters.Select(c => c.Narration).ToList())!;
+            var video = Assert.Single(await InformationDeliveryMediaRenderer.RenderAsync(chapters, segments,
+                Enumerable.Repeat(audio, chapters.Length).ToArray(), ["video"], ct));
+            await File.WriteAllBytesAsync(Path.Combine(dir.FullName, "clip.mp4"), video.Bytes, ct);
+            var raw = await Run(dir, ct, "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-i", "clip.mp4",
+                "-vf", "crop=896:362:32:222,scale=160:64", "-an", "-f", "framemd5", "-");
+            var hashes = raw.Split('\n').Where(s => s.StartsWith("0,")).Select(s => s.Split(',')[^1]).ToArray();
+            foreach (var chapter in video.Chapters)
+            {
+                Assert.Single(chapter.Cues);
+                var subset = hashes.Skip((int)Math.Ceiling(chapter.Start * 12)).Take(11);
+                Assert.True(subset.Distinct().Count() >= 5);
+            }
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task GaplessMp3UsesDecodedNarrationTimesInsteadOfEncoderPadding()
     {
         var dir = Directory.CreateTempSubdirectory("delivery-gapless-test-");

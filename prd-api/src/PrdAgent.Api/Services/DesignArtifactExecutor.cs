@@ -1458,6 +1458,9 @@ internal static class DesignArtifactPromptBuilder
                     + (InformationDeliveryOutline.From(run, run.DeliveryTurnRevision) is { } plan
                         ? $" Write exactly {plan.Count} chapters. Read input.chapterPlan in brief/task.json. Use chapterPlan titles verbatim if given. Match every chapters[].title to a visible h2 in order. Reserve h2 for chapters only. Reopen and compare both files before returning."
                         : "")
+                    + (run.DeliveryInteractiveLesson
+                        ? " Follow input.deliveryCourse.lessonVersion 2. Each chapter needs a scene. Teach the real action in narration. Keep all quiz questions and answers out of narration. Provide interactive choices and zero-based correct indexes in practice. Check with brief/check-delivery.cjs."
+                        : "")
                     + (SpokenPractice.For(run) != null
                         ? " For chapters listed in input.deliveryCourse.spokenPractice.titles, set narration in code to practice.question.trim() + input.deliveryCourse.spokenPractice.bridge + practice.answer.trim() before final delivery. Do not shorten the answer or read editing instructions aloud."
                         : "")

@@ -24,6 +24,7 @@ import { useApplyDocumentTheme } from '@/hooks/useApplyDocumentTheme';
 import { useAuthStore } from '@/stores/authStore';
 import { deliveryVoiceProgress, waitForDeliveryVoice } from './deliverySpeech';
 import { deliveryNarrationParts } from './deliveryNarration';
+import { DeliveryInteractiveLesson, interactiveCourse } from './DeliveryInteractiveLesson';
 import { deliveryQuestions, draftCitation, draftPageCitations } from './deliveryQuestions';
 import { writingKnowledgeHref, writingMediaTimeReached } from './writingView';
 
@@ -325,7 +326,7 @@ export default function InformationDeliveryPage() {
               event.currentTarget.value = '';
             }} />
             <fieldset disabled={starting || !speechAvailable} className="mb-4 flex flex-wrap gap-4 text-sm">
-                <legend className="mb-2 font-medium">生成网页与图文教程</legend>
+                <legend className="mb-2 font-medium">{template?.id === 'team-tutorial' ? '生成网页、动态图解和互动练习' : '生成网页与图文教程'}</legend>
                 {(['audio', 'video'] as const).map((format) => (
                   <label key={format} className="flex gap-2"><input type="checkbox" checked={mediaFormats.includes(format)}
                     onChange={(event) => {
@@ -349,7 +350,7 @@ export default function InformationDeliveryPage() {
                   : uploads.busy ? '等待资料上传并读取完成' : modelPicker.selectionUnavailable ? '请重新选择可用模型' : '请添加可用资料'} />
             </fieldset>
             {admissionStatus.message && <p role="status" className="mt-3 text-sm">{admissionStatus.message}</p>}
-            <p className="mt-2 text-xs text-token-secondary">开始后可查看进度和生成中的文件，随时补充要求。</p>
+            <p className="mt-2 text-xs text-token-secondary">{template?.id === 'team-tutorial' ? '上传资料后可生成网页、动态图解和角色判断练习。勾选视频教程即可生成配音视频。' : '上传资料后可生成网页和简报。'} 开始后可查看进度，随时补充要求。</p>
             {starting && <p role="status" className="mt-3 text-sm text-token-secondary">正在开始生成，先核对资料和 OpenDesign 工作区，接单后自动进入进度页。</p>}
             {showKnowledge && <ComposerSheet title="引用知识库" onClose={() => setShowKnowledge(false)}>
               <KnowledgeInlineBrowser recentEntries={recent} loadingRecent={loadingRecent} selectedEntries={knowledge}
@@ -1080,6 +1081,16 @@ function InformationDeliveryReader({ storeId, runId }: { storeId: string; runId:
   const sourcesHeading = useRef<HTMLHeadingElement>(null);
   const openChapter = useRef<OpenChapter>(null);
   const [reading, setReading] = useState<{ index: number }>();
+  const [practiceActive, setPracticeActive] = useState(false);
+  const [practiceRequest, setPracticeRequest] = useState(0);
+  const actorId = useAuthStore(state => state.user?.userId);
+  const mediaArea = useRef<HTMLDivElement>(null);
+  const lesson = useMemo(() => result && interactiveCourse(result.course), [result]);
+  const practiceChanged = useCallback((active: boolean) => {
+    if (active) mediaArea.current?.querySelectorAll('video,audio').forEach(node => (node as HTMLMediaElement).pause());
+    if (!active) setPracticeRequest(0);
+    setPracticeActive(active);
+  }, []);
   const readChapter = (index: number) => {
     setView('course');
     setReading({ index });
@@ -1103,14 +1114,22 @@ function InformationDeliveryReader({ storeId, runId }: { storeId: string; runId:
       {!result && !error && <p role="status" className="mt-4">正在读取成品</p>}
       {result && <div className="mt-4">
         <h1 className="text-2xl font-semibold">{result.title || '信息传递'}</h1>
-        {view !== 'sources' && <ReaderDecisions decisions={result.authorDecisions} onSources={() => setView('sources')} />}
-        {!!result.media?.length && <DeliveryMediaPreview storeId={storeId} runId={runId} media={result.media} course={result.course}
-          chapterControl={openChapter} onReadChapter={readChapter} />}
-        <SegmentPills<'course' | 'web' | 'sources'> className="my-4" ariaLabel="成品阅读方式" value={view} onChange={next => { setReading(undefined); setView(next); }}
-          options={[{ value: 'course', label: '按教程阅读' }, { value: 'web', label: '浏览网页' }, { value: 'sources', label: '查看原文' }]} />
+        {lesson && !practiceActive && <div className="my-4 flex flex-wrap items-center gap-3">
+          <Button variant="primary" disabled={!lesson.chapters.some(c => c.practice)} onClick={() => {
+            setView('course');
+            setPracticeRequest(n => n + 1);
+          }}>开始互动练习</Button>
+          <span className="text-sm text-token-secondary">按角色选择行动，核对条件后继续。</span>
+        </div>}
+        {!practiceActive && view !== 'sources' && <ReaderDecisions decisions={result.authorDecisions} onSources={() => setView('sources')} />}
+        <div ref={mediaArea} hidden={practiceActive}>{!!result.media?.length && <DeliveryMediaPreview storeId={storeId} runId={runId} media={result.media} course={result.course}
+          chapterControl={openChapter} onReadChapter={readChapter} autoOpen={!!lesson} />}</div>
+        {practiceActive && view !== 'course' && <Button onClick={() => setView('course')}>返回练习</Button>}
+        {!practiceActive && <SegmentPills<'course' | 'web' | 'sources'> className="my-4" ariaLabel="成品阅读方式" value={view} onChange={next => { setReading(undefined); setView(next); }}
+          options={[{ value: 'course', label: '按教程阅读' }, { value: 'web', label: '浏览网页' }, { value: 'sources', label: '查看原文' }]} />}
         <section className={cardClass}>
           {view === 'course' && <CoursePreview content={result.course} onOpenSources={() => setView('sources')}
-            reading={reading} media={result.media ?? undefined} onOpenChapter={(entry, index) => openChapter.current?.(entry, index)} />}
+            practiceRequest={practiceRequest} onPracticeChange={practiceChanged} practiceScope={JSON.stringify([actorId, storeId, runId, result.resultHash])} reading={reading} media={result.media ?? undefined} onOpenChapter={(entry, index) => openChapter.current?.(entry, index)} />}
           {view === 'web' && <DeliveryHtml content={result.html} />}
           {view === 'sources' && <>
             <h2 ref={sourcesHeading} tabIndex={-1} className="text-lg font-semibold">原文与作者裁定</h2>
@@ -1139,7 +1158,8 @@ function deliverySeekTime(entry: InformationDeliveryMedia, index: number) {
   return chapter.start + Math.min(halfFrame, Math.max(0, end - chapter.start) / 2);
 }
 
-function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, onReadChapter }: {
+function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, onReadChapter, autoOpen = false }: {
+  autoOpen?: boolean;
   chapterControl?: Ref<OpenChapter>; onReadChapter?: (index: number) => void;
   storeId: string; runId: string; media: InformationDeliveryMedia[]; course?: string;
 }) {
@@ -1181,9 +1201,9 @@ function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, o
       const entry = media.find(item => item.format === saved?.format);
       if (entry && Number.isInteger(saved.index) && entry.chapters[saved.index]) {
         void open(entry, saved.index);
-      }
+      } else if (autoOpen && media.length) void open(media.find(item => item.format === 'video') ?? media[0]);
     } catch { /* Reading does not require persistent browser storage. */ }
-  }, [media, positionKey, selected, open]);
+  }, [media, positionKey, selected, open, autoOpen]);
   const restoreTime = (element: HTMLMediaElement) => {
     if (startAt.current > 0) element.currentTime = startAt.current;
     startAt.current = 0;
@@ -1254,7 +1274,7 @@ function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, o
     {url && subtitle && <p className="rounded-lg bg-token-nested p-3 leading-relaxed" aria-label="本段字幕">{subtitle}</p>}
     {url && <nav aria-label="讲解章节" className="flex flex-wrap gap-2">
       {selected?.chapters.map((chapter, index) => <Button key={index} variant="secondary" size="sm"
-        aria-current={active === index ? 'step' : undefined}
+        className="h-auto max-w-full whitespace-normal py-2 text-left" aria-current={active === index ? 'step' : undefined}
         onClick={() => seek(selected, index)}>{chapter.title}</Button>)}
     </nav>}
     {url && transcript && onReadChapter && selected?.chapters[active]?.title === transcript.title &&
@@ -1292,7 +1312,7 @@ export function InformationDeliveryWorkFile({ path, content, draft, questionsInF
   const html = useMemo(() => path === 'index.html' && draft ? draftPageCitations(content) : content,
     [path, draft, content]);
   return path === 'index.html' ? <DeliveryHtml content={html} />
-    : <CoursePreview content={content} draft={draft} questionsInForm={questionsInForm} />;
+    : <CoursePreview content={content} draft={draft} questionsInForm={questionsInForm} authorPreview />;
 }
 
 function DeliverySources({ sources }: { sources: InformationDeliverySource[] }) {
@@ -1338,7 +1358,8 @@ function parseCourse(content: string, draft = false): DeliveryCourse | null {
   }
 }
 
-function CoursePreview({ content, onOpenSources, draft, questionsInForm, reading, media, onOpenChapter }: {
+function CoursePreview({ content, onOpenSources, draft, questionsInForm, reading, media, onOpenChapter, practiceScope, practiceRequest, onPracticeChange, authorPreview }: {
+  authorPreview?: boolean; practiceScope?: string; practiceRequest?: number; onPracticeChange?: (active: boolean) => void;
   reading?: { index: number }; media?: InformationDeliveryMedia[]; onOpenChapter?: OpenChapter;
   content: string; onOpenSources?: () => void; draft?: boolean; questionsInForm?: boolean;
 }) {
@@ -1348,6 +1369,17 @@ function CoursePreview({ content, onOpenSources, draft, questionsInForm, reading
     heading.current?.focus();
     heading.current?.scrollIntoView?.({ block: 'start' });
   }, [reading]);
+  const interactive = interactiveCourse(content);
+  if (interactive && !draft && !interactive.openQuestions.length) return (
+    <DeliveryInteractiveLesson key={practiceScope ?? content} course={interactive} scope={practiceScope ?? 'author-preview'}
+      preview={!!authorPreview} request={practiceRequest} reading={reading}
+      onPracticeChange={onPracticeChange} onOpenSources={onOpenSources}
+      onOpenChapter={onOpenChapter && media?.length ? index => {
+        const matching = media.filter(item => item.chapters[index]?.title === interactive.chapters[index]?.title);
+        const entry = matching.find(item => item.format === 'video') ?? matching[0];
+        if (entry) onOpenChapter(entry, index);
+      } : undefined} />
+  );
   const course = parseCourse(content, draft);
   if (!course) return <p role="status" className="text-sm text-token-secondary">课程文件还在写入，完整后即可阅读</p>;
   return <article className="space-y-5 break-words">

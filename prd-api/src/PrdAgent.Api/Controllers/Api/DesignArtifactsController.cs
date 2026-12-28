@@ -503,7 +503,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             DeliveryRequestFingerprint = deliveryFingerprint,
             DeliveryRequestScope = isDelivery ? DeploymentScope.CurrentDurable : null,
             DeliveryMediaFormats = deliveryFormats,
-            DeliverySpokenPractice = deliverySessions && deliveryTemplate?.Id == "team-tutorial" && deliveryFormats is { Count: > 0 },
+            DeliveryInteractiveLesson = deliverySessions && deliveryTemplate?.Id == "team-tutorial",
             DestinationTeamId = destinationTeamId,
             Runtime = runtime,
             LlmRequestPolicy = requestPolicy,
@@ -893,8 +893,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             if (isDelivery)
             {
                 restarted.DeliverySessionContainers = OpenDesignTransportResolver.Resolve(_configuration).Transport == OpenDesignTransport.CdsSession;
-                restarted.DeliverySpokenPractice = restarted.DeliverySessionContainers
-                    && restarted.DeliveryTemplateId == "team-tutorial" && restarted.DeliveryMediaFormats is { Count: > 0 };
+                restarted.DeliveryInteractiveLesson = restarted.DeliverySessionContainers && restarted.DeliveryTemplateId == "team-tutorial";
             }
         }
         catch (DesignArtifactModelUnavailableException ex)
@@ -1129,7 +1128,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             return Ok(ApiResponse<object>.Ok(new
             {
                 files = checkpointFiles.Select(file => new { file.Path, file.MediaType, draft = true }),
-                content = DeliveryCourseContract.ReadableText(checkpointFile),
+                content = DeliveryCourseContract.ReadableText(checkpointFile, run.DeliveryInteractiveLesson),
                 checkpointHash = run.DeliveryCheckpoint.PackageSha256,
             }));
         }
@@ -1142,7 +1141,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             {
                 files = draftFiles,
                 content = path == "index.html" ? run.LatestPreviewHtml :
-                    DeliveryCourseContract.ReadableText(path, drafts.SingleOrDefault(file => file.Path == path)?.Content),
+                    DeliveryCourseContract.ReadableText(path, drafts.SingleOrDefault(file => file.Path == path)?.Content, run.DeliveryInteractiveLesson),
             }));
         }
 
@@ -1152,7 +1151,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new
         {
             files = files.Select(file => new { file.Path, file.MediaType, draft = false }),
-            content = DeliveryCourseContract.ReadableText(selected),
+            content = DeliveryCourseContract.ReadableText(selected, run.DeliveryInteractiveLesson),
         }));
     }
 

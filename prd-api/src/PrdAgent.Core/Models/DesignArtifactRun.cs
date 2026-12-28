@@ -228,6 +228,10 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfDefault]
     public bool DeliverySpokenPractice { get; set; }
 
+    /// <summary>由 MAP 创建任务时决定。旧讲稿、断线恢复和已归档的文件不切换课程版本。</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfDefault]
+    public bool DeliveryInteractiveLesson { get; set; }
+
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
     public List<InformationDeliveryMediaFile>? DeliveryMediaFiles { get; set; }
 

@@ -1,0 +1,41 @@
+.delivery-lesson-scene .lesson-motion {
+  animation: delivery-lesson-reveal 2.4s ease both;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes delivery-lesson-reveal {
+  from {
+    opacity: 0.25;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .delivery-lesson-scene .lesson-motion {
+    animation: none;
+  }
+}
+
+.delivery-lesson-scene .lesson-split {
+  animation: delivery-lesson-reveal 2.4s ease both;
+}
+.delivery-lesson-scene .lesson-transfer {
+  animation: delivery-lesson-transfer 2.4s ease both;
+}
+@keyframes delivery-lesson-transfer {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(235px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .delivery-lesson-scene .lesson-split,
+  .delivery-lesson-scene .lesson-transfer {
+    animation: none;
+  }
+}

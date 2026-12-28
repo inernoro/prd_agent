@@ -1387,7 +1387,7 @@ public static class DesignArtifactWorkspaceContract
         var removedExample = false;
         if (run.DeliverySessionContainers && run.DeliveryTemplateId != null && run.DeliveryCheckpoint != null && currentFiles != null)
         {
-            var originals = currentFiles.Select(DeliveryCourseContract.ForRevision).ToArray();
+            var originals = currentFiles.Select(file => DeliveryCourseContract.ForRevision(file, run.DeliveryInteractiveLesson)).ToArray();
             currentFiles = originals.Select(file => InformationDeliveryTemplates.PreparePracticeForRevision(file, run, corrections)).ToArray();
             removedExample = !currentFiles.SequenceEqual(originals);
         }
@@ -1438,6 +1438,8 @@ public static class DesignArtifactWorkspaceContract
                     run.DesignContextProvenance.ParentBrandPackageFingerprint,
                 },
             }, JsonOptions);
+        if (run.DeliveryInteractiveLesson)
+            semantic = JsonSerializer.SerializeToUtf8Bytes(new { inputRevision = HashBytes(semantic), lessonVersion = DeliveryLesson.Version }, JsonOptions);
         if (spokenPractice != null)
             semantic = JsonSerializer.SerializeToUtf8Bytes(new { inputRevision = HashBytes(semantic), spokenPractice }, JsonOptions);
         if (run.PresentationInput != null)
@@ -1481,7 +1483,7 @@ public static class DesignArtifactWorkspaceContract
         var baseRevision = Convert.ToHexString(SHA256.HashData(semantic)).ToLowerInvariant();
         var files = new List<DesignWorkspaceFile>();
         var outline = InformationDeliveryOutline.From(run, run.DeliveryCorrectionRevision);
-        var workspaceInstruction = run.Instruction;
+        var workspaceInstruction = run.DeliveryInteractiveLesson ? InformationDeliveryTemplate.InteractiveInstructions(run.Instruction) : run.Instruction;
         // Quote each source paragraph at most once and bound the extra brief size.
         // The authoritative documents remain unchanged under knowledge/.
         var excerpts = new HashSet<string>(StringComparer.Ordinal);
@@ -1532,7 +1534,8 @@ public static class DesignArtifactWorkspaceContract
             if (removedExample)
                 workspaceInstruction += "\n工作副本中已移除没有原文依据的练习。请为缺题的章节重新出题并给出答案，按原文条件表述，勿从旧算例推导规则。";
             workspaceInstruction += "\n这轮生成结束前，把网页与课程实际写入 index.html 和 assets/delivery.json。"
-                + "制作和自查要求不能成为正文或依据。念一遍练习章的 narration，学员要能直接听到问题、答案和理由。若句子只解释你如何选择数字、设计练习或检查稿件，把它删掉。逐条核对作者裁定，只能引用真实补答，先前草稿中的错误归因也要纠正。"
+                + (run.DeliveryInteractiveLesson ? "练习由播放器独立呈现，不在讲稿内念题或公布答案。" : "念一遍练习章的 narration，学员要能直接听到问题、答案和理由。")
+                + "制作和自查要求不能成为正文或依据。若句子只解释你如何选择数字、设计练习或检查稿件，把它删掉。逐条核对作者裁定，只能引用真实补答，先前草稿中的错误归因也要纠正。"
                 + "从首份草稿起，openQuestions、依据、讲稿和网页只用资料原题与小节或作者裁定定位，绝不粘贴工作区路径或内部编号。"
                 + "若仍缺作者裁定，留下带来源的 openQuestions 和可读草稿并结束本轮，MAP 会交还执行位。"
                 + "尽早各写出一份可读文件，再完善本轮结果。网页中的数字、单位和适用对象应放在同一句，并用原文支持。"
@@ -1549,7 +1552,9 @@ public static class DesignArtifactWorkspaceContract
                     + "每处在网页中紧邻展示两侧完整原句和待确认问题。完整原句必须是连续可见文字，勿拆成数字卡、比较符号或表头。"
                     + "紧接着问「刚好等于上述界线时该怎么做？」用指代避免脱离原句再写数字。课程 openQuestions 中对应的处置问题先问“恰好〔数值和单位〕时，如何处理？”，再注明来源标题、小节与原句。用实际边界替换〔数值和单位〕。"
                     + "按 sourceTitle 对照 knowledge/ 中对应原文。网页标题、题目、标签及摘要都要使用上述指代式问题，不再重复孤立的边界值。";
-            workspaceInstruction += "\n课程根对象只写 chapters、openQuestions 和 appliedCorrections。每章只写 title、narration、steps、basis 和可选的 practice。练习只写 question 和 answer。把必要的原文依据放入对应章节的 basis，勿在额外字段另写摘要或裁定。"
+            workspaceInstruction += (run.DeliveryInteractiveLesson ? DeliveryLesson.Brief :
+                "\n课程根对象只写 chapters、openQuestions 和 appliedCorrections。每章只写 title、narration、steps、basis 和可选的 practice。练习只写 question 和 answer。")
+                + "把必要的原文依据放入对应章节的 basis，勿在额外字段另写摘要或裁定。"
                 + "\n先逐条核对补答在网页和课程里实际生效，再填写回执。appliedCorrections 是字符串数组，每项只有编号，不是对象。"
                 + "与 input.deliveryCourse.expectedCorrectionIds 逐项相同，包含此前已应用的编号，无补答时写 []。不要填写说明、摘要或状态。"
                 + "网页和教程都写好后、每次修改后都运行 " + DeliveryCourseContract.CheckCommand + "，修正提示指出的实际文件并重查，不得修改检查程序或资料。"
@@ -1641,6 +1646,7 @@ public static class DesignArtifactWorkspaceContract
             }
             if (actionChecks is { HasRules: true }) course["actionChecks"] = actionChecks;
             if (corrections.Length == 0 && InformationDeliverySources.SectionsFor(run) is { } evidence) course["sectionEvidence"] = evidence;
+            if (run.DeliveryInteractiveLesson) course["lessonVersion"] = DeliveryLesson.Version;
             if (spokenPractice != null) course["spokenPractice"] = spokenPractice;
             input["deliveryCourse"] = course;
         }

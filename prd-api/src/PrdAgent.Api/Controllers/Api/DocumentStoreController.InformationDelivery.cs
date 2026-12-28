@@ -204,7 +204,7 @@ public partial class DocumentStoreController
             media = run.DeliveryMediaFiles,
             html = package.IndexHtml,
             course = DeliveryCourseContract.ReadableText(
-                package.Files.Single(item => item.Path == InformationDeliveryTemplates.CoursePath)),
+                package.Files.Single(item => item.Path == InformationDeliveryTemplates.CoursePath), run.DeliveryInteractiveLesson),
             authorDecisions = (run.DeliveryCorrections ?? []).Where(item => item.Revision <= run.DeliveryAppliedRevision)
                 .OrderBy(item => item.Revision).Select(item => new { item.Id, item.Revision, item.Text }),
             sources = run.KnowledgeReferences.Select(source => new { kind = "knowledge", source.Title, source.Content, source.ContentHash })

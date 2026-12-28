@@ -160,12 +160,17 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
     if (/答案|解答|解题|解析|answer/i.test(extractVisibleHtmlText(match[1])))
       return '网页不能执行脚本。练习答案必须直接显示，或使用原生 details 和 summary 展开，不允许用按钮切换。';
   }
-  const {chapters, appliedCorrections} = JSON.parse(course);
+  const {chapters, appliedCorrections, lessonVersion} = JSON.parse(course);
   const texts = [publishedTitle(html), extractVisibleHtmlText(html).replace(/&(?:le|leq);/gi, '≤')];
   // A true/false exercise may deliberately quote a false instruction. Still check
   // every character of the prompt for private paths and internal receipt identifiers.
   const prompts: string[] = [];
   JSON.stringify(chapters, (key, value) => {
+    // Choices include deliberate mistakes. Scan them for paths and receipts like a question, not as instructions.
+    if (lessonVersion === 2 && key === 'choices' && Array.isArray(value) && value.every(v => typeof v === 'string')) {
+      prompts.push(...value);
+      return undefined;
+    }
     if (typeof value === 'string') (key === 'question' ? prompts : texts).push(value);
     return value;
   });
@@ -199,7 +204,7 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
           || onlyPracticePrompt(spoken, question, chapter.practice.answer)))
         return '第 ' + (index + 1) + ' 章的讲稿在答案前中断。请让 narration 先说出练习题，再完整讲出 practice.answer 中的具体做法、条件和例外。';
       if (/^(?:本章|这一章|本节)(?:说明|介绍|概述|通过|讲解|展示)[^。！？!?]{0,68}(?:步骤|规则|要求|流程|掌握程度|理解程度|操作方法|相关内容)(?:[,，](?:所有|均|都|无|需)[^。！？!?]{0,26})?[。！!]?$/.test(spoken))
-        return '第 ' + (index + 1) + ' 章只有章节简介。请逐章检查 narration，直接用完整讲稿说出具体操作、条件、例外，练习章口头说出题目和答案。';
+        return '第 ' + (index + 1) + ' 章只有章节简介。请逐章检查 narration，直接用完整讲稿说出具体操作、条件、例外。';
     }
   }
   // Only an explicit count in the author's own instruction is a constraint.

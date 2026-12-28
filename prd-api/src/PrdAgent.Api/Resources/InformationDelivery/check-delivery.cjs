@@ -35,6 +35,41 @@ if (contract.timeZoneContext === false) {
   }
 }
 if (!course.openQuestions.length) {
+  if (contract.lessonVersion === 2 && !pendingBoundaries?.length) {
+    assert.equal(course.lessonVersion, 2, '请在课程根对象写入 lessonVersion 数字 2，按互动教程要求修正分镜与练习');
+    const norm = s => s.normalize('NFKC').replace(/\s/g, '').toUpperCase();
+    const labels = (values, max, length) => Array.isArray(values) && values.length >= 2 && values.length <= max
+      && values.every(x => text(x, length) && x.trim() === x && !/[\x00-\x1f\x7f-\x9f]/.test(x))
+      && new Set(values.map(norm)).size === values.length;
+    const questions = new Set();
+    for (const [i, ch] of course.chapters.entries()) {
+      const where = '第 ' + (i + 1) + ' 章';
+      const scene = ch.scene;
+      assert(['handoff', 'sequence', 'decision', 'clock', 'split'].includes(scene?.kind)
+        && labels(scene.labels, 3, 14) && scene.labels.every(s => ch.narration.includes(s)),
+        where + '的 scene 需有效 kind 和 labels，逐字从本章 narration 选取 2 至 3 个不同短语，每个 1 至 14 字。');
+      const v = scene.value;
+      if (scene.kind === 'split' || scene.kind === 'clock') {
+        assert(typeof v === 'string' && (scene.kind === 'clock'
+          ? /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v) : /^[1-9]\d{0,2}$/.test(v) && +v >= 2 && +v <= 400)
+          && new RegExp('(?<![0-9.:])' + v + '(?![0-9]|[.:][0-9])').test(ch.narration),
+          where + '的 scene.value 必须是讲稿中实际出现的完整数值字符串，clock 用 HH:mm，split 用 2 至 400 的整数。');
+      } else assert(!('value' in scene), where + '的分镜无需 value，请删去该字段。');
+      const p = ch.practice;
+      if (p == null) continue;
+      assert(text(p.question, 300) && text(p.answer, 800) && labels(p.choices, 4, 48)
+        && Number.isInteger(p.correct) && p.correct >= 0 && p.correct < p.choices.length
+        && p.answer.trimStart().startsWith(p.choices[p.correct]),
+        where + '请核对 practice。给出题目和 2 至 4 个不同选项 choices（各不超过 48 字），correct 是从 0 开始的下标，answer 以对应正确选项的原文起头，再讲原因。没有题请省略 practice。');
+      const q = norm(p.question);
+      const spoken = norm(ch.narration), explanation = norm(p.answer);
+      assert(!questions.has(q) && !spoken.includes(q) && !/参考答案|正确答案|正确选项|本题(答案|选)|答案是/.test(spoken)
+        && !(explanation.length > norm(p.choices[p.correct]).length + 3 && spoken.includes(explanation)),
+        where + '请换一个未出过的题目，narration 只教做法，不念练习题或公布答案。');
+      questions.add(q);
+    }
+    assert(questions.size >= Math.min(course.chapters.length, 2), '请在不同章节给出至少两道有依据的选择题，只有一章时给一道。');
+  }
   const spec = contract.spokenPractice;
   if (spec && !pendingBoundaries?.length) for (const [i, chapter] of course.chapters.entries()) {
     if (!spec.titles.includes(chapter.title.normalize('NFKC').replace(/\s/g, ''))) continue;

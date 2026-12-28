@@ -28,10 +28,10 @@ internal static class DeliveryCourseContract
 {
     // 课程之外的模型摘要或决定未经作者确认。原始包仍按原哈希保存，
     // 作者、接收者和下一轮工作区只使用相同的课程字段。
-    internal static string? ReadableText(DesignWorkspaceFile? file) => file == null ? null :
-        ReadableText(file.Path, Encoding.UTF8.GetString(Convert.FromBase64String(file.ContentBase64)));
+    internal static string? ReadableText(DesignWorkspaceFile? file, bool interactive = false) => file == null ? null :
+        ReadableText(file.Path, Encoding.UTF8.GetString(Convert.FromBase64String(file.ContentBase64)), interactive);
 
-    internal static string? ReadableText(string? path, string? text)
+    internal static string? ReadableText(string? path, string? text, bool interactive = false)
     {
         if (path != InformationDeliveryTemplates.CoursePath || text == null) return text;
         try
@@ -41,7 +41,10 @@ internal static class DeliveryCourseContract
             using var stream = new MemoryStream();
             using var writer = new Utf8JsonWriter(stream);
             var changed = false;
-            WriteFields(doc.RootElement, ["chapters", "openQuestions", "appliedCorrections"]);
+            var lesson = interactive && DeliveryLesson.Marked(doc.RootElement);
+            WriteFields(doc.RootElement, lesson
+                ? ["lessonVersion", "chapters", "openQuestions", "appliedCorrections"]
+                : ["chapters", "openQuestions", "appliedCorrections"]);
             if (!changed) return text;
             writer.Flush();
             return Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
@@ -54,8 +57,12 @@ internal static class DeliveryCourseContract
                 {
                     if (!item.TryGetProperty(name, out var value)) continue;
                     // Optional exercises can be unfinished. Use the same text fields as the reader.
-                    if (name == "practice" && value.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null)) continue;
+                    if (name is "practice" or "scene" && value.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null)) continue;
                     if (name is "question" or "answer" && value.ValueKind != JsonValueKind.String) continue;
+                    if (name is "kind" or "value" && value.ValueKind != JsonValueKind.String) continue;
+                    if (name is "choices" or "labels" && (value.ValueKind != JsonValueKind.Array
+                        || value.EnumerateArray().Any(v => v.ValueKind != JsonValueKind.String))) continue;
+                    if (name == "correct" && (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out _))) continue;
                     count++;
                     writer.WritePropertyName(name);
                     if (name == "chapters" && value.ValueKind == JsonValueKind.Array)
@@ -64,13 +71,17 @@ internal static class DeliveryCourseContract
                         foreach (var chapter in value.EnumerateArray())
                         {
                             if (chapter.ValueKind == JsonValueKind.Object)
-                                WriteFields(chapter, ["title", "narration", "steps", "basis", "practice"]);
+                                WriteFields(chapter, lesson
+                                    ? ["title", "narration", "steps", "basis", "practice", "scene"]
+                                    : ["title", "narration", "steps", "basis", "practice"]);
                             else writer.WriteRawValue(chapter.GetRawText());
                         }
                         writer.WriteEndArray();
                     }
                     else if (name == "practice" && value.ValueKind == JsonValueKind.Object)
-                        WriteFields(value, ["question", "answer"]);
+                        WriteFields(value, lesson ? ["question", "answer", "choices", "correct"] : ["question", "answer"]);
+                    else if (name == "scene" && value.ValueKind == JsonValueKind.Object)
+                        WriteFields(value, ["kind", "labels", "value"]);
                     else writer.WriteRawValue(value.GetRawText());
                 }
                 writer.WriteEndObject();
@@ -84,11 +95,11 @@ internal static class DeliveryCourseContract
         }
     }
 
-    internal static DesignWorkspaceFile ForRevision(DesignWorkspaceFile file)
+    internal static DesignWorkspaceFile ForRevision(DesignWorkspaceFile file, bool interactive = false)
     {
         if (file.Path != "current/" + InformationDeliveryTemplates.CoursePath) return file;
         var original = Encoding.UTF8.GetString(Convert.FromBase64String(file.ContentBase64));
-        var text = ReadableText(InformationDeliveryTemplates.CoursePath, original)
+        var text = ReadableText(InformationDeliveryTemplates.CoursePath, original, interactive)
             ?? throw new DeliveryCourseRejection("delivery_course_json_invalid");
         return text == original ? file :
             DesignArtifactWorkspaceContract.ToFile(file.Path, file.MediaType, Encoding.UTF8.GetBytes(text));
