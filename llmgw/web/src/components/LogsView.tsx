@@ -162,6 +162,7 @@ function modelDetailsHref(item: LlmLogListItem, context: LogTaskContext) {
   if (item.logicalModelId) query.set('logicalModelId', item.logicalModelId);
   // 日志查询按上游型号过滤。精确的逻辑模型 ID 仍保留，避免同型号多条路由时串到其他配置。
   query.set('model', upstreamModelName(item));
+  query.set('modelSource', 'request');
   if (item.platformId) query.set('platformId', item.platformId);
   return withLogTaskContext('/models/view', query, context);
 }
