@@ -48,3 +48,15 @@ it('展示独立的数据库读数，旧主控没有样本时不把未知显示�
   expect(current).toContain('恢复等待 213 ms');
   expect(current).toContain('已计入累计耗时');
 });
+
+it('分开主控与项目内存，显示主体、分母和口径，证据不足时不猜百分比', () => {
+  const infrastructure = { sampledAt: Date.now(), hostMiB: 8192, rows:[
+    {label:'CDS 状态库',system:true,memMiB:2048,cpuPercent:20},
+    {label:'mysql',system:false,memMiB:1024,cpuPercent:2},
+  ]};
+  const html = render({data:{...data,infrastructure},local,hasProject:true});
+  for (const snippet of ['基础设施内存','CDS 状态库','本项目 · mysql','2.00 GiB','25.0%','12.5%','进程 RSS','容器']) expect(html).toContain(snippet);
+  expect(render({data:{...data,infrastructure:{...infrastructure,hostMiB:null}},local,hasProject:true})).not.toContain('25.0%');
+  expect(render({data:{...data,infrastructure},local,hasProject:false})).not.toContain('CDS 状态库');
+  expect(render({data,local,hasProject:true})).not.toContain('基础设施内存');
+});

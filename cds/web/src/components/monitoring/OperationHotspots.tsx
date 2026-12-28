@@ -22,6 +22,11 @@ interface Hotspots {
   requests: Windows & { active: {name: string; count: number}[] };
   thread: Windows & { streams: number; eventLoop: { samples: number; p99Ms: number } };
   builds: number | null;
+  infrastructure?: null | {
+    sampledAt: number;
+    hostMiB: number | null;
+    rows: { label: string; system: boolean; memMiB: number; cpuPercent: number }[];
+  };
   services: null | {
     sampledAt: number;
     intervalMs: number;
@@ -129,6 +134,24 @@ function DatabaseUsage({ data, period }: { data: DatabaseReads; period: 'current
   </Block>;
 }
 
+function InfrastructureMemory({ frame }: { frame: NonNullable<Hotspots['infrastructure']> }) {
+  const { hostMiB, rows } = frame;
+  const format = (n: number) => n >= 1024 ? (n / 1024).toFixed(2) + ' GiB' : n.toFixed(1) + ' MiB';
+  const [expanded, setExpanded] = useState(false);
+  return <Block icon={Database} title="基础设施内存"
+    tools={rows.length > 5 && <button type="button" className="ops-link" aria-expanded={expanded}
+      onClick={()=>setExpanded(!expanded)}>{expanded ? '收起' : '查看全部 ' + rows.length + ' 项'}</button>}>
+    <p className={hint}>{time(frame.sampledAt)} 采样{hostMiB ? ' · 主机 ' + format(hostMiB) : ''} · 只显示已确认运行且有读数的容器</p>
+    <ol className={list}>{rows.slice(0, expanded ? undefined : 5).map(r => {
+      const share = hostMiB && hostMiB > 0 ? (100 * r.memMiB / hostMiB).toFixed(1) + '% 主机内存 · ' : '';
+      return <Row key={String(r.system) + r.label} label={r.system ? r.label : '本项目 · ' + r.label}
+        value={format(r.memMiB)} ratio={r.memMiB / (rows[0].memMiB || 1)}
+        detail={share + 'CPU ' + r.cpuPercent.toFixed(1) + '%'}/>;
+    })}</ol>
+    <p className={hint}>Docker 容器工作集与进程 RSS 口径不同。缓存也占内存，删数据未必释放等量内存。</p>
+  </Block>;
+}
+
 function ServiceUsage({ data }: {data: Hotspots}) {
   const [sort, setSort] = useState<typeof serviceMetrics[number]>('CPU');
   const frame = data.services;
@@ -172,6 +195,7 @@ export function HotspotReport({ data, local, hasProject }: {
     <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
       {data && <Operations frame={data.requests[key]} requests />}
       {data && hasProject && <ServiceUsage data={data} />}
+      {hasProject && data?.infrastructure && <InfrastructureMemory frame={data.infrastructure} />}
       {data && <Operations frame={data.thread[key]} />}
       {data?.database && <DatabaseUsage key={key} data={data.database} period={key} />}
       <Block icon={Globe} title="本标签页">
