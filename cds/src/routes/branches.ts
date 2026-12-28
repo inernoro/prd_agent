@@ -2677,6 +2677,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (!context.waitForIdleWindow) closeAdmission();
     const drainSince = Date.now();
     let lastProgressAt = -Infinity;
+    const blockerLabel = (run: DrainableRun) => {
+      const branch = run.branchId ? stateService.getBranch(run.branchId) : undefined;
+      const project = branch && stateService.getProject(branch.projectId || 'default');
+      return branch ? [project?.name, branch.branch].filter(Boolean).join(' / ') : run.id;
+    };
+    const handoff = context.waitForIdleWindow && deploymentRunService
+      ? branchOperationCoordinator?.holdForMemoryDrain(drainSince + timeoutMs, deploymentPhaseBudget) : undefined;
     const outcome = await drainInFlightDeploys({
       listRuns: () => [
         ...collectDrainableRuns({
@@ -2694,6 +2701,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
       timeoutMs,
       onIdle: closeAdmission,
       onWait: (pending, waitedMs) => {
+        const starts = deploymentPhaseBudget.startQueueSnapshot();
+        handoff?.observe(starts);
+        const progress = summarizeDrain(pending, starts, DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS);
+        const held = handoff?.count();
+        if (held) progress.heldWebhooks = held;
         const state = {
           source: context.source,
           phase: 'draining-deploys' as const,
@@ -2701,12 +2713,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
           waitedMs,
           timeoutMs,
           pendingRuns: pending.map((r) => r.id),
-          progress: summarizeDrain(pending, deploymentPhaseBudget.startQueueSnapshot(), DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS),
-          blockers: [...new Set(pending.map(run => {
-            const branch = run.branchId ? stateService.getBranch(run.branchId) : undefined;
-            const project = branch && stateService.getProject(branch.projectId || 'default');
-            return branch ? [project?.name, branch.branch].filter(Boolean).join(' / ') : run.id;
-          }))].slice(0, 3),
+          progress,
+          blockers: [...new Set(pending.map(blockerLabel))].slice(0, 3),
         };
         setRestartWait(state);
         if (waitedMs - lastProgressAt >= 10_000) {
@@ -2716,7 +2724,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           if (first) return context.onFirstWait?.();
         }
       },
-    });
+    }).finally(() => handoff?.dispose());
     serverEventLogStore?.record({
       category: 'system', severity: outcome.drained ? 'info' : 'warn', source: 'self-update',
       action: outcome.drained ? 'self-update.deploy-drain.completed' : 'self-update.deploy-drain.cancelled',
