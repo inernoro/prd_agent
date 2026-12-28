@@ -209,7 +209,9 @@ describe('接线守卫', () => {
   const indexSource = fs.readFileSync(path.join(REPO, 'cds/src/index.ts'), 'utf8');
 
   it('onAlert 里必须真的把告警投出去 —— 少这一行铃永远不会响', () => {
-    const at = indexSource.indexOf('onAlert: async (type, data) => {');
+    expect(indexSource).toContain('onAlert: dispatchMonitorAlarm');
+    expect(indexSource).toContain('new StateCapacity(read, activeServerEventLogStore, dispatchMonitorAlarm)');
+    const at = indexSource.indexOf('async function dispatchMonitorAlarm(');
     expect(at, '找不到 uptime 的 onAlert 接线，守卫的取值范围需要跟着改').toBeGreaterThanOrEqual(0);
     const block = indexSource.slice(at, indexSource.indexOf('configurePhoneDispatch(', at));
     expect(block).toContain('cdsEventsBus.publish');
