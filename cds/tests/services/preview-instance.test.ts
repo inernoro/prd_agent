@@ -128,7 +128,7 @@ describe('scrubParentSecretsFromEnv', () => {
    * 所以扫描范围就是残留真出现过的那几处，而不是只扫 preview-instance.ts 一个文件
    * —— 只扫它自己的守卫恰好防不住它自己记录的那三次复发（第十四轮指出）。
    * 覆盖现行指引：cds/src 全部源码、两份 compose、隔离规则、债务登记指南和
-   * changelog 碎片。每个扫描清单项都对应仓库内可读的文件。
+   * CHANGELOG.md。旧碎片已归入总表，新增碎片由提交钩子和 CI 拦截。
    * 红绿闭环：把那段注释改回「必须为它单独生成一把」（或写进上述任一文件），本用例立刻红。
    */
   it('仓库里不许再有「给子实例生成 AI 静态钥匙」的指示', () => {
@@ -139,6 +139,7 @@ describe('scrubParentSecretsFromEnv', () => {
       'cds-compose.yml',
       '.claude/rules/cross-project-isolation.md',
       'doc/guide.doc.pri.debt.md',
+      'CHANGELOG.md',
     ];
     for (const rel of anchors) {
       expect(fs.existsSync(path.join(repoRoot, rel)), `扫描清单里的 ${rel} 不在了，改名后要同步这里`)
@@ -152,14 +153,9 @@ describe('scrubParentSecretsFromEnv', () => {
       }
       return acc;
     };
-    const changelogDir = path.join(repoRoot, 'changelogs');
     const targets = [
       ...anchors.map((rel) => path.join(repoRoot, rel)),
       ...walk(path.join(repoRoot, 'cds/src'), []),
-      ...fs
-        .readdirSync(changelogDir)
-        .filter((name) => name.endsWith('.md'))
-        .map((name) => path.join(changelogDir, name)),
     ];
 
     // 反向说明必须在（否则下一个人不知道为什么不能做）
