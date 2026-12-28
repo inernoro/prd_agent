@@ -90,6 +90,12 @@ describe('启动队列只投影受授权的观测', () => {
     const terminal = projectStartQueue({ ...queue, recent: { ...untrusted, outcome: 'running' } }, now);
     expect(terminal.recent).not.toHaveProperty('deadlineAt');
     expect(terminal.recent).not.toHaveProperty('firstErrorAt');
+    const image = { ...untrusted, outcome: 'failed' as const, reason: 'artifact' as const };
+    const failure = projectStartQueue({ ...queue, recent: image }, now);
+    expect(failure.recent?.reason).toBe('artifact');
+    expect(failure.recent).not.toHaveProperty('deadlineAt');
+    expect(projectStartQueue({ ...queue, recent: { ...image, outcome: 'running' } }, now).recent)
+      .not.toHaveProperty('reason');
   });
 
   it('空队列可以处于复核中，不能把该次读数写成部署成功', () => {

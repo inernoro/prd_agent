@@ -5,6 +5,8 @@ import { span, stamp } from './startup';
 
 const time = (ms: number) => stamp(ms) + '.' + String(ms % 1000).padStart(3, '0');
 const status = { memory: '启动内存超时', running: '原单完成', failed: '部署失败', cancelled: '部署取消' };
+const label = (item: StartResult) => item.reason === 'artifact' ? '本地产物未确认' : status[item.outcome];
+const artifactAdvice = '内存等待已结束。核查执行器上的镜像提交、平台和访问权限，不触发内存重试。';
 const tone = (item: StartResult) => item.outcome === 'memory' || item.outcome === 'failed' ? 'bad' : 'signal';
 
 export function ClosedDeployment({ item }: { item: StartResult }) {
@@ -17,9 +19,9 @@ export function ClosedDeployment({ item }: { item: StartResult }) {
   return <section className="st-hero" data-tone={tone(item)}>
     <div className="st-meta"><span>最近核对的部署</span><code>MAP · {stamp(item.ended)}</code></div>
     <div className="st-decision">
-      <h2>{status[item.outcome]}</h2>
+      <h2>{label(item)}</h2>
       <div className="st-number"><b>{span(item.ended - item.since)}</b><span>从入队到结束</span></div>
-      <p>{next[item.outcome]}</p>
+      <p>{item.reason === 'artifact' ? artifactAdvice : next[item.outcome]}</p>
     </div>
   </section>;
 }
@@ -46,7 +48,7 @@ export function RecentResult({ data }: { data: StartResult }) {
   return <>
     <button ref={button} className="st-summary st-result" data-tone={tone(data)} onClick={() => select(data)}
       aria-label="核对最近一笔原单" aria-expanded={!!look}>
-      <div><span>最近核对的原单 · {stamp(data.ended)}</span><b>{status[data.outcome]}</b></div>
+      <div><span>最近核对的原单 · {stamp(data.ended)}</span><b>{label(data)}</b></div>
       <div><span>确认受阻至原单结束</span><b>{span(data.ended - data.confirmedAt)}</b></div>
       <ArrowRight/>
     </button>
@@ -64,17 +66,17 @@ export function ResultDetails({ item, close }: { item: StartResult; close(): voi
     { label: firstErrorAt ? '首次超时前末次采样' : '最后一次采到受阻', at: last, value: '仍在等待' },
     { label: '最早排队上限', at: deadlineAt, value: '按在队请求计算' },
     { label: '首次超时错误', at: firstErrorAt, value: '服务回执' },
-    { label: '原单结束', at: ended, value: status[outcome] },
+    { label: '原单结束', at: ended, value: label(item) },
   ];
   return <div className="st-drawer st-outcome" aria-label="原单结果核对">
     <div className="st-label"><strong><Fingerprint/>原单结果核对</strong><button autoFocus onClick={close}>返回<X/></button></div>
     <div className="st-hero" data-tone={tone(item)}>
-      <div className="st-meta"><span><i/>{status[outcome]}</span><code>MAP · 已结束的部署</code></div>
+      <div className="st-meta"><span><i/>{label(item)}</span><code>MAP · 已结束的部署</code></div>
       <div className="st-decision">
         <h2>{outcome === 'memory' ? '确认内存不足，早于部署失败' : '确认受阻到原单结束'}</h2>
         <div className="st-number"><b>{span(ended - confirmedAt)}</b></div>
         <p>{diff !== undefined ? '首次超时错误比排队上限' + (diff >= 0 ? '晚 ' : '早 ') + Math.abs(diff) + ' 毫秒。'
-          : '按分支、操作和代次核对。'}本次核对只读取部署记录。</p>
+          : item.reason === 'artifact' ? artifactAdvice : '按分支、操作和代次核对。'}本次核对只读取部署记录。</p>
       </div>
     </div>
     <div className="st-evidence-list" data-measured>

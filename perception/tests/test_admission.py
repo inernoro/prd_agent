@@ -255,6 +255,24 @@ class PreviewQueue(LedgerFixture):
         self.assertNotIn("private", json.dumps(terminal))
         self.assertNotIn("recent", self.run_at(700000, reading(700000))["admission"])
 
+    def test_failed_local_image_after_a_wait_never_becomes_a_memory_timeout(self):
+        for ms in (0, 10000):
+            self.run_at(ms, reading(ms, wait()))
+        message = "llmgw-web-prd-agent: 本地产物的实际提交、平台或访问无法确认，请检查执行器或重新生成该版本"
+        row = dict(projectId=sources.MAP, branchId="private-scope", operationId="private-operation",
+                   operationGeneration=1, id="dr_"+"a"*24, status="failed", phase="ready", finishedAt=NOW+19000)
+        for i, (code, summary, cause) in enumerate((("deploy.unknown", message, "artifact"),
+                                                   ("cds.artifact.unconfirmed", "", "artifact"),
+                                                   ("deploy.unknown", message+"\nother", None))):
+            now = 20000+i*10000
+            r = dict(row, failure=dict(code=code, phase="ready", summary=summary))
+            data = sources.build_outcomes({"runs": [r]}, NOW+now)
+            view = self.run_at(now, reading(now), record("buildOutcomes", data, NOW+now))["admission"]["recent"]
+            self.assertEqual(view["outcome"], "failed")
+            self.assertEqual(view.get("reason"), cause)
+            self.assertNotIn("waitingSince", view)
+            self.assertNotIn("llmgw", json.dumps(view))
+
     def test_optional_timeout_detail_is_bounded_redacted_and_same_generation(self):
         row = dict(projectId=sources.MAP, id="dr_"+"a"*24, status="failed", phase="start-admission",
                    operationId="op", operationGeneration=3, branchId="private-branch",

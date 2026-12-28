@@ -36,6 +36,8 @@ it('实时监测优先显示在途阻塞，过期时不可用旧回执确认恢�
         window.checkQueue = () => setChecks(count => count + 1);
         const current = checks ? { ...view, admission: { ...view.admission, state: 'clear',
           starts: 0, operations: 0, rechecking: checks === 1, roles: [], history: [[at, 2300, 0]], available: 2300,
+          recent: checks === 3 ? { ...view.admission.recent, outcome: 'failed', reason: 'artifact',
+            deadlineAt: undefined, firstErrorAt: undefined, waitingSince: undefined } : view.admission.recent,
           since: undefined, others: undefined } } : view;
         return <StartupBoard key={mode} replay={mode!=='deployment'} measured={mode==='queue'} view={current} onMode={choose} reduced={true} />;
       }
@@ -76,6 +78,9 @@ it('实时监测优先显示在途阻塞，过期时不可用旧回执确认恢�
     await picker.selectOption('0');
     expect(await text()).toContain('12.00 秒');
     expect(await text()).toContain('512 MB 由失败单预留');
+    await page.setViewportSize({ width: 360, height: 800 });
+    expect(await page.locator('.st-live-events time:visible').count()).toBe(5);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await button('核对最近一笔原单');
     const receipt = page.locator('.st-outcome');
     expect(await receipt.innerText()).toContain('327 毫秒');
@@ -91,9 +96,16 @@ it('实时监测优先显示在途阻塞，过期时不可用旧回执确认恢�
     await page.evaluate(() => (window as unknown as { checkQueue(): void }).checkQueue());
     await page.getByText('原单已超时。', { exact: false }).waitFor();
     expect(await text()).not.toContain('运行清单复核通过');
+    await page.evaluate(() => (window as unknown as { checkQueue(): void }).checkQueue());
+    await page.getByText('不触发内存重试', { exact: false }).waitFor();
+    await button('核对最近一笔原单');
+    expect(await receipt.innerText()).toContain('本地产物未确认');
+    expect(await receipt.innerText()).not.toContain('首次超时错误');
+    await page.keyboard.press('Escape');
+    await receipt.waitFor({ state: 'detached' });
     await page.clock.fastForward(46000);
     await page.getByText('暂时无法核对部署状态').waitFor();
-    expect(await text()).not.toContain('446 MB');
+    expect(await text()).not.toContain('958 MB');
     await page.locator('.mh-source select').selectOption('memory');
     await page.locator('.st-seek').waitFor();
     expect(await text()).not.toContain('MAP 测试分支已恢复');

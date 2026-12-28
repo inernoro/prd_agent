@@ -176,6 +176,8 @@ it('多次交接按可用宽度排列，合计与未匹配数保持单行可读'
     await labels.first().waitFor();
     for (const width of [320, 1440]) {
       await page.setViewportSize({ width, height: 800 });
+      // Chromium can report the new viewport while the container query still has the old grid.
+      await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
       const values = await labels.evaluateAll(labels => labels.map(el => {
         const range = document.createRange();
         range.selectNodeContents(el);

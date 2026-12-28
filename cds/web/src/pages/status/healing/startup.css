@@ -80,7 +80,7 @@
 .st-chart, .st-public { flex: 0 0 18.7%; justify-content: space-between; gap: .3em; }
 .st-chart .st-label span { color: var(--st-tone); }
 .st-picker { position: relative; display: inline-flex; align-items: center; gap: .42em; font-variant-numeric: tabular-nums; color: var(--mh-blue); white-space: nowrap; }
-.st-picker select { position: absolute; inset: -.3em 0; width: 100%; opacity: 0; cursor: pointer; }
+.st-picker select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 .st-picker:focus-within { outline: 2px solid var(--mh-blue); outline-offset: 3px; border-radius: .2em; }
 .st-track { display: flex; flex: 1; flex-direction: column; justify-content: space-evenly; gap: .35em; }
 .st-track-numbers, .st-track-notes, .st-scale { color: var(--mh-sub); font-size: var(--st-small); }
@@ -240,6 +240,8 @@
   .st-log > div { grid-template-columns: 19% 1fr auto; gap: .64em; font-size: .82em; }
   .st-log span:first-of-type { display: none; }
   .st-steps li { grid-template-columns: 1.56em 1fr auto; }
+  .st-live-events li { grid-template-columns: 1.56em auto 1fr auto; gap: .4em; font-size: .9em; }
+  .st-live-events time { display: block; white-space: nowrap; }
   .st .st-decision h2 { font-size: 1.35em; }
   .st-number b { font-size: 2.7em; }
   .st-number span { font-size: .97em; }

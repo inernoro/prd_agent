@@ -89,7 +89,7 @@ function BlockedAction({ queue }: { queue: StartQueue }) {
           {queue.cooling && queue.unknown ? '另有 ' + queue.unknown + ' 项待核对。' : ''}</p>
       </div>
     </section>
-    <div className="st-steps">
+    <div className="st-steps st-live-events">
       <div className="st-label"><strong>这次部署的时间线</strong><span>北京时间</span></div>
       <ol>{stages.map(row => {
         const { label, at, text } = row;

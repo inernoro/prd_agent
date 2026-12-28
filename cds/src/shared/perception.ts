@@ -115,6 +115,7 @@ export type StartAction = { stage: 'unknown' } | {
 export type StartResult = {
   since: number; first: number; confirmedAt: number; last: number; ended: number;
   outcome: 'memory' | 'running' | 'failed' | 'cancelled';
+  reason?: 'artifact';
   waitingSince?: number; deadlineAt?: number; firstErrorAt?: number;
 };
 export type PreviewCooling = {

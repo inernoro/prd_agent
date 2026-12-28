@@ -24,6 +24,7 @@ function projectResult(result: StartResult, now: number): StartResult | undefine
       !positive(confirmedAt, last, 1) || !positive(first, confirmedAt - 5000, 1) ||
       !positive(since, first, 1) || !['memory', 'running', 'failed', 'cancelled'].includes(outcome)) return;
   const view: StartResult = { since, first, confirmedAt, last, ended, outcome };
+  if (outcome === 'failed' && result.reason === 'artifact') view.reason = 'artifact';
   if (outcome === 'memory' && positive(waitingSince, last, Math.max(since, last - DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS - 5000))) {
     view.waitingSince = waitingSince;
     view.deadlineAt = waitingSince + DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS;

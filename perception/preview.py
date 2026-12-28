@@ -247,6 +247,8 @@ def recent_result(db, reading, now):
             outcome = "memory" if result.get("cause") == "memory" else result["state"]
             entry = dict(since=group["since"], first=group["first"], confirmedAt=group["confirmedAt"],
                          last=sample["at"], ended=result["end"], outcome=outcome)
+            if outcome == "failed" and result.get("cause") == "artifact":
+                entry["reason"] = "artifact"
             if outcome == "memory" and "waitingSince" in group:
                 entry["waitingSince"] = group["waitingSince"]
                 at = result.get("firstErrorAt")
