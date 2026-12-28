@@ -121,10 +121,10 @@ export function LearningCenterPage() {
               </p>
             </div>
             <div>
-              <strong>第三步：在「调用方」下拉一键绑池，并在「服务网关设置」开启手机 Bark 通知</strong>
+              <strong>第三步：在「调用方」下拉一键绑池，并在「提醒与控制台」开启手机 Bark 通知</strong>
               <p style={{ ...BODY_TEXT, margin: '4px 0 0' }}>
                 进入 <Link to="/app-callers" style={{ color: 'var(--accent)' }}>调用方（/app-callers）</Link>，在列表行内直接下拉选择要对接的模型池，服务端即时生效，业务代码一行不用改。
-                最后前往 <Link to="/gateway-settings#bark-alerts" style={{ color: 'var(--accent)' }}>服务网关设置 · Bark 手机告警中心</Link> 填入手机 Bark Key：口袋切换发时效通知，池内全部不可用发忽略静音的强响铃告警。
+                最后前往 <Link to="/settings" style={{ color: 'var(--accent)' }}>提醒与控制台 · 手机提醒（Bark）</Link> 填入手机 Bark Key：口袋切换发时效通知，池内全部不可用发忽略静音的强响铃告警。
               </p>
             </div>
           </div>
