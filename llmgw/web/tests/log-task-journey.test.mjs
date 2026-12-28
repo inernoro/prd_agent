@@ -64,8 +64,16 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.equal(globalThis.__journey.calls.length, callsBeforeBack, 'Back keeps the same query window and does not load page 1');
     const lastRow = document.querySelectorAll('.lg-log-table-row')[3];
     assert.equal(lastRow.querySelector('.lg-log-model-name').textContent, 'sample-model');
-    const modelLink = new URL(lastRow.querySelector('a[href^="/models/view"]').getAttribute('href'), 'http://local');
+    const modelAnchor = lastRow.querySelector('a[href^="/models/view"]');
+    assert.equal(modelAnchor.querySelector('.lg-log-entity').title, 'sample-model');
+    await act(async () => modelAnchor.focus());
+    const hover = document.querySelector('.lg-log-entity-hover-card');
+    assert.equal(hover.querySelector('strong').textContent, 'sample-model');
+    assert.doesNotMatch(hover.textContent, /business-route/);
+    await act(async () => modelAnchor.blur());
+    const modelLink = new URL(modelAnchor.getAttribute('href'), 'http://local');
     assert.equal(modelLink.searchParams.get('model'), 'sample-model');
+    assert.equal(modelLink.searchParams.get('modelSource'), 'request');
     assert.equal(modelLink.searchParams.get('logicalModelId'), 'route-id');
     let entityReturn;
     for (const path of ['/models/view', '/platforms/view', '/app-callers/view']) {
@@ -78,7 +86,11 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.match(document.querySelector('#route').textContent, /status=failed/);
     assert.equal(document.querySelectorAll('.lg-log-table-row').length, 4);
     assert.match(document.body.textContent, /账户额度不足/);
-    assert.ok(document.querySelector('[title="sample-model"]'), '详情抽屉顶部显示上游型号');
+    const drawer = document.querySelector('[aria-label="请求详情"]');
+    assert.ok(drawer.querySelector('[title="sample-model"]'), '详情抽屉顶部显示上游型号');
+    assert.doesNotMatch(drawer.textContent, /business-route/);
+    await click([...drawer.querySelectorAll('[role="tab"]')].find(node => node.textContent === '路由'));
+    assert.match(drawer.textContent, /路由标识.*business-route/);
     const calls = globalThis.__journey.calls.length;
     await click([...document.querySelectorAll('a')].find(node => /核对上游尝试与失败依据|查看完整关联调用链/.test(node.textContent)));
     assert.match(document.querySelector('#route').textContent, /^\/logs\/trace/);

@@ -201,8 +201,8 @@ function RouterTracePanel({ detail }: { detail: LlmLogDetail }) {
         <TraceMini label="入口" value={trace?.ingressProtocol || detail.ingressProtocol} />
         <TraceMini label="运行 ID" value={trace?.runId || detail.runId} mono />
         <TraceMini label="路由策略" value={trace?.modelPolicy || detail.modelPolicy || trace?.mode || detail.modelResolutionType} />
-        <TraceMini label="期望模型" value={trace?.requestedModel || detail.expectedModel} mono />
-        <TraceMini label="逻辑模型" value={trace?.logicalModelPublicId || detail.logicalModelPublicId || trace?.logicalModelId || detail.logicalModelId} mono />
+        <TraceMini label="请求指定值" value={trace?.requestedModel || detail.expectedModel} mono />
+        <TraceMini label="路由标识" value={trace?.logicalModelPublicId || detail.logicalModelPublicId || trace?.logicalModelId || detail.logicalModelId} mono />
         <TraceMini label="Offering" value={trace?.offeringId || detail.offeringId} mono />
         <TraceMini label="实际模型" value={upstreamModelName(detail)} mono />
         <TraceMini label="请求模型池" value={trace?.modelPoolId || detail.modelPoolId} mono />
@@ -444,7 +444,6 @@ export function GenerationDetailsDrawer({
 
   const streaming = detail?.isStreaming == null ? DASH : detail.isStreaming ? '是' : '否';
   const upstreamModel = detail && upstreamModelName(detail);
-  const routeId = detail?.logicalModelPublicId || detail?.routerTrace?.logicalModelPublicId;
   const promptBody = detail ? [detail.questionText, detail.systemPromptText].filter(Boolean).join('\n\n---\n\n') || null : null;
   const responseBody = detail
     ? [detail.answerText, detail.thinkingText ? `Thinking\n${detail.thinkingText}` : null, detail.responseToolCalls ? `Tool calls\n${prettyJson(detail.responseToolCalls)}` : null]
@@ -456,7 +455,7 @@ export function GenerationDetailsDrawer({
         `id: ${detail.id}`,
         `requestId: ${detail.requestId}`,
         `status: ${detail.status}`,
-        `model: ${detail.model}`,
+        `model: ${upstreamModel || DASH}`,
         `provider: ${detail.provider}`,
         '',
         prettyJson(detail.requestBodyRedacted) || '',
@@ -703,8 +702,6 @@ export function GenerationDetailsDrawer({
                   {(!detail.firstByteAt || generationSpeed(detail) === DASH || detail.durationMs == null) ? <p className="lg-generation-missing">未记录：{[!detail.firstByteAt ? '首字节' : null, generationSpeed(detail) === DASH ? '生成速度' : null, detail.durationMs == null ? '上游耗时' : null].filter(Boolean).join('、')}</p> : null}
                   <section className="lg-generation-identity">
                     <div style={{ fontSize: 'var(--fs-secondary)', fontWeight: 600, marginBottom: 4, color: 'var(--text-primary)' }}>请求信息</div>
-                    {routeId && routeId !== upstreamModel ? <Row k="路由标识" v={routeId} mono copy /> : null}
-                    {detail.expectedModel && detail.expectedModel !== upstreamModel && detail.expectedModel !== routeId ? <Row k="期望模型" v={detail.expectedModel} mono /> : null}
                     {!detail.appCallerCode ? <Row k="应用" v={generationAppName(detail)} /> : null}
                     {detail.requestPurpose ? <Row k="请求用途" v={requestPurposeLabel(detail.requestPurpose) ?? detail.requestPurpose} /> : null}
                     <Row k="操作类型" v={operationLabel(detail.operation)} />

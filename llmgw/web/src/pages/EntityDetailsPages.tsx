@@ -281,7 +281,9 @@ export function ModelDetailsPage() {
       title={title || '未命名模型'}
       identifier={identifier || '未标注模型'}
       subtitle={fromRequest ? '本次请求的上游型号' : logical ? '公开模型' : registeredModel ? '上游模型' : '请求中的模型标识 · 当前配置未解析'}
-      description={!registeredModel ? '当前可见配置未解析到这个请求标识；仅展示已读取的请求记录，不补造启用状态或配置关系。' : logical?.description || primaryModel?.remark || `该模型由 LLM Gateway 统一解析并路由。页面展示当前租户可见的真实配置、Provider、能力、价格和最近请求，不发起新的上游调用。`}
+      description={!registeredModel ? '当前配置中未找到该型号，仅展示已记录的请求。'
+        : fromRequest ? '型号取自这次请求。下方显示当前配置的线路和价格，实际费用以请求记录为准。'
+        : logical?.description || primaryModel?.remark || '查看当前可用的供应方、能力、价格和最近请求。'}
       icon={<ModelEntityIcon model={identifier} size="lg" />}
       status={!registeredModel ? [{ label: '当前配置未解析', tone: 'neutral' }] : [
         { label: (logical?.enabled ?? primaryModel?.enabled ?? true) ? '已启用' : '已停用', tone: (logical?.enabled ?? primaryModel?.enabled ?? true) ? 'good' : 'warning' },
@@ -320,7 +322,7 @@ export function ModelDetailsPage() {
           </> : <CollectionView items={physicalModels} placeholder="搜索上游模型或协议" searchText={(item) => `${item.name} ${item.modelName} ${item.protocol || ''}`}>
             {(pageModels) => <>{pageModels.map((model) => {
               const platform = platforms.find((item) => item.id === model.platformId);
-              return <div key={model.id} className="lg-collection-detail-card"><div><strong>{model.name || model.modelName}</strong><span>{model.protocol || '继承协议'}</span></div><Link to={modelProviderDetailHref({ id: model.platformId || '', name: platform?.name }, params)}>{platform?.name || model.platformId || '未标注 Provider'}</Link></div>;
+              return <div key={model.id} className="lg-collection-detail-card"><div><strong>{model.modelName || model.name}</strong><span>{model.protocol || '继承协议'}</span></div><Link to={modelProviderDetailHref({ id: model.platformId || '', name: platform?.name }, params)}>{platform?.name || model.platformId || '未标注 Provider'}</Link></div>;
             })}</>}
           </CollectionView>,
         },

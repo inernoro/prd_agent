@@ -12,6 +12,13 @@ test('型号取上游原始标识，不能用业务路由填补缺失数据', ()
   assert.equal(upstreamModelName({ ...entry, provider: 'gateway-auth' }), '');
 });
 
+test('图片任务与按月发布的模型保留上游原始标识，业务别名不能填补缺失的型号', () => {
+  const image = { logicalModelPublicId: 'image-quality', provider: 'OpenAI', model: 'gpt-image-2.5-sunburst-2026-09-08' };
+  assert.equal(upstreamModelName(image), image.model);
+  assert.equal(upstreamModelName({ ...image, model: null, routerTrace: { actualModel: '  ' } }), '');
+  assert.equal(upstreamModelName({ ...image, model: 'deepseek-ai/DeepSeek-V4-Flash' }), 'deepseek-ai/DeepSeek-V4-Flash');
+});
+
 test('网关准入拦截（403/404）在详情抽屉提供中文可读诊断说明，不影响 429 列表标签契约', () => {
   const leaseMsg = describeGatewayAuthDetail({
     provider: 'gateway-auth',

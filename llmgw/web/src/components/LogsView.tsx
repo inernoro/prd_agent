@@ -169,21 +169,19 @@ function modelDetailsHref(item: LlmLogListItem, context: LogTaskContext) {
 
 function RequestModelCell({ item, context }: { item: LlmLogListItem; context: LogTaskContext }) {
   const model = upstreamModelName(item);
-  const route = item.logicalModelPublicId?.trim();
-  if (!model) return <span title={route ? `路由标识 ${route}` : '未记录上游型号'}>{DASH}</span>;
+  if (!model) return <span title="未记录上游型号">{DASH}</span>;
   const protocol = getProtocolMeta(item.protocol)?.label || item.protocol;
   const transport = getTransportMeta(item.transport)?.label;
-  const routeText = route && route !== model ? `路由标识 ${route}` : null;
   return (
     <LogEntityHoverCard
       href={modelDetailsHref(item, { ...context, selectedLogId: item.id })}
       label={model}
       subtitle={['上游模型', protocol, transport].filter(Boolean).join(' · ')}
-      description={routeText || '查看供应方、价格、路由和最近请求。'}
+      description="查看供应方、价格、路由和最近请求。"
       actionLabel="查看模型"
       icon={<ModelEntityIcon model={model} size="lg" />}
     >
-      <span className="lg-log-entity" title={[`完整标识 ${model}`, routeText, protocol, transport].filter(Boolean).join('；')}>
+      <span className="lg-log-entity" title={model}>
         <ModelEntityIcon model={model} />
         <span className="lg-truncate lg-log-model-name">{shortModelName(model)}</span>
       </span>
@@ -1381,7 +1379,7 @@ export function LogsView() {
       case 'primaryModel':
         return it.primaryModel ? (
           <LogEntityHoverCard
-            href={withLogTaskContext('/models/view', new URLSearchParams({ model: it.primaryModel }), listContext)}
+            href={withLogTaskContext('/models/view', new URLSearchParams({ model: it.primaryModel, modelSource: 'request' }), listContext)}
             label={it.primaryModel}
             subtitle="会话主要模型"
             description="进入详情可查看该模型的能力、Provider、路由和最近请求。"
