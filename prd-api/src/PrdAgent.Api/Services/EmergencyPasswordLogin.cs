@@ -16,7 +16,11 @@ internal static class EmergencyPasswordLogin
     internal const string Expired = "SSO_EMERGENCY_PASSWORD_EXPIRED";
     internal const string Cookie = "__Host-map-emergency";
     private const string Purpose = "MAP.Miduo.EmergencyPassword.v1";
-    internal sealed record Evidence(string AuditId, string ExternalIdHash, string UserId, string Username, string SubjectHash, string Snapshot, string? Generation, long SettingsVersion);
+    internal sealed record Evidence(string AuditId, string ExternalIdHash, string UserId, string Username, string SubjectHash, string Snapshot, string? Generation, long SettingsVersion)
+    {
+        internal bool MatchesUsername(string username) => !string.IsNullOrWhiteSpace(Username) && Username == username;
+    }
+
     private static CookieOptions Options() => new()
     {
         HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/", MaxAge = TimeSpan.FromMinutes(5),
@@ -56,7 +60,7 @@ internal static class EmergencyPasswordLogin
         if (context.Request.Cookies.ContainsKey(Cookie)) context.Response.Cookies.Delete(Cookie, Options());
     }
 
-    internal static Evidence? Read(HttpContext context, DateTime? settingsUpdatedAt, string username)
+    internal static Evidence? Read(HttpContext context, DateTime? settingsUpdatedAt)
     {
         if (!context.Request.Cookies.TryGetValue(Cookie, out var value) || string.IsNullOrEmpty(value)) return null;
         try
@@ -64,8 +68,7 @@ internal static class EmergencyPasswordLogin
             var protector = context.RequestServices.GetRequiredService<IDataProtectionProvider>()
                 .CreateProtector(Purpose).ToTimeLimitedDataProtector();
             var evidence = JsonSerializer.Deserialize<Evidence>(protector.Unprotect(value));
-            if (evidence == null || evidence.SettingsVersion != (settingsUpdatedAt?.Ticks ?? 0)
-                || string.IsNullOrWhiteSpace(evidence.Username) || evidence.Username != username) return null;
+            if (evidence == null || evidence.SettingsVersion != (settingsUpdatedAt?.Ticks ?? 0)) return null;
             return evidence;
         }
         catch (Exception ex) when (ex is CryptographicException or JsonException or FormatException) { return null; }

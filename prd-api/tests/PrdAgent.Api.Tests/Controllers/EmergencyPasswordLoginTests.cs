@@ -47,16 +47,18 @@ public sealed class EmergencyPasswordLoginTests
         Assert.Contains("samesite=strict", header, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("max-age=300", header, StringComparison.OrdinalIgnoreCase);
         var request = new DefaultHttpContext { RequestServices = services };
-        Assert.Null(EmergencyPasswordLogin.Read(request, version, "member-account"));
+        Assert.Null(EmergencyPasswordLogin.Read(request, version));
         request.Request.Headers.Cookie = header.Split(';')[0];
-        Assert.Null(EmergencyPasswordLogin.Read(request, version, "another-account"));
-        var result = EmergencyPasswordLogin.Read(request, version, "member-account");
+        var retry = Assert.IsType<EmergencyPasswordLogin.Evidence>(EmergencyPasswordLogin.Read(request, version));
+        Assert.False(retry.MatchesUsername("another-account"));
+        Assert.True(retry.MatchesUsername("member-account"));
+        var result = EmergencyPasswordLogin.Read(request, version);
         Assert.Equal("audit", result?.AuditId);
         Assert.Equal("member", result?.UserId);
         Assert.Equal("phone-hash", result?.SubjectHash);
-        Assert.Null(EmergencyPasswordLogin.Read(request, version.AddSeconds(1), "member-account"));
+        Assert.Null(EmergencyPasswordLogin.Read(request, version.AddSeconds(1)));
         request.Request.Headers.Cookie = header.Split(';')[0] + "bad";
-        Assert.Null(EmergencyPasswordLogin.Read(request, version, "member-account"));
+        Assert.Null(EmergencyPasswordLogin.Read(request, version));
     }
 
     [Theory]
