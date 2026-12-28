@@ -1,4 +1,6 @@
+import { documentPicker, ReadOnlyEditSource } from './rewriteSelection';
 import type { TextChangeDetail } from '@/services/contracts/textChange';
+import { getFileTypeConfig } from '@/lib/fileTypeRegistry';
 import { parseFrontmatter } from '@/lib/frontmatter';
 import { getDocumentContent, type DocumentChangeRange } from '@/services/real/documentStore';
 import { findTextRange } from '../doc-browser/InlineCommentOverlay';
@@ -29,10 +31,14 @@ export async function documentChanges(
   entryId: string, initial: TextSelection | undefined,
   write: SaveTextChange,
   onSaved: (raw: string) => void,
+  read: typeof getDocumentContent = getDocumentContent,
 ): Promise<EditSnapshot> {
-  const response = await getDocumentContent(entryId);
-  if (!response.success || !response.data.updatedAt || !response.data.content)
-    throw new Error('无法确认文档版本，请刷新后重试。');
+  const response = await read(entryId);
+  if (!response.success) throw new Error('暂时无法读取原文。');
+  const cfg = getFileTypeConfig(response.data.title ?? '', response.data.contentType);
+  if (!cfg.editable || cfg.preview !== 'text') throw new ReadOnlyEditSource('这篇文档当前不可改写。');
+  if (!response.data.updatedAt || !response.data.content)
+    throw new Error('无法确认文档版本或内容。');
   const { content: raw, updatedAt } = response.data;
   const body = parseFrontmatter(raw).body;
   if (!raw.endsWith(body)) throw new Error('文档头部无法安全定位，请在编辑器中修改。');
@@ -45,21 +51,10 @@ export async function documentChanges(
     fragments.push({ offset, text });
   }
 
-  if (initial && initial.offset >= prefix && raw.slice(initial.offset, initial.offset + initial.text.length) === initial.text) {
-    // 用阅读器捕获的精确位置，不能用 indexOf 猜测重复句子。
-    const first = fragments.findIndex(f => f.offset + f.text.length > initial.offset);
-    if (first >= 0 && (fragments[first].offset > initial.offset ||
-      fragments[first].offset + fragments[first].text.length < initial.offset + initial.text.length)) {
-      const end = initial.offset + initial.text.length;
-      let count = 0;
-      while (fragments[first + count]?.offset < end) count++;
-      fragments.splice(first, count, initial);
-    }
-  }
   return {
-    fragments, initial,
+    fragments, initial, documentText: raw, pickOnPage: documentPicker(entryId, body, prefix),
     locate: paragraph => {
-      // 从问答列表进入时没有浏览器选区。只认当前文档中完整、唯一、仍然可见的原句。
+      // 从原文搜索进入时没有浏览器选区。只认当前文档中完整、唯一、仍然可见的原句。
       const paper = Array.from(document.querySelectorAll<HTMLElement>('[data-document-entry]'))
         .find(el => el.dataset.documentEntry === entryId && el.clientWidth > 0);
       const text = paper?.textContent;

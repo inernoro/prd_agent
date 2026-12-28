@@ -1,4 +1,5 @@
 import { MicroReplace } from '@/components/context-ask/MicroReplace';
+import { RewritePortalHost } from '@/components/context-ask/RewriteSurface';
 import { PublishedPreviewFrame } from './PublishedPreviewFrame';
 import { useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
 import { ReviewHistoryHint, ReviewReaderTabs, useReviewReaderWidth, type ReviewHistoryHintValue } from './ReviewReaderChrome';
@@ -73,6 +74,7 @@ export default function SitePreviewModal({
   const viewportMobile = useIsMobile();
   const theme = useResolvedThemeMode();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const [rewriteHost, setRewriteHost] = useState<HTMLDivElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const readerWidth = useReviewReaderWidth(dialogRef);
   const isMobile = readerWidth < 768;
@@ -125,10 +127,10 @@ export default function SitePreviewModal({
   // 三态：站点未表态时先按系统默认关闭展示，再读取 owner 自己的全局默认。
   // 站点明确设置过 true / false 时优先，不让个人默认覆盖单站点选择。
   const [askEnabled, setAskEnabled] = useState(site.askEnabled === true);
-  const textEdit = useSiteTextEdit(review, canToggleComments && !site.wrappedAssetType, isMobile, open => {
-    if (open) setAskEverOpened(true);
-    setRightPanel(open ? 'ask' : 'none');
-  });
+  const textEdit = useSiteTextEdit(review, canToggleComments && !site.wrappedAssetType, () => {
+    setAskEverOpened(true);
+    setRightPanel(current => current === 'comments' ? 'none' : current);
+  }, isMobile ? () => setRightPanel(panel => panel === 'ask' ? 'none' : panel) : undefined);
   const [commentsEnabled, setCommentsEnabled] = useState(site.commentsEnabled !== false);
   const [togglingComments, setTogglingComments] = useState(false);
 
@@ -235,7 +237,8 @@ export default function SitePreviewModal({
       }
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (document.activeElement === dialog) {
+      // 确认或撤回会卸载当前按钮，此时焦点可能短暂退回 body。
+      if (document.activeElement === dialog || document.activeElement === document.body) {
         e.preventDefault();
         (e.shiftKey ? last : first).focus();
       } else if (e.shiftKey && document.activeElement === first) {
@@ -360,7 +363,7 @@ export default function SitePreviewModal({
         >
           {/* iframe 容器（底色用面板深色，避免站点白底加载瞬间在暗色后台里突兀闪白） */}
           <div id={documentPanelId} role={isMobile ? 'tabpanel' : undefined} aria-labelledby={isMobile ? `${documentPanelId}-tab` : undefined}
-            aria-hidden={isMobile && rightPanel !== 'none' ? true : undefined}
+            aria-hidden={isMobile && !textEdit.editing && rightPanel !== 'none' ? true : undefined}
             className="review-document-stage flex-1 min-w-0 min-h-0 relative" style={{ background: 'var(--review-b-paper)' }}>
             {isInformationDelivery ? <section className="flex h-full flex-col items-start justify-center gap-4 p-6 sm:p-12">
               <h4 className="text-lg font-semibold">已归档成品</h4>
@@ -445,7 +448,7 @@ export default function SitePreviewModal({
                 : `${useSrcDoc ? SRCDOC_PREVIEW_SANDBOX : directPreviewSandbox(previewSource.src)} allow-modals`}
               title={site.title}
             />}
-            <AnnotationBubble annotations={annotations} hidden={showComments || isMobile} />
+            <AnnotationBubble annotations={annotations} onRewrite={textEdit.onRewrite} hidden={showComments || isMobile} />
             </>}
           </div>
 
@@ -497,22 +500,24 @@ export default function SitePreviewModal({
               流式输出中途切走还会让那次请求无人认领地跑完。 */}
           {askEverOpened && (
             <aside
-              data-ask-visible={rightPanel === 'ask' && !review.historical || undefined}
+              data-ask-visible={!textEdit.editing && rightPanel === 'ask' && !review.historical || undefined}
               className={isMobile ? 'absolute inset-0 z-20 flex min-h-0 w-full flex-col' : 'flex min-h-0 flex-col reader-ask-width sm:shrink-0'}
               style={{
                 background: 'var(--ask-edit-background, var(--dialog-surface))',
-                display: rightPanel === 'ask' && !review.historical ? 'flex' : 'none',
+                display: !textEdit.editing && rightPanel === 'ask' && !review.historical ? 'flex' : 'none',
               }}
             >
               {!askEnabled && textEdit.edit ? <div className="micro-standalone">
                 <MicroReplace key={site.id} {...textEdit.edit} onDismiss={() => setRightPanel('none')} />
-              </div> : <AskPanelInline hidden={rightPanel !== 'ask' || review.historical} siteId={site.id} title={site.title}
+              </div> : <AskPanelInline hidden={textEdit.editing || rightPanel !== 'ask' || review.historical} siteId={site.id} title={site.title}
                 canEditSite={canToggleComments && !site.wrappedAssetType && !review.historical}
                 edit={textEdit.edit} />}
             </aside>
           )}
 
         </div>
+        {/* 改写期间提问侧栏会被隐藏，浮层必须在侧栏外、对话框内。 */}
+        <div ref={setRewriteHost} className="contents" />
       </div>
 
       {showSettings && canToggleComments && <Suspense fallback={<MapSectionLoader text="正在打开设置…" />}>
@@ -538,5 +543,5 @@ export default function SitePreviewModal({
     </div>
   );
 
-  return createPortal(modal, document.body);
+  return createPortal(<RewritePortalHost.Provider value={rewriteHost}>{modal}</RewritePortalHost.Provider>, document.body);
 }

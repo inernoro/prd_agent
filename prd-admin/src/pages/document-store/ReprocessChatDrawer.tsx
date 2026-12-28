@@ -6,7 +6,7 @@ import { documentChanges, type SaveTextChange } from '@/components/context-ask/d
 import { getFileTypeConfig } from '@/lib/fileTypeRegistry';
 import { ReaderCheckTool, ReaderLibrary } from '@/components/context-ask/ReaderChecks';
 import { ContextAsk, agentSkillOptions } from '@/components/context-ask/ContextAsk';
-import type { ReadingSkill } from '@/components/web-hosting/ask/askTypes';
+import { hasQuestion, matchesQuestion, type ReadingSkill } from '@/components/web-hosting/ask/askTypes';
 import { AskExportMenu } from '@/components/web-hosting/ask/AskExportMenu';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -65,6 +65,8 @@ export type ReprocessChatDrawerProps = {
   drafts?: Map<string, ReadingDraft>;
   saveSelection?: SaveTextChange;
   initialSelection?: TextSelection;
+  sourceVisible?: boolean;
+  onShowSource?: () => void;
   entryId?: string;
   entryTitle?: string;
   storeId: string;
@@ -169,6 +171,7 @@ function savePersistedChat(entryId: string, state: PersistedChatState) {
 }
 
 type ChatMessage = RetrievalInfo & {
+  skill?: ReadingSkill;
   followUps?: string[];
   id: string;
   role: 'user' | 'assistant';
@@ -183,8 +186,7 @@ type ChatMessage = RetrievalInfo & {
   /** 模型的思考过程（运行时支持时才有）。长推理阶段里它是唯一在动的真实内容 */
   thinking?: string;
   streaming?: boolean;
-  /** 流式阶段：thinking / streaming / done */
-  phase?: 'thinking' | 'streaming' | 'done' | 'error';
+  phase?: 'thinking' | 'streaming' | 'done' | 'stopped' | 'error';
   applied?: 'replace' | 'append' | 'new';
   quickActions?: ChatQuickAction[];
   /** 短视频解析运行：用于把粘贴链接的回复渲染成仿真短视频卡片（而非文字块） */
@@ -231,7 +233,7 @@ export function parseBackendConversation(
 }
 
 function messageKey(message: ChatMessage) {
-  return JSON.stringify([message.scope ?? 'document', message.role, message.content]);
+  return JSON.stringify([message.scope ?? 'document', message.role, message.skill?.id, message.content]);
 }
 
 /**
@@ -274,6 +276,12 @@ type ActiveAgent =
   // 通用智能体可自动转派，也可显式指定专家。
   | { kind: 'general' }
   | null;
+
+function skillFor(agent: ActiveAgent): ReadingSkill | undefined {
+  if (agent?.kind === 'document') return agent.skill;
+  if (agent?.kind === 'kbAgent') return { kind: 'quick', id: agent.agent.id, label: agent.agent.label };
+  if (agent?.kind === 'toolbox') return { kind: 'toolbox', id: agent.item.id, label: agent.item.name };
+}
 
 /** 通用智能体的 agentKey。与后端 AgentUniverseController.GeneralAgentKey 对齐。 */
 export const GENERAL_AGENT_KEY = 'chat-agent';
@@ -386,7 +394,7 @@ export function resolveOutgoingTarget(params: {
   /** 本轮是显式指派（需要把收件人切过去） */
   mentioned: boolean;
   /** 非空表示不能发；内容是给用户看的原因，不是 'invalid' 这种代号 */
-  blocked: 'no-recipient' | 'mention-without-instruction' | null;
+  blocked: 'no-recipient' | null;
 } {
   const { input, active, generalAvailable, toolboxItems } = params;
   // 目录里能点的快捷智能体也可以 @。同名沿用旧的百宝箱优先级，前缀取最长。
@@ -401,7 +409,7 @@ export function resolveOutgoingTarget(params: {
       target: mention.item.target,
       text,
       mentioned: true,
-      blocked: text.trim() ? null : 'mention-without-instruction',
+      blocked: null,
     };
   }
   if (active) return { target: active, text, mentioned: false, blocked: null };
@@ -672,7 +680,7 @@ function buildShortVideoQuickActions(result: ShortVideoResultLike): ChatQuickAct
 // 走对应交互（视觉创作=文生图、文学/周报=聊天流、缺陷=结构化），不再喂通用 chat。
 
 export function ReprocessChatDrawer({
-  saveSelection, initialSelection, docked = false, drafts, canWrite = true,
+  saveSelection, initialSelection, sourceVisible, onShowSource, docked = false, drafts, canWrite = true,
   entryId,
   entryTitle = '短视频素材解析',
   storeId,
@@ -806,6 +814,16 @@ export function ReprocessChatDrawer({
 
   // 加载：文档全文 + 百宝箱 + KB 智能体（并行）
   //
+  // 从划词入口进入时，抽屉和原处改写会同时读正文。仅复用同一篇正在读取的请求，
+  // 不缓存内容或失败结果，重试及下一次改写都要重新核对版本。
+  const readDocument = useMemo(() => {
+    let pending: ReturnType<typeof getDocumentContent> | undefined;
+    return (id: string) => {
+      if (id !== entryId) return getDocumentContent(id);
+      return pending ??= getDocumentContent(id).finally(() => { pending = undefined; });
+    };
+  }, [entryId]);
+
   // entryId 切换时必须把上一篇文档的对话 / 选中 / 错误 / 缓存正文全部清掉
   // 否则会出现"显示新文档但写回上一篇"的串数据（Bugbot #1，High）
   useEffect(() => {
@@ -859,7 +877,7 @@ export function ReprocessChatDrawer({
     } else {
       (async () => {
         try {
-          const docRes = await getDocumentContent(entryId);
+          const docRes = await readDocument(entryId);
           if (cancelled || entryIdRef.current !== conversationKey) return;
           if (docRes.success) {
             const raw = docRes.data.content ?? '';
@@ -1040,7 +1058,7 @@ export function ReprocessChatDrawer({
     };
     // abortCurrentStream 是 stable useCallback，不会触发 effect 抖动
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationKey, entryId, isShortVideoMode, globalAsk, historyKey, canWrite]);
+  }, [conversationKey, entryId, isShortVideoMode, globalAsk, historyKey, canWrite, readDocument]);
 
   // 关闭浮层时也走统一 abort，确保 streamingId 被清掉
   useEffect(() => () => abortCurrentStream(), [abortCurrentStream]);
@@ -1188,7 +1206,9 @@ export function ReprocessChatDrawer({
   ) => {
     // ⚠ 用 ref 同步锁，杜绝 React state 还没提交时双击/快速回车跑两条流（Bugbot #2 二轮）
     if (sendLockRef.current) return;
-    if (!userText.trim()) return;
+    const skill = skillFor(agent);
+    if (!hasQuestion(userText, skill)) return;
+    const requestText = userText.trim() || '请直接用所选技能处理当前阅读范围内的资料。';
     if (!entryId && !globalAsk) {
       toast.warning('未选择文档', '普通智能体需要先打开一篇文档');
       return;
@@ -1222,7 +1242,7 @@ export function ReprocessChatDrawer({
     const userMsgId = 'u-' + Date.now();
     const asstMsgId = 'a-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
     const userMsg: ChatMessage = {
-      id: userMsgId, role: 'user', content: userText.trim(), invoker, scope,
+      id: userMsgId, role: 'user', content: userText.trim(), invoker, skill, scope,
     };
     const asstMsg: ChatMessage = {
       id: asstMsgId, role: 'assistant', content: '', streaming: true, phase: 'thinking', invoker, scope,
@@ -1230,7 +1250,13 @@ export function ReprocessChatDrawer({
       outboundActions: cap?.outboundActions,
     };
 
-    setMessages((prev) => [...prev, userMsg, asstMsg]);
+    setMessages(prev => {
+      const original = prev.at(-2);
+      const retry = prev.at(-1)?.phase === 'stopped' && original?.scope === scope
+        && original.invoker?.kind === invoker?.kind && original.invoker?.ref === invoker?.ref
+        && matchesQuestion(original, userText, skill);
+      return retry ? [...prev.slice(0, -1), asstMsg] : [...prev, userMsg, asstMsg];
+    });
     setStreamingId(asstMsgId);
     setInput(current => current === submittedInput ? '' : current);
 
@@ -1306,7 +1332,7 @@ export function ReprocessChatDrawer({
         return { ...m, streaming: false, phase: 'done' };
       }));
       if (emptyAndNoToken) setError('上游未返回任何内容，请重新发起。');
-      if (hasAnswerText && !isGeneration) remember(userText.trim(), scope);
+      if (hasAnswerText && !isGeneration && userText.trim()) remember(userText.trim(), scope);
       setStreamingId(null);
       sendLockRef.current = false;
     };
@@ -1327,7 +1353,9 @@ export function ReprocessChatDrawer({
       setSearching(true);
       try {
         const found = await searchKnowledge({
-          scope, storeId: scope === 'store' ? storeId : undefined, forAnswer: true, query: userText.trim(),
+          scope, storeId: scope === 'store' ? storeId : undefined, forAnswer: true,
+          // 仅选技能时沿用上轮已授权来源，首轮走范围概览，不拿技能英文名去检索。
+          query: userText.trim() || (previous?.sources?.length ? '这几篇' : '概览'),
           previousEntryIds: previous?.sources?.map(source => source.entryId),
         }, controller.signal);
         if (!isOwnedByCurrentEntry()) return;
@@ -1369,7 +1397,7 @@ export function ReprocessChatDrawer({
         agentKey: invokeKey,
         onFollowUps: !cap || cap.invokeMode === 'chat' ? onFollowUps : undefined,
         seenFollowUps: isGeneration ? undefined : seenFollowUps,
-        text: userText.trim(),
+        text: requestText,
         documentContent: isGeneration ? undefined : preferences + reference,
         // 面板选择的尺寸/模型透传给真实适配器（仅生成型、且确有选择时）
         parameters: isGeneration && Object.keys(selectedParams).length > 0 ? selectedParams : undefined,
@@ -1424,7 +1452,7 @@ export function ReprocessChatDrawer({
     }
     if (kbSystemPrompt) composed += `[智能体角色设定]\n${kbSystemPrompt}\n\n`;
     composed += preferences + '[参考文档' + (scope === 'document' && docTruncated ? '（已截取前 4 万字）' : '')
-      + ']\n' + reference + '\n\n[用户指令]\n' + userText.trim();
+      + ']\n' + reference + '\n\n[用户指令]\n' + requestText;
 
     const stop = streamDirectChat({
       message: composed,
@@ -1638,7 +1666,7 @@ export function ReprocessChatDrawer({
   }, [conversationKey, nextShortVideoPollToken, pollShortVideoRun, storeId]);
 
   const handleSendInput = useCallback((input: string) => {
-    if (!input.trim() || loadingAgents) return;
+    if (!hasQuestion(input, skillFor(active)) || loadingAgents) return;
 
     // @ 指派 > 已选技能 > 默认对话
     const decision = resolveOutgoingTarget({
@@ -1649,10 +1677,6 @@ export function ReprocessChatDrawer({
     });
     const outgoingText = decision.text;
 
-    if (decision.blocked === 'mention-without-instruction') {
-      toast.warning('还没写要做什么', '已指派智能体，再补一句指令');
-      return;
-    }
     if (decision.blocked === 'no-recipient' || !decision.target) {
       // 走到这里只有一种情况：通用体运行时不可用，且用户也没挑智能体。
       // 如实说清楚为什么，而不是甩一句「请先选择智能体」让人猜。
@@ -1730,7 +1754,7 @@ export function ReprocessChatDrawer({
 
   // 选中智能体 = 只把它设为"当前智能体"并聚焦输入框，绝不自动发送。
   // 历史 bug：选完立即用默认指令跑一轮，导致"我选了智能体还没说话就发出去了"。
-  // 现在用户必须先输入指令（生成型则输入画面描述）再点发送/回车才触发。
+  // 选中只更新草稿。可以补充指令，也可以直接点发送或按回车。
   const pickToolbox = useCallback((item: ToolboxItem) => {
     if (item.id === SHORT_VIDEO_TOOLBOX_ITEM.id) {
       setActive({ kind: 'shortVideoTool' });
@@ -2013,8 +2037,13 @@ export function ReprocessChatDrawer({
     }
   }, [active, general]);
 
+  // 划词后直接由共享改写框呈现读取、重试与退出。权限变化导致无编辑器时保留可关闭的抽屉。
+  const canEditText = canWrite && !isShortVideoMode && !globalAsk && !!saveSelection && !!entryId
+    && (!!initialSelection || (editableText && !docLoadError));
+  const hidden = canEditText && (editingText || !!initialSelection || !!sourceVisible);
   // 停靠时左侧正文独立接收快捷键，不让问答抢走正文的 Esc。
   useEffect(() => {
+    if (hidden) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
       if (docked && !pickerOpen && !showCreateAgent && e.target instanceof Element
@@ -2024,10 +2053,10 @@ export function ReprocessChatDrawer({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dispatchLayer, docked, pickerOpen, showCreateAgent]);
+  }, [dispatchLayer, docked, pickerOpen, showCreateAgent, hidden]);
 
   const threadMessages = useMemo(() => messages.map(m => ({
-    ...m, error: m.phase === 'error' ? '回答未完成' : undefined,
+    ...m, stopped: m.phase === 'stopped', error: m.phase === 'error' ? '回答未完成' : undefined,
   })), [messages]);
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
@@ -2037,9 +2066,7 @@ export function ReprocessChatDrawer({
     const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
     return () => window.clearInterval(timer);
   }, [streamingId]);
-  const currentSkill: ReadingSkill | undefined = active?.kind === 'document' ? active.skill
-    : active?.kind === 'kbAgent' ? { kind: 'quick', id: active.agent.id, label: active.agent.label }
-    : active?.kind === 'toolbox' ? { kind: 'toolbox', id: active.item.id, label: active.item.name } : undefined;
+  const currentSkill = skillFor(active);
   const selectSkill = (skill?: ReadingSkill) => {
     if (!skill) { setActive(defaultAgent); return; }
     if (skill.kind === 'market') { setActive({ kind: 'document', skill }); return; }
@@ -2050,11 +2077,10 @@ export function ReprocessChatDrawer({
   };
   // 阅读问答沿用外层淡入，避免输入区在进出时横穿预览浮标。
   const slidePanel = !docked && (isShortVideoMode || isImagePanelActive);
-  const canEditText = editableText && !docLoadError && !isShortVideoMode;
   const modal = (
     <motion.div
       className={docked ? 'reader-ask-docked reader-ask-width' : 'surface-backdrop fixed inset-0 z-[1200] flex justify-end'}
-      style={!docked && editingText ? { background: 'color-mix(in srgb, var(--modal-overlay) 22%, transparent)' } : undefined}
+      style={hidden ? { display: 'none' } : undefined}
       data-drawer="reprocess-chat"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -2071,10 +2097,10 @@ export function ReprocessChatDrawer({
         exit={{ x: slidePanel ? '100%' : 0 }}
         transition={{ type: 'spring', stiffness: 320, damping: 32 }}
       >
-        <AskHeading id="reprocess-title" title={isShortVideoMode ? '知识库智能体' : undefined}
+        <AskHeading id="reprocess-title" source={knowledgeScopes[scope]} title={isShortVideoMode ? '知识库智能体' : undefined}
           icon={isShortVideoMode ? <Wand2 size={17} /> : undefined}
           subtitle={streamModel?.model && !docLoadError ? [streamModel.model, streamModel.platform].filter(Boolean).join(' · ')
-            : isShortVideoMode ? '粘贴短视频链接，默认保存素材到知识库' : entryTitle}>
+            : isShortVideoMode ? '粘贴短视频链接，默认保存素材到知识库' : scope === 'document' ? entryTitle : knowledgeScopes[scope]}>
           <div className="flex items-center gap-1 shrink-0">
             {!editingText && <ReaderCheckTool />}
             {!editingText && !isShortVideoMode && messages.length > 0 && <AskExportMenu title={entryTitle} messages={threadMessages} busy={isBusy} />}
@@ -2313,9 +2339,12 @@ export function ReprocessChatDrawer({
             phaseMessage={searching ? '正在检索' + knowledgeScopes[scope] + '…' : isShortVideoMode ? '解析中…' : '正在回答…'}
             elapsedSeconds={elapsed}
             onCancel={() => {
+              const original = messages.at(-2);
+              if (original?.role === 'user' && !isShortVideoMode) setInput(current => current || original.content);
               abortCurrentStream();
-              setMessages(prev => prev.map(m => m.streaming ? { ...m, phase: 'error', streaming: false,
-                content: m.content || '已停止回答。' } : m));
+              setMessages(prev => prev.map(m => m.streaming ? { ...m, streaming: false,
+                phase: isShortVideoMode ? 'error' : 'stopped',
+                content: isShortVideoMode && !m.content ? '已停止回答。' : m.content } : m));
             }}
             hideActions={isShortVideoMode || !!messages.at(-1)?.shortVideoRun}
             intro={
@@ -2366,7 +2395,9 @@ export function ReprocessChatDrawer({
           )}
             </>}
             beforeInput={<>
-          {scope === 'document' && docLoadError && !isShortVideoMode ? (
+          {initialSelection && !canEditText ? (
+            <p className="mb-2 text-[12px] text-token-warning" role="alert">这篇文档当前不可改写。</p>
+          ) : scope === 'document' && docLoadError && !isShortVideoMode ? (
             <p className="mb-2 text-[12px] text-token-warning" role="status">
               {generalAnswersWithoutDoc ? '当前对话不会引用文档正文。' : docLoadError}
             </p>
@@ -2394,6 +2425,7 @@ export function ReprocessChatDrawer({
             </div>
           )}
             </>}
+            visible={!hidden}
             draft={input}
             cursor={cursor}
             onDraft={setInput}
@@ -2403,14 +2435,18 @@ export function ReprocessChatDrawer({
             blocked={isBusy || docGateBlocksInput}
             disableSend={loadingAgents || loadingDoc}
             sendLabel={isShortVideoMode ? '解析' : activeCapability?.actionLabel ?? '发送'}
-            edit={canEditText && saveSelection && entryId ? {
-              onEditingChange: setEditingText, reveal: initialSelection?.reveal,
-              sourceKey: entryId, startOpen: !!initialSelection, openRequest: initialSelection, canGenerate: canUseToolbox,
+            edit={canEditText ? {
+              onEditingChange: setEditingText, onShowSource, onDismiss: initialSelection || sourceVisible ? onClose : undefined,
+              reveal: initialSelection?.reveal,
+              sourceKey: entryId, startOpen: !!initialSelection, openRequest: initialSelection, canGenerate: true,
+              documentRewriteId: canUseToolbox ? undefined : entryId,
               load: useSelection => documentChanges(entryId, useSelection ? initialSelection : undefined, saveSelection, raw => {
                 if (entryIdRef.current !== entryId) return;
                 setDocContent(raw.slice(0, MAX_DOC_CHARS));
                 setDocTruncated(raw.length > MAX_DOC_CHARS);
-              }),
+                setDocLoadError(null);
+                setEditableText(true);
+              }, readDocument),
             } : undefined}
             skill={currentSkill}
             allowMarket={canUseToolbox}
@@ -2673,7 +2709,7 @@ function EmptyState({ loadingDoc, entryTitle, hasAgent, docLoadError, mode, onSu
 // ── 短视频卡片块：粘贴链接后用仿真短视频卡片展示封面+视频，取代文字块 ──
 function ShortVideoCardBlock({ run, phase, content }: {
   run: import('@/services').ShortVideoMaterialRun;
-  phase?: 'thinking' | 'streaming' | 'done' | 'error';
+  phase?: ChatMessage['phase'];
   content?: string;
 }) {
   const card = run.card;
@@ -2737,7 +2773,7 @@ function MessageBubble({
     return <AskQuestion content={msg.content} skill={skill} />;
   }
 
-  const canApply = allowApply && !msg.streaming && !!msg.content && msg.phase !== 'error';
+  const canApply = allowApply && !msg.streaming && !!msg.content && msg.phase !== 'error' && msg.phase !== 'stopped';
   const busyMode = applying && applying.startsWith(`${msg.id}:`)
     ? applying.split(':')[1]
     : null;
@@ -2817,7 +2853,7 @@ function MessageBubble({
           </div>
         )}
 
-        {!msg.streaming && msg.phase !== 'error' && msg.quickActions && msg.quickActions.length > 0 && (
+        {!msg.streaming && msg.phase !== 'error' && msg.phase !== 'stopped' && msg.quickActions && msg.quickActions.length > 0 && (
           <QuickActionGroups
             actions={msg.quickActions}
             applying={applying}

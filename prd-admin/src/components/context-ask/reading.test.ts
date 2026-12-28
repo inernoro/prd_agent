@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AskMessage } from '../web-hosting/ask/askTypes';
+import { matchesQuestion, type AskMessage } from '../web-hosting/ask/askTypes';
+import { readingHistory } from '@/pages/document-store/knowledgeContext';
 import { buildAskHistory } from '../web-hosting/ask/askHistory';
 import { contextualQuestions, shownFollowUps } from './followUps';
 import { documentChanges } from './documentChanges';
@@ -146,4 +147,22 @@ describe('知识库局部改写', () => {
     await expect(undo.undo('v2')).resolves.toBe('v3');
     expect(write).toHaveBeenLastCalledWith('doc', content, 'v2', expect.objectContaining({ undo: true, offset: fragment.offset }));
   });
+});
+
+it('网页和知识库的后续历史都排除主动停止的半轮，保留之前的完整问答', () => {
+  const stopped = { ...answer, id: '4', content: '未完成内容', stopped: true, phase: 'stopped' };
+  const turns = [first, answer, { ...first, id: '3' }, stopped];
+  expect(buildAskHistory(turns)).toEqual(buildAskHistory([first, answer]));
+  expect(readingHistory(turns, 'document', [])).toEqual(readingHistory([first, answer], 'document', []));
+});
+
+it('停止后只复用同一次提问，改字、换技能、移除技能都另起一轮', () => {
+  const skill = { kind: 'market' as const, id: 'report', label: '月报' };
+  const question = { ...first, content: '', skill };
+  expect(matchesQuestion(question, '  ', { ...skill })).toBe(true);
+  expect(matchesQuestion(question, '看看', skill)).toBe(false);
+  expect(matchesQuestion(question, '', { ...skill, kind: 'quick' })).toBe(false);
+  expect(matchesQuestion(question, '', { ...skill, id: 'other' })).toBe(false);
+  expect(matchesQuestion(question, '')).toBe(false);
+  expect(matchesQuestion(answer, answer.content)).toBe(false);
 });

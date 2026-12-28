@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
-import { Send } from 'lucide-react';
+import { Send, Square } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useImeSubmit } from '@/hooks/useImeSubmit';
 import './contextAsk.css';
@@ -15,6 +15,7 @@ type Props = {
   blocked?: boolean;
   disabled?: boolean;
   busy?: boolean;
+  onStop?: () => void;
   sendLabel?: string;
   hideSend?: boolean;
   onSubmit: () => void;
@@ -23,10 +24,11 @@ type Props = {
 
 /** 提问、追问、改写只有这一个输入样式。回车可以生成草稿，不能代替点按确认。 */
 export function AskField({ inputRef, id, label, placeholder, value, onChange, maxLength, blocked,
-  disabled, busy, sendLabel, hideSend, onSubmit, onEnter }: Props) {
+  disabled, busy, onStop, sendLabel, hideSend, onSubmit, onEnter }: Props) {
   const own = useRef<HTMLTextAreaElement>(null);
   const field = inputRef ?? own;
-  const caption = sendLabel ?? '发送';
+  const stopping = busy && onStop;
+  const caption = stopping ? '停止回答' : sendLabel ?? '发送';
   const wide = !!sendLabel && sendLabel !== '发送' && sendLabel !== '发送修改要求';
   useLayoutEffect(() => {
     const el = field.current;
@@ -55,13 +57,19 @@ export function AskField({ inputRef, id, label, placeholder, value, onChange, ma
   return <div className="context-ask-row" data-wide={wide || undefined} data-manual={hideSend || undefined}>
     <textarea ref={field} id={id} aria-label={label ?? placeholder} rows={1} placeholder={placeholder}
       disabled={blocked && !busy} readOnly={blocked && busy} value={value} maxLength={maxLength} {...(hideSend ? {} : submit)}
+      onKeyDown={event => {
+        if (hideSend) return;
+        // 回车选中候选后长按，重复的 keydown 不能把刚选的技能发出去。
+        if (event.key === 'Enter' && event.repeat && !event.shiftKey) { event.preventDefault(); return; }
+        submit.onKeyDown(event);
+      }}
       onChange={e => onChange(e.currentTarget.value, e.currentTarget.selectionStart)} />
-    {!hideSend && <button type="button" disabled={blocked || busy || disabled} aria-label={caption} title={caption}
+    {!hideSend && <button type="button" disabled={stopping ? false : blocked || busy || disabled} aria-label={caption} title={caption}
       onPointerDown={e => {
         if (e.button === 0 && document.activeElement === field.current) e.preventDefault();
-      }} onClick={onSubmit}>
-      {busy ? <MapSpinner size={14} /> : !wide && <Send size={16} />}
-      {sendLabel && <span className={wide ? undefined : 'sr-only'}>{sendLabel}</span>}
+      }} onClick={stopping || onSubmit}>
+      {stopping ? <Square size={14} fill="currentColor" /> : busy ? <MapSpinner size={14} /> : !wide && <Send size={16} />}
+      {!stopping && sendLabel && <span className={wide ? undefined : 'sr-only'}>{sendLabel}</span>}
     </button>}
   </div>;
 }
