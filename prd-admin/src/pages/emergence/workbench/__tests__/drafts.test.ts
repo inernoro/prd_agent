@@ -149,6 +149,46 @@ it('追问只提交所点的内容，成功或断线再打开也不清掉输入�
   expect(api.start).toHaveBeenCalledTimes(2);
 });
 
+it('断线后重开重试只复用同一追问的编号，收到回执后下一次另算', async () => {
+  const text = '怎么隔离客户流量？', follow = () => current().ask(text, 'followUp');
+  const lost = { success: false, error: { code: 'DISCONNECTED' } };
+  await current().open('t');
+  current().patch({ draft: text });
+  api.start.mockResolvedValueOnce(lost).mockResolvedValueOnce(lost).mockResolvedValueOnce(accepted).mockResolvedValue(rejected);
+  await follow();
+  current().patch({ draft: '新草稿' });
+  await current().ask('要预留多少连接？', 'followUp');
+  await current().open('t');
+  expect(api.start).toHaveBeenCalledTimes(2);
+  await follow();
+  await follow();
+  await follow();
+  const [first, other, retry, fresh, afterReject] = api.start.mock.calls.map(call => call[2]);
+  expect(first).toBeTruthy();
+  expect(retry).toBe(first);
+  expect(new Set([first, other, fresh, afterReject]).size).toBe(4);
+  expect(current().draft).toBe('新草稿');
+  expect(readDraft(draftKey('t'))?.text).toBe('新草稿');
+});
+
+it('追问重试区分材料范围，和同文的手动提问互不占用编号', async () => {
+  const text = '怎么限流？', follow = () => current().ask(text, 'followUp');
+  await current().open('t');
+  current().patch({ draft: text });
+  api.start.mockResolvedValue({ success: false, error: { code: 'TIMEOUT' } });
+  await current().ask(text);
+  await follow();
+  await current().ask(text);
+  await follow();
+  useWorkbench.setState(s => ({ session: { ...s.session, system: !s.session.system } }));
+  await follow();
+  const [manual, click, retryManual, retryClick, changed] = api.start.mock.calls.map(call => call[2]);
+  expect(retryManual).toBe(manual);
+  expect(retryClick).toBe(click);
+  expect(new Set([manual, click, changed]).size).toBe(3);
+  expect(current().draft).toBe(text);
+});
+
 it('再涌现超时后点同文追问，重开重试仍沿用原涌现编号', async () => {
   const text = '扫码至少要留多少个连接？';
   api.get.mockResolvedValue({ success: true, data: {
@@ -174,11 +214,14 @@ it('再涌现超时后点同文追问，重开重试仍沿用原涌现编号', a
   expect(retry).toBe(launch);
 });
 
-it('手动发送超时后，点同文追问的回执不能清掉原稿', async () => {
+it.each([
+  ['成功', accepted],
+  ['已受理', { success: false, error: { code: 'TASK_ALREADY_ACCEPTED' } }],
+] as const)('手动发送超时后，点同文追问的回执（%s）不能清掉原稿', async (_, receipt) => {
   const text = '扫码至少要留多少个连接？', draft = '  ' + text + '\n';
   await current().open('t');
   current().patch({ draft });
-  api.start.mockResolvedValueOnce({ success: false, error: { code: 'TIMEOUT' } }).mockResolvedValueOnce(accepted);
+  api.start.mockResolvedValueOnce({ success: false, error: { code: 'TIMEOUT' } }).mockResolvedValueOnce(receipt);
   await current().ask(draft);
   api.get.mockResolvedValue({ success: true, data: {
     tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [],

@@ -222,20 +222,18 @@ const workbench = create<Workbench>((set, get, api) => {
       const treeId = await ensureTree();
       if (!treeId || submitting !== sent) return false;
       sent.tree = treeId;
-      // 点追问时没有提交输入框里的草稿。
-      const submission = !preserveDraft && !sent.edited && get().session.id === treeId ? markSubmission(get().session, input) : undefined;
+      const submission = (preserveDraft || !sent.edited) && get().session.id === treeId
+        ? markSubmission(get().session, input, preserveDraft) : undefined;
       const result = await startEmergenceRun(treeId, input, submission?.requestId ?? crypto.randomUUID());
       if (submitting !== sent) return false;
       // 刷新会中断旧页面的请求。连接断开时服务端可能已接单，留给重开画布时核对。
       if (!result.success && !['NETWORK_ERROR', 'DISCONNECTED', 'TIMEOUT', 'EMPTY', 'TASK_ALREADY_ACCEPTED'].includes(result.error?.code)) submission?.unmark();
-      if (result.success && !sent.edited && (input.kind === 'launch' || input.kind === 'discuss')) {
-        const key = draftKey(treeId);
-        if (preserveDraft) {
-          confirmFollowUp(key, input);
-        } else {
-          writeDraft(key, { text: '' });
-          if (get().session.id === treeId) set({ draft: '' });
-        }
+      if (preserveDraft && (result.success || result.error?.code === 'TASK_ALREADY_ACCEPTED')) {
+        submission?.unmark();
+        if (!sent.edited) confirmFollowUp(draftKey(treeId), input);
+      } else if (result.success && !sent.edited && (input.kind === 'launch' || input.kind === 'discuss')) {
+        writeDraft(draftKey(treeId), { text: '' });
+        if (get().session.id === treeId) set({ draft: '' });
       }
       if (mine !== generation) {
         if (result.success && result.data.treeId === treeId && get().session.id === treeId) await refresh();

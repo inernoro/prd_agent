@@ -81,25 +81,26 @@ function matchingRuns(s: Session, action: string, node: string, draft: Draft, re
 }
 
 // 把待确认状态放在这一版草稿里。任何键入或改选都会通过 writeDraft 整份替换，自然撤销这个标记。
-export function markSubmission(s: Session, input: StartEmergenceRunInput) {
+export function markSubmission(s: Session, input: StartEmergenceRunInput, followUp = false) {
   const action = input.kind;
   if (action !== 'discuss' && action !== 'launch' && action !== 'root' && action !== 'explore') return;
   const node = action === 'root' ? ORIGIN : input.nodeId ?? '';
-  const key = draftKey(s.id, node), stored = readStored(key);
-  if (!key || !stored) return;
-  const { draft } = stored;
+  // 每个待确认的追问独立重试，不占用输入框的草稿和手动提交编号。
+  const key = draftKey(s.id, followUp ? 'followUp:' + input.prompt : node), stored = readStored(key);
+  const draft: Draft | undefined = followUp ? { text: input.prompt ?? '' } : stored?.draft;
+  if (!key || !draft) return;
   const submitted = action === 'launch' ? draft.text : draft.text.trim();
   if (!submitted.trim() || submitted !== (input.prompt ?? input.focus) || draft.kind !== input.promptKind) return;
   // 回执不明时，同稿同操作的主动重试交给服务端按原编号去重。换材料或改选引文即另算一次。
   const scope = JSON.stringify([s.system, s.materials.filter(m => m.kind !== 'system').map(m => m.id).sort(), input.picked]);
-  const requestId = stored.action === action && stored.scope === scope && typeof stored.requestId === 'string'
+  const requestId = stored?.action === action && stored.scope === scope && typeof stored.requestId === 'string'
     && /^[a-f0-9-]{36}$/i.test(stored.requestId) ? stored.requestId : crypto.randomUUID();
-  // 再涌现会另开画布，不能拿原画布的内容作证。
-  const before = action === 'launch' && s.directions.length ? undefined : [...matchingRuns(s, action, node, draft, requestId)];
+  // 追问只按请求回执确认，不参加清稿。再涌现会另开画布，不能拿原画布的内容作证。
+  const before = followUp || (action === 'launch' && s.directions.length) ? undefined : [...matchingRuns(s, action, node, draft, requestId)];
   const marked = JSON.stringify({ ...draft, action, before, requestId, scope });
   try { sessionStorage.setItem(key, marked); } catch { return; }
   const unmark = () => {
-    try { if (sessionStorage.getItem(key) === marked) writeDraft(key, draft); } catch { /* 保留原稿 */ }
+    try { if (sessionStorage.getItem(key) === marked) writeDraft(key, followUp ? { text: '' } : draft); } catch { /* 保留原稿 */ }
   };
   return { requestId, unmark };
 }
