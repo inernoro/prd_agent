@@ -1,5 +1,3 @@
-import { isSystemAdministrator } from '../domain/auth.js';
-
 /**
  * Trusted request stamps installed by the top-level authentication middleware.
  * Route handlers must not infer system-owner access from the mere presence of a
@@ -18,6 +16,12 @@ export interface HumanAuthContext {
     login?: string;
   };
   cdsSession?: unknown;
+}
+
+/** Account flags only. Project roles, device grants and agent keys are separate authorities. */
+export function isSystemAdministrator(user?: HumanAuthContext['cdsUser'] | null): boolean {
+  return (user?.isSystemOwner === true || user?.isAdministrator === true)
+    && (user.status === undefined || user.status === 'active') && user.authProvider !== 'sso';
 }
 
 /** Canonical ID from verified session stamps, never from a display name or body. */

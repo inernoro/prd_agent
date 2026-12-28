@@ -1,3 +1,7 @@
+import { isSystemAdministrator } from '../services/human-auth.js';
+
+export { isSystemAdministrator };
+
 /**
  * Authentication domain types for the CDS v4 multi-project refactor.
  *
@@ -226,17 +230,6 @@ export interface PublicCdsUser {
   status: CdsUser['status'];
   lastLoginAt: string | null;
   createdAt: string;
-}
-
-/** Account flags only. Project roles, device grants and agent keys are separate authorities. */
-export function isSystemAdministrator(user?: {
-  isSystemOwner?: boolean;
-  isAdministrator?: boolean;
-  authProvider?: string;
-  status?: string;
-} | null): boolean {
-  return (user?.isSystemOwner === true || user?.isAdministrator === true)
-    && (user.status === undefined || user.status === 'active') && user.authProvider !== 'sso';
 }
 
 // Bootstrap accounts remain protected targets. A regular administrator's grant can be revoked.
