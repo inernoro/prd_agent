@@ -22,7 +22,7 @@ import type {
   ModelOfferingItem,
   PlatformItem,
 } from '@/lib/types';
-import { fmtCompact, fmtDate, fmtMs, statusBadgeStyle } from '@/lib/logsHelpers';
+import { upstreamModelName, fmtCompact, fmtDate, fmtMs, statusBadgeStyle } from '@/lib/logsHelpers';
 
 type EntityKind = 'model' | 'provider' | 'app';
 
@@ -142,7 +142,7 @@ function RecentRequests({ items, emptyText }: { items: LlmLogListItem[]; emptyTe
         const badge = statusBadgeStyle(item.status, item.statusCode);
         return (
           <Link key={item.id} to={`/logs/${encodeURIComponent(item.id)}`}>
-            <div><strong>{item.logicalModelPublicId || item.model || '未标注模型'}</strong><span>{item.platformName || item.provider || '未标注 Provider'}</span></div>
+            <div><strong>{upstreamModelName(item) || '未标注模型'}</strong><span>{item.platformName || item.provider || '未标注 Provider'}</span></div>
             <div><span>{formatPlatformTime(item.startedAt)}</span><span>{fmtMs(item.durationMs)}</span><Chip label={badge.label} color={badge.color} bg={badge.bg} /></div>
           </Link>
         );
@@ -406,7 +406,7 @@ export function ProviderDetailsPage() {
   const totalCalls = models.reduce((sum, item) => sum + item.callCount, 0);
   const observedModels = Array.from(new Set(
     recent
-      .map((item) => item.logicalModelPublicId || item.model)
+      .map(upstreamModelName)
       .filter((model): model is string => Boolean(model)),
   ));
   const observedProtocol = recent.find((item) => item.protocol)?.protocol || provider?.platformType || '未标注';

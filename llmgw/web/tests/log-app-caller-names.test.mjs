@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appDisplayName, describeGatewayAuthDetail, gatewayRejection } from '../src/lib/logsHelpers.ts';
+import { upstreamModelName, appDisplayName, describeGatewayAuthDetail, gatewayRejection } from '../src/lib/logsHelpers.ts';
+
+test('型号取上游原始标识，不能用业务路由填补缺失数据', () => {
+  const entry = { logicalModelPublicId: 'map-emergence-openai-gpt-6.3-astra', provider: 'OpenAI', model: 'gpt-6.3-astra' };
+  assert.equal(upstreamModelName(entry), 'gpt-6.3-astra');
+  assert.equal(upstreamModelName({ ...entry, model: 'provider/name-v2' }), 'provider/name-v2');
+  assert.equal(upstreamModelName({ ...entry, routerTrace: { actualModel: 'actual-version' } }), 'actual-version');
+  assert.equal(upstreamModelName({ ...entry, model: '  ' }), '');
+  assert.equal(upstreamModelName({ ...entry, model: null }), '');
+  assert.equal(upstreamModelName({ ...entry, provider: 'gateway-auth' }), '');
+});
 
 test('网关准入拦截（403/404）在详情抽屉提供中文可读诊断说明，不影响 429 列表标签契约', () => {
   const leaseMsg = describeGatewayAuthDetail({
