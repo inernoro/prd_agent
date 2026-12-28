@@ -8,7 +8,7 @@
 #   ./quick.sh ci       - 本地跑一遍 CI（server + admin），尽量在提交前暴露问题
 #   ./quick.sh version  - 查看最近 10 个版本（git tags）
 #   ./quick.sh version v1.2.3 - git tag + git push origin tag
-#   ./quick.sh release-prepare 1.9.0 --notes-file <path>  - 备料：合并碎片 + 包裹 CHANGELOG + commit（不打 tag、不 push）
+#   ./quick.sh release-prepare 1.9.0 --notes-file <path>  - 备料：核实 Git 范围 + 生成版本说明 + commit（不打 tag、不 push）
 #   ./quick.sh release 1.9.0  - 把备料 commit 推送并打 tag
 
 set -e
@@ -437,6 +437,7 @@ release_version() {
         exit 1
     fi
 
+    python3 -B scripts/lib/changelog_history.py --verify-release "${1#v}" || exit 1
     log_info "Pushing release commit..."
     git push
     publish_version_tag "$1"
@@ -512,7 +513,7 @@ show_help() {
     echo "  all        Start backend (API + LLM gateway serving) + admin together (single console output)"
     echo "  ci         Run local CI checks (server + admin)"
     echo "  version           Show recent 10 versions; pass a version to tag+push"
-    echo "  release-prepare   Assemble fragments + wrap CHANGELOG version header + commit"
+    echo "  release-prepare   Review Git range + prepare release notes + commit"
     echo "                    Usage: ./quick.sh release-prepare 1.9.0 --notes-file <path>"
     echo "  release           Push the prepared commit, then tag + push the tag"
     echo "                    Usage: ./quick.sh release 1.9.0  (run release-prepare first)"
@@ -546,7 +547,7 @@ case "${1:-}" in
         release_version "${2:-}"
         ;;
     "release-prepare")
-        # 备料：合并 changelogs/ 碎片 + 包裹 CHANGELOG.md 版本头 + commit
+        # 备料：核实版本范围 + 更新 CHANGELOG.md 版本头 + commit
         # 用法：./quick.sh release-prepare 1.9.0 --notes-file <path>
         shift
         bash "$SCRIPT_DIR/scripts/release-prepare.sh" "$@"

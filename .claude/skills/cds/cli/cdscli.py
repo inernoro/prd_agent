@@ -13920,7 +13920,7 @@ def cmd_sync_from_cds(args: argparse.Namespace) -> None:
             f"[WARN] CLI/docs 里 {len(removed_from_cds)} 个端点在 CDS 已删除，"
             f"删 CLI 命令 or 标 DEPRECATED")
     if missing_in_cli or missing_in_docs or removed_from_cds:
-        suggestions.append("改完 bump cdscli.py 的 VERSION + 加 changelog 碎片")
+        suggestions.append("更新 CLI 与技能版本及分发清单，在提交和 PR 说明影响。长期接口或权限取舍先查 CDS 工程规划。")
     if not suggestions:
         suggestions.append("[OK] CDS / CLI / docs 三边同步，无需更新")
 
