@@ -5,7 +5,7 @@ import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { PublishedPreviewFrame } from '@/components/web-hosting/PublishedPreviewFrame';
 import { FilmDeliveryError } from '@/services/real/directFilm';
-import { downloadCloudFilmExport, getCloudFilmExport, queueCloudFilmExport, readCloudFilmFile, readQuickCreationExport, readQuickCreationPlayer } from '@/services/real/quickCreation';
+import { downloadCloudFilmExport, getCloudFilmExport, queueCloudFilmExport, readCloudFilmFile, readQuickCreationExport, readQuickCreationPlayer, type CloudFilmExport } from '@/services/real/quickCreation';
 import { detectBrowserExport, exportFilmInBrowser, type ExportContainer, type ExportProgress } from './filmExportRuntime';
 import { formatClock } from './format';
 import type { QcRun } from './types';
@@ -117,10 +117,9 @@ function SaveCloudFilm({ run }: { run: QcRun }) {
 }
 
 function CloudExport({ run, offerRequest }: { run: QcRun; offerRequest: boolean }) {
-  const [state, setState] = useState<'none' | 'queued' | 'running' | 'failed' | 'done'>();
+  const [result, setResult] = useState<CloudFilmExport>();
+  const { status: state, ahead, estimatedMinutes } = result ?? {};
   const [reload, setReload] = useState(0);
-  const [ahead, setAhead] = useState(0);
-  const [estimatedMinutes, setEstimatedMinutes] = useState<number>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const active = state === 'queued' || state === 'running';
@@ -133,7 +132,7 @@ function CloudExport({ run, offerRequest }: { run: QcRun; offerRequest: boolean 
       const response = await getCloudFilmExport(run.id, controller.signal);
       if (controller.signal.aborted) return;
       if (response.success) {
-        setState(response.data.status); setAhead(response.data.ahead); setEstimatedMinutes(response.data.estimatedMinutes); setError(response.data.error);
+        setResult(response.data); setError(response.data.error);
         if (response.data.status === 'queued' || response.data.status === 'running') timer = window.setTimeout(poll, 3000);
       } else if (active) timer = window.setTimeout(poll, 4000);
       else setError('暂时无法查询服务器导出状态。');
@@ -144,14 +143,16 @@ function CloudExport({ run, offerRequest }: { run: QcRun; offerRequest: boolean 
   const queue = async () => {
     setBusy(true);
     const response = await queueCloudFilmExport(run.id).finally(() => setBusy(false));
-    if (response.success) { setState(response.data.status); setAhead(response.data.ahead); setEstimatedMinutes(response.data.estimatedMinutes); setError(response.data.error); }
+    if (response.success) { setResult(response.data); setError(response.data.error); }
     else setError(response.error?.message ?? '暂时没有排进去，可以再试');
   };
-  // 先读已有任务，避免把尚未返回的状态当作可新建的任务。
-  if (!state) return error ? <div className="flex flex-wrap items-center gap-2 text-xs" role="status">
-    {error}<Button size="sm" variant="secondary" onClick={() => { setError(undefined); setReload(n => n + 1); }}>重新查询</Button>
-  </div> : null;
-  if (!offerRequest && state === 'none') return null;
+  // 缺少标记时沿用原有下载入口。明确无文件的已完成任务只能重查，不能重复排队。
+  const unavailable = state === 'done' && result?.downloadAvailable === false;
+  if (unavailable || (!state && error)) return <div className="flex flex-wrap items-center gap-2 text-xs" role="status">
+    {unavailable ? '云端文件暂时无法下载，请稍后重新查询。' : error}
+    <Button size="sm" variant="secondary" onClick={() => { setResult(undefined); setError(undefined); setReload(n => n + 1); }}>重新查询</Button>
+  </div>;
+  if (!state || (!offerRequest && state === 'none')) return null;
   return <div className="space-y-2" data-qc="cloud-export" data-state={state}>
     {active ? <p className="m-0 text-xs text-token-secondary" role="status">
       {state === 'queued' ? `已交给服务器导出，前面还有 ${ahead} 个${estimatedMinutes ? `，预计约 ${estimatedMinutes} 分钟后可以下载` : ''}。` : '服务器正在合成，可以稍后回来下载。'}
@@ -163,6 +164,12 @@ function CloudExport({ run, offerRequest }: { run: QcRun; offerRequest: boolean 
 }
 
 export function BrowserExport({ run }: { run: QcRun }) {
+  // 同一作品换配音或封面后，卸载旧版本的合成任务、临时文件和云端下载状态。
+  const version = JSON.stringify([run.id, run.narrationRevision, run.cover?.revision]);
+  return <FilmExport key={version} run={run} />;
+}
+
+function FilmExport({ run }: { run: QcRun }) {
   const [container, setContainer] = useState<ExportContainer | null | undefined>();
   const [frameHtml, setFrameHtml] = useState('');
   const [progress, setProgress] = useState<ExportProgress>();
@@ -226,7 +233,7 @@ export function BrowserExport({ run }: { run: QcRun }) {
   if (container === null) return <div className="qc-card mt-3 space-y-1 p-3" data-qc="export-unsupported">
     <div className="text-sm font-medium">这个浏览器不能在本机合成视频</div>
     <p className="m-0 text-xs text-token-secondary">请用电脑上的 Chrome、Edge 或 Safari 打开这一页，也可以排队请服务器导出。</p>
-    <CloudExport key={`${run.id}-${run.narrationRevision}`} run={run} offerRequest />
+    <CloudExport run={run} offerRequest />
   </div>;
   return (
     <section className="mt-4 space-y-2" data-qc="export-card" data-state={download ? 'done' : busy ? 'exporting' : 'ready'}>
@@ -248,7 +255,7 @@ export function BrowserExport({ run }: { run: QcRun }) {
         </div> : <Button size="sm" variant="secondary" data-qc="export-start" disabled={!container} onClick={() => void start()}>
           <Download size={14} />导出 {container === 'webm' ? 'WebM' : 'MP4'} 文件
         </Button>}
-        <CloudExport key={`${run.id}-${run.narrationRevision}`} run={run} offerRequest={Boolean(container) && !busy && (!download || container === 'webm')} />
+        <CloudExport run={run} offerRequest={Boolean(container) && !busy && (!download || container === 'webm')} />
       </div>
       {error && <p className="m-0 text-xs text-[color:var(--accent-fg-error)]" role="alert">{error}</p>}
     </section>

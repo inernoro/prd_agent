@@ -137,7 +137,7 @@ export async function readQuickCreationExport(runId: string, container: 'mp4' | 
   return { html, bundle: bundle ?? await readQuickCreationBundle(runId, signal) };
 }
 
-type CloudFilmExport = { status: 'none' | 'queued' | 'running' | 'failed' | 'done'; ahead: number; estimatedMinutes?: number; error?: string; downloadAvailable: boolean };
+export type CloudFilmExport = { status: 'none' | 'queued' | 'running' | 'failed' | 'done'; ahead: number; estimatedMinutes?: number; error?: string; downloadAvailable?: boolean };
 
 export function getCloudFilmExport(runId: string, signal?: AbortSignal) {
   return apiRequest<CloudFilmExport>(`${base}/runs/${encodeURIComponent(runId)}/export`, { signal });

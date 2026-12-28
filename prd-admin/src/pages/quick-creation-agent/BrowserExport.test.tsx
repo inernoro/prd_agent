@@ -19,7 +19,10 @@ vi.mock('./filmExportRuntime', () => ({
 const run = { id: 'original', title: '原片', aspect: 'portrait' } as QcRun;
 let host: HTMLDivElement;
 let root: Root;
-const render = () => act(async () => { root.render(<BrowserExport run={run} />); });
+const render = (item = run) => act(async () => { root.render(<BrowserExport run={item} />); });
+const ready = (source = document.querySelector('iframe')!.contentWindow!) => act(async () => {
+  window.dispatchEvent(new MessageEvent('message', { source, data: { type: 'map-film-ready' } }));
+});
 const find = (label: string) => Array.from(host.querySelectorAll('button')).find(el => el.textContent === label);
 const click = async (label: string) => {
   const button = find(label);
@@ -69,18 +72,51 @@ it('只接受本次沙箱的就绪通知，取帧失败后可以直接使用服�
   await render();
   api.render.mockRejectedValue(new Error('本机导出等待画面超时'));
   await click('导出 MP4 文件');
-  const frame = document.querySelector('iframe')!;
-  const ready = (source: Window) => act(async () => {
-    window.dispatchEvent(new MessageEvent('message', { source, data: { type: 'map-film-ready' } }));
-  });
   await ready(window);
   expect(api.render).not.toHaveBeenCalled();
-  await ready(frame.contentWindow!);
+  await ready();
   expect(api.render).toHaveBeenCalledOnce();
   expect(document.querySelector('iframe')).toBeNull();
   expect(host.textContent).toContain('画面超时');
   expect(find('请服务器导出')).toBeDefined();
   expect(api.queue).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['换配音', { narrationRevision: 'new' }],
+  ['换封面', { cover: { revision: 'new' } }],
+  ['换作品', { id: 'other' }],
+] as const)('%s 后释放旧文件，同一版本刷新仍可下载', async (_, change) => {
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:old', revokeObjectURL: revoke });
+  api.render.mockResolvedValue(new Blob(['old']));
+  await render();
+  await click('导出 MP4 文件');
+  await ready();
+  await render({ ...run });
+  expect(host.querySelector('a')?.href).toBe('blob:old');
+  expect(revoke).not.toHaveBeenCalled();
+  await render({ ...run, ...change });
+  expect(host.querySelector('a')).toBeNull();
+  expect(revoke).toHaveBeenCalledWith('blob:old');
+  expect(find('导出 MP4 文件')?.disabled).toBe(false);
+  expect(api.queue).not.toHaveBeenCalled();
+});
+
+it('合成中换配音会中止旧任务，旧任务晚返回也不能再提供旧文件', async () => {
+  let finish!: (blob: Blob) => void;
+  const create = vi.fn(() => 'blob:old');
+  vi.stubGlobal('URL', { createObjectURL: create, revokeObjectURL: vi.fn() });
+  api.render.mockImplementationOnce(() => new Promise<Blob>(resolve => { finish = resolve; }));
+  await render({ ...run, narrationRevision: 'old' });
+  await click('导出 MP4 文件');
+  await ready();
+  await render({ ...run, narrationRevision: 'new' });
+  expect(api.render.mock.calls[0][4].aborted).toBe(true);
+  expect(document.querySelector('iframe')).toBeNull();
+  await act(async () => finish(new Blob(['old'])));
+  expect(create).not.toHaveBeenCalled();
+  expect(find('导出 MP4 文件')?.disabled).toBe(false);
 });
 
 it('读取素材出错时退出准备状态，保留重试和服务器导出入口', async () => {
@@ -117,6 +153,29 @@ it('查不到状态时只允许重新查询，确认已有文件后直接下载'
   expect(api.download).toHaveBeenCalledWith(run.id, run.title, expect.any(AbortSignal));
   expect(api.queue).not.toHaveBeenCalled();
   expect(api.read).not.toHaveBeenCalled();
+});
+
+it.each(['查询', '提交'])('%s 返回已完成但文件不可下载时，只允许重新查询云端状态', async action => {
+  const unavailable = { success: true, data: { status: 'done', ahead: 0, downloadAvailable: false } };
+  if (action === '查询') api.status.mockResolvedValueOnce(unavailable);
+  else api.queue.mockResolvedValueOnce(unavailable);
+  await render();
+  if (action === '提交') await click('请服务器导出');
+  expect(find('下载云端导出的 MP4')).toBeUndefined();
+  expect(find('请服务器导出')).toBeUndefined();
+  expect(find('重试服务器导出')).toBeUndefined();
+  api.status.mockResolvedValue(status('done'));
+  await click('重新查询');
+  expect(find('下载云端导出的 MP4')).toBeDefined();
+  expect(api.queue).toHaveBeenCalledTimes(action === '提交' ? 1 : 0);
+  expect(api.download).not.toHaveBeenCalled();
+});
+
+it('已完成的响应缺少下载标记时仍保留下载入口', async () => {
+  api.status.mockResolvedValue({ success: true, data: { status: 'done', ahead: 0 } });
+  await render();
+  await click('下载云端导出的 MP4');
+  expect(api.download).toHaveBeenCalledWith(run.id, run.title, expect.any(AbortSignal));
 });
 
 it('下载被浏览器拦住后可手动读取，支持取消和重试，换作品会释放临时文件', async () => {
@@ -162,10 +221,7 @@ it('本机导出 WebM 后仍然可以重试失败的服务器 MP4 任务', async
   vi.stubGlobal('URL', { createObjectURL: () => 'blob:test', revokeObjectURL: vi.fn() });
   await render();
   await click('导出 WebM 文件');
-  const frame = document.querySelector('iframe')!;
-  await act(async () => {
-    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { type: 'map-film-ready' } }));
-  });
+  await ready();
   expect(host.querySelector('a')?.download).toBe('原片.webm');
   expect(find('重试服务器导出')).toBeDefined();
   expect(api.queue).not.toHaveBeenCalled();
@@ -281,10 +337,7 @@ it('本机 MP4 成功后仍可查找此前已生成的云端文件', async () =>
   vi.stubGlobal('URL', { createObjectURL: () => 'blob:test', revokeObjectURL: vi.fn() });
   await render();
   await click('导出 MP4 文件');
-  const frame = document.querySelector('iframe')!;
-  await act(async () => {
-    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { type: 'map-film-ready' } }));
-  });
+  await ready();
   expect(host.querySelector('a')?.download).toBe('原片.mp4');
   await click('重新查询');
   expect(find('下载云端导出的 MP4')).toBeDefined();

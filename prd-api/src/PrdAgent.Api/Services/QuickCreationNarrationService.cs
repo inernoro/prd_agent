@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.DataProtection;
@@ -6,6 +7,7 @@ using PrdAgent.Api.Services.Speech;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Services;
 using PrdAgent.Infrastructure.Services.AssetStorage;
+using static PrdAgent.Api.Services.QuickCreationNarrationTimeline;
 
 namespace PrdAgent.Api.Services;
 
@@ -14,7 +16,6 @@ public sealed class QuickCreationNarrationService(
 {
     private const int MaxPreviewChars = 100;
     private const int SampleRate = SpeechCapabilityPolicy.PcmSampleRate;
-    private const int BytesPerSecond = SampleRate * 2;
     private static readonly JsonSerializerOptions Json = QuickCreationBrowserPlayback.CompactJsonOptions;
     private static readonly string SampleText = "大家好，接下来用一个简短的故事，和你一起了解今天的重点。";
 
@@ -78,7 +79,7 @@ public sealed class QuickCreationNarrationService(
     }
 
     internal async Task<QuickCreationNarrationMix> CreateMixAsync(DesignArtifactRun run, byte[] original,
-        QuickCreationNarrationChoice choice, CancellationToken ct)
+        QuickCreationNarrationChoice choice, CancellationToken ct, bool initialCreation = false)
     {
         var film = JsonNode.Parse(original)!.AsObject();
         var scenes = film["scenes"]!.AsArray();
@@ -94,48 +95,29 @@ public sealed class QuickCreationNarrationService(
         var workspace = Directory.CreateTempSubdirectory("map-quick-voice-");
         try
         {
-            var pcmPath = Path.Combine(workspace.FullName, "narration.pcm");
-            var timings = new List<SceneTiming>(scenes.Count);
-            var sourceStart = 0d;
-            long samples = 0;
-            var cueIndex = 0;
-            await using (var pcm = File.Create(pcmPath))
+            // 长片按段解码落盘，内存只需保留偏移量，不额外常驻整片的 PCM。
+            var parts = new List<List<Clip>>(captions.Length);
+            await using (var source = File.Create(Path.Combine(workspace.FullName, "parts.pcm")))
             {
-                foreach (var scene in scenes)
+                foreach (var line in narration.Clips)
                 {
-                    var sourceDuration = scene!["durationSec"]!.GetValue<double>();
-                    var sourceEnd = sourceStart + sourceDuration;
-                    var sceneStart = samples;
-                    var previousEnd = 0d;
-                    var anchors = new List<TimeAnchor> { new(0, 0) };
-                    while (cueIndex < captions.Length && (captions[cueIndex].FromSec < sourceEnd || timings.Count == scenes.Count - 1))
+                    var clips = new List<Clip>(line.Count);
+                    foreach (var segment in line)
                     {
-                        var cue = captions[cueIndex];
-                        var nextStart = cueIndex + 1 < captions.Length ? captions[cueIndex + 1].FromSec - sourceStart : sourceDuration;
-                        var localFrom = Math.Clamp(cue.FromSec - sourceStart, previousEnd, sourceDuration);
-                        var localTo = Math.Clamp(Math.Min(cue.ToSec - sourceStart, nextStart), localFrom, sourceDuration);
-                        samples += WriteSilence(pcm, localFrom - previousEnd);
-                        anchors.Add(new((samples - sceneStart) / (double)SampleRate, localFrom));
-                        var subtitleFrom = samples / (double)SampleRate;
-                        foreach (var clip in narration.Clips[cueIndex])
-                        {
-                            var audio = await NormalizeAsync(clip, narration.Format, workspace.FullName, ct);
-                            await pcm.WriteAsync(audio, ct);
-                            samples += audio.Length / 2;
-                        }
-                        mix.Captions.Add(new(subtitleFrom, samples / (double)SampleRate, spokenCaptions[cueIndex]));
-                        cueIndex++;
-                        anchors.Add(new((samples - sceneStart) / (double)SampleRate, localTo));
-                        previousEnd = localTo;
+                        var audio = await NormalizeAsync(segment, narration.Format, workspace.FullName, ct);
+                        clips.Add(Measure(audio, source.Position / 2));
+                        await source.WriteAsync(audio, ct);
                     }
-                    samples += WriteSilence(pcm, sourceDuration - previousEnd);
-                    var duration = (samples - sceneStart) / (double)SampleRate;
-                    anchors.Add(new(duration, sourceDuration));
-                    timings.Add(new(duration, sourceDuration, anchors));
-                    sourceStart = sourceEnd;
+                    parts.Add(clips);
+                    line.Clear();
                 }
             }
-            mix.DurationSec = samples / (double)SampleRate;
+            var target = FitTarget(run.QuickCreation!, initialCreation, choice.Speed);
+            var timeline = new QuickCreationNarrationTimeline(
+                scenes.Select(s => s!["durationSec"]!.GetValue<double>()).ToArray(), captions, parts, target);
+            var pcmPath = await RenderTimelineAsync(timeline, workspace.FullName, ct);
+            var timings = timeline.Align(new FileInfo(pcmPath).Length / 2, spokenCaptions, mix);
+            CheckDuration(mix.DurationSec, target);
             if (!run.QuickCreation!.Trial && mix.DurationSec > QuickCreationExportWorker.MaximumBrowserFilmSeconds)
                 throw new SpeechException("NARRATION_TOO_LONG_TO_EXPORT", "所选语速使成片超出云端导出的时长。原配音仍可播放和导出。", 409);
             var aac = Path.Combine(workspace.FullName, "audio.mp4");
@@ -212,14 +194,42 @@ public sealed class QuickCreationNarrationService(
     private static string SceneHash(JsonArray scenes)
         => SpeechCapabilityPolicy.Hash(string.Join("\n", scenes.Select(scene => scene!["code"]!.GetValue<string>())));
 
-    private static long WriteSilence(Stream pcm, double seconds)
+    // 只调整新生成的长片。短片、试看、用户指定的快慢和主动换音沿用原节奏。
+    internal static int? FitTarget(QuickCreationInput input, bool initialCreation, double speed) =>
+        initialCreation && !input.Trial && speed == 1 && input.TargetDurationSec is 300 or 600
+            ? input.TargetDurationSec : null;
+
+    internal static async Task<string> RenderTimelineAsync(QuickCreationNarrationTimeline timeline, string workspace, CancellationToken ct)
     {
-        var samples = (long)Math.Round(seconds * SampleRate);
-        Span<byte> zeros = stackalloc byte[4096];
-        zeros.Clear();
-        for (var bytes = samples * 2; bytes > 0; bytes -= zeros.Length)
-            pcm.Write(zeros[..(int)Math.Min(bytes, zeros.Length)]);
-        return samples;
+        var input = Path.Combine(workspace, "narration.pcm");
+        await using (var parts = File.OpenRead(Path.Combine(workspace, "parts.pcm")))
+        await using (var pcm = File.Create(input))
+        {
+            var buffer = new byte[64 * 1024];
+            foreach (var line in timeline.Lines)
+            {
+                // 新文件内未写入的区间读作零采样，保留原稿的无声部分。
+                pcm.Position = line.Start * 2;
+                foreach (var part in line.Parts)
+                {
+                    parts.Position = part.Offset * 2;
+                    for (var remaining = part.Samples * 2; remaining > 0;)
+                    {
+                        var chunk = buffer.AsMemory(0, Math.Min(buffer.Length, remaining));
+                        await parts.ReadExactlyAsync(chunk, ct);
+                        await pcm.WriteAsync(chunk, ct);
+                        remaining -= chunk.Length;
+                    }
+                }
+            }
+            pcm.SetLength(timeline.Samples * 2);
+        }
+        if (timeline.Tempo == 1) return input;
+        var output = Path.Combine(workspace, "paced.pcm");
+        var filter = FormattableString.Invariant($"atrim=start_sample={timeline.Intro},asetpts=PTS-STARTPTS,atempo={timeline.Tempo:F7},adelay={timeline.Intro}S:all=1");
+        await FfmpegAsync(["-f", "s16le", "-ar", SampleRate.ToString(CultureInfo.InvariantCulture), "-ac", "1",
+            "-i", input, "-af", filter, "-f", "s16le", output], ct);
+        return output;
     }
 
     private static async Task<byte[]> NormalizeAsync(byte[] clip, string format, string workspace, CancellationToken ct)
@@ -262,8 +272,6 @@ public sealed class QuickCreationNarrationService(
         if (process.ExitCode != 0) throw new InvalidOperationException("配音编码没有完成");
     }
 
-    private sealed record TimeAnchor(double At, double Source);
-    private sealed record SceneTiming(double DurationSec, double SourceDurationSec, List<TimeAnchor> Anchors);
     private sealed record NarrationOverlay(List<SceneTiming> Timings, byte[] Aac, byte[] Opus);
 }
 

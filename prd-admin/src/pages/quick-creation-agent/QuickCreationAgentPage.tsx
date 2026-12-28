@@ -1160,7 +1160,7 @@ export function QuickCreationAgentPage() {
             </p>}
             {run.cover && run.publish.siteId && run.isOwner !== false && <FilmCoverSettings key={run.id} run={run}
               onSaved={updated => setRun(current => current?.id === updated.id ? updated : current)} />}
-            {run.bundleUrl && run.isOwner !== false && <BrowserExport key={`${run.id}-${run.cover?.revision ?? ''}`} run={run} />}
+            {run.bundleUrl && run.isOwner !== false && <BrowserExport run={run} />}
           </section>
         )}
       </AgentTurn>
