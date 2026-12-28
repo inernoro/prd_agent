@@ -27,6 +27,8 @@ public class LoginResponse
 
     /// <summary>是否需要重置密码（首次登录时为 true）</summary>
     public bool MustResetPassword { get; set; } = false;
+
+    public int? EmergencyPasswordRemaining { get; set; }
 }
 
 /// <summary>

@@ -65,6 +65,7 @@ export const api = {
     avatarUpload: (userId: string) => `/api/users/${userId}/avatar/upload`,
     displayName: (userId: string) => `/api/users/${userId}/display-name`,
     unlock: (userId: string) => `/api/users/${userId}/unlock`,
+    unlockEmergencyPassword: (userId: string) => `/api/users/${encodeURIComponent(userId)}/emergency-password/unlock`,
     forceExpire: (userId: string) => `/api/users/${userId}/force-expire`,
     forceExpireAll: () => '/api/users/force-expire-all',
     miduoSsoConfig: () => '/api/users/miduo-sso/config',

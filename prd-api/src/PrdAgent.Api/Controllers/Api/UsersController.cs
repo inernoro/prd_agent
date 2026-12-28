@@ -288,6 +288,7 @@ public class UsersController : ControllerBase
                 IsLocked = remaining > 0,
                 LockoutRemainingSeconds = remaining,
                 SystemRoleKey = u.SystemRoleKey,
+                EmergencyPasswordRemaining = EmergencyPasswordLogin.Remaining(u),
                 MiduoSsoSubjectType = u.MiduoSsoSubjectType,
                 MiduoSsoSubjectMasked = u.MiduoSsoSubjectMasked,
                 MiduoSsoDisplayNameSnapshot = u.MiduoSsoDisplayNameSnapshot,
@@ -981,6 +982,20 @@ public class UsersController : ControllerBase
         }
 
         return Ok(ApiResponse<object>.Ok(payload2));
+    }
+
+    /// <summary>仅重置已耗尽的应急登录次数，保留密码错误锁定和账号状态。</summary>
+    [HttpPost("{userId}/emergency-password/unlock")]
+    public async Task<IActionResult> UnlockEmergencyPassword(string userId, CancellationToken ct)
+    {
+        if (User.FindFirstValue("clientType") != "admin" || User.FindFirstValue("authType") == "agent-apikey")
+            return Forbid();
+        var actor = GetAdminId();
+        var requestId = HttpContext.Items["RequestId"]?.ToString() ?? HttpContext.TraceIdentifier;
+        if (!await EmergencyPasswordLogin.UnlockAsync(_db.Users, userId, actor, requestId, ct))
+            return Conflict(ApiResponse<object>.Fail("EMERGENCY_UNLOCK_DENIED", "无法解锁，请核对账号状态、剩余次数并由其他管理员操作。"));
+        _logger.LogInformation("Emergency password unlocked. actor={Actor} userId={UserId} requestId={RequestId}", actor, userId, requestId);
+        return Ok(ApiResponse<bool>.Ok(true));
     }
 
     /// <summary>

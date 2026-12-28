@@ -43,6 +43,35 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); document.documentElement.removeAttribute('data-theme'); });
 
 describe('登录表单与快速入场', () => {
+  it('仅服务端确认应急资格后显示表单，输错可重试，耗尽后收起', async () => {
+    api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], passwordLoginDisabled: true } });
+    sessionStorage.setItem('prd-miduo-sso-state', 'test-state');
+    api.loginWithMiduoPlanetToken.mockResolvedValueOnce({ success: false, error: { code: 'SSO_EMERGENCY_PASSWORD_AVAILABLE' } });
+    await mount('/login?ssoProvider=miduo-planet&token=test-token&state=test-state');
+    expect(host.textContent).toContain('可成功登录 3 次');
+    const username = host.querySelector<HTMLInputElement>('input[autocomplete="username"]')!;
+    expect(username.value).toBe('');
+    await fill(username, 'member');
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!, 'sample-secret');
+    api.login.mockResolvedValueOnce({ success: false, error: { code: 'INVALID_CREDENTIALS', message: '请重试' } })
+      .mockResolvedValueOnce({ success: false, error: { code: 'EMERGENCY_PASSWORD_EXHAUSTED', message: '请联系管理员解锁' } });
+    const submit = [...host.querySelectorAll('button')].find(b => b.textContent === '应急密码登录')!;
+    await act(async () => submit.click());
+    expect(api.login).toHaveBeenCalledWith('member', 'sample-secret', true);
+    expect(host.textContent).toContain('请重试');
+    await act(async () => submit.click());
+    expect(host.querySelector('input[autocomplete="current-password"]')).toBeNull();
+    expect(host.textContent).toContain('请联系管理员解锁');
+  });
+
+  it('星球令牌无效时不提供应急登录', async () => {
+    api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], passwordLoginDisabled: true } });
+    sessionStorage.setItem('prd-miduo-sso-state', 'test-state');
+    api.loginWithMiduoPlanetToken.mockResolvedValueOnce({ success: false, error: { code: 'INVALID_TOKEN' } });
+    await mount('/login?ssoProvider=miduo-planet&token=test-token&state=test-state&emergency=true');
+    expect(host.querySelector('input[autocomplete="current-password"]')).toBeNull();
+  });
+
   it('未开启皮肤时没有角色扫描，鉴权通过直接导航', async () => {
     useEntrySkinStore.setState({ skin: 'standard' });
     api.login.mockResolvedValue({ success: true, data: { user: { username: 'admin' }, accessToken: 'test-token', refreshToken: '', sessionKey: '' } });

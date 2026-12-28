@@ -115,6 +115,7 @@ public class MiduoPlanetSsoController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "clientType 必须是 admin 或 desktop"));
         }
 
+        if (clientType == "admin") EmergencyPasswordLogin.Clear(HttpContext);
         var validation = await ValidateLoginTokenAsync(options, token, clientType, ct);
         if (validation.ErrorCode != null)
         {
@@ -149,6 +150,21 @@ public class MiduoPlanetSsoController : ControllerBase
             return StatusCode(503, ApiResponse<object>.Fail("SSO_AUDIT_UNAVAILABLE", "无法记录登录结果，请稍后重试。"));
         }
         Response.Headers["X-SSO-Audit-Status"] = "complete";
+        if (EmergencyPasswordLogin.CanOffer(clientType, options.PasswordLoginDisabled, profile.UseBoundId,
+            profile.IdHash, decision.Outcome) && !string.IsNullOrWhiteSpace(profile.DisplayName))
+        {
+            // 仅以原绑定快照限制候选范围，禁止按可编辑昵称建立星球绑定。
+            var candidates = await _db.Users.Find(x => x.MiduoSsoDisplayNameSnapshot == profile.DisplayName)
+                .Limit(2).ToListAsync(ct);
+            if (candidates.Count == 1 && await EmergencyPasswordLogin.CanUseAsync(HttpContext, candidates[0], ct))
+            {
+                if (EmergencyPasswordLogin.Remaining(candidates[0]) == 0)
+                    return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Exhausted, "3 次应急登录已用完，请联系管理员解锁。"));
+                EmergencyPasswordLogin.Offer(HttpContext, profile.Audit.Id, profile.IdHash!, candidates[0], options.SettingsUpdatedAt);
+                return Unauthorized(ApiResponse<object>.Fail(EmergencyPasswordLogin.Offered,
+                    "米多星球未返回手机号，可临时使用 MAP 用户名和密码登录。"));
+            }
+        }
         if (decision.Error is { } error)
         {
             var (status, message) = error switch

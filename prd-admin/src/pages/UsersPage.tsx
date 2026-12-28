@@ -7,7 +7,7 @@ import { Select } from '@/components/design/Select';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { Dialog } from '@/components/ui/Dialog';
-import { getUsers, createUser, updateUserPassword, updateUserRole, updateUserStatus, unlockUser, forceExpireUser, forceExpireAll, updateUserDisplayName, adminImpersonate, getSystemRoles, getUserAuthz, updateUserAuthz, getAdminPermissionCatalog, getUserRateLimit, updateUserRateLimit, bulkDeleteUsers, getMiduoSsoConfig, importMiduoSsoBindings, updateMiduoSsoConfig } from '@/services';
+import { getUsers, createUser, updateUserPassword, updateUserRole, updateUserStatus, unlockUser, unlockEmergencyPassword, forceExpireUser, forceExpireAll, updateUserDisplayName, adminImpersonate, getSystemRoles, getUserAuthz, updateUserAuthz, getAdminPermissionCatalog, getUserRateLimit, updateUserRateLimit, bulkDeleteUsers, getMiduoSsoConfig, importMiduoSsoBindings, updateMiduoSsoConfig } from '@/services';
 import { SlidersHorizontal, MoreVertical, Pencil, Search, UserCog, Gauge, Trash2, FolderOpen, Image, Bug, Zap, Link2, RefreshCw } from 'lucide-react';
 import { getRoleMeta, ALL_ROLES } from '@/lib/roleConfig';
 import { AvatarEditDialog } from '@/components/ui/AvatarEditDialog';
@@ -18,6 +18,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useNavigate } from 'react-router-dom';
 import { systemDialog } from '@/lib/systemDialog';
 import { toast } from '@/lib/toast';
+import { hasEffectivePermission } from '@/lib/permissionAccess';
 import { useAuthStore } from '@/stores/authStore';
 import { useThemeStore } from '@/stores/themeStore';
 import { glassPanel } from '@/lib/glassStyles';
@@ -45,6 +46,7 @@ type UserRow = {
   totalRunCount?: number;
   totalImageCount?: number;
   defectCount?: number;
+  emergencyPasswordRemaining?: number | null;
   miduoSsoSubjectType?: string | null;
   miduoSsoSubjectMasked?: string | null;
   miduoSsoDisplayNameSnapshot?: string | null;
@@ -166,6 +168,7 @@ export default function UsersPage() {
   const { login: authLogin, logout, setPermissionsLoaded, setMenuCatalogLoaded } = useAuthStore(useShallow((s) => ({ login: s.login, logout: s.logout, setPermissionsLoaded: s.setPermissionsLoaded, setMenuCatalogLoaded: s.setMenuCatalogLoaded })));
   const loadThemeFromServer = useThemeStore((s) => s.loadFromServer);
   const loadNavOrderFromServer = useNavOrderStore((s) => s.loadFromServer);
+  const canManagePassword = useAuthStore((s) => hasEffectivePermission(s.permissions ?? [], 'users.write', s.user?.userId === 'root'));
   const canAuthzManage = useAuthStore((s) => Array.isArray(s.permissions) && s.permissions.includes('authz.manage'));
 
   // 用户后台权限（systemRoleKey + allow/deny）
@@ -704,6 +707,29 @@ export default function UsersPage() {
       setRateLimitOpen(false);
     } finally {
       setRateLimitSaving(false);
+    }
+  };
+
+  const onUnlockEmergencyPassword = async (u: UserRow) => {
+    if (!canManagePassword || u.userId === currentUserId || unlockingUserId) return;
+    if (!await systemDialog.confirm({
+      title: '解锁应急密码登录',
+      message: `请先核实 ${u.displayName || u.username}（${u.username}）的身份。解锁后可再用密码登录 3 次，输错密码的临时锁定仍然有效。`,
+      confirmText: '确认解锁', cancelText: '取消', tone: 'neutral',
+    })) return;
+    setUnlockingUserId(u.userId);
+    try {
+      const res = await unlockEmergencyPassword(u.userId);
+      if (!res.success) {
+        toast.error(res.error.message);
+        return;
+      }
+      toast.success('已恢复 3 次应急密码登录');
+      await load();
+    } catch {
+      toast.error('未能确认解锁结果，请刷新用户列表后核对。');
+    } finally {
+      setUnlockingUserId(null);
     }
   };
 
@@ -1260,6 +1286,11 @@ export default function UsersPage() {
                               已禁用
                             </span>
                           )}
+                          {u.emergencyPasswordRemaining != null && u.emergencyPasswordRemaining < 3 && (
+                            <div className="mt-1 text-[11px] text-token-secondary">
+                              {u.emergencyPasswordRemaining === 0 ? '应急密码已锁定' : `应急密码剩余 ${u.emergencyPasswordRemaining} 次`}
+                            </div>
+                          )}
                           <div className="mt-1 text-[10px]" style={{ color: isLockedUser(u) ? 'var(--semantic-danger-text)' : 'var(--text-tertiary)' }}>
                             {isLockedUser(u) ? '登录暂时锁定' : (u.isLocked === false || typeof u.lockoutRemainingSeconds === 'number') ? '读取时未锁定' : '登录限制未确认'}
                           </div>
@@ -1360,6 +1391,15 @@ export default function UsersPage() {
 
                                 <DropdownMenu.Separator className="h-px my-1" style={{ background: 'var(--nested-block-border)' }} />
 
+                                {canManagePassword && u.userId !== currentUserId && u.status === 'Active' && isHumanUser(u) && u.emergencyPasswordRemaining === 0 && (
+                                  <DropdownMenu.Item
+                                    className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
+                                    disabled={!!unlockingUserId}
+                                    onSelect={() => void onUnlockEmergencyPassword(u)}
+                                  >
+                                    解锁应急密码登录
+                                  </DropdownMenu.Item>
+                                )}
                                 {isLockedUser(u) && (
                                   <DropdownMenu.Item
                                     className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
@@ -1733,9 +1773,9 @@ export default function UsersPage() {
                     className="mt-1 accent-[var(--accent-gold)]"
                   />
                   <span>
-                    <span className="block">禁用密码登录，仅允许 SSO</span>
+                    <span className="block">禁用常规密码登录</span>
                     <span className="mt-0.5 block text-[12px] text-token-muted">
-                      保存后登录页会隐藏账号密码入口；需要破窗恢复时，在服务端设置 MAP_PASSWORD_LOGIN_BREAK_GLASS=true 并重启。
+                      平时只显示单点登录。星球验证通过但手机号为空且无法用已绑定的用户 ID 登录时，符合条件的账号可应急登录 3 次。
                     </span>
                   </span>
                 </label>
