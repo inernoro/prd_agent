@@ -7,6 +7,8 @@ import ts from 'typescript';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StateService, MAX_DEPLOYMENT_RUNS_PER_PROJECT } from '../../src/services/state.js';
+import { DeploymentPhaseBudget } from '../../src/services/deployment-phase-budget.js';
+import type { QueuedPhase } from '../../src/services/deployment-admission.js';
 import { DeploymentRunService } from '../../src/services/deployment-run.js';
 import { BranchOperationCoordinator, pendingDeployBody } from '../../src/services/branch-operation-coordinator.js';
 import { captureDeploymentInput } from '../../src/services/deployment-input.js';
@@ -103,6 +105,70 @@ describe('已受理部署的持久输入与重启恢复', () => {
     expect(coordinator.isQuiescentForRestart()).toBe(true);
     expect(coordinator.getPendingWebhookDeploy(blocker.branchId)).toBeDefined();
   }
+
+  const pressure = (lease: BranchOperationLease): QueuedPhase => ({
+    projectId: 'p', branchId: lease.branchId, operationId: lease.operationId, operationGeneration: lease.generation,
+    profileId: 'api', reason: 'memory-headroom', enqueuedAt: Date.now(),
+    memory: { requestedMB: 512, headroomMB: 1024, reservedMB: 0, requiredMB: 1536, availableMB: 1080, deficitMB: 456 },
+  });
+
+  it('排空期间前一代等内存失败，未领取的同分支推送保持可恢复，换进程后只领取一次', async () => {
+    const record = vi.fn();
+    const { run, service, coordinator, blocker } = await accepted(undefined, { record });
+    const budget = new DeploymentPhaseBudget(() => 1080);
+    const drain = coordinator.holdForMemoryDrain(Date.now() + 30_000, budget);
+    drain.observe([pressure(blocker)]);
+    expect(coordinator.getRestartBlockingOperations()).toHaveLength(1);
+    expect(coordinator.completeAll(blocker, 'failed').length).toBe(0);
+    expect(coordinator.drainReady()).toEqual([]);
+    expect(service.canPreserveQueuedRun(run.id, coordinator)).toBe(true);
+    expect(coordinator.isQuiescentForRestart()).toBe(true);
+    expect(drain.count()).toBe(1);
+    expect(JSON.stringify(record.mock.calls)).not.toContain('private-before');
+    coordinator.interruptAll('restart', 'api.self-update', { normalShutdown: true });
+    drain.dispose();
+    await state.flush();
+    const reopened = new StateService(file);
+    reopened.load();
+    const recovered = new DeploymentRunService(reopened), next = new BranchOperationCoordinator();
+    expect(recovered.restoreQueued(next).map(item => item.id)).toEqual([run.id]);
+    expect(next.drainReady()).toMatchObject([{ operationId: run.operationId, generation: run.operationGeneration }]);
+    expect(next.drainReady()).toEqual([]);
+  });
+
+  it.each(['capacity', 'abort', 'expired', 'owner-changed', 'sample-missing'])('排空遇到 %s 不扣留后续部署', async reason => {
+    const { run, coordinator, blocker } = await accepted();
+    let free = 1080;
+    const budget = new DeploymentPhaseBudget(() => free);
+    const drain = coordinator.holdForMemoryDrain(Date.now() + (reason === 'expired' ? -1 : 30_000), budget);
+    drain.observe([pressure(blocker)]);
+    const ready = coordinator.completeAll(blocker, 'failed');
+    if (reason === 'expired') { expect(ready).toHaveLength(1); drain.dispose(); return; }
+    expect(ready).toHaveLength(0);
+    if (reason === 'capacity') free = 1536;
+    if (reason === 'sample-missing') free = Number.NaN;
+    if (reason === 'abort') drain.dispose();
+    if (reason === 'owner-changed') state.getBranch('b')!.executorId = 'elsewhere';
+    expect(coordinator.drainReady()).toMatchObject([{ operationId: run.operationId, generation: run.operationGeneration }]);
+    expect(coordinator.drainReady()).toEqual([]);
+    drain.dispose();
+  });
+
+  it.each(['foreign', 'generation', 'operation', 'profile', 'missing', 'capacity', 'cpu'])('排空不根据 %s 推断存在同分支启动内存阻塞', async reason => {
+    const { coordinator, blocker } = await accepted(reason === 'profile' ? 'api' : undefined);
+    const drain = coordinator.holdForMemoryDrain(Date.now() + 30_000, new DeploymentPhaseBudget(() => 1080));
+    const wait = pressure(blocker);
+    if (reason === 'foreign') wait.projectId = 'other';
+    if (reason === 'generation') wait.operationGeneration = 1234;
+    if (reason === 'operation') wait.operationId = 'other';
+    if (reason === 'missing') wait.memory!.availableMB = null;
+    if (reason === 'capacity') wait.memory!.availableMB = 2000;
+    if (reason === 'cpu') wait.reason = 'cpu-startup-capacity';
+    drain.observe([wait]);
+    expect(coordinator.completeAll(blocker, 'failed')).toHaveLength(1);
+    expect(drain.count()).toBe(0);
+    drain.dispose();
+  });
 
   it.each([undefined, 'api'])('正常关闭保留已确认的%s原待办；旧进程不能领取，新进程同代次只领取一次', async profileId => {
     const record = vi.fn();

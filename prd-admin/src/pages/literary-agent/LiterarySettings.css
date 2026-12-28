@@ -74,7 +74,7 @@
 .lit-settings-chevron { flex-shrink: 0; color: var(--text-muted); transition: transform .15s ease; }
 [data-state="open"] > .lit-settings-chevron { transform: rotate(180deg); }
 .lit-settings-row:focus-visible, .lit-model-trigger:focus-visible, .lit-settings-manage:focus-visible {
-  outline: 2px solid var(--accent-primary); outline-offset: 2px;
+  outline: 2px solid var(--accent-primary); outline-offset: -2px;
 }
 .lit-inline-panel { min-width: 0; padding: 6px; margin-bottom: 6px; border-radius: var(--radius-item); background: color-mix(in srgb, var(--bg-input) 45%, transparent); }
 .lit-inline-note { padding: 5px 8px 8px; font-size: 11px; line-height: 1.6; color: var(--text-muted); overflow-wrap: anywhere; }

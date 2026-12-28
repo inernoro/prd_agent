@@ -67,7 +67,7 @@ export function ProductAssigneePicker({
               type="button"
               onClick={() => onChange(item.userId)}
               className={`rounded-full border px-2 py-0.5 text-[11px] transition hover:opacity-90 ${TAG_CLASS[item.tag]} ${
-                value === item.userId ? 'ring-1 ring-white/35' : ''
+                value === item.userId ? 'ring-1 ring-inset ring-white/35' : ''
               }`}
               title={`${TAG_LABEL[item.tag]} · ${item.displayName}`}
             >

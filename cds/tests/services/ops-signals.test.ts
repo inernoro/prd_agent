@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ControlTraffic, intervalSignals, memorySignals, netCounters, pressure, SignalSampler } from '../../src/services/ops-signals.js';
+import { beginOffsiteBackup, ControlTraffic, intervalSignals, memorySignals, netCounters, pressure, SignalSampler } from '../../src/services/ops-signals.js';
 import { OpsHistory, summarizePoints } from '../../src/services/ops-history.js';
 
 describe('控制面资源与流量',()=>{
@@ -24,6 +24,24 @@ describe('控制面资源与流量',()=>{
     expect(intervalSignals(a,{...b,at:100000})).toEqual({});
     expect(intervalSignals(a,a)).toEqual({});
   });
+  it('周期备份单独计数，结束和失败只归还一次，缓冲区与进程用量来自同一次采样', async () => {
+    const sampler = new SignalSampler('/never-a-cds-volume', new ControlTraffic());
+    const memory = vi.spyOn(process, 'memoryUsage').mockReturnValue({
+      rss: 1024 ** 3, heapUsed: 512 * 1024 ** 2, heapTotal: 600 * 1024 ** 2,
+      arrayBuffers: 29 * 1024 ** 2, external: 36 * 1024 ** 2,
+    });
+    const first = beginOffsiteBackup();
+    const second = beginOffsiteBackup();
+    try {
+      expect(await sampler.sample()).toMatchObject({ backupTransfers: 2, buffers: 29, rss: 1024, heap: 512 });
+      first(); first();
+      expect(await sampler.sample()).toMatchObject({ backupTransfers: 1, requests: 0 });
+      second();
+      expect((await sampler.sample()).backupTransfers).toBe(0);
+    } finally {
+      first(); second(); memory.mockRestore();
+    }
+  });
   it('事件流不计入 HTTP 完成与中断，请求不存路径或标识',async()=>{
     const traffic=new ControlTraffic();
     traffic.open(true);traffic.open(false);traffic.open(false);
@@ -39,9 +57,11 @@ describe('控制面资源与流量',()=>{
   });
   it('滚动窗口保留最差样本，旧档案有缺测时不插值，采样失败不影响负载',async()=>{
     const row={at:1,load:37,cpu:null,memory:20,lag:null,queued:0,running:1};
-    const points=summarizePoints([row,{...row,at:500,diskFree:5,heap:56,streams:1},
-      {...row,at:900,diskFree:3,heap:24,streams:0},{...row,at:120001}],60000);
-    expect(points[0]).toMatchObject({diskFree:3,heap:56,streams:1});
+    const points=summarizePoints([row,{...row,at:500,diskFree:5,heap:56,streams:1,buffers:8,backupTransfers:1},
+      {...row,at:900,diskFree:3,heap:24,streams:0,buffers:1,backupTransfers:0},{...row,at:120001}],60000);
+    expect(points[0]).toMatchObject({diskFree:3,heap:56,streams:1,buffers:8,backupTransfers:1});
+    expect(points[1].buffers).toBeUndefined();
+    expect(points[1].backupTransfers).toBeUndefined();
     expect(points[1].streams).toBeUndefined();
     vi.useFakeTimers();
     const store=new OpsHistory(()=>({}) as never,undefined,undefined,false,{sample:async()=>{throw new Error('offline');}});

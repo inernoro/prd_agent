@@ -7,6 +7,7 @@ import { CNB_HOST, RegistryCredentialStore, RegistryPolicyError, normalizeCnbRep
 import { REGISTRY_DOCKER_CONFIG } from './registry-docker-config.js';
 import { DOCKER_REGISTRY_DENIED, DOCKER_NO_BASIC_AUTH_CREDENTIALS } from './image-cache-program.js';
 import { shellQuoteArg } from './secure-database-cli.js';
+import type { ArtifactVerificationAttempt } from './artifact-verification-probe.js';
 import { ShellExecutor } from './shell-executor.js';
 
 const messages = {
@@ -111,6 +112,7 @@ interface AuditScope {
   projectId?: string;
   registryRunId?: string;
   requestId?: string;
+  measurement?: ArtifactVerificationAttempt;
 }
 
 const signals = new Map(Object.entries({
@@ -164,6 +166,10 @@ async function invoke(shell: IShellExecutor, image: string, auth: RegistryAuth |
   const end = Date.now();
   if (!row && end - started >= timeout) fallback = 'timeout';
   const receipt = snapshot(row, fallback);
+  // 仅传递明确的阶段，Docker 输出、凭据版本和响应摘要留在原有审计边界内。
+  if (action === 'authorize' && code === 'registry_unavailable' && receipt.stage === 'manifest') {
+    scope.measurement?.signal('registry-manifest-unavailable');
+  }
   const audit = {
     auditId, requestId, projectId, deploymentRunId: registryRunId, action, image,
     authVersion: auth?.version, startedAt: new Date(started).toISOString(), endedAt: new Date(end).toISOString(),
@@ -204,11 +210,13 @@ export class RegistryReadError extends Error {
 
 /** Scope is taken from the admitted project, never from a profile or request body. */
 export async function authorizeRegistryImage(shell: IShellExecutor, store: RegistryCredentialStore | undefined,
-  projectId: string | undefined, image: string, options: ExecOptions = {}, registryRunId?: string): Promise<RegistryAuth | null | undefined> {
+  projectId: string | undefined, image: string, options: ExecOptions = {}, registryRunId?: string,
+  measurement?: ArtifactVerificationAttempt): Promise<RegistryAuth | null | undefined> {
   if (!store || !CNB_HOST.test(image) || !store.managedHost()) return;
   if (!projectId || !normalizeCnbRepository(image)) throw new RegistryPolicyError('registry_scope_denied');
   const auth = store.resolve(projectId, image) ?? null;
-  const check = await invoke(shell, image, auth, 'authorize', { store, projectId, registryRunId }, options);
+  const read = () => invoke(shell, image, auth, 'authorize', { store, projectId, registryRunId, measurement }, options);
+  const check = await (measurement ? measurement.time('authorize', read) : read());
   if (!check.ok) throw new RegistryReadError(check.code);
   if (auth?.version !== store.resolve(projectId, image)?.version) throw new RegistryReadError('registry_unavailable');
   return auth;

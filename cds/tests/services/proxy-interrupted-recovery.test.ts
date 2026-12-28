@@ -1,3 +1,4 @@
+import { probeRequestHeaders } from '../../src/services/probe-marker.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ProxyService } from '../../src/services/proxy.js';
 import { StateService } from '../../src/services/state.js';
@@ -56,6 +57,16 @@ describe('ProxyService interrupted-branch recovery scoping', () => {
   function makeRes(): http.ServerResponse {
     return { writeHead: vi.fn(), setHeader: vi.fn(), write: vi.fn(), end: vi.fn(), headersSent: false } as unknown as http.ServerResponse;
   }
+
+  it('受信任的 HTML 探测不能重新派发中断的部署，正常访问仍可继续', async () => {
+    addBranch({});
+    const resume = vi.fn(async () => {});
+    proxy.setOnRecoverInterrupted(resume);
+    await proxy.handleRequest(makeReq('GET', probeRequestHeaders()), makeRes());
+    expect(resume).not.toHaveBeenCalled();
+    await proxy.handleRequest(makeReq('GET', { 'x-cds-poll': 'true' }), makeRes());
+    expect(resume).toHaveBeenCalledTimes(1);
+  });
 
   it('fires recovery for a restart-interrupted error branch on navigation', async () => {
     addBranch({});

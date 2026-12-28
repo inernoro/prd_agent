@@ -10,7 +10,7 @@
 .hcol-template .btn.ghost{border-color:transparent;background:transparent;color:var(--writing-ink2)}
 .hcol-template .btn.ghost:hover{background:var(--writing-sf2);color:var(--writing-ink)}
 .hcol-template .btn.sm{height:26px;padding:0 8px;font-size:12px}
-.hcol-template .btn:focus-visible,.hcol-template .seg button:focus-visible,.hcol-template .ib:focus-visible{outline:2px solid var(--writing-ac);outline-offset:1px}
+.hcol-template .btn:focus-visible,.hcol-template .seg button:focus-visible,.hcol-template .ib:focus-visible{outline:2px solid var(--writing-ac);outline-offset: -2px}
 .hcol-template .seg{display:inline-flex;border:1px solid var(--writing-ln2);border-radius:var(--radius-tag);overflow:hidden;background:var(--writing-sf)}
 .hcol-template .seg button{height:30px;padding:0 10px;border:0;border-right:1px solid var(--writing-ln);background:transparent;color:var(--writing-ink2);font:500 12.5px Inter,'Noto Sans SC',sans-serif;cursor:pointer;white-space:nowrap}
 .hcol-template .seg button:last-child{border-right:0}
@@ -22,7 +22,7 @@
 .hcol-template .t-c{background:var(--writing-ams);color:var(--writing-am)}
 .hcol-template .scroll{overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--writing-ln2) transparent}
 .hcol-template .field{width:100%;border:1px solid var(--writing-ln2);border-radius:var(--radius-tag);background:var(--writing-sf);color:var(--writing-ink);font:inherit;padding:0 10px;outline:none}
-.hcol-template .field:focus{border-color:var(--writing-ac);box-shadow:0 0 0 3px var(--writing-acs)}
+.hcol-template .field:focus{border-color:var(--border-strong);box-shadow:none}
 .hcol-template .fi-t{height:40px;font:600 16px/1.4 'Noto Serif SC',serif}
 .hcol-template .fi-s{height:78px;padding:8px 10px;resize:none;font-size:13.5px;line-height:1.7}
 .hcol-template .fi-h{height:32px;font:500 13.5px 'Noto Serif SC',serif;border-color:transparent;background:transparent;padding:0 6px}
@@ -47,7 +47,7 @@
 /* preview targets */
 .hcol-template .tg{position:relative;border-radius:var(--radius-tag);transition:box-shadow .15s,background-color .15s}
 .hcol-template .tg::after{content:attr(data-k);position:absolute;left:-26px;top:1px;width:16px;height:16px;border-radius:var(--radius-item);border:1px solid var(--writing-ln2);background:var(--writing-sf);color:var(--writing-ink3);font:500 9.5px/14px 'JetBrains Mono',monospace;text-align:center}
-.hcol-template .tg.on{background:var(--writing-acs);box-shadow:0 0 0 4px var(--writing-acs)}
+.hcol-template .tg.on{background:var(--writing-acs);box-shadow:inset 0 0 0 1.5px var(--writing-ac)}
 .hcol-template .tg.on::after{background:var(--writing-ac);border-color:var(--writing-ac);color:var(--writing-sf)}
 .hcol-template .tg.in::after{left:auto;right:-10px;top:-12px}
 .rt{font-size:12.5px;line-height:1.5;color:var(--writing-ink2)}

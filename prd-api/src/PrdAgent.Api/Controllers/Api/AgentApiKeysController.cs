@@ -147,6 +147,10 @@ public class AgentApiKeysController : ControllerBase
         public List<string>? Scopes { get; set; }
         public int? TtlDays { get; set; }
         public bool IncludePairingCode { get; set; }
+        /// <summary>防破坏保护：开启后硬拦截所有删除、撤销分享与不可逆发布/回滚动作。</summary>
+        public bool BlockDestructive { get; set; }
+        /// <summary>仅只读模式：开启后服务端强制仅放行只读查询（GET/HEAD/OPTIONS）。</summary>
+        public bool ReadOnly { get; set; }
 
         /// <summary>
         /// `auto` = 能力范围跟着主人走，不存清单；其余（含缺省）= 按 Scopes 钉死。
@@ -223,7 +227,18 @@ public class AgentApiKeysController : ControllerBase
         }
 
         var ttl = req.TtlDays is > 0 and <= MaxTtlDays ? req.TtlDays.Value : DefaultTtlDays;
-        var (entity, plaintext) = await _keyService.CreateAsync(userId, req.Name, req.Description, scopes, ttl, ct, scopeMode);
+        var pairingLifetime = McpPairingService.Lifetime;
+        if (ttl > 0)
+        {
+            var keyLifetime = TimeSpan.FromDays(ttl);
+            if (keyLifetime < pairingLifetime) pairingLifetime = keyLifetime;
+        }
+        DateTime? pendingPairExpiresAt = req.IncludePairingCode
+            ? DateTime.UtcNow.Add(pairingLifetime)
+            : null;
+        var (entity, plaintext) = await _keyService.CreateAsync(
+            userId, req.Name, req.Description, scopes, ttl, ct, scopeMode,
+            req.BlockDestructive || req.ReadOnly, pendingPairExpiresAt, req.ReadOnly);
 
         Response.Headers.CacheControl = "no-store";
         string? pairingCode = null;
@@ -231,17 +246,20 @@ public class AgentApiKeysController : ControllerBase
         {
             try
             {
-                pairingCode = await HttpContext.RequestServices.GetRequiredService<McpPairingService>().IssueAsync(plaintext);
+                pairingCode = await HttpContext.RequestServices.GetRequiredService<McpPairingService>().IssueAsync(plaintext, pairingLifetime);
             }
             catch (StackExchange.Redis.RedisException)
             {
-                // 创建已成功，不能让用户重复签发或丢失手动配置。
+                // 创建已成功，不能让用户重复签发或丢失手动配置；同时清除待配对自动销毁标记以免误删。
+                await _keyService.MarkPairedAsync(entity.Id, ct);
+                entity.PendingPairExpiresAt = null;
                 HttpContext.RequestServices.GetRequiredService<ILogger<AgentApiKeysController>>()
                     .LogWarning("客户端 {KeyId} 暂时无法生成配对码，仍可手动配置", entity.Id);
             }
         }
         return Ok(ApiResponse<object>.Ok(new { item = ToDto(entity, ownedPermissions, catalog), apiKey = plaintext,
-            pairingCode, warning = "这是 Key 唯一一次明文显示，请妥善保存。" }));
+            pairingCode, pairingExpiresAt = pairingCode != null ? entity.PendingPairExpiresAt : null,
+            warning = "这是 Key 唯一一次明文显示，请妥善保存。" }));
     }
 
     public class UpdateRequest
@@ -270,6 +288,12 @@ public class AgentApiKeysController : ControllerBase
         /// （存清单那一刻就是「动过高级设置」那一刻）。
         /// </summary>
         public string? ScopeMode { get; set; }
+
+        /// <summary>防破坏保护开关；null = 不改。</summary>
+        public bool? BlockDestructive { get; set; }
+
+        /// <summary>仅只读模式开关；null = 不改。</summary>
+        public bool? ReadOnly { get; set; }
     }
 
     /// <summary>
@@ -478,13 +502,21 @@ public class AgentApiKeysController : ControllerBase
                 events.Add(stamp);
             }
         }
+        var effectiveReadOnly = req.ReadOnly ?? key.ReadOnly;
+        var resolvedBlockDestructive = effectiveReadOnly ? true : req.BlockDestructive;
+        if (resolvedBlockDestructive.HasValue && resolvedBlockDestructive.Value != key.BlockDestructive)
+            events.Add(McpReliefPolicy.Stamp(key, User, now,
+                resolvedBlockDestructive.Value ? "block-destructive-on" : "block-destructive-off", "permission"));
+        if (req.ReadOnly.HasValue && req.ReadOnly.Value != key.ReadOnly)
+            events.Add(McpReliefPolicy.Stamp(key, User, now,
+                req.ReadOnly.Value ? "read-only-on" : "read-only-off", "permission"));
         var patch = new AgentApiKeyQuotaPatch(req.McpDailyImageQuota, req.McpDailyWriteQuota, req.McpRateLimitPerMin)
         {
             ExpectedReliefRevision = key.McpRelief?.Revision,
             UpdatedLedger = events.Count == 0 ? null : McpReliefPolicy.Append(key, now, events.ToArray())
         };
         if (!await _keyService.UpdateMetadataAsync(id, req.Name, req.Description, req.Scopes, req.IsActive,
-                ct, patch, explicitScopeMode, literaryImageModelPatch))
+                ct, patch, explicitScopeMode, literaryImageModelPatch, null, resolvedBlockDestructive, req.ReadOnly))
             return Conflict(ApiResponse<object>.Fail("KEY_CHANGED", "客户端设置已变化，请刷新后重试。"));
 
         var reloaded = await _keyService.GetByIdAsync(id, ct);
@@ -577,6 +609,9 @@ public class AgentApiKeysController : ControllerBase
             // 这件事已经在两处投影上各漏过一次。
             scopes,
             scopeMode = k.ScopeMode == AgentApiKeyScopeMode.Auto ? "auto" : "manual",
+            blockDestructive = k.BlockDestructive,
+            readOnly = k.ReadOnly,
+            pendingPairExpiresAt = k.PendingPairExpiresAt,
             webPublicExposureAllowed = scopes
                 .Contains(McpCapabilityCatalog.ScopeWebPagesWrite, StringComparer.OrdinalIgnoreCase),
             mcpLiteraryImageModelMode = k.McpLiteraryImageModelMode == McpLiteraryImageModelMode.Fixed

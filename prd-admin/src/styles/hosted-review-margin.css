@@ -54,7 +54,7 @@
 .annotation-bubble-canvas[data-review-margin] .annotation-chat-bubble.is-active {
   padding: 12px 13px;
   background: var(--review-margin-selected);
-  box-shadow: 0 0 0 1.5px var(--annotation-pen-ring, var(--review-margin-ring)), var(--review-margin-raised);
+  box-shadow: inset 0 0 0 1.5px var(--annotation-pen-ring, var(--review-margin-ring)), var(--review-margin-raised);
 }
 .annotation-bubble-canvas[data-review-margin] .annotation-chat-bubble.is-active[data-pen] {
   background: color-mix(in srgb, var(--review-margin-card), var(--annotation-pen-bg) 26%);

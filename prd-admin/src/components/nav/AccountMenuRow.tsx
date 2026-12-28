@@ -18,7 +18,7 @@ export const ACCOUNT_MENU_ROW_CLASS =
 
 /** 手机抽屉行：同一外观，保留 44px 触控高度 */
 export const ACCOUNT_MENU_ROW_TOUCH_CLASS =
-  'flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 transition-colors hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-50';
+  'flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 transition-colors hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-50';
 
 export function AccountMenuRowBody({
   icon: Icon,

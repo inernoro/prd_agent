@@ -3,7 +3,7 @@ import express from 'express';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
-  addStat, bucketOf, curve, defaultStandards, diagnose, emptyStat, judge, normalizePath, okPercent, parsePageReport, quantile, requestTarget, dayStart,
+  addStat, bucketOf, curve, defaultStandards, diagnose, emptyStat, judge, normalizePath, meetsGoal, okPercent, parsePageReport, quantile, requestTarget, dayStart,
   type DayReading, type SpeedOverview,
 } from '../../src/shared/speed.js';
 import { SpeedRecorder } from '../../src/services/speed-recorder.js';
@@ -53,6 +53,20 @@ describe('接口归到哪类标准', () => {
 });
 
 describe('直方图与结论', () => {
+  it('占比显示不会让不足 95% 的项目、类别或某一天跨过目标', () => {
+    expect(okPercent({ ok: 0, slow: 0 })).toBeNull();
+    expect(meetsGoal(okPercent({ ok: 18, slow: 1 })!)).toBe(false);
+    expect(meetsGoal(okPercent({ ok: 19, slow: 1 })!)).toBe(true);
+    for (let total = 1; total <= 1000; total++) {
+      const threshold = Math.ceil(95 * total / 100);
+      for (const ok of [threshold - 1, threshold]) {
+        const shown = okPercent({ ok, slow: total - ok })!;
+        expect(meetsGoal(shown)).toBe(100 * ok >= total * 95);
+        expect(shown === 100).toBe(ok === total);
+      }
+    }
+  });
+
   const stat = (...ms: number[]) => { const s = emptyStat(); for (const v of ms) { s.n++; const b = bucketOf(v); s.h[b] = (s.h[b] ?? 0) + 1; } return s; };
   it('分位数误差不超过一格（约 8%）', () => {
     const values = Array.from({ length: 200 }, (_, i) => 100 + i * 10);

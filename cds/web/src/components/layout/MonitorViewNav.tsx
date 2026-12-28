@@ -1,6 +1,4 @@
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
-import { useContext } from 'react';
-import { ConsoleAuthContext } from '@/lib/consoleAuthContext';
 import { useLocation } from 'react-router-dom';
 import { readStatusLocation } from '@/lib/statusHome';
 
@@ -13,7 +11,6 @@ const views = [
 
 /** Monitoring subnavigation stays inside the native CDS shell on every route phase. */
 export function MonitorViewNav(): JSX.Element {
-  const { status } = useContext(ConsoleAuthContext);
   const { search } = useLocation();
   const { view } = readStatusLocation(new URLSearchParams(search));
   const active = view === 'all' ? 'owner' : view === 'detail' ? 'catalog' : view;
@@ -28,7 +25,6 @@ export function MonitorViewNav(): JSX.Element {
           {label}
         </Link>
       ))}
-      {status?.improvementAccess && <Link to="/perf">持续优化</Link>}
     </nav>
   );
 }

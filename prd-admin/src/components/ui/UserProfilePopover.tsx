@@ -309,7 +309,7 @@ export function UserProfilePopover({
               <div className="flex items-center gap-2.5">
                 {/* 头像（点击可修改） */}
                 <div
-                  className="relative h-10 w-10 rounded-lg overflow-hidden shrink-0 ring-1 ring-white/10 cursor-pointer group"
+                  className="surface-thumb-hover relative h-10 w-10 rounded-lg overflow-hidden shrink-0 border border-token-subtle cursor-pointer group"
                   onClick={(e) => {
                     e.stopPropagation();
                     setOpen(false);

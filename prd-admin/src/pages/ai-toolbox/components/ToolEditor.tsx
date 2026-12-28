@@ -487,8 +487,8 @@ export function ToolEditor() {
                 type="button"
                 onClick={() => setWfDropdownOpen(!wfDropdownOpen)}
                 className={cn(
-                  'surface-inset w-full px-3 py-2.5 rounded-xl text-left flex items-center gap-2.5 outline-none transition-all',
-                  wfDropdownOpen && 'ring-2 ring-[var(--accent-primary)]/10 border-[var(--accent-primary)]/30'
+                  'surface-inset w-full px-3 py-2.5 rounded-xl text-left flex items-center gap-2.5 outline-none transition-colors',
+                  wfDropdownOpen && 'border-[var(--border-strong)]'
                 )}
               >
                 {(() => {

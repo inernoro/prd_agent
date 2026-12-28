@@ -647,7 +647,7 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
               branch.lastDeployDispatchError = 'CDS 自更新中，部署已排队等待有界补发';
               try {
                 stateService.save([{ kind: 'branches', id: request.branchId }]);
-                await stateService.flush();
+                await stateService.flush(branch.projectId);
               } catch {
                 const reason = '自更新补发队列保存失败，请在更新结束后手动重试部署';
                 if (branch.maintenanceDeferredDeploy === pending) {
