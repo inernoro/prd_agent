@@ -431,6 +431,12 @@ public class LlmProviderAttempt
     public string? PlatformId { get; set; }
     public string? PlatformName { get; set; }
     public string? Model { get; set; }
+    /// <summary>本次实际发送的语音计费资源。缺字段表示历史记录或不适用，空串表示已检查但未能确认。</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? SpeechBillingResourceId { get; set; }
+    /// <summary>与本次发送对应的语音线路。重试换线时不能沿用首次选择。</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? SpeechOfferingId { get; set; }
     public string? ModelGroupId { get; set; }
     public string? ModelGroupName { get; set; }
     public string? Protocol { get; set; }

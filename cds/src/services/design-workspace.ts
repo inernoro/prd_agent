@@ -15,7 +15,7 @@ import type {
 } from '../shared/design-workspace.js';
 import type { DesignAuthor, DesignFeedbackAction, DesignFeedbackMessage, DesignFeedbackProof, DesignFeedbackStage, DesignInboxItem } from '../shared/design-workspace.js';
 import type { PlanningActor, PlanningDesignLink } from '../shared/engineering-planning.js';
-import { adoptedFrameworkVersion, currentDesignRun, designAcceptanceTarget, designDatasetRequired, designDemoImplementationPath, designFeedbackCategories, designImplementationTargetVersion, designMaterialKeys, designProgramEvidenceRequired, designSlots, designVersionGap, designViewports, frameworkInUse, frameworkMaterialCandidates, latestDesignFeedbackAt } from '../shared/design-workspace.js';
+import { adoptedFrameworkVersion, currentDesignRun, designAcceptanceTarget, designDatasetRequired, designDemoImplementationPath, designExternalAppVisualBackfillAllowed, designFeedbackCategories, designImplementationTargetVersion, designMaterialKeys, designProgramEvidenceRequired, designSlots, designVersionGap, designViewports, frameworkInUse, frameworkMaterialCandidates, latestDesignFeedbackAt } from '../shared/design-workspace.js';
 import { designAcceptancePolicy } from '../shared/design-acceptance-standard.mjs';
 import { designControlView, type DesignActivityRow, type DesignControlHistory, type DesignShipping } from '../shared/design-control.js';
 import type { DesignShippingFacts } from './design-shipping.js';
@@ -3053,7 +3053,9 @@ export class DesignWorkspaceService {
     const requests = [];
     for (const { screenId, slot } of targets) {
       const screen = version.screens.find(value => value.id === screenId);
-      if (!screen || run.programEvidence?.[designVisualKey(screenId, slot)]) continue;
+      const visualKey = designVisualKey(screenId, slot);
+      if (!screen || run.programEvidence?.[visualKey]
+        || (designExternalAppVisualBackfillAllowed(version) && run.visual?.[visualKey]?.imageId)) continue;
       const scene = this.captureScene(version, run, screen, slot);
       const item = retakeOnly ? undefined : this.smokeItem(run, screen, slot, capture.smokeEnvironment ?? 'browser', items);
       requests.push({ key: designVisualKey(screenId, slot), binding: scene.binding,
@@ -3113,6 +3115,9 @@ export class DesignWorkspaceService {
           conflict('此图证使用历史判定规则。原有取证和判定已保留，请在新一轮复验。');
         }
         if (!recheck && previous) conflict('此画面已取证，保留原证据供独立复验');
+        if (!recheck && designExternalAppVisualBackfillAllowed(version) && run.visual?.[rowKey]?.imageId) {
+          conflict('此画面已有外部真实预览实拍，不能被内置程序取证覆盖');
+        }
         if (!capture) return rejectPlanning(503, 'design_capture_unavailable', '本实例的程序取证浏览器暂不可用。请在提供取证的 CDS 构建中运行。');
         const scene = this.captureScene(version, run, screen, slot);
         const { path, rules, binding: captureBinding } = scene;
@@ -3420,8 +3425,10 @@ export class DesignWorkspaceService {
       const screen = byScreen.get(item.screenId);
       const slots = screen ? designVisualSlots(screen) : [];
       const slot = item.slot ? slots.find(value => value === item.slot) : slots[0];
-      if (slot && !run.programEvidence?.[designVisualKey(item.screenId, slot)]) {
-        captures.set(designVisualKey(item.screenId, slot), { screenId: item.screenId, slot });
+      const visualKey = slot ? designVisualKey(item.screenId, slot) : undefined;
+      if (slot && visualKey && !run.programEvidence?.[visualKey]
+        && !(designExternalAppVisualBackfillAllowed(version) && run.visual?.[visualKey]?.imageId)) {
+        captures.set(visualKey, { screenId: item.screenId, slot });
       }
     }
     const key = projectId + '/' + run.id;
@@ -3682,6 +3689,9 @@ export class DesignWorkspaceService {
     const theme = visualSlotTheme(slot);
     const dimensions = designViewports[screen.viewport];
     const key = designVisualKey(screenId, slot);
+    if (designProgramEvidenceRequired(version) && run.programEvidence?.[key]) {
+      conflict('此画面已有程序生成的验收证据，不能被外部实拍覆盖');
+    }
     const former = run.visual?.[key];
     const checks = parseVisualChecks(input.checks);
     const replacingImages = input.image !== undefined || input.referenceImage !== undefined;
@@ -3882,7 +3892,10 @@ export class DesignWorkspaceService {
         return { result: { type, designId: id, runId: run.id, version: run.version }, changes: {} };
       }
       const programRequired = designProgramEvidenceRequired(version);
-      if (programRequired && ['acceptance.record', 'acceptance.visual', 'acceptance.flow', 'acceptance.smoke', 'acceptance.regress'].includes(type)) {
+      const allowExternalVisualBackfill = type === 'acceptance.visual'
+        && designExternalAppVisualBackfillAllowed(version);
+      if (programRequired && !allowExternalVisualBackfill
+        && ['acceptance.record', 'acceptance.visual', 'acceptance.flow', 'acceptance.smoke', 'acceptance.regress'].includes(type)) {
         conflict('该版本使用程序生成的验收证据。请运行程序取证，补充说明可记在反馈中');
       }
       if (type === 'acceptance.record') {

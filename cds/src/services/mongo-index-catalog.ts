@@ -198,25 +198,42 @@ export function buildCatalogExtractionSource(catalogSource: string, outVar = '__
 }
 
 /** 在 mongosh 里跑的完整比对脚本：先提取清单，再对真实 db 比对，最后一行打印 JSON。 */
-export function buildPlanScript(catalogSource: string): string {
+export function buildPlanScript(catalogSource: string, indexId?: string): string {
   return [
     buildCatalogExtractionSource(catalogSource),
     INSPECT_SOURCE,
+    // Filter before inspecting any real collection. Never scan unrelated collections
+    // for duplicate keys when reviewing one non-unique maintenance operation.
+    ...(indexId === undefined ? [] : [
+      `const __cdsId = ${JSON.stringify(indexId)};`,
+      'const one = __cdsCatalog.indexes.filter(d => {',
+      '  const name = d.options.name || Object.keys(d.keys).map(k => k + "_" + d.keys[k]).join("_");',
+      '  return d.collection + "." + name === __cdsId;',
+      '});',
+      'if (one.length !== 1 || Object.keys(one[0].options).some(k => !["name", "partialFilterExpression"].includes(k))) throw new Error("ineligible index");',
+      'const collectionUUID = db.getCollectionInfos({ name: one[0].collection })[0]?.info?.uuid;',
+      'if (!collectionUUID) throw new Error("missing collection identity");',
+      '__cdsCatalog.indexes = one;',
+    ]),
     'let __cdsVersion = null;',
     'try { __cdsVersion = db.version(); } catch (e) { __cdsVersion = null; }',
     'print("CDSIDX_PLAN " + JSON.stringify({',
     '  dbName: db.getName(), serverVersion: __cdsVersion,',
     '  catalogError: __cdsCatalog.error, otherSteps: __cdsCatalog.otherSteps,',
     '  declared: __cdsCatalog.indexes.length,',
+    ...(indexId === undefined ? [] : ['  collectionUUID: String(collectionUUID),']),
     '  items: __cdsInspect(db, __cdsCatalog.indexes),',
     '}));',
   ].join('\n');
 }
 
 /** 建一条索引的 eval。参数全部经 JSON 序列化嵌入，不拼接任何来自用户的字符串。 */
-export function buildApplyEval(item: Pick<IndexPlanItem, 'collection' | 'keys' | 'options'>): string {
+export function buildApplyEval(item: Pick<IndexPlanItem, 'collection' | 'keys' | 'options'>, expectedUUID?: string): string {
   return [
     'try {',
+    ...(expectedUUID ? [
+      `  if (String(db.getCollectionInfos({name:${JSON.stringify(item.collection)}})[0]?.info?.uuid) !== ${JSON.stringify(expectedUUID)}) throw new Error("collection changed");`,
+    ] : []),
     `  const r = db.getCollection(${JSON.stringify(item.collection)}).createIndex(${JSON.stringify(item.keys)}, ${JSON.stringify(item.options)});`,
     '  print("CDSIDX_DONE " + JSON.stringify(r));',
     '} catch (e) {',
@@ -340,6 +357,7 @@ export function indexPlanHeadline(totals: IndexPlan['totals'], catalogError: str
 }
 
 export function parsePlanOutput(stdout: string): {
+  collectionUUID?: string;
   dbName: string; serverVersion: string | null; catalogError: string | null;
   otherSteps: Array<{ collection: string; op: string }>; declared: number; items: RawIndexItem[];
 } {
@@ -352,6 +370,8 @@ export function parsePlanOutput(stdout: string): {
 
 export interface IndexCatalogDeps {
   stateService: StateService;
+  /** 仅限系统所有者单项审批。只读发布清单，规划、写入和回读都绑定同一容器。 */
+  publishedApproval?: { projectId: string; indexId: string };
   /** 项目仓库根（分支没有 worktree 时退回这里读清单） */
   repoRoot: string;
   exec?: DbProbeExec;
@@ -413,12 +433,25 @@ async function inspectBranchIndexes(deps: IndexCatalogDeps, branchId: string) {
   const now = deps.now || (() => new Date());
   const branch = deps.stateService.getBranch(branchId);
   if (!branch) throw new Error(`分支不存在: ${branchId}`);
+  const approval = deps.publishedApproval;
+  if (approval && (branch.projectId !== approval.projectId || branch.branch !== 'main'
+      || !githubExpressLocked(deps.stateService.getProject(branch.projectId)))) {
+    throw new IndexApplyRejected('该主干没有随主控发布的可信清单。');
+  }
   const { source, catalogSource } = readCatalogForBranch(deps, branchId);
-  const { connection, reason } = await (deps.resolveConnection ?? resolveBranchMongoConnection)(deps.stateService, branchId, exec);
-  if (!connection) throw new Error(`连不上这条分支的 MongoDB：${reason}`);
+  if (approval && catalogSource !== 'published') throw new IndexApplyRejected('未找到已发布的清单。');
+  const { connection: resolved, reason } = await (deps.resolveConnection ?? resolveBranchMongoConnection)(deps.stateService, branchId, exec);
+  if (!resolved) throw new Error(`连不上这条分支的 MongoDB：${reason}`);
+  const connection = { ...resolved };
+  if (approval) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(connection.infraContainer)) throw new IndexApplyRejected('容器名异常。');
+    const target = await exec(['inspect', '--type', 'container', '--format', '{{.Id}}', connection.infraContainer], '', 10_000, 1024);
+    if (target.code || !/^[a-f0-9]{64}$/.test(target.stdout.trim())) throw new IndexApplyRejected('无法固定容器身份。');
+    connection.infraContainer = target.stdout.trim();
+  }
 
   const tmp = `/tmp/cds-index-plan-${randomUUID().slice(0, 8)}.js`;
-  const put = await exec(['exec', '-i', connection.infraContainer, 'sh', '-c', `cat > ${tmp}`], buildPlanScript(source), 20_000, 16 * 1024);
+  const put = await exec(['exec', '-i', connection.infraContainer, 'sh', '-c', `cat > ${tmp}`], buildPlanScript(source, approval?.indexId), 20_000, 16 * 1024);
   if (put.code !== 0) throw new Error(`没能把比对脚本放进 Mongo 容器：${lastLines(put.stderr || put.stdout)}`);
   let run: { code: number; stdout: string; stderr: string };
   try {
@@ -430,6 +463,10 @@ async function inspectBranchIndexes(deps: IndexCatalogDeps, branchId: string) {
     throw new Error(`比对失败：${lastLines(run.stderr || run.stdout) || `mongosh 退出码 ${run.code}`}`);
   }
   const parsed = parsePlanOutput(run.stdout);
+  if (approval && (run.code || !parsed.collectionUUID || parsed.dbName !== connection.dbName ||
+      parsed.items.length !== 1 || parsed.items[0].id !== approval.indexId)) {
+    throw new IndexApplyRejected('未能核实单项索引与目标集合。');
+  }
   const judged = parsed.items.map(judgeIndexItem);
   const pending = judged.filter((i) => i.status !== 'present');
   const totals = {
@@ -449,17 +486,23 @@ async function inspectBranchIndexes(deps: IndexCatalogDeps, branchId: string) {
       branch.projectId, branchId, branch.branch, connection.profileId,
       connection.infraContainer, connection.port, connection.dbName, parsed.dbName, catalogSource, source,
       parsed.items.map(({ id, collection, keys, options }) => [id, collection, keys, options]),
+      ...(approval ? [parsed.collectionUUID] : []),
     ])).digest('hex'),
     catalogError: parsed.catalogError, totals, items: pending,
     otherSteps: summarizeOtherSteps(parsed.otherSteps),
     headline: indexPlanHeadline(totals, parsed.catalogError),
   };
-  deps.stateService.setIndexPlanSummary({
+  // A single-item comparison must not overwrite the project's full pending count.
+  if (!approval) deps.stateService.setIndexPlanSummary({
     branchId, projectId: branch.projectId, branch: branch.branch, dbName: plan.dbName,
     checkedAt: plan.checkedAt, missing: totals.missing, ready: totals.ready, blocked: totals.blocked,
     catalogSha: plan.catalogSha,
   });
-  return { plan, connection };
+  if (approval && (plan.dbName !== connection.dbName || plan.catalogError ||
+      deps.stateService.getBranch(branchId)?.projectId !== approval.projectId)) {
+    throw new IndexApplyRejected('目标库或清单未能核实。');
+  }
+  return { plan, connection, expectedUUID: approval ? parsed.collectionUUID : undefined };
 }
 
 export type IndexApplyItemStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
@@ -513,13 +556,18 @@ export async function startIndexApply(
   if (typeof expectedRevision !== 'string' || !/^[0-9a-f]{64}$/.test(expectedRevision)) {
     throw new IndexApplyRejected('请刷新页面，重新检查后勾选要建的索引。');
   }
-  const { plan, connection } = await inspectBranchIndexes(deps, branchId);
+  const { plan, connection, expectedUUID } = await inspectBranchIndexes(deps, branchId);
   if (plan.revision !== expectedRevision || plan.dbName !== connection.dbName ||
     deps.stateService.getBranch(branchId)?.projectId !== plan.projectId) {
     throw new IndexApplyRejected('目标库或索引清单已变更，请重新检查和确认。');
   }
   if (plan.catalogError) throw new IndexApplyRejected(`索引清单没能完整读出来（${plan.catalogError}），先修清单`);
   const byId = new Map(plan.items.map((i) => [i.id, i]));
+  if (deps.publishedApproval) {
+    const id = deps.publishedApproval.indexId;
+    if (confirmedIds.length !== 1 || confirmedIds[0] !== id) throw new IndexApplyRejected('审批仅限指定的一条索引。');
+    approvedCatalogItem(plan, id);
+  }
   const items: IndexApplyJob['items'] = [];
   for (const id of [...new Set(confirmedIds)]) {
     const item = byId.get(id);
@@ -543,9 +591,14 @@ export async function startIndexApply(
     actor, confirmedAt: now().toISOString(), status: 'running', items,
   };
   jobs.set(job.id, job);
-  await deps.stateService.recordIndexApplyAudit(structuredClone(job));
+  try { await deps.stateService.recordIndexApplyAudit(structuredClone(job)); }
+  catch (err) {
+    // No write has begun. A failed initial audit must not leave the branch locked forever.
+    jobs.delete(job.id);
+    throw err;
+  }
 
-  void (async () => {
+  const completion = (async () => {
     for (const it of job.items) {
       if (it.status !== 'pending') continue;
       const item = byId.get(it.id)!;
@@ -553,7 +606,7 @@ export async function startIndexApply(
       it.startedAt = now().toISOString();
       const started = Date.now();
       try {
-        const r = await runMongosh(exec, connection, ['--eval', buildApplyEval(item)], 60 * 60_000, 64 * 1024);
+        const r = await runMongosh(exec, connection, ['--eval', buildApplyEval(item, expectedUUID)], 60 * 60_000, 64 * 1024);
         const failLine = r.stdout.split('\n').find((l) => l.startsWith('CDSIDX_FAIL '));
         if (r.stdout.includes('CDSIDX_DONE ')) {
           it.status = 'done';
@@ -572,9 +625,11 @@ export async function startIndexApply(
     const done = attempted.filter((i) => i.status === 'done').length;
     const failed = attempted.length - done;
     job.status = failed === 0 ? 'done' : done === 0 ? 'failed' : 'partial';
+    let verified = false;
     try {
       const after = await planBranchIndexes(deps, branchId);
-      job.remainingAfter = after.totals.missing;
+      if (deps.publishedApproval) verified = after.revision === expectedRevision && after.totals.present === 1;
+      else job.remainingAfter = after.totals.missing;
     } catch {
       job.remainingAfter = null;
     }
@@ -582,10 +637,29 @@ export async function startIndexApply(
     job.summary = `建成 ${done} 条${failed ? `，失败 ${failed} 条` : ''}${skipped ? `，跳过 ${skipped} 条` : ''}`
       + (job.remainingAfter == null ? '；执行后重新检查失败' : `；清单里还剩 ${job.remainingAfter} 条未建`);
     job.finishedAt = now().toISOString();
-    await deps.stateService.recordIndexApplyAudit(structuredClone(job)).catch(() => undefined);
+    if (deps.publishedApproval) {
+      job.summary = verified && job.status === 'done' ? '建成 1 条，已回读核实' : '未能核实单项执行结果，请先检查，勿重复提交';
+      if (!verified) job.status = 'failed';
+      await deps.stateService.recordIndexApplyAudit(structuredClone(job));
+    } else await deps.stateService.recordIndexApplyAudit(structuredClone(job)).catch(() => undefined);
   })();
 
+  if (deps.publishedApproval) await completion;
   return structuredClone(job);
+}
+
+/** 只接受已存在集合的普通检索索引。TTL、唯一性约束和其他维护动作保持独立的人工流程。 */
+export function approvedCatalogItem(plan: IndexPlan, id: string) {
+  const matches = plan.items.filter(i => i.id === id);
+  const item = matches[0];
+  if (plan.catalogSource !== 'published' || plan.catalogError || matches.length !== 1 || !item ||
+      item.status !== 'missing' || item.blocked || item.unique || !item.collectionExists ||
+      !Number.isSafeInteger(item.docCount) || item.docCount < 0 ||
+      Object.keys(item.options).some(k => !['name', 'partialFilterExpression'].includes(k)) ||
+      !Object.values(item.keys).every(k => k === 1 || k === -1)) {
+    throw new IndexApplyRejected('仅支持已发布清单中明确缺失、无冲突的非唯一、非 TTL 普通索引。');
+  }
+  return item;
 }
 
 /** 单测用：清空内存中的任务表。 */
