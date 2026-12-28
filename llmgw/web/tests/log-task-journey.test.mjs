@@ -18,8 +18,8 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
   dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   dom.window.HTMLElement.prototype.scrollTo = () => {};
   const router = await import('react-router-dom'); globalThis.__journeyRouter = { ...router.default, ...router };
-  const base = { appCallerCode: 'shared-code', requestType: 'chat', platformId: 'upstream', status: 'failed', statusCode: 403, model: 'sample-model', provider: 'example-upstream', operation: 'invoke', startedAt: new Date(Date.now() - 60 * 60_000).toISOString(), upstreamCallCount: 1, error: '账户额度不足', providerAttempts: [] };
-  globalThis.__journey = { calls: [], rows: [1, 2, 3, 4].map(i => ({ ...base, id: `row-${i}`, requestId: `request-${i}` })) };
+  const base = { appCallerCode: 'shared-code', requestType: 'chat', platformId: 'upstream', status: 'failed', statusCode: 403, model: 'sample-model', logicalModelPublicId: 'business-route', logicalModelId: 'route-id', provider: 'example-upstream', operation: 'invoke', startedAt: new Date(Date.now() - 60 * 60_000).toISOString(), upstreamCallCount: 1, error: '账户额度不足', providerAttempts: [] };
+  globalThis.__journey = { calls: [], rows: [1, 2, 3, 4].map(i => ({ ...base, isFallback: i === 4, expectedModel: 'business-route', id: `row-${i}`, requestId: `request-${i}` })) };
   const apiSource = await readFile(new URL('../src/lib/api.ts', import.meta.url), 'utf8');
   const apiNames = [...apiSource.matchAll(/^export (?:async )?function (\w+)/gm)].map(match => match[1]);
   const server = await createServer({ root: process.env.W2_TEST_ROOT || fileURLToPath(new URL('../', import.meta.url)), server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent', optimizeDeps: { noDiscovery: true, include: [] }, ssr: { noExternal: ['react-router-dom'] }, plugins: [{ name: 'journey-api', enforce: 'pre', resolveId(id) { if (id === 'react-router-dom') return '\0journey-router'; }, load(id) {
@@ -41,7 +41,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
       }`;
       if (name === 'getLogDetail') return 'export async function getLogDetail(id){return {success:true,data:globalThis.__journey.rows.find(row=>row.id===id)}}';
       if (name === 'getLogTrace') return 'export async function getLogTrace(){return {success:true,data:{ambiguous:false,total:1,page:1,pageSize:50,items:[{log:globalThis.__journey.rows[3],recordKind:"request",sameReceiptRecords:0,attempts:[]}]}}}';
-      return `export async function ${name}(){return {success:true,data:{items:[],statuses:['failed','succeeded'],models:['sample-model']}}}`;
+      return `export async function ${name}(){return {success:true,data:{items:globalThis.__journey.catalog?.['${name}'] ?? [],statuses:['failed','succeeded'],models:['sample-model']}}}`;
     }).join('\n');
   } }] });
   let root;
@@ -63,6 +63,23 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.equal(document.querySelectorAll('.lg-log-table-row').length, 4, 'Back retains every page of the live list');
     assert.equal(globalThis.__journey.calls.length, callsBeforeBack, 'Back keeps the same query window and does not load page 1');
     const lastRow = document.querySelectorAll('.lg-log-table-row')[3];
+    assert.equal(lastRow.querySelector('.lg-log-model-name').textContent, 'sample-model');
+    assert.equal(lastRow.querySelector('[title*="business-route"]'), null);
+    const modelAnchor = lastRow.querySelector('a[href^="/models/view"]');
+    assert.equal(modelAnchor.querySelector('.lg-log-entity').title, 'sample-model');
+    await act(async () => modelAnchor.focus());
+    const hover = document.querySelector('.lg-log-entity-hover-card');
+    assert.equal(hover.querySelector('strong').textContent, 'sample-model');
+    assert.doesNotMatch(hover.textContent, /business-route/);
+    await act(async () => {
+      modelAnchor.blur();
+      await new Promise(resolve => window.setTimeout(resolve, 160));
+    });
+    assert.equal(document.querySelector('.lg-log-entity-hover-card'), null);
+    const modelLink = new URL(modelAnchor.getAttribute('href'), 'http://local');
+    assert.equal(modelLink.searchParams.get('model'), 'sample-model');
+    assert.equal(modelLink.searchParams.get('modelSource'), 'request');
+    assert.equal(modelLink.searchParams.get('logicalModelId'), 'route-id');
     let entityReturn;
     for (const path of ['/models/view', '/platforms/view', '/app-callers/view']) {
       const link = lastRow.querySelector(`a[href^="${path}"]`);assert.ok(link,`rendered ${path} entry`);const target=new URL(link.getAttribute('href'),'http://local');const context=new URLSearchParams(target.searchParams.get('context'));assert.equal(context.get('status'),'failed');assert.equal(context.get('model'),'sample-model');assert.equal(context.get('selectedLogId'),'row-4');assert.ok(context.get('from'));assert.ok(context.get('to'));if(path==='/app-callers/view')assert.equal(target.searchParams.get('requestType'),'chat');
@@ -74,6 +91,11 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.match(document.querySelector('#route').textContent, /status=failed/);
     assert.equal(document.querySelectorAll('.lg-log-table-row').length, 4);
     assert.match(document.body.textContent, /账户额度不足/);
+    const drawer = document.querySelector('[aria-label="请求详情"]');
+    assert.ok(drawer.querySelector('[title="sample-model"]'), '详情抽屉顶部显示上游型号');
+    assert.doesNotMatch(drawer.textContent, /business-route/);
+    await click([...drawer.querySelectorAll('[role="tab"]')].find(node => node.textContent === '路由'));
+    assert.match(drawer.textContent, /路由标识.*business-route/);
     const calls = globalThis.__journey.calls.length;
     await click([...document.querySelectorAll('a')].find(node => /核对上游尝试与失败依据|查看完整关联调用链/.test(node.textContent)));
     assert.match(document.querySelector('#route').textContent, /^\/logs\/trace/);
@@ -133,6 +155,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.match(document.querySelector('#route').textContent, /transaction=row-2/);
     await act(async () => globalThis.__journey.navigate('/logs?requestId=request-1&alertId=blocked'));
     await click([...document.querySelectorAll('button')].find(el => el.textContent === '上游调用'));
+    assert.equal(document.querySelector('.lg-log-table-row .lg-log-model-name').textContent, 'sample-model');
     assert.doesNotMatch(document.querySelector('#route').textContent, /alertId=/);
     await act(async () => globalThis.__journey.navigate('/logs'));
     await click(document.querySelector('.lg-log-table-row'));
@@ -215,6 +238,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     const group = document.querySelector('.lg-task-row');
     const header = document.querySelector('.lg-log-table-head');
     assert.equal(group.style.gridTemplateColumns, header.style.gridTemplateColumns);
+    assert.equal(group.querySelector('.lg-log-model-name').textContent, 'sample-model');
     assert.equal(group.querySelector('[data-column="input"]').style.gridColumn, 'span 2');
     assert.match(group.querySelector('[data-column="cost"]').textContent, /\$|未计价/);
     assert.match(group.querySelector('[data-column="status"]').textContent, /1 条异常/);
@@ -225,6 +249,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.equal(globalThis.__journey.calls.at(-1).taskAnchor, globalThis.__journey.rows[0].id);
     assert.equal(globalThis.__journey.calls.at(-1).runId, 'sample-run');
     assert.equal(document.querySelectorAll('.lg-task-step').length, 2);
+    assert.equal(document.querySelector('.lg-task-step .lg-log-entity').textContent, 'sample-model');
     await click(document.querySelectorAll('.lg-task-step')[1]);
     assert.equal(new URLSearchParams(document.querySelector('#route').textContent.split('?')[1]).get('transaction'), globalThis.__journey.rows[1].id);
     await click(document.querySelector('[aria-label="关闭详情"]'));
@@ -254,6 +279,49 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.equal(globalThis.__journey.calls.at(-1).groupTasks, undefined);
     assert.equal(document.querySelector('.lg-task-row'), null);
     assert.match(document.querySelector('#route').textContent, /group=none/);
+
+    // 沿用上面逐条记录生成的真实链接。历史请求和配置页对缺失路由的处理不同。
+    const { ModelDetailsPage, ProviderDetailsPage } = await server.ssrLoadModule('/src/pages/EntityDetailsPages.tsx');
+    const showModel = async (key, href = modelLink.pathname + modelLink.search, View = ModelDetailsPage) =>
+      act(async () => root.render(React.createElement(MemoryRouter, { key, initialEntries: [href] }, React.createElement(View))));
+    const upstream = { id: 'physical', platformId: 'upstream', modelName: 'sample-model', enabled: true, pricePerCall: 0.03,
+      capabilities: [{ type: 'vision', value: true }, { type: 'tools', value: false }] };
+    const catalog = globalThis.__journey.catalog = {
+      getModels: [{ ...upstream, id: 'other', platformId: 'not-this', pricePerCall: 9 }, upstream],
+      getLogicalModels: [{ id: 'route-id', publicId: 'business-route', enabled: true, capabilities: ['chat'],
+        offerings: [{ id: 'target', targetId: upstream.id, targetKind: 'model', enabled: true, targetName: upstream.modelName }] }],
+    };
+    await showModel('visible');
+    assert.equal(document.querySelector('#capabilities .lg-entity-detail-capabilities')?.textContent, 'vision');
+    catalog.getLogicalModels[0].offerings[0].upstreamModelId = 'another-version';
+    await showModel('reassigned');
+    assert.match(document.querySelector('#capabilities').textContent, /未取得/);
+    assert.doesNotMatch(document.querySelector('#routing').textContent, /继承 Provider/);
+    assert.doesNotMatch(document.body.textContent, /USD 0\.03\/次|当前模型尚未声明能力/);
+    catalog.getLogicalModels = [];
+    await showModel('removed');
+    assert.equal(document.querySelector('h1')?.textContent, 'sample-model');
+    assert.match(document.body.textContent, /USD 0\.03\/次/);
+    assert.doesNotMatch(document.body.textContent, /USD 9\/次/);
+    assert.equal(globalThis.__journey.calls.at(-1).model, 'sample-model');
+    catalog.getModels = [{ ...upstream, name: 'sample-model', modelName: 'unrelated' }];
+    await showModel('unregistered');
+    assert.equal(document.querySelector('h1')?.textContent, 'sample-model');
+    assert.match(document.body.textContent, /当前配置未解析/);
+    assert.doesNotMatch(document.body.textContent, /USD 0\.03\/次|unrelated/);
+
+    // 日志中观测到的供应方没有配置。同名公开模型不能成为这条记录的路由。
+    globalThis.__journey.rows = [{ ...base, id: 'observed', logicalModelId: null }];
+    catalog.getLogicalModels = [{ id: 'other-logical', publicId: base.model, name: '同名公开模型', capabilities: [], offerings: [] }];
+    catalog.getModels = [upstream];
+    await showModel('observed', '/platforms/view?name=example-upstream', ProviderDetailsPage);
+    const observed = document.querySelector('#models a.lg-collection-detail-card').getAttribute('href');
+    const query = new URL(observed, 'http://local').searchParams;
+    assert.equal(query.get('modelSource'), 'request');
+    assert.equal(query.get('platformId'), 'upstream');
+    await showModel('observed-model', observed);
+    assert.equal(document.querySelector('h1').textContent, base.model);
+    assert.match(document.body.textContent, /USD 0\.03\/次/);
   } finally {
     if (root) await act(async () => root.unmount()); await server.close(); dom.window.close();
     for (const name of names) globalThis[name] = previous[name];
