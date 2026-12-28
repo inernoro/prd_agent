@@ -1,5 +1,5 @@
 import type { EditOptions } from '../../context-ask/MicroReplace';
-import { hasQuestion } from './askTypes';
+import { hasQuestion, matchesQuestion } from './askTypes';
 import { useRef, useCallback, useEffect, useState } from 'react';
 import { Globe2, X } from 'lucide-react';
 import { AskHeading } from '../../context-ask/AskHeading';
@@ -97,9 +97,7 @@ export default function AskPanel({
       pendingDraft.current = draft === text ? draft : undefined;
       setDraft(current => current === text ? '' : current);
       // 未编辑就重发时恢复原回合，不再追加一条相同的问题。
-      const original = messages.at(-2);
-      if (messages.at(-1)?.stopped && original?.role === 'user' && q === original.content
-          && skill?.id === original.skill?.id && skill?.kind === original.skill?.kind) {
+      if (messages.at(-1)?.stopped && matchesQuestion(messages.at(-2), q, skill)) {
         void retry();
       } else if (skill) void ask(q, undefined, skill);
       else void ask(q);

@@ -6,7 +6,7 @@ import { documentChanges, type SaveTextChange } from '@/components/context-ask/d
 import { getFileTypeConfig } from '@/lib/fileTypeRegistry';
 import { ReaderCheckTool, ReaderLibrary } from '@/components/context-ask/ReaderChecks';
 import { ContextAsk, agentSkillOptions } from '@/components/context-ask/ContextAsk';
-import { hasQuestion, type ReadingSkill } from '@/components/web-hosting/ask/askTypes';
+import { hasQuestion, matchesQuestion, type ReadingSkill } from '@/components/web-hosting/ask/askTypes';
 import { AskExportMenu } from '@/components/web-hosting/ask/AskExportMenu';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -1250,7 +1250,13 @@ export function ReprocessChatDrawer({
       outboundActions: cap?.outboundActions,
     };
 
-    setMessages((prev) => [...prev, userMsg, asstMsg]);
+    setMessages(prev => {
+      const original = prev.at(-2);
+      const retry = prev.at(-1)?.phase === 'stopped' && original?.scope === scope
+        && original.invoker?.kind === invoker?.kind && original.invoker?.ref === invoker?.ref
+        && matchesQuestion(original, userText, skill);
+      return retry ? [...prev.slice(0, -1), asstMsg] : [...prev, userMsg, asstMsg];
+    });
     setStreamingId(asstMsgId);
     setInput(current => current === submittedInput ? '' : current);
 
