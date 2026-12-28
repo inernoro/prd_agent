@@ -413,3 +413,53 @@ it('网页连续数字按真实选区回传重叠序号', async () => {
   expect(t.messages.find(m => m.type === 'map-annotation-selected'))
     .toMatchObject({ editText: '11', occurrence: { index: 1, total: 2 } });
 });
+
+it('改写跟踪划词的真实 Range，收起侧栏后只测量原选区，原字变化后丢弃坐标', async () => {
+  const t = await setup();
+  const settings = { type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/index.html?v=1',
+    dualColumn: true, suggestSelection: true, canRewrite: true };
+  t.send(settings);
+  const last = t.win.document.querySelectorAll('p')[2], range = t.win.document.createRange();
+  range.selectNodeContents(last);
+  t.win.getSelection()!.addRange(range);
+  t.win.document.dispatchEvent(new t.win.Event('selectionchange'));
+  const selected = () => t.messages.find(m => m.type === 'map-annotation-selection');
+  await expect.poll(selected).toMatchObject({ editId: expect.any(Number), occurrence: { index: 1, total: 2 } });
+  const id = selected()!.editId;
+  const changes = () => t.messages.filter(m => m.type === 'map-annotation-edit-position');
+  t.send({ type: 'map-annotation-dismiss-selection' });
+  t.send({ ...settings, editId: id, canRewrite: false });
+  await expect.poll(() => changes().at(-1)).toMatchObject({ editId: id, rect: { left: 10, top: 20 } });
+  Object.defineProperty(t.win.Range.prototype, 'getBoundingClientRect', { configurable: true,
+    value(this: Range) { return { left: this.commonAncestorContainer === last ? 150 : 20, top: 42, width: 200, height: 40 }; } });
+  t.win.dispatchEvent(new t.win.Event('resize'));
+  await expect.poll(() => changes().at(-1)).toMatchObject({ editId: id, rect: { left: 150, top: 42 } });
+  last.textContent = '已由他人修改';
+  t.win.dispatchEvent(new t.win.Event('resize'));
+  await expect.poll(() => changes().at(-1)).toMatchObject({ editId: id, rect: null });
+  t.send(settings);
+  await tick();
+  expect(changes()).toHaveLength(3);
+  expect(changes().every(item => !('text' in item) && !('anchor' in item))).toBe(true);
+});
+
+it('点选改写只向本次选区回传位置，取消和版本切换不重放旧坐标', async () => {
+  const t = await setup();
+  const init = { type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/index.html?v=1', contentVersion: 'a' };
+  t.send({ ...init, enabled: true, pickingText: true });
+  t.win.document.querySelectorAll('p')[2].click();
+  const chosen = () => t.messages.find(m => m.type === 'map-annotation-selected');
+  await expect.poll(chosen).toMatchObject({ editId: expect.any(Number) });
+  const id = chosen()!.editId as number;
+  const position = () => t.messages.filter(m => m.type === 'map-annotation-edit-position');
+  t.send({ ...init, editId: id + 1 });
+  await tick();
+  expect(position()).toHaveLength(0);
+  t.send({ ...init, editId: id });
+  await expect.poll(position).toHaveLength(1);
+  t.send({ ...init, editId: id, contentVersion: 'b' });
+  Object.defineProperty(t.win, 'innerWidth', { value: 1200 });
+  t.win.dispatchEvent(new t.win.Event('resize'));
+  await tick();
+  expect(position()).toHaveLength(1);
+});

@@ -53,6 +53,22 @@
   var paragraphIndices = new Map(), readingLast, paragraphsLast = '', markerStateDirty = true;
   var headerTints = [], headerTintsLast = '';
   var selectionFrame = 0, selectionLast = '';
+  // 提问栏收起会让正文重新排版。只测量刚选中的 DOM Range，不能按相同文本另找一处。
+  var editSerial = 0, editTarget = null, editPosition = '';
+  function rememberTarget(range) {
+    editTarget = { id: ++editSerial, range: range.cloneRange(), text: range.toString() };
+    editPosition = '';
+    return editSerial;
+  }
+  function publishEditPosition() {
+    if (!editTarget || context.editId !== editTarget.id) return;
+    var r = editTarget.range;
+    var rect = r.commonAncestorContainer.isConnected && !r.collapsed && r.toString() === editTarget.text
+      ? previewRect(r.getBoundingClientRect()) : null;
+    var position = { editId: editTarget.id, rect: rect, width: innerWidth, height: innerHeight };
+    var key = JSON.stringify(position);
+    if (key !== editPosition) { editPosition = key; post('map-annotation-edit-position', position); }
+  }
   var excluded = 'script,style,noscript,input,textarea,select,option,[contenteditable="true"]';
   function post(type, extra) {
     if (!context) return;
@@ -145,7 +161,11 @@
     var candidate = { anchor: selectedTextAnchor(paragraph, range), rect: previewRect(rect) };
     if (context.canRewrite) candidate.occurrence = editOccurrence(range, value);
     var key = JSON.stringify(candidate);
-    if (key !== selectionLast) { selectionLast = key; post('map-annotation-selection', candidate); }
+    if (key !== selectionLast) {
+      selectionLast = key;
+      if (candidate.occurrence) candidate.editId = rememberTarget(range);
+      post('map-annotation-selection', candidate);
+    }
   }
   function textRange(el, anchor) {
     var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: function (node) {
@@ -545,6 +565,7 @@
     host.setAttribute('data-display-mode', context.displayMode || 'bubble');
     host.toggleAttribute('data-dual-column', !!context.dualColumn);
     if (structureDirty) { reconcile(); geometryDirty = true; }
+    publishEditPosition();
     // Read all geometry before writing. On ordinary document scroll the absolute layer
     // moves with the page natively; no DOM lookup, layout read or marker update is needed.
     var origin = host.getBoundingClientRect(), topInset = readTopInset(), updates = [], missing = [], pinCounts = new Map(), occupiedPins = [];
@@ -690,6 +711,8 @@
       if (!context || context.siteUrl !== data.siteUrl || context.contentVersion !== data.contentVersion || context.dualColumn !== data.dualColumn || nextKey !== threadsKey) structureDirty = true;
       if (typeof data.previewsHidden === 'boolean') { previewsHidden = data.previewsHidden; revealedPreviews = new Set(Array.isArray(data.revealedPreviewIds) ? data.revealedPreviewIds.slice(0, 500) : []); }
       if (Array.isArray(data.dismissedPreviewIds)) dismissedPreviews = new Set(data.dismissedPreviewIds.slice(0, 500).filter(function (id) { return typeof id === 'string'; }));
+      if (editTarget && (context?.nonce !== data.nonce || context.contentVersion !== data.contentVersion
+        || (editTarget.id === context.editId && context.editId !== data.editId))) editTarget = null;
       var pendingChanged = !!context?.pending !== !!data.pending;
       threadsKey = nextKey; context = data; activeId = data.activeId || null; if (!data.pending) pending = null;
       markerStateDirty = true;
@@ -786,6 +809,7 @@
     var result = { anchor: anchor, rect: previewRect((range || el).getBoundingClientRect()) };
     if (context.pickingText) {
       result.occurrence = editOccurrence(range, anchor.text);
+      if (result.occurrence) result.editId = rememberTarget(range);
       result.editText = result.occurrence ? anchor.text.slice(0, 8001) : '';
       anchor.text = anchor.text.slice(0, 1000);
     }

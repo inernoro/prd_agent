@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSelectionRewriteActions } from '../doc-browser/useSelectionRewriteActions';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useAuthStore } from '@/stores/authStore';
 import { hasEffectivePermission } from '@/lib/permissionAccess';
 import { Button } from '@/components/design/Button';
@@ -390,8 +391,8 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
   const live = history.current.steps;
   const recordCount = live.length + Number(open && !!selection);
   const undo = () => void write(true);
-  const record = (recordCount > 0 || saved || error) && <RewriteCorner>
-    {showHistory && <section className="rewrite-log" aria-label="本次改写记录">
+  const compactRecord = useIsMobile() && open && !!selection;
+  const log = showHistory && <section className="rewrite-log" aria-label="本次改写记录">
       {open && selection && <div><small>{changed ? '待确认' : '正在改写'}</small>
         {changed ? <InlineChange parts={changes} /> : original}</div>}
       {live.slice().reverse().map((step, i) => <div key={live.length - i}>
@@ -399,15 +400,19 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
       </div>)}
       {!open && nextUndo && <button type="button" className="micro-undo" disabled={frozen} onClick={undo}>
         <Undo2 size={14} />撤回上次</button>}
-    </section>}
+    </section>;
+  const historyButton = recordCount > 0 && <button type="button" className="rewrite-record" aria-expanded={showHistory}
+      aria-label={compactRecord ? `改写记录 ${recordCount}${changed ? ' 待确认' : ''}` : undefined}
+      onClick={() => setShowHistory(v => !v)}>
+      <History size={15} />{!compactRecord && '改写记录'}<strong>{recordCount}</strong>{!compactRecord && open && changed && <small>待确认</small>}
+    </button>;
+  const record = !compactRecord && (recordCount > 0 || saved || error) && <RewriteCorner>
+    {log}
     {!open && saved && <EditNotice saved={saved} next={nextUndo} reveal={reveal}
       frozen={frozen} busy={!!busy} error={error} undo={undo}
       close={() => { setSaved(undefined); setError(''); if (!nextUndo) onDismiss?.(); }} />}
     {!open && !saved && error && <div className="micro-result" role="alert">{error}</div>}
-    {recordCount > 0 && <button type="button" className="rewrite-record" aria-expanded={showHistory}
-      onClick={() => setShowHistory(v => !v)}>
-      <History size={15} />改写记录 <strong>{recordCount}</strong>{open && changed && <small>待确认</small>}
-    </button>}
+    {historyButton}
   </RewriteCorner>;
 
   if (!open) {
@@ -453,8 +458,10 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
       {selection && canGenerate && !rewriteError && <button type="button" disabled={frozen}
         onClick={switchMode}>{direct ? <Sparkles size={15}/> : <Pencil size={14}/>}
         {direct ? '用 AI 改写' : '直接改字'}</button>}
+      {compactRecord && historyButton}
       <button type="button" title="退出 AI 改写" aria-label="退出 AI 改写" disabled={busy === 'writing'} onClick={close}><X size={16}/></button>
     </div>
+    {compactRecord && log}
     {!selection ? searching && snapshot && <>
       <form className="micro-search" onSubmit={e => { e.preventDefault(); if (searchTarget) choose(searchTarget); }}>
         <Search size={14}/><input aria-label="查找原文" placeholder="输入一段原文" autoFocus value={search}

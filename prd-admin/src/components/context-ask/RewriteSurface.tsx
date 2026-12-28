@@ -72,12 +72,14 @@ export function RewriteSurface({ children, locate, picking, onCancel }: {
     fit();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
     observer?.observe(box);
+    window.addEventListener('map-edit-position', fit);
     window.addEventListener('resize', fit);
     window.addEventListener('scroll', fit, true);
     viewport?.addEventListener('resize', fit);
     viewport?.addEventListener('scroll', fit);
     return () => {
       observer?.disconnect();
+      window.removeEventListener('map-edit-position', fit);
       window.removeEventListener('resize', fit);
       window.removeEventListener('scroll', fit, true);
       viewport?.removeEventListener('resize', fit);

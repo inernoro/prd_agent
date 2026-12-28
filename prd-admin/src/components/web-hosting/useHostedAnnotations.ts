@@ -8,7 +8,7 @@ export function withAnnotationRuntime(html: string, readingTop = 0): string {
   if (!html || /data-map-artifact-mode\s*=\s*["']declarative-only["']/i.test(html)
     || /http-equiv\s*=\s*["']content-security-policy["']/i.test(html)) return html;
   html = html.replace(/<script\b[^>]*\bdata-map-annotations\s*=\s*(["'])[^"']*\1[^>]*>[\s\S]*?<\/script\s*>/gi, '');
-  const url = new URL(buildApiUrl('/api/web-pages/annotation-runtime.js?v=24'), window.location.href);
+  const url = new URL(buildApiUrl('/api/web-pages/annotation-runtime.js?v=25'), window.location.href);
   const safeUrl = url.href.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const position = Number.isFinite(readingTop) && readingTop > 0 ? ` data-reading-top="${Math.round(readingTop)}"` : '';
   return `${html}<script data-map-annotations="v1"${position} src="${safeUrl}"></script>`;
@@ -93,7 +93,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
   const [discussionActions, setDiscussionActions] = useState<HostedDiscussionActions | null>(null);
   const [canRewrite, setCanRewrite] = useState(false);
   const [selectionCandidate, setSelectionCandidate] = useState<{
-    anchor: HostedSiteCommentAnchor; rect: AnnotationRect; occurrence?: Occurrence;
+    anchor: HostedSiteCommentAnchor; rect: AnnotationRect; occurrence?: Occurrence; editId?: number;
   } | null>(null);
   const [documentScrollTop, setDocumentScrollTop] = useState<number | null>(null);
   const [documentTopInset, setDocumentTopInset] = useState(0);
@@ -130,6 +130,20 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
   }, []);
   const connected = useRef(false);
   const openRef = useRef(onOpen); openRef.current = onOpen;
+  const editTarget = useRef<{ id?: number; rect: AnnotationRect | null; width: number; height: number }>();
+  const locateEdit = useCallback((frame: HTMLIFrameElement, rect: AnnotationRect, editId?: number) => {
+    const scroll = documentScroll.current?.top;
+    const target = { id: Number.isSafeInteger(editId) ? editId : undefined, rect, width: frame.clientWidth, height: frame.clientHeight };
+    editTarget.current = target;
+    return () => {
+      const current = editTarget.current, now = frame.getBoundingClientRect();
+      if (!frame.isConnected || current !== target || frame.clientWidth !== current.width || frame.clientHeight !== current.height
+        || (!current.id && scroll !== documentScroll.current?.top)) return null;
+      const r = current.rect;
+      if (!r || r.left < 0 || r.top < 0 || r.left + r.width > now.width || r.top + r.height > now.height) return null;
+      return new DOMRect(now.left + r.left, now.top + r.top, r.width, r.height);
+    };
+  }, []);
   const initRef = useRef<() => void>(() => {});
   initRef.current = () => {
     if (!siteId || !siteUrl) return;
@@ -137,11 +151,12 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
       previewsHidden: previewsHiddenRef.current, revealedPreviewIds: [...revealedPreviews.current], dismissedPreviewIds: [...dismissedPreviews.current],
       contentVersion: contentVersionKey ?? new URL(siteUrl, window.location.href).searchParams.get('v') ?? '', enabled, displayMode,
       threads: threads.filter(t => !t.parentId && t.anchor).map(t => ({ id: t.id, anchor: t.anchor, isResolved: t.isResolved, penHue: penHues[t.id] })),
-      activeId, pending: !!draftAnchor, dualColumn, suggestSelection, canRewrite, pickingText: !!editPicker.current,
+      activeId, pending: !!draftAnchor, dualColumn, suggestSelection, canRewrite, pickingText: !!editPicker.current, editId: editTarget.current?.id,
     }, '*');
   };
   useEffect(() => {
     editPicker.current = null;
+    editTarget.current = undefined;
     connected.current = false;
     setReady(false); setEnabled(false); setDraftAnchor(null); setActiveId(null); setPreview(null); setPreviews(null);
     setMissingIds([]);
@@ -155,6 +170,16 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
       const data = event.data;
       if (event.source !== frameRef.current?.contentWindow || !data || typeof data !== 'object'
         || data.nonce !== nonce || data.siteId !== siteId) return;
+      if (data.type === 'map-annotation-edit-position') {
+        // 只接收当前 iframe、版本和选择序号的几何信息。改写内容及写入范围不受位置消息影响。
+        const current = editTarget.current, frame = frameRef.current;
+        if (frame && current?.id && data.editId === current.id && data.width === frame.clientWidth && data.height === frame.clientHeight) {
+          current.width = data.width; current.height = data.height;
+          current.rect = isRect(data.rect) ? data.rect : null;
+          frame.dispatchEvent(new Event('map-edit-position', { bubbles: true }));
+        }
+        return;
+      }
       if (data.type === 'map-annotation-ready') { connected.current = true; setReady(true); }
       if (data.type === 'map-annotation-pointerdown' && dualColumn && frameRef.current) {
         window.dispatchEvent(new CustomEvent('map-iframe-pointerdown', { detail: frameRef.current }));
@@ -205,18 +230,10 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
       }
       if (data.type === 'map-annotation-selected' && isAnnotationAnchor(data.anchor)) {
         const frame = frameRef.current, rect = data.rect;
-        const bounds = frame?.getBoundingClientRect();
-        const scroll = documentScroll.current?.top;
         const picked = typeof data.editText === 'string'
           ? { ...data.anchor, text: data.editText.length <= 8000 ? data.editText : '', elementText: '' } : data.anchor;
-        if (finishEditPick(picked, frame && bounds && isRect(rect) ? () => {
-          // 无坐标的旧页面、滚动和重排后只在对话原句内演示，绝不猜落点。
-          const now = frame.getBoundingClientRect();
-          if (!frame.isConnected || now.width !== bounds.width || now.height !== bounds.height
-            || scroll !== documentScroll.current?.top || rect.left < 0 || rect.top < 0
-            || rect.left + rect.width > now.width || rect.top + rect.height > now.height) return null;
-          return new DOMRect(now.left + rect.left, now.top + rect.top, rect.width, rect.height);
-        } : undefined, readOccurrence(data.occurrence))) return;
+        if (editPicker.current && finishEditPick(picked, frame && isRect(rect) ? locateEdit(frame, rect, data.editId) : undefined,
+          readOccurrence(data.occurrence))) return;
         setDraftAnchor(data.anchor); setActiveId(null); setEnabled(false); openRef.current();
       }
       if (data.type === 'map-annotation-activate' && typeof data.id === 'string') {
@@ -242,7 +259,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
       if (data.type === 'map-annotation-reading') setReadingId(typeof data.id === 'string' && data.id.length <= 100 ? data.id : null);
       if (data.type === 'map-annotation-selection') {
         setSelectionCandidate(isAnnotationAnchor(data.anchor) && data.anchor.kind === 'text' && isRect(data.rect)
-          ? { anchor: data.anchor, rect: data.rect, occurrence: readOccurrence(data.occurrence) } : null);
+          ? { anchor: data.anchor, rect: data.rect, occurrence: readOccurrence(data.occurrence), editId: data.editId } : null);
       }
       if (data.type === 'map-annotation-cancel' && !finishEditPick(null)) { setEnabled(false); openRef.current(); }
     };
@@ -253,7 +270,8 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
       window.removeEventListener('message', receive);
       window.clearInterval(retry);
     };
-  }, [frameRef, nonce, siteId, revealPreview, dualColumn, finishEditPick]);
+  }, [frameRef, nonce, siteId, revealPreview, dualColumn, finishEditPick, locateEdit]);
+  useEffect(() => { if (canRewrite) editTarget.current = undefined; }, [canRewrite]);
   useEffect(() => { initRef.current(); }, [enabled, displayMode, threads, activeId, draftAnchor, contentVersionKey, dualColumn, suggestSelection, canRewrite, penHues]);
   useEffect(() => () => window.clearTimeout(connectionTimeout.current), []);
   const notifyFrame = useCallback(() => {
@@ -334,16 +352,10 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
     const frame = frameRef.current, candidate = selectionCandidate;
     if (!frame || !candidate || !canRewrite) return;
     const { rect, anchor, occurrence } = candidate;
-    const bounds = frame.getBoundingClientRect(), scroll = documentScroll.current?.top;
     dismissSelection();
     // 缺少精确的节点位置时保留原文并让作者重选，不能用别处唯一出现的同一句来替代。
-    return { text: occurrence ? anchor.text.trim() : '', occurrence, locate: () => {
-      const now = frame.getBoundingClientRect();
-      if (!frame.isConnected || bounds.width !== now.width || bounds.height !== now.height || scroll !== documentScroll.current?.top
-        || rect.left < 0 || rect.top < 0 || rect.left + rect.width > now.width || rect.top + rect.height > now.height) return null;
-      return new DOMRect(now.left + rect.left, now.top + rect.top, rect.width, rect.height);
-    } };
-  }, [canRewrite, dismissSelection, frameRef, selectionCandidate]);
+    return { text: occurrence ? anchor.text.trim() : '', occurrence, locate: locateEdit(frame, rect, candidate.editId) };
+  }, [canRewrite, dismissSelection, frameRef, selectionCandidate, locateEdit]);
   const selectForEdit = useCallback((picked: EditPicker) => {
     editPicker.current = picked;
     select();

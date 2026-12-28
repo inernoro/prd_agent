@@ -155,8 +155,17 @@ body:has(.rewrite-surface) .reader-ask-room { padding-inline-end:0; }
   .rewrite-surface .context-ask-row textarea { max-height:78px; }
   .rewrite-actions button:not(.micro-apply),.rewrite-record,.micro-search button,.rewrite-log button { min-height:44px; }
   .rewrite-corner { bottom:max(12px,env(safe-area-inset-bottom)); right:12px; max-width:calc(100vw - 24px); }
-  body:has(.rewrite-surface) .rewrite-corner { top:calc(58px + env(safe-area-inset-top)); bottom:auto; flex-direction:column-reverse; }
-  body:has(.rewrite-surface) .rewrite-record { min-height:36px; }
+  body:has(.mobile-reader-bar):has(.mobile-dock) .rewrite-corner {
+    bottom:calc(var(--mobile-tab-height,70px) + env(safe-area-inset-bottom) + 8px);
+  }
+  /* 改写时记录跟着工具栏，给原文和页面标题让出空间。 */
+  .micro-toolbar .rewrite-record { gap:3px; background:none; box-shadow:none; flex:none; }
+  .micro-edit .rewrite-log { flex:none; max-height:22dvh; margin-bottom:6px; box-shadow:var(--edge-subtle); }
+}
+@media(max-width:379px) {
+  .micro-toolbar:has(.rewrite-record) [role=status] { position:absolute; width:1px; height:1px; clip-path:inset(50%); }
+  .micro-toolbar:has(.rewrite-record) > :is(strong,.rewrite-presets) { margin-right:auto; }
+  .micro-toolbar:has(.rewrite-record) { gap:2px; }
 }
 @media(prefers-reduced-motion:no-preference) {
   .rewrite-surface { animation:rewrite-appear .12s ease-out; }
