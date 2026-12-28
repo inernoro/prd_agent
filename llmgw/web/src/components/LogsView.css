@@ -246,11 +246,17 @@
 }
 .lg-log-summary-strip button.lg-log-trend-toggle,
 .lg-log-summary-strip > button {
+  position: static;
+  top: auto;
+  right: auto;
+  width: auto;
+  height: auto;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   color: var(--text-secondary);
   font: inherit;
+  white-space: nowrap;
   padding: 4px;
   border: none;
   background: transparent;
