@@ -19,6 +19,26 @@ const queue: StartQueue = {
 };
 
 describe('启动队列只投影受授权的观测', () => {
+  it('首次确认只作历史记录，不能代替当前复核或改写最早超时点', () => {
+    const initial = { first: now - 28000, confirmedAt: now - 22000, clearAt: now - 15000 };
+    const returned: StartQueue = {
+      ...queue, state: 'observed', first: now, waitingSince: now - 25000,
+      history: [[now - 28000, 0, 5], [now - 22000, 0, 5], [now - 15000, 3020, 0], [now, 0, 5]],
+    };
+    const earlier = { ...initial, ref: 'private' };
+    const view = projectStartQueue({ ...returned, initial: earlier }, now);
+    expect(view.initial).toEqual(initial);
+    expect(view.state).toBe('observed');
+    expect(view.confirmedAt).toBeUndefined();
+    expect(view.deadlineAt).toBe(now - 25000 + 1200000);
+    for (const patch of [{ first: now - 32000 }, { confirmedAt: now - 24000 },
+      { clearAt: now - 17000 }, { clearAt: now }, { clearAt: NaN }]) {
+      const invalid = projectStartQueue({ ...returned, initial: { ...initial, ...patch } }, now);
+      expect(invalid.initial).toBeUndefined();
+      expect(invalid.state).toBe('observed');
+    }
+  });
+
   it('允许按入队时间切换同一采样中的部署，拒绝混入其它时刻、回执、标识或重复时间', () => {
     const two = { ...queue, operations: 2, roles: queue.roles.slice(0, 4) };
     const other = { ...two, roles: ['admin' as const], since: now - 16000, waitingSince: now - 12000,

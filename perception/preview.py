@@ -89,8 +89,23 @@ def normalize(doc, now):
     return data
 
 
+def one_clear_sample(previous, data):
+    """Keep a confirmed timestamp for one good absence, never a second positive reading."""
+    if (not previous or not 0 < data["at"] - previous["at"] <= TTL
+            or any(s.get("unknown") or s.get("available") is None for s in (previous, data))):
+        return {}, {}
+    present = {g["ref"] for g in data["groups"]}
+    absent = {}
+    for old in previous["groups"]:
+        evidence = old.get("initial", old)
+        if old["ref"] not in present and "confirmedAt" in evidence:
+            absent[old["ref"]] = dict(since=old["since"], first=evidence["first"],
+                                      confirmedAt=evidence["confirmedAt"], last=previous["at"])
+    return previous.get("absent", {}), absent
+
+
 def continue_observation(db, record, previous):
-    """Carry the start of a continuous block beyond the 48 points retained for charting."""
+    """Keep the first confirmed warning separate from the current uninterrupted readings."""
     data = record.get("data") if record["outcome"] == "ok" else None
     if not data:
         return record
@@ -98,6 +113,7 @@ def continue_observation(db, record, previous):
     at, known = data["at"], {}
     if before and 0 < at - before["at"] <= TTL:
         known = {g["ref"]: g for g in before["groups"]}
+    returned, absent = one_clear_sample(before, data)
     groups = []
     for group in data["groups"]:
         old = known.get(group["ref"])
@@ -105,6 +121,16 @@ def continue_observation(db, record, previous):
         # Keep the original enqueue time even when the first sibling is no longer waiting.
         since = min(group["since"], old["since"]) if old else group["since"]
         current = dict(group, first=first, since=since, waitingSince=group["since"])
+        prior = returned.get(group["ref"])
+        if old and "initial" in old:
+            current["initial"] = old["initial"]
+        elif (not old and prior and prior["since"] <= group["since"] <= prior["last"]
+              and 0 < at - prior["last"] <= TTL):
+            # Same deployment generation, with a start already queued before the quiet sample.
+            # Do not change first or confirmedAt for this new streak, or the live deadline.
+            current["since"] = prior["since"]
+            current["initial"] = dict(first=prior["first"], confirmedAt=prior["confirmedAt"],
+                                      clearAt=before["at"])
         if at - first >= 5000:
             if "confirmedAt" in old or before["at"] - first < 5000:
                 current["confirmedAt"] = old.get("confirmedAt", at)
@@ -122,7 +148,10 @@ def continue_observation(db, record, previous):
                         current["confirmedAt"] = sample["at"]
                         break
         groups.append(current)
-    return dict(record, data=dict(data, groups=groups))
+    saved = dict(data, groups=groups)
+    if absent:
+        saved["absent"] = absent
+    return dict(record, data=saved)
 
 
 def operation_view(focus, samples, at, operations):
@@ -137,7 +166,7 @@ def operation_view(focus, samples, at, operations):
     if not focus:
         return view
     confirmed = at-focus.get("first", at) >= 5000
-    fields = ("roles", "available", "since", "first", "confirmedAt", "waitingSince",
+    fields = ("roles", "available", "since", "first", "confirmedAt", "waitingSince", "initial",
               "requested", "headroom", "reserved", "required")
     view.update({k: focus[k] for k in fields if k in focus})
     view.setdefault("first", at)
@@ -235,7 +264,8 @@ def recent_result(db, reading, now):
             if ref in visited:
                 continue
             result = by_operation.get(ref)
-            if not result or not group.get("confirmedAt") or not sample["at"] <= result["end"] <= now:
+            evidence = group.get("initial", group)
+            if not result or not evidence.get("confirmedAt") or not sample["at"] <= result["end"] <= now:
                 visited.add(ref)
                 continue
             # Siblings can still be in the queue after the first one times out.
@@ -245,14 +275,14 @@ def recent_result(db, reading, now):
                 continue
             visited.add(ref)
             outcome = "memory" if result.get("cause") == "memory" else result["state"]
-            entry = dict(since=group["since"], first=group["first"], confirmedAt=group["confirmedAt"],
+            entry = dict(since=group["since"], first=evidence["first"], confirmedAt=evidence["confirmedAt"],
                          last=sample["at"], ended=result["end"], outcome=outcome)
             if outcome == "failed" and result.get("cause") == "artifact":
                 entry["reason"] = "artifact"
             if outcome == "memory" and "waitingSince" in group:
                 entry["waitingSince"] = group["waitingSince"]
                 at = result.get("firstErrorAt")
-                if at and group["confirmedAt"] <= at <= result["end"]:
+                if at and evidence["confirmedAt"] <= at <= result["end"]:
                     entry["firstErrorAt"] = at
             candidates.append(entry)
     return max(candidates, key=lambda r: r["ended"], default=None)

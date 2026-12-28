@@ -105,6 +105,16 @@ function projectOne(queue: StartQueue, now: number): StartQueue {
   if (state === 'confirmed' && !unknown && positive(queue.failedReservedMB, reserved, 1)) {
     view.failedReservedMB = queue.failedReservedMB;
   }
+  // A single clear sample can interrupt a confirmed deployment. This is historical
+  // evidence only. Keep the current streak and deadline independently validated.
+  const initial = queue.initial;
+  if (initial && positive(initial.clearAt, first - 1, Math.max(since, first - 45000))
+      && positive(initial.confirmedAt, initial.clearAt - 1, since + 5000)
+      && positive(initial.first, initial.confirmedAt - 5000, since)
+      && (initial.clearAt < history[0][0] || history.some((p, i) =>
+        p[0] === initial.clearAt && history[i + 1]?.[0] === first))) {
+    view.initial = { first: initial.first, confirmedAt: initial.confirmedAt, clearAt: initial.clearAt };
+  }
   if (queue.waitingSince !== undefined) {
     if (!positive(queue.waitingSince, at, Math.max(since, at - DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS - 5000))) {
       throw Error('invalid queued request time');

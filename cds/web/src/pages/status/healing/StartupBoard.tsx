@@ -65,22 +65,31 @@ function BlockedAction({ queue }: { queue: StartQueue }) {
   const first = queue.first!;
   const confirmed = queue.state === 'confirmed';
   const second = queue.confirmedAt;
+  const initial = queue.initial;
   const seconds = (at: number) => ((at - since) / 1000).toFixed(2);
-  const stages = [
-    { label: '服务进入启动队列', at: since, text: '开始排队' },
+  const observations = initial ? [
+    { label: '首次确认受阻', at: initial.confirmedAt, text: '+' + seconds(initial.confirmedAt) + ' 秒' },
+    { label: '一次未见受阻', at: initial.clearAt, text: '未判恢复' },
+    { label: second ? '本轮再次确认' : '再次采到缺口', at: second ?? first,
+      text: confirmed ? '仍有 ' + queue.roles.length + ' 项' : '等待复核' },
+  ] : [
     { label: '首次采到内存不足', at: first, text: '+' + seconds(first) + ' 秒' },
     { label: '同一部署复核', at: second, text: second ? '+' + seconds(second) + ' 秒' : confirmed ? '已确认' : '等待新样本' },
     { label: '最近一次采样', at: queue.at, text: '缺 ' + count(Math.ceil(queue.required! - queue.available!)) + ' MB' },
+  ];
+  const stages = [
+    { label: '服务进入启动队列', at: since, text: '开始排队' },
+    ...observations,
     ...(queue.deadlineAt ? [{ label: '本单最早超时点', at: queue.deadlineAt, future: true,
       text: queue.deadlineAt > queue.at ? '采样时还剩 ' + span(queue.deadlineAt - queue.at) : '待核对原单' }] : []),
   ];
   return <>
     <section className="st-hero" data-tone="warn">
-      <div className="st-meta"><span><i/>{confirmed ? '已形成预警' : '首次观测'}</span><code>MAP · 正在排队</code></div>
+      <div className="st-meta"><span><i/>{confirmed ? '已形成预警' : initial ? '本轮待复核' : '首次观测'}</span><code>MAP · 正在排队</code></div>
       <div className="st-decision">
         <h2>{confirmed ? '本次部署仍有 ' + queue.roles.length + ' 项在等内存' : '先检查是否持续受阻'}</h2>
-        <div className="st-number"><b>{seconds(second ?? first)} 秒</b>
-          <span>{second ? '从入队到复核采样' : '从入队到首次采样'}</span></div>
+        <div className="st-number"><b>{seconds(initial?.confirmedAt ?? second ?? first)} 秒</b>
+          <span>{initial ? '从入队到首次确认' : second ? '从入队到复核采样' : '从入队到首次采样'}</span></div>
         <p>{queue.failedReservedMB ? <>
             启动门槛 {count(queue.required!)} MB，其中 {count(queue.failedReservedMB)} MB 由失败单预留。
             核查容器是否退出，核实前不释放。

@@ -120,6 +120,60 @@ class PreviewQueue(LedgerFixture):
         self.assertFalse(completed["cases"])
         self.assertFalse(completed["admission"]["rechecking"])
 
+    def test_one_clear_sample_keeps_first_warning_but_starts_a_new_confirmation(self):
+        first, later = wait("api"), wait("admin", enqueuedAt=NOW-210_000)
+        for ms in (0, 10000):
+            a = self.run_at(ms, reading(ms, first, later))
+        original = self.only(a)["id"]
+        quiet = self.run_at(20000, reading(20000))
+        self.assertTrue(quiet["admission"]["rechecking"])
+        returned = self.run_at(30000, reading(30000, later))
+        q = returned["admission"]
+        self.assertEqual(q["state"], "observed")
+        self.assertNotIn("confirmedAt", q)
+        self.assertEqual(q["first"], NOW+30000)
+        self.assertEqual(q["initial"], dict(first=NOW, confirmedAt=NOW+10000, clearAt=NOW+20000))
+        self.assertEqual(q["since"], first["enqueuedAt"])
+        self.assertEqual(q["waitingSince"], later["enqueuedAt"])
+        self.assertNotIn("absent", json.dumps(quiet))
+        self.assertNotIn("private", json.dumps(returned))
+        current = self.run_at(40000, reading(40000, later))
+        self.assertEqual(self.only(current)["id"], original)
+        self.assertEqual(current["admission"]["confirmedAt"], NOW+40000)
+        self.assertEqual(current["admission"]["initial"], q["initial"])
+        self.assertEqual([v["at"] for v in current["admission"]["waiting"]], [NOW+30000, NOW+40000])
+        # A second brief fluctuation must retain the first evidence even after the chart rolls over.
+        self.run_at(50000, reading(50000))
+        for ms in range(60000, 570000, 10000):
+            current = self.run_at(ms, reading(ms, later))
+        self.assertEqual(self.only(current)["id"], original)
+        self.assertEqual(current["admission"]["initial"], dict(q["initial"], clearAt=NOW+50000))
+        self.assertEqual(current["admission"]["confirmedAt"], NOW+70000)
+        row = dict(projectId=sources.MAP, branchId="private-scope", operationId="private-operation",
+                   operationGeneration=1, id="dr_"+"b"*24, status="failed", phase="start-admission",
+                   failure={"code": admission.TIMEOUT}, finishedAt=NOW+565000)
+        data = sources.build_outcomes({"runs": [row]}, NOW+570000)
+        result = self.run_at(570000, reading(570000), record("buildOutcomes", data, NOW+570000))
+        recent = result["admission"]["recent"]
+        self.assertEqual((recent["first"], recent["confirmedAt"]), (NOW, NOW+10000))
+        self.assertEqual(recent["waitingSince"], later["enqueuedAt"])
+
+    def test_no_history_transfer_after_gap_replacement_or_two_clear_samples(self):
+        for i, changed in enumerate((wait(operationGeneration=2), wait(operationId="next"),
+                                     wait(branchId="elsewhere"), wait(enqueuedAt=NOW+195000),
+                                     wait(), wait(), wait(), wait())):
+            t = i * 60000
+            for ms in (t, t+10000):
+                self.run_at(ms, reading(ms, wait()))
+            self.run_at(t+20000, reading(t+20000, wait(memory={})) if i == 4 else reading(t+20000))
+            if i == 5:
+                self.run_at(t+25000, reading(t+25000))
+            ms = t+(57000 if i == 6 else 30000)
+            rows = [changed, wait("admin", operationGeneration=0)] if i == 7 else [changed]
+            q = self.run_at(ms, reading(ms, *rows))["admission"]
+            self.assertNotIn("initial", q, i)
+            self.assertEqual(q["state"], "observed", i)
+
     def test_recent_cooling_evidence_explains_when_to_handoff_without_modifying_the_queue(self):
         counts = dict(eligible=0, busy=4, protected=5, unknown=10, recent=10, unobserved=0, raw="private")
         report = dict(scope="host", trigger="startup", observedAt=NOW, idleSeconds=86400,

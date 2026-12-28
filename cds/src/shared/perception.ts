@@ -133,6 +133,7 @@ export interface StartQueue {
   available?: number | null; requested?: number; headroom?: number; reserved?: number;
   required?: number; first?: number; since?: number; confirmedAt?: number; slots?: number;
   waitingSince?: number; deadlineAt?: number; rechecking?: boolean;
+  initial?: { first: number; confirmedAt: number; clearAt: number };
   waiting?: { at: number; roles: PreviewRole[]; need: number }[];
   action?: StartAction;
 }

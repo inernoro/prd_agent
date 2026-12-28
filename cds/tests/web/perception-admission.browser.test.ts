@@ -29,7 +29,9 @@ it('实时监测优先显示在途阻塞，过期时不可用旧回执确认恢�
       const other = { ...view.admission, since: at - 2900, waitingSince: at - 2900, first: at, confirmedAt: undefined,
         state: 'observed', deadlineAt: at + 1197100, failedReservedMB: undefined, roles: ['llmgw'],
         waiting: [{at,need: 2048,roles:['llmgw']}] };
-      view.admission.others = [other];
+      const returned = { ...other, since: at - 69000, waitingSince: at - 67000,
+        initial: { first: at - 66800, confirmedAt: at - 56200, clearAt: at - 10000 } };
+      view.admission.others = [other, returned];
       function App(){
         const [mode, choose] = useState('deployment');
         const [checks, setChecks] = useState(0);
@@ -71,7 +73,13 @@ it('实时监测优先显示在途阻塞，过期时不可用旧回执确认恢�
     expect(await text()).toContain('状态不明 10');
     expect(await text()).not.toContain('运行清单复核通过');
     const picker = page.getByLabel('选择排队部署');
-    await picker.selectOption({ index: 2 });
+    await picker.selectOption({ index: 1 });
+    expect(await text()).toContain('12.80 秒');
+    expect(await text()).toContain('本轮待复核');
+    expect(await text()).toContain('一次未见受阻');
+    expect(await text()).toContain('未判恢复');
+    expect(await text()).not.toContain('已形成预警');
+    await picker.selectOption({ index: 3 });
     expect(await text()).toContain('2.90 秒');
     expect(await text()).not.toContain('由失败单预留');
     expect(await page.locator('.st-cells [data-lit]').count()).toBe(1);
