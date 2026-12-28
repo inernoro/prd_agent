@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Database, Loader2, RefreshCw } from 'lucide-react';
+import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { Button } from '@/components/ui/button';
 import { apiRequest, ApiError } from '@/lib/api';
 
@@ -201,7 +202,7 @@ function BranchIndexes({ branchId, onToast }: { branchId: string; onToast?: (m: 
       ) : null}
       {state.status === 'loading' ? (
         <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <ContentLoading variant="inline" label="比对索引" className="w-8 shrink-0" />
           正在读清单、逐个集合比对索引并检查唯一索引的重复数据…已等待 {elapsed}s（小库数秒，大表查重可能 1 分钟）
         </div>
       ) : null}
