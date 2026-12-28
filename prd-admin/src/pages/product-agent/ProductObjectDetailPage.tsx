@@ -1366,7 +1366,7 @@ function FeatureRequirementLink({
     <button
       type="button"
       onClick={() => onOpen(requirement.id)}
-      className="w-full text-left rounded-md border border-token-subtle bg-token-nested px-2.5 py-2 hover:border-cyan-400/30 hover:bg-cyan-400/5"
+      className="w-full text-left rounded-md border border-token-subtle bg-token-nested px-2.5 py-2 hover-bg-soft transition-colors"
     >
       <span className="block text-[10px] font-mono text-cyan-200/80">{requirement.requirementNo}</span>
       <span className="block text-xs text-token-primary truncate mt-0.5">{requirement.title}</span>
@@ -1386,7 +1386,7 @@ function FeatureInternalVersionLink({
     <button
       type="button"
       onClick={() => onOpen(version.id)}
-      className="w-full text-left rounded-md border border-token-subtle bg-token-nested px-2.5 py-2 hover:border-violet-400/30 hover:bg-violet-400/5"
+      className="w-full text-left rounded-md border border-token-subtle bg-token-nested px-2.5 py-2 hover-bg-soft transition-colors"
     >
       <span className="block text-[10px] font-mono text-violet-200/80">{version.versionName}</span>
       {version.description && (

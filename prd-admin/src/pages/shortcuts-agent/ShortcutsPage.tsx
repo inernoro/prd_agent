@@ -578,8 +578,7 @@ function CreateShortcutDialog({
                       style={{
                         width: 28, height: 28, borderRadius: 'var(--radius-tag)', border: 'none', cursor: 'pointer',
                         background: c,
-                        outline: color === c ? '2px solid var(--text-primary)' : 'none',
-                        outlineOffset: 2,
+                        boxShadow: color === c ? 'inset 0 0 0 2px var(--text-primary), inset 0 0 0 4px var(--bg-card)' : undefined,
                       }}
                     />
                   ))}

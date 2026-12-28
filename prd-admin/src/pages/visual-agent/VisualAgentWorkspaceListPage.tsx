@@ -663,7 +663,7 @@ function QuickInputBox(props: {
           borderRadius: 'var(--radius-item)',
           border: `1px solid ${focused ? 'var(--border-focus)' : 'var(--border-subtle)'}`,
           boxShadow: focused
-            ? 'inset 0 1px 0 var(--glass-edge), var(--glass-shadow), 0 0 0 3px rgba(var(--accent-primary-rgb), 0.14)'
+            ? 'inset 0 1px 0 var(--glass-edge), var(--edge-focus), var(--glass-shadow)'
             : undefined,
         }}
         onClick={handleContainerClick}

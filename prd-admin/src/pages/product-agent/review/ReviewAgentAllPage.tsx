@@ -145,7 +145,7 @@ export function ReviewAgentAllPage() {
                 <span className="shrink-0">提交人</span>
                 <select aria-label="提交人" value={selectedSubmitterId}
                   onChange={e => { setSelectedSubmitterId(e.target.value); setPage(1); }}
-                  className="min-w-0 max-w-48 rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-sm text-token-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+                  className="min-w-0 max-w-48 rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-sm text-token-primary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">
                   <option value="">全部提交人</option>
                   {submitters.map(submitter => <option key={submitter.id} value={submitter.id}>{submitter.name}</option>)}
                 </select>

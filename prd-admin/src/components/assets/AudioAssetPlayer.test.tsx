@@ -167,3 +167,46 @@ it('studio基于真实媒体事件更新metadata与seek，播放下载复用同�
     expect(download).toHaveBeenCalledTimes(1);
   } finally { play.mockRestore(); }
 });
+
+it('无需先加载音频，点击下载音频即可一步鉴权下载到本地', async () => {
+  const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    await act(async () => root.render(<AudioAssetPlayer url={path} title="产品旁白.mp3" variant="studio" />));
+    expect(download).not.toHaveBeenCalled();
+    const dlBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.includes('下载音频'));
+    expect(dlBtn).toBeDefined();
+    await act(async () => dlBtn!.click());
+    expect(download).toHaveBeenCalledWith(path, '产品旁白.mp3');
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('a[download]')?.getAttribute('href')).toBe('blob:private-audio');
+  } finally {
+    clickSpy.mockRestore();
+  }
+});
+
+it('并发点击播放与下载复用同一在途请求，不重复下载也不提前释放活跃Blob', async () => {
+  let resolveDownload!: (file: { blob: Blob; fileName: string }) => void;
+  download.mockReturnValue(new Promise((resolve) => { resolveDownload = resolve; }));
+  const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    await act(async () => root.render(<AudioAssetPlayer url={path} title="产品旁白.mp3" variant="studio" />));
+    const playBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.includes('播放'));
+    const dlBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.includes('下载音频'));
+    expect(playBtn).toBeDefined();
+    expect(dlBtn).toBeDefined();
+
+    await act(async () => {
+      playBtn!.click();
+      dlBtn!.click();
+    });
+    expect(download).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolveDownload({ blob: new Blob(['shared']), fileName: '共享.mp3' }));
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('audio')?.getAttribute('src')).toBe('blob:private-audio');
+  } finally {
+    clickSpy.mockRestore();
+  }
+});

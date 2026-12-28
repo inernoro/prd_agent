@@ -61,7 +61,7 @@ export function PaneTabs({ pane, onChange, previewBadge }: {
       role="tab"
       aria-selected={pane === value}
       onClick={() => onChange(value)}
-      className="inline-flex h-8 items-center gap-1 rounded-md px-3 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2"
+      className="inline-flex h-8 items-center gap-1 rounded-md px-3 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset"
       style={pane === value
         ? { background: 'var(--bg-elevated)', color: 'var(--text-primary)' }
         : { color: 'var(--text-secondary)' }}
@@ -310,7 +310,7 @@ export function WorkbenchComposer({
       <DropdownMenu.Trigger
         aria-label="添加资料"
         disabled={disabled}
-        className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover-bg-soft disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2"
+        className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover-bg-soft disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset"
         style={{ color: 'var(--text-primary)', background: plusOpen ? 'var(--bg-tertiary)' : undefined }}
       >
         <Plus size={18} />
@@ -412,7 +412,7 @@ export function WorkbenchComposer({
                 value={modelPicker.value}
                 onChange={(event) => modelPicker.setValue(event.target.value)}
                 disabled={disabled || modelPicker.status === 'loading'}
-                className="h-[34px] max-w-[min(38vw,168px)] cursor-pointer truncate rounded-md bg-[var(--bg-input)] px-1 text-[12px] text-token-secondary hover-bg-soft focus-visible:outline-none focus-visible:ring-2"
+                className="h-[34px] max-w-[min(38vw,168px)] cursor-pointer truncate rounded-md bg-[var(--bg-input)] px-1 text-[12px] text-token-secondary hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset"
               >
                 <option value="">{modelPicker.status === 'loading' ? '读取模型…' : '默认模型'}</option>
                 {modelPicker.value && !modelPicker.items.some((item) => item.id === modelPicker.value) && (
@@ -438,7 +438,7 @@ export function WorkbenchComposer({
             disabled={!canSend}
             aria-label={sendLabel}
             title={sendTitle}
-            className="flex h-[34px] w-[34px] items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2"
+            className="flex h-[34px] w-[34px] items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset"
             style={state === 'ready'
               ? { background: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
               : state === 'idle'
@@ -472,7 +472,7 @@ export function Segmented<T extends string>({ label, value, options, onChange, d
           title={option.title}
           disabled={disabled}
           onClick={() => onChange(option.value)}
-          className="inline-flex h-7 items-center rounded-md px-2.5 text-[12px] font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2"
+          className="inline-flex h-7 items-center rounded-md px-2.5 text-[12px] font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset"
           style={value === option.value
             ? { background: 'var(--bg-elevated)', color: 'var(--text-primary)' }
             : { color: 'var(--text-secondary)' }}

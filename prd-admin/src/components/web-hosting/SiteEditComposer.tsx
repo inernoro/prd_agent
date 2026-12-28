@@ -35,7 +35,7 @@ export default function SiteEditComposer(props: Props) {
         <button type="button" disabled={props.generating} aria-label={`删除截图 ${item.fileName}`} onClick={() => props.screenshots.remove(item.key)}><X size={12} /></button>
       </span>)}
     </div>}
-    <div className="relative flex items-end gap-1 rounded-2xl border border-token-default bg-token-input p-1.5 focus-within:border-blue-500"
+    <div className="relative flex items-end gap-1 rounded-2xl border border-token-default bg-token-input p-1.5 focus-within:border-[var(--border-strong)]"
       onPaste={(event) => {
         if (props.generating || !props.screenshotsSupported) return;
         const images = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/'));

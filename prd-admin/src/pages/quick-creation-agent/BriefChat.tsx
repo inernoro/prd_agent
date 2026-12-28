@@ -82,7 +82,10 @@ export function BriefConversation({ session, pending, templates, disabled, ready
                   if (!template) return null;
                   return (
                     <div key={template.id} className="flex flex-col gap-2 max-sm:flex-row max-sm:gap-3" data-qc="rec-style" data-style={template.id}>
-                      <div className={`overflow-hidden rounded-xl max-sm:w-28 max-sm:shrink-0 max-sm:self-start ${session?.styleId === template.id ? 'shadow-[0_0_0_2px_var(--accent-primary)]' : 'shadow-[var(--shadow-card-sm)]'}`}><StyleFrame template={{ ...template, frame: undefined }} /></div>
+                      <div
+                        data-selected={session?.styleId === template.id || undefined}
+                        className="surface-selectable overflow-hidden rounded-xl shadow-[var(--shadow-card-sm)] max-sm:w-28 max-sm:shrink-0 max-sm:self-start"
+                      ><StyleFrame template={{ ...template, frame: undefined }} /></div>
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="text-[13px] font-medium">{index + 1}. {template.name}</div>
                         <p className="m-0 text-[12px] leading-5 text-token-secondary">{item.reason}</p>

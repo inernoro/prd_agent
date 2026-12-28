@@ -357,7 +357,7 @@ function ActionResults({ items, productId }: { items: AssistantActionResult[]; p
           <button
             key={i}
             onClick={open}
-            className="group flex items-center gap-2 px-3 py-2 rounded-lg border border-token-subtle bg-token-nested hover:bg-cyan-500/10 hover:border-cyan-500/30 text-left"
+            className="group flex items-center gap-2 px-3 py-2 rounded-lg border border-token-subtle bg-token-nested hover-bg-soft text-left transition-colors"
           >
             <span className="text-[10px] px-1.5 py-0.5 rounded shrink-0" style={{ color: meta.color, background: `${meta.color}1a` }}>
               已创建{meta.label}

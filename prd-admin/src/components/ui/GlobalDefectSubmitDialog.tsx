@@ -656,11 +656,8 @@ export function GlobalDefectSubmitDialog() {
             style={{
               minHeight: 0,
               borderColor: focused
-                ? 'var(--border-focus)'
+                ? 'var(--border-strong)'
                 : 'var(--border-subtle)',
-              boxShadow: focused
-                ? '0 0 0 2px rgba(214, 178, 106, 0.15)'
-                : 'none',
             }}
           >
             <div className="flex-1 flex flex-col" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
