@@ -1,3 +1,5 @@
+import { retiredExtraIds } from './branch-retirement.js';
+import { isRemoteExecutorOwned } from './executor-ownership.js';
 import type { BranchEntry } from '../types.js';
 
 /**
@@ -93,17 +95,16 @@ export function isAutoWakeEligible(
   },
 ): boolean {
   // 归档保留容器元数据，但恢复前不得因被动预览访问重新占用资源。
-  if (branch.archive) return false;
+  if (branch.archive || branch.retirementNeedsDeploy) return false;
   // 项目暂停是人明确表达的「让它停着」，优先级高于任何停机来源分档。
   if (opts?.projectPaused === true) return false;
 
   if (branch.status !== 'idle') return false;
   if (!isCdsInitiatedStop(branch.lastStopSource)) return false;
   if (hasBranchDeleteIntentReason(branch)) return false;
-  // 远端执行器持有的分支，本机 docker restart 是注定失败的空操作，
-  // 失败还会把分支翻成 error、断掉后续重试。已解析的本机部署会把 executorId 清空，
-  // 所以真值一律当远端看（含协调器重启导致的暂时失联）。
-  if (branch.executorId) return false;
+  // 休眠和唤醒使用同一套归属规则。历史 embedded 和 master-* 仍在本机，
+  // 远端部署记录和镜像分支即使缺 executorId 也不能在此重启。
+  if (isRemoteExecutorOwned(branch.executorId) || branch.remoteDeployment || branch.mirror) return false;
   // 没有任何已建服务 = 从没成功部署过，restart 无物可重启，只能走完整部署。
-  return Object.keys(branch.services || {}).length > 0;
+  return Object.keys(branch.services || {}).some(id => !retiredExtraIds(branch).includes(id));
 }

@@ -85,7 +85,7 @@ export function createPreviewAddressRouter(deps: Deps): Router {
         403,
         p.mirror
           ? "镜像项目只可查看，请回到来源 CDS 修改。"
-          : "你没有修改该项目地址的权限，请联系系统所有者。",
+          : "你没有修改该项目地址的权限，请联系系统管理员。",
         "address_forbidden",
       );
     return { p, b };

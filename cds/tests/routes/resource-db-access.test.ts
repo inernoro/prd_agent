@@ -122,6 +122,12 @@ function makeHarness(): {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
+    if (req.headers['x-test-session-admin'] === '1') {
+      Object.assign(req, {
+        cdsUser: { username: 'stored-admin', isSystemOwner: false, isAdministrator: true, authProvider: 'local', status: 'active' },
+        cdsSession: { id: 'local-session' },
+      });
+    }
     if (req.headers['x-test-cookie-auth'] === '1') {
       (req as any)._cdsCookieAuth = true;
       (req as any)._cdsBasicHumanAuth = true;
@@ -965,9 +971,9 @@ describe('resource database access', () => {
       return { ...h, container, probe, create, stored, restore };
     }
 
-    async function approve(id: string, scope = 'once') {
+    async function approve(id: string, scope = 'once', approver: Record<string, string> = owner) {
       const url = endpoint + 's/' + id;
-      expect((await request(server!, 'POST', url + '/approve', { scope }, owner)).status).toBe(200);
+      expect((await request(server!, 'POST', url + '/approve', { scope }, approver)).status).toBe(200);
       for (let i = 0; i < 50; i++) {
         const { body } = await request(server!, 'GET', url, undefined, project);
         if (['completed', 'failed'].includes(body.request.status)) return body;
@@ -1035,7 +1041,11 @@ describe('resource database access', () => {
         expect(res.body.receipt).toMatchObject({ status: 'pending' });
         expect(h.sql()).not.toMatch(/CREATE (DATABASE|LOGIN)|GRANT /);
         h.restore();
-        const done = await approve(res.body.request.id, 'session');
+        const approver = mode === 'existing' ? { 'x-test-session-admin': '1' } : owner;
+        const inbox = await request(server!, 'GET', endpoint + 's?view=inbox', undefined, approver);
+        expect(inbox.body.pending).toContainEqual(expect.objectContaining({ id: res.body.request.id, opId }));
+        const done = await approve(res.body.request.id, 'session', approver);
+        expect(done.request.approvedBy).toBe(mode === 'existing' ? 'stored-admin' : 'owner');
         expect(done.receipt).toMatchObject({ status: 'completed', verification: { kind: 'sqlserver_preview', prepared: true } });
         expect(done.request.approvedScope).toBe('once');
         expect(h.sql().includes('CREATE DATABASE [preview_db]')).toBe(mode === 'create');

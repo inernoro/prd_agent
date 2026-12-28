@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ACCOUNT_ACTIONS, ACCOUNT_ACTION_LABELS, type AccountAction, type AccountActionFilter, type AccountActionRequest } from '../domain/account-actions.js';
-import { accountRole, canDetachAccountIdentity, type AccountIdentityProvider, type CdsUser } from '../domain/auth.js';
+import { accountRole, canManageAccount, canDetachAccountIdentity, isSystemAdministrator, type AccountIdentityProvider, type CdsUser } from '../domain/auth.js';
 import type { AuthService } from './auth-service.js';
 import { MIN_PASSWORD_LENGTH } from './password.js';
 
@@ -31,7 +31,6 @@ export class AccountActionsService {
     private readonly auth: AuthService,
     private readonly disable: (target: CdsUser, actor: CdsUser, apply: () => Promise<void>) => Promise<void>,
     private readonly availableProviders: Partial<Record<AccountIdentityProvider, boolean>> = {},
-    private readonly canManage: (actor: CdsUser, target: CdsUser) => boolean = actor => actor.isSystemOwner,
   ) {}
 
   private get store() {
@@ -47,21 +46,21 @@ export class AccountActionsService {
       throw new AccountActionError(400, 'invalid_account_action', '请选择动作和目标，并填写 3–500 字的原因');
     }
     if (body.newPassword !== undefined || body.password !== undefined) {
-      throw new AccountActionError(400, 'unexpected_credential', '申请只登记变更原因，口令在所有者确认时填写');
+      throw new AccountActionError(400, 'unexpected_credential', '申请只登记变更原因，口令在管理员确认时填写');
     }
     const target = await this.auth.findUserById(body.targetId);
     if (!target) throw new AccountActionError(404, 'account_not_found', '目标账号不存在');
     if (action === 'disable-user' && target.status === 'disabled' && target.lastAccountAction?.action === action) {
       const former = await this.store.get(target.lastAccountAction.id);
       if (former?.managementMode === 'offline' && former.status === 'completed' && former.reason === reason
-        && !proposalCredentialId && former.requestedByAccountId === actor.id && this.canManage(actor, target)) return former;
+        && !proposalCredentialId && former.requestedByAccountId === actor.id && canManageAccount(actor, target)) return former;
     }
-    this.checkScope(actor, target, action);
+    this.checkScope(actor, target, action, !!proposalCredentialId);
     const now = new Date();
     const sessionSnapshot = await this.auth.accountSessionSnapshot(target);
     const affectedSessions = sessionSnapshot.length;
     const offline = action === 'disable-user' && !proposalCredentialId && target.status === 'active' && accountRole(target) === 'member'
-      && affectedSessions === 0 && this.canManage(actor, target);
+      && affectedSessions === 0 && canManageAccount(actor, target);
     const previous = (await this.store.list({ targetId: target.id, requestedByAccountId: actor.id, action }, 100))
       .find(item => item.reason === reason && item.targetRevision === target.sessionRevision &&
         item.proposalCredentialId === proposalCredentialId &&
@@ -104,7 +103,7 @@ export class AccountActionsService {
   }
 
   async list(actor: CdsUser): Promise<AccountActionRequest[]> {
-    return (await this.store.list(actor.isSystemOwner ? {} : { requestedByAccountId: actor.id }, 200))
+    return (await this.store.list(isSystemAdministrator(actor) ? {} : { requestedByAccountId: actor.id }, 200))
       .filter(item => item.action !== 'recover-identity' && item.action !== 'historical-account-event');
   }
 
@@ -134,21 +133,14 @@ export class AccountActionsService {
     }
     const status = query.status;
     const matchesStatus = (item: AccountActionRequest) => typeof status !== 'string' || effectiveAccountAction(item).status === status;
-    if (actor.isSystemOwner) return (await this.store.list(filter, 200)).filter(matchesStatus).map(publicAccountAction);
+    if (isSystemAdministrator(actor)) return (await this.store.list(filter, 200)).filter(matchesStatus).map(publicAccountAction);
     const own = !filter.targetId || filter.targetId === actor.id
       ? (await this.store.list({ ...filter, targetId: actor.id }, 200)).filter(item => item.status === 'completed' && matchesStatus(item))
       : [];
-    const managedIds = actor.isAdministrator && actor.authProvider !== 'sso'
-      ? (await this.auth.listUsers()).filter(target => (!filter.targetId || target.id === filter.targetId)
-        && this.canManage(actor, target) && accountRole(target) === 'member').map(target => target.id) : [];
-    const managed = managedIds.length ? await this.store.list({ ...filter, targetIds: managedIds }, 200) : [];
-    return [
-      ...own.map(item => ({
-        id: item.id, action: item.action, status: item.status, targetId: item.targetId, targetName: item.targetName,
-        createdAt: item.createdAt, decidedAt: item.decidedAt, affectedSessions: item.affectedSessions,
-      })),
-      ...managed.filter(item => item.targetRole === 'member' && matchesStatus(item)).map(publicAccountAction),
-    ].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 200);
+    return own.map(item => ({
+      id: item.id, action: item.action, status: item.status, targetId: item.targetId, targetName: item.targetName,
+      createdAt: item.createdAt, decidedAt: item.decidedAt, affectedSessions: item.affectedSessions,
+    }));
   }
 
   async backfill(actor: CdsUser, body: Record<string, unknown>): Promise<AccountActionRequest> {
@@ -203,7 +195,7 @@ export class AccountActionsService {
         !await this.sameImpact(target, request)) {
       throw new AccountActionError(409, 'account_impact_changed', '目标账号或受影响会话有变化，请重新发起并确认');
     }
-    this.checkScope(actor, target, request.action);
+    this.checkScope(actor, target, request.action, !!request.proposalCredentialId);
     return this.execute(actor, target, request, password, true);
   }
 
@@ -248,7 +240,7 @@ export class AccountActionsService {
     if (request.action === 'recover-identity') {
       throw new AccountActionError(409, 'specific_confirmation_required', '请到身份恢复视图处理此申请');
     }
-    if (status === 'rejected' ? !actor.isSystemOwner : request.requestedByAccountId !== actor.id) {
+    if (status === 'rejected' ? !isSystemAdministrator(actor) : request.requestedByAccountId !== actor.id) {
       throw new AccountActionError(403, 'account_action_forbidden', '当前身份不能处理这条申请');
     }
     if (request.status === status) return request;
@@ -293,8 +285,9 @@ export class AccountActionsService {
     }
   }
 
-  private checkScope(actor: CdsUser, target: CdsUser, action: AccountAction): void {
-    if (actor.id === target.id || target.isSystemOwner || (!actor.isSystemOwner && target.isAdministrator)) {
+  private checkScope(actor: CdsUser, target: CdsUser, action: AccountAction, deviceProposal: boolean): void {
+    // Delegated devices may still propose changes to ordinary members only.
+    if (!canManageAccount(actor, target) || (deviceProposal && target.isAdministrator)) {
       throw new AccountActionError(403, 'account_action_forbidden', '当前身份不能对该账号发起此操作');
     }
     if (target.status !== 'active' || (action === 'revoke-admin' && !target.isAdministrator) ||

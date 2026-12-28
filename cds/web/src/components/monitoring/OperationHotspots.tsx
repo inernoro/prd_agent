@@ -16,7 +16,18 @@ type DatabaseReads = {
   current: ReadFrame; previous: ReadFrame | null; startup: ReadFrame;
   active: { name: string; count: number }[];
 };
+const memoryGroups = {
+  branch: '分支服务', infrastructure: '项目基础设施', system: '系统基础设施',
+  unmatched: '未匹配登记', ambiguous: '归属待核实',
+};
+type MemoryGroup = keyof typeof memoryGroups;
+type MemoryTotals = { running: number; measured: number; memMiB: number };
+type HostMemory = MemoryTotals & {
+  sampledAt: number; intervalMs: number; hostUsedMiB: number | null; differenceMiB: number | null;
+  groups: Record<MemoryGroup, MemoryTotals>;
+};
 interface Hotspots {
+  hostMemory?: HostMemory | null;
   database?: DatabaseReads;
   generatedAt: string;
   requests: Windows & { active: {name: string; count: number}[] };
@@ -135,9 +146,34 @@ function DatabaseUsage({ data, period }: { data: DatabaseReads; period: 'current
   </Block>;
 }
 
+function formatMemory(n: number) {
+  return Math.abs(n) >= 1024 ? (n / 1024).toFixed(2) + ' GiB' : n.toFixed(1) + ' MiB';
+}
+
+function HostMemoryUsage({ frame }: { frame: HostMemory | null }) {
+  if (!frame) return <Block icon={Boxes} title="本机内存归属">
+    <p className={hint}>尚无近期盘点。打开面板后随下一轮采样更新，通常需要 30 秒。</p>
+  </Block>;
+  const groups = (Object.keys(memoryGroups) as MemoryGroup[]).sort((a, b) => frame.groups[b].memMiB - frame.groups[a].memMiB);
+  const partial = frame.measured < frame.running;
+  return <Block icon={Boxes} title="本机内存归属">
+    <p className={hint}>{time(frame.sampledAt)} · 全项目 · 容器工作集 {formatMemory(frame.memMiB)} · 已测 {frame.measured}/{frame.running}</p>
+    {partial && <p className="text-xs text-warn">还有 {frame.running - frame.measured} 个容器缺读数，合计只含已测部分。</p>}
+    <ol className={list}>{groups.filter(k => frame.groups[k].running || k === 'unmatched').map(k => {
+      const r = frame.groups[k];
+      return <Row key={k} label={memoryGroups[k]} ratio={r.memMiB / (frame.memMiB || 1)}
+        value={r.running && !r.measured ? '缺读数' : formatMemory(r.memMiB)}
+        detail={'已测 ' + r.measured + '/' + r.running + ' 个容器'} />;
+    })}</ol>
+    {frame.hostUsedMiB != null && <p className={hint}>主机已用 {formatMemory(frame.hostUsedMiB)}
+      {frame.differenceMiB != null && <> · 与容器合计相差 {formatMemory(frame.differenceMiB)}。差值含系统进程、缓存口径和采样时间差。</>}</p>}
+    <p className={hint}>未匹配表示本机运行容器未在分支或基础设施清单中找到。可能包含构建和辅助服务，清理前需核实归属。</p>
+  </Block>;
+}
+
 function InfrastructureMemory({ frame }: { frame: NonNullable<Hotspots['infrastructure']> }) {
   const { hostMiB, rows } = frame;
-  const format = (n: number) => n >= 1024 ? (n / 1024).toFixed(2) + ' GiB' : n.toFixed(1) + ' MiB';
+  const format = formatMemory;
   const [expanded, setExpanded] = useState(false);
   return <Block icon={Database} title="基础设施内存"
     tools={rows.length > 5 && <button type="button" className="ops-link" aria-expanded={expanded}
@@ -197,6 +233,7 @@ export function HotspotReport({ data, local, hasProject }: {
     <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
       {data && <Operations frame={data.requests[key]} requests />}
       {data && hasProject && <ServiceUsage data={data} />}
+      {data?.hostMemory !== undefined && <HostMemoryUsage frame={data.hostMemory} />}
       {hasProject && data?.infrastructure && <InfrastructureMemory frame={data.infrastructure} />}
       {data && <Operations frame={data.thread[key]} />}
       {data?.database && <DatabaseUsage key={key} data={data.database} period={key} />}
@@ -258,7 +295,7 @@ function HotspotPanel({ projectId, owner, refresh }: {projectId?: string; owner:
   }, [owner, projectId, refresh]);
   return <>
     {!data && <p role="status" className="mb-4 text-sm text-muted-foreground">{!owner
-      ? '本页测速仅在浏览器内计算。全站和服务资源数据限系统所有者查看。' : message || '正在读取主控与容器采样…'}</p>}
+      ? '本页测速仅在浏览器内计算。全站和服务资源数据限系统管理员查看。' : message || '正在读取主控与容器采样…'}</p>}
     <HotspotReport data={data} local={local} hasProject={Boolean(projectId)} />
   </>;
 }

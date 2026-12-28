@@ -1,3 +1,4 @@
+import { githubExpressLocked } from './services/github-express-policy.js';
 import { RouteProbeTiming, scheduleHandoffMonitor } from './services/readiness-monitor.js';
 import { dashboardParkedAt, registerDashboard, takeDashboard } from './services/dashboard-handoff.js';
 import { logLauncherStages, logStartupStage, restoreWithPools, watchFirstDashboardRequest } from './services/startup-timing.js';
@@ -41,6 +42,7 @@ import { ContainerLogStreamHub } from './services/container-log-stream-hub.js';
 import { ObservationStreamExecutor } from './services/observation-stream-executor.js';
 import { StateService } from './services/state.js';
 import { DEPLOYMENT_RUN_TERMINAL_STATUSES, DeploymentRunService } from './services/deployment-run.js';
+import { activeBranchServices } from './services/branch-extra-services.js';
 import { isAutoWakeEligible } from './services/branch-wake-eligibility.js';
 import { branchUsesPrebuiltMode } from './services/deploy-runtime.js';
 import { runEntrypointSelfCheck, resolveSelfCheckBaseUrl } from './services/entrypoint-reachability.js';
@@ -2832,6 +2834,7 @@ const containerService = new ContainerService(shell, config, {
   // 短别名启发式比对(profile.id 形如 `mysql-mdimp`,projectId 是
   // `defd4695ab5f`,slug 才是 `mdimp`)。adapter 把 slug 暴露给容器层。
   getProjectSlug: (projectId) => stateService.getProject(projectId)?.slug,
+  isGithubExpressLocked: projectId => githubExpressLocked(stateService.getProject(projectId)),
   // 2026-07-29：把「本分支实际发布了哪几个公网入口」注入容器 env,取消应用侧
   // 自己按 hostname 拼兄弟服务域名的权力（根 CLAUDE.md 规则 #11）。previewDomain
   // 缺失时退到首个 rootDomain,与 /api/branches 下发 previewUrls 的口径一致。
@@ -3372,7 +3375,7 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
       });
       return;
     }
-    const services = Object.values(branch.services);
+    const services = Object.values(activeBranchServices(branch));
 
     // executorId（远端执行器）那一条已经在 isAutoWakeEligible 里了，不在这里重复判——
     // 理由是本机 restartServiceInPlace 对跑在别处的容器是注定失败的空操作，失败还会把
@@ -4155,7 +4158,8 @@ janitorService.setOrphanInfraScan(async () => {
 
 const removeExpiredLifecycleBranch = async (id: string): Promise<void> => {
   const branch = stateService.getBranch(id);
-  if (!branch?.archive || Date.now() < Date.parse(branch.archive.retireAt)) return;
+  if (!branch?.archive || (branch.retirementNeedsDeploy && branch.retirementSnapshotDigest)
+    || Date.now() < Date.parse(branch.archive.retireAt)) return;
   if (isRemoteExecutorOwned(branch.executorId)) throw new Error('远端分支归档仍保留，需要在所属执行器确认回收，未删除本地记录');
   stateService.assertBranchStorageRemovalAllowed(id);
   const lease = beginBackgroundBranchOperation({ branchId: id, kind: 'janitor-remove', trigger: 'janitor',

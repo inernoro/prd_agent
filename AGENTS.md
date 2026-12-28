@@ -41,7 +41,7 @@ PRD Agent / MAP 的共用规则在这里维护，根 `CLAUDE.md` 直接导入。
 - 3 个以上文件、端点或页面按 [交接清单](.claude/skills/task-handoff-checklist/SKILL.md) 自查并交付一屏摘要。与 PR 收尾合并。
 
 ### 4. 变更与关键决策
-普通变更由 Git 和 PR 记录，禁止新增碎片或手改 CHANGELOG.md。涉及长期承诺、架构、权限或重要取舍，先查 [CDS 工程规划](.claude/skills/cds/SKILL.md#工程规划与债务登记)，沿用真实编号或附证据提交提案，由有权成员确认。版本范围与用户说明按 [release-version](.claude/skills/release-version/SKILL.md) 核实。
+普通变更由 Git 和 PR 记录，禁止新增碎片或手改 CHANGELOG.md。用户明确要求记录，或已定取舍会长期改变后续做法时，由 Agent 按 [CDS 工程规划](.claude/skills/cds/SKILL.md#工程规划与债务登记) 查重，用日常语言写结论和原因，由有权成员确认。页面仅供回顾。版本范围与用户说明按 [release-version](.claude/skills/release-version/SKILL.md) 核实。
 
 ### 5. 提交与 PR
 

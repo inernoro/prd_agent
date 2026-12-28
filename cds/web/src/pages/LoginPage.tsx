@@ -251,7 +251,7 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
       <h1 className="cds-auth-title">{needsBootstrap ? '创建管理员账号' : '登录 CDS 控制台'}</h1>
       <p className="cds-auth-sub">
         {needsBootstrap
-          ? '首次启动：先创建系统所有者账号，随后直接进入控制台。'
+          ? '首次启动：先创建系统管理员账号，随后直接进入控制台。'
           : showLocalLogin
             ? '使用操作员账号进入分支预览控制台。'
             : '使用已配置的身份提供方进入分支预览控制台。'}

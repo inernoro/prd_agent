@@ -1,8 +1,8 @@
 ---
 name: cds
-description: "CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于 CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。"
+description: "CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于“帮我初始化预览库”、CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。"
 metadata:
-  version: 0.27.41
+  version: 0.27.43
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
@@ -11,7 +11,7 @@ metadata:
 
 接续设计时，先核对回执里的 `archive`（稿件「记录 → 设计延续档案」）。按画面回读原依据、同页取舍和证据缺口，见[设计接入](reference/design-intake.md#设计延续档案)。实施目标与最新稿可能不同。
 
-> **版本**：v0.27.41 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+> **版本**：v0.27.43 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
@@ -29,6 +29,7 @@ metadata:
 - 按本次请求区分查询、提案和执行。对象与授权明确时直接完成对应目标。只说 `/cds` 时先查当前项目可用的只读上下文，再澄清缺失的目标。
 - **原项目直接使用 `/cds`**。遇到 0.27.24、0.27.25 旧升级器，或查询返回 `skillMaintenance.kind=cds.bound-project.v1` 时，Agent 按[原项目版本检查](reference/drop-in.md#原项目版本检查)接续。优先使用可信宿主的新版检查器。无需打开接入页，不重放业务请求。收到 `cds.managed-skills.v1` 时优先读取已有托管包，尚无托管目录则继续[首次自动升级](reference/drop-in.md#首次自动升级)。只读、禁用或绑定冲突时跳过。
 - 菜单、命令示例与工具可用性均不授予写权限。只读任务不更新工作区、提交审批、发布、改配置、停服务或删除。涉及账号、数据库、发布和恢复仍须满足各自审批与回读要求。
+- **先查再问**。复用当前项目已授权的能力，自动查项目、分支、配置和已有回执。不要让用户选示例或接入包、填内部 ID、转发参数、批准例行查询或反复确认同一操作。只在确实缺少授权或存在影响范围不同的选择时打断。把能一起决定的事项合成一个问题，用业务名称说明谁需要做什么、会影响谁、建议怎么选。已进入站内审批就跟踪原编号，不在聊天中再要一次同意。
 - 交接只走 CDS：需求、评论、反馈、验收结果、债务和决策都在 CDS 里流转，不让用户在对话之间转述。
 - 下表由程序从 CDS 的 Agent 任务注册表生成，改说法只改 `reference/menu-intents.json`。
 
@@ -81,7 +82,7 @@ metadata:
 - 主节点不可达时成员报告统一授权暂不可用，不接受旧的独立授权，也不把未核对状态标为已同步。本功能不提供主站故障接管。
 - 不复制整份状态库：项目和运行数据仍归各节点管理，不自动迁移数据库、复用分支 ID 或接管部署流量。
 
-集群配置保存在各节点仓库的私有 `.cds/cluster-identity.json`（0600，排除 Git）；主节点保存成员凭据摘要，成员保存专用节点连接凭据。项目绑定须在两侧一致，改变绑定必须核对实际项目，不能按项目名猜测。配置无效时启动失败，不退回独立授权；已入群节点的集群、节点标识与角色固定，不能通过配置接口改回独立身份。配置与状态入口为 `PUT /api/cluster/identity/config`、`GET /api/cluster/identity/status`；仅系统所有者或静态管理凭据可配置，状态不返回连接密钥。主节点配置只由当前系统所有者授权的操作建立，不因为地址目录有一个站点就自动加入信任。
+集群配置保存在各节点仓库的私有 `.cds/cluster-identity.json`（0600，排除 Git）；主节点保存成员凭据摘要，成员保存专用节点连接凭据。项目绑定须在两侧一致，改变绑定必须核对实际项目，不能按项目名猜测。配置无效时启动失败，不退回独立授权；已入群节点的集群、节点标识与角色固定，不能通过配置接口改回独立身份。配置与状态入口为 `PUT /api/cluster/identity/config`、`GET /api/cluster/identity/status`；仅系统管理员或静态管理凭据可配置，状态不返回连接密钥。主节点配置只由当前系统管理员授权的操作建立，不因为地址目录有一个站点就自动加入信任。
 
 **高负载只提示，不阻塞 Git 推送。** 已授权且符合仓库规则的推送、CI 和 PR 不依赖 CDS 在线、授权或预览选站。仅推送不查 CDS。推送并预览时先独立推送，核对远端 SHA，再按 [交付与选站](../cds-deploy-pipeline/SKILL.md#交付与选站分开判断) 查同提交自动部署，避免重复触发。
 
@@ -106,24 +107,25 @@ cdscli operator mine --limit 20
 ```
 
 - 从 `capabilities` 取当前实例的动作 ID、风险、`requestable` 和参数清单。仅对已授权目标、明确操作和获准范围发起申请。用不纳入版本控制的私有 UTF-8 JSON 文件传参数对象，无参动作写 `{}`。例如获授权查看主机状态时用 `host.stats`。禁止在终端参数、报告和对话中暴露 SQL、命令、日志、密钥或审批内容。
-- `request` 先查目录，只提交一次。已有符合条件的精确授权可能直接进入执行，其他申请等系统所有者在 CDS 审批。机器不能自批、扩大范围、直接调管理端执行或拿另一项操作绕过拒绝。
+- `request` 先查目录，只提交一次。已有符合条件的精确授权可能直接进入执行，其他申请等系统管理员在 CDS 审批。机器不能自批、扩大范围、直接调管理端执行或拿另一项操作绕过拒绝。
+- 等待运维审批时，只给出申请编号、操作影响和入口。请任一 CDS 系统管理员点击主站左侧栏底部的铃铛，在「信息中心 → 运维操作待授权」按编号核对原申请。手机先展开左上角导航菜单。现有和新设的系统管理员与历史 Owner 同权。项目级授权不包含系统审批。看不到入口时，先核实站点版本和当前登录身份。管理员刷新页面后仍看不到时，核对本人登录状态中的 `approvalCapabilities.operator`。不要索要登录凭据、要求另找 Owner 或重复申请。
 - 提交后读取 `data.id`、`status`、`code`、`nextAction` 和 `retryable`。仅 `completed` 表示已执行成功。收到编号和 `pending` 才能报告已进入待审批，无法证明通知已送达或已读。`approved` 表示已批准且结果待确认。两者均返回 `ok:false`、退出码 3。Agent 必须用原编号主动 `wait`，不要让用户查状态。提交时可用 `--wait 60` 一并等待。`wait` 只读，默认等 60 秒。超时保留原申请和编号，报告当前阶段，稍后按编号继续查。
-- `release.restore-logs` 只补齐终态发布记录的日志前缀。先从 `operator capabilities` 确认当前身份能申请。使用可信原始备份在受限环境提交 `projectId` 与 `windows`，一次至多四笔同项目、同目标记录，合计不超过 512 KiB，每笔含 `releaseId`、`targetId`、`commitSha`、`startedAt` 和原始 `logs`，保留完整窗口与当前尾部。窗口摘要为每行按序取 `[seq, at, level, message, phase ?? null]`，用 `JSON.stringify` 序列化这些数组组成的列表，再对 UTF-8 字节计算 SHA-256。禁止推测、生成或替换日志。只允许系统所有者在站内逐次批准。审批前如主控重启，待批原文失效，先核实原编号再决定是否重新申请。完成后验证 `data.verification` 中的 `runs`、`restored` 和 `checked`，逐笔回读对照原文，下一次重启后再次核对。申请参数和日志不得贴入评论或报告。
+- `release.restore-logs` 只补齐终态发布记录的日志前缀。先从 `operator capabilities` 确认当前身份能申请。使用可信原始备份在受限环境提交 `projectId` 与 `windows`，一次至多四笔同项目、同目标记录，合计不超过 512 KiB，每笔含 `releaseId`、`targetId`、`commitSha`、`startedAt` 和原始 `logs`，保留完整窗口与当前尾部。窗口摘要为每行按序取 `[seq, at, level, message, phase ?? null]`，用 `JSON.stringify` 序列化这些数组组成的列表，再对 UTF-8 字节计算 SHA-256。禁止推测、生成或替换日志。只允许系统管理员在站内逐次批准。审批前如主控重启，待批原文失效，先核实原编号再决定是否重新申请。完成后验证 `data.verification` 中的 `runs`、`restored` 和 `checked`，逐笔回读对照原文，下一次重启后再次核对。申请参数和日志不得贴入评论或报告。
 - 读取 `data.verification` 核对执行证据。`shell.run` 的 `exitCode` 是进程退出码，业务效果仍需按实际目标回读。`host.stats` 的 `observed` 是有记录的项目数，`missing` 列出缺失项。`host_stats_incomplete` 时检查对应采集项，不能按零负载继续。`checked=false` 仅表示旧记录中有文本。旧站没有证据字段时也要单独核实，禁止自动重放。
 - `not_accepted` 说明未进入审批，可能有诊断编号。失败时按 `nextAction` 主动处理。`discover` 查目录，`fix_request` 核对参数和资源，`check_access` 或 `use_project_key` 核对站点和凭据范围，`verify_result` 先验证实际影响，`retry_later` 等待准入条件恢复。`rejected` 停止重复提交。`expired` 需重核任务和权限。`failed` 或 `unknown` 先核实实际状态，尤其注意部分生效。上述情况均非零退出。不能将非零退出或 `retryable` 当成自动重发指令。
 - `operator wait`、`operator request --wait` 和 `db wait` 遇到短暂断线、超时或 HTTP 502/503/504，会在原等待期限内退避查询同一编号。查询恢复后，`interruptedReads` 和 `lastReadError` 说明曾经中断的次数和最近原因。鉴权失败、明确的业务失败、编号或操作不符都立即停止。单次 `status` 和写请求不会自动重发。
-- 等待结束时若 `timedOut=true` 且 `status=unknown`，不能用 `lastKnownStatus` 推断当前结果。Agent 在原站点用原凭据与原编号继续 `operator wait` 或 `db wait`，不要重新提交。仅在响应丢失且没有可靠编号时，先查 `operator mine`，按编号、动作与时间核实，再查原记录。列表查询成功只证明读取成功。多笔相似或未查到时，不能认定未执行。旧站没有目录或最近记录时，已有编号仍可查 `status`，禁止改查所有者收件箱、切站重放或重建同一申请。
+- 等待结束时若 `timedOut=true` 且 `status=unknown`，不能用 `lastKnownStatus` 推断当前结果。Agent 在原站点用原凭据与原编号继续 `operator wait` 或 `db wait`，不要重新提交。仅在响应丢失且没有可靠编号时，先查 `operator mine`，按编号、动作与时间核实，再查原记录。列表查询成功只证明读取成功。多笔相似或未查到时，不能认定未执行。旧站没有目录或最近记录时，已有编号仍可查 `status`，禁止改查管理员收件箱、切站重放或重建同一申请。
 
 ### 账号操作提案
 
-用户明确要求对已知成员账号进行重置口令、停用或结束会话时，先核对用户给的 CDS 账号编号、当前项目范围和变更原因。使用已经获「账号提案」授权的设备，不接收口令或粘贴密钥。若缺权，由系统所有者在「系统设置 › 账号与登录 › 身份恢复 › 设备接入」批准原项目及管理员设备的提案资格。
+用户明确要求对已知成员账号进行重置口令、停用或结束会话时，先核对用户给的 CDS 账号编号、当前项目范围和变更原因。使用已经获「账号提案」授权的设备，不接收口令或粘贴密钥。若缺权，由系统管理员在「系统设置 › 账号与登录 › 身份恢复 › 设备接入」批准原项目及管理员设备的提案资格。
 
 ```bash
 cdscli account propose revoke-sessions --target <CDS账号编号> --reason "<变更原因>"
 cdscli account receipt <服务端申请编号>
 ```
 
-MCP 的 `--accounts` 服务提供 `cds_account_propose` 和 `cds_account_receipt`。CLI、MCP 与 HTTP 走同一服务端校验。收到 `pending` 时把原编号和下一步交还给用户，系统所有者可在「待批申请」核对目标、影响及原因。回读 `completed` 后再报告实际执行结果。
+MCP 的 `--accounts` 服务提供 `cds_account_propose` 和 `cds_account_receipt`。CLI、MCP 与 HTTP 走同一服务端校验。收到 `pending` 时把原编号和下一步交还给用户，系统管理员可在「待批申请」核对目标、影响及原因。回读 `completed` 后再报告实际执行结果。
 
 下列为独立命令索引，不要顺序执行。`$CLI` 表示当前项目实际安装的 `cds/cli/cdscli.py` 入口，按宿主选择并核对版本。
 
@@ -185,7 +187,7 @@ $CLI db execute <branchId> <resourceId> --project <projectId> --sql-file change.
 $CLI db status <requestId>
 $CLI db wait <requestId> --timeout 60
 # query 复用只读工作台。execute 支持 MySQL/PostgreSQL 多条 SQL，在一条连接内执行。
-# 写入需要目标项目 Key，提交具体 SQL 后由系统所有者在 CDS 批准；机器不能自审自批。
+# 写入需要目标项目 Key，提交具体 SQL 后由系统管理员在 CDS 批准；机器不能自审自批。
 # pending/approved 退出码 3。必须用 db wait 等待原编号，只有 completed 才能报告已执行。
 # 批准仅针对该请求的项目、分支、资源和 SQL。不得改成任意 shell 或转向别的数据库。
 # 遇错即停；MySQL 的已提交修改和 DDL 不保证自动回滚，实际修改前确认范围与恢复方式。
@@ -246,7 +248,7 @@ $CLI report-folder list [--project <id>]
 数据库验收按三轴建立覆盖矩阵：网页、项目 Agent CLI、原生连接；MySQL、PostgreSQL、MongoDB；读取、写入、批量、事务、数据复制与引擎特性。再覆盖身份/审批、运行/过期/失败状态、明暗主题与数据隔离。每格写已通过、失败、未支持、按设计拒绝或未执行及证据，不用一条 SELECT 代替整库通过。
 
 - UI 与 CLI 是数据库管理通道，Agent 写入需要本次具体请求审批。
-- SQL Server 首次迁移可先用 `operator capabilities` 查询 `database.sqlserver-preview`。该操作适用于独占空库及使用 Apollo、Redis 与 EF Core 的 CdsPreview 预构建服务。申请一次可准备两个登录、库级归属、分支运行时配置和迁移后的指定表只读授权。按[预览库初始化合同](reference/api.md#sql-server-预览库初始化)先查分支共享关系。`completed` 且 `verification.prepared=true` 表示准备完成，迁移和种子开关仍关闭。授权后另行部署、验证业务并收回迁移权限。该操作不接受原始 SQL、凭据或连接串。
+- 用户说“帮我初始化预览库”时，先从当前项目确认数据库类型。SQL Server 首次迁移直接运行 `db preview-plan` 做只读检查，按[预览库初始化合同](reference/api.md#sql-server-预览库初始化)补齐参数。共用配置时先指出受影响的分支，不申请更大权限。该操作适用于独占空库及使用 Apollo、Redis 与 EF Core 的 CdsPreview 预构建服务。申请一次可准备两个登录、库级归属、分支运行时配置和迁移后的指定表只读授权。`completed` 且 `verification.prepared=true` 表示准备完成，迁移和种子开关仍关闭。授权后另行部署、验证业务并收回迁移权限。该操作不接受原始 SQL、凭据或连接串。
 - SQL Server 建库从 `db resources` 选择当前项目和分支的托管实例，普通服务类型也可能是 SQL Server，以实际镜像和资源 ID 为准。在支持的站点用 `db execute` 和私有 SQL 文件申请。仅支持一条 `CREATE DATABASE <库名>`，库名为 1 至 128 位英文字母、数字或下划线，首位不能是数字，禁止系统库。可用方括号和一个末尾分号。仅允许本次审批。建库通过不能证明已建表、已导入数据或已开放通用 SQL 管理。
 - 见[授权运维与审批回执](#授权运维与审批回执)。预检不通过时，按 `code` 核对单条建库、资源、受管凭据和客户端。遇到已存在、目标变化或结果不确定时，先核实库与归属。旧站没有建库能力时说明版本限制，切勿让用户等待不存在的审批或转向任意命令。
 - 临时通行证是独立账号、指定库、IP 白名单和最多 30 分钟的只读通道；写入、跨库和到期续连必须拒绝。
@@ -395,20 +397,31 @@ CDS 的通用 Agent 通道为技能、cdscli 与 REST。工程规划、代码审
 
 在当前对话中识别用户的操作意图，无须用户输入斜杠命令。先用当前仓库已绑定的 CDS 项目。没有绑定或多个项目时，只用用户明确的项目或 CDS 返回的可访问项目。目标仍不明确时先问一次；不靠同名仓库、分支或附件推断授权。
 
+### 记录关键决定
+
+用户说「记下这个决定」，或对话里已经定下一项会长期改变后续做法的取舍时，由 Agent 整理。只有讨论、试验或实施记录时，沿用 Git 和 PR。改文档、修问题、提交、合并、发版都不自动触发提案。只在用户明确要求的范围内补录历史，不按文件、提交或技术点拆单。
+
+用一句话说明以后怎么做，再用一句话说明这样做解决了什么问题。保留真实日期和出处，把技术细节放在链接里。比如「导出完成后再通知。这样大家不用守着页面等。」原因不明时先在对话中核实。已经说清的选择无需再问一遍。
+
+先按项目查相关说法、正式记录和待确认提案。已有同一决定就引用编号，修订沿用原记录和当前版本。同一件事只留一条。提交后回读编号与状态。决策页仅用于搜索和回顾已确认的决定，历史变更和依据在详情中展开。
+
+- Agent 用 `decision record` 提交待确认记录。只在用户明确要求撤回时，用原提交身份核对项目、提案编号、版本和待确认状态，再执行 `proposal withdraw`。撤回留痕，不删除历史。
+- 有确认权限的成员本人用 `decision confirm <提案编号> --if-version <提案版本> --as-user <本人用户名>` 确认。新决定确认后进入回顾，修订沿用原状态。驳回用 `planning submit --as-user <本人用户名> --file <命令文件>` 提交 `proposal.reject`。Agent 不代登录、不代确认。合并或上线单独核实。
+
+### 按场景处理
+
 | 对话或工作时机 | 操作与回执 |
 | --- | --- |
 | 用户明确说「在 CDS 记一笔债」 | 查当前项目已有债务，读取当前能力。具备登记权限时直接登记并回读实得编号。仅有提案权限时提交债务提案，并告知仍待成员确认。 |
-| 用户说「记下为什么选这个方案」「把这个目标排进工程规划」 | 提交决策或计划提案。记录用户确认过的内容、稳定来源和相关正式编号。回执只声明提案状态。 |
-| 变更新增或修订 ADR | 在项目授权范围内用 `adr-file` 来源提交决策草稿，附文件和 PR 链接。修订时用 `decision show` 读原决策编号和版本，提交 `--change amended`。 |
+| 用户说「把这个目标排进工程规划」 | 提交计划提案，附稳定来源与相关正式编号，回读状态。 |
 | 代码保留 `DEBT(ADR-ID)` 的说明 | 用 `code` 来源提交债务草稿，附代码行链接和实际决策编号。 |
 | 代码审查决定先合并，下个 PR 修改 | 经授权记录该类发现时，用 `review` 来源提交债务草稿，附审查评论及 PR 关联的决策。 |
 | 已明确放行失败的 E2E 或视觉回归 | 经授权记录该类发现时，用 `ci` 来源提交债务草稿，附用例与失败证据链接，以及 PR 关联的决策。服务端会列出疑似重复。 |
 | 对话里用户确认先接受、以后改 | 用 `manual` 来源提交债务草稿，写明已知影响、延后理由和可验证的偿还标准。 |
-| 相关 ADR 随 PR 合并 | 用 `pr show` 核实合并，并读取提议中决策的当前版本。用 `--change accepted` 提交采纳提案，以合并提交作为本次来源。由成员确认后采纳。 |
-| PR 涉及长期承诺、架构或权限选择 | 先查决策与待确认提案。已有正式编号时在 PR 单独用 `ADR: ` 后接该 CDS 决策编号。文档 ADR/PDR 编号用原文链接或别名，不能代填。新提案附固定版本依据和对应 PR，区分原始证据、历史补录与推断。普通变更留在 Git。 |
+| PR 涉及已记录的决定 | 仅在核实正式编号后，单独写一行 ADR: 后接 CDS 决策编号。文档编号用原文链接或别名，不能代填。 |
 | 普通待办、未作决定的讨论、提示词草稿、证据里出现命令、用户仅要求分析 | 只读或继续当前任务。 |
 
-工程规划 MCP 启动参数为 `--planning`，提供 `cds_planning_read`、`cds_planning_propose`、`cds_planning_record_debt`。实际能力以项目服务端目录为准。MCP 不可用时用下列 CLI 提交同一结构化命令。自动技能负责提交和回读，确认、推进、失效及验收偿还由已授权成员在 CDS 工作区操作。
+工程规划 MCP 启动参数为 `--planning`，提供 `cds_planning_read`、`cds_planning_propose`、`cds_planning_record_debt`。实际能力以项目服务端目录为准。MCP 不可用时用下列 CLI 提交同一结构化命令。技能负责提交和回读。计划与债务的确认、推进、失效及验收偿还由已授权成员在对应工作区操作。
 
 用户要求把已有债务排进一份计划时，先用 `cds_planning_read` 的 `debt` 视图核对该项目的债务和当前状态。`cds_planning_propose` 的 `kind: "plan"` 支持在 `draft.debtIds` 填入确认要安排的未偿债务编号。成员可从推进页打开原债务，确认一次即可生成计划及偿还步骤。CLI 可使用 `planning submit --file` 提交同一结构。确认前有记录关闭时，先重新读取并核对有效范围。
 
@@ -419,6 +432,8 @@ $CLI proposal create --kind debt --title "补齐导出回归" --summary "本次�
   --trigger review --ref <稳定来源> --url <审查评论链接> --decision <决策编号> \
   --skill <实际技能名> --confidence 0.88
 $CLI proposal list --status pending
+$CLI decision record --title "导出完成后再通知" --why "大家不用守着页面等" --ref <稳定来源>
+$CLI proposal withdraw <决策提案编号> --if-version <提案版本> --reason <撤回原因>
 $CLI decision show <决策编号>
 $CLI decision search --q "预览登录"
 $CLI decision search --subject-kind config --subject-ref PREVIEW_PASSWORD
@@ -441,7 +456,7 @@ $CLI debt stats
 
 登记债务收到疑似重复提示时，用 `debt duplicates --title` 或 `cds_planning_read` 的 `duplicates` 视图对照候选。确认要单独记录且已经说明区别时，CLI 加 `--allow-duplicate --reason <区别>`，也可用 `--duplicate-id` 指定已核对的候选。MCP 在 `cds_planning_record_debt` 提交 `distinction` 的 `debtIds` 和 `reason`。回执丢失后按 `retry.duplicateIds` 重放原候选及原请求编号。有候选时逐个填写 `--duplicate-id`，列表为空时按普通登记重试。
 
-提案文件包含 `type: proposal.submit`、`requestId`、`kind: debt|decision|plan`、`draft` 和 `source`。草稿至少填写标题。来源记录类型与稳定编号，有授权可读的原始链接时附链接和必要摘要。纯对话沿用操作回合的稳定编号和最小摘要。按实际执行的技能填写 `skill`。自动触发时，核对原始依据后填写 `confidence`，表达这条线索适合提交为提案的把握度。证据与待处理取舍都明确时可用 0.90，证据可查但影响或验收仍有重要待核对项时可用 0.70。来源还不能核对时，保留待查项，等能核对后再提交。决策草稿可以带独立文档链接与 PR 引用。创建 PR 时在描述中填写实际的 `ADR:`、`Debt:` 与产品路由 `Preview:`。
+提案文件包含 `type: proposal.submit`、`requestId`、`kind: debt|decision|plan`、`draft` 和 `source`。草稿至少填写标题。来源记录类型与稳定编号，有授权可读的原始链接时附链接和必要摘要。纯对话沿用操作回合的稳定编号和最小摘要。按实际执行的技能填写 `skill`。自动提出债务线索时，核对原始依据后填写 `confidence`，表达这条线索适合提交为提案的把握度。证据与待处理取舍都明确时可用 0.90，证据可查但影响或验收仍有重要待核对项时可用 0.70。来源还不能核对时，保留待查项，等能核对后再提交。决策草稿可以带独立文档链接与 PR 引用。创建 PR 时在描述中填写实际的 `ADR:`、`Debt:` 与产品路由 `Preview:`。
 
 修订或采纳已有决策时，提案携带 `decisionChange`，包含原决策编号、`expectedVersion` 与 `change`。修订沿用原编号，更新本次草稿明确提供的内容并补充文档链接。收到版本变化提示时，按当前决策重新核对材料。
 
@@ -449,7 +464,7 @@ $CLI debt stats
 
 纯对话没有外部单号时，用 `manual` 来源。可用宿主提供的不含正文的会话或回合标识加动作序号作为来源编号；宿主未提供时为该动作生成一次随机标识。把原来源编号、请求编号与本轮待提交载荷保留在当前工作上下文供重试。同一回合的不同动作各用一个请求编号。会话原文、人员信息和凭据不放进编号。
 
-补录决策时先读实际 PR、提交或仓库文档。使用 `--evidence-level backfilled` 和 `--url` 登记原始依据。有证据时可加 `--occurred-on`、`--decided-by`，日常说法用可重复的 `--alias`，适用对象用 `--applies-to <类型> <名称>`。推断用 `--evidence-level inferred --evidence-basis <依据>`。MCP 用 `decisions` 视图查询，用 `aliases`、`appliesTo`、`provenance` 提案。确认前的提案只在待确认列表中显示。
+用户授权补录指定决定时先读实际 PR、提交或仓库文档。使用 `--evidence-level backfilled` 和 `--url` 登记原始依据。有证据时可加 `--occurred-on`、`--decided-by`，日常说法用可重复的 `--alias`，适用对象用 `--applies-to <类型> <名称>`。推断用 `--evidence-level inferred --evidence-basis <依据>`。MCP 用 `decisions` 视图查询，用 `aliases`、`appliesTo`、`provenance` 提案。确认前用 `proposal list --status pending` 查提案，撤回后可用 `--status withdrawn` 核对。
 
 历史台账对账由有写权限的成员运行 `planning reconcile --as-user <用户名> --file <待核对条目.json>`。顶层填写 `items`，每项使用稳定的原来源编号。用 `--human planning snapshot --module <模块>` 读取生成的 Markdown 快照。对账与导出只读取已授权项目。
 
@@ -459,7 +474,7 @@ $CLI debt stats
 
 用 `change list [--branch <分支>] [--key <配置键>]` 和 `change show <变更编号>` 核对配置留痕。MCP 使用 `changes` 视图读取当前项目的变更事实。用 `preview access <PR 编号>` 或 `preview link <PR 编号>` 查询已部署的入口。一键登录入口查询可使用 `--as-user`。记录债务进展由有写权限的成员执行 `debt progress <债务编号> --if-version <版本> --request-id <原请求编号> --note <进展> --as-user <用户名>`。
 
-系统所有者可为技能或 MCP 签发仅限工程规划的项目凭据。只读凭据用于检索和核对，提案凭据可提交待确认记录。使用这类凭据时，把已授权的 `CDS_HOST`、`CDS_PROJECT_ID` 和 `CDS_PROJECT_KEY` 注入当前进程，可用 `init --yes` 绑定当前仓库。随后用 `planning capabilities` 核对项目与能力。识别到自然对话或工具事件里的待办线索时，沿用相同来源和请求编号，重复对话先回读已有提案。采纳与偿还由有权成员明确确认。
+系统管理员可为技能或 MCP 签发仅限工程规划的项目凭据。只读凭据用于检索和核对，提案凭据可提交待确认记录。使用这类凭据时，把已授权的 `CDS_HOST`、`CDS_PROJECT_ID` 和 `CDS_PROJECT_KEY` 注入当前进程，可用 `init --yes` 绑定当前仓库。随后用 `planning capabilities` 核对项目与能力。识别到自然对话或工具事件里的待办线索时，沿用相同来源和请求编号，重复对话先回读已有提案。采纳与偿还由有权成员明确确认。
 
 偿还前用 `debt repay <债务编号> --dry-run` 读取当前版本和核对项。成员可用 `--as-user <用户名> --file <偿还记录.json>` 确认，也可在同一命令中提供 `--if-version`、`--summary`、逐项 `--criterion 标准编号=met:结果`、`--screenshot 图片路径=证据说明` 和 `--mark x,y,width,height`。JSON 记录使用 `expectedVersion`、`summary`、`results` 和 `repaymentProofs`。可同时附 `--pr`，请求失败时沿用原编号与证据。`debt stats` 以原发现日期计入已知日期的历史导入，与大屏采用同一口径。
 
@@ -475,7 +490,7 @@ $CLI debt stats
 
 出稿按 [设计闭环](reference/design-loop.md#三出稿)：先分大小，重大视觉给几套能玩的样张挑一次，先打通最短的真实路径。发布只走两条程序命令：`node scripts/design/release.mjs check --dir design/<目录>` 查完全部规则（G-01 至 G-14），被驳回就按编号修改；发布成功后 `release.mjs register --commit <来源提交>`。没过检查之前不请用户看。
 
-从 CDS「设计」页的「接入 Agent」复制设计发布口令。用 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish` 验证并复用当前工作区的设计发布授权。缺少权限时，由智能体用 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access publish --agent <智能体名称>` 发起申请。系统所有者在「项目」页右下角「授权申请」核对项目和智能体，点击「批准设计发布」。等待中断时，在同一工作区用原命令继续领取。保存后再次自检。已有普通项目绑定且需要设计授权时，在独立工作区接入。实施反馈和只读任务可分别申请 `feedback` 与 `read`。
+从 CDS「设计」页的「接入 Agent」复制设计发布口令。用 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish` 验证并复用当前工作区的设计发布授权。缺少权限时，由智能体用 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access publish --agent <智能体名称>` 发起申请。系统管理员在「项目」页右下角「授权申请」核对项目和智能体，点击「批准设计发布」。等待中断时，在同一工作区用原命令继续领取。保存后再次自检。已有普通项目绑定且需要设计授权时，在独立工作区接入。实施反馈和只读任务可分别申请 `feedback` 与 `read`。
 
 在同一工作区读稿、续发或回填反馈时，每条 CLI 命令均带 `--workspace-credential`。MCP 从已接入目录启动 `node <CDS 源码>/cds/mcp/src/server.mjs --design`，换工作区后重启。自检会回显 CDS 实际收到的凭据类型，项目凭据还会显示编号。若提示收到实例凭据，先核对代理与工作区配置，已有项目授权时直接复用。
 
@@ -798,6 +813,6 @@ prd-agent 的图片/验收报告走后端 `IAssetStorage`，由**项目环境变
 先比较，保留返回的计划编号，以稳定的 `--idempotency-key` 启动；结果不明时查询原任务，不重新提交。
 `completed` 表示原生传输结束且独立对账通过。暂停或取消必须等待服务确认，续传会重新比较。
 业务数据默认只追加；账号规则每 5 秒发现缺失账号，每天上海时间 03:00 校准管理员批准的资料字段。
-连接由系统所有者登记，只引用已有项目私密配置，不把数据库密码交给 Agent 或放入同步文件。
+连接由系统管理员登记，只引用已有项目私密配置，不把数据库密码交给 Agent 或放入同步文件。
 MCP 使用同一项目凭据，运行 `node cds/mcp/src/server.mjs --dts`；工具目录以服务端能力接口为准。
 当前以 SeaTunnel 3.0.0 处理 MongoDB 与受控 JDBC 传输；Redis 由固定版本 RedisShake 保留数据类型与绝对过期时间，RabbitMQ 首轮只追加持久拓扑、不消费消息。SQL 目标须绑定可核实容量的托管服务；各服务的具体版本、字段和写入能力以服务端返回为准，未开放的范围不能当作已支持。

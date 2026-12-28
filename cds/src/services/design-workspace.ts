@@ -2658,7 +2658,7 @@ export class DesignWorkspaceService {
         if (!canManageImplementation(actor)) {
           review(actor);
           if (!actor.steward && entry.reviewers?.length && (!entry.reviewers.some(reviewer => reviewer.id === actor.id)
-            || !await this.deps.reviewer?.(projectId, actor.id))) forbidden('请由此稿件的指定评审人或系统所有者撤销定稿');
+            || !await this.deps.reviewer?.(projectId, actor.id))) forbidden('请由此稿件的指定评审人或系统管理员撤销定稿');
         }
         const version = versionOf(entry, input.version).version;
         if (entry.frozen !== version) conflict('当前定稿已变化，请刷新稿件后再操作');

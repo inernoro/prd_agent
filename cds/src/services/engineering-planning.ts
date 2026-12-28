@@ -5,6 +5,7 @@ import {
   type PlanningActor, type PlanningBoard, type PlanningCapabilities, type PlanningDebtView,
   type PlanningCheckup, type PlanningCheckupRead, type PlanningCheckupReadResult,
   type PlanningCounts, type PlanningDebt, type PlanningDebtDetail, type PlanningDebtList, type PlanningDecisionSearch,
+  type DecisionRecap, type PlanningDecisionHistory,
   type PlanningDesignLink, type PlanningPlan, type PlanningReceipt, type PlanningStats,
 } from '../shared/engineering-planning.js';
 import { PlanningMutation, planningSweepActor, planningToday, sharesRepaymentCriteria, unpaid, type GithubRemovalCheck, type PlanningState } from './engineering-planning-domain.js';
@@ -19,6 +20,14 @@ import { applyPullRequestObservation, planningPullRequestKey, projectPlanningPul
   type PlanningPreviewResolver } from './engineering-planning-pull-requests.js';
 import { fileAnchorPath, type PlanningFileAnchorProbe } from './engineering-planning-file-anchors.js';
 export { FileEngineeringPlanningStore, MongoEngineeringPlanningStore } from './engineering-planning-store.js';
+
+function decisionAcceptances(events: PlanningState['events']) {
+  const accepted = new Map<string, string>();
+  for (const event of events) {
+    if (event.entity === 'decision' && event.type === 'accepted') accepted.set(event.entityId, event.at);
+  }
+  return accepted;
+}
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const DAY = 86_400_000;
@@ -486,11 +495,15 @@ export class EngineeringPlanningService {
     if (command.type === 'debt.create' && command.assignToSelf && actor.kind !== 'human') {
       rejectPlanning(403, 'write_forbidden', '请由已认证的项目成员选择由自己负责');
     }
-    const approval = command.type === 'proposal.accept' || command.type === 'proposal.reject';
-    const need = approval ? 'approve' : command.type === 'proposal.submit' ? 'propose' : 'write';
-    if (!actor.permissions.includes(need) || (actor.kind === 'agent' && !actor.projectCollaborator
-      && command.type !== 'proposal.submit' && command.type !== 'debt.create')) {
-      rejectPlanning(403, 'write_forbidden', approval ? '请由该项目有确认权限的成员处理提案' : '当前授权不允许此操作，请检查项目权限');
+    const approval = command.type === 'proposal.accept' || command.type === 'proposal.reject'
+      || command.type === 'proposal.confirm-decision' || (command.type === 'decision.change' && command.change === 'accepted');
+    const proposing = command.type === 'proposal.submit' || command.type === 'proposal.withdraw';
+    const need = approval ? 'approve' : proposing ? 'propose' : 'write';
+    // A project writer must not be able to replace or retire an approved decision outside member review.
+    const memberOnly = approval || command.type === 'decision.change';
+    if (!actor.permissions.includes(need) || (memberOnly && actor.kind !== 'human') || (actor.kind === 'agent' && !actor.projectCollaborator
+      && !proposing && command.type !== 'debt.create')) {
+      rejectPlanning(403, 'write_forbidden', memberOnly ? '请由该项目有确认权限的成员处理' : '当前授权不允许此操作，请检查项目权限');
     }
     const key = hash([actor.kind, actor.id, command.requestId]);
     const fingerprint = hash(command);
@@ -529,6 +542,7 @@ export class EngineeringPlanningService {
     const now = this.now();
     const today = planningToday(now);
     const pullRequests = this.projectPullRequests(projectId, state, now);
+    const acceptances = decisionAcceptances(state.events);
     const designById = new Map(designs?.map(design => [design.id, design]));
     const repository = this.github?.repositoryFor(projectId);
     const hasCurrentSignature = (signature: NonNullable<PlanningDesignLink['signed']>) => signature.target === 'installed'
@@ -555,7 +569,8 @@ export class EngineeringPlanningService {
       proposals: match ? proposals.map(row => projectProposalSuggestion(row, match)) : proposals,
       decisions: [...state.decisions.values()].sort(order).map(decision => {
         const linked = pullRequests.filter(row => row.decisionIds.includes(decision.id));
-        return linked.length ? { ...decision, pullRequests: linked } : decision;
+        const acceptedAt = acceptances.get(decision.id);
+        return { ...decision, ...(acceptedAt ? { acceptedAt } : {}), ...(linked.length ? { pullRequests: linked } : {}) };
       }),
       ...(pullRequests.length ? { pullRequests } : {}),
       ...(designs?.length ? { designs } : {}),
@@ -564,6 +579,24 @@ export class EngineeringPlanningService {
       pendingReviewCount: [...state.decisions.values()].filter(row => row.status === 'accepted' && row.reviewAt && row.reviewAt <= today
         && (!row.reviewedAt || planningToday(new Date(row.reviewedAt)) < row.reviewAt)).length,
     };
+  }
+
+  async decisionHistory(projectId: string): Promise<PlanningDecisionHistory> {
+    const state = await this.load(projectId);
+    const accepted = decisionAcceptances(state.events);
+    const decisions: DecisionRecap[] = [];
+    for (const row of state.decisions.values()) {
+      // A draft can be retired without ever having been adopted.
+      const at = accepted.get(row.id);
+      if (row.status === 'proposed' || (row.status !== 'accepted' && !at)) continue;
+      const { id, title, summary, chosenOption, rationale, status, aliases, appliesTo } = row;
+      const occurred = row.provenance?.level !== 'inferred' ? row.provenance?.occurredOn : undefined;
+      decisions.push({ id, title, summary, chosenOption, rationale, status, aliases, appliesTo,
+        day: occurred ?? planningToday(new Date(at ?? row.createdAt)),
+        dateSource: occurred ? 'decision' : at ? 'acceptance' : 'entry' });
+    }
+    decisions.sort((a, b) => b.day.localeCompare(a.day) || a.id.localeCompare(b.id));
+    return { projectId, decisions };
   }
 
   async decisions(projectId: string, query: DecisionQuery): Promise<PlanningDecisionSearch> {

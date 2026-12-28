@@ -9,8 +9,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { DesignComment, DesignEntry, DesignFeedback, DesignRequirement, DesignRun, DesignScreen, DesignThumbnailStatus, DesignVersion, DesignViewerState, DesignWorkspace } from '../../src/shared/design-workspace';
 import { designQuestionWays } from '../../src/shared/design-questions';
 import { designHandoffFailureMessages } from '../../src/shared/design-handoff';
-import { PlanDetails } from '../../web/src/pages/engineering-planning/PlanningDecisionViews';
-import type { PlanningBoard } from '../../src/shared/engineering-planning';
+import { PlanDetails, planningBoardSummary } from '../../web/src/pages/engineering-planning/PlanningDecisionViews';
+import type { DecisionRecap, PlanningBoard } from '../../src/shared/engineering-planning';
+import { matchingDecisions } from '../../web/src/pages/engineering-planning/DecisionHistory';
 import { compareDesignObservations, designLayoutIssues, measureDesignPage } from '../../src/services/design-acceptance-observations';
 import { measureDesignTextContrast } from '../../src/services/design-text-contrast';
 import { decorateDesignPrototype } from '../../src/services/design-prototype';
@@ -85,6 +86,10 @@ const workspace: DesignWorkspace = {
     note: '维护共享控件的一致性。', material: { tokens: { colors: { primary: '#d05710' } } },
   })) }],
   permissions: { write: true, feedback: true, review: true, sign: true, steward: true, actorId: author.id },
+};
+const recap: DecisionRecap = {
+  id: 'ADR-fixture', title: '导出完成后再通知', rationale: '大家不用守着页面等。', day: '2026-11-20', dateSource: 'decision',
+  status: 'accepted', aliases: ['文件下载'], appliesTo: [{ kind: 'module', ref: 'Export' }],
 };
 const board: PlanningBoard = {
   projectId, protocolVersion: 1, permissions: ['read', 'write'], today: '2026-11-20', pendingReviewCount: 0,
@@ -2783,6 +2788,9 @@ function render(Page: ComponentType, url: string, input = workspace, theme = 'li
       return { loading: false, data: { projects: [{ id: projectId, name: '虚拟工程项目' }] } };
     }
     if (endpoint?.split('?')[0] === `/api/projects/${projectId}/design`) return { loading: false, data: input };
+    if (endpoint === `/api/projects/${projectId}/planning?view=history`) {
+      return { loading: false, data: { projectId, decisions: [recap] } };
+    }
     if (endpoint === `/api/projects/${projectId}/planning`) return { loading: false, data: board };
     if (endpoint === `/api/projects/${projectId}/planning?timeline=1`) {
       return { loading: false, data: { ...board, timeline: { debts: [], debtEvents: [] } } };
@@ -4869,6 +4877,37 @@ describe('工程规划与设计 V2 前端回归', () => {
       expect(await page.getByRole('button', { name: '定为实施基线', exact: true }).isVisible()).toBe(true);
     }, { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, reducedMotion: 'reduce' });
   }, 15_000);
+
+  it('工程规划默认仅载入决策记录，按结论、原因和日常说法搜索，不显示处理入口', () => {
+    vi.mocked(usePlanningRead).mockClear();
+    const markup = render(EngineeringPlanningPage, '/engineering-planning?project=' + projectId);
+    const endpoints = vi.mocked(usePlanningRead).mock.calls.map(([endpoint]) => endpoint).filter(Boolean);
+    expect(endpoints).toEqual(['/api/projects', '/api/projects/' + projectId + '/planning?view=history']);
+    expect(markup).toContain('搜索决策和原因');
+    expect(markup).toContain(recap.title);
+    expect(markup).toContain(recap.rationale);
+    expect(markup).toContain(recap.day);
+    expect(text(markup)).not.toMatch(/新建落地计划|记一个决策|采纳为决策|待你确认|确认修订|驳回|债务分支|用于窄屏回归|CLI 协作|ADR-fixture/);
+    for (const query of ['守着页面', 'Ｅｘｐｏｒｔ 通知', '文件下载', 'ADR-fixture']) {
+      expect(matchingDecisions([recap, { ...recap, status: 'proposed' }], query)).toEqual([recap]);
+    }
+    expect(matchingDecisions([recap], '文件下载 其他业务')).toEqual([]);
+  });
+
+  it('落地计划保留已关联的计划，待确认只统计计划和债务', () => {
+    const base = { id: 'PRO-fixture', projectId, version: 1, createdAt: at, updatedAt: at, status: 'pending' as const,
+      author: { kind: 'agent' as const, id: 'runner', label: '助手' }, source: { type: 'manual' as const, ref: 'fixture' } };
+    const data: PlanningBoard = { ...board, proposals: [
+      { ...base, kind: 'decision', draft: { title: '待确认的决定' } },
+      { ...base, id: 'PRO-plan', kind: 'plan', draft: { title: '待确认的计划' } },
+      { ...base, id: 'PRO-debt', kind: 'debt', status: 'rejected', draft: { title: '已驳回的债务' } },
+    ], decisions: [{ ...base, status: 'accepted', id: recap.id, title: recap.title }],
+    plans: [{ ...board.plans[0], decisionId: recap.id, dueAt: '2026-01-01' }] };
+    expect(planningBoardSummary(data)).toEqual({ pending: 1, stuck: 1 });
+    const markup = render(EngineeringPlanningPage, '/engineering-planning?project=' + projectId + '&view=plan');
+    expect(markup).not.toMatch(/记一个决策|采纳为决策|确认修订/);
+    expect(markup).toContain('新建落地计划');
+  });
 
   it('A-02/A-23 等效缩放和手机看板左缘、整页宽度与页面动作可达', async () => {
     const markup = render(EngineeringPlanningPage, `/engineering-planning?project=${projectId}&view=plan`);
