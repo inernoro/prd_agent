@@ -27,6 +27,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { githubExpressLocked } from './github-express-policy.js';
 import type { StateService } from './state.js';
 import { runDockerExec } from '../routes/infra-data.js';
 import { resolveBranchMongoConnection, type BranchMongoConnection, type DbProbeExec } from './db-probe.js';
@@ -263,6 +265,7 @@ export interface IndexPlan {
   checkedAt: string;
   catalogPath: string;
   catalogSha: string;
+  catalogSource?: 'published' | 'branch' | 'project';
   /** 绑定本次人工核对的目标与索引定义，不含凭据或每次变化的文档数。 */
   revision: string;
   catalogError: string | null;
@@ -357,13 +360,27 @@ export interface IndexCatalogDeps {
   resolveConnection?: typeof resolveBranchMongoConnection;
 }
 
-export function readCatalogForBranch(deps: IndexCatalogDeps, branchId: string): { source: string; catalogPath: string } {
+export function readCatalogForBranch(deps: IndexCatalogDeps, branchId: string): { source: string; catalogPath: string; catalogSource: NonNullable<IndexPlan['catalogSource']> } {
   const branch = deps.stateService.getBranch(branchId);
   if (!branch) throw new Error(`分支不存在: ${branchId}`);
-  const roots = [branch.worktreePath, deps.stateService.getProjectRepoRoot(branch.projectId, deps.repoRoot)].filter(Boolean) as string[];
-  for (const root of roots) {
+  // MAP's image-only main checkout may predate its GitHub receipt by months. The control-plane
+  // release carries that repository's reviewed catalog. Never run a downloaded script or fall
+  // back to a stale checkout when this asset is missing. Other projects cannot select it.
+  const project = deps.stateService.getProject?.(branch.projectId);
+  if (githubExpressLocked(project) && branch.branch === 'main') {
+    const file = fileURLToPath(new URL(import.meta.url.endsWith('.ts')
+      ? '../../../scripts/mongodb-indexes.js' : './map-index-catalog.txt', import.meta.url));
+    let source = '';
+    try { source = fs.readFileSync(file, 'utf8'); }
+    catch { /* A missing published asset is a visible, blocking error, never a checkout fallback. */ }
+    if (!source.trim()) throw new Error('当前 CDS 版本缺少已发布的 MAP 主干索引清单，请检查控制面构建产物。');
+    return { source, catalogPath: file, catalogSource: 'published' };
+  }
+  const roots = [branch.worktreePath, deps.stateService.getProjectRepoRoot(branch.projectId, deps.repoRoot)];
+  for (const [i, root] of roots.entries()) {
+    if (!root) continue;
     const file = path.join(root, INDEX_CATALOG_RELATIVE_PATH);
-    if (fs.existsSync(file)) return { source: fs.readFileSync(file, 'utf8'), catalogPath: file };
+    if (fs.existsSync(file)) return { source: fs.readFileSync(file, 'utf8'), catalogPath: file, catalogSource: i ? 'project' : 'branch' };
   }
   throw new Error(`这个项目没有索引清单（${INDEX_CATALOG_RELATIVE_PATH}）`);
 }
@@ -396,7 +413,7 @@ async function inspectBranchIndexes(deps: IndexCatalogDeps, branchId: string) {
   const now = deps.now || (() => new Date());
   const branch = deps.stateService.getBranch(branchId);
   if (!branch) throw new Error(`分支不存在: ${branchId}`);
-  const { source, catalogPath } = readCatalogForBranch(deps, branchId);
+  const { source, catalogSource } = readCatalogForBranch(deps, branchId);
   const { connection, reason } = await (deps.resolveConnection ?? resolveBranchMongoConnection)(deps.stateService, branchId, exec);
   if (!connection) throw new Error(`连不上这条分支的 MongoDB：${reason}`);
 
@@ -426,11 +443,11 @@ async function inspectBranchIndexes(deps: IndexCatalogDeps, branchId: string) {
     branchId, projectId: branch.projectId, branch: branch.branch,
     profileId: connection.profileId, dbName: parsed.dbName || connection.dbName,
     serverVersion: parsed.serverVersion, checkedAt: now().toISOString(),
-    catalogPath: INDEX_CATALOG_RELATIVE_PATH,
+    catalogPath: INDEX_CATALOG_RELATIVE_PATH, catalogSource,
     catalogSha: createHash('sha256').update(source).digest('hex').slice(0, 12),
     revision: createHash('sha256').update(JSON.stringify([
       branch.projectId, branchId, branch.branch, connection.profileId,
-      connection.infraContainer, connection.port, connection.dbName, parsed.dbName, source,
+      connection.infraContainer, connection.port, connection.dbName, parsed.dbName, catalogSource, source,
       parsed.items.map(({ id, collection, keys, options }) => [id, collection, keys, options]),
     ])).digest('hex'),
     catalogError: parsed.catalogError, totals, items: pending,

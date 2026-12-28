@@ -8,6 +8,7 @@ on:
     paths:
       - 'cds/**'
       - 'cds-instances.json'
+      - 'scripts/mongodb-indexes.js'
       - '.github/workflows/cds.yml'
       - '.github/workflows/cds-prebuilt.yml'
       - '.claude/skills/cds/**'
@@ -53,6 +54,7 @@ jobs:
             cds:
               - 'cds/**'
               - 'cds-instances.json'
+              - 'scripts/mongodb-indexes.js'
               - '.github/workflows/cds.yml'
               - '.github/workflows/cds-prebuilt.yml'
               - '.claude/skills/cds/**'
