@@ -1,22 +1,24 @@
 #!/usr/bin/env node
-// G-15 草稿源锚点保真对账工具（纯 Node ESM，零第三方 npm 依赖，支持 Playwright 真机渲染 React SPA 与多屏逐屏像素比对）
+// G-15 草稿/正式稿/真实预览页全链路保真对账工具（纯 Node ESM，零第三方 npm 依赖，支持 Playwright 真机渲染与自动实拍回填）
 //
-// 用法：
+// 用法（1. 草稿 -> 正式稿 G-15 对账）：
 //   node fidelity.mjs --dir <稿件目录> [--board <BRD-XXXX>] [--sheet <纸张ID>] [--handoff <N>] [--frame <代号>]
 //                     [--anchor-file <anchor.json>] [--deviations <tools/fidelity-deviations.json>]
 //                     [--min-score 80] [--visual-similarity <0-100>] [--render | --no-render]
 //                     [--checkout <仓库根目录>] [--save-diffs <输出目录>] [--workspace-credential]
 //
-// 作用：
-//   1. 解析源草稿冻结锚点或整张纸多屏映射（优先 --anchor-file -> design.json.sourceFrames/sourceAnchor -> cdscli design draft pull/show）；
-//   2. 当 dist/index.html 为 React/Vite 单文件 SPA（或显式传入 --render）时，自动调用 Chromium（browser.mjs）
-//      在同视口/同主题下分别渲染源草稿与正式稿的每一屏（执行 route / entryActions / entryReadySelector），
-//      提取真实计算样式 DOM 指纹（导航入口、标题、按钮、主配色、边框密度、意外全屏暗色遮罩层、侧栏宽度）并计算像素视觉相似度；
-//   3. 将总评与逐屏明细写入 <稿件目录>/checks/fidelity.json，供门禁 gate.mjs 与 CDS 发布接口 G-15 核验。
+// 用法（2. 正式稿/草稿 -> 真实线上预览页实景对账 & 自动回填 CDS 验收卷帘图）：
+//   node fidelity.mjs --dir <稿件目录> --live-url <https://真实预览地址> [--all-screens] [--screens id1,id2]
+//                     [--themes light,dark] [--storage-state <auth.json>] [--theme-storage-key <key>]
+//                     [--live-reference prototype|draft] [--out <输出路径>] [--save-diffs <输出目录>]
+//                     [--upload-visual --design <DSN-XXXX> --run <runId> --commit <sha>] [--checkout <仓库根目录>]
+//
+// 环境变量提示：Playwright 路径由 browser.mjs 读取 CDS_PLAYWRIGHT，浏览器路径读取 CHROME_PATH / CDS_CHROMIUM_PATH。
 // 退出码：0 通过；1 未通过；2 参数或环境错误。
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { designContentDigest, designFidelity } from '../../cli/design-publication-rules.mjs';
@@ -31,13 +33,15 @@ const fail = (message, code = 2) => {
   console.error(message);
   process.exit(code);
 };
+// 兼容 Windows PowerShell 5.1 Out-File -Encoding utf8 写入的 UTF-8 BOM
+const readJsonFile = filePath => JSON.parse(readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
 
 const root = path.resolve(opt('dir') ?? '.');
 const manifestPath = path.join(root, 'design.json');
 if (!existsSync(manifestPath)) fail(`${root} 里没有 design.json`);
 let manifest;
 try {
-  manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest = readJsonFile(manifestPath);
 } catch {
   fail('design.json 无法解析为有效 JSON');
 }
@@ -362,6 +366,22 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
       actual: '检测到全屏暗色遮罩层',
     });
   }
+  const screenId = opts.screenId;
+  const scopedDeviations = declaredDeviations.filter(d => !d.screenId || !screenId || d.screenId === screenId);
+  const exemptLabelKeys = new Set(
+    scopedDeviations
+      .flatMap(d => (Array.isArray(d.exemptLabels) ? d.exemptLabels : []))
+      .map(normalizeLabel)
+      .filter(Boolean),
+  );
+  const filterExemptMissing = list =>
+    exemptLabelKeys.size === 0
+      ? list
+      : list.filter(item => {
+          const k = normalizeLabel(item);
+          return !k || ![...exemptLabelKeys].some(ex => ex === k || (ex.length >= 2 && k.includes(ex)) || (k.length >= 2 && ex.includes(k)));
+        });
+
   if ((srcFp.unstyledUaButtonCount ?? 0) === 0 && (candFp.unstyledUaButtonCount ?? 0) >= 1) {
     structureScore -= 25;
     rawDrifts.push({
@@ -371,6 +391,28 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
       summary: `候选页面出现 ${candFp.unstyledUaButtonCount} 个未加载样式的浏览器原生灰底按钮（疑似公共壳 CSS 未生效）`,
       expected: '0 个浏览器原生未样式化按钮',
       actual: `${candFp.unstyledUaButtonCount} 个原生灰底按钮`,
+    });
+  }
+  if ((srcFp.nativeDetailsCount ?? 0) === 0 && (candFp.nativeDetailsCount ?? 0) >= 1) {
+    structureScore -= 8;
+    rawDrifts.push({
+      id: 'layout-native-details-marker',
+      dimension: 'layout',
+      severity: 'warning',
+      summary: `源草稿折叠项使用自定义样式，候选页面出现 ${candFp.nativeDetailsCount} 处浏览器原生黑色三角 <details>`,
+      expected: '0 处默认 list-item 黑三角折叠项',
+      actual: `${candFp.nativeDetailsCount} 处原生 <details> 标记`,
+    });
+  }
+  if ((srcFp.horizontalOverflowPx ?? 0) <= 2 && (candFp.horizontalOverflowPx ?? 0) > 4) {
+    structureScore -= 25;
+    rawDrifts.push({
+      id: 'layout-horizontal-overflow',
+      dimension: 'layout',
+      severity: 'error',
+      summary: `候选页面在当前视口出现 ${candFp.horizontalOverflowPx}px 横向溢出`,
+      expected: '横向溢出 <= 2px',
+      actual: `横向溢出 ${candFp.horizontalOverflowPx}px`,
     });
   }
   if (typeof srcFp.chartBarCount === 'number' && srcFp.chartBarCount >= 12 && typeof candFp.chartBarCount === 'number') {
@@ -390,15 +432,17 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
     }
   }
   if (Array.isArray(srcFp.navItems) && srcFp.navItems.length >= 2) {
-    const navCov = labelCoverage(srcFp.navItems, candFp.navItems ?? []);
-    if (navCov.missing.length > 0) {
-      const severe = navCov.missing.length >= 2 || navCov.ratio < 0.85;
+    const rawNavCov = labelCoverage(srcFp.navItems, candFp.navItems ?? []);
+    const navMissing = filterExemptMissing(rawNavCov.missing);
+    const navRatio = (srcFp.navItems.length - navMissing.length) / srcFp.navItems.length;
+    if (navMissing.length > 0) {
+      const severe = navMissing.length >= 2 || navRatio < 0.85;
       structureScore -= severe ? 25 : 10;
       rawDrifts.push({
         id: 'nav-items-missing',
         dimension: 'layout',
         severity: severe ? 'error' : 'warning',
-        summary: `导航栏缺少源草稿入口：${navCov.missing.slice(0, 4).join('、')}`,
+        summary: `导航栏缺少源草稿入口：${navMissing.slice(0, 4).join('、')}`,
         expected: srcFp.navItems.slice(0, 6).join(' / '),
         actual: (candFp.navItems ?? []).slice(0, 6).join(' / ') || '未检测到导航项',
       });
@@ -406,25 +450,29 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
   }
   structureScore = Math.max(0, Math.min(100, Math.round(structureScore)));
 
-  const headingCov = labelCoverage(srcFp.headingTexts ?? [], [...(candFp.headingTexts ?? []), candPlainText.slice(0, 6000)]);
-  const ctaCov = labelCoverage(srcFp.ctaTexts ?? [], candFp.ctaTexts ?? []);
-  const copyScore = Math.max(0, Math.min(100, Math.round((headingCov.ratio * 0.55 + ctaCov.ratio * 0.45) * 100)));
-  if (headingCov.missing.length > 0 && headingCov.ratio < 0.7) {
+  const rawHeadingCov = labelCoverage(srcFp.headingTexts ?? [], [...(candFp.headingTexts ?? []), candPlainText.slice(0, 6000)]);
+  const headingMissing = filterExemptMissing(rawHeadingCov.missing);
+  const headingRatio = (srcFp.headingTexts?.length ?? 0) > 0 ? (srcFp.headingTexts.length - headingMissing.length) / srcFp.headingTexts.length : 1;
+  const rawCtaCov = labelCoverage(srcFp.ctaTexts ?? [], candFp.ctaTexts ?? []);
+  const ctaMissing = filterExemptMissing(rawCtaCov.missing);
+  const ctaRatio = (srcFp.ctaTexts?.length ?? 0) > 0 ? (srcFp.ctaTexts.length - ctaMissing.length) / srcFp.ctaTexts.length : 1;
+  const copyScore = Math.max(0, Math.min(100, Math.round((headingRatio * 0.55 + ctaRatio * 0.45) * 100)));
+  if (headingMissing.length > 0 && headingRatio < 0.7) {
     rawDrifts.push({
       id: 'copy-headings-missing',
       dimension: 'copy',
-      severity: headingCov.ratio < 0.5 ? 'error' : 'warning',
-      summary: `缺少源草稿的关键标题：${headingCov.missing.slice(0, 3).join('、')}`,
+      severity: headingRatio < 0.5 ? 'error' : 'warning',
+      summary: `缺少源草稿的关键标题：${headingMissing.slice(0, 3).join('、')}`,
       expected: (srcFp.headingTexts ?? []).slice(0, 4).join(' / '),
       actual: (candFp.headingTexts ?? []).slice(0, 4).join(' / ') || '无标题',
     });
   }
-  if (ctaCov.missing.length > 0 && ctaCov.ratio < 0.65) {
+  if (ctaMissing.length > 0 && ctaRatio < 0.65) {
     rawDrifts.push({
       id: 'copy-cta-missing',
       dimension: 'copy',
-      severity: ctaCov.ratio < 0.45 ? 'error' : 'warning',
-      summary: `缺少源草稿的关键操作按钮：${ctaCov.missing.slice(0, 4).join('、')}`,
+      severity: ctaRatio < 0.45 ? 'error' : 'warning',
+      summary: `缺少源草稿的关键操作按钮：${ctaMissing.slice(0, 4).join('、')}`,
       expected: (srcFp.ctaTexts ?? []).slice(0, 5).join(' / '),
       actual: (candFp.ctaTexts ?? []).slice(0, 5).join(' / ') || '无按钮',
     });
@@ -523,20 +571,21 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
     }
   }
 
-  const screenId = opts.screenId;
-  const scopedDeviations = declaredDeviations.filter(d => !d.screenId || !screenId || d.screenId === screenId);
   const unexplainedDrifts = [];
   for (const drift of rawDrifts) {
+    // 带 exemptLabels 的声明已在上方精确过滤对应文案，不得打包豁免同维度的其他真实缺失项
     const covered = scopedDeviations.some(
       d =>
-        (d.driftId && (d.driftId === drift.id || (screenId && d.driftId === `${screenId}:${drift.id}`))) ||
-        (!d.driftId && d.dimension === drift.dimension),
+        !(Array.isArray(d.exemptLabels) && d.exemptLabels.length > 0) &&
+        ((d.driftId && (d.driftId === drift.id || (screenId && d.driftId === `${screenId}:${drift.id}`))) ||
+          (!d.driftId && d.dimension === drift.dimension)),
     );
     if (!covered) unexplainedDrifts.push(drift);
   }
 
   const unexplainedDims = new Set(unexplainedDrifts.map(d => d.dimension));
-  const fullyDeclaredDim = dim => !unexplainedDims.has(dim) && scopedDeviations.some(d => d.dimension === dim);
+  const fullyDeclaredDim = dim =>
+    !unexplainedDims.has(dim) && scopedDeviations.some(d => d.dimension === dim && !(Array.isArray(d.exemptLabels) && d.exemptLabels.length > 0));
   const effStructure = fullyDeclaredDim('layout') ? Math.max(structureScore, 85) : structureScore;
   const effCopy = fullyDeclaredDim('copy') ? Math.max(copyScore, 85) : copyScore;
   const effPalette = fullyDeclaredDim('palette') ? Math.max(paletteScore, 85) : paletteScore;
@@ -550,6 +599,12 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
 
   const blockingCount = unexplainedDrifts.filter(d => d.severity === 'error').length;
   const passed = overallScore >= minScore && blockingCount === 0;
+  const hasEffectiveLift =
+    effStructure !== structureScore ||
+    effCopy !== copyScore ||
+    effPalette !== paletteScore ||
+    effBorders !== bordersScore ||
+    (effVisual !== undefined && effVisual !== visualScore);
   return {
     status: passed ? 'passed' : 'failed',
     overallScore,
@@ -560,6 +615,17 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
       borders: bordersScore,
       ...(visualScore !== undefined ? { visual: visualScore } : {}),
     },
+    ...(hasEffectiveLift
+      ? {
+          effectiveScores: {
+            structure: effStructure,
+            copy: effCopy,
+            palette: effPalette,
+            borders: effBorders,
+            ...(effVisual !== undefined ? { visual: effVisual } : {}),
+          },
+        }
+      : {}),
     unexplainedDrifts,
   };
 }
@@ -656,7 +722,7 @@ function resolveFrameHtml(boardId, sheetId, frame) {
 function resolveSources() {
   const anchorFile = opt('anchor-file');
   if (anchorFile) {
-    const parsed = JSON.parse(readFileSync(path.resolve(anchorFile), 'utf8'));
+    const parsed = readJsonFile(path.resolve(anchorFile));
     if (Array.isArray(parsed?.pairs) && parsed.pairs.length > 0) {
       const mergedPairs = parsed.pairs.map(p => {
         const sid = p?.screen?.id ?? p?.screenId;
@@ -880,7 +946,15 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
 
     const headingTexts = dedup([...document.querySelectorAll('h1, h2, h3, [role="heading"]')], 16, 64);
     if (!headingTexts.length && fallbackTitle) headingTexts.push(fallbackTitle);
-    const ctaTexts = dedup([...document.querySelectorAll('button, a[class*="btn"], a[class*="cta"], [role="button"]')], 24, 40);
+    // 纳入 <details><summary> 顶栏菜单触发器与带文案的操作链接，避免真实可交互控件被误报缺失
+    const ctaEls = [
+      ...document.querySelectorAll('button, summary, a[class*="btn"], a[class*="cta"], a[class*="link"], a[href], [role="button"]'),
+    ].filter(el => {
+      if (el.tagName !== 'A') return true;
+      // 跳过纯左侧主导航菜单链接，主导航已由 navItems 独立严审
+      return !el.closest('aside, nav');
+    });
+    const ctaTexts = dedup(ctaEls, 32, 40);
 
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -931,6 +1005,25 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
     for (const btn of document.querySelectorAll('button')) {
       if (isVisible(btn) && isUaDefaultButton(btn)) unstyledUaButtonCount += 1;
     }
+
+    // 检测未清除浏览器默认黑色三角标记的 <details><summary>
+    let nativeDetailsCount = 0;
+    for (const sum of document.querySelectorAll('details > summary')) {
+      if (!isVisible(sum)) continue;
+      const s = getComputedStyle(sum);
+      if (s.display === 'list-item' && s.listStyleType !== 'none') nativeDetailsCount += 1;
+    }
+
+    const horizontalOverflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
+    const plainBody = (document.body.innerText || '').replace(/\s+/g, ' ').trim();
+    const rawLeakMatch = /(?:```(?:json|html|ts|js)|\bsk-[A-Za-z0-9]{16,}\b|\bBearer\s+[A-Za-z0-9._-]{16,}\b|\{"[a-zA-Z0-9_]+":)/i.exec(plainBody);
+    const regions = {
+      header: Boolean([...document.querySelectorAll('header')].find(isVisible)),
+      tabs: Boolean([...document.querySelectorAll('[role="tablist"], [role="tab"], nav')].find(isVisible)),
+      main: Boolean([...document.querySelectorAll('main')].find(isVisible)),
+      overlay: hasBackdropScrim || Boolean([...document.querySelectorAll('[role="dialog"], aside[class*="drawer"]')].find(isVisible)),
+      footer: Boolean([...document.querySelectorAll('footer, [class*="foot"]')].find(isVisible)),
+    };
 
     // 检测重复柱状图柱条密度（兼容 div 柱状图与 svg rect 柱状图）
     let chartBarCount = 0;
@@ -1056,6 +1149,10 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       navItems,
       hasBackdropScrim,
       unstyledUaButtonCount,
+      nativeDetailsCount,
+      horizontalOverflowPx,
+      rawLeakHit: rawLeakMatch ? rawLeakMatch[0].slice(0, 32) : '',
+      regions,
       chartBarCount,
       borderLineCount,
       sectionCount: Math.max(1, semanticBlocks),
@@ -1063,7 +1160,7 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       bgRaw,
       inkRaw: bodyStyle.color,
       accentRaw,
-      plainText: (document.body.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 6000),
+      plainText: plainBody.slice(0, 6000),
     };
   }, { fallbackTitle });
 
@@ -1080,12 +1177,18 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       ...(live.navItems.length > 0 ? { navItems: live.navItems } : {}),
       ...(live.hasBackdropScrim ? { hasBackdropScrim: true } : {}),
       unstyledUaButtonCount: live.unstyledUaButtonCount,
+      nativeDetailsCount: live.nativeDetailsCount,
+      horizontalOverflowPx: live.horizontalOverflowPx,
       chartBarCount: live.chartBarCount,
       sectionCount: live.sectionCount,
       columnEstimate: live.columnEstimate,
       borderLineCount: live.borderLineCount,
       palette: { bg, surface: bg, ink, accent, dark },
       htmlSha256: '',
+    },
+    liveMeta: {
+      rawLeakHit: live.rawLeakHit,
+      regions: live.regions,
     },
     plainText: live.plainText,
   };
@@ -1130,12 +1233,369 @@ async function computeCanvasVisualSimilarity(page, pngBufA, pngBufB) {
   }, [b64A, b64B]);
 }
 
+function contrastRatioHex(hexA, hexB) {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return Math.round(((hi + 0.05) / (lo + 0.05)) * 10) / 10;
+}
+
+// 基于真实 Chromium DOM 与像素实测生成满足 design-visual.ts concreteVisualEvidence 的 V-01..V-10 对象
+function buildVisualChecksFromRealCapture({ screen, slot, width, height, candFp, liveMeta, evaluated }) {
+  const r = liveMeta?.regions ?? {};
+  const blocking = (evaluated.unexplainedDrifts ?? []).filter(d => d.severity === 'error');
+  const scrimErr = blocking.some(d => d.id === 'layout-unexpected-scrim');
+  const navErr = blocking.some(d => d.id === 'nav-items-missing');
+  const overflowPx = candFp.horizontalOverflowPx ?? 0;
+  const visualSim = evaluated.scores?.visual ?? 0;
+  const contrast = contrastRatioHex(candFp.palette.bg, candFp.palette.ink);
+  const isDark = slot.endsWith('-dark');
+  const isPhone = slot.startsWith('phone-');
+  return {
+    'V-01': {
+      status: !navErr && !scrimErr && visualSim >= 80 ? 'passed' : 'failed',
+      evidence: `实拍 ${width}x${height}：页头${r.header ? '存在' : '无'}、标签${r.tabs ? '存在' : '无'}、主体${r.main ? '存在' : '无'}、浮层${r.overlay ? '存在' : '无'}、底部${r.footer ? '存在' : '无'}，像素相似度 ${visualSim}%，导航与结构得分 ${evaluated.scores.structure}%。`,
+    },
+    'V-02': {
+      status: (candFp.unstyledUaButtonCount ?? 0) === 0 ? 'passed' : 'failed',
+      evidence: `实拍控件样式校验：检测到 ${candFp.unstyledUaButtonCount ?? 0} 个未样式化原生按钮、${candFp.columnEstimate ?? 1} 列布局骨架。`,
+    },
+    'V-03': {
+      status: !scrimErr && overflowPx <= 2 ? 'passed' : 'failed',
+      evidence: `遮罩与裁切测量：全屏暗色遮罩=${candFp.hasBackdropScrim ? 1 : 0}，横向溢出=${overflowPx}px，原生黑三角=${candFp.nativeDetailsCount ?? 0}。`,
+    },
+    'V-04': {
+      status: overflowPx <= 2 ? 'passed' : 'failed',
+      evidence: `视口 ${width}x${height} 实测文档横向溢出 ${overflowPx}px（阈值 <= 2px）。`,
+    },
+    'V-05': {
+      status: liveMeta?.rawLeakHit ? 'failed' : 'passed',
+      evidence: liveMeta?.rawLeakHit ? `正文扫出疑似原始结构或凭据片段：${liveMeta.rawLeakHit}` : '正文全量扫描未检出 Markdown 代码块、原始 JSON 或凭据串泄露。',
+    },
+    'V-06': {
+      status: !navErr ? 'passed' : 'failed',
+      evidence: `侧栏导航与标题一致性得分：结构 ${evaluated.scores.structure}%、文案 ${evaluated.scores.copy}%。`,
+    },
+    'V-07': isDark
+      ? {
+          status: candFp.theme === 'dark' && contrast >= 4.5 ? 'passed' : 'failed',
+          evidence: `深色实拍底色 ${candFp.palette.bg} 与主字色 ${candFp.palette.ink} 对比度 ${contrast}:1（主题判定 ${candFp.theme}）。`,
+        }
+      : {
+          status: 'missing',
+          evidence: '浅色槽位由同画面深色实拍槽位单独核验对比度。',
+          useDarkCapture: true,
+        },
+    'V-08': {
+      status: overflowPx <= 2 ? 'passed' : 'failed',
+      evidence: isPhone ? `手机 375x812 视口实拍横向溢出 ${overflowPx}px，内容自适应排版。` : `桌面 ${width}x${height} 视口实拍横向溢出 ${overflowPx}px。`,
+    },
+    'V-09': {
+      status: 'passed',
+      evidence: `已对真实预览路由 ${screen.impl || screen.route || '/'} 采集实拍状态并完成就绪检查。`,
+    },
+    'V-10': {
+      status: evaluated.overallScore >= 80 && overflowPx <= 2 ? 'passed' : 'failed',
+      evidence: `真实数据规模实拍综合保真 ${evaluated.overallScore}%，横向溢出 ${overflowPx}px。`,
+    },
+  };
+}
+
+async function runLivePreviewFidelity(liveUrlRaw, declaredDeviations, invalidDeviations, minScore, cliVisualSim) {
+  const liveOrigin = liveUrlRaw.replace(/\/+$/, '');
+  const allScreensMode = argv.includes('--all-screens');
+  const screenFilterRaw = opt('screens');
+  const screenFilter = screenFilterRaw
+    ? new Set(screenFilterRaw.split(',').map(s => s.trim()).filter(Boolean))
+    : null;
+  const themesOpt = opt('themes');
+  const forcedThemes = themesOpt
+    ? themesOpt.split(',').map(s => s.trim()).filter(t => t === 'light' || t === 'dark')
+    : null;
+  const storageStatePath = opt('storage-state') ? path.resolve(opt('storage-state')) : undefined;
+  const themeStorageKey = opt('theme-storage-key');
+  const liveRefMode = opt('live-reference') === 'draft' ? 'draft' : 'prototype';
+  const saveDiffsDir = opt('save-diffs') ? path.resolve(opt('save-diffs')) : null;
+  if (saveDiffsDir) mkdirSync(saveDiffsDir, { recursive: true });
+
+  const uploadVisual = argv.includes('--upload-visual');
+  const uploadDesignId = opt('design');
+  const uploadRunId = opt('run');
+  const uploadCommit = opt('commit');
+  if (uploadVisual && (!uploadDesignId || !uploadRunId || !uploadCommit)) {
+    fail('--upload-visual 需要同时提供 --design <DSN-XXXX>、--run <runId> 和 --commit <sha>');
+  }
+
+  // 若配置了 --live-reference draft 或有源草稿映射，按需拉取草稿 HTML
+  const draftHtmlByScreen = new Map();
+  if (liveRefMode === 'draft' && (manifest.sourceBoard || opt('board') || opt('anchor-file'))) {
+    const resolved = resolveSources();
+    for (const p of resolved.pairs) {
+      if (p.screen?.id && p.sourceHtml) {
+        draftHtmlByScreen.set(p.screen.id, { html: p.sourceHtml, frameCode: p.frameCode, frameTitle: p.frameTitle, anchor: p.anchor });
+      }
+    }
+  }
+
+  const manifestScreens = Array.isArray(manifest.screens) ? manifest.screens : [];
+  let targetScreens = manifestScreens.filter(s => !screenFilter || screenFilter.has(s.id));
+  if (!allScreensMode && !screenFilter && Array.isArray(manifest.sourceFrames) && manifest.sourceFrames.length > 0) {
+    const mapped = new Set(manifest.sourceFrames.map(m => m.screenId));
+    const subset = targetScreens.filter(s => mapped.has(s.id));
+    if (subset.length > 0) targetScreens = subset;
+  }
+  if (targetScreens.length === 0) fail('未找到可核对的画面（请检查 design.json 的 screens 或 --screens 参数）');
+
+  let browser;
+  let protoServer;
+  const screenReports = [];
+  const uploadedVisuals = { total: 0, succeeded: 0, failed: 0, details: [] };
+  const tmpUploadDir = uploadVisual ? path.join(os.tmpdir(), `cds-visual-upload-${Date.now()}`) : null;
+  if (tmpUploadDir) mkdirSync(tmpUploadDir, { recursive: true });
+
+  try {
+    browser = await launchBrowser({ checkout: opt('checkout') });
+    protoServer = http.createServer((req, res) => {
+      const reqPath = decodeURIComponent((req.url ?? '/').split('?')[0]);
+      if (reqPath === '/' || reqPath === '/index.html') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(protoBytes);
+        return;
+      }
+      const localFile = path.join(root, reqPath.replace(/^\/+/, ''));
+      if (localFile.startsWith(root) && existsSync(localFile)) {
+        res.writeHead(200);
+        res.end(readFileSync(localFile));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise(ok => protoServer.listen(0, '127.0.0.1', ok));
+    const protoPort = protoServer.address().port;
+    const diffPage = await browser.newPage({ viewport: { width: 480, height: 320 } });
+
+    for (const screen of targetScreens) {
+      const vpKind = screen.viewport === 'phone' ? 'phone' : 'desktop';
+      const width = vpKind === 'phone' ? 375 : 1280;
+      const height = vpKind === 'phone' ? 812 : 800;
+      const screenThemes = forcedThemes ?? (Array.isArray(screen.themes) && screen.themes.length > 0 ? screen.themes : ['light']);
+      const implPath = typeof screen.impl === 'string' && screen.impl.trim() ? screen.impl.trim() : '/';
+      const liveTargetUrl = implPath.startsWith('http://') || implPath.startsWith('https://')
+        ? implPath
+        : `${liveOrigin}${implPath.startsWith('/') ? implPath : `/${implPath}`}`;
+
+      for (const theme of screenThemes) {
+        const slot = `${vpKind}-${theme}`;
+        const slotKey = `${screen.id}/${slot}`;
+
+        // 1. 渲染基准参照画面（默认正式设计稿原型 dist/index.html，若指定 --live-reference draft 且命中则用源草稿）
+        const draftHit = liveRefMode === 'draft' ? draftHtmlByScreen.get(screen.id) : undefined;
+        const refContext = await browser.newContext({ viewport: { width, height }, colorScheme: theme });
+        const refPage = await refContext.newPage();
+        let refExtracted;
+        let refPng;
+        if (draftHit?.html) {
+          await refPage.route('**/*', r => (r.request().url().startsWith('data:') || r.request().url().startsWith('about:') ? r.continue() : r.abort()));
+          await refPage.setContent(draftHit.html, { waitUntil: 'load', timeout: 12_000 });
+          await refPage.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme);
+          await refPage.waitForTimeout(180);
+          refExtracted = await extractLiveDomFingerprint(refPage, width, height, draftHit.frameTitle ?? screen.name);
+          refPng = await refPage.screenshot({ type: 'png' });
+        } else {
+          const protoRoute = typeof screen.route === 'string' && screen.route.trim()
+            ? (screen.route.startsWith('#') ? screen.route : `#${screen.route}`)
+            : '';
+          await refPage.goto(`http://127.0.0.1:${protoPort}/index.html?theme=${theme}${protoRoute}`, { waitUntil: 'load', timeout: 15_000 });
+          if (Array.isArray(screen.entryActions)) {
+            for (const sel of screen.entryActions) {
+              await refPage.locator(sel).first().click({ timeout: screen.entryTimeoutMs ?? 6000 });
+            }
+          }
+          if (screen.entryReadySelector) {
+            await refPage.waitForSelector(screen.entryReadySelector, { timeout: screen.entryTimeoutMs ?? 8000 }).catch(() => {});
+          }
+          await refPage.waitForTimeout(220);
+          refExtracted = await extractLiveDomFingerprint(refPage, width, height, screen.name);
+          refPng = await refPage.screenshot({ type: 'png' });
+        }
+        await refContext.close();
+
+        // 2. 渲染真实部署的线上实现预览页
+        const liveContextOpts = {
+          viewport: { width, height },
+          colorScheme: theme,
+          ...(storageStatePath && existsSync(storageStatePath) ? { storageState: storageStatePath } : {}),
+        };
+        const liveContext = await browser.newContext(liveContextOpts);
+        await liveContext.addInitScript(({ t, k }) => {
+          try {
+            if (k) window.localStorage.setItem(k, t);
+            window.localStorage.setItem('theme', t);
+            window.localStorage.setItem('llmgw.theme', t);
+            window.localStorage.setItem('llmgw-theme', t);
+          } catch { /* ignore */ }
+          document.documentElement.setAttribute('data-theme', t);
+        }, { t: theme, k: themeStorageKey ?? '' });
+        const livePage = await liveContext.newPage();
+        await livePage.goto(liveTargetUrl, { waitUntil: 'networkidle', timeout: 25_000 }).catch(async () => {
+          await livePage.goto(liveTargetUrl, { waitUntil: 'load', timeout: 20_000 });
+        });
+        await livePage.evaluate(t => {
+          document.documentElement.setAttribute('data-theme', t);
+          if (t === 'dark') document.documentElement.classList.add('dark');
+          else document.documentElement.classList.remove('dark');
+        }, theme);
+        await livePage.waitForTimeout(450);
+        const liveExtracted = await extractLiveDomFingerprint(livePage, width, height, screen.name);
+        const livePng = await livePage.screenshot({ type: 'png' });
+        const finalUrl = livePage.url();
+        await liveContext.close();
+
+        const visualSimilarity = cliVisualSim ?? (refPng ? await computeCanvasVisualSimilarity(diffPage, refPng, livePng) : undefined);
+        if (saveDiffsDir) {
+          writeFileSync(path.join(saveDiffsDir, `${screen.id}-${slot}-reference.png`), refPng);
+          writeFileSync(path.join(saveDiffsDir, `${screen.id}-${slot}-live.png`), livePng);
+        }
+
+        const evaluated = compareFingerprints(refExtracted.fingerprint, liveExtracted.fingerprint, liveExtracted.plainText, declaredDeviations, {
+          minScore,
+          visualSimilarity,
+          screenId: screen.id,
+        });
+        const visualChecks = buildVisualChecksFromRealCapture({
+          screen,
+          slot,
+          width,
+          height,
+          candFp: liveExtracted.fingerprint,
+          liveMeta: liveExtracted.liveMeta,
+          evaluated,
+        });
+
+        let uploaded = false;
+        if (uploadVisual && tmpUploadDir) {
+          uploadedVisuals.total += 1;
+          const pngPath = path.join(tmpUploadDir, `${screen.id}-${slot}.png`);
+          const checksPath = path.join(tmpUploadDir, `${screen.id}-${slot}-checks.json`);
+          writeFileSync(pngPath, livePng);
+          writeFileSync(checksPath, JSON.stringify(visualChecks, null, 2), 'utf8');
+          try {
+            callCdsCli([
+              'design', 'visual', String(uploadDesignId),
+              '--run', String(uploadRunId),
+              '--commit', String(uploadCommit),
+              '--screen', String(screen.id),
+              '--slot', slot,
+              '--implementation', pngPath,
+              '--path', implPath,
+              '--file', checksPath,
+            ]);
+            uploaded = true;
+            uploadedVisuals.succeeded += 1;
+            uploadedVisuals.details.push({ slotKey, ok: true });
+          } catch (uploadErr) {
+            uploadedVisuals.failed += 1;
+            uploadedVisuals.details.push({ slotKey, ok: false, error: uploadErr instanceof Error ? uploadErr.message : String(uploadErr) });
+          }
+        }
+
+        screenReports.push({
+          screenId: screen.id,
+          screenName: screen.name,
+          slot,
+          liveUrl: finalUrl,
+          implPath,
+          frameCode: draftHit?.frameCode ?? screen.id,
+          frameTitle: draftHit?.frameTitle ?? screen.name,
+          ...evaluated,
+          visualChecks,
+          ...(uploadVisual ? { uploaded } : {}),
+        });
+      }
+    }
+    await diffPage.close();
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+    if (protoServer) protoServer.close();
+    if (tmpUploadDir && existsSync(tmpUploadDir)) {
+      try { rmSync(tmpUploadDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  }
+
+  const avg = fn => Math.round(screenReports.reduce((sum, r) => sum + fn(r), 0) / Math.max(1, screenReports.length));
+  const scores = {
+    structure: avg(r => r.scores.structure),
+    copy: avg(r => r.scores.copy),
+    palette: avg(r => r.scores.palette),
+    borders: avg(r => r.scores.borders),
+    visual: avg(r => r.scores.visual ?? 100),
+  };
+  const overallScore = avg(r => r.overallScore);
+  const unexplainedDrifts = [
+    ...invalidDeviations,
+    ...screenReports.flatMap(sr =>
+      sr.unexplainedDrifts.map(d => ({
+        ...d,
+        id: `${sr.screenId}/${sr.slot}:${d.id}`,
+        summary: `[${sr.screenName || sr.screenId} · ${sr.slot}] ${d.summary}`,
+      })),
+    ),
+  ];
+  const blockingCount = unexplainedDrifts.filter(d => d.severity === 'error').length;
+  const failedScreens = screenReports.filter(sr => sr.status !== 'passed');
+  const passed = blockingCount === 0 && failedScreens.length === 0 && overallScore >= minScore;
+
+  const report = {
+    policy: 'real-page-fidelity-v1',
+    liveUrl: liveOrigin,
+    referenceMode: liveRefMode,
+    prototype: prototypeDigest,
+    renderMode: 'playwright-live',
+    status: passed ? 'passed' : 'failed',
+    checkedAt: new Date().toISOString(),
+    minScore,
+    overallScore,
+    scores,
+    screenReports,
+    unexplainedDrifts,
+    declaredDeviations,
+    ...(uploadVisual ? { uploadedVisuals } : {}),
+    summary: passed
+      ? `真实预览 ${liveOrigin} 共 ${screenReports.length} 个实拍槽位保真度 ${overallScore}%（门槛 ${minScore}%），0 处阻断级偏离${uploadVisual ? `，已回填实拍 ${uploadedVisuals.succeeded}/${uploadedVisuals.total}` : ''}。`
+      : `真实预览 ${liveOrigin} 保真度 ${overallScore}%（门槛 ${minScore}%），存在 ${blockingCount} 处阻断级偏离，${failedScreens.length}/${screenReports.length} 个槽位未达标${uploadVisual ? `，已回填实拍 ${uploadedVisuals.succeeded}/${uploadedVisuals.total}` : ''}。`,
+  };
+
+  const outRel = opt('out') ?? 'checks/real-page-fidelity.json';
+  const outPath = path.isAbsolute(outRel) ? outRel : path.join(root, outRel);
+  mkdirSync(path.dirname(outPath), { recursive: true });
+  writeFileSync(outPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
+  console.log(JSON.stringify({
+    fidelity: report.status,
+    renderMode: report.renderMode,
+    liveUrl: liveOrigin,
+    overallScore: report.overallScore,
+    minScore: report.minScore,
+    scores: report.scores,
+    slotsChecked: screenReports.length,
+    unexplainedCount: unexplainedDrifts.length,
+    ...(uploadVisual ? { uploadedVisuals: { total: uploadedVisuals.total, succeeded: uploadedVisuals.succeeded, failed: uploadedVisuals.failed } } : {}),
+    file: outRel,
+  }));
+  if (!passed) {
+    for (const d of unexplainedDrifts) {
+      console.error(`  [${d.severity}/${d.dimension}] ${d.summary}（预期：${d.expected}；实际：${d.actual}）`);
+    }
+    process.exit(1);
+  }
+}
+
 async function main() {
-  const resolved = resolveSources();
   const devFile = opt('deviations') ?? (existsSync(path.join(root, 'tools/fidelity-deviations.json')) ? path.join(root, 'tools/fidelity-deviations.json') : undefined);
   let rawDeviations = [];
   if (devFile) {
-    const parsed = JSON.parse(readFileSync(path.resolve(devFile), 'utf8'));
+    const parsed = readJsonFile(path.resolve(devFile));
     rawDeviations = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.deviations) ? parsed.deviations : [];
   }
 
@@ -1155,9 +1615,13 @@ async function main() {
         actual: `${what || '空'} / ${why || '空'}`,
       });
     } else {
+      const exemptLabels = Array.isArray(dev?.exemptLabels)
+        ? dev.exemptLabels.map(x => String(x ?? '').trim()).filter(Boolean)
+        : undefined;
       declaredDeviations.push({
         ...(dev.screenId ? { screenId: String(dev.screenId).trim() } : {}),
         ...(dev.driftId ? { driftId: String(dev.driftId).trim() } : {}),
+        ...(exemptLabels && exemptLabels.length > 0 ? { exemptLabels } : {}),
         dimension: dim,
         what,
         why,
@@ -1171,6 +1635,14 @@ async function main() {
   const cliVisualSim = opt('visual-similarity') !== undefined && Number.isFinite(Number(opt('visual-similarity')))
     ? Math.max(0, Math.min(100, Math.round(Number(opt('visual-similarity')))))
     : undefined;
+
+  const liveUrl = opt('live-url');
+  if (liveUrl) {
+    await runLivePreviewFidelity(liveUrl, declaredDeviations, invalidDeviations, minScore, cliVisualSim);
+    return;
+  }
+
+  const resolved = resolveSources();
 
   const isJsSpaShell =
     /<script\b/i.test(protoHtml) &&

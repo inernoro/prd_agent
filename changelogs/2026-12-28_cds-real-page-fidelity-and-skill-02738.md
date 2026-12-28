@@ -1,0 +1,1 @@
+| feat | cds | 上线「正式稿到真实部署预览页」保真对账与自动实拍回填（fidelity.mjs --live-url / --upload-visual），并落地 LLMGW 试跑反馈的 5 项平台修复（技能包升版 0.27.38、release.mjs 透传 --checkout、UTF-8 BOM 兼容、summary CTA 与 exemptLabels 精细豁免、横向溢出与原生 details 探针） |
