@@ -6,6 +6,7 @@ import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { afterCardMotion } from '@/lib/surfaceMotion';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
+import { useSearchParams } from 'react-router-dom';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -17,12 +18,12 @@ import {
   Bot,
   Braces,
   CheckCircle2,
-  ClipboardCheck,
   Code2,
   Copy,
   Database,
   ExternalLink,
   FileText,
+  Filter,
   Gauge,
   GitBranch,
   MoreHorizontal,
@@ -57,11 +58,12 @@ import rustIconUrl from 'devicon/icons/rust/rust-original.svg';
 import { useCdsEvents } from '@/hooks/useCdsEvents';
 import { useNowTick } from '@/hooks/useNowTick';
 import { readProjectInventoryPreferences, writeProjectInventoryPreferences, type ProjectInventoryPreferences } from '@/lib/projectInventoryPreferences';
-import { AppShell, PaletteHint, ProjectListTopBar, Workspace, openCommandPalette, useCanShowProjectActions } from '@/components/layout/AppShell';
+import { AppShell, PaletteHint, ProjectListTopBar, Workspace, openCommandPalette, useCanManageConsole, useCanShowProjectActions } from '@/components/layout/AppShell';
 import { ProjectListSkeleton } from '@/components/skeletons/PageSkeletons';
 import { ProjectInventorySections } from '@/components/project/ProjectInventorySections';
 import { INITIAL_PROJECT_SELECTION, ProjectInventoryHeader, projectEnvironmentNames, selectInventoryProjects, type ProjectEnvironmentStatus, type ProjectEnvironmentTarget, type ProjectInventorySelection } from '@/components/project/ProjectInventoryHeader';
 import { Button } from '@/components/ui/button';
+import { projectDestination, projectDestinations } from '@/lib/projectNavigation';
 import { DropdownDivider, DropdownItem, DropdownMenu } from '@/components/ui/dropdown-menu';
 import {
   Dialog,
@@ -411,6 +413,22 @@ function settingsHref(project: ProjectSummary): string {
   return `/settings/${encodeURIComponent(project.id)}`;
 }
 
+// Keep Radix's linear keyboard navigation outside the three-column launcher.
+function moveInProjectGrid(event: React.KeyboardEvent<HTMLDivElement>) {
+  const { key, currentTarget: grid, target } = event;
+  if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key) || !(target instanceof HTMLElement)) return;
+  const items = Array.from(grid.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+  const index = items.indexOf(target);
+  if (index < 0) return;
+  const step = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : key === 'ArrowUp' ? -3 : 3;
+  const next = items[index + step];
+  if (next) {
+    event.preventDefault();
+    event.stopPropagation();
+    next.focus();
+  }
+}
+
 function displayName(project: ProjectSummary): string {
   return project.aliasName || project.name || project.slug || project.id;
 }
@@ -451,7 +469,15 @@ function compactList(values: string[] | undefined, empty = '无'): string {
 
 export function ProjectListPage(): JSX.Element {
   const canShowProjectActions = useCanShowProjectActions();
-  const events = useCdsEvents();
+  const canUseSystemEvents = useCanManageConsole();
+  const events = useCdsEvents(canUseSystemEvents);
+  const [params, setParams] = useSearchParams();
+  const focusId = params.get('project');
+  const clearFocus = () => {
+    const next = new URLSearchParams(params);
+    next.delete('project');
+    setParams(next);
+  };
   const navigate = useNavigate();
   const previousList = projectList.usePrevious();
   const [state, setState] = useState<LoadState>(() => previousList
@@ -717,7 +743,8 @@ export function ProjectListPage(): JSX.Element {
   const pendingImportCount = pendingImports.pendingCount || 0;
   const serviceLabels = useMemo(() => new Map(projects.map(project =>
     [project.id, uniqueProjectBrands(project).map(brand => brand.label)])), [projects]);
-  const visibleProjects = selectInventoryProjects(projects, inventorySelection, environmentTargets, serviceLabels, inventoryPreferences.pinnedProjectIds);
+  const focused = focusId ? projects.find(project => project.id === focusId) : undefined;
+  const visibleProjects = selectInventoryProjects(focusId ? projects.filter(p => p.id === focusId) : projects, inventorySelection, environmentTargets, serviceLabels, inventoryPreferences.pinnedProjectIds);
 
   function renderProjectCard(project: ProjectSummary): JSX.Element {
     return (
@@ -906,6 +933,10 @@ export function ProjectListPage(): JSX.Element {
           onCreate={() => { setCreateAutoPickRepo(false); setCreateOpen(true); }}
           onManageAgentKeys={() => navigate('/cds-settings#access-keys')}
         /> : null}
+        {focusId && state.status === 'ok' && <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="min-w-0 break-words">{focused ? `仅查看 ${focused.aliasName || focused.name}` : '此项目不存在或尚未授权'}</span>
+          <Button size="sm" variant="outline" onClick={clearFocus}>返回全部项目</Button>
+        </div>}
         {canManageProjects && repositoryImportOpen ? (
             <form
               className="cds-project-repository-import"
@@ -947,10 +978,10 @@ export function ProjectListPage(): JSX.Element {
           {state.status === 'ok' && projects.length > 0 ? (
             visibleProjects.length === 0 ? <div className="cds-project-inventory-empty" role="status">
               <h2>没有匹配的项目</h2><p>试试其他名称、服务或筛选条件。</p>
-              <Button variant="outline" size="sm" onClick={() => setInventorySelection({ ...INITIAL_PROJECT_SELECTION, view: inventorySelection.view })}>清除筛选</Button>
+              <Button variant="outline" size="sm" onClick={() => { if (focusId) clearFocus(); setInventorySelection({ ...INITIAL_PROJECT_SELECTION, view: inventorySelection.view }); }}>清除筛选</Button>
             </div> : <ProjectInventorySections
               projects={visibleProjects} view={inventorySelection.view} separatePaused={inventorySelection.status === 'all'}
-              filterKey={JSON.stringify([inventorySelection.status, inventorySelection.query.trim(), inventorySelection.environment])}
+              filterKey={JSON.stringify([inventorySelection.status, inventorySelection.query.trim(), inventorySelection.environment, focusId])}
               renderProject={renderProjectCard}
             />
           ) : null}
@@ -1562,7 +1593,7 @@ function EmptyProjects({ onCreate, canManageProjects }: { onCreate: () => void; 
         </div>
         <h2 className="mt-5 text-lg font-semibold">{canManageProjects ? '还没有项目' : '还没有获授权的项目'}</h2>
         <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-          {canManageProjects ? '点击页头“导入仓库”，粘贴 Git 仓库 URL 创建第一个项目，CDS 会自动 clone、识别栈并生成默认构建配置。' : '请联系系统所有者在「用户管理 → 项目授权」中分配访问权限，然后刷新本页。'}
+          {canManageProjects ? '点击页头“导入仓库”，粘贴 Git 仓库 URL 创建第一个项目，CDS 会自动 clone、识别栈并生成默认构建配置。' : '请联系管理员在「账号与登录 → 成员 → 项目授权」中分配访问权限，然后刷新本页。'}
         </p>
         {canManageProjects ? <div className="mt-5">
           <Button onClick={onCreate}>
@@ -1991,6 +2022,7 @@ export function ProjectCard({
   onTogglePause: () => void;
 }): JSX.Element {
   const title = displayName(project);
+  const menuLabel = canManageProjects ? '项目操作' : '项目导航';
   const paused = project.paused === true;
   const cloneAction = project.cloneStatus === 'error' ? '重新克隆' : project.cloneStatus === 'pending' ? '开始克隆' : null;
   const usage = project.resourceUsage;
@@ -2059,26 +2091,48 @@ export function ProjectCard({
           <div className="cds-project-clone-error">{project.cloneError}</div>
         ) : null}
       </a>
-      {canManageProjects ? (
-        <div className="cds-project-actions">
-          <DropdownMenu width={200} trigger={<Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`${title} 项目操作`} title="项目操作"><MoreHorizontal /></Button>}>
-            <DropdownItem asChild href={projectHref(project)}>{project.kind === 'shared-service' ? <><Settings />管理共享服务</> : <><GitBranch />查看分支</>}</DropdownItem>
-            {onTogglePin ? <DropdownItem onSelect={onTogglePin}><Pin />{pinned ? '取消置顶' : '置顶项目'}</DropdownItem> : null}
-            {onCopyName ? <DropdownItem onSelect={onCopyName}><Copy />复制项目名称</DropdownItem> : null}
+      <div className="cds-project-actions">
+        <DropdownMenu width={320} className="cds-project-menu rounded-xl p-2" trigger={
+          <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`${title} ${menuLabel}`} title={menuLabel}><MoreHorizontal /></Button>
+        }>
+          <div className="cds-project-menu-tools flex items-center gap-1">
+            <span className="min-w-0 flex-1 truncate pl-2 text-base font-semibold" title={title}>{title}</span>
+            <DropdownItem label="只看此项目" asChild href={`/project-list?project=${encodeURIComponent(project.id)}`}><Filter /></DropdownItem>
+            {onTogglePin && <DropdownItem label={pinned ? '取消置顶' : '置顶项目'} onSelect={onTogglePin}>
+              <Pin className={pinned ? 'fill-current text-primary-ink' : undefined} />
+            </DropdownItem>}
+            {onCopyName && <DropdownItem label="复制项目名称" onSelect={onCopyName}><Copy /></DropdownItem>}
+          </div>
+          <DropdownDivider />
+          {project.kind === 'shared-service' ? (
+            <DropdownItem asChild href={projectHref(project)}><Settings />管理共享服务</DropdownItem>
+          ) : (
+            <div className="cds-project-menu-grid grid grid-cols-3 gap-1" role="group" aria-label="项目功能" onKeyDownCapture={moveInProjectGrid}>
+              <DropdownItem asChild href={projectHref(project)}>
+                <span className="cds-project-menu-icon" style={{ color: 'hsl(var(--group-orange))' }}><GitBranch /></span>查看分支
+              </DropdownItem>
+              {projectDestinations.map(({ area, label, icon: Icon, tone }) =>
+                <DropdownItem key={area} asChild href={projectDestination(area, project.id)}>
+                  <span className="cds-project-menu-icon" style={{ color: `hsl(var(--group-${tone}))` }}><Icon /></span>{label}
+                </DropdownItem>)}
+            </div>
+          )}
+          {canManageProjects && <>
             <DropdownDivider />
-            <DropdownItem onSelect={onTogglePause}>{paused ? <Play /> : <Pause />}{paused ? '恢复项目' : '暂停项目'}</DropdownItem>
-            {cloneAction ? (
-              <DropdownItem onSelect={onClone}><FolderGit2 />{cloneAction}</DropdownItem>
-            ) : null}
-            <DropdownItem asChild href={settingsHref(project)}><Settings />项目设置</DropdownItem>
-            <DropdownItem asChild href={`/reports?project=${encodeURIComponent(project.id)}`}><ClipboardCheck />验收报告</DropdownItem>
-            <DropdownItem onSelect={onAgentKeys}><KeyRound />Agent Key</DropdownItem>
-            <DropdownItem onSelect={onAgentSessions}><Activity />Agent 请求观测台</DropdownItem>
+            {cloneAction ? <DropdownItem onSelect={onClone}><FolderGit2 />{cloneAction}</DropdownItem> : null}
+            <div className="cds-project-menu-actions grid grid-cols-[2fr_3fr]">
+              <DropdownItem onSelect={onAgentKeys}><KeyRound />Agent Key</DropdownItem>
+              <DropdownItem onSelect={onAgentSessions}><Activity />Agent 请求观测台</DropdownItem>
+            </div>
             <DropdownDivider />
-            <DropdownItem onSelect={onDelete} disabled={project.legacyFlag} destructive><Trash2 />{project.legacyFlag ? '请先迁移 legacy 项目' : '删除项目'}</DropdownItem>
-          </DropdownMenu>
-        </div>
-      ) : null}
+            <div className="cds-project-menu-actions grid grid-cols-3">
+              <DropdownItem asChild href={settingsHref(project)}><Settings />项目设置</DropdownItem>
+              <DropdownItem onSelect={onTogglePause}>{paused ? <Play /> : <Pause />}{paused ? '恢复项目' : '暂停项目'}</DropdownItem>
+              <DropdownItem onSelect={onDelete} disabled={project.legacyFlag} destructive><Trash2 />{project.legacyFlag ? '请先迁移 legacy 项目' : '删除项目'}</DropdownItem>
+            </div>
+          </>}
+        </DropdownMenu>
+      </div>
     </SurfaceCard>
   );
 }

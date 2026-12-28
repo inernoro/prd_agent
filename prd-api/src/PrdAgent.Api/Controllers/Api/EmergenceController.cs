@@ -110,7 +110,7 @@ public class EmergenceController : ControllerBase
         if (!string.IsNullOrWhiteSpace(q)) filter &= Builders<EmergenceTree>.Filter.In(x => x.Id, await FindTreesAsync(userId, q.Trim()));
         var total = await _db.EmergenceTrees.CountDocumentsAsync(filter);
         var trees = await _db.EmergenceTrees.Find(filter).SortByDescending(x => x.UpdatedAt).Skip((page - 1) * pageSize).Limit(pageSize)
-            .Project<EmergenceTree>(Builders<EmergenceTree>.Projection.Exclude(x => x.SeedContent)).ToListAsync(None);
+            .Project<EmergenceTree>(Builders<EmergenceTree>.Projection.Exclude(x => x.SeedContent).Exclude(x => x.OriginalFocus)).ToListAsync(None);
         var ids = trees.Select(x => x.Id).ToList();
         var nodes = (await _db.EmergenceNodes.Find(Builders<EmergenceNode>.Filter.In(x => x.TreeId, ids)).SortBy(x => x.CreatedAt).ToListAsync(None)).ToLookup(x => x.TreeId);
         // 封面写的是做出来的作品，只带过去、没开始做的不算
@@ -202,6 +202,7 @@ public class EmergenceController : ControllerBase
             tree = new
             {
                 tree.Id, tree.Title, tree.Description, tree.IsPublic, tree.Focus, tree.FedCount, tree.CreatedAt, tree.UpdatedAt,
+                launchRequestId = own ? tree.LaunchRequestId : null,
                 useSystem = tree.InjectSystemCapabilities,
                 legacy = tree.SeedSourceType != EmergenceSeedSourceType.Workbench,
             },
@@ -240,7 +241,8 @@ public class EmergenceController : ControllerBase
         if (request.Drive != null && drive == null) return Bad("原点只能是目标、想法或点子");
         var update = Builders<EmergenceTree>.Update.Set(x => x.UpdatedAt, DateTime.UtcNow);
         if (request.UseSystem.HasValue) update = update.Set(x => x.InjectSystemCapabilities, request.UseSystem.Value);
-        if (request.Focus != null) update = update.Set(x => x.Focus, EmergencePrompts.Clip(request.Focus.Trim(), 200));
+        if (request.Focus != null) update = EmergenceRunStore.WithFocus(update, request.Focus);
+        UpdateDefinition<EmergenceNode>? changeOrigin = null;
         if (request.Goal?.Trim() is { Length: > 0 } goal)
         {
             goal = EmergencePrompts.Clip(goal.ReplaceLineEndings(" "), 60);
@@ -257,16 +259,17 @@ public class EmergenceController : ControllerBase
                     taken = EmergenceSources.ToRef(source, at);
                 }
                 EmergenceTreeRules.Retarget(origin, goal, taken);
-                await _db.EmergenceNodes.UpdateOneAsync(x => x.Id == origin.Id,
-                    Builders<EmergenceNode>.Update.Set(x => x.Title, origin.Title).Set(x => x.GoalRef, origin.GoalRef), cancellationToken: None);
+                changeOrigin = Builders<EmergenceNode>.Update.Set(x => x.Title, origin.Title).Set(x => x.GoalRef, origin.GoalRef);
             }
         }
-        if (drive != null)
-        {
-            await _db.EmergenceNodes.UpdateOneAsync(x => x.TreeId == treeId && x.NodeType == EmergenceNodeType.Seed,
-                Builders<EmergenceNode>.Update.Set(x => x.Drive, drive), cancellationToken: None);
-        }
-        await _db.EmergenceTrees.UpdateOneAsync(x => x.Id == treeId, update, cancellationToken: None);
+        // 先确认能保存原文，再改原点，避免忙碌时只改了半个请求。
+        var filter = request.Focus == null ? Builders<EmergenceTree>.Filter.Eq(x => x.Id, treeId)
+            : await EmergenceRunStore.AvailableTreeAsync(_db, tree);
+        if (filter == null || (await _db.EmergenceTrees.UpdateOneAsync(filter, update, cancellationToken: None)).MatchedCount == 0)
+            return request.Focus == null ? TreeMissing() : Conflict(ApiResponse<object>.Fail("EMERGENCE_BUSY", "目标还没改。等这次写完后再试。"));
+        if (drive != null) changeOrigin = changeOrigin?.Set(x => x.Drive, drive) ?? Builders<EmergenceNode>.Update.Set(x => x.Drive, drive);
+        if (changeOrigin != null)
+            await _db.EmergenceNodes.UpdateOneAsync(x => x.TreeId == treeId && x.NodeType == EmergenceNodeType.Seed, changeOrigin, cancellationToken: None);
         return Ok(ApiResponse<object>.Ok(new { updated = true }));
     }
 
@@ -576,8 +579,6 @@ public class EmergenceController : ControllerBase
             picked = (await _db.EmergenceMessages.Find(x => x.TreeId == treeId && x.Role == EmergenceMessageRole.Assistant).SortBy(x => x.CreatedAt).ToListAsync(None))
                 .SelectMany(x => x.Refs).DistinctBy(x => x.Key).Where(x => keep.Contains(x.Key)).ToList();
             if (EmergenceTreeRules.HasDirections(nodes)) (tree, picked) = await ForkAsync(tree, picked);
-            if (request.Focus != null)
-                await _db.EmergenceTrees.UpdateOneAsync(x => x.Id == tree.Id, Builders<EmergenceTree>.Update.Set(x => x.Focus, EmergencePrompts.Clip(request.Focus.Trim(), 200)), cancellationToken: None);
         }
 
         var run = new EmergenceRun
@@ -590,7 +591,7 @@ public class EmergenceController : ControllerBase
             EstimateSeconds = await EmergenceRunStore.EstimateSecondsAsync(_db, kind, None),
             TaskPermitId = TaskExecutionContext.Current?.PermitId, DeploymentSlug = DeploymentScope.Current,
         };
-        if (!await EmergenceRunStore.TryStartAsync(_db, tree.Id, run))
+        if (!await EmergenceRunStore.TryStartAsync(_db, tree.Id, run, request.Focus, request.ClientRequestId))
             return Conflict(ApiResponse<object>.Fail("EMERGENCE_BUSY", "上一次还在写，等它写完，或者先点「停下」"));
         if (kind == EmergenceRunKind.Discuss)
         {

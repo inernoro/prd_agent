@@ -60,6 +60,68 @@ async function mountWidget(page: Page, requests: string[] = [],
 }
 
 describe('预览浮窗的登录接入引导', () => {
+  it('分支拒绝、失联、缺少版本和恢复只挂载一个 V13，拒绝时不开放登录和部署', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 700 } });
+    const errors: string[] = [], writes: string[] = [];
+    const sha = 'a'.repeat(40);
+    const branch = { id: 'example-main', projectId: 'example', branch: 'main', status: 'running' };
+    let status = 403;
+    try {
+      page.on('pageerror', error => errors.push(error.message));
+      await page.route('**/*', route => {
+        const req = route.request();
+        const path = new URL(req.url()).pathname;
+        if (req.method() !== 'GET') writes.push(path);
+        if (path === '/login') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main></main>' });
+        if (path === '/_cds/api/branches') {
+          if (status >= 400) return route.fulfill({ status });
+          const version = status === 200 ? { runningCommitSha: sha, githubCommitSha: sha, targetCommitSha: sha } : {};
+          return route.fulfill({ json: { branches: [{ ...branch, ...version }] } });
+        }
+        if (path === '/_cds/api/build-profiles') return route.fulfill({ json: { profiles: [] } });
+        return route.fulfill({ json: { enabled: false } });
+      });
+      await page.goto('https://gateway.example.test/login');
+      await page.addScriptTag({ content: `
+        window.EventSource=class extends EventTarget { close(){} };
+        HTMLCanvasElement.prototype.getContext=()=>null;
+      ` });
+      const script = buildWidgetScript(branch.id, 'main', sha)
+        .replace(/^\s*<script data-cds-widget>/, '').replace(/<\/script>\s*$/, '');
+      await page.addScriptTag({ content: script });
+      const widget = page.locator('#cds-v13-widget');
+      const fold = widget.locator('.cds-fold');
+      const loaded = await widget.elementHandle();
+      await page.locator('[data-cds-connection="forbidden"] .cds-fold').waitFor();
+      expect(await fold.getAttribute('aria-label')).toContain('无权读取状态');
+      expect(await fold.evaluate(el => getComputedStyle(el).backgroundImage.startsWith('url('))).toBe(true);
+      await fold.click();
+      expect(await widget.locator('.cds-head').textContent()).toBe('无权读取状态');
+      expect(await widget.locator('.cds-login').isVisible()).toBe(false);
+      expect(await widget.locator('[data-act="redeploy"]').isDisabled()).toBe(true);
+      expect(await widget.locator('.cds-foot').isVisible()).toBe(false);
+      status = 503;
+      const retry = widget.getByRole('button', { name: '重新读取状态' });
+      await retry.click();
+      await page.locator('[data-cds-connection="unavailable"] .cds-fold').waitFor();
+      status = 202;
+      await retry.click();
+      await page.locator('[data-cds-connection="connected"] .cds-fold').waitFor();
+      expect(await widget.locator('.cds-head').textContent()).toBe('运行中');
+      expect(await widget.locator('.cds-rail').isVisible()).toBe(false);
+      status = 200;
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.locator('[data-cds-stage="deployed"] .cds-fold').waitFor();
+      expect(await widget.locator('.cds-head').textContent()).toBe('部署完成');
+      await page.addScriptTag({ content: script });
+      expect(await widget.count()).toBe(1);
+      expect(await loaded?.evaluate(node => node.isConnected)).toBe(true);
+      expect(await page.locator('.cds-badge-main,.cds-login-button,.cds-ring-button').count()).toBe(0);
+      expect(writes).toEqual([]);
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  }, 15000);
+
   it('登录页预读暂时失败后，当前接入引导仍按原策略读取，不等下一轮刷新', async () => {
     const page = await browser.newPage();
     try {
@@ -135,7 +197,7 @@ describe('预览浮窗的登录接入引导', () => {
       finishBinding();
       await login.waitFor({ timeout: 3000 });
       expect(await login.isEnabled()).toBe(true);
-      expect(await badge.isVisible()).toBe(!slowBranch);
+      expect(await badge.isVisible()).toBe(true);
       expect(history).toEqual(['public', 'session', 'binding']);
       showBranch();
       await badge.waitFor({ timeout: 3000 });
@@ -268,7 +330,73 @@ describe('预览浮窗的登录接入引导', () => {
     } finally { await page.close(); }
   }, 20000);
 
-  it('真实 V13 浮窗识别网关登录后的用户菜单，提示返回主入口，关闭后可从面板找回', async () => {
+  it('网关直登只用 V13 黑洞右侧操作，提交一次原页路径，登录后不再引导绕道主入口', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    const posts: string[] = [];
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      const widget = await mountWidget(page);
+      const portal = 'https://primary.example.test/api/v1/auth/cds/gateway';
+      await page.route(portal + '/status', route => route.fulfill({
+        contentType: 'text/html',
+        body: `<script>parent.postMessage({type:'map.gateway.cds',status:'linked'},'https://gateway.example.test')</script>`,
+      }));
+      await page.route(portal + '/start', route => {
+        posts.push(route.request().method() + ' ' + route.request().postData());
+        return route.fulfill({ status: 204 });
+      });
+      await page.evaluate(action => {
+        history.replaceState(null, '', '/login');
+        document.querySelector('main')!.outerHTML = `<main><button>开始身份确认</button></main>
+          <form hidden data-cds-portal-login="map.gateway.cds" method="post" target="_self" action="${action}">
+            <input type="hidden" name="returnTo" value="/usage?range=day" />
+          </form>`;
+      }, portal + '/start');
+      const login = widget.locator('.cds-bar .cds-login');
+      await login.waitFor({ timeout: 4000 });
+      expect(await page.getByRole('button', { name: '一键登录', exact: true }).count()).toBe(1);
+      const badge = await widget.locator('.cds-entry').boundingBox();
+      expect((await login.boundingBox())!.x).toBeGreaterThanOrEqual(badge!.x + badge!.width - 1);
+      expect(posts).toEqual([]);
+      await login.click();
+      await expect.poll(() => posts.length).toBe(1);
+      expect(await login.getAttribute('aria-busy')).toBe('true');
+      expect(posts).toEqual(['POST returnTo=%2Fusage%3Frange%3Dday']);
+      await page.evaluate(() => {
+        history.replaceState(null, '', '/usage?range=day');
+        document.querySelector('form[data-cds-portal-login]')!.remove();
+        document.querySelector('main')!.outerHTML = '<main class="lg-console-shell" data-cds-portal-login="map.gateway.cds"><button aria-label="打开用户菜单">账号</button></main>';
+      });
+      await login.waitFor({ state: 'hidden', timeout: 2000 });
+      expect(await widget.locator('.cds-setup').getAttribute('hidden')).not.toBeNull();
+      expect(await widget.locator('.cds-setup-tip').isVisible()).toBe(false);
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  }, 15000);
+
+  it('首次收到主入口配置时，已接入的网关在下一帧前也不显示旧引导', async () => {
+    const page = await browser.newPage();
+    try {
+      await show(page, { enabled: true });
+      // Read both states in one browser task so a later animation frame cannot mask a flash.
+      const hidden = await page.evaluate(`(() => {
+        const main = document.querySelector('main');
+        main.className = 'lg-console-shell';
+        main.dataset.cdsPortalLogin = 'map.gateway.cds';
+        const status = { enabled: false, setup: { mode: 'portal', url: 'https://primary.example.test' } };
+        const section = document.querySelector('.cds-setup');
+        guide.acceptStatus(status);
+        const integrated = section.hidden;
+        delete main.dataset.cdsPortalLogin;
+        guide.acceptStatus(status);
+        return [integrated, section.hidden];
+      })()`);
+      expect(hidden).toEqual([true, false]);
+    } finally { await page.close(); }
+  });
+
+  it('旧版网关仍可从 V13 面板找回主入口提示', async () => {
     const page = await browser.newPage();
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));

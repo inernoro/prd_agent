@@ -266,12 +266,25 @@ export function occupiedHostOwners(
   return owners;
 }
 
+function primaryPreviewSlug(entry: Pick<BranchEntry, 'branch' | 'projectId'>, project: PreviewProjectIdentity | undefined) {
+  return buildPreviewUrlForProject('', entry.branch, project, entry.projectId).previewSlug;
+}
+
 /** 发布器与项目改名校验共用新旧入口的枚举口径。 */
 export function projectBranchPreviewSlugs(entry: Pick<BranchEntry, 'branch' | 'projectId'>, project: PreviewProjectIdentity | undefined): string[] {
   return [...new Set([
-    buildPreviewUrlForProject('', entry.branch, project, entry.projectId).previewSlug,
+    primaryPreviewSlug(entry, project),
     ...projectHistoricalSlugs(project).map(slug => buildPreviewUrlForProject('', entry.branch, { ...project, slug }, entry.projectId).previewSlug),
   ].filter(Boolean))];
+}
+
+/** Named service collisions affect serviceUrls only. A primary-origin check
+ * still verifies the actual published owner, without enumerating sibling apps. */
+export function resolvePrimaryPreviewUrl(
+  entry: Pick<BranchEntry, 'branch' | 'projectId'>, project: PreviewProjectIdentity | undefined, previewHost?: string,
+): string | undefined {
+  const previewSlug = primaryPreviewSlug(entry, project);
+  return buildPublishedEntrypoints({ previewSlug, previewHost, subdomains: [] }).previewUrl;
 }
 
 /** 成员直达子域的现有DNS编码；发布器保留同名再导出。 */
@@ -425,7 +438,7 @@ export function resolveBranchPublishedEntrypoints(
   deps: BranchEntrypointDeps,
 ): PublishedEntrypoints {
   const project = deps.getProject(entry.projectId);
-  const previewSlug = buildPreviewUrlForProject('', entry.branch, project, entry.projectId).previewSlug;
+  const previewSlug = primaryPreviewSlug(entry, project);
   const subdomains: string[] = [];
   let consoleSubdomain: string | undefined;
   for (const bp of deps.getEffectiveProfilesForBranch(entry)) {

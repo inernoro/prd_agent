@@ -67,7 +67,10 @@ public sealed class QuickCreationMedia
 
 public sealed record QuickCreationCaption(double FromSec, double ToSec, string Text);
 
-public sealed record QuickCreationNarrationChoice(string ProfileId, long ProfileRevision, string VoiceId, string VoiceName, double Speed);
+public sealed record QuickCreationNarrationChoice(string ProfileId, long ProfileRevision, string VoiceId, string VoiceName, double Speed)
+{
+    public string? StyleId { get; init; }
+}
 
 public sealed record QuickCreationFilmCheckpoint(string AssetKey, string ContentSha256, DateTime CapturedAt,
     int CompletedScenes, int NarrationClips, int? IncompleteScene);

@@ -15,6 +15,10 @@ public static class EmergenceRunStore
 
     public static bool IsActive(EmergenceRun run) => run.Status is RunStatuses.Queued or RunStatuses.Running;
 
+    internal static bool HoldsSlot(EmergenceTree tree, EmergenceRun? run, DateTime now) =>
+        run != null ? IsActive(run)
+            : tree.ActiveRunId != null && tree.ActiveRunReservedAt is { } since && now - since <= QueuedSilence;
+
     public static bool IsAbandoned(EmergenceRun run, DateTime now) => run.Status switch
     {
         RunStatuses.Running => now - run.HeartbeatAt > RunningSilence,
@@ -31,16 +35,43 @@ public static class EmergenceRunStore
         return await db.EmergenceRuns.Find(x => x.Id == runId).FirstOrDefaultAsync(ct);
     }
 
+    internal static UpdateDefinition<EmergenceTree> WithFocus(UpdateDefinition<EmergenceTree> update, string focus) =>
+        update.Set(x => x.OriginalFocus, focus).Set(x => x.Focus, EmergencePrompts.Clip(focus.Trim(), 200));
+
+    // 占位和写原文必须是同一次更新。争用失败的请求不能改掉正在生成的目标。
+    internal static UpdateDefinition<EmergenceTree> StartUpdate(EmergenceRun run, string? focus, string? clientRequestId)
+    {
+        var now = DateTime.UtcNow;
+        var update = Builders<EmergenceTree>.Update.Set(x => x.ActiveRunId, run.Id)
+            .Set(x => x.ActiveRunReservedAt, now).Set(x => x.UpdatedAt, now);
+        if (run.Kind != EmergenceRunKind.Launch) return update;
+        update = update.Set(x => x.LaunchRequestId, Guid.TryParseExact(clientRequestId, "D", out _) ? clientRequestId : null);
+        return focus == null ? update : WithFocus(update, focus);
+    }
+
+    /// <summary>修改原稿和开始生成共用同一条件。读取后若有别的任务抢先占位，写入也会失败。</summary>
+    internal static async Task<FilterDefinition<EmergenceTree>?> AvailableTreeAsync(MongoDbContext db, EmergenceTree tree)
+    {
+        if (tree.ActiveRunId is { } holder)
+        {
+            var active = await ReadAsync(db, holder, CancellationToken.None);
+            // 占位到插入任务之间也算忙。进程中断留下的空占位按排队超时回收。
+            if (HoldsSlot(tree, active, DateTime.UtcNow)) return null;
+        }
+        // 上一步可能刚替没人跑的任务收了尾，占位已经放开；也可能任务记录不在了，占位还留着
+        var held = tree.ActiveRunId;
+        return Builders<EmergenceTree>.Filter.Where(x => x.Id == tree.Id && (x.ActiveRunId == null || x.ActiveRunId == held));
+    }
+
     /// <summary>占住这棵树再入队。已经有一次在跑时返回 false</summary>
-    public static async Task<bool> TryStartAsync(MongoDbContext db, string treeId, EmergenceRun run)
+    public static async Task<bool> TryStartAsync(MongoDbContext db, string treeId, EmergenceRun run, string? focus, string? clientRequestId)
     {
         var tree = await db.EmergenceTrees.Find(x => x.Id == treeId).FirstOrDefaultAsync(CancellationToken.None);
         if (tree == null) return false;
-        if (tree.ActiveRunId is { } holder && await ReadAsync(db, holder, CancellationToken.None) is { } active && IsActive(active)) return false;
-        // 上一步可能刚替没人跑的任务收了尾，占位已经放开；也可能任务记录不在了，占位还留着
-        var held = tree.ActiveRunId;
-        var taken = await db.EmergenceTrees.UpdateOneAsync(x => x.Id == treeId && (x.ActiveRunId == null || x.ActiveRunId == held),
-            Builders<EmergenceTree>.Update.Set(x => x.ActiveRunId, run.Id).Set(x => x.UpdatedAt, DateTime.UtcNow), cancellationToken: CancellationToken.None);
+        var filter = await AvailableTreeAsync(db, tree);
+        if (filter == null) return false;
+        var taken = await db.EmergenceTrees.UpdateOneAsync(filter,
+            StartUpdate(run, focus, clientRequestId), cancellationToken: CancellationToken.None);
         if (taken.ModifiedCount == 0) return false;
         try { await db.EmergenceRuns.InsertOneAsync(run, cancellationToken: CancellationToken.None); }
         catch { await ReleaseAsync(db, run); throw; }
@@ -69,7 +100,8 @@ public static class EmergenceRunStore
 
     private static Task ReleaseAsync(MongoDbContext db, EmergenceRun run) =>
         db.EmergenceTrees.UpdateOneAsync(x => x.Id == run.TreeId && x.ActiveRunId == run.Id,
-            Builders<EmergenceTree>.Update.Set(x => x.ActiveRunId, null).Set(x => x.UpdatedAt, DateTime.UtcNow), cancellationToken: CancellationToken.None);
+            Builders<EmergenceTree>.Update.Set(x => x.ActiveRunId, null).Set(x => x.ActiveRunReservedAt, null)
+                .Set(x => x.UpdatedAt, DateTime.UtcNow), cancellationToken: CancellationToken.None);
 
     /// <summary>同一种生成最近的用时中位数。少于 3 次不给，不拿一两次冒充规律</summary>
     public static async Task<int?> EstimateSecondsAsync(MongoDbContext db, string kind, CancellationToken ct)

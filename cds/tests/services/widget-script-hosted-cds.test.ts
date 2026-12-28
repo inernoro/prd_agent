@@ -20,14 +20,10 @@ describe('buildWidgetScript 托管态', () => {
   it('托管态：显示「CDS 托管 CDS」，布局可查询服务日志，面板不给部署按钮', () => {
     const script = buildWidgetScript('b', 'claude/x', 'abc123', '发布', true);
     expect(script).toContain('var HOSTED_CDS=true;');
-    expect(script).toContain("if(HOSTED_CDS)badgeClass+=' is-hosted-cds';");
-    expect(script).toContain('<span class="cds-hosted-label">CDS 托管 CDS</span>');
-    expect(script).toContain('部署 / docker 已禁用');
-    // 三处部署入口（模式选择 / 逐服务更新 / 全量更新）都被 HOSTED_CDS 闸住
-    expect(script).toContain('for(var mi=0;mi<profiles.length&&!HOSTED_CDS;mi++)');
-    expect(script).toContain('for(var i=0;i<profiles.length&&!HOSTED_CDS;i++)');
-    expect(script).toContain('if(profiles.length>1&&!HOSTED_CDS)');
-    expect(script).toContain('<summary>服务日志</summary>');
+    expect(script).toContain("v13Root.querySelector('[data-act]').closest('details').hidden=true");
+    expect(script).toContain('CDS 托管 CDS · 部署 / docker 已禁用');
+    expect(script).toContain('if(HOSTED_CDS||deploying||v13RollbackPending');
+    expect(script).toContain('<span>服务日志</span>');
   });
 });
 
@@ -48,7 +44,7 @@ describe('profileHostsPreviewInstance', () => {
 describe('接线守卫：父实例注入时真的判了，子实例真的让位了', () => {
   it('proxy.ts 把 hostedCds 传进了预览角标', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../../src/services/proxy.ts'), 'utf8');
-    expect(src).toMatch(/buildPreviewWidgetTag\([\s\S]*?hostedCds,\s*\)/);
+    expect(src).toMatch(/buildPreviewWidgetTag\([\s\S]*?hostedCds,\s*login && login\.host === clientReq\.headers\.host\?\.toLowerCase\(\) \? login\.issuer : undefined,\s*\)/);
     expect(src).toContain('profileHostsPreviewInstance(');
   });
   it('AppShell 只在没有父徽章（#cds-widget）时才画自己的 pill', () => {
@@ -66,7 +62,7 @@ describe('预览角标运行版本刷新', () => {
   it('打开页面后跟随最新运行版本，并在证据缺失时清除旧值', async () => {
     const script = buildWidgetScript('b', 'main', 'a'.repeat(40));
     const start = script.indexOf('function fetchBranchInfo(){');
-    const end = script.indexOf('function fetchContainerLog(', start);
+    const end = script.indexOf('function doDeploy(', start);
     expect(start).toBeGreaterThan(0);
     expect(end).toBeGreaterThan(start);
     let latest: string | null = 'b'.repeat(40);

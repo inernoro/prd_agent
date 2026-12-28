@@ -1,7 +1,7 @@
 import { createStore } from 'zustand';
 import { registerLogoutReset, useAuthStore } from '@/stores/authStore';
 import type { EmergenceNoteKind, StartEmergenceRunInput } from '@/services/contracts/emergence';
-import { NOTE_LABEL, ORIGIN, type Session } from './model';
+import { clip, NOTE_LABEL, ORIGIN, type Session } from './model';
 
 export type Draft = { text: string; kind?: EmergenceNoteKind };
 export type Bookmark = { tree: string; id: string; offset: number; top: number };
@@ -21,13 +21,18 @@ export function draftKey(tree: string, node = '') {
   return base && base + node;
 }
 
-function readStored(key?: string): { draft: Draft; action?: string; before?: string[] } | undefined {
+type StoredDraft = { draft: Draft; action?: string; before?: string[]; requestId?: string; scope?: string };
+
+function readStored(key?: string): StoredDraft | undefined {
   if (!key) return;
   try {
     const value = JSON.parse(sessionStorage.getItem(key) ?? 'null');
     if (typeof value?.text !== 'string') return;
     const kind = typeof value.kind === 'string' && Object.hasOwn(NOTE_LABEL, value.kind) ? value.kind : undefined;
-    if (value.text || kind) return { draft: { text: value.text, kind }, action: value.action, before: value.before };
+    if (value.text || kind) return {
+      draft: { text: value.text, kind }, action: value.action, before: value.before,
+      requestId: value.requestId, scope: value.scope,
+    };
   } catch { /* 存储不可用或旧数据损坏时，仍允许正常输入 */ }
 }
 
@@ -47,14 +52,14 @@ export function writeDraft(key: string | undefined, draft: Draft) {
 }
 
 // 只认这次发送以后出现的任务。同一方向可以多次问「怎么写？」，旧答案不能证明新稿已发送。
-function matchingRuns(s: Session, action: string, node: string, draft: Draft) {
+function matchingRuns(s: Session, action: string, node: string, draft: Draft, requestId?: string) {
   const text = draft.text.trim(), run = s.run;
   const ids = new Set<string>();
   if (action === 'discuss' && !node) {
     for (const m of s.messages) if (m.role === 'user' && m.text === text && m.runId) ids.add(m.runId);
   } else if (action === 'launch' && !node) {
-    // CreateRun 保存的目标按 UTF-16 截到 200 后加省略号。只在核对时截断，草稿本身保留全文。
-    if (s.focus !== (text.length > 200 ? text.slice(0, 200) + '…' : text)) return ids;
+    // 同一摘要后面可能是两份不同的原稿。只有旧画布没有提交编号，才沿用原来的核对方式。
+    if (s.launchRequestId ? s.launchRequestId !== requestId : s.focus !== clip(text, 200, 'stored')) return ids;
     for (const d of s.directions) if (d.parentId === ORIGIN && d.runId) ids.add(d.runId);
   } else if ((action === 'root' && node === ORIGIN) || (action === 'explore' && node && node !== ORIGIN)) {
     for (const d of s.directions) {
@@ -72,14 +77,23 @@ export function markSubmission(s: Session, input: StartEmergenceRunInput) {
   const action = input.kind;
   if (action !== 'discuss' && action !== 'launch' && action !== 'root' && action !== 'explore') return;
   const node = action === 'root' ? ORIGIN : input.nodeId ?? '';
-  const key = draftKey(s.id, node), draft = readDraft(key);
-  if (!key || !draft?.text.trim() || draft.text.trim() !== (input.prompt ?? input.focus) || draft.kind !== input.promptKind) return;
-  if (action === 'launch' && s.directions.length) return; // 再涌现会另开画布，不能拿原画布的内容作证。
-  const marked = JSON.stringify({ ...draft, action, before: [...matchingRuns(s, action, node, draft)] });
+  const key = draftKey(s.id, node), stored = readStored(key);
+  if (!key || !stored) return;
+  const { draft } = stored;
+  const submitted = action === 'launch' ? draft.text : draft.text.trim();
+  if (!submitted.trim() || submitted !== (input.prompt ?? input.focus) || draft.kind !== input.promptKind) return;
+  // 回执不明时，同稿同操作的主动重试交给服务端按原编号去重。换材料或改选引文即另算一次。
+  const scope = JSON.stringify([s.system, s.materials.filter(m => m.kind !== 'system').map(m => m.id).sort(), input.picked]);
+  const requestId = stored.action === action && stored.scope === scope && typeof stored.requestId === 'string'
+    && /^[a-f0-9-]{36}$/i.test(stored.requestId) ? stored.requestId : crypto.randomUUID();
+  // 再涌现会另开画布，不能拿原画布的内容作证。
+  const before = action === 'launch' && s.directions.length ? undefined : [...matchingRuns(s, action, node, draft, requestId)];
+  const marked = JSON.stringify({ ...draft, action, before, requestId, scope });
   try { sessionStorage.setItem(key, marked); } catch { return; }
-  return () => {
+  const unmark = () => {
     try { if (sessionStorage.getItem(key) === marked) writeDraft(key, draft); } catch { /* 保留原稿 */ }
   };
+  return { requestId, unmark };
 }
 
 /** 第一次取回画布可能早于受理。保留待核对的原稿，直到有新证据，或用户改写了它。 */
@@ -93,7 +107,7 @@ export function reconcileSubmissions(s: Session) {
       if (!entry?.action || !Array.isArray(entry.before) || !entry.before.every(id => typeof id === 'string')) continue;
       const { draft, action, before } = entry;
       const node = key.slice(base.length);
-      const accepted = [...matchingRuns(s, action, node, draft)].some(id => !before.includes(id));
+      const accepted = [...matchingRuns(s, action, node, draft, entry.requestId)].some(id => !before.includes(id));
       if (!accepted) { result.pending = true; continue; }
       writeDraft(key, { text: '' });
       if (node) panelDrafts.setState(fields => new Map(fields).set(key, { text: '' }), true);

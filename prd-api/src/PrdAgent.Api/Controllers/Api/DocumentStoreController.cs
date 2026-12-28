@@ -1577,7 +1577,7 @@ public partial class DocumentStoreController : ControllerBase
     /// SHA256 内容去重。解决"上传 HTML 报告时内嵌图片存不住、又没有单独传图入口"的问题。
     /// </summary>
     [HttpPost("stores/{storeId}/images")]
-    [RequestSizeLimit(MaxUploadBytes)]
+    [RequestSizeLimit(MaxUploadBytes + 64 * 1024)]
     public async Task<IActionResult> UploadImage(string storeId, [FromForm] IFormFile file, CancellationToken ct = default)
     {
         var (userId, _, _) = await GetActorWithAvatarAsync();
@@ -1624,7 +1624,7 @@ public partial class DocumentStoreController : ControllerBase
     /// 创建 DocumentEntry 关联 AttachmentId + DocumentId。
     /// </summary>
     [HttpPost("stores/{storeId}/upload")]
-    [RequestSizeLimit(MaxUploadBytes)]
+    [RequestSizeLimit(MaxUploadBytes + 64 * 1024)]
     public async Task<IActionResult> UploadFile(string storeId, [FromForm] IFormFile file, [FromForm] string? parentId = null, CancellationToken ct = default)
     {
         var (userId, userName, avatarFileName) = await GetActorWithAvatarAsync();
@@ -3798,7 +3798,7 @@ public partial class DocumentStoreController : ControllerBase
     /// 主文档 / 置顶状态，仅更新正文、附件与标题，避免"删除再上传"丢失这些关联。
     /// </summary>
     [HttpPost("entries/{entryId}/replace")]
-    [RequestSizeLimit(MaxUploadBytes)]
+    [RequestSizeLimit(MaxUploadBytes + 64 * 1024)]
     public async Task<IActionResult> ReplaceEntryFile(string entryId, [FromForm] IFormFile file, CancellationToken ct = default)
     {
         var (userId, userName) = await GetActorInfoAsync();

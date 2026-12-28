@@ -488,6 +488,10 @@ describe('POST /api/bug-reports', () => {
     expect(res.status).toBe(201);
     expect(res.body.delivery).toBe('forwarded');
     expect(res.body.reference).toBe('BUG-9');
+    const list = await request(app, 'GET', '/api/bug-reports');
+    expect(list.body.mapOrigin).toBe('https://map');
+    expect(list.body.items[0]).toMatchObject({ mapOrigin: 'https://map', reference: 'BUG-9' });
+    expect(list.text).not.toContain('secret');
   });
 
   it('转发失败时退化为本地留存并带上失败原因', async () => {
@@ -599,6 +603,19 @@ describe('Codex PR #1273 复审修复', () => {
     const res = await request(buildScopedApp(undefined), 'GET', '/api/bug-reports');
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body.items)).toBe(true);
+  });
+
+  it('截图跟随台账的可见范围，按记录和下标读取，文件回收后返回 404', async () => {
+    const app = buildScopedApp();
+    const posted = await request(app, 'POST', '/api/bug-reports', validBody({
+      attachments: [{ name: 'shot.png', mimeType: 'image/png', size: 3, dataBase64: Buffer.from('png').toString('base64') }],
+    }));
+    const url = `/api/bug-reports/${posted.body.id}/attachments/`;
+    expect(await request(app, 'GET', url + '0')).toMatchObject({ status: 200, text: 'png', contentType: 'image/png' });
+    expect((await request(app, 'GET', url + '1')).status).toBe(404);
+    expect((await request(buildScopedApp({ projectId: 'proj-a', keyId: 'k1' }), 'GET', url + '0')).status).toBe(403);
+    fs.unlinkSync(path.join(dataDir, 'bug-reports', 'attachments', posted.body.id + '-1.png'));
+    expect((await request(app, 'GET', url + '0')).status).toBe(404);
   });
 
   it('P2：转发时必须在 submit 之前把截图上传到缺陷系统', async () => {

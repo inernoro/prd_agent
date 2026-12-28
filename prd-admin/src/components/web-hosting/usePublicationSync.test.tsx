@@ -51,3 +51,37 @@ it('慢请求不重叠，切到历史时丢弃迟到的响应', async () => {
   expect(refresh).not.toHaveBeenCalled();
   expect(check).toHaveBeenCalledOnce();
 });
+
+it('聚焦、恢复可见和轮询不重复查询，限流时退避，成功后恢复五秒同步', async () => {
+  check.mockResolvedValueOnce({ success: false, error: { code: 'RATE_LIMITED' } })
+    .mockResolvedValueOnce({ success: false, error: { code: 'RATE_LIMITED' } })
+    .mockResolvedValue({ success: true, data: { contentVersionKey: '639123310005123000' } });
+  act(() => root.render(<Reader />));
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  await vi.advanceTimersByTimeAsync(9999);
+  expect(check).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(check).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(5001);
+  expect(check).toHaveBeenCalledTimes(4);
+});
+
+it('聚焦补查不能吞掉在途的新发布通知，多个同站通知只补查一次', async () => {
+  const channel: { onmessage?: (message: { data: string }) => void; close: () => void } = { close: vi.fn() };
+  vi.stubGlobal('BroadcastChannel', vi.fn().mockReturnValue(channel));
+  let done!: () => void;
+  check.mockReturnValueOnce(new Promise(resolve => {
+    done = () => resolve({ success: true, data: { contentVersionKey: '639123310005123000' } });
+  })).mockResolvedValue({ success: true, data: { contentVersionKey: '639123310005123001' } });
+  act(() => root.render(<Reader />));
+  window.dispatchEvent(new Event('focus'));
+  channel.onmessage!({ data: 'example' });
+  channel.onmessage!({ data: 'example' });
+  expect(check).toHaveBeenCalledOnce();
+  await act(async () => done());
+  expect(check).toHaveBeenCalledTimes(2);
+  expect(refresh).toHaveBeenCalledOnce();
+});

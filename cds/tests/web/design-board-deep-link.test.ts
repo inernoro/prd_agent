@@ -110,7 +110,7 @@ function renderAtUrl(
   }
 }
 
-describe('自由画板深链与 Present 演示页刷新防闪回列表回归测试', () => {
+describe('设计草稿深链（?board= 与 ?draft=）与 Present 演示页刷新防闪回列表回归测试', () => {
   it('普通设计库才请求卡片投影，详情、框架和画板保留独立数据', () => {
     const library = '/api/projects/prd-agent/design?view=summary&projection=library&acceptance=detail';
     const requested = (query: string) => renderAtUrl('/design?project=prd-agent' + query, () => ({ loading: true })).requestedEndpoints;
@@ -213,9 +213,20 @@ describe('自由画板深链与 Present 演示页刷新防闪回列表回归测�
       }
       return { loading: true };
     });
-    expect(loadingAfterSummary.html).toContain('正在读取自由画板');
+    expect(loadingAfterSummary.html).toContain('正在读取草稿');
     expect(loadingAfterSummary.html).not.toContain('等你处理');
     expect(loadingAfterSummary.html).not.toContain('open-new-board-btn');
+
+    const draftAliasLoading = renderAtUrl('/design?project=prd-agent&draft=BRD-03BDE2', endpoint => {
+      if (endpoint === '/api/projects?view=workspace-picker') {
+        return { loading: false, data: { projects: [{ id: projectId, name: 'MAP 平台' }] } };
+      }
+      if (endpoint === '/api/projects/prd-agent/design?view=summary') {
+        return { loading: false, data: baseSummaryWorkspace };
+      }
+      return { loading: true };
+    });
+    expect(draftAliasLoading.html).toContain('正在读取草稿');
 
     const notFound = renderAtUrl('/design?project=prd-agent&board=BRD-MISSING', endpoint => {
       if (endpoint === '/api/projects?view=workspace-picker') {

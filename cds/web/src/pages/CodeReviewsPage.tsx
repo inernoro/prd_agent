@@ -144,21 +144,23 @@ export function CodeReviewsPage(): JSX.Element {
           <ReviewButton tone="primary" onClick={() => navigateView('source')}><Plus />发起审查</ReviewButton>
           <details className="cr-mobile"><summary className="cr-button cr-icon-button" aria-label="更多审查操作"><MoreHorizontal /></summary><div className="cr-overflow-menu"><ReviewButton tone="ghost" onClick={() => navigateView('mcp')}>MCP 接入</ReviewButton></div></details>
         </div></header>
-        <div className="cr-filters"><div className="cr-segment" role="group" aria-label="记录来源">{REVIEW_LIST_SOURCES.map(key => <button type="button" key={key} aria-pressed={source === key} onClick={() => updateList({ source: key })}>{sourceLabels[key]}{data ? <span className="cr-muted cr-num">{data.totals[key]}</span> : null}</button>)}</div><span className="cr-filter-divider cr-desktop" aria-hidden="true" />
+        <div className="cr-filters"><div className="cr-segment" role="group" aria-label="记录来源">{REVIEW_LIST_SOURCES.map(key => <button type="button" key={key} aria-pressed={source === key} onClick={() => updateList({ source: key })}>{sourceLabels[key]}{data ? <span className="cr-muted cr-num">{data.totals[key]}</span> : null}</button>)}</div>
           <select aria-label="筛选审查项目" className="cr-input cr-filter-project" value={projectId} onChange={e => updateList({ project: e.target.value || undefined })}><option value="">全部项目</option>{projects.map(p => <option key={p.id} value={p.id}>{p.aliasName || p.name}</option>)}</select>
           <select aria-label="筛选任务状态" className="cr-input cr-filter-state" value={status} onChange={e => updateList({ status: e.target.value })}><option value="all">全部状态</option><option value="active">处理中</option><option value="partial">部分覆盖</option><option value="attention">需处理</option><option value="completed">已完成 / 已保存</option><option value="failed">失败</option><option value="cancelled">已取消</option><option value="queued">排队中</option></select>
           <label className="cr-search cr-filter-query"><Search aria-hidden="true" /><span className="sr-only">搜索审查任务</span><input type="search" className="cr-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索报告、分支、SHA" maxLength={300} /></label>
-          <ReviewButton tone="ghost" className="cr-end" onClick={() => updateList({ history: history ? undefined : '1' })}>{history ? '返回最近审查' : '查看历史审查'}</ReviewButton>
+          <ReviewButton tone="ghost" className="cr-end cr-history-pill" onClick={() => updateList({ history: history ? undefined : '1' })}>
+            {history ? '返回最近审查' : data && data.historyCount > 0 ? <>历史执行 · <span className="cr-num">{data.historyCount.toLocaleString()}</span><ChevronRight aria-hidden="true" /></> : '查看历史审查'}
+          </ReviewButton>
         </div>
         {listError ? <div className="cr-row-inline"><ErrorNotice message={listError} title="审查记录暂时无法读取" next={data ? "以下保留上次读取结果，可继续阅读或重试读取。" : "请重试读取，或稍后返回。"} /><ReviewButton onClick={requestRefresh}>重试读取</ReviewButton></div> : null}
         {data?.newCount ? <div className="cr-notice cr-row-inline" role="status">有 {data.newCount} 条新记录<ReviewButton tone="ghost" onClick={() => { cutoff.current = { scope: requestScope }; updateList({ page: '1' }); requestRefresh(); }}>显示</ReviewButton></div> : null}
         {history ? <p className="cr-form-note">历史执行保留各自的源码范围，不能将不同批次相加视为整仓完成。</p> : null}
         {data && dataScope.current !== requestScope ? <p role="status" className="cr-form-note">当前筛选结果尚未确认，以下保留上次读取的列表。</p> : null}
-        {!data && loading ? <CodeReviewsSkeleton listOnly /> : !data && listError ? null : <div className="cr-surface" aria-busy={loading}>
+        {!data && loading ? <CodeReviewsSkeleton listOnly /> : !data && listError ? null : <div className="cr-surface cr-list-surface" aria-busy={loading}>
           {data?.tasks.length ? <ReviewTaskList items={data.tasks} selectedId="" projectName={projectName} onSelect={(task, card) => select(task, false, card)} hrefFor={rowHref} /> : <ReviewEmpty title={query || status !== 'all' ? '没有匹配的记录' : source === 'report' ? '还没有导入文档' : '还没有代码审查记录'} action={<ReviewButton onClick={() => { if (query || status !== 'all') updateList({ q: undefined, status: undefined }); else navigateView(source === 'report' ? 'import' : 'source'); }}>{query || status !== 'all' ? '清空筛选' : source === 'report' ? '导入报告' : '发起审查'}</ReviewButton>}>{query || status !== 'all' ? '调整筛选条件后重试。' : '上传源码，或直接选择平台已连接的项目和分支。'}</ReviewEmpty>}
           {data ? <ReviewPagination {...data.page} onOffset={offset => updateList({ page: String(offset / 10 + 1) })} /> : null}
         </div>}
-        {data ? <div className="cr-list-scope"><p className="cr-form-note" aria-live="polite">{loading ? '正在刷新 · ' : ''}{history ? '全部执行记录，按提交时间排序' : '当前展示每个项目最近一次源码审查；导入文档单独保留。'}</p>{!history && data.historyCount > 0 ? <button type="button" className="cr-history-link" onClick={() => updateList({ history: '1' })}>查看 {data.historyCount.toLocaleString()} 条历史执行<ChevronRight aria-hidden="true" /></button> : null}</div> : null}
+        {data ? <div className="cr-list-scope"><p className="cr-form-note" aria-live="polite">{loading ? '正在刷新 · ' : ''}{history ? '全部执行记录，按提交时间排序' : '当前展示每个项目最近一次源码审查；导入文档单独保留。'}</p></div> : null}
       </>}
   </div></Workspace></AppShell>;
 }

@@ -1,0 +1,17 @@
+{
+  "web": "llmgw/web",
+  "shellFile": "src/components/ConsoleLayout.tsx",
+  "baseline": "0ce1c6ab3d5e8863b14e23d93f3a7402d7f6fce0",
+  "entry": "src/main.tsx",
+  "overrides": {
+    "src/theme.css": "src/overrides/theme.css"
+  },
+  "added": {
+    "src/pages/console-a3/": "src/added/console-a3/"
+  },
+  "stubs": {
+    "src/lib/auth.tsx": "src/fixtures.ts"
+  },
+  "skipPreloads": [],
+  "title": "LLMGW 控制台 · 安静精密调性与上游密钥闭环"
+}

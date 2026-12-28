@@ -55,6 +55,7 @@ import { projectIdentityActorFromRequest, projectIdentityResponse, projectIdenti
 import { isSafeGitRef } from '../services/github-webhook-dispatcher.js';
 import { resolveProjectScope } from '../services/project-scope.js';
 import { isMachineCaller } from '../services/machine-caller.js';
+import { legacySkillPreflight } from '../services/cdscli-version.js';
 import {
   buildPrebuiltGateRejection,
   findNonPrebuiltDefaultModes,
@@ -88,7 +89,7 @@ import { combinedOutput } from '../types.js';
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
 import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId, type HumanAuthContext } from '../services/human-auth.js';
 import { buildAgentKeyCatalog, deriveAgentKeySource, parseRequestedKeyExpiry } from '../services/agent-key-catalog.js';
-import { canHumanAccessProject, isScopedHuman } from '../services/human-project-access.js';
+import { canHumanAccessProject, isScopedHuman, supportsHumanProjectGrant } from '../services/human-project-access.js';
 import { projectIcon } from '../services/project-icon.js';
 import { dtsCredentialAllowed } from '../services/dts-access.js';
 import type { AgentActivityStore } from '../services/agent-activity-store.js';
@@ -1854,6 +1855,12 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
           ? trustedClusterIdentity(req)!.principalProjects?.includes(project.id) === true
           : hasActiveGrant(grants, principalId, project.id)))
         .filter((project) => !projectIds || projectIds.includes(project.id));
+      if (req.query.view === 'grant-picker') {
+        res.json({ projects: projects.filter(supportsHumanProjectGrant).map(project => ({
+          id: project.id, name: project.aliasName || project.name, repository: project.githubRepoFullName,
+        })) });
+        return;
+      }
       // 分支页按项目名称排序，无需扫描分支、计算资源或同仓关系。
       if (req.query.view === 'branch-switcher') {
         res.json({ projects: projects.map(({ id, slug, name, aliasName, githubRepoFullName }) => ({
@@ -1900,6 +1907,10 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       // so projects with running services bubble up — useful once you
       // have many projects and only a few are active.
       summaries.sort(projectActivityOrder);
+      const skillMaintenance = legacySkillPreflight(req);
+      if (skillMaintenance && !req.query.view) {
+        for (const item of summaries) Object.assign(item, { skillMaintenance });
+      }
       const workspaceDemoProjectId = demoId === undefined ? undefined
         : summaries.some(project => project.id === demoId && !project.mirror) ? demoId : null;
       res.json({ projects: summaries, total: summaries.length, canManageProjects: !isScopedHuman(req), workspaceDemoProjectId });
@@ -1973,7 +1984,8 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
             : 'CDS 仍未配置 reposBase，请先在 .cds.env 设置 CDS_REPOS_BASE 后重试。',
         };
       }
-      res.json({ ...summary, ...(recovery ? { recovery } : {}), ...(branchPreview ? { branchPreview } : {}) });
+      res.json({ ...summary, skillMaintenance: legacySkillPreflight(req),
+        ...(recovery ? { recovery } : {}), ...(branchPreview ? { branchPreview } : {}) });
     } catch (err) {
       const msg = (err as Error)?.message || String(err);
       // eslint-disable-next-line no-console

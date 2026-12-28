@@ -1,4 +1,4 @@
-import { designContinuation, designRoleName, assignedFeedback } from '../shared/design-continuation.js';
+import { designContinuation, designRoleName, assignedFeedback, feedbackRecipient } from '../shared/design-continuation.js';
 import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareCoedit, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
 import { pendingMilestone, recordStage, type RecordFact } from '../shared/design-record.js';
 import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
@@ -8,8 +8,9 @@ import type { AcceptanceCase, AcceptanceTask } from '../acceptance-types.js';
 import { AcceptanceError, type AcceptanceTaskService } from './acceptance-tasks.js';
 import { matchesDesignTask, designActiveQuestionWays, designQuestionArtifactPrefix, designQuestionCases, designQuestionPlanEnabled, designQuestionWays, type DesignQuestion } from '../shared/design-questions.js';
 import { designComparisonCases, designProgramAnswer, designSmokeAssertions, reviewOfProgramImage, verifiedDesignProgramRow } from './design-question-evidence.js';
+import type { DesignSourceAnchor } from '../shared/design-fidelity.js';
 import type {
-  DesignCell, DesignComment, DesignEntry, DesignFramework, DesignFrameworkCheck, DesignMaterial, DesignReviewer, DesignReviewNotice, DesignRun, DesignScreen, DesignSlot, DesignSmokeEnvironment, DesignVersion, DesignWorkspace,
+  DesignCell, DesignComment, DesignEntry, DesignFramework, DesignFrameworkCheck, DesignLibraryOrganization, DesignMaterial, DesignReviewer, DesignReviewNotice, DesignRun, DesignScreen, DesignSlot, DesignSmokeEnvironment, DesignTeamGroup, DesignVersion, DesignWorkspace,
   DesignDelivery, DesignDeliveryFile, DesignFeedback, DesignFrameworkCharter, DesignImplementation, DesignIntake, DesignRequirement, DesignScope, DesignSharePreparation, DesignSystem, DesignThumbnailStatus, DesignUpgrade, DesignViewerState, FrameworkResolutions,
 } from '../shared/design-workspace.js';
 import type { DesignAuthor, DesignFeedbackAction, DesignFeedbackMessage, DesignFeedbackProof, DesignFeedbackStage, DesignInboxItem } from '../shared/design-workspace.js';
@@ -42,6 +43,7 @@ import {
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 import { addReviewNotices, DesignReviewIndex, type DesignWorkspaceStore } from './design-review-notices.js';
 import type { DesignLibraryDelta } from './design-library-store.js';
+import { encodeLibrarySnapshot, recordLibraryRestore } from './design-library-checkpoint.js';
 import type { ProjectRevisionAsset } from './project-revision-store.js';
 import type { DesignBoardService } from './design-board.js';
 import {
@@ -75,7 +77,7 @@ type Receipt = {
 type RequestReceipt = { key: string; fingerprint: string; result: Receipt['result'] };
 export type DesignWorkspaceCommit = {
   projectId: string; revision: number; request: RequestReceipt; assets?: ProjectRevisionAsset[];
-  design?: { id: string; record?: RecordFact; designKey?: string; scope?: DesignScope; version?: DesignVersion; comment?: DesignComment; run?: DesignRun; feedback?: DesignFeedback;
+  design?: { id: string; record?: RecordFact; designKey?: string; scope?: DesignScope; scopeCleared?: true; groupOverride?: string | null; version?: DesignVersion; comment?: DesignComment; run?: DesignRun; feedback?: DesignFeedback;
     control?: DesignControlHistory;
     frozen?: number; freeze?: NonNullable<DesignEntry['freezes']>[number]; unfreeze?: NonNullable<DesignEntry['unfreezes']>[number];
     pullRequest?: number; reviewRequested?: boolean;
@@ -90,12 +92,16 @@ export type DesignWorkspaceCommit = {
   framework?: DesignFramework;
   frameworkRemoved?: string;
   frameworkGovernance?: DesignFrameworkGovernance;
+  libraryOrganization?: DesignLibraryOrganization;
+  designGroupOverrides?: Record<string, string | null>;
   system?: DesignSystem;
   viewing?: { actorId: string; state: DesignViewerState };
   brief?: { designKey: string; value: DesignRequirement | null };
 };
-type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'frameworkRemoved' | 'frameworkGovernance' | 'system' | 'brief' | 'viewing'>;
+type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'frameworkRemoved' | 'frameworkGovernance' | 'libraryOrganization' | 'designGroupOverrides' | 'system' | 'brief' | 'viewing'>;
 type Preview = { commit: string; url: string };
+type ArchivedFile = { archiveId: string; root: string; file: DesignDeliveryFile };
+type ArtifactLocation = { revision: number; storedId: string; archived?: ArchivedFile; pngDigest?: string };
 type WorkspaceState = {
   records: Map<string, RecordIndex>;
   /** 显式关联 PR 当时的实施目标。稿件级 pullRequest 本身会跨版本留存。 */
@@ -103,14 +109,49 @@ type WorkspaceState = {
   acceptanceActors: Map<string, ReadonlySet<string>>;
   revision: number; designs: Map<string, DesignEntry>; frameworks: Map<string, DesignFramework>;
   frameworkGovernance?: DesignFrameworkGovernance;
-  requests: Map<string, RequestReceipt>; assets: Map<string, number>;
+  libraryOrganization?: DesignLibraryOrganization;
+  requests: Map<string, RequestReceipt>;
+  assets: Map<string, { revision: number; pngDigest?: string }>;
   reviewNotices: Map<string, DesignReviewNotice[]>;
   requirements: Map<string, DesignRequirement>;
   systems: Map<string, DesignSystem>;
   viewers: Map<string, DesignViewerState>;
   controls: Map<string, DesignControlHistory>;
-  deliveryFiles: Map<string, { archiveId: string; root: string; file: DesignDeliveryFile }>;
+  deliveryFiles: Map<string, ArchivedFile>;
+  /** Card snapshots only, never a source of attachment metadata. */
+  imageRevisions?: Map<string, number>;
 };
+// This is a projection of the same card deltas as a cold replay. Never persist
+// a WorkspaceState wholesale: it may include commands, assets and record bodies.
+function librarySnapshot(projectId: string, state: WorkspaceState) {
+  if (!state.imageRevisions || state.requests.size || state.assets.size || state.records.size || state.deliveryFiles.size) {
+    throw new Error('expected library projection');
+  }
+  return {
+    projectId, revision: state.revision, designs: [...state.designs], frameworks: [...state.frameworks],
+    frameworkGovernance: state.frameworkGovernance, libraryOrganization: state.libraryOrganization,
+    recordLinkVersions: [...state.recordLinkVersions], imageRevisions: [...state.imageRevisions],
+    acceptanceActors: [...state.acceptanceActors].map(([id, actors]) => [id, [...actors]] as const),
+    requirements: [...state.requirements], systems: [...state.systems], viewers: [...state.viewers],
+    controls: [...state.controls], reviewNotices: [...state.reviewNotices],
+  };
+}
+
+function restoreLibrary(projectId: string, saved: { revision: number; body: string }): WorkspaceState | undefined {
+  const view: ReturnType<typeof librarySnapshot> = JSON.parse(saved.body);
+  if (view.projectId !== projectId || view.revision !== saved.revision || !Number.isSafeInteger(view.revision)
+      || view.revision < 1 || view.designs.some(([id, entry]) => entry.projectId !== projectId || entry.id !== id)) return;
+  return {
+    revision: view.revision, designs: new Map(view.designs), frameworks: new Map(view.frameworks),
+    frameworkGovernance: view.frameworkGovernance, libraryOrganization: view.libraryOrganization,
+    recordLinkVersions: new Map(view.recordLinkVersions), imageRevisions: new Map(view.imageRevisions),
+    acceptanceActors: new Map(view.acceptanceActors.map(([id, actors]) => [id, new Set(actors)])),
+    requirements: new Map(view.requirements), systems: new Map(view.systems), viewers: new Map(view.viewers),
+    controls: new Map(view.controls), reviewNotices: new Map(view.reviewNotices),
+    records: new Map(), requests: new Map(), assets: new Map(), deliveryFiles: new Map(),
+  };
+}
+
 type Context = { projectId: string; actor: DesignActor; state: WorkspaceState; now: string };
 type PreparedCapture = { binding: string; outcome: DesignCaptureOutcome;
   alternatives?: Awaited<ReturnType<DesignWorkspaceService['comparisonReferences']>> };
@@ -256,11 +297,15 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit | DesignLibr
   state.revision = commit.revision;
   if ('request' in commit) {
     state.requests.set(commit.request.key, commit.request);
-    for (const asset of commit.assets ?? []) state.assets.set(asset.id, commit.revision);
+    const png = commit.design?.generatedCover?.cover ?? commit.design?.generatedRender;
+    for (const asset of commit.assets ?? []) {
+      state.assets.set(asset.id, { revision: commit.revision, pngDigest: png?.id === asset.id ? png.sha256 : undefined });
+    }
   }
   if (commit.framework) state.frameworks.set(commit.framework.id, commit.framework);
   if (commit.frameworkRemoved) state.frameworks.delete(commit.frameworkRemoved);
   if (commit.frameworkGovernance) state.frameworkGovernance = structuredClone(commit.frameworkGovernance);
+  if (commit.libraryOrganization) state.libraryOrganization = structuredClone(commit.libraryOrganization);
   if (commit.system) state.systems.set(commit.system.id, commit.system);
   if (commit.viewing) state.viewers.set(commit.viewing.actorId, commit.viewing.state);
   if (commit.brief) {
@@ -269,6 +314,14 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit | DesignLibr
   }
   if (commit.design) {
     const update = commit.design;
+    const images = state.imageRevisions;
+    if (images) {
+      if (update.generatedCover) images.set(update.generatedCover.cover.id, commit.revision);
+      if (update.generatedRender) images.set(update.generatedRender.id, commit.revision);
+      for (const views of Object.values(update.version?.renders ?? {})) {
+        for (const image of Object.values(views)) if (image) images.set(image.id, commit.revision);
+      }
+    }
     const previous = state.designs.get(update.id);
     const design: DesignEntry = previous ? { ...previous, versions: [...previous.versions], comments: [...previous.comments], runs: [...previous.runs] }
       : { id: update.id, projectId: commit.projectId, versions: [], comments: [], runs: [] };
@@ -297,7 +350,9 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit | DesignLibr
       design.recordAt = commit.recordAt;
     }
     if (update.designKey !== undefined) design.designKey = update.designKey;
-    if (update.scope) design.scope = update.scope;
+    if (update.scopeCleared) delete design.scope;
+    else if (update.scope) design.scope = update.scope;
+    if (update.groupOverride !== undefined) design.groupOverride = update.groupOverride;
     if (update.version) {
       design.versions.push(update.version);
       const delivery = update.version.delivery;
@@ -371,6 +426,14 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit | DesignLibr
     if (update.sharePreparation) design.sharePreparations = [...(design.sharePreparations ?? []), update.sharePreparation];
     if (update.notifyReviewersAt && design.reviewRequested) {
       addReviewNotices(state.reviewNotices, commit, design.reviewers ?? [], design.versions.at(-1)!);
+    }
+  }
+  if (commit.designGroupOverrides) {
+    for (const [did, overrideVal] of Object.entries(commit.designGroupOverrides)) {
+      const existing = state.designs.get(did);
+      if (existing) {
+        state.designs.set(did, { ...existing, groupOverride: overrideVal });
+      }
     }
   }
 }
@@ -508,12 +571,21 @@ function libraryFramework(framework: DesignFramework): DesignFramework {
   }) };
 }
 
-function libraryEntry(entry: DesignEntry, cardsOnly = false): DesignEntry {
+function libraryEntry(entry: DesignEntry, cardsOnly = false, control?: DesignEntry['control']): DesignEntry {
   const head = entry.versions.at(-1)!;
   const baseline = entry.versions.find(version => version.version === entry.frozen);
   const current = currentDesignRun(entry);
   const reviewVersions: Record<string, number> = Object.fromEntries(entry.versions.flatMap(version =>
     Object.keys(version.resolves).map(comment => [comment, version.version] as const)));
+  const latestFeedbackAt = latestDesignFeedbackAt(entry) || undefined;
+  const feedbackAwaitingByActor: Record<string, string> = {};
+  const entryForRecipient = control ? { ...entry, control } : entry;
+  for (const fb of entry.feedback ?? []) {
+    const holder = feedbackRecipient(entryForRecipient, fb);
+    if (holder?.id && !feedbackAwaitingByActor[holder.id]) {
+      feedbackAwaitingByActor[holder.id] = fb.author.label;
+    }
+  }
   return { ...entry, versions: [designVersionSummary(implementationVersion(entry, head), true)], runs: current ? [designRunSummary(current, false)] : [],
     ...(cardsOnly && { feedback: undefined }),
     implementations: undefined, generatedRenders: undefined,
@@ -521,7 +593,9 @@ function libraryEntry(entry: DesignEntry, cardsOnly = false): DesignEntry {
     methodSettings: entry.methodSettings?.[head.version] ? { [head.version]: entry.methodSettings[head.version] } : undefined,
     versionQuestions: undefined, knownIssues: undefined, sharePreparations: undefined,
     librarySummary: { publisherIds: [...new Set(entry.versions.map(version => version.publisher.id))], reviewVersions,
-      ...(baseline ? { baselineFramework: { framework: baseline.framework, frameworkVersion: baseline.frameworkVersion } } : {}) } };
+      ...(baseline ? { baselineFramework: { framework: baseline.framework, frameworkVersion: baseline.frameworkVersion } } : {}),
+      ...(latestFeedbackAt ? { latestFeedbackAt } : {}),
+      ...(Object.keys(feedbackAwaitingByActor).length ? { feedbackAwaitingByActor } : {}) } };
 }
 
 function runOf(design: DesignEntry, value: unknown): DesignRun {
@@ -920,13 +994,25 @@ export class DesignWorkspaceService {
 
   private async readHistory(projectId: string, cards: boolean): Promise<WorkspaceState> {
     const cache = cards ? this.libraries : this.latest;
-    const base = cache.get(projectId);
+    let base = cache.get(projectId);
+    const cold = cards && !base;
+    if (cold && this.store.loadLibrary) {
+      try {
+        const saved = await this.store.loadLibrary(projectId);
+        if (saved) {
+          try { base = restoreLibrary(projectId, saved); }
+          finally { recordLibraryRestore(Boolean(base)); }
+        }
+      } catch { /* A checkpoint is disposable. Do not suppress any error from the real scan. */ }
+    }
     const after = base?.revision ?? 0;
     const draft = (): WorkspaceState => ({ revision: after, requests: new Map(base?.requests),
       acceptanceActors: new Map(base?.acceptanceActors),
       recordLinkVersions: new Map(base?.recordLinkVersions),
       records: new Map(base?.records), designs: new Map(base?.designs), frameworks: new Map(base?.frameworks),
       frameworkGovernance: base?.frameworkGovernance ? structuredClone(base.frameworkGovernance) : undefined,
+      libraryOrganization: base?.libraryOrganization ? structuredClone(base.libraryOrganization) : undefined,
+      imageRevisions: cards ? new Map(base?.imageRevisions) : undefined,
       assets: new Map(base?.assets), reviewNotices: new Map(base?.reviewNotices),
       requirements: new Map(base?.requirements), systems: new Map(base?.systems), viewers: new Map(base?.viewers), controls: new Map(base?.controls), deliveryFiles: new Map(base?.deliveryFiles) });
     let next: WorkspaceState | undefined;
@@ -939,6 +1025,12 @@ export class DesignWorkspaceService {
     else if (!base && this.store.forEachRevision) await this.store.forEachRevision(projectId, after, undefined, visit);
     else for (const commit of await this.store.read(projectId, after)) visit(commit);
     const state = next ?? base ?? draft();
+    // A concurrent detail read can win the memory cache. Save the independently
+    // built card projection before returning that full state, never the full state itself.
+    if (cold && this.store.saveLibrary && (!base || state.revision - after >= 512)) {
+      void this.store.saveLibrary(projectId, state.revision, () => encodeLibrarySnapshot(librarySnapshot(projectId, state)))
+        .catch(() => { /* History remains the source of truth. */ });
+    }
     if (cards) {
       const full = this.latest.get(projectId);
       if (full) return full.revision >= state.revision ? full : state;
@@ -1100,7 +1192,7 @@ export class DesignWorkspaceService {
       })) : undefined,
     ]);
     const visible = await Promise.all(entries.map(async entry => {
-      if (projection && 'summary' in projection) return libraryEntry(entry, cardsOnly);
+      if (projection && 'summary' in projection) return libraryEntry(entry, cardsOnly, this.controlOf(state, entry.id, activity));
       const expanded = detail ? new Set([
         detail.version === undefined ? entry.versions.at(-1)!.version : versionOf(entry, detail.version).version,
         ...(detail.fromVersion === undefined ? [] : [versionOf(entry, detail.fromVersion).version]),
@@ -1152,6 +1244,7 @@ export class DesignWorkspaceService {
       requirements: visibleRequirements(state),
       ...(state.systems.size ? { systems: visibleSystems(state) } : {}),
       ...(state.frameworkGovernance ? { frameworkGovernance: structuredClone(state.frameworkGovernance) } : {}),
+      ...(state.libraryOrganization ? { libraryOrganization: structuredClone(state.libraryOrganization) } : {}),
       ...(actor.kind === 'human' ? { viewer: structuredClone(state.viewers.get(actor.id) ?? { designs: {}, briefs: {} }) } : {}),
       permissions: { write: actor.permissions.includes('write'), feedback: canLeaveFeedback(actor), visual: !actor.gitPublishOnly && actor.permissions.includes('write'), review: actor.kind === 'human' && actor.permissions.includes('approve'),
         ...(canManageImplementation(actor) ? { implementation: true } : {}),
@@ -1160,7 +1253,7 @@ export class DesignWorkspaceService {
         sign: actor.kind === 'human' && actor.permissions.includes('write'),
         ...((actor.gitPublishOnly || actor.projectCollaborator || actor.kind === 'human' && actor.permissions.includes('approve')) ? { programRecheck: true } : {}),
         ...(installed ? { installedAcceptance: true } : {}),
-        steward: actor.steward === true, human: actor.kind === 'human', feedbackSupplement: actor.kind === 'human' && actor.feedbackSupplement === true, actorId: actor.id,
+        steward: actor.steward === true, human: actor.kind === 'human', feedbackSupplement: actor.kind === 'human' && actor.feedbackSupplement === true, actorId: actor.id, actorLabel: actor.label,
         ...(actor.ownerUserId ? { ownerUserId: actor.ownerUserId } : {}) } };
   }
 
@@ -1214,7 +1307,7 @@ export class DesignWorkspaceService {
       return Promise.resolve(saved);
     }
     const { archiveId, files } = delivery;
-    const revision = state.assets.get(archiveId);
+    const revision = state.assets.get(archiveId)?.revision;
     if (revision === undefined) return Promise.resolve(saved);
     const key = projectId + '/' + archiveId;
     const cached = this.presentations.get(key);
@@ -1299,13 +1392,25 @@ export class DesignWorkspaceService {
     return [...state.designs.values()];
   }
 
+  /**
+   * 返回项目中已由人工或系统模块登记的合法文件夹名称集合。
+   * 智能体（actor.kind === 'agent'）仅允许归入已有文件夹，禁止擅自制造新文件夹污染设计库。
+   */
+  async allowedFoldersForAgent(projectId: string, actor: DesignActor): Promise<Set<string>> {
+    requireProjectRead(actor);
+    const state = await this.load(projectId);
+    return collectKnownProjectFolders(state);
+  }
+
   async viewed(projectId: string, actor: DesignActor, value: unknown) {
     requireProjectRead(actor);
     if (actor.kind !== 'human') forbidden('只有当前登录成员可以保存自己的阅读进度');
     const input = designRecord(value, '设计阅读进度');
     const kind = input.kind;
     const now = (this.deps.now ?? (() => new Date()))();
-    const base = await this.load(projectId);
+    // The library projection contains the complete viewer rows. A visit
+    // can be a no-op, but a real write must still check full receipts in mutate.
+    const base = await this.load(projectId, kind === 'library' && this.libraries.has(projectId));
     const previous = base.viewers.get(actor.id);
     let build: (state: WorkspaceState, next: DesignViewerState) => void;
     let identity: string[];
@@ -1397,15 +1502,53 @@ export class DesignWorkspaceService {
     });
   }
 
+  /** Library projections only suggest where to look. Resolve the actual
+   * attachment from the committed row, never from a summary or a client. */
+  private async imageLocation(projectId: string, id: string, revision: number): Promise<ArtifactLocation | undefined> {
+    if (!this.store.forEachRevision) return;
+    let commit: DesignWorkspaceCommit | undefined;
+    await this.store.forEachRevision(projectId, revision - 1, revision, row => {
+      if (commit || row.projectId !== projectId || row.revision !== revision || !row.request) {
+        throw new Error('Design revision history is inconsistent');
+      }
+      commit = row;
+    });
+    const change = commit?.design;
+    if (!change) return;
+    const direct = change.generatedCover?.cover ?? change.generatedRender;
+    if (direct?.id === id && commit?.assets?.some(a => a.id === id && a.mime === 'image/png')) {
+      return { revision, storedId: id, pngDigest: direct.sha256 };
+    }
+    const delivery = change.version?.delivery;
+    const file = delivery?.files.find(f => f.id === id && f.kind === 'render');
+    if (file && delivery && commit?.assets?.some(a => a.id === delivery.archiveId && a.mime === 'application/zip')) {
+      return { revision, storedId: delivery.archiveId, archived: { archiveId: delivery.archiveId, root: delivery.archiveRoot, file } };
+    }
+  }
+
+  private async artifactLocation(projectId: string, id: string): Promise<ArtifactLocation> {
+    // Published files have server-generated immutable IDs. A known asset
+    // from full history does not require another tail poll for every image.
+    const full = this.latest.get(projectId);
+    if (!full) {
+      const hint = this.libraries.get(projectId)?.imageRevisions?.get(id);
+      const image = hint && await this.imageLocation(projectId, id, hint);
+      if (image) return image;
+    }
+    const state = full && (full.assets.has(id) || full.deliveryFiles.has(id)) ? full : await this.load(projectId);
+    const archived = state.deliveryFiles.get(id);
+    const storedId = archived?.archiveId ?? id;
+    const source = state.assets.get(storedId) ?? missing('该稿件附件不存在');
+    return { ...source, storedId, archived };
+  }
+
   async artifact(projectId: string, actor: DesignActor, artifactId: string): Promise<DesignArtifact> {
     requireProjectRead(actor);
-    const state = await this.load(projectId);
-    const archived = state.deliveryFiles.get(artifactId);
-    const storedId = archived?.archiveId ?? artifactId;
-    const revision = state.assets.get(storedId) ?? missing('该稿件附件不存在');
+    const { storedId, revision, archived, pngDigest } = await this.artifactLocation(projectId, artifactId);
     const asset = await this.store.readAsset?.(projectId, revision, storedId);
-    if (!asset?.base64) return missing('该稿件附件不存在');
+    if (!asset?.base64 || asset.id !== storedId) return missing('该稿件附件不存在');
     const bytes = Buffer.from(asset.base64, 'base64');
+    if (pngDigest && (asset.mime !== 'image/png' || designDigest(bytes) !== pngDigest)) return missing('该版本附件不可读');
     if (!archived) return { mime: asset.mime, bytes, ...(asset.mime === 'application/zip' ? { attachment: 'design-package.zip' } : {}) };
 
     const { file } = archived;
@@ -1521,10 +1664,12 @@ export class DesignWorkspaceService {
           intakeConflict('项目已有设计稿。请先读设计接入清单，按稿件 ID 续版，或用 intent=create 和独立设计接入标识新建');
         }
         if (existing?.versions.some(version => version.sourceCommit === sourceCommit)) conflict('该稿件已经发布过此提交');
-        loaded.validatePublicationGate({ history: existing?.versions ?? [], designId: existing?.id, sourceCommit,
-          publicBaseUrl: this.deps.publicBaseUrl });
-        const reviewers = reviewerIds === undefined ? existing?.reviewers : await this.reviewers(projectId, reviewerIds);
         const brief = state.requirements.get(designKey ?? existing?.designKey ?? '');
+        const effectiveSourceAnchor = brief?.sourceAnchor ?? loaded.sourceAnchor ?? previous?.sourceAnchor;
+        loaded.validatePublicationGate({ history: existing?.versions ?? [], designId: existing?.id, sourceCommit,
+          publicBaseUrl: this.deps.publicBaseUrl,
+          ...(effectiveSourceAnchor ? { sourceAnchor: effectiveSourceAnchor } : {}) });
+        const reviewers = reviewerIds === undefined ? existing?.reviewers : await this.reviewers(projectId, reviewerIds);
         if (!existing && brief?.assignee && brief.assignee.id !== actor.id && !actor.steward) {
           intakeConflict('此需求已分配给出稿人，请先在原需求完成交接');
         }
@@ -1551,7 +1696,15 @@ export class DesignWorkspaceService {
           && !existing?.feedback?.some(thread => thread.id === threadId && thread.status !== 'closed'))) {
           invalidDesign('只能声明处理此稿件仍开放的评论或反馈');
         }
-        const { title, sha256, rationale, screens, acceptance, spec, checks, group, tags, decisionIds } = loaded;
+        const { title, sha256, rationale, screens, acceptance, spec, checks, group: rawLoadedGroup, tags, decisionIds } = loaded;
+        const knownFolders = collectKnownProjectFolders(state);
+        const group =
+          actor.kind === 'agent' &&
+          rawLoadedGroup &&
+          rawLoadedGroup !== previous?.group &&
+          !knownFolders.has(rawLoadedGroup)
+            ? previous?.group
+            : rawLoadedGroup;
         const source = !privateUpload && sourcePath && await this.deps.sourcePackage?.(projectId, sourceCommit, sourcePath);
         if (requireGit && !source) rejectPlanning(409, 'design_git_source_required', '项目 Git 尚无法核验此稿件的提交和目录，请同步已提交的稿件再发布。');
         if (source && (await readDesignPackage(source)).filesSha256 !== loaded.filesSha256) conflict('上传内容与项目 Git 中的提交和目录不一致');
@@ -1602,6 +1755,8 @@ export class DesignWorkspaceService {
           ...(loaded.risks ? { risks: loaded.risks } : {}),
           ...(frameworkCheck ? { frameworkCheck } : {}),
           ...(loaded.handoffPlan ? { handoffPlan: loaded.handoffPlan } : {}),
+          ...(effectiveSourceAnchor ? { sourceAnchor: effectiveSourceAnchor } : {}),
+          ...(loaded.fidelityReport ? { fidelityReport: loaded.fidelityReport } : {}),
           ...(loaded.modelGaps.length ? { modelGaps: loaded.modelGaps } : {}),
           ...(loaded.renders.length ? { renders } : {}) };
         return { result: { type: 'package', designId: id, version: version.version },
@@ -2348,6 +2503,25 @@ export class DesignWorkspaceService {
       requireProjectRead(actor);
       review(actor);
     }
+    if (type === 'folder.create' || type === 'folder.rename' || type === 'folder.dissolve'
+      || type === 'team.create' || type === 'team.rename' || type === 'team.delete') {
+      requireProjectRead(actor);
+      if (actor.kind !== 'human') forbidden('仅登录成员可创建、重命名或调整文件夹与团队空间，智能体不得擅自新建文件夹');
+      if (!actor.steward) write(actor);
+      return this.mutate(projectId, actor, requestId, input, context => this.libraryOrganizationCommand(type, input, context), a => {
+        requireProjectRead(a);
+        if (!a.steward) write(a);
+      });
+    }
+    if (type === 'design.folder.move') {
+      requireProjectRead(actor);
+      if (actor.kind !== 'human') forbidden('仅登录成员可拖拽或移动稿件所属文件夹');
+      if (!actor.steward) write(actor);
+      return this.mutate(projectId, actor, requestId, input, context => this.moveDesignFolderCommand(input, context), a => {
+        requireProjectRead(a);
+        if (!a.steward) write(a);
+      });
+    }
     if (type.startsWith('framework.')) {
       return this.withFrameworkLocks([projectId], () =>
         this.mutate(projectId, actor, requestId, input, async context => {
@@ -2385,13 +2559,35 @@ export class DesignWorkspaceService {
       if (type === 'share.prepare') return this.prepareShare(input, context, entry);
       const result = { type, designId: id };
       if (type === 'design.review') {
-        designRecord(input, '稿件评审请求', ['type', 'requestId', 'designId', 'reviewerIds']);
-        if (!actor.projectCollaborator) authored(actor, entry.versions.at(-1)!.publisher);
-        const reviewers = await this.reviewers(projectId, input.reviewerIds);
+        designRecord(input, '稿件评审请求', ['type', 'requestId', 'designId', 'reviewerIds', 'requested']);
+        if (input.requested !== undefined && typeof input.requested !== 'boolean') {
+          return invalidDesign('稿件评审请求状态无效');
+        }
+        const canEndAssignedReview = input.requested === false && input.reviewerIds === undefined
+          && actor.permissions.includes('approve')
+          && (!entry.reviewers?.length || entry.reviewers.some(reviewer => reviewer.id === actor.id));
+        if (!actor.projectCollaborator && !canEndAssignedReview) {
+          authored(actor, entry.versions.at(-1)!.publisher);
+        }
+        const hasReviewerPatch = input.reviewerIds !== undefined;
+        const reviewers = hasReviewerPatch ? await this.reviewers(projectId, input.reviewerIds) : entry.reviewers;
         const currentVersion = entry.versions.at(-1)!.version;
-        const reviewRequested = entry.frozen !== currentVersion && reviewers.length > 0;
-        return { result: { ...result, version: currentVersion }, changes: { design: { id, reviewers, reviewRequested,
-          ...(reviewRequested ? { notifyReviewersAt: context.now } : {}) } } };
+        const reviewRequested = input.requested === false
+          ? false
+          : input.requested === true
+            ? entry.frozen !== currentVersion
+            : entry.frozen !== currentVersion && (reviewers?.length ?? 0) > 0;
+        return {
+          result: { ...result, version: currentVersion },
+          changes: {
+            design: {
+              id,
+              ...(hasReviewerPatch ? { reviewers: reviewers ?? [] } : {}),
+              reviewRequested,
+              ...(reviewRequested ? { notifyReviewersAt: context.now } : {}),
+            },
+          },
+        };
       }
       if (type === 'design.freeze') {
         designRecord(input, '定稿请求', ['type', 'requestId', 'designId', 'version', 'reason', 'expectedBaseline']);
@@ -2659,6 +2855,7 @@ export class DesignWorkspaceService {
       title: string;
       requirements: string;
       scope?: DesignScope;
+      sourceAnchor?: DesignSourceAnchor;
     },
   ): Promise<Receipt> {
     const requestId = designId(input.requestId, '请求编号');
@@ -2689,6 +2886,7 @@ export class DesignWorkspaceService {
         ...(prior?.assignee ? { assignee: prior.assignee } : {}),
         ...(prior?.replies ? { replies: prior.replies } : {}),
         ...(validScope ? { scope: validScope } : {}),
+        ...(input.sourceAnchor ? { sourceAnchor: input.sourceAnchor } : prior?.sourceAnchor ? { sourceAnchor: prior.sourceAnchor } : {}),
       };
       return {
         result: {
@@ -4303,4 +4501,220 @@ export class DesignWorkspaceService {
     return { result: { type, frameworkId: id, version },
       changes: { framework: { id, projectId, versions: [...(previous?.versions ?? []), revision] } } };
   }
+
+  private libraryOrganizationCommand(
+    type: 'folder.create' | 'folder.rename' | 'folder.dissolve' | 'team.create' | 'team.rename' | 'team.delete',
+    input: Record<string, unknown>,
+    { actor, state, now }: Context,
+  ): Update {
+    const current: DesignLibraryOrganization = state.libraryOrganization
+      ? structuredClone(state.libraryOrganization)
+      : {};
+    const folders = [...(current.folders ?? [])];
+    const teams: DesignTeamGroup[] = [...(current.teams ?? [])];
+    const aliases: Record<string, string | null> = { ...(current.folderAliases ?? {}) };
+    const pinnedDesignOverrides: Record<string, string | null> = {};
+    const reclaimFolderAlias = (folderName: string, skipIfMappedTo?: string) => {
+      if (!Object.hasOwn(aliases, folderName)) return;
+      const mapped = aliases[folderName];
+      if (mapped !== folderName && (skipIfMappedTo === undefined || mapped !== skipIfMappedTo)) {
+        for (const entry of state.designs.values()) {
+          if (entry.scope || entry.groupOverride === null) continue;
+          const rawGroup = (entry.groupOverride ?? entry.versions.at(-1)?.group)?.trim();
+          if (rawGroup === folderName) {
+            pinnedDesignOverrides[entry.id] = mapped ?? null;
+          }
+        }
+      }
+      delete aliases[folderName];
+    };
+
+    if (type === 'folder.create') {
+      const name = planningText(input.name, '文件夹名称', 80).trim();
+      if (!name || name === '未分组') invalidDesign('请输入有效的文件夹名称');
+      if (folders.length >= 80 && !folders.includes(name)) conflict('单项目自定义文件夹数量已达上限');
+      reclaimFolderAlias(name);
+      if (!folders.includes(name)) folders.push(name);
+    } else if (type === 'folder.rename') {
+      const fromGroup = planningText(input.fromGroup ?? input.from, '原文件夹名称', 80).trim();
+      const toGroup = planningText(input.toGroup ?? input.to, '新文件夹名称', 80).trim();
+      if (!fromGroup || !toGroup || toGroup === '未分组') invalidDesign('请输入有效的新文件夹名称');
+      if (fromGroup !== toGroup) {
+        reclaimFolderAlias(toGroup, fromGroup);
+        const idx = folders.indexOf(fromGroup);
+        if (idx >= 0) {
+          if (folders.includes(toGroup)) folders.splice(idx, 1);
+          else folders[idx] = toGroup;
+        } else if (!folders.includes(toGroup)) {
+          folders.push(toGroup);
+        }
+        aliases[fromGroup] = toGroup;
+        for (const [k, v] of Object.entries(aliases)) {
+          if (v === fromGroup) aliases[k] = toGroup;
+        }
+        if (aliases[toGroup] === toGroup || aliases[toGroup] === null) {
+          delete aliases[toGroup];
+        }
+      }
+    } else if (type === 'folder.dissolve') {
+      const group = planningText(input.group ?? input.name, '文件夹名称', 80).trim();
+      if (!group) invalidDesign('请指定要移出解散的文件夹');
+      const nextFolders = folders.filter(item => item !== group);
+      folders.length = 0;
+      folders.push(...nextFolders);
+      for (const entry of state.designs.values()) {
+        if (entry.scope || entry.groupOverride === null) continue;
+        const rawGroup = (entry.groupOverride ?? entry.versions.at(-1)?.group)?.trim();
+        if (!rawGroup) continue;
+        const effectiveGroup = Object.hasOwn(aliases, rawGroup) ? aliases[rawGroup] : rawGroup;
+        if (effectiveGroup === group) {
+          pinnedDesignOverrides[entry.id] = null;
+        }
+      }
+      aliases[group] = null;
+      for (const [k, v] of Object.entries(aliases)) {
+        if (v === group) aliases[k] = null;
+      }
+    } else if (type === 'team.create') {
+      const label = planningText(input.label, '团队名称', 60).trim();
+      if (!label) invalidDesign('请输入有效的团队名称');
+      if (teams.length >= 40) conflict('单项目团队空间数量已达上限');
+      const rawId = typeof input.teamId === 'string' && input.teamId.trim()
+        ? input.teamId.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 48)
+        : `team-${randomUUID().slice(0, 6).toLowerCase()}`;
+      const id = rawId || `team-${randomUUID().slice(0, 6).toLowerCase()}`;
+      if (teams.some(t => t.id === id || t.label === label)) conflict('同名或同编号的团队已存在');
+      teams.push({ id, label, createdBy: actor.id, createdAt: now });
+      return {
+        result: { type, id },
+        changes: {
+          libraryOrganization: {
+            ...(folders.length ? { folders } : {}),
+            ...(teams.length ? { teams } : {}),
+            ...(Object.keys(aliases).length ? { folderAliases: aliases } : {}),
+          },
+        },
+      };
+    } else if (type === 'team.rename') {
+      const teamId = planningText(input.teamId, '团队编号', 60).trim();
+      const label = planningText(input.label, '团队新名称', 60).trim();
+      const target = teams.find(t => t.id === teamId);
+      if (!target) missing('未找到要重命名的团队空间');
+      if (teams.some(t => t.id !== teamId && t.label === label)) conflict('同名团队已存在');
+      target!.label = label;
+    } else if (type === 'team.delete') {
+      const teamId = planningText(input.teamId, '团队编号', 60).trim();
+      const idx = teams.findIndex(t => t.id === teamId);
+      if (idx >= 0) teams.splice(idx, 1);
+    }
+
+    return {
+      result: { type },
+      changes: {
+        libraryOrganization: {
+          ...(folders.length ? { folders } : {}),
+          ...(teams.length ? { teams } : {}),
+          ...(Object.keys(aliases).length ? { folderAliases: aliases } : {}),
+        },
+        ...(Object.keys(pinnedDesignOverrides).length ? { designGroupOverrides: pinnedDesignOverrides } : {}),
+      },
+    };
+  }
+
+  private moveDesignFolderCommand(input: Record<string, unknown>, { actor, state }: Context): Update {
+    const id = designId(input.designId, '稿件编号');
+    const entry = state.designs.get(id) ?? missing('该稿件不存在');
+    if (entry.readOnlyDemo) forbidden('只读演示稿件不可移动');
+    if (input.scope !== undefined && input.scope !== null) {
+      if (!actor.steward) forbidden('请由项目管理者调整正式模块归属');
+      const scope = parseDesignScope(input.scope);
+      validateScope(state, scope);
+      return {
+        result: { type: 'design.folder.move', designId: id },
+        changes: { design: { id, scope, groupOverride: null } },
+      };
+    }
+    if (entry.scope && !actor.steward) {
+      forbidden('请由项目管理者调整已绑定正式模块的稿件归属');
+    }
+    const rawGroup = typeof input.group === 'string' ? input.group.trim() : '';
+    if (!rawGroup || rawGroup === '未分组') {
+      return {
+        result: { type: 'design.folder.move', designId: id },
+        changes: { design: { id, scopeCleared: true, groupOverride: null } },
+      };
+    }
+    const targetGroup = planningText(rawGroup, '目标文件夹', 80);
+    const currentOrg = state.libraryOrganization ? structuredClone(state.libraryOrganization) : {};
+    const folders = [...(currentOrg.folders ?? [])];
+    const aliases: Record<string, string | null> = { ...(currentOrg.folderAliases ?? {}) };
+    const pinnedDesignOverrides: Record<string, string | null> = {};
+    let orgMutated = false;
+    if (!folders.includes(targetGroup)) {
+      folders.push(targetGroup);
+      orgMutated = true;
+    }
+    if (Object.hasOwn(aliases, targetGroup)) {
+      const mapped = aliases[targetGroup];
+      if (mapped !== targetGroup) {
+        for (const d of state.designs.values()) {
+          if (d.id === id || d.scope || d.groupOverride === null) continue;
+          const dRawGroup = (d.groupOverride ?? d.versions.at(-1)?.group)?.trim();
+          if (dRawGroup === targetGroup) {
+            pinnedDesignOverrides[d.id] = mapped ?? null;
+          }
+        }
+      }
+      delete aliases[targetGroup];
+      orgMutated = true;
+    }
+    return {
+      result: { type: 'design.folder.move', designId: id },
+      changes: {
+        design: { id, scopeCleared: true, groupOverride: targetGroup },
+        ...(Object.keys(pinnedDesignOverrides).length ? { designGroupOverrides: pinnedDesignOverrides } : {}),
+        ...(orgMutated
+          ? {
+              libraryOrganization: {
+                ...currentOrg,
+                folders,
+                ...(Object.keys(aliases).length ? { folderAliases: aliases } : { folderAliases: undefined }),
+              },
+            }
+          : {}),
+      },
+    };
+  }
+}
+
+function resolveEffectiveDesignEntryGroup(
+  entry: DesignEntry,
+  aliases?: Record<string, string | null>,
+): string | undefined {
+  if (entry.groupOverride === null) return undefined;
+  const raw = (entry.groupOverride ?? entry.versions.at(-1)?.group)?.trim();
+  if (!raw || raw === '未分组') return undefined;
+  if (aliases && Object.hasOwn(aliases, raw)) {
+    const mapped = aliases[raw];
+    return mapped && mapped !== '未分组' ? mapped : undefined;
+  }
+  return raw;
+}
+
+function collectKnownProjectFolders(state: WorkspaceState): Set<string> {
+  const known = new Set<string>();
+  const aliases = state.libraryOrganization?.folderAliases;
+  for (const folder of state.libraryOrganization?.folders ?? []) {
+    if (folder && folder !== '未分组') known.add(folder);
+  }
+  for (const system of state.systems.values()) {
+    for (const mod of system.modules) {
+      if (mod.name && mod.name !== '未分组') known.add(mod.name);
+    }
+  }
+  for (const design of state.designs.values()) {
+    const g = resolveEffectiveDesignEntryGroup(design, aliases);
+    if (g) known.add(g);
+  }
+  return known;
 }

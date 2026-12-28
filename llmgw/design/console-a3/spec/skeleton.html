@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LLMGW 统一模型网关外壳骨架</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light dark;font:13px/1.5 "Plus Jakarta Sans","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+body{margin:0;background:light-dark(#F7F8FA,#0B0D13);color:light-dark(#141824,#EEF1F7)}
+.shell{display:grid;grid-template-columns:196px minmax(0,1fr);min-height:100vh}
+aside{border-right:1px solid light-dark(#E3E6EE,#222838);background:light-dark(#FFFFFF,#121620);padding:12px 10px}
+.brand{font-size:15px;font-weight:700;padding:4px 8px 10px;border-bottom:1px solid light-dark(#E3E6EE,#222838);margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
+.badge-purple{font-size:11px;font-weight:600;padding:2px 6px;border-radius:4px;background:light-dark(#F0EEFD,#1D1A3B);color:light-dark(#4638C2,#B6AEFC)}
+.grp{font-size:11px;font-weight:600;color:light-dark(#5B6478,#848FA6);padding:8px 8px 4px}
+.nav-item{padding:6px 8px;border-radius:6px;font-size:13px;color:light-dark(#3E4659,#A7B0C2)}
+.nav-item.active{background:light-dark(#F0EEFD,#1D1A3B);color:light-dark(#4638C2,#B6AEFC);font-weight:600}
+.top{height:48px;border-bottom:1px solid light-dark(#E3E6EE,#222838);background:light-dark(#FFFFFF,#121620);padding:0 16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid light-dark(#E3E6EE,#222838);background:light-dark(#FFFFFF,#121620)}
+.metric{padding:10px 16px;border-right:1px solid light-dark(#E3E6EE,#222838);font-variant-numeric:tabular-nums}
+.metric b{display:block;font-size:17px;margin-top:2px}
+.work{display:grid;grid-template-columns:minmax(0,1fr) 260px}
+table{width:100%;border-collapse:collapse;background:light-dark(#FFFFFF,#121620);font-variant-numeric:tabular-nums}
+th,td{padding:8px 12px;text-align:left;border-bottom:1px solid light-dark(#E3E6EE,#222838);font-size:12px}
+th{color:light-dark(#5B6478,#848FA6);font-weight:600;background:light-dark(#F7F8FA,#0F131C)}
+.ok{padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;background:light-dark(#E8F7F1,#102A20);color:light-dark(#068A5F,#38C78A)}
+.warn{padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;background:light-dark(#FEF5E6,#2D200D);color:light-dark(#C97306,#F2A33A)}
+.drawer{border-left:1px solid light-dark(#D5DBE8,#2A3246);background:light-dark(#FFFFFF,#121620);padding:12px}
+pre{margin:8px 0 0;padding:8px;border-radius:6px;background:light-dark(#EFF1F6,#080A0F);color:light-dark(#1A2030,#DCE2F0);font:11px/1.45 "JetBrains Mono",monospace;overflow:auto}
+@media (max-width:760px){.shell{grid-template-columns:1fr}aside{display:none}.work{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body class="lg-console-shell">
+<div class="shell">
+  <aside>
+    <div class="brand"><span>LLMGW 网关</span><span class="badge-purple">v2</span></div>
+    <div class="grp">01 工作区</div><div class="nav-item">概览与对话快测</div>
+    <div class="grp">02 路由</div><div class="nav-item">模型目录与渠道池</div>
+    <div class="grp">03 开发者</div><div class="nav-item active">请求遥测日志</div><div class="nav-item">API 密钥</div>
+    <div class="grp">04 组织与治理</div><div class="nav-item">租户配额与脱敏审计</div>
+    <div class="grp">05 设置</div><div class="nav-item">服务网关连接自救</div>
+  </aside>
+  <main>
+    <header class="top">
+      <div><strong>请求遥测日志</strong> · 租户 <code>prd-agent-prod</code></div>
+      <div><span class="ok">上游健康 12/12</span> · <span>MAP SSO 互通</span></div>
+    </header>
+    <section class="metrics">
+      <div class="metric"><span>近 15m 请求量</span><b>18,420</b></div>
+      <div class="metric"><span>直连+转移成功率</span><b>99.94%</b></div>
+      <div class="metric"><span>P95 首字延迟 TTFT</span><b>412 ms</b></div>
+      <div class="metric"><span>今日预算消耗</span><b>$43.00 / $50.00</b></div>
+    </section>
+    <section class="work">
+      <table>
+        <thead><tr><th>Trace ID</th><th>调用方 AppCaller</th><th>模型</th><th>TTFT</th><th>状态</th></tr></thead>
+        <tbody>
+          <tr><td><code>req_9f3a81c2</code></td><td>prd-api.review</td><td>claude-sonnet-4</td><td>380 ms</td><td><span class="ok">200 直连命中</span></td></tr>
+          <tr><td><code>req_9f3a81b9</code></td><td>cds.design-audit</td><td>gemini-2.5-pro</td><td>640 ms</td><td><span class="warn">2 跳 · 故障转移</span></td></tr>
+          <tr><td><code>req_9f3a81a4</code></td><td>map.defect-triage</td><td>gpt-4.1</td><td>290 ms</td><td><span class="ok">200 直连命中</span></td></tr>
+        </tbody>
+      </table>
+      <aside class="drawer">
+        <strong>调用链抽屉 · req_9f3a81b9</strong>
+        <p style="font-size:12px;color:light-dark(#3E4659,#A7B0C2);margin:6px 0">第 1 跳 anthropic-hk 429 (180ms) -> 第 2 跳 vertex-sg 200 (460ms)</p>
+        <pre>{"upstream":"vertex-sg","status":200,"auth":"[REDACTED]","tokens":2410}</pre>
+      </aside>
+    </section>
+  </main>
+</div>
+</body>
+</html>

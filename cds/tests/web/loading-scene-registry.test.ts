@@ -24,7 +24,7 @@ describe('加载场景登记由真实路由约束', () => {
   });
   it('所有控制台路由有明确登记，不能静默退回六方块', () => {
     const routes = [...fs.readFileSync(path.join(src, 'App.tsx'), 'utf8').matchAll(/<Route path="([^"]+)"/g)].map(m => m[1]);
-    const standalone = new Set(['/', '/login', '/connect-device', '/auth/sso', '/preview-preparing', '/preview-access', '/hello', '/s/:token', '*']);
+    const standalone = new Set(['/', '/login', '/activate', '/connect-device', '/auth/sso', '/preview-preparing', '/preview-access', '/hello', '/s/:token', '*']);
     expect(scenes.filter(s=>s.scope!=='standalone').map(s => s.route).sort()).toEqual(routes.filter(route => !standalone.has(route)).sort());
     expect(new Set(scenes.map(s => s.route)).size).toBe(scenes.length);
     for (const scene of scenes.filter(s=>s.scope!=='standalone')) {
@@ -85,6 +85,7 @@ describe('加载场景登记由真实路由约束', () => {
   it('独立登录和公开状态也登记并复用专用骨架', () => {
     const { MemoryRouter } = createRequire(path.resolve('web/package.json'))('react-router-dom');
     expect(pageSkeletonForPath('/login').type).toBe(AuthPageSkeleton);
+    expect(render(pageSkeletonForPath('/activate'))).toContain('正在核对邀请');
     expect(pageSkeletonForPath('/connect-device').type).toBe(AuthPageSkeleton);
     expect(render(createElement(MemoryRouter,null,pageSkeletonForPath('/login')))).toContain('data-auth-form-skeleton');
     expect(render(pageSkeletonForPath('/s/fixture-token'))).toBe(render(createElement(PublicStatusSkeleton)));
@@ -102,14 +103,16 @@ describe('加载场景登记由真实路由约束', () => {
     const fallback = (route: string, search?: string, hash?: string) => render(pageSkeletonForPath(route, { search, hash }));
     const designLibrary = fallback('/design');
     expect(designLibrary).toContain('dw-card-grid');
-    expect(designLibrary).toMatch(/aria-label="等你处理"[\s\S]*aria-label="最近更新"[\s\S]*aria-label="文件夹"/);
-    expect(designLibrary).toContain('dw-folder-art');
+    expect(designLibrary).toContain('aria-label="全部最新更新"');
+    expect(designLibrary).not.toContain('dw-folder-art');
     const designList = fallback('/design', '?mode=list');
     expect(designList).toContain('dw-list');
-    expect(designList).toContain('dw-folder-art');
+    expect(designList).not.toContain('dw-folder-art');
+    const designFoldersWall = fallback('/design', '?view=folders');
+    expect(designFoldersWall).toContain('aria-label="文件夹"');
+    expect(designFoldersWall).toContain('dw-folder-art');
     const designSearch = fallback('/design', '?q=导航&mode=list');
     expect(designSearch).toContain('dw-list');
-    expect(designSearch).not.toContain('aria-label="最近更新"');
     expect(designSearch).not.toContain('dw-folder-art');
     const designDraft = fallback('/design', '?design=fixture');
     expect(designDraft).toContain('data-design-detail-skeleton');

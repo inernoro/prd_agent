@@ -1,7 +1,7 @@
 // OpenRouter 风格日志视图的自包含工具/注册表（移植自 prd-admin llmLogsView.helpers + protocolRegistry）。
 // 注册表模式：列定义/时间段/指标/协议色集中一处，禁组件内 switch 硬编码。
 
-import type { LlmLogListItem } from './types';
+import type { LlmLogListItem, RequestSpend } from './types';
 
 export const DASH = '—';
 
@@ -11,6 +11,13 @@ export const MODEL_FALLBACK_SCOPE = '模型解析回退记录；线路备用见�
 /** Nullable model-resolution flag; provider-route attempts are a separate fact. */
 export function formatModelFallback(value?: boolean | null): string {
   return value == null ? '未记录' : value ? '是' : '否';
+}
+
+/** 测试流量用途的人话短标签：密钥验证 / 型号测试 */
+export function requestPurposeLabel(purpose?: string | null): string | null {
+  if (purpose === 'key-verification') return '密钥验证';
+  if (purpose === 'model-test') return '型号测试';
+  return null;
 }
 
 // ── 数值/时间格式化 ──
@@ -85,6 +92,35 @@ export function costKindLabel(kind?: string | null, provider?: string | null): s
 export function costKindBadgeLabel(kind?: string | null, provider?: string | null): string {
   if (kind === 'official_baseline_estimate') return '官方基准价估算';
   return costKindLabel(kind, provider);
+}
+
+export function spendEvidence(spend?: RequestSpend | null) {
+  if (!spend) return null;
+  let label: string;
+  switch (spend.source) {
+    case 'reference': label = '公开价估算'; break;
+    case 'channel_reference': label = '模型参考价'; break;
+    case 'speech_reference': label = '按字符估算'; break;
+    case 'speech_pending': label = '待核对用量'; break;
+    case 'reference_upper': label = '按较高价估算'; break;
+    case 'reported': label = '上游金额'; break;
+    case 'snapshot': label = '请求时估算'; break;
+    case 'no_usage': label = '无可计价用量'; break;
+    case 'currency': label = '原币单列'; break;
+    case 'tier': label = '待补档位价'; break;
+    case 'usage_conflict': label = '用量待核对'; break;
+    default: label = '待补价';
+  }
+  const unit = spend.usd != null ? 'USD' : 'CNY';
+  const value = spend.usd ?? spend.cny;
+  const schedule = spend.source === 'speech_reference' ? '豆包语音按量价' : 'OpenAI Standard';
+  return {
+    label,
+    title: [spend.reason, spend.referenceDate && schedule + ' · ' + spend.referenceDate,
+      value != null ? value.toLocaleString('en-US', { maximumFractionDigits: 12 }) + ' ' + unit : null]
+      .filter(Boolean).join(' · '),
+    amount: value == null ? null : fmtCost(value, unit),
+  };
 }
 
 export function fmtShortTime(iso?: string | null): string {
@@ -371,5 +407,43 @@ export function gatewayRejection(item: Pick<LlmLogListItem, 'provider' | 'error'
     case 'GATEWAY_REQUEST_REJECTED':
       return { label: '429', hint: '网关已拒绝请求，原记录未细分原因。请核对同一时间的预警和任务授权。' };
     default: return null;
+  }
+}
+
+/** 请求详情抽屉用：将网关准入阶段（gateway-auth）的机器拦截码翻译为普通人可读的中文原因与下一步动作。 */
+export function describeGatewayAuthDetail(item: Pick<LlmLogListItem, 'provider' | 'error' | 'statusCode'>): string | null {
+  if (item.provider !== 'gateway-auth') return null;
+  const from429 = gatewayRejection(item);
+  if (from429) return from429.hint;
+  const code = (item.error || '').trim();
+  switch (code) {
+    case 'TASK_EXECUTION_LEASE_INVALID':
+      return '网关准入保护拦截（未发往上游、0 计费）：所属后台任务已完成、已取消，或 45 秒执行租约已到期；通常由远程执行器在任务收尾后的残留重试触发。若任务非预期中断，请从原业务入口重新发起。';
+    case 'TASK_PERMIT_REQUIRED':
+    case 'TASK_PERMIT_INVALID':
+    case 'TASK_PERMIT_MISMATCH':
+    case 'TASK_PERMIT_RUN_DENIED':
+    case 'TASK_PERMIT_CALLER_DENIED':
+    case 'TASK_PERMIT_SUBJECT_DENIED':
+    case 'TASK_PERMIT_SCOPE_DENIED':
+    case 'TASK_PERMIT_DEPLOYMENT_DENIED':
+    case 'GATEWAY_INVOCATION_NOT_AUTHORIZED':
+      return '网关任务许可拦截（未发往上游、0 计费）：当前任务的执行许可已过期、跨环境不匹配或超出授权调用方范围；请从正常业务入口重新发起任务。';
+    case 'GATEWAY_RUNTIME_TASK_BUDGET_EXCEEDED':
+    case 'TASK_BUDGET_POLICY_REQUIRED':
+    case 'GATEWAY_TASK_BUDGET_PHYSICAL_ADMISSION_REQUIRED':
+      return '网关任务预算保护拦截（未发往上游、0 计费）：单次任务金额已触达预算上限或缺少金额预占；请核对任务预算设置。';
+    case 'APP_CALLER_NOT_FOUND':
+      return '网关路由拦截（HTTP 404）：该调用方编码尚未登记，请先在「调用方」或接入向导中核对调用方配置。';
+    case 'MULTIPART_REF_NOT_FOUND':
+      return '网关参数拦截（HTTP 404）：请求引用的分片或临时附件已过期或不存在，请重新上传后重试。';
+    default:
+      if (item.statusCode === 404) {
+        return '网关路由拦截（HTTP 404，未发往上游）：请求的接口路径、公开模型标识或绑定目标不存在；请核对调用方绑定的模型池与模型名。';
+      }
+      if (item.statusCode === 401 || item.statusCode === 403) {
+        return '网关鉴权拦截（未发往上游、0 计费）：接入密钥或短期运行凭据已失效、已撤销或无权访问当前调用方与模型。';
+      }
+      return null;
   }
 }

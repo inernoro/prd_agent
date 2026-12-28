@@ -2,12 +2,12 @@
 name: create-visual-test-to-kb
 description: "用于执行 /验收、/视觉验收、/video-check、视频验收、实走录屏与重剪、页面或功能验收、回归验收、视觉测试、功能交付收尾中的正式验收、验收报告纠偏与归档（create visual test）。先做验收设计和场景编排，真人路径取证，按 ZZ 照做风标准生成，经准入、CDS 项目归档和线上打开验证后交付可达深链。只列人工清单、代码审查或离线诊断不构成正式验收。先电脑后手机，按实际时间和原速呈现操作、结果与问题等级，复核压缩后的播放器、字幕和页面文字是否清晰。"
 metadata:
-  version: 1.4.0
+  version: 1.6.1
 ---
 
 # 验收归档 v2 — 统一视觉验收全流水线
 
-> **版本**：v1.4.0 | **状态**：已落地 | **触发**：`/验收`、`/视觉验收`、"视觉验收"、"验收"、"视觉测试"、"实走录屏"、"视频验收"、`/video-check`、"验收归档"、"create visual test"
+> **版本**：v1.6.1 | **状态**：已落地 | **触发**：`/验收`、`/视觉验收`、"视觉验收"、"验收"、"视觉测试"、"实走录屏"、"视频验收"、`/video-check`、"验收归档"、"create visual test"
 
 > 一条不可分的流水线:**标准定义测什么/怎么截/怎么命名 → 模拟人类浏览器取证 → 证据落 CDS 验收中心出直达深链**。
 > 主纲在此,完整规则按需加载(见下"按需文件")。规则 SSOT 先读仓库 `doc/`,外部技能包才读 `references/rules/`;`reference/standard-v2.md` 是执行协议和准入下限,同样必读。
@@ -23,6 +23,12 @@ metadata:
 技能发布到市场后，必须读回条目的 version/updatedAt，并重新下载安装包核对 CLI 与文档版本；上传成功不能代替消费端校验。
 
 ## 交付视频前先按人类视角验收
+
+## 技能版本单源同步与页面强绑定（强制）
+
+- 每次修改本技能的执行协议、归档脚本、页面模板或质量门禁（`SKILL.md`、`reference/standard-v2.md`、`scripts/` 非测试文件），**必须同步递增**本文件 `metadata.version` 与顶部 `> **版本**：vX.Y.Z`（CI `Acceptance Report Gate` 会自动拦截未升版改动）。
+- `archive_report.py` 动态读取本文件 `metadata.version`，强制写入每份生成页面的 `<html data-skill-version>`、`<meta name="acceptance-skill-version">`、首屏与页脚可见的 `模板 vX.Y.Z` 标识、`acceptance-meta` 以及 `report-ssot-summary`，并如实记录质量门禁执行态（`enforced` / `force-bypassed` / `diagnostic-failed`）；禁止在脚本中另写硬编码版本。
+- 业务文档版次（`report_version`，默认 `v0.9`）仍仅由人工显式改版，与技能模板版本各司其职、互不混淆。
 
 按 `guide.acceptance.report-evidence.md` §4.2 和 [成片步骤](reference/standard-v2.md#walkthrough) 执行，包含 `/video-check` 和重剪任务。
 
@@ -78,6 +84,8 @@ metadata:
    node "<SKILL_DIR>/scripts/verify-open.mjs" --receipt "<outDir>/archive.log" "<标题片段>" 1 --video
    ```
    只在报告含录屏时传 `--video`。**只转发核验成功后输出的最后一行 Markdown**，自动化直接取 `VERIFIED_REPORT_JSON` 中的 `markdown` 或 `url`。保留原字符串的域名、参数顺序、编码和文件夹。禁止手拼、重抄编号、改写或改用别的地址。没有该输出就不交付链接。
+
+   使用 `ACC_BROWSER_EXECUTABLE` 指定桌面无头 Chrome 时，技能会在打开页面前让浏览器按目标视口校准内容区。遇到沙箱报告底边点不中，保留首次失败，核对窗口与内容区尺寸。复验必须用原回执、原视口和默认中心点击，禁止改点边角、强制点击、脚本派发事件或解除沙箱来判通过。
    若直达入口要求本人登录，在有桌面的环境把 `CDS_HOST` 设为回执所属的 HTTPS 站点，保留原命令及 `--receipt`，追加 `--interactive-login`。本人在独立窗口登录 CDS，三分钟内进入项目列表后脚本会自动打开原报告。此模式不向页面发送机器密钥，不导入或导出浏览器会话。没有权限或无法交互时保留未通过结果，不能改发正文接口或另建分享。
    （仅在离线排障或无 CDS 凭据的沙箱自检时，复制一份 `report.mode="local"` 的临时配置并加 `--local-diagnostic` 生成本地诊断 HTML，同样必须跑通 `verify-open.mjs --video`。）
 
@@ -118,11 +126,23 @@ python3 "$SKILLS_ROOT/create-visual-test-to-kb/scripts/archive_report.py" \
 
 执行任何验收前,按以下顺序加载规范:
 
-1. 仓库 SSOT: `doc/rule.acceptance.map-enterprise.md`, `doc/rule.acceptance.ssot.md`, `doc/guide.acceptance.daily-sop.md`, `doc/guide.acceptance.report-evidence.md`, `doc/design.acceptance.knowledge-governance.md`。
+1. 仓库 SSOT: `doc/rule.acceptance.map-enterprise.md`, `doc/rule.acceptance.report-quality.md`, `doc/rule.acceptance.ssot.md`, `doc/guide.acceptance.daily-sop.md`, `doc/guide.acceptance.report-evidence.md`, `doc/design.acceptance.knowledge-governance.md`。
 2. 技能包离线快照: `references/rules/*.md` 与 `references/rules/manifest.json`。仅当技能安装在外部项目、没有本仓库 `doc/` 时使用。
 3. 执行协议: `reference/standard-v2.md`。它定义归档准入、截图命名、报告结构和脚本约束,不得替代上面的规则源。
 
-`doc/` 是唯一主源。`references/rules/` 由 `python3 scripts/sync-acceptance-rule-snapshots.py` 生成,用于官方技能下载包离线运行。若两者都不存在,必须失败并说明缺少验收规范源;不得临时编一套规则。报告里的“这是什么测试”必须先用自己的语言解释,再链接这些规范文档。
+`doc/` 是唯一主源。`references/rules/` 由 `python3 scripts/sync-acceptance-rule-snapshots.py` 生成,用于官方技能下载包离线运行。若两者都不存在,必须失败并说明缺少验收规范源;不得临时编一套规则。正文不得自动注入重复的「基础知识：MAP 自动化测试规范」科普条；如需引用规范，先用自己的话说明本轮如何改变测试动作或判定，再给链接。
+
+### 质量标准与问题自动发现（VR-01 至 VR-10）
+
+`archive_report.py` 在归档 HTML 前自动执行 `scripts/report_quality_rules.py` 对照 `doc/rule.acceptance.report-quality.md` 逐项体检：
+- **阻断级（error）自动拦截**：空重点卡（`VR-01`）、首屏占位套话导语（`VR-02`）、分支名误抓标题词（`VR-03`）、有视频零跳点（`VR-05`）、重复一级标题或八股科普条或 Emoji（`VR-07`）、唯一算术真源与 fail 状态矛盾（`VR-08`）。
+- **告警级（warn）治理提醒**：移动端连续流程误归对照图（`VR-04`）、双端视频跳点重名（`VR-05`）、单份截图超 40 张或视频超 3 分钟膨胀（`VR-06`，建议单份控制在 8~30 张关键帧与 1~2 分钟内，多场景按主题拆轮）、缩略图带机械免圈注尾巴或声称双端缺单端图（`VR-09`）、关联 `DSN-*` 设计稿却未传 `--design` / `--task-id` 绑定闭环（`VR-10`）。
+- **在长期功能分支执行归档前**：确认本分支的验收技能脚本不落后于 `origin/main`，避免用旧分支模板生成缺账本、缺首屏视频的过期版式。
+- **独立自检 / 线上巡检命令**：
+  ```bash
+  python3 "<SKILL_DIR>/scripts/report_quality_rules.py" --html "<outDir>/report.html"
+  python3 "<SKILL_DIR>/scripts/report_quality_rules.py" --cds-recent 7 --limit 30
+  ```
 
 单个验收、每日验收和日报的链路边界、样式差异、归档位置和 Verdict 权限，统一由 `doc/rule.acceptance.map-enterprise.md` 的“验收链路总控矩阵”定义。本技能只承担验收执行和归档，不重新定义日报样式；日报若需要图片，只能借用本技能 harness 的取证环节。
 

@@ -43,9 +43,16 @@ public sealed class ImageModelSelectorTests
                 Assert.True(PreferenceModelSelection.TryNormalize(options, key, out var canonical));
                 Assert.Equal("pool_" + original.Id, canonical);
             }
-            // 同一瞬间落在同线路，不授权把已选择的另一逻辑模型改成当前默认。
-            Assert.False(PreferenceModelSelection.TryNormalize(options, migrated.Code, out _));
-            Assert.False(PreferenceModelSelection.TryNormalize(options, "pool_" + migrated.Id, out _));
+            // 展示目录支持回显，保存偏好走主干新增的权威目录，不能把已选身份改成当前默认。
+            var authoritative = await query.GetAuthoritativeModelPoolsAsync(
+                AppCallerRegistry.LiteraryAgent.Illustration.Text2Img, ModelTypes.ImageGen);
+            foreach (var key in new[] { migrated.Code, "pool_" + migrated.Id })
+            {
+                Assert.True(PreferenceModelSelection.TryNormalize(options, key, out var shown));
+                Assert.Equal("pool_" + original.Id, shown);
+                Assert.True(PreferenceModelSelection.TryNormalize(authoritative, key, out var saved));
+                Assert.Equal("pool_" + migrated.Id, saved);
+            }
         }
         var data = Data<object>(await toolbox.AgentParameters("visual-agent", default));
         var parameters = JsonSerializer.SerializeToElement(data).GetProperty("parameters").Deserialize<List<AgentParameter>>();
@@ -65,7 +72,7 @@ public sealed class ImageModelSelectorTests
         migrated.LegacyPoolIds.Add("previous-id");
         var gateway = Gateway([original, migrated, Image("third"), Image("THIRD")]);
         var query = new ModelPoolQueryService(gateway);
-        var options = await query.GetModelPoolsAsync(AppCallerRegistry.LiteraryAgent.Illustration.Img2Img, ModelTypes.ImageGen);
+        var options = await query.GetAuthoritativeModelPoolsAsync(AppCallerRegistry.LiteraryAgent.Illustration.Img2Img, ModelTypes.ImageGen);
 
         Assert.True(PreferenceModelSelection.TryNormalize(options, "previous", out var canonical));
         Assert.Equal("pool_" + migrated.Id, canonical);

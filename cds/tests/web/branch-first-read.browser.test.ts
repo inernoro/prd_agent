@@ -204,6 +204,90 @@ it('点击后详情读取和过渡并行，同次只读一次，权限拒绝后�
   } finally { await browser.close(); }
 }, 30_000);
 
+it('详情迟到时只为未操作的失败分支引导到容器，保留系统日志、部署与键盘选择', async () => {
+  const bundle = await buildBranchApp(
+    "createRoot(document.getElementById('root')).render(" +
+    '<MemoryRouter initialEntries={["/branches/demo"]}>' +
+    '<ConsoleAuthContext.Provider value={{status:{enabled:true,user:{isSystemOwner:false}},pending:false}}>' +
+    '<Routes><Route path="/branches/:projectId" element={<BranchListPage />} /></Routes>' +
+    '</ConsoleAuthContext.Provider></MemoryRouter>);',
+  );
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  try {
+    for (const action of ['idle', 'system', 'deployment', 'keyboard']) {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(6000);
+      const errors: string[] = [];
+      page.on('pageerror', e => errors.push(e.message));
+      const branch = { id: 'delayed', branch: 'demo', projectId: 'demo', status: 'running',
+        services: { api: { status: 'running', profileId: 'api', containerName: 'demo-api', hostPort: 8090 } } };
+      const failure = { ...branch, status: 'error', services: { api: { ...branch.services.api, status: 'error' } } };
+      let finish!: () => void;
+      const response = new Promise<void>(resolve => { finish = resolve; });
+      let reads = 0;
+      await page.route('**/*', async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const api = url.pathname.replace(/^\/_cds\//, '/');
+        if (request.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body:
+          '<style>article { padding: 12px }</style><div id="root"></div><script type="module" src="/ui.js"></script>' });
+        if (api === '/ui.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text });
+        if (api === '/api/projects/demo') return route.fulfill({ json: { id: 'demo', name: 'demo', branchPreview: { mode: 'multi', address: {} } } });
+        if (api.endsWith('/service-graph')) return route.fulfill({ json: { graph: { nodes: [], edges: [] } } });
+        if (api.endsWith('/container-logs')) return route.fulfill({ json: { logs: 'fixture' } });
+        if (api === '/api/branches' && url.searchParams.get('branch')) {
+          await response;
+          return route.fulfill({ json: { branches: [failure] } });
+        }
+        if (api === '/api/branches') return route.fulfill({ json: { branches: [branch] } });
+        if (api.endsWith('/activity-logs')) {
+          reads++;
+          return route.fulfill({ json: { logs: [{ id: 'entry', at: '2026-12-18T00:00:00Z', type: 'stop', note: '日志仍可见' }] } });
+        }
+        return route.fulfill({ json: { entries: [], services: [], logs: [], profiles: [], runs: [], versions: [], failedServices: [] } });
+      });
+      try {
+        await page.goto('https://cds.example.test/branches/demo');
+        await page.locator('[data-branch-card-id="delayed"]').click({ position: { x: 3, y: 3 } });
+        const dialog = page.getByRole('dialog', { name: '分支详情', exact: true });
+        const tabs = dialog.locator('.cds-branch-detail-tabs');
+        const system = dialog.getByRole('button', { name: '系统日志', exact: true });
+        const deployments = tabs.getByRole('button', { name: '部署与版本', exact: true });
+        await deployments.waitFor();
+        const diagnosis = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/failure-diagnosis'));
+        if (action === 'system') {
+          await tabs.getByRole('button', { name: '日志', exact: true }).click();
+          await system.click();
+          await dialog.getByText('日志仍可见', { exact: true }).waitFor();
+        }
+        if (action === 'deployment') await deployments.click();
+        if (action === 'keyboard') await deployments.press('Alt+3');
+        finish();
+        await diagnosis;
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        if (action === 'idle') {
+          await system.waitFor();
+          expect(await dialog.getByRole('button', { name: '容器日志', exact: true }).evaluate(el => el.classList.contains('font-semibold'))).toBe(true);
+        } else if (action === 'system') {
+          expect(await dialog.getByText('日志仍可见', { exact: true }).isVisible()).toBe(true);
+          expect(reads).toBe(1);
+        } else {
+          expect(await system.count()).toBe(0);
+          expect(await deployments.evaluate(el => el.classList.contains('font-semibold'))).toBe(true);
+        }
+        expect(errors).toEqual([]);
+      } finally {
+        finish();
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}, 45_000);
+
+
 it('同一快照的补读保留在途实时事件，断线与重连重新取全量，不继承摘要', async () => {
   const bundle = await buildBranchApp(`
     createRoot(document.getElementById('root')).render(

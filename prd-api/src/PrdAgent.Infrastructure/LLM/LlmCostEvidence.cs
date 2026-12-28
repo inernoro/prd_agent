@@ -1,11 +1,33 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace PrdAgent.Infrastructure.LLM;
 
 public static class LlmCostEvidence
 {
+    // 只取回执顶层的实际档位，不读取请求参数、消息正文、工具参数或模型生成的 JSON。
+    // 普通流式增量不需要二次解析；格式异常也不能影响内容交付。
+    public static string? ReadServiceTier(string? envelope)
+    {
+        if (envelope is null || !envelope.Contains("\"service_tier\"", StringComparison.Ordinal))
+            return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(envelope);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("service_tier", out var tier)
+                || tier.ValueKind == JsonValueKind.Null)
+                return null;
+            if (tier.ValueKind != JsonValueKind.String) return "unknown";
+            var value = tier.GetString()?.Trim().ToLowerInvariant();
+            return value is "default" or "standard" or "auto" or "priority" or "flex" or "scale"
+                ? value : "unknown";
+        }
+        catch (JsonException) { return null; }
+    }
+
     private static readonly string[] ProviderRequestIdHeaders =
     [
         "x-request-id",

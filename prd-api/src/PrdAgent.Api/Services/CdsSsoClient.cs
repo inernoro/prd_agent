@@ -124,7 +124,7 @@ public sealed record CdsSsoSettings(Uri? Issuer, string ClientId, Uri? RedirectU
 
 public sealed class CdsSsoClient
 {
-    private static readonly TimeSpan MaxLifetime = TimeSpan.FromHours(8);
+    internal static readonly TimeSpan MaxLifetime = TimeSpan.FromDays(30);
     private readonly CdsSsoSettings _settings;
     private readonly IHttpClientFactory _clients;
     private readonly ConfigurationManager<OpenIdConnectConfiguration>? _metadata;
@@ -301,7 +301,8 @@ public sealed class CdsSsoClient
 }
 
 internal sealed record CdsSsoFlow(string State, string Nonce, string Verifier, string SessionProof, string ReturnUrl,
-    string? BindingUser = null, string? BindingSession = null, bool PanelBinding = false, bool ChooseProjectAccount = false);
+    string? BindingUser = null, string? BindingSession = null, bool PanelBinding = false, bool ChooseProjectAccount = false,
+    string? GatewayOrigin = null);
 internal sealed record CdsSsoAuthorization(string Subject, string AccessToken, DateTime ExpiresAt, string? PreferredUsername = null);
 internal sealed record CdsSsoIdentity([property: JsonPropertyName("sub")] string? Subject,
     [property: JsonPropertyName("preferred_username")] string? PreferredUsername = null);

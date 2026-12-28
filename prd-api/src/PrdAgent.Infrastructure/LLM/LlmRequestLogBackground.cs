@@ -142,6 +142,7 @@ public sealed class LlmRequestLogBackground
             .Set(l => l.CacheReadInputTokens, done.CacheReadInputTokens)
             .Set(l => l.CacheCreationCountedInsideInput, done.CacheCreationCountedInsideInput)
             .Set(l => l.TokenUsageSource, done.TokenUsageSource)
+            .Set(l => l.ServiceTier, done.ServiceTier)
             .Set(l => l.ImageSuccessCount, done.ImageSuccessCount)
             .Set(l => l.AnswerText, answerText)
             .Set(l => l.ThinkingText, thinkingText)

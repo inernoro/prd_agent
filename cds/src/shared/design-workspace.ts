@@ -181,6 +181,10 @@ export type DesignVersion = {
   handoff?: DesignHandoffState;
   /** 由模型写、但出稿时没有凭据、还没用真实模型跑过的内容。补齐前不能开始实施。 */
   modelGaps?: string[];
+  /** 冻结的源草稿视觉与结构锚点（拍板转需求或声明 sourceBoard 时写入） */
+  sourceAnchor?: import('./design-fidelity.js').DesignSourceAnchor;
+  /** 本版正式稿相对于源草稿的保真对账报告（G-15 回执沉淀） */
+  fidelityReport?: import('./design-fidelity.js').DesignFidelityReport;
   demo?: DesignDemoStep[];
   goals?: DesignGoal[];
   demoData?: DesignDemoData;
@@ -311,6 +315,8 @@ export type DesignEntry = {
   recordAt?: string;
   id: string; projectId: string; designKey?: string; versions: DesignVersion[]; frozen?: number; pullRequest?: number;
   scope?: DesignScope;
+  /** 人工拖拽或文件夹整理后的文件夹覆写（null 表示移出到外层根目录未分组） */
+  groupOverride?: string | null;
   comments: DesignComment[]; runs: DesignRun[]; feedback?: DesignFeedback[]; reviewRequested?: boolean;
   currentSignoffRunId?: string | null;
   reviewers?: DesignReviewer[];
@@ -336,6 +342,8 @@ export type DesignEntry = {
     publisherIds: string[];
     reviewVersions: Record<string, number>;
     baselineFramework?: Pick<DesignVersion, 'framework' | 'frameworkVersion'>;
+    latestFeedbackAt?: string;
+    feedbackAwaitingByActor?: Record<string, string>;
   };
 };
 
@@ -382,6 +390,8 @@ export type DesignRequirement = {
   designKey: string; planId: string; planVersion: number; proposalId: string;
   title: string; requirements: string; sharedAt: string;
   scope?: DesignScope; owner?: DesignReviewer; assignee?: DesignReviewer;
+  /** 从草稿拍板转入时自动冻结的不可变源锚点 */
+  sourceAnchor?: import('./design-fidelity.js').DesignSourceAnchor;
   replies?: Array<{ id: string; author: DesignAuthor; body: string; at: string; planVersion: number }>;
 };
 export type DesignIntake = {
@@ -442,16 +452,33 @@ export type DesignThumbnailStatus = {
   renders: NonNullable<DesignVersion['renders']>;
 };
 
+export type DesignTeamGroup = {
+  id: string;
+  label: string;
+  createdBy?: string;
+  createdAt?: string;
+};
+
+export type DesignLibraryOrganization = {
+  /** 人工显式创建或重命名的文件夹目录（智能体不可擅自新增未登记文件夹） */
+  folders?: string[];
+  /** 项目下的团队空间列表（画板可自由移入指定团队） */
+  teams?: DesignTeamGroup[];
+  /** 文件夹重命名或解散移出外层的映射（key 为旧文件夹名，value 为新文件夹名或 null 外层根目录） */
+  folderAliases?: Record<string, string | null>;
+};
+
 export type DesignWorkspace = {
   ways?: DesignQuestionWay[];
   judgeTypes?: AcceptanceJudgeType[];
   projectId: string; designs: DesignEntry[]; frameworks: DesignFramework[];
   boards?: DesignBoardEntry[];
+  libraryOrganization?: DesignLibraryOrganization;
   coverPending?: boolean;
   requirements?: DesignRequirement[];
   systems?: DesignSystem[];
   frameworkGovernance?: DesignFrameworkGovernance;
   viewer?: DesignViewerState;
   permissions: { write: boolean; feedback?: boolean; feedbackSupplement?: boolean; frameworkPublish?: boolean; handoffCheck?: boolean; visual?: boolean; review: boolean; sign?: boolean; human?: boolean;
-    installedAcceptance?: boolean; programRecheck?: boolean; implementation?: boolean; steward: boolean; actorId: string; ownerUserId?: string };
+    installedAcceptance?: boolean; programRecheck?: boolean; implementation?: boolean; steward: boolean; actorId: string; actorLabel?: string; ownerUserId?: string };
 };

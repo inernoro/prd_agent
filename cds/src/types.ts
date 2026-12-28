@@ -4490,7 +4490,7 @@ export interface Project {
    */
   envMeta?: Record<string, EnvMeta>;
   /**
-   * 2026-05-01 Phase 9.5 新增 —— env 修改审计日志(ring buffer ≤ 200 条)。
+   * 2026-05-01 Phase 9.5 新增 —— env 修改审计日志(按体积上限保留,见 environment-audit-retention)。
    * 每次 customEnv 变更追加一条,GET /api/env/audit?scope=<projectId> 可读。
    * 不记 value,只记 keys(避免密钥进日志泄漏)。
    */
@@ -4878,6 +4878,8 @@ export interface Principal {
   /** 停用时间；停用的主体所有凭证一律不可用 */
   disabledAt?: string;
   disabledBy?: string;
+  /** 仅由系统所有者为个人账号开通。新项目沿用普通项目授权及撤销规则。 */
+  futureProjectGrant?: { grantedAt: string; grantedBy: string };
 }
 
 /**
@@ -4929,6 +4931,8 @@ export interface ProjectGrant {
   projectId: string;
   principalId: string;
   origin: 'created' | 'approved';
+  /** 由个人账号的未来项目授权自动生成。 */
+  automatic?: boolean;
   grantedAt: string;
   grantedBy?: string;
   revokedAt?: string;

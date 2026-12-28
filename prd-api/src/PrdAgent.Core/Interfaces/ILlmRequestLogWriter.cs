@@ -173,7 +173,8 @@ public record LlmLogDone(
     int? ReasoningTokens = null,
     bool? CacheCreationCountedInsideInput = null,
     string? CostKind = null,
-    string? ProviderTaskId = null);
+    string? ProviderTaskId = null,
+    string? ServiceTier = null);
 
 public sealed record LlmLogImagePayload(
     string? Base64Data,

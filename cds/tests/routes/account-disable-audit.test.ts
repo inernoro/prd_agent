@@ -317,6 +317,10 @@ describe('account disable and team audit through CDS', () => {
 
     const adminCookie = await signIn(admin.username);
     const member = await createUser('fixture-restore-managed', 'member', adminCookie);
+    expect((await call('PUT', projectsPath(member), adminCookie, { projectIds: [projectA], includeFutureProjects: true })).status).toBe(403);
+    const automatic = await createUser('fixture-auto', 'member');
+    expect((await call('PUT', projectsPath(automatic), ownerCookie, { projectIds: [projectA], includeFutureProjects: true })).status).toBe(200);
+    expect((await call('GET', projectsPath(automatic), adminCookie)).status).toBe(404);
     const assigned = await call('PUT', projectsPath(member), adminCookie, { projectIds: [projectA] });
     expect(assigned).toMatchObject({ status: 200, body: { projects: [{ id: projectA, authorized: true }] } });
     expect(await call('GET', projectsPath(member), adminCookie))

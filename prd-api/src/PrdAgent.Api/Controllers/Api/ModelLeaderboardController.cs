@@ -84,7 +84,7 @@ public class ModelLeaderboardController : ControllerBase
             publishedAt = snapshot.PublishedAt,
             sourceUrl = snapshot.SourceUrl,
             kind = string.IsNullOrEmpty(snapshot.Kind) ? BoardKind.Agent : snapshot.Kind,
-            stale = IsStale(snapshot.PublishedAt ?? snapshot.FetchedAt),
+            stale = IsStale(snapshot.FetchedAt),
             total = snapshot.Entries.Count,
             bashMetricLabel = snapshot.Entries.Any(e => e.BashReliability != null) ? "命令可靠性" : "命令恢复",
             totalSessions = snapshot.TotalSessions,
@@ -184,7 +184,7 @@ public class ModelLeaderboardController : ControllerBase
             fetchedAt = snapshot.FetchedAt,
             publishedAt = snapshot.PublishedAt,
             kind = string.IsNullOrEmpty(snapshot.Kind) ? BoardKind.Agent : snapshot.Kind,
-            stale = IsStale(snapshot.PublishedAt ?? snapshot.FetchedAt),
+            stale = IsStale(snapshot.FetchedAt),
             entries = snapshot.Entries.Take(limit).Select(Project),
         }));
     }

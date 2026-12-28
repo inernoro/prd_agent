@@ -62,6 +62,7 @@ export type Direction = {
 export type Tree = { directions: Direction[]; works: EmergenceWork[] };
 export type Session = Tree & {
   id: string; title: string; focus: string; fed: number; system: boolean; legacy: boolean; canEdit: boolean;
+  launchRequestId?: string;
   materials: EmergenceMaterial[];
   messages: EmergenceDetail['messages'];
   origin?: { id?: string; title: string; refs: EmergenceRef[]; /** 目标取自哪一段 */ goalRef?: EmergenceRef; /** 目标、想法还是点子；早先的没有 */ drive?: EmergenceDrive; /** 用户想要的、材料里写的、两者没对上的地方；早先的没有 */ asked?: string; stated?: string; gap?: string; /** 加固目标留下的，整棵树都带着 */ notes: EmergenceNote[] };
@@ -94,6 +95,7 @@ export function toSession(detail: EmergenceDetail): Session {
   const directions = rest.map((n) => toDirection(n, byId, nextFace, detail.inherited?.[n.id] ?? []));
   return {
     id: detail.tree.id, title: detail.tree.title, focus: detail.tree.focus ?? '', fed: detail.tree.fedCount,
+    launchRequestId: detail.tree.launchRequestId ?? undefined,
     system: detail.tree.useSystem, legacy: detail.tree.legacy, canEdit: detail.canEdit,
     materials: detail.materials, messages: detail.messages, works: detail.works, run: detail.run ?? undefined,
     probes: detail.probes ?? [], probeFailed: detail.probeFailed ?? undefined,
@@ -210,9 +212,13 @@ export function answerPoints(text: string): AnswerPoint[] {
   return out.map((p) => ({ ...p, refs: [...new Set(p.refs)] }));
 }
 
-/** 截断处不留半个英文词和孤零零的标点 */
-export const clip = (text: string, size: number) =>
-  text.length > size ? `${text.slice(0, size).replace(/[A-Za-z0-9]+$/, '').replace(/[\s，。、：；「『（《]+$/, '')}…` : text;
+/** 和服务端 EmergencePrompts.Clip 一样不切开代理对。只有展示摘要才清理半个英文词和末尾标点。 */
+export function clip(text: string, size: number, mode: 'display' | 'stored' = 'display') {
+  if (text.length <= size) return text;
+  const splitPair = (text.codePointAt(size - 1) ?? 0) > 0xffff;
+  const prefix = text.slice(0, splitPair ? size - 1 : size);
+  return (mode === 'stored' ? prefix : prefix.replace(/[A-Za-z0-9]+$/, '').replace(/[\s，。、：；「『（《]+$/, '')) + '…';
+}
 
 /** 正在写的这一条：先占好位置。没在长就是空 */
 export function growingAt(s: Session): Direction | undefined {

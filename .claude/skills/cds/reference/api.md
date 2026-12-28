@@ -22,10 +22,10 @@
 
 - `GET /api/agent/setup.md`：匿名接入说明，只返回公开操作约定；目标使用 `target=existing&project=<id>`、`target=new` 或 `target=system`。
 - `mission=<登记任务 ID>` 复用页面任务目录；`stage=task` 在自检后按需读取该任务的步骤、安全边界和验收条件。
-- `GET /api/agent/setup.json`：匿名协议与 CLI 版本、技能选择，不查询项目数据、不签发凭据。
+- `GET /api/agent/setup.json`：匿名协议与 CLI 版本、技能选择，不查询项目数据、不签发凭据。可升级的归档通过 `skillUpdate` 返回协议、权限策略和归档摘要。Agent 按[首次自动升级](drop-in.md#首次自动升级)核对同站归档。
 - `cdscli setup-check --host <接入主机> --project <真实项目 ID> --skills <逗号分隔技能>`：实际校验技能、版本、凭据及目标访问；系统只读任务使用 `--system`。失败返回非零状态和脱敏的阶段、原因与恢复动作，不能作为业务验收通过的证据。
   自检请求不跟随重定向；任一阶段遇到 301/302/303/307/308 时返回 `unexpected_redirect`，停止后续请求并提示核对主机与代理，不把它当作缺权限重新授权。
-  完整技能包（六个技能）必须包含可读、版本匹配的 `cds/cli/cds-skill-manifest.json`，并通过其中所有分发文件的 SHA-256 摘要校验；缺失或混装时统一更新完整包，用户额外文件不受影响。
+  完整技能包（七个技能）必须包含可读、版本匹配的 `cds/cli/cds-skill-manifest.json`，并通过其中所有分发文件的 SHA-256 摘要校验；缺失或混装时统一更新完整包，用户额外文件不受影响。
 
 ## 核心分组速查
 
@@ -153,9 +153,33 @@
 | GET | `/api/cds-system/operator/requests/:id` | `operator status <id>`、`operator wait <id> --timeout 60`。数据库也支持 `db status` 和 `db wait` |
 | GET | `/api/cds-system/operator/mine?limit=20` | `operator mine --limit 20`，取本人最近 1 至 100 笔回执 |
 
-按当前凭据的 `ops[].requestable` 和参数清单选择操作。文件只含参数对象，CLI 组装 `{opId,args}`。数据库用目标项目凭据，绑定项目、分支、资源和具体操作。SQL Server 仅允许受支持的托管实例单次审批建库。
+按当前凭据的 `ops[].requestable` 和参数清单选择操作。文件只含参数对象，CLI 组装 `{opId,args}`。数据库用目标项目凭据，绑定项目、分支、资源和具体操作。受管 SQL Server 的 `database.sql` 仅允许单次审批建库。`database.sqlserver-preview` 独立审批，适用于下述预览服务。
 
 HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全字段，旧版从 `request` 判断。仅 `completed` 报执行成功。待批和执行中继续按编号查询，回执不明时查本人记录，勿重放。详细恢复动作见[授权运维与审批回执](../SKILL.md#授权运维与审批回执)。机器无审批权限。
+
+### SQL Server 预览库初始化
+
+本入口面向使用 Apollo 业务配置、Redis 迁移锁和 EF Core 的 CdsPreview 服务。普通服务类型也可能是受管 SQL Server。控制面核对官方镜像、运行容器、项目及分支。数据面板的通用 SQL 浏览、任意脚本导入与本入口分开。
+
+初始化和迁移部署仅支持主控本机。分支归属远端执行器时不能申请。审批后若迁移部署被调度至远端，CDS 会在交接前拒绝，请选择主控本机重新部署同一提交。不要向执行器手动转交连接配置。
+
+1. 项目方核对分支独占配置与目标库、备份、所有消费者和休眠分支的唤醒路径，确认 Apollo 中的业务主从、登录和数据库与申请一致。共享时先隔离。CDS 检查其他分支生效环境中的配置服务地址和显式数据库绑定，无法发现外部消费者或代读 Apollo 的业务路由。
+2. 项目方准备本机已有 `:sha-<完整提交>` 镜像的服务，使用镜像默认启动命令。两项 .NET 环境为 `CdsPreview`，`current_env=cds`，`CDS_PROJECT_ID`、`CDS_BRANCH`、`CDS_SQL_RESOURCE` 对应项目、分支 ID 和资源 ID。`DatabaseMigration__Server` 为资源 ID 去掉 `infra:` 后加 `,1433`，`DatabaseMigration__TargetDatabase` 为库名，`DatabaseMigration__Enabled` 和 `DatabaseMigration__SeedEnabled` 均为 `false`。`apollo__MetaServer` 或 `apollo:MetaServer` 指向该项目的配置服务。服务现有 `DB_PASSWORD` 须满足 SQL Server 口令策略且为 8 至 128 个可打印 ASCII 字符。Redis 使用项目内 6379 端口与逻辑库 0。
+3. 项目 Agent 用 `operator capabilities` 核对 `requestable`。仅通过 `operator request database.sqlserver-preview --args-file preview.json --wait 60` 提交一次。系统所有者复核提交、空库、业务登录、归属、服务与表清单后只批准本次。`existing` 要求现有独占空库，`create` 要求库不存在。登录已存在、有用户对象、其他会话或库级扩展属性时停止，禁止自动清库、重置登录或重复建库。
+
+```json
+{
+  "projectId": "example", "branchId": "example-feature", "profileId": "api",
+  "resourceId": "infra:preview-sql", "configResourceId": "infra:preview-config",
+  "redisResourceId": "infra:preview-redis", "database": "example_preview",
+  "mode": "existing", "login": "example_reader", "ownerProperty": "ExamplePreviewOwner",
+  "readTables": ["dbo.Activity", "dbo.ActivityExtend"]
+}
+```
+
+4. 用 `db wait <原编号> --timeout 60` 查询。`completed` 且 `verification.prepared=true` 证明账号与归属已准备。业务登录此时无业务表权限。迁移登录仅在目标库获得建表、查看定义、修改 dbo 架构、引用、查询和插入权限。库级属性值为 `项目ID|分支ID|资源ID`。结果未知先核实数据库、账号及记录，建库与写入本地记录无法跨系统回滚。待批有误请系统所有者拒绝原编号。
+5. 经部署授权后，在 24 小时内只对目标分支服务切换迁移开关，按需要启用合成样本。部署同一提交，CDS 校验原容器、库 GUID、登录 SID、归属、配置及镜像 ID 后，在运行时注入 `DatabaseMigration__Owner`、`DatabaseMigration__ConnectionString` 和 `DatabaseMigration__Redis`。私有绑定保存在主控数据目录 `sqlserver-preview/`，需按敏感数据保护。部署后最多等 60 秒，核对 `dbo.__EFMigrationsHistory` 和指定表后授予业务账号对象级 `SELECT`。未确认时检查迁移日志、历史与实际权限。
+6. 项目方验证首次迁移、同提交幂等重部署、重启及业务接口。管理员复核实际权限和样本数量。关闭两个开关并重新部署以移除运行时凭据，管理员收回临时迁移权限和登录。24 小时只限制再次注入，已运行的容器和现有 SQL 登录不会在到期时自动失效。更换镜像、数据库或配置后需重新核实绑定，禁止重放初始化。
 
 ## 环境变量（scope 感知）
 

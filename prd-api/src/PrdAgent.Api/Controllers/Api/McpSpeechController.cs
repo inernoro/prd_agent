@@ -55,21 +55,29 @@ public sealed class McpSpeechController(SpeechGenerationService speech, IAdminPe
         var manage = granted.Contains(AdminPermissionCatalog.McpSpeechManage) || granted.Contains(AdminPermissionCatalog.Super);
         List<PrdAgent.Core.LlmGateway.AvailableModelPool> pools = new();
         SpeechProfile? starter = null;
+        List<SpeechProfile> additionalStarters = [];
         string? directoryError = null;
         if (manage)
         {
             try
             {
                 pools = await speech.GetModelPoolsAsync();
-                if (settings.Profiles.Count == 0)
-                    starter = await speech.GetDoubaoStarterAsync(pools, HttpContext.RequestAborted);
+                var candidates = await speech.GetDoubaoStartersAsync(pools, HttpContext.RequestAborted);
+                if (settings.Profiles.Count == 0) starter = candidates.FirstOrDefault();
+                foreach (var candidate in candidates.Where(p => DoubaoSpeech.SupportsDirections(p.DefaultVoiceId)))
+                {
+                    if (settings.Profiles.Any(p => p.ModelPoolId == candidate.ModelPoolId &&
+                        p.Voices.Any(v => v.Id == candidate.DefaultVoiceId))) continue;
+                    if (candidate != starter) candidate.IsDefault = false;
+                    additionalStarters.Add(candidate);
+                }
             }
             catch (HttpRequestException) { directoryError = "网关模型目录暂不可用，请检查模型网关连接后刷新。"; }
             catch (TimeoutException) { directoryError = "网关查询超时，请重新检测语音模型。"; }
             catch (OperationCanceledException) when (!HttpContext.RequestAborted.IsCancellationRequested)
             { directoryError = "网关查询超时，请重新检测语音模型。"; }
         }
-        return Ok(ApiResponse<object>.Ok(new { settings.Environment, settings.Revision, settings.Profiles, canManage = manage, starter,
+        return Ok(ApiResponse<object>.Ok(new { settings.Environment, settings.Revision, settings.Profiles, canManage = manage, starter, additionalStarters,
             quotaRules = manage ? settings.QuotaRules : null, quotaHistory = manage ? settings.QuotaHistory : null,
             quickUsage = manage ? await speech.GetQuickUsageAsync() : null,
             modelPools = pools.Select(x => new { id = x.Code, name = x.Name }), directoryError }));

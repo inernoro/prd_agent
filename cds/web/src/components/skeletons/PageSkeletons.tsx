@@ -270,6 +270,11 @@ export function pageSkeletonForPath(pathname: string, capabilities: { canManageP
   }
   switch (scene?.kind) {
     case 'auth': return <AuthPageSkeleton />;
+    case 'activation': return <div className="grid min-h-dvh place-items-center bg-background px-4">
+      <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 sm:p-9">
+        <LoadingBlock label="正在核对邀请" />
+      </div>
+    </div>;
     case 'public-status': return <PublicStatusSkeleton />;
     case 'projects': return <ProjectListSkeleton canManageProjects={capabilities.canManageProjects} />;
     case 'branches': return <BranchListSkeleton />;

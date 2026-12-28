@@ -644,7 +644,8 @@ public class WebPageAskController : ControllerBase
             };
             foreach (var (role, content) in history)
                 messages.Add(new JsonObject { ["role"] = role, ["content"] = content });
-            messages.Add(new JsonObject { ["role"] = "user", ["content"] = WebPageAskPrompt.BuildUserMessage(site, evidence, question, skill) });
+            messages.Add(new JsonObject { ["role"] = "user", ["content"] = WebPageAskPrompt.BuildUserMessage(
+                site, evidence, question, skill, req?.IncludeFollowUps == true ? ReadingAnswerStream.Seen(req.SeenFollowUps) : null) });
 
             // 匿名访客没有 userId：记在站点 owner 账上。提问烧的本来就是 owner 的额度，
             // 账单归属也是对的。这个身份要同时给到 Context（跨进程）与 LlmRequestContext（进程内）。
@@ -976,6 +977,7 @@ public class AskStreamRequest
     public string? Question { get; set; }
     public ReadingSkillRef? ReadingSkill { get; set; }
     public bool IncludeFollowUps { get; set; }
+    public string?[]? SeenFollowUps { get; set; }
 
     /// <summary>续问时带上，服务端据此把消息挂到同一会话</summary>
     public string? SessionId { get; set; }

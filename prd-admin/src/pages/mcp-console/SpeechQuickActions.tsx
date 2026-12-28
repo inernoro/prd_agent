@@ -38,29 +38,30 @@ export function SpeechQuickStart({ settings, refresh, onManual, onEnabled }: Pro
   return <section aria-label="配音设置" className="max-w-3xl">
     <div className="speech-page-heading">
       <h2>{starter ? '启用豆包配音' : '当前环境还没有配音'}</h2>
+      <p className="break-all">当前环境 · {settings.environment}</p>
       <p>{starter ? '启用后，语音创作、MCP 和快速创作共用同一份音色目录。' :
         settings.directoryError || (settings.modelPools?.length
           ? '当前模型池没有可用的豆包配音线路。请在模型网关检查语音合成授权，或手动添加其他语音能力。'
           : '请先在模型网关为 MCP 语音合成开通语音模型，再回到这里重新检测。')}</p>
     </div>
     {starter && <>
-      <dl className="my-5 grid grid-cols-1 gap-4 rounded-xl p-5 sm:grid-cols-3" style={{ background: 'var(--speech-panel)' }}>
+      <dl className="my-5 grid grid-cols-1 gap-4 rounded-xl p-5 sm:grid-cols-3" style={{ background: 'var(--bg-card)' }}>
         {[
           ['语音模型', pool?.name || starter.modelPoolId],
           ['默认音色', preferred?.name || starter.defaultVoiceId],
           ['每人每日额度', starter.dailyCharacterQuota.toLocaleString('zh-CN') + ' 字'],
         ].map(([label, value]) => <div key={label} className="min-w-0">
-          <dt className="text-xs" style={{ color: 'var(--speech-muted)' }}>{label}</dt>
+          <dt className="text-xs" style={{ color: 'var(--text-muted)' }}>{label}</dt>
           <dd className="mt-1 break-words text-base font-semibold">{value}</dd>
         </div>)}
       </dl>
       <details className="mb-4 text-sm">
         <summary className="cursor-pointer">查看 {starter.voices.length} 个预设音色</summary>
-        <ul className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" style={{ color: 'var(--speech-secondary)' }}>
+        <ul className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" style={{ color: 'var(--text-secondary)' }}>
           {starter.voices.map(voice => <li key={voice.id}>{voice.name}</li>)}
         </ul>
       </details>
-      <p className="text-xs leading-5" style={{ color: 'var(--speech-secondary)' }}>
+      <p className="text-xs leading-5" style={{ color: 'var(--text-secondary)' }}>
         仅启用当前环境。启用不扣费，生成时按模型计费。实际可用音色以豆包账号授权为准。
       </p>
     </>}
@@ -70,7 +71,7 @@ export function SpeechQuickStart({ settings, refresh, onManual, onEnabled }: Pro
         {busy ? <MapSpinner size={16} /> : starter ? <AudioLines size={16} /> : <RefreshCw size={16} />}
         {starter ? (busy ? '正在启用' : '一键启用豆包配音') : (busy ? '正在检测' : '重新检测')}
       </Button>
-      <Button className="speech-control" disabled={busy} onClick={onManual}><Settings2 size={16} />手动配置</Button>
+      <Button disabled={busy} onClick={onManual}><Settings2 size={16} />手动配置</Button>
     </div>
   </section>;
 }
@@ -94,7 +95,7 @@ export function SpeechTodayBoost({ settings, profileId, refresh }: Props & { pro
     } catch { toast.error('额度调整结果待确认，请刷新查看。'); }
     finally { setBusy(false); }
   };
-  return <Button size="sm" className="speech-control" disabled={busy} onClick={() => void change()}
+  return <Button size="sm" disabled={busy} onClick={() => void change()}
     title={profile.name + ' · ' + (active ? '恢复后保留今日已用字数' : '下次北京时间 08:00 重置时恢复')}>
     {busy ? <MapSpinner size={14} /> : active ? <Undo2 size={14} /> : <Zap size={14} />}
     {active ? '恢复基础额度' : '全员今日翻倍'} · 每人 {(profile.dailyCharacterQuota * (active ? 1 : 2)).toLocaleString('zh-CN')} 字

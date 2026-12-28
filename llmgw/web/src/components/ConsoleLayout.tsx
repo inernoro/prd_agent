@@ -15,11 +15,13 @@ import { shortcutHint } from '@/components/BugReportCore';
 import { getAvailableTenants, setSession, switchTenant } from '@/lib/api';
 import type { AvailableTenant } from '@/lib/types';
 import { useAuth } from '@/lib/auth';
+import { EntrySpend } from './CalendarSpend';
 import { canAccessPage, canUseCapability, type ConsolePage } from '@/lib/access';
 import { useThemePreference } from '@/lib/theme';
 import { canOpenTutorials, resolveMapHomeHref, resolveTutorialHref, usePlatformMapHome } from '@/lib/mapNavigation';
 
-type NavItem = { to: string; label: string; icon: ReactNode; page: ConsolePage; end?: boolean };
+/** also：同属这一入口的其他路由（例如「上游」下的上游模型 /models、转接上游 /exchanges），在这些页面同样高亮该入口 */
+type NavItem = { to: string; label: string; icon: ReactNode; page: ConsolePage; end?: boolean; also?: string[] };
 type NavGroup = { label: string; items: NavItem[] };
 
 const NAV_GROUPS: NavGroup[] = [
@@ -36,7 +38,7 @@ const NAV_GROUPS: NavGroup[] = [
   // 旧地址仍然可达（/pools 重定向到 /logical-models），只是不再占导航。
   { label: '路由', items: [
     { to: '/logical-models', label: '公开模型', icon: <Layers3 size={16} />, page: 'routeConfig' },
-    { to: '/platforms', label: '上游', icon: <Server size={16} />, page: 'routeConfig' },
+    { to: '/platforms', label: '上游', icon: <Server size={16} />, page: 'routeConfig', also: ['/models', '/exchanges'] },
   ] },
   { label: '开发者', items: [
     { to: '/service-keys', label: '接入密钥', icon: <KeyRound size={16} />, page: 'serviceKeys' },
@@ -194,7 +196,7 @@ export function ConsoleLayout() {
   }
 
   return (
-    <div ref={menuRoot} className={`lg-console-shell${isQuickstart ? ' is-entry-workspace' : ''}${sidebarCollapsed ? ' has-collapsed-sidebar' : ''}`}>
+    <div ref={menuRoot} data-cds-portal-login="map.gateway.cds" className={`lg-console-shell${isQuickstart ? ' is-entry-workspace' : ''}${sidebarCollapsed ? ' has-collapsed-sidebar' : ''}`}>
       <header ref={headerRef} className="lg-console-header entry-shell-chrome">
         <div className="lg-console-brand">
           <button className="lg-mobile-menu-button" type="button" aria-label="打开导航" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}><Menu size={18} /></button>
@@ -202,6 +204,9 @@ export function ConsoleLayout() {
           <span>LLM Gateway</span>
         </div>
 
+        {isQuickstart && canAccessPage(tenant, 'home') && (
+          <EntrySpend key={JSON.stringify([tenant?.id, tenant?.role, user?.username])} />
+        )}
         {!isQuickstart && renderTenantSwitcher('lg-desktop-tenant-switcher')}
 
         {!isQuickstart && (canSearchRequests ? <form className="lg-global-search" role="search" onSubmit={submitSearch}>
@@ -223,8 +228,8 @@ export function ConsoleLayout() {
               {mobileSearchOpen ? <X size={18} /> : <Search size={18} />}
             </button>
           ) : null}
-          {!isQuickstart && canOpenMapTutorials ? <a className="lg-header-link" href={mapTutorialHref}><BookOpen size={15} /><span>相关教程</span><ExternalLink size={12} /></a> : null}
-          {!isQuickstart && <NavLink className="lg-header-link" to="/learn"><BookOpen size={15} /><span>文档</span></NavLink>}
+          {!isQuickstart && canOpenMapTutorials ? <a className="lg-header-link" href={mapTutorialHref} title="相关教程" aria-label="相关教程"><BookOpen size={15} /><span>相关教程</span><ExternalLink size={12} /></a> : null}
+          {!isQuickstart && <NavLink className="lg-header-link" to="/learn" title="文档" aria-label="文档"><BookOpen size={15} /><span>文档</span></NavLink>}
           {isQuickstart && <GatewaySoundToggle />}
           <details className="lg-user-menu">
             <summary aria-label="打开用户菜单"><span>{who.slice(0, 1).toUpperCase()}</span><strong>{who}</strong><ChevronDown size={13} /></summary>
@@ -293,7 +298,7 @@ export function ConsoleLayout() {
               <div className="lg-nav-group" key={group.label}>
                 <div className="lg-nav-group-label">{group.label}</div>
                 {group.items.map((item) => (
-                  <NavLink key={`${group.label}:${item.to}:${item.label}`} to={item.to} end={item.end} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} onClick={() => setMobileOpen(false)} className={({ isActive }) => isActive ? 'is-active' : undefined}>
+                  <NavLink key={`${group.label}:${item.to}:${item.label}`} to={item.to} end={item.end} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} onClick={() => setMobileOpen(false)} className={({ isActive }) => isActive || item.also?.some((path) => location.pathname === path || location.pathname.startsWith(`${path}/`)) ? 'is-active' : undefined}>
                     {item.icon}<span>{item.label}</span>
                   </NavLink>
                 ))}

@@ -1,4 +1,5 @@
-import { apiDownload } from '@/services/real/apiClient';
+import { toast } from '@/lib/toast';
+import { apiDownload, apiMultipartRequest } from '@/services/real/apiClient';
 import { useSmartBack } from '@/hooks/useSmartBack';
 import { connectSse } from '@/lib/useSseStream';
 import { useEffect, useRef, useState } from 'react';
@@ -22,7 +23,6 @@ import type {
   NodeExecution, CapsuleTypeMeta, CapsuleCategoryInfo,
   CapsuleConfigField,
 } from '@/services/contracts/workflowAgent';
-import { useAuthStore } from '@/stores/authStore';
 import { GlassCard } from '@/components/design/GlassCard';
 import { Badge } from '@/components/design/Badge';
 import { Button } from '@/components/design/Button';
@@ -1662,26 +1662,31 @@ export function WorkflowEditorPage() {
     const file = e.target.files?.[0];
     if (!file || !workflow) return;
     e.target.value = '';
-    if (!file.type.startsWith('image/')) return;
-    if (file.size > 5 * 1024 * 1024) return; // 5MB limit
+    if (!file.type.startsWith('image/') || !file.size || file.size > 5 * 1024 * 1024) {
+      toast.warning('未替换头像', '请选择不超过 5 MB 的有效图片。');
+      return;
+    }
 
     setAvatarUploading(true);
     try {
-      const token = useAuthStore.getState().token;
-      const headers: Record<string, string> = { Accept: 'application/json' };
-      if (token) headers.Authorization = `Bearer ${token}`;
-      const fd = new FormData();
-      fd.append('file', file);
-      const rawBase = ((import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '').trim().replace(/\/+$/, '');
-      const url = rawBase ? `${rawBase}/api/v1/attachments` : '/api/v1/attachments';
-      const res = await fetch(url, { method: 'POST', headers, body: fd });
-      const json = await res.json();
-      if (json?.success && json.data?.url) {
-        setWorkflow(prev => prev ? { ...prev, avatarUrl: json.data.url } : prev);
-        setDirty(true);
+      const result = await apiMultipartRequest<{ url: string }>('/api/v1/attachments', {
+        createFormData: () => {
+          const form = new FormData();
+          form.append('file', file);
+          return form;
+        },
+      });
+      if (!result.success || !result.data?.url) {
+        toast.error('头像上传失败', '已保留原头像，请重新上传。');
+        return;
       }
-    } catch { /* ignore */ }
-    setAvatarUploading(false);
+      setWorkflow(prev => prev?.id === workflow.id ? { ...prev, avatarUrl: result.data.url } : prev);
+      setDirty(true);
+    } catch {
+      toast.error('头像上传失败', '已保留原头像，请检查网络后重试。');
+    } finally {
+      setAvatarUploading(false);
+    }
   }
 
   // ── 保存 ──

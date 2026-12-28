@@ -1618,7 +1618,7 @@ public class DefectAgentController : ControllerBase
             MaxAttachmentBytes, ["file", "description", "clientRequestId"], "上传原始附件，重试请复用 clientRequestId。");
 
     [HttpPost("defects/{id}/attachments")]
-    [RequestSizeLimit(MaxAttachmentBytes)]
+    [RequestSizeLimit(MaxAttachmentBytes + 64 * 1024)]
     public async Task<IActionResult> AddAttachment(string id, [FromForm] IFormFile file, [FromForm] string? description, CancellationToken ct, [FromForm] string? clientRequestId = null)
     {
         var userId = GetUserId();

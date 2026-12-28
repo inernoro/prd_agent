@@ -249,6 +249,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     expect(mutations).toEqual([]);
 
     // 两条请求均已暂缓，主动选旧请求。预检异常只能标为已读，不能当作第三条待批。
+    if (viewport.width === 390) await page.getByRole('button', { name: '打开导航菜单', exact: true }).click();
     await page.getByRole('button', { name: /^信息中心.*1 条运维异常未读/ }).click();
     const panel = page.getByTestId('cds-information-center-panel');
     const rejected = panel.getByRole('region', { name: '运维申请异常' });
@@ -260,6 +261,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const requests = panel.getByRole('region', { name: '运维操作待授权' });
     await expect(requests.getByRole('button')).toHaveCount(2);
     await requests.getByRole('button', { name: /pending-one/ }).click();
+    if (viewport.width === 390) await expect(page.locator('.cds-mobile-drawer')).toHaveAttribute('aria-hidden', 'true');
     await expect(dialog.getByText('隔离运维请求', { exact: true })).toBeVisible();
     await expect(dialog.getByText('pending-one', { exact: true })).toBeVisible();
     await dialog.getByRole('button', { name: '稍后处理', exact: true }).click();
@@ -321,6 +323,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(page.getByText('已取消', { exact: true }).first()).toBeVisible();
     expect(mutations).toEqual([`/api/releases/batches/${batch.id}/cancel`]);
     expect(batch.targets.every((item) => item.attempts.length === 0)).toBe(true);
+    if (viewport.width === 390) await page.getByRole('button', { name: '打开导航菜单', exact: true }).click();
     await page.getByRole('button', { name: '信息中心，1 条待处理', exact: true }).click();
     const inbox = page.getByRole('region', { name: '1 个授权申请需要处理', exact: true });
     await expect(inbox).toContainText('请保留这条未批准申请');
@@ -667,24 +670,25 @@ for (const theme of ["light", "dark"])
       await page.locator(`nav a[href="/llmgw/${path}"]`).click();
     }
     await nav("platforms");
-    const providerEntry = page.getByRole("button", { name: "尚未接入模型", exact: false });
-    await providerEntry.click();
-    let pane = page.getByRole("complementary", { name: "清单详情" });
-    await pane.getByRole("button", { name: "连接配置", exact: true }).click();
+    const providerEntry = page.locator('[data-a3="provider-row"]').first();
+    await providerEntry.locator("td:first-child").click();
+    let pane = page.locator('[data-a3="provider-drawer"]');
+    await pane.getByRole("tab", { name: "连接", exact: true }).click();
     await reachable(
       pane.getByRole("button", { name: "编辑连接", exact: true }),
     );
-    await pane.getByRole("button", { name: "返回上游清单", exact: true }).click();
+    await pane.getByRole("button", { name: "关闭详情", exact: true }).click();
     await expect(providerEntry).toBeFocused();
     await nav("service-keys");
     await page
-      .getByRole("button", { name: "1 个调用用途", exact: true })
+      .locator('[data-a3="key-row"]')
       .first()
+      .locator("td:nth-child(2)")
       .click();
-    pane = page.getByRole("complementary", { name: "清单详情" });
-    await pane.getByRole("button", { name: "轮换与使用", exact: true }).click();
+    pane = page.locator('[data-a3="key-drawer"]');
+    await pane.getByRole("tab", { name: "轮换与使用", exact: true }).click();
     await pane.getByRole("button", { name: "撤销", exact: true }).click();
-    const revoke = page.getByRole("dialog");
+    const revoke = page.locator('[data-dialog="confirm"]');
     await reachable(revoke.getByRole("button", { name: "取消", exact: true }));
     await revoke.getByRole("button", { name: "取消", exact: true }).click();
     expect(fixture.writes.some((write) => write.method === "DELETE")).toBe(

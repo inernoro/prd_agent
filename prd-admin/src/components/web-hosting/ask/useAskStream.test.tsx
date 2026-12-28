@@ -146,7 +146,7 @@ it('点击重试复用问题气泡与会话，思考增量独立于回答和续�
   const stream = (frames: string) => new Response(frames, { headers: { 'Content-Type': 'text/event-stream' } });
   const fetcher = vi.fn()
     .mockResolvedValueOnce(stream('event: session\ndata: {"sessionId":"same-session"}\n\nevent: error\ndata: {"message":"回答失败，请重试。"}\n\n'))
-    .mockResolvedValueOnce(stream('event: thinking\ndata: {"text":"核对"}\n\nevent: thinking\ndata: {"text":"原文条件"}\n\nevent: done\ndata: {"text":"基于原文的答案"}\n\n'))
+    .mockResolvedValueOnce(stream('event: thinking\ndata: {"text":"核对"}\n\nevent: thinking\ndata: {"text":"原文条件"}\n\nevent: done\ndata: {"text":"基于原文的答案","followUps":["原文的答案怎么验证？","如何清洗电脑？"]}\n\n'))
     .mockResolvedValueOnce(stream('event: done\ndata: {"text":"下一轮答案"}\n\n'));
   vi.stubGlobal('fetch', fetcher);
   let hook: ReturnType<typeof useAskStream>;
@@ -171,6 +171,7 @@ it('点击重试复用问题气泡与会话，思考增量独立于回答和续�
     expect(container.querySelector('[aria-label="模型思考内容"]')?.textContent).toBe('核对原文条件');
     expect(container.querySelector('.ask-response-error')).toBeNull();
     await act(async () => { await hook.ask('继续'); });
+    expect(JSON.parse(fetcher.mock.calls[2][1].body).seenFollowUps).toEqual(['原文的答案怎么验证？']);
     expect(JSON.parse(fetcher.mock.calls[2][1].body).history).toEqual([
       { role: 'user', content: '怎么查？' }, { role: 'assistant', content: '基于原文的答案' },
     ]);

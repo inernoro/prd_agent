@@ -1245,7 +1245,11 @@ public class AiToolboxController : ControllerBase
             message = JsonSerializer.Serialize(new { readingSkill = skill, question = message },
                 new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         }
-        if (request.IncludeFollowUps) systemPrompt += ReadingAnswerStream.Instruction;
+        if (request.IncludeFollowUps)
+        {
+            systemPrompt += ReadingAnswerStream.Instruction;
+            message = ReadingAnswerStream.WithSeen(message, request.SeenFollowUps);
+        }
 
         // 构建消息列表
         var messages = new JsonArray
@@ -1858,6 +1862,7 @@ public class DirectChatRequest
 {
     public ReadingSkillRef? ReadingSkill { get; set; }
     public bool IncludeFollowUps { get; set; }
+    public string?[]? SeenFollowUps { get; set; }
     /// <summary>用户消息</summary>
     public string? Message { get; set; }
 

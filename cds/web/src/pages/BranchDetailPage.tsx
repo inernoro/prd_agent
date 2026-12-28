@@ -33,8 +33,7 @@ import { DropdownMenu, DropdownItem, DropdownLabel, DropdownDivider } from '@/co
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { DisclosurePanel } from '@/components/ui/disclosure-panel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { apiRequest, ApiError, apiUrl } from '@/lib/api';
-import { postSse } from '@/lib/sse';
+import { apiRequest, ApiError, apiUrl, postSse } from '@/lib/api';
 import { multiPreviewUrl, resolveWebEntryPresentation, resolveWebEntryUrl, simplePreviewUrl, type PreviewMode } from '@/lib/previewUrl';
 import {
   BRANCH_DETAIL_COLUMN_CLASS, BRANCH_DETAIL_GRID_CLASS, BRANCH_DETAIL_HEADER_CLASS, BRANCH_DIAGNOSTIC_TABS_CLASS,

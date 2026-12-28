@@ -33,7 +33,7 @@ public sealed class ModelLeaderboardMonitor(BackgroundTaskAdmissionRegistry? adm
         return new Coverage(keys.Count, keys.Count - visible.Length,
             visible.Count(r => now - (r.PublishedAt ?? r.FetchedAt) > MaxAge),
             visible.Count(r => now - r.FetchedAt > MaxAge),
-            visible.Min(r => r.PublishedAt ?? (DateTime?)r.FetchedAt));
+            visible.Min(r => (DateTime?)r.FetchedAt));
     }
 
     // 仅陈述当前进程。区分刚启动、此实例不承担任务和实际执行错误。

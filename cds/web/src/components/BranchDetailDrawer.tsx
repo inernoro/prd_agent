@@ -19,7 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/components/ui/dropdown-menu';
 import { useCanManageConsole, useFocusTrap, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE } from '@/components/layout/AppShell';
-import { apiRequest, apiUrl, ApiError, readActivitySnapshot } from '@/lib/api';
+import { apiRequest, apiUrl, ApiError, readActivitySnapshot, postSse } from '@/lib/api';
 import { githubPullRequestUrl } from '@/lib/github-urls';
 import { createLatestWinsGate } from '@/lib/latest-wins';
 import { resolveWebEntryPresentation, type PreviewMode, type WebEntryCollectionLike } from '@/lib/previewUrl';
@@ -48,7 +48,6 @@ import { BranchDbKeepList, type BranchDbChoice } from '@/components/branch/Branc
 import { RelationCard } from '@/components/branch/RelationCard';
 import { BranchCommitsLedger } from '@/components/branch/BranchCommitsLedger';
 import { BranchServiceMaintenanceBar, resolveSingleServiceSseOutcome } from '@/components/branch/BranchServiceMaintenanceBar';
-import { postSse } from '@/lib/sse';
 import { findCurrentDeploymentRunId } from '@/lib/deploymentMeta';
 import { deriveBranchPhases, type PhaseKey } from '@/lib/deploymentPhases';
 import { normalizeContainerLogsForDisplay } from '@/lib/containerLogs';
@@ -1048,9 +1047,16 @@ export function BranchDetailDrawer({
   // BranchListPage 顶层 1s tick 供给（那个 tick 会整页重渲染，已删）。
   // 抽屉打开期间才滴答，驱动「进行中部署」的实时耗时显示。
   const now = useNowTick(open);
-  const [activeTab, setActiveTab] = useState<DrawerTab>(
+  // The list may open a usable drawer before the detail response. The
+  // failure shortcut is a default, not a redirect after a user selection.
+  const failureAutoSwitchedRef = useRef(false);
+  const [activeTab, commitTab] = useState<DrawerTab>(
     initialResourceId ? 'services' : (initialLogProfileId || initialLogIssuesOnly) ? 'logs' : initialTab || 'overview',
   );
+  const setActiveTab = useCallback((tab: DrawerTab) => {
+    failureAutoSwitchedRef.current = true;
+    commitTab(tab);
+  }, []);
   const [logIssuesSeed, setLogIssuesSeed] = useState<{ nonce: number; enabled: boolean }>({
     nonce: focusNonce,
     enabled: Boolean(initialLogIssuesOnly),
@@ -1488,9 +1494,6 @@ export function BranchDetailDrawer({
       triggerLogsState.status === 'ok' ? triggerLogsState.deliveries.length : 0;
   }, [triggerLogsState]);
 
-  // 每个 drawer session 是否已经为"失败分支"自动跳过 tab。避免 branch 多次
-  // load 时反复抢用户手动切的 tab。
-  const failureAutoSwitchedRef = useRef(false);
   useEffect(() => {
     if (!open || !branchId) {
       prevOpenSessionBranchRef.current = null;
@@ -1508,10 +1511,10 @@ export function BranchDetailDrawer({
     prevOpenSessionBranchRef.current = branchId;
     lastConsumedFocusNonceRef.current = focusNonce;
 
-    failureAutoSwitchedRef.current = Boolean(initialTab || initialLogProfileId || initialLogIssuesOnly || isSeamlessSwitch);
+    failureAutoSwitchedRef.current = Boolean(initialTab || initialResourceId || initialLogProfileId || initialLogIssuesOnly || isSeamlessSwitch);
     if (explicitDeepLink || !isSeamlessSwitch) {
       userPickedLogsModeRef.current = false;
-      setActiveTab(
+      commitTab(
         initialResourceId ? 'services' : (initialLogProfileId || initialLogIssuesOnly) ? 'logs' : initialTab || 'overview',
       );
       setConfigSection(initialConfigSection || 'variables');
@@ -1579,12 +1582,12 @@ export function BranchDetailDrawer({
   // 要再切 tab + 选 service 才看到 ERROR 日志。智能默认让 0 click 直接看错误。
   // 仅在每个 drawer session 第一次加载到失败状态时跳一次,之后用户切 tab 我们不抢。
   useEffect(() => {
-    if (!open || !liveBranch || failureAutoSwitchedRef.current) return;
+    if (!open || !liveBranch || failureAutoSwitchedRef.current || userPickedLogsModeRef.current) return;
     if (liveBranch.status !== 'error') return;
     const failed = Object.values(liveBranch.services || {}).find((s) => s.status === 'error');
     if (!failed?.profileId) return;
     failureAutoSwitchedRef.current = true;
-    setActiveTab('logs');
+    commitTab('logs');
     setLogsMode('container');
     setSelectedServiceId(failed.profileId);
   }, [open, liveBranch]);

@@ -1,10 +1,10 @@
 import type { Components, ExtraProps } from 'react-markdown';
-import { StreamingText } from './StreamingText';
+import { StreamingText, type StreamingMode } from './StreamingText';
 
 type Element = NonNullable<ExtraProps['node']>;
 type Tree = { children: Element['children'] };
 
-/** Markdown 的文本节点接入现有 StreamingText，复用分词、blur 动效和品牌光标。
+/** Markdown 的文本节点接入现有 StreamingText，复用分词、文字动效和品牌光标。
  * 在 sanitize 之后运行；只构造受控 span，不开启模型输出的 raw HTML。
  * 调用方须保持 components 的身份稳定，否则每个 chunk 都会重播旧文字动画。
  */
@@ -37,12 +37,16 @@ export function rehypeStreamingText({ streaming = false }: { streaming?: boolean
   };
 }
 
-/** 固定组件身份保证已输出词的 DOM 在后续 chunk 中保留，不重播动画。 */
-export const StreamingMarkdownSpan: Components['span'] = ({ node, children, ...props }) => {
-  if (node?.properties.dataStreamingCursor !== undefined) return <StreamingText text="" streaming />;
-  if (node?.properties.dataStreamingText !== undefined) {
-    const text = node.children.map((child) => child.type === 'text' ? child.value : '').join('');
-    return <StreamingText text={text} streaming cursor={false} animateTailChars={320} />;
-  }
-  return <span {...props}>{children}</span>;
-};
+/** 在模块级选择动效。组件身份稳定，追加内容时能保留已经读过的字。 */
+export function createStreamingMarkdownSpan(mode: StreamingMode): Components['span'] {
+  return function StreamingSpan({ node, children, ...props }) {
+    if (node?.properties.dataStreamingCursor !== undefined) return <StreamingText text="" mode={mode} streaming />;
+    if (node?.properties.dataStreamingText !== undefined) {
+      const text = node.children.map((child) => child.type === 'text' ? child.value : '').join('');
+      return <StreamingText text={text} mode={mode} streaming cursor={false} animateTailChars={320} />;
+    }
+    return <span {...props}>{children}</span>;
+  };
+}
+
+export const StreamingMarkdownSpan = createStreamingMarkdownSpan('blur');

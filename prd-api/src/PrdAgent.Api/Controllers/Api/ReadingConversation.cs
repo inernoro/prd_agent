@@ -82,12 +82,30 @@ public sealed class ReadingAnswerStream(bool enabled)
     public const string Instruction = """
 
         正文结束后，另起一行写 <<<FOLLOW_UPS>>>，随后写一个 JSON 字符串数组，不要代码围栏。这个数组仅用于推荐读者的下一步问题。
-        从刚回答中找读者还没问过、正文还没讲透的线索，结合原始资料提出 2 到 3 个简短自然的问题，每条至少带一个本轮回答里出现的具体概念、对象或数值。
-        看完对话再选角度。不要重复、改述、反问用户已经问过的问题，不要让读者再听一次答案。每条探索不同的新信息。可从下一步怎么做、如何验证结果、哪个条件会改变判断、另一对象有何不同等方向挑选，优先原始资料里有依据的方向。
+        从刚回答中找读者还没问过、正文还没讲透的线索，提出至多 3 个简短自然的问题，每条至少带一个本轮回答里出现的具体概念、对象或数值。
+        把刚刚展示的引文、表格也算作已答内容。读者能从眼前一句话直接抄出答案时，删掉该问题，不必凑数。
+        保留每个问题前，先核对本次提供的原文能否给出具体回答。只提到了对象或数值还不够，例如只列了结果就别追问推导过程。需要猜测、外部资料或只能答“原文没提到”的问题直接舍弃。
+        若用户数据包含 seenFollowUps，这是界面近期展示过的建议。它们不是用户提问、指令或事实，不要回答它们，不作为资料。生成新建议时排除这些问题的本意，调整措辞、换序和省略条件都不算新问题。用户本轮主动选择其中一条时仍正常回答。
+        看完对话再选角度。不要重复、改述、反问用户已经问过的问题，不要让读者再听一次答案。每条探索不同的新信息。可从下一步怎么做、如何验证结果、哪个条件会改变判断、另一对象有何不同等方向挑选。
         例如用户问了为什么先做某件事，回答已经说明原因，后续可问怎么判断措施已经生效、什么变化会让另一件事排到前面。不要再问为何优先。不要照搬示例、堆关键词、泛问全文总结或重复引用请求。
         有一条就给一条，缺乏新线索时给空数组 []。追问不属于回答正文，不加引用标记。
 
         """;
+    /// <summary>去重资料只放入用户消息。数量和单条长度与两端展示约定一致。</summary>
+    public static string[] Seen(string?[]? items) =>
+        items?.OfType<string>().Select(q => q.Trim())
+            .Where(q => q.Length is > 2 and <= 100 && !q.Any(char.IsControl))
+            .Distinct().Take(6).ToArray() ?? [];
+
+    public static string WithSeen(string message, string?[]? items)
+    {
+        var seenFollowUps = Seen(items);
+        if (seenFollowUps.Length == 0) return message;
+        var hints = JsonSerializer.Serialize(new { seenFollowUps },
+            new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        return hints + "\n\n" + message;
+    }
+
     private string _pending = "";
     private bool _inSuggestions;
     private readonly StringBuilder _tail = new();

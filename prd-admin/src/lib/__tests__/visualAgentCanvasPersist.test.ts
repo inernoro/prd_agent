@@ -426,6 +426,14 @@ describe('VisualAgent Canvas 持久化测试', () => {
       expect(result.missingAssets).toBe(0);
     });
 
+    it('已入库的站内相对地址在刷新后仍已同步，不再重复上传', () => {
+      const result = persistedV1ToCanvas({
+        schemaVersion: 1,
+        elements: [{ id: 'ref', kind: 'image', assetId: 'photo', x: 0, y: 0, w: 640, h: 480 }],
+      }, [{ id: 'photo', url: '/local-assets/example.jpg', sha256: 'a'.repeat(64) }]);
+      expect(result.canvas[0]).toMatchObject({ assetId: 'photo', syncStatus: 'synced' });
+    });
+
     it('【关键】应恢复 running 状态的占位元素', () => {
       const state: PersistedCanvasStateV1 = {
         schemaVersion: 1,

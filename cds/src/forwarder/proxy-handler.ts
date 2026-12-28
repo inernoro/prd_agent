@@ -30,7 +30,7 @@ import type { Socket } from 'node:net';
 import type { ProxyStats, RouteRecord } from './types.js';
 import { isPreviewWidgetNavigation } from '../widget-script.js';
 import { applyPreviewCachePolicy } from '../services/preview-cache-policy.js';
-import { buildPreviewWidgetTag, servePreviewWidgetAsset } from '../services/preview-widget-asset.js';
+import { buildPreviewWidgetTag, previewLoginDocument, servePageSpeed, servePreviewWidgetAsset } from '../services/preview-widget-asset.js';
 import { buildForwarderWaitingPageHtml } from './waiting-page.js';
 import { PROBE_MARKER_HEADER } from '../services/probe-marker.js';
 import { PreviewActivityCollector, type PreviewActivitySnapshot } from './preview-activity.js';
@@ -196,6 +196,7 @@ export class ProxyHandler {
   ): Promise<void> {
     if (refusePublicApiDocs(req.url, res)) return;
     if (servePreviewWidgetAsset(req, res)) return;
+    if (servePageSpeed(req, res, raw => { if (route?.branchId) this.opts.httpLogStore?.speed?.page(route.branchId, raw); })) return;
     const t0 = Date.now();
     const host = (req.headers.host ?? '').split(':')[0];
     const requestId = String(req.headers['x-cds-request-id'] || '').trim() || createRequestId();
@@ -1011,7 +1012,9 @@ export class ProxyHandler {
           bodyPreview: suppressPreviewBody ? undefined : body.slice(0, 8 * 1024),
           bodyBytes: Buffer.byteLength(body, 'utf8'),
         };
-        const widget = buildPreviewWidgetTag(body, headers, route.branchId ?? '', route.branchName ?? '');
+        const issuer = route.previewLoginIssuer && previewLoginDocument(res.req)
+          && res.req.headers.host?.toLowerCase() === route.host ? route.previewLoginIssuer : undefined;
+        const widget = buildPreviewWidgetTag(body, headers, route.branchId ?? '', route.branchName ?? '', '', '', false, issuer);
         const idx = body.lastIndexOf('</body>');
         if (idx !== -1) {
           body = body.slice(0, idx) + widget + body.slice(idx);

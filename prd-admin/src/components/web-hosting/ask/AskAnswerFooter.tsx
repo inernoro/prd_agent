@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ArrowRight, Check, Copy, MessageCircle, RotateCw, Star } from 'lucide-react';
 import { copyWithFeedback } from '@/lib/clipboard';
 import { copyableAskAnswer } from './askAnswerText';
@@ -28,7 +28,7 @@ export function AskAnswerFooter({ answer, messages, blocked, onAsk, onRate }: {
   const [copying, setCopying] = useState(false);
   const [copied, setCopied] = useState(false);
   const lastQuestion = [...messages].reverse().find((message) => message.role === 'user')?.content;
-  const questions = contextualQuestions(answer, messages);
+  const questions = useMemo(() => contextualQuestions(answer, messages), [answer, messages]);
 
   const copy = async () => {
     if (copying) return;

@@ -60,7 +60,9 @@ try {
           return route.fulfill({ json: { authenticated: true, enabled: true, mode: 'basic', user: { id: 'fixture-member', username: 'fixture-member', authProvider: 'local', hasPassword: true, isSystemOwner: false } } });
         }
         if (scene.kind === 'settings' && authRequests > 1) await data.promise;
-        return route.fulfill({ json: { authenticated: true, enabled: true, mode: 'basic', user: { id: 'fixture-owner', name: '合成验收账号', isSystemOwner: true } } });
+        return route.fulfill({ json: { authenticated: true, enabled: true, mode: 'basic',
+          ...(scene.route === '/improvements' && { improvementAccess: 'publish' }),
+          user: { id: 'fixture-owner', name: '合成验收账号', isSystemOwner: true } } });
       }
       if (!p.startsWith('/api/auth/')) { requests.push(p); await data.promise; }
       let payload = resolveFixture(p) ?? {};
@@ -148,6 +150,11 @@ try {
       data.release();
       await page.locator(`main .cds-workspace ${selector}`).first().waitFor({ state: 'hidden', timeout: 15000 });
       result.dataReplacedSkeleton = true;
+      if (!before && scene.route === '/improvements') {
+        // 旧地址转到 /perf，并读取接口快慢。
+        assert(new URL(page.url()).pathname === '/perf', 'improvements must redirect to /perf');
+        assert(requests.includes('/api/speed'), 'improvements must read the speed overview');
+      }
       if (!before && scene.kind === 'personal-settings') {
         await page.getByRole('heading', { name: '个人设置', exact: true }).waitFor();
         await page.getByRole('button', { name: '修改密码', exact: true }).waitFor();

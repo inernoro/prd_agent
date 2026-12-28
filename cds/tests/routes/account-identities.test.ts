@@ -456,10 +456,20 @@ describe('personal account invitations', () => {
       expect(typeof invitation).toBe('string');
       expect(invitation.length).toBeGreaterThan(0);
 
+      const preview = await fixture.call('/api/auth/invitations/preview', { json: { invitation } });
+      expect(preview.status).toBe(200);
+      expect(preview.headers.get('cache-control')).toContain('no-store');
+      expect(await preview.json()).toEqual({ username, recovery: false, providers: { github: expect.any(Boolean), google: expect.any(Boolean) } });
+      expect(Boolean(activeCookie(preview, fixture.sessionName))).toBe(false);
       const password = 'member-chosen-fixture-password';
       const premature = await fixture.call('/api/auth/login', { json: { username, password } });
       expect(premature.status).toBe(401);
       expect(Boolean(activeCookie(premature, fixture.sessionName))).toBe(false);
+
+      const rejected = await fixture.call(activationPath, { json: { invitation, password: 'short' } });
+      expect(rejected.status).toBe(400);
+      expect(await rejected.json()).toMatchObject({ code: 'password_too_short', error: expect.stringContaining('口令') });
+      expect(Boolean(activeCookie(rejected, fixture.sessionName))).toBe(false);
 
       const activation = await fixture.call(activationPath, { json: { invitation, password } });
       expect(activation.status).toBe(200);
@@ -470,6 +480,9 @@ describe('personal account invitations', () => {
       expect(payload.user).not.toHaveProperty('passwordHash');
       expect(payload.user).not.toHaveProperty('passwordSalt');
       expect(payload.user).not.toHaveProperty('invitationHash');
+      const reused = await fixture.call('/api/auth/invitations/preview', { json: { invitation } });
+      expect(reused.status).toBe(400);
+      expect(await reused.json()).not.toHaveProperty('username');
       const activated = activeCookie(activation, fixture.sessionName);
       expect(Boolean(activated)).toBe(true);
       await fixture.viewer(activated!, user);

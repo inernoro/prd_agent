@@ -10,7 +10,10 @@ namespace PrdAgent.LlmGw.Governance;
 public static partial class GatewayConsumptionAlertsEndpoint
 {
     private const string RateReliefCollection = "llmgw_rate_reliefs";
-    private sealed record StartRelief(string? Scope, string? AlertId, string? Reason);
+    private const int DefaultReliefMinutes = 15;
+    private const int MinReliefMinutes = 5;
+    private const int MaxReliefMinutes = 1440;
+    private sealed record StartRelief(string? Scope, string? AlertId, string? Reason, int? DurationMinutes = null);
     private sealed record RestoreRelief(string? Reason);
 
     private static FilterDefinition<BsonDocument> ActiveReliefs(string tenantId, DateTime now) =>
@@ -46,15 +49,66 @@ public static partial class GatewayConsumptionAlertsEndpoint
         });
     }
 
-    private static object RateReliefView(BsonDocument doc) => new
+    private static async Task<IEnumerable<object>> ReadRateReliefHistoryAsync(
+        IMongoDatabase database, string tenant, bool canManage, DateTime now, CancellationToken ct)
     {
-        Id = doc.GetStringOrEmpty("ReliefId"),
-        Scope = doc.GetStringOrEmpty("Scope"),
-        AppCallerCode = doc.AsNullableString("AppCallerCode"),
-        Reason = doc.GetStringOrEmpty("Reason"),
-        CreatedAt = doc.AsNullableUtcDateTime("CreatedAt"),
-        ExpiresAt = doc.AsNullableUtcDateTime("ExpiresAt")
-    };
+        if (!canManage) return Array.Empty<object>();
+        var audits = database.GetCollection<BsonDocument>("llmgw_operation_audits");
+        var filter = Where.Eq("TenantId", tenant)
+            & Where.Eq("TargetType", "rate_relief")
+            & Where.Eq("Success", true)
+            & Where.Gte("CreatedAt", now.AddDays(-30));
+        var rows = await audits.Find(filter)
+            .Sort(Builders<BsonDocument>.Sort.Descending("CreatedAt").Descending("_id"))
+            .Limit(20)
+            .ToListAsync(ct);
+        return rows.Select(doc =>
+        {
+            var changes = doc.TryGetValue("Changes", out var chVal) && chVal.IsBsonDocument
+                ? chVal.AsBsonDocument
+                : new BsonDocument();
+            var createdAt = doc.AsNullableUtcDateTime("CreatedAt");
+            var expiresAt = changes.AsNullableUtcDateTime("ExpiresAt");
+            var durationMinutes = changes.AsNullableInt("DurationMinutes")
+                ?? (createdAt.HasValue && expiresAt.HasValue
+                    ? Math.Max(1, (int)Math.Round((expiresAt.Value - createdAt.Value).TotalMinutes))
+                    : (int?)null);
+            return new
+            {
+                Id = doc.GetStringOrEmpty("_id"),
+                ReliefId = doc.GetStringOrEmpty("TargetId"),
+                Action = doc.GetStringOrEmpty("Action"),
+                Scope = changes.GetStringOrEmpty("Scope"),
+                AppCallerCode = changes.AsNullableString("AppCallerCode"),
+                DurationMinutes = durationMinutes,
+                Reason = doc.GetStringOrEmpty("Reason"),
+                ActorUsername = doc.AsNullableString("ActorUsername"),
+                CreatedAt = createdAt,
+                ExpiresAt = expiresAt,
+            };
+        });
+    }
+
+    private static object RateReliefView(BsonDocument doc)
+    {
+        var createdAt = doc.AsNullableUtcDateTime("CreatedAt");
+        var expiresAt = doc.AsNullableUtcDateTime("ExpiresAt");
+        var durationMinutes = doc.AsNullableInt("DurationMinutes")
+            ?? (createdAt.HasValue && expiresAt.HasValue
+                ? Math.Max(1, (int)Math.Round((expiresAt.Value - createdAt.Value).TotalMinutes))
+                : DefaultReliefMinutes);
+        return new
+        {
+            Id = doc.GetStringOrEmpty("ReliefId"),
+            Scope = doc.GetStringOrEmpty("Scope"),
+            AppCallerCode = doc.AsNullableString("AppCallerCode"),
+            DurationMinutes = durationMinutes,
+            ActorUsername = doc.AsNullableString("ActorUsername"),
+            Reason = doc.GetStringOrEmpty("Reason"),
+            CreatedAt = createdAt,
+            ExpiresAt = expiresAt
+        };
+    }
 
     private static void MapRateRelief(RouteGroupBuilder group, IMongoDatabase database,
         IMongoCollection<BsonDocument> alerts, JsonSerializerOptions options)
@@ -65,14 +119,16 @@ public static partial class GatewayConsumptionAlertsEndpoint
         IResult Error(string code, string message, int status) =>
             Results.Json(ApiEnvelope<object>.Fail(code, message), options, statusCode: status);
         IResult Forbidden() => Error("RATE_RELIEF_FORBIDDEN", "仅当前租户管理员可以临时调整请求频率限制。", 403);
-        IResult Invalid() => Error("RATE_RELIEF_INVALID", "请核对预警和放开范围，并填写 1 至 200 字的原因。", 400);
+        IResult Invalid() => Error("RATE_RELIEF_INVALID", "请核对预警、放开范围、时长（5 分钟至 24 小时）及 1 至 200 字的原因。", 400);
         IResult Inactive() => Error("RATE_RELIEF_INACTIVE", "此放开记录已到期或已恢复，请刷新预警。", 409);
 
         group.MapPost("/rate-relief", async (HttpContext http, StartRelief input) =>
         {
             var access = TenantAccess.GetRequired(http);
             if (!LlmGwPermissions.Allows(access.Role, LlmGwPermissions.ConfigWrite)) return Forbidden();
+            var durationMinutes = input.DurationMinutes ?? DefaultReliefMinutes;
             if (input.Scope is not ("tenant" or "app-caller") || string.IsNullOrWhiteSpace(input.AlertId)
+                || durationMinutes is < MinReliefMinutes or > MaxReliefMinutes
                 || input.Reason?.Trim() is not { Length: > 0 and <= 200 } reason) return Invalid();
 
             var now = DateTime.UtcNow;
@@ -94,8 +150,9 @@ public static partial class GatewayConsumptionAlertsEndpoint
             {
                 { "_id", key }, { "TenantId", access.TenantId }, { "ReliefId", Guid.NewGuid().ToString("N") },
                 { "Scope", input.Scope }, { "AppCallerCode", BsonValue.Create(caller) ?? BsonNull.Value },
-                { "AlertId", input.AlertId }, { "CreatedBy", access.UserId }, { "Reason", reason },
-                { "CreatedAt", now }, { "ExpiresAt", now.AddMinutes(15) }
+                { "AlertId", input.AlertId }, { "CreatedBy", access.UserId }, { "ActorUsername", access.Username },
+                { "DurationMinutes", durationMinutes }, { "Reason", reason },
+                { "CreatedAt", now }, { "ExpiresAt", now.AddMinutes(durationMinutes) }
             };
             var available = Where.Eq("_id", key) & (Where.Lte("ExpiresAt", now) | Where.Ne("RestoredAt", BsonNull.Value));
             var activated = await AuditedChange(access, doc, "rate_relief.start", reason, async () =>
@@ -133,14 +190,22 @@ public static partial class GatewayConsumptionAlertsEndpoint
         async Task<bool> AuditedChange(TenantAccessContext access, BsonDocument slot, string action, string reason, Func<Task<bool>> change)
         {
             var auditId = Guid.NewGuid().ToString("N");
+            var changes = new BsonDocument
+            {
+                { "AlertId", slot["AlertId"] },
+                { "Scope", slot["Scope"] },
+                { "AppCallerCode", slot["AppCallerCode"] },
+                { "ExpiresAt", slot["ExpiresAt"] },
+            };
+            if (slot.TryGetValue("DurationMinutes", out var dm))
+                changes["DurationMinutes"] = dm;
             await audits.InsertOneAsync(new BsonDocument
             {
                 { "_id", auditId }, { "TenantId", access.TenantId }, { "Action", action },
                 { "TargetType", "rate_relief" }, { "TargetId", slot["ReliefId"] },
                 { "TargetName", slot["AppCallerCode"].IsBsonNull ? access.TenantName : slot["AppCallerCode"] },
                 { "ActorUserId", access.UserId }, { "ActorUsername", access.Username }, { "Reason", reason },
-                { "Changes", new BsonDocument { { "AlertId", slot["AlertId"] }, { "Scope", slot["Scope"] },
-                    { "AppCallerCode", slot["AppCallerCode"] }, { "ExpiresAt", slot["ExpiresAt"] } } },
+                { "Changes", changes },
                 { "CreatedAt", DateTime.UtcNow }, { "State", "pending" }, { "Success", false }
             });
             var success = await change();

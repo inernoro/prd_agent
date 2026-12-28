@@ -9,7 +9,13 @@ import { designSlots, designViewports, type DesignDeliveryFile, type DesignDemoD
 import { designHandoffCaseLimit, designHandoffChecks, type DesignHandoffPlan, type DesignHandoffStep } from '../shared/design-handoff.js';
 import { designDimensions, designObjectiveMethods, type DesignAcceptancePlan, type DesignCoverageRecord, type DesignDimension } from '../shared/design-methods.js';
 import { inspectDesignAcceptance, type DesignAcceptanceIssue } from '../shared/design-acceptance-standard.mjs';
-import { designDemoDataFiles, inspectDesignModel, isDesignAttachmentName } from '../shared/design-publication-rules.mjs';
+import {
+  DESIGN_ANCHOR_POLICY,
+  DESIGN_FIDELITY_POLICY,
+  type DesignFidelityReport,
+  type DesignSourceAnchor,
+} from '../shared/design-fidelity.js';
+import { designDemoDataFiles, designFidelity, inspectDesignModel, isDesignAttachmentName } from '../shared/design-publication-rules.mjs';
 import { DesignAcceptanceGateError, rejectDesignGate, validateDesignPublicationGate, type DesignPublicationGateContext } from './design-publication-gate.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 
@@ -531,7 +537,7 @@ function describeDesignDelivery(entries: Map<string, Buffer>, root: string, inpu
     if (path === 'design.json') return 'manifest';
     if (path === prototype) return 'prototype';
     if (path === rationale) return 'rationale';
-    if (path === checks) return 'checks';
+    if (path === checks || path === designFidelity.file) return 'checks';
     if (rendered.has(path)) return 'render';
     if (/^(?:交付说明|handoff|delivery)\.md$/i.test(path)) return 'guide';
     if (docs.has(path)) return 'document';
@@ -646,6 +652,38 @@ export async function readDesignPackage(bytes: Buffer, options?: { publication?:
     relativeFile(input.rationale ?? '思路.md'), relativeFile(input.checks ?? 'checks/result.json'),
     new Set(renders.map(row => `screens/${row.screenId}.${row.theme}.png`)));
   const checks = gateField('G-05', '自检结果须为有效的 JSON 对象', () => json(input.checks ?? 'checks/result.json'));
+  const rawSourceAnchor =
+    input.sourceAnchor && typeof input.sourceAnchor === 'object' && !Array.isArray(input.sourceAnchor)
+      ? (input.sourceAnchor as Record<string, unknown>)
+      : undefined;
+  const sourceAnchor: DesignSourceAnchor | undefined =
+    rawSourceAnchor &&
+    rawSourceAnchor.policy === DESIGN_ANCHOR_POLICY &&
+    typeof rawSourceAnchor.boardId === 'string' &&
+    typeof rawSourceAnchor.frameCode === 'string' &&
+    typeof rawSourceAnchor.htmlSha256 === 'string' &&
+    rawSourceAnchor.fingerprint &&
+    typeof rawSourceAnchor.fingerprint === 'object'
+      ? (rawSourceAnchor as unknown as DesignSourceAnchor)
+      : undefined;
+  const rawFidelity = (() => {
+    try {
+      return json(input.fidelity ?? designFidelity.file, 256 * 1024);
+    } catch {
+      return undefined;
+    }
+  })();
+  const fidelityReport: DesignFidelityReport | undefined =
+    rawFidelity &&
+    rawFidelity.policy === DESIGN_FIDELITY_POLICY &&
+    (rawFidelity.status === 'passed' || rawFidelity.status === 'failed') &&
+    typeof rawFidelity.overallScore === 'number' &&
+    rawFidelity.scores &&
+    typeof rawFidelity.scores === 'object' &&
+    rawFidelity.anchor &&
+    typeof rawFidelity.anchor === 'object'
+      ? (rawFidelity as unknown as DesignFidelityReport)
+      : undefined;
   const acceptanceMode = input.acceptanceMode;
   if (acceptanceMode !== undefined && acceptanceMode !== 'objective') return invalidDesign('不支持的验收模式');
   const evidenceProtocol = input.evidenceProtocol;
@@ -666,6 +704,8 @@ export async function readDesignPackage(bytes: Buffer, options?: { publication?:
       () => parseCoverage(input.risks, acceptance), issue => issue.field.startsWith('risks')),
     frameworkCharter: charter && parseFrameworkCharter(charter),
     checks,
+    ...(sourceAnchor ? { sourceAnchor } : {}),
+    ...(fidelityReport ? { fidelityReport } : {}),
     modelGaps: inspectDesignModel(input, new Map([...entries].map(([name, content]) => [name.slice(root.length), content]))).gaps,
     validatePublicationGate(context: DesignPublicationGateContext) {
       validateDesignPublicationGate({ manifest: input, archiveBytes: bytes.length,

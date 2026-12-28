@@ -63,20 +63,144 @@
 .dw-canvas-tools > .dw-tools { padding-block: 3px; }
 .dw-workspace .ep-button, .dw-stage .ep-button, .dw-surface .ep-button { min-height: 32px; }
 .dw-workspace .ep-button > svg, .dw-surface .ep-button > svg, .dw-stage .ep-button > svg { width: 14px; height: 14px; }
-.dw-workspace select, .dw-stage select, .dw-surface input:not([type=checkbox]), .dw-surface select, .dw-workspace .dw-search input {
+.dw-surface input:not([type=checkbox]), .dw-workspace .dw-search input {
   min-height: 30px;
   border: 1px solid var(--dw-line);
   border-radius: 6px;
   padding: 3px 8px;
-  background: var(--dw-pane);
+  background-color: var(--dw-pane);
   color: var(--dw-ink);
   font-size: 13px;
   max-width: 100%;
+}
+.dw-workspace select, .dw-stage select, .dw-surface select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  min-height: 30px;
+  border: 1px solid var(--dw-line);
+  border-radius: 6px;
+  padding: 3px 1.95rem 3px 9px;
+  background-color: var(--dw-pane);
+  background-image: var(--cds-select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 0.55rem center;
+  background-size: 0.95rem 0.95rem;
+  color: var(--dw-ink);
+  font-size: 13px;
+  max-width: 100%;
+}
+.dw-workspace select::-ms-expand, .dw-stage select::-ms-expand, .dw-surface select::-ms-expand {
+  display: none;
+}
+.dw-workspace select::picker-icon, .dw-stage select::picker-icon, .dw-surface select::picker-icon {
+  display: none;
+}
+.dw-select-shell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 30px;
+  border: 0;
+  border-radius: 6px;
+  background-color: var(--dw-pane);
+  box-shadow: inset 0 0 0 1px var(--dw-line);
+  color: var(--dw-ink);
+  font-size: 13px;
+  transition: background-color .14s ease, box-shadow .14s ease;
+}
+.dw-select-shell[data-disabled] {
+  opacity: .68;
+}
+.dw-select-shell:focus-within {
+  box-shadow: inset 0 0 0 1px hsl(var(--primary) / .48), 0 0 0 3px hsl(var(--primary) / .12);
+}
+.dw-select-shell-display {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 8px 3px 10px;
+  pointer-events: none;
+}
+.dw-select-shell-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dw-select-shell-arrow {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  background: var(--cds-select-arrow) center / contain no-repeat;
+}
+.dw-workspace.ep-workspace .dw-select-shell > select.dw-select-shell-native,
+.dw-workspace .dw-select-shell > select.dw-select-shell-native,
+.dw-select-shell > select.dw-select-shell-native {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  background: transparent !important;
+  background-image: none !important;
+  cursor: pointer;
+}
+.dw-select-shell > select.dw-select-shell-native:disabled {
+  cursor: not-allowed;
 }
 .dw-search { position: relative; display: flex; align-items: center; }
 .dw-search svg { position: absolute; left: 10px; width: 14px; color: var(--dw-muted); pointer-events: none; }
 .dw-workspace .dw-search input { min-height: 32px; width: min(240px, 100%); padding-left: 29px; }
 .dw-workspace .dw-search input::placeholder { color: var(--dw-muted); opacity: 1; }
+/* 主页工具栏浅底无描边 toolbar-fill 规范（仅保留「发布稿件」唯一实心炽橙主按钮） */
+.dw-workspace.ep-workspace .dw-library-bar .dw-search input,
+.dw-workspace.ep-workspace .dw-library-bar select:not(.dw-select-shell-native),
+.dw-workspace.ep-workspace .dw-library-bar .dw-library-select-shell,
+.dw-workspace.ep-workspace .dw-library-bar .ep-button:not(.ep-button--primary),
+.dw-library-bar .dw-search input,
+.dw-library-bar select:not(.dw-select-shell-native),
+.dw-library-bar .dw-library-select-shell,
+.dw-library-bar .ep-button:not(.ep-button--primary) {
+  min-height: 32px;
+  border-color: transparent;
+  box-shadow: none;
+  border-radius: 8px;
+  background-color: var(--dw-sunken);
+}
+.dw-workspace.ep-workspace .dw-library-bar .ep-button:not(.ep-button--primary):hover:not(:disabled),
+.dw-workspace.ep-workspace .dw-library-bar select:not(.dw-select-shell-native):hover:not(:disabled),
+.dw-workspace.ep-workspace .dw-library-bar .dw-library-select-shell:hover,
+.dw-library-bar .ep-button:not(.ep-button--primary):hover:not(:disabled),
+.dw-library-bar select:not(.dw-select-shell-native):hover:not(:disabled),
+.dw-library-bar .dw-library-select-shell:hover {
+  background-color: hsl(var(--accent) / .75);
+}
+.dw-workspace.ep-workspace .dw-library-bar .dw-search input:focus-visible,
+.dw-workspace.ep-workspace .dw-library-bar select:not(.dw-select-shell-native):focus-visible,
+.dw-workspace.ep-workspace .dw-library-bar .dw-library-select-shell:focus-within,
+.dw-library-bar .dw-search input:focus-visible,
+.dw-library-bar select:not(.dw-select-shell-native):focus-visible,
+.dw-library-bar .dw-library-select-shell:focus-within {
+  outline: none;
+  background-color: var(--dw-pane);
+  border-color: hsl(var(--primary) / .48);
+  box-shadow: inset 0 0 0 1px hsl(var(--primary) / .48), 0 0 0 3px hsl(var(--primary) / .12);
+}
+.dw-library-bar .ep-button--primary {
+  border-radius: 8px;
+  min-height: 32px;
+  font-weight: 650;
+}
 .dw-cli { display: grid; gap: 5px; padding: 8px !important; max-width: min(400px, 90vw); }
 .dw-cli code { display: block; white-space: nowrap; overflow-x: auto; font-size: 12px; }
 .dw-cli button svg { display: inline-block; width: 13px; margin-right: 4px; }
@@ -92,14 +216,14 @@
 .dw-tab small { margin-left: 4px; }
 .dw-tab small[data-negative=true] { color: var(--dw-danger-text); }
 .dw-segments {
-  display: inline-flex; gap: 2px; padding: 2px; min-width: 0; background: var(--dw-sunken); border-radius: 7px;
+  display: inline-flex; gap: 2px; padding: 2.5px; min-width: 0; background: var(--dw-sunken); border-radius: 8px;
 }
-.dw-segments button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; min-height: 26px; font-size: 13px;
-  color: var(--dw-muted); border: 1px solid transparent; border-radius: 6px; white-space: nowrap; }
-.dw-segments button[aria-pressed=true] { color: var(--dw-ink); border-color: var(--dw-line); background: var(--dw-pane); font-weight: 650; }
+.dw-segments button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; min-height: 27px; font-size: 13px;
+  color: var(--dw-muted); border: 0; border-radius: 6px; white-space: nowrap; transition: background-color .12s ease, color .12s ease; }
+.dw-segments button[aria-pressed=true] { color: var(--dw-ink); background: var(--dw-pane); font-weight: 650; box-shadow: 0 1px 2px hsl(var(--foreground) / .07); }
 .dw-segments button:disabled { opacity: .45; cursor: not-allowed; }
 .dw-library-bar > .dw-row { flex-wrap: wrap; }
-.dw-library-bar select { min-height: 32px; max-width: 160px; }
+.dw-library-bar select:not(.dw-select-shell-native), .dw-library-bar .dw-library-select-shell { min-height: 32px; max-width: 160px; }
 .dw-library-heading select { max-width: min(200px, 45vw); }
 .dw-library-heading { padding-block: 4px; }
 .dw-gallery h2 small, .dw-acceptance h3 small { margin-left: 5px; }
@@ -110,8 +234,8 @@
 .dw-library-scope, .dw-filter-chips { min-width: 0; }
 .dw-filter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .dw-filter-chips button {
-  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 3px 8px;
-  border: 1px solid var(--dw-line); border-radius: 20px; background: var(--dw-pane); overflow-wrap: anywhere;
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 4px 10px;
+  border: 0; border-radius: 999px; background: hsl(var(--primary-soft)); color: hsl(var(--primary-ink)); font-weight: 600; overflow-wrap: anywhere;
 }
 .dw-folder-art[data-count="2"], .dw-folder-art[data-count="3"], .dw-folder-art[data-count="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dw-folder-art[data-count="3"], .dw-folder-art[data-count="4"] { grid-template-rows: repeat(2, minmax(0, 1fr)); }
@@ -122,12 +246,13 @@
 .dw-card-new { flex: none; padding: 0 4px; border-radius: 3px; background: var(--dw-sunken); font-size: 12px; }
 .dw-folder-title small, .dw-card-framework { margin-inline-start: auto; }
 .dw-card-heading .dw-status { flex: none; margin-inline-start: auto; font-size: 12px; }
-.dw-card-meta .dw-card-framework { display: inline-flex; text-align: end; margin-bottom: 0; }
+.dw-card-meta .dw-card-framework,
+.dw-card-provenance .dw-card-framework { display: inline-flex; align-items: center; text-align: end; margin-bottom: 0; line-height: 1.3; }
 .dw-card-comments { display: inline-flex; align-items: center; gap: 3px; }
 .dw-card-comments svg { width: 13px; height: 13px; }
 .dw-info-body footer > .ep-button { display: inline-flex; justify-content: center; width: auto; text-align: center; white-space: nowrap; }
 .dw-info-body dd > .ep-button { display: flex; justify-content: center; width: fit-content; max-width: 100%; text-align: center; margin-top: 5px; }
-.dw-info-body dd .dw-fw-badge { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
+.dw-info-body dd .dw-fw-badge { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 1.5rem; padding-block: .1875rem; row-gap: .1875rem; line-height: 1.35; }
 .dw-brief-card { border-style: dashed; }
 .dw-brief-card:hover, .dw-brief-card:focus-visible { border-color: var(--dw-accent); }
 .dw-brief-card .dw-thumb { place-items: center; color: var(--dw-muted); }
@@ -258,22 +383,79 @@
   text-align: center; background: var(--dw-sunken); color: var(--dw-muted); line-height: 1.25; }
 .dw-thumbnail-empty > strong { color: var(--dw-ink); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
 .dw-gallery-open:hover, .dw-gallery-open:focus-visible { outline: 1px solid var(--dw-accent); outline-offset: 2px; }
-/* 大屏 = 真全屏：画面占满整个屏幕，没有边距、边框和弹窗自带的上限；标题、工具和画面列表浮在画面上，停下不动就收起 */
+/* 大屏 = 真全屏：画面占满整个屏幕，没有边距、边框和弹窗自带的上限；标题、工具和底部放映机滚轮小地图浮在画面上，停下不动才收起，鼠标移到任何控件上永不收起 */
 .dw-stage { max-width: 100vw !important; width: 100vw !important; height: 100dvh; max-height: 100dvh !important; border: 0 !important; border-radius: 0 !important; padding: 0; }
 .dw-stage .dw-canvas { flex: 1; height: 100%; min-height: 0; margin: 0; border: 0; border-radius: 0; padding: 12px calc(12px + var(--dw-panel)) 12px 12px; }
 .dw-stage > :is(header, .dw-canvas-tools, .dw-strip) { position: absolute; z-index: 6; background: var(--dw-pane); border: 1px solid var(--dw-line);
   border-radius: 9px; box-shadow: 0 6px 18px #0003; transition: opacity .2s; }
-.dw-stage > header { top: 10px; left: 12px; right: 12px; padding: 5px 5px 5px 12px; }
+.dw-stage > header { top: 10px; left: 12px; right: 12px; padding: 6px 8px 6px 12px; }
+.dw-stage-title-group { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .dw-stage > .dw-canvas-tools { top: 62px; right: 12px; min-height: 0; padding: 0 6px; }
-.dw-stage .dw-strip { display: flex; gap: 7px; align-items: center; overflow-x: auto; left: 12px; right: 12px; bottom: 10px; padding: 6px; }
+.dw-stage .dw-strip { display: flex; gap: 7px; align-items: center; overflow-x: auto; left: 12px; right: 12px; bottom: 10px; padding: 6px 10px; border-radius: 12px; }
 .dw-stage .dw-strip:empty { display: none; }
-.dw-stage .dw-screen-picker { bottom: 64px; transition: opacity .2s; }
+.dw-stage .dw-screen-picker { bottom: 72px; transition: opacity .2s; }
 .dw-stage .dw-screen-nav { transition: opacity .2s; }
+.dw-stage .dw-screen-nav--viewer { left: 14px; right: calc(14px + var(--dw-panel)); top: 50%; transform: translateY(-50%); z-index: 8; }
+.dw-stage .dw-screen-nav--viewer .db-present-nav-arrow { position: static; transform: none; width: 42px; height: 42px; pointer-events: auto; }
+.dw-stage .dw-screen-nav--viewer .db-present-nav-arrow:hover:not(:disabled) { transform: scale(1.05); }
+.dw-stage .dw-screen-nav--viewer .db-present-nav-arrow svg { width: 22px; height: 22px; }
 .dw-stage[data-idle] > :is(header, .dw-canvas-tools, .dw-strip), .dw-stage[data-idle] :is(.dw-screen-nav, .dw-screen-picker) { opacity: 0; pointer-events: none; }
-/* 用键盘走到的控件不收起；用鼠标打开时焦点落在「退出大屏」上，不算 */
-.dw-stage[data-idle] > :is(header, .dw-canvas-tools, .dw-strip):has(:focus-visible), .dw-stage[data-idle] .dw-screen-picker:has(:focus-visible) { opacity: 1; pointer-events: auto; }
-/* 弹窗自带的叉和「退出大屏」叠在一起（手机上量到的）：大屏只留「退出大屏」 */
-.dw-stage > button:last-child { display: none; }
+.dw-stage[data-idle] .dw-screen-nav--viewer .db-present-nav-arrow { pointer-events: none; }
+/* 用键盘走到的控件或鼠标正悬停在浮层面板/按钮上时绝不收起 */
+.dw-stage[data-idle] > :is(header, .dw-canvas-tools, .dw-strip):is(:hover, :has(:focus-visible)),
+.dw-stage[data-idle] :is(.dw-screen-nav, .dw-screen-picker):is(:hover, :has(:focus-visible)) { opacity: 1; pointer-events: auto; }
+.dw-stage[data-idle] .dw-screen-nav--viewer:is(:hover, :has(:focus-visible)) .db-present-nav-arrow:not(:disabled) { pointer-events: auto; }
+
+/* 首屏一键状态变更与消除提醒横条（避免进稿件后找不到改状态的按钮或提醒长期滞留骚扰） */
+.dw-quick-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, hsl(var(--primary)) 32%, var(--dw-line));
+  background: color-mix(in srgb, hsl(var(--primary)) 7%, var(--dw-pane));
+  font-size: 13px;
+}
+.dw-quick-status-strip[data-tone='warn'] {
+  border-color: color-mix(in srgb, var(--dw-danger) 36%, var(--dw-line));
+  background: color-mix(in srgb, var(--dw-danger) 7%, var(--dw-pane));
+}
+.dw-quick-status-lead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.dw-quick-status-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground, 0 0% 100%));
+}
+.dw-quick-status-strip[data-tone='warn'] .dw-quick-status-pill {
+  background: var(--dw-danger);
+  color: #ffffff;
+}
+.dw-quick-status-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* 弹窗自带的叉和「退出大屏」叠在一起（高于 planning.css .ep-dialog > button:last-child 优先级）：大屏只留「退出大屏」 */
+.dw-stage.ep-dialog > button:last-child, .dw-stage > button:last-child { display: none !important; }
 @media (prefers-reduced-motion: reduce) { .dw-stage > :is(header, .dw-canvas-tools, .dw-strip), .dw-stage .dw-canvas :is(.dw-screen-nav, .dw-screen-picker) { transition: none; } }
 .dw-stage .dw-strip button[aria-current=true] { border-color: var(--dw-accent); }
 .dw-stage .dw-strip button { white-space: nowrap; }
@@ -590,7 +772,7 @@
 /* 工程规划与设计 V2 新增元素的样式。只用 CDS 主题令牌（index.css），不新增颜色。 */
 
 /* 框架标识：描边 + 图标 + 「框架」字样 + 编号 + 版本；落后于最新版时提示可升级 */
-.dw-fw-badge { display: inline-flex; align-items: center; gap: .3rem; min-width: 0; height: 1.5rem; padding: 0 .5rem; border: 1px solid hsl(var(--primary) / .45);
+.dw-fw-badge { display: inline-flex; align-items: center; gap: .3rem; min-width: 0; min-height: 1.5rem; height: auto; padding: .125rem .5rem; line-height: 1.35; border: 1px solid hsl(var(--primary) / .45);
   border-radius: .375rem; color: hsl(var(--foreground)); font-size: max(12px, .75rem); white-space: nowrap; background: hsl(var(--primary) / .06); }
 .dw-fw-badge svg { width: .875rem; height: .875rem; color: var(--dw-link-ink); flex: none; }
 .dw-fw-badge-kind { color: var(--dw-link-ink); font-weight: 600; }
@@ -679,18 +861,18 @@
   .dw-draft-heading h1 { max-width: none; }
   .dw-draft-marks .dw-fw-badge :is(svg, .dw-fw-badge-kind) { display: none; }
   .dw-draft-actions { width: 100%; }
-  .dw-draft-actions select { width: 111px; }
+  .dw-draft-actions select:not(.dw-select-shell-native), .dw-draft-actions .dw-version-select-shell { width: 111px; }
   .dw-draft-actions .ep-button { padding-inline: 5px; }
 }
 @media (max-width: 359px) {
   .dw-draft-actions .ep-button:not(.ep-icon-button) svg { display: none; }
-  .dw-draft-actions select { width: 96px; }
+  .dw-draft-actions select:not(.dw-select-shell-native), .dw-draft-actions .dw-version-select-shell { width: 96px; }
 }
 
 @media (max-width: 639px) {
   .dw-library-bar .dw-search input { width: 100%; }
   .dw-library-heading .dw-tools { flex-wrap: wrap; width: auto; }
-  .dw-card-grid .dw-card-heading { flex-wrap: wrap; }
+  .dw-card-grid .dw-card-heading { flex-wrap: nowrap; }
   .dw-card-grid .dw-card-title { max-width: 100%; }
 }
 
@@ -779,8 +961,20 @@
 .dw-dl-compose-row { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px; }
 .dw-dl-compose-actions { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
 .dw-dl-detail .dw-delivery-form > .dw-dl-compose-actions { justify-self: end; }
-.dw-dl :is(input, select, textarea) { min-height: 32px; padding: 6px 10px; border: 1px solid var(--dw-line); border-radius: 6px; background: var(--dw-bg); color: var(--dw-ink); font: inherit; }
-.dw-dl label { display: grid; gap: 5px; min-width: 0; font-size: 13px; }
+.dw-dl :is(input, select, textarea),
+:is(.dw-delivery-form, .dw-fl-compose, .dw-fl-stage-form, .dw-cv-reply) :is(input:not([type=checkbox]):not([type=radio]), select, textarea) {
+  min-height: 32px; padding: 6px 10px; border: 1px solid var(--dw-line); border-radius: 6px;
+  background: var(--dw-bg); color: var(--dw-ink); font: inherit;
+}
+:is(.dw-delivery-form, .dw-fl-compose, .dw-fl-stage-form, .dw-cv-reply) :is(input:not([type=checkbox]):not([type=radio]), select, textarea) {
+  width: 100%; min-width: 0; box-sizing: border-box; font-size: 13px;
+}
+:is(.dw-delivery-form, .dw-fl-compose, .dw-fl-stage-form, .dw-cv-reply) textarea { resize: vertical; line-height: 1.5; }
+:is(.dw-delivery-form, .dw-fl-compose, .dw-fl-stage-form, .dw-cv-reply) :is(input, select, textarea)::placeholder { color: var(--dw-muted); opacity: .72; }
+:is(.dw-delivery-form, .dw-fl-compose, .dw-fl-stage-form, .dw-cv-reply) :is(input:not([type=checkbox]):not([type=radio]), select, textarea):focus-visible {
+  outline: none; border-color: hsl(var(--primary) / .65); box-shadow: 0 0 0 2px hsl(var(--primary) / .14);
+}
+:is(.dw-dl, .dw-delivery-form, .dw-fl-compose, .dw-fl-stage-form, .dw-cv-reply) label { display: grid; gap: 5px; min-width: 0; font-size: 13px; }
 .dw-dl-outline { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; }
 .dw-dl-outline .ep-link { background: none; border: 0; padding: 0; }
 .dw-dl-contents { min-width: 0; overflow-wrap: anywhere; }
@@ -907,16 +1101,20 @@
 .dw-crumb-desktop, .dw-crumb-mobile { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .dw-crumb-mobile { display: none; }
 .dw-crumb-parent, .dw-crumb-mobile { overflow: hidden; text-overflow: ellipsis; }
-.dw-crumb-project {
-  min-width: 0; max-width: min(12rem, 45vw); min-height: 28px; padding: 0 6px;
-  color: hsl(var(--foreground)); background: hsl(var(--card)); border: 1px solid hsl(var(--hairline));
-  border-radius: 6px; font-weight: 600;
+.dw-crumb-project,
+.dw-crumb-project-shell {
+  min-width: 0; max-width: min(12rem, 45vw); min-height: 28px;
+  color: hsl(var(--foreground)); background: hsl(var(--foreground) / .055); border: 0; box-shadow: none;
+  border-radius: 7px; font-weight: 600;
 }
+.dw-crumb-project-shell:hover { background: hsl(var(--foreground) / .085); }
+.dw-crumb-project-shell > .dw-select-shell-display { padding: 2px 7px 2px 9px; gap: 5px; }
 .dw-draft-tabbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 10px; min-width: 0; }
 .dw-draft-tabbar > .dw-tablinks { width: auto; flex: 0 1 auto; gap: clamp(12px, 1.6vw, 22px); overflow: visible; }
 .dw-draft-tabbar .dw-draft-actions { margin-inline-start: auto; }
 .dw-workspace--canvas .dw-draft-tabbar .dw-draft-actions { order: 1; }
-.dw-draft-actions .dw-version-select { width: 198px; }
+.dw-draft-actions .dw-version-select:not(.dw-select-shell-native),
+.dw-draft-actions .dw-version-select-shell { width: 198px; }
 .dw-draft-bar .dw-status { flex: none; white-space: nowrap; }
 .dw-draft-bar .dw-canvas-tools { flex: 0 1 auto; }
 .dw-canvas-tools > .dw-tools { row-gap: 4px; }
@@ -935,7 +1133,7 @@
 .dw-design-card a.dw-card-new { pointer-events: auto; }
 .dw-card-meta time { color: var(--dw-muted); font-size: 12px; }
 .dw-card-grid .dw-card-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dw-card-grid .dw-card-heading { display: block; }
+.dw-card-grid .dw-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: nowrap; }
 .dw-history-overview { display: flex; flex-wrap: wrap; gap: 8px 36px; padding: 8px 0 16px; }
 .dw-history-overview div { display: grid; gap: 2px; }
 .dw-history-overview dt { color: var(--dw-muted); font-size: 12px; }
@@ -955,14 +1153,15 @@
 @media (max-width: 639px) {
   .dw-crumb[data-detail] .dw-crumb-desktop { display: none; }
   .dw-crumb[data-detail] .dw-crumb-mobile { display: flex; }
-  .dw-crumb:not([data-detail]) .dw-crumb-desktop > :not(select) { display: none; }
+  .dw-crumb:not([data-detail]) .dw-crumb-desktop > :not(select):not(.dw-crumb-project-shell) { display: none; }
   .dw-draft-tabbar > .dw-tablinks { gap: 9px; }
   .dw-draft-tabbar .dw-tab { font-size: 13px; }
   .dw-draft-bar { gap: 4px; }
   .dw-draft-bar > .dw-draft-heading, .dw-draft-bar > .dw-canvas-tools { min-width: 0; max-width: 100%; }
   .dw-workspace--canvas .dw-draft-tabbar .dw-draft-actions { order: 0; }
   .dw-draft-tabbar .dw-draft-actions { width: auto; max-width: 100%; }
-  .dw-draft-actions .dw-version-select { width: min(178px, calc(100vw - 120px)); }
+  .dw-draft-actions .dw-version-select:not(.dw-select-shell-native),
+  .dw-draft-actions .dw-version-select-shell { width: min(178px, calc(100vw - 120px)); }
   .dw-draft-actions .dw-info-body { width: min(350px, calc(100vw - 34px)); }
   .dw-canvas-tools { justify-content: start; }
   .dw-canvas-tools > .dw-tools { column-gap: 5px; }

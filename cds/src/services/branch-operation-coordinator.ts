@@ -739,7 +739,7 @@ export class BranchOperationCoordinator {
     return this.getRestartBlockingOperations().length === 0;
   }
 
-  getRestartBlockingOperations(): Array<{ operationId: string; branchId: string }> {
+  getRestartBlockingOperations(): Array<{ operationId: string; branchId: string; generation: number }> {
     this.prunePendingReplayClaims();
     this.pruneReservedContinuations();
     return [...this.active.values(), ...[...this.pendingReplayClaims.values()].map(claim => claim.pending),

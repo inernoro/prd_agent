@@ -6,9 +6,12 @@ import { AskCitationNote } from './AskCitationNote';
 import './askCitations.css';
 import type { Components } from 'react-markdown';
 import { Markdown, MarkdownTable } from '@/components/markdown/Markdown';
-import { rehypeStreamingText, StreamingMarkdownSpan } from '@/components/streaming/rehypeStreamingText';
+import { rehypeStreamingText, createStreamingMarkdownSpan } from '@/components/streaming/rehypeStreamingText';
 import { remarkLooseStrong } from '@/components/streaming/remarkLooseStrong';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
+
+// 问答里的分数和名额需要一出现就能读，保留逐词更新和末尾光标。
+const AnswerSpan = createStreamingMarkdownSpan('typewriter');
 
 // remark 已给脚注加上每条回答独立的安全前缀；再加一次会使 href 和 id 不匹配。
 // 不启用 rehypeRaw，保留其余默认过滤规则。
@@ -47,7 +50,7 @@ export const AskMarkdown = memo(function AskMarkdown({ content, sourceTitle = '�
     }
   }, []);
   const components = useMemo<Components>(() => ({
-    span: StreamingMarkdownSpan,
+    span: AnswerSpan,
     table: (props) => <MarkdownTable {...props} label="回答表格，可横向滚动" />,
     p: ({ children }) => <p style={{ margin: 0 }}>{children}</p>,
     ul: ({ children }) => <ul style={{ margin: 0, paddingLeft: 18, listStyle: 'disc' }}>{children}</ul>,

@@ -43,19 +43,20 @@ public sealed class HostedSiteExportController : ControllerBase
 
     /// <summary>站内下载离线 HTML（owner / 团队编辑者）。</summary>
     [HttpGet("{id}/export/offline-html")]
-    public async Task<IActionResult> ExportOwnedSite(string id)
+    public async Task<IActionResult> ExportOwnedSite(string id, [FromQuery] bool allowSourceZip = false)
     {
         var userId = this.GetRequiredUserId();
         var site = await _sites.GetByIdAsync(id, userId, CancellationToken.None);
         // 不存在与无权说同一句话：不借错误文案告诉外人「这个 id 的站点存在」。
         if (site == null || !await _sites.CanEditSiteAsync(site, userId, CancellationToken.None))
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "网页不存在，或你没有编辑这个网页的权限，请返回列表刷新后重试。"));
-        return await ExportAsync(site);
+        return await ExportAsync(site, allowSourceZip);
     }
 
     /// <summary>经分享链接下载离线 HTML（需登录；分享门禁与分享页正文完全同源）。</summary>
     [HttpGet("shares/view/{token}/export/offline-html")]
-    public async Task<IActionResult> ExportSharedSite(string token, [FromQuery] string? siteId, [FromQuery] string? password)
+    public async Task<IActionResult> ExportSharedSite(string token, [FromQuery] string? siteId, [FromQuery] string? password,
+        [FromQuery] bool allowSourceZip = false)
     {
         var userId = this.GetRequiredUserId();
         var resolved = await _sites.ResolveShareSiteAsync(token, siteId, password, userId, CancellationToken.None);
@@ -63,25 +64,40 @@ public sealed class HostedSiteExportController : ControllerBase
             return MapShareGateError(resolved);
         if (resolved.Site == null)
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享里的网页已经不存在了，请联系分享者重新分享。"));
-        return await ExportAsync(resolved.Site);
+        // ZIP 包含未在入口直接引用的站点文件，分享可读不等于能导出完整目录。
+        return await ExportAsync(resolved.Site, allowSourceZip, userId);
     }
 
-    private async Task<IActionResult> ExportAsync(HostedSite site)
+    private async Task<IActionResult> ExportAsync(HostedSite site, bool allowSourceZip, string? shareViewerId = null)
     {
         // 打包与客户端连接解耦：用户中途关页不该让一次已经读了一半存储的打包半途而废（server-authority）。
         var result = await _exporter.ExportAsync(site, CancellationToken.None);
+        if (allowSourceZip && result.Failure == HostedSiteOfflineExportFailure.TooLarge
+            && (shareViewerId == null || await _sites.CanEditSiteAsync(site, shareViewerId, HttpContext.RequestAborted)))
+        {
+            result = await _exporter.ExportSourceZipAsync(site, HttpContext.RequestAborted);
+        }
         if (!result.Succeeded)
         {
             var failure = result.Failure!.Value;
             var body = ApiResponse<object>.Fail(FailureCode(failure), result.Message ?? "离线打包没有完成，请稍后重试。");
             return failure switch
             {
-                HostedSiteOfflineExportFailure.TooLarge => StatusCode(StatusCodes.Status413PayloadTooLarge, body),
+                HostedSiteOfflineExportFailure.TooLarge or HostedSiteOfflineExportFailure.SourceZipTooLarge =>
+                    StatusCode(StatusCodes.Status413PayloadTooLarge, body),
                 HostedSiteOfflineExportFailure.EntryMissing => NotFound(body),
-                HostedSiteOfflineExportFailure.EntryUnreadable => StatusCode(StatusCodes.Status503ServiceUnavailable, body),
+                HostedSiteOfflineExportFailure.EntryUnreadable or HostedSiteOfflineExportFailure.SourceZipUnavailable =>
+                    StatusCode(StatusCodes.Status503ServiceUnavailable, body),
                 _ => BadRequest(body),
             };
         }
+
+        // 只允许下载，不能把用户上传的内容作为主站页面渲染。
+        Response.Headers["Content-Security-Policy"] = "sandbox";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        Response.Headers["Cache-Control"] = "no-store";
+        if (result.SourceZip is { } zip)
+            return File(zip, "application/zip", result.FileName);
 
         Response.Headers[MissingCountHeader] = result.Missing.Count.ToString();
         Response.Headers[InlinedCountHeader] = result.InlinedCount.ToString();
@@ -101,10 +117,6 @@ public sealed class HostedSiteExportController : ControllerBase
                 .Take(MaxMissingInHeader)
                 .Select(host => EscapeBounded(host, MaxHeaderEntryChars)));
         }
-        // 这是用户上传的任意 HTML，从 API 源下发：强制附件 + 沙箱 + 不嗅探，绝不在主站源上渲染。
-        Response.Headers["Content-Security-Policy"] = "sandbox";
-        Response.Headers["X-Content-Type-Options"] = "nosniff";
-        Response.Headers["Cache-Control"] = "no-store";
         return File(result.Html, "text/html; charset=utf-8", result.FileName);
     }
 
@@ -116,6 +128,8 @@ public sealed class HostedSiteExportController : ControllerBase
         HostedSiteOfflineExportFailure.EntryMissing => "OFFLINE_EXPORT_ENTRY_MISSING",
         HostedSiteOfflineExportFailure.EntryUnreadable => "OFFLINE_EXPORT_ENTRY_UNREADABLE",
         HostedSiteOfflineExportFailure.TooLarge => "OFFLINE_EXPORT_TOO_LARGE",
+        HostedSiteOfflineExportFailure.SourceZipTooLarge => "OFFLINE_EXPORT_ZIP_TOO_LARGE",
+        HostedSiteOfflineExportFailure.SourceZipUnavailable => "OFFLINE_EXPORT_ZIP_UNAVAILABLE",
         HostedSiteOfflineExportFailure.ContentSecurityPolicyMeta => "OFFLINE_EXPORT_CSP_META",
         HostedSiteOfflineExportFailure.ContentSecurityPolicyLinkedCode => "OFFLINE_EXPORT_CSP_LINKED_CODE",
         _ => "OFFLINE_EXPORT_FAILED",

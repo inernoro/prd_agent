@@ -6,9 +6,10 @@
  * - In local dev, keep `/api/...` so the Vite proxy continues to work.
  * - Throws ApiError with status + body on non-2xx responses, so callers can
  *   distinguish 401 (login required) from 500 (server bug).
- * - JSON only. Multipart uploads should fetch directly.
+ * - apiRequest handles JSON. postSse consumes event streams without retrying writes.
  */
 
+import { consumeSse } from './sse';
 import { acknowledgeChange, isConfirmedChange } from './navigationReceipt';
 
 export class ApiError extends Error {
@@ -152,6 +153,38 @@ export async function apiRequest<T = unknown>(
   }
 
   throwApiError(method, url, result.res, result.parsed, result.requestId);
+}
+
+// Keep the stream reader with the control-plane client. A separate shared
+// action chunk made read-only drawer navigation depend on its availability.
+// Never replay a deployment, even when its response is lost.
+export async function postSse(
+  path: string,
+  body: unknown,
+  onEvent: (event: string, data: unknown) => void,
+): Promise<void> {
+  // 与 apiRequest 同一条控制面路径：预览域名上 /api/* 要改写成 /_cds/api/* 送回 CDS，
+  // 直接 fetch(path) 会打到预览应用自己（Codex 四轮 P1）
+  const res = await fetch(apiUrl(path), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    let parsed: unknown = text;
+    try { parsed = JSON.parse(text); } catch { /* keep text */ }
+    const message =
+      typeof parsed === 'object' && parsed !== null && 'message' in parsed && (parsed as { message: unknown }).message
+        ? String((parsed as { message: unknown }).message)
+        : typeof parsed === 'object' && parsed !== null && 'error' in parsed
+          ? String((parsed as { error: unknown }).error)
+          : `${path} -> ${res.status}`;
+    throw new ApiError(res.status, parsed, message, res.headers.get('x-cds-request-id') || undefined);
+  }
+  await consumeSse(res, onEvent);
 }
 
 function alternateApiUrl(rawUrl: string, primaryUrl: string): string | null {

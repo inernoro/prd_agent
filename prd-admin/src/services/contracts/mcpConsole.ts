@@ -33,7 +33,35 @@ export interface McpCapabilityDto {
   tools: McpToolDto[];
 }
 
+export type McpLimitKind = 'write' | 'image' | 'rate';
+export interface McpLimitState {
+  kind: McpLimitKind;
+  base: number;
+  current: number;
+  next?: number | null;
+  expiresAt?: string | null;
+}
+
+export interface McpReliefEvent {
+  id: string;
+  kind: McpLimitKind | 'permission';
+  action: 'boost' | 'restore' | 'settings' | 'authorize' | 'auto' | 'manual';
+  actorName: string;
+  at: string;
+  expiresAt?: string | null;
+  before?: number | null;
+  after?: number | null;
+  scope?: string | null;
+  sourceLogId?: string | null;
+}
+
 export interface McpClientDto {
+  /** 基础配置单独编辑。临时上限只从服务端的 limits 获取。 */
+  limits?: McpLimitState[] | null;
+  rateBlockedUntil?: string | null;
+  reliefRevision?: string | null;
+  dayUtc?: string;
+  reliefHistory?: McpReliefEvent[] | null;
   keyId: string;
   name: string;
   keyPrefix: string;
@@ -80,6 +108,9 @@ export interface McpCallLogDto {
   authorizationScope?: string | null;
   requestedScope?: string | null;
   permissionDenied?: boolean;
+  currentlyAuthorized?: boolean;
+  limitKind?: McpLimitKind | null;
+  deniedLimit?: number | null;
   id: string;
   keyId: string;
   keyName: string;
@@ -150,6 +181,7 @@ export type ListMcpCallsContract = (input: {
   keyId?: string;
   capability?: string;
   status?: string;
+  todayOnly?: boolean;
   skip?: number;
   limit?: number;
 }) => Promise<ApiResponse<{ total: number; skip: number; limit: number; items: McpCallLogDto[] }>>;

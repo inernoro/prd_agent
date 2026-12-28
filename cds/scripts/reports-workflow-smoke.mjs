@@ -812,7 +812,20 @@ try {
     const { page, context } = await fixture({ reviews: total });
     try {
       await page.goto(server.url + '/code-reviews');
-      await page.getByText(`共 ${total} 条`, { exact: false }).waitFor();
+      const count = page.getByRole('group', { name: '记录来源' }).locator('[aria-pressed="true"] .cr-num');
+      await count.waitFor();
+      assert.equal(await count.textContent(), String(total));
+      const list = page.locator('.cr-list-surface[aria-busy="false"]');
+      await list.waitFor();
+      const records = list.locator('a[id^="review-record-"]');
+      const expected = Math.min(total, 10);
+      assert.deepEqual(await records.evaluateAll(rows => rows.map(row => row.id)),
+        Array.from({ length: expected }, (_, i) => `review-record-t${i}`));
+      const empty = list.getByRole('heading', { name: '还没有代码审查记录', exact: true });
+      assert.equal(await empty.isVisible(), total === 0);
+      if (total > 0) await records.last().waitFor();
+      if (total > 10) await list.getByText(`共 ${total} 条`, { exact: false }).waitFor();
+      else assert.equal(await list.locator('.cr-pagination').count(), 0);
       await shot(page, `code-reviews-${total}`);
       assert.equal(await page.getByRole('navigation', { name: '任务分页' }).count(), total > 10 ? 1 : 0);
       if (total > 10) { await page.getByRole('button', { name: '下一页任务' }).click(); await page.locator('#review-record-t10').waitFor(); await page.getByRole('button', { name: '第 3 页', exact: true }).click(); await page.locator('#review-record-t24').waitFor(); await page.locator('#review-record-t24').scrollIntoViewIfNeeded(); }

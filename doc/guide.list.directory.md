@@ -300,6 +300,7 @@
 ### 四、规范与规则
 
 - [MAP 企业级自动化验收规范 · 规则](./rule.acceptance.map-enterprise.md) `rule.acceptance.map-enterprise`
+- [视觉验收报告质量标准与问题发现规则 · 规则](./rule.acceptance.report-quality.md) `rule.acceptance.report-quality`
 - [MAP 验收规范 SSOT · 规则](./rule.acceptance.ssot.md) `rule.acceptance.ssot`
 - [CDS state.json → MongoDB 迁移与回滚 · 规则](./rule.cds.mongo-migration.md) `rule.cds.mongo-migration`
 - [CDS 多项目隔离审计规则 · 规则](./rule.cds.project-isolation-audit.md) `rule.cds.project-isolation-audit`
@@ -366,6 +367,8 @@
 - [CDS 高可用运行验证 · 计划](./plan.cds.resilience-rollout.md) `plan.cds.resilience-rollout`
 - [CDS 服务关系与跨项目引用 · 计划](./plan.cds.service-relations.md) `plan.cds.service-relations`
 - [CDS 当前工作看板 · 计划](./plan.cds.status.md) `plan.cds.status`
+- [CDS 无横线表面规范收敛与分波次改造 · 计划](./plan.cds.borderless-surface.md) `plan.cds.borderless-surface`
+- [CDS 草稿到正式设计稿及实现全链路保真对账闭环 · 计划](./plan.cds.draft-design-fidelity.md) `plan.cds.draft-design-fidelity`
 - [CDS Legacy 前端退场 · 计划](./plan.cds.web-migration.md) `plan.cds.web-migration`
 - [网页托管 · 预览修复与向我提问 · 三 PR 拆分看板](./plan.web-hosting.preview-and-ask.md) `plan.web-hosting.preview-and-ask`
 - [每日小贴士场景统一与过时检测 · 计划](./plan.daily-tips.scenarios-and-staleness.md) `plan.daily-tips.scenarios-and-staleness`
@@ -459,6 +462,7 @@
 
 ### 九、产品决策
 
+- [PDR-CDS-001 持续优化：先有慢的标准，再看整体离目标多远 · 产品决策](./pdr.cds.001.speed-health.md) `pdr.cds.001.speed-health`
 - [PDR-PLATFORM-001 知识协作的产品根基与承重契约 · 产品决策](./pdr.platform.001.product-foundation.md) `pdr.platform.001.product-foundation`
 - [PDR-PRODUCT-001 重要业务规则保留历史适用依据 · 产品决策](./pdr.product-agent.001.rule-evolution.md) `pdr.product-agent.001.rule-evolution`
 - [PDR-PRODUCT-002 正式版本申领与后续资料分离 · 产品决策](./pdr.product-agent.002.version-claim-boundary.md) `pdr.product-agent.002.version-claim-boundary`

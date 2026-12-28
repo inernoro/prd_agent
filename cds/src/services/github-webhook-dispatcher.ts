@@ -24,7 +24,8 @@ import { mergeBranchProfiles } from './branch-extra-services.js';
 import { resolveEffectiveProfile } from './container.js';
 import { worktreePathActivity } from './worktree-path-activity.js';
 import type { IShellExecutor, CdsConfig, BranchEntry, Project } from '../types.js';
-import type { GitHubAppClient } from './github-app-client.js';
+import type { BranchHeadResult, GitHubAppClient } from './github-app-client.js';
+import type { ServerEventLogSink } from './server-event-log-store.js';
 import { branchEvents, nowIso } from './branch-events.js';
 import path from 'node:path';
 import { StateService as StateServiceClass } from './state.js';
@@ -501,6 +502,7 @@ export interface GitHubWorkflowRunEvent {
     path?: string;
     head_branch?: string;
     head_repository?: { full_name?: string } | null;
+    actor?: GitHubPushEvent['sender'];
     head_sha?: string;
     status?: string;
     conclusion?: string | null;
@@ -520,6 +522,7 @@ export interface WebhookDispatcherDeps {
   shell: IShellExecutor;
   config: CdsConfig;
   githubApp?: GitHubAppClient;
+  serverEventLogStore?: ServerEventLogSink | null;
   /**
    * 发布中心「自动发布规则」的触发钩子（ScheduledJobService.runPushRules）。
    *
@@ -561,6 +564,8 @@ export class GitHubWebhookDispatcher {
    * API 异常，不缓存（下次 push 再试）。
    */
   private readonly workflowPresenceCache = new Map<string, { result: 'exists' | 'missing'; checkedAt: number }>();
+  // githubCommitSha 也记录文档更新。仅让新的代码推送接管同一分支尚未结束的工作流校验。
+  private readonly pendingWorkflowChecks = new WeakMap<BranchEntry, symbol>();
 
   private async checkExpressWorkflowPresence(
     repoFullName: string,
@@ -1100,6 +1105,71 @@ export class GitHubWebhookDispatcher {
     });
   }
 
+  /** 只允许补认已绑定的开发预览，不创建分支、不激活发布规则、不追赶主干或固定版本。 */
+  private missingPushCandidate(event: GitHubWorkflowRunEvent, project?: Project): BranchEntry | undefined {
+    const run = event.workflow_run!;
+    const name = run.head_branch;
+    const repo = event.repository!.full_name.toLowerCase();
+    if (!project || !this.isEventEnabled(project, 'push')
+      || !project.githubInstallationId || project.githubInstallationId !== event.installation?.id
+      || project.githubRepoFullName?.toLowerCase() !== repo || run.head_repository?.full_name?.toLowerCase() !== repo
+      || !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(repo) || repo.split('/').some(part => part === '.' || part === '..')
+      || event.action !== 'completed' || run.event !== 'push' || run.status !== 'completed' || run.conclusion !== 'success'
+      || run.run_attempt !== 1 || !Number.isSafeInteger(run.id) || run.id <= 0
+      || run.path !== `.github/workflows/${CI_PREBUILT_WORKFLOW_FILE}`
+      || !name || !isAllowedCdsBranchName(name) || !/^[0-9a-f]{40}$/.test(run.head_sha || '')
+      || !run.actor?.login || !['User', 'Bot'].includes(run.actor.type || '') || (project.githubBotPushFilterEnabled !== false && isGitHubBotSender(run.actor))) return;
+    const state = this.deps.stateService;
+    const branch = state.findBranchByProjectAndName(project.id, name);
+    if (!branch || branch.branch !== name || branch.archive || branch.pinnedCommit || isTrunkBranch(branch, project)
+      || branch.githubRepoFullName?.toLowerCase() !== repo || branch.githubInstallationId !== project.githubInstallationId
+      || !branch.githubCommitSha || !/^[0-9a-f]{40}$/.test(branch.githubCommitSha)
+      || branch.githubCommitSha === run.head_sha || branch.ciTargetSha === run.head_sha
+      || (branch.currentVersionId && state.getDeploymentVersion(branch.currentVersionId)?.commitSha === run.head_sha)
+      || !branchUsesPrebuiltMode(state.getBuildProfilesForProject(project.id), branch)) return;
+    return branch;
+  }
+
+  /** 网络等待后重读分支和项目。这里到写入 ready 之间不能再让出执行权。 */
+  private verifyMissingPush(
+    event: GitHubWorkflowRunEvent, projectId: string, branchId: string, previousSha: string, result: BranchHeadResult,
+  ): BranchEntry | undefined {
+    const state = this.deps.stateService;
+    const run = event.workflow_run!;
+    const project = state.getProject(projectId);
+    const live = this.missingPushCandidate(event, project);
+    const decide = (): string => {
+      if (!result.ok) return result.reason;
+      if (!live || live.id !== branchId || live.githubCommitSha !== previousSha) return 'branch-changed';
+      if (result.sha !== run.head_sha) return 'not-tip';
+      if (result.parent !== previousSha) return 'not-direct-child';
+      if (findSkipMarker(result.message)) return 'skip-marker';
+      const scope = resolveProjectScope(state.getBuildProfilesForProject(projectId));
+      if (!decideProjectScope(scope, result.paths).matched) return 'out-of-scope';
+      if (this.isDocsOnlyPush({ commits: [{ modified: result.paths }] }).ok) return 'docs-only';
+      return 'verified';
+    };
+    const decision = decide();
+    try {
+      this.deps.serverEventLogStore?.record({
+        category: 'system', source: 'github-webhook', action: 'github.webhook.verify-branch', projectId, branchId,
+        commitSha: run.head_sha, requestId: `workflow-run-${run.id}-${run.run_attempt}`,
+        upstream: 'api.github.com', severity: result.ok ? 'info' : 'warn',
+        message: `核对未匹配的构建回执 #${run.id}：${decision}`,
+        details: {
+          runId: run.id, attempt: run.run_attempt, expectedSha: run.head_sha, previousSha, decision,
+          operation: 'GET /repos/{owner}/{repo}/commits/{ref}', apiVersion: '2022-11-28',
+          projectUpdatedAt: project?.updatedAt, instance: this.deps.config.storageInstanceId,
+          build: /^[a-f0-9]{40}$/i.test(process.env.CDS_COMMIT_SHA ?? '') ? process.env.CDS_COMMIT_SHA : undefined,
+          upstreamId: result.upstreamId, status: result.status, audit: result.audit,
+          ...(result.ok ? { actualSha: result.sha, parentSha: result.parent, pathCount: result.paths.length }
+            : { upstreamError: result.upstreamError }),
+        },
+      });
+    } catch { console.warn('[webhook] 分支核对记录写入失败', projectId, branchId, run.id); }
+    return decision === 'verified' ? live : undefined;
+  }
+
   /**
    * 2026-06-23 极速版（CI 预构建）—— GitHub Actions 构建完成。
    *
@@ -1125,9 +1195,15 @@ export class GitHubWebhookDispatcher {
     if (projects.length === 0) {
       return { action: 'ignored-no-project', message: `No project linked to ${event.repository.full_name}` };
     }
+    // 同一回执即使关联多个项目也只查一次；各项目仍分别核对安装、分支和构建范围。
+    const app = this.deps.githubApp;
+    let lookup: Promise<BranchHeadResult> | undefined;
+    const readHead = app && event.installation?.id && run.head_branch
+      ? () => lookup ??= app.readBranchHead(event.installation!.id, event.repository!.full_name, run.head_branch!)
+      : undefined;
     const wfResults: WebhookDispatchResult[] = [];
     for (const project of projects) {
-      wfResults.push(await runPerProject(project, () => this.handleWorkflowRunForProject(event, project, dryRun)));
+      wfResults.push(await runPerProject(project, () => this.handleWorkflowRunForProject(event, project, dryRun, readHead)));
     }
     return mergeFanoutResults(wfResults, projects, 'workflow_run');
   }
@@ -1136,6 +1212,7 @@ export class GitHubWebhookDispatcher {
     event: GitHubWorkflowRunEvent,
     project: Project,
     dryRun: boolean,
+    readHead?: () => Promise<BranchHeadResult>,
   ): Promise<WebhookDispatchResult> {
     // 编排层已经确认过这两个字段，这里收窄类型，避免每处再判一次空。
     const run = event.workflow_run!;
@@ -1174,16 +1251,29 @@ export class GitHubWebhookDispatcher {
       && b.ciTargetSha === headSha
       && (!run.head_branch || b.branch === run.head_branch)
       && branchUsesPrebuiltMode(wfProfiles, b);
-    const target = branches.find(matchable);
-    if (!target) {
-      // 没有分支匹配:很可能是 push webhook 还没处理到(延迟/重试),分支尚未 stamp。
-      // 暂存结果,等稍后 push 把分支置 express-waiting 时认领(takeCompletedRun)。
-      if (!dryRun && event.action === 'completed') {
-        this.rememberCompletedRun(repoFullName, headSha, run.head_branch, run.conclusion || 'unknown', run.html_url, project.id);
+    let target = branches.find(matchable);
+    let recovered = false;
+    if (!target && !dryRun && event.action === 'completed') {
+      if (branches.some(b => b.branch === run.head_branch && b.ciTargetSha === headSha && b.ciImageStatus === 'ready')) {
+        return { action: 'workflow-acknowledged', message: '该分支已确认此提交的构建，不再重复派发。' };
       }
+      // 先给并发到达的真实 push 认领机会。没有推送时才按远端分支头做有限核对。
+      this.rememberCompletedRun(repoFullName, headSha, run.head_branch, run.conclusion || 'unknown', run.html_url, project.id);
+      const candidate = this.missingPushCandidate(event, project);
+      if (candidate && readHead) {
+        const { id, githubCommitSha } = candidate;
+        const head = await readHead();
+        target = this.verifyMissingPush(event, project.id, id, githubCommitSha!, head);
+        if (target) {
+          this.takeCompletedRun(repoFullName, headSha, target.branch, project.id);
+          recovered = true;
+        }
+      }
+    }
+    if (!target) {
       return {
         action: 'workflow-acknowledged',
-        message: `workflow_run(${run.conclusion}) @ ${headSha.slice(0, 7)} 暂无匹配分支,已缓存结果待 push 认领`,
+        message: `workflow_run(${run.conclusion}) @ ${headSha.slice(0, 7)} 暂无匹配分支，等待推送确认`,
       };
     }
     const branchId = target.id;
@@ -1224,6 +1314,10 @@ export class GitHubWebhookDispatcher {
     if (conclusion === 'success') {
       if (!dryRun) {
         this.deps.stateService.updateBranchGithubMeta(branchId, {
+          ...(recovered && {
+            githubCommitSha: headSha, githubSenderLogin: run.actor?.login, githubSenderAvatarUrl: run.actor?.avatar_url,
+            lastPushAt: timestamp(run.created_at) || at,
+          }),
           ciImageStatus: 'ready',
           // 把 ciTargetSha 钉到本次 head_sha:fallback matcher 可能按 githubCommitSha
           // 匹配到一个 ciTargetSha 仍是旧值的分支,不同步会让 check_run 闸门
@@ -1670,6 +1764,13 @@ export class GitHubWebhookDispatcher {
       return branchUsesPrebuiltMode(profiles, sim);
     };
 
+    // 迟到的同一 push 仍交给发布规则，但不能把已成功的预览退回 waiting。
+    if (entry?.githubCommitSha === commitSha && entry.ciTargetSha === commitSha
+      && entry.ciImageStatus === 'ready' && entry.ciWorkflowConclusion === 'success'
+      && entry.ciRunTiming?.targetSha === commitSha && resolveExpress(entry)) {
+      firePushRules();
+      return { action: 'ignored-event', branchId, message: '该提交已完成构建，忽略重复的预览请求。' };
+    }
     const docsOnly = entry ? this.isDocsOnlyPush(event) : { ok: false, changedPaths: [] };
     if (docsOnly.ok) {
       if (!dryRun) {
@@ -1862,6 +1963,7 @@ export class GitHubWebhookDispatcher {
     // 误判成极速版 → 置 waiting 等 CI,但 deploy 仍走源码模式,自相矛盾。created 分支在创建前
     // 已 applyDefaultDeployModesToBranch 写了 override,靠 override 即可命中。
     const entryForMode = this.deps.stateService.getBranch(branchId) ?? entry;
+    this.pendingWorkflowChecks.delete(entryForMode);
     const isExpress = branchUsesPrebuiltMode(profiles, entryForMode);
     if (isExpress) {
       // 竞态认领:若 branch-image.yml 的 workflow_run.completed 早于本次 push 到达,
@@ -1875,9 +1977,23 @@ export class GitHubWebhookDispatcher {
       // 仓库该 commit 下真的有 branch-image.yml。缺文件时 CI 完成事件永远不会来，
       // 与其让分支苦等 15 分钟看门狗超时，不如立即按看门狗同一失败语义归因。
       // API 失败/无凭据 = unknown → fail-open 照旧 waiting（看门狗仍兜底）。
+      const check = Symbol(commitSha);
+      const previousTarget = entryForMode.ciTargetSha;
+      this.pendingWorkflowChecks.set(entryForMode, check);
       const workflowPresence = await this.checkExpressWorkflowPresence(
         repoFullName, branchName, commitSha, project.githubInstallationId ?? event.installation?.id,
       );
+      // 校验工作流期间也可能收到完成回执或更新的推送，不能把更新的状态写回旧版本。
+      const current = this.deps.stateService.getBranch(branchId);
+      const active = this.pendingWorkflowChecks.get(entryForMode) === check;
+      if (active) this.pendingWorkflowChecks.delete(entryForMode);
+      if (!active || current !== entryForMode || current.archive || current.ciTargetSha !== previousTarget
+        || (current.ciTargetSha === commitSha && current.ciImageStatus === 'ready')
+        || !branchUsesPrebuiltMode(this.deps.stateService.getBuildProfilesForProject(project.id), current)) {
+        return { action: 'ignored-event', branchId, message: '分支版本或部署模式已变化，忽略旧的工作流校验结果。' };
+      }
+      const arrived = this.claimCachedCiRunForExpress(branchId, current.projectId, branchName, repoFullName, commitSha);
+      if (arrived) return arrived;
       if (workflowPresence === 'missing') {
         const missingError = '仓库该提交下不存在 .github/workflows/branch-image.yml，极速版镜像不会被 CI 构建。请为仓库添加该 workflow 并推送，待 CI 检查通过后再部署。';
         this.deps.stateService.updateBranchGithubMeta(branchId, {

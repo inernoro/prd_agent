@@ -2,6 +2,8 @@ import { mongoReadMeter } from './mongo-read-meter.js';
 import { randomUUID } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
 import { MongoClient, type Collection, type Sort } from 'mongodb';
+import { SpeedRecorder } from './speed-recorder.js';
+import { MongoSpeedStore } from './speed-store.js';
 import { ensureIndexWithReconcile } from './mongo-index-reconcile.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog } from './hosted-site-preview-log-policy.js';
 
@@ -107,6 +109,8 @@ export interface HttpLogSink {
   completeActive?(id: string): void;
   findActive?(filter?: HttpActiveRequestFilter): ActiveHttpRequestRecord[];
   findRecent?(filter?: HttpRecentLogFilter): Promise<HttpLogRecord[]>;
+  /** 持续优化计时：每条转发请求都并进接口直方图，与日志抽样无关。 */
+  speed?: SpeedRecorder;
 }
 
 const DEFAULT_COLLECTION = 'cds_http_logs';
@@ -510,6 +514,9 @@ export class HttpLogStore {
   private readonly maxDocuments: number;
   private readonly connectTimeoutMs: number;
 
+  readonly speedStore = new MongoSpeedStore(() => this.collection ? this.client?.db(this.databaseName) : undefined);
+  readonly speed = new SpeedRecorder(this.speedStore);
+
   constructor(private readonly opts: HttpLogStoreOptions) {
     this.databaseName = opts.databaseName || 'cds_state_db';
     this.collectionName = opts.collectionName || DEFAULT_COLLECTION;
@@ -650,6 +657,7 @@ export class HttpLogStore {
   }
 
   record(record: Omit<HttpLogRecord, '_id' | 'ts'> & { ts?: Date | string }): void {
+    this.speed.observe(record);
     if (!this.collection && !this.startup) return;
     if (!this.shouldPersist(record)) return;
     const queue = !this.collection ? this.startup : undefined;
@@ -843,6 +851,7 @@ export class HttpLogStore {
     // collection 已置空，留着只会在下一次 tick 空转。
     if (this.indexRetryTimer) { clearTimeout(this.indexRetryTimer); this.indexRetryTimer = null; }
     try {
+      await this.speed.close(!!this.collection);
       await this.flush();
     } finally {
       await this.client?.close();

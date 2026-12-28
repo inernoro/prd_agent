@@ -337,12 +337,16 @@ forwarder_runtime_signature() {
     root="$(dirname "$input")"
   fi
   local repo_root="${CDS_REPO_ROOT:-$(cd "$root/.." 2>/dev/null && pwd)}"
+  # The forwarder also owns the injected login tag and cacheable widget URL.
+  # Either can change without touching widget-script.ts or the proxy handler.
+  local widget_asset="services/preview-widget-asset"
   local git_sig=""
   if command -v git >/dev/null 2>&1 && git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     git_sig="$(
       git -C "$repo_root" ls-tree -r HEAD -- \
         cds/src/forwarder-main.ts \
         cds/src/widget-script.ts \
+        "cds/src/$widget_asset.ts" \
         cds/src/forwarder 2>/dev/null | hash_stream
     )"
     if [ -n "$git_sig" ]; then
@@ -356,14 +360,14 @@ forwarder_runtime_signature() {
   local files=""
   local f
   if [ -f "$src_dir/forwarder-main.ts" ] || [ -f "$src_dir/widget-script.ts" ] || [ -d "$src_dir/forwarder" ]; then
-    for f in "$src_dir/forwarder-main.ts" "$src_dir/widget-script.ts"; do
+    for f in "$src_dir/forwarder-main.ts" "$src_dir/widget-script.ts" "$src_dir/$widget_asset.ts"; do
       [ -f "$f" ] && files="${files}${f}"$'\n'
     done
     if [ -d "$src_dir/forwarder" ]; then
       files="${files}$(find "$src_dir/forwarder" -type f -name '*.ts' 2>/dev/null | sort)"$'\n'
     fi
   else
-    for f in "$dist_dir/forwarder-main.js" "$dist_dir/widget-script.js"; do
+    for f in "$dist_dir/forwarder-main.js" "$dist_dir/widget-script.js" "$dist_dir/$widget_asset.js"; do
       [ -f "$f" ] && files="${files}${f}"$'\n'
     done
     if [ -d "$dist_dir/forwarder" ]; then
@@ -3932,8 +3936,8 @@ case "$CMD" in
     # ── self-sync forwarder ────────────────────────────────────────────
     # master self-update 只更新控制面时不应重启业务面的 forwarder。这里不再看
     # dist 目录 mtime,而是比较 forwarder 运行时源码签名。只有
-    # src/forwarder-main.ts / src/forwarder/*.ts / src/widget-script.ts
-    # 真的变化才重启 forwarder；发布包没有源码时才 fallback 到 dist JS。
+    # 转发器、浮窗脚本或其标签注入器发生变化才重启 forwarder。
+    # 发布包没有源码时才 fallback 到 dist JS。
     sync_forwarder_if_needed
     master_sync_end="${EPOCHREALTIME:-}"
     unset CDS_MASTER_LAUNCH_TIMING

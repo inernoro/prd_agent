@@ -1,3 +1,4 @@
+import { shownFollowUps } from '../../context-ask/followUps';
 import { buildAskHistory } from './askHistory';
 import { useDeadline } from './useDeadline';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -125,7 +126,8 @@ export function useAskStream(source: AskSource) {
       setModel(null);
 
       // 重试复用当前轮次；历史截止于原问题之前，避免把问题发两遍。
-      const history = buildAskHistory(retryId ? messages.slice(0, -2) : messages);
+      const previous = retryId ? messages.slice(0, -2) : messages;
+      const history = buildAskHistory(previous);
 
       // 必须过 buildApiUrl：这是裸 fetch（SSE 绕开了 apiRequest），前后端分开部署时
       // 相对路径会打到前端自己身上，拿回 404 或一坨 HTML 而不是事件流。
@@ -140,6 +142,7 @@ export function useAskStream(source: AskSource) {
         sessionId: sessionIdRef.current,
         history,
         includeFollowUps: true,
+        seenFollowUps: shownFollowUps(previous),
         readingSkill: skill && { kind: skill.kind, id: skill.id },
       };
       if (source.mode === 'share') {

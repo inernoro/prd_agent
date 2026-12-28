@@ -195,6 +195,13 @@ export const STARTER_SKILL_BUNDLES = {
       roles: ['pm', 'owner', 'domain-expert', 'dev', 'qa'],
       skills: [
         {
+          key: 'cds-demo',
+          name: '个人画板绘制',
+          description: '用 /cds-demo（或 /cds-draw、「画一下」）免申发布权直接在个人画板上绘制交互原型或续画指定画板。',
+          roles: ['pm', 'owner', 'domain-expert', 'dev', 'qa'],
+          recommendedFor: ['pm', 'owner', 'domain-expert', 'dev'],
+        },
+        {
           key: 'doc-writer',
           name: '仓库自适应文档',
           description: '先识别现有文档约定，再生成适合业务、产品和工程协作的文档。',

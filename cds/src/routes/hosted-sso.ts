@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { Router, urlencoded, type Request, type RequestHandler, type Response } from 'express';
-import { GH_SESSION_COOKIE, sessionCookieName } from './auth.js';
+import { buildAccountSessionCookies, GH_SESSION_COOKIE, sessionCookieName } from './auth.js';
 import { isRecentAuthentication, readAuthCookie, trustedAuthOrigin } from './passkeys.js';
 import { PROJECT_SITE_PREFIX, isApplicationPath, preferenceKey, siteReturnPath, type HostedSso, type Site } from '../services/hosted-sso.js';
 import type { AuthService } from '../services/auth-service.js';
+import type { ServerEventLogSink } from '../services/server-event-log-store.js';
 import type { StateService } from '../services/state.js';
 import type { CdsUser } from '../domain/auth.js';
 import type { Collection } from 'mongodb';
 import type Provider from 'oidc-provider';
-import { loadOidcSigningMaterial, mongoOidcAdapter, type OidcArtifact } from '../infra/auth-store/oidc-store.js';
+import { loadOidcSigningMaterial, mongoOidcAdapter, OIDC_SESSION_SECONDS, type OidcArtifact } from '../infra/auth-store/oidc-store.js';
 import { protectControlBrowser } from '../middleware/browser-origin.js';
 import { supportsHumanProjectGrant } from '../services/human-project-access.js';
 
@@ -47,7 +48,7 @@ const PANEL_SESSION_PATH = '/hosted-sso/panel/session';
 const CURRENT_ACCOUNT_HINT = 'cds-current-account';
 const PRODUCTION_READY_PATH = '/hosted-sso/project-ready';
 const PRODUCTION_SESSION_PATH = '/hosted-sso/project-session';
-const OIDC_SESSION_MS = 8 * 60 * 60_000;
+export const OIDC_SESSION_MS = OIDC_SESSION_SECONDS * 1000;
 
 function panelSessionSite(req: Request, sso: HostedSso): Site | undefined {
   if (req.get('x-cds-internal') === '1' || req.get('host')?.toLowerCase() !== sso.authority.host) return;
@@ -136,6 +137,7 @@ async function createOidcProvider(sso: HostedSso, auth: AuthService, store: Coll
         const binding = grant?.authorization;
         const site = binding ? sso.site(binding.siteId) : undefined;
         if (!binding || !site?.application || site.revision !== binding.revision || ctx.oidc.client?.clientId !== `${CLIENT_PREFIX}${site.id}`) return undefined;
+        // 后台 UserInfo 校验无法向用户浏览器下发 Set-Cookie，此处不消费续期窗口，避免浏览器 Cookie 错过滑动刷新。
         const verified = await sso.authorized(site, binding.cdsToken);
         if (verified?.user.id !== userId) return undefined;
         user = verified.user;
@@ -157,6 +159,7 @@ function clientSite(sso: HostedSso, client: unknown): Site | undefined {
 
 export function createHostedSsoRouter(deps: {
   sso: HostedSso;
+  bindingAudit?: ServerEventLogSink | null;
   auth: AuthService;
   state: StateService;
   accepting: () => boolean;
@@ -206,7 +209,10 @@ export function createHostedSsoRouter(deps: {
     res.set('Access-Control-Allow-Origin', site.origin.origin);
     res.set('Access-Control-Allow-Credentials', 'true');
     const token = readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true));
-    res.json(await sso.panelSession(site, token, () => deps.hasSystemSession?.(req) === true, req.query.bindingCheck === '1'));
+    const hasSystemSession = () => deps.hasSystemSession?.(req) === true;
+    res.json(req.query.bindingCheck === 'live'
+      ? await sso.livePanelSession(site, token, hasSystemSession, deps.bindingAudit, res.locals.cdsRequestId)
+      : await sso.panelSession(site, token, hasSystemSession, req.query.bindingCheck === '1'));
   })().catch(next); });
 
   // Back channel only. Do not expose a CDS subject to a browser or accept
@@ -298,10 +304,14 @@ export function createHostedSsoRouter(deps: {
       const selectExplicitly = reauthenticate || prompts.includes('select_account');
       const automatic = detail.params.login_hint === CURRENT_ACCOUNT_HINT ? current : browser.accounts.preferences.get(preferenceKey(site));
       const selected = req.method === 'POST' ? req.body?.account : selectExplicitly ? undefined : automatic;
+      const activeBrowserToken = readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true));
       if (typeof selected === 'string') {
         const cdsToken = browser.accounts.sessions.get(selected);
-        const verified = cdsToken && await sso.authorized(site, cdsToken);
+        const verified = cdsToken && await sso.authorized(site, cdsToken, { renew: cdsToken === activeBrowserToken });
         if (cdsToken && verified) {
+          if (verified.renewed && cdsToken === activeBrowserToken) {
+            for (const cookie of buildAccountSessionCookies(verified.session, true, true)) res.append('Set-Cookie', cookie);
+          }
           const authenticatedAt = Math.floor(Date.parse(verified.session.createdAt) / 1000);
           const maxAge = detail.params.max_age === undefined ? undefined : Number(detail.params.max_age);
           const freshEnough = maxAge === 0 || reauthenticate

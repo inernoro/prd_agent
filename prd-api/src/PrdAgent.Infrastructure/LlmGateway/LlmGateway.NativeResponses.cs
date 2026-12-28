@@ -342,6 +342,7 @@ public partial class LlmGateway
                     ["model"] = response?["model"]?.DeepClone(),
                     ["status"] = response?["status"]?.DeepClone(),
                     ["usage"] = response?["usage"]?.DeepClone(),
+                    ["service_tier"] = response?["service_tier"]?.DeepClone(),
                     ["error"] = response?["error"]?.DeepClone() ?? root["error"]?.DeepClone(),
                 }.ToJsonString();
             }

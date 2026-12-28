@@ -19,6 +19,8 @@ function previewLogPath(value: string): string | null {
   const decoded = rawPath.replace(/%([a-f0-9]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
   const routePath = decoded.replace(/^\/_cds(?=\/api\/)/i, '');
   const normalized = routePath.toLowerCase();
+  // The dashboard, worker and forwarder must all suppress even a rejected report upload.
+  if (segmentPrefix(normalized, '/api/improvements') !== null) return '/api/improvements';
   const registry = registryCredentialLogPath(rawPath) ?? registryCredentialLogPath(normalized);
   if (registry) return registry;
   // 受保护的那一段可以排在任意外部前缀之后：API 支持子路径部署（挂在 /platform 之类

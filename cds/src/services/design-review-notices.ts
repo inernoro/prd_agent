@@ -2,6 +2,7 @@ import type { DesignReviewNotice, DesignVersion } from '../shared/design-workspa
 import type { DesignWorkspaceCommit } from './design-workspace.js';
 import { libraryDelta, libraryProjection, type DesignLibraryDelta, type LibraryRow } from './design-library-store.js';
 import { mongoReadMeter } from './mongo-read-meter.js';
+import { DesignLibraryCheckpoints, type LibraryCheckpoint } from './design-library-checkpoint.js';
 import { MongoProjectRevisionStore, REVISION_STREAM_BATCH_SIZE, type ProjectRevisionStore } from './project-revision-store.js';
 
 type Reviewer = { id: string };
@@ -12,11 +13,29 @@ type ReviewChange = {
 };
 type ReviewRevision = { projectId: string; revision: number; design?: ReviewChange };
 export interface DesignWorkspaceStore extends ProjectRevisionStore<DesignWorkspaceCommit> {
+  loadLibrary?(projectId: string): Promise<{ revision: number; body: string } | undefined>;
+  saveLibrary?(projectId: string, revision: number, encode: () => string): Promise<void>;
   readLibrary?(projectId: string, after: number, visit: (row: DesignLibraryDelta) => void): Promise<void>;
   readReviews?(projectId: string, after: number, visit: (row: ReviewRevision) => void): Promise<void>;
 }
 
 export class MongoDesignWorkspaceStore extends MongoProjectRevisionStore<DesignWorkspaceCommit> {
+  private readonly snapshots = new DesignLibraryCheckpoints(
+    () => this.collection(), () => this.derivedCollection<LibraryCheckpoint>('_library_cache'));
+
+  loadLibrary(projectId: string) {
+    return this.snapshots.restore(projectId);
+  }
+
+  saveLibrary(projectId: string, revision: number, encode: () => string) {
+    return this.snapshots.schedule(projectId, revision, encode);
+  }
+
+  override async close() {
+    await this.snapshots.finish();
+    await super.close();
+  }
+
   async readLibrary(projectId: string, after: number, visit: (row: DesignLibraryDelta) => void) {
     const collection = await this.collection();
     const cursor = collection.find<LibraryRow>({ projectId, revision: { $gt: after } }, { projection: libraryProjection })

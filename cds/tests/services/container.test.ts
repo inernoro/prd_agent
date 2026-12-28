@@ -412,6 +412,31 @@ describe('ContainerService', () => {
         mock.addResponsePattern(/docker run/, () => ({ stdout: 'cid', stderr: '', exitCode: 0 }));
       };
 
+      it('迁移配置只写入受限的运行时文件，容器环境回读不显示连接凭据', async () => {
+        stubDocker(() => true);
+        const write = vi.spyOn(fs, 'writeFileSync');
+        try {
+          const profile = expressProfile();
+          await service.runService({ ...makeEntry(), githubCommitSha: recorded }, profile, makeService(), undefined, undefined, {
+            prepareMigration: async runtime => {
+              expect(runtime.defaultEntrypoint).toBe(true);
+              expect(runtime.imageId).toBe('sha256:' + 'a'.repeat(64));
+              runtime.env.DatabaseMigration__ConnectionString = 'sensitive-sql';
+              runtime.env.DatabaseMigration__Redis = 'sensitive-redis';
+            },
+          });
+          const file = write.mock.calls.find(([, body]) => String(body).includes('sensitive-sql'));
+          expect(file?.[2]).toMatchObject({ mode: 0o600, flag: 'wx' });
+          expect(fs.existsSync(String(file?.[0]))).toBe(false);
+          expect(JSON.stringify([mock.commands, profile])).not.toContain('sensitive-');
+          mock.addResponsePatternFirst(/docker inspect .*\.Config.Env/, () => ({
+            stdout: 'DatabaseMigration__ConnectionString=sensitive-sql\nDatabaseMigration__Redis=sensitive-redis\nOTHER=value\n',
+            stderr: '', exitCode: 0,
+          }));
+          expect(await service.getEnv('api')).toBe('DatabaseMigration__ConnectionString=***\nDatabaseMigration__Redis=***\nOTHER=value\n');
+        } finally { write.mockRestore(); }
+      });
+
       it('最新提交有 CI 镜像：直接用它，不回退编译，容器里的提交号也是最新的', async () => {
         stubDocker((image) => image.endsWith(`sha-${latest}`));
         const writeSpy = vi.spyOn(fs, 'writeFileSync');

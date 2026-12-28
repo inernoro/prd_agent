@@ -42,8 +42,12 @@ export function useOfflineExport() {
     setBusy(true);
     try {
       const file = await download();
-      saveBlobAsFile(file.blob, file.fileName);
-      return { ok: true, fileName: file.fileName, summary: readOfflineExportSummary(file.headers) };
+      const summary = readOfflineExportSummary(file.headers);
+      // 代理未透传 Content-Disposition 时，兜底文件名仍可能是 .html。
+      const fileName = summary.sourceZip && !/\.zip$/i.test(file.fileName)
+        ? file.fileName.replace(/\.html?$/i, '') + '.zip' : file.fileName;
+      saveBlobAsFile(file.blob, fileName);
+      return { ok: true, fileName, summary };
     } catch (error) {
       return { ok: false, failure: describeOfflineExportFailure(error) };
     } finally {

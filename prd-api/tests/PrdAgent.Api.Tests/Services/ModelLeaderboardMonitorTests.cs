@@ -53,7 +53,8 @@ public class ModelLeaderboardMonitorTests
         }, new[] { "code", "text" }, null, Now);
         Assert.Equal(1, coverage.Stale);
         Assert.Equal(0, coverage.FetchOverdue);
-        Assert.True(coverage.AgeHours(Now) > 48);
+        Assert.Equal(48, coverage.AgeHours(Now));
+        Assert.True(coverage.AgeHours(Now.AddSeconds(1)) > 48);
     }
 
     [Fact]

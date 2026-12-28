@@ -17,16 +17,23 @@ export class MongoDesignBoardStore extends MongoProjectRevisionStore<DesignBoard
       projection: { _id: 0, projectId: 1, revision: 1, request: 1, deletedBoardId: 1, 'board.id': 1 },
     }).sort({ revision: 1 }).batchSize(REVISION_STREAM_BATCH_SIZE);
     const latest = new Map<string, number>();
+    const deletedBoardIds = new Set<string>();
+    const boardCommitLocations = new Map<string, { storeProjectId: string; commitRevision: number }>();
     const requests: BoardProjectState['requests'] = new Map();
     let revision = 0;
     await mongoReadMeter.scan('design-board-index', index, row => {
       if (row.projectId !== projectId || row.revision !== revision + 1) throw new Error('Board revision history is inconsistent');
       revision = row.revision;
       if (row.request?.key) requests.set(row.request.key, row.request);
-      if (row.deletedBoardId) latest.delete(row.deletedBoardId);
-      else if (row.board) {
+      if (row.deletedBoardId) {
+        latest.delete(row.deletedBoardId);
+        boardCommitLocations.delete(row.deletedBoardId);
+        deletedBoardIds.add(row.deletedBoardId);
+      } else if (row.board) {
         if (!row.board.id) throw new Error('Board revision has no identifier');
         latest.set(row.board.id, revision);
+        boardCommitLocations.set(row.board.id, { storeProjectId: projectId, commitRevision: revision });
+        deletedBoardIds.delete(row.board.id);
       }
     });
 
@@ -50,6 +57,6 @@ export class MongoDesignBoardStore extends MongoProjectRevisionStore<DesignBoard
     // Preserve insertion order, including delete and recreate, independent of query order.
     const boards: BoardProjectState['boards'] = new Map();
     for (const id of latest.keys()) boards.set(id, bodies.get(id)!);
-    return { revision, boards, requests };
+    return { revision, boards, requests, deletedBoardIds, boardCommitLocations };
   }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceProbe, EmergenceRef, EmergenceRun } from '@/services/contracts/emergence';
 import { locateParagraph } from '@/components/emergence/paragraph';
-import { cracksOf, gathered, goalRefs, growingAt, kidsOf, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usageLine, usesAt } from '../model';
+import { clip, cracksOf, gathered, goalRefs, growingAt, kidsOf, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usageLine, usesAt } from '../model';
 import { BODY, branchTurns, deferFraming, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, readingView, revealPrimary, revealResults, ROW_GAP, tidyOrder, wholeView, type Box } from '../treeLayout';
 import { patternOf } from '../Stars';
 
@@ -17,6 +17,14 @@ const detail = (nodes: EmergenceNode[], over: Partial<EmergenceDetail> = {}): Em
   canEdit: true, materials: [material('a'), material('b')], nodes, messages: [], works: [], ...over,
 });
 const run = (over: Partial<EmergenceRun>): EmergenceRun => ({ id: 'r', treeId: 't', kind: 'explore', status: 'Running', phase: 'spread', picked: [], liveText: '', expected: 3, landed: 0, revision: 1, createdAt: '', ...over });
+
+it('截取引用和提问建议时保留完整的生僻字，仍清理末尾标点和半截英文', () => {
+  expect(clip('姓名𠮷田', 3)).toBe('姓名…');
+  expect(clip('姓名𠮷田', 4)).toBe('姓名𠮷…');
+  expect(clip('姓名𠮷', 4)).toBe('姓名𠮷');
+  expect(clip('姓名，𠮷田', 4)).toBe('姓名…');
+  expect(clip('姓名，ABC 说明', 5)).toBe('姓名…');
+});
 
 describe('旧涌现树照样能打开', () => {
   const old = toSession(detail([

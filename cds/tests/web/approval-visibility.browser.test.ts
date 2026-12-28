@@ -1,0 +1,119 @@
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { readFile } from 'node:fs/promises';
+import { build } from 'esbuild';
+import { chromium } from 'playwright';
+import { expect, it } from 'vitest';
+
+const web = createRequire(path.resolve('web/package.json'));
+
+// Use the production Dialog portal, both approval consumers and the real CSS.
+// Radix deliberately locks background clicks. The inbox used to override that
+// lock and float above the operation awaiting a decision on a narrow screen.
+it('通知先到或后到均不挡住运维决定，稍后处理不代批且保留项目提醒', async () => {
+  const bundle = await build({
+    stdin: { resolveDir: path.resolve('web'), loader: 'tsx', contents: `
+      import { createRoot } from 'react-dom/client';
+      import { MemoryRouter } from 'react-router-dom';
+      import { SiteNoticeInbox } from './src/components/SiteNoticeInbox';
+      import { OperatorApprovalModal } from './src/components/OperatorApprovalModal';
+      createRoot(document.getElementById('root')).render(<MemoryRouter>
+        <SiteNoticeInbox canReadAccessRequests includeOperations={false} />
+        <OperatorApprovalModal onInboxChange={() => {}} />
+      </MemoryRouter>);
+    ` },
+    alias: { '@': path.resolve('web/src') }, jsx: 'automatic', format: 'esm', bundle: true, write: false,
+    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+    loader: { '.css': 'empty', '.svg': 'dataurl', '.webp': 'dataurl' },
+  });
+  const { css } = await web('postcss')([web('tailwindcss')({
+    ...web('tailwindcss/loadConfig')(path.resolve('web/tailwind.config.js')),
+    content: ['web/src/components/{SiteNoticeInbox,AccessRequestInbox,OperatorApprovalModal,ui/dialog,ui/button}.tsx'],
+  })]).process(await readFile('web/src/index.css', 'utf8'), { from: path.resolve('web/src/index.css') });
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  try {
+    for (const first of ['project', 'operator', 'center']) {
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+      page.setDefaultTimeout(6_000);
+      const writes: string[] = [], errors: string[] = [];
+      page.on('pageerror', e => errors.push(e.message));
+      let release!: () => void;
+      const second = new Promise<void>(resolve => { release = resolve; });
+      await page.route('**/*', async route => {
+        const r = route.request();
+        const url = new URL(r.url());
+        if (r.method() !== 'GET') {
+          writes.push(r.method());
+          return route.abort();
+        }
+        if (r.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body:
+          '<!doctype html><html><head><meta charset="utf-8"><style>' + css + '</style></head>' +
+          '<body><div id="cds-information-center-host"></div><div id="root"></div>' +
+          '<script type="module" src="/fixture.js"></script></body></html>' });
+        if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text });
+        if (url.pathname.endsWith('/access-requests')) {
+          if (first === 'operator') await second;
+          return route.fulfill({ json: { requests: [{ id: 'project', status: 'pending', agentName: 'fixture',
+            projectId: 'demo', purpose: '测试', createdAt: new Date().toISOString() }] } });
+        }
+        if (url.pathname.endsWith('/operator/requests')) {
+          if (first !== 'operator') await second;
+          const op = first === 'operator' ? {
+            opId: 'database.sqlserver-preview', opName: '初始化 SQL Server 预览库', opDanger: 'destructive',
+            args: { mode: 'existing', login: 'app_ro', readTables: ['dbo.Activity', 'dbo.Extend'],
+              databaseTarget: { runtime: 'sqlserver', database: 'demo', migrationLogin: 'cds_migrate_demo',
+                owner: 'demo|feature-branch|infra:sql', commitSha: 'a'.repeat(40), binding: 'private-fixture' } },
+          } : { opId: 'host.stats', opName: '主机概览', opDanger: 'safe' };
+          return route.fulfill({ json: { pending: [{ id: 'operation', status: 'pending', ...op,
+            requestedBy: 'fixture', requestedAt: new Date().toISOString() }] } });
+        }
+        return route.fulfill({ json: {} });
+      });
+      try {
+        await page.goto('https://cds.example.test/project-list');
+        const notice = page.getByTestId('cds-access-request-floating').locator('section');
+        const modal = page.getByRole('dialog', { name: '需要你的明确授权', exact: true });
+        const later = modal.getByRole('button', { name: '稍后处理', exact: true });
+        await (first === 'operator' ? later : notice).waitFor();
+        const center = page.getByTestId('cds-information-center-panel');
+        if (first === 'center') {
+          // The positioned portal is still mounted if a request arrives while the panel is open.
+          await page.getByRole('button', { name: /^信息中心/ }).tap();
+          await center.waitFor();
+          expect(await center.evaluate(panel => panel.style.visibility)).toBe('visible');
+        }
+        release();
+        await notice.waitFor({ state: 'attached' });
+        await later.waitFor();
+        expect(await notice.isVisible()).toBe(false);
+        if (first === 'center') {
+          await center.waitFor({ state: 'attached' });
+          expect(await center.isVisible()).toBe(false);
+        }
+        if (first === 'operator') {
+          const text = await modal.innerText();
+          expect(text).toContain('使用现有空库');
+          expect(text).toContain('demo|feature-branch|infra:sql');
+          expect(text).toContain('dbo.Activity、dbo.Extend');
+          expect(text).not.toContain('private-fixture');
+          expect(text).not.toContain('授权 7 天');
+          expect(await modal.getByRole('button', { name: '允许本次' }).count()).toBe(1);
+          expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        }
+        await later.tap();
+        await modal.waitFor({ state: 'hidden' });
+        await notice.waitFor();
+        expect(await notice.innerText()).toContain('fixture');
+        if (first === 'center') await center.waitFor();
+        expect(writes).toEqual([]);
+        expect(errors).toEqual([]);
+      } finally {
+        release();
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}, 35_000);

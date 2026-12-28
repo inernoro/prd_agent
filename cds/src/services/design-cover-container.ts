@@ -24,7 +24,32 @@ type Image = () => Promise<string | undefined>;
 const timedCpu = { cores: 4, shares: 1024 };
 const groupCpu = { cores: 2, shares: 512 };
 
-async function runDesignBrowserContainer(shell: Shell, resolveImage: Image, input: object, timeout: number, cpu = { cores: 1, shares: 1024 }): Promise<{
+async function findCachedDesignBrowserImage(shell: Shell, exactImage: string): Promise<string | undefined> {
+  const repo = exactImage.split(':')[0];
+  if (!repo || !/^[A-Za-z0-9._/-]+$/.test(repo)) return undefined;
+  const listed = await shell.exec(
+    `docker images --format '{{.Repository}}:{{.Tag}}' ${shellQuoteArg(repo)}`,
+    { timeout: 5000 },
+  ).catch(() => undefined);
+  if (!listed || listed.exitCode !== 0) return undefined;
+  const refs = listed.stdout
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(ref => ref && ref.startsWith(repo + ':') && !ref.endsWith(':<none>'));
+  // Exact image is already cached locally — do not downgrade on transient non-image create errors.
+  if (refs.includes(exactImage)) return undefined;
+  return refs.find(ref => /:sha-[0-9a-f]{40}$/.test(ref))
+    ?? refs.find(ref => /:layers-[0-9a-f]{40}$/.test(ref));
+}
+
+async function runDesignBrowserContainer(
+  shell: Shell,
+  resolveImage: Image,
+  input: object,
+  timeout: number,
+  cpu = { cores: 1, shares: 1024 },
+  options: { fallbackCachedImage?: boolean } = {},
+): Promise<{
   output?: string;
   unavailable?: boolean;
 }> {
@@ -41,19 +66,39 @@ async function runDesignBrowserContainer(shell: Shell, resolveImage: Image, inpu
     const image = await resolveImage();
     if (!image) return incomplete('unavailable');
     stage = 'create';
-    const command = [
-      'docker create --rm --interactive --init --pull=missing',
+    const buildCreateCommand = (targetImage: string, pullPolicy: 'missing' | 'never') => [
+      `docker create --rm --interactive --init --pull=${pullPolicy}`,
       '--network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true',
       // PID quotas count Chromium threads, including the raster and font workers.
       '--user=1000:1000 --pids-limit=256 --memory=768m --memory-swap=768m',
       // Docker refuses a limit above the number of cores on the host.
       `--cpus=${Math.min(cpu.cores, availableParallelism())} --cpu-shares=${cpu.shares}`,
       '--tmpfs /tmp:rw,noexec,nosuid,nodev,size=160m,mode=1777 --log-driver=none',
-      '--name', name, shellQuoteArg(image),
+      '--name', name, shellQuoteArg(targetImage),
     ].join(' ');
-    const created = await shell.exec(command, { timeout: 120_000 });
-    const id = created.stdout.trim();
-    if (created.exitCode !== 0 || !/^[0-9a-f]{64}$/.test(id)) return incomplete('container-create', created.exitCode);
+    let created: { stdout: string; stderr: string; exitCode: number } | undefined;
+    let createError: unknown;
+    try {
+      created = await shell.exec(buildCreateCommand(image, 'missing'), { timeout: 120_000 });
+    } catch (error) {
+      createError = error;
+    }
+    let id = created?.stdout.trim() ?? '';
+    const exactCreateFailed = createError !== undefined || !created || created.exitCode !== 0 || !/^[0-9a-f]{64}$/.test(id);
+    if (exactCreateFailed && options.fallbackCachedImage) {
+      const cached = await findCachedDesignBrowserImage(shell, image);
+      if (cached) {
+        console.warn('[design-browser] exact image unavailable, falling back to cached image', {
+          exactTag: image.split(':').at(-1),
+          cachedTag: cached.split(':').at(-1),
+        });
+        created = await shell.exec(buildCreateCommand(cached, 'never'), { timeout: 30_000 });
+        createError = undefined;
+        id = created.stdout.trim();
+      }
+    }
+    if (createError !== undefined) throw createError;
+    if (!created || created.exitCode !== 0 || !/^[0-9a-f]{64}$/.test(id)) return incomplete('container-create', created?.exitCode);
     createdId = id;
     stage = 'run';
     const result = await shell.exec('docker start --attach --interactive ' + id, { timeout, stdin: JSON.stringify(input) + '\n' });
@@ -72,7 +117,9 @@ async function runDesignBrowserContainer(shell: Shell, resolveImage: Image, inpu
 
 export function createDesignCoverContainer(shell: Shell, resolveImage: Image): DesignCoverCapture {
   return async (prototype, target) => {
-    const { output } = await runDesignBrowserContainer(shell, resolveImage, { prototype: prototype.toString('base64'), target }, 40_000);
+    const { output } = await runDesignBrowserContainer(
+      shell, resolveImage, { prototype: prototype.toString('base64'), target }, 40_000, undefined, { fallbackCachedImage: true },
+    );
     if (!output || output.length > 6 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(output)) return undefined;
     return Buffer.from(output, 'base64');
   };
@@ -104,6 +151,7 @@ export function createDesignBoardSnapshotContainer(shell: Shell, resolveImage: I
       },
       50_000,
       groupCpu,
+      { fallbackCachedImage: true },
     );
     if (!output || output.length > MAX_BOARD_SNAPSHOT_STDOUT_CHARS || !/^[A-Za-z0-9+/]+={0,2}$/.test(output)) {
       return null;
@@ -131,7 +179,7 @@ export function createDesignHandoffContainer(shell: Shell, resolveImage: Image):
         const involved = new Set(batch.map(test => test.screenId));
         const { output, unavailable } = await runDesignBrowserContainer(shell, resolveImage, {
           prototype: source, cases: batch, screens: screens.filter(screen => involved.has(screen.id)),
-        }, 75_000, timedCpu);
+        }, 75_000, timedCpu, { fallbackCachedImage: true });
         if (unavailable) break;
         if (!output || output.length > 32_000) continue;
         try {
@@ -156,7 +204,7 @@ export function createDesignReferenceContainer(shell: Shell, resolveImage: Image
     const readBatch = async (references: typeof targets): Promise<{ images?: unknown[]; unavailable?: boolean }> => {
       const singleTimeout = retry ? 60_000 : 40_000;
       const { output, unavailable } = await runDesignBrowserContainer(shell, resolveImage, { prototype: source, references, retry },
-        references.length === 1 ? singleTimeout : 70_000);
+        references.length === 1 ? singleTimeout : 70_000, undefined, { fallbackCachedImage: true });
       if (!output || output.length > 8 * 1024 * 1024) return { unavailable };
       try {
         const images: unknown = JSON.parse(output);

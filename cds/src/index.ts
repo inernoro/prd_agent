@@ -5804,7 +5804,7 @@ const routeProbeTiming = new RouteProbeTiming();
 const serverDeps: ServerDeps = {
   routeProbeTiming,
   branchLifecycleService,
-  getPublishedRoutes: () => forwarderRoutePublisher?.getPublishedRoutes() ?? [],
+  getPublishedRoutes: host => forwarderRoutePublisher?.getPublishedRoutes(host) ?? [],
   stateService,
   worktreeService,
   containerService,
@@ -5825,6 +5825,7 @@ const serverDeps: ServerDeps = {
   gracefulShutdown: gracefulShutdownController,
   registerResourceShutdown: close => resourceShutdownTasks.add(close),
   httpLogStore: activeHttpLogStore,
+  speedStore: activeHttpLogStore?.speedStore,
   agentActivityStore,
   serverEventLogStore: activeServerEventLogStore,
   branchOperationCoordinator,

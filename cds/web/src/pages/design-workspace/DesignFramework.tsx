@@ -6956,8 +6956,16 @@ export function DesignFrameworkView({
             ) : <FrameworkStatus revision={current} />}
           </div>
           <p className="fw2-head-sub">
-            {profile.subtitle} · {used.length} 份稿件在用 · {designDate(current.at)} 更新 ·{' '}
-            <Link className="ep-link" to={`/design?project=${encodeURIComponent(framework.projectId)}&view=frameworks`}>
+            {profile.subtitle.split(/\s*·\s*/).filter(Boolean).map((seg, idx) => (
+              <span key={idx} className="fw2-sub-seg">
+                {idx > 0 ? ' · ' : ''}
+                {seg}
+              </span>
+            ))}
+            <span className="fw2-sub-seg"> · {used.length} 份稿件在用</span>
+            <span className="fw2-sub-seg"> · {designDate(current.at)} 更新</span>
+            {' · '}
+            <Link className="ep-link fw2-sub-seg" to={`/design?project=${encodeURIComponent(framework.projectId)}&view=frameworks`}>
               返回框架总览
             </Link>
             {reviewing && <button type="button" className="fw-adopt-tools" aria-expanded={showTools}

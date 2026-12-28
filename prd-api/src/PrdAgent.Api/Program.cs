@@ -276,6 +276,7 @@ builder.Services.AddHostedService<PrdAgent.Api.Services.PlatformKeyIntegrityWork
 // 模型调度执行器
 builder.Services.AddScoped<PrdAgent.Core.LlmGateway.IModelResolver, PrdAgent.Infrastructure.LlmGateway.ModelResolver>();
 builder.Services.AddScoped<PrdAgent.Infrastructure.Services.ModelCatalogContractProbe>();
+builder.Services.AddSingleton<PrdAgent.Infrastructure.Services.ActiveModelRouteHealthProbe>();
 
 // LLM Gateway 统一守门员（所有大模型调用必须通过此接口）。
 // MAP 只有一条模型调用路径：HttpLlmGatewayClient 跨进程调用独立部署的 serving（/gw/v1/*）。
@@ -1815,6 +1816,7 @@ static async Task<IResult> DeepHealth(
     PrdAgent.Api.Services.IVisualModelPolicyService visualModels,
     PrdAgent.Infrastructure.Services.ModelCatalogContractProbe modelCatalogContract,
     ModelLeaderboardMonitor leaderboardMonitor,
+    PrdAgent.Infrastructure.Services.ActiveModelRouteHealthProbe activeModelRoutes,
     PrdAgent.Infrastructure.Database.MongoIndexAdvisory indexAdvisory,
     ILoggerFactory loggerFactory,
     IHostEnvironment hostEnvironment,
@@ -1942,8 +1944,8 @@ static async Task<IResult> DeepHealth(
         leaderboardOutput = leaderboardCoverage.Missing > 0
             ? $"有 {leaderboardCoverage.Missing} 个榜单缺少快照，请检查同步任务的执行记录。"
             : leaderboardStaleHours > ModelLeaderboardMonitor.MaxAge.TotalHours
-                ? $"{leaderboardCoverage.Stale} 个榜单的数据已过期，其中 {leaderboardCoverage.FetchOverdue} 个抓取时间也已超期，请核对最新同步结果和上游发布日期。"
-                : $"{leaderboardCoverage.Total} 个榜单都有有效快照。";
+                ? $"{leaderboardCoverage.Stale} 个榜单的发布日期已超过两天，{leaderboardCoverage.FetchOverdue} 个榜单超期未同步，请核对最新同步结果。"
+                : $"{leaderboardCoverage.Total} 个榜单均已在 48 小时内同步，其中 {leaderboardCoverage.Stale} 个榜单的发布日期已超过两天。";
     }
     catch (Exception ex)
     {
@@ -1961,6 +1963,7 @@ static async Task<IResult> DeepHealth(
     // 情况：页面展示旧模型池成员名，但运行时只接受 LLM Gateway PublicId。该探针对所有
     // 仍消费 IModelPoolQueryService 的核心入口执行同一份目录 -> 默认 -> 指定模型闭环。
     var modelCatalogResult = await modelCatalogContract.CheckAsync(cancellationToken);
+    var activeModelRouteResult = await activeModelRoutes.CheckAsync(cancellationToken: cancellationToken);
 
     bool? tapdAdvisoryHealthy = null;
     if (TapdModelAdvisoryWorker.IsEnabled(configuration))
@@ -2021,6 +2024,7 @@ static async Task<IResult> DeepHealth(
         ["status"] = faultCount == 0 && mongoMs >= 0 && deploymentIdentityFailures == 0
             && visualImageRouteFailures == 0
             && modelCatalogResult.FailureCount == 0
+            && activeModelRouteResult.FailureCount == 0
             && image.ConsecutiveFailures == 0 ? "pass" : "fail",
         ["version"] = "1",
         ["serviceId"] = "prd-api",
@@ -2236,6 +2240,34 @@ static async Task<IResult> DeepHealth(
                         environment = "production",
                         publicVisible = true,
                         publicName = "MAP 业务模型目录",
+                    },
+                },
+            },
+            ["active-models:route-health"] = new object[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["componentId"] = "active-models.route-health",
+                    ["componentType"] = "service",
+                    ["observedValue"] = activeModelRouteResult.FailureCount,
+                    ["observedUnit"] = "count",
+                    ["activeModelCount"] = activeModelRouteResult.ActiveModelCount,
+                    ["modalityCount"] = activeModelRouteResult.ModalityCount,
+                    ["status"] = activeModelRouteResult.FailureCount == 0 ? "pass" : "fail",
+                    ["time"] = now.ToString("o"),
+                    ["output"] = activeModelRouteResult.Output,
+                    ["cds:monitor"] = new
+                    {
+                        name = "MAP 在用业务模型线路可用性",
+                        field = "observedValue",
+                        op = "eq",
+                        value = 0,
+                        intervalSeconds = 21600,
+                        failuresToAlarm = 1,
+                        severity = "P1",
+                        environment = "production",
+                        publicVisible = true,
+                        publicName = "MAP 在用模型",
                     },
                 },
             },
