@@ -1,9 +1,24 @@
-import type { DesignReviewNotice, DesignVersion } from '../shared/design-workspace.js';
+import type { DesignReviewer, DesignReviewNotice, DesignVersion } from '../shared/design-workspace.js';
 import type { DesignWorkspaceCommit } from './design-workspace.js';
 import { libraryDelta, libraryProjection, type DesignLibraryDelta, type LibraryRow } from './design-library-store.js';
 import { mongoReadMeter } from './mongo-read-meter.js';
 import { DesignLibraryCheckpoints, type LibraryCheckpoint } from './design-library-checkpoint.js';
 import { MongoProjectRevisionStore, REVISION_STREAM_BATCH_SIZE, type ProjectRevisionStore } from './project-revision-store.js';
+
+type Membership = (projectId: string) => DesignReviewer | undefined;
+export type ReviewDirectory = Map<string, Promise<Membership>>;
+
+/** Only the account read is shared within this poll. Membership is project-specific. */
+export function projectReviewerLookup(load: (actorId: string) => Promise<Membership>) {
+  return async (projectId: string, actorId: string, directory?: ReviewDirectory) => {
+    let account = directory?.get(actorId);
+    if (!account) {
+      account = load(actorId);
+      directory?.set(actorId, account);
+    }
+    return (await account)(projectId);
+  };
+}
 
 type Reviewer = { id: string };
 type Version = Pick<DesignVersion, 'version' | 'title'>;
@@ -16,6 +31,7 @@ export interface DesignWorkspaceStore extends ProjectRevisionStore<DesignWorkspa
   loadLibrary?(projectId: string): Promise<{ revision: number; body: string } | undefined>;
   saveLibrary?(projectId: string, revision: number, encode: () => string): Promise<void>;
   readLibrary?(projectId: string, after: number, visit: (row: DesignLibraryDelta) => void): Promise<void>;
+  readReviewsMany?(windows: ReadonlyMap<string, number>, visit: (row: ReviewRevision) => void): Promise<void>;
   readReviews?(projectId: string, after: number, visit: (row: ReviewRevision) => void): Promise<void>;
 }
 
@@ -43,15 +59,29 @@ export class MongoDesignWorkspaceStore extends MongoProjectRevisionStore<DesignW
     await mongoReadMeter.scan('design-library', cursor, row => visit(libraryDelta(row)));
   }
 
-  /** Retain every revision number for continuity, but never read artwork, comments or test runs here. */
-  async readReviews(projectId: string, after: number, visit: (row: ReviewRevision) => void) {
+  readReviews(projectId: string, after: number, visit: (row: ReviewRevision) => void) {
+    return this.readReviewsMany(new Map([[projectId, after]]), visit);
+  }
+
+  /** A bounded union of index ranges, one cursor for the authorized projects of this request. */
+  async readReviewsMany(windows: ReadonlyMap<string, number>, visit: (row: ReviewRevision) => void) {
+    if (!windows.size) return;
     const collection = await this.collection();
-    const cursor = collection.find<ReviewRevision>({ projectId, revision: { $gt: after } }, { projection: {
+    const ranges = Array.from(windows, ([projectId, after]) => ({ projectId, revision: { $gt: after } }));
+    // Keep the ordered stream and the same narrow projection, even on the first read.
+    const projection = {
       _id: 0, projectId: 1, revision: 1, 'design.id': 1, 'design.version.version': 1, 'design.version.title': 1,
       'design.frozen': 1, 'design.unfreeze.version': 1, 'design.reviewRequested': 1, 'design.reviewers.id': 1,
       'design.notifyReviewersAt': 1,
-    } }).sort({ revision: 1 }).batchSize(REVISION_STREAM_BATCH_SIZE);
-    await mongoReadMeter.scan('design-reviews', cursor, visit);
+    };
+    const size = 64;
+    for (let i = 0; i < ranges.length; i += size) {
+      const batch = ranges.slice(i, i + size);
+      const filter = batch.length === 1 ? batch[0] : { $or: batch };
+      const cursor = collection.find<ReviewRevision>(filter, { projection })
+        .sort({ projectId: 1, revision: 1 }).batchSize(REVISION_STREAM_BATCH_SIZE);
+      await mongoReadMeter.scan('design-reviews', cursor, visit);
+    }
   }
 }
 
@@ -98,36 +128,58 @@ function apply(index: Index, row: ReviewRevision) {
 
 export class DesignReviewIndex {
   private readonly latest = new Map<string, Index>();
-  private readonly cold = new Map<string, Promise<Index>>();
+  private readonly cold = new Map<string, Promise<void>>();
 
-  private async refresh(projectId: string, read: NonNullable<DesignWorkspaceStore['readReviews']>) {
-    const prior = this.latest.get(projectId);
-    let next: Index | undefined;
-    await read(projectId, prior?.revision ?? 0, row => {
-      next ??= { revision: prior?.revision ?? 0, entries: new Map(prior?.entries), notices: new Map(prior?.notices) };
-      if (row.projectId !== projectId || row.revision !== next.revision + 1) throw new Error('Design revision history is inconsistent');
+  private async refresh(ids: Set<string>, store: DesignWorkspaceStore) {
+    // Freeze the starting revisions. Never expose rows until all cursors completed.
+    const base = new Map(Array.from(ids, id => [id, this.latest.get(id)] as const));
+    const windows = new Map(Array.from(base, ([id, index]) => [id, index?.revision ?? 0]));
+    const drafts = new Map<string, Index>();
+    const visit = (row: ReviewRevision) => {
+      const id = row.projectId;
+      const prior = drafts.get(id) ?? base.get(id);
+      if (!base.has(id) || row.revision !== (prior?.revision ?? 0) + 1) throw new Error('Design revision history is inconsistent');
+      let next = drafts.get(id);
+      if (!next) {
+        next = { revision: prior?.revision ?? 0, entries: new Map(prior?.entries), notices: new Map(prior?.notices) };
+        drafts.set(id, next);
+      }
       apply(next, row);
       next.revision = row.revision;
-    });
-    const cached = this.latest.get(projectId);
-    if (cached && (!next || cached.revision >= next.revision)) return cached;
-    const complete: Index = next ?? { revision: 0, entries: new Map(), notices: new Map() };
-    this.latest.set(projectId, complete);
-    return complete;
+    };
+    if (store.readReviewsMany) await store.readReviewsMany(windows, visit);
+    else await Promise.all(Array.from(windows, ([id, after]) => store.readReviews!(id, after, row => {
+      if (row.projectId !== id) throw new Error('Design revision history is inconsistent');
+      visit(row);
+    })));
+    for (const id of ids) {
+      const next = drafts.get(id), cached = this.latest.get(id);
+      if (cached && (!next || cached.revision >= next.revision)) continue;
+      this.latest.set(id, next ?? { revision: 0, entries: new Map(), notices: new Map() });
+    }
   }
 
-  async list(projectId: string, actorId: string, read: NonNullable<DesignWorkspaceStore['readReviews']>) {
-    const pending = this.cold.get(projectId);
-    if (pending) await pending;
-    // A caller arriving during cold load must check for later removals before returning notices.
-    const task = this.refresh(projectId, read);
-    if (!this.latest.has(projectId)) this.cold.set(projectId, task);
+  async list(scope: readonly { projectId: string; actor: { id: string } }[], store: DesignWorkspaceStore) {
+    if (!scope.length) return [];
+    const ids = new Set(scope.map(item => item.projectId));
+    // A later request must recheck removals after a shared cold load. A failed
+    // scan in another scope cannot replace this request's own authorized read.
+    for (;;) {
+      const pending = new Set(Array.from(ids, id => this.cold.get(id)).filter(task => task !== undefined));
+      if (!pending.size) break;
+      await Promise.allSettled(pending);
+    }
+    const task = this.refresh(ids, store);
+    for (const id of ids) if (!this.latest.has(id)) this.cold.set(id, task);
     try {
-      const index = await task;
-      return (index.notices.get(actorId) ?? []).filter(notice =>
-        index.entries.get(notice.designId)?.reviewers?.some(reviewer => reviewer.id === actorId));
+      await task;
+      return scope.flatMap(({ projectId, actor }) => {
+        const index = this.latest.get(projectId)!;
+        return (index.notices.get(actor.id) ?? []).filter(notice =>
+          index.entries.get(notice.designId)?.reviewers?.some(reviewer => reviewer.id === actor.id));
+      });
     } finally {
-      if (this.cold.get(projectId) === task) this.cold.delete(projectId);
+      for (const id of ids) if (this.cold.get(id) === task) this.cold.delete(id);
     }
   }
 }
