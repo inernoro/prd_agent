@@ -14,6 +14,7 @@ import { formatDuration } from '@/components/monitoring/metrics';
 import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import { rememberRelationReturn, relationRestoreForVisit, consumeRelationRestore } from '@/lib/relationReturn';
 import { SurfaceCard, findSurfaceCard, useCardDrawer } from '@/components/layout/SurfaceCard';
+import { BranchPortMenu } from '@/components/branch/BranchPortMenu';
 import { ArchivedBranchCard, BranchLifecycleControls, type BranchArchiveView } from '@/components/branch/BranchLifecycleControls';
 import { CiImageNotice } from '@/components/branch/CiImageNotice';
 import { ciImageNotice, type CiDiagnosisView, type CiImageNoticeInput } from '@/lib/ci-image-notice';
@@ -205,18 +206,6 @@ const EMPTY_ACTIVITY: ActivityEvent[] = [];
 
 // BranchListSkeleton 的 SSOT 在 @/components/skeletons/PageSkeletons（路由切换骨架与本页数据骨架共用同一副）。
 
-/* 基础容器托盘里的短名:托盘空间金贵,MongoDB → Mongo 这种通行缩写不损失辨识。 */
-const INFRA_RUNTIME_SHORT_NAME: Record<string, string> = {
-  MongoDB: 'Mongo',
-  PostgreSQL: 'Postgres',
-  'SQL Server': 'MSSQL',
-  RabbitMQ: 'Rabbit',
-};
-
-function infraShortName(runtime: string): string {
-  return INFRA_RUNTIME_SHORT_NAME[runtime] || runtime;
-}
-
 interface ServiceState {
   profileId: string;
   containerName: string;
@@ -299,8 +288,11 @@ interface BranchSummary {
   ciDiagnosis?: CiDiagnosisView | null;
   lastDeploymentCiFailure?: CiImageNoticeInput['lastDeploymentCiFailure'];
   archive?: BranchArchiveView | null;
+  retiredExtraProfileIds?: string[];
+  retirementNeedsDeploy?: boolean;
+  retirementSnapshotPreserved?: boolean;
   deployRuntime?: {
-    kind: 'source' | 'release' | 'mixed';
+    kind: 'source' | 'release' | 'mixed' | 'inactive';
     label: string;
     title: string;
     activeProfiles: number;
@@ -6770,7 +6762,8 @@ const BranchCard = memo(function BranchCard({
      历史 bug:这里曾 slice(0, 6) 硬砍 chips,5 应用 + Mongo 恰好 6 个,Redis
      排第 7 被静默切掉(排序 应用→数据库→缓存)。现改为全部显示;仅应用 chips
      超过 8 个时折叠为「+N」,基础托盘永远完整。 */
-  const portedResources = resources.filter((resource) => resource.port);
+  const portedResources = resources.filter(resource => resource.port && (resource.source !== 'app'
+    || !branch.retiredExtraProfileIds?.some(id => resource.id === `app:${id}`)));
   const appResources = portedResources.filter((resource) => resource.source !== 'infra');
   const infraResources = portedResources.filter((resource) => resource.source === 'infra');
   const [portsPopoverOpen, setPortsPopoverOpen] = useState(false);
@@ -7737,7 +7730,7 @@ const BranchCard = memo(function BranchCard({
                 <button
                   type="button"
                   className="inline-flex h-6 shrink-0 items-center rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))]/75 px-2 text-xs text-muted-foreground transition-colors hover:border-primary/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-                  title={`还有 ${foldedAppCount} 个服务端口${infraResources.length > 0 ? `、${infraResources.length} 个基础设施` : ''}，点击或悬浮展开`}
+                  title={`还有 ${foldedAppCount} 个服务端口${infraResources.length > 0 ? `、${infraResources.length} 项项目共享设施` : ''}，点击或悬浮展开`}
                   aria-haspopup="menu"
                   aria-expanded={portsPopoverOpen}
                   onClick={(event) => {
@@ -7756,51 +7749,11 @@ const BranchCard = memo(function BranchCard({
                     className="z-[300] pt-1.5" role="menu" aria-label="全部服务端口"
                     onClick={(event) => event.stopPropagation()}
                   >
-                    <div
-                      className="flex max-w-[min(20rem,calc(100vw-3rem))] flex-wrap gap-1.5 rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))] p-2 shadow-2xl"
-                    >
-                      {appResources.map((resource) => (
-                        <button
-                          key={resource.id}
-                          type="button"
-                          role="menuitem"
-                          className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] px-2 text-xs text-foreground/80 transition-colors hover:border-primary/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-                          title={`${resource.displayName}${typeof resource.port === 'number' ? `\n端口 :${resource.port}` : ''}\n点击打开资源面板`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setPortsPopoverOpen(false);
-                            onResourcePanel?.(resource);
-                          }}
-                        >
-                          <ResourceIcon resource={resource} className="h-3.5 w-3.5 shrink-0 opacity-85" />
-                          {typeof resource.port === 'number' ? <span className="font-mono text-foreground/80">:{resource.port}</span> : null}
-                        </button>
-                      ))}
-                      {infraResources.length > 0 ? (
-                        <>
-                          <span className="basis-full pt-1 text-[0.625rem] font-semibold tracking-wider text-muted-foreground/75">基础设施 · 项目共享</span>
-                          {infraResources.map((resource) => (
-                            <button
-                              key={resource.id}
-                              type="button"
-                              role="menuitem"
-                              className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-dashed border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] px-2 text-xs text-foreground/80 transition-colors hover:border-primary/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-                              title={`${resource.displayName}（基础设施 · 项目共享）${typeof resource.port === 'number' ? `\n端口 :${resource.port}` : ''}\n点击打开资源面板`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                setPortsPopoverOpen(false);
-                                onResourcePanel?.(resource);
-                              }}
-                            >
-                              {resource.status === 'error' ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive" aria-hidden /> : null}
-                              <ResourceIcon resource={resource} className="h-3.5 w-3.5 shrink-0 opacity-85" />
-                              <span className="font-semibold">{infraShortName(resource.runtime)}</span>
-                              {typeof resource.port === 'number' ? <span className="font-mono text-foreground/70">:{resource.port}</span> : null}
-                            </button>
-                          ))}
-                        </>
-                      ) : null}
-                    </div>
+                    <BranchPortMenu applications={appResources} shared={infraResources}
+                      onSelect={resource => {
+                        setPortsPopoverOpen(false);
+                        onResourcePanel?.(resource);
+                      }} />
                   </AnchoredPopover>
                 ) : null}
               </span>

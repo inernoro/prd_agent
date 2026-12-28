@@ -1526,7 +1526,7 @@ describe('Branch Routes', () => {
       b.services[id].deployedImage = repo + '-other:sha-' + sha + digest;
       expect((await runtime()).pendingPublish).toBe(true);
       b.services[id].status = 'stopped';
-      expect(await runtime()).toMatchObject({runningProfiles:0,sourceProfiles:0,label:'未运行',pendingPublish:true});
+      expect(await runtime()).toMatchObject({kind:'inactive',runningProfiles:0,sourceProfiles:0,releaseProfiles:0,label:'未运行',pendingPublish:true});
     });
     it('历史部署及单服务不在宿主构建，阻断发生在申请构建槽和执行命令之前', async () => {
       const b = seed();

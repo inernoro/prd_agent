@@ -205,6 +205,17 @@ describe('human project access UI wiring', () => {
     expect(owner.match(/<select[^>]*disabled=""/g)).toBeNull();
     expect(owner).toContain('恢复继承');
     expect(owner).toContain('href="/settings/project');
+    props.branch!.deployRuntime={kind:'inactive', label:'未运行', title:'已锁定', githubExpressLocked:true};
+    for (const canManage of [true,false]) {
+      const locked = render(canManage);
+      expect(locked).toContain('GitHub 极速版 · 已锁定');
+      expect(locked).toContain('未运行');
+      expect(locked).not.toContain('热加载 / 源码');
+      expect(locked).not.toContain('验收发布模式');
+      expect(locked.match(/<select\b/g)).toHaveLength(1);
+      expect(locked).toContain('value="per-branch"');
+      expect(!!locked.match(/<select[^>]*disabled=""/)).toBe(!canManage);
+    }
   });
   it.each(['multi', 'simple', 'port'] as const)('keeps owner previews and limits member controls to supported %s mode', mode => {
     expect(canUseConsolePreview(mode, true)).toBe(true);
