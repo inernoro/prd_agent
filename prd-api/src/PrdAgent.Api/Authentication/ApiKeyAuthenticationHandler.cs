@@ -68,16 +68,28 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
             return AuthenticateResult.NoResult();
         }
 
-        // 文件上传凭证只有十分钟且绑定具体上传路径；解包后仍走下面的密钥查找、撤销和当前权限核验。
+        // 文件上传凭证有严格有效期且绑定具体上传路径；解包后仍走下面的密钥查找、撤销和当前权限核验。
         // 原始 key 与短期凭证都不写日志、不改写请求头，调用审计仍关联原 agentApiKeyId。
-        var isUploadTicket = apiKey.StartsWith(McpHostedSiteUploadTicket.Prefix, StringComparison.Ordinal);
-        if (isUploadTicket)
+        var isHostedUploadTicket = apiKey.StartsWith(McpHostedSiteUploadTicket.Prefix, StringComparison.Ordinal);
+        var isKbUploadTicket = apiKey.StartsWith(McpKbUploadTicket.Prefix, StringComparison.Ordinal);
+        var isUploadTicket = isHostedUploadTicket || isKbUploadTicket;
+        if (isHostedUploadTicket)
         {
             if (_uploadProtection == null || !McpHostedSiteUploadTicket.TryRead(
                     _uploadProtection, apiKey, requestMethod, requestPath ?? string.Empty, out var delegatedKey))
             {
                 AuthorizationFailureContract.Set(Context, AuthorizationFailureContract.UploadCredentialInvalid);
                 return AuthenticateResult.Fail("上传凭证已失效或不适用于此操作，请重新获取上传凭证");
+            }
+            apiKey = delegatedKey;
+        }
+        else if (isKbUploadTicket)
+        {
+            if (_uploadProtection == null || !McpKbUploadTicket.TryRead(
+                    _uploadProtection, apiKey, requestMethod, requestPath ?? string.Empty, out var delegatedKey))
+            {
+                AuthorizationFailureContract.Set(Context, AuthorizationFailureContract.UploadCredentialInvalid);
+                return AuthenticateResult.Fail("知识库上传凭证已失效或不适用于此会话，请重新初始化上传会话");
             }
             apiKey = delegatedKey;
         }

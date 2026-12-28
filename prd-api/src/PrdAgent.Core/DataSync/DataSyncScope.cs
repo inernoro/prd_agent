@@ -421,6 +421,7 @@ public static class DataSyncScope
         ["direct_video_job_ownerships"] = "凭据/票据/分享令牌：跨实例复制等于复制访问权——这张表存的是「谁有权看这个视频任务」（OwnerAdminId + JobId + OfferingId，留 7 天），而查状态/取内容的接口只要匹配到一行就放行。和 users 一起搬过去之后，接同一个视频上游的目标站就能拿这些 JobId 读到源站的视频",
         ["document_recording_upload_chunks"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
         ["document_recording_upload_sessions"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
+        ["document_store_upload_sessions"] = "运行时会话/缓存/派生数据：知识库分片上传在途状态，跨实例无需同步",
         ["document_store_agent_runs"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
         ["document_store_share_links"] = "凭据/票据/分享令牌：跨实例复制等于复制访问权",
         ["document_store_view_events"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",

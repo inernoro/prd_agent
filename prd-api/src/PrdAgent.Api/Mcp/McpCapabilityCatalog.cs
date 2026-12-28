@@ -120,7 +120,7 @@ public static class McpCapabilityCatalog
         {
             Key = "knowledge",
             Title = "知识库",
-            Summary = "读你的文档空间，也能把整理好的稿子写回去；支持受控发布、图片上传和教程链接管理。",
+            Summary = "支持多类型大文件分片上传、血缘无损同步、全文与语义检索、分级可控分享及文档读写。",
             ReadScope = ScopeDocStoreRead,
             WriteScope = ScopeDocStoreWrite,
             WriteNeedsApproval = true,

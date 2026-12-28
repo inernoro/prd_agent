@@ -29,6 +29,8 @@
 
 - [涌现工作台 · 计划](./plan.emergence.workbench.md) `plan.emergence.workbench`
 
+- [知识库开放协议与安全资产空间 · 计划](./plan.knowledge-base.asset-protocol.md) `plan.knowledge-base.asset-protocol`
+
 - [知识库信息高效传递与复刻验收计划](./plan.knowledge-base.information-delivery.md) `plan.knowledge-base.information-delivery`
 
 - [CDS 自动化任务健康与安全恢复 · 指南](./guide.cds.automation-health.md) `guide.cds.automation-health`
@@ -49,6 +51,7 @@
 - [缺陷自动化协议 · 规格](./spec.defect-agent.automation-protocol.md) `spec.defect-agent.automation-protocol`
 - [缺陷管理 Agent 产品 · 规格](./spec.defect-agent.md) `spec.defect-agent`
 - [前端搭档智能体产品规格 · 规格](./spec.front-end-agent.md) `spec.front-end-agent`
+- [MAP 知识库开放协议（MAP-KBP v1） · 规格](./spec.knowledge-base.protocol.md) `spec.knowledge-base.protocol`
 - [MAP 知识库传输协议（MAP-KBTP v1） · 规格](./spec.knowledge-base.transfer-protocol.md) `spec.knowledge-base.transfer-protocol`
 - [海鲜市场产品规格 · 规格](./spec.marketplace.md) `spec.marketplace`
 - [应用注册中心协议 · 规格](./spec.platform.app-registry.md) `spec.platform.app-registry`

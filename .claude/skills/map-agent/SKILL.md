@@ -2,7 +2,7 @@
 name: map-agent
 description: 当用户提供 MAP 接入口令或要求操作 MAP 平台时使用。用一条 MAP 口令配置和自检 MCP，按账号授权管理缺陷、任务、知识库、技能市场、创作、模型调用和网页托管。支持每日缺陷修复和分享协作。
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
 ---
 
 # MAP 技能
@@ -56,7 +56,12 @@ WorkBuddy 更新时在接入台查看当前版本，对照 WorkBuddy 已安装�
 - 模型调用：先用 `map_open_api_models` 和 `map_open_api_usage` 检查可用模型、绑定和限额。
 - 文件上传：知识库图片、技能 ZIP、缺陷附件和网站均先取对应上传指引。仅向同一实例返回的上传路径发送指定 multipart 字段，在 Bearer 头中使用短时 uploadToken。禁止转发给其他域，完成后读回。
 
-- 知识库：先列库与条目再读正文；更新前读回版本令牌，传回 `expectedUpdatedAt`，冲突后重读而不是覆盖别人修改。
+- 知识库（含开放协议 `MAP-KBP v1`）：
+  - 基础读写：先用 `knowledge_base_list_stores`、`knowledge_base_list_entries` 列库与条目，再用 `knowledge_base_read_entry` 读正文；更新前读回版本令牌，传回 `map_kb_update_entry` 的 `expectedUpdatedAt`，冲突后重读而不是覆盖别人修改。
+  - 安全检索与语义索引：先调 `map_kb_protocol_info` 查看配额与环境是否具备向量语义检索能力；用 `map_kb_search` 执行 `literal`（字面全文）、`semantic`（RAG 向量切片）或 `hybrid`（混合）检索；仅在用户明确指定本人某篇文档建语义索引时调 `map_kb_index_entry`，不遍历全库自动建索引。
+  - 多类型与大文件分片上传：调 `map_kb_init_upload` 提交文件名、总字节数与可选 `sha256`（命中本人已存资产直接秒传）；若需传实体，用返回的 30 分钟单会话 `uploadToken` 按 `0..totalChunks-1` 向 `chunkUrlTemplate` 发送二进制 `PUT`（中断可调 `map_kb_get_upload_session` 查 `nextChunkIndex` 续传），全部完成后调 `map_kb_complete_upload` 流式合并落库。
+  - 血缘无损同步与权限映射：批量映射本地目录或第三方资料时，先调 `map_kb_sync_diff` 计算差异，只对新增或变化节点上传分片并调 `map_kb_upsert_node`（按父前子后顺序同步；`permissionMapping` 默认失败关闭保持私有，未经用户明确确认不得设 `confirmedPublicExposure=true`）。
+  - 可控分享：调 `map_kb_create_share` 创建整库或单篇分享，默认用 `accessLevel=authenticated`，支持设置提取码 `accessCode` 与禁止下载原始文件 `allowDownload=false`；匿名公开须先取得用户明确确认；用 `map_kb_list_shares` 读回状态，用 `map_kb_revoke_share` 即时撤销。
 - 视觉创作：先确认模型能力；生图取得 `runId` 后按工具说明查询进度，直到明确成功或失败。
 - 文学创作：先读工作区；配图修改遵循返回的 `workflowVersion`、标记索引与历史记录，不以重建整篇代替指定位置修改。
 - 技能市场：可检索、下载和收藏，发布与删除本人技能需写入授权。优先复用市场现有技能；安装其它技能遵循其包内容和宿主约定。

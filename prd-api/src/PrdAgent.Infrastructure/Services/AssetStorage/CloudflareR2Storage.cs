@@ -220,6 +220,74 @@ public sealed class CloudflareR2Storage : IAssetStorage, IDisposable
         }
     }
 
+    public async Task<AssetReadHandle?> TryOpenReadByKeyAsync(string key, CancellationToken ct)
+    {
+        ThrowIfDisposed();
+        var k = NormalizeKey(key);
+        try
+        {
+            var resp = await _s3.GetObjectAsync(_bucket, k, ct).ConfigureAwait(false);
+            var mime = string.IsNullOrWhiteSpace(resp.Headers?.ContentType)
+                ? "application/octet-stream"
+                : resp.Headers.ContentType;
+            long? length = resp.ContentLength > 0 ? resp.ContentLength : null;
+            return new AssetReadHandle(new S3ResponseOwnedStream(resp), mime, length);
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    private sealed class S3ResponseOwnedStream : Stream
+    {
+        private readonly GetObjectResponse _response;
+        private readonly Stream _inner;
+
+        public S3ResponseOwnedStream(GetObjectResponse response)
+        {
+            _response = response;
+            _inner = response.ResponseStream;
+        }
+
+        public override bool CanRead => _inner.CanRead;
+        public override bool CanSeek => _inner.CanSeek;
+        public override bool CanWrite => false;
+        public override long Length => _response.ContentLength > 0 ? _response.ContentLength : _inner.Length;
+        public override long Position
+        {
+            get => _inner.Position;
+            set => _inner.Position = value;
+        }
+
+        public override void Flush() => _inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => _inner.ReadAsync(buffer, offset, count, cancellationToken);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => _inner.ReadAsync(buffer, cancellationToken);
+        public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _inner.Dispose();
+                _response.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            await _inner.DisposeAsync().ConfigureAwait(false);
+            _response.Dispose();
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
     public async Task<bool> ExistsAsync(string key, CancellationToken ct)
     {
         ThrowIfDisposed();
@@ -365,6 +433,13 @@ public sealed class CloudflareR2Storage : IAssetStorage, IDisposable
         var rel = $"web-hosting/sites/{sid}/{fp}";
         if (string.IsNullOrWhiteSpace(_prefix)) return rel;
         return $"{_prefix}/{rel}";
+    }
+
+    public string BuildScopedKey(string logicalRelativePath)
+    {
+        var rel = (logicalRelativePath ?? string.Empty).Trim().Replace('\\', '/').TrimStart('/');
+        if (string.IsNullOrWhiteSpace(rel)) throw new ArgumentException("logicalRelativePath empty", nameof(logicalRelativePath));
+        return string.IsNullOrWhiteSpace(_prefix) ? rel : $"{_prefix}/{rel}";
     }
 
     // ========================== Private ==========================
@@ -673,6 +748,11 @@ public sealed class CloudflareR2Storage : IAssetStorage, IDisposable
         if (AssetStorageDeletePolicy.IsHostedSiteOptimizationTemporaryKey(normalizedKey, _prefix))
         {
             reason = "owned_hosted_site_optimization_temp";
+            return true;
+        }
+        if (AssetStorageDeletePolicy.IsDocumentStoreUploadTemporaryKey(normalizedKey, _prefix))
+        {
+            reason = "owned_document_store_upload_temp";
             return true;
         }
         if (!_enableSafeDelete) { reason = "disabled"; return false; }

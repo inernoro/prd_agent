@@ -127,6 +127,8 @@ public static partial class McpBuiltinTools
         ("POST", "/api/v1/images/generations", "map_open_api_generate_image"),
         ("POST", "/api/open/marketplace/skills/upload", "map_market_get_upload_info"),
         ("POST", "/api/open/document-store/publisher/stores/{storeId}/images", "map_kb_get_image_upload_info"),
+        ("PUT", "/api/open/document-store/uploads/{sessionId}/chunks/{index:int}", "map_kb_get_upload_session"),
+        ("GET", "/api/open/document-store/entries/{entryId}/download", "knowledge_base_read_entry"),
         ("POST", "/api/defect-agent/defects/{id}/attachments", "map_defect_get_upload_info"),
         ("POST", "/api/open/web-pages/upload", "map_web_publish_page"),
         ("POST", "/api/open/web-pages/pages/{siteId}/reupload", "map_web_update_page"),

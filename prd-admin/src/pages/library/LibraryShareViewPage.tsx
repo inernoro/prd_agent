@@ -17,7 +17,7 @@ import { searchDocStoreShareEntries } from '@/services/real/documentStore';
  */
 import { useEffect, useState, useCallback, useMemo, type MouseEventHandler, type ReactNode } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ShieldCheck, BookOpen, AlertCircle, Eye, FileText, Orbit, Network } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ShieldCheck, BookOpen, AlertCircle, Eye, FileText, Orbit, Network, KeyRound, Lock } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { DocBrowser } from '@/components/doc-browser/DocBrowser';
@@ -78,7 +78,11 @@ export function LibraryShareViewPage() {
   const [entries, setEntries] = useState<DocumentEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [unlockedCode, setUnlockedCode] = useState<{ token: string; code: string } | null>(null);
+  const [draftAccessCode, setDraftAccessCode] = useState<string>('');
   const [selectedEntryId, setSelectedEntryId] = useState<string | undefined>(undefined);
+  const activeAccessCode = token && unlockedCode?.token === token ? unlockedCode.code : '';
   const [galaxyLabelMode, setGalaxyLabelMode] = useState<GalaxyLabelMode>('content');
   const [canOpenStore, setCanOpenStore] = useState(false);
 
@@ -108,23 +112,35 @@ export function LibraryShareViewPage() {
     [entries, sortFromUrl],
   );
 
+  // 切换分享 token 时立即清空草稿与旧分享解锁态，避免把上一个分享的提取码误发给新分享
+  useEffect(() => {
+    setDraftAccessCode('');
+    setUnlockedCode((prev) => (prev && prev.token === token ? prev : null));
+    setSelectedEntryId(undefined);
+  }, [token]);
+
   useEffect(() => {
     if (!token) return;
     let mounted = true;
     setLoading(true);
     setError(null);
+    setErrorCode(null);
     Promise.all([
-      getDocStoreShareView(token),
-      listDocStoreShareEntries(token),
+      getDocStoreShareView(token, activeAccessCode || undefined),
+      listDocStoreShareEntries(token, activeAccessCode || undefined),
     ]).then(([viewRes, entriesRes]) => {
       if (!mounted) return;
-      if (viewRes.success) setView(viewRes.data);
-      else setError(viewRes.error?.message ?? '分享链接不存在或已撤销');
+      if (viewRes.success) {
+        setView(viewRes.data);
+      } else {
+        setErrorCode(viewRes.error?.code ?? null);
+        setError(viewRes.error?.message ?? '分享链接不存在或已撤销');
+      }
       if (entriesRes.success) setEntries(entriesRes.data.items);
       setLoading(false);
     });
     return () => { mounted = false; };
-  }, [token]);
+  }, [token, activeAccessCode]);
 
   // 分享 token 只授权匿名分享端点，不能推导登录用户也能读取后台知识库详情。
   // 复用 GetStore 的服务端权限判断（owner/public/team/project）；失败时保持安全回退列表。
@@ -199,26 +215,27 @@ export function LibraryShareViewPage() {
 
   const loadContent = useCallback(async (entryId: string): Promise<EntryPreview | null> => {
     if (!token) return null;
-    const res = await getDocStoreShareEntryContent(token, entryId);
+    const res = await getDocStoreShareEntryContent(token, entryId, activeAccessCode || undefined);
     if (!res.success) return null;
+    const allowDownload = view?.allowDownload ?? true;
     return {
       text: res.data.hasContent ? res.data.content : null,
-      fileUrl: res.data.fileUrl,
+      fileUrl: allowDownload ? res.data.fileUrl : null,
       contentType: res.data.contentType,
     };
-  }, [token]);
+  }, [token, activeAccessCode, view?.allowDownload]);
 
   const loadGalaxyContent = useCallback((entryId: string) => {
-    return getDocStoreShareEntryContent(token ?? '', entryId);
-  }, [token]);
+    return getDocStoreShareEntryContent(token ?? '', entryId, activeAccessCode || undefined);
+  }, [token, activeAccessCode]);
 
   const listGalaxyEntries = useCallback(() => {
-    return listDocStoreShareEntries(token ?? '');
-  }, [token]);
+    return listDocStoreShareEntries(token ?? '', activeAccessCode || undefined);
+  }, [token, activeAccessCode]);
 
   const loadShareGraph = useCallback(() => {
-    return getDocStoreShareGraph(token ?? '');
-  }, [token]);
+    return getDocStoreShareGraph(token ?? '', activeAccessCode || undefined);
+  }, [token, activeAccessCode]);
 
   const setShareViewMode = useCallback((mode: LibraryShareViewMode) => {
     // 视图模式切换用 replace，避免每次切换都往 history 堆条目
@@ -236,6 +253,88 @@ export function LibraryShareViewPage() {
     return (
       <div style={{ height: '100vh', background: 'var(--bg-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <MapSectionLoader text="正在打开分享..." />
+      </div>
+    );
+  }
+
+  if (errorCode === 'SHARE_CODE_REQUIRED') {
+    return (
+      <div style={{ height: '100vh', background: 'var(--bg-primary)', fontFamily: SANS, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 20 }}>
+        <div style={{
+          width: 56, height: 56, borderRadius: '50%',
+          background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+        }}>
+          <KeyRound size={24} style={{ color: 'var(--text-primary)' }} />
+        </div>
+        <div style={{ textAlign: 'center', maxWidth: 320 }}>
+          <h2 style={{ color: 'var(--text-primary)', fontSize: 16, fontWeight: 600, margin: '0 0 6px' }}>
+            该分享受提取码保护
+          </h2>
+          <p style={{ color: 'var(--text-muted)', fontSize: 13, margin: 0 }}>
+            {error ?? '请输入分享创建者提供的提取码后继续查看'}
+          </p>
+        </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (token && draftAccessCode.trim()) {
+              setUnlockedCode({ token, code: draftAccessCode.trim() });
+            }
+          }}
+          style={{ display: 'flex', gap: 8, width: '100%', maxWidth: 320 }}
+        >
+          <input
+            type="password"
+            value={draftAccessCode}
+            onChange={(e) => setDraftAccessCode(e.target.value)}
+            placeholder="输入提取码"
+            autoFocus
+            className="prd-field"
+            style={{ flex: 1, height: 38, borderRadius: 8, padding: '0 12px', fontSize: 13, outline: 'none' }}
+          />
+          <button
+            type="submit"
+            disabled={!draftAccessCode.trim()}
+            className="surface-action-accent"
+            style={{ height: 38, padding: '0 16px', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+          >
+            解锁查看
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  if (errorCode === 'SHARE_LOGIN_REQUIRED' || errorCode === 'SHARE_TEAM_RESTRICTED') {
+    return (
+      <div style={{ height: '100vh', background: 'var(--bg-primary)', fontFamily: SANS, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 20 }}>
+        <div style={{
+          width: 56, height: 56, borderRadius: '50%',
+          background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+        }}>
+          <Lock size={24} style={{ color: 'var(--text-primary)' }} />
+        </div>
+        <p style={{ color: 'var(--text-muted)', fontSize: 14, margin: 0, textAlign: 'center', maxWidth: 360 }}>
+          {error ?? '该分享仅限授权账号访问，请先登录'}
+        </p>
+        {!isAuthenticated ? (
+          <button
+            onClick={() => navigate(`/login?redirect=${encodeURIComponent(location.pathname + location.search)}`)}
+            className="surface-action-accent"
+            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 18px', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+          >
+            前往登录 <ArrowRight size={14} />
+          </button>
+        ) : (
+          <button
+            onClick={() => navigate('/document-store')}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, border: '1px solid var(--border-subtle)', background: 'var(--bg-secondary)', color: 'var(--text-primary)', fontSize: 13, cursor: 'pointer' }}
+          >
+            返回我的知识库 <ArrowRight size={14} />
+          </button>
+        )}
       </div>
     );
   }
@@ -415,7 +514,7 @@ export function LibraryShareViewPage() {
           <DocBrowser
             entries={browserEntries}
             onSearch={async (keyword, _content, cursor) => {
-              const result = await searchDocStoreShareEntries(token ?? '', keyword, cursor);
+              const result = await searchDocStoreShareEntries(token ?? '', keyword, cursor, activeAccessCode || undefined);
               if (!result.success) throw new Error(result.error.message);
               return result.data;
             }}

@@ -230,9 +230,149 @@ export async function resolveTutorialLinkRoute(route: string) {
   );
 }
 
+export const SINGLE_SHOT_UPLOAD_MAX_BYTES = 20 * 1024 * 1024;
+const HASH_PRECOMPUTE_MAX_BYTES = 64 * 1024 * 1024;
+
+async function tryComputeBrowserSha256(file: File): Promise<string | undefined> {
+  if (file.size <= 0 || file.size > HASH_PRECOMPUTE_MAX_BYTES) return undefined;
+  if (typeof crypto === 'undefined' || !crypto.subtle?.digest) return undefined;
+  try {
+    const buf = await file.arrayBuffer();
+    const digest = await crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return undefined;
+  }
+}
+
+export async function uploadLargeDocumentFileChunked(
+  storeId: string,
+  file: File,
+  onProgress?: (percent: number, phase: DocumentFileUploadPhase) => void,
+): Promise<import('@/types/api').ApiResponse<{
+  entry: import('@/services/contracts/documentStore').DocumentEntry;
+  attachmentId: string;
+  documentId?: string;
+  fileUrl: string;
+}>> {
+  onProgress?.(1, 'uploading');
+  const sha256 = await tryComputeBrowserSha256(file);
+  const initRes = await apiRequest<{
+    instantMatched: boolean;
+    sessionId?: string;
+    chunkSizeBytes?: number;
+    totalChunks?: number;
+    uploadedChunkIndexes?: number[];
+    entry?: import('@/services/contracts/documentStore').DocumentEntry;
+    attachmentId?: string;
+  }>(api.documentStore.entries.uploadSessionInit(storeId), {
+    method: 'POST',
+    body: {
+      fileName: file.name,
+      contentType: file.type || undefined,
+      totalBytes: file.size,
+      sha256,
+    },
+  });
+
+  if (!initRes.success) {
+    return {
+      success: false,
+      data: null as never,
+      error: initRes.error ?? { code: 'UPLOAD_FAILED', message: '初始化分片上传失败' },
+    };
+  }
+
+  if (initRes.data.instantMatched && initRes.data.entry) {
+    onProgress?.(100, 'parsing');
+    return {
+      success: true,
+      data: {
+        entry: initRes.data.entry,
+        attachmentId: initRes.data.attachmentId ?? initRes.data.entry.attachmentId ?? '',
+        documentId: initRes.data.entry.documentId,
+        fileUrl: `/api/document-store/entries/${encodeURIComponent(initRes.data.entry.id)}/download`,
+      },
+      error: null,
+    };
+  }
+
+  const sessionId = initRes.data.sessionId;
+  const chunkSize = initRes.data.chunkSizeBytes ?? 8 * 1024 * 1024;
+  const totalChunks = initRes.data.totalChunks ?? Math.ceil(file.size / chunkSize);
+  const alreadyUploaded = new Set(initRes.data.uploadedChunkIndexes ?? []);
+  if (!sessionId || totalChunks <= 0) {
+    return {
+      success: false,
+      data: null as never,
+      error: { code: 'UPLOAD_FAILED', message: '上传会话返回参数不完整，请重试' },
+    };
+  }
+
+  const { useAuthStore } = await import('@/stores/authStore');
+  const token = useAuthStore.getState().token;
+
+  for (let index = 0; index < totalChunks; index++) {
+    if (!alreadyUploaded.has(index)) {
+      const start = index * chunkSize;
+      const end = Math.min(file.size, start + chunkSize);
+      const slice = file.slice(start, end);
+      const chunkForm = new FormData();
+      chunkForm.append('file', slice, `chunk-${index}.part`);
+      const chunkRes = await fetch(api.documentStore.entries.uploadSessionChunk(sessionId, index), {
+        method: 'PUT',
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: chunkForm,
+      });
+      if (!chunkRes.ok) {
+        const text = await chunkRes.text().catch(() => '');
+        return {
+          success: false,
+          data: null as never,
+          error: classifyDocumentUploadFailure(chunkRes.status, text),
+        };
+      }
+    }
+    const uploadedBytes = Math.min(file.size, (index + 1) * chunkSize);
+    onProgress?.(Math.min(98, Math.max(1, Math.round((uploadedBytes / file.size) * 98))), 'uploading');
+  }
+
+  onProgress?.(99, 'parsing');
+  const doneRes = await apiRequest<{
+    entry: import('@/services/contracts/documentStore').DocumentEntry;
+    attachmentId?: string;
+  }>(api.documentStore.entries.uploadSessionComplete(sessionId), {
+    method: 'POST',
+    timeoutMs: 120_000,
+  });
+
+  if (!doneRes.success || !doneRes.data?.entry) {
+    return {
+      success: false,
+      data: null as never,
+      error: doneRes.error ?? { code: 'UPLOAD_FAILED', message: '合并分片文件失败，请重试' },
+    };
+  }
+
+  onProgress?.(100, 'parsing');
+  return {
+    success: true,
+    data: {
+      entry: doneRes.data.entry,
+      attachmentId: doneRes.data.attachmentId ?? doneRes.data.entry.attachmentId ?? '',
+      documentId: doneRes.data.entry.documentId,
+      fileUrl: `/api/document-store/entries/${encodeURIComponent(doneRes.data.entry.id)}/download`,
+    },
+    error: null,
+  };
+}
+
 /**
- * 上传文件到文档空间（multipart/form-data）。
- * 注意：不能用 apiRequest（会 JSON.stringify body），直接 fetch。
+ * 上传文件到文档空间（<= 20MB 走单次 multipart，> 20MB 自动走分片流式上传）。
  */
 export async function uploadDocumentFile(storeId: string, file: File): Promise<import('@/types/api').ApiResponse<{
   entry: import('@/services/contracts/documentStore').DocumentEntry;
@@ -240,6 +380,9 @@ export async function uploadDocumentFile(storeId: string, file: File): Promise<i
   documentId?: string;
   fileUrl: string;
 }>> {
+  if (file.size > SINGLE_SHOT_UPLOAD_MAX_BYTES) {
+    return await uploadLargeDocumentFileChunked(storeId, file);
+  }
   const { useAuthStore } = await import('@/stores/authStore');
   const token = useAuthStore.getState().token;
   const formData = new FormData();
@@ -262,7 +405,7 @@ export async function uploadDocumentFile(storeId: string, file: File): Promise<i
 
 export type DocumentFileUploadPhase = 'uploading' | 'parsing';
 
-/** 请求体发送结束才进入解析；字节百分比不能证明正文已解析。 */
+/** 请求体发送结束才进入解析；超过 20MB 自动走分片流式上传与实时进度。 */
 export async function uploadDocumentFileWithProgress(
   storeId: string,
   file: File,
@@ -273,6 +416,9 @@ export async function uploadDocumentFileWithProgress(
   documentId?: string;
   fileUrl: string;
 }>> {
+  if (file.size > SINGLE_SHOT_UPLOAD_MAX_BYTES) {
+    return await uploadLargeDocumentFileChunked(storeId, file, onProgress);
+  }
   const { useAuthStore } = await import('@/stores/authStore');
   const token = useAuthStore.getState().token;
   const formData = new FormData();
@@ -742,7 +888,32 @@ export async function listMyLikedDocumentStores() {
  * allocateShortLink 默认不传 = 不分配数字短链 /s/{seq}：数字短链全局自增可枚举，
  * 只在用户主动要时才生成（见 https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.platform.md「分享链接安全」）。
  */
-export async function createShareLink(storeId: string, input: { title?: string; description?: string; expiresInDays?: number; entryId?: string; allocateShortLink?: boolean }) {
+async function buildShareAccessHeaders(accessCode?: string): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {};
+  try {
+    const { useAuthStore } = await import('@/stores/authStore');
+    const token = useAuthStore.getState().token;
+    if (token) headers.Authorization = `Bearer ${token}`;
+  } catch { /* ignore */ }
+  const cleanCode = accessCode?.trim();
+  if (cleanCode) headers['X-Share-Access-Code'] = cleanCode;
+  return headers;
+}
+
+export async function createShareLink(
+  storeId: string,
+  input: {
+    title?: string;
+    description?: string;
+    expiresInDays?: number;
+    entryId?: string;
+    allocateShortLink?: boolean;
+    accessLevel?: import('@/services/contracts/documentStore').ShareAccessLevel;
+    accessCode?: string;
+    clearAccessCode?: boolean;
+    allowDownload?: boolean;
+  },
+) {
   return await apiRequest<import('@/services/contracts/documentStore').DocumentStoreShareLink>(
     api.documentStore.stores.shareLinks(storeId),
     { method: 'POST', body: { ...input, expiresInDays: input.expiresInDays ?? 0 } },
@@ -757,27 +928,36 @@ export async function ensureShareLinkShortSeq(linkId: string) {
   );
 }
 
-/** 解析公开分享视图（匿名可访问，必须 auth:false 否则未登录访客被前端拦成"未登录"） */
-export async function getDocStoreShareView(token: string) {
+/** 解析公开分享视图（auth:false 避免匿名访客强制跳登录，同时自动携带已有登录令牌与提取码） */
+export async function getDocStoreShareView(token: string, accessCode?: string) {
+  const headers = await buildShareAccessHeaders(accessCode);
   return await apiRequest<import('@/services/contracts/documentStore').DocStoreShareView>(
     api.documentStore.stores.publicShare(token),
-    { method: 'GET', auth: false },
+    { method: 'GET', auth: false, headers },
   );
 }
 
-/** 列出分享范围内的文档（匿名；单篇分享只返回该篇） */
-export async function listDocStoreShareEntries(token: string) {
-  return loadAnonymousDocumentEntries(api.documentStore.stores.publicShareEntries(token));
+/** 列出分享范围内的文档（支持登录门槛与提取码；单篇分享只返回该篇） */
+export async function listDocStoreShareEntries(token: string, accessCode?: string) {
+  const headers = await buildShareAccessHeaders(accessCode);
+  const url = api.documentStore.stores.publicShareEntries(token);
+  return collectDocumentEntryPages(async (cursor) => {
+    const params = new URLSearchParams({ pageSize: '2000' });
+    if (cursor) params.set('cursor', cursor);
+    return apiRequest<DocumentEntryPage>(`${url}?${params}`, { method: 'GET', auth: false, headers });
+  });
 }
 
-export async function searchDocStoreShareEntries(token: string, keyword: string, cursor?: string) {
+export async function searchDocStoreShareEntries(token: string, keyword: string, cursor?: string, accessCode?: string) {
+  const headers = await buildShareAccessHeaders(accessCode);
   const params = new URLSearchParams({ pageSize: '50', keyword, searchContent: 'true' });
   if (cursor) params.set('cursor', cursor);
-  return apiRequest<DocumentEntryPage>(`${api.documentStore.stores.publicShareEntries(token)}?${params}`, { method: 'GET', auth: false });
+  return apiRequest<DocumentEntryPage>(`${api.documentStore.stores.publicShareEntries(token)}?${params}`, { method: 'GET', auth: false, headers });
 }
 
-/** 读取分享范围内某篇文档正文（匿名） */
-export async function getDocStoreShareEntryContent(token: string, entryId: string) {
+/** 读取分享范围内某篇文档正文（支持登录门槛与提取码） */
+export async function getDocStoreShareEntryContent(token: string, entryId: string, accessCode?: string) {
+  const headers = await buildShareAccessHeaders(accessCode);
   return await apiRequest<{
     entryId: string;
     updatedAt?: string;
@@ -786,14 +966,15 @@ export async function getDocStoreShareEntryContent(token: string, entryId: strin
     contentType: string;
     fileUrl: string | null;
     hasContent: boolean;
-  }>(api.documentStore.stores.publicShareEntryContent(token, entryId), { method: 'GET', auth: false });
+  }>(api.documentStore.stores.publicShareEntryContent(token, entryId), { method: 'GET', auth: false, headers });
 }
 
-/** 读取分享范围内的整库图谱（匿名；单篇分享会被后端拒绝） */
-export async function getDocStoreShareGraph(token: string) {
+/** 读取分享范围内的整库图谱（支持登录门槛与提取码；单篇分享会被后端拒绝） */
+export async function getDocStoreShareGraph(token: string, accessCode?: string) {
+  const headers = await buildShareAccessHeaders(accessCode);
   return await apiRequest<import('@/services/real/mentions').StoreGraphResponse>(
     api.documentStore.stores.publicShareGraph(token),
-    { method: 'GET', auth: false },
+    { method: 'GET', auth: false, headers },
   );
 }
 

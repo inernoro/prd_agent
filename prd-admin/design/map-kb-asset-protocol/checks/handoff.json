@@ -1,0 +1,44 @@
+{
+ "policy": "local-prototype-v1",
+ "status": "passed",
+ "binding": "e7f7e0f6db82513f1a79651118483ed25d51ac25546123747dad1453a91719bb",
+ "runAt": "2026-12-26T21:26:52.043Z",
+ "runner": "cds/src/services/design-handoff-browser.ts",
+ "cases": [
+  {
+   "caseId": "upload-instant-flow",
+   "status": "passed",
+   "ruleIds": [
+    "A-01"
+   ]
+  },
+  {
+   "caseId": "kb-open-share-modal",
+   "status": "passed",
+   "ruleIds": [
+    "A-14"
+   ]
+  },
+  {
+   "caseId": "share-modal-security-rows",
+   "status": "passed",
+   "ruleIds": [
+    "A-04"
+   ]
+  },
+  {
+   "caseId": "guest-code-unlock-readonly",
+   "status": "passed",
+   "ruleIds": [
+    "A-07"
+   ]
+  },
+  {
+   "caseId": "mobile-share-bottom-sheet",
+   "status": "passed",
+   "ruleIds": [
+    "A-11"
+   ]
+  }
+ ]
+}

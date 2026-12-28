@@ -88,6 +88,8 @@ export type PublicStoreDetail = PublicDocumentStore & {
   favoritedByMe: boolean;
 };
 
+export type ShareAccessLevel = 'public' | 'authenticated' | 'team';
+
 /** 知识库分享链接 */
 export type DocumentStoreShareLink = {
   id: string;
@@ -100,6 +102,12 @@ export type DocumentStoreShareLink = {
   entryTitle?: string;
   title?: string;
   description?: string;
+  /** 访问门槛：public（默认）/ authenticated（仅登录可见）/ team（仅所属共享团队可见） */
+  accessLevel?: ShareAccessLevel;
+  /** 是否允许下载原始附件（默认 true；false 时仅允许在线阅读正文） */
+  allowDownload?: boolean;
+  /** 是否启用了提取码保护 */
+  hasAccessCode?: boolean;
   viewCount: number;
   lastViewedAt?: string;
   createdBy: string;
@@ -109,12 +117,15 @@ export type DocumentStoreShareLink = {
   isRevoked: boolean;
 };
 
-/** 公开分享视图（/s/lib/:token 拉取，匿名可访问） */
+/** 公开分享视图（/s/lib/:token 拉取，按访问门槛与提取码准入） */
 export type DocStoreShareView = {
   token: string;
   title?: string;
   description?: string;
   createdByName?: string;
+  accessLevel?: ShareAccessLevel;
+  allowDownload?: boolean;
+  hasAccessCode?: boolean;
   /** 非空 = 单篇文档分享 */
   entryId?: string;
   entryTitle?: string;

@@ -76,13 +76,6 @@
       },
       "purpose": "设计运行模型票据代理：恢复持久任务许可后走统一网关；保留原 runtime quota 与平台任务双重上限"
     },
-    "prd-api/src/PrdAgent.Api/Controllers/Api/DocumentStoreController.cs": {
-      "calls": {
-        "call:CreateClient:86be3be12ce50e82474c5315": 1,
-        "call:GetAsync:3a0088a3e8e889e9a5330f24": 1
-      },
-      "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝"
-    },
     "prd-api/src/PrdAgent.Api/Controllers/Api/DocumentStoreSyncController.cs": {
       "calls": {
         "call:CreateClient:58c3490c46726a8d5ee23d73": 1,
@@ -319,6 +312,13 @@
         "call:SendAsync:b1e01451f6a1150fcbe007a2": 1
       },
       "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝"
+    },
+    "prd-api/src/PrdAgent.Api/Services/DocumentStoreAssetProtocolService.cs": {
+      "calls": {
+        "call:CreateClient:86be3be12ce50e82474c5315": 1,
+        "call:GetAsync:3a0088a3e8e889e9a5330f24": 1
+      },
+      "purpose": "知识库历史外链附件安全流式下载回退（由 DocumentStoreController 收敛至此，经 ISafeOutboundUrlValidator 与内存上限校验，仅创建受模型出口守卫保护的 SafeOutbound 客户端，非模型请求）"
     },
     "prd-api/src/PrdAgent.Api/Services/DocumentStoreLiveTranscriptionRelay.cs": {
       "calls": {

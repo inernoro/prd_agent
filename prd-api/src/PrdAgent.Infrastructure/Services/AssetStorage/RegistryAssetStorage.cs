@@ -196,6 +196,11 @@ public sealed class RegistryAssetStorage : IAssetStorage, IAssetStorageRuntimeIn
         return _inner.BuildSiteKey(siteId, filePath);
     }
 
+    public string BuildScopedKey(string logicalRelativePath)
+    {
+        return _inner.BuildScopedKey(logicalRelativePath);
+    }
+
     internal static bool IsIntegrationTestKey(string? key)
     {
         var normalized = (key ?? string.Empty)
