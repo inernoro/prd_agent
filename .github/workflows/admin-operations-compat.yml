@@ -82,12 +82,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 完整 WebKit 套件按用例分到两台 runner，保留每个任务的 6 分钟上限。
+        # 每个 WebKit 分片保留 6 分钟上限，所有用例仍在原始无头环境中运行。
         include: >-
           ${{ fromJSON(
             inputs.scenario == 'design' && '[{"browser":"webkit"}]' ||
             (inputs.scenario == 'entry' || inputs.scenario == 'audio') && '[{"browser":"chromium"},{"browser":"firefox"},{"browser":"webkit"}]' ||
-            '[{"browser":"chromium"},{"browser":"firefox"},{"browser":"webkit","shard":1},{"browser":"webkit","shard":2}]'
+            '[{"browser":"chromium"},{"browser":"firefox"},{"browser":"webkit","shard":1},{"browser":"webkit","shard":2},{"browser":"webkit","shard":3}]'
           ) }}
     steps:
       - uses: actions/checkout@v4
@@ -119,7 +119,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pulseaudio pulseaudio-utils
-          if [ -n "${{ matrix.shard }}" ]; then
+          if [ "${{ matrix.shard }}" = "3" ]; then
             sudo apt-get install -y xvfb xauth
           fi
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/gateway-audio-runtime"
@@ -150,12 +150,21 @@ jobs:
             pnpm -C e2e exec playwright test -c admin-operations.config.ts design-prototype-mobile-compat.spec.ts --project=webkit --workers=1
           elif [ -n "$WEBKIT_SHARD" ]; then
             # 按测试而非文件均分。每个独立音频设备只跑一个 worker，避免录到另一条用例的声音。
-            # 给 WebKit 提供前台显示时钟。无显示时，点击前的稳定帧检测曾消耗 1.15 秒，跨过 1.6 秒短片的片尾。
-            xvfb-run -a -s '-screen 0 1920x1080x24' pnpm -C e2e exec playwright test -c admin-operations.config.ts \
-              --project=webkit --headed --fully-parallel --workers=1 --shard="$WEBKIT_SHARD/2"
+            pnpm -C e2e exec playwright test -c admin-operations.config.ts --project=webkit --fully-parallel --workers=1 --shard="$WEBKIT_SHARD/3"
           else
             pnpm -C e2e exec playwright test -c admin-operations.config.ts --project="$PLAYWRIGHT_PROJECT" --workers=2
           fi
+      - name: Also verify live input during the entry film on a cold foreground WebKit
+        if: ${{ matrix.browser == 'webkit' && matrix.shard == 3 }}
+        env:
+          VITE_ENTRY_SHORT_MEDIA_CDN_ORIGIN: ${{ vars.VITE_ENTRY_SHORT_MEDIA_CDN_ORIGIN }}
+          COMPAT_OUTPUT: ../work/compat/foreground/test-results
+          COMPAT_REPORT: ../work/compat/foreground/results.json
+          COMPAT_HTML: ../work/compat/foreground/html
+        run: |
+          test -n "$VITE_ENTRY_SHORT_MEDIA_CDN_ORIGIN"
+          xvfb-run -a -s '-screen 0 1920x1080x24' pnpm -C e2e exec playwright test -c admin-operations.config.ts \
+            --project=webkit --headed --workers=1 --grep '短片在背景播放时仍可输入和打开账号菜单'
       - name: Verify natural request results and retained log scrolling
         if: ${{ matrix.browser == 'chromium' && (inputs.scenario == 'all' || github.event_name == 'push') }}
         env:
