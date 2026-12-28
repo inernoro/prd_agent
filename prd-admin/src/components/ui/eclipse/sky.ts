@@ -85,6 +85,16 @@ export function createSky() {
         orbit(0.79, edge * 1.53, 0, 0.41),
         orbit(0.94, edge * 1.88, 0, 0),
       ]);
+    // 天亮后星轨收拢到光源，最后一段整组淡出，让反光与星点自然交接。
+    if (!dark) {
+      run(trails, [
+        { offset: 0, opacity: 0 },
+        { offset: 0.15, opacity: 0 },
+        { offset: 0.25, opacity: 0.78 },
+        { offset: 0.35, opacity: 1 },
+        { offset: 1, opacity: 1 },
+      ]);
+    }
     run(fire, [
       orbit(0.153, r, -86, 0),
       orbit(0.223, r * 3.6, -42, 1),

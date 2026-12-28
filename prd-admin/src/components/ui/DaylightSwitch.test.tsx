@@ -104,6 +104,10 @@ it('初始静止，点按和方向键都以右侧太阳为中心，月面只在�
     duration: 466,
     delay: 535,
   });
+  const fade = animations.find((a) => a.target.className === 'eclipse-trails')!;
+  expect(fade.timing).toMatchObject({ duration: eclipseMs, direction: 'reverse' });
+  expect(fade.frames[0].opacity).toBe(0);
+  expect(fade.frames.at(-1)?.opacity).toBe(1);
   expect(animations.at(-1)?.timing.direction).toBe('reverse');
 });
 
