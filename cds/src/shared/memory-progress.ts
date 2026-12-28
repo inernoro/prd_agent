@@ -20,7 +20,7 @@ export interface MemoryReport {
   };
   timeline:{
     from:number; to:number; bucketMs:number;
-    persistence:'stored'|'local'|'unavailable'; limited:boolean; truncated:boolean;
+    persistence:'stored'|'local'|'buffering'|'unavailable'; limited:boolean; truncated:boolean;
     points:MemoryBucket[];
     lastCooling: { at:number; before:MemoryReading|null; after:MemoryReading|null } | null;
   } | null;

@@ -10,7 +10,7 @@ export type { MemoryPeriod };
 export type WaitCounts = { project: string; services: number; unknown: number };
 export type MemoryFrame = { at: number; memoryStarts?: WaitCounts[] | null; freeRam?: number | null; rss?: number | null };
 export type MemoryHistory = {
-  from: number; to: number; frames: MemoryFrame[]; persistence: 'stored' | 'local' | 'unavailable'; truncated: boolean;
+  from: number; to: number; frames: MemoryFrame[]; persistence: 'stored' | 'local' | 'buffering' | 'unavailable'; truncated: boolean;
 };
 
 // Cap each persisted observation below 4 KiB. An overflow records a gap,

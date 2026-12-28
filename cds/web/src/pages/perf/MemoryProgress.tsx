@@ -104,7 +104,7 @@ export function MemoryDetails({report}:{report:MemoryReport}) {
       <small>每 30 秒采样，短暂等待可能未被记录。休眠按分支保留的回执去重，删除分支后对应记录可能不全。</small>
     </> : <small>当前时段还没有内存历史采样。</small>}
     {t && (t.truncated || t.limited || t.persistence!=='stored') && <small role="status">
-      {t.persistence==='unavailable'?'历史存储暂不可用，部分数据来自当前进程。':t.persistence==='local'?'仅当前进程采样。':''}
+      {t.persistence==='unavailable'?'历史存储暂不可用，部分数据来自当前进程。':t.persistence==='local'?'仅当前进程采样。':t.persistence==='buffering'?'最新采样正在写入。':''}
       {t.truncated && '时段可能未覆盖完整。'}{t.limited && '部分分支只保留最近 20 条回执。'}</small>}
   </div>;
 }

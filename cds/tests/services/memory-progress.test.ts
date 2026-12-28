@@ -1,3 +1,4 @@
+import { OpsHistory } from '../../src/services/ops-history.js';
 import { BSON } from 'mongodb';
 import policy from '../lint/storage/policy.json';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -81,5 +82,48 @@ describe('持续优化中的内存证据',()=>{
     const details=await readMemoryProgress(['one'],true,false,()=>branches,'24h',{memoryFrames});
     expect(memoryFrames).toHaveBeenCalledWith('24h');
     expect(details.current).toMatchObject({minDeficitMiB:536,waiting:2});
+  });
+});
+
+describe('内存历史读写健康', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  it('降级只写固定信号，无人打开页面也复查失败时段，其他时段的成功不能清除故障', async () => {
+    const clock = vi.spyOn(Date,'now').mockReturnValue(at);
+    const record = vi.fn();
+    const ops = new OpsHistory(()=>({} as never),'mock',undefined,false,undefined,{record});
+    const toArray = vi.fn().mockRejectedValue(new Error('driver-secret'));
+    const find = vi.fn(()=>({sort:()=>({limit:()=>({toArray})})}));
+    vi.spyOn(ops as any,'connection').mockResolvedValue({collection:()=>({find,aggregate:()=>({toArray:async()=>[]})})});
+    expect((await ops.memoryFrames('7d')).persistence).toBe('unavailable');
+    clock.mockReturnValue(at+20_000);
+    expect(await ops.opsHistoryDegraded(at-600_000)).toBe(true);
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({action:'degraded',details:{lane:'memory:7d'}}));
+    expect(JSON.stringify(record.mock.calls)).not.toContain('driver-secret');
+    toArray.mockResolvedValue([]);
+    await ops.memoryFrames('1h');
+    expect(record).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(at+90_000);
+    expect(await ops.opsHistoryDegraded(at-600_000)).toBe(true);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({action:'recovered',details:{lane:'memory:7d'}}));
+    expect(find).toHaveBeenLastCalledWith({_id:{$gte:at+90_000-7*86400_000,$lt:at+90_000}},expect.anything());
+    clock.mockReturnValue(at+800_000);
+    expect(await ops.opsHistoryDegraded(at+100_000)).toBe(false);
+    expect(record).toHaveBeenCalledTimes(2);
+  });
+  it('重启读最近事件，短暂写入中不误报，逾期缓冲显式降级', async () => {
+    const record = vi.fn(),findRecent = vi.fn().mockResolvedValue([{}]);
+    vi.spyOn(Date,'now').mockReturnValue(at);
+    const ops = new OpsHistory(()=>({} as never),'mock',undefined,false,undefined,{ record,findRecent });
+    vi.spyOn(ops as any,'connection').mockResolvedValue({
+      collection:()=>({aggregate:()=>({toArray:async()=>[]}),find:()=>({sort:()=>({limit:()=>({toArray:async()=>[]})})})})});
+    expect(await ops.opsHistoryDegraded(at-600_000)).toBe(true);
+    expect(findRecent).toHaveBeenCalledWith(expect.objectContaining({action:'degraded',limit:1}));
+    (ops as any).pending=[{at:at-30}];
+    expect((await ops.memoryFrames('24h')).persistence).toBe('buffering');
+    expect(record).not.toHaveBeenCalled();
+    (ops as any).pending=[{at:at-90_000}];
+    expect((await ops.memoryFrames('7d')).persistence).toBe('unavailable');
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({action:'degraded',details:{lane:'write'}}));
   });
 });
