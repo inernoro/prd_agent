@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, unlinkSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium, webkit, devices } from '@playwright/test';
-import { shot, box, clearBoxes, writeManifest } from '../.claude/skills/create-visual-test-to-kb/scripts/harness.mjs';
+import { shot, box, clearBoxes, createMobileContext, writeManifest } from '../.claude/skills/create-visual-test-to-kb/scripts/harness.mjs';
 const { ICONS_TARGET:target, ICONS_COMMIT:commit, RUNNER_TEMP:tmp } = process.env;
 const origin = { production:'https://map.ebcone.net', main:'https://main-prd-agent.miduo.org', preview:'https://map-shanye-home-hidpi-codex-prd-agent.miduo.org' }[target];
 const prod = target === 'production';
@@ -58,7 +58,7 @@ async function ready(page,section) {
 async function photo(page,section,name,theme,stage='result') {
   await ready(page,section);
   await section.screenshot({path:join(out,name+'.png'),scale:'device'});
-  if (target==='preview' && name.startsWith('webkit-390')) {
+  if (target==='preview' && name.startsWith('chromium-390')) {
     const title = stage==='entry'?'手机首页常用应用':stage==='operation'?'编辑常用应用':'常用应用保存后重新进入';
     await box(page,section.locator('.mh-grid'),'四列应用图标');
     await shot(page,out,'mobile-'+name,title+'，'+(theme==='light'?'浅色':'深色')+'模式。核对四列图标、标题与触控范围。',{expectText:'常用应用',theme, environment:target,commit,mobilePathId:'home',mobileStage:stage,breadcrumb:'MAP / 手机首页 / 常用应用',module:'手机首页',allowBlockingOverlay:stage==='operation'});
@@ -81,6 +81,10 @@ async function measure(page,section,id) {
   });
   results.measurements.push({id,...report});
   const {icons, ...screen}=report;
+  assert.equal(report.dpr,3);
+  if(commit!=='77c93043082b37beecd5d04bf8ccd8ce9ea8ae0e'&&commit!=='d0718ca8b90af4667eaf41bbf31e005660075135') {
+    assert.ok(icons.every(i=>i.width===i.container+4&&i.viewBox==='0 0 96 96'), 'vector size mismatch');
+  }
   console.log(id,screen,icons[0]);
   assert.ok(icons.length>=4 && icons.length<=8);
   assert.equal(report.scale,1); assert.ok(report.overflow<=1);
@@ -92,7 +96,7 @@ async function measure(page,section,id) {
 async function check(page,engine) {
   const section=page.locator('.mobile-home .mh-section').filter({hasText:'常用应用'}).first();
   const themeSwitch=page.getByRole('switch',{name:'夜间模式'}).first();
-  for(const [width,height] of [[390,844],[360,740],[375,667]]) {
+  for(const [width,height] of [[360,740],[375,667],[390,844]]) {
     await page.setViewportSize({width,height});
     for(const theme of ['light','dark']){
       if(await page.evaluate(()=>document.documentElement.dataset.theme||'dark')!==theme) {
@@ -104,31 +108,6 @@ async function check(page,engine) {
       const id=engine+'-'+width+'-'+theme;
       await photo(page,section,id,theme,'entry');
       const keys=await measure(page,section,id);
-      if(target==='preview' && commit==='77c93043082b37beecd5d04bf8ccd8ce9ea8ae0e' && width===390 && engine==='webkit' && theme==='light') {
-        // 单独标记的诊断对照，只改变这个测试浏览器内的拷贝，刷新后再走真实验收。
-        for(const mode of ['integer','intrinsic','vector','shadow','shadow-only']) {
-          await section.locator('.mh-icon img').evaluateAll((nodes,mode)=>{
-            for(const img of nodes) {
-              img.dataset.original ||= img.src;
-              const raw=img.dataset.original;
-              let svg=raw.startsWith('data:image/svg+xml,')?decodeURIComponent(raw.slice(raw.indexOf(',')+1)):atob(raw.split(',')[1]);
-              img.style.cssText='inset:-2px;width:calc(100% + 4px);height:calc(100% + 4px)';
-              if(mode==='intrinsic') svg=svg.replace('<svg ','<svg width="288" height="288" ');
-              if(mode==='vector'||mode==='shadow') svg=svg.replace(/ filter=["']url\(#(sh|soft)\)["']/g,'');
-              if(mode==='shadow') img.style.filter='drop-shadow(0 1.45px 1.28px rgba(64,38,17,.25))';
-              if(mode==='shadow-only') {
-                svg=svg.replace(/<filter[\s\S]*?<\/filter>/g,'').replace(/ filter=["']url\(#(sh|soft)\)["']/g,'');
-                svg=svg.replace('</defs>', '<filter id="under" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur in="SourceAlpha" stdDeviation="2.2"/><feOffset dy="2.5" result="s"/><feFlood flood-color="#402611" flood-opacity=".25"/><feComposite in2="s" operator="in"/></filter></defs><use href="#illustration" filter="url(#under)"/><g id="illustration">').replace('</svg>','</g></svg>');
-              }
-              img.src='data:image/svg+xml,'+encodeURIComponent(svg);
-            }
-          },mode);
-          await ready(page,section);
-          await section.screenshot({path:join(out,'diagnostic-'+mode+'.png'),scale:'device'});
-        }
-        await page.reload({waitUntil:'domcontentloaded'});
-        await section.waitFor();
-      }
       if(prod||width!==390||theme!=='dark') continue;
       const edit=section.getByRole('button',{name:/编辑/});
       const sheet=page.getByRole('dialog',{name:'编辑常用应用'});
@@ -152,15 +131,37 @@ async function check(page,engine) {
       const docs=section.locator('[data-mobile-entry="document-store"]');
       await docs.tap();
       await page.waitForURL(url=>url.pathname==='/document-store');
+      await page.locator('[data-tour-id="library-tabs"]').waitFor();
+      await page.locator('[data-tour-id="library-search"]:visible').first().waitFor();
+      await page.waitForTimeout(500);
       await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:/首页/}).first().tap();
-      await section.waitFor(); mark(engine+' knowledge and back');
+      await page.waitForURL(url=>url.pathname==='/');
+      await ready(page,section);
+      await page.setViewportSize({width:360,height:740});
+      await page.waitForTimeout(1200);
+      assert.equal(new URL(page.url()).pathname,'/');
+      assert.deepEqual(await measure(page,section,engine+'-360-returned'),keys);
+      mark(engine+' knowledge list, back and resize');
+      await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'新建'}).tap();
+      const quick=page.getByRole('dialog',{name:'快速创建'});
+      await ready(page,quick);
+      await quick.screenshot({path:join(out,engine+'-quick.png'),scale:'device'});
+      await quick.getByRole('button',{name:'关闭'}).tap();
+      await quick.waitFor({state:'hidden'});
+      await section.waitFor(); mark(engine+' quick sheet and dismiss');
     }
   }
 }
 for(const [engine,client,device] of [['webkit',webkit,'iPhone 13'],['chromium',chromium,'Pixel 5']]){
   const browser=await client.launch();
-  const ctx=await browser.newContext({...devices[device],viewport:{width:390,height:844},deviceScaleFactor:3,isMobile:true,hasTouch:true});
-  const page=await ctx.newPage();
+  let page;
+  if (engine==='chromium' && target==='preview') {
+    ({page}=await createMobileContext(browser,{}, {deviceName:'iPhone 13',environment:target,mobilePathId:'home'}));
+  } else {
+    const ctx=await browser.newContext({...devices[device],viewport:{width:390,height:844},deviceScaleFactor:3,isMobile:true,hasTouch:true});
+    page=await ctx.newPage();
+  }
+  page.on('framenavigated', f=>{ if(f===page.mainFrame() && !prod) console.log('route',new URL(page.url()).pathname.split('/').slice(0,2).join('/')); });
   try { await login(page,engine); await check(page,engine); }
   catch(e){
     const info=String(e.message).split('\n')[0].replace(/https?:\/\/[^ ]+/g,'[origin]').slice(0,160);

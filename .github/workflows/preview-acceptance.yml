@@ -372,3 +372,45 @@ jobs:
           name: mobile-icons
           path: ${{ runner.temp }}/icons/
           retention-days: 7
+
+  home-icon-check:
+    if: github.event_name == 'workflow_dispatch' && inputs.icons_target == 'preview' && inputs.icons_commit != '' && github.ref == 'refs/heads/codex/map-shanye-home-hidpi-evidence'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.icons_commit }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare all SVG artwork with the previous revision
+        run: |
+          python3 - <<'PY'
+          import subprocess, xml.etree.ElementTree as ET
+          from pathlib import Path
+          def art(xml):
+              return [(el.tag, el.attrib) for el in xml.iter() if el.tag.split('}')[-1] in ('path','rect','ellipse','circle','polygon','linearGradient','radialGradient','stop','pattern')]
+          paths = sorted(Path('prd-admin/src/assets/shanye').glob('*.svg'))
+          assert len(paths)==12
+          for path in paths:
+              new = ET.parse(path).getroot()
+              before = ET.fromstring(subprocess.check_output(['git','show','HEAD^:'+str(path)]))
+              assert art(new)==art(before)
+              ids = [node.get('id') for node in new.iter() if node.get('id')]
+              assert len(set(ids))==len(ids)
+              for node in new.iter('{http://www.w3.org/2000/svg}use'):
+                  assert node.attrib['href'][1:] in ids
+              print(path, len(art(new)))
+          PY
+      - name: Lint changed web test
+        run: |
+          pnpm -C prd-admin install --frozen-lockfile
+          pnpm -C prd-admin exec eslint src/lib/mobileEntries.test.ts
