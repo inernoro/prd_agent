@@ -154,6 +154,7 @@ import { CLUSTER_MAP_SCOPES, clusterMapOrigin, sha256Hex, type PairingMember } f
 import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
 import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
 import { readMemoryProgress } from './services/memory-progress.js';
+import { monitorMemoryReport } from './services/memory-report-probe.js';
 import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
 import { ReadinessMonitor, RouteProbeTiming, expectedSpaPaths, probeRouteHttp, type RouteCheck } from './services/readiness-monitor.js';
@@ -700,6 +701,7 @@ export interface ServerDeps {
   /** Resources must settle before the shared execution pools close. */
   registerResourceShutdown?: (close: () => Promise<void>) => void;
   registerOpsHistoryCheck?: (check: (since: number) => Promise<boolean>) => void;
+  registerMemoryReportCheck?: (check: () => Promise<boolean>) => void;
   /** 同一服务器的维护owner、执行能力与纯状态/健康投影。 */
   selfMaintenanceRuntime?: SelfMaintenanceRuntime;
   /** Optional per-request persistent HTTP logger. Writes one Mongo document per request. */
@@ -6579,10 +6581,14 @@ export function createServer(deps: ServerDeps): express.Express {
     if (!project || project.mirror || (authMode !== 'disabled' && !actor?.permissions.includes('read'))) return { read: null, write: false };
     return { read: { id: project.id, name: project.aliasName || project.name }, write: authMode === 'disabled' || actor?.kind === 'human' };
   };
+  const reports = monitorMemoryReport(
+    (projects, includeHost, global, period) => readMemoryProgress(projects,includeHost,global,
+      () => deps.stateService.getAllBranches(),period,operations),
+    () => deps.stateService.getProjects().filter(p => !p.mirror).map(p => p.id), !!operations, deps.serverEventLogStore);
+  deps.registerMemoryReportCheck?.(reports.healthy);
   app.use('/api', createSpeedRouter({
     service: speedService,
-    memory: (projects, includeHost, global, period) => readMemoryProgress(projects,includeHost,global,
-      () => deps.stateService.getAllBranches(),period,operations),
+    memory: reports.memory,
     projects: req => deps.stateService.getProjects().flatMap(p => speedAccess(req, p.id).read ?? []),
     access: speedAccess,
     canEditStandards: req => authMode === 'disabled' || isHumanSystemOwner(req),
