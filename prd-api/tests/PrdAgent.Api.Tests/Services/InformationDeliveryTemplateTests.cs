@@ -1006,6 +1006,46 @@ public sealed class InformationDeliveryTemplateTests
     }
 
     [Fact]
+    public void SubmissionCannotPrecedePreparationInTheSameOrderedSteps()
+    {
+        const string submit = "作者裁定：每包必须少于 200 条。执行人逐包提交归档包。";
+        const string prepare = "执行人准备归档包。";
+        var run = CutoffRun("少于 200 条可单包提交。超过 200 条需分包。");
+        run.DeliveryCorrectionRevision = run.DeliveryTurnRevision = 1;
+        run.DeliveryCorrections = [new("first", 1, "恰好 200 条必须分包。每包必须少于 200 条。", DateTime.UtcNow)];
+        string? Check(params string[] steps) => InformationDeliveryTemplates.EditorialProblem(Course($$"""
+            {"chapters":[{"title":"执行人操作","narration":"先看总数。","steps":{{JsonSerializer.Serialize(steps)}},"basis":["操作说明"]}],
+            "openQuestions":[],"appliedCorrections":["first"]}
+            """), run);
+        var issue = Check("少于 200 条可单包提交。", "恰好 200 条必须分包。", "超过 200 条需分包。", submit, prepare);
+        Assert.Contains("第 1 章", issue);
+        Assert.Contains("第 4 步", issue);
+        Assert.Contains("第 5 步", issue);
+        Assert.Contains("提交", issue);
+        Assert.Contains("准备", issue);
+        Assert.Contains("第 3 步", Check("执行人逐包提交。", "查看审核要求。", "再准备归档包。"));
+        Assert.Contains("提交", Check("提交归档包", prepare));
+        Assert.Contains("第 1 步", Check("执行人逐包提交归档包。然后准备归档包。"));
+        Assert.Contains("提交", Check("提交归档包并记录结果。", prepare));
+        Assert.Null(Check("执行人准备归档包。然后逐包提交归档包。"));
+        Assert.Null(Check("不要逐包提交，提交前须核对。", prepare));
+        Assert.Null(Check("每包必须少于 200 条。", prepare, submit));
+        Assert.Null(Check("执行人准备并提交归档包。", "准备下一包。"));
+        foreach (var rule in new[] { "允许单包提交。", "提交前需核对总数。", "执行人负责逐包提交归档包。",
+                     "不要提交归档包。", "是否逐包提交归档包？", "审核人确认提交数量。", "提交第一包。", "提交数据包。" })
+            Assert.Null(Check(rule, prepare));
+        foreach (var other in new[] { "执行人已准备好归档包。", "只收集准备归档包的原料。", "准备下一包。",
+                     "准备归档包的原始资料。", "准备归档包？", "准备数据包。", "准备归档批。" })
+            Assert.Null(Check(submit, other));
+        Assert.Null(Check("执行人逐包提交归档包。", "不要准备归档包。"));
+        Assert.Null(Check("执行人准备归档包并逐包提交。", "准备下一包。"));
+        var page = "<ol><li>" + submit + "</li><li>" + prepare + "</li></ol>";
+        Assert.Contains("网页", InformationDeliveryTemplates.EditorialProblem(ActionCourse("核对总数") with { IndexHtml = page }, run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse("核对总数") with
+            { IndexHtml = page.Replace("</li><li>", "</li></ol><ol><li>") }, run));
+    }
+
+    [Fact]
     public void GroupDecisionUsesTheReplyAndCarriesTheSameUnitToPreflight()
     {
         var run = CutoffRun("少于 80 件可以单批，超过 80 件需要分批。");

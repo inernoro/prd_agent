@@ -337,16 +337,54 @@ internal static partial class InformationDeliverySources
     [GeneratedRegex(PrepareGroup, RegexOptions.CultureInvariant, 500)]
     private static partial Regex GroupPreparation();
 
+    // 每步可以先引用规则再写操作。只匹配明确的命令，不把“可单包提交”、岗位职责、
+    // 提交前的检查、已完成的动作或下一批材料当成这次提交或准备。
+    [GeneratedRegex(@"^(?:先|再|然后|接着|随后)?(?:由)?(?:执行人|提交人|经办人|操作人)?(?:先|再|须|应|必须|需要|请|按顺序){0,3}"
+        + @"(?:(?<prepare>准备好?)|(?:逐(?<each>包|批|组))?提交)(?<object>归档|数据|材料|文件)?(?<unit>包|批|组)?(?=并(?:记录|登记|保存)|$)",
+        RegexOptions.CultureInvariant, 500)]
+    private static partial Regex GroupCommand();
+
+    private static IEnumerable<(bool Preparation, string Name)> GroupCommands(string text, string unit)
+    {
+        foreach (Match sentence in Regex.Matches(text, @"[^。;!?]+[。;!?]?"))
+        {
+            if (sentence.Value.EndsWith('?')) continue;
+            foreach (var part in Regex.Split(sentence.Value.TrimEnd('。', ';', '!'), @"[,:]"))
+            {
+                var command = GroupCommand().Match(part);
+                if (!command.Success) continue;
+                var each = command.Groups["each"].Value;
+                var target = command.Groups["unit"].Value;
+                var name = command.Groups["object"].Value;
+                if ((each.Length > 0 && each != unit) || (target.Length > 0 && target != unit)) continue;
+                // 允许“逐包提交”省略宾语，但不推断“提交材料”或“准备”的对象。
+                if (target.Length == 0 && (each.Length == 0 || name.Length > 0)) continue;
+                yield return (command.Groups["prepare"].Success, name);
+            }
+        }
+    }
+
     // 有序项的动作在标题，正文往往只是解释。按可见项逐对读，不把序号和说明串去下一步。
     private static string? OrderedGroupProblem(IEnumerable<string> steps, string unit)
     {
         var prepare = false;
+        var submitted = new Dictionary<string, int>();
         var index = 0;
         foreach (var item in steps)
         {
             var text = Regex.Replace(Compact(item), @"^。*(?:(?:步骤|第)?[一二三四五六七八九十\d]{1,3}(?:步)?[。.:、)-]*)?", "");
             if (text.Length == 0) continue;
             index++;
+            foreach (var (preparation, name) in GroupCommands(text, unit))
+            {
+                if (!preparation)
+                    submitted.TryAdd(name, index);
+                else if (submitted.TryGetValue(name, out var step) || submitted.TryGetValue("", out step))
+                {
+                    var position = step == index ? $"第 {step} 步中先提交才准备" : $"第 {step} 步先提交，第 {index} 步才准备";
+                    return $"分组步骤倒置。{position}。请把准备放在提交前，同步调整网页、教程与讲稿，保留条件和出处。";
+                }
+            }
             var lead = Regex.Split(text, @"[。;!?:]")[0];
             var affirmative = !text.StartsWith(lead + "?", StringComparison.Ordinal)
                 && !Regex.IsMatch(lead, @"无需|不必|是否先|勿|不能|不应|不要|不得|禁止|不可|不再|重新分|已分|已选|已确定|已决定|分好|负责|职责");

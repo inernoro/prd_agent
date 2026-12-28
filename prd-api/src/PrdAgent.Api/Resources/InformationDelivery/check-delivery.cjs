@@ -484,18 +484,45 @@ function delaysException(line, { clock, action }, next, last) {
 // 与收稿核对同一分组单位。先讲上限不等于要求核验尚未形成的各份。
 const prepareGroup = /(?:准备好?|组好|建好|生成|组装|制作|划好|整理好)(?:每一?个?|各个?|所有|全部)?(?:归档|提交|数据|材料|文件)?(包|批|组)(?:之?后)?(?=[,。;!?]|$)/g;
 
+// 与收稿端 GroupCommand 同步。上限说明和执行动作可能写在同一步的不同句子里。
+function* groupCommands(text, unit) {
+  const command = /^(?:先|再|然后|接着|随后)?(?:由)?(?:执行人|提交人|经办人|操作人)?(?:先|再|须|应|必须|需要|请|按顺序){0,3}(?:(准备好?)|(?:逐(包|批|组))?提交)(归档|数据|材料|文件)?(包|批|组)?(?=并(?:记录|登记|保存)|$)/;
+  for (const sentence of text.match(/[^。;!?]+[。;!?]?/g) ?? []) {
+    if (sentence.endsWith('?')) continue;
+    for (const part of sentence.replace(/[。;!]$/, '').split(/[,:]/)) {
+      const match = command.exec(part);
+      if (!match) continue;
+      const [, prep, each, name = '', target] = match;
+      if ((each && each !== unit) || (target && target !== unit)) continue;
+      if (!target && (!each || name)) continue;
+      yield { preparation: !!prep, name };
+    }
+  }
+}
+
 // 同一章或同一列表内，编号项的标题和说明只算一步。不要跨子列表拼接动作。
 function checkOrderedSteps(where, steps, unit) {
   if (!['包', '批', '组'].includes(unit)) return;
   const decision = new RegExp('(?:选择|决定|判断|确定)(?:并|是否|如何|采用|允许的|单' + unit + '(?:或是|或者|或|还是|与|和|、)){0,3}分' + unit + '(?=方式|方案|提交|处理|,|$)'
     + '|(?:按|根据|依据)(?:提交|本次|归档|条目|记录|的){0,3}(?:数量|总量|总数|总条数)(?:条件|规则|要求|范围|来|进行|决定|确定|执行){0,3}分' + unit + '(?=,|$|并|再|提交)');
   const materials = new RegExp('只(?:需|是|要)?(?:收集|整理|准备)(?:原始|待)|(?:不|未|无需)(?:组|分)' + unit);
+  const submitted = new Map();
   let prepare = false, index = 0;
   for (const item of steps) {
     if (typeof item !== 'string') continue;
     const text = item.normalize('NFKC').replace(/[\s*_]/g, '').replace(/^。*(?:(?:步骤|第)?[一二三四五六七八九十\d]{1,3}(?:步)?[。.:、)-]*)?/, '');
     if (!text) continue;
     index++;
+    for (const { preparation, name } of groupCommands(text, unit)) {
+      if (!preparation) {
+        if (!submitted.has(name)) submitted.set(name, index);
+      } else {
+        const step = submitted.get(name) ?? submitted.get('');
+        if (step == null) continue;
+        const position = step === index ? '第 ' + step + ' 步中先提交才准备' : '第 ' + step + ' 步先提交，第 ' + index + ' 步才准备';
+        assert.fail(where + '分组步骤倒置。' + position + '。请把准备放在提交前，同步调整网页、教程与讲稿，保留条件和出处。');
+      }
+    }
     const lead = text.split(/[。;!?:]/, 1)[0];
     const affirmative = !text.startsWith(lead + '?') && !/无需|不必|是否先|勿|不能|不应|不要|不得|禁止|不可|不再|重新分|已分|已选|已确定|已决定|分好|负责|职责/.test(lead);
     if (prepare && affirmative && decision.test(lead))

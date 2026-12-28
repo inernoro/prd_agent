@@ -541,6 +541,33 @@ test('数量上限可以先看，拆成相邻步骤的验数仍须核对', t => 
   assert.deepEqual(values.map(r => r.status), [0, 1, 1]);
 });
 
+test('分组操作先准备再提交，检查第二句，保留上限、职责、否定句和下一批', t => {
+  const actionChecks = { groupUnit: '包' };
+  const submit = '作者裁定：每包必须少于 200 条。执行人逐包提交归档包。';
+  const prepare = '执行人准备归档包。';
+  const ordered = (...steps) => check(t, '<p>核对规则</p>', { actionChecks, lesson: { steps } });
+  const actual = ordered('少于 200 条可单包提交。', '恰好 200 条必须分包。', '超过 200 条需分包。', submit, prepare);
+  assert.match(actual.stderr, /第 1 章.*第 4 步.*提交.*第 5 步.*准备/);
+  assert.match(ordered('逐包提交。', '查看审核要求。', '再准备归档包。').stderr, /第 3 步/);
+  assert.match(ordered('提交归档包', prepare).stderr, /提交/);
+  assert.match(ordered('执行人逐包提交归档包。然后准备归档包。').stderr, /第 1 步.*提交.*准备/);
+  assert.match(ordered('提交归档包并记录结果。', prepare).stderr, /提交/);
+  assert.equal(ordered('执行人准备归档包。然后逐包提交归档包。').status, 0);
+  assert.equal(ordered('不要逐包提交，提交前须核对。', prepare).status, 0);
+  assert.equal(ordered('执行人准备归档包。', '执行人逐包提交归档包。', '继续准备下一包。').status, 0);
+  const html = '<ol><li>' + submit + '</li><li>' + prepare + '</li></ol>';
+  assert.match(check(t, html, { actionChecks }).stderr, /网页.*提交.*准备/);
+  assert.equal(check(t, html.replace('</li><li>', '</li></ol><ol><li>'), { actionChecks }).status, 0);
+  assert.equal(check(t, html).status, 0);
+  assert.equal(ordered('每包必须少于 200 条。', prepare, submit).status, 0);
+  for (const first of ['可以单包提交。', '提交前核对总数。', '执行人负责逐包提交归档包。', '不要提交归档包。',
+    '是否逐包提交归档包？', '提交第一包。', '提交数据包。'])
+    assert.equal(ordered(first, prepare).status, 0, first);
+  for (const second of ['已准备好归档包。', '只收集准备归档包的原料。', '准备下一包。', '准备归档包的原始资料。',
+    '准备归档包？', '准备数据包。', '准备归档批。', '不要准备归档包。'])
+    assert.equal(ordered(submit, second).status, 0, second);
+});
+
 test('职责说明和核验已分包的数量，不是重新选择如何分组', t => {
   const actionChecks = { groupUnit: '包' };
   const status = narration => check(t, '<p>看总量</p>', { actionChecks, lesson: { narration } }).status;
