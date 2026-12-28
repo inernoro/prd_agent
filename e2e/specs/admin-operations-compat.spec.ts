@@ -1007,18 +1007,23 @@ for (const width of [390, 1440])
       const originalInk = await page.locator(".gateway-intent-heading").evaluate(el => getComputedStyle(el).color);
       await setTheme(otherTheme);
       expect(await page.locator(".gateway-intent-heading").evaluate(el => getComputedStyle(el).color)).not.toBe(originalInk);
-      await navigateTo("概览");
+      // 概览和对话都会读取这两个接口。逐页等到正文收完，避免把上页迟到的响应当成下页已就绪。
+      const readAfterNavigation = async (navigate: () => Promise<unknown>) => {
+        const read = (path: string) => page.waitForResponse(response =>
+          response.request().method() === "GET" && new URL(response.url()).pathname === path,
+        );
+        const [organization, spend] = await Promise.all([
+          read("/llmgw/gw/organization"), read("/llmgw/gw/spend"), navigate(),
+        ]);
+        expect(organization.status()).toBe(200);
+        expect(await organization.json()).toMatchObject({ success: true, data: { tenant: { id: "t1" } } });
+        expect(spend.status()).toBe(200);
+        expect(await spend.json()).toMatchObject({ success: true });
+      };
+      await readAfterNavigation(() => navigateTo("概览"));
       await expect(page.locator("html")).toHaveAttribute("data-theme", otherTheme);
-      const readOrganization = () => page.waitForResponse(response =>
-        response.request().method() === "GET" && new URL(response.url()).pathname === "/llmgw/gw/organization",
-      );
-      // SPA navigation can retain an earlier network-idle state. Wait for the new organization read before reloading.
-      const [openedOrganization] = await Promise.all([readOrganization(), navigateTo("对话")]);
-      expect(openedOrganization.status()).toBe(200);
-      expect(await openedOrganization.json()).toMatchObject({ success: true, data: { tenant: { id: "t1" } } });
-      const [reloadedOrganization] = await Promise.all([readOrganization(), page.reload()]);
-      expect(reloadedOrganization.status()).toBe(200);
-      expect(await reloadedOrganization.json()).toMatchObject({ success: true, data: { tenant: { id: "t1" } } });
+      await readAfterNavigation(() => navigateTo("对话"));
+      await readAfterNavigation(() => page.reload());
       await expect(page.locator("html")).toHaveAttribute("data-theme", otherTheme);
       await expect(page.locator(".gateway-quickstart-stage")).toHaveCSS("color-scheme", otherTheme);
       await setTheme(theme);

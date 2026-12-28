@@ -133,3 +133,41 @@ it('日志和活动存储并行启动，各自失败不覆盖其他存储的就�
   const result = await doc(await pending);
   expect(result.checks['api.widget-stream-failures-6h']).toMatchObject({ status: 'pass', observedValue: 0 });
 });
+
+it('常设巡检只读四个统计字段，两类时间窗、样本上限与原诊断一致，详情仍可读正文', async () => {
+  const store = new HttpLogStore({ uri: 'mongodb://unused' });
+  const primary = [
+    { method: 'GET', path: '/api/branches?q=a', status: 200, durationMs: 45 },
+    { method: 'POST', path: '/api/branches', status: 503, durationMs: 650 },
+    { method: 'GET', path: '/api/branches', status: 200, durationMs: 110 },
+  ];
+  const streams = ['/_cds/api/branches/stream?id=1', '/_cds/api/activity-stream', '/_cds/api/activity-stream-extra'];
+  const cursor = {
+    limit: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), project: vi.fn().mockReturnThis(),
+    toArray: vi.fn().mockResolvedValueOnce(primary).mockResolvedValueOnce(streams.map(path => ({ path })))
+      .mockResolvedValueOnce([{ response: { bodyPreview: 'fixture' } }]),
+  };
+  const find = vi.fn().mockReturnValue(cursor);
+  Object.assign(store, { collection: { find } });
+  const since = now - 30 * 60_000;
+  expect(await readHttpSelfCheckStats(store, true, since, now)).toEqual({
+    requests: 3, serverErrors: 1, branchesP95Ms: 110, branchesRequests: 2, widgetStreamFailures: 2,
+  });
+  expect(find.mock.calls[0][0]).toMatchObject({ layer: 'master', ts: { $gte: new Date(since) } });
+  expect(find.mock.calls[1][0]).toMatchObject({
+    layer: 'forwarder', status: { $gte: 500 }, ts: { $gte: new Date(now - 6 * 60 * 60_000) },
+  });
+  expect(cursor.limit.mock.calls).toEqual([[5000], [5000]]);
+  expect(cursor.sort.mock.calls).toEqual([[{ ts: -1 }], [{ ts: -1 }]]);
+  const fields = { _id: 0, method: 1, path: 1, status: 1, durationMs: 1 };
+  expect(cursor.project.mock.calls).toEqual([[fields], [fields]]);
+  expect(await store.findRecent()).toEqual([{ response: { bodyPreview: 'fixture' } }]);
+  expect(cursor.project).toHaveBeenCalledTimes(2);
+});
+
+it('巡检读取失败时保留未知，不退回全文读取，也不把断开的库当成空集', async () => {
+  const store = new HttpLogStore({ uri: 'mongodb://unused' });
+  const full = vi.spyOn(store, 'findRecent');
+  expect((await directHelperDoc(store, true)).checks['api.requests-30m']).toMatchObject({ status: 'warn', observedValue: null });
+  expect(full).not.toHaveBeenCalled();
+});
