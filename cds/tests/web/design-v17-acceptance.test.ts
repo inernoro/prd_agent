@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { createElement, type ComponentType } from 'react';
@@ -217,5 +218,15 @@ describe('V23 A-64 目标达成', () => {
     expect(page('', { ...currentEntry, versions: [withoutMethodPlan] }, withoutMethodPlan).replace(/<[^>]*>/g, ''))
       .toMatch(/目标达成\s*1\s*\/\s*5/);
     expect(page()).not.toContain('目标达成');
+  });
+
+  it('卷帘对照舞台在带 overflow:hidden 的网格/弹性弹窗中锁定 min-height:max-content，防止高度塌陷为 0', () => {
+    const css = readFileSync(path.resolve('web/src/pages/design-workspace/design-v17-acceptance.css'), 'utf8');
+    for (const selector of ['.dw-vc-swipe', '.dw-fid-stage']) {
+      const escaped = selector.replace('.', '\\.');
+      const block = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+      expect(block, `${selector} 须声明 min-height: max-content 防止被 grid/flex 压缩为 0px`).toMatch(/min-height:\s*max-content/);
+      expect(block, `${selector} 须声明 flex-shrink: 0`).toMatch(/flex-shrink:\s*0/);
+    }
   });
 });

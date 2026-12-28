@@ -362,6 +362,8 @@
   position: relative;
   width: 100%;
   max-width: 58rem;
+  min-height: max-content;
+  flex-shrink: 0;
   margin-inline: auto;
   border-radius: .625rem;
   overflow: hidden;
@@ -470,6 +472,8 @@
   position: relative;
   width: 100%;
   max-width: 54rem;
+  min-height: max-content;
+  flex-shrink: 0;
   margin-inline: auto;
   border-radius: .375rem;
   overflow: hidden;
