@@ -171,15 +171,17 @@ public class AuthController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, errorMessage!));
         }
 
-        // 检查是否被锁定
-        if (await _loginAttemptService.IsLockedAsync(request.Username))
+        async Task<IActionResult?> CheckLockoutAsync()
         {
+            if (!await _loginAttemptService.IsLockedAsync(request.Username)) return null;
             var remainingSeconds = await _loginAttemptService.GetLockoutRemainingSecondsAsync(request.Username);
             return StatusCode(StatusCodes.Status429TooManyRequests,
                 ApiResponse<object>.Fail(
                     ErrorCodes.ACCOUNT_LOCKED,
                     $"账号已被锁定，请在 {remainingSeconds} 秒后重试"));
         }
+
+        if (!request.EmergencyPassword && await CheckLockoutAsync() is { } locked) return locked;
 
         var ct = (request.ClientType ?? string.Empty).Trim().ToLowerInvariant();
 
@@ -228,7 +230,7 @@ public class AuthController : ControllerBase
             : await _db.AppSettings.Find(x => x.Id == "global").FirstOrDefaultAsync(cancellation);
         var restricted = settings?.PasswordLoginDisabled == true;
         var emergency = request.EmergencyPassword && ct == "admin" && restricted
-            ? EmergencyPasswordLogin.Read(HttpContext, settings?.UpdatedAt, request.Username) : null;
+            ? EmergencyPasswordLogin.Read(HttpContext, settings?.UpdatedAt) : null;
         if (request.EmergencyPassword && emergency == null)
             return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Expired, "应急入口已失效，请重新使用米多星球登录。"));
         if (restricted && emergency == null)
@@ -236,6 +238,11 @@ public class AuthController : ControllerBase
             return StatusCode(StatusCodes.Status403Forbidden,
                 ApiResponse<object>.Fail("PASSWORD_LOGIN_DISABLED", "当前环境已禁用密码登录，请使用 SSO 登录"));
         }
+
+        // 输错用户名允许在有效期内更正，不能查询其他账号的锁定状态或累计其失败次数。
+        if (emergency != null && !emergency.MatchesUsername(request.Username))
+            return Unauthorized(ApiResponse<object>.Fail(ErrorCodes.INVALID_CREDENTIALS, "用户名或密码错误"));
+        if (emergency != null && await CheckLockoutAsync() is { } emergencyLocked) return emergencyLocked;
 
         // 回执签发后账号可能改名，校验密码及累计失败次数前再次确认归属。
         if (emergency != null && (await _userService.GetByUsernameAsync(request.Username))?.UserId != emergency.UserId)
