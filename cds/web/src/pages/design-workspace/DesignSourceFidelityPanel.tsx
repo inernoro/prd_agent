@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, ExternalLink, Columns2, Layers, SlidersHorizontal, ShieldCheck } from 'lucide-react';
+import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { apiRequest } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
 import type { DesignEntry, DesignRequirement, DesignVersion } from '../../../../src/shared/design-workspace';
@@ -573,7 +574,7 @@ export function DesignSourceFidelityPanel({
       </div>
 
       {sourceState === 'loading' ? (
-        <div className="dw-fid-loading" role="status">正在加载源草稿 {boardId} 冻结画面…</div>
+        <ContentLoading className="dw-fid-loading" variant="panel" label={`正在读取源草稿 ${boardId} 的冻结画面`} />
       ) : sourceState === 'error' ? (
         <p className="dw-fid-error" role="status">{sourceError}</p>
       ) : compareMode === 'pair' ? (

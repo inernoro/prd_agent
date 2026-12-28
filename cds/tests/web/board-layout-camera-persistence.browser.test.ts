@@ -493,14 +493,23 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
       expect(putPayloadSizes[putPayloadSizes.length - 1]!).toBeLessThan(15_000);
 
       // Double-click 5a's header to focus camera directly onto 5a's new out-of-grid position
+      const overviewZoom = await page.locator('.db-canvas-world').evaluate(el => new DOMMatrix(getComputedStyle(el).transform).a);
       await handle5a.dblclick();
-      await page.waitForTimeout(280);
+      // 等聚焦实际完成，立即核对同一帧的恢复点，不给保存额外的等待时间。
+      await page.waitForFunction(previous => {
+        const stage = document.querySelector('.db-canvas-stage');
+        const world = stage?.querySelector('.db-canvas-world');
+        return world && !stage?.hasAttribute('data-moving') && new DOMMatrix(getComputedStyle(world).transform).a > previous;
+      }, overviewZoom);
 
       const beforeReloadState = await page.evaluate(() => {
         const node = document.querySelector<HTMLElement>('[data-testid="board-frame-5a"]')!;
         const world = document.querySelector<HTMLElement>('.db-canvas-world')!;
         const rect = node.getBoundingClientRect();
+        const matrix = new DOMMatrix(world.style.transform);
         return {
+          saved: JSON.parse(localStorage.getItem('cds-board-camera:prd-agent:BRD-1EAC59:sheet-1') ?? 'null'),
+          shown: { x: Math.round(matrix.e), y: Math.round(matrix.f), zoom: Number(matrix.a.toFixed(4)) },
           left: node.style.left,
           top: node.style.top,
           worldTransform: world.style.transform,
@@ -509,6 +518,7 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
         };
       });
 
+      expect(beforeReloadState.saved).toEqual(beforeReloadState.shown);
       // Reload browser!
       await page.reload();
       await page.getByTestId('board-frame-5a').waitFor();

@@ -933,7 +933,6 @@ export function DesignBoardCanvas({
   const cameraRef = useRef({ x: 48, y: 78, zoom: 0.86 });
   const camAnimRafRef = useRef<number | null>(null);
   const inertiaRafRef = useRef<number | null>(null);
-  const camStateRafRef = useRef<number | null>(null);
   const camSettleTimerRef = useRef<number | null>(null);
   const lastGridStepRef = useRef<number>(0);
   const lastGridOpRef = useRef<number>(-1);
@@ -1305,6 +1304,7 @@ export function DesignBoardCanvas({
       if (camAnimRafRef.current !== null) {
         window.cancelAnimationFrame(camAnimRafRef.current);
         camAnimRafRef.current = null;
+        stageRef.current?.removeAttribute('data-moving');
       }
       if (inertiaRafRef.current !== null) {
         window.cancelAnimationFrame(inertiaRafRef.current);
@@ -1411,19 +1411,16 @@ export function DesignBoardCanvas({
 
     if (typeof window !== 'undefined') {
       if (syncReact) {
-        if (camSettleTimerRef.current !== null) {
-          window.clearTimeout(camSettleTimerRef.current);
-          camSettleTimerRef.current = null;
-        }
-        if (camStateRafRef.current === null) {
-          camStateRafRef.current = window.requestAnimationFrame(() => {
-            camStateRafRef.current = null;
-            flushCameraReactState();
-          });
-        }
+        // 终帧的显示和持久化必须在同一帧完成，避免紧接着的刷新读到旧镜头。
+        flushCameraReactState();
       } else {
         if (camSettleTimerRef.current !== null) {
           window.clearTimeout(camSettleTimerRef.current);
+        }
+        // 慢帧下，动画帧间隔可能超过手势防抖时间。镜头动画由终帧提交，不能提前保存中间位置。
+        if (camAnimRafRef.current !== null) {
+          camSettleTimerRef.current = null;
+          return;
         }
         camSettleTimerRef.current = window.setTimeout(() => {
           camSettleTimerRef.current = null;
@@ -1463,11 +1460,12 @@ export function DesignBoardCanvas({
         const curX = startX + (targetX - startX) * ease;
         const curY = startY + (targetY - startY) * ease;
         const curZ = startZ + (clampedZ - startZ) * ease;
-        applyCameraDom(curX, curY, curZ, raw >= 1);
         if (raw < 1) {
+          applyCameraDom(curX, curY, curZ, false);
           camAnimRafRef.current = window.requestAnimationFrame(tick);
         } else {
           camAnimRafRef.current = null;
+          applyCameraDom(targetX, targetY, clampedZ, true);
         }
       };
       camAnimRafRef.current = window.requestAnimationFrame(tick);
@@ -1479,9 +1477,6 @@ export function DesignBoardCanvas({
     return () => {
       stopCameraAnim();
       if (typeof window !== 'undefined') {
-        if (camStateRafRef.current !== null) {
-          window.cancelAnimationFrame(camStateRafRef.current);
-        }
         if (camSettleTimerRef.current !== null) {
           window.clearTimeout(camSettleTimerRef.current);
         }
