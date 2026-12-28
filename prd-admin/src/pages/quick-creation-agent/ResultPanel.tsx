@@ -178,9 +178,12 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
             const on = s.index === focus?.index;
             return (
               <figure key={s.index} className="relative m-0" data-scene={s.index} data-scene-status={s.status}>
-                <div className={cn('overflow-hidden rounded-md border',
-                  s.status === 'failed' ? 'border-[color:var(--accent-fg-error)]' : on ? 'border-[color:var(--accent-primary)] shadow-[0_0_0_1px_var(--accent-primary)]' : 'border-token-subtle',
-                  s.status === 'drawing' && 'qc-shimmer')}>
+                <div
+                  data-selected={s.status !== 'failed' && on ? 'true' : undefined}
+                  className={cn('surface-selectable overflow-hidden rounded-md border',
+                    s.status === 'failed' ? 'border-[color:var(--accent-fg-error)]' : 'border-token-subtle',
+                    s.status === 'drawing' && 'qc-shimmer')}
+                >
                   {paused && s.status === 'waiting' ? <div aria-hidden className={cn('bg-token-nested', portrait ? 'aspect-[9/16]' : 'aspect-video')} />
                     : s.status === 'waiting' ? <FrameSkeleton portrait={portrait} /> : <div className={cn(s.status === 'drawn' && 'opacity-80')}><SceneFrame key={run.id} runId={run.id} scene={s} template={template} portrait={portrait} attempt={attempt} /></div>}
                 </div>
@@ -190,7 +193,7 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
                     {s.status === 'voicing' && <Wave />}{paused && s.status === 'waiting' ? '待制作' : SCENE_STATUS[s.status]}
                   </span>
                 </figcaption>
-              {paused && s.previewRevision && <button type="button" className="absolute inset-0 rounded-md focus-visible:outline-offset-2"
+              {paused && s.previewRevision && <button type="button" className="absolute inset-0 rounded-md"
                 aria-label={'查看' + s.title} aria-pressed={on} onClick={() => { setSelected({ runId: run.id, index: s.index }); retry(); }} />}
               </figure>
             );

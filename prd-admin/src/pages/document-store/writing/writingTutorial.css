@@ -9,7 +9,7 @@
 .writing-tutorial.writing-root .writing-player-controls>.writing-control-back,
 .writing-tutorial.writing-root .writing-player-controls>.writing-control-forward{width:34px;height:34px;min-height:34px;flex-shrink:0;padding:0;justify-content:center;border-radius:var(--radius-tag)}
 .writing-tutorial.writing-root .writing-player-progress{position:relative;flex:1;min-width:0;height:34px}
-.writing-tutorial.writing-root .writing-player-progress:focus-within{outline:2px solid var(--writing-ac);outline-offset:3px;border-radius:3px}
+.writing-tutorial.writing-root .writing-player-progress:focus-within{outline:2px solid var(--writing-ac);outline-offset: -2px;border-radius:3px}
 .writing-tutorial.writing-root .writing-timeline{width:100%;height:100%;display:flex;align-items:center;gap:3px;padding:0;margin:0;min-width:0}
 .writing-tutorial.writing-root .writing-timeline button{height:8px;min-width:0;padding:0;display:flex;align-items:center;border:0;border-radius:2px;background:var(--writing-ln);cursor:pointer;overflow:hidden}
 .writing-tutorial.writing-root .writing-timeline svg{display:block;flex-shrink:0}

@@ -780,7 +780,7 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
               {!item && reviewSourcesLoaded && !reviewSourcesError && sourceOptions.length === 0 && <Button size="sm" onClick={() => chooseSourceMode('upload')}>暂无已有方案，改为上传新方案</Button>}
               {reviewSourcesError && <div className="flex items-center gap-2 text-xs text-token-secondary"><span>{reviewSourcesError}</span><button type="button" onClick={() => setSourceAttempt((value) => value + 1)} className="underline">重试</button></div>}
             </div> : <div className="space-y-2">
-              <label className="flex cursor-pointer items-center gap-3 rounded-md border border-dashed border-token-subtle bg-token-nested p-4 focus-within:ring-1 focus-within:ring-[var(--border-focus)]" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (!busy) setFile(event.dataTransfer.files[0] ?? null); }}>
+              <label className="flex cursor-pointer items-center gap-3 rounded-md border border-dashed border-token-subtle bg-token-nested p-4 focus-within:ring-1 focus-within:ring-inset focus-within:ring-[var(--border-focus)]" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (!busy) setFile(event.dataTransfer.files[0] ?? null); }}>
                 {file ? <FileText size={24} className="shrink-0 text-token-secondary" /> : <Upload size={24} className="shrink-0 text-token-secondary" />}
                 <span className="min-w-0"><span className="block break-all text-sm font-medium text-token-primary">{file ? file.name : '方案文件 *：点击选择或拖放到这里'}</span><span className="mt-1 block text-xs text-token-secondary">{file ? '文件已选择；确认后上传并评审，点击可更换' : '支持 PDF、Word、Markdown、TXT、Excel、PPT，无需进入下一页'}</span></span>
                 <input type="file" aria-label="方案文件" className="sr-only" accept=".pdf,.doc,.docx,.md,.txt,.xls,.xlsx,.ppt,.pptx" onChange={(event) => { setFile(event.target.files?.[0] ?? null); event.target.value = ''; }} />
@@ -838,7 +838,7 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
   />;
 }
 
-const INITIATION_CONTROL_CLASS = 'w-full rounded-md border border-token-subtle bg-token-nested px-3 py-2 text-sm text-token-primary outline-none placeholder-token-muted focus-visible:ring-1 focus-visible:ring-[var(--border-focus)]';
+const INITIATION_CONTROL_CLASS = 'w-full rounded-md border border-token-subtle bg-token-nested px-3 py-2 text-sm text-token-primary outline-none placeholder-token-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)]';
 const INITIATION_SOURCE_REJECTION_TITLES: Record<string, string> = {
   REVIEW_ALREADY_REGISTERED: '该方案已有申领记录',
   REVIEW_NOT_PASSED: '该方案评审未通过',

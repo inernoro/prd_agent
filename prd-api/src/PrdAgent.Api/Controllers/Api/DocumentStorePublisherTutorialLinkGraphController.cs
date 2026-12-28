@@ -57,6 +57,8 @@ public sealed class DocumentStorePublisherTutorialLinkGraphController : Controll
         [FromBody] TutorialLinkGraphPublishRequest request,
         CancellationToken ct)
     {
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1"))
+            return DocumentStoreOpenApiController.BlockDestructiveKnowledgeBaseResponse();
         if (!DocumentStorePublisherPolicy.IsSafeToken(request.Publisher)) return Invalid("publisher 无效");
         if (await LoadOwnedGenericStoreAsync(storeId, ct) == null) return NotFoundResult();
         var result = await _graphs.PublishAsync(
@@ -75,6 +77,8 @@ public sealed class DocumentStorePublisherTutorialLinkGraphController : Controll
         [FromBody] TutorialLinkGraphRollbackRequest request,
         CancellationToken ct)
     {
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1"))
+            return DocumentStoreOpenApiController.BlockDestructiveKnowledgeBaseResponse();
         if (!DocumentStorePublisherPolicy.IsSafeToken(request.Publisher)) return Invalid("publisher 无效");
         if (await LoadOwnedGenericStoreAsync(storeId, ct) == null) return NotFoundResult();
         var result = await _graphs.RollbackAsync(

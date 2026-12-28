@@ -15,7 +15,7 @@ export function listSelectionRowClass(className = '') {
 }
 
 const CHECKBOX_BASE_CLS =
-  'shrink-0 cursor-pointer accent-cyan-500 transition-opacity duration-150 ease-out focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan-500/40';
+  'shrink-0 cursor-pointer accent-cyan-500 transition-opacity duration-150 ease-out focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-cyan-500/40';
 
 function listCheckboxOpacityClass(revealed: boolean) {
   if (revealed) return 'opacity-100';

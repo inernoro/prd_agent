@@ -64,7 +64,7 @@ const triggerTypeIcon: Record<string, React.ReactNode> = {
 };
 const inputCls =
   'w-full px-3 py-2 rounded-lg text-sm outline-none transition-colors'
-  + ' hover:border-token-subtle focus:ring-2 focus:ring-white/10';
+  + ' hover:border-token-subtle focus:ring-2 focus:ring-inset focus:ring-white/10';
 const inputStyle: React.CSSProperties = {
   background: 'var(--bg-secondary)',
   border: '1px solid transparent',

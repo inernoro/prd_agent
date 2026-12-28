@@ -63,7 +63,7 @@
 .site-list__title:focus-visible,
 .site-list__action:focus-visible {
   outline: 2px solid var(--border-focus);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 
 .site-list__group + .site-list__group {
@@ -142,7 +142,7 @@
   overflow: hidden;
   border-radius: var(--radius-tag);
   background: var(--bg-sunken);
-  box-shadow: 0 0 0 1px var(--border-subtle);
+  border: 1px solid var(--border-subtle);
 }
 
 .site-list__thumb > * {
@@ -185,7 +185,7 @@
   font-weight: 500;
 }
 
-.site-list__video-pin:hover { border-color: var(--accent-primary); color: var(--accent-primary); }
+.site-list__video-pin:hover { background: var(--bg-secondary); color: var(--text-primary); }
 
 .site-list__title {
   min-width: 0;

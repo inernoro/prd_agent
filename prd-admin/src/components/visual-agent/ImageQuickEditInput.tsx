@@ -53,7 +53,7 @@ export function ImageQuickEditInput({
           ? '1px solid rgba(99, 102, 241, 0.50)'
           : '1px solid var(--border-subtle)',
         boxShadow: focused
-          ? '0 8px 32px rgba(0,0,0,0.45), 0 0 0 2px rgba(99, 102, 241, 0.18)'
+          ? '0 8px 32px rgba(0,0,0,0.45), var(--edge-focus)'
           : '0 8px 32px rgba(0,0,0,0.45), 0 0 0 1px rgba(255,255,255,0.06) inset',
         pointerEvents: 'auto',
         transition: 'border-color 0.15s, box-shadow 0.15s',

@@ -213,8 +213,45 @@ public class DocumentStoreOpenApiController : ControllerBase
     // 写入：智能体把整理好的东西放回我的知识库
     // ======================================================================
 
+    /// <summary>
+    /// 检查知识库（或指定条目）是否已公开或存在有效对外分享链接。
+    /// 防破坏保护（BlockDestructive）开启时，禁止写入、覆写或为对外可访问知识库上传资源。
+    /// </summary>
+    internal static async Task<bool> IsExternallyAccessibleAsync(
+        MongoDbContext db,
+        DocumentStore store,
+        string? entryId,
+        bool matchAnyEntryShare,
+        CancellationToken ct)
+    {
+        if (store.IsPublic) return true;
+        var f = Builders<DocumentStoreShareLink>.Filter;
+        var active = f.Eq(l => l.StoreId, store.Id)
+            & f.Ne(l => l.IsRevoked, true)
+            & (f.Eq(l => l.ExpiresAt, null) | f.Gte(l => l.ExpiresAt, DateTime.UtcNow));
+        if (!matchAnyEntryShare)
+        {
+            var wholeStore = f.Eq(l => l.EntryId, null) | f.Eq(l => l.EntryId, "");
+            active &= string.IsNullOrWhiteSpace(entryId)
+                ? wholeStore
+                : (wholeStore | f.Eq(l => l.EntryId, entryId));
+        }
+        var count = await db.DocumentStoreShareLinks.CountDocumentsAsync(
+            active, new CountOptions { Limit = 1 }, ct);
+        return count > 0;
+    }
+
+    internal static IActionResult BlockDestructiveKnowledgeBaseResponse()
+        => new ObjectResult(ApiResponse<object>.Fail(
+            ErrorCodes.PERMISSION_DENIED,
+            "当前客户端已开启防破坏保护（禁删除），已拦截写入或覆盖公开/对外分享知识库的操作。如需放行，请在智能体接入台调整该客户端权限。"))
+        {
+            StatusCode = StatusCodes.Status403Forbidden,
+        };
+
     /// <summary>写入落点：必须是我自己的通用库。</summary>
-    private async Task<(DocumentStore? store, IActionResult? error)> LoadWritableStoreAsync(string storeId, string userId, CancellationToken ct)
+    private async Task<(DocumentStore? store, IActionResult? error)> LoadWritableStoreAsync(
+        string storeId, string userId, CancellationToken ct, string? targetEntryId = null)
     {
         var store = await _db.DocumentStores.Find(s => s.Id == storeId).FirstOrDefaultAsync(ct);
         if (store == null || !IsGenericStore(store))
@@ -230,6 +267,9 @@ public class DocumentStoreOpenApiController : ControllerBase
             return (null, StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
                 ErrorCodes.PERMISSION_DENIED,
                 $"这个知识库绑了结构模板（{store.TemplateKey}），第一期不开放给智能体写入 —— 模板的必填元数据与章节校验只在人工编辑那条路径上。请在界面里写，或换一个没有模板的库。")));
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+            && await IsExternallyAccessibleAsync(_db, store, targetEntryId, matchAnyEntryShare: false, ct))
+            return (null, BlockDestructiveKnowledgeBaseResponse());
         return (store, null);
     }
 
@@ -636,7 +676,7 @@ public class DocumentStoreOpenApiController : ControllerBase
         var entry = await _db.DocumentEntries.Find(e => e.Id == entryId).FirstOrDefaultAsync(ct);
         if (entry == null || entry.IsFolder)
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "文档条目不存在"));
-        var (store, error) = await LoadWritableStoreAsync(entry.StoreId, userId, ct);
+        var (store, error) = await LoadWritableStoreAsync(entry.StoreId, userId, ct, targetEntryId: entry.Id);
         if (error != null) return error;
 
         // 与文学写正文同一个判据：省略字段不等于清空。这条端点本身就是整篇覆盖，

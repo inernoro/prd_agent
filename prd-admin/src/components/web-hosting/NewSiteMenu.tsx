@@ -32,7 +32,7 @@ export default function NewSiteMenu({ onGenerate, onUpload, onNewDocument, onOpe
         const rect = event.currentTarget.getBoundingClientRect();
         setPoint(current => current ? null : { x: Math.max(8, rect.right - MENU_WIDTH), y: rect.bottom + 4 });
       }}
-      className="inline-flex h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md pl-3 pr-2.5 text-[13px] font-semibold transition-shadow focus-visible:outline-none focus-visible:ring-2"
+      className="inline-flex h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md pl-3 pr-2.5 text-[13px] font-semibold transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset"
       style={{ background: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }}>
       <Plus size={15} />新建<ChevronDown size={14} aria-hidden="true" />
     </button>

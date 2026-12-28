@@ -173,7 +173,7 @@
 .review-history-window-comment[aria-current='true'] {
   border-radius: var(--radius-item);
   outline: 1px solid var(--history-action);
-  outline-offset: 2px;
+  outline-offset: -1px;
 }
 .review-history-window-comment > div { min-width: 0; }
 .review-history-window-comment :where(div, li) > .review-talk-avatar + strong { margin-right: 4px; font-weight: 600; }
@@ -246,7 +246,7 @@
 }
 .review-history-window button:focus-visible {
   outline: 2px solid var(--history-action);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 .review-history-window-error {
   display: flex;

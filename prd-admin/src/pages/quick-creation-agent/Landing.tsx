@@ -74,7 +74,10 @@ export function StyleInspiration({ templates, selectedId, onSelect, onBrowseAll 
           return (
             <button key={t.id} type="button" role="radio" aria-checked={on} data-style={t.id} onClick={() => onSelect(t.id)}
               className="group w-[200px] shrink-0 snap-start text-left max-md:w-[160px]">
-              <span className={cn('block overflow-hidden rounded-xl transition-[box-shadow,transform] duration-200 group-hover:-translate-y-0.5', on ? 'shadow-[0_0_0_2px_var(--accent-primary)]' : 'shadow-[var(--shadow-card-sm)]')}>
+              <span
+                data-selected={on || undefined}
+                className="surface-selectable surface-thumb-hover block overflow-hidden rounded-xl shadow-[var(--shadow-card-sm)]"
+              >
                 <StyleFrame template={{ ...t, frame: undefined }} />
               </span>
               <span className={cn('mt-2.5 block truncate text-[13px] font-medium', on ? 'text-[color:var(--accent-primary)]' : 'text-token-primary')}>{t.name}</span>

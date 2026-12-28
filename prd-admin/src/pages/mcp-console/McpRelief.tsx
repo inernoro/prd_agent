@@ -94,10 +94,11 @@ function LimitRow({ client, state, onChanged }: Omit<LimitProps, 'onChanged'> & 
   </div>;
 }
 
-export function ClientRelief({ client, onChanged }: { client: McpClientDto; onChanged?: Refresh }) {
+export function ClientRelief({ client, onChanged, urgentOnly = false }: { client: McpClientDto; onChanged?: Refresh; urgentOnly?: boolean }) {
   if (!client.isActive || !client.limits?.length) return null;
   const urgent = client.limits.filter(s => full(client, s) || s.expiresAt);
-  const rest = client.limits.filter(s => !urgent.includes(s));
+  const rest = urgentOnly ? [] : client.limits.filter(s => !urgent.includes(s));
+  if (!urgent.length && (!onChanged || !rest.length)) return null;
   return <div className="mcp-relief">
     {urgent.map(s => <LimitRow key={s.kind} state={s} client={client} onChanged={onChanged} />)}
     {onChanged && !!rest.length && <details>
