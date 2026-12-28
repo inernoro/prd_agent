@@ -5,8 +5,10 @@ import { getThemeTransitionRadius } from '@/lib/themeTransition';
 import { contactMs, eclipseMs, nightSkyMs, starsFadeAt, starsSettleAt } from './motion';
 import { eclipseDepth } from './depth';
 
-// 黎明先让星空在原位显现，利用月面起步前的空档，不延后换色。
-const dawnGatherAt = 400;
+// 星点在原位闪烁，再逐渐汇成星轨。日月、换色和点击响应都沿用原来的时间。
+const dawnGatherAt = 2300;
+const dawnOrbitMs = 2600;
+const dawnSkyMs = dawnGatherAt + dawnOrbitMs;
 type SettledSky = { elapsed: number; opacity: number };
 
 // 预先取回两层透明星轨，切换过程中只做位移、旋转、透明度合成。
@@ -66,7 +68,7 @@ export function createSky() {
     const endRadius = edge * 1.16;
     const endAngle = 106;
     const depth = eclipseDepth(box);
-    const field = starField(window.innerWidth, window.innerHeight, x, y, endRadius, endAngle);
+    const field = starField(window.innerWidth, window.innerHeight, x, y, endRadius, endAngle, !dark);
     dust.style.backgroundImage = field.background;
     trails.style.maskImage = depth.trails;
     reflection.style.maskImage = depth.reflection;
@@ -76,13 +78,16 @@ export function createSky() {
     layer.style.setProperty('--sun-y', y + 'px');
     layer.style.setProperty('--sun-r', r + 'px');
     document.body.append(layer);
-    function run(
-      target: HTMLElement,
-      frames: Keyframe[],
-      duration = eclipseMs,
-      direction: PlaybackDirection = dark ? 'normal' : 'reverse',
-    ) {
-      const animation = target.animate(frames, { direction, duration, fill: 'both' });
+    const direction = dark ? 'normal' : 'reverse';
+    const contactTiming: KeyframeAnimationOptions = { direction, duration: contactMs };
+    // 星点位移、冷暖两层星轨、卡片反光及末段淡出共同起步，避免有一层提前收走。
+    const orbitTiming: KeyframeAnimationOptions = {
+      direction,
+      duration: dark ? eclipseMs : dawnOrbitMs,
+      delay: dark ? 0 : dawnGatherAt,
+    };
+    function run(target: HTMLElement, frames: Keyframe[], timing = orbitTiming) {
+      const animation = target.animate(frames, { ...timing, fill: 'both' });
       animations.push(animation);
       return animation;
     }
@@ -123,15 +128,16 @@ export function createSky() {
       orbit(0.755, edge * 1.2, 109, 0),
     ]);
     // 同一位置在入夜和天亮时各经过一次。天亮反播轨迹，星点和短轨始终共用落点与速度。
-    const at = (nightMs: number, dawnMs: number) => (dark ? nightMs : eclipseMs - dawnMs) / eclipseMs;
+    const at = (nightMs: number, returnMs: number) =>
+      dark ? nightMs / eclipseMs : 1 - returnMs / dawnOrbitMs;
     const cooling = [
-      [at(480, 1520), r * 2.6, -22, 0],
-      [at(840, 1160), edge * 0.48, 24, 0.46],
-      [at(1130, 870), edge * 0.83, 63, 1],
-      [at(1380, 680), edge * 1.02, 89, 0.92],
-      [at(1590, 540), edge * 1.115, 101, 0.62],
-      [at(1740, 450), edge * 1.15, 105, 0.27],
-      [at(starsSettleAt, dawnGatherAt), endRadius, endAngle, 0],
+      [at(480, 1960), r * 2.6, -22, 0],
+      [at(840, 1450), edge * 0.48, 24, 0.46],
+      [at(1130, 980), edge * 0.83, 63, 1],
+      [at(1380, 630), edge * 1.02, 89, 0.92],
+      [at(1590, 360), edge * 1.115, 101, 0.62],
+      [at(1740, 160), edge * 1.15, 105, 0.27],
+      [at(starsSettleAt, 0), endRadius, endAngle, 0],
     ];
     run(
       ice,
@@ -147,9 +153,9 @@ export function createSky() {
         { offset: 0.49, opacity: 0.26 },
         { offset: 0.71, opacity: 0 },
       ],
-      contactMs,
+      contactTiming,
     );
-    // 入夜落定后闪两次。天亮时从不同明暗相位起步，只闪一次就融入星轨。
+    // 天亮时沿用入夜的闪烁周期。中途反向保留相位，已闪完的亮星从亮处接续。
     field.glints.forEach(({ left, top, image }, i) => {
       const star = document.createElement('span');
       Object.assign(star.style, {
@@ -161,6 +167,9 @@ export function createSky() {
         backgroundImage: image,
       });
       dust.append(star);
+      const cycle = 1100 + ((i * 293) % 490);
+      const first = starsSettleAt + ((i * 617) % 1000);
+      const delay = dark ? first : Math.max(-2 * cycle, first - (previous?.elapsed ?? starsSettleAt + 900));
       animations.push(
         star.animate(
           [
@@ -168,18 +177,12 @@ export function createSky() {
             { opacity: 0.16 + (i % 5) * 0.05, easing: 'ease-in-out' },
             { opacity: 1 },
           ],
-          dark || previous
-            ? {
-                delay: starsSettleAt + ((i * 617) % 1000) - (previous?.elapsed ?? 0),
-                duration: 1100 + ((i * 293) % 490),
-                iterations: 2,
-              }
-            : { delay: ((i * 269) % 460) - 210, duration: 540 + ((i * 101) % 190), iterations: 1 },
+          { delay, duration: cycle, iterations: dark ? 2 : Math.ceil((dawnGatherAt - delay) / cycle) },
         ),
       );
     });
     // 亮度按点击后的实际时刻编排，独立于轨迹的播放方向。
-    const duration = dark ? nightSkyMs : eclipseMs;
+    const duration = dark ? nightSkyMs : dawnSkyMs;
     const brightness = dark
       ? [
           [0, 0],
@@ -192,12 +195,12 @@ export function createSky() {
         ]
       : [
           [0, 0],
-          [95, 0.3],
-          [240, 0.94],
+          [120, 0.32],
+          [320, 1],
           [dawnGatherAt, 1],
-          [650, 0.68],
-          [850, 0.18],
-          [1070, 0],
+          [dawnGatherAt + 410, 0.88],
+          [dawnGatherAt + 840, 0.47],
+          [dawnGatherAt + 1380, 0],
           [duration, 0],
         ];
     const fade = run(
@@ -207,8 +210,7 @@ export function createSky() {
         opacity: previous && ms < dawnGatherAt ? opacity + (1 - opacity) * previous.opacity : opacity,
         easing: ms === starsFadeAt ? 'ease-in-out' : 'linear',
       })),
-      duration,
-      'normal',
+      { duration, direction: 'normal' },
     );
     if (dark) night = fade;
     fade.onfinish = finish;
@@ -227,7 +229,7 @@ export function createSky() {
         { offset: 0.82, opacity: 1 },
         { offset: 1, opacity: 0 },
       ],
-      contactMs,
+      contactTiming,
     );
   }
   return {
