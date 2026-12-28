@@ -25,7 +25,7 @@ export interface OpsEvent {
  * Rates are interval deltas, never lifetime counters. */
 export const signalKeys = [
   'cpuPressure','ioPressure','memoryPressure','freeRam','swapUsed','diskUsed','diskFree',
-  'readRate','writeRate','rxRate','txRate','rss','heap','processCpu',
+  'readRate','writeRate','rxRate','txRate','rss','heap','buffers','backupTransfers','processCpu',
   'requests','streams','requestRate','serverErrors','aborts',
 ] as const;
 export type SignalKey = typeof signalKeys[number];
