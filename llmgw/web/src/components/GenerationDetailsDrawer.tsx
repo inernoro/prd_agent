@@ -15,7 +15,7 @@ import type { LlmLogDetail } from '@/lib/types';
 import { Chip, SectionLoader } from './ui';
 import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
 import './GenerationDetailsDrawer.css';
-import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, DASH, appDisplayName, gatewayRejection, describeGatewayAuthDetail, computeTokPerSec, costKindBadgeLabel, costKindLabel, spendEvidence, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta, requestPurposeLabel } from '@/lib/logsHelpers';
+import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, upstreamModelName, DASH, appDisplayName, gatewayRejection, describeGatewayAuthDetail, computeTokPerSec, costKindBadgeLabel, costKindLabel, spendEvidence, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta, requestPurposeLabel } from '@/lib/logsHelpers';
 
 function MetricCard({ title, value, note, icon }: { title: string; value: string; note?: ReactNode; icon: ReactNode }) {
   return (
@@ -171,7 +171,7 @@ function RouterTracePanel({ detail }: { detail: LlmLogDetail }) {
   const steps = trace?.steps?.length
     ? trace.steps
     : [
-        { order: 1, stage: 'provider', label: 'actual model', value: detail.model, status: 'info' },
+        { order: 1, stage: 'provider', label: 'actual model', value: upstreamModelName(detail), status: 'info' },
         { order: 2, stage: 'transport', label: 'transport', value: detail.transport, status: 'info' },
       ].filter((step) => step.value);
   return (
@@ -204,7 +204,7 @@ function RouterTracePanel({ detail }: { detail: LlmLogDetail }) {
         <TraceMini label="期望模型" value={trace?.requestedModel || detail.expectedModel} mono />
         <TraceMini label="逻辑模型" value={trace?.logicalModelPublicId || detail.logicalModelPublicId || trace?.logicalModelId || detail.logicalModelId} mono />
         <TraceMini label="Offering" value={trace?.offeringId || detail.offeringId} mono />
-        <TraceMini label="实际模型" value={trace?.actualModel || detail.model} mono />
+        <TraceMini label="实际模型" value={upstreamModelName(detail)} mono />
         <TraceMini label="请求模型池" value={trace?.modelPoolId || detail.modelPoolId} mono />
         <TraceMini label="实际模型池" value={trace?.modelGroupName || detail.modelGroupName || trace?.modelGroupId || detail.modelGroupId} />
         <TraceMini label="Provider" value={trace?.platformName || detail.platformName || trace?.platformId || detail.platformId} />
@@ -443,6 +443,8 @@ export function GenerationDetailsDrawer({
   }, [isPage, onClose, onNext, onPrevious]);
 
   const streaming = detail?.isStreaming == null ? DASH : detail.isStreaming ? '是' : '否';
+  const upstreamModel = detail && upstreamModelName(detail);
+  const routeId = detail?.logicalModelPublicId || detail?.routerTrace?.logicalModelPublicId;
   const promptBody = detail ? [detail.questionText, detail.systemPromptText].filter(Boolean).join('\n\n---\n\n') || null : null;
   const responseBody = detail
     ? [detail.answerText, detail.thinkingText ? `Thinking\n${detail.thinkingText}` : null, detail.responseToolCalls ? `Tool calls\n${prettyJson(detail.responseToolCalls)}` : null]
@@ -511,7 +513,7 @@ export function GenerationDetailsDrawer({
               <h2 style={{ margin: 0, fontSize: 'var(--fs-metric)', fontWeight: 'var(--fw-strong)', color: 'var(--text-primary)' }}>请求详情</h2>
             )}
             {detail ? <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 5 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px', border: '1px solid var(--border-subtle)', borderRadius: 999, color: 'var(--text-primary)', fontSize: 'var(--fs-secondary)' }} title={detail.logicalModelPublicId ? `实际上游模型：${detail.model}` : undefined}><ModelEntityIcon model={detail.logicalModelPublicId || detail.model} />{detail.logicalModelPublicId || detail.model || DASH}</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px', border: '1px solid var(--border-subtle)', borderRadius: 999, color: 'var(--text-primary)', fontSize: 'var(--fs-secondary)' }} title={upstreamModel || '未记录上游型号'}><ModelEntityIcon model={upstreamModel || DASH} />{upstreamModel || DASH}</span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px', border: '1px solid var(--border-subtle)', borderRadius: 999, color: 'var(--text-secondary)', fontSize: 'var(--fs-secondary)' }}><ProviderEntityIcon provider={detail.platformName || detail.provider} />{detail.platformName || detail.provider || '上游未记录'}</span>
               {detail.appCallerCode ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px', border: '1px solid var(--border-subtle)', borderRadius: 999, color: 'var(--text-secondary)', fontSize: 'var(--fs-secondary)' }}><AppEntityIcon app={generationAppName(detail)} sourceSystem={detail.sourceSystem} />{generationAppName(detail)}</span> : null}
               <span className="tabular" style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-secondary)' }}>{new Date(detail.startedAt).toLocaleString('zh-CN', { hour12: false })}</span>
@@ -701,8 +703,8 @@ export function GenerationDetailsDrawer({
                   {(!detail.firstByteAt || generationSpeed(detail) === DASH || detail.durationMs == null) ? <p className="lg-generation-missing">未记录：{[!detail.firstByteAt ? '首字节' : null, generationSpeed(detail) === DASH ? '生成速度' : null, detail.durationMs == null ? '上游耗时' : null].filter(Boolean).join('、')}</p> : null}
                   <section className="lg-generation-identity">
                     <div style={{ fontSize: 'var(--fs-secondary)', fontWeight: 600, marginBottom: 4, color: 'var(--text-primary)' }}>请求信息</div>
-                    {detail.logicalModelPublicId && detail.logicalModelPublicId !== detail.model ? <Row k="实际上游模型" v={detail.model} mono copy /> : null}
-                    {detail.expectedModel && detail.expectedModel !== detail.model ? <Row k="期望模型" v={detail.expectedModel} mono /> : null}
+                    {routeId && routeId !== upstreamModel ? <Row k="路由标识" v={routeId} mono copy /> : null}
+                    {detail.expectedModel && detail.expectedModel !== upstreamModel && detail.expectedModel !== routeId ? <Row k="期望模型" v={detail.expectedModel} mono /> : null}
                     {!detail.appCallerCode ? <Row k="应用" v={generationAppName(detail)} /> : null}
                     {detail.requestPurpose ? <Row k="请求用途" v={requestPurposeLabel(detail.requestPurpose) ?? detail.requestPurpose} /> : null}
                     <Row k="操作类型" v={operationLabel(detail.operation)} />

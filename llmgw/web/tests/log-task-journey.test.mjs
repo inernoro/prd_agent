@@ -18,7 +18,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
   dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   dom.window.HTMLElement.prototype.scrollTo = () => {};
   const router = await import('react-router-dom'); globalThis.__journeyRouter = { ...router.default, ...router };
-  const base = { appCallerCode: 'shared-code', requestType: 'chat', platformId: 'upstream', status: 'failed', statusCode: 403, model: 'sample-model', provider: 'example-upstream', operation: 'invoke', startedAt: new Date(Date.now() - 60 * 60_000).toISOString(), upstreamCallCount: 1, error: '账户额度不足', providerAttempts: [] };
+  const base = { appCallerCode: 'shared-code', requestType: 'chat', platformId: 'upstream', status: 'failed', statusCode: 403, model: 'sample-model', logicalModelPublicId: 'business-route', logicalModelId: 'route-id', provider: 'example-upstream', operation: 'invoke', startedAt: new Date(Date.now() - 60 * 60_000).toISOString(), upstreamCallCount: 1, error: '账户额度不足', providerAttempts: [] };
   globalThis.__journey = { calls: [], rows: [1, 2, 3, 4].map(i => ({ ...base, id: `row-${i}`, requestId: `request-${i}` })) };
   const apiSource = await readFile(new URL('../src/lib/api.ts', import.meta.url), 'utf8');
   const apiNames = [...apiSource.matchAll(/^export (?:async )?function (\w+)/gm)].map(match => match[1]);
@@ -63,6 +63,10 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.equal(document.querySelectorAll('.lg-log-table-row').length, 4, 'Back retains every page of the live list');
     assert.equal(globalThis.__journey.calls.length, callsBeforeBack, 'Back keeps the same query window and does not load page 1');
     const lastRow = document.querySelectorAll('.lg-log-table-row')[3];
+    assert.equal(lastRow.querySelector('.lg-log-model-name').textContent, 'sample-model');
+    const modelLink = new URL(lastRow.querySelector('a[href^="/models/view"]').getAttribute('href'), 'http://local');
+    assert.equal(modelLink.searchParams.get('model'), 'sample-model');
+    assert.equal(modelLink.searchParams.get('logicalModelId'), 'route-id');
     let entityReturn;
     for (const path of ['/models/view', '/platforms/view', '/app-callers/view']) {
       const link = lastRow.querySelector(`a[href^="${path}"]`);assert.ok(link,`rendered ${path} entry`);const target=new URL(link.getAttribute('href'),'http://local');const context=new URLSearchParams(target.searchParams.get('context'));assert.equal(context.get('status'),'failed');assert.equal(context.get('model'),'sample-model');assert.equal(context.get('selectedLogId'),'row-4');assert.ok(context.get('from'));assert.ok(context.get('to'));if(path==='/app-callers/view')assert.equal(target.searchParams.get('requestType'),'chat');
@@ -74,6 +78,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.match(document.querySelector('#route').textContent, /status=failed/);
     assert.equal(document.querySelectorAll('.lg-log-table-row').length, 4);
     assert.match(document.body.textContent, /账户额度不足/);
+    assert.ok(document.querySelector('[title="sample-model"]'), '详情抽屉顶部显示上游型号');
     const calls = globalThis.__journey.calls.length;
     await click([...document.querySelectorAll('a')].find(node => /核对上游尝试与失败依据|查看完整关联调用链/.test(node.textContent)));
     assert.match(document.querySelector('#route').textContent, /^\/logs\/trace/);
@@ -133,6 +138,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.match(document.querySelector('#route').textContent, /transaction=row-2/);
     await act(async () => globalThis.__journey.navigate('/logs?requestId=request-1&alertId=blocked'));
     await click([...document.querySelectorAll('button')].find(el => el.textContent === '上游调用'));
+    assert.equal(document.querySelector('.lg-log-table-row .lg-log-model-name').textContent, 'sample-model');
     assert.doesNotMatch(document.querySelector('#route').textContent, /alertId=/);
     await act(async () => globalThis.__journey.navigate('/logs'));
     await click(document.querySelector('.lg-log-table-row'));
@@ -215,6 +221,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     const group = document.querySelector('.lg-task-row');
     const header = document.querySelector('.lg-log-table-head');
     assert.equal(group.style.gridTemplateColumns, header.style.gridTemplateColumns);
+    assert.equal(group.querySelector('.lg-log-model-name').textContent, 'sample-model');
     assert.equal(group.querySelector('[data-column="input"]').style.gridColumn, 'span 2');
     assert.match(group.querySelector('[data-column="cost"]').textContent, /\$|未计价/);
     assert.match(group.querySelector('[data-column="status"]').textContent, /1 条异常/);
@@ -225,6 +232,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.equal(globalThis.__journey.calls.at(-1).taskAnchor, globalThis.__journey.rows[0].id);
     assert.equal(globalThis.__journey.calls.at(-1).runId, 'sample-run');
     assert.equal(document.querySelectorAll('.lg-task-step').length, 2);
+    assert.equal(document.querySelector('.lg-task-step .lg-log-entity').textContent, 'sample-model');
     await click(document.querySelectorAll('.lg-task-step')[1]);
     assert.equal(new URLSearchParams(document.querySelector('#route').textContent.split('?')[1]).get('transaction'), globalThis.__journey.rows[1].id);
     await click(document.querySelector('[aria-label="关闭详情"]'));
