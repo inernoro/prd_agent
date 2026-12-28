@@ -129,7 +129,7 @@
 .annotation-selection-action {
   position: absolute;
   z-index: 27;
-  top: var(--annotation-selection-top);
+  top: min(var(--annotation-selection-top), calc(100% - 50px));
   left: min(calc(100% - 58px), var(--annotation-selection-left));
   display: flex;
   align-items: center;
@@ -147,7 +147,8 @@
 .annotation-rewrite:hover { background:var(--bg-tertiary); }
 .annotation-selection-confirm { min-height: 28px; padding: 0 9px; border-radius: var(--radius-tag); background: var(--accent-fg-blue, #2a5bd7); color: white; }
 .annotation-selection-quote, .annotation-selection-cancel { display: none; }
-@container (max-width: 767px) {
+/* 桌面展开侧栏会缩窄正文。鼠标划词仍在原处操作，触屏或小视口为原生选区手柄让位。 */
+@media (max-width: 767px), (pointer: coarse) {
   .annotation-selection-action, .annotation-selection-action:has(.annotation-rewrite) { top: auto; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
   .annotation-selection-quote { display: block; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 7px; }
   .annotation-selection-confirm, .annotation-selection-cancel, .annotation-rewrite { display: inline-block; min-height: 44px; min-width: 44px; }

@@ -248,7 +248,7 @@ import {
   stripDuplicatedBlockPrefix,
   type ResolvedRange,
 } from './selectionEdit';
-import { documentOccurrence } from '../context-ask/rewriteSelection';
+import { documentOccurrence, takeDocumentRange } from '../context-ask/rewriteSelection';
 import { useScrollFollowTransform, usePaneRect } from './useOverlayFollow';
 import { buildInlineDiffBody } from './selectionDiffMarkup';
 import {
@@ -3972,8 +3972,7 @@ export function DocBrowser({
                       if (range && isReplaceSafe(body, range)) {
                         if (onReprocess) {
                           const offset = frontmatterPrefixOf(preview?.text ?? '', body).length + range.start;
-                          const selected = window.getSelection();
-                          const live = selected?.rangeCount ? selected.getRangeAt(0).cloneRange() : undefined;
+                          const live = takeDocumentRange(contentAreaRef.current, snap.sel.selectedText);
                           const text = body.slice(range.start, range.end);
                           onReprocess(snap.entryId, { offset, text, reveal: paragraph => {
                             const viewport = contentAreaRef.current;

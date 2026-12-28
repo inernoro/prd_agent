@@ -1,6 +1,28 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest';
-import { documentHit, documentPicker, resolveTextHit } from './rewriteSelection';
+import { documentHit, documentPicker, resolveTextHit, takeDocumentRange } from './rewriteSelection';
+
+it('改写接管划词后只留副本定位，松手回读不会弹回旧浮条，也不清掉其他区域的选择', () => {
+  const paper = document.createElement('article');
+  paper.innerHTML = '<p>37</p><p>37</p>';
+  document.body.appendChild(paper);
+  const selection = window.getSelection()!;
+  const range = document.createRange();
+  const last = paper.lastElementChild!;
+  range.selectNodeContents(last);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  try {
+    expect(takeDocumentRange(paper.firstElementChild as HTMLElement)).toBeNull();
+    expect(takeDocumentRange(paper, '已变化')).toBeNull();
+    expect(selection.toString()).toBe('37');
+    const saved = takeDocumentRange(paper, '37')!;
+    expect(selection.rangeCount).toBe(0);
+    expect(saved.toString()).toBe('37');
+    expect(documentHit(paper, saved, '37\n\n37', 0)).toMatchObject({ offset: 4, text: '37' });
+    expect(takeDocumentRange(paper)).toBeNull();
+  } finally { selection.removeAllRanges(); paper.remove(); }
+});
 
 it('正文点选与拖选都按真实位置改第二处同文，退出后不拦截正文', () => {
   const paper = document.createElement('article');

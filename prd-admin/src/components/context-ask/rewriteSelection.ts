@@ -82,6 +82,18 @@ export function documentHit(paper: HTMLElement, range: Range, body: string, pref
   } };
 }
 
+/** 保留定位用的副本。原生选区交给编辑器后，松手触发的延迟读取不能再打开划词浮条。 */
+export function takeDocumentRange(paper: HTMLElement | null, expected?: string): Range | null {
+  const selection = paper?.ownerDocument.getSelection();
+  if (!paper || !selection || selection.rangeCount !== 1 || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  if (!paper.contains(range.commonAncestorContainer)
+    || (expected != null && range.toString().trim() !== expected.trim())) return null;
+  const saved = range.cloneRange();
+  selection.removeAllRanges();
+  return saved;
+}
+
 export function documentPicker(entryId: string, body: string, prefix: number): PagePicker {
   return (picked, invalid) => {
     const paper = Array.from(document.querySelectorAll<HTMLElement>('[data-document-entry]'))
@@ -107,16 +119,13 @@ export function documentPicker(entryId: string, body: string, prefix: number): P
     const leave = () => highlight();
     const choose = (event: MouseEvent) => {
       const block = blockAt(event.target);
-      const sel = window.getSelection();
-      const selected = sel && sel.rangeCount === 1 && !sel.isCollapsed ? sel.getRangeAt(0) : null;
-      const range = selected && paper.contains(selected.commonAncestorContainer) ? selected.cloneRange() : null;
+      const range = takeDocumentRange(paper);
       if (!block && !range) return;
       event.preventDefault();
       event.stopPropagation();
       const target = range ?? document.createRange();
       if (!range && block) target.selectNodeContents(block);
       const hit = documentHit(paper, target, body, prefix);
-      sel?.removeAllRanges();
       if (!hit) { invalid('无法确认这处原文。请重新划选一段连续的文字。'); return; }
       cleanup();
       picked(hit);

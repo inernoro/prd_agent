@@ -202,7 +202,9 @@ export function AnnotationBubble({ annotations, hidden = false, onRewrite }: { a
     && (annotations.discussionActions?.canReply || onRewrite) ? annotations.selectionCandidate : null;
   const selectionAction = candidate ? <div className="annotation-selection-action" style={{
     '--annotation-selection-left': `${Math.max(8, candidate.rect.left + candidate.rect.width - 48)}px`,
-    '--annotation-selection-top': `${Math.max(topInset + 4, candidate.rect.top - 40)}px`,
+    '--annotation-selection-top': `${candidate.rect.top >= topInset + 52
+      ? candidate.rect.top - 48
+      : Math.max(topInset + 4, candidate.rect.top + candidate.rect.height + 6)}px`,
   } as CSSProperties}>
     <span className="annotation-selection-quote">已选「{candidate.anchor.text}」</span>
     <button type="button" className="annotation-selection-cancel" onClick={annotations.dismissSelection}>取消</button>
