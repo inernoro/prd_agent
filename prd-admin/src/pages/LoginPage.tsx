@@ -7,6 +7,7 @@ import { MapBrandMark } from '@/components/ui/MapBrandMark';
 import { takeReturnFragment } from '@/app/returnFragment';
 import { useAuthStore } from '@/stores/authStore';
 import { getCdsHostedLoginStatus, getHostedProjectAccounts, selectHostedProjectAccount, type HostedProjectAccount } from '@/services/real/auth';
+import { toast } from '@/lib/toast';
 import { completeCdsLogin, getAdminAuthzMe, getSsoOptions, login, loginWithMiduoPlanetToken, resetPassword } from '@/services';
 import { api } from '@/services/api';
 import type { SsoLoginOption } from '@/services/contracts/auth';
@@ -81,9 +82,6 @@ export default function LoginPage() {
   const [cdsPanelBinding, setCdsPanelBinding] = useState(false);
   const [cdsPreviewBindingCheck, setCdsPreviewBindingCheck] = useState(false);
   const hasEnterpriseCallback = ['ssoProvider', 'token', 'ssoToken', 'miduoToken'].some((key) => searchParams.has(key));
-  const returnedFromLogin = useRef(Boolean(cdsSsoResult) || hasEnterpriseCallback);
-  const cdsChecked = useRef(searchParams.has('cdsChecked') || returnedFromLogin.current);
-  const [canRecheckCds, setCanRecheckCds] = useState(false);
   /**
    * returnUrl 有两种形态，用错地方会把授权码泄出去：
    *
@@ -152,6 +150,7 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [ssoOptions, setSsoOptions] = useState<SsoLoginOption[]>([]);
   const [ssoLoading, setSsoLoading] = useState(false);
+  const [emergency, setEmergency] = useState(false);
   const [passwordLoginDisabled, setPasswordLoginDisabled] = useState(false);
 
   // 首次登录重置密码相关状态
@@ -194,27 +193,13 @@ export default function LoginPage() {
           if (!alive) return;
           setCdsPanelBinding(panelBinding);
           setCdsPreviewBindingCheck(options?.cdsPreviewBindingCheck === true);
-          setCanRecheckCds(Boolean(ready && options?.cdsProjectStatusUrl && returnedFromLogin.current));
-          if (!ready || !options?.cdsProjectStatusUrl) {
-            setCdsEnabled(ready);
-            return;
-          }
-          if (options.cdsProjectBrowserReady) {
-            setCdsEnabled(true);
-            return;
-          }
-          setCdsEnabled(false);
-          if (!isAuthed && !cdsSsoResult && !cdsChecked.current && !hasEnterpriseCallback && !window.location.hash) {
-            cdsChecked.current = true;
-            const params = new URLSearchParams({ returnUrl: returnUrlWithRef });
-            window.location.replace(`${api.auth.cdsStatusStart()}?${params}`);
-          }
+          // 仅核对站点授权。用户点击后再由 CDS 确认会话，避免打开登录页就离开 MAP。
+          setCdsEnabled(ready);
         });
       })
       .catch(() => {
         if (alive) {
           setSsoOptions([]);
-          setCanRecheckCds(false);
           setCdsEnabled(false);
           setCdsPanelBinding(false);
           setCdsPreviewBindingCheck(false);
@@ -224,7 +209,7 @@ export default function LoginPage() {
     return () => {
       alive = false;
     };
-  }, [cdsSsoResult, hasEnterpriseCallback, isAuthed, returnUrlWithRef]);
+  }, []);
 
   useEffect(() => {
     if (!cdsSsoResult) return;
@@ -320,7 +305,15 @@ export default function LoginPage() {
       .then(async (res) => {
         if (!alive) return;
         if (!res.success) {
-          setError(res.error?.message || '米多星球登录失败');
+          const offered = res.error?.code === 'SSO_EMERGENCY_PASSWORD_AVAILABLE';
+          setEmergency(offered);
+          if (offered) {
+            setUsername('');
+            setPassword('');
+            setPasswordLoginDisabled(true);
+          } else {
+            setError(res.error?.message || '米多星球登录失败');
+          }
           stripSsoCallbackParams();
           return;
         }
@@ -343,7 +336,7 @@ export default function LoginPage() {
 
   const onSubmit = async () => {
     if (!canSubmit || loading) return;
-    if (passwordLoginDisabled) {
+    if (passwordLoginDisabled && !emergency) {
       setError('当前环境已禁用密码登录，请使用 SSO 登录');
       return;
     }
@@ -351,10 +344,21 @@ export default function LoginPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await login(username.trim(), password);
+      const res = emergency ? await login(username.trim(), password, true) : await login(username.trim(), password);
       if (!res.success) {
+        if (emergency && ['EMERGENCY_PASSWORD_EXHAUSTED', 'EMERGENCY_PASSWORD_UNAVAILABLE', 'SSO_EMERGENCY_PASSWORD_EXPIRED'].includes(res.error?.code ?? '')) {
+          setEmergency(false);
+          setPassword('');
+        }
         setError(res.error?.message || '登录失败');
         return;
+      }
+
+      const remaining = res.data.emergencyPasswordRemaining;
+      if (emergency && remaining != null) {
+        toast.success('应急密码验证成功', remaining === 0
+          ? '3 次应急登录已用完。下次请使用单点登录，或联系管理员解锁。'
+          : '还可使用 ' + remaining + ' 次应急密码登录。');
       }
 
       // 检查是否需要重置密码
@@ -539,9 +543,9 @@ export default function LoginPage() {
             cdsRejection={cdsRejection}
             cdsPanelBinding={cdsPanelBinding}
             cdsPreviewBindingCheck={cdsPreviewBindingCheck}
-            canRecheckCds={canRecheckCds && !verifyingBinding}
             ssoLoading={ssoLoading}
-            passwordLoginDisabled={passwordLoginDisabled}
+            emergency={emergency}
+            passwordLoginDisabled={passwordLoginDisabled || emergency}
             // 给 SSO 的必须是带 fragRef 的那份：它会被拼进外部地址。
             returnUrl={returnUrlWithRef}
             onError={setError}
@@ -668,8 +672,8 @@ interface LoginCardProps {
   cdsRejection: string | null;
   cdsPanelBinding: boolean;
   cdsPreviewBindingCheck: boolean;
-  canRecheckCds: boolean;
   ssoLoading: boolean;
+  emergency: boolean;
   passwordLoginDisabled: boolean;
   returnUrl: string;
   onError: (message: string) => void;
@@ -692,8 +696,8 @@ function LoginCard({
   cdsRejection,
   cdsPanelBinding,
   cdsPreviewBindingCheck,
-  canRecheckCds,
   ssoLoading,
+  emergency,
   passwordLoginDisabled,
   returnUrl,
   onError,
@@ -727,7 +731,7 @@ function LoginCard({
     </a>
   );
   const recovery = !error && reason;
-  const hasSso = showCdsLogin || (canSwitchCds && !recovery) || canRecheckCds || ssoOptions.length > 0;
+  const hasSso = showCdsLogin || (canSwitchCds && !recovery) || ssoOptions.length > 0;
   const buildSsoHref = (option: SsoLoginOption) => {
     if (!option.baseUrl || !option.appCode || !option.redirectUri) return '#';
     const baseUrl = normalizeAbsoluteHttpUrl(option.baseUrl, true);
@@ -758,8 +762,12 @@ function LoginCard({
     }
   };
   return (
-    <LoginForm title={onCancelVerification ? '验证当前 MAP 账号' : '登录 MAP'}>
-      {passwordLoginDisabled && <p className="cinema-form-description">使用企业单点登录</p>}
+    <LoginForm title={emergency ? '应急密码登录' : onCancelVerification ? '验证当前 MAP 账号' : '登录 MAP'}>
+      {emergency ? (
+        <p className="cinema-form-description" role="status">
+          米多星球未返回手机号。请在 5 分钟内使用 MAP 账号密码登录。每个账号可成功登录 3 次，用完后需管理员解锁。没有密码请联系管理员设置临时密码。
+        </p>
+      ) : passwordLoginDisabled && <p className="cinema-form-description">使用企业单点登录</p>}
       {panelOwnsCdsLogin && !ssoLoading && (
         <a hidden href={cdsHref} data-cds-login-entry data-cds-project-account-selector
           data-cds-binding-check={cdsPreviewBindingCheck ? api.auth.cdsBindingStatus() : undefined} />
@@ -767,14 +775,14 @@ function LoginCard({
 
       {/* Form */}
       <div className="mt-7 grid gap-4">
-        {!passwordLoginDisabled && (
+        {(!passwordLoginDisabled || emergency) && (
           <>
             <div>
               <Field
                 label="用户名"
                 value={username}
                 onChange={onUsernameChange}
-                placeholder="admin"
+                placeholder={emergency ? 'MAP 用户名' : 'admin'}
                 autoComplete="username"
               />
             </div>
@@ -853,11 +861,11 @@ function LoginCard({
           </div>
         )}
 
-        {!passwordLoginDisabled && (
+        {(!passwordLoginDisabled || emergency) && (
           <div>
             <div className="mt-2">
               <SubmitButton onClick={onSubmit} disabled={!canSubmit || loading} loading={loading}>
-                {loading ? '正在确认身份…' : '开始身份确认'}
+                {loading ? '正在确认身份…' : emergency ? '应急密码登录' : '开始身份确认'}
               </SubmitButton>
             </div>
           </div>
@@ -867,16 +875,6 @@ function LoginCard({
           <div>
             <div className="grid gap-2">
               {!passwordLoginDisabled && <p className="text-center text-[12px] text-token-muted">或</p>}
-              {showCdsLogin && (
-                <a href={ssoLoading ? undefined : cdsHref} data-cds-login-entry data-cds-project-account-selector aria-disabled={ssoLoading} className="login-sso">
-                  <Lock className="h-4 w-4" /> 一键登录
-                </a>
-              )}
-              {!cdsEnabled && canRecheckCds && !ssoLoading && (
-                <a href={`${api.auth.cdsStatusStart()}?${new URLSearchParams({ returnUrl })}`} className="login-sso">
-                  <Lock className="h-4 w-4" /> 重新检查 CDS 登录状态
-                </a>
-              )}
               {ssoOptions.map((option) => {
                 const disabled = !option.baseUrl || !option.appCode || !option.redirectUri || !normalizeAbsoluteHttpUrl(option.baseUrl, true) || ssoLoading;
                 return (
@@ -893,12 +891,17 @@ function LoginCard({
                   </a>
                 );
               })}
+              {showCdsLogin && (
+                <a href={ssoLoading ? undefined : cdsHref} data-cds-login-entry data-cds-project-account-selector aria-disabled={ssoLoading} className="login-sso">
+                  <Lock className="h-4 w-4" /> CDS 一键登录
+                </a>
+              )}
               {!recovery && switchCds}
             </div>
           </div>
         )}
 
-        {passwordLoginDisabled && !hasSso && !canSwitchCds && (
+        {passwordLoginDisabled && !emergency && !hasSso && !canSwitchCds && (
           <div>
             <ErrorBar>暂时没有可用的登录方式，请联系管理员恢复登录服务。</ErrorBar>
           </div>

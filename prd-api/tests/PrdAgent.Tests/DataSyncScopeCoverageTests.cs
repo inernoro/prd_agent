@@ -100,7 +100,7 @@ public class DataSyncScopeCoverageTests
         // 已知会带密钥的可导出集合 -> 至少要清空的字段。
         var required = new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
-            ["users"] = new[] { "PasswordHash", "NotificationIdentityProtected" },
+            ["users"] = new[] { "PasswordHash", "NotificationIdentityProtected", "MiduoSsoUserIdHash" },
             ["product_agent_settings"] = new[] { "ClaimWebhook", "ScheduledNotificationDebugWebhook", "ScheduledNotificationGroups" },
             ["product_initiations"] = new[] { "ClaimNotification" },
             ["product_releases"] = new[] { "ClaimNotification" },
@@ -133,6 +133,9 @@ public class DataSyncScopeCoverageTests
         // 带 Token / Secret / Password 的字段而没有交代，CI 直接红。
         var reviewedNonCredentials = new Dictionary<string, string>(StringComparer.Ordinal)
         {
+            ["users.EmergencyPasswordUses"] = "本站应急次数，导出前整字段移除",
+            ["users.EmergencyPasswordGeneration"] = "管理员解锁后的并发版本号，不可用于认证，导出前移除",
+            ["users.EmergencyPasswordHistory"] = "操作、时间、内部操作者和请求编号，本站审计不导出",
             ["users.MustResetPassword"] = "布尔标记，正是同步后要让管理员看见的那个",
             ["documents.TokenEstimate"] = "token 计数，不是访问凭据",
             ["groups.PrdTokenEstimateSnapshot"] = "token 计数快照",
@@ -1470,6 +1473,17 @@ public class DataSyncScopeCoverageTests
         // 直接断言返回值，扫源码那套连同它的脆弱一起扔掉。
         Assert.True(DataSyncScope.TryResolve("users", out var users));
         Assert.Contains(DataSyncScope.CredentialCarryField, users.RedactFields);
+        var local = new BsonDocument
+        {
+            ["EmergencyPasswordUses"] = 3,
+            ["EmergencyPasswordGeneration"] = "generation",
+            ["EmergencyPasswordHistory"] = new BsonArray()
+        };
+        var withCredentials = DataSyncScope.ApplyGrant(users, includeCredentials: true);
+        foreach (var key in local.Names)
+            Assert.Contains(key, withCredentials.FieldsCarriedFromTarget);
+        DataSyncRedactor.StripTargetLocal(local, withCredentials);
+        Assert.Empty(local.Names);
 
         var carried = DataSyncScope.ApplyGrant(users, includeCredentials: true);
         Assert.DoesNotContain(DataSyncScope.CredentialCarryField, carried.RedactFields);

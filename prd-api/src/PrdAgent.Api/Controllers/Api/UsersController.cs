@@ -288,6 +288,7 @@ public class UsersController : ControllerBase
                 IsLocked = remaining > 0,
                 LockoutRemainingSeconds = remaining,
                 SystemRoleKey = u.SystemRoleKey,
+                EmergencyPasswordRemaining = EmergencyPasswordLogin.Remaining(u),
                 MiduoSsoSubjectType = u.MiduoSsoSubjectType,
                 MiduoSsoSubjectMasked = u.MiduoSsoSubjectMasked,
                 MiduoSsoDisplayNameSnapshot = u.MiduoSsoDisplayNameSnapshot,
@@ -983,6 +984,20 @@ public class UsersController : ControllerBase
         return Ok(ApiResponse<object>.Ok(payload2));
     }
 
+    /// <summary>仅重置已耗尽的应急登录次数，保留密码错误锁定和账号状态。</summary>
+    [HttpPost("{userId}/emergency-password/unlock")]
+    public async Task<IActionResult> UnlockEmergencyPassword(string userId, CancellationToken ct)
+    {
+        if (User.FindFirstValue("clientType") != "admin" || User.FindFirstValue("authType") == "agent-apikey")
+            return Forbid();
+        var actor = GetAdminId();
+        var requestId = HttpContext.Items["RequestId"]?.ToString() ?? HttpContext.TraceIdentifier;
+        if (!await EmergencyPasswordLogin.UnlockAsync(_db.Users, userId, actor, requestId, ct))
+            return Conflict(ApiResponse<object>.Fail("EMERGENCY_UNLOCK_DENIED", "无法解锁，请核对账号状态、剩余次数并由其他管理员操作。"));
+        _logger.LogInformation("Emergency password unlocked. actor={Actor} userId={UserId} requestId={RequestId}", actor, userId, requestId);
+        return Ok(ApiResponse<bool>.Ok(true));
+    }
+
     /// <summary>
     /// 解除登录锁定（管理员）
     /// </summary>
@@ -1574,15 +1589,24 @@ public class UsersController : ControllerBase
                 continue;
             }
 
-            await _db.Users.UpdateOneAsync(
-                u => u.UserId == user.UserId,
-                Builders<User>.Update
-                    .Set(u => u.MiduoSsoSubjectType, subjectType)
-                    .Set(u => u.MiduoSsoSubjectHash, hash)
-                    .Set(u => u.MiduoSsoSubjectMasked, MaskMiduoSubject(subjectType, normalized))
-                    .Set(u => u.MiduoSsoDisplayNameSnapshot, string.IsNullOrWhiteSpace(displayName) ? user.DisplayName : displayName)
-                    .Set(u => u.MiduoSsoBoundAt, DateTime.UtcNow),
-                cancellationToken: ct);
+            var update = Builders<User>.Update
+                .Set(u => u.MiduoSsoSubjectType, subjectType)
+                .Set(u => u.MiduoSsoSubjectHash, hash)
+                .Set(u => u.MiduoSsoSubjectMasked, MaskMiduoSubject(subjectType, normalized))
+                .Set(u => u.MiduoSsoDisplayNameSnapshot, string.IsNullOrWhiteSpace(displayName) ? user.DisplayName : displayName)
+                .Set(u => u.MiduoSsoBoundAt, DateTime.UtcNow);
+            // 换绑时同时吊销旧身份。重复导入同一手机号保留已验证的用户 ID。
+            if (user.MiduoSsoSubjectType != subjectType || user.MiduoSsoSubjectHash != hash)
+                update = update.Unset(u => u.MiduoSsoUserIdHash);
+            var result = await _db.Users.UpdateOneAsync(
+                u => u.UserId == user.UserId && u.MiduoSsoSubjectType == user.MiduoSsoSubjectType
+                    && u.MiduoSsoSubjectHash == user.MiduoSsoSubjectHash, update, cancellationToken: ct);
+            if (result.MatchedCount != 1)
+            {
+                response.FailedItems.Add(new MiduoSsoBindingImportError { Line = raw, Username = username,
+                    Code = "SSO_BINDING_CHANGED", Message = "绑定已变更，请核对后重试" });
+                continue;
+            }
 
             response.ImportedItems.Add(new MiduoSsoBindingImportItem
             {
