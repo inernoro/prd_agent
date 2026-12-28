@@ -11,7 +11,7 @@ export function createAccountProposalsRouter(auth: AuthService, state: StateServ
   const router = Router();
   const proposals = new AccountActionsService(auth, async () => {
     // This interface only permits proposal intake.
-    throw new AccountActionError(403, 'human_confirmation_required', '账号操作需由系统所有者批准');
+    throw new AccountActionError(403, 'human_confirmation_required', '账号操作需由系统管理员批准');
   });
 
   async function delegate(req: Request) {

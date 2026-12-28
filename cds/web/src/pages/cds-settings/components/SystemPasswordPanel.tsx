@@ -38,7 +38,7 @@ export function SystemPasswordPanel({ owner }: { owner: boolean }): JSX.Element 
   return (
     <Section title="系统账号" description="为日常协作使用独立个人账号。系统账号用于实例维护。"
       actions={current?.available && owner ? <Button onClick={() => setOpen(true)}>变更系统口令</Button> : undefined}>
-      {!owner ? <EmptyBlock title="由系统所有者管理" description="在「我的账号」管理个人登录方式。" /> : disabled ? (
+      {!owner ? <EmptyBlock title="由系统管理员管理" description="在「我的账号」管理个人登录方式。" /> : disabled ? (
         <EmptyBlock title="当前实例没有可维护的共用口令" description="个人账号在「我的账号」中管理。" />
       ) : error ? <><ErrorBlock message={error} /><Button variant="outline" className="mt-3" onClick={() => setAttempt(value => value + 1)}>重新读取</Button></>
         : !current ? <LoadingBlock label="读取系统账号" />

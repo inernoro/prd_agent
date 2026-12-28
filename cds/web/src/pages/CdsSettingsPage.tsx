@@ -251,7 +251,7 @@ export function AuthModeGatedNotice({
               配置 <code className="text-foreground">CDS_USERNAME</code> /{' '}
               <code className="text-foreground">CDS_PASSWORD</code> 启用账号密码模式；GitHub OAuth 只是可选登录方式
             </li>
-            <li>生产环境使用持久化认证存储；原始账号登录后即为系统所有者</li>
+            <li>生产环境使用持久化认证存储；原始账号登录后即为系统管理员</li>
             <li>回到本页即可创建账号、禁用账号、重置密码，并查看用户痕迹</li>
           </ol>
         </div>
@@ -284,14 +284,12 @@ function SettingsTabFallback({ tab = 'auth', accountView }: { tab?: TabValue; ac
 }
 
 export function settingsTitleForViewer(status: ShellAuthStatus | null): string {
-  if (status?.user?.role === 'admin') return '账号设置';
   return status?.user && !canManageSystemSettings(status) ? '个人痕迹' : '系统设置';
 }
 
-export function settingsTabForViewer(requested: TabValue, canManageSettings: boolean, isAdmin = false): TabValue {
+export function settingsTabForViewer(requested: TabValue, canManageSettings: boolean): TabValue {
   if (canManageSettings || requested === 'my-account' || requested === 'activity') return requested;
-  if (!isAdmin) return 'activity';
-  return requested === 'auth' ? 'auth' : 'users';
+  return 'activity';
 }
 
 export function CdsSettingsPage(): JSX.Element {
@@ -311,8 +309,7 @@ export function CdsSettingsPage(): JSX.Element {
   };
   const { status: viewerStatus, pending: viewerPending, retry: retryViewer } = useContext(ConsoleAuthContext);
   const canManageSettings = canManageSystemSettings(viewerStatus);
-  const isAdmin = viewerStatus?.user?.role === 'admin';
-  const activeTab = settingsTabForViewer(requestedTab, canManageSettings, isAdmin);
+  const activeTab = settingsTabForViewer(requestedTab, canManageSettings);
   const tabsListRef = useSettingsTabVisibility(activeTab);
   const [toast, setToast] = useState('');
   // null = 探测中;'probe-failed' = 没问出来。**探测失败不等于「认证未启用」**:
@@ -352,7 +349,7 @@ export function CdsSettingsPage(): JSX.Element {
   }, [authProbeSeq]);
 
   const visibleTabGroups = canManageSettings ? tabGroups : [
-    { label: '接入', items: tabs.filter(tab => tab.value === 'my-account' || (isAdmin && (tab.value === 'auth' || tab.value === 'users'))) },
+    { label: '接入', items: tabs.filter(tab => tab.value === 'my-account') },
     { label: '观测', items: tabs.filter(tab => tab.value === 'activity') },
   ] satisfies TabGroup[];
 
@@ -387,7 +384,7 @@ export function CdsSettingsPage(): JSX.Element {
               ]}
             />
           }
-          center={activeTab === 'users' && (canManageSettings || isAdmin) ? (
+          center={activeTab === 'users' && canManageSettings ? (
             <nav aria-label="账号与登录视图" className="monitor-view-nav account-access-view-nav">
               {accountViews.map(([view, label]) => (
                 <MotionLink key={view} aria-current={accountView === view ? 'page' : undefined}
@@ -422,7 +419,7 @@ export function CdsSettingsPage(): JSX.Element {
               <div className="cds-settings-desktop-directory">
               <TabsList ref={tabsListRef} aria-label="CDS 系统设置分区" className="cds-settings-nav cds-settings-rail">
               <div className="cds-settings-rail-head">
-                <div className="text-sm font-semibold">{canManageSettings ? 'CDS 系统设置' : isAdmin ? '账号设置' : '个人设置'}</div>
+                <div className="text-sm font-semibold">{canManageSettings ? 'CDS 系统设置' : '个人设置'}</div>
                 <div className="truncate font-mono text-[0.6875rem] text-muted-foreground">{canManageSettings ? 'system' : 'account'}</div>
               </div>
               {visibleTabGroups.map((group, groupIdx) => (
@@ -486,9 +483,9 @@ export function CdsSettingsPage(): JSX.Element {
                 <TabsContent value="activity">
                   {activeTab !== 'activity' ? null : activityVisible ? (
                     <ActivityTab key={consoleAccountIdentity(viewerStatus) || 'unconfirmed'} canViewAll={canManageSettings}
-                      canFilterAccounts={isAdmin && viewerStatus?.user?.authProvider !== 'sso'} />
+                      canFilterAccounts={canManageSettings && viewerStatus?.user?.authProvider !== 'sso'} />
                   ) : !canManageSettings ? (
-                    <p className="text-sm text-muted-foreground">当前认证方式不提供个人操作记录，请联系系统所有者。</p>
+                    <p className="text-sm text-muted-foreground">当前认证方式不提供个人操作记录，请联系系统管理员。</p>
                   ) : (
                     <AuthModeGatedNotice
                       feature="用户痕迹"

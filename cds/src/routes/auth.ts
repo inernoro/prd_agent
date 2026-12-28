@@ -18,7 +18,7 @@
  */
 
 import { Router, type Request, type Response } from 'express';
-import type { CdsSession } from '../domain/auth.js';
+import { isSystemAdministrator, type CdsSession } from '../domain/auth.js';
 import { buildAccountSignoutCookie } from '../services/account-signout-proof.js';
 import { AuthService, AuthServiceError } from '../services/auth-service.js';
 import { GH_SESSION_COOKIE, LEGACY_SESSION_COOKIE, SSO_SESSION_COOKIE, readBrowserCookie, sessionCookieName } from '../services/browser-session-cookies.js';
@@ -245,7 +245,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         email: user.email,
         avatarUrl: user.avatarUrl,
         orgs: user.orgs,
-        isSystemOwner: user.isSystemOwner,
+        isSystemOwner: isSystemAdministrator(user),
       },
       session: {
         createdAt: session.createdAt,
@@ -272,7 +272,7 @@ function formatError(err: AuthServiceError): string {
     case 'bootstrap_failed':
       return `首次登录初始化失败：${err.message}`;
     case 'account_disabled':
-      return '账号已被禁用，无法登录，请联系系统所有者';
+      return '账号已被禁用，无法登录，请联系系统管理员';
     case 'identity_detached':
       return '使用另一种方式登录 CDS 后重新绑定 GitHub';
     default:

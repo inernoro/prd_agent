@@ -125,7 +125,7 @@ it('详情各区独立就绪，切换会话丢弃旧读，版本只在所有者�
     await page.getByText('branch-c', { exact: true }).first().waitFor();
     await tab('部署与版本');
     await page.getByTitle(/^run-c/).waitFor();
-    await page.getByText(/不可变部署版本仅系统所有者可用/).waitFor();
+    await page.getByText(/不可变部署版本仅系统管理员可用/).waitFor();
     await tab('数据存储');
     await expect.poll(() => calls.slice(offset)).toContain('/api/branches/c/resources');
     expect(calls.slice(offset)).not.toContain('/api/deployment-versions');

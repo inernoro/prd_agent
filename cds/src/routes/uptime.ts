@@ -1,3 +1,4 @@
+import { isSystemAdministrator } from '../domain/auth.js';
 import { grantMonitorRead } from '../services/monitor-read-access.js';
 import { monitorProjection } from '../services/monitor-projection.js';
 import { identityForAlarm, type AlarmIdentitySettings } from '../services/alarm-identity.js';
@@ -268,8 +269,8 @@ export function createUptimeRouter(deps: {
     const selected = req.query.subscribed === 'true' ? annotated.filter(target => target.overviewIncluded) : annotated;
     const scope = projectScopeOf(req);
     // 公开演示实例与限权全局 Key 不得凭摘要读取独立监控的私有数据。
-    const viewer = req as Request & { cdsUser?: { isSystemOwner?: boolean }; cdsAccess?: { access: { projects: unknown } } };
-    const allowed = scope || (viewer.cdsAccess ? viewer.cdsAccess.access.projects === 'all' : viewer.cdsUser?.isSystemOwner);
+    const viewer = req as Request & { cdsUser?: { isSystemOwner?: boolean; isAdministrator?: boolean }; cdsAccess?: { access: { projects: unknown } } };
+    const allowed = scope || (viewer.cdsAccess ? viewer.cdsAccess.access.projects === 'all' : isSystemAdministrator(viewer.cdsUser));
     const event = typeof req.query.resultEvent === 'string' ? req.query.resultEvent : undefined;
     const view = allowed && req.query.subscribed !== 'true' ? monitorProjection(scope, undefined, Date.now(), event) : Promise.resolve({});
     const permit = allowed && !scope && req.query.subscribed !== 'true' ? grantMonitorRead(req, res) : undefined;
@@ -494,8 +495,8 @@ export function createUptimeRouter(deps: {
 
   const denyNotificationAccess = (req: Request, res: Response): boolean => {
     if (denySystemAlarmAccess(req, res)) return true;
-    const user = (req as Request & { cdsUser?: { isSystemOwner?: boolean } }).cdsUser;
-    if (user && user.isSystemOwner !== true) {
+    const user = (req as Request & { cdsUser?: { isSystemOwner?: boolean; isAdministrator?: boolean } }).cdsUser;
+    if (user && !isSystemAdministrator(user)) {
       res.status(403).json({ error: 'notification_settings_forbidden', message: '通知规则仅限系统管理员查看和调整，请联系管理员。' });
       return true;
     }

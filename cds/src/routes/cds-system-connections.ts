@@ -97,7 +97,7 @@ export function createCdsSystemConnectionsRouter(
       return false;
     }
     if (clusterIdentity?.memberOf(req) && !isHumanSystemOwner(req)) {
-      res.status(403).json({ error: { code: 'system_owner_required', message: '系统所有者才能批准或管理集群 MAP 配对' } });
+      res.status(403).json({ error: { code: 'system_owner_required', message: '系统管理员才能批准或管理集群 MAP 配对' } });
       return false;
     }
     return true;
@@ -213,7 +213,7 @@ export function createCdsSystemConnectionsRouter(
     const mode = clusterIdentity?.getConfig();
     if (mode?.role === 'member') {
       if (!isHumanSystemOwner(req)) {
-        res.status(403).type('html').send(renderAuthorizeError('请使用 CDS 系统所有者账号批准 MAP 接入。'));
+        res.status(403).type('html').send(renderAuthorizeError('请使用 CDS 系统管理员账号批准 MAP 接入。'));
         return;
       }
       const approval = readMapWorkspaceApproval(req.query);
@@ -286,7 +286,7 @@ export function createCdsSystemConnectionsRouter(
 
   router.post('/cds-system/connections/authorize', urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
     if (clusterIdentity?.getConfig()?.role !== 'member' || !isHumanSystemOwner(req)) {
-      res.status(403).type('html').send(renderAuthorizeError('请从绑定的 CDS 节点由系统所有者确认授权。'));
+      res.status(403).type('html').send(renderAuthorizeError('请从绑定的 CDS 节点由系统管理员确认授权。'));
       return;
     }
     const approval = readMapWorkspaceApproval(req.body);
