@@ -56,9 +56,23 @@ public static class RequestOriginExtensions
         if (declared != null) return declared;
 
         // 逗号分隔时取第一跳（最靠近用户的那一段）
-        var proto = First(request.Headers["X-Forwarded-Proto"].FirstOrDefault()) ?? request.Scheme;
+        var proto = ResolveScheme(request);
         var host = ResolveHost(request);
         return $"{proto}://{host}".TrimEnd('/');
+    }
+
+    private static string ResolveScheme(HttpRequest request)
+    {
+        var forwardedProto = First(request.Headers["X-Forwarded-Proto"].FirstOrDefault());
+        if (forwardedProto != null) return forwardedProto;
+        if (string.Equals(First(request.Headers["X-Forwarded-Ssl"].FirstOrDefault()), "on", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(First(request.Headers["Front-End-Https"].FirstOrDefault()), "on", StringComparison.OrdinalIgnoreCase))
+            return Uri.UriSchemeHttps;
+        var cfVisitor = request.Headers["CF-Visitor"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(cfVisitor)
+            && cfVisitor.Contains("\"scheme\":\"https\"", StringComparison.OrdinalIgnoreCase))
+            return Uri.UriSchemeHttps;
+        return request.Scheme;
     }
 
     /// <summary>

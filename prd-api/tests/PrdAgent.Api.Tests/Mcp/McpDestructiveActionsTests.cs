@@ -1,5 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Security.Claims;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using PrdAgent.Api.Authentication;
+using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Api.Mcp;
 using Shouldly;
 using Xunit;
@@ -231,5 +241,248 @@ public class McpDestructiveActionsTests
         text.ShouldContain("IsDestructiveRequest",
             customMessage: $"{relative} 只看 HTTP 方法 —— 登记表与业务路由都收任意 POST 路径，"
                 + "POST /api/web-pages/batch-delete 会从这里漏过去");
+    }
+
+    [Theory]
+    [InlineData("DELETE", "/api/open/web-pages/pages/s1")]
+    [InlineData("DELETE", "/api/open/marketplace/skills/k1")]
+    [InlineData("DELETE", "/api/open/document-store/publisher/stores/s1/nodes/n1")]
+    [InlineData("POST", "/api/open/web-pages/shares/sh1/revoke")]
+    [InlineData("POST", "/api/open/document-store/publisher/stores/s1/tutorial-link-graph/publish")]
+    [InlineData("POST", "/api/open/document-store/publisher/stores/s1/tutorial-link-graph/rollback")]
+    [InlineData("PATCH", "/api/open/web-pages/pages/s1/visibility")]
+    [InlineData("GET", "/api/open/marketplace/skills/upload-info")]
+    [InlineData("GET", "/api/open/marketplace/skills/upload-info/?slug=demo")]
+    [InlineData("POST", "/api/open/marketplace/skills/upload")]
+    [InlineData("POST", "/api/open/marketplace/skills/upload/")]
+    [InlineData("POST", "/api/defect-agent/shares")]
+    [InlineData("POST", "/api/defect-agent/shares/batch")]
+    [InlineData("POST", "/api/document-store/share-links/l1/short-link")]
+    public void 防破坏保护开启时_连开放层删除撤销与公开覆盖一并拦截(string method, string path)
+        => McpDestructiveActions.IsBlockedUnderNoDelete(method, path).ShouldBeTrue();
+
+    [Theory]
+    [InlineData("GET", "/api/defect-agent/defects/trash")]
+    [InlineData("GET", "/api/defect-agent/shares")]
+    [InlineData("GET", "/api/defect-agent/shares/sh1/reports")]
+    [InlineData("POST", "/api/defect-agent/share/view/tok/comments")]
+    [InlineData("POST", "/api/defect-agent/share/view/tok/report")]
+    [InlineData("GET", "/api/open/web-pages/shares")]
+    [InlineData("GET", "/api/open/marketplace/skills")]
+    [InlineData("POST", "/api/open/marketplace/skills/s1/favorite")]
+    [InlineData("POST", "/api/open/speech/runs")]
+    [InlineData("POST", "/api/open/web-pages/pages")]
+    [InlineData("POST", "/api/open/web-pages/pages/s1/share")]
+    [InlineData("PUT", "/api/open/document-store/entries/e1/content")]
+    [InlineData("POST", "/api/open/visual/images")]
+    public void 防破坏保护开启时_正常读写与生成不误拦(string method, string path)
+        => McpDestructiveActions.IsBlockedUnderNoDelete(method, path).ShouldBeFalse();
+
+    [Fact]
+    public async Task 防破坏保护开启时_海鲜市场开放控制器直接拒绝签票上传与删除()
+    {
+        var claims = new List<Claim>
+        {
+            new("boundUserId", "u1"),
+            new("agentApiKeyId", "k1"),
+            new("scope", McpCapabilityCatalog.ScopeMarketplaceWrite),
+            new(ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1"),
+        };
+        var httpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(claims, "ApiKey")),
+        };
+        httpContext.Request.Headers.Authorization = "Bearer sk-ak-test";
+        var controller = new MarketplaceSkillsOpenApiController(null!, null!, null!, null!, null!, null!)
+        {
+            ControllerContext = new ControllerContext { HttpContext = httpContext },
+        };
+
+        var provider = new EphemeralDataProtectionProvider();
+        var uploadInfoResp = controller.UploadInfo(provider);
+        uploadInfoResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+
+        using var ms = new MemoryStream(Encoding.UTF8.GetBytes("PK\x03\x04"));
+        var zip = new FormFile(ms, 0, ms.Length, "file", "skill.zip");
+        var uploadResp = await controller.Upload(zip, "demo", "desc", null, null, "my-skill", "1.0.0", "auto", CancellationToken.None);
+        uploadResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+
+        var deleteResp = await controller.Delete("skill-1", CancellationToken.None);
+        deleteResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+    }
+
+    [Fact]
+    public async Task 防破坏保护开启时_教程链接图发布与回滚控制器直接拒绝()
+    {
+        var claims = new List<Claim>
+        {
+            new("boundUserId", "u1"),
+            new("agentApiKeyId", "k1"),
+            new("scope", McpCapabilityCatalog.ScopeDocStoreWrite),
+            new(ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1"),
+        };
+        var httpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(claims, "ApiKey")),
+        };
+        var controller = new DocumentStorePublisherTutorialLinkGraphController(null!, null!)
+        {
+            ControllerContext = new ControllerContext { HttpContext = httpContext },
+        };
+
+        var pubResp = await controller.Publish("s1", new TutorialLinkGraphPublishRequest
+        {
+            Publisher = "demo", ExpectedDraftSha256 = new string('a', 64),
+        }, CancellationToken.None);
+        pubResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+
+        var rbResp = await controller.Rollback("s1", new TutorialLinkGraphRollbackRequest
+        {
+            Publisher = "demo", VersionId = "v1", ExpectedPublishedSha256 = new string('b', 64),
+        }, CancellationToken.None);
+        rbResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+    }
+
+    [Theory]
+    [InlineData("POST", "/api/open/tasks")]
+    [InlineData("POST", "/api/open/defect-agent/defects")]
+    [InlineData("POST", "/api/open/marketplace/skills/s1/favorite")]
+    [InlineData("POST", "/api/open/marketplace/skills/s1/unfavorite")]
+    [InlineData("POST", "/api/open/web-pages/pages")]
+    [InlineData("PATCH", "/api/open/web-pages/shares/sh1")]
+    [InlineData("PUT", "/api/open/document-store/entries/e1/content")]
+    [InlineData("DELETE", "/api/open/web-pages/pages/s1")]
+    [InlineData("GET", "/api/open/web-pages/upload-info")]
+    [InlineData("GET", "/api/open/web-pages/upload-info/?siteId=s1")]
+    [InlineData("GET", "/api/open/defect-agent/defects/d1/upload-info")]
+    [InlineData("GET", "/api/open/marketplace/skills/upload-info")]
+    [InlineData("GET", "/api/open/document-store/publisher/image-upload-info")]
+    public void 仅只读模式开启时_一切写入修改与上传票据一并拦截(string method, string path)
+        => McpDestructiveActions.IsBlockedUnderReadOnly(method, path).ShouldBeTrue();
+
+    [Theory]
+    [InlineData("GET", "/api/open/tasks/mine")]
+    [InlineData("GET", "/api/open/defect-agent/defects")]
+    [InlineData("GET", "/api/open/web-pages/pages")]
+    [InlineData("GET", "/api/open/web-pages/shares")]
+    [InlineData("GET", "/api/open/marketplace/skills")]
+    [InlineData("GET", "/api/open/document-store/stores")]
+    [InlineData("HEAD", "/api/open/web-pages/pages")]
+    [InlineData("OPTIONS", "/api/open/web-pages/pages")]
+    public void 仅只读模式开启时_纯只读查询正常放行(string method, string path)
+        => McpDestructiveActions.IsBlockedUnderReadOnly(method, path).ShouldBeFalse();
+
+    [Theory]
+    [InlineData("/api/mcp", true)]
+    [InlineData("/api/mcp/", true)]
+    [InlineData("/API/MCP?v=1", true)]
+    [InlineData("/api/mcp-console/clients/delete", false)]
+    [InlineData("/api/open/web-pages/pages", false)]
+    public void MCP网关路径判据只精确放行JSON_RPC入口(string path, bool expected)
+        => McpDestructiveActions.IsMcpGatewayPath(path).ShouldBe(expected);
+
+    [Fact]
+    public void 动态工具在仅只读模式下仅暴露纯查询端点()
+    {
+        var scopes = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase) { "agent.demo:invoke" };
+        var getEp = new PrdAgent.Core.Models.AgentOpenEndpoint
+        {
+            Id = "ep-get", AgentKey = "demo", Title = "查询", HttpMethod = "GET", Path = "/api/open/demo/items",
+            IsActive = true, RequiredScopes = ["agent.demo:invoke"],
+        };
+        var postEp = new PrdAgent.Core.Models.AgentOpenEndpoint
+        {
+            Id = "ep-post", AgentKey = "demo", Title = "写入", HttpMethod = "POST", Path = "/api/open/demo/items",
+            IsActive = true, RequiredScopes = ["agent.demo:invoke"],
+        };
+        var uploadInfoEp = new PrdAgent.Core.Models.AgentOpenEndpoint
+        {
+            Id = "ep-up", AgentKey = "demo", Title = "上传票据", HttpMethod = "GET", Path = "/api/open/demo/upload-info",
+            IsActive = true, RequiredScopes = ["agent.demo:invoke"],
+        };
+
+        PrdAgent.Api.Controllers.McpGatewayController.DynamicToolVisible(getEp, scopes, "u1", blockDestructive: true, readOnly: true).ShouldBeTrue();
+        PrdAgent.Api.Controllers.McpGatewayController.DynamicToolVisible(postEp, scopes, "u1", blockDestructive: true, readOnly: true).ShouldBeFalse();
+        PrdAgent.Api.Controllers.McpGatewayController.DynamicToolVisible(uploadInfoEp, scopes, "u1", blockDestructive: true, readOnly: true).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/defect-agent/shares/sh1/scores/stream", "api/defect-agent/shares/{shareId}/scores/stream", false)]
+    [InlineData("GET", "/api/defect-agent/shares/sh1/scores/stream", null, false)]
+    [InlineData("GET", "/api/pr-review/items/1/ai/summary/stream", "api/pr-review/items/{id}/ai/summary/stream", false)]
+    [InlineData("GET", "/api/bookshelf/books/1/digest/stream", "api/bookshelf/books/{bookId}/digest/stream", false)]
+    [InlineData("GET", "/api/defect-agent/unregistered-action", "api/defect-agent/unregistered-action", false)]
+    [InlineData("GET", "/api/defect-agent/defects/d1/upload-info", "api/defect-agent/defects/{id}/upload-info", false)]
+    [InlineData("GET", "/api/open/web-pages/upload-info", "api/open/web-pages/upload-info", false)]
+    [InlineData("POST", "/api/open/tasks", "api/open/tasks", false)]
+    [InlineData("GET", "/api/custom/live/stream", null, true)]
+    [InlineData("POST", "/api/custom/write", null, true)]
+    public void 仅只读直连白名单_拦截带副作用GET与未登记管理路由(
+        string method, string path, string? routeTemplate, bool loopback)
+        => McpDestructiveActions.IsAllowedDirectReadOnlyRequest(method, path, routeTemplate, loopback).ShouldBeFalse();
+
+    [Theory]
+    [InlineData("POST", "/api/mcp", "api/mcp", false)]
+    [InlineData("GET", "/api/mcp", "api/mcp", false)]
+    [InlineData("GET", "/api/open/web-pages/pages", "api/open/web-pages/pages", false)]
+    [InlineData("GET", "/api/open/speech/runs/r1/audio", "api/open/speech/runs/{runId}/audio", false)]
+    [InlineData("GET", "/api/defect-agent/defects", "api/defect-agent/defects", false)]
+    [InlineData("GET", "/api/defect-agent/shares", "api/defect-agent/shares", false)]
+    [InlineData("GET", "/api/v1/models", "api/v1/models", false)]
+    [InlineData("GET", "/api/custom/dynamic-read", null, true)]
+    public void 仅只读直连白名单_放行MCP入口与已登记只读路由(
+        string method, string path, string? routeTemplate, bool loopback)
+        => McpDestructiveActions.IsAllowedDirectReadOnlyRequest(method, path, routeTemplate, loopback).ShouldBeTrue();
+
+    [Fact]
+    public void 仅只读与防破坏分享可见性门禁均已正确接线()
+    {
+        var mw = McpSourceGuard.StripComments(
+            McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Middleware/AdminPermissionMiddleware.cs"));
+        var invoke = mw[mw.IndexOf("public async Task Invoke(", StringComparison.Ordinal)..];
+        var readOnlyGate = invoke.IndexOf("ReadOnlyClaim", StringComparison.Ordinal);
+        var earlyReturn = invoke.IndexOf("if (required == null)", StringComparison.Ordinal);
+        readOnlyGate.ShouldBeGreaterThan(-1);
+        readOnlyGate.ShouldBeLessThan(earlyReturn);
+        invoke.ShouldContain("IsAllowedDirectReadOnlyRequest(method, path, matchedRoute, isGatewayLoopback)");
+
+        var shareUpdate = McpSourceGuard.StripComments(
+            McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Controllers/Api/WebPagesOpenApiController.FilesAndSharing.cs"));
+        var updateBody = McpSourceGuard.Slice(shareUpdate, "public async Task<IActionResult> UpdatePageShare", "public sealed class RenewPageShareRequest");
+        updateBody.ShouldContain("BlockDestructiveClaim");
+        updateBody.ShouldContain("external && request.ExpiresInDays != null");
+
+        var renewBody = McpSourceGuard.Slice(shareUpdate, "public async Task<IActionResult> RenewPageShare", "public sealed class RevokeShareRequest");
+        renewBody.ShouldContain("BlockDestructiveClaim");
+        renewBody.ShouldContain("IsExternallyAccessibleShare(share)");
+
+        var shareCreate = McpSourceGuard.StripComments(
+            McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Controllers/Api/WebPagesOpenApiController.cs"));
+        var createBody = McpSourceGuard.Slice(shareCreate, "public async Task<IActionResult> CreateShare", "BuildSiteManagementUrl");
+        createBody.ShouldContain("BlockDestructiveClaim");
+
+        var docOpenApi = McpSourceGuard.StripComments(
+            McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Controllers/Api/DocumentStoreOpenApiController.cs"));
+        var docWritable = McpSourceGuard.Slice(docOpenApi, "LoadWritableStoreAsync(", "GetActorAsync(");
+        docWritable.ShouldContain("BlockDestructiveClaim");
+        docWritable.ShouldContain("IsExternallyAccessibleAsync(");
+
+        var docPub = McpSourceGuard.StripComments(
+            McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Controllers/Api/DocumentStorePublisherController.cs"));
+        var putBody = McpSourceGuard.Slice(docPub, "public async Task<IActionResult> PutNode(", "public async Task<IActionResult> DeleteCreatedNode(");
+        putBody.ShouldContain("BlockDestructiveClaim");
+        putBody.ShouldContain("IsExternallyAccessibleAsync(");
+        var setPrimaryBody = McpSourceGuard.Slice(docPub, "public async Task<IActionResult> SetPrimary(", "private async Task<IActionResult> CreateNodeAsync(");
+        setPrimaryBody.ShouldContain("BlockDestructiveClaim");
+        setPrimaryBody.ShouldContain("IsExternallyAccessibleAsync(");
+
+        var docAssets = McpSourceGuard.StripComments(
+            McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Controllers/Api/DocumentStorePublisherAssetsController.cs"));
+        var imgInfoBody = McpSourceGuard.Slice(docAssets, "public async Task<IActionResult> ImageUploadInfo(", "public async Task<IActionResult> UploadImage(");
+        imgInfoBody.ShouldContain("BlockDestructiveClaim");
+        imgInfoBody.ShouldContain("IsExternallyAccessibleAsync(");
+        var imgUpBody = McpSourceGuard.Slice(docAssets, "public async Task<IActionResult> UploadImage(", "DetectImageMime(");
+        imgUpBody.ShouldContain("BlockDestructiveClaim");
+        imgUpBody.ShouldContain("IsExternallyAccessibleAsync(");
     }
 }

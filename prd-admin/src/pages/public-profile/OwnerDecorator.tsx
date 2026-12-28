@@ -154,12 +154,8 @@ function BackgroundSwatch({
     <button
       type="button"
       onClick={onClick}
-      className={[
-        'relative overflow-hidden rounded-lg border transition-all',
-        active
-          ? 'border-sky-400/70 ring-2 ring-sky-400/30'
-          : 'border-token-subtle hover-border-token',
-      ].join(' ')}
+      data-selected={active ? 'true' : undefined}
+      className="surface-selectable surface-thumb-hover relative overflow-hidden rounded-lg border border-token-subtle transition-colors"
       title={theme.label}
       style={{ aspectRatio: '4 / 3', background: theme.base }}
     >

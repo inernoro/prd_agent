@@ -1,6 +1,7 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { isKeyboardFocusModality } from '@/lib/focusModality';
 
 /**
  * 系统弹窗：控制台形态（2026-09-01 用户选定方向 A）。
@@ -30,6 +31,7 @@ export function Dialog({
   contentStyle,
   titleAction,
   titleCenter,
+  onOpenAutoFocus,
   onCloseAutoFocus,
   zIndex,
   closePlacement = 'right',
@@ -56,12 +58,25 @@ export function Dialog({
   titleAction?: React.ReactNode;
   /** 标题栏居中的内容（如标签切换） */
   titleCenter?: React.ReactNode;
+  onOpenAutoFocus?: React.ComponentProps<typeof DialogPrimitive.Content>['onOpenAutoFocus'];
   onCloseAutoFocus?: React.ComponentProps<typeof DialogPrimitive.Content>['onCloseAutoFocus'];
   /** 覆盖 Overlay 的 z-index 层级（默认 z-100）；需要在更高层弹窗上方时使用 */
   zIndex?: number;
   /** 关闭按钮位置；沉浸式编辑器可放在左侧。 */
   closePlacement?: 'left' | 'right';
 }) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const handleOpenAutoFocus: React.ComponentProps<typeof DialogPrimitive.Content>['onOpenAutoFocus'] = (event) => {
+    if (onOpenAutoFocus) {
+      onOpenAutoFocus(event);
+      return;
+    }
+    // 鼠标/触控打开弹窗时将焦点落在静默容器本体，避免左上/右上关闭按钮 × 莫名套上焦点框（R-11）
+    if (!isKeyboardFocusModality()) {
+      event.preventDefault();
+      contentRef.current?.focus({ preventScroll: true });
+    }
+  };
   const closeButton = (
     <DialogPrimitive.Close
       // 22px 是控制台密度里合适的视觉尺寸，但它同时也是点击区，手指按不准。
@@ -83,6 +98,9 @@ export function Dialog({
           style={{ zIndex: zIndex ?? 100 }}
         >
         <DialogPrimitive.Content
+          ref={contentRef}
+          tabIndex={-1}
+          onOpenAutoFocus={handleOpenAutoFocus}
           onCloseAutoFocus={onCloseAutoFocus}
           {...(description ? {} : ({ 'aria-describedby': undefined } as const))}
           className={[

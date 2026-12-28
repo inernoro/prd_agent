@@ -987,7 +987,7 @@ export function TeamDashboard() {
                       style={{
                         color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                         background: active ? (isLight ? 'var(--bg-card)' : 'var(--nested-block-bg)') : 'transparent',
-                        boxShadow: active && isLight ? '0 1px 2px rgba(15, 23, 42, 0.06), 0 0 0 1px rgba(15, 23, 42, 0.08)' : 'none',
+                        boxShadow: active && isLight ? '0 1px 2px rgba(15, 23, 42, 0.06), inset 0 0 0 1px rgba(15, 23, 42, 0.08)' : 'none',
                       }}
                       onClick={() => setViewMode(opt.key)}
                     >

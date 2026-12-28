@@ -3803,7 +3803,7 @@ export default function CdsAgentPage() {
 	    const officialPoolReady = Boolean(runtimeStatus && runtimeStatus.instanceCount > 0 && runtimeStatus.healthyCount > 0);
 	    const liteModeActive = Boolean(runtimeStatus?.liteReviewAvailable && !officialPoolReady);
 	    const simpleComposer = (
-	      <div className="mx-auto w-full max-w-[820px] rounded-2xl p-3 transition focus-within:ring-1 focus-within:ring-[color:var(--border-focus)]" style={{ background: 'var(--nested-block-bg)' }}>
+	      <div className="mx-auto w-full max-w-[820px] rounded-2xl p-3 transition focus-within:ring-1 focus-within:ring-inset focus-within:ring-[color:var(--border-focus)]" style={{ background: 'var(--nested-block-bg)' }}>
 	        {liteModeActive && (
 	          <div className="mb-2 rounded-lg px-3 py-2 text-[11px] leading-relaxed text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(59,130,246,0.1)', border: '1px solid transparent' }}>
 	            当前为 <strong>Lite 预览模式</strong>：尚未配置 Claude/Anthropic provider，系统改用现有模型做<strong>只读</strong>代码审查（不修改文件、不执行命令、无需审批）。结果为预览级，配置官方 provider 后自动升级为商业级审查。

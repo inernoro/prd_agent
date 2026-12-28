@@ -42,6 +42,18 @@ export const authorizeMcpCall = (id: string, scope: string) =>
 export const revokeMcpClients = (clients: Record<string, NonNullable<McpClientDto['cleanupReason']>>) =>
   apiRequest<{ revoked: number; skipped: number }>(api.mcpConsole.revokeClients(), { method: 'POST', body: { clients } });
 
+export const deleteMcpClients = (input: { keyIds?: string[]; unusedOnly?: boolean; pendingOnly?: boolean }) =>
+  apiRequest<{ deleted: number; deletedIds: string[]; skipped: number }>(api.mcpConsole.deleteClients(), {
+    method: 'POST',
+    body: input,
+  });
+
+export const disableMcpClients = (keyIds: string[]) =>
+  apiRequest<{ disabled: number; skipped: number }>(api.mcpConsole.disableClients(), {
+    method: 'POST',
+    body: { keyIds },
+  });
+
 export const changeMcpLimit = (client: McpClientDto, state: McpLimitState, restore: boolean, sourceLogId?: string) =>
   apiRequest<{ keyId: string; stamp: McpReliefEvent }>(api.mcpConsole.relief(encodeURIComponent(client.keyId)), {
     method: 'POST',

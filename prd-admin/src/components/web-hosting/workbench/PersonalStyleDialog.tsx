@@ -210,7 +210,7 @@ export function PersonalStyleDialog({
                   aria-checked={selected}
                   aria-label={site.title || '未命名网页'}
                   onClick={() => setSiteId(selected ? null : site.id)}
-                  className="min-w-0 overflow-hidden rounded-lg text-left hover-bg-soft focus-visible:outline-none focus-visible:ring-2"
+                  className="min-w-0 overflow-hidden rounded-lg text-left hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset"
                   style={{ border: `1px solid ${selected ? 'var(--accent-primary)' : 'var(--border-subtle)'}` }}
                 >
                   <ReferenceSiteThumbnail site={site} />

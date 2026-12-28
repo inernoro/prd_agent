@@ -189,10 +189,64 @@ public sealed class McpWebHostingPermissionTests
     }
 
 
-    private static WebPagesOpenApiController WebController(IHostedSiteService sites, MongoDbContext? db = null)
+    [Theory]
+    [InlineData("public")]
+    [InlineData("logged-in")]
+    public async Task 防破坏保护开启时_禁止创建对外公开或登录可见分享(string visibility)
     {
-        Claim[] claims = [new("boundUserId", "u"), new("agentApiKeyId", "k"),
-            new("scope", McpCapabilityCatalog.ScopeWebPagesWrite)];
+        var site = new HostedSite { Id = "s", OwnerUserId = "u", Visibility = "private" };
+        var sites = new Mock<IHostedSiteService>(MockBehavior.Strict);
+        sites.Setup(x => x.GetByIdAsync("s", "u", CancellationToken.None)).ReturnsAsync(site);
+        sites.Setup(x => x.CanCreateShareAsync(It.IsAny<IReadOnlyCollection<string>>(), "u", CancellationToken.None)).ReturnsAsync(true);
+        var controller = WebController(sites.Object, blockDestructive: true);
+        var response = await controller.CreateShare("s", new() { Visibility = visibility }, CancellationToken.None);
+        var objectResult = response.ShouldBeOfType<ObjectResult>();
+        objectResult.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+        sites.VerifyAll();
+    }
+
+    [Fact]
+    public async Task 防破坏保护开启时_禁止覆盖已公开站点内容及领取覆盖上传凭证()
+    {
+        var site = new HostedSite { Id = "s", OwnerUserId = "u", Visibility = "public" };
+        var sites = new Mock<IHostedSiteService>(MockBehavior.Strict);
+        sites.Setup(x => x.GetByIdAsync("s", "u", CancellationToken.None)).ReturnsAsync(site);
+        sites.Setup(x => x.CanEditSiteAsync(site, "u", CancellationToken.None)).ReturnsAsync(true);
+        var controller = WebController(sites.Object, blockDestructive: true);
+        controller.Request.Headers.Authorization = "Bearer sk-ak-test";
+
+        var uploadInfoResp = await controller.GetUploadInfo("s");
+        uploadInfoResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+
+        using var ms = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("<html>hi</html>"));
+        var file = new FormFile(ms, 0, ms.Length, "file", "index.html");
+        var reuploadResp = await controller.ReuploadFile("s", file, null, null);
+        reuploadResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+
+        var updateMetaResp = await controller.UpdatePage("s", new() { Title = "hacked" });
+        updateMetaResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+
+        var commentsResp = await controller.SetPageCommentsEnabled("s", new() { Enabled = false }, CancellationToken.None);
+        commentsResp.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+        sites.VerifyAll();
+    }
+
+    private static WebPagesOpenApiController WebController(
+        IHostedSiteService sites,
+        MongoDbContext? db = null,
+        bool blockDestructive = false,
+        bool readOnly = false)
+    {
+        var claims = new List<Claim>
+        {
+            new("boundUserId", "u"),
+            new("agentApiKeyId", "k"),
+            new("scope", McpCapabilityCatalog.ScopeWebPagesWrite),
+        };
+        if (blockDestructive || readOnly)
+            claims.Add(new(ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1"));
+        if (readOnly)
+            claims.Add(new(ApiKeyAuthenticationHandler.ReadOnlyClaim, "1"));
         var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "ApiKey")) };
         context.Request.Scheme = "https";
         context.Request.Host = new HostString("map.example");
