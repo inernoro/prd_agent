@@ -1025,6 +1025,8 @@ class SkillVersionBindingAndCohortAuditTests(unittest.TestCase):
         self.assertIn('data-vw-seg-tooltip', html)
         self.assertIn('data-vw-accel-badge', html)
         self.assertIn('data-vw-fast-pill', html)
+        self.assertIn('data-vw-play-toggle', html)
+        self.assertIn('class="vw-video-hit is-paused"', html)
         self.assertIn('闲置加速 2 段', html)
         # 3) 通过全部 VR-01..VR-10 阻断门禁，零 error
         audit = qr.audit_report_html(html, verdict="pass", metadata={"branch": "main"})

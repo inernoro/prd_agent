@@ -254,6 +254,16 @@ html[data-title-masked="true"] .hero-title-wrap{position:absolute;width:1px;heig
 html[data-title-masked="true"] .vw-stage-deck{height:clamp(290px,calc(100vh - 216px),570px)}
 .vw-vmedia{position:relative;width:100%;height:100%;background:var(--dw-sunken);transform:translateZ(0)}
 .vw-vmedia video{width:100%;height:100%;max-height:none;background:var(--dw-sunken);object-fit:contain}
+/* 点击视频画面即可播放/暂停（避开底部 50px 原生控制条，跨 Chrome/Edge/Firefox/Safari 零双击冲突） */
+.vw-video-hit{position:absolute;inset:0 0 50px 0;z-index:4;display:flex;align-items:center;justify-content:center;width:100%;padding:0;border:0;background:transparent;cursor:pointer;outline:none}
+.vw-video-hit:focus-visible{box-shadow:inset 0 0 0 2px var(--dw-primary)}
+.vw-play-icon{display:inline-flex;align-items:center;justify-content:center;width:56px;height:56px;border-radius:999px;background:rgba(15,23,42,.68);border:1px solid rgba(255,255,255,.24);color:#f8fafc;box-shadow:0 8px 24px rgba(0,0,0,.38);opacity:0;transform:scale(.92);transition:opacity .18s ease,transform .18s ease,background .15s ease;pointer-events:none}
+.vw-video-hit.is-paused .vw-play-icon{opacity:1;transform:scale(1)}
+.vw-video-hit.is-paused:hover .vw-play-icon{background:rgba(15,23,42,.86);transform:scale(1.06)}
+.vw-play-icon svg{width:24px;height:24px;margin-left:3px}
+.vw-video-shell.is-pinned .vw-video-hit{inset:0 0 34px 0}
+.vw-video-shell.is-pinned .vw-play-icon{width:34px;height:34px}
+.vw-video-shell.is-pinned .vw-play-icon svg{width:15px;height:15px;margin-left:2px}
 /* 闲置段快进提示（柔和毛玻璃淡入淡出，禁止频繁闪烁抢视线） */
 .vw-accel-badge{position:absolute;top:12px;right:12px;z-index:8;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:rgba(15,23,42,.78);border:1px solid rgba(255,255,255,.16);color:#f1f5f9;font-size:12px;font-weight:500;line-height:1.2;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.26);opacity:0;transition:opacity .22s ease}
 .vw-accel-badge.is-visible{opacity:1}

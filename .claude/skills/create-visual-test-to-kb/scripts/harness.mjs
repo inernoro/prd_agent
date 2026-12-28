@@ -9,7 +9,7 @@
 
 import { createRequire } from 'module';
 import { loadPlaywright } from './playwright-runtime.mjs';
-import { clickWithPointer, installRecordingPointer } from './recording-pointer.mjs';
+import { clickWithPointer, hoverWithPointer, installRecordingPointer, movePointerTo } from './recording-pointer.mjs';
 import {
   normalizeMarkBox,
   normalizeMarks,
@@ -19,6 +19,8 @@ import {
 } from './design-acceptance.mjs';
 export {
   clickWithPointer,
+  hoverWithPointer,
+  movePointerTo,
   normalizeMarkBox,
   normalizeMarks,
   prepareDesignTask,
@@ -1449,6 +1451,34 @@ export async function stepClick(page, outDir, stepNo, locator, name, caption, { 
     return { ok: true };
   } finally {
     closeActiveIntent(page);
+  }
+}
+
+export async function stepHover(page, outDir, stepNo, locator, name, caption, { timeout = 10000, expectText, shape = 'circle', color = '#22c55e', settleMs = 380, holdMs = 0, allowStatic = false, intentText, intentBadge, ...shotOpts } = {}) {
+  await locator.first().waitFor({ state: 'visible', timeout }).catch(() => {});
+  if (!shotOpts.skipReady) await waitForReady(page, { customLoaderSelectors: shotOpts.customLoaderSelectors });
+  const cue = await announceIntent(page, intentText || caption, {
+    stepNo,
+    badge: intentBadge || `步骤 ${stepNo} · 即将悬停`,
+  });
+  if (cue) cue.rawActionSec = Number(((Date.now() - contextVideoMeta.get(page.context()).startedAt) / 1000).toFixed(3));
+  try {
+    await hoverWithPointer(page, locator.first(), { timeout });
+    if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, caption);
+    else await briskSettle(page, settleMs);
+    await box(page, locator, stepNo, { shape, color });
+    const rec = await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, {
+      expectText,
+      ...shotOpts,
+      skipReady: true,
+      _suppressAutoSubtitle: true,
+    });
+    await clearBoxes(page);
+    closeActiveIntent(page);
+    return { ok: true, rec };
+  } catch (err) {
+    closeActiveIntent(page);
+    return { ok: false, error: err?.message || String(err) };
   }
 }
 

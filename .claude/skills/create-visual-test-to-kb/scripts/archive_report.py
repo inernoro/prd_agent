@@ -3409,6 +3409,10 @@ def build_interactive_html(
             '<div class="vw-stage-deck">'
             '<div class="vw-vmedia">'
             f'<video data-acceptance-video aria-labelledby="acceptance-video-title" autoplay muted playsinline controls preload="metadata"{poster_attr} src="{html.escape(video_src, quote=True)}">{track_html}</video>'
+            '<button type="button" class="vw-video-hit is-paused" data-vw-play-toggle aria-label="点击画面播放或暂停视频" title="点击画面播放 / 暂停">'
+            '<span class="vw-play-icon" aria-hidden="true">'
+            '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
+            '</span></button>'
             '<div class="vw-accel-badge" data-vw-accel-badge aria-live="polite">'
             '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
             '<polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/></svg>'
@@ -4517,6 +4521,32 @@ def build_interactive_html(
       var segNextBtn=scrubberEl?scrubberEl.querySelector('[data-vw-seg-next]'):null;
       var stepsMenuEl=scrubberEl?scrubberEl.querySelector('[data-vw-steps-menu]'):null;
       var stepPickBtns=scrubberEl?Array.prototype.slice.call(scrubberEl.querySelectorAll('[data-vw-step-pick]')):[];
+      var playHitBtn=videoShell.querySelector('[data-vw-play-toggle]');
+      function syncPlayHitState(){{
+        if(!playHitBtn) return;
+        var paused=!!(accVideo.paused||accVideo.ended);
+        playHitBtn.classList.toggle('is-paused',paused);
+        playHitBtn.setAttribute('aria-label',paused?'点击画面播放视频':'点击画面暂停视频');
+      }}
+      function toggleVideoPlay(){{
+        if(accVideo.ended){{
+          try{{accVideo.currentTime=0;}}catch(err){{}}
+        }}
+        if(accVideo.paused||accVideo.ended){{
+          var pr=accVideo.play();
+          if(pr&&pr.catch) pr.catch(function(){{}});
+        }}else{{
+          accVideo.pause();
+        }}
+      }}
+      if(playHitBtn){{
+        playHitBtn.addEventListener('click',function(){{toggleVideoPlay();}});
+        accVideo.addEventListener('play',syncPlayHitState);
+        accVideo.addEventListener('playing',syncPlayHitState);
+        accVideo.addEventListener('pause',syncPlayHitState);
+        accVideo.addEventListener('ended',syncPlayHitState);
+        syncPlayHitState();
+      }}
       var currentSegIdx=0;
       var overlaySpeedWindows=[];
       (function buildOverlaySpeedWindows(){{
