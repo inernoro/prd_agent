@@ -798,9 +798,10 @@
       range.selectNodeContents(el);
       // 点到带内联标签的段落时只选实际命中的文字节点，绝不跨标签替换、破坏链接。
       if (el.childElementCount) {
-        var caret = document.caretRangeFromPoint?.(event.clientX, event.clientY);
-        if (caret && caret.startContainer.nodeType === Node.TEXT_NODE && el.contains(caret.startContainer))
-          range.selectNodeContents(caret.startContainer);
+        var hit = document.caretPositionFromPoint?.(event.clientX, event.clientY)?.offsetNode
+          || document.caretRangeFromPoint?.(event.clientX, event.clientY)?.startContainer;
+        if (hit?.nodeType === Node.TEXT_NODE && event.target.contains(hit)) range.selectNodeContents(hit);
+        else if (!event.target.childElementCount) range.selectNodeContents(event.target);
       }
       anchor = selectedTextAnchor(el, range);
     } else anchor = baseAnchor(el);

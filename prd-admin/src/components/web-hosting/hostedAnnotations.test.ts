@@ -383,6 +383,22 @@ it('改写模式回传真实选区序号和坐标，普通批注不携带改写�
   expect(comment).not.toHaveProperty('occurrence');
 });
 
+it.each(['standard', 'webkit', 'inline'])('点选含内联标签的段落只定位命中文字节点（%s）', async mode => {
+  const t = await setup();
+  const p = t.win.document.querySelector('p')!;
+  p.innerHTML = '37 人，第二批<strong>37</strong>人';
+  const num = p.querySelector('strong')!;
+  const range = t.win.document.createRange();
+  range.setStart(num.firstChild!, 1);
+  range.collapse(true);
+  if (mode === 'standard') Object.defineProperty(t.win.document, 'caretPositionFromPoint', { value: () => ({ offsetNode: num.firstChild }) });
+  if (mode === 'webkit') Object.defineProperty(t.win.document, 'caretRangeFromPoint', { value: () => range });
+  t.send({ type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/index.html?v=1', enabled: true, pickingText: true, threads: [] });
+  (mode === 'inline' ? num : p).click();
+  await expect.poll(() => t.messages.find(m => m.type === 'map-annotation-selected'))
+    .toMatchObject({ editText: '37', occurrence: { index: 1, total: 2 }, anchor: { prefix: '37 人，第二批', suffix: '人' } });
+});
+
 it('划词跨标签时不借用选区之外的同文，批注仍保留原句', async () => {
   const t = await setup();
   const p = t.win.document.querySelector('p')!;
