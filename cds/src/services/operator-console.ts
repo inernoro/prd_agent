@@ -15,6 +15,7 @@ import { RESTORE_LOGS, restoreReleaseLogs } from './release-log-repair.js';
 import type { IShellExecutor } from '../types.js';
 import type { StateService } from './state.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
+import { PUBLISHED_INDEX, runIndexRequest } from './mongo-index-approval.js';
 
 export type OperatorOpDanger = 'safe' | 'sensitive' | 'destructive';
 
@@ -64,6 +65,14 @@ class OperatorOpRegistry {
 }
 
 export const operatorOpRegistry = new OperatorOpRegistry();
+
+operatorOpRegistry.register({
+  id: PUBLISHED_INDEX,
+  name: 'MongoDB · 建立一条已发布的查询索引',
+  description: '仅限系统所有者逐笔批准。会扫描目标集合，不更新业务文档，不设 TTL。',
+  danger: 'destructive',
+  run: (ctx, args) => runIndexRequest(ctx, ctx.actor, args),
+});
 
 operatorOpRegistry.register({
   id: RESTORE_LOGS,

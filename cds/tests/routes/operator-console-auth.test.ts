@@ -15,6 +15,7 @@ import { createOperatorConsoleRouter, isOperatorSubmission } from '../../src/rou
 import { StateService } from '../../src/services/state.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import { operatorOpRegistry } from '../../src/services/operator-console.js';
+import * as publishedIndex from '../../src/services/mongo-index-approval.js';
 import { operatorApprovalService, OperatorQueueFull } from '../../src/services/operator-approval.js';
 import { installClusterIdentity } from '../../src/services/cluster-identity-context.js';
 
@@ -101,6 +102,38 @@ describe('operator-console 人类鉴权门', () => {
   const MEMBER = { 'x-test-member': '1' };
   const AGENT = { 'x-test-caller': 'first-agent' };
   const base = '/api/cds-system/operator';
+  it('发布清单单项只接受系统级提议，禁止直接执行，只有人类所有者可逐笔批准', async () => {
+    const opId = 'maintenance.build-index';
+    const args = {projectId:'prd-agent',branchId:'prd-agent-main',indexId:'logs.lookup'};
+    const body = {opId,args};
+    const caps = async (headers:Record<string,string>) =>
+      (await request(server,'GET',base+'/capabilities',undefined,headers)).body.ops.find((o:any)=>o.id===opId);
+    expect(await caps(AGENT)).toMatchObject({requestable:true,requiredArgs:['projectId','branchId','indexId']});
+    expect(await caps(MEMBER)).toMatchObject({requestable:false});
+    for (const caller of [MEMBER,{'x-test-peer':'other'}]) {
+      expect((await request(server,'POST',base+'/request',body,caller)).status).toBe(403);
+    }
+    expect((await request(server,'POST',base+'/run',body,OWNER)).status).toBe(403);
+    const prepare = vi.spyOn(publishedIndex, 'prepareIndexRequest').mockResolvedValue({
+      ...args, revision:'r', dbName:'demo', profileId:'api', docCount:10, catalogSha:'v1', definition:'{}', impact:'small' });
+    const run = vi.spyOn(operatorOpRegistry.get(opId)!, 'run').mockResolvedValue({summary:'done'});
+    try {
+      const send = () => request(server,'POST',base+'/request',body,AGENT);
+      const submitted = await send();
+      expect(submitted.status).toBe(202);
+      const id = submitted.body.receipt.id;
+      const route = base+'/requests/'+id+'/approve';
+      expect((await request(server,'POST',route,{},AGENT)).status).toBe(403);
+      expect(run).not.toHaveBeenCalled();
+      expect((await request(server,'POST',route,{scope:'session'},OWNER)).status).toBe(200);
+      expect(operatorApprovalService.get(id)?.approvedScope).toBe('once');
+      expect(run).toHaveBeenCalledWith(expect.objectContaining({actor:'owner'}),expect.objectContaining({revision:'r'}));
+      expect((await request(server,'POST',route,{},OWNER)).status).toBe(404);
+      expect((await send()).status).toBe(202);
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally { prepare.mockRestore(); run.mockRestore(); }
+  });
+
   describe('发布日志恢复的逐笔授权和原文保护', () => {
     const opId = 'release.restore-logs';
     const at = '2026-12-18T10:00:00.000Z';
