@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { apiUrl } from '@/lib/api';
 import { ChevronDown, MemoryStick } from 'lucide-react';
 import { hasMemoryHistory, hasMemorySnapshot, type MemoryReport, type MemoryPeriod } from '../../../../src/shared/memory-progress';
 import { usePlanningRead } from '../engineering-planning/planning-ui';
@@ -16,6 +17,15 @@ export function MemoryProgress({project,reload,range,select}:{
   if (project) query.set('project',project);
   const {data:raw, error, loading} = usePlanningRead<MemoryReport>('/api/speed/memory?' + query,reload);
   const data = hasMemorySnapshot(raw) ? raw : null;
+  const malformedHistory = !!data && !!period && data.timeline !== null && !hasMemoryHistory(data.timeline);
+  const broken = loading || error ? null : !data ? 'invalid-snapshot' : malformedHistory ? 'invalid-history' : null;
+  useEffect(() => {
+    if (!broken) return;
+    // A proxy can return HTTP 200 with a different shape. No browser URL, project, or payload.
+    void fetch(apiUrl('/api/client-events'), {method:'POST', headers:{'Content-Type':'application/json'},
+      credentials:'same-origin', referrerPolicy:'no-referrer', keepalive:true,
+      body:JSON.stringify({type:'memory-report-invalid', message:broken})}).catch(() => undefined);
+  }, [broken]);
   return <section className="sp-memory" data-memory-progress="" aria-label="内存与启动" aria-busy={loading}>
     <button type="button" className="sp-memory-toggle" aria-expanded={!!period}
       onClick={() => select(period ? '' : '1h')}>
@@ -35,8 +45,7 @@ export function MemoryProgress({project,reload,range,select}:{
         {data && <small>{project ? '当前项目' : '可见项目'} · {time(data.now)} 更新</small>}
       </div>
       {error && <p role="alert">{error}</p>}
-      {data && (hasMemoryHistory(data.timeline) ? <MemoryDetails key={period} report={data} /> :
-        <small role="status">内存历史暂时不可用，当前排队读数仍可查看。</small>)}
+      {data && <MemoryDetails key={period} report={malformedHistory ? {...data, timeline:null} : data} />}
     </>}
   </section>;
 }
@@ -104,7 +113,7 @@ export function MemoryDetails({report}:{report:MemoryReport}) {
       </>}
       {last && <button className="sp-memory-last" type="button" onClick={()=>setAt(last.at)}>定位最近一次休眠</button>}
       <small>每 30 秒采样，短暂等待可能未被记录。休眠按分支保留的回执去重，删除分支后对应记录可能不全。</small>
-    </> : <small>当前时段还没有内存历史采样。</small>}
+    </> : <small>{t ? '当前时段还没有内存历史采样。' : '内存历史暂时不可用。'}</small>}
     {t && (t.truncated || t.limited || t.persistence!=='stored') && <small role="status">
       {t.persistence==='unavailable'?'历史存储暂不可用，部分数据来自当前进程。':t.persistence==='local'?'仅当前进程采样。':t.persistence==='buffering'?'最新采样正在写入。':''}
       {t.truncated && '时段可能未覆盖完整。'}{t.limited && '部分分支只保留最近 20 条回执。'}</small>}

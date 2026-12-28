@@ -5,6 +5,28 @@ export type MemoryBucket = {
 };
 export type MemoryReading = { at:number; freeMiB:number|null; waiting:number|null };
 
+export interface MemoryReport {
+  now:number;
+  projects:number;
+  current:{
+    waiting:number;
+    unknown:number;
+    longestMs:number;
+    serviceMiB:number|null;
+    running:number|null;
+    measured:number;
+    sampledAt:number|null;
+    minDeficitMiB?:number|null;
+    budget?:{scope:'host'|'docker'; headroomMiB:number; limitMiB:number}|null;
+  };
+  timeline:{
+    from:number; to:number; bucketMs:number;
+    persistence:'stored'|'local'|'buffering'|'unavailable'; limited:boolean; truncated:boolean;
+    points:MemoryBucket[];
+    lastCooling: { at:number; before:MemoryReading|null; after:MemoryReading|null } | null;
+  } | null;
+}
+
 const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const reading = (n: number|null) => n === null || (Number.isFinite(n) && n >= 0);
 
@@ -26,25 +48,4 @@ export function hasMemoryHistory(t: MemoryReport['timeline'] | undefined): boole
     r === null || (r && count(r.at) && reading(r.freeMiB) && reading(r.waiting))))) return false;
   return t.points.every(p => p && count(p.at) && count(p.samples) && count(p.waitingSamples) &&
     count(p.cooled) && reading(p.peak) && reading(p.freeMin) && reading(p.rssPeak));
-}
-export interface MemoryReport {
-  now:number;
-  projects:number;
-  current:{
-    waiting:number;
-    unknown:number;
-    longestMs:number;
-    serviceMiB:number|null;
-    running:number|null;
-    measured:number;
-    sampledAt:number|null;
-    minDeficitMiB?:number|null;
-    budget?:{scope:'host'|'docker'; headroomMiB:number; limitMiB:number}|null;
-  };
-  timeline:{
-    from:number; to:number; bucketMs:number;
-    persistence:'stored'|'local'|'buffering'|'unavailable'; limited:boolean; truncated:boolean;
-    points:MemoryBucket[];
-    lastCooling: { at:number; before:MemoryReading|null; after:MemoryReading|null } | null;
-  } | null;
 }
