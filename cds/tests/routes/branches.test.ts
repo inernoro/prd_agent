@@ -1,3 +1,4 @@
+import { retirementDigest } from '../../src/services/branch-retirement.js';
 import { webhookCleanupRevision } from '../../src/services/webhook-branch-cleanup.js';
 import { ObservationExecutionError, OperationSlotsBusyError } from '../../src/services/isolated-shell-executor.js';
 import {unitBindMountInspector} from '../helpers/storage-bind-fixture.js';
@@ -9015,6 +9016,14 @@ describe('Branch Routes', () => {
       }
     });
 
+    function retainStoppedExtra(entry: NonNullable<ReturnType<typeof stateService.getBranch>>) {
+      entry.extraProfiles=[{id:'legacy',name:'Legacy',dockerImage:'node',command:'node server',workDir:'.',containerPort:3001}];
+      entry.retiredExtraCount=1;
+      entry.retiredExtraDigest=retirementDigest(['legacy']);
+      entry.retirementNeedsDeploy=true;
+      entry.services.legacy={profileId:'legacy',containerName:'stopped-legacy',hostPort:10088,status:'stopped'};
+    }
+
     it('remote executor deploy completes the branch operation lease so later webhook deploys are not merged into a stale active op', async () => {
       await request(server, 'POST', '/api/build-profiles', {
         id: 'api',
@@ -9077,6 +9086,8 @@ describe('Branch Routes', () => {
       }) as typeof fetch;
 
       try {
+        const retained = stateService.getBranch('remote-lease')!;
+        retainStoppedExtra(retained);
         const first = await request(
           server,
           'POST',
@@ -9087,6 +9098,8 @@ describe('Branch Routes', () => {
         expect(first.status).toBe(200);
         expect(String(first.body)).toContain('event: deployment-run');
         const firstRunId = String(first.headers['x-cds-deployment-run-id']);
+        expect(retained.retirementNeedsDeploy).toBeUndefined();
+        expect(retained.services.legacy.status).toBe('stopped');
         expect(deploymentRunService.get(firstRunId)).toMatchObject({
           branchId: 'remote-lease',
           status: 'running',
@@ -9213,6 +9226,7 @@ describe('Branch Routes', () => {
       const id = `remote-terminal-${mode}`, now = new Date().toISOString(), controls: string[] = [];
       stateService.addBranch({ id, projectId: 'default', branch: `feature/${id}`, worktreePath: path.join(tmpDir, id), createdAt: now, status: 'idle', services: {} });
       const entry = stateService.getBranch(id)!, originalFlush = stateService.flush.bind(stateService);
+      retainStoppedExtra(entry);
       let payload: any, flushRejected = false;
       const flush = vi.spyOn(stateService, 'flush').mockImplementation(async () => {
         if (mode === 'post-complete-flush' && !flushRejected && entry.services.api?.containerName === 'remote-final-api') {
@@ -9242,6 +9256,7 @@ describe('Branch Routes', () => {
       try {
         const response = await request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha: 'a'.repeat(40), targetExecutorId: 'exec-terminal' });
         expect(response.status).toBe(200); expect(deploymentRunService.get(payload.deploymentRunId)?.status).toBe('failed');
+        if (mode !== 'post-complete-flush') expect(entry.retirementNeedsDeploy).toBe(true);
         if (mode === 'remote-error') {
           expect(entry.errorMessage).toBe('真实执行器git失败'); expect(String(response.body)).not.toContain('没有返回完整部署回执');
           expect(entry.remoteDeployment?.revoked).toBe(true); expect(controls).toEqual(['claim', 'revoke']);
@@ -9259,6 +9274,7 @@ describe('Branch Routes', () => {
             } } as any,
           } });
           expect(entry.services.api.hostPort).toBe(10002);
+          expect(entry.services.legacy.status).toBe('stopped');
         }
       } finally { flush.mockRestore(); remote.closeAllConnections(); await new Promise<void>(resolve => remote.close(() => resolve())); }
     });
@@ -9976,7 +9992,54 @@ describe('Branch Routes', () => {
   });
 
   describe('GET /api/branches/state-audit', () => {
+    it('区分静态监听、旧版兜底及同名异容器，部署失败仍告警', async () => {
+      const id = 'a'.repeat(64);
+      const services = Object.fromEntries(['web','stale','api','other','unknown'].map((p, i) => {
+        const live = { containerName: 'active-' + p, hostPort: 12000 + i, containerId: id };
+        return [p, { ...live, profileId: p, status: i === 1 ? 'running' as const : 'error' as const,
+          ...(i < 2 ? { runtimeKind: 'static' as const } : {
+            servingRuntime: live, pendingRuntime: { ...live, containerName: 'next-' + p, containerId: 'b'.repeat(64) }
+          }) }];
+      }));
+      stateService.addBranch({
+        id: 'audit', projectId: 'default', branch: 'audit', status: 'error',
+        worktreePath: path.join(tmpDir, 'worktrees', 'audit'), createdAt: new Date().toISOString(), services,
+      });
+      // 同名 Docker 不等于静态监听，容器核对需要不可变 ID。
+      vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(new Set(['active-stale','active-api','active-other','active-unknown']));
+      vi.spyOn(containerService, 'getRunningStaticServiceNames').mockReturnValue(new Set(['active-web']));
+      vi.spyOn(containerService, 'discoverAppContainersWithStatus').mockResolvedValue({ ok: true, containers: new Map(['api','other','unknown'].map((p, i) => [
+        'audit/' + p, { running: true, containerName: 'active-' + p, profileId: p, branchId: 'audit',
+          containerId: i === 0 ? id : i === 1 ? 'c'.repeat(64) : undefined },
+      ])) });
+      const res = await request(server, 'GET', '/api/branches/state-audit?project=default');
+      expect(res.status).toBe(200);
+      const issues = (res.body as any).issues;
+      expect(issues.filter((f: any) => f.severity === 'warn').map((f: any) => [f.service, f.kind])).toEqual([
+        ['web', 'service-state-not-running-static-listener-active'],
+        ['stale', 'service-state-running-static-listener-missing'],
+        ['api', 'deployment-failed-previous-runtime-running'],
+        ['other', 'service-state-not-running-docker-running'],
+        ['unknown', 'service-state-not-running-docker-running'],
+      ]);
+      expect((res.body as any).ok).toBe(false);
+      expect(JSON.stringify(issues)).not.toContain(id);
+    });
+
+    it('Docker 盘点失败时不把未知当作未运行', async () => {
+      stateService.addBranch({ id:'uncertain', branch:'uncertain', projectId:'default', status:'running',
+        createdAt: new Date().toISOString(), worktreePath: path.join(tmpDir,'worktrees','uncertain'),
+        services: { api:{ profileId:'api', status:'running', containerName:'active-api', hostPort:12345 } } });
+      vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(null);
+      const res = await request(server, 'GET', '/api/branches/state-audit?project=default');
+      expect(res.status).toBe(200);
+      const issues = (res.body as any).issues;
+      expect(issues.map((i:any)=>i.kind)).toContain('docker-running-observation-unavailable');
+      expect(issues.map((i:any)=>i.kind)).not.toContain('service-state-running-docker-not-running');
+    });
+
     it('counts only warning-severity findings as issues while preserving info totals', async () => {
+      mock.addResponsePattern(/docker ps/, () => ({ stdout: '', stderr: '', exitCode: 0 }));
       const now = new Date().toISOString();
       stateService.addBranch({
         id: 'info-main',

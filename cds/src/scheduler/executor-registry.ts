@@ -2,6 +2,7 @@
  * ExecutorRegistry — manages registered executor nodes.
  * Tracks heartbeats, selects optimal executor for deployments.
  */
+import { retiredExtraIds } from '../services/branch-retirement.js';
 import os from 'node:os';
 import type { StateSaveHint } from '../infra/state-store/backing-store.js';
 import type { ExecutorNode, ClusterCapacity } from '../types.js';
@@ -346,7 +347,13 @@ export class ExecutorRegistry {
               svc.deployedMode = prev[pid].deployedMode;
             }
           }
-          existing.services = incoming;
+          // Retired local runtimes are retained for audit and are never owned by the remote plan.
+          const retired = retiredExtraIds(existing);
+          existing.services = retired.length ? { ...incoming } : incoming;
+          for (const id of retired) {
+            if (prev[id]) existing.services[id] = prev[id];
+            else delete existing.services[id];
+          }
         }
       }
     }

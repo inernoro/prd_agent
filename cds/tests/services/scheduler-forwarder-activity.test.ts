@@ -9,6 +9,7 @@ import { buildPreviewUrlForProject } from '../../src/services/comment-template.j
 import { isTrustedProbeRequest } from '../../src/services/probe-marker.js';
 import { SchedulerService } from '../../src/services/scheduler.js';
 import { transpile } from 'typescript';
+import { activeBranchServices } from '../../src/services/branch-extra-services.js';
 import { isAutoWakeEligible } from '../../src/services/branch-wake-eligibility.js';
 import { StateService } from '../../src/services/state.js';
 import { probeRequestHeaders, PROBE_MARKER_HEADER, isTrustedProbeFingerprint } from '../../src/services/probe-marker.js';
@@ -319,9 +320,9 @@ describe('forwarder活动收据的有限资格与恢复', () => {
     const start = index.indexOf('proxyService.setOnReviveCooled(async');
     const end = index.indexOf('\n  });\n}', start); expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
     let revive!: (slug: string) => Promise<void>;
-    new Function('proxyService', 'stateService', 'isAutoWakeEligible', 'autoWakeAdmission', 'beginBackgroundBranchOperation',
+    new Function('proxyService', 'stateService', 'isAutoWakeEligible', 'activeBranchServices', 'autoWakeAdmission', 'beginBackgroundBranchOperation',
       'completeBackgroundBranchOperation', 'schedulerService', 'containerService', 'deploymentPhaseBudget', transpile(index.slice(start, end + 6)))(
-      { setOnReviveCooled: (fn: typeof revive) => { revive = fn; } }, f.state, isAutoWakeEligible,
+      { setOnReviveCooled: (fn: typeof revive) => { revive = fn; } }, f.state, isAutoWakeEligible, activeBranchServices,
       { tryAcquire: () => () => { released++; }, hasHeadroom: () => true }, () => ({ assertCurrent: () => {} }),
       (_lease: unknown, status: string) => { completed.push(status); }, f.scheduler,
       { restartServiceInPlace: async () => { restarts++; return false; } },
