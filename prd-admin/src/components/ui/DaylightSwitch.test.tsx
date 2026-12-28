@@ -2,6 +2,8 @@
 import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useApplyDocumentTheme } from '@/hooks/useApplyDocumentTheme';
+import { transitionThemeMode } from '@/lib/themeTransition';
 import { DaylightSwitch, type DaylightSwitchHandle } from './DaylightSwitch';
 import { eclipseMs, nightSkyMs, revealAt, tile } from './eclipse/motion';
 
@@ -44,14 +46,26 @@ afterEach(() => {
   if (originalAnimate) HTMLElement.prototype.animate = originalAnimate;
   else Reflect.deleteProperty(HTMLElement.prototype, 'animate');
   Reflect.deleteProperty(document, 'activeViewTransition');
+  Reflect.deleteProperty(document, 'startViewTransition');
+  document.documentElement.removeAttribute('data-theme');
   animations.length = 0;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
-function render(dark = false) {
-  act(() => root.render(<DaylightSwitch ref={handle} compact dark={dark} onSelectMode={select} />));
+function PageTheme({ pathname, dark }: { pathname: string; dark: boolean }) {
+  useApplyDocumentTheme(pathname, dark ? 'dark' : 'light');
+  return null;
+}
+
+function render(dark = false, pathname?: string) {
+  act(() => root.render(
+    <>
+      <DaylightSwitch ref={handle} compact dark={dark} onSelectMode={select} />
+      {pathname && <PageTheme pathname={pathname} dark={dark} />}
+    </>,
+  ));
   const button = host.querySelector('button')!;
   button.setPointerCapture = vi.fn();
   return button;
@@ -157,7 +171,7 @@ it('入夜落定后少数亮星错峰明灭，中途反向接续当前亮度和�
   const night = animations.find((a) => a.target === dust && a.onfinish)!;
   Object.assign(night, { currentTime: 5000 });
   dust.style.opacity = '0.55';
-  Object.assign(animations.find((a) => a.target.className === 'eclipse-shade')!, { playState: 'finished' });
+  Object.assign(animations.find((a) => a.target.className === 'eclipse-light')!, { playState: 'finished' });
   button.click();
   render(false);
   for (const a of twinkles) expect(a.cancel).toHaveBeenCalledOnce();
@@ -178,7 +192,7 @@ it('入夜落定后少数亮星错峰明灭，中途反向接续当前亮度和�
   expect(dust.childElementCount).toBe(0);
 });
 
-it('切回白天后星空继续原位闪烁，冷暖星轨、星点和反光延后同步收回', () => {
+it('在夜色里原位闪烁，冷暖星轨、星点和反光延后同步收回', () => {
   host.dataset.eclipseSurface = '';
   render(true).click();
   render(false);
@@ -213,26 +227,116 @@ it('切回白天后星空继续原位闪烁，冷暖星轨、星点和反光延�
   expect(short.frames.at(-1)?.offset).toBe(1);
   expect(short.frames.at(-1)?.opacity).toBe(0);
   expect(motion.frames.at(-1)?.transform).toBe('rotate(0deg) scale(1)');
-  expect(animations.find((a) => a.target.className === 'eclipse-shade')?.timing.duration).toBe(1300);
+  expect(animations.find((a) => a.target.className === 'eclipse-light')?.timing.duration).toBe(1300);
+  expect(document.querySelector<HTMLElement>('.eclipse-shade')?.hidden).toBe(true);
   expect(document.querySelectorAll('.daylight-eclipse')).toHaveLength(1);
   fade.onfinish!();
   expect(dust.isConnected).toBe(false);
 });
 
-it('天亮星空仍在闪烁时可以立刻切回黑夜，旧的延时收轨全部取消', () => {
+function setupTransition() {
+  vi.stubGlobal('CSS', { supports: () => true });
+  const skipTransition = vi.fn();
+  const finished = new Promise<void>((resolve) => skipTransition.mockImplementation(resolve));
+  const start = vi.fn((apply: () => void) => {
+    apply();
+    return { ready: Promise.resolve(), finished, skipTransition };
+  });
+  Object.defineProperty(document, 'startViewTransition', {
+    configurable: true,
+    value: start,
+  });
+  return { start, skipTransition, finished };
+}
+
+it('月面按原速滚动，星轨开始收回时才从开关处慢慢天亮，跳过时取消换色', async () => {
+  const { start, skipTransition, finished } = setupTransition();
   render(true).click();
-  const button = render(false);
+  const [mode, origin] = select.mock.calls[0];
+  const commit = vi.fn(() => render(false, '/settings'));
+  transitionThemeMode({ mode, origin, pathname: '/settings', commit });
+  expect(commit).toHaveBeenCalledWith('light');
+  expect(document.documentElement.dataset.theme).toBeUndefined();
+  expect(start).not.toHaveBeenCalled();
+  const hold = animations.find((a) => a.target === document.documentElement && a.onfinish)!;
+  const trails = animations.find((a) => a.target.className === 'eclipse-trails')!;
+  expect(hold.timing.duration).toBe(trails.timing.delay);
+  expect(animations.find((a) => a.target.closest('.daylight-orbit'))?.timing).toMatchObject({
+    delay: 535,
+    duration: 466,
+  });
+  hold.onfinish!();
+  await Promise.resolve();
+  expect(start).toHaveBeenCalledOnce();
+  expect(commit).toHaveBeenCalledOnce();
+  expect(document.documentElement.dataset.theme).toBe('light');
+  const reveal = animations.find((a) => a.timing.pseudoElement === '::view-transition-new(root)')!;
+  expect(reveal.timing.delay ?? 0).toBe(0);
+  expect(reveal.timing.duration).toBe(2000);
+  expect(Number(reveal.timing.duration)).toBeLessThanOrEqual(Number(trails.timing.duration));
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  await finished;
+  expect(skipTransition).toHaveBeenCalledOnce();
+  expect(reveal.cancel).toHaveBeenCalledOnce();
+  expect(document.documentElement.dataset.theme).toBe('light');
+});
+
+it('星空仍在闪烁时可以立刻切回黑夜，取消收轨并保持暗色', () => {
+  const { start } = setupTransition();
+  render(true).click();
+  const pathname = '/';
+  const [mode, origin] = select.mock.calls[0];
+  transitionThemeMode({ mode, pathname, origin, commit: () => render(false) });
   const dawn = animations.slice();
-  Object.assign(dawn.find((a) => a.target.className === 'eclipse-shade')!, { playState: 'finished' });
-  button.click();
+  Object.assign(dawn.find((a) => a.target.className === 'eclipse-light')!, { playState: 'finished' });
+  host.querySelector('button')!.click();
   expect(select).toHaveBeenLastCalledWith('dark', expect.objectContaining({ revealDelay: 334 }));
-  render(true);
+  transitionThemeMode({ mode: 'dark', pathname, origin: select.mock.calls[1][1], commit: () => render(true) });
+  expect(start).not.toHaveBeenCalled();
+  expect(document.documentElement.dataset.theme).toBeUndefined();
   for (const animation of dawn) expect(animation.cancel).toHaveBeenCalledOnce();
   expect(document.querySelector('.daylight-eclipse.dawn')).toBeNull();
   expect(document.querySelectorAll('.daylight-eclipse')).toHaveLength(1);
 });
 
-it('星轨慢放不延长月面与换色，余辉中再点击仍按正常速度切换', () => {
+it('收轨的第一帧反向时，迟到的换色回调不会闪白', async () => {
+  const { start, finished, skipTransition } = setupTransition();
+  start.mockImplementationOnce(() => ({ ready: finished, finished, skipTransition }));
+  const pathname = '/';
+  const origin = { revealDelay: revealAt(false), signal: new AbortController().signal };
+  transitionThemeMode({ mode: 'light', pathname, origin, commit: vi.fn() });
+  animations.find((a) => a.onfinish)!.onfinish!();
+  transitionThemeMode({ mode: 'dark', pathname, commit: vi.fn() });
+  start.mock.calls[0][0]();
+  await finished;
+  expect(start).toHaveBeenCalledOnce();
+  expect(document.documentElement.dataset.theme).toBeUndefined();
+});
+
+it('闪烁时跳过直接显示白天', () => {
+  const { start } = setupTransition();
+  const controller = new AbortController();
+  const origin = { revealDelay: revealAt(false), signal: controller.signal };
+  transitionThemeMode({ mode: 'light', pathname: '/', origin, commit: vi.fn() });
+  controller.abort();
+  expect(document.documentElement.dataset.theme).toBe('light');
+  expect(start).not.toHaveBeenCalled();
+  for (const animation of animations) expect(animation.onfinish).toBeNull();
+});
+
+it('离开页面后旧动画不能覆盖独立主题', () => {
+  const { start } = setupTransition();
+  const controller = new AbortController();
+  const origin = { revealDelay: revealAt(false), signal: controller.signal };
+  transitionThemeMode({ mode: 'light', pathname: '/', origin, commit: vi.fn() });
+  act(() => root.render(<PageTheme pathname="/daily-post" dark={false} />));
+  controller.abort();
+  expect(document.documentElement.dataset.theme).toBeUndefined();
+  expect(start).not.toHaveBeenCalled();
+  for (const animation of animations) expect(animation.onfinish).toBeNull();
+});
+
+it('星轨慢放不延长月面，余辉中再点击仍按正常速度切换', () => {
   const button = render();
   button.click();
   render(true);
@@ -244,9 +348,9 @@ it('星轨慢放不延长月面与换色，余辉中再点击仍按正常速度�
   const end = Number(trails[1].frames.at(-1)?.offset) * Number(trails[1].timing.duration);
   expect(start).toBeCloseTo(306);
   expect(end - start).toBeGreaterThan(1500);
-  Object.assign(shade, { playState: 'finished' });
+  Object.assign(animations.find((a) => a.target.className === 'eclipse-light')!, { playState: 'finished' });
   button.click();
-  expect(select).toHaveBeenLastCalledWith('light', expect.objectContaining({ revealDelay: 665 }));
+  expect(select).toHaveBeenLastCalledWith('light', expect.objectContaining({ revealDelay: 2300 }));
   render(false);
   expect(animations.filter((a) => a.target === button.querySelector('img')).at(-1)?.timing).toMatchObject({
     duration: 466,

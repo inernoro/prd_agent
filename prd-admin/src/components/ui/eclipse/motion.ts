@@ -1,12 +1,13 @@
 export const clamp = (value: number) => Math.min(1, Math.max(0, value));
 
-// 接触和换色沿用原来的时间，星轨在独立时间轴上舒展。
+// 月面接触与星轨独立。天亮和收轨共用起点，星空停留时保持夜色。
 export const contactMs = 1300;
 export const eclipseMs = 2000;
 export const starsSettleAt = 1870;
 export const starsFadeAt = starsSettleAt + 2200;
 export const nightSkyMs = starsFadeAt + 2000;
-export const revealAt = (dark: boolean) => (dark ? 334 : 665);
+export const dawnGatherAt = 2300;
+export const revealAt = (dark: boolean) => (dark ? 334 : dawnGatherAt);
 
 // 6 × 6 的月面序列，见 scripts/eclipse/bake.mjs。只移裁切窗口里的图片，外框保持原位。
 const columns = 6;

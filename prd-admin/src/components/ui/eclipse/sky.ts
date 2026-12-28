@@ -2,11 +2,9 @@ import sparks from '@/assets/eclipse/sparks.webp';
 import drift from '@/assets/eclipse/drift.webp';
 import { glintSize, starField } from './stars';
 import { getThemeTransitionRadius } from '@/lib/themeTransition';
-import { contactMs, eclipseMs, nightSkyMs, starsFadeAt, starsSettleAt } from './motion';
+import { contactMs, dawnGatherAt, eclipseMs, nightSkyMs, starsFadeAt, starsSettleAt } from './motion';
 import { eclipseDepth } from './depth';
 
-// 星点在原位闪烁，再逐渐汇成星轨。日月、换色和点击响应都沿用原来的时间。
-const dawnGatherAt = 2300;
 const dawnOrbitMs = 2600;
 const dawnSkyMs = dawnGatherAt + dawnOrbitMs;
 type SettledSky = { elapsed: number; opacity: number };
@@ -109,7 +107,7 @@ export function createSky() {
         rim(0.79, edge * 1.53, 0.41),
         rim(0.94, edge * 1.88, 0),
       ]);
-    // 天亮后星轨收拢到光源，最后一段整组淡出，让反光与星点自然交接。
+    // 天亮时星轨收拢到光源，最后一段整组淡出，让反光与星点自然交接。
     if (!dark) {
       run(trails, [
         { offset: 0, opacity: 0 },
@@ -143,7 +141,7 @@ export function createSky() {
       ice,
       cooling.map(([offset, radius, angle, opacity]) => orbit(offset, radius, angle, opacity)),
     );
-    run(
+    contact = run(
       light,
       [
         { offset: 0.08, opacity: 0 },
@@ -221,16 +219,20 @@ export function createSky() {
         transform: `rotate(${angle - endAngle}deg) scale(${radius / endRadius})`,
       })),
     );
-    contact = run(
-      shade,
-      [
-        { offset: 0, opacity: 0 },
-        { offset: 0.21, opacity: 1 },
-        { offset: 0.82, opacity: 1 },
-        { offset: 1, opacity: 0 },
-      ],
-      contactTiming,
-    );
+    // 入夜才需要月影。天亮时浅色主题的阴影会提前照亮夜空。
+    shade.hidden = !dark;
+    if (dark) {
+      run(
+        shade,
+        [
+          { offset: 0, opacity: 0 },
+          { offset: 0.21, opacity: 1 },
+          { offset: 0.82, opacity: 1 },
+          { offset: 1, opacity: 0 },
+        ],
+        contactTiming,
+      );
+    }
   }
   return {
     play,
