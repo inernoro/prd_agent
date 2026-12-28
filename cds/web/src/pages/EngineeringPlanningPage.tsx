@@ -1,20 +1,21 @@
 import { useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { CalendarDays, ChartNoAxesColumn, ChevronDown, List, Maximize2, Minimize2, Plus, RefreshCw, Target, Terminal, Triangle } from 'lucide-react';
+import { BookOpen, CalendarDays, ChartNoAxesColumn, ChevronDown, List, Maximize2, Minimize2, Plus, RefreshCw, Target, Terminal, Triangle } from 'lucide-react';
 import { AppShell, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { EngineeringPlanningSkeleton } from '@/components/skeletons/MenuWorkspaceSkeletons';
 import { apiRequest } from '@/lib/api';
 import { planningDebtSorts, planningDebtViews, type PlanningDebtView } from '../../../src/shared/engineering-planning';
 import type {
-  PlanningBoard, PlanningDebtDetail, PlanningDebtList, PlanningReceipt, PlanningStats,
+  PlanningBoard, PlanningDecisionHistory, PlanningDebtDetail, PlanningDebtList, PlanningReceipt, PlanningStats,
 } from '../../../src/shared/engineering-planning';
 import {
   type PlanningInput, workspaceProjects, type WorkspaceProjectList, type PlanningView, planningError, planningPath, shortId,
   usePlanningRead, viewLabels, views,
 } from './engineering-planning/planning-ui';
 import { DebtLedger, DebtList, DebtSearch, PlanningEmpty, type PlanningSelection } from './engineering-planning/PlanningViews';
+import { DecisionHistory } from './engineering-planning/DecisionHistory';
 import { PlanningBoardView, planningBoardSummary } from './engineering-planning/PlanningDecisionViews';
 import { PlanningTimelineLanes, timelineRanges, useTimelineModel } from './engineering-planning/PlanningTimelineLanes';
 import { PlanningContextBar } from './engineering-planning/PlanningContextBar';
@@ -30,7 +31,7 @@ import './engineering-planning/planning-timeline.css';
 
 const DAY = 86_400_000;
 const dateBefore = (date: string, days: number) => new Date(Date.parse(date) - (days - 1) * DAY).toISOString().slice(0, 10);
-const modes = { plan: Target, timeline: CalendarDays, debts: List, map: Triangle, evolution: ChartNoAxesColumn };
+const modes = { history: BookOpen, plan: Target, timeline: CalendarDays, debts: List, map: Triangle, evolution: ChartNoAxesColumn };
 const ranges = [[30, '近 30 天'], [90, '近 90 天'], [182, '近半年'], [365, '近一年']] as const;
 const monthDay = (value: string) => `${Number(value.slice(5, 7))}月${Number(value.slice(8))}日`;
 
@@ -68,13 +69,17 @@ export function EngineeringPlanningPage() {
   const requestedUtility = params.get('tools');
   const utility = !demo && (requestedUtility === 'cli' || requestedUtility === 'spec' || requestedUtility === 'changes')
     ? requestedUtility : null;
-  const board = usePlanningRead<PlanningBoard>(target && !utility ? `${target}?timeline=1` : target, reload);
-  const { checkup, refreshCheckup } = usePlanningCheckup(demo ? null : target, reload);
-
   const requestedView = params.get('view') as PlanningView | null;
+  const itemId = params.get('item') || '';
+  const itemKind = params.get('kind') || '';
   const selectUtility = (value: string) => change({ tools: value, item: '', kind: '' });
-  const view: PlanningView = requestedView && views.includes(requestedView)
-    && (!demo || requestedView === 'plan') ? requestedView : 'timeline';
+  // Older links from design requirements carry a record, without an explicit view.
+  const baseView: PlanningView = requestedView && views.includes(requestedView)
+    && (!demo || requestedView === 'plan' || requestedView === 'timeline') ? requestedView : 'history';
+  const view: PlanningView = !demo && baseView === 'history' && itemId
+    ? itemKind === 'plan' ? 'plan' : itemKind === 'debt' ? 'debts' : baseView
+    : baseView;
+  const recap = view === 'history' && !utility;
   const debtLevel = ['debts', 'map', 'evolution'].includes(view);
   const requestedStatus = params.get('status') as PlanningDebtView;
   const status = planningDebtViews.includes(requestedStatus) ? requestedStatus : 'unpaid';
@@ -90,12 +95,15 @@ export function EngineeringPlanningPage() {
   const batch = params.get('batch') || '';
   const q = params.get('q') || '';
   const cursor = pages.at(-1);
-  const itemId = params.get('item') || '';
   const cardOrigin = useCardGroupOrigin(itemId ? 'planning:' : undefined);
   const navigate = useSurfaceNavigate();
-  const itemKind = params.get('kind') || '';
   const selected: PlanningSelection | undefined =
     itemId && (!demo || itemKind === 'decision') && (itemKind === 'debt' || itemKind === 'decision' || itemKind === 'plan') ? { kind: itemKind, id: itemId } : undefined;
+  const history = usePlanningRead<PlanningDecisionHistory>(target && recap ? target + '?view=history' : null, reload);
+  // Load relationships and evidence only after a detail is opened.
+  const board = usePlanningRead<PlanningBoard>(!target || (recap && !selected) ? null
+    : !utility && (view === 'timeline' || debtLevel) ? target + '?timeline=1' : target, reload);
+  const { checkup, refreshCheckup } = usePlanningCheckup(demo || recap ? null : target, reload);
   const actionKey = JSON.stringify([activeProject, view, itemKind, itemId]);
   const action = actionEntry?.key === actionKey ? actionEntry.value : undefined;
   const debtQuery = new URLSearchParams({ view: status, sort, ...(q ? { q } : {}), ...(branch ? { branch } : {}),
@@ -227,14 +235,15 @@ export function EngineeringPlanningPage() {
   }
 
   const data = board.data;
-  const write = Boolean(data?.permissions.includes('write'));
+  const write = !recap && Boolean(data?.permissions.includes('write'));
   const activeLabel = options.find(row => row.id === activeProject);
   const projectLabel = activeLabel?.aliasName || activeLabel?.name || activeProject;
   const tabs: PlanningView[] = debtLevel ? ['debts', 'map', 'evolution'] : ['timeline', 'plan'];
-  const header = <TopBar left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '工程规划' }, { label: '决策主线' },
-    ...(debtLevel ? [{ label: '债务分支' }] : []), { label: viewLabels[view] }]} />}
-    right={data && (view !== 'timeline' || Boolean(utility)) ? <span className="ep-top-date">今天 {monthDay(data.today)}</span> : undefined} />;
-  const initialLoading = (projects.loading && !projects.data) || (allowed && board.loading && !data);
+  const header = <TopBar left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '工程规划' },
+    ...(recap ? [] : [{ label: debtLevel ? '工程债务' : '落地计划' }]), { label: viewLabels[view] }]} />}
+    right={data && !recap && view !== 'timeline' ? <span className="ep-top-date">今天 {monthDay(data.today)}</span> : undefined} />;
+  const initialLoading = (projects.loading && !projects.data)
+    || (allowed && (recap ? history.loading && !history.data : board.loading && !data));
   if (initialLoading) return <AppShell active="engineering-planning" topbar={header} wide>
     <Workspace fluid className="ep-workspace"><EngineeringPlanningSkeleton view={view} /></Workspace>
   </AppShell>;
@@ -254,20 +263,15 @@ export function EngineeringPlanningPage() {
         : <ReadStatus loading={stats.loading} onRetry={refreshStats} />}
     </main>;
   }
-  const summary = data && planningBoardSummary(data);
+  const summary = data && !recap ? planningBoardSummary(data) : undefined;
   const branchLabel = branch === 'none' ? '未归属决策' : data?.decisions.find(row => row.id === branch)?.title;
   const unpaidCount = data?.debtBranches ? Object.values(data.debtBranches).reduce((sum, row) => sum + row.unpaid, 0) : stats.data?.backlogEnd;
   const rawCauses = debtLevel ? data?.timeline ? debtCauses(data, data.timeline.debts) : [] : timeline.causes;
-  // Avoid repeating "N 条提议等确认" 3 times on the same desktop screen:
-  // - On 'plan' view, the user is already looking at the '待你确认' lane;
-  // - On 'timeline' view, the right-hand '待你处理' card and the '推进 待确认 N' tab badge already surface pending proposals.
-  const contextCauses = (!debtLevel && (view === 'plan' || view === 'timeline'))
-    ? rawCauses.filter(cause => cause.key !== 'proposals')
-    : rawCauses;
-  const levels = data && <nav className="ep-level-tabs" aria-label="工程规划层级">
-    <button type="button" aria-current={!debtLevel} onClick={() => selectView('timeline')}>决策主线 <small>{data.decisions.filter(row => row.status === 'accepted').length} 生效</small></button>
-    {!demo && <button type="button" aria-current={debtLevel} aria-label={`债务分支 未还 ${unpaidCount ?? 0} 笔`}
-      onClick={() => selectView('debts')}>债务分支 <small aria-hidden>{(unpaidCount ?? 0).toLocaleString()} 未还</small></button>}
+  const contextCauses = debtLevel ? rawCauses : rawCauses.filter(cause => cause.key !== 'proposals');
+  const levels = allowed && <nav className="ep-level-tabs" aria-label="工程规划分区">
+    <button type="button" aria-current={recap} onClick={() => selectView('history')}>决策记录</button>
+    <button type="button" aria-current={!recap && !debtLevel} onClick={() => selectView('plan')}>落地计划</button>
+    {!demo && <button type="button" aria-current={debtLevel} onClick={() => selectView('debts')}>工程债务</button>}
   </nav>;
   function focusCause(key: string) {
     if (key === 'proposals') return selectView('plan');
@@ -288,7 +292,10 @@ export function EngineeringPlanningPage() {
         </label>
         {demo && <span className="ep-caption">只读演示</span>}
         {levels}
-        <div className="ep-page-actions">
+        {recap ? allowed && <div className="ep-page-actions">
+          <button className="ep-button ep-icon-button" type="button" disabled={history.loading} aria-label="刷新决策记录"
+            title="刷新决策记录" onClick={refresh}><RefreshCw aria-hidden /></button>
+        </div> : <div className="ep-page-actions">
           {allowed && !demo && <DecisionSearch key={activeProject} projectId={activeProject} reload={reload} onDecision={id => selectItem({ kind: 'decision', id })} />}
           {allowed && !demo && <PlanningCheckupMenu key={activeProject} projectId={activeProject} data={checkup} onRefresh={refreshCheckup}
             onDebt={id => selectItem({ kind: 'debt', id })} />}
@@ -301,13 +308,12 @@ export function EngineeringPlanningPage() {
           </details>}
           {write && <details className="ep-new"><summary className="ep-button ep-button--primary"><Plus aria-hidden="true" />新建<ChevronDown aria-hidden="true" /></summary>
             <div onClick={event => { const menu = event.currentTarget.closest('details'); if (menu) menu.open = false; }}>
-              <button type="button" onClick={() => openAction({ kind: 'create', record: 'decision' })}>记一个决策</button>
               <button type="button" onClick={() => openAction({ kind: 'create', record: 'plan' })}>新建落地计划</button>
               <button type="button" onClick={() => openAction({ kind: 'create', record: 'debt', decisionId: branch && branch !== 'none' ? branch : undefined })}>记一笔债</button>
               <button type="button" onClick={() => openAction({ kind: 'import' })}>批量导入债务</button>
             </div>
           </details>}
-        </div>
+        </div>}
       </header>
 
       {notice && <p className="ep-message" role="status">{notice}{confirmedPlan?.projectId === activeProject && <> · <button type="button"
@@ -318,11 +324,19 @@ export function EngineeringPlanningPage() {
       {projects.error ? <ReadStatus loading={false} error={projects.error} onRetry={refresh} />
         : !allowed ? projects.loading ? <ContentLoading variant="rows" label="加载授权项目" />
           : <PlanningEmpty>{activeProject ? '没有可访问的工程规划项目，请选择已授权的项目。' : demo ? '此预览未配置只读演示项目。' : '当前没有可查看的项目'}</PlanningEmpty>
+          : recap ? <>
+              {history.error || !history.data ? <ReadStatus loading={history.loading} error={history.error} onRetry={refresh} />
+                : history.data.projectId !== activeProject || !Array.isArray(history.data.decisions)
+                  || history.data.decisions.some(row => !row.day || !row.dateSource)
+                  ? <ReadStatus loading={false} error="无法核对决策记录，请刷新重试。" onRetry={refresh} />
+                  : <DecisionHistory key={activeProject} decisions={history.data.decisions} onOpen={id => selectItem({ kind: 'decision', id })} />}
+              {selected && !data && <ReadStatus loading={board.loading} error={board.error} onRetry={refresh} />}
+            </>
           : board.error || !data ? <ReadStatus loading={board.loading} error={board.error} onRetry={refresh} />
             : <>
               <div className="ep-contextbar" data-level={debtLevel ? 'debt' : 'decision'}>
                 <PlanningContextBar causes={contextCauses} loading={board.loading} onFocus={focusCause} />
-                <nav className="ep-tabs" aria-label={debtLevel ? '债务视图' : '决策视图'}>
+                <nav className="ep-tabs" aria-label={debtLevel ? '债务视图' : '计划视图'}>
                   {tabs.map(tab => {
                     const Icon = modes[tab];
                     return <button type="button" key={tab} aria-pressed={tab === view} onClick={() => selectView(tab)}>
@@ -410,18 +424,17 @@ export function EngineeringPlanningPage() {
                   onReviewDue={() => { setPages([]); setSearch(''); change({ view: 'debts', status: 'review_due', q: '', tag: '', tagMatch: '', owner: '', source: '', priority: '', batch: '' }); }} />
                   : <ReadStatus loading={stats.loading} error={stats.error} onRetry={refreshStats} />}
               </>}
-
-              {selected && <PlanningDetailDialog item={selected} board={data} detail={debtDetail.data}
-                projectLabel={projectLabel}
-                loading={selected.kind === 'debt' && debtDetail.loading && !debtDetail.data} error={selected.kind === 'debt' ? debtDetail.error : undefined}
-                actionsDisabled={busy || board.loading || (selected.kind === 'debt' && debtDetail.loading)}
-                onClose={() => { if (!action) { if (cardOrigin) navigate(cardOrigin); else change({ item: '', kind: '' }, true); } }} onRetry={refresh} onSelect={selectItem} onAction={openAction} onBranch={selectBranch}
-                onBack={detailTrail.length && detailTrail.at(-1)?.id !== selected.id ? backDetail : undefined}
-                onOpenList={id => { setPages([]); setSearch(id); change({ view: 'debts', status: 'all', q: id, priority: '', owner: '', source: '', tag: '', tagMatch: '', branch: '', item: '', kind: '', batch: '' }); }} />}
-              {action && <PlanningActionDialog key={action.kind} action={action} board={data} busy={busy} error={error}
-                returnFocusTo={actionEntry?.returnFocusTo}
-                onClose={() => { setError(''); setActionEntry(undefined); }} onSubmit={input => { void submit(input); }} onOpenRecord={selectItem} />}
             </>}
+      {data && selected && <PlanningDetailDialog item={selected} board={data} detail={debtDetail.data}
+        projectLabel={projectLabel}
+        loading={selected.kind === 'debt' && debtDetail.loading && !debtDetail.data} error={selected.kind === 'debt' ? debtDetail.error : undefined}
+        actionsDisabled={busy || board.loading || (selected.kind === 'debt' && debtDetail.loading)}
+        onClose={() => { if (!action) { if (cardOrigin) navigate(cardOrigin); else change({ item: '', kind: '' }, true); } }} onRetry={refresh} onSelect={selectItem} onAction={openAction} onBranch={selectBranch}
+        onBack={detailTrail.length && detailTrail.at(-1)?.id !== selected.id ? backDetail : undefined}
+        onOpenList={id => { setPages([]); setSearch(id); change({ view: 'debts', status: 'all', q: id, priority: '', owner: '', source: '', tag: '', tagMatch: '', branch: '', item: '', kind: '', batch: '' }); }} />}
+      {data && action && <PlanningActionDialog key={action.kind} action={action} board={data} busy={busy} error={error}
+        returnFocusTo={actionEntry?.returnFocusTo}
+        onClose={() => { setError(''); setActionEntry(undefined); }} onSubmit={input => { void submit(input); }} onOpenRecord={selectItem} />}
     </Workspace>
   </AppShell>;
 }

@@ -14,7 +14,7 @@ import type {
 import { ConfigurationTrail, provenanceLabels } from './PlanningCompanion';
 import { PlanDesignHandoff } from './PlanDesignHandoff';
 import type { PlanningAction } from './PlanningDialogs';
-import { DecisionDocumentBadge, PlanningDecisionLinks, PlanningPullRequestBadge, PlanningPullRequestLink, PlanningPullRequestList } from './PlanningPullRequests';
+import { DecisionDocumentBadge, PlanningDecisionLinks, PlanningPullRequestLink, PlanningPullRequestList } from './PlanningPullRequests';
 import { inactiveLabels, PlanningBadge, PlanningEmpty, type PlanningSelection } from './PlanningViews';
 import { activePullRequests, daysSince, onDay, planProgress, proposalIdleDays, pullStallReasons, stepIsLate } from './planning-progress';
 import { closedDebt, dateLabel, debtLabels, decisionLabels, events, kindLabels, planningPath, priorityLabels, shortId, sourceLabels,
@@ -28,7 +28,7 @@ const monthDay = (value: string) => calendarDay.format(new Date(onDay(value)));
 const fullDate = (value: string) => calendarDate.format(new Date(onDay(value)));
 
 const lanes = {
-  pending: { label: '待你确认', icon: Bot, empty: '没有等你确认的事', hint: '待确认的决策、债务和计划，以及到期复核的决策' },
+  pending: { label: '待你确认', icon: Bot, empty: '没有等你确认的事', hint: '待确认的债务和计划' },
   stuck: { label: '卡住了', icon: TriangleAlert, empty: '没有卡住的事项' },
   moving: { label: '推进中', icon: Play, empty: '没有正在推进的事项' },
   done: { label: '已完结', icon: Check, empty: '没有已完结的事项' },
@@ -36,16 +36,14 @@ const lanes = {
 const stepIcons = { task: Check, decision: Flag, debt: FileText, review: RotateCcw, design: Layers };
 const planLabels = { planned: '已排期', doing: '进行中', done: '已完成', cancelled: '步骤已取消' } as const;
 const decisionKindLabels = { forward: '正向决策', debt: '债务决策' } as const;
-const proposalApprovals = { debt: '记下这笔债', decision: '采纳为决策', plan: '采纳为落地计划' } as const;
-const decisionChangeLabels = {
-  accepted: '采纳决策', amended: '补充决策说明', reviewed: '完成复核', superseded: '取代决策', deprecated: '废弃决策',
-} as const;
+const proposalApprovals = { debt: '记下这笔债', plan: '采纳为落地计划' } as const;
 const decisionHistoryLabels: Partial<Record<PlanningEvent['type'], string>> = { accepted: '采纳', amended: '修订' };
 
 type Branch = NonNullable<PlanningBoard['debtBranches']>[string];
 type SelectRecord = (item: PlanningSelection) => void;
 type OpenAction = (action: PlanningAction, returnFocusTo?: HTMLElement | null) => void;
-type ConfirmProposal = (item: PlanningProposal, as?: 'hit' | 'new') => void;
+type WorkProposal = Exclude<PlanningProposal, { kind: 'decision' }>;
+type ConfirmProposal = (item: WorkProposal, as?: 'hit' | 'new') => void;
 type Progress = { state: 'stuck' | 'moving' | 'done'; reasons: { text: string; blocked?: boolean }[] };
 
 function planLabel(plan: PlanningPlan, state: keyof typeof planLabels) {
@@ -114,38 +112,20 @@ function groupBy<T>(rows: readonly T[], key: (row: T) => string | undefined) {
 }
 
 function advancement(data: PlanningBoard) {
-  const plans = groupBy(data.plans, plan => plan.decisionId);
-  const rows = data.decisions.map(decision => {
-    const associated = plans.get(decision.id) ?? [];
-    const progress = decisionProgress(decision, associated, data.today, data.debtBranches?.[decision.id]);
-    return { decision, plans: associated, progress };
-  });
-  const review = rows.filter(({ decision }) => decision.status === 'accepted' && decision.reviewAt && decision.reviewAt <= data.today
-    && (!decision.reviewedAt || onDay(decision.reviewedAt) < decision.reviewAt));
-  const needsReview = new Set(review.map(({ decision }) => decision.id));
-  const remaining = rows.filter(({ decision }) => !needsReview.has(decision.id));
-  const decisionIds = new Set(data.decisions.map(decision => decision.id));
-  const standalonePlans: Record<Progress['state'], PlanningPlan[]> = { stuck: [], moving: [], done: [] };
+  const plans: Record<Progress['state'], PlanningPlan[]> = { stuck: [], moving: [], done: [] };
   for (const plan of data.plans) {
-    if (plan.decisionId && decisionIds.has(plan.decisionId)) continue;
     const progress = planProgress(plan, data.today);
     const overdue = progress.late > 0 || Boolean(plan.dueAt && plan.dueAt < data.today);
     const state = !progress.active ? 'done' : overdue ? 'stuck' : 'moving';
-    standalonePlans[state].push(plan);
+    plans[state].push(plan);
   }
-  return {
-    pending: data.proposals.filter(item => item.status === 'pending'), review, standalonePlans,
-    stuck: remaining.filter(({ progress }) => progress.state === 'stuck'),
-    moving: remaining.filter(({ progress }) => progress.state === 'moving'),
-    done: remaining.filter(({ progress }) => progress.state === 'done'),
-  };
+  const pending = data.proposals.filter((item): item is WorkProposal => item.status === 'pending' && item.kind !== 'decision');
+  return { pending, plans };
 }
 
 export function planningBoardSummary(data: PlanningBoard) {
-  const grouped = advancement(data);
-  const recentPulls = new Set(data.decisions.flatMap(decision => (decision.pullRequests ?? [])
-    .filter(pull => recentlyChanged(pull.updatedAt, data.today)).map(pull => pull.url))).size;
-  return { pending: grouped.pending.length + grouped.review.length, stuck: grouped.stuck.length + grouped.standalonePlans.stuck.length, recentPulls };
+  const { pending, plans } = advancement(data);
+  return { pending: pending.length, stuck: plans.stuck.length };
 }
 
 function RecordId({ id }: { id: string }) {
@@ -187,28 +167,7 @@ function Lane({ kind, count, children }: { kind: keyof typeof lanes; count: numb
   </section>;
 }
 
-function DecisionCard({ decision, plans, progress, today, onSelect, review }: {
-  decision: PlanningDecision; plans: PlanningPlan[]; progress: Progress; today: string; onSelect: SelectRecord; review?: boolean;
-}) {
-  const fresh = recentlyChanged(decision.updatedAt, today) || decision.pullRequests?.some(pull => recentlyChanged(pull.updatedAt, today));
-  const active = activePullRequests(decision);
-  const pulls = active.length ? active : progress.state === 'done' ? decision.pullRequests?.slice(0, 2) ?? [] : [];
-  return <SurfaceCard asChild data-surface-target="dialog" surfaceId={`planning:decision:${decision.id}:${review ? 'review' : 'progress'}`}><li className="ep-advancement-card" data-card={review ? 'review' : progress.state} data-fresh={fresh || undefined}>
-    <div className="ep-decision-tags"><RecordId id={decision.id} /><DecisionKindBadge kind={decision.decisionKind} />
-      {review ? <PlanningBadge tone="warning">该复核</PlanningBadge> : <DecisionStatus status={decision.status} />}
-      {fresh && !review && <PlanningBadge tone="accent">有更新</PlanningBadge>}
-    </div>
-    <button type="button" className="ep-text-button ep-advancement-title" onClick={() => onSelect({ kind: 'decision', id: decision.id })}>{decision.title}</button>
-    {review && decision.reviewAt ? <p className="ep-advancement-meta"><CalendarDays aria-hidden />
-      <time dateTime={decision.reviewAt}>{monthDay(decision.reviewAt)}</time> 已到复核时间</p> : <Reasons reasons={progress.reasons} />}
-    {plans.length > 0 && <p className="ep-advancement-meta"><ListChecks aria-hidden />{plans.length} 个落地计划</p>}
-    {!review && pulls.length > 0 && <div className="ep-advancement-pull-requests">{pulls.map(pull => <PlanningPullRequestBadge key={pull.url} pullRequest={pull} />)}</div>}
-    {!review && !decision.pullRequests?.length && decision.pullRequest && <PlanningPullRequestLink reference={decision.pullRequest} />}
-    {decision.links?.length ? <PlanningDecisionLinks links={decision.links} limit={1} /> : decision.source.url && <Source source={decision.source} />}
-  </li></SurfaceCard>;
-}
-
-function StandalonePlanCard({ plan, today, state, onSelect }: {
+function PlanCard({ plan, today, state, onSelect }: {
   plan: PlanningPlan; today: string; state: Progress['state']; onSelect: SelectRecord;
 }) {
   const progress = planProgress(plan, today);
@@ -227,21 +186,17 @@ function StandalonePlanCard({ plan, today, state, onSelect }: {
 }
 
 function ProposalCard({ proposal, decision, relatedDebts, approve, busy, onSelect, onConfirm, onReject }: {
-  proposal: PlanningProposal; decision?: PlanningDecision; relatedDebts: PlanningBoard['relatedDebts']; approve: boolean; busy: boolean;
+  proposal: WorkProposal; decision?: PlanningDecision; relatedDebts: PlanningBoard['relatedDebts']; approve: boolean; busy: boolean;
   onSelect: SelectRecord; onConfirm: ConfirmProposal; onReject: (item: PlanningProposal) => void;
 }) {
   const Actor = proposal.author.kind === 'agent' ? Bot : UserRound;
-  const decisionKind = proposal.kind === 'decision' ? proposal.draft.decisionKind : undefined;
-  const type = decisionKind ? decisionKindLabels[decisionKind] : kindLabels[proposal.kind];
-  const change = proposal.kind === 'decision' ? proposal.decisionChange : undefined;
-  const changeLabel = change?.change === 'amended' ? '修订 ADR' : change && '采纳决策';
-  const outdated = Boolean(change && decision && change.expectedVersion !== decision.version);
+  const type = kindLabels[proposal.kind];
   const suggestion = proposal.kind === 'debt' ? proposal.suggest : undefined;
   const excerpt = proposal.source.excerpt;
   const plannedDebts = proposal.kind === 'plan' ? proposal.draft.debtIds ?? [] : [];
   const unavailableDebt = plannedDebts.some(id => !relatedDebts?.[id] || closedDebt(relatedDebts[id].status));
   return <SurfaceCard asChild data-surface-target="dialog" surfaceId={`planning:proposal:${proposal.id}`}><li className="ep-advancement-card ep-advancement-proposal" data-card="proposal">
-    <div className="ep-decision-tags"><PlanningBadge tone={proposal.kind === 'debt' || decisionKind === 'debt' ? 'accent' : 'info'}>{changeLabel || `${type}提案`}</PlanningBadge></div>
+    <div className="ep-decision-tags"><PlanningBadge tone={proposal.kind === 'debt' ? 'accent' : 'info'}>{type}提案</PlanningBadge></div>
     <p className="ep-advancement-meta"><Actor aria-hidden />{proposal.skill && `${proposal.skill} · `}{proposal.author.label} · <time dateTime={proposal.createdAt}>{monthDay(proposal.createdAt)}</time></p>
     {proposal.confidence !== undefined && <p className="ep-advancement-meta">把握 {Math.round(proposal.confidence * 100)}%</p>}
     <h3>{proposal.draft.title}</h3>
@@ -249,8 +204,7 @@ function ProposalCard({ proposal, decision, relatedDebts, approve, busy, onSelec
     {excerpt && excerpt !== proposal.draft.summary && <blockquote className="ep-proposal-excerpt">{excerpt}</blockquote>}
     <Source source={proposal.source} />
     {decision && <p className="ep-advancement-meta">关联决策 <button type="button" className="ep-text-button" title={decision.title}
-      onClick={() => onSelect({ kind: 'decision', id: decision.id })}>{shortId(decision.id)}{change && ` ${decision.title}`}</button></p>}
-    {change && decision && outdated && <p className="ep-proposal-match"><TriangleAlert aria-hidden />提案基于 v{change.expectedVersion}，当前决策为 v{decision.version}</p>}
+      onClick={() => onSelect({ kind: 'decision', id: decision.id })}>{shortId(decision.id)}</button></p>}
     {suggestion && <p className="ep-proposal-match"><Copy aria-hidden /><span>可能与 <button type="button" className="ep-text-button"
       onClick={() => onSelect({ kind: 'debt', id: suggestion.dupOf })}>{shortId(suggestion.dupOf)} {suggestion.dupTitle}</button> 是同一个问题</span></p>}
     {!!plannedDebts.length && <details open={plannedDebts.length <= 3}>
@@ -270,8 +224,8 @@ function ProposalCard({ proposal, decision, relatedDebts, approve, busy, onSelec
           记为 {shortId(suggestion.dupOf)} 又踩到一次
         </button>
         <button type="button" className="ep-button" disabled={busy} onClick={() => onConfirm(proposal, 'new')}>仍然新记一笔</button>
-      </> : <button type="button" className="ep-button ep-button--primary" disabled={busy || outdated || unavailableDebt} onClick={() => onConfirm(proposal)}>
-        {change?.change === 'amended' ? '确认修订' : changeLabel || proposalApprovals[proposal.kind]}
+      </> : <button type="button" className="ep-button ep-button--primary" disabled={busy || unavailableDebt} onClick={() => onConfirm(proposal)}>
+        {proposalApprovals[proposal.kind]}
       </button>}
       <button type="button" className="ep-button ep-planning-quiet" disabled={busy} onClick={() => onReject(proposal)}>驳回</button>
     </div> : <p className="ep-advancement-meta">由有审批权限的成员确认</p>}
@@ -282,21 +236,19 @@ export function PlanningBoardView({ data, busy, onSelect, onConfirm, onReject }:
   data: PlanningBoard; busy: boolean; onSelect: SelectRecord;
   onConfirm: ConfirmProposal; onReject: (item: PlanningProposal) => void;
 }) {
-  const { pending, review, standalonePlans, ...progress } = useMemo(() => advancement(data), [data]);
+  const { pending, plans } = useMemo(() => advancement(data), [data]);
   const decisions = useMemo(() => new Map(data.decisions.map(decision => [decision.id, decision])), [data.decisions]);
   const approve = data.permissions.includes('approve');
   return <div className="ep-advancement"><div className="ep-advancement-board" role="region" aria-label="推进看板">
-    <Lane kind="pending" count={pending.length + review.length}>
+    <Lane kind="pending" count={pending.length}>
       {pending.map(proposal => {
-        const decisionId = proposal.kind === 'decision' ? proposal.decisionChange?.decisionId : proposal.draft.decisionId;
+        const decisionId = proposal.draft.decisionId;
         return <ProposalCard key={proposal.id} proposal={proposal} relatedDebts={data.relatedDebts} approve={approve} busy={busy} onSelect={onSelect}
           decision={decisionId ? decisions.get(decisionId) : undefined} onConfirm={onConfirm} onReject={onReject} />;
       })}
-      {review.map(row => <DecisionCard key={row.decision.id} {...row} today={data.today} onSelect={onSelect} review />)}
     </Lane>
-    {(['stuck', 'moving', 'done'] as const).map(kind => <Lane key={kind} kind={kind} count={progress[kind].length + standalonePlans[kind].length}>
-      {progress[kind].map(row => <DecisionCard key={row.decision.id} {...row} today={data.today} onSelect={onSelect} />)}
-      {standalonePlans[kind].map(plan => <StandalonePlanCard key={plan.id} plan={plan} today={data.today} state={kind} onSelect={onSelect} />)}
+    {(['stuck', 'moving', 'done'] as const).map(kind => <Lane key={kind} kind={kind} count={plans[kind].length}>
+      {plans[kind].map(plan => <PlanCard key={plan.id} plan={plan} today={data.today} state={kind} onSelect={onSelect} />)}
     </Lane>)}
   </div></div>;
 }
@@ -544,7 +496,10 @@ function RecordHeading({ record, projectLabel, badges, action, metadata, childre
 }
 
 export function DecisionHeading({ row, projectLabel }: { row: PlanningDecision; projectLabel: string }) {
-  return <RecordHeading record={row} projectLabel={projectLabel} badges={<><DecisionKindBadge kind={row.decisionKind} /><DecisionStatus status={row.status} /></>} />;
+  return <DialogHeader className="ep-recap-heading">
+    <DialogDescription>{projectLabel} · {decisionLabels[row.status]}</DialogDescription>
+    <DialogTitle>{row.title}</DialogTitle>
+  </DialogHeader>;
 }
 
 export function PlanHeading({ plan, projectLabel, options }: {
@@ -709,53 +664,42 @@ function DesignRecordLink({ projectId, design, signed = false }: { projectId: st
   </Link>;
 }
 
-export function DecisionDetails({ row, board, write, actionsDisabled, onSelect, onAction, onBranch }: DetailProps & {
-  row: PlanningDecision; onBranch?: (id: string) => void;
+export function DecisionDetails({ row, board, onSelect, onBranch }: {
+  row: PlanningDecision; board: PlanningBoard; onSelect: SelectRecord; onBranch: (id: string) => void;
 }) {
-  const changeButton = useRef<HTMLButtonElement>(null);
-  const available = row.status === 'proposed' || row.status === 'accepted';
+  const [expanded, setExpanded] = useState(false);
   const associated = board.plans.filter(plan => plan.decisionId === row.id);
   const designs = board.designs?.filter(design => design.decisionIds.includes(row.id));
   const configurationKeys = row.appliesTo?.filter(subject => subject.kind === 'config').map(subject => subject.ref);
   const history = board.events.filter(event => event.entity === 'decision' && event.entityId === row.id);
   const branch = board.debtBranches?.[row.id];
   const total = branch ? branchTotal(branch) : 0;
-  const progress = decisionProgress(row, associated, board.today, branch);
+  const acceptance = row.acceptedAt ?? history.find(event => event.type === 'accepted')?.at;
+  const occurred = row.provenance?.level !== 'inferred' ? row.provenance?.occurredOn : undefined;
+  const day = occurred ?? onDay(acceptance ?? row.createdAt);
   const successor = row.supersededBy ? board.decisions.find(decision => decision.id === row.supersededBy) : undefined;
-  return <div className="ep-planning-record ep-decision-record">
-    {write && available && <div className="ep-planning-record-actions">
-      <DropdownMenu align="start" trigger={<button ref={changeButton} type="button" className="ep-button ep-button--primary" disabled={actionsDisabled}><Flag aria-hidden />记一次变更</button>}>
-        {(Object.keys(decisionChangeLabels) as (keyof typeof decisionChangeLabels)[]).filter(action => action !== 'accepted' || row.status === 'proposed')
-          .map(action => <DropdownItem key={action} onSelect={() => onAction({ kind: 'decision', decision: row, action }, changeButton.current)}>{decisionChangeLabels[action]}</DropdownItem>)}
-      </DropdownMenu>
-      <button type="button" className="ep-button" disabled={actionsDisabled} onClick={event => onAction({ kind: 'create', record: 'debt', decisionId: row.id }, event.currentTarget)}>
-        <FileText aria-hidden />在这个决策下记债
-      </button>
-    </div>}
-    {branch && total > 0 && <div className="ep-decision-notice"><GitBranch aria-hidden />
-      <div><strong>债务分支</strong><p>关联 {total} 笔债，未还 {branch.unpaid} 笔，已排进计划 {branch.planned} 笔。</p></div>
-    </div>}
-    <div className="ep-record-columns">
-      <div className="ep-record-main">
-        <RecordSection title="推进"><div className="ep-record-progress-summary"><ProgressBadge state={progress.state} /><Reasons reasons={progress.reasons} /></div>
-          {row.pullRequests?.length ? <PlanningPullRequestList pullRequests={row.pullRequests} />
-            : row.pullRequest ? <PlanningPullRequestLink reference={row.pullRequest} /> : row.source.url && <Source source={row.source} />}
-        </RecordSection>
-        <RecordSection title="变更历史"><RecordHistory history={history} /></RecordSection>
-        <RecordSection title="背景"><p className={row.summary ? 'ep-record-prose' : 'ep-record-muted'}>{row.summary || '暂无背景记录'}</p></RecordSection>
+  return <div className="ep-planning-record ep-recap-detail">
+    <p className="ep-record-muted"><time dateTime={day}>{fullDate(day)}</time>
+      {occurred ? ' 决定' : acceptance ? ' 确认' : ' 录入'}{row.provenance?.decidedBy && ' · ' + row.provenance.decidedBy}</p>
+    {row.chosenOption && row.chosenOption !== row.title && <p className="ep-record-prose">{row.chosenOption}</p>}
+    <RecordSection title="为什么这样定"><p className={row.rationale ? 'ep-record-prose' : 'ep-record-muted'}>
+      {row.rationale || '原记录未说明原因。'}</p></RecordSection>
+    {row.supersededBy && <RecordSection title="后来的决定"><RecordLink item={{ kind: 'decision', id: row.supersededBy }}
+      title={successor?.title} status={successor && decisionLabels[successor.status]} onSelect={onSelect} /></RecordSection>}
+    <details className="ep-recap-more" onToggle={event => setExpanded(event.currentTarget.open)}>
+      <summary>查看依据和变更历史</summary>
+      {expanded && <div className="ep-recap-evidence">
+        {row.summary && row.summary !== row.title && row.summary !== row.chosenOption &&
+          <RecordSection title="背景"><p className="ep-record-prose">{row.summary}</p></RecordSection>}
+        {row.consequences && <RecordSection title="影响"><p className="ep-record-prose">{row.consequences}</p></RecordSection>}
         {row.options?.length ? <DecisionOptions row={row} /> : null}
-        {row.chosenOption ? <RecordSection title="决定"><p className="ep-record-callout"><Flag aria-hidden /><span>{row.chosenOption}</span></p>
-          {row.rationale && <p className="ep-record-prose">{row.rationale}</p>}
-        </RecordSection> : row.rationale && <RecordSection title="决策与取舍">
-          <p className="ep-record-callout"><Flag aria-hidden /><span>{row.rationale}</span></p>
-        </RecordSection>}
-        {row.consequences && <RecordSection title="预期后果"><p className="ep-record-prose">{row.consequences}</p></RecordSection>}
-      </div>
-      <aside className="ep-record-related">
+        <RecordSection title="变更历史"><RecordHistory history={history} /></RecordSection>
+        {row.pullRequests?.length ? <PlanningPullRequestList pullRequests={row.pullRequests} />
+          : row.pullRequest && <PlanningPullRequestLink reference={row.pullRequest} />}
         {row.links?.length ? <RecordSection title="决策文档"><PlanningDecisionLinks links={row.links} /></RecordSection> : null}
         {!!designs?.length && <RecordSection title="设计稿">{designs.map(design =>
           <DesignRecordLink key={design.id} projectId={board.projectId} design={design} />)}</RecordSection>}
-        <RecordSection title="决策来源"><Source source={row.source} />
+        <RecordSection title="决策来源"><code>{row.id}</code><Source source={row.source} />
           {row.provenance && <div className="ep-record-provenance">
             <PlanningBadge>{provenanceLabels[row.provenance.level]}</PlanningBadge>
             <a className="ep-link" href={row.provenance.url} target="_blank" rel="noreferrer">查看原始依据</a>
@@ -765,30 +709,19 @@ export function DecisionDetails({ row, board, write, actionsDisabled, onSelect, 
           {!!row.aliases?.length && <p className="ep-caption">日常说法 · {row.aliases.join('、')}</p>}
           {!!row.appliesTo?.length && <p className="ep-caption">适用对象 · {row.appliesTo.map(value => value.ref).join('、')}</p>}
         </RecordSection>
-        {row.supersededBy && <RecordSection title="接替决策"><RecordLink item={{ kind: 'decision', id: row.supersededBy }}
-          title={successor?.title} status={successor && decisionLabels[successor.status]} onSelect={onSelect} /></RecordSection>}
         {!!configurationKeys?.length && <ConfigurationTrail projectId={board.projectId} keys={configurationKeys} compact />}
-        <RecordSection title="债务分支">
-          {branch && total > 0 ? <><BranchBar branch={branch} />
-            <p className="ep-record-muted">{total} 笔 · 未还 {branch.unpaid} · 已偿还 {branch.repaid}
-              {branch.extinct > 0 && ` · 随功能消失 ${branch.extinct}`}{branch.other > 0 && ` · 其他已关闭 ${branch.other}`}</p>
-            {onBranch && <button type="button" className="ep-button" onClick={() => onBranch(row.id)}>在债务分支查看 <ChevronRight aria-hidden /></button>}
-          </> : <p className="ep-record-muted">{board.debtBranches ? '还没有分出债务' : '暂无分支统计'}</p>}
-        </RecordSection>
+        {branch && total > 0 && <button type="button" className="ep-text-button" onClick={() => onBranch(row.id)}>
+          查看关联债务（{total} 笔）</button>}
         {row.resolves?.length ? <RecordSection title="计划解决的债务">{row.resolves.map(id => {
           const debt = board.relatedDebts?.[id];
           return <RecordLink key={id} item={{ kind: 'debt', id }} title={debt?.title}
             status={debt && (debt.outcome ? inactiveLabels[debt.outcome.kind] : debtLabels[debt.status])} onSelect={onSelect} />;
         })}</RecordSection> : null}
-        <RecordSection title="落地计划">{associated.length > 0 ? associated.map(plan => {
-          const progress = planProgress(plan, board.today);
-          return <RecordLink key={plan.id} item={{ kind: 'plan', id: plan.id }} title={plan.title}
-            status={`${planLabel(plan, progress.state)} · ${progress.done}/${progress.total} 步`} onSelect={onSelect} />;
-        }) : <p className="ep-record-muted">还没有排进计划</p>}
-        </RecordSection>
-        <PlanningCliRead projectId={board.projectId} />
-      </aside>
-    </div>
+        {associated.length > 0 && <RecordSection title="落地计划">{associated.map(plan =>
+          <RecordLink key={plan.id} item={{ kind: 'plan', id: plan.id }} title={plan.title} onSelect={onSelect} />
+        )}</RecordSection>}
+      </div>}
+    </details>
   </div>;
 }
 

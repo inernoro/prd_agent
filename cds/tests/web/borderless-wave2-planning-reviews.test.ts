@@ -101,6 +101,12 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
         source,
         draft: { title: '清理历史冗余横线样式', priority: 'mid' },
       },
+      {
+        id: 'PRP-decision', projectId: 'prd-agent', kind: 'decision', status: 'pending',
+        version: 1, createdAt, updatedAt: createdAt, source,
+        author: { kind: 'agent', id: 'agent-1', label: '规划巡检智能体' },
+        draft: { title: '由成员在对话之外单独确认的记录' },
+      },
     ],
     events: [],
     timeline: {
@@ -172,10 +178,10 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
   it('aligns attention count with pending proposals, explains debt unpaid/closed counts, and folds unscheduled backlog debts out of Gantt bars', () => {
     const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(TimelineHarness, { board, unpaidTotal: 1555 })));
 
-    // 1. Attention card counts pending proposals (1 instead of contradictory "要关注 0") and makes it actionable
+    // 待处理数只含可在看板确认的计划和债务，决策提案不进入工作队列。
     expect(html).toContain('<h2>待你处理 <small>1</small></h2>');
     expect(html).not.toContain('要关注 <small>0</small>');
-    expect(html).toMatch(/<button type="button">[\s\S]*1 条提议等确认，在「推进」里处理[\s\S]*<\/button>/);
+    expect(html).toMatch(/<button type="button">[\s\S]*1 条提议等确认，在「看板」里处理[\s\S]*<\/button>/);
 
     // 2. Debt lane gutter avoids repeating the top-bar 1,555 count and shows concise closed count
     expect(html).not.toContain('1,555 未还');
