@@ -1,3 +1,12 @@
+---
+paths:
+  - "cds/src/services/{db-error-explain,deployment-diagnosis,deployment-failure-classifier}.ts"
+  - "cds/web/src/components/deployment/DeploymentFailurePath.tsx"
+  - ".Codex/rules/user-readable-errors.md"
+  - "prd-admin/src/**/*Failure*.{ts,tsx}"
+  - "prd-admin/src/lib/userReadableError.ts"
+---
+
 # 先说明原因、影响与行动
 
 **一句话**：日志、报错、告警和排障回复先说明已确认的触发动作及影响。原因未知就明说。程序内部的信号、异常和函数名只作诊断附注。

@@ -1,3 +1,12 @@
+---
+paths:
+  - "cds/src/routes/{github-webhook,deployment-runs}.ts"
+  - "cds/src/services/{github-webhook-*,deploy-dispatch-*}.ts"
+  - "cds/web/src/components/deployment/ActiveDeployment.tsx"
+  - ".claude/skills/{cds-deploy-pipeline,preview-url}/SKILL.md"
+  - ".github/workflows/branch-image.yml"
+---
+
 # CDS 分支自动部署
 
 **一句话**：已启用自动部署的项目先核对当前提交的部署结果，避免重复部署。

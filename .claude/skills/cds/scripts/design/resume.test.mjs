@@ -142,3 +142,24 @@ test('回读失败区分网关、授权和缺失，不转述响应正文或可�
   assert.match(readFailure({ readFailure: 'missing' }), /稿件编号/);
   assert.doesNotMatch(readFailure({ trace: 'secret', error: 'secret' }), /权限|secret/);
 });
+
+test('单链接接续可找到主稿，不继承对方的实施版或接收人', () => {
+  const { page, continuation } = fixture();
+  const parent = { designId: 'DSN-main', latestVersion: 41, implementationTargetVersion: 41 };
+  const draft = { designId: link.design, latestVersion: 5, implementationTargetVersion: 4, versionHistory: [{ version: 4 }],
+    parentLink: { parentId: parent.designId, revision: 1 } };
+  continuation.relations = { parent: { designId: parent.designId, latestVersion: 41, targetVersion: 41 }, children: [] };
+  const get = name => ({ control: page, intake: { designs: [draft, parent] } })[name];
+  const result = summary(link, get);
+  const next = parseLink(result.relations.parent.url);
+  assert.equal(next.design, parent.designId);
+  assert.equal(next.project, link.project);
+  assert.equal(next.host, link.host);
+  assert.equal(result.targetVersion, 4);
+  assert.equal(result.actor.id, actor.id);
+  assert.ok(result.readOnly);
+  parent.latestVersion++;
+  assert.throws(() => summary(link, get), /关联稿件/);
+  draft.parentLink.parentId = null;
+  assert.throws(() => summary(link, get), /关联稿件/);
+});
