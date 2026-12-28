@@ -216,6 +216,13 @@ public partial class WebPagesOpenApiController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, settingsError));
         var visibility = NormalizeShareVisibility(req?.Visibility) ?? "owner-only";
         var days = req?.ExpiresInDays ?? 7;
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+            && IsExternalVisibility(visibility))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
+                ErrorCodes.PERMISSION_DENIED,
+                "当前客户端已开启防破坏保护（禁删除），已拦截对外公开或登录可见分享。仅允许创建 owner-only 分享，或在智能体接入台调整权限。"));
+        }
         if (IsExternalVisibility(visibility))
         {
             var refusal = await EnforcePrivateSourcesAsync([site],

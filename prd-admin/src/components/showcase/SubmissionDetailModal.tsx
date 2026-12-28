@@ -258,7 +258,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                     <img
                       src={avatarUrl}
                       alt={sub?.ownerUserName || ''}
-                      className="w-10 h-10 rounded-full object-cover shrink-0 ring-1 ring-white/10"
+                      className="w-10 h-10 rounded-full object-cover shrink-0 border border-token-subtle"
                       onError={(e) => { (e.target as HTMLImageElement).src = DEFAULT_AVATAR_FALLBACK; }}
                     />
                     <div className="min-w-0">

@@ -91,7 +91,7 @@ export function DetailRecordActions({
         className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
           tracked
             ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-            : 'border-token-subtle bg-token-nested text-token-muted hover:border-amber-500/30 hover:text-amber-200'
+            : 'border-token-subtle bg-token-nested text-token-muted hover-bg-soft hover:text-token-primary'
         }`}
       >
         <Star size={15} className={tracked ? 'fill-current' : ''} />
@@ -100,7 +100,7 @@ export function DetailRecordActions({
         type="button"
         title="复制"
         onClick={() => setMenuOpen((open) => !open)}
-        className="flex h-8 w-8 items-center justify-center rounded-lg border border-token-subtle bg-token-nested text-token-muted hover:border-cyan-500/35 hover:text-cyan-200"
+        className="flex h-8 w-8 items-center justify-center rounded-lg border border-token-subtle bg-token-nested text-token-muted hover-bg-soft hover:text-token-primary transition-colors"
       >
         <Copy size={15} />
       </button>

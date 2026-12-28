@@ -1341,6 +1341,9 @@ export class ProxyService {
    * `Sec-Fetch-Mode: navigate` / `Sec-Fetch-Dest: document`).
    */
   private hasBrowserNavSignal(req: http.IncomingMessage): boolean {
+    // A verified HTML probe may race cooling or an interrupted deployment.
+    // It must not wake or redeploy the branch it is observing.
+    if (isTrustedProbeRequest(req.headers)) return false;
     // Prefetch / prerender / link-preview fetches carry Accept: text/html but
     // are NOT an actual visit — waking a cooled container for them defeats
     // scheduler cooling. Reject them before accepting any HTML signal.

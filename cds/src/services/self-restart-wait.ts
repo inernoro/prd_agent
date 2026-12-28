@@ -32,6 +32,7 @@ export interface RestartWaitState {
 type BlockingWork = Pick<DrainableRun, 'id' | 'branchId' | 'kind' | 'operationId' | 'operationGeneration'>;
 
 export interface DrainProgress {
+  heldWebhooks?: number;
   operations: number;
   startMemory?: {
     operations: number; services: number; unknown: number;
@@ -143,8 +144,10 @@ export function describeRestartWait(w: RestartWaitState): string {
   if (w.phase === 'draining-deploys') {
     const maxSeconds = Math.ceil(w.timeoutMs / 1000);
     const maximum = maxSeconds >= 60 && maxSeconds % 60 === 0 ? `${maxSeconds / 60} 分钟` : `${maxSeconds} 秒`;
+    const held = w.progress?.heldWebhooks
+      ? `另有 ${w.progress.heldWebhooks} 笔同分支推送已保存，内存恢复或本次更新结束后再检查。` : '';
     const tasks = w.blockers?.length ? `（${w.blockers.join('、')}）` : '';
-    return `等待安全重启。等待 ${w.progress?.operations ?? w.pendingRuns.length} 个操作结束${tasks}，已等 ${waited} 秒。${describeStartMemory(w)}本次最多等待 ${maximum}，操作结束后继续，超时则结束本次更新。`;
+    return `等待安全重启。等待 ${w.progress?.operations ?? w.pendingRuns.length} 个操作结束${tasks}，已等 ${waited} 秒。${describeStartMemory(w)}${held}本次最多等待 ${maximum}，操作结束后继续，超时则结束本次更新。`;
   }
   if (w.phase === 'flushing') return `在途操作已结束，正在完成更新与状态落盘（已等 ${waited}s），随后换进程`;
   return `正在换进程（已等 ${waited}s），几秒内旧进程退出、新进程接手`;

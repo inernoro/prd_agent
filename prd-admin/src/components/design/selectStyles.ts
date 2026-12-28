@@ -21,7 +21,7 @@ export function selectTriggerClass(args: {
     selectTriggerBase,
     selectPaddingLeft(args.hasLeftIcon),
     'hover:border-token-subtle',
-    'focus-visible:ring-2 focus-visible:ring-white/20',
+    'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20',
     selectSizeClass(args.uiSize),
     args.disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer',
     args.className

@@ -31,7 +31,7 @@
 
 .daylight-switch:focus-visible {
   outline: 2px solid var(--accent-primary);
-  outline-offset: 4px;
+  outline-offset: -2px;
 }
 
 /* 让实时月面独立于页面的明暗快照，避免扩散前出现两颗月球。 */

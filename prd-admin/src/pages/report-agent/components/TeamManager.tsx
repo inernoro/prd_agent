@@ -200,8 +200,8 @@ export function TeamManager() {
           {teams.map((team) => (
             <GlassCard
               key={team.id}
-              className={`p-3 cursor-pointer transition-opacity ${selectedTeamId === team.id ? 'ring-1' : ''}`}
-              style={selectedTeamId === team.id ? { borderColor: 'var(--accent-primary)' } : undefined}
+              data-selected={selectedTeamId === team.id ? 'true' : undefined}
+              className="surface-selectable p-3 cursor-pointer transition-opacity"
               onClick={() => setSelectedTeamId(team.id)}
             >
               <div className="flex items-start justify-between">

@@ -234,11 +234,9 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
                     color: 'inherit',
                   }}
                   onMouseEnter={(e) => {
-                    (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border-focus)';
-                    (e.currentTarget as HTMLButtonElement).style.background = 'var(--selection-bg)';
+                    (e.currentTarget as HTMLButtonElement).style.background = 'var(--bg-card-hover)';
                   }}
                   onMouseLeave={(e) => {
-                    (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border-faint)';
                     (e.currentTarget as HTMLButtonElement).style.background = 'var(--bg-nested)';
                   }}
                 >

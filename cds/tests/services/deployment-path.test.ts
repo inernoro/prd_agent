@@ -55,6 +55,24 @@ describe('deployment interruption evidence', () => {
     expect(later.service).toBeUndefined();
   });
 
+  it('只用本次部署最后一轮的清单证据，区分拉取与权限拒绝', () => {
+    const run = stopped('deployment.artifact_verification_stalled', 'verification-unavailable');
+    const detail = run.events[0].detail!;
+    Object.assign(detail, { outcome: 'waiting', lastStep: 'authorize', stepsMs: { daemon: 249, authorize: 4143 },
+      signals: ['registry-manifest-unavailable', 'private output'], pullRequests: 0 });
+    const path = deploymentPath(run)!;
+    expect(path.title).toContain('镜像清单');
+    expect(path.nodes[2].state).toBe('blocked');
+    expect(path.evidence).toContain('4143');
+    expect(path.evidence).not.toContain('认证失败');
+    expect(JSON.stringify(path)).not.toContain('private');
+    for (const patch of [{ runId: 'dr_other' }, { lastStep: 'pull' }, { signals: [] },
+      { outcome: 'ready' }, { stepsMs: { authorize: -1 } }, { pullRequests: 1 }]) {
+      run.events[0].detail = { ...detail, ...patch };
+      expect(deploymentPath(run)!.title).not.toContain('镜像清单');
+    }
+  });
+
   it('separates credential failure from a CI verdict and keeps diagnostics independent of owner', () => {
     const path = deploymentPath(stopped('registry.authentication_required'))!;
     expect(path.nodes.map(n => n.state)).toEqual(['received', 'unknown', 'blocked', 'not-started', 'not-started']);

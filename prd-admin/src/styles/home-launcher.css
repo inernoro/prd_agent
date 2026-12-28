@@ -61,7 +61,7 @@
   transition: background 180ms;
 }
 .home-model-rank:hover { background: var(--bg-card-hover); }
-.home-model-rank:focus-visible { outline: 2px solid var(--accent-gold); outline-offset: 2px; }
+.home-model-rank:focus-visible { outline: 2px solid var(--accent-gold); outline-offset: -2px; }
 
 /* 实时点：数据新鲜时呼吸，陈旧时变灰且不动——绝不让绿点挂在三天前的数据上 */
 .home-model-rank-dot {
@@ -458,8 +458,9 @@
 .home-desk-quick-item:focus-visible,
 .home-desk-more:focus-visible,
 .home-desk-feed-row:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--selection-bg);
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+  box-shadow: none;
 }
 
 .home-desk-work-icon {
@@ -539,8 +540,9 @@
 .home-desk-expand:hover { color: var(--text-primary); background: var(--bg-card-hover); }
 
 .home-desk-expand:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--selection-bg);
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+  box-shadow: none;
 }
 
 /* ── 我的动态 ── */
@@ -663,9 +665,10 @@
 
 .home-desk-tile:focus-visible,
 .home-desk-row:focus-visible {
-  outline: none;
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
   border-radius: var(--radius-control);
-  box-shadow: 0 0 0 3px var(--selection-bg);
+  box-shadow: none;
 }
 
 /* ── 断点 ── */

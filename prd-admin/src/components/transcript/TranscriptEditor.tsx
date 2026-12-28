@@ -262,7 +262,7 @@ export function TranscriptEditor({ item, selectedRunId, onItemDeleted, onCloseRu
             </div>
           ) : (
             <textarea
-              className="w-full h-full text-sm text-foreground/80 bg-muted/10 border border-border/50 rounded-lg p-4 outline-none resize-none leading-relaxed ring-1 ring-primary/20 focus:ring-primary/40 transition-shadow"
+              className="w-full h-full text-sm text-foreground/80 bg-muted/10 border border-border/50 rounded-lg p-4 outline-none resize-none leading-relaxed focus:border-[var(--border-strong)] transition-colors"
               value={editDraft}
               onChange={e => setEditDraft(e.target.value)}
             />
