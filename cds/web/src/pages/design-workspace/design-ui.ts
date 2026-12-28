@@ -107,7 +107,7 @@ export function openReviews(entry: DesignEntry) {
   return entry.comments.flatMap(comment => {
     if (comment.closed) return [];
     const indexed = entry.librarySummary?.reviewVersions[comment.id];
-    const version = [...entry.versions].reverse().find(version => Object.hasOwn(version.resolves, comment.id))
+    const version = [...entry.versions].reverse().find(version => Object.hasOwn(version.resolves ?? {}, comment.id))
       ?? (indexed === undefined ? undefined : { ...latestDesign(entry), version: indexed });
     return version && !comment.reviews.some(review => review.version === version.version) ? [{ comment, version }] : [];
   });

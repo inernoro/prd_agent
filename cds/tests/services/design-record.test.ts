@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { appendRecord, attachRecordTraces, milestones, readTopics, type RecordIndex } from '../../src/services/design-record.js';
 import { readingChecks, type RecordFact } from '../../src/shared/design-record.js';
-import type { DesignRun, DesignVersion, DesignWorkspace } from '../../src/shared/design-workspace.js';
+import { openReviews } from '../../web/src/pages/design-workspace/design-ui.js';
+import { latestDesignRecordAt, type DesignRun, type DesignVersion, type DesignWorkspace } from '../../src/shared/design-workspace.js';
 
 const project = 'project', id = 'DSN-test', at = '2026-12-01T01:02:03.000Z';
 const design: DesignActor = { id: 'designer', label: '设计', kind: 'agent', designRole: 'design-agent', permissions: ['read', 'write'] };
@@ -62,6 +63,33 @@ function setup(initial = version, acceptanceTasks?: AcceptanceTaskService, prior
   };
   return { read, post, review, save, service, run, store, changeDeployment: () => { deployed = 'new'; } };
 }
+
+describe('历史稿件没有评论处理声明', () => {
+  const { resolves: _, ...snapshot } = version;
+  const legacy = snapshot as DesignVersion;
+  it('旧版缺字段时列表仍能读，没有声明就不生成核对记录', async () => {
+    const { service } = setup(legacy);
+    const summary = await service.workspace(project, reader, { summary: true, library: true });
+    expect(summary.designs[0].librarySummary?.reviewVersions).toEqual({});
+    expect(latestDesignRecordAt(summary.designs[0])).toBe('');
+  });
+  it('详情、历史混排和待核对评论只认本版本明确声明的条目', async () => {
+    const { service } = setup(legacy);
+    const entry = (await service.workspace(project, reader, { designId: id })).designs[0];
+    expect(latestDesignRecordAt(entry)).toBe('');
+    const old = '2026-11-30T01:00:00Z';
+    const thread = { id: 'thread', screenId: 'desktop', version: 1, x: 2, y: 3, body: '需核对', author: design,
+      createdAt: old, closed: false, replies: [], reviews: [] };
+    const onlyOld = { ...entry, comments: [thread] };
+    expect(openReviews(onlyOld)).toEqual([]);
+    expect(latestDesignRecordAt(onlyOld)).toBe(old);
+    const withClaim = { ...onlyOld, versions: [{ ...version, resolves: { thread: '已改' } },
+      { ...legacy, version: 2, createdAt: '2026-12-02T00:00:00Z' }] };
+    expect(latestDesignRecordAt(withClaim)).toBe(at);
+    expect(openReviews(withClaim).map(row => row.version.version)).toEqual([1]);
+    expect(legacy).not.toHaveProperty('resolves');
+  });
+});
 
 describe('设计记录的部署核对', () => {
   it('当前主用构建只查一次，核对未发言的验收项，不把地址、实测正文、截图编号写入部署摘要', async () => {

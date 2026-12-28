@@ -614,7 +614,7 @@ function libraryEntry(entry: DesignEntry, cardsOnly = false, control?: DesignEnt
   const baseline = entry.versions.find(version => version.version === entry.frozen);
   const current = currentDesignRun(entry);
   const reviewVersions: Record<string, number> = Object.fromEntries(entry.versions.flatMap(version =>
-    Object.keys(version.resolves).map(comment => [comment, version.version] as const)));
+    Object.keys(version.resolves ?? {}).map(comment => [comment, version.version] as const)));
   const latestFeedbackAt = latestDesignFeedbackAt(entry) || undefined;
   const feedbackAwaitingByActor: Record<string, string> = {};
   const entryForRecipient = control ? { ...entry, control } : entry;
@@ -2968,7 +2968,7 @@ export class DesignWorkspaceService {
         review(actor);
         authored(actor, comment.author);
         const version = versionOf(entry, input.version);
-        const declaration = entry.versions.slice().reverse().find(row => Object.hasOwn(row.resolves, id));
+        const declaration = entry.versions.slice().reverse().find(row => Object.hasOwn(row.resolves ?? {}, id));
         if (!declaration || declaration.version !== version.version || comment.reviews.some(row => row.version === version.version)) {
           conflict('请核对最新声明处理此评论的版本');
         }
