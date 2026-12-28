@@ -14,8 +14,8 @@ public partial class OfficialSkillsController
 {
     private const string MapAgentKey = "map-agent";
     private const string MapAgentInstallerPath = "scripts/skill_manager.py";
-    // 仅允许稳定音色 ID（ASCII 标识字符），严禁空格、换行、控制字符或自然语言展示名进入匿名技能指令
-    private static readonly Regex SafeVoiceIdPattern = new(@"^[A-Za-z0-9_.:-]{1,64}$", RegexOptions.Compiled);
+    // 仅允许稳定音色 ID（ASCII 标识字符），使用 \A...\z 避免 .NET 正则 $ 放行末尾换行符
+    private static readonly Regex SafeVoiceIdPattern = new(@"\A[A-Za-z0-9_.:-]{1,64}\z", RegexOptions.Compiled);
 
     // 接入短口令、安装包和 MCP 指引都读这一份技能正文，不在前端复写连接协议。
     // 不传参数时返回技能原文一字不差（保持与安装包和校验摘要完全一致）；
