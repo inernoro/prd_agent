@@ -1,4 +1,4 @@
-import { hasMemoryHistory, hasMemorySnapshot } from '../shared/memory-validation.js';
+import { validMemoryResponse } from '../shared/memory-validation.js';
 import type { MemoryPeriod, MemoryReport } from '../shared/memory-progress.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
 
@@ -11,8 +11,7 @@ export function monitorMemoryReport(read: Reader, all: () => string[], historyEn
   let lastFailure = -Infinity;
   let lastProbe: { at: number; ok: Promise<boolean> } | undefined;
   const validate = (result: MemoryReport, period: MemoryPeriod | 'now') =>
-    hasMemorySnapshot(result) && (period === 'now' || (!historyEnabled && result.timeline === null)
-      || hasMemoryHistory(result.timeline));
+    validMemoryResponse(result, period, historyEnabled);
   const record = (period: MemoryPeriod | 'now') => {
     const log = now() - lastFailure >= 60_000;
     lastFailure = now();
