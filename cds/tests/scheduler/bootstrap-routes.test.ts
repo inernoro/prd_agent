@@ -269,17 +269,31 @@ describe('Scheduler bootstrap routes', () => {
       expect(bootstrapConsumed).toBe(0);
     });
 
-    it('accepts registration with no tokens configured and no token header (backward compat)', async () => {
-      const config = makeConfig(); // neither executorToken nor bootstrapToken
-      server = await startServer(config, stateService, registry);
+    it('未配置集群凭据时不接受匿名注册或心跳', async () => {
+      server = await startServer(makeConfig(), stateService, registry);
+      expect((await request(server, 'POST', '/api/executors/register', defaultBody())).status).toBe(401);
+      expect((await request(server, 'POST', '/api/executors/exec-a/heartbeat', {})).status).toBe(401);
+      expect(registry.getAll()).toHaveLength(0);
+    });
 
-      const res = await request(server, 'POST', '/api/executors/register', defaultBody());
-
-      expect(res.status).toBe(200);
-      const body = res.body as { node: { id: string }; permanentToken: string | undefined };
-      expect(body.node.id).toBe('exec-a');
-      // Without a configured permanent token there's nothing to hand back.
-      expect(body.permanentToken).toBeUndefined();
+    it('本机身份只能由主控设置，远端心跳单独验证节点凭据', async () => {
+      const local = registry.registerEmbeddedMaster(8080, 'test-local');
+      server = await startServer(makeConfig({executorToken:'peer-test'}), stateService, registry);
+      const headers={'X-Executor-Token':'peer-test'};
+      const pulse={load:{memoryUsedMB:1,cpuPercent:3},branches:{}};
+      const snapshot=JSON.stringify(local);
+      for (const body of [defaultBody(local.id),defaultBody('master-other'),defaultBody('embedded'),
+        {...defaultBody(),role:'embedded'}]) {
+        expect((await request(server,'POST','/api/executors/register',body,headers)).status).toBe(403);
+      }
+      expect((await request(server,'POST','/api/executors/'+local.id+'/heartbeat',pulse,headers)).status).toBe(403);
+      expect(registry.heartbeat(local.id,pulse)).toBe(false);
+      expect(JSON.stringify(stateService.getExecutor(local.id))).toBe(snapshot);
+      expect((await request(server,'POST','/api/executors/register',defaultBody(),headers)).status).toBe(200);
+      const url='/api/executors/exec-a/heartbeat';
+      expect((await request(server,'POST',url,pulse)).status).toBe(401);
+      expect((await request(server,'POST',url,pulse,{'X-Executor-Token':'different'})).status).toBe(401);
+      expect((await request(server,'POST',url,pulse,headers)).status).toBe(200);
     });
 
     it('rejects registration when a permanent token is configured but the header is missing', async () => {
@@ -293,13 +307,13 @@ describe('Scheduler bootstrap routes', () => {
     });
 
     it('returns 400 when required fields are missing from the body', async () => {
-      const config = makeConfig();
+      const config = makeConfig({ executorToken:'configured' });
       server = await startServer(config, stateService, registry);
 
       const res = await request(server, 'POST', '/api/executors/register', {
         id: 'only-id',
         // host and port intentionally omitted
-      });
+      }, {'X-Executor-Token':'configured'});
 
       expect(res.status).toBe(400);
     });
@@ -307,7 +321,7 @@ describe('Scheduler bootstrap routes', () => {
     // ── id format validation (regression: #7 — log forgery hardening) ──
 
     it('rejects id with control characters (regression: #7)', async () => {
-      const config = makeConfig();
+      const config = makeConfig({ executorToken:'configured' });
       server = await startServer(config, stateService, registry);
 
       const res = await request(server, 'POST', '/api/executors/register', {
@@ -315,7 +329,7 @@ describe('Scheduler bootstrap routes', () => {
         host: 'a.local',
         port: 9900,
         capacity: { maxBranches: 1, memoryMB: 100, cpuCores: 1 },
-      });
+      }, {'X-Executor-Token':'configured'});
 
       expect(res.status).toBe(400);
       const body = res.body as { error: string };
@@ -324,7 +338,7 @@ describe('Scheduler bootstrap routes', () => {
     });
 
     it('rejects id longer than 64 characters (regression: #7)', async () => {
-      const config = makeConfig();
+      const config = makeConfig({ executorToken:'configured' });
       server = await startServer(config, stateService, registry);
 
       const res = await request(server, 'POST', '/api/executors/register', {
@@ -332,14 +346,14 @@ describe('Scheduler bootstrap routes', () => {
         host: 'a.local',
         port: 9900,
         capacity: { maxBranches: 1, memoryMB: 100, cpuCores: 1 },
-      });
+      }, {'X-Executor-Token':'configured'});
 
       expect(res.status).toBe(400);
       expect(registry.getAll()).toHaveLength(0);
     });
 
     it('accepts realistic ids with dot/dash/underscore', async () => {
-      const config = makeConfig();
+      const config = makeConfig({ executorToken:'configured' });
       server = await startServer(config, stateService, registry);
 
       const res = await request(server, 'POST', '/api/executors/register', {
@@ -347,7 +361,7 @@ describe('Scheduler bootstrap routes', () => {
         host: 'a.local',
         port: 9900,
         capacity: { maxBranches: 1, memoryMB: 100, cpuCores: 1 },
-      });
+      }, {'X-Executor-Token':'configured'});
 
       expect(res.status).toBe(200);
     });
@@ -377,7 +391,7 @@ describe('Scheduler bootstrap routes', () => {
       registry.registerEmbeddedMaster(9000, 'pre-existing-master');
       expect(registry.getAll()).toHaveLength(1);
 
-      const config = makeConfig();
+      const config = makeConfig({executorToken:'configured'});
       const calls: string[] = [];
       server = await startServer(config, stateService, registry, {
         onFirstRegister: (id) => {
@@ -387,7 +401,7 @@ describe('Scheduler bootstrap routes', () => {
 
       // First REMOTE register — should still trigger onFirstRegister because
       // the embedded master is excluded from the "remote count" check.
-      const res = await request(server, 'POST', '/api/executors/register', defaultBody('remote-1'));
+      const res = await request(server, 'POST', '/api/executors/register', defaultBody('remote-1'),{'X-Executor-Token':'configured'});
       expect(res.status).toBe(200);
       expect(calls).toEqual(['remote-1']);
     });
@@ -402,7 +416,7 @@ describe('Scheduler bootstrap routes', () => {
         capacity: { maxBranches: 4, memoryMB: 4096, cpuCores: 4 },
       });
 
-      const config = makeConfig();
+      const config = makeConfig({executorToken:'configured'});
       const calls: string[] = [];
       server = await startServer(config, stateService, registry, {
         onFirstRegister: (id) => {
@@ -412,7 +426,7 @@ describe('Scheduler bootstrap routes', () => {
 
       // A NEW remote registers. Since remote count > 0 already, this should
       // NOT re-trigger the standalone-to-scheduler upgrade.
-      const res = await request(server, 'POST', '/api/executors/register', defaultBody('new-remote'));
+      const res = await request(server, 'POST', '/api/executors/register', defaultBody('new-remote'),{'X-Executor-Token':'configured'});
       expect(res.status).toBe(200);
       expect(calls).toEqual([]);
     });
@@ -422,7 +436,7 @@ describe('Scheduler bootstrap routes', () => {
 
   describe('GET /api/executors/capacity', () => {
     it('returns aggregated capacity that grows after a successful register', async () => {
-      const config = makeConfig();
+      const config = makeConfig({executorToken:'configured'});
       server = await startServer(config, stateService, registry);
 
       // Initially empty
@@ -432,7 +446,7 @@ describe('Scheduler bootstrap routes', () => {
       expect(beforeBody.online).toBe(0);
 
       // Register one executor (no-auth backward-compat path)
-      const reg = await request(server, 'POST', '/api/executors/register', defaultBody());
+      const reg = await request(server, 'POST', '/api/executors/register', defaultBody(), {'X-Executor-Token':'configured'});
       expect(reg.status).toBe(200);
 
       const after = await request(server, 'GET', '/api/executors/capacity');
