@@ -1784,6 +1784,35 @@ describe('information delivery feedback', () => {
 });
 
 describe('live preview delivery', () => {
+  it('skips a pending preview at the task deadline without rejecting the watcher callback', async () => {
+    const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'design-preview-deadline-'));
+    const fetchImpl = vi.fn();
+    const executor = new DesignTaskExecutor({
+      paths: { workspaceDir, dataDir: workspaceDir, templatesDir: workspaceDir, outputDir: workspaceDir, webPrototypeSourceDir: workspaceDir, presentationSkillSourceDir: workspaceDir },
+      daemon: { current: () => undefined } as any,
+      fetchImpl,
+      relayPort: 0,
+      llmgwBaseUrl: 'http://gateway/gw/v1',
+    });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const preview = (executor as any).createPreviewPusher(
+      { previewUrl: 'https://map.example.test/api/design-artifacts/runtime/r1/workspace/preview', transfer: { transferToken: 't' } },
+      1_600_000,
+      vi.fn(),
+    );
+    try {
+      fs.writeFileSync(path.join(workspaceDir, 'index.html'), '<main>Late preview</main>');
+      clock.mockReturnValue(1_600_000);
+      // flush and the debounced file watcher both force a push.
+      await expect(preview.flush()).resolves.toBeUndefined();
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      preview.close();
+      clock.mockRestore();
+      fs.rmSync(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
   it('re-pushes the same page after a failed preview POST instead of treating it as delivered', async () => {
     const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'design-preview-retry-'));
     fs.writeFileSync(path.join(workspaceDir, 'index.html'), '<!doctype html><html><body><main>Stable page</main></body></html>');

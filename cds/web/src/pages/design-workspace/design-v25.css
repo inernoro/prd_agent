@@ -1,31 +1,66 @@
 /* V25–V26：框架入口和卡片、右栏「画面 · 要点 · 评论」、对话卡片、记录页右侧对话、画布放置评论。只用 --dw-* 主题变量，浅色深色跟随。 */
 
 /* ---------- 框架：右上角按钮 + 抽屉 ---------- */
-.dw-fw-open small { margin-left: 4px; padding: 0 6px; border-radius: 9px; font-size: 12px; background: var(--dw-sunken); color: var(--dw-muted); }
-.dw-fw-scrim { position: fixed; inset: 0; z-index: 60; background: rgb(0 0 0 / .28); }
-.dw-fw-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; width: min(420px, 100vw); display: grid; grid-template-rows: auto auto 1fr auto; gap: 10px;
-  padding: 16px; background: var(--dw-pane); border-left: 1px solid var(--dw-line); box-shadow: -12px 0 32px rgb(0 0 0 / .14); }
+.dw-fw-open small { margin-left: 4px; padding: 0 6px; border-radius: 9px; font-size: 12px; background: hsl(var(--foreground) / .06); color: var(--dw-muted); }
+.dw-fw-scrim { position: fixed; inset: 0; z-index: 60; background: rgb(0 0 0 / .26); backdrop-filter: blur(2px); }
+.dw-fw-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; width: min(428px, 100vw); display: grid; grid-template-rows: auto auto 1fr auto; gap: 12px;
+  padding: 18px; background: hsl(var(--surface-base)); border-left: 0; box-shadow: -1px 0 0 hsl(var(--foreground) / .06), -16px 0 40px rgb(0 0 0 / .16); }
 .dw-fw-drawer header { display: flex; align-items: center; justify-content: space-between; }
+.dw-fw-drawer header .ep-icon-button { border-color: transparent; background: var(--dw-sunken); border-radius: 8px; }
 .dw-fw-drawer h2 { margin: 0; font-size: 16px; display: flex; align-items: baseline; gap: 6px; }
-.dw-fw-drawer h2 small { font-size: 12px; color: var(--dw-muted); font-weight: 500; }
-.dw-fw-drawer > p { margin: 0; font-size: 12.5px; }
-.dw-fw-drawer-list { display: grid; gap: 10px; align-content: start; overflow: auto; min-height: 0; }
-.dw-fw-drawer > .ep-link { justify-self: start; }
+.dw-fw-drawer h2 small { font-size: 12px; color: var(--dw-muted); font-weight: 500; padding: 1px 7px; border-radius: 999px; background: var(--dw-sunken); }
+.dw-fw-drawer > p { margin: 0; font-size: 12.5px; line-height: 1.5; }
+.dw-fw-drawer-list { display: grid; gap: 10px; align-content: start; overflow: auto; min-height: 0; padding: 2px; }
+.dw-fw-drawer-foot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 4px; }
+.dw-fw-drawer-action.ep-button { width: 100%; justify-content: center; border-color: transparent; background: var(--dw-sunken); border-radius: 8px; font-weight: 600; text-decoration: none; }
+.dw-fw-drawer-action.ep-button:hover { background: hsl(var(--accent)); text-decoration: none; }
 
-/* ---------- 框架卡片：一个表面，上预览下两行，和稿件卡片同一结构 ---------- */
-.dw-framework-card.dw-fwc { padding: 0; display: grid; grid-template-rows: auto auto; text-align: left; overflow: hidden; cursor: pointer; }
-.dw-framework-card.dw-fwc:hover { border-color: hsl(var(--primary) / .5); }
-.dw-fwc-preview { display: block; padding: 14px; background: var(--dw-sunken); border-bottom: 1px solid var(--dw-line); }
-.dw-fwc-sample { display: grid; gap: 10px; }
-.dw-fwc-swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
-.dw-fwc-swatches i { display: block; height: 28px; border-radius: 6px; border: 1px solid var(--dw-line); }
-.dw-fwc-type { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--dw-muted); }
-.dw-fwc-type b { font-size: 20px; color: var(--dw-ink); }
-.dw-fwc-type small { margin-left: auto; font-size: 12px; }
-.dw-fwc-info { display: grid; gap: 4px; padding: 12px 14px; min-width: 0; }
-.dw-fwc-info strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dw-fwc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 12.5px; color: var(--dw-muted); }
-.dw-fwc-meta code { font-size: 12px; white-space: nowrap; }
+/* ---------- 框架卡片：无腰斩抬升卡片 + 三系统真实外壳微缩骨架（Option A） ---------- */
+.dw-framework-card.dw-fwc {
+  --fwc-shell-sunken: #e9e3da;
+  --fwc-base: #f8f5f0;
+  --fwc-map-paper: #f3f5f9;
+  --fwc-card: #ffffff;
+  --fwc-pill: #ece7df;
+  --fwc-ink: #29221d;
+  padding: 0;
+  display: grid;
+  grid-template-rows: auto auto;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  border: 0;
+  border-radius: 12px;
+  background: var(--dw-pane);
+  box-shadow: 0 0 0 1px hsl(var(--foreground) / .06), 0 4px 14px -6px hsl(var(--foreground) / .1);
+  transition: box-shadow .16s ease, transform .16s ease;
+}
+[data-theme='dark'] .dw-framework-card.dw-fwc {
+  --fwc-shell-sunken: #0d1016;
+  --fwc-base: #151922;
+  --fwc-map-paper: #12151e;
+  --fwc-card: #1d222e;
+  --fwc-pill: #262c3a;
+  --fwc-ink: #eceef4;
+  box-shadow: 0 0 0 1px hsl(0 0% 100% / .08), 0 8px 20px -10px rgb(0 0 0 / .5);
+}
+.dw-framework-card.dw-fwc:hover {
+  box-shadow: 0 0 0 1.5px hsl(var(--primary) / .48), 0 10px 22px -10px hsl(var(--foreground) / .16);
+}
+.dw-fwc-preview { display: block; margin: 9px 9px 0; padding: 9px 10px 8px; border-radius: 9px; background: var(--dw-sunken); border-bottom: 0; }
+.dw-fwc-sample { display: grid; gap: 7px; }
+.dw-fwc-wireframe { display: block; border-radius: 7px; overflow: hidden; box-shadow: 0 0 0 1px hsl(var(--foreground) / .06); }
+.dw-fwc-mini-svg { display: block; width: 100%; height: auto; aspect-ratio: 320 / 92; }
+.dw-fwc-caption-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--dw-muted); min-width: 0; }
+.dw-fwc-caption-lead { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.dw-fwc-dots { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.dw-fwc-dots i { display: block; width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .14); }
+.dw-fwc-caption-text { font-weight: 600; color: var(--dw-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dw-fwc-caption-row small { flex: none; font-size: 11.5px; color: var(--dw-muted); }
+.dw-fwc-info { display: grid; gap: 4px; padding: 10px 13px 12px; min-width: 0; }
+.dw-fwc-info strong { font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dw-fwc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 12px; color: var(--dw-muted); }
+.dw-fwc-meta code { font-size: 11.5px; white-space: nowrap; }
 .dw-fwc-meta em { margin-left: auto; font-style: normal; }
 
 /* ---------- 右栏：画面 · 演示这一步（V26：高度固定，按钮不跳） ---------- */

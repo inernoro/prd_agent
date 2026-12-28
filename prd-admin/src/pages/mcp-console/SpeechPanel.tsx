@@ -13,6 +13,7 @@ import { AudioAssetPlayer } from '@/components/assets/AudioAssetPlayer';
 import { generateSpeech, getSpeechCapabilities, getSpeechRun, getSpeechSettings, listSpeechPresets, listSpeechRuns, saveSpeechPreset } from '@/services/real/mcpSpeech';
 import type { SpeechCapabilities, SpeechPreset, SpeechRun, SpeechSettings } from '@/services/contracts/mcpSpeech';
 import { toast } from '@/lib/toast';
+import { openLlmGateway } from '@/lib/openLlmGateway';
 import { speechQuotaSummary } from '@/lib/speechQuota';
 import { useAuthStore } from '@/stores/authStore';
 import { EMPTY_SPEECH_DRAFT, applySpeechPreset, isSpeechRunActive, repeatSpeechRun, selectSpeechProfile, speechDraftIssue, speechRunRequest } from './speechForm';
@@ -247,6 +248,10 @@ export function SpeechPanel({ refreshToken, toolsHost, onMobileBackChange }: Spe
     <Link className="speech-asset-link toolbar-fill" aria-label="我的音频资产" title="我的音频资产" to="/my-assets?tab=audio">
       <Folder size={15} aria-hidden /><span>我的音频资产</span>
     </Link>
+    {settings?.canManage && <Button size="sm" title="在新标签页调整个人配音请求频率"
+      onClick={() => void openLlmGateway('/logs?speechRate=1', { newTab: true })}>
+      <Clock3 size={15} aria-hidden />语音临时扩容
+    </Button>}
     {settings?.canManage && !showSettings && <Button size="sm" className="speech-config-button"
       title={'当前环境：' + environment} onClick={() => navigateWorkspace('settings')}>
       <SlidersHorizontal size={15} aria-hidden />环境配置
@@ -309,13 +314,15 @@ export function SpeechPanel({ refreshToken, toolsHost, onMobileBackChange }: Spe
           </Field>
           {profile.supportsInstructions && <Field label="声音指令（可选）">
             <textarea aria-label="声音指令（可选）" rows={2} className="speech-input toolbar-fill" value={draft.instructions}
-              onChange={event => setDraft(current => ({ ...current, instructions: event.target.value }))} placeholder="描述希望的朗读方式" />
+              onChange={event => setDraft(current => ({ ...current, instructions: event.target.value }))} placeholder={profile.protocol === 'doubao-tts' ? '留空时按文案自动调整语气' : '描述希望的朗读方式'} />
           </Field>}
           {profile.supportsEmotion && <Field label="情绪（可选）">
             <select aria-label="情绪（可选）" className="speech-input toolbar-fill" value={draft.emotion}
               onChange={event => setDraft(current => ({ ...current, emotion: event.target.value }))}>
-              <option value="">上游默认</option>
-              {profile.emotions.map(emotion => <option key={emotion}>{emotion}</option>)}
+              <option value="">{profile.protocol === 'doubao-tts' && profile.supportsInstructions ? '自动把握语气' : '上游默认'}</option>
+              {profile.emotions.map(emotion => <option key={emotion} value={emotion}>
+                {profile.voices.find(v => v.id === draft.voiceId)?.styles?.find(style => style.id === emotion)?.name ?? emotion}
+              </option>)}
             </select>
           </Field>}
         </>}

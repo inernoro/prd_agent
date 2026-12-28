@@ -11,7 +11,8 @@ const chooseVoice = /^(?:请|麻烦)?(?:帮我)?(?:(?:换|改|更换|调整)(?:�
 const speedCommand = /^(?:把)?(?:配音)?语速\s*(?:调整为|调到|调成|改成|设为|设成)?\s*(\d+(?:\.\d+)?)\s*倍?$/u;
 const keepPicture = /^(?:原)?画面(?:保持不变|不变|别动|别改|不要改|保持原样)$|^(?:保留|别改|不要改)(?:原)?画面$/u;
 const isVoiceName = (expected: string, name: string) => name.normalize('NFKC').toLowerCase()
-  .split('/').some(alias => alias.trim() === expected);
+  .split('/').some(alias => alias.trim() === expected ||
+    (/\d+\.\d+$/u.test(expected) && alias.replace(/\s/g, '') === expected.replace(/\s/g, '')));
 
 export function readNarrationCommand(text: string, options: QcNarrationOptions | null | undefined, current?: QcNarrationChoice | null): NarrationCommand | undefined {
   const clauses = text.normalize('NFKC').split(/[,，。；;！!\n]/u).map(part => part.trim()).filter(Boolean);
@@ -43,5 +44,9 @@ export function readNarrationCommand(text: string, options: QcNarrationOptions |
   if (speed < profile.minSpeed || speed > profile.maxSpeed) {
     return { kind: 'message', text: `「${voice.name}」支持 ${profile.minSpeed}–${profile.maxSpeed} 倍语速，请换个语速重试。` };
   }
-  return { kind: 'apply', choice: { profileId: profile.profileId, profileRevision: profile.profileRevision, voiceId: voice.id, speed } };
+  const sameVoice = current?.profileId === profile.profileId && current.voiceId === voice.id;
+  const styleId = sameVoice ? current.styleId : undefined;
+  if (styleId && !voice.styles?.some(style => style.id === styleId)) return { kind: 'choose' };
+  return { kind: 'apply', choice: { profileId: profile.profileId, profileRevision: profile.profileRevision,
+    voiceId: voice.id, speed, ...(styleId ? { styleId } : {}) } };
 }

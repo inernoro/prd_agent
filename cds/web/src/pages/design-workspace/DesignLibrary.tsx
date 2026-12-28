@@ -1,4 +1,5 @@
-import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, Clock, Edit3, Folder, FolderPlus, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, Clock, Edit3, Folder, FolderPlus, GitMerge, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { CdsGem } from '@/components/brand/CdsGem';
 import { MotionLink as Link, useLastReturnedSurfaceCard } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
@@ -297,16 +298,33 @@ type StatusChangeSummary = {
   isUnread: boolean;
 };
 
+export function designStatusReminderSignature(entry: DesignEntry): string {
+  const latest = latestDesign(entry);
+  return [
+    latest.version,
+    designStatus(entry),
+    entry.reviewRequested ? '1' : '0',
+    entry.control?.control?.id ?? '',
+    entry.control?.state ?? '',
+    failedBaseline(entry) ?? '',
+    designEntryUpdatedAt(entry),
+  ].join('|');
+}
+
 function summarizeDesignStatusChange(
   entry: DesignEntry,
   viewer: DesignViewerState,
   whoNeedsMe?: WhoNeedsMeCue,
+  isReminderDismissed = false,
 ): StatusChangeSummary {
   const version = latestDesign(entry);
+  const status = designStatus(entry);
+  if (isReminderDismissed) {
+    return { detail: `当前状态：${statusNames[status]}（已确认消除提醒）`, hasTransition: false, isUnread: false };
+  }
   const unread = newDesignLabel(entry, viewer);
   const viewed = viewer.designs?.[entry.id];
   const held = controlShort(entry.control);
-  const status = designStatus(entry);
   const failed = failedBaseline(entry);
   const latestRec = latestDesignRecordAt(entry);
   const latestFb = entry.librarySummary?.latestFeedbackAt ?? '';
@@ -600,13 +618,17 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
   const dark = theme === 'dark';
   const brandKind = resolveBoardBrandKind(board);
 
-  // 低对比度、轻线框缩略图（弱化草稿视觉权重，不与正式设计稿封面或下方卡片主标题争夺注意力）
-  const cardBg = dark ? '#1c1f26' : '#fcfbf9';
-  const cardAlt = dark ? '#22262f' : '#f5f3ee';
-  const border = dark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(28, 25, 23, 0.085)';
-  const ink = dark ? '#d4d4d8' : '#57534e';
-  const sub = dark ? '#71717a' : '#a8a29e';
-  const defaultBlock = dark ? '#282c36' : '#ece8e1';
+  // 波点草稿纸缩略图：加深圆点矩阵辨识度并提亮迷你画框层次，一眼区分「草稿画布」与「正式设计单图」且能看清每屏结构细节
+  const canvasBg = dark ? '#12141a' : '#eae5da';
+  const dotFill = dark ? 'rgba(255, 255, 255, 0.31)' : 'rgba(28, 25, 23, 0.36)';
+  const cardBg = dark ? '#1e222b' : '#ffffff';
+  const cardAlt = dark ? '#262b36' : '#f3f0e8';
+  const cardShadow = dark ? 'rgba(0, 0, 0, 0.48)' : 'rgba(28, 25, 23, 0.12)';
+  const border = dark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(28, 25, 23, 0.22)';
+  const darkSurfaceBorder = dark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(28, 25, 23, 0.34)';
+  const ink = dark ? '#e4e4e7' : '#292524';
+  const sub = dark ? '#a1a1aa' : '#78716c';
+  const defaultBlock = dark ? '#2f3543' : '#dfd9cd';
   const brandAccent =
     brandKind === 'cds' ? '#d97757' : brandKind === 'llmgw' ? '#8b5cf6' : '#c97a5e';
 
@@ -624,7 +646,7 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
     compactRow: boolean,
   ) => {
     const pad = w <= 56 ? 4.5 : 6.5;
-    const topY = compactRow ? 12 : 14;
+    const topY = compactRow ? 12.5 : 14.5;
     const availW = Math.max(14, w - pad * 2);
     const availH = Math.max(12, h - topY - 4);
     const heading = meta.headings?.[0]?.slice(0, Math.max(4, Math.floor(availW / 6.5))) ?? '';
@@ -633,14 +655,14 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
       return (
         <g transform={`translate(${pad}, ${topY})`}>
           {heading && availH >= 34 && (
-            <text x="0" y="5.8" fill={labelFill} fillOpacity="0.46" fontSize="5.4" fontWeight="500" fontFamily="Inter, system-ui, sans-serif">
+            <text x="0" y="5.8" fill={labelFill} fillOpacity="0.78" fontSize="5.5" fontWeight="600" fontFamily="Inter, system-ui, sans-serif">
               {heading}
             </text>
           )}
-          <rect x="0" y={heading ? 8.5 : 2} width={availW} height={Math.min(18, availH * 0.34)} rx="2.5" fill={accent} fillOpacity="0.11" />
-          <rect x="0" y={(heading ? 11.5 : 5) + Math.min(18, availH * 0.34)} width={availW} height={Math.min(14, availH * 0.25)} rx="2" fill={innerBlock} fillOpacity="0.62" />
+          <rect x="0" y={heading ? 8.5 : 2} width={availW} height={Math.min(18, availH * 0.34)} rx="2.5" fill={accent} fillOpacity="0.2" stroke={accent} strokeOpacity="0.36" strokeWidth="0.55" />
+          <rect x="0" y={(heading ? 11.5 : 5) + Math.min(18, availH * 0.34)} width={availW} height={Math.min(14, availH * 0.25)} rx="2" fill={innerBlock} fillOpacity="0.88" />
           {availH >= 48 && (
-            <rect x="0" y={availH - 9} width={availW} height="5.5" rx="2.5" fill={accent} fillOpacity="0.34" />
+            <rect x="0" y={availH - 9} width={availW} height="5.5" rx="2.5" fill={accent} fillOpacity="0.58" />
           )}
         </g>
       );
@@ -659,16 +681,19 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
               height={Math.min(13, availH * 0.3)}
               rx="2"
               fill={k === 0 ? accent : innerBlock}
-              fillOpacity={k === 0 ? 0.13 : 0.62}
+              fillOpacity={k === 0 ? 0.22 : 0.86}
+              stroke={k === 0 ? accent : 'none'}
+              strokeOpacity={k === 0 ? 0.38 : 0}
+              strokeWidth="0.55"
             />
           ))}
-          <rect x="0" y={Math.min(16, availH * 0.37)} width={availW} height={Math.max(10, availH - Math.min(18, availH * 0.4))} rx="2.5" fill={innerBlock} fillOpacity="0.52" />
+          <rect x="0" y={Math.min(16, availH * 0.37)} width={availW} height={Math.max(10, availH - Math.min(18, availH * 0.4))} rx="2.5" fill={innerBlock} fillOpacity="0.76" />
           <polyline
             points={`3,${availH - 6} ${availW * 0.3},${availH - 11} ${availW * 0.58},${availH - 8.5} ${availW - 3},${availH - 14}`}
             fill="none"
             stroke={accent}
-            strokeOpacity="0.45"
-            strokeWidth="1"
+            strokeOpacity="0.85"
+            strokeWidth="1.25"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -681,10 +706,10 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
       const sideW = Math.max(8, availW - mainW - 3);
       return (
         <g transform={`translate(${pad}, ${topY})`}>
-          <rect x="0" y="0" width={mainW} height={availH} rx="2" fill={innerBlock} fillOpacity="0.5" />
-          <rect x="3" y="4" width={Math.max(6, mainW * 0.55)} height="2.8" rx="1.2" fill={labelFill} fillOpacity="0.34" />
-          <rect x="3" y="9.5" width={Math.max(6, mainW - 6)} height={Math.max(6, availH * 0.32)} rx="1.8" fill={accent} fillOpacity="0.1" />
-          <rect x={mainW + 3} y="0" width={sideW} height={availH} rx="2" fill={accent} fillOpacity="0.08" stroke={accent} strokeOpacity="0.18" strokeWidth="0.55" />
+          <rect x="0" y="0" width={mainW} height={availH} rx="2" fill={innerBlock} fillOpacity="0.76" />
+          <rect x="3" y="4" width={Math.max(6, mainW * 0.55)} height="2.8" rx="1.2" fill={labelFill} fillOpacity="0.58" />
+          <rect x="3" y="9.5" width={Math.max(6, mainW - 6)} height={Math.max(6, availH * 0.32)} rx="1.8" fill={accent} fillOpacity="0.2" />
+          <rect x={mainW + 3} y="0" width={sideW} height={availH} rx="2" fill={accent} fillOpacity="0.16" stroke={accent} strokeOpacity="0.38" strokeWidth="0.65" />
         </g>
       );
     }
@@ -695,21 +720,21 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
     const rowCount = compactRow ? 2 : 3;
     return (
       <g transform={`translate(${pad}, ${topY})`}>
-        {railW > 0 && <rect x="0" y="0" width={railW} height={availH} rx="1.8" fill={innerBlock} fillOpacity="0.55" />}
+        {railW > 0 && <rect x="0" y="0" width={railW} height={availH} rx="1.8" fill={innerBlock} fillOpacity="0.88" />}
         {heading ? (
-          <text x={bodyX} y="5.4" fill={labelFill} fillOpacity="0.46" fontSize="5.2" fontWeight="500" fontFamily="Inter, system-ui, sans-serif">
+          <text x={bodyX} y="5.5" fill={labelFill} fillOpacity="0.78" fontSize="5.3" fontWeight="600" fontFamily="Inter, system-ui, sans-serif">
             {heading}
           </text>
         ) : (
-          <rect x={bodyX} y="1" width={bodyW * 0.5} height="3" rx="1.3" fill={labelFill} fillOpacity="0.32" />
+          <rect x={bodyX} y="1" width={bodyW * 0.5} height="3" rx="1.3" fill={labelFill} fillOpacity="0.55" />
         )}
         {Array.from({ length: rowCount }).map((_, rIdx) => {
           const ry = 8.5 + rIdx * (compactRow ? 8.5 : 11);
           if (ry + 6 > availH) return null;
           return (
             <g key={rIdx}>
-              <rect x={bodyX} y={ry} width={bodyW} height={compactRow ? 5.8 : 7.5} rx="1.8" fill={rIdx === 0 ? accent : innerBlock} fillOpacity={rIdx === 0 ? 0.1 : 0.56} />
-              <rect x={bodyX + 3} y={ry + 1.8} width={bodyW * (rIdx % 2 === 0 ? 0.44 : 0.34)} height="2" rx="1" fill={labelFill} fillOpacity="0.28" />
+              <rect x={bodyX} y={ry} width={bodyW} height={compactRow ? 5.8 : 7.5} rx="1.8" fill={rIdx === 0 ? accent : innerBlock} fillOpacity={rIdx === 0 ? 0.2 : 0.84} />
+              <rect x={bodyX + 3} y={ry + 1.8} width={bodyW * (rIdx % 2 === 0 ? 0.46 : 0.36)} height="2.1" rx="1" fill={labelFill} fillOpacity="0.5" />
             </g>
           );
         })}
@@ -725,17 +750,17 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
       aria-hidden="true"
     >
       <defs>
-        <pattern id={patternId} width="14" height="14" patternUnits="userSpaceOnUse">
-          <circle cx="3" cy="3" r="0.8" fill="var(--db-canvas-dot)" />
+        <pattern id={patternId} width="10" height="10" patternUnits="userSpaceOnUse">
+          <circle cx="3" cy="3" r="1.15" fill={dotFill} />
         </pattern>
       </defs>
-      <rect width="260" height="150" fill="var(--db-canvas-bg)" />
-      <rect width="260" height="150" fill={`url(#${patternId})`} opacity="0.45" />
+      <rect width="260" height="150" fill={canvasBg} />
+      <rect width="260" height="150" fill={`url(#${patternId})`} />
 
       {previewFrames.length === 0 ? (
         <g transform="translate(74, 42)">
-          <rect width="112" height="66" rx="7" fill={cardAlt} fillOpacity="0.65" stroke={border} strokeWidth="0.85" strokeDasharray="3 2.5" />
-          <text x="56" y="36" textAnchor="middle" fill={sub} fontSize="8" fontWeight="450" fontFamily="Inter, system-ui, sans-serif">空白草稿</text>
+          <rect width="112" height="66" rx="7" fill={cardBg} fillOpacity="0.88" stroke={border} strokeWidth="1" strokeDasharray="3.5 2.5" />
+          <text x="56" y="36" textAnchor="middle" fill={sub} fontSize="8.2" fontWeight="550" fontFamily="Inter, system-ui, sans-serif">空白草稿</text>
         </g>
       ) : useTwoRowMatrix ? (
         (() => {
@@ -751,20 +776,24 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
             const y = 17 + row * (cardH + gapY);
             const meta = extractBoardFramePreviewMeta(f);
             const fDark = Boolean(meta.dark);
-            const surface = fDark ? '#181a21' : cardBg;
-            const topStrip = fDark ? '#20232c' : cardAlt;
-            const innerBlock = fDark ? '#262a35' : defaultBlock;
-            const labelFill = fDark ? '#d4d4d8' : ink;
+            const surface = fDark ? '#181b22' : cardBg;
+            const topStrip = fDark ? '#222631' : cardAlt;
+            const innerBlock = fDark ? '#2d3342' : defaultBlock;
+            const labelFill = fDark ? '#f4f4f5' : ink;
+            const frameStroke = fDark ? darkSurfaceBorder : border;
+            const dividerStroke = fDark ? 'rgba(255, 255, 255, 0.13)' : border;
             const accent = meta.accent ?? brandAccent;
             return (
               <g key={f.id} transform={`translate(${x}, ${y})`}>
-                <rect width={cardW} height={cardH} rx="5" fill={surface} stroke={border} strokeWidth="0.75" />
-                <rect x="0.6" y="0.6" width={cardW - 1.2} height="9.5" rx="4.2" fill={topStrip} fillOpacity="0.78" />
-                <circle cx="6" cy="5.4" r="1.6" fill={accent} fillOpacity="0.52" />
-                <text x="10.2" y="7.5" fill={labelFill} fillOpacity="0.48" fontSize="5.8" fontWeight="500" fontFamily="var(--cds-font-mono)">
+                <rect x="0.6" y="1.4" width={cardW} height={cardH} rx="5" fill={cardShadow} />
+                <rect width={cardW} height={cardH} rx="5" fill={surface} stroke={frameStroke} strokeWidth="0.95" />
+                <rect x="0.6" y="0.6" width={cardW - 1.2} height="9.8" rx="4.2" fill={topStrip} />
+                <line x1="0.8" y1="10.4" x2={cardW - 0.8} y2="10.4" stroke={dividerStroke} strokeWidth="0.65" />
+                <circle cx="6" cy="5.5" r="1.75" fill={accent} fillOpacity="0.88" />
+                <text x="10.4" y="7.6" fill={labelFill} fillOpacity="0.84" fontSize="5.9" fontWeight="600" fontFamily="var(--cds-font-mono)">
                   {f.code.slice(0, 5)}
                 </text>
-                <text x={cardW - 5} y="7.4" textAnchor="end" fill={labelFill} fillOpacity="0.38" fontSize="5.2" fontFamily="Inter, system-ui, sans-serif">
+                <text x={cardW - 5} y="7.5" textAnchor="end" fill={labelFill} fillOpacity="0.66" fontSize="5.3" fontWeight="500" fontFamily="Inter, system-ui, sans-serif">
                   {f.title.slice(0, 8)}
                 </text>
                 {renderArchetypeBody(meta, cardW, cardH, accent, labelFill, innerBlock, true)}
@@ -787,21 +816,25 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
             const x = startX + idx * (cardW + gap);
             const meta = extractBoardFramePreviewMeta(f);
             const fDark = Boolean(meta.dark);
-            const surface = fDark ? '#181a21' : cardBg;
-            const topStrip = fDark ? '#20232c' : cardAlt;
-            const innerBlock = fDark ? '#262a35' : defaultBlock;
-            const labelFill = fDark ? '#d4d4d8' : ink;
+            const surface = fDark ? '#181b22' : cardBg;
+            const topStrip = fDark ? '#222631' : cardAlt;
+            const innerBlock = fDark ? '#2d3342' : defaultBlock;
+            const labelFill = fDark ? '#f4f4f5' : ink;
+            const frameStroke = fDark ? darkSurfaceBorder : border;
+            const dividerStroke = fDark ? 'rgba(255, 255, 255, 0.13)' : border;
             const accent = meta.accent ?? brandAccent;
             return (
               <g key={f.id} transform={`translate(${x}, 21)`}>
-                <rect width={cardW} height={frameH} rx="5.5" fill={surface} stroke={border} strokeWidth="0.75" />
-                <rect x="0.6" y="0.6" width={cardW - 1.2} height="10.2" rx="4.6" fill={topStrip} fillOpacity="0.78" />
-                <circle cx="6.2" cy="5.7" r="1.7" fill={accent} fillOpacity="0.52" />
-                <text x="10.6" y="7.9" fill={labelFill} fillOpacity="0.48" fontSize="6" fontWeight="500" fontFamily="var(--cds-font-mono)">
+                <rect x="0.6" y="1.5" width={cardW} height={frameH} rx="5.5" fill={cardShadow} />
+                <rect width={cardW} height={frameH} rx="5.5" fill={surface} stroke={frameStroke} strokeWidth="0.95" />
+                <rect x="0.6" y="0.6" width={cardW - 1.2} height="10.4" rx="4.6" fill={topStrip} />
+                <line x1="0.8" y1="11" x2={cardW - 0.8} y2="11" stroke={dividerStroke} strokeWidth="0.65" />
+                <circle cx="6.2" cy="5.8" r="1.8" fill={accent} fillOpacity="0.88" />
+                <text x="10.8" y="8" fill={labelFill} fillOpacity="0.84" fontSize="6.1" fontWeight="600" fontFamily="var(--cds-font-mono)">
                   {f.code.slice(0, 5)}
                 </text>
                 {cardW >= 82 && (
-                  <text x={cardW - 5} y="7.8" textAnchor="end" fill={labelFill} fillOpacity="0.38" fontSize="5.4" fontFamily="Inter, system-ui, sans-serif">
+                  <text x={cardW - 5} y="7.9" textAnchor="end" fill={labelFill} fillOpacity="0.66" fontSize="5.5" fontWeight="500" fontFamily="Inter, system-ui, sans-serif">
                     {f.title.slice(0, 10)}
                   </text>
                 )}
@@ -820,6 +853,7 @@ type CardProps = {
   onLarge: (entry: DesignEntry, version: DesignVersion) => void;
   task?: CardTask;
   whoNeedsMe?: WhoNeedsMeCue;
+  reminderDismissed?: boolean;
   showKindBadge?: boolean;
   folderName?: string;
   onOpenFolder?: () => void;
@@ -844,6 +878,7 @@ function DesignCard({
   onLarge,
   task,
   whoNeedsMe,
+  reminderDismissed,
   showKindBadge,
   folderName,
   onOpenFolder,
@@ -861,11 +896,11 @@ function DesignCard({
   const updatedAt = designEntryUpdatedAt(entry);
   const status = designStatus(entry);
   const failed = failedBaseline(entry);
-  const action = task ?? (failed === undefined ? undefined : { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed });
+  const action = reminderDismissed ? undefined : (task ?? (failed === undefined ? undefined : { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed }));
   const target = action && 'href' in action ? action.href : href;
-  const unread = newDesignLabel(entry, viewer);
+  const unread = reminderDismissed ? undefined : newDesignLabel(entry, viewer);
   const held = controlShort(entry.control);
-  const changeSummary = summarizeDesignStatusChange(entry, viewer, whoNeedsMe);
+  const changeSummary = summarizeDesignStatusChange(entry, viewer, whoNeedsMe, reminderDismissed);
   const framework = workspace.frameworks.find(row => row.id === version.framework);
   const refBoardId = sourceBoardIdOfVersion(version.note, version.tags);
   const visibleTags = (() => {
@@ -1088,7 +1123,6 @@ function DesignCard({
         </div>
       )}
       <div className="dw-card-provenance">
-        <span className="dw-card-person" title={designPublisherLabel(version.publisher.label)}>{designPublisherLabel(version.publisher.label).slice(0, 1)}</span>
         <code>V{version.version}</code>
         {entry.comments.length > 0 && <small className="dw-card-comments"><MessageSquare />{entry.comments.length}</small>}
         <span className="dw-card-framework">{framework
@@ -1110,7 +1144,9 @@ function DesignBoardCard({
   onSelectTag,
   canEdit,
   folderOptions = [],
+  mergeTargets = [],
   onPatchBoard,
+  onMergeBoard,
   onDeleteBoard,
   onDragStartItem,
   onDragEndItem,
@@ -1128,7 +1164,9 @@ function DesignBoardCard({
   onSelectTag?: (tag: string) => void;
   canEdit?: boolean;
   folderOptions?: Array<{ key: string; name: string; scope?: DesignModuleRef }>;
+  mergeTargets?: Array<{ id: string; title: string }>;
   onPatchBoard?: (boardId: string, patch: BoardMetaPatch) => void | boolean | Promise<void | boolean>;
+  onMergeBoard?: (sourceBoardId: string, targetBoardId: string) => void | boolean | Promise<void | boolean>;
   onDeleteBoard?: (boardId: string) => void | boolean | Promise<void | boolean>;
   onDragStartItem?: (item: DraggedDesignItem, event: ReactDragEvent<HTMLElement>) => void;
   onDragEndItem?: () => void;
@@ -1140,6 +1178,9 @@ function DesignBoardCard({
   const [renamingTitle, setRenamingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(board.title);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [mergingOpen, setMergingOpen] = useState(false);
+  const [mergeTargetId, setMergeTargetId] = useState(() => mergeTargets[0]?.id ?? '');
+  const [mergingBusy, setMergingBusy] = useState(false);
   const [optimisticTags, setOptimisticTags] = useState<string[] | null>(null);
   const serverTagsRef = useRef<string[]>(board.tags ?? []);
   const latestTagsRef = useRef<string[]>(board.tags ?? []);
@@ -1150,7 +1191,16 @@ function DesignBoardCard({
   useEffect(() => {
     setTitleDraft(board.title);
     setConfirmingDelete(false);
+    setMergingOpen(false);
   }, [board.id, board.title]);
+
+  useEffect(() => {
+    if (!mergeTargets.length) {
+      setMergeTargetId('');
+    } else if (!mergeTargets.some(item => item.id === mergeTargetId)) {
+      setMergeTargetId(mergeTargets[0]!.id);
+    }
+  }, [mergeTargetId, mergeTargets]);
 
   useEffect(() => {
     const incoming = board.tags ?? [];
@@ -1427,15 +1477,83 @@ function DesignBoardCard({
                         <Plus size={13} />
                       </button>
                     </div>
-                    {onDeleteBoard && (
+                    {(onDeleteBoard || (onMergeBoard && mergeTargets.length > 0)) && (
                       <>
                         <div className="db-card-menu-group-label">管理</div>
-                        {!confirmingDelete ? (
+                        {onMergeBoard && mergeTargets.length > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              className="db-card-menu-item"
+                              data-testid={`board-merge-btn-${board.id}`}
+                              onClick={() => {
+                                setConfirmingDelete(false);
+                                setMergingOpen(v => !v);
+                              }}
+                            >
+                              <GitMerge size={13} />
+                              并入其他草稿（转为纸张）…
+                            </button>
+                            {mergingOpen && (
+                              <div className="space-y-1.5 px-2 py-1.5" data-testid={`board-merge-picker-${board.id}`}>
+                                <select
+                                  aria-label="选择并入目标草稿"
+                                  data-testid={`board-merge-select-${board.id}`}
+                                  className="w-full"
+                                  value={mergeTargetId}
+                                  disabled={mergingBusy}
+                                  onChange={event => setMergeTargetId(event.target.value)}
+                                >
+                                  {mergeTargets.map(target => (
+                                    <option key={target.id} value={target.id}>
+                                      {target.id} · {target.title}
+                                    </option>
+                                  ))}
+                                </select>
+                                <div className="dw-row gap-1">
+                                  <button
+                                    type="button"
+                                    className="ep-button ep-button--primary"
+                                    data-testid={`board-merge-confirm-${board.id}`}
+                                    disabled={!mergeTargetId || mergingBusy}
+                                    onClick={async event => {
+                                      const det = event.currentTarget.closest('details');
+                                      setMergingBusy(true);
+                                      try {
+                                        const ok = await onMergeBoard(board.id, mergeTargetId);
+                                        if (ok !== false) {
+                                          if (det) det.open = false;
+                                          setMergingOpen(false);
+                                        }
+                                      } finally {
+                                        setMergingBusy(false);
+                                      }
+                                    }}
+                                  >
+                                    {mergingBusy ? '并入中...' : '确认并入'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="ep-button"
+                                    disabled={mergingBusy}
+                                    onClick={() => setMergingOpen(false)}
+                                  >
+                                    取消
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        )}
+                        {onDeleteBoard && (!confirmingDelete ? (
                           <button
                             type="button"
                             className="db-card-menu-item"
                             data-testid={`board-delete-btn-${board.id}`}
-                            onClick={() => setConfirmingDelete(true)}
+                            onClick={() => {
+                              setMergingOpen(false);
+                              setConfirmingDelete(true);
+                            }}
                           >
                             <Trash2 size={13} />
                             删除草稿
@@ -1463,7 +1581,7 @@ function DesignBoardCard({
                               取消
                             </button>
                           </div>
-                        )}
+                        ))}
                       </>
                     )}
                   </>
@@ -1541,12 +1659,8 @@ function DesignBoardCard({
           </div>
         )}
         <div className="dw-card-provenance">
-          <span className="dw-card-person" title={board.ownerLabel ?? board.author.label}>{(board.ownerLabel ?? board.author.label).slice(0, 1)}</span>
           <code>{board.id}</code>
           <small className="dw-card-framework">{board.deviceHint}</small>
-          <time className="db-board-meta-time" dateTime={board.updatedAt} title={designUpdatedFullTitle(board.updatedAt, boardChangeSummary.detail)}>
-            {designUpdatedTimeLabel(board.updatedAt)}
-          </time>
         </div>
       </footer>
     </SurfaceCard>
@@ -1555,13 +1669,14 @@ function DesignBoardCard({
 
 const frameworkDrawer = cardSnapshot<string>();
 
-export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, viewedBoards, onMarkAllChangesRead, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onDeleteBoard, onOpenTutorial }: {
+export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, viewedBoards, dismissedStatusMap, onMarkAllChangesRead, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onMergeBoard, onDeleteBoard, onOpenTutorial }: {
   workspace: DesignWorkspace;
   boards?: DesignBoardEntry[];
   kindFilter?: LibraryKindFilter;
   query: LibraryQuery; onChange: (fields: Record<string, string>, replace?: boolean) => void;
   mode: 'cards' | 'list'; viewer: DesignViewerState;
   viewedBoards?: Readonly<Record<string, ViewedBoardRecord>>;
+  dismissedStatusMap?: Readonly<Record<string, string>>;
   onMarkAllChangesRead?: (scope: { designIds: string[]; boardIds: string[] }) => void;
   frameworkList: boolean;
   onFramework: (id: string, tab?: (typeof frameworkTabs)[number]) => void;
@@ -1569,6 +1684,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   headerActions?: ReactNode;
   command?: DesignCommand;
   onPatchBoard?: (boardId: string, patch: BoardMetaPatch) => void | boolean | Promise<void | boolean>;
+  onMergeBoard?: (sourceBoardId: string, targetBoardId: string) => void | boolean | Promise<void | boolean>;
   onDeleteBoard?: (boardId: string) => void | boolean | Promise<void | boolean>;
   onOpenTutorial?: () => void;
 }) {
@@ -1834,9 +1950,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const itemMatchesActiveTag = (rawTags: readonly string[]) =>
     !activeTagLower ||
     rawTags.some(t => t.trim().replace(/^#+/, '').trim().toLowerCase() === activeTagLower);
+  const isEntryReminderDismissed = (entry: DesignEntry) =>
+    Boolean(dismissedStatusMap?.[entry.id] && dismissedStatusMap[entry.id] === designStatusReminderSignature(entry));
   const tasks = new Map<string, CardTask>();
   const whoNeedsMeMap = new Map<string, WhoNeedsMeCue>();
   for (const entry of drafts) {
+    if (isEntryReminderDismissed(entry)) continue;
     const head = latestDesign(entry);
     const href = draftHref(entry);
     // 能管理整个项目不等于每份稿件的处理人。失败项仍可从状态筛选和验收页查看。
@@ -1888,6 +2007,10 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const folderOf = (entry: DesignEntry) => entry.scope ? scopeKey(entry.scope) : groupOf(entry);
   const boardGroupOf = (board: DesignBoardEntry) => resolveMappedGroupName(board.group);
   const boardFolderOf = (board: DesignBoardEntry) => board.scope ? scopeKey(board.scope) : boardGroupOf(board);
+  const workspaceHasBoards = boards.length > 0;
+  const hasAnyBoards = workspaceHasBoards || kindFilter !== 'all';
+  const isOuterRootDesign = (row: DesignEntry) =>
+    !row.scope && groupOf(row) === '未分组' && (workspaceHasBoards || entryWasMovedToRoot(row, folderAliases));
   const folders = new Map<string, { name: string; entries: DesignEntry[]; boards: DesignBoardEntry[]; scope?: DesignModuleRef; isCustom?: boolean }>();
   for (const { owner, module: child } of systemModules) {
     const ref = { systemId: owner.id, moduleId: child.id };
@@ -1899,8 +2022,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     }
   }
   for (const row of drafts.filter(inScope)) {
+    if (isOuterRootDesign(row)) continue;
     const key = folderOf(row);
-    if (key === '未分组' && entryWasMovedToRoot(row, folderAliases)) continue;
     const folder = folders.get(key);
     if (folder) folder.entries.push(row);
     else if (!row.scope) folders.set(key, { name: key, entries: [row], boards: [] });
@@ -1963,7 +2086,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
 
   const designsInGroupScope = designsWithoutFolderFilter.filter(row => {
     if (!query.group) return true;
-    if (isUnfiledRootFilter) return !row.scope && groupOf(row) === '未分组';
+    if (isUnfiledRootFilter) return isOuterRootDesign(row);
     return groupOf(row) === query.group || folderOf(row) === query.group;
   });
   const boardsInGroupScope = boardsWithoutFolderFilter.filter(board => {
@@ -1972,7 +2095,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     return boardGroupOf(board) === query.group || boardFolderOf(board) === query.group;
   });
 
-  const hasAnyBoards = boards.length > 0 || kindFilter !== 'all';
   const showDesigns = kindFilter !== 'board';
   const showBoards = kindFilter !== 'design';
 
@@ -1991,7 +2113,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
 
   const nowRenderMs = Date.now();
   const designDynamicOf = (entry: DesignEntry): StatusChangeSummary =>
-    summarizeDesignStatusChange(entry, viewer, whoNeedsMeMap.get(entry.id));
+    summarizeDesignStatusChange(entry, viewer, whoNeedsMeMap.get(entry.id), isEntryReminderDismissed(entry));
   const boardDynamicOf = (board: DesignBoardEntry): StatusChangeSummary =>
     summarizeBoardStatusChange(board, viewedBoards, nowRenderMs);
 
@@ -2010,7 +2132,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
 
   const focusBaseDesigns = showDesigns ? designsInGroupScope : [];
   const focusBaseBoards = showBoards ? boardsInGroupScope : [];
-  const focusAllTotal = focusBaseDesigns.length + focusBaseBoards.length;
   const whoNeedsMeTotal =
     focusBaseDesigns.filter(d => designMatchesFocus(d, 'mine')).length +
     (showDesigns ? pendingBriefs.length : 0);
@@ -2038,11 +2159,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const selected = showDesigns ? selectedDesigns : [];
   const visibleBoards = showBoards ? selectedBoards : [];
 
-  const unfoldedAllCount =
-    (showDesigns ? designsWithoutFolderFilter.length : 0) +
-    (showBoards ? boardsWithoutFolderFilter.length : 0);
   const unfiledRootCount =
-    (showDesigns ? designsWithoutFolderFilter.filter(row => !row.scope && groupOf(row) === '未分组').length : 0) +
+    (showDesigns ? designsWithoutFolderFilter.filter(isOuterRootDesign).length : 0) +
     (showBoards ? boardsWithoutFolderFilter.filter(b => !b.scope && boardGroupOf(b) === '未分组').length : 0);
 
   const filteredTabBoards = visibleBoards;
@@ -2274,6 +2392,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         onLarge={onLarge}
         task={tasks.get(entry.id)}
         whoNeedsMe={whoNeedsMeMap.get(entry.id)}
+        reminderDismissed={isEntryReminderDismissed(entry)}
         showKindBadge={hasAnyBoards}
         folderName={showFolderChip ? fName : undefined}
         onOpenFolder={showFolderChip ? () => openFolder(fKey, folders.get(fKey)?.scope) : undefined}
@@ -2296,6 +2415,16 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     const fKey = boardFolderOf(board);
     const fName = folderTitle(fKey);
     const showFolderChip = !isInsideNamedFolder && fName !== '未分组';
+    const boardPrefix = board.title.split(/[·\-/|]/)[0]?.trim().toLowerCase() ?? '';
+    const mergeTargets = boards
+      .filter(other => other.id !== board.id)
+      .sort((a, b) => {
+        const aSameTopic = Boolean(board.topicKey && a.topicKey === board.topicKey) || Boolean(boardPrefix && a.title.toLowerCase().startsWith(boardPrefix));
+        const bSameTopic = Boolean(board.topicKey && b.topicKey === board.topicKey) || Boolean(boardPrefix && b.title.toLowerCase().startsWith(boardPrefix));
+        if (aSameTopic !== bSameTopic) return aSameTopic ? -1 : 1;
+        return compareTimestampsDesc(a.updatedAt, b.updatedAt) || a.id.localeCompare(b.id);
+      })
+      .map(other => ({ id: other.id, title: other.title }));
     return (
       <DesignBoardCard
         key={board.id}
@@ -2309,7 +2438,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         onSelectTag={nextTag => onChange({ tag: nextTag, ...(query.view === 'folders' ? { view: '' } : {}) })}
         canEdit={canActorMutateBoard(board, actorForBoard)}
         folderOptions={folderOptions}
+        mergeTargets={mergeTargets}
         onPatchBoard={onPatchBoard}
+        onMergeBoard={onMergeBoard}
         onDeleteBoard={onDeleteBoard}
         onDragStartItem={handleDragStartItem}
         onDragEndItem={() => {
@@ -2334,8 +2465,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         </span>
         <footer>
           <div className="dw-card-heading"><strong className="dw-card-title">{brief.title}</strong></div>
-          <div className="dw-card-meta"><span className="dw-status">待出稿</span><time dateTime={brief.sharedAt}>{designUpdatedTimeLabel(brief.sharedAt)}</time></div>
-          <div className="dw-card-provenance"><small>{brief.assignee?.label ?? '等设计方认领'}</small></div>
+          <div className="dw-card-meta"><span className="db-card-meta-lead"><span className="dw-status">待出稿</span></span><time className="db-card-time" dateTime={brief.sharedAt}>{designUpdatedTimeLabel(brief.sharedAt)}</time></div>
+          <div className="dw-card-provenance"><small className="dw-card-framework">{brief.assignee?.label ?? '等设计方认领'}</small></div>
         </footer>
       </Link>
     </SurfaceCard>
@@ -2367,7 +2498,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     const outdated = adopted === undefined ? 0 : used.filter(({ binding }) => binding.frameworkVersion !== undefined && binding.frameworkVersion < adopted).length;
     if (surface !== 'tile') return <SurfaceCard asChild key={row.id} surfaceId={`framework:${row.id}:${surface}`}><button type="button" className="dw-surface dw-framework-card dw-fwc" data-framework={row.id}
       title={charter?.intent} onClick={() => onFramework(row.id)}>
-      <span className="dw-fwc-preview"><FrameworkPreview material={latest.material} ruleCount={latest.libraryRuleCount} /></span>
+      <span className="dw-fwc-preview"><FrameworkPreview frameworkId={row.id} material={latest.material} ruleCount={latest.libraryRuleCount} /></span>
       <span className="dw-fwc-info">
         <strong>{latest.title}</strong>
         <span className="dw-fwc-meta"><FrameworkStatus revision={latest} /><code>{row.id} v{latest.version}</code>
@@ -2401,7 +2532,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     return dCount + bCount;
   };
   const namedRailFolders = populatedFolders.filter(([key]) => key !== '未分组');
-  const VISIBLE_RAIL_FOLDERS = 10;
+  const VISIBLE_RAIL_FOLDERS = 5;
   const visibleRailFolders = (() => {
     if (showAllFolders || Boolean(draggingItem) || namedRailFolders.length <= VISIBLE_RAIL_FOLDERS) {
       return namedRailFolders;
@@ -2417,7 +2548,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     }
     return head;
   })();
-  const VISIBLE_RAIL_TAGS = 8;
+  const VISIBLE_RAIL_TAGS = 6;
   const visibleTagStats = (() => {
     if (showAllTags || tagStats.length <= VISIBLE_RAIL_TAGS) return tagStats;
     const head = tagStats.slice(0, VISIBLE_RAIL_TAGS);
@@ -2451,18 +2582,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const recent7dCount =
     selectedDesigns.filter(d => parseTimestampMs(designEntryUpdatedAt(d)) >= sevenDaysAgoMs).length +
     selectedBoards.filter(b => parseTimestampMs(b.updatedAt) >= sevenDaysAgoMs).length;
-  const spaceContributors = [
-    ...new Set([
-      ...selectedBoards.map(b => (b.ownerLabel ?? b.author.label).trim()).filter(Boolean),
-      ...selectedDesigns.map(d => designPublisherLabel(latestDesign(d).publisher.label).trim()).filter(Boolean),
-    ]),
-  ];
   const outerRootItems: Array<
     | { kind: 'design'; at: string; id: string; entry: DesignEntry }
     | { kind: 'board'; at: string; id: string; board: DesignBoardEntry }
   > = [
     ...selected
-      .filter(row => !row.scope && entryWasMovedToRoot(row, folderAliases))
+      .filter(isOuterRootDesign)
       .map(entry => ({ kind: 'design' as const, at: designEntryUpdatedAt(entry), id: entry.id, entry })),
     ...visibleBoards
       .filter(b => !b.scope && boardGroupOf(b) === '未分组')
@@ -2523,17 +2648,41 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           value={query.search}
           onCommit={next => onChange({ q: next, ...(next.trim() && query.view === 'folders' ? { view: '' } : {}) }, true)}
         />
-        <select value={query.status || 'all'} aria-label="状态" onChange={event => onChange({ status: event.target.value === 'all' ? '' : event.target.value, filter: '', ...(event.target.value !== 'all' && query.view === 'folders' ? { view: '' } : {}) })}>
-          {libraryStatuses.map(([value, label]) => {
-            if (value === 'unassigned' && !unassigned.length && !teamOnly) return null;
-            const count = value === 'attention' ? scoped.filter(attention).length + myBriefs.length
-              : value === 'unassigned' ? unassigned.length : 0;
-            return <option key={value} value={value}>{label}{count > 0 ? ' ' + count : ''}</option>;
-          })}
-          {Object.hasOwn(legacyStatuses, query.status) && <option value={query.status}>{legacyStatuses[query.status]}</option>}
-        </select>
-        {!showLibraryRail && tags.length > 0 && <select value={query.tag} aria-label="标签" onChange={event => onChange({ tag: event.target.value, ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
-          <option value="">标签</option>{tags.map(value => <option key={value}>{value}</option>)}</select>}
+        {(() => {
+          const statusValue = query.status || 'all';
+          const statusOptions = [
+            ...libraryStatuses.flatMap(([value, label]) => {
+              if (value === 'unassigned' && !unassigned.length && !teamOnly) return [];
+              const count = value === 'attention' ? scoped.filter(attention).length + myBriefs.length
+                : value === 'unassigned' ? unassigned.length : 0;
+              return [{ value, label: `${label}${count > 0 ? ' ' + count : ''}` }];
+            }),
+            ...(Object.hasOwn(legacyStatuses, query.status) ? [{ value: query.status, label: legacyStatuses[query.status] }] : []),
+          ];
+          const activeStatusText = statusOptions.find(opt => opt.value === statusValue)?.label ?? '全部状态';
+          return (
+            <span className="dw-select-shell dw-library-select-shell">
+              <span className="dw-select-shell-display" aria-hidden="true">
+                <span className="dw-select-shell-text">{activeStatusText}</span>
+                <span className="dw-select-shell-arrow" />
+              </span>
+              <select className="dw-select-shell-native" value={statusValue} aria-label="状态" onChange={event => onChange({ status: event.target.value === 'all' ? '' : event.target.value, filter: '', ...(event.target.value !== 'all' && query.view === 'folders' ? { view: '' } : {}) })}>
+                {statusOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </select>
+            </span>
+          );
+        })()}
+        {!showLibraryRail && tags.length > 0 && (
+          <span className="dw-select-shell dw-library-select-shell">
+            <span className="dw-select-shell-display" aria-hidden="true">
+              <span className="dw-select-shell-text">{query.tag || '标签'}</span>
+              <span className="dw-select-shell-arrow" />
+            </span>
+            <select className="dw-select-shell-native" value={query.tag} aria-label="标签" onChange={event => onChange({ tag: event.target.value, ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
+              <option value="">标签</option>{tags.map(value => <option key={value}>{value}</option>)}
+            </select>
+          </span>
+        )}
         <div className="dw-segments" aria-label="稿件布局">
           <button aria-pressed={mode === 'cards'} type="button" onClick={() => onChange({ mode: '' })} aria-label="卡片墙"><Grid2X2 /></button>
           <button aria-pressed={mode === 'list'} type="button" onClick={() => onChange({ mode: 'list' })} aria-label="列表"><List /></button>
@@ -2551,8 +2700,10 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           <button type="button" className="ep-button ep-icon-button" aria-label="关闭" onClick={() => setFrameworksOpen(false)}><X /></button></header>
         <p className="dw-muted">稿件按框架出稿：框架定公共壳、令牌和规则，门禁按它检查。</p>
         <div className="dw-fw-drawer-list">{frameworkTiles('drawer')}</div>
-        <button type="button" className="ep-link" onClick={() => { setFrameworksOpen(false); onChange({ view: 'frameworks', framework: '', frameworkFilter: '' }); }}>打开框架页</button>
-        <div className="dw-fw-ways"><Link className="ep-link" to={designWayLibraryPath(workspace.projectId)} onClick={() => setFrameworksOpen(false)}>验收方式</Link></div>
+        <footer className="dw-fw-drawer-foot">
+          <button type="button" className="ep-button dw-fw-drawer-action" onClick={() => { setFrameworksOpen(false); onChange({ view: 'frameworks', framework: '', frameworkFilter: '' }); }}>打开框架页</button>
+          <Link className="ep-button dw-fw-drawer-action" to={designWayLibraryPath(workspace.projectId)} onClick={() => setFrameworksOpen(false)}>验收方式</Link>
+        </footer>
       </aside>
     </>}
     <div className="db-library-shell" data-has-rail={showLibraryRail || undefined}>
@@ -2573,7 +2724,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 onClick={() => onChange({ view: '', group: '', module: '', focus: '' })}
                 title="一次性看全部稿件与草稿，不按文件夹折叠，严格按最新更新时间倒序排列"
               >
-                全部 · 按更新 {unfoldedAllCount}
+                全部 · 按更新
               </button>
               <button
                 type="button"
@@ -2612,18 +2763,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               )}
             </div>
             <div className="db-rail-list">
-              <button
-                type="button"
-                className="db-rail-item"
-                data-testid="rail-focus-all"
-                aria-pressed={!isFoldersWallView && !isInsideNamedFolder && !isUnfiledRootFilter && !activeFocusFilter}
-                onClick={() => onChange({ focus: '', view: '', group: '', module: '' })}
-                title="按时间结构（今天 / 近 7 天 / 近 30 天 / 月份）一次性看全部稿件与草稿"
-              >
-                <Clock size={13} className="db-rail-icon" />
-                <span className="db-rail-item-name">全部时间流</span>
-                <span className="db-rail-count">{focusAllTotal}</span>
-              </button>
               <button
                 type="button"
                 className="db-rail-item"
@@ -2681,18 +2820,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 )}
               </div>
               <div className="db-rail-list">
-                <button
-                  type="button"
-                  className="db-rail-item"
-                  data-testid="rail-system-all"
-                  aria-pressed={!query.system}
-                  onClick={() => onChange({ system: '', module: '', group: '' })}
-                  title="查看全部系统的设计稿与草稿"
-                >
-                  <Layers size={13} className="db-rail-icon" />
-                  <span className="db-rail-item-name">全部系统</span>
-                  <span className="db-rail-count">{(showDesigns ? drafts.length : 0) + (showBoards ? boards.length : 0)}</span>
-                </button>
                 {effectiveSystems.map(sysRow => {
                   const sysTotal = countForSystem(sysRow.id);
                   const isSysActive = query.system === sysRow.id;
@@ -2759,7 +2886,18 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             <div className="db-rail-heading">
               <span>文件夹</span>
               <span className="db-rail-heading-tools">
-                {hasActiveRailFilter && (
+                {(isInsideNamedFolder || isUnfiledRootFilter) && (
+                  <button
+                    type="button"
+                    className="db-rail-clear-link"
+                    data-testid="rail-clear-folder-btn"
+                    onClick={() => onChange({ group: '', module: '', view: '' })}
+                    title="退出文件夹筛选，返回全部最新更新"
+                  >
+                    <X size={11} /> 全部
+                  </button>
+                )}
+                {hasActiveRailFilter && !(isInsideNamedFolder || isUnfiledRootFilter) && (
                   <button
                     type="button"
                     className="db-rail-clear-link"
@@ -2824,18 +2962,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               </div>
             )}
             <div className="db-rail-list">
-              <button
-                type="button"
-                className="db-rail-item"
-                data-testid="rail-folder-all"
-                aria-pressed={!isInsideNamedFolder && !isUnfiledRootFilter && !isFoldersWallView}
-                onClick={() => onChange({ group: '', module: '', view: '' })}
-                title="不按文件夹拆分，一次性平铺查看全部最新更新内容"
-              >
-                <LayoutGrid size={13} className="db-rail-icon" />
-                <span className="db-rail-item-name">全部（不按文件夹）</span>
-                <span className="db-rail-count">{unfoldedAllCount}</span>
-              </button>
               {(unfiledRootCount > 0 || isUnfiledRootFilter || canHumanOrganize) && (
                 <button
                   type="button"
@@ -3035,12 +3161,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       {frameworkList ? (visibleFrameworks.length ? <DesignFrameworkHub workspace={workspace} frameworks={visibleFrameworks} designs={drafts} command={command} onSelectFramework={onFramework} />
         : <p className="dw-placeholder">此范围还没有已登记的设计框架。</p>)
         : <>
-          {/* 空间结论横条（借鉴 MAP 网页托管 libraryHeadline + TeamSpaceHeader：结论先行 + 团队协作成员标识 + 目录返回） */}
-          {showLibraryRail && (
+          {/* 空间上下文轻条（文件夹视图静默隐藏冗余灰横幅；默认视图去底线且不重复打印总数；筛选态转为浅底无框胶囊条） */}
+          {showLibraryRail && (!isFoldersWallView || Boolean(draggingItem)) && (
             <div
               className="db-library-headline"
               data-testid="design-library-headline"
-              data-filtered={(hasActiveRailFilter || isFoldersWallView || Boolean(draggingItem)) ? 'true' : undefined}
+              data-filtered={(hasActiveRailFilter || isInsideNamedFolder || isUnfiledRootFilter || Boolean(draggingItem)) ? 'true' : undefined}
             >
               <div className="db-headline-main">
                 <strong className="db-headline-lead">
@@ -3063,7 +3189,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                   ) : system ? (
                     <><Layers size={13} />{system.name} · 全部最新更新</>
                   ) : (
-                    <><Clock size={13} />全部最新更新</>
+                    <><CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />全部最新更新</>
                   )}
                 </strong>
                 <span className="db-headline-stats">
@@ -3072,12 +3198,15 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                       共 {populatedFolders.length} 个文件夹
                       {outerRootItems.length > 0 ? ` · 外层未归档 ${outerRootItems.length} 项` : ''}
                     </>
-                  ) : (
+                  ) : (hasActiveRailFilter || isInsideNamedFolder || isUnfiledRootFilter) ? (
                     <>
                       共 {flatStreamItems.length + (showAttentionOnOverview ? pendingTotal : 0)} 项
-                      {hasAnyBoards && !activeFocusFilter ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 份草稿）` : hasAnyBoards ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 份草稿${activeFocusFilter === 'mine' && pendingBriefs.length > 0 ? ` · ${pendingBriefs.length} 份需求` : ''}）` : ''}
-                      {isFlatChronologicalMode ? ' · 按时间结构分段平铺' : ''}
-                      {recent7dCount > 0 && !activeFocusFilter ? ` · 近 7 天活跃 ${recent7dCount} 项` : ''}
+                      {hasAnyBoards ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 份草稿${activeFocusFilter === 'mine' && pendingBriefs.length > 0 ? ` · ${pendingBriefs.length} 份需求` : ''}）` : ''}
+                    </>
+                  ) : (
+                    <>
+                      {hasAnyBoards ? `${totalDesignCount} 份设计稿 · ${totalBoardCount} 份草稿` : '按更新时间倒序平铺'}
+                      {recent7dCount > 0 ? ` · 近 7 天活跃 ${recent7dCount} 项` : ''}
                     </>
                   )}
                 </span>
@@ -3109,18 +3238,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     <Check size={13} />
                     未读动态标为已读 ({unreadChangesCount})
                   </button>
-                )}
-                {spaceContributors.length > 0 && !isFoldersWallView && (
-                  <span className="db-contributor-stack" aria-label={`参与成员 ${spaceContributors.length} 人`}>
-                    {spaceContributors.slice(0, 5).map(person => (
-                      <span key={person} className="db-contributor-dot" title={person}>
-                        {person.slice(0, 1)}
-                      </span>
-                    ))}
-                    {spaceContributors.length > 5 && (
-                      <span className="db-contributor-more">+{spaceContributors.length - 5}</span>
-                    )}
-                  </span>
                 )}
                 {isFoldersWallView && (
                   <button

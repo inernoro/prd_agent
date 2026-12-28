@@ -1,106 +1,29 @@
-import { useEffect, useState } from 'react';
-
-export const gatewayAuthPath = '/api/v1/auth/cds/gateway';
-const hints = ['linked', 'unbound', 'switch-account', 'signed-out', 'unavailable'] as const;
-type Hint = typeof hints[number];
-type Status = { origin: string; hint: Hint };
-
-function httpsRoot(value: unknown) {
-  if (typeof value !== 'string') return null;
+// The gateway declares only the primary entrypoint published by its API.
+// CDS independently verifies it against the paired preview before probing.
+export function gatewayLoginAction(home: string | null) {
+  if (!home || window.top !== window || window.location.protocol !== 'https:'
+    || !document.querySelector('script[data-cds-widget]')) return null;
   try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && (value === url.origin || value === url.origin + '/') ? url.origin : null;
+    const { origin, protocol } = new URL(home);
+    if (protocol !== 'https:' || origin === window.location.origin
+      || (home !== origin && home !== origin + '/')) return null;
+    return origin + '/api/v1/auth/cds/gateway/start';
   } catch { return null; }
-}
-
-// No hostname derivation. Both the console API and the local CDS proxy must
-// identify the same primary application before loading its read-only hint.
-export function gatewayPortal(home: string | null, proxy: unknown, here: string) {
-  const status = proxy as { enabled?: boolean; setup?: { mode?: string; url?: string } } | null;
-  const origin = httpsRoot(home);
-  return origin && origin !== here && status?.enabled === false && status.setup?.mode === 'portal'
-    && httpsRoot(status.setup.url) === origin ? origin : null;
-}
-
-export function gatewayHint(event: MessageEvent, frame: HTMLIFrameElement, origin: string): Hint | null {
-  if (event.origin !== origin || !frame.contentWindow || event.source !== frame.contentWindow
-    || event.data?.type !== 'map.gateway.cds') return null;
-  const hint = event.data.status;
-  return hints.includes(hint) ? hint : null;
 }
 
 // A retry is a fresh form submission. Never navigate to an untrusted query
 // value or carry the original authorization code into the next attempt.
 export function cdsRetryPath(search: string) {
-  const params = new URLSearchParams(search);
-  const value = params.get('returnTo');
-  if (!value || value.length > 512 || !value.startsWith('/') || value.startsWith('//')
+  return gatewayReturnPath(new URLSearchParams(search).get('returnTo'));
+}
+
+export function gatewayReturnPath(value: unknown) {
+  if (typeof value !== 'string' || value.length > 512 || !value.startsWith('/') || value.startsWith('//')
     || /[\\#\u0000-\u001f\u007f]|%5c/i.test(value)) return '/';
   const route = value.split('?', 1)[0];
   if (route.includes('%') || route.split('/').some(s => s === '.' || s === '..')
     || /^\/(auth|api|gw|login|logout|llmgw)(\/|$)/i.test(route)) return '/';
   return value;
-}
-
-export function useGatewayCds(home: string | null) {
-  const [status, setStatus] = useState<Status | null>(null);
-  const [refresh, setRefresh] = useState(0);
-  useEffect(() => {
-    if (!httpsRoot(home) || window.top !== window || window.location.protocol !== 'https:'
-      || !document.querySelector('script[data-cds-widget]')) return;
-    const controller = new AbortController();
-    let frame: HTMLIFrameElement | undefined;
-    let origin: string | null = null;
-    const finish = (hint: Hint) => {
-      if (controller.signal.aborted) return;
-      if (origin) setStatus({ origin, hint });
-      dispose();
-    };
-    const receive = (event: MessageEvent) => {
-      const hint = frame && origin && gatewayHint(event, frame, origin);
-      if (hint) finish(hint);
-    };
-    const timer = window.setTimeout(() => finish('unavailable'), 9000);
-    function dispose() {
-      controller.abort();
-      window.clearTimeout(timer);
-      window.removeEventListener('message', receive);
-      frame?.remove();
-    }
-    void fetch('/_cds/api/hosted-sso/panel/status', {
-      signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error',
-    }).then(r => r.ok ? r.json() : null).then(proxy => {
-      if (controller.signal.aborted) return;
-      origin = gatewayPortal(home, proxy, window.location.origin);
-      if (!origin) { dispose(); return; }
-      frame = document.createElement('iframe');
-      frame.hidden = true;
-      frame.title = '检查 CDS 登录状态';
-      frame.referrerPolicy = 'no-referrer';
-      frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
-      frame.src = origin + gatewayAuthPath + '/status';
-      window.addEventListener('message', receive);
-      document.body.appendChild(frame);
-    }).catch(() => finish('unavailable'));
-    return dispose;
-  }, [home, refresh]);
-
-  function recheck() {
-    setStatus(null);
-    setRefresh(n => n + 1);
-  }
-  useEffect(() => {
-    if (!status) return;
-    const onVisible = () => { if (document.visibilityState === 'visible') recheck(); };
-    const onRestore = (event: PageTransitionEvent) => { if (event.persisted) recheck(); };
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('pageshow', onRestore);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('pageshow', onRestore);
-    };
-  }, [status]);
-  return { status: status?.origin === httpsRoot(home) ? status : null, recheck };
 }
 
 export function cdsLoginError(search: string) {
@@ -114,5 +37,46 @@ export function cdsLoginError(search: string) {
     case 'denied': return '当前账号无法登录网关，请检查账号状态和项目授权。';
     case 'unavailable': return '暂时无法验证 CDS 登录，请稍后重试。';
     default: return null;
+  }
+}
+
+const MAP_NATURAL_EXPIRY_KEY = 'llmgw.mapNaturalExpiry';
+const CDS_AUTO_RENEW_AT_KEY = 'llmgw.cdsAutoRenewAt';
+const CDS_AUTO_RENEW_COOLDOWN_MS = 60_000;
+const STORED_SESSION_KEYS = ['llmgw.token', 'llmgw.user', 'llmgw.tenant', 'llmgw.mustChangePwd', 'llmgw.expiresAt'];
+
+// Only naturally expired MAP/CDS sessions request one-shot renewal when CDS
+// confirms the paired preview account is still live-linked. Manual logout,
+// early server-side revocation, callback errors and recent attempts never auto-submit.
+export function shouldAutoRenewCdsGateway(search: string, sessionExpiredReason?: string | null, now = Date.now()): boolean {
+  if (cdsLoginError(search) !== null || sessionExpiredReason === 'revoked') return false;
+  try {
+    const lastAt = Number(window.localStorage.getItem(CDS_AUTO_RENEW_AT_KEY) || '0');
+    if (Number.isFinite(lastAt) && lastAt > 0 && now - lastAt < CDS_AUTO_RENEW_COOLDOWN_MS) return false;
+    if (window.localStorage.getItem(MAP_NATURAL_EXPIRY_KEY) === '1') return true;
+    const token = window.localStorage.getItem('llmgw.token');
+    const expiresRaw = window.localStorage.getItem('llmgw.expiresAt');
+    const userRaw = window.localStorage.getItem('llmgw.user');
+    if (!token || !expiresRaw || !userRaw) return false;
+    const expiresTs = Date.parse(expiresRaw);
+    if (!Number.isFinite(expiresTs) || now < expiresTs) return false;
+    const user = JSON.parse(userRaw) as { identityProvider?: string } | null;
+    return user?.identityProvider === 'map';
+  } catch {
+    return false;
+  }
+}
+
+export function consumeCdsGatewayAutoRenew(now = Date.now()): void {
+  try {
+    window.localStorage.removeItem(MAP_NATURAL_EXPIRY_KEY);
+    window.localStorage.setItem(CDS_AUTO_RENEW_AT_KEY, String(now));
+    const expiresRaw = window.localStorage.getItem('llmgw.expiresAt');
+    const expiresTs = expiresRaw ? Date.parse(expiresRaw) : NaN;
+    if (Number.isFinite(expiresTs) && now >= expiresTs) {
+      for (const key of STORED_SESSION_KEYS) window.localStorage.removeItem(key);
+    }
+  } catch {
+    /* device storage unavailable */
   }
 }

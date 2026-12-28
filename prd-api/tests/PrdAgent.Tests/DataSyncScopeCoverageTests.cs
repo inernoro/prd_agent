@@ -133,6 +133,11 @@ public class DataSyncScopeCoverageTests
         // 带 Token / Secret / Password 的字段而没有交代，CI 直接红。
         var reviewedNonCredentials = new Dictionary<string, string>(StringComparer.Ordinal)
         {
+            ["users.EmergencyPasswordIdentity"] = "仅为已授权星球身份的作用域摘要，不能用于认证，本站字段导出前移除",
+            ["users.EmergencyPasswordUntil"] = "本站限时授权的截止时间，导出前移除",
+            ["users.EmergencyPasswordUses"] = "本站应急次数，导出前整字段移除",
+            ["users.EmergencyPasswordGeneration"] = "管理员解锁后的并发版本号，不可用于认证，导出前移除",
+            ["users.EmergencyPasswordHistory"] = "操作、时间、内部操作者和请求编号，本站审计不导出",
             ["users.MustResetPassword"] = "布尔标记，正是同步后要让管理员看见的那个",
             ["documents.TokenEstimate"] = "token 计数，不是访问凭据",
             ["groups.PrdTokenEstimateSnapshot"] = "token 计数快照",
@@ -1470,6 +1475,34 @@ public class DataSyncScopeCoverageTests
         // 直接断言返回值，扫源码那套连同它的脆弱一起扔掉。
         Assert.True(DataSyncScope.TryResolve("users", out var users));
         Assert.Contains(DataSyncScope.CredentialCarryField, users.RedactFields);
+        var local = new BsonDocument
+        {
+            ["MiduoSsoUserIdHash"] = "source-only",
+            ["MiduoSsoSubjectHash"] = "source-mobile",
+            ["MiduoSsoSubjectMasked"] = "***",
+            ["MiduoSsoSubjectType"] = "mobile",
+            ["MiduoSsoDisplayNameSnapshot"] = "source-name",
+            ["MiduoSsoBoundAt"] = DateTime.UtcNow,
+            ["EmergencyPasswordUses"] = 3,
+            ["EmergencyPasswordIdentity"] = "source-approval",
+            ["EmergencyPasswordUntil"] = DateTime.UtcNow,
+            ["EmergencyPasswordGeneration"] = "generation",
+            ["EmergencyPasswordHistory"] = new BsonArray()
+        };
+        var withCredentials = DataSyncScope.ApplyGrant(users, includeCredentials: true);
+        foreach (var key in local.Names)
+            Assert.Contains(key, withCredentials.FieldsCarriedFromTarget);
+        DataSyncRedactor.Redact(local, withCredentials);
+        DataSyncRedactor.StripTargetLocal(local, withCredentials);
+        Assert.Empty(local.Names);
+
+        // 新增账号不能带入空串占用唯一索引，覆盖账号保留目标站自己的星球身份。
+        var incoming = new BsonDocument { ["_id"] = "member" };
+        var existing = new BsonDocument { ["_id"] = "member", ["MiduoSsoUserIdHash"] = "local-only",
+            ["MiduoSsoSubjectHash"] = "local-mobile" };
+        DataSyncApply.CarryTargetLocalFields(new[] { incoming }, new[] { existing }, withCredentials);
+        Assert.Equal("local-only", incoming["MiduoSsoUserIdHash"].AsString);
+        Assert.Equal("local-mobile", incoming["MiduoSsoSubjectHash"].AsString);
 
         var carried = DataSyncScope.ApplyGrant(users, includeCredentials: true);
         Assert.DoesNotContain(DataSyncScope.CredentialCarryField, carried.RedactFields);

@@ -15,7 +15,7 @@ import type { DesignReviewer } from '../shared/design-workspace.js';
 
 const route = '/projects/:projectId/design';
 const readVersion = (value: unknown) => typeof value === 'string' && /^[1-9][0-9]*$/.test(value) ? Number(value) : NaN;
-const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff|(?:boards|drafts)-mcp|mcp|(?:boards|drafts)\/map-import|(?:boards|drafts)(?:\/[^/]+(?:\/(?:merge|sheets(?:\/[^/]+)?|notes(?:\/[^/]+)?|edges\/[^/]+|frames(?:\/[^/]+(?:\/decide)?)?|versions(?:\/[^/]+\/rollback)?|export|shares(?:\/[^/]+)?))?)?))?\/?$/i;
+const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff|(?:boards|drafts)-mcp|mcp|(?:boards|drafts)\/map-import|(?:boards|drafts)(?:\/[^/]+(?:\/(?:merge|fidelity-check|sheets(?:\/[^/]+)?|notes(?:\/[^/]+)?|edges\/[^/]+|frames(?:\/[^/]+(?:\/decide)?)?|versions(?:\/[^/]+\/rollback)?|export|shares(?:\/[^/]+)?))?)?))?\/?$/i;
 export function normalizedDesignPath(value: unknown): string | undefined {
   const path = String(value ?? '').split('?')[0];
   if (/^(?:\/_cds)?\/api\/auth\/design\/notices\/?$/i.test(path)) return '/api/auth/design/notices';
@@ -33,6 +33,7 @@ export function normalizedDesignPath(value: unknown): string | undefined {
   return '/api/projects/:projectId/design' + (canonicalTail ? '/' + canonicalTail.toLowerCase().replace(/^artifacts\/.+$/, 'artifacts/:artifactId')
     .replace(/^shares\/[^/]+\/handoff$/, 'shares/:preparationId/handoff')
     .replace(/^boards\/[^/]+\/merge$/, 'boards/:boardId/merge')
+    .replace(/^boards\/[^/]+\/fidelity-check$/, 'boards/:boardId/fidelity-check')
     .replace(/^boards\/[^/]+\/sheets\/[^/]+$/, 'boards/:boardId/sheets/:sheetId')
     .replace(/^boards\/[^/]+\/sheets$/, 'boards/:boardId/sheets')
     .replace(/^boards\/[^/]+\/notes\/[^/]+$/, 'boards/:boardId/notes/:noteId')
@@ -297,6 +298,10 @@ export function createDesignWorkspaceRouter(deps: {
     handle(async (req, res, projectId, actor) => {
       const info = await boardService.mergeDraft(projectId, actor, req.params.boardId, req.body);
       res.status(info.reused ? 200 : 201).json(info);
+    }));
+  router.post(`${route}/boards/:boardId/fidelity-check`, authorized, express.json({ limit: '4mb' }),
+    handle(async (req, res, projectId, actor) => {
+      res.json(await boardService.checkBoardFidelity(projectId, actor, req.params.boardId, req.body));
     }));
   router.get(`${route}/boards/:boardId/sheets`, authorized, handle(async (req, res, projectId, actor) => {
     res.json(await boardService.listSheets(projectId, actor, req.params.boardId));

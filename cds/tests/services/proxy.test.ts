@@ -1,3 +1,6 @@
+import { PROBE_MARKER_HEADER } from '../../src/services/probe-marker.js';
+import { PreviewCanaryService, branchProbeTarget } from '../../src/services/preview-canary.js';
+import { buildPreviewUrlForProject } from '../../src/services/comment-template.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { ProxyService, resolveBranchUpstream } from '../../src/services/proxy.js';
 import { StateService } from '../../src/services/state.js';
@@ -253,6 +256,43 @@ describe('ProxyService', () => {
       });
       stateService.save();
     }
+
+    it('真实主代理不为巡检续期、不向业务转发标记，伪装巡检的普通访问仍然续期', async () => {
+      addBranch('demo', 'running', { api: { profileId: 'api', status: 'running' } });
+      let touches = 0, visits = 0;
+      proxy.setScheduler({ touch() { touches++; } } as never);
+      proxy.setOnAccess(() => { visits++; });
+      const flags: boolean[] = [];
+      const upstream = http.createServer((req, res) => {
+        flags.push(PROBE_MARKER_HEADER in req.headers);
+        res.statusCode = 400;
+        res.end('fixture');
+      });
+      const server = http.createServer((req, res) => proxy.handleRequest(req, res));
+      try {
+        await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
+        proxy.setResolveUpstream(() => `http://127.0.0.1:${(upstream.address() as { port: number }).port}`);
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+        const built = buildPreviewUrlForProject('example.test', 'demo', { slug: 'site' });
+        const service = new PreviewCanaryService({
+          getTargets: () => [branchProbeTarget('example.test', built, 'demo')!],
+          fetchImpl: (_target, init) => fetch(base, { ...init, headers: { ...init?.headers, 'x-branch': 'demo' } }),
+        });
+        expect((await service.runOnce())[0].status).toBe(400);
+        expect([touches, visits]).toEqual([0, 0]);
+        const normal = await fetch(base, { headers: { 'x-branch': 'demo', 'user-agent': 'CDS-Preview-Canary/1.0',
+          'x-cds-poll': 'true', [PROBE_MARKER_HEADER]: '0'.repeat(48) } });
+        await normal.text();
+        expect([touches, visits]).toEqual([1, 1]);
+        expect(flags).toEqual([false, false]);
+      } finally {
+        for (const instance of [server, upstream]) {
+          instance.closeAllConnections();
+          await new Promise<void>(resolve => instance.close(() => resolve()));
+        }
+      }
+    });
 
     it('主控预览代理拦截接口文档及升级请求，不转发到运行中的分支', async () => {
       addBranch('demo', 'running', { api: { profileId: 'api', status: 'running' } });
@@ -1254,7 +1294,7 @@ describe('ProxyService', () => {
       return { res, written };
     }
 
-    function setup(svcStatus: string) {
+    function namedProxy(svcStatus: string) {
       stateService.addProject({
         id: 'prd-agent', slug: 'prd-agent', name: 'PRD Agent', kind: 'git',
         legacyFlag: false, createdAt: new Date().toISOString(),
@@ -1277,6 +1317,31 @@ describe('ProxyService', () => {
         previewDomain: 'preview.example.com',
         rootDomains: ['preview.example.com'],
       } as any);
+      return previewProxy;
+    }
+
+    it.each([
+      ['running', 'GET', '/branches?branch=prd-agent-main', true],
+      ['running', 'GET', '/branches/stream?branch=prd-agent-main', true],
+      ['running', 'GET', '/build-profiles?project=prd-agent', true],
+      ['stopped', 'GET', '/branches?branch=prd-agent-main', false],
+      ['running', 'POST', '/branches/prd-agent-main/deploy', false],
+    ] as const)('命名服务重建来源头，%s %s %s', (status, method, endpoint, matched) => {
+      const service = namedProxy(status);
+      let headers: http.IncomingHttpHeaders = {};
+      (service as any).proxyRequest = (req: http.IncomingMessage) => { headers = req.headers; };
+      const host = 'main-prd-agent-llmgw.preview.example.com';
+      const request = makeReq({ host, 'x-cds-source-host': 'unrelated', 'x-cds-source-project-id': 'other',
+        'x-cds-source-branch-id': 'other' }, '/_cds/api' + endpoint);
+      request.method = method;
+      service.handleRequest(request, makeRes().res);
+      expect(headers['x-cds-source-host']).toBe(host);
+      expect(headers['x-cds-source-project-id']).toBe(matched ? 'prd-agent' : undefined);
+      expect(headers['x-cds-source-branch-id']).toBe(matched ? 'prd-agent-main' : undefined);
+    });
+
+    function setup(svcStatus: string) {
+      const previewProxy = namedProxy(svcStatus);
       let upstreamCalledWith: { branchId: string } | null = null;
       previewProxy.setResolveUpstream((branchId: string) => {
         upstreamCalledWith = { branchId };

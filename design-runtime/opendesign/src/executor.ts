@@ -534,6 +534,18 @@ export class DesignTaskExecutor {
         'Task-scoped model gateway credential is missing or malformed',
       );
     }
+    let activeRunId: string | undefined;
+    let terminalGatewayRejectionSeen = false;
+    const cancelledRunIds = new Set<string>();
+    const cancelActiveRunOnTerminalRejection = () => {
+      if (!terminalGatewayRejectionSeen || !activeRunId || cancelledRunIds.has(activeRunId)) return;
+      cancelledRunIds.add(activeRunId);
+      void client.cancelRun(activeRunId);
+    };
+    const setActiveRunId = (id: string | undefined) => {
+      activeRunId = id;
+      cancelActiveRunOnTerminalRejection();
+    };
     let relay: EgressRelay;
     try {
       relay = await this.startRelay({
@@ -546,6 +558,10 @@ export class DesignTaskExecutor {
         userId: model.userId,
         runId: model.runId,
         allowPrivateTarget: model.baseUrl.replace(/\/$/, '') === this.options.llmgwBaseUrl.replace(/\/$/, ''),
+        onTerminalGatewayRejection: () => {
+          terminalGatewayRejectionSeen = true;
+          cancelActiveRunOnTerminalRejection();
+        },
       });
     } catch (error) {
       throw new AgentWorkspaceRuntimeError(
@@ -575,7 +591,6 @@ export class DesignTaskExecutor {
       }
       return checkArtifactQuality(outputHtml.toString('utf8'), files.map((file) => file.path));
     };
-    let activeRunId: string | undefined;
     let closeFilmNotes: (() => void) | undefined;
     let previewPusher: PreviewPusher | undefined;
     try {
@@ -618,7 +633,7 @@ export class DesignTaskExecutor {
           if (!id) {
             throw new AgentWorkspaceRuntimeError('open_design_contract_mismatch', 'OpenDesign did not return a film run identity');
           }
-          activeRunId = id;
+          setActiveRunId(id);
           return id;
         };
         const daemon = this.options.daemon;
@@ -935,7 +950,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
       if (!runId) {
         throw new AgentWorkspaceRuntimeError('open_design_contract_mismatch', 'OpenDesign run creation returned no run id');
       }
-      activeRunId = runId;
+      setActiveRunId(runId);
       let finalRunId = runId;
       let runOutcome: OpenDesignRunOutcome;
       try {
@@ -1044,7 +1059,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
         if (!finalRunId) {
           throw new AgentWorkspaceRuntimeError('open_design_contract_mismatch', 'OpenDesign review run returned no run id');
         }
-        activeRunId = finalRunId;
+        setActiveRunId(finalRunId);
         const reviewRunId = finalRunId;
         onStage('open_design_reviewing', {
           runId: finalRunId,
@@ -1074,7 +1089,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
           finalRunId = stableRunId;
           runOutcome = stableOutcome;
           deliverableEntryFile = 'index.html';
-          activeRunId = undefined;
+          setActiveRunId(undefined);
           onStage(reviewBudgetExpired ? 'open_design_review_budget_exhausted' : 'open_design_review_checkpoint_restored', {
             completedPasses: reviewPass,
             skippedPasses: reviewPasses - reviewPass,
@@ -1269,7 +1284,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
         if (!(error instanceof AgentWorkspaceRuntimeError) || error.code !== 'browser_quality_runtime_unavailable') throw error;
         onStage('open_design_browser_quality_unavailable', { observationAvailable: false, reasonCode: error.code });
       }
-      activeRunId = undefined;
+      setActiveRunId(undefined);
       const browserEvidenceFiles: WorkspacePackageFile[] = [];
       if (browserAttempts.length > 0) {
         const browserQuality = {
@@ -1761,10 +1776,12 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
     let pushing = false;
     let forcedAgain = false;
     const push = async (force = false): Promise<void> => {
-      if (disabled || !previewUrl) return;
+      if (closed || disabled || !previewUrl) return;
       const now = Date.now();
       if (!force && now - lastCheckAt < PREVIEW_CHECK_INTERVAL_MS) return;
-      if (remainingExecutionMs(executionDeadline) < 15_000) return;
+      // The watcher also calls push outside the task promise. The execution loop
+      // enforces the deadline, a late preview must never reject on its own.
+      if (executionDeadline - now < 15_000) return;
       if (pushing) {
         forcedAgain = forcedAgain || force;
         return;

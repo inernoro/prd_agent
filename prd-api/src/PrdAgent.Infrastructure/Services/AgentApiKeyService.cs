@@ -186,8 +186,15 @@ public class AgentApiKeyService : IAgentApiKeyService
 
         if (updates.Count == 0) return true;
 
+        var filter = Builders<AgentApiKey>.Filter.Eq(k => k.Id, id);
+        if (quota != null)
+        {
+            filter &= Builders<AgentApiKey>.Filter.Eq(k => k.McpRelief!.Revision, quota.ExpectedReliefRevision);
+            if (quota.UpdatedLedger is { } ledger)
+                updates.Add(Builders<AgentApiKey>.Update.Set(k => k.McpRelief, ledger));
+        }
         var combined = Builders<AgentApiKey>.Update.Combine(updates);
-        var result = await _db.AgentApiKeys.UpdateOneAsync(k => k.Id == id, combined, cancellationToken: ct);
+        var result = await _db.AgentApiKeys.UpdateOneAsync(filter, combined, cancellationToken: ct);
         return result.MatchedCount > 0;
     }
 

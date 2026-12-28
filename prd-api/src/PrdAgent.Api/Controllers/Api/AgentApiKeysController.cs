@@ -450,11 +450,42 @@ public class AgentApiKeysController : ControllerBase
                 "更新固定模型时必须同时传 mcpLiteraryImageModelMode=fixed。"));
         }
 
-        await _keyService.UpdateMetadataAsync(
-            id, req.Name, req.Description, req.Scopes, req.IsActive, ct,
-            new AgentApiKeyQuotaPatch(req.McpDailyImageQuota, req.McpDailyWriteQuota, req.McpRateLimitPerMin),
-            explicitScopeMode,
-            literaryImageModelPatch);
+        // 从「管理」修改基础额度、补授权也要可追溯。沿用元数据原子更新，不把临时值写入基础额度。
+        var now = DateTime.UtcNow;
+        var events = new List<McpReliefEvent>();
+        void RecordLimit(string kind, int? value)
+        {
+            var normal = McpReliefPolicy.Limit(key, kind, now).Base;
+            if (!value.HasValue || value.Value == normal) return;
+            var stamp = McpReliefPolicy.Stamp(key, User, now, "settings", kind);
+            stamp.Before = normal;
+            stamp.After = value;
+            events.Add(stamp);
+        }
+        RecordLimit(McpUsageService.KindWrite, req.McpDailyWriteQuota);
+        RecordLimit(McpUsageService.KindImage, req.McpDailyImageQuota);
+        RecordLimit(McpReliefPolicy.Rate, req.McpRateLimitPerMin);
+        if (explicitScopeMode.HasValue && explicitScopeMode != key.ScopeMode)
+            events.Add(McpReliefPolicy.Stamp(key, User, now,
+                explicitScopeMode == AgentApiKeyScopeMode.Auto ? "auto" : "manual", "permission"));
+        if (req.Scopes != null)
+        {
+            var before = McpCapabilityCatalog.EffectiveScopesForKey(key, ownedPermissions, now, catalog);
+            foreach (var added in req.Scopes.Select(s => s.Trim()).Except(before, StringComparer.OrdinalIgnoreCase))
+            {
+                var stamp = McpReliefPolicy.Stamp(key, User, now, "authorize", "permission");
+                stamp.Scope = McpInputBounds.ForAudit(added, 160);
+                events.Add(stamp);
+            }
+        }
+        var patch = new AgentApiKeyQuotaPatch(req.McpDailyImageQuota, req.McpDailyWriteQuota, req.McpRateLimitPerMin)
+        {
+            ExpectedReliefRevision = key.McpRelief?.Revision,
+            UpdatedLedger = events.Count == 0 ? null : McpReliefPolicy.Append(key, now, events.ToArray())
+        };
+        if (!await _keyService.UpdateMetadataAsync(id, req.Name, req.Description, req.Scopes, req.IsActive,
+                ct, patch, explicitScopeMode, literaryImageModelPatch))
+            return Conflict(ApiResponse<object>.Fail("KEY_CHANGED", "客户端设置已变化，请刷新后重试。"));
 
         var reloaded = await _keyService.GetByIdAsync(id, ct);
         return Ok(ApiResponse<object>.Ok(new { item = reloaded == null ? null : ToDto(reloaded, ownedPermissions, catalog) }));

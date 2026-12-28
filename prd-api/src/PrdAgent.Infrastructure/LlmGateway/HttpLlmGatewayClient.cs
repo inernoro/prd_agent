@@ -395,6 +395,9 @@ public sealed class HttpLlmGatewayClient
             authorizedMessage.Content = JsonBody(outboundRequest);
             using var resp = await http.SendAsync(authorizedMessage, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
+            if (outboundRequest.AppCallerCode == AppCallerRegistry.McpSpeech.Synthesize
+                && outboundRequest.ModelType == ModelTypes.Tts && ReadSpeechRejection(resp, body) is { } rejected)
+                return rejected;
             var structured = TryDeserializeRawResponse(body);
             if (structured is not null)
             {
@@ -554,6 +557,44 @@ public sealed class HttpLlmGatewayClient
             message.Headers.Remove("X-Request-Id");
             message.Headers.TryAddWithoutValidation("X-Request-Id", context.RequestId);
         }
+    }
+
+    // 只接受 serving 的准入拒绝信封。上游 429、预算不足、超时和未知结果绝不能重发。
+    public static GatewayRawResponse? ReadSpeechRejection(HttpResponseMessage response, string body)
+    {
+        var status = (int)response.StatusCode;
+        if (status is not (403 or 429 or 503)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || doc.RootElement.TryGetProperty("statusCode", out _)
+                || doc.RootElement.TryGetProperty("StatusCode", out _)
+                || !doc.RootElement.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.Object
+                || !error.TryGetProperty("code", out var value) || value.ValueKind != JsonValueKind.String) return null;
+            var code = value.GetString();
+            if (status != 429)
+            {
+                // 仅识别 serving 在转发前发出的任务准入拒绝。普通 HTTP 错误不能据此退费或重发。
+                if ((status, code) is not ((403, "TASK_EXECUTION_LEASE_INVALID" or "TASK_PERMIT_INVALID")
+                    or (503, "TASK_ADMISSION_UNAVAILABLE"))
+                    || doc.RootElement.EnumerateObject().Count() != 1 || error.EnumerateObject().Count() != 2
+                    || !error.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.String)
+                    return null;
+                return GatewayRawResponse.Fail(code, "语音请求未通过任务准入，未发送至上游。", status);
+            }
+            if (response.Headers.RetryAfter?.Delta is not { } retry
+                || retry <= TimeSpan.Zero || retry > TimeSpan.FromDays(1)
+                || !(error.TryGetProperty("windowStart", out var stamp) || error.TryGetProperty("WindowStart", out stamp))
+                || stamp.ValueKind != JsonValueKind.String
+                || !stamp.TryGetDateTime(out _)) return null;
+            if (code is not ("AUTOMATIC_CONSUMPTION_LIMITED" or "GATEWAY_SAFETY_LIMITED"
+                or "TENANT_RATE_LIMITED" or "APP_CALLER_RATE_LIMITED")) return null;
+            var personal = response.Headers.TryGetValues("X-LLMGW-Safety-Scope", out var scopes)
+                && scopes.Contains(PrdAgent.GatewayTransport.SpeechRequestRate.Scope);
+            return new GatewayRawResponse { StatusCode = 429, ErrorCode = code, ErrorMessage = "语音请求正在等待可用次数。",
+                RejectedUntilUtc = DateTime.UtcNow.Add(retry), PersonalRateWindow = personal };
+        }
+        catch (JsonException) { return null; }
     }
 
     private static GatewayRawResponse? TryDeserializeRawResponse(string body)

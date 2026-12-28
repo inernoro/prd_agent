@@ -61,7 +61,7 @@ export function DesignDeliverySide({ entry, version, screenId, permissions, tab,
     ? Boolean(!row.feedback?.stage && permissions?.feedback && (permissions.human ?? permissions.review)
       && (permissions.steward || row.authorId === permissions.actorId))
     : Boolean(permissions?.review && (permissions.steward || row.authorId === permissions.actorId)
-      && entry.versions.some(version => Object.hasOwn(version.resolves, row.id)));
+      && entry.versions.some(version => Object.hasOwn(version.resolves ?? {}, row.id)));
   return <aside className="dw-sp dw-sp25 dw-sp26" aria-label="画面、要点和评论" data-pane={pane}>
     <header className="dw-sp-head">
       <nav className="dw-sp-tabs" role="tablist" aria-label="右侧面板">{tabs.map(([key, label, n]) =>

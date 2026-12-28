@@ -78,7 +78,7 @@ describe('human project access UI wiring', () => {
         createElement(AppRail, { active: 'status', canManageSettings: false, canLogout: true, logoutState: 'idle',
           onLogout() {}, onAgentAccess() {}, onBugReport() {} }))));
     expect(projectDestinations.map(item => item.area)).toEqual([
-      'release-center', 'task-schedule', 'reports', 'status', 'improvements', 'code-reviews', 'engineering-planning', 'design',
+      'release-center', 'task-schedule', 'reports', 'status', 'perf', 'code-reviews', 'engineering-planning', 'design',
     ]);
     for (const item of projectDestinations) {
       const href = projectDestination(item.area, id);

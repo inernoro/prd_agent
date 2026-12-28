@@ -2,6 +2,7 @@ import { clearReadPermits, forgetPermit, grantMonitorRead, readerSettings } from
 import type { BranchLifecycleService } from './services/branch-lifecycle.js';
 import { createBranchLifecycleRouter } from './routes/branch-lifecycle.js';
 import { serveMemberWidget } from './services/member-widget.js';
+import { widgetReadScope, widgetReadKind } from './services/widget-read-scope.js';
 import { MemberVersionDispatch, versionDispatchHeader } from './services/member-version-dispatch.js';
 import { lifecycleStopGate } from './services/branch-lifecycle.js';
 import { CodeReviewUserKeys } from './services/code-review-user-keys.js';
@@ -95,6 +96,9 @@ import { createDesignAcceptanceBrowser } from './services/design-acceptance-brow
 import { createDesignCaptureCache } from './services/design-capture-cache.js';
 import { createDesignPreviewBuild } from './services/design-preview-build.js';
 import { computePublishedBranchWebEntries, publicPreviewHost } from './services/branch-web-entrypoints.js';
+import { SpeedService } from './services/speed.js';
+import { MemorySpeedStore, type SpeedStore } from './services/speed-store.js';
+import { createSpeedRouter } from './routes/speed.js';
 import { servingRuntime } from './services/service-runtime.js';
 import { designShareHandoffConfig } from './services/design-share-handoff.js';
 import { readDesignSourceZip } from './services/design-package.js';
@@ -672,6 +676,8 @@ export interface ServerDeps {
   /** P4 Part 18 (D.3): path to the json state file, used for rollback. */
   stateFile?: string;
   engineeringPlanningStore?: EngineeringPlanningStore;
+  /** 接口耗时的存储；不传时没有数据，页面会说明这台 CDS 没有开启记录。 */
+  speedStore?: SpeedStore;
   /**
    * FU-02: Optional pre-initialised AuthStore backend. When provided (by
    * index.ts after calling initAuthStore()), it is used instead of the
@@ -1045,6 +1051,8 @@ const { staticMap, patterns } = buildApiLabelIndex();
 function buildApiLabelIndex() {
   // Static exact matches
   const staticMap: Record<string, string> = {
+    'GET /speed': '查看接口快慢',
+    'PUT /speed/standards': '修改速度标准',
     'GET /dts/capabilities': '查看同步能力',
     'GET /dts/connections': '列出数据连接',
     'POST /dts/connections': '登记数据连接',
@@ -1517,6 +1525,7 @@ function buildApiLabelIndex() {
     [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)$/, '创建设计草稿'],
     [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/map-import$/, '导入托管网页'],
     [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/merge$/, '合并设计草稿'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/fidelity-check$/, '核对草稿保真度'],
     [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/sheets$/, '读取草稿纸张'],
     [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/sheets$/, '新增草稿纸张'],
     [/^PUT \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/sheets\/[^/]+$/, '更新草稿纸张'],
@@ -1565,6 +1574,9 @@ function buildApiLabelIndex() {
     [/^GET \/uptime\/incidents\/[^/]+$/, '查看故障通知上下文'],
     [/^GET \/code-reviews\/[^/]+\/usage$/, '查询审查用量'],
     [/^GET \/projects\/[^/]+\/planning$/, '查看工程规划'],
+    [/^GET \/projects\/[^/]+\/speed\/endpoint$/, '查看接口慢因'],
+    [/^GET \/projects\/[^/]+\/speed\/report$/, '读取提速建议'],
+    [/^PUT \/projects\/[^/]+\/speed\/kind$/, '修改接口归类'],
     [/^GET \/projects\/[^/]+\/planning\/capabilities$/, '查看规划权限'],
     [/^GET \/projects\/[^/]+\/planning\/decisions$/, '检索决策'],
     [/^GET \/projects\/[^/]+\/planning\/debts$/, '查询债务'],
@@ -2144,6 +2156,7 @@ export function projectKeyAllowsRequest(
       || normDesignPath === `${designRouteBase}/boards/map-import`
       || normDesignPath === `${designRouteBase}/boards/:boardId`
       || normDesignPath === `${designRouteBase}/boards/:boardId/merge`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/fidelity-check`
       || normDesignPath === `${designRouteBase}/boards/:boardId/sheets`
       || normDesignPath === `${designRouteBase}/boards/:boardId/sheets/:sheetId`
       || normDesignPath === `${designRouteBase}/boards/:boardId/export`
@@ -2256,7 +2269,7 @@ export function projectKeyAllowsRequest(
           || path === `${route}/boards/:boardId/export` || path === `${route}/boards/:boardId/versions`
           || path === `${route}/boards/:boardId/sheets`))
         || (method === 'POST' && (path === `${route}/boards-mcp` || path === `${route}/boards` || path === `${route}/boards/map-import`
-          || path === `${route}/boards/:boardId/merge` || path === `${route}/boards/:boardId/sheets`
+          || path === `${route}/boards/:boardId/merge` || path === `${route}/boards/:boardId/fidelity-check` || path === `${route}/boards/:boardId/sheets`
           || path === `${route}/boards/:boardId/frames` || path === `${route}/boards/:boardId/frames/:frameId/decide`
           || path === `${route}/boards/:boardId/notes`
           || path === `${route}/boards/:boardId/versions` || path === `${route}/boards/:boardId/versions/:version/rollback`
@@ -2287,6 +2300,8 @@ export function projectKeyAllowsRequest(
     return key.projectAccess === 'admin' && (read || method === 'DELETE');
   }
   if (suffix === '' && method === 'DELETE') return key.projectAccess === 'admin';
+  // 提速建议是给智能体读的，任何绑定本项目的凭据都能读。
+  if (read && isSameBoundProject && /^\/speed\/(?:endpoint|report)$/.test(suffix)) return true;
   return hasProjectAccess;
 }
 
@@ -4069,7 +4084,26 @@ export function createServer(deps: ServerDeps): express.Express {
         const explicitSourceBranchId = String(req.headers['x-cds-source-branch-id'] || '').trim();
         let sourceProjectId: string | null = null;
         let sourceProjectSlug: string | null = null;
-        if (explicitSourceProjectId) {
+        // A service host need not end in the project slug. During master
+        // fallback the forwarder can supply the host without a branch ID.
+        // Use the published host index before any legacy suffix resolution.
+        const readKind = widgetReadKind(reqMethodUpper, url);
+        const previewHost = sourceHost.replace(/:\d+$/, '');
+        if (isLoopback && readKind) {
+          const routes = previewHost ? deps.getPublishedRoutes?.(previewHost) : undefined;
+          // No slug fallback when the publisher is active, including startup
+          // and route removal. Standalone workers attest their matched entry.
+          const published = routes?.length || process.env.CDS_USE_FORWARDER === '1' ? routes ?? [] : undefined;
+          const scope = widgetReadScope(previewHost, readKind, req.query,
+            explicitSourceBranchId, explicitSourceProjectId, published, deps.stateService);
+          if (!scope) {
+            res.status(403).json({ error: 'source_project_mismatch' });
+            return;
+          }
+          sourceProjectId = scope.projectId;
+          sourceProjectSlug = scope.projectSlug;
+        }
+        if (!sourceProjectId && explicitSourceProjectId) {
           const project = deps.stateService.getProject(explicitSourceProjectId);
           if (project) {
             sourceProjectId = project.id;
@@ -4085,7 +4119,7 @@ export function createServer(deps: ServerDeps): express.Express {
             sourceProjectSlug = project.slug || project.id;
           }
         }
-        if (sourceHost) {
+        if (!sourceProjectId && sourceHost) {
           const hostNoPort = sourceHost.split(':')[0];
           // Strip any of the configured root domains. We don't have direct
           // access to proxy.config.rootDomains here, but the host always ends
@@ -6474,6 +6508,35 @@ export function createServer(deps: ServerDeps): express.Express {
     const session = await authService.validateSession(cookie(GH_SESSION_COOKIE) ?? null, { renew: false });
     return !!session && !!improvementAccess(req) && session.user.id === verifiedHumanAccountId(req)
       && session.user.isSystemOwner === isHumanSystemOwner(req);
+  }));
+
+  // 持续优化：转发时自动计时，所有项目、所有分支默认都有，不需要任何配置。
+  const speedStore = deps.speedStore ?? new MemorySpeedStore(false);
+  const speedBranches = () => deps.stateService.getAllBranches().filter(b => !b.mirror)
+    .map(b => ({ id: b.id, projectId: b.projectId || 'default', branch: b.branch, ...(b.githubCommitSha ? { commit: b.githubCommitSha } : {}),
+      ...(b.lastDeployAt ? { deployedAt: Date.parse(b.lastDeployAt) || 0 } : {}) }));
+  speedStore.branchInfo = id => {
+    const b = deps.stateService.getBranch(id);
+    return b && !b.mirror ? { projectId: b.projectId || 'default', branch: b.branch, ...(b.githubCommitSha ? { commit: b.githubCommitSha } : {}) } : undefined;
+  };
+  const speedService = new SpeedService(speedStore, speedBranches);
+  if (deps.speedStore && clusterIdentity.getConfig()?.role !== 'member') {
+    const stopAdoption = speedService.startAdoption();
+    app.once('close', stopAdoption);
+    deps.registerResourceShutdown?.(async () => stopAdoption());
+  }
+  const speedAccess = (req: express.Request, projectId: string) => {
+    const project = deps.stateService.getProject(projectId);
+    const actor = authMode === 'disabled' ? undefined : resolveEngineeringPlanningAccess(req, deps.stateService, projectId);
+    if (!project || project.mirror || (authMode !== 'disabled' && !actor?.permissions.includes('read'))) return { read: null, write: false };
+    return { read: { id: project.id, name: project.aliasName || project.name }, write: authMode === 'disabled' || actor?.kind === 'human' };
+  };
+  app.use('/api', createSpeedRouter({
+    service: speedService,
+    projects: req => deps.stateService.getProjects().flatMap(p => speedAccess(req, p.id).read ?? []),
+    access: speedAccess,
+    canEditStandards: req => authMode === 'disabled' || isHumanSystemOwner(req),
+    host: req => deps.config.publicBaseUrl || process.env.CDS_PUBLIC_BASE_URL || `${req.protocol}://${req.get('host') ?? 'localhost'}`,
   }));
 
   const planningStore: EngineeringPlanningStore = deps.engineeringPlanningStore ?? (planningMongoUri

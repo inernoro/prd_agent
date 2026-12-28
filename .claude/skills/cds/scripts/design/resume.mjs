@@ -87,6 +87,19 @@ export function summary(link, get) {
   if (r?.archiveAvailable && (archive?.projectId !== link.project || archive.designId !== link.design
     || archive.version !== version || archive.latestVersion !== item.version || archive.targetVersion !== r.targetVersion
     || archive.actorId !== c.actorId || archive.controlId !== r.controlId || archive.readOnly !== true || !Array.isArray(archive.screens))) throw new Error('稿件或实施目标已变化，请重新读取设计延续档案');
+  // A peer link always stays in this project. It never selects a credential or version for a write.
+  const related = r?.relations;
+  const peer = (row, parent) => {
+    const current = d.designs.find(i => i.designId === row.designId);
+    if (!current || current.designId === link.design || current.latestVersion !== row.latestVersion ||
+        (current.implementationTargetVersion ?? null) !== row.targetVersion ||
+        (parent ? draft.parentLink?.parentId !== row.designId : current.parentLink?.parentId !== link.design))
+      throw new Error('关联稿件或实施版本已变化，请重新读取');
+    return { ...row, url: link.host + '/design?' + new URLSearchParams({ project: link.project, design: row.designId, tab: 'log' }) };
+  };
+  if ((draft.parentLink?.parentId ?? null) !== (related?.parent?.designId ?? null) ||
+      d.designs.filter(i => i.parentLink?.parentId === link.design).length !== (related?.children?.length ?? 0))
+    throw new Error('关联稿件已变化，请重新读取');
   const fallback = () => {
     const feedback = get('feedback', link.design);
     if (feedback.designId !== link.design) throw new Error('反馈稿件不匹配');
@@ -102,6 +115,8 @@ export function summary(link, get) {
     linkVersion: link.version, latestVersion: item.version, baselineVersion: draft.baselineVersion,
     targetVersion: draft.implementationTargetVersion, sourceCommit: draft.sourceCommit, handoffStatus: draft.handoffStatus,
     controlState: item.state, stateText: item.text, shipping: c.shipping, ...(r ?? fallback()),
+    ...(related && { relations: { ...(related.parent && { parent: peer(related.parent, true) }),
+      children: related.children.map(row => peer(row, false)) } }),
     frameworkAdoptedVersion: d.frameworks?.find(f => f.id === r?.framework)?.adoptedVersion,
     ...(archive ? { archive, archiveDetail: 'design archive ' + link.design + ' --version ' + version + ' --screen-id <画面编号>' }
       : { archiveUnavailable: '当前回执缺少延续档案，请读交付、原反馈与同页改动，保留未验证状态。' }),

@@ -181,6 +181,11 @@ export class DeploymentPhaseBudget {
   memorySnapshot() { return [...this.memoryReservations].map(([key, { memoryMB, pids, owner }]) => ({ key, memoryMB, pids, owner })); }
   hasStartupMemoryHeadroom(memoryMB: number): boolean { return this.memoryAllows(memoryMB); }
 
+  hasKnownStartupShortage(memoryMB: number): boolean {
+    const { availableMB, requiredMB } = this.startupMemory(memoryMB);
+    return availableMB !== null && availableMB < requiredMB;
+  }
+
   hasStartupMemoryPressure(limitMB: number, requestedWakeMB?: number): boolean {
     const blocked = (memoryMB: number, key?: string) =>
       memoryMB + this.headroomMB <= limitMB && !this.memoryAllows(memoryMB, key);

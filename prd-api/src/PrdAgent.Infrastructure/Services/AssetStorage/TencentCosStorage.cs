@@ -5,6 +5,8 @@ using COSXML.Auth;
 using COSXML.CosException;
 using COSXML.Model.Object;
 using Microsoft.Extensions.Logging;
+using MongoDB.Driver;
+using PrdAgent.Core.Models;
 
 namespace PrdAgent.Infrastructure.Services.AssetStorage;
 
@@ -22,6 +24,7 @@ public sealed partial class TencentCosStorage : IAssetStorage, IDisposable
     private readonly string[] _safeDeleteAllowPrefixes;
 
     private readonly CosXmlServer _cos;
+    internal IMongoCollection<ApiRequestLog>? VideoLogs { private get; set; }
     private bool _disposed;
 
     public TencentCosStorage(
@@ -86,6 +89,8 @@ public sealed partial class TencentCosStorage : IAssetStorage, IDisposable
 
         await using var ms = new MemoryStream(bytes, writable: false);
         var req = new PutObjectRequest(_bucket, k, ms);
+        if (cacheControl == "private, no-store" && HostedPreviewVideo.IsKey(k, _prefix))
+            req.SetCosACL("private");
         TrySetContentType(req, contentType);
         TrySetHeader(req, "Cache-Control", cacheControl);
         ct.ThrowIfCancellationRequested();
@@ -545,6 +550,76 @@ public sealed partial class TencentCosStorage : IAssetStorage, IDisposable
     public async Task UploadToKeyAsync(string key, byte[] bytes, string? contentType, CancellationToken ct, string? cacheControl = null)
     {
         await UploadBytesAsync(key, bytes, contentType, ct, cacheControl).ConfigureAwait(false);
+    }
+
+    public async Task UploadStreamToKeyAsync(string key, Stream source, long length, string contentType,
+        CancellationToken ct, string? cacheControl = null)
+    {
+        ThrowIfDisposed();
+        var k = NormalizeKey(key);
+        var init = new InitMultipartUploadRequest(_bucket, k);
+        var audit = new HostedVideoStorageAudit(VideoLogs, _logger, "tencent-cos", k);
+        TrySetContentType(init, contentType);
+        TrySetHeader(init, "Cache-Control", cacheControl);
+        var started = await audit.SendAsync("init", () => Task.Run(() => _cos.InitMultipartUpload(init), ct), ct);
+        var uploadId = started.initMultipartUpload.uploadId;
+        try
+        {
+            var complete = new CompleteMultipartUploadRequest(_bucket, k, uploadId);
+            await StorageUploadParts.WriteAsync(source, length, async (number, bytes, token) =>
+            {
+                var request = new UploadPartRequest(_bucket, k, number, uploadId, bytes);
+                var part = await audit.SendAsync("part", () => Task.Run(() => _cos.UploadPart(request), token), token, number);
+                complete.SetPartNumberAndETag(number, part.eTag);
+            }, ct);
+            await audit.SendAsync("complete", () => Task.Run(() => _cos.CompleteMultiUpload(complete), ct), ct);
+        }
+        catch
+        {
+            try
+            {
+                await audit.SendAsync("abort", () => Task.Run(() =>
+                    _cos.AbortMultiUpload(new AbortMultipartUploadRequest(_bucket, k, uploadId))), CancellationToken.None);
+            }
+            catch (Exception ex) { _logger.LogWarning("清理视频分片失败 {Error}", ex.GetType().Name); }
+            throw;
+        }
+    }
+
+    internal CopyObjectRequest BuildVideoCopyRequest(string sourceKey, string destinationKey,
+        string contentType, string? cacheControl)
+    {
+        var separator = _bucket.LastIndexOf('-');
+        if (separator <= 0 || separator == _bucket.Length - 1)
+            throw new InvalidDataException("视频存储配置不完整，请联系管理员检查存储配置");
+        var request = new CopyObjectRequest(_bucket, NormalizeKey(destinationKey));
+        // CopySourceStruct 负责转义源文件名，包括空格、中文和 #。
+        request.SetCopySource(new COSXML.Model.Tag.CopySourceStruct(
+            _bucket[(separator + 1)..], _bucket[..separator], _region, NormalizeKey(sourceKey)));
+        request.SetCopyMetaDataDirective(COSXML.Common.CosMetaDataDirective.Replaced);
+        request.SetRequestHeader("Content-Type", contentType);
+        if (!string.IsNullOrWhiteSpace(cacheControl)) request.SetRequestHeader("Cache-Control", cacheControl.Trim());
+        return request;
+    }
+
+    public async Task<long> CopyVideoToKeyAsync(string sourceKey, string destinationKey, long length, string contentType,
+        CancellationToken ct, string? cacheControl = null)
+    {
+        ThrowIfDisposed();
+        var request = BuildVideoCopyRequest(sourceKey, destinationKey, contentType, cacheControl);
+        var audit = new HostedVideoStorageAudit(VideoLogs, _logger, "tencent-cos", destinationKey);
+        if (length == 0)
+        {
+            var metadata = await audit.SendAsync("head", () => Task.Run(() =>
+                _cos.HeadObject(new HeadObjectRequest(_bucket, NormalizeKey(sourceKey))), ct), ct);
+            var size = metadata.responseHeaders?.FirstOrDefault(h =>
+                h.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)).Value?.FirstOrDefault();
+            if (metadata.httpCode != 200 || !long.TryParse(size, out length))
+                throw new IOException("视频源文件信息读取失败，请稍后重试");
+        }
+        if (length <= 0) throw new IOException("视频源文件不可用，请检查原文件后重试");
+        await audit.SendAsync("copy", () => Task.Run(() => _cos.CopyObject(request), ct), ct);
+        return length;
     }
 
     public string BuildUrlForKey(string key)

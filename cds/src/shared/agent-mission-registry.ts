@@ -163,6 +163,7 @@ type CapabilitySeed = readonly [
 const CDS_AGENT_CAPABILITY_SEEDS = [
   ['dts', '数据传输与账号资料同步', 'dts.ts', 'project', 'project', 'write', 'direct', 'cds', 'dts', '项目内批准连接的版本与容量比较、只追加和选定账号字段校准；SeaTunnel 原生传输后独立对账；MCP 与 CLI 共用项目权限，连接与引擎仅系统所有者配置；暂停取消须确认终态，未知结果保留写入保护，不支持未经验证的连接器写入'],
   ['host-capacity-sampling', '只读容量采样', 'host-capacity-sampling.ts', 'system', 'human-only', 'write', 'guided', 'cds', '', '仅正常系统所有者可显式启用/暂停或立即采样；固定已知CDS目录，历史有界，不接受任意路径或命令，不执行清理，机器与项目凭据均不可配置'],
+  ['speed', '接口快慢与提速建议', 'speed.ts', 'mixed', 'project', 'read-only', 'direct', 'cds', '', '项目 Agent Key 可读本项目的慢接口报告与慢因，数据由 CDS 转发时自动记下，不接受上传；接口归类仅限项目成员本人，全局标准仅限系统所有者。'],
   ['improvements', '持续优化报告', 'improvements.ts', 'system', 'human-only', 'write', 'guided', 'cds', '', '主站活跃成员可查看已发布的脱敏汇总，系统所有者可在原站发布。机器凭据和预览身份不可用。'],
   ['host-capacity-observation', '宿主容量来源与增长', 'host-capacity-observation.ts', 'system', 'human-only', 'read-only', 'guided', 'cds', '', '仅正常系统所有者可查看宿主报告；项目凭据、普通成员、SSO及机器身份不能读取。只读缓存，不执行采集、清理或变更保留策略'],
   ['janitor-observation', '部署源码回收候选与保护原因', 'janitor-observation.ts', 'mixed', 'project', 'read-only', 'direct', 'cds', 'disk', '只读预览，不签发删除许可；项目 Key 只能盘点本项目，完整宿主盘点由系统所有者或既有全局只读授权执行；未知引用保持保护，分配块估计不代表实际释放'],
@@ -770,7 +771,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     goal: '为目标项目接入真实依赖服务，建立连接、健康和隔离验证。',
     steps: [READ_STARTUP_DEPENDENCIES, '查询 CDS 当前项目可用资源与连接元数据', DECLARE_PREVIEW_DEPENDENCIES,
       '选择复用、创建或外部接入方案，运行 cdscli verify',
-      '数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 仅支持一次一库的 CREATE DATABASE，建表和写入数据需单独核实授权和执行能力。',
+      '数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 的 db execute 只支持单条 CREATE DATABASE。独占空库的 EF Core 预览服务可查 database.sqlserver-preview，按 api.md 的 SQL Server 预览库初始化合同申请，迁移与样本由应用执行。',
       OPERATOR_FOLLOWUP, VERIFY_PREVIEW_DEPENDENCIES],
     checks: ['不假定不存在的服务已经提供', '连接信息和密钥不进入对话', '项目级与共享资源作用域必须明确'],
     completion: ['依赖资源状态健康', '应用连接成功', '作用域和生命周期符合预期'],

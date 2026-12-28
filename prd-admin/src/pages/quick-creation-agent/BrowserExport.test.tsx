@@ -83,6 +83,17 @@ it('只接受本次沙箱的就绪通知，取帧失败后可以直接使用服�
   expect(api.queue).not.toHaveBeenCalled();
 });
 
+it('读取素材出错时退出准备状态，保留重试和服务器导出入口', async () => {
+  api.read.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  await render();
+  await click('导出 MP4 文件');
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('请重试导出');
+  expect(host.textContent).not.toContain('Failed to fetch');
+  expect(find('导出 MP4 文件')?.disabled).toBe(false);
+  expect(find('请服务器导出')).toBeDefined();
+  expect(api.queue).not.toHaveBeenCalled();
+});
+
 it('本机可编码也可以直接选择服务器，排队后不重复提交', async () => {
   api.status.mockResolvedValueOnce(status('none')).mockResolvedValue(status('running'));
   api.queue.mockResolvedValue(status('queued'));

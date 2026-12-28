@@ -56,7 +56,8 @@ public static class SpeechCapabilityPolicy
         var max = p.Protocol == "openai" ? 4 : 2;
         if (!double.IsFinite(p.MinSpeed) || !double.IsFinite(p.MaxSpeed) || p.MinSpeed < min || p.MaxSpeed > max || p.MinSpeed > 1 || p.MaxSpeed < 1)
             throw new SpeechException("SPEED_INVALID", $"当前协议语速范围为 {min}–{max}，配置范围必须包含默认语速1。");
-        if (p.Protocol == "doubao-tts" && p.SupportsInstructions || p.Protocol == "openai" && p.SupportsEmotion)
+        if (p.Protocol == "doubao-tts") DoubaoSpeech.ValidateProfile(p);
+        if (p.Protocol == "openai" && p.SupportsEmotion)
             throw new SpeechException("FEATURE_UNSUPPORTED", "所选协议不支持该专属参数，不能混用声音指令与情绪字段。");
         if (p.Emotions.Count > 100 || p.Emotions.Any(string.IsNullOrWhiteSpace) || p.SupportsEmotion && p.Emotions.Count == 0)
             throw new SpeechException("EMOTION_INVALID", "开启情绪控制后必须配置实际支持的情绪列表。");
@@ -83,13 +84,17 @@ public static class SpeechCapabilityPolicy
             Instructions = request.Instructions, Emotion = request.Emotion };
     }
 
-    public static JsonObject BuildRequestBody(SpeechRun run, string? segment = null)
+    public static JsonObject BuildRequestBody(SpeechRun run, string? segment = null, bool continuation = false)
     {
         var result = new JsonObject { ["input"] = segment ?? run.Text, ["voice"] = run.VoiceId, ["response_format"] = run.Format, ["speed"] = run.Speed };
         if (run.Format == "pcm" && run.ProfileSnapshot.Protocol == "doubao-tts")
             result["sample_rate"] = PcmSampleRate;
         if (run.Instructions != null) result["instructions"] = run.Instructions;
-        if (run.Emotion != null) result["emotion"] = run.Emotion;
+        else if (run.Emotion == null && run.ProfileSnapshot is { Protocol: "doubao-tts", SupportsInstructions: true }
+            && DoubaoSpeech.SupportsDirections(run.VoiceId))
+            result["instructions"] = DoubaoSpeech.DirectionFor(segment ?? run.Text);
+        if (run.Emotion != null && !(continuation && run.VoiceId == DoubaoSpeech.Xiaohe3 && DoubaoSpeech.FindCue(run.Emotion)?.Once == true))
+            result["emotion"] = run.Emotion;
         return result;
     }
 

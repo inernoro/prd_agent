@@ -4,8 +4,9 @@
  *   你说（一句 /cds，能复制）→ 会发生什么（三步，程序做）→ 你会得到（结果的样子）→ 怎么算完成（可核对）→ 没做到会怎样（被拦在哪）。
  * 说法和 CDS 技能的路由表一致（技能 reference/menu-intents.json，由程序核对）。稿件「···」里只列和这份稿件有关的三步，编号自动填好。 */
 import { useEffect, useRef, useState } from 'react';
-import { Activity, ArrowRight, BookOpen, CalendarRange, Check, CheckCircle2, ClipboardCheck, Code2, Copy, Download, Maximize2, PenTool, Rocket, Sparkles, TriangleAlert, Upload } from 'lucide-react';
+import { Activity, ArrowRight, BookOpen, CalendarRange, Check, CheckCircle2, ClipboardCheck, Code2, Copy, Download, HelpCircle, Maximize2, PenTool, Rocket, TriangleAlert, Upload } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { CdsGem } from '@/components/brand/CdsGem';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { reducedSurfaceMotion } from '@/lib/surfaceMotion';
@@ -93,7 +94,7 @@ export const lifecycle: Stage[] = [
     result: { title: 'PLN-0007 成员批量导出', badge: '截止 12-03', lines: ['挡住：ADR-021 待定', '关联：ATL-0270'] },
     done: ['时间线上能看到这条计划', '和决策、债务有编号关联'], ifNot: '没有编号关联，就不会出现在因果里', where: '工程规划' },
   { key: 'design', stage: '设计', icon: PenTool, who: '设计方', say: prompts.design,
-    steps: ['读设计接入清单和框架', '出原型，写目标和验收项', '运行发布门禁 G-01 至 G-14，通过后私有发布'],
+    steps: ['读设计接入清单和框架', '出原型，写目标和验收项', '运行发布门禁 G-01 至 G-15（含源草稿保真），通过后私有发布'],
     result: { title: 'DSN-0043 · V1', badge: '私有', lines: ['目标 6 条 · 验收项 24 条', '交接清单.md 已生成'] },
     done: ['设计库出现这份稿件', '门禁通过，验收计划与覆盖已校验', '交接清单按目标生成'], ifNot: '门禁不过不发布，按规则编号修完再发', where: '设计' },
   { key: 'build', stage: '实现', icon: Code2, who: '实现方', say: prompts.build,
@@ -154,7 +155,7 @@ export function DesignSkillsMenu({ linked, dismiss, projectId, onAccess, onOpenT
       setOpen(visible);
       if (!visible && linked) dismiss();
     }}>
-    <summary className="ep-button" data-action="design-skills" data-testid="design-skills-trigger"><Sparkles />用技能</summary>
+    <summary className="ep-button" data-action="design-skills" data-testid="design-skills-trigger"><HelpCircle />怎么做？</summary>
     {(open || linked) && <SkillGuide projectId={projectId} onAccess={onAccess} onOpenTutorial={handleOpenTutorial} />}
   </details>;
 }
@@ -200,8 +201,8 @@ export function SkillGuide(props: SkillGuideProps) {
   const Icon = stage.icon;
   const buildAccess = stage.key === 'build';
   const buildSetupQuery = new URLSearchParams({ target: 'existing', project: props.projectId, skills: 'cds-build' });
-  return <div className="dw-skill-guide" data-stage={stage.key} role="dialog" aria-label="用技能">
-    <header><strong>用 /cds 走完整个开发流程</strong><small>在 Claude Code 或接入的智能体里说一句话；每一步做什么、得到什么、怎么算完成都在这里</small></header>
+  return <div className="dw-skill-guide" data-stage={stage.key} role="dialog" aria-label="怎么做？">
+    <header><div className="dw-sg-brand-head"><CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden /><strong>怎么做？ · 用 /cds 走完整个开发流程</strong></div><small>在 Claude Code 或接入的智能体里说一句话；每一步做什么、得到什么、怎么算完成都在这里</small></header>
     <ol className="dw-sg-flow" aria-label="开发流程">{lifecycle.map((row, i) => { const RowIcon = row.icon;
       return <li key={row.key} data-state={i < index ? 'past' : i === index ? 'current' : 'next'}>
         <button type="button" aria-current={i === index ? 'step' : undefined} onClick={() => { setAuto(false); setIndex(i); }}>

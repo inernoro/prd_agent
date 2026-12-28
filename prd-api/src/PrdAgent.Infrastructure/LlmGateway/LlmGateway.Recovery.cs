@@ -71,7 +71,7 @@ public partial class LlmGateway
 
     private Task FinishFailedRecoveryLogAsync(string? logId, ModelResolutionResult? resolution,
         List<LlmProviderAttempt>? attempts, int status, string error, DateTime startedAt,
-        string answer = "", string? thinking = null, GatewayTokenUsage? usage = null)
+        string answer = "", string? thinking = null, GatewayTokenUsage? usage = null, string? serviceTier = null)
     {
         if (logId is null || _logWriter is null) return Task.CompletedTask;
         try
@@ -82,6 +82,7 @@ public partial class LlmGateway
                 InputTokens: usage?.InputTokens, OutputTokens: usage?.OutputTokens,
                 CacheCreationInputTokens: usage?.CacheCreationInputTokens, CacheReadInputTokens: usage?.CacheReadInputTokens,
                 TokenUsageSource: usage?.Source ?? "missing", ImageSuccessCount: null,
+                ServiceTier: serviceTier,
                 AnswerText: answer.Length > 5000 ? answer[..5000] + "...[truncated]" : answer,
                 ThinkingText: thinking, AssembledTextChars: answer.Length,
                 AssembledTextHash: LlmLogRedactor.Sha256Hex(answer), Status: "failed", EndedAt: DateTime.UtcNow,

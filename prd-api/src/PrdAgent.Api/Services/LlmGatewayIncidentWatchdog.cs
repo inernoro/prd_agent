@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Core.LlmGateway;
+using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
 using PrdAgent.Infrastructure.Security;
@@ -16,7 +17,7 @@ namespace PrdAgent.Api.Services;
 /// 将独立 LLM Gateway 的入口和上游故障投影为 MAP 管理员通知。
 /// 只消费脱敏后的请求日志，不读取或复制请求正文、响应正文和密钥。
 /// </summary>
-public sealed class LlmGatewayIncidentWatchdog : BackgroundService
+public sealed partial class LlmGatewayIncidentWatchdog : BackgroundService
 {
     private readonly LlmGatewayDataContext _gatewayDb;
     private readonly MongoDbContext _mapDb;
@@ -32,9 +33,11 @@ public sealed class LlmGatewayIncidentWatchdog : BackgroundService
         MongoDbContext mapDb,
         AdminPushDispatchSignal pushSignal,
         IConfiguration configuration,
-        ILogger<LlmGatewayIncidentWatchdog> logger)
+        ILogger<LlmGatewayIncidentWatchdog> logger,
+        IAdminPermissionService? permissions = null)
     {
         _gatewayDb = gatewayDb;
+        _permissions = permissions;
         _mapDb = mapDb;
         _pushSignal = pushSignal;
         _logger = logger;
@@ -72,6 +75,7 @@ public sealed class LlmGatewayIncidentWatchdog : BackgroundService
                 _logger.LogWarning(ex, "[LlmGatewayIncidentWatchdog] 扫描失败，下轮自动重试");
             }
 
+            await CheckDailySpendAsync(stoppingToken);
             await Task.Delay(_interval, stoppingToken);
         }
     }
@@ -149,35 +153,41 @@ public sealed class LlmGatewayIncidentWatchdog : BackgroundService
         {
             var notification = BuildConsumptionNotification(alert);
             if (notification is null) continue;
-            // 固定通知 _id + SetOnInsert：多实例、崩溃重试不会再次生成相同通知或复活已处理通知。
-            var update = Builders<AdminNotification>.Update
-                .SetOnInsert(x => x.Key, notification.Key)
-                .SetOnInsert(x => x.Title, notification.Title)
-                .SetOnInsert(x => x.Message, notification.Message)
-                .SetOnInsert(x => x.Level, notification.Level)
-                .SetOnInsert(x => x.Status, notification.Status)
-                .SetOnInsert(x => x.Source, notification.Source)
-                .SetOnInsert(x => x.Section, notification.Section)
-                .SetOnInsert(x => x.ActionLabel, notification.ActionLabel)
-                .SetOnInsert(x => x.ActionUrl, notification.ActionUrl)
-                .SetOnInsert(x => x.ActionKind, notification.ActionKind)
-                .SetOnInsert(x => x.CreatedAt, notification.CreatedAt)
-                .SetOnInsert(x => x.UpdatedAt, notification.UpdatedAt)
-                .SetOnInsert(x => x.ExpiresAt, notification.ExpiresAt);
-            try
-            {
-                var result = await _mapDb.AdminNotifications.UpdateOneAsync(
-                    x => x.Id == notification.Id, update, new UpdateOptions { IsUpsert = true }, ct);
-                changed |= result.UpsertedId is not null;
-            }
-            catch (MongoWriteException ex) when (ex.WriteError.Category == ServerErrorCategory.DuplicateKey)
-            {
-                // 另一个权威副本已插入同一通知，继续标记已转发。
-            }
+            changed |= await InsertNotificationOnceAsync(notification, ct);
             await alerts.UpdateOneAsync(Builders<BsonDocument>.Filter.Eq("_id", alert["_id"]),
                 Builders<BsonDocument>.Update.Set("NotifiedAt", DateTime.UtcNow), cancellationToken: ct);
         }
         return changed;
+    }
+
+    private async Task<bool> InsertNotificationOnceAsync(AdminNotification notification, CancellationToken ct)
+    {
+        // 固定通知 _id + SetOnInsert：多实例、崩溃重试不会再次生成相同通知或复活已处理通知。
+        var update = Builders<AdminNotification>.Update
+            .SetOnInsert(x => x.Key, notification.Key)
+            .SetOnInsert(x => x.TargetUserId, notification.TargetUserId)
+            .SetOnInsert(x => x.Title, notification.Title)
+            .SetOnInsert(x => x.Message, notification.Message)
+            .SetOnInsert(x => x.Level, notification.Level)
+            .SetOnInsert(x => x.Status, notification.Status)
+            .SetOnInsert(x => x.Source, notification.Source)
+            .SetOnInsert(x => x.Section, notification.Section)
+            .SetOnInsert(x => x.ActionLabel, notification.ActionLabel)
+            .SetOnInsert(x => x.ActionUrl, notification.ActionUrl)
+            .SetOnInsert(x => x.ActionKind, notification.ActionKind)
+            .SetOnInsert(x => x.CreatedAt, notification.CreatedAt)
+            .SetOnInsert(x => x.UpdatedAt, notification.UpdatedAt)
+            .SetOnInsert(x => x.ExpiresAt, notification.ExpiresAt);
+        try
+        {
+            var result = await _mapDb.AdminNotifications.UpdateOneAsync(
+                x => x.Id == notification.Id, update, new UpdateOptions { IsUpsert = true }, ct);
+            return result.UpsertedId is not null;
+        }
+        catch (MongoWriteException ex) when (ex.WriteError.Category == ServerErrorCategory.DuplicateKey)
+        {
+            return false;
+        }
     }
 
     internal static AdminNotification? BuildConsumptionNotification(BsonDocument alert)

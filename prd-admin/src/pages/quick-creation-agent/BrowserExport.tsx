@@ -20,11 +20,8 @@ export function BrowserFilmPlayer({ run }: { run: QcRun }) {
     setError(undefined);
     setSlow(false);
     const slowTimer = window.setTimeout(() => setSlow(true), 12_000);
-    const deadline = window.setTimeout(() => {
-      controller.abort();
-      setError('读取预览超时，请重新打开。已有作品和导出任务不受影响。');
-    }, 180_000);
-    const clear = () => { window.clearTimeout(slowTimer); window.clearTimeout(deadline); };
+    // 授权、后台准备和素材传输各自计时，避免在最后一次就绪后截断下载。
+    const clear = () => window.clearTimeout(slowTimer);
     void readQuickCreationPlayer(run.id, controller.signal).then(value => {
       if (!controller.signal.aborted) setHtml(value);
     }, reason => {
@@ -176,7 +173,10 @@ export function BrowserExport({ run }: { run: QcRun }) {
     if (lastUrl.current) URL.revokeObjectURL(lastUrl.current);
     setDownload(undefined);
     try {
-      const { html, bundle } = await readQuickCreationExport(run.id, container, controller.signal);
+      const { html, bundle } = await readQuickCreationExport(run.id, container, controller.signal).catch((reason: unknown) => {
+        if (reason instanceof FilmDeliveryError) throw reason;
+        throw new FilmDeliveryError('影片资料没有读完整，请重试导出或选择服务器导出。');
+      });
       controller.signal.throwIfAborted();
       const frame = await new Promise<Window>((resolve, reject) => {
         const cleanup = () => {

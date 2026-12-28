@@ -229,6 +229,9 @@ async function startForwarderActiveServer(active: ActiveHttpRequestRecord[]): Pr
 describe('Server route ordering (regression)', () => {
   it('运维操作名覆盖实际注册的 API 路由', () => {
     expect(auditApiLabels(buildRealServerWithEvents([]))).toEqual([]);
+    expect(resolveApiLabel('POST', '/api/projects/demo/design/boards/b1/fidelity-check')).toBe('核对草稿保真度');
+    expect(resolveApiLabel('POST', '/api/projects/demo/design/drafts/b1/fidelity-check')).toBe('核对草稿保真度');
+    expect(resolveApiLabel('GET', '/api/projects/demo/design/boards/b1/fidelity-check')).not.toBe('核对草稿保真度');
   });
 
   it('运行时区分授权、预览、资源读写和评审重试，不吞相邻路径', () => {
@@ -377,6 +380,7 @@ describe('Server route ordering (regression)', () => {
     serverEvents: Array<Record<string, unknown>> = [],
     setupState?: (state: StateService) => void,
     shell = new MockShellExecutor(),
+    getPublishedRoutes?: (host?: string) => import('../../src/forwarder/types.js').RouteRecord[],
   ): express.Express {
     const stateFile = path.join(tmpDir, 'state.json');
     const stateService = new StateService(stateFile);
@@ -436,12 +440,41 @@ describe('Server route ordering (regression)', () => {
       bridgeService: {} as any,
       shell,
       config: makeConfig({ repoRoot: tmpDir, worktreeBase: path.join(tmpDir, 'worktrees') }),
-      httpLogStore,
+      httpLogStore, getPublishedRoutes,
       serverEventLogStore: {
         record(record) { serverEvents.push(record as unknown as Record<string, unknown>); },
       },
     });
   }
+
+  it('命名预览只有精确发布的分支可读，撤下路由后立刻拒绝，不能靠后缀回退', async () => {
+    vi.stubEnv('CDS_AUTH_MODE', 'basic');
+    vi.stubEnv('CDS_USERNAME', 'fixture-admin');
+    vi.stubEnv('CDS_PASSWORD', 'fixture-password');
+    vi.stubEnv('CDS_USE_FORWARDER', '1');
+    try {
+      const host = 'main-demo-llmgw.example.test';
+      const routes = [{ _id: 'route', host, weight: 100, upstreamPort: 11100, branchId: 'demo-main' }];
+      const headers = { 'x-cds-internal': '1', 'x-cds-source-host': host };
+      const now = new Date().toISOString();
+      server = await startServer(buildRealServerWithHttpLogs([], [], undefined, false, [], state => {
+        state.addProject({ id: 'demo', slug: 'demo', name: 'Demo', kind: 'git', createdAt: now, updatedAt: now });
+        for (const branch of ['main', 'other']) state.addBranch({
+          id: 'demo-' + branch, projectId: 'demo', branch, worktreePath: tmpDir, status: 'idle', services: {}, createdAt: now,
+        });
+      }, undefined, name => name === host ? routes : []));
+      const own = '/api/branches?branch=demo-main';
+      const result = await request(server, own, headers);
+      expect(result.status).toBe(200);
+      expect(JSON.parse(result.body).branches.map((b: { id: string }) => b.id)).toEqual(['demo-main']);
+      expect((await request(server, '/api/branches?branch=demo-other', headers)).status).toBe(403);
+      expect((await request(server, '/api/branches/stream?branch=demo-other', headers)).status).toBe(403);
+      expect((await request(server, '/api/build-profiles?project=other', headers)).status).toBe(403);
+      routes.length = 0;
+      expect((await request(server, own, { ...headers, 'x-cds-source-branch-id': 'demo-main' })).status).toBe(403);
+      expect((await request(server, own, { ...headers, 'x-cds-source-host': 'unknown-demo.example.test' })).status).toBe(403);
+    } finally { vi.unstubAllEnvs(); }
+  });
 
   it('关闭站点登录时运维仍验证已批准的配对令牌，撤销即失效', async () => {
     vi.stubEnv('CDS_AUTH_MODE', 'disabled');

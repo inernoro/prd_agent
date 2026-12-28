@@ -23,7 +23,7 @@ const TRANSFER_MS = 45_000;
 const POLL_MS = 1_500;
 // 单次授权无响应、后台准备播放副本、从 COS 取片是三个独立阶段。
 const GRANT_TIMEOUT_MS = 65_000;
-const HOSTED_PREPARATION_MS = 3 * 60_000; // 与 QuickCreationFilmDelivery 的单次准备窗口一致。
+const PREPARATION_MS = 3 * 60_000; // 快速创作和托管共用 QuickCreationFilmDelivery 的准备窗口。
 
 // 绝不向对象存储转发 MAP 的会话、来源或业务请求头。地址不写浏览器存储，也不传给分幕脚本。
 export function filmAddress(value: string) {
@@ -113,7 +113,7 @@ function wait(ms: number, signal?: AbortSignal) {
 export async function readDirectFilm(
   grant: FilmGrant, renew: () => Promise<FilmGrant>, signal?: AbortSignal, hosted = false,
 ) {
-  const prepareUntil = Date.now() + HOSTED_PREPARATION_MS;
+  const prepareUntil = Date.now() + PREPARATION_MS;
   let refreshed = false;
   let polls = 0;
   for (;;) {
@@ -128,14 +128,15 @@ export async function readDirectFilm(
         refreshed = true;
       }
     } else {
-      // 只在明确收到 preparing 时等待。托管长片降低查询频率，最后一次仍检查是否已就绪。
+      // 只对 preparing 轮询。快速创作在原先的一分钟后降低频率，给后台完整的准备时间。
+      if (grant.state !== 'preparing') throw new FilmDeliveryError('播放资料不完整，请重新打开影片。');
       const remaining = prepareUntil - Date.now();
-      if (hosted ? remaining <= 0 : polls >= 40) {
+      if (remaining <= 0) {
         throw new FilmDeliveryError('等待影片就绪超时，请重新打开查看最新进度。');
       }
-      const delay = hosted && polls >= 6 ? 5_000 : POLL_MS;
+      const delay = polls >= (hosted ? 6 : 40) ? 5_000 : POLL_MS;
       polls++;
-      await wait(hosted ? Math.min(delay, remaining) : delay, signal);
+      await wait(Math.min(delay, remaining), signal);
     }
     signal?.throwIfAborted();
     grant = await renew();
@@ -149,24 +150,34 @@ function hostedFrame(html: string) {
     + '<body><iframe title="影片" sandbox="allow-scripts" allow="autoplay *" srcdoc="' + src + '" allowfullscreen></iframe></body></html>';
 }
 
-// 每次授权独立计时，页面关闭时立即取消当前请求。普通网页继续使用原先的直链回退策略。
-async function requestFilmGrant<T>(request: (signal?: AbortSignal) => Promise<ApiResponse<T>>, signal?: AbortSignal) {
-  if (!signal) return request();
-  signal.throwIfAborted();
+// 只取消本次请求。重试、切换作品和用户取消均沿用外层信号，不能把超时当作主动取消。
+export async function withFilmRequestTimeout<T>(request: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const controller = new AbortController();
-  const stop = () => controller.abort();
-  const timer = setTimeout(stop, GRANT_TIMEOUT_MS);
-  signal.addEventListener('abort', stop, { once: true });
+  const stop = () => controller.abort(signal?.reason);
+  const timer = setTimeout(() => controller.abort(new FilmDeliveryError('请求影片超时，请检查网络后重试。')), GRANT_TIMEOUT_MS);
+  signal?.addEventListener('abort', stop, { once: true });
+  // 即使请求仍在等待会话刷新、尚未进入 fetch，界面也能及时退出等待。
+  const aborted = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
+  });
   try {
-    const result = await request(controller.signal);
-    if (!controller.signal.aborted) return result;
-  } catch (error) {
-    if (!controller.signal.aborted) throw error;
+    return await Promise.race([request(controller.signal), aborted]);
   } finally {
     clearTimeout(timer);
-    signal.removeEventListener('abort', stop);
+    signal?.removeEventListener('abort', stop);
   }
-  return fail('INVALID_FORMAT', signal.aborted ? '影片加载已中止，请重新打开。' : '请求影片超时，请检查网络后重新打开。');
+}
+
+async function requestFilmGrant<T>(request: (signal?: AbortSignal) => Promise<ApiResponse<T>>, signal?: AbortSignal) {
+  if (!signal) return request();
+  try {
+    return await withFilmRequestTimeout(request, signal);
+  } catch (error) {
+    if (signal.aborted) return fail('INVALID_FORMAT', '影片加载已中止，请重新打开。');
+    if (error instanceof FilmDeliveryError) return fail('INVALID_FORMAT', error.message);
+    throw error;
+  }
 }
 
 export async function readHostedFilm<T extends { html: string }>(

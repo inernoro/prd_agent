@@ -55,7 +55,8 @@ export async function waitForDeliveryVoice(id: string, voice: SpeechRun | undefi
   let failures = 0;
   while (!signal.aborted) {
     if (voice && ['completed', 'failed', 'unknown', 'cancelled'].includes(voice.status)) return voice;
-    if (!windowObserved && voice?.status === 'generating' && voice.stage === '正在等待下一分钟的配音额度') {
+    if (!windowObserved && voice && (voice.status === 'queued' || voice.status === 'generating')
+      && (voice.stage === '正在等待下一分钟的配音额度' || voice.stage?.startsWith('配音排队中'))) {
       // 原有合成时间之外只多留一个分钟窗口及轮询余量，反复查询不能无限延长。
       deadline += 65_000;
       windowObserved = true;
@@ -78,6 +79,6 @@ export async function waitForDeliveryVoice(id: string, voice: SpeechRun | undefi
     if (response.data?.id !== id) throw new Error(`${position} · 配音任务编号不一致，已暂停合成`);
     failures = 0;
     voice = response.data;
-    show(`${voice.status === 'generating' && voice.stage ? voice.stage : '正在配音'} · ${position}`);
+    show(`${(voice.status === 'queued' || voice.status === 'generating') && voice.stage ? voice.stage : '正在配音'} · ${position}`);
   }
 }

@@ -400,6 +400,10 @@ public class GatewayModelResolution
     /// <summary>Exchange 转换器类型</summary>
     public string? ExchangeTransformerType { get; init; }
 
+    /// <summary>经服务端校验、可用于语音目录预检的公开协议标识，不含上游配置。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SpeechRouteContract { get; init; }
+
     // ========== 发送阶段所需字段（compute-then-send 原则）==========
     // 调用 SendRawWithResolutionAsync 时需要这些字段，避免在发送阶段二次 Resolve
     // 注意：以下三个字段含敏感凭据，禁止序列化到外部 API 响应
@@ -423,6 +427,27 @@ public class GatewayModelResolution
     /// </summary>
     [JsonIgnore]
     public List<ModelResolutionResult>? RetryCandidates { get; init; }
+
+    [JsonIgnore]
+    public string? PocketGroupId { get; init; }
+
+    [JsonIgnore]
+    public string? PocketGroupName { get; init; }
+
+    [JsonIgnore]
+    public int? PocketSlot { get; init; }
+
+    [JsonIgnore]
+    public string? PocketKeyFingerprint { get; init; }
+
+    [JsonIgnore]
+    public string? PocketKeyVersion { get; init; }
+
+    [JsonIgnore]
+    public bool PocketIsRefillTrial { get; init; }
+
+    [JsonIgnore]
+    public List<GatewayResolvedPocket>? BackupPockets { get; init; }
 }
 
 /// <summary>

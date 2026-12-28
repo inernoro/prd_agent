@@ -4,6 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { PreviewActivityCollector, resolvePreviewActivity } from '../../src/forwarder/preview-activity.js';
+import { PreviewCanaryService, branchProbeTarget } from '../../src/services/preview-canary.js';
+import { buildPreviewUrlForProject } from '../../src/services/comment-template.js';
+import { isTrustedProbeRequest } from '../../src/services/probe-marker.js';
 import { SchedulerService } from '../../src/services/scheduler.js';
 import { transpile } from 'typescript';
 import { isAutoWakeEligible } from '../../src/services/branch-wake-eligibility.js';
@@ -38,6 +41,39 @@ function fixture() {
 }
 
 describe('forwarder活动收据的有限资格与恢复', () => {
+  it('预览巡检每 30 秒返回 400 仍正常告警，不阻止已闲置 25 小时的分支按原规则休眠', async () => {
+    const f = fixture();
+    const branch = f.state.getBranch('file')!;
+    branch.lastAccessedAt = new Date(f.now() - 25 * 3600_000).toISOString();
+    branch.createdAt = new Date(f.now() - 26 * 3600_000).toISOString();
+    const original = branch.lastAccessedAt;
+    const collector = new PreviewActivityCollector(f.now);
+    f.scheduler.setPreviewActivitySource(async () => collector.snapshot(), isTrustedProbeFingerprint, f.now() - 1000);
+    f.scheduler.setMemoryCapacityProvider(async () => ({ scope: 'host', totalMB: 10000, limitMB: 8500, usedMB: 8100 }), () => true);
+    const built = buildPreviewUrlForProject('example.test', branch.branch, { id: 'default', slug: 'site' });
+    const target = branchProbeTarget('example.test', built, branch.id)!;
+    let count = 0, alert = 0, trusted = 0;
+    const service = new PreviewCanaryService({
+      getTargets: () => [target],
+      onAlert: () => { alert++; },
+      fetchImpl: async (_url, init) => {
+        count++;
+        const headers = Object.fromEntries(new Headers(init?.headers).entries());
+        if (isTrustedProbeRequest(headers)) trusted++;
+        collector.record('file', headers);
+        return new Response('', { status: 400 });
+      },
+    });
+    for (let i = 0; i < 13; i++) {
+      f.advance(30_000);
+      expect((await service.runOnce())[0]).toMatchObject({ ok: false, status: 400, consecutiveFailures: i + 1 });
+    }
+    await f.scheduler.tick();
+    expect(f.cooled).toEqual(['file']);
+    expect(branch.lastAccessedAt).toBe(original);
+    expect([count, trusted, alert]).toEqual([13, 13, 13]);
+  });
+
   it('老的无marker用户收据回放原始时间；重复读取不把历史活动续到当前', async () => {
     const f = fixture();
     let observedAt = f.now() - 20 * 60_000;

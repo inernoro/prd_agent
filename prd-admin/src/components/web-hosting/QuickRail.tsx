@@ -82,7 +82,7 @@ export function QuickRail({
 }: {
   mime: string;
   accept: readonly string[];
-  onFiles: (files: File[]) => Promise<QuickUploadOutcome | void>;
+  onFiles: (files: File[], onProgress: (loaded: number, total: number) => void) => Promise<QuickUploadOutcome | void>;
   /** 正在拖的那张已经分享过时，「分享」换成「取消分享」 */
   isShared: (id: string) => boolean;
   onShareClick: (anchor: HTMLElement) => void;
@@ -96,6 +96,7 @@ export function QuickRail({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [fileOver, setFileOver] = useState(false);
   const [state, setState] = useState<UploadState>('idle');
+  const [uploadLabel, setUploadLabel] = useState('正在上传');
   const [result, setResult] = useState<QuickUploadResult | null>(null);
   const [pending, setPending] = useState<QuickUploadOutcome['createShare'] | null>(null);
   const [pendingTitle, setPendingTitle] = useState<string | undefined>();
@@ -128,10 +129,13 @@ export function QuickRail({
 
   const take = useCallback((files: File[]) => {
     if (!files.length || state !== 'idle') return;
+    setUploadLabel('正在上传');
     setState('uploading');
     setResult(null);
     setError(null);
-    onFiles(files).then((outcome) => {
+    onFiles(files, (loaded, total) => {
+      if (total > 0) setUploadLabel(loaded >= total ? '正在保存' : `正在上传 ${Math.floor(loaded / total * 100)}%`);
+    }).then((outcome) => {
       if (outcome?.createShare) {
         setPending(() => outcome.createShare!);
         setPendingTitle(outcome.title);
@@ -264,7 +268,7 @@ export function QuickRail({
         {state === 'uploading' || state === 'sharing' ? (
           <>
             <MapSpinner size={24} />
-            <b>{state === 'uploading' ? '正在上传' : '正在创建分享'}</b>
+            <b>{state === 'uploading' ? uploadLabel : '正在创建分享'}</b>
           </>
         ) : state === 'choosing' ? (
           <>

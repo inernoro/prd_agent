@@ -37,6 +37,10 @@ public class McpCallLog
     /// <summary>这次调用因网关发现缺少工具权限而被拦截。</summary>
     public bool ScopeDenied { get; set; }
 
+    /// <summary>触发拦截的额度及当时上限。与当前可用额度分开保存。</summary>
+    [BsonIgnoreIfNull] public string? LimitKind { get; set; }
+    [BsonIgnoreIfNull] public int? DeniedLimit { get; set; }
+
     /// <summary>success | error | denied（scope 不足、配额触顶、白名单拦截都算 denied）</summary>
     public string Status { get; set; } = "success";
 

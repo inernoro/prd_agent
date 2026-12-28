@@ -157,8 +157,11 @@ function DetailError({ message, backHref, backLabel = '返回请求记录', retr
       <div className="lg-entity-detail-empty lg-entity-detail-empty-page">
         <strong>无法打开实体详情</strong>
         <p>{message}</p>
-        {retry ? <Button size="sm" onClick={retry}>重新读取</Button> : null}
-        <Link to={backHref}>{backLabel}</Link>
+        {/* 恢复动作成组排列：按钮与返回链接之间留控件间距，不再零间距贴在一起。 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+          {retry ? <Button size="sm" onClick={retry}>重新读取</Button> : null}
+          <Link to={backHref}>{backLabel}</Link>
+        </div>
       </div>
     </div>
   );

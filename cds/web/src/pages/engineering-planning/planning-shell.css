@@ -55,14 +55,14 @@
 .ep-parent-link:hover { color: var(--ep-accent-ink); }
 .ep-toolbar .ep-branch-picker { min-width: 0; max-width: 420px; flex: 1 1 210px; }
 .ep-toolbar .ep-branch-picker select { height: 31px; min-height: 31px; width: 100%; max-width: none; padding: 3px 25px 3px 9px; }
-.ep-tabs { display: flex; gap: 3px; align-items: center; min-width: 0; }
+.ep-tabs { display: flex; gap: 3px; align-items: center; min-width: 0; padding: 3px; border-radius: 9px; background: var(--ep-inset); }
 .ep-tabs > span { padding-inline: 4px; font-size: 12px; color: var(--ep-muted); }
 .ep-tabs button {
-  display: flex; justify-content: center; align-items: center; gap: 6px; white-space: nowrap; min-height: 32px;
+  display: flex; justify-content: center; align-items: center; gap: 6px; white-space: nowrap; min-height: 28px;
   border-radius: 7px; padding: 4px 10px; color: var(--ep-muted); font-size: 13px; line-height: 17px;
 }
 .ep-tabs button svg { width: 15px; height: 15px; }
-.ep-tabs button[aria-pressed="true"] { box-shadow: 0 0 0 1px var(--ep-line); background: var(--ep-panel); color: var(--ep-fg); font-weight: 650; }
+.ep-tabs button[aria-pressed="true"] { box-shadow: 0 1px 2px rgb(0 0 0 / .06); background: var(--ep-panel); color: var(--ep-fg); font-weight: 650; }
 .ep-tabs button[aria-pressed="true"] svg { color: var(--ep-accent-ink); }
 .ep-tabs small { padding: 0 5px; border-radius: 8px; color: var(--ep-warn); background: var(--ep-warn-soft); font-size: 11.5px; }
 .ep-tabs small[data-blocked="true"] { color: var(--ep-danger); background: var(--ep-bad-soft); }
@@ -75,7 +75,7 @@
 .ep-projection-head p, .ep-range-caption { color: var(--ep-muted); font-size: 13px; }
 .ep-evolution-actions { justify-content: flex-start; }
 .ep-projection-toggle { margin-left: auto; background: transparent; border-color: transparent; color: var(--ep-muted); }
-.ep-range-tabs { display: flex; align-items: center; gap: 3px; min-width: 0; border: 1px solid var(--ep-line); border-radius: 8px; background: var(--ep-soft); padding: 3px; }
+.ep-range-tabs { display: flex; align-items: center; gap: 3px; min-width: 0; border: 0; border-radius: 8px; background: var(--ep-inset); padding: 3px; }
 .ep-range-tabs button { min-height: 27px; padding: 3px 9px; color: var(--ep-muted); white-space: nowrap; font-size: 13px; border-radius: 6px; }
 .ep-range-tabs button[aria-pressed="true"] { color: var(--ep-fg); background: var(--ep-panel); font-weight: 650; }
 @media (max-width: 680px) {
@@ -116,7 +116,26 @@
   width: 100%;
   min-width: 0;
   min-height: 32px;
-  background: var(--ep-soft);
+  border-color: transparent;
+  border-radius: 8px;
+  background-color: var(--ep-inset);
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-image: var(--cds-select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 14px 14px;
+  padding-inline: 10px 28px;
+}
+.ep-workspace .ep-workhead .ep-project-picker select:hover:not(:disabled) {
+  background-color: hsl(var(--accent) / .72);
+}
+.ep-workspace .ep-workhead .ep-project-picker select:focus-visible {
+  outline: none;
+  background-color: var(--ep-panel);
+  border-color: color-mix(in srgb, var(--ep-accent) 45%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ep-accent) 14%, transparent);
 }
 .ep-workspace .ep-page-actions { justify-self: end; justify-content: end; }
 .ep-workspace .ep-toolbar {
@@ -142,7 +161,8 @@
   padding: 2px;
 }
 .ep-workspace .ep-toolbar .ep-tabs button { min-height: 28px; padding-block: 3px; }
-.ep-query-trigger { justify-content: flex-start; min-width: 185px; color: var(--ep-muted); font-weight: 450; }
+.ep-query-trigger { justify-content: flex-start; min-width: 185px; color: var(--ep-muted); font-weight: 450; border-color: transparent; background: var(--ep-inset); border-radius: 8px; }
+.ep-query-trigger:hover:not(:disabled) { background: hsl(var(--accent) / .72); color: var(--ep-fg); }
 .ep-query-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ep-query-results { list-style: none; margin: 0; padding: 0; }
 .ep-query-results li { border-bottom: 1px solid var(--ep-line); }

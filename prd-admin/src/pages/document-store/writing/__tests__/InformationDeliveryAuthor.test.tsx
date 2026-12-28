@@ -963,9 +963,13 @@ async function fourthVoicePending() {
 
 afterEach(() => { vi.useRealTimers(); });
 
-it('分钟限额等待仍显示正在处理的同一段，刷新不重发，恢复后合成一次', async () => {
-  const waiting = voice('4', 'generating');
-  waiting.data.stage = '正在等待下一分钟的配音额度';
+it.each([
+  ['generating', '正在等待下一分钟的配音额度'],
+  ['queued', '正在等待下一分钟的配音额度'],
+  ['queued', '配音排队中，预计北京时间 12/28 14:00:00 自动继续，个人扩容后可提前'],
+])('配音状态 %s 展示“%s”，刷新不重发，恢复后合成一次', async (status, stage) => {
+  const waiting = voice('4', status);
+  waiting.data.stage = stage;
   vi.mocked(getSpeechRun).mockImplementation(async id => id === '4' ? waiting : voice(id));
   await fourthVoicePending();
   await tick(2500);

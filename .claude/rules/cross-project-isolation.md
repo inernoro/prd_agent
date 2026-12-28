@@ -1,3 +1,12 @@
+---
+paths:
+  - "cds-compose.yml"
+  - "cds/src/services/{container,env-provenance}.ts"
+  - "prd-api/src/**/{DeploymentScope,DeploymentAuthority,ApiKeyCrypto,PlatformKeyIntegrityWorker,*RunWorker}.cs"
+  - ".claude/skills/rotate-platform-secrets/SKILL.md"
+  - "doc/rule.cds.project-isolation-audit.md"
+---
+
 # 跨项目隔离原则（Cross-Project Isolation）
 
 **一句话**：改任何被多方共享的全局值之前先列出消费方清单——共享密钥、共享库、共享队列已经出过四次静默事故。

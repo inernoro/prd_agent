@@ -251,6 +251,8 @@ public class LlmRequestLog
     /// - missing：未上报/未知
     /// </summary>
     public string? TokenUsageSource { get; set; }
+    /// <summary>上游回执实际返回的服务档位。历史请求及未回报时为空。</summary>
+    public string? ServiceTier { get; set; }
 
     /// <summary>
     /// 生图成功张数（文本模型不使用该字段）
