@@ -231,7 +231,7 @@ function VisualComparison({ entry, version, row, slot, busy, run, writable, comm
   const both = Boolean(reference && implementation);
   const { width, height } = designViewports[screen.viewport];
   const theme = visualSlotTheme(slot);
-  const canEdit = !!run && writable;
+  const canEdit = !!run && writable && !run.programEvidence?.[designVisualKey(screen.id, slot)];
   const publishedReference = !!version.renders?.[screen.id]?.[theme];
   const previewPath = `/design?${new URLSearchParams({ project: entry.projectId, design: entry.id,
     version: String(version.version), tab: 'preview', screen: screen.id })}`;

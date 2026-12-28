@@ -119,12 +119,13 @@ function published(version: number): DesignVersion {
 
 async function setup(version = 22, captureAcceptance?: DesignAcceptanceCapture,
   options: { bothThemes?: boolean; unbound?: boolean; privatePreview?: boolean; scoped?: boolean; visual?: boolean; programPrototype?: Buffer;
-    handoffCheck?: DesignHandoffExecutor; declaredDataset?: boolean; scopedProbe?: boolean;
+    handoffCheck?: DesignHandoffExecutor; declaredDataset?: boolean; scopedProbe?: boolean; framework?: string;
     scenes?: NonNullable<DesignVersion['handoffPlan']>['cases'] } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'cds-design-evidence-'));
   directories.push(directory);
   const store = new FileProjectRevisionStore<DesignWorkspaceCommit>(directory);
   const draft = published(version);
+  if (options.framework) draft.framework = options.framework;
   if (options.declaredDataset) draft.demoData = demoData;
   if (options.scenes) draft.handoffPlan = { cases: options.scenes };
   const source = options.programPrototype ?? prototype;
@@ -551,6 +552,42 @@ describe('程序验收的签收门槛', () => {
       ...comparison, commit, image, measured, checks,
     })).rejects.toMatchObject({ status: 409 });
     expect((await fixture.entry()).runs[0]).toEqual(before);
+  });
+
+  it('非 CDS 外部应用框架（如 FW-LLMGW）的 program-v1 稿件允许回填真实预览实拍，但不得覆盖已有程序取证槽位', async () => {
+    const result = observed();
+    const image = `data:image/png;base64,${result.implementation.toString('base64')}`;
+    const measured = { width: 1280, height: 800, theme: 'light' as const, path: implementation };
+
+    // 1. 外部应用框架（FW-LLMGW）在无程序取证槽位时允许回填真实页面实拍并点亮对照
+    const externalFixture = await setup(23, async () => result, { framework: 'FW-LLMGW' });
+    const uploaded = await externalFixture.command('acceptance.visual', implementer, {
+      ...comparison, commit, image, measured, checks,
+    });
+    expect(uploaded.result).toMatchObject({ type: 'acceptance.visual', screenId: 'main', slot });
+    const updatedRun = (await externalFixture.entry()).runs[0]!;
+    expect(updatedRun.visual?.['main/desktop-light']).toMatchObject({
+      imageId: expect.any(String),
+      measured,
+      checks,
+    });
+    // 仍不得绕过其他 program-v1 写操作
+    await expect(externalFixture.command('acceptance.record', implementer, {
+      commit, cells: [{ itemId: 'A-1', slot, status: 'passed', actual: '手工读数用于说明', image, measured }],
+    })).rejects.toMatchObject({ status: 409 });
+
+    // 2. 已有 CDS 程序取证的槽位，即便属于外部框架也不得被外部实拍覆盖
+    const capturedExternal = await setup(22, async () => result, { framework: 'FW-LLMGW' });
+    await capturedExternal.command('acceptance.capture', implementer, comparison);
+    await expect(capturedExternal.command('acceptance.visual', implementer, {
+      ...comparison, commit, image, measured, checks,
+    })).rejects.toMatchObject({ status: 409 });
+
+    // 3. CDS 自身框架（FW-CDS-UI）仍严格拒绝 acceptance.visual
+    const cdsSelfFixture = await setup(23, async () => result, { framework: 'FW-CDS-UI' });
+    await expect(cdsSelfFixture.command('acceptance.visual', implementer, {
+      ...comparison, commit, image, measured, checks,
+    })).rejects.toMatchObject({ status: 409 });
   });
 
   it('多个画面的演示数据指纹不一致时停止复验并拒绝签收', async () => {

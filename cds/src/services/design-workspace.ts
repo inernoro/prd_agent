@@ -15,7 +15,7 @@ import type {
 } from '../shared/design-workspace.js';
 import type { DesignAuthor, DesignFeedbackAction, DesignFeedbackMessage, DesignFeedbackProof, DesignFeedbackStage, DesignInboxItem } from '../shared/design-workspace.js';
 import type { PlanningActor, PlanningDesignLink } from '../shared/engineering-planning.js';
-import { adoptedFrameworkVersion, currentDesignRun, designAcceptanceTarget, designDatasetRequired, designDemoImplementationPath, designFeedbackCategories, designImplementationTargetVersion, designMaterialKeys, designProgramEvidenceRequired, designSlots, designVersionGap, designViewports, frameworkInUse, frameworkMaterialCandidates, latestDesignFeedbackAt } from '../shared/design-workspace.js';
+import { adoptedFrameworkVersion, currentDesignRun, designAcceptanceTarget, designDatasetRequired, designDemoImplementationPath, designExternalAppVisualBackfillAllowed, designFeedbackCategories, designImplementationTargetVersion, designMaterialKeys, designProgramEvidenceRequired, designSlots, designVersionGap, designViewports, frameworkInUse, frameworkMaterialCandidates, latestDesignFeedbackAt } from '../shared/design-workspace.js';
 import { designAcceptancePolicy } from '../shared/design-acceptance-standard.mjs';
 import { designControlView, type DesignActivityRow, type DesignControlHistory, type DesignShipping } from '../shared/design-control.js';
 import type { DesignShippingFacts } from './design-shipping.js';
@@ -3682,6 +3682,9 @@ export class DesignWorkspaceService {
     const theme = visualSlotTheme(slot);
     const dimensions = designViewports[screen.viewport];
     const key = designVisualKey(screenId, slot);
+    if (run.programEvidence?.[key]) {
+      conflict('此画面已有程序生成的验收证据，不能被外部实拍覆盖');
+    }
     const former = run.visual?.[key];
     const checks = parseVisualChecks(input.checks);
     const replacingImages = input.image !== undefined || input.referenceImage !== undefined;
@@ -3882,7 +3885,10 @@ export class DesignWorkspaceService {
         return { result: { type, designId: id, runId: run.id, version: run.version }, changes: {} };
       }
       const programRequired = designProgramEvidenceRequired(version);
-      if (programRequired && ['acceptance.record', 'acceptance.visual', 'acceptance.flow', 'acceptance.smoke', 'acceptance.regress'].includes(type)) {
+      const allowExternalVisualBackfill = type === 'acceptance.visual'
+        && designExternalAppVisualBackfillAllowed(version);
+      if (programRequired && !allowExternalVisualBackfill
+        && ['acceptance.record', 'acceptance.visual', 'acceptance.flow', 'acceptance.smoke', 'acceptance.regress'].includes(type)) {
         conflict('该版本使用程序生成的验收证据。请运行程序取证，补充说明可记在反馈中');
       }
       if (type === 'acceptance.record') {
