@@ -234,6 +234,15 @@ def check_claude_md_size() -> None:
     root = REPO / "CLAUDE.md"
     root_lines = len(resolve_imports(root).splitlines()) if root.exists() else 0
 
+    # Include the rules loaded for every conversation, even without a path match.
+    resident = [root, *(RULES_DIR / f"{name}.md" for name in sorted(UNCONDITIONAL_RULES))]
+    expanded = [resolve_imports(md) for md in resident if md.exists()]
+    line_count = sum(len(body.splitlines()) for body in expanded)
+    chars = sum(len(line) for body in expanded for line in body.splitlines())
+    print(f"  resident: {line_count} lines, {chars} characters (imports + unconditional rules)")
+    if line_count > 118 or chars > 9000:
+        fail("Resident budget exceeded (118 lines / 9000 characters). Move details to their task or module.")
+
     for md in [root, *sorted(REPO.glob("*/CLAUDE.md"))]:
         if not md.exists():
             continue
@@ -385,7 +394,7 @@ def check_host_specific_rules_are_announced() -> None:
 # refactor it governs. Nothing went red; a reviewer caught it three rounds later.
 REQUIRED_CLAUSES = [
     "1", "2", "3", "4", "5", "5.1", "5.2", "5.3", "5.4", "5.5",
-    "6", "7", "8", "8.1", "9", "10", "11",
+    "6", "6.1", "7", "8", "8.1", "9", "10", "11", "12",
 ]
 
 
