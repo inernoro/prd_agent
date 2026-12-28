@@ -215,14 +215,15 @@ export class PlanningMutation {
     return { projectId: this.projectId, items };
   }
 
-  private newDecision(draft: DecisionDraft, source: PlanningSource, attribution?: EventDetail) {
+  private newDecision(draft: DecisionDraft, source: PlanningSource, attribution?: EventDetail, status: 'proposed' | 'accepted' = 'proposed') {
     const found = [...this.state.decisions.values()].find(row => sourceMatches(row.source, source)
       && (!attribution?.proposal || proposalTitleKey(row.title) === proposalTitleKey(draft.title)));
+    if (found && status === 'accepted') closed('此来源已有同名决策，请核对原记录后再处理');
     if (found) { this.reused = true; return found; }
     this.related(draft);
-    const row: PlanningDecision = { ...this.base('ADR'), ...draft, source, status: 'proposed' };
+    const row: PlanningDecision = { ...this.base('ADR'), ...draft, source, status };
     this.changes.decisions.push(row);
-    this.event('decision', row.id, 'proposed', attribution);
+    this.event('decision', row.id, status, attribution);
     return row;
   }
 
@@ -283,24 +284,37 @@ export class PlanningMutation {
     return row;
   }
 
-  private handleProposal(command: Extract<PlanningCommand, { type: 'proposal.accept' | 'proposal.reject' }>) {
+  private handleProposal(command: Extract<PlanningCommand, { proposalId: string }>) {
     const original = this.state.proposals.get(command.proposalId);
     if (!original) missing();
+    if (command.type === 'proposal.confirm-decision') {
+      if (original.kind !== 'decision') closed('请选择待确认的决策提案');
+      atVersion(original, command.expectedVersion);
+    }
+    if (command.type === 'proposal.withdraw') {
+      if (original.kind !== 'decision' || this.actor.kind !== 'agent'
+        || original.author.kind !== this.actor.kind || original.author.id !== this.actor.id) {
+        rejectPlanning(403, 'write_forbidden', 'Agent 只能撤回自己提交的决策提案');
+      }
+      atVersion(original, command.expectedVersion);
+    }
     if (original.status !== 'pending') closed('提案已经处理，请查看处理结果');
     const pending = this.withProposalSuggestion(original);
     const base = { ...pending, ...this.next(original), handledBy: this.actor };
     const attribution = { proposedBy: original.author,
       proposal: { id: original.id, source: original.source, ...(original.skill === undefined ? {} : { skill: original.skill }) } };
-    if (command.type === 'proposal.reject') {
-      const row = { ...base, status: 'rejected' as const, reason: command.reason };
+    if (command.type === 'proposal.reject' || command.type === 'proposal.withdraw') {
+      const status = command.type === 'proposal.withdraw' ? 'withdrawn' as const : 'rejected' as const;
+      const row = { ...base, status, reason: command.reason };
       this.changes.proposals.push(row);
-      this.event('proposal', row.id, 'rejected', { ...attribution, note: command.reason });
+      this.event('proposal', row.id, status, { ...attribution, note: command.reason });
       return row;
     }
     const proposer = original.skill ? `技能 ${original.skill}（${original.author.label}）` : original.author.label;
     const detail = { ...attribution, note: `${proposer}从 ${original.source.ref} 提出，${this.actor.label}确认` };
     let record: Entity;
-    const hit = command.as === 'hit';
+    const mode = command.type === 'proposal.accept' ? command.as : undefined;
+    const hit = command.type === 'proposal.accept' && command.as === 'hit';
     if (hit) {
       const target = pending.suggest && this.state.debts.get(pending.suggest.dupOf);
       if (!target || (command.debtId !== undefined && command.debtId !== target.id)) {
@@ -309,12 +323,12 @@ export class PlanningMutation {
       record = this.recordHit(target, detail);
     } else {
       switch (original.kind) {
-        case 'debt': record = this.newDebt(original.draft, original.source, { attribution: detail, forceNew: command.as === 'new',
-          explicitlyDifferent: command.as === 'new' ? pending.suggest?.dupOf : undefined }); break;
+        case 'debt': record = this.newDebt(original.draft, original.source, { attribution: detail, forceNew: mode === 'new',
+          explicitlyDifferent: mode === 'new' ? pending.suggest?.dupOf : undefined }); break;
         case 'decision':
           record = original.decisionChange
             ? this.changeDecision({ ...original.decisionChange, reason: detail.note }, { revision: original.draft, attribution })
-            : this.newDecision(original.draft, original.source, detail);
+            : this.newDecision(original.draft, original.source, detail, command.type === 'proposal.confirm-decision' ? 'accepted' : 'proposed');
           break;
         case 'plan': {
           const { debtIds, ...draft } = original.draft;
@@ -687,6 +701,8 @@ export class PlanningMutation {
   run(command: PlanningCommand, context?: { designSourceRef?: string; githubFiles?: ReadonlyMap<string, GithubRemovalCheck> }): PlanningCommitResult {
     switch (command.type) {
       case 'proposal.submit': return this.submit(command);
+      case 'proposal.confirm-decision':
+      case 'proposal.withdraw':
       case 'proposal.accept':
       case 'proposal.reject': return this.handleProposal(command);
       case 'debt.create': {
