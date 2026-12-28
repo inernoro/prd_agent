@@ -37,6 +37,14 @@ export function readArtifactVerificationProbe(value: unknown): ArtifactVerificat
   };
 }
 
+// 清单失败只能解释当前轮的最后一步。兼容没有授权阶段的旧执行器。
+export function manifestReadFailed(probe?: ArtifactVerificationProbe): boolean {
+  return probe?.lastStep === 'authorize' && probe.stepsMs.authorize !== undefined
+    && probe.pullRequests === probe.pullsSucceeded
+    && probe.signals?.includes('registry-manifest-unavailable') === true
+    && !probe.signals.some(value => ['image-budget', 'pull-result-unknown', 'receipt-unconfirmed', 'registry-no-credentials'].includes(value));
+}
+
 export class ArtifactVerificationAttempt {
   private readonly startedAt = performance.now();
   private finishedAt?: number;
@@ -60,6 +68,7 @@ export class ArtifactVerificationAttempt {
   hasSignal(signal: ArtifactVerificationSignal): boolean {
     return this.local.signals?.includes(signal) === true || this.executorProbe?.signals?.includes(signal) === true;
   }
+  manifestReadFailed(): boolean { return manifestReadFailed(this.executorProbe ?? this.local); }
   requestPull(): void { this.local.pullRequests++; }
   succeedPull(): void { this.local.pullsSucceeded++; }
   reuseImage(): void { this.local.reusedImages++; }
@@ -90,7 +99,9 @@ export class ArtifactVerificationAttempt {
     const profileId = result?.profileIds?.[0];
     const counts = probe ? ` · 拉取请求 ${probe.pullRequests} · 复用 ${probe.reusedImages}` : '';
     const progress = checkpointedProfiles === undefined ? '' : ` · 累计已核验 ${checkpointedProfiles}/${this.requiredProfiles}`;
-    const status = outcome === 'waiting' && result?.reason === 'access-denied' ? '：镜像仓库拒绝拉取'
+    const status = outcome === 'waiting' && result?.reason === 'verification-unavailable' && this.manifestReadFailed()
+      ? '等待重试，未能读取镜像清单'
+      : outcome === 'waiting' && result?.reason === 'access-denied' ? '：镜像仓库拒绝拉取'
       : { ready: '通过', waiting: '等待重试', interrupted: '中断' }[outcome];
     const message = `镜像核验${status} · ${executionMs} 毫秒 · 执行器 ${this.executorId}${profileId ? ` · 服务 ${profileId}` : ''}${progress}${counts}`;
     try {

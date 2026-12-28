@@ -195,7 +195,7 @@ export async function inspectDeploymentArtifacts(
     let active = grants.get(image);
     if (!active) {
       active = authorizeRegistryImage(shell, options.registryStore, options.projectId, image,
-        { beforeStart: checkInspection, timeout: options.remainingMs?.() }, options.registryRunId);
+        { beforeStart: checkInspection, timeout: options.remainingMs?.() }, options.registryRunId, measurement);
       grants.set(image, active);
     }
     return active;

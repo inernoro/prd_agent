@@ -1,11 +1,11 @@
 export const ARTIFACT_VERIFICATION_SOURCE = 'artifact-verification';
 
-export const ARTIFACT_VERIFICATION_STEPS = ['daemon', 'reserve', 'pull', 'receipt', 'inspect', 'compare'] as const;
+export const ARTIFACT_VERIFICATION_STEPS = ['daemon', 'authorize', 'reserve', 'pull', 'receipt', 'inspect', 'compare'] as const;
 export type ArtifactVerificationStep = (typeof ARTIFACT_VERIFICATION_STEPS)[number];
 
 export const ARTIFACT_VERIFICATION_SIGNALS = [
   'deadline', 'pull-slot-limit', 'image-budget', 'pull-never-started', 'pull-reservation-pending', 'pull-result-unknown', 'receipt-unconfirmed', 'registry-no-credentials',
-  'pending-fallback-rejected', 'registry-digest-rechecked',
+  'registry-manifest-unavailable', 'pending-fallback-rejected', 'registry-digest-rechecked',
 ] as const;
 export type ArtifactVerificationSignal = (typeof ARTIFACT_VERIFICATION_SIGNALS)[number];
 
