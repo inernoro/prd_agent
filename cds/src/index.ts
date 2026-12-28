@@ -136,7 +136,7 @@ import { updateEnvFile, defaultEnvFilePath } from './services/env-file.js';
 import { getCdsAiAccessKey } from './config/known-env-keys.js';
 import { createGracefulShutdownController } from './services/graceful-shutdown.js';
 import { ForwarderRoutePublisher } from './services/forwarder-route-publisher.js';
-import { PreviewCanaryService, type PreviewCanaryTarget } from './services/preview-canary.js';
+import { PreviewCanaryService, type PreviewCanaryTarget, branchProbeTarget, selectCanaryTargets } from './services/preview-canary.js';
 import { syncAllSystemdUnits } from './services/systemd-sync.js';
 import { resolveWorkloadCgroup } from './services/workload-cgroup.js';
 import { startEventLoopLagMonitor } from './services/event-loop-lag.js';
@@ -3005,20 +3005,17 @@ if (config.mode !== 'executor' && !isPreviewInstance()) {
   const explicitCanaryUrls = parseCsv(process.env.CDS_PREVIEW_CANARY_URLS || '') ?? [];
   previewCanaryService = new PreviewCanaryService({
     getTargets: (): PreviewCanaryTarget[] => {
-      if (explicitCanaryUrls.length) {
-        return explicitCanaryUrls.map((url) => ({ url, label: url }));
-      }
       const previewHost = config.previewDomain || config.rootDomains?.[0];
-      if (!previewHost) return [];
+      if (!previewHost) return selectCanaryTargets([], explicitCanaryUrls);
       const targets: PreviewCanaryTarget[] = [];
       for (const branch of stateService.getAllBranches()) {
         if (branch.status !== 'running' || !branch.branch) continue;
         const project = stateService.getProject(branch.projectId);
         const built = buildPreviewUrlForProject(previewHost, branch.branch, project, branch.projectId);
-        if (!built.url) continue;
-        targets.push({ url: built.url, label: branch.id });
+        const target = branchProbeTarget(previewHost, built, branch.id);
+        if (target) targets.push(target);
       }
-      return targets;
+      return selectCanaryTargets(targets, explicitCanaryUrls);
     },
     intervalMs: Math.max(10_000, Number.parseInt(process.env.CDS_PREVIEW_CANARY_INTERVAL_MS || '', 10) || 30_000),
     timeoutMs: Math.max(2_000, Number.parseInt(process.env.CDS_PREVIEW_CANARY_TIMEOUT_MS || '', 10) || 8_000),
@@ -6502,7 +6499,8 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
       getPreviewUrl: (branch) => {
         const previewHost = config.previewDomain || config.rootDomains?.[0];
         if (!previewHost || !branch.branch) return '';
-        return buildPreviewUrlForProject(previewHost, branch.branch, stateService.getProject(branch.projectId), branch.projectId).url;
+        const built = buildPreviewUrlForProject(previewHost, branch.branch, stateService.getProject(branch.projectId), branch.projectId);
+        return branchProbeTarget(previewHost, built, branch.id)?.url ?? '';
       },
     },
     config: uptimeConfig,
