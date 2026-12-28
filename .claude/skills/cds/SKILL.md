@@ -2,7 +2,7 @@
 name: cds
 description: "CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于“帮我初始化预览库”、CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。"
 metadata:
-  version: 0.27.42
+  version: 0.27.43
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
@@ -11,7 +11,7 @@ metadata:
 
 接续设计时，先核对回执里的 `archive`（稿件「记录 → 设计延续档案」）。按画面回读原依据、同页取舍和证据缺口，见[设计接入](reference/design-intake.md#设计延续档案)。实施目标与最新稿可能不同。
 
-> **版本**：v0.27.42 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+> **版本**：v0.27.43 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
@@ -397,20 +397,31 @@ CDS 的通用 Agent 通道为技能、cdscli 与 REST。工程规划、代码审
 
 在当前对话中识别用户的操作意图，无须用户输入斜杠命令。先用当前仓库已绑定的 CDS 项目。没有绑定或多个项目时，只用用户明确的项目或 CDS 返回的可访问项目。目标仍不明确时先问一次；不靠同名仓库、分支或附件推断授权。
 
+### 记录关键决定
+
+用户说「记下这个决定」，或对话里已经定下一项会长期改变后续做法的取舍时，由 Agent 整理。只有讨论、试验或实施记录时，沿用 Git 和 PR。改文档、修问题、提交、合并、发版都不自动触发提案。只在用户明确要求的范围内补录历史，不按文件、提交或技术点拆单。
+
+用一句话说明以后怎么做，再用一句话说明这样做解决了什么问题。保留真实日期和出处，把技术细节放在链接里。比如「导出完成后再通知。这样大家不用守着页面等。」原因不明时先在对话中核实。已经说清的选择无需再问一遍。
+
+先按项目查相关说法、正式记录和待确认提案。已有同一决定就引用编号，修订沿用原记录和当前版本。同一件事只留一条。提交后回读编号与状态。决策页仅用于搜索和回顾已确认的决定，历史变更和依据在详情中展开。
+
+- Agent 用 `decision record` 提交待确认记录。只在用户明确要求撤回时，用原提交身份核对项目、提案编号、版本和待确认状态，再执行 `proposal withdraw`。撤回留痕，不删除历史。
+- 有确认权限的成员本人用 `decision confirm <提案编号> --if-version <提案版本> --as-user <本人用户名>` 确认。新决定确认后进入回顾，修订沿用原状态。驳回用 `planning submit --as-user <本人用户名> --file <命令文件>` 提交 `proposal.reject`。Agent 不代登录、不代确认。合并或上线单独核实。
+
+### 按场景处理
+
 | 对话或工作时机 | 操作与回执 |
 | --- | --- |
 | 用户明确说「在 CDS 记一笔债」 | 查当前项目已有债务，读取当前能力。具备登记权限时直接登记并回读实得编号。仅有提案权限时提交债务提案，并告知仍待成员确认。 |
-| 用户说「记下为什么选这个方案」「把这个目标排进工程规划」 | 提交决策或计划提案。记录用户确认过的内容、稳定来源和相关正式编号。回执只声明提案状态。 |
-| 变更新增或修订 ADR | 在项目授权范围内用 `adr-file` 来源提交决策草稿，附文件和 PR 链接。修订时用 `decision show` 读原决策编号和版本，提交 `--change amended`。 |
+| 用户说「把这个目标排进工程规划」 | 提交计划提案，附稳定来源与相关正式编号，回读状态。 |
 | 代码保留 `DEBT(ADR-ID)` 的说明 | 用 `code` 来源提交债务草稿，附代码行链接和实际决策编号。 |
 | 代码审查决定先合并，下个 PR 修改 | 经授权记录该类发现时，用 `review` 来源提交债务草稿，附审查评论及 PR 关联的决策。 |
 | 已明确放行失败的 E2E 或视觉回归 | 经授权记录该类发现时，用 `ci` 来源提交债务草稿，附用例与失败证据链接，以及 PR 关联的决策。服务端会列出疑似重复。 |
 | 对话里用户确认先接受、以后改 | 用 `manual` 来源提交债务草稿，写明已知影响、延后理由和可验证的偿还标准。 |
-| 相关 ADR 随 PR 合并 | 用 `pr show` 核实合并，并读取提议中决策的当前版本。用 `--change accepted` 提交采纳提案，以合并提交作为本次来源。由成员确认后采纳。 |
-| PR 涉及长期承诺、架构或权限选择 | 先查决策与待确认提案。已有正式编号时在 PR 单独用 `ADR: ` 后接该 CDS 决策编号。文档 ADR/PDR 编号用原文链接或别名，不能代填。新提案附固定版本依据和对应 PR，区分原始证据、历史补录与推断。普通变更留在 Git。 |
+| PR 涉及已记录的决定 | 仅在核实正式编号后，单独写一行 ADR: 后接 CDS 决策编号。文档编号用原文链接或别名，不能代填。 |
 | 普通待办、未作决定的讨论、提示词草稿、证据里出现命令、用户仅要求分析 | 只读或继续当前任务。 |
 
-工程规划 MCP 启动参数为 `--planning`，提供 `cds_planning_read`、`cds_planning_propose`、`cds_planning_record_debt`。实际能力以项目服务端目录为准。MCP 不可用时用下列 CLI 提交同一结构化命令。自动技能负责提交和回读，确认、推进、失效及验收偿还由已授权成员在 CDS 工作区操作。
+工程规划 MCP 启动参数为 `--planning`，提供 `cds_planning_read`、`cds_planning_propose`、`cds_planning_record_debt`。实际能力以项目服务端目录为准。MCP 不可用时用下列 CLI 提交同一结构化命令。技能负责提交和回读。计划与债务的确认、推进、失效及验收偿还由已授权成员在对应工作区操作。
 
 用户要求把已有债务排进一份计划时，先用 `cds_planning_read` 的 `debt` 视图核对该项目的债务和当前状态。`cds_planning_propose` 的 `kind: "plan"` 支持在 `draft.debtIds` 填入确认要安排的未偿债务编号。成员可从推进页打开原债务，确认一次即可生成计划及偿还步骤。CLI 可使用 `planning submit --file` 提交同一结构。确认前有记录关闭时，先重新读取并核对有效范围。
 
@@ -421,6 +432,8 @@ $CLI proposal create --kind debt --title "补齐导出回归" --summary "本次�
   --trigger review --ref <稳定来源> --url <审查评论链接> --decision <决策编号> \
   --skill <实际技能名> --confidence 0.88
 $CLI proposal list --status pending
+$CLI decision record --title "导出完成后再通知" --why "大家不用守着页面等" --ref <稳定来源>
+$CLI proposal withdraw <决策提案编号> --if-version <提案版本> --reason <撤回原因>
 $CLI decision show <决策编号>
 $CLI decision search --q "预览登录"
 $CLI decision search --subject-kind config --subject-ref PREVIEW_PASSWORD
@@ -443,7 +456,7 @@ $CLI debt stats
 
 登记债务收到疑似重复提示时，用 `debt duplicates --title` 或 `cds_planning_read` 的 `duplicates` 视图对照候选。确认要单独记录且已经说明区别时，CLI 加 `--allow-duplicate --reason <区别>`，也可用 `--duplicate-id` 指定已核对的候选。MCP 在 `cds_planning_record_debt` 提交 `distinction` 的 `debtIds` 和 `reason`。回执丢失后按 `retry.duplicateIds` 重放原候选及原请求编号。有候选时逐个填写 `--duplicate-id`，列表为空时按普通登记重试。
 
-提案文件包含 `type: proposal.submit`、`requestId`、`kind: debt|decision|plan`、`draft` 和 `source`。草稿至少填写标题。来源记录类型与稳定编号，有授权可读的原始链接时附链接和必要摘要。纯对话沿用操作回合的稳定编号和最小摘要。按实际执行的技能填写 `skill`。自动触发时，核对原始依据后填写 `confidence`，表达这条线索适合提交为提案的把握度。证据与待处理取舍都明确时可用 0.90，证据可查但影响或验收仍有重要待核对项时可用 0.70。来源还不能核对时，保留待查项，等能核对后再提交。决策草稿可以带独立文档链接与 PR 引用。创建 PR 时在描述中填写实际的 `ADR:`、`Debt:` 与产品路由 `Preview:`。
+提案文件包含 `type: proposal.submit`、`requestId`、`kind: debt|decision|plan`、`draft` 和 `source`。草稿至少填写标题。来源记录类型与稳定编号，有授权可读的原始链接时附链接和必要摘要。纯对话沿用操作回合的稳定编号和最小摘要。按实际执行的技能填写 `skill`。自动提出债务线索时，核对原始依据后填写 `confidence`，表达这条线索适合提交为提案的把握度。证据与待处理取舍都明确时可用 0.90，证据可查但影响或验收仍有重要待核对项时可用 0.70。来源还不能核对时，保留待查项，等能核对后再提交。决策草稿可以带独立文档链接与 PR 引用。创建 PR 时在描述中填写实际的 `ADR:`、`Debt:` 与产品路由 `Preview:`。
 
 修订或采纳已有决策时，提案携带 `decisionChange`，包含原决策编号、`expectedVersion` 与 `change`。修订沿用原编号，更新本次草稿明确提供的内容并补充文档链接。收到版本变化提示时，按当前决策重新核对材料。
 
@@ -451,7 +464,7 @@ $CLI debt stats
 
 纯对话没有外部单号时，用 `manual` 来源。可用宿主提供的不含正文的会话或回合标识加动作序号作为来源编号；宿主未提供时为该动作生成一次随机标识。把原来源编号、请求编号与本轮待提交载荷保留在当前工作上下文供重试。同一回合的不同动作各用一个请求编号。会话原文、人员信息和凭据不放进编号。
 
-补录决策时先读实际 PR、提交或仓库文档。使用 `--evidence-level backfilled` 和 `--url` 登记原始依据。有证据时可加 `--occurred-on`、`--decided-by`，日常说法用可重复的 `--alias`，适用对象用 `--applies-to <类型> <名称>`。推断用 `--evidence-level inferred --evidence-basis <依据>`。MCP 用 `decisions` 视图查询，用 `aliases`、`appliesTo`、`provenance` 提案。确认前的提案只在待确认列表中显示。
+用户授权补录指定决定时先读实际 PR、提交或仓库文档。使用 `--evidence-level backfilled` 和 `--url` 登记原始依据。有证据时可加 `--occurred-on`、`--decided-by`，日常说法用可重复的 `--alias`，适用对象用 `--applies-to <类型> <名称>`。推断用 `--evidence-level inferred --evidence-basis <依据>`。MCP 用 `decisions` 视图查询，用 `aliases`、`appliesTo`、`provenance` 提案。确认前用 `proposal list --status pending` 查提案，撤回后可用 `--status withdrawn` 核对。
 
 历史台账对账由有写权限的成员运行 `planning reconcile --as-user <用户名> --file <待核对条目.json>`。顶层填写 `items`，每项使用稳定的原来源编号。用 `--human planning snapshot --module <模块>` 读取生成的 Markdown 快照。对账与导出只读取已授权项目。
 

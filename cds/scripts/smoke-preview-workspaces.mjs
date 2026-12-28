@@ -46,7 +46,10 @@ try {
       assert.deepEqual(await page.getByRole('combobox', { name: '选择项目' }).locator('option').evaluateAll(rows =>
         rows.map(option => option.value)), [demo], '工程规划仅应列出当前会话可读的项目');
       await (mobile ? decision.tap() : decision.click());
-      await page.getByRole('button', { name: '打开详情' }).waitFor({ state: 'visible' });
+      const record = page.getByRole('dialog', { name: planningLabel });
+      await record.getByText('为什么这样定', { exact: true }).waitFor();
+      await record.getByRole('button', { name: '关闭', exact: true }).click();
+      await record.waitFor({ state: 'hidden' });
 
       const draft = page.getByRole('link', { name: designLabel, exact: true });
       await workspace(page, '设计', 'design', draft, mobile);
@@ -73,7 +76,7 @@ try {
         const unknownDraft = await context.request.get(new URL(projectPath + '/design?designId=DSN-missing', base).href);
         assert.equal(unknownDraft.status(), 404, '未知稿件回退成了成功的稿件库');
       }
-      console.log(`隔离预览 ${mobile ? '手机' : '桌面'}通过：工程规划时间线和设计稿件详情，无页面错误`);
+      console.log(`隔离预览 ${mobile ? '手机' : '桌面'}通过，决策回顾和设计稿件详情无页面错误`);
     } finally {
       await context.close();
     }
