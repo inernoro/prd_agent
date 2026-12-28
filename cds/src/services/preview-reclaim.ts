@@ -16,7 +16,7 @@ export function previewCandidates(branch: BranchEntry, now: number): ServiceStat
     || [branch.lastAccessedAt, branch.lastPushAt, branch.lastDeployAt, branch.lastStoppedAt]
       .some(value => value != null && !(Date.parse(value) < cutoff))) return [];
   return Object.values(branch.services).filter(svc =>
-    svc.status === 'stopped' && !svc.runtimeKind && !svc.sourceCheckoutPath && !svc.pendingRuntime
+    !branch.retiredExtraProfileIds?.includes(svc.profileId) && svc.status === 'stopped' && !svc.runtimeKind && !svc.sourceCheckoutPath && !svc.pendingRuntime
     && !svc.servingRuntime && !svc.retainedRuntimes?.length && !svc.previewRecovery
     && !!svc.containerName && objectId.test(svc.containerId || '')
     && /^(?:ghcr\.io|docker\.cnb\.cool)\/[a-z0-9._/-]+(?::(?:sha-)?[a-f0-9]{40}(?:@sha256:[a-f0-9]{64})?|@sha256:[a-f0-9]{64})$/.test(svc.deployedImage || '')

@@ -1231,7 +1231,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       const branch = this.getBranch(target.branchId);
       if (!branch || (branch.projectId || 'default') !== target.projectId || !this.getProject(target.projectId))
           return;
-      const raw = mergeBranchProfiles(this.getBuildProfilesForProject(target.projectId), branch).find(p => p.id === target.serviceId);
+      // Retiring a service changes the runnable plan only. Keep its storage identity auditable.
+      const raw = mergeBranchProfiles(this.getBuildProfilesForProject(target.projectId),
+          branch.retiredExtraProfileIds?.length ? { ...branch, retiredExtraProfileIds: [] } : branch).find(p => p.id === target.serviceId);
       if (!raw || raw.projectId !== target.projectId)
           return;
       const effective = resolveEffectiveProfile(raw, branch);
@@ -1240,7 +1242,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   assertFreshProfileStorageTarget(target: ProfileStorageTarget): void {
       const branch = this.getBranch(target.branchId);
       // First creation only. Existing, pending, failed or retained runtime identities are not "fresh".
-      if (!branch || branch.services[target.serviceId] || this.state.profileStorageBindings?.[profileStorageTargetKey(target)])
+      if (!branch || branch.retiredExtraProfileIds?.includes(target.serviceId) || branch.services[target.serviceId] || this.state.profileStorageBindings?.[profileStorageTargetKey(target)])
           throw new Error('storage_provision_unconfirmed');
   }
   getProfileStorageBirths(target: ProfileStorageTarget): StorageBirth[] {
@@ -1254,6 +1256,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       return row && structuredClone(row);
   }
   resolvePublishedProfileStorage(entry: Pick<BranchEntry, 'id' | 'projectId'>, profile: BuildProfile): BuildProfile {
+      if (this.getBranch(entry.id)?.retiredExtraProfileIds?.includes(profile.id)) throw new Error('storage_provision_unconfirmed');
       const target: ProfileStorageTarget = { kind: 'profile', projectId: entry.projectId || 'default', branchId: entry.id, serviceId: profile.id };
       const key = profileStorageTargetKey(target), row = this.getProfileStorageBinding(target);
       if (!row) {
@@ -1779,6 +1782,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   setBranchProfileOverride(branchId: string, profileId: string, override: BuildProfileOverride): void {
     const branch = this.state.branches[branchId];
     if (!branch) throw new Error(`分支 "${branchId}" 不存在`);
+    if (branch.retiredExtraProfileIds?.includes(profileId)) throw new Error('已退役的服务不可修改');
     if (githubExpressLocked(this.getProject(branch.projectId)) && !validExpressOverride(override)) throw new GithubExpressError();
     const candidate={...branch,profileOverrides:{...branch.profileOverrides,[profileId]:sanitizeProfileOverride(override) ?? {}}};
     this.assertProfileStorageDeclarationsPreserved(Object.values(this.state.branches).map(b=>b===branch?candidate:b));
@@ -1796,6 +1800,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   clearBranchProfileOverride(branchId: string, profileId: string): void {
     const branch = this.state.branches[branchId];
     if (!branch?.profileOverrides) return;
+    if (branch.retiredExtraProfileIds?.includes(profileId)) throw new Error('已退役的服务不可修改');
     const candidate={...branch,profileOverrides:{...branch.profileOverrides}};
     delete candidate.profileOverrides[profileId];
     this.assertProfileStorageDeclarationsPreserved(Object.values(this.state.branches).map(b=>b===branch?candidate:b));
@@ -4689,12 +4694,20 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       projectId: branch.projectId, profiles: this.getBuildProfilesForProject(branch.projectId),
       extraProfiles: branch.extraProfiles || [], overrides: branch.profileOverrides || {},
       excluded: branch.excludedProjectProfileIds || [],
+      retired: branch.retiredExtraProfileIds || [], retiredAt: branch.retiredExtraProfilesAt,
+      archive: branch.archive, snapshot: branch.retirementSnapshotDigest,
+      retiredPending: branch.retirementNeedsDeploy, accessed: branch.lastAccessedAt,
+      branch: [branch.id, branch.branch, branch.createdAt],
+      services: Object.entries(branch.services || {}).map(([id, s]) => [id, s.containerId, s.containerName, s.status]),
+      operations: [branch.lastDeploymentRunId, branch.lastDeployStartedAt],
     });
   }
 
   /** One atomic branch-only change; no deployment, container or volume operation. */
   setBranchServiceIsolation(branchId: string, input: {
     expectedRevision: string; excludedProjectProfileIds: string[];
+    retireExtraProfileIds?: string[];
+    retirementSnapshotId?: string;
     dependsOnOverrides?: Record<string, string[] | null>;
   }): BranchEntry {
     const branch = this.getBranch(branchId);
@@ -4708,12 +4721,42 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       || input.excludedProjectProfileIds.some(id => !isValidExtraProfileId(id))) throw new Error('排除清单必须是服务标识数组');
     const candidate = structuredClone(branch);
     candidate.excludedProjectProfileIds = [...input.excludedProjectProfileIds];
+    const retire = input.retireExtraProfileIds;
+    if (input.retirementSnapshotId !== undefined && !retire) throw new Error('只能为退役操作保留配置快照');
+    if (retire !== undefined) {
+      if (!Array.isArray(retire) || !retire.length || retire.some(id => !isValidExtraProfileId(id))
+        || retire.length > (branch.extraProfiles?.length || 0)) throw new Error('请指定要退役的分支额外服务');
+      if (branch.executorId || branch.mirror || branch.buildQueue || branch.maintenanceDeferredDeploy
+        || branch.pinnedByUser || branch.pinnedCommit || branch.isColorMarked || branch.userPin || branch.colorMarkPin
+        || branch.configPinReview || branch.isFavorite || branch.customDomains?.length
+        || [branch.id, branch.branch].includes(this.getDefaultBranchFor(branch.projectId) || '')
+        || /^(?:main|master)$/i.test(branch.branch) || Object.keys(branch.replicaSets || {}).length
+        || branch.replicaPlans?.length || Object.values(branch.services || {}).some(s => s.pendingRuntime)) {
+        throw new Error('仅支持已停用、无保护和在途操作的本机普通预览');
+      }
+      if (input.retirementSnapshotId !== undefined || branch.archive || branch.retirementSnapshotDigest) {
+        const snapshot = typeof input.retirementSnapshotId === 'string' && this.getConfigSnapshot(input.retirementSnapshotId);
+        if (!snapshot || snapshot.projectId !== branch.projectId || snapshot.trigger !== 'manual'
+          || storageProvisionDigest(snapshot.payload.branchConfigs?.[branch.id]?.extraProfiles || []) !== storageProvisionDigest(branch.extraProfiles || [])
+          || (branch.retirementSnapshotDigest && branch.retirementSnapshotDigest !== storageProvisionDigest(snapshot.id))) {
+          throw new Error('请提供包含本分支当前额外服务的项目手动快照');
+        }
+        const pins = this.retirementSnapshotDigests();
+        candidate.retirementSnapshotDigest = storageProvisionDigest(snapshot.id);
+        pins.add(candidate.retirementSnapshotDigest);
+        if (pins.size >= StateService.CONFIG_SNAPSHOT_LIMIT) throw new Error('请至少保留一个普通快照位置');
+      }
+      candidate.retiredExtraProfileIds = [...(branch.retiredExtraProfileIds || []), ...retire];
+      candidate.retiredExtraProfilesAt = new Date().toISOString();
+      candidate.retirementNeedsDeploy = true;
+    }
     const changes = input.dependsOnOverrides || {};
     if (typeof changes !== 'object' || Array.isArray(changes)) throw new Error('依赖覆盖必须是对象');
     const available = new Set(mergeBranchProfiles(this.getBuildProfilesForProject(branch.projectId),
       { ...branch, excludedProjectProfileIds: [] }).map(p => p.id));
     for (const [id, deps] of Object.entries(changes)) {
       if (!available.has(id) || !isValidExtraProfileId(id) || candidate.excludedProjectProfileIds.includes(id)
+        || candidate.retiredExtraProfileIds?.includes(id)
         || (deps !== null && (!Array.isArray(deps) || new Set(deps).size !== deps.length || deps.some(d => !isValidExtraProfileId(d))))) {
         throw new Error('依赖覆盖包含非法服务或依赖');
       }
@@ -4730,6 +4773,12 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (candidate.excludedProjectProfileIds.length) branch.excludedProjectProfileIds = candidate.excludedProjectProfileIds;
     else delete branch.excludedProjectProfileIds;
     if (Object.keys(changes).length) branch.profileOverrides = candidate.profileOverrides;
+    if (retire) {
+      branch.retiredExtraProfileIds = candidate.retiredExtraProfileIds;
+      branch.retiredExtraProfilesAt = candidate.retiredExtraProfilesAt;
+      if (candidate.retirementSnapshotDigest) branch.retirementSnapshotDigest = candidate.retirementSnapshotDigest;
+      branch.retirementNeedsDeploy = true;
+    }
     try { this.save([{ kind: 'branches', id: branch.id }]); }
     catch { throw new Error('service_isolation_save_unconfirmed'); }
     return branch;
@@ -4748,6 +4797,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (githubExpressLocked(this.getProject(branch.projectId))) {
       for (const extra of sanitized) assertExpressDefinition(extra);
     }
+    const retained = branch.extraProfiles?.filter(p => branch.retiredExtraProfileIds?.includes(p.id)) || [];
+    if (sanitized.some(p => branch.retiredExtraProfileIds?.includes(p.id))) throw new Error('已退役的标识不可复用');
+    sanitized.push(...retained);
     this.assertProfileStorageDeclarationsPreserved([{...branch,extraProfiles:sanitized}]);
     if (sanitized.length === 0) {
       delete branch.extraProfiles;
@@ -6597,6 +6649,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   /** 保留最近多少条配置快照。越多越占 state.json，30 够常规回滚用。 */
   static readonly CONFIG_SNAPSHOT_LIMIT = 30;
 
+  private retirementSnapshotDigests(): Set<string> {
+    return new Set(Object.values(this.state.branches || {}).flatMap(b => b.retirementSnapshotDigest ? [b.retirementSnapshotDigest] : []));
+  }
+
+  isRetirementSnapshot(id: string): boolean {
+    return this.retirementSnapshotDigests().has(storageProvisionDigest(id));
+  }
+
   getConfigSnapshots(projectId?: string | null): ConfigSnapshot[] {
     const all = this.state.configSnapshots || [];
     if (projectId === undefined) return all.slice();
@@ -6631,6 +6691,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         ...(hasOverrides ? { profileOverrides: branch.profileOverrides } : {}),
         ...(hasExtras ? { extraProfiles: branch.extraProfiles } : {}),
         ...(hasExclusions ? { excludedProjectProfileIds: branch.excludedProjectProfileIds } : {}),
+        ...(branch.retiredExtraProfileIds?.length ? { retiredExtraProfileIds: branch.retiredExtraProfileIds } : {}),
         ...(branch.derivedFromBranchId ? {
           derivedFromBranchId: branch.derivedFromBranchId,
           derivedFromBranchName: branch.derivedFromBranchName,
@@ -6663,7 +6724,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     this.state.configSnapshots.push(snapshot);
     // LRU 淘汰
     if (this.state.configSnapshots.length > StateService.CONFIG_SNAPSHOT_LIMIT) {
-      this.state.configSnapshots = this.state.configSnapshots.slice(-StateService.CONFIG_SNAPSHOT_LIMIT);
+      const pins = this.retirementSnapshotDigests();
+      const ordinary = this.state.configSnapshots.findIndex(s => !pins.has(storageProvisionDigest(s.id)));
+      if (ordinary >= 0) this.state.configSnapshots.splice(ordinary, 1);
     }
     this.save();
     return snapshot;
@@ -6689,7 +6752,11 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       if (target.projectId && branch.projectId !== target.projectId) continue;
       const before = branch.excludedProjectProfileIds || [];
       const after = target.payload.branchConfigs?.[branch.id]?.excludedProjectProfileIds || [];
-      if (before.length || after.length) {
+      const retired = target.payload.branchConfigs?.[branch.id]?.retiredExtraProfileIds || [];
+      if (JSON.stringify(branch.retiredExtraProfileIds || []) !== JSON.stringify(retired)) {
+        throw new Error('快照与当前退役清单不一致，请使用当前项目配置重新部署');
+      }
+      if (before.length || after.length || retired.length) {
         const snap = target.payload.branchConfigs?.[branch.id];
         if (JSON.stringify(before) !== JSON.stringify(after)
           || JSON.stringify(branch.profileOverrides || {}) !== JSON.stringify(snap?.profileOverrides || {})
@@ -6808,7 +6875,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   }
 
   deleteConfigSnapshot(id: string): boolean {
-    if (!this.state.configSnapshots) return false;
+    if (!this.state.configSnapshots || this.isRetirementSnapshot(id)) return false;
     const before = this.state.configSnapshots.length;
     this.state.configSnapshots = this.state.configSnapshots.filter(s => s.id !== id);
     const changed = this.state.configSnapshots.length !== before;

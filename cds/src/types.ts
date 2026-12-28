@@ -1110,6 +1110,13 @@ export interface BranchEntry {
    * (保护底座,要按分支改项目服务请用 profileOverrides,不是这里)。
    */
   extraProfiles?: BuildProfile[];
+  /** Inactive branch-local declarations keep their original storage identity and stopped runtime. */
+  retiredExtraProfileIds?: string[];
+  retiredExtraProfilesAt?: string;
+  /** Digest of an optional matching project backup. The raw snapshot id is not a branch capability. */
+  retirementSnapshotDigest?: string;
+  /** Only a full, healthy deploy of the current plan may re-enable in-place starts. */
+  retirementNeedsDeploy?: boolean;
   /** Explicit branch-local omission of baseline services; absent/empty preserves inheritance. */
   excludedProjectProfileIds?: string[];
   /**
@@ -3757,6 +3764,7 @@ export interface ConfigSnapshot {
     branchConfigs?: Record<string, {
       profileOverrides?: Record<string, BuildProfileOverride>;
       extraProfiles?: BuildProfile[];
+      retiredExtraProfileIds?: string[];
       excludedProjectProfileIds?: string[];
       derivedFromBranchId?: string;
       derivedFromBranchName?: string;

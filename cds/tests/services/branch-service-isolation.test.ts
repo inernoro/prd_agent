@@ -3,7 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { StateService } from '../../src/services/state.js';
-import { mergeBranchProfiles } from '../../src/services/branch-extra-services.js';
+import { isAutoWakeEligible } from '../../src/services/branch-wake-eligibility.js';
+import { maskBranchExtraProfilesEnv } from '../../src/services/secret-masker.js';
+import { activeBranchServices, activeExtraProfiles, confirmRetirementDeployment, mergeBranchProfiles } from '../../src/services/branch-extra-services.js';
 import { resolveEffectiveProfile } from '../../src/services/container.js';
 import type { BranchEntry, BuildProfile } from '../../src/types.js';
 
@@ -113,4 +115,101 @@ it.each([
   if (accepted) await expect(result).resolves.toBeUndefined(); else await expect(result).rejects.toThrow();
   expect(commands).toHaveLength(1); expect(commands[0]).toContain('docker ps -a');
   expect(commands[0]).toContain('cds.branch.id=target'); expect(commands[0]).not.toMatch(/docker (start|run|exec|inspect|volume)/);
+});
+
+describe('permanent extra-service retirement', () => {
+  const retire = (ids = ['synthetic']) => state.setBranchServiceIsolation('target', {
+    expectedRevision: state.getBranchServiceIsolationRevision(target()), excludedProjectProfileIds: [],
+    retireExtraProfileIds: ids,
+  });
+  it('keeps stopped identities and raw declarations, excludes them from plans and starts after a cold boot', async () => {
+    const branch = target();
+    branch.services.synthetic = { profileId: 'synthetic', status: 'stopped', containerName: 'unused', containerId: 'a'.repeat(64), hostPort: 12345 };
+    branch.services.help = { profileId: 'help', status: 'stopped', containerName: 'help', hostPort: 12346 };
+    branch.lastStopSource = 'scheduler';
+    state.setBranchProfileOverride(branch.id, 'synthetic', { env: { PRIVATE: 'not-for-output' } });
+    const before = structuredClone(branch);
+    const snap = state.createConfigSnapshot({ projectId: 'p', trigger: 'pre-destructive', label: 'before' });
+    retire();
+    expect(branch.services).toEqual(before.services);
+    expect(activeBranchServices(branch)).toEqual({help:branch.services.help});
+    expect(branch.extraProfiles).toEqual(before.extraProfiles);
+    expect(branch.profileOverrides).toEqual(before.profileOverrides);
+    expect(activeExtraProfiles(branch)).toHaveLength(0);
+    expect(maskBranchExtraProfilesEnv(branch).profileOverrides).not.toHaveProperty('synthetic');
+    expect(maskBranchExtraProfilesEnv(branch).extraProfiles).toEqual([]);
+    expect(isAutoWakeEligible(branch)).toBe(false);
+    expect(() => state.rollbackToConfigSnapshot(snap.id)).toThrow('退役');
+    await state.flush();
+    const cold = new StateService(path.join(root,'state.json'),root); cold.load();
+    const restored = cold.getBranch('target')!;
+    expect(restored.retirementNeedsDeploy).toBe(true);
+    expect(restored.services.synthetic.containerId).toBe(before.services.synthetic.containerId);
+    const plan = cold.getEffectiveProfilesForBranch(restored);
+    expect(plan).toEqual(cold.getBuildProfilesForProject('p'));
+    confirmRetirementDeployment(restored, plan);
+    expect(restored.retirementNeedsDeploy).toBe(true);
+    for (const p of plan) restored.services[p.id] = {profileId:p.id, status:'running', containerName:p.id,hostPort:12346};
+    confirmRetirementDeployment(restored, plan);
+    expect(restored.retirementNeedsDeploy).toBeUndefined();
+    expect(Object.keys(activeBranchServices(restored))).toEqual(expect.arrayContaining(plan.map(p=>p.id)));
+    expect(activeBranchServices(restored)).not.toHaveProperty('synthetic');
+    expect(restored.services.synthetic).toEqual(before.services.synthetic);
+    await cold.flush();
+  });
+  it('rejects reuse, clearing and hidden override writes while allowing ordinary service edits', () => {
+    retire();
+    expect(() => state.setBranchExtraProfiles('target', [profile('synthetic')])).toThrow('退役');
+    expect(() => state.addBuildProfile(profile('synthetic'))).toThrow('退役');
+    expect(() => state.setBranchProfileOverride('target','synthetic',{})).toThrow('退役');
+    state.setBranchExtraProfiles('target',[profile('new')]);
+    expect(activeExtraProfiles(target()).map(p=>p.id)).toEqual(['new']);
+    state.setBranchExtraProfiles('target',[]);
+    expect(target().extraProfiles?.map(p=>p.id)).toEqual(['synthetic']);
+    expect(() => state.setBranchProfileOverride('target','help',{dependsOn:['synthetic']})).toThrow('退役');
+  });
+  it.each([[],['synthetic','synthetic'],['help'],['fake'],[''],['__proto__']].map(ids=>({ids})))('rejects invalid retirement %j without mutation', ({ids})=>{
+    const before=structuredClone(target());
+    expect(()=>retire(ids)).toThrow();
+    expect(target()).toEqual(before);
+  });
+  it.each([{dependsOn:['synthetic']},{env:{ADDR:'http://synthetic:8080'}}])('blocks a live reference %j', override=>{
+    state.setBranchProfileOverride('target','help',override);
+    expect(()=>retire()).toThrow('退役');
+    expect(target().retiredExtraProfileIds).toBeUndefined();
+  });
+  it.each([{pinnedByUser:true},{isFavorite:true},{branch:'main'},{executorId:'remote'},{isColorMarked:true},{replicaSets:{synthetic:{}}}])('preserves protected or remote branch %j', patch=>{
+    Object.assign(target(),patch);
+    expect(()=>retire()).toThrow();
+    expect(target().retiredExtraProfileIds).toBeUndefined();
+  });
+});
+
+it('retains the exact archived backup under bounded rotation, keeps the archive, and rejects cross-project or changed snapshots',async()=>{
+  const b=target();
+  const archive={archivedAt:'2026-01-05',retireAt:'2026-02-05',reason:'stale',actor:'fixture'};
+  b.archive={...archive};
+  const take=(projectId='p')=>state.createConfigSnapshot({projectId,trigger:'manual',label:'fixture'});
+  const retire=(retirementSnapshotId?:string)=>state.setBranchServiceIsolation(b.id,{
+    expectedRevision:state.getBranchServiceIsolationRevision(b),excludedProjectProfileIds:[],
+    retireExtraProfileIds:['synthetic'],retirementSnapshotId,
+  });
+  expect(()=>retire()).toThrow('快照');
+  expect(()=>retire(take('other').id)).toThrow('快照');
+  const stale=take();
+  state.setBranchExtraProfiles('target',[profile('synthetic',{containerPort:9080})]);
+  expect(()=>retire(stale.id)).toThrow('快照');
+  const current=take();
+  retire(current.id);
+  expect(b.archive).toEqual(archive);
+  expect(state.deleteConfigSnapshot(current.id)).toBe(false);
+  for(let i=0;i<StateService.CONFIG_SNAPSHOT_LIMIT+2;i++)take();
+  expect(state.getConfigSnapshot(stale.id)).toBeUndefined();
+  expect(state.getConfigSnapshots()).toHaveLength(StateService.CONFIG_SNAPSHOT_LIMIT);
+  await state.flush();
+  const cold=new StateService(path.join(root,'state.json'),root);cold.load();
+  expect(cold.getConfigSnapshot(current.id)?.payload).toEqual(current.payload);
+  expect(cold.isRetirementSnapshot(current.id)).toBe(true);
+  expect(cold.getBranch('target')?.archive).toEqual(archive);
+  await cold.flush();
 });

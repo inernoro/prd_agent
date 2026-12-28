@@ -13,6 +13,10 @@ export function createBranchServiceIsolationRouter(state: StateService, coordina
   const view = (branch: BranchEntry) => ({
     branchId: branch.id, projectId: branch.projectId,
     revision: state.getBranchServiceIsolationRevision(branch),
+    retiredExtraProfileIds: branch.retiredExtraProfileIds || [],
+    retiredExtraProfilesAt: branch.retiredExtraProfilesAt,
+    retirementNeedsDeploy: !!branch.retirementNeedsDeploy,
+    retirementSnapshotPreserved: !!branch.retirementSnapshotDigest,
     excludedProjectProfileIds: branch.excludedProjectProfileIds || [],
     effectiveProfiles: normalizeProjectProfileDependencies(state.getEffectiveProfilesForBranch(branch),
       state.getProject(branch.projectId)?.slug ? `-${state.getProject(branch.projectId)!.slug}` : '', branch.profileOverrides).map(p => ({
@@ -34,7 +38,7 @@ export function createBranchServiceIsolationRouter(state: StateService, coordina
     if (isPreviewInstance() || branch.mirror) { res.status(409).json({ error: '只读实例不能调整分支隔离' }); return; }
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)
-      || Object.keys(body).some(k => !['expectedRevision', 'excludedProjectProfileIds', 'dependsOnOverrides'].includes(k))
+      || Object.keys(body).some(k => !['expectedRevision', 'excludedProjectProfileIds', 'dependsOnOverrides', 'retireExtraProfileIds', 'retirementSnapshotId'].includes(k))
       || typeof body.expectedRevision !== 'string' || !Array.isArray(body.excludedProjectProfileIds)) {
       res.status(400).json({ error: '请提交读取到的配置版本、排除清单和必要的依赖覆盖' }); return;
     }
@@ -54,6 +58,9 @@ export function createBranchServiceIsolationRouter(state: StateService, coordina
     try {
       if (branch.executorId || branch.mirror) throw new Error('远端或镜像分支须先按原执行器路径对账');
       await observeStopped(branch, body.excludedProjectProfileIds);
+      if (state.getBranch(branch.id) !== branch || coordinator.getPendingWebhookDeploy(branch.id)) {
+        throw new Error('分支已变化或有新的待部署任务，请先对账');
+      }
       admission.lease.assertCurrent('service-isolation-observed');
       const updated = state.setBranchServiceIsolation(branch.id, body);
       changed = true;

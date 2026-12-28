@@ -396,17 +396,24 @@ export function maskEnvRecord(env: Record<string, string>, marker = '***'): Reco
 export function maskBranchExtraProfilesEnv<
   T extends {
     extraProfiles?: Array<{ id?: string; env?: Record<string, string> }>;
+    retiredExtraProfileIds?: string[];
+    retirementSnapshotDigest?: string;
     profileOverrides?: Record<string, { env?: Record<string, string> }>;
   },
 >(branch: T): T {
   const hasExtra = Array.isArray(branch.extraProfiles) && branch.extraProfiles.length > 0;
   const overrideEntries = branch.profileOverrides ? Object.entries(branch.profileOverrides) : [];
-  const hasMaskableOverride = overrideEntries.some(([, ov]) => !!ov?.env);
-  if (!hasExtra && !hasMaskableOverride) return branch;
+  const retired = new Set(branch.retiredExtraProfileIds || []);
+  const hasMaskableOverride = retired.size > 0 || overrideEntries.some(([, ov]) => !!ov?.env);
+  if (!hasExtra && !hasMaskableOverride && !branch.retirementSnapshotDigest) return branch;
 
   const masked: Record<string, unknown> = { ...branch };
+  if (branch.retirementSnapshotDigest) {
+    delete masked.retirementSnapshotDigest;
+    masked.retirementSnapshotPreserved = true;
+  }
   if (hasExtra) {
-    masked.extraProfiles = branch.extraProfiles!.map((p) => (p.env ? { ...p, env: maskEnvRecord(p.env) } : p));
+    masked.extraProfiles = branch.extraProfiles!.filter(p => !p.id || !retired.has(p.id)).map((p) => (p.env ? { ...p, env: maskEnvRecord(p.env) } : p));
   }
   // 分支视图遮蔽**所有** profileOverrides env，而非只按当前 extraProfiles 的 id：清掉额外服务后，
   // branch.extraProfiles 已不含该 id，但 branch.profileOverrides 里残留的覆盖 env（含 PUT /profile-overrides
@@ -416,6 +423,7 @@ export function maskBranchExtraProfilesEnv<
   if (hasMaskableOverride) {
     const maskedOv: Record<string, { env?: Record<string, string> }> = {};
     for (const [pid, ov] of overrideEntries) {
+      if (retired.has(pid)) continue;
       maskedOv[pid] = ov?.env ? { ...ov, env: maskEnvRecord(ov.env) } : ov;
     }
     masked.profileOverrides = maskedOv;

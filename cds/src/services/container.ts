@@ -787,7 +787,8 @@ export class ContainerService {
           try {
             if (runtime.staticWeb.branchId !== branch.id || runtime.staticWeb.projectId !== branch.projectId
               || runtime.staticWeb.profileId !== service.profileId || runtime.containerId !== runtime.staticWeb.id) throw new Error('静态预览恢复归属不一致');
-            if (['idle', 'stopped', 'stopping'].includes(service.status)) {
+            if (branch.archive || branch.retirementNeedsDeploy || branch.retiredExtraProfileIds?.includes(service.profileId)
+              || ['idle', 'stopped', 'stopping'].includes(service.status)) {
               this.stoppedStaticSites.set(runtime.staticWeb.id, { runtime: runtime.staticWeb, port: runtime.hostPort });
             } else await this.staticWebService().start(runtime.staticWeb, runtime.hostPort);
             restored.add(runtime.staticWeb.id);
@@ -3575,6 +3576,10 @@ export class ContainerService {
    */
   async getRunningContainerNames(): Promise<Set<string>> {
     return (await this.getRunningContainerNamesSnapshot()) ?? new Set<string>();
+  }
+
+  getRunningStaticServiceNames(): Set<string> {
+    return new Set(this.staticSites?.names() || []);
   }
 
   /** Application liveness includes static listeners; physical container accounting remains Docker-only. */

@@ -155,6 +155,18 @@ describe('分支生命周期与归档', () => {
     expect(f.state.getActivityLogs(branch.projectId)[0]).toMatchObject({ type: 'branch-restored', branchId: branch.id });
   });
 
+  it('退役快照保留期间即使早已过期也不得删除分支，仍能从归档恢复', async () => {
+    const f = fixture(), b = f.add('pending');
+    await f.service.archive('pending', 'manual', 'user');
+    f.advance(38 * DAY);
+    Object.assign(b, { retirementNeedsDeploy: true, retirementSnapshotDigest: 'a'.repeat(64) });
+    await f.service.sweep();
+    expect(f.remove).not.toHaveBeenCalled();
+    await f.service.restore('pending', 'user');
+    expect(b.archive).toBeNull();
+    expect(b.retirementNeedsDeploy).toBe(true);
+  });
+
   it('归档30天边界之前绝不物理回收，到期才调用已有分支回收流程', async () => {
     const f = fixture(); f.add('old'); await f.service.archive('old', 'manual', 'user');
     f.advance(30 * DAY - 1); await f.service.sweep(); expect(f.remove).not.toHaveBeenCalled();
@@ -276,6 +288,14 @@ describe('磁盘压力下的归档预览容器', () => {
     });
     return { ...f, branch, subject, docker, saved, exec, usage, flush, id, run };
   }
+
+  it('退役快照待恢复期间，压力回收不能删除同一分支的既有容器', async () => {
+    const f = archived();
+    Object.assign(f.branch, { retirementNeedsDeploy: true, retirementSnapshotDigest: 'a'.repeat(64) });
+    await f.subject.sweep();
+    expect(f.exec).not.toHaveBeenCalled();
+    expect(f.saved).toEqual([]);
+  });
 
   function rotateProjectHistory(f: ReturnType<typeof archived>) {
     // Keep this peer outside automatic archiving so its flush cannot consume the race hook.

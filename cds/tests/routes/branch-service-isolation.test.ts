@@ -96,3 +96,26 @@ describe('branch isolation HTTP contract', () => {
     expect((await request('PUT', { ...input(), projectId: 'other' })).status).toBe(400);
   });
 });
+
+describe('branch extra retirement contract',()=>{
+  const plan = () => ({expectedRevision:state.getBranchServiceIsolationRevision(state.getBranch('target')!),
+    excludedProjectProfileIds:[],retireExtraProfileIds:['synthetic']});
+  it('observes stopped, persists a tombstone and exposes the current plan only, without revealing credentials',async()=>{
+    const old=plan();
+    const result=await request('PUT',old);
+    expect(result.status,result.body.error).toBe(200);expect(observe).toHaveBeenCalledTimes(1);
+    expect(result.body.retiredExtraProfileIds).toEqual(['synthetic']);
+    expect(result.body.retirementNeedsDeploy).toBe(true);
+    expect(result.body.effectiveProfiles.map((p:any)=>p.id)).toEqual(['legacy','knowledge']);
+    expect(result.body.revision).not.toBe(old.expectedRevision);
+    expect(JSON.stringify(result.body)).not.toContain('synthetic-secret');
+    expect((await request('PUT',old)).status).toBe(409);
+    expect((await request()).body).toEqual(result.body);
+  });
+  it('rejects new access and container identity drift while observing Docker',async()=>{
+    const old=plan();
+    observe.mockImplementationOnce(async()=>{state.getBranch('target')!.lastAccessedAt=new Date().toISOString()});
+    expect((await request('PUT',old)).status).toBe(409);
+    expect(state.getBranch('target')!.retiredExtraProfileIds).toBeUndefined();
+  });
+});

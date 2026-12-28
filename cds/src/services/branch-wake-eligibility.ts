@@ -93,7 +93,7 @@ export function isAutoWakeEligible(
   },
 ): boolean {
   // 归档保留容器元数据，但恢复前不得因被动预览访问重新占用资源。
-  if (branch.archive) return false;
+  if (branch.archive || branch.retirementNeedsDeploy) return false;
   // 项目暂停是人明确表达的「让它停着」，优先级高于任何停机来源分档。
   if (opts?.projectPaused === true) return false;
 
@@ -105,5 +105,5 @@ export function isAutoWakeEligible(
   // 所以真值一律当远端看（含协调器重启导致的暂时失联）。
   if (branch.executorId) return false;
   // 没有任何已建服务 = 从没成功部署过，restart 无物可重启，只能走完整部署。
-  return Object.keys(branch.services || {}).length > 0;
+  return Object.keys(branch.services || {}).some(id => !branch.retiredExtraProfileIds?.includes(id));
 }

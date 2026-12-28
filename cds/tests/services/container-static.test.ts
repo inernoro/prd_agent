@@ -220,6 +220,27 @@ describe('正常部署入口的非容器前端', () => {
     expect(f.shell.commands.length).toBe(before);
   });
 
+  it.each(['archive', 'retired', 'pending-plan'] as const)('冷恢复 %s 历史报错不能复活静态监听，仍保留磁盘产物', async mode => {
+    const f = fixture();
+    await f.manager.runService(f.entry, f.profile, f.service);
+    const port = f.service.hostPort, root = f.service.staticWeb!.rootDirectory;
+    await f.manager.closeStaticWebRuntimes();
+    f.entry.status = 'error';
+    f.service.status = 'error';
+    if (mode === 'archive') f.entry.archive = {archivedAt:'2026-01-01',retireAt:'2026-02-01',actor:'test',reason:'unused'};
+    else if (mode === 'retired') f.entry.retiredExtraProfileIds = [f.service.profileId];
+    else f.entry.retirementNeedsDeploy = true;
+    const saved = structuredClone(f.entry);
+    const restored = new ContainerService(f.shell, f.config); managers.push(restored);
+    const before = f.shell.commands.length;
+    await restored.restoreStaticWebRuntimes([f.entry]);
+    expect(await restored.isRunning(f.service.containerName)).toBe(false);
+    await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
+    expect(fs.existsSync(root)).toBe(true);
+    expect(f.entry).toEqual(saved);
+    expect(f.shell.commands.length).toBe(before);
+  });
+
   it('冷停静态身份恢复后正常删除自有产物', async () => {
     const f = fixture();
     await f.manager.runService(f.entry, f.profile, f.service);
