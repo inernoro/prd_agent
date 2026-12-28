@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using Jint;
+using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Models;
 using Xunit;
@@ -9,6 +11,37 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class QuickCreationBrowserPlaybackTests
 {
+    [Fact]
+    public void PublishedCoverYieldsOnlyToLiveExportAndKeepsBusyBackoff()
+    {
+        var now = DateTime.UtcNow;
+        var rule = QuickCreationHostingWorker.CoverDue(now);
+        var due = rule.Compile();
+        var film = new DesignArtifactRun();
+        Assert.False(due(film));
+        film.QuickCreationPublishedSiteId = "film";
+        Assert.True(due(film));
+        film.BrowserFilmExport = new() { Status = "queued" };
+        Assert.True(due(film));
+        film.BrowserFilmExport.Status = "running";
+        film.BrowserFilmExport.ExpiresAt = now.AddMinutes(1);
+        Assert.False(due(film));
+        Assert.True(QuickCreationHostingWorker.CoverDue(now.AddMinutes(1)).Compile()(film));
+        film.BrowserFilmExport.Status = "done";
+        Assert.True(due(film));
+        film.BrowserFilmCover = new() { At = now, HttpStatus = 409, Result = "http_409" };
+        Assert.False(due(film));
+        film.BrowserFilmCover.At = now.AddSeconds(-11);
+        Assert.True(due(film));
+        film.BrowserFilmCover.Result = "saved";
+        Assert.False(due(film));
+
+        // 同一条件用于扫描和领取，必须能被 MongoDB 驱动翻译。
+        var query = Builders<DesignArtifactRun>.Filter.Where(rule).Render(new RenderArgs<DesignArtifactRun>(
+            BsonSerializer.LookupSerializer<DesignArtifactRun>(), BsonSerializer.SerializerRegistry));
+        Assert.Contains("BrowserFilmExport.ExpiresAt", query.ToString());
+    }
+
     [Theory]
     [InlineData("aac", "AAC+保留", "")]
     [InlineData("opus", "", "Opus-original")]

@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Text.Json;
 using MongoDB.Driver;
 using PrdAgent.Core.Interfaces;
@@ -38,14 +39,15 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
                 var narration = scope.ServiceProvider.GetRequiredService<QuickCreationNarrationService>();
                 if (run != null)
                 {
-                    if (await SaveBrowserFilmAsync(db, run, scope.ServiceProvider.GetRequiredService<IHostedSiteService>(),
-                        broker, narration, logger, stoppingToken)
-                        && scope.ServiceProvider.GetService<QuickCreationFilmDelivery>() is { Enabled: true } delivery)
+                    if (!await SaveBrowserFilmAsync(db, run, scope.ServiceProvider.GetRequiredService<IHostedSiteService>(),
+                        broker, narration, logger, stoppingToken)) continue;
+                    if (scope.ServiceProvider.GetService<QuickCreationFilmDelivery>() is { Enabled: true } delivery)
                         delivery.Schedule(run);
-                    continue;
                 }
 
-                var needsCover = scopeFilter & CoverDue(DateTime.UtcNow);
+                // 托管成功即重新读这部影片，赶在长时间导出占用渲染槽之前取帧。已发布的站点不等待封面。
+                var needsCover = scopeFilter & Builders<DesignArtifactRun>.Filter.Where(CoverDue(DateTime.UtcNow));
+                if (run != null) needsCover &= Builders<DesignArtifactRun>.Filter.Eq(row => row.Id, run.Id);
                 var cover = await db.DesignArtifactRuns.Find(needsCover).SortByDescending(row => row.CompletedAt).FirstOrDefaultAsync(stoppingToken);
                 if (cover != null) await SaveCoverAsync(db, cover, broker, narration,
                     scope.ServiceProvider.GetRequiredService<OpenDesignServiceArtifactExecutor>(), stoppingToken);
@@ -60,18 +62,21 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
 
     private const int CoverRendererRevision = 1;
 
-    private static FilterDefinition<DesignArtifactRun> CoverDue(DateTime now)
+    internal static Expression<Func<DesignArtifactRun, bool>> CoverDue(DateTime now)
     {
         var retryAfter = now.AddMinutes(-5);
         var backoff = now.AddSeconds(-10);
-        return Builders<DesignArtifactRun>.Filter.Where(row => row.QuickCreationPublishedSiteId != null
+        return row => row.QuickCreationPublishedSiteId != null
+            // 同片导出持有有效租约时避免每十秒再次装载整包碰到 409。完成或租约到期即可补封面。
+            && (row.BrowserFilmExport == null || row.BrowserFilmExport.Status != "running"
+                || row.BrowserFilmExport.ExpiresAt == null || row.BrowserFilmExport.ExpiresAt <= now)
             && (row.BrowserFilmCover == null || (row.BrowserFilmCover.Result != "saved"
                 && (row.BrowserFilmCover.Attempts < 3 || row.BrowserFilmCover.HttpStatus == 409
                     // 旧取帧器在空白父文档下退出会返回 422。仅给已经耗尽预算的老影片补一次。
                     || (row.BrowserFilmCover.Attempts == 3 && row.BrowserFilmCover.Result == "http_422"
                         && row.BrowserFilmCover.RendererRevision == null))
                 && (row.BrowserFilmCover.HttpStatus == 409
-                    ? row.BrowserFilmCover.At < backoff : row.BrowserFilmCover.At < retryAfter))));
+                    ? row.BrowserFilmCover.At < backoff : row.BrowserFilmCover.At < retryAfter)));
     }
 
     // 在读取播放包和启动浏览器前登记。即使进程被终止，也不会在租约到期后无限重试。
@@ -90,7 +95,7 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
         // 扫描到取得租约之间，另一实例或用户可能已经更新了封面。
         var previous = run.BrowserFilmCover == null ? f.Eq(row => row.BrowserFilmCover, null)
             : f.Eq(row => row.BrowserFilmCover!.Attempts, run.BrowserFilmCover.Attempts);
-        var result = await db.DesignArtifactRuns.UpdateOneAsync(same & previous & CoverDue(now),
+        var result = await db.DesignArtifactRuns.UpdateOneAsync(same & previous & f.Where(CoverDue(now)),
             Builders<DesignArtifactRun>.Update.Set(row => row.BrowserFilmCover, attempt), cancellationToken: ct);
         return result.ModifiedCount == 1 ? attempt : null;
     }

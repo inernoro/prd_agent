@@ -48,6 +48,37 @@ afterEach(() => {
 });
 const sample = { id: 'book', posterUrl: '/bee.webp', name: '示例视频' } as QcTemplate;
 const page = { id: 'guide', siteUrl: 'https://site.example/guide.html', entryFile: 'guide.html', contentShape: 'self-contained-html' as const };
+const film: QcWork = { ...web, runId: 'film', kind: 'video', title: '十分钟骑行入门' };
+
+it.each([null, '', '  ', sample.posterUrl])('已发布视频缺少独立封面时用片名与视频图标，点击仍打开原作（%s）', posterUrl => {
+  act(() => root.render(<WorksList works={[{ ...film, posterUrl }]} total={1} templates={[sample]} onOpen={open} />));
+  const cover = host.querySelector<HTMLElement>('[data-run-id="film"] .site-thumb')!;
+  expect(cover.querySelector('img, iframe')).toBeNull();
+  expect(cover.textContent).toBe(film.title);
+  expect(cover.querySelector('svg')).not.toBeNull();
+  act(() => cover.click());
+  expect(open).toHaveBeenCalledWith(film.runId);
+});
+
+it('尚无片名且模板未加载时保留可识别的视频封面', () => {
+  act(() => root.render(<WorkCover work={{ ...film, title: '' }} />));
+  expect(host.textContent).toBe('未命名影片');
+  expect(host.querySelector('svg')).not.toBeNull();
+});
+
+it('视频优先用真实封面，读取失败后显示片名，封面更新后可恢复', () => {
+  const render = (posterUrl: string) => act(() => root.render(<WorkCover work={{ ...film, posterUrl }} template={sample} />));
+  render('/ride.webp');
+  const image = host.querySelector('img')!;
+  expect(image.getAttribute('src')).toBe('/ride.webp');
+  act(() => { image.dispatchEvent(new Event('error')); });
+  expect(host.querySelector('img, iframe')).toBeNull();
+  expect(host.textContent).toBe(film.title);
+  expect(host.querySelector('svg')).not.toBeNull();
+  render('/ride-new.webp');
+  expect(host.querySelector('img')?.getAttribute('src')).toBe('/ride-new.webp');
+  expect(getSiteContent).not.toHaveBeenCalled();
+});
 
 it('网页使用对应站点的静态首屏，不误用旧接口返回的风格样片，点击仍打开原作', async () => {
   await act(async () => root.render(<WorksList works={[{ ...web, webPreview: page, posterUrl: sample.posterUrl }]}

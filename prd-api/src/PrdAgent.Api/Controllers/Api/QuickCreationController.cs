@@ -826,7 +826,7 @@ public sealed partial class DesignArtifactsController
                     id = run.Id, runId = run.Id, run.Title, kind = QuickKind(run), templateId = input.TemplateId, aspect = input.Aspect,
                     ownerName, mine, durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
                     templateName = template?.Name,
-                    posterUrl = run.ArtifactType == DesignArtifactTypes.WebPage ? cover : cover ?? template?.PosterUrl,
+                    posterUrl = cover,
                     webPreview = hosted?.WebPreview, homeAt = run.QuickCreationVideoHomeAt,
                     publishStatus = HasQuickPublication(run, sites) ? "done" : "none",
                     siteId = input.BrowserFilm ? hosted?.Id : run.QuickCreationPublishedSiteId, run.UpdatedAt,

@@ -387,6 +387,12 @@ export function QuickCreationAgentPage() {
       .catch(() => undefined).finally(() => setChangingNarration(false));
     if (result?.success) {
       setRun(current => current?.id === item.id ? result.data : current);
+      // 相同设置也可能用于重试或刷新字幕，以服务端实际保存的配音版本为准。
+      if (item.narrationRevision && result.data.narrationRevision === item.narrationRevision) {
+        const message = '影片已在使用这组配音设置。';
+        toast.info('配音未变', message);
+        return { message };
+      }
       setVoiceEditChoice(undefined);
       toast.success('已换配音', '原画面已保留，字幕已对齐');
       return { applied: true, message: `${result.data.voice ? `当前配音为「${result.data.voice}」。` : '配音已更新。'}原画面已保留，字幕已对齐。` };
@@ -1196,6 +1202,8 @@ export function QuickCreationAgentPage() {
   let toolbar: ReactNode = null;
   let actions: ReactNode = null;
   let body: ReactNode = null;
+  const showingCodeFilm = run?.kind === 'video' && !!run.bundleUrl && (run.status === 'trial-ready' || run.status === 'done');
+  const controlsBelow = showingCodeFilm && Boolean(run.project || run.captionsBurnedIn || run.captions?.length);
 
   if (runError) {
     previewTitle = '没有找到任务'; previewNote = runError; nextHint = '';
@@ -1234,7 +1242,7 @@ export function QuickCreationAgentPage() {
       nextHint = run.status === 'trial-ready' ? ''
         : run.kind === 'video' && run.bundleUrl ? (run.videoHome ? '已发布到作品广场。' : '')
           : run.publish.status === 'done' ? '已发布，网页托管里能找到它；改了稿件可以用同一份资料再做一个。' : '可从对话中发布到网页托管，发布不会重新生成。';
-      body = run.kind === 'video' ? run.bundleUrl ? <BrowserFilmPlayer run={run} /> : <VideoPlayer run={run} template={runTemplate} /> : <WebPreview run={run} template={runTemplate} />;
+      body = run.kind === 'video' ? run.bundleUrl ? <BrowserFilmPlayer run={run} controlsBelow={controlsBelow} /> : <VideoPlayer run={run} template={runTemplate} /> : <WebPreview run={run} template={runTemplate} />;
     } else {
       previewTitle = run.kind === 'video' ? '画面' : '页面';
       const failedPage = run.kind === 'web' && run.status === 'failed';
@@ -1252,9 +1260,8 @@ export function QuickCreationAgentPage() {
       options={[{ value: 'select', label: '本次', title: '这次任务的过程与成品' }, { value: 'assets', label: '产物', title: '回看已生成的视频与网页' }]} />
   );
   const trial = run?.status === 'trial-ready' && rightTab === 'select' && !panel ? run.trial : undefined;
-  const showingCodeFilm = run?.kind === 'video' && !!run.bundleUrl && (run.status === 'trial-ready' || run.status === 'done');
   const preview = run && rightTab === 'select' && !panel && !runError ? (
-    <div className="flex h-full min-h-0 flex-col gap-3" data-qc="run-stage">
+    <div className={`flex h-full min-h-0 flex-col gap-3${controlsBelow ? ' max-lg:overflow-y-auto' : ''}`} data-qc="run-stage">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="m-0 truncate text-sm font-semibold text-token-primary">{previewTitle}</h2>

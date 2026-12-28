@@ -119,7 +119,52 @@ public sealed class QuickCreationNarrationTimelineTests
     [InlineData(true, false, 1.0, 120, null)]
     public void ExistingWorkflows_KeepUserSpeed(bool initial, bool trial, double speed, int duration, int? expected)
     {
-        var target = QuickCreationNarrationService.FitTarget(new QuickCreationInput { Trial = trial, TargetDurationSec = duration }, initial, speed);
+        var run = new DesignArtifactRun { QuickCreation = new() { Trial = trial, TargetDurationSec = duration } };
+        var target = QuickCreationNarrationService.FitTarget(run, initial, new("profile", 1, "voice", "原音色", speed));
         Assert.Equal(expected, target);
+    }
+
+    [Theory]
+    [InlineData(300, 417.2)]
+    [InlineData(600, 430)]
+    public void FailedInitialNarration_SameOptionsRetryStillChecksDuration(int duration, double raw)
+    {
+        var original = new QuickCreationNarrationChoice("profile", 1, "voice", "原音色", 1) { StyleId = "calm" };
+        var run = new DesignArtifactRun
+        {
+            QuickCreation = new() { BrowserFilm = true, TargetDurationSec = duration, Narration = original },
+            QuickCreationNarrationError = "首次配音未完成",
+        };
+        var retry = original with { ProfileRevision = 2, VoiceName = "新显示名" };
+        var target = QuickCreationNarrationService.FitTarget(run, false, retry);
+        Assert.Equal(duration, target);
+        Assert.Equal(target, QuickCreationNarrationService.FitTarget(run, false, original));
+        var clip = new QuickCreationNarrationTimeline.Clip(0, (int)Math.Round((raw - 2) * Rate), 0, 0);
+        var track = new QuickCreationNarrationTimeline([duration], [new(2, duration, "尾句")], [[clip]], target);
+        var actual = 2 + (raw - 2) / track.Tempo;
+        var error = Assert.Throws<SpeechException>(() => QuickCreationNarrationTimeline.CheckDuration(actual, target));
+        Assert.Equal("NARRATION_DURATION_OUT_OF_RANGE", error.Code);
+    }
+
+    [Fact]
+    public void ManualChangesAndLegacyFilms_DoNotReplayInitialTiming()
+    {
+        var original = new QuickCreationNarrationChoice("profile", 1, "voice", "原音色", 1) { StyleId = "calm" };
+        var input = new QuickCreationInput { BrowserFilm = true, TargetDurationSec = 300, Narration = original };
+        var run = new DesignArtifactRun { QuickCreation = input };
+        int? Retry(QuickCreationNarrationChoice choice) => QuickCreationNarrationService.FitTarget(run, false, choice);
+        Assert.Null(Retry(original));
+        run.QuickCreationNarrationError = "首次配音未完成";
+        Assert.Null(Retry(original with { ProfileId = "other" }));
+        Assert.Null(Retry(original with { VoiceId = "other" }));
+        Assert.Null(Retry(original with { StyleId = null }));
+        Assert.Null(Retry(original with { Speed = 1.1 }));
+        input.Narration = original with { Speed = 1.1 };
+        Assert.Null(Retry(original));
+        input.Narration = null;
+        Assert.Null(Retry(original));
+        input.Narration = original;
+        run.QuickCreationNarrationMix = new() { Choice = original };
+        Assert.Null(Retry(original));
     }
 }

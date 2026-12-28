@@ -112,7 +112,7 @@ public sealed class QuickCreationNarrationService(
                     line.Clear();
                 }
             }
-            var target = FitTarget(run.QuickCreation!, initialCreation, choice.Speed);
+            var target = FitTarget(run, initialCreation, choice);
             var timeline = new QuickCreationNarrationTimeline(
                 scenes.Select(s => s!["durationSec"]!.GetValue<double>()).ToArray(), captions, parts, target);
             var pcmPath = await RenderTimelineAsync(timeline, workspace.FullName, ct);
@@ -194,10 +194,19 @@ public sealed class QuickCreationNarrationService(
     private static string SceneHash(JsonArray scenes)
         => SpeechCapabilityPolicy.Hash(string.Join("\n", scenes.Select(scene => scene!["code"]!.GetValue<string>())));
 
-    // 只调整新生成的长片。短片、试看、用户指定的快慢和主动换音沿用原节奏。
-    internal static int? FitTarget(QuickCreationInput input, bool initialCreation, double speed) =>
-        initialCreation && !input.Trial && speed == 1 && input.TargetDurationSec is 300 or 600
-            ? input.TargetDurationSec : null;
+    internal static int? FitTarget(DesignArtifactRun run, bool initialCreation, QuickCreationNarrationChoice choice)
+    {
+        if (run.QuickCreation is not { Trial: false, TargetDurationSec: 300 or 600 } input || choice.Speed != 1)
+            return null;
+        if (initialCreation) return input.TargetDurationSec;
+
+        // 旧作品和主动换音保留原节奏。首次配音失败后，按原选项重试仍需遵守所选片长。
+        if (run.QuickCreationNarrationMix != null || string.IsNullOrWhiteSpace(run.QuickCreationNarrationError)
+            || input.Narration is not { } original) return null;
+        // 重试会刷新目录版本和音色显示名，用户选择的档案、音色、读法和语速才决定是否换音。
+        return original.ProfileId == choice.ProfileId && original.VoiceId == choice.VoiceId
+            && original.StyleId == choice.StyleId && original.Speed == choice.Speed ? input.TargetDurationSec : null;
+    }
 
     internal static async Task<string> RenderTimelineAsync(QuickCreationNarrationTimeline timeline, string workspace, CancellationToken ct)
     {
