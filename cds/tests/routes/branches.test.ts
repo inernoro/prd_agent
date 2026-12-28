@@ -5717,6 +5717,48 @@ describe('Branch Routes', () => {
       } finally { release(); await Promise.all([first, second]); registration.mockRestore(); }
     });
 
+    it.each(['ready', 'missing', 'superseded'] as const)('内存阻塞恢复在受理前核验同一份预构建产物：%s', async scenario => {
+      const sha = 'a'.repeat(40), id = 'recovery-artifacts';
+      stateService.addBuildProfile({ id: 'api', projectId: 'default', name: 'Recovery prebuilt',
+        dockerImage: 'ghcr.io/owned/api:sha-' + sha, workDir: '.', command: '', containerPort: 3000, prebuiltImage: true });
+      const entry: BranchEntry = { id, projectId: 'default', branch: 'feat/recovery',
+        worktreePath: path.join(tmpDir, 'worktrees', id), status: 'error', createdAt: new Date().toISOString(),
+        githubCommitSha: sha, ciTargetSha: sha, services: {} };
+      stateService.addBranch(entry);
+      const failed = await deploymentRunService.begin({ projectId: 'default', branchId: id, trigger: 'webhook', commitSha: sha });
+      deploymentRunService.fail(failed.id, { code: 'cds.start.memory_timeout', owner: 'cds', retryable: true,
+        phase: 'start-admission', summary: '启动内存不足', evidenceRefs: [] });
+      entry.lastDeploymentRunId = failed.id;
+      readyArtifactFixture();
+      if (scenario === 'missing') mock.addResponsePatternFirst(/docker pull/, () => ({ stdout: '', stderr: 'manifest unknown', exitCode: 1 }));
+      const real = containerService.inspectDeploymentArtifacts.bind(containerService);
+      const inspect = vi.spyOn(containerService, 'inspectDeploymentArtifacts');
+      if (scenario === 'superseded') {
+        inspect.mockImplementationOnce(async (...args) => {
+          const result = await real(...args);
+          entry.githubCommitSha = 'b'.repeat(40);
+          return result;
+        });
+      }
+      try {
+        const response = await request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha: sha, recoveryRunId: failed.id });
+        expect(inspect).toHaveBeenCalled();
+        expect(branchOperationCoordinator.getArtifactWaiters()).toEqual([]);
+        const runs = deploymentRunService.list({ branchId: id }).filter(r => r.id !== failed.id);
+        if (scenario === 'ready') {
+          expect(response.status).toBe(200);
+          expect(runs).toHaveLength(1);
+          expect(response.headers['x-cds-deployment-run-id']).toBe(runs[0].id);
+          expect(runs[0].commitSha).toBe(sha);
+        } else {
+          expect(response.status).toBe(409);
+          expect(response.headers['x-cds-deployment-run-id']).toBeUndefined();
+          expect(runs).toEqual([]);
+          expect(mock.commands.filter(command => isAppLaunchCommand(command))).toEqual([]);
+        }
+      } finally { inspect.mockRestore(); }
+    });
+
     it.each(['pin', 'version', 'unchanged'] as const)('备用同步快照一次性条件不能在artifact-wait丢失：%s', async change => {
       const A = 'a'.repeat(40), B = 'b'.repeat(40), id = 'standby-artifact-snapshot';
       stateService.addBuildProfile({ id: 'api', projectId: 'default', name: 'Synthetic prebuilt',

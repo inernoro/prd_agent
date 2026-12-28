@@ -14,11 +14,12 @@ const feedIssues = {
 export type Replay = { label: string; source: Source; begin: number; end: number; speed: number };
 export type BoardProps = {
   view?: PerceptionView; issue?: string; onMode?(exercise: boolean, probe: boolean): void; retry?(): void; initialProbe?: boolean;
+  onStartup?(mode: string): void;
   demo: boolean; history?: Replay; reduced?: boolean; tools?: ReactNode;
   duty?(item: PerceptionCase): ReactNode;
 };
 
-export function Board({ view, issue, onMode, retry, demo, history, reduced, tools, duty, initialProbe }: BoardProps) {
+export function Board({ view, issue, onMode, onStartup, retry, demo, history, reduced, tools, duty, initialProbe }: BoardProps) {
   const [following, follow] = useState<string>();
   const [paused, pause] = useState(false);
   const [selection, inspect] = useState<Inspect>();
@@ -96,6 +97,7 @@ export function Board({ view, issue, onMode, retry, demo, history, reduced, tool
   const fresh = ticket?.current && !issue && !expired && view?.cases.find(c => c.id === ticket.current?.id && c.observedAt === ticket.current?.observedAt);
   const mode = demo ? '隔离演练' : history?.label ?? (probe ? '独立探针' : '实际业务');
   const changeMode = (next: string) => {
+    if (next === 'deployment' || next === 'memory' || next === 'queue') { onStartup?.(next); return; }
     chooseProbe(next === 'probe'); follow(undefined); pause(false); hold(undefined); link(undefined);
     if ((next === 'exercise') !== demo) onMode?.(next === 'exercise', next === 'probe');
   };
@@ -111,6 +113,7 @@ export function Board({ view, issue, onMode, retry, demo, history, reduced, tool
                 <option value="business">{history?.label ?? '实际业务'}</option>
                 {!history && <option value="probe">独立探针</option>}
                 <option value="exercise">隔离演练</option>
+                {onStartup && <><option value="deployment">部署 · 实时队列</option><option value="memory">部署 · 内存不足实录</option><option value="queue">部署 · 预警实测</option></>}
               </select>
             </label>
           </div>

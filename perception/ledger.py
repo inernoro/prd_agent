@@ -12,7 +12,8 @@ from pathlib import Path
 
 from . import changes, duty, healing, literary, literary_api, receipts
 from .analysis import DIRECT, HOUR, MINUTE, analyze, signal_key
-from .sources import INSPECTION, MAP
+from . import preview
+from .sources import CDS, INSPECTION, MAP
 
 TTL = {"overview": 3 * MINUTE, "verifier": 2 * MINUTE, "board": 61 * MINUTE, "boardReference": 61 * MINUTE}
 PRIORITY = ("warn", "failed", "check", "gap", "verifying")
@@ -84,6 +85,11 @@ def publish(path, report):
     data = {k: report[k] for k in ("generatedAt", "expiresAt", "sourceAt", "cases")}
     if "literary" in report:
         data["literary"] = report["literary"]
+    if "admission" in report:
+        data["admission"] = dict(report["admission"])
+        action = preview.last_action(path, report["generatedAt"])
+        if action:
+            data["admission"]["action"] = action
     if report.get("buildFollowup"):
         data["buildFollowup"] = report["buildFollowup"]
     data["version"] = 1
@@ -178,6 +184,9 @@ def save(db, record):
     last = db.execute("SELECT MAX(started) FROM samples WHERE source=?", (source,)).fetchone()[0]
     if last is not None and begin <= last:
         return
+    if source == "admission":
+        row = db.execute("SELECT payload FROM samples WHERE source=? AND started=?", (source, last)).fetchone()
+        record = preview.continue_observation(db, record, json.loads(row[0]) if row else None)
     if source == "streams":
         remember_streams(db, record)
     if source == "inspections" and record["outcome"] == "ok":
@@ -584,12 +593,22 @@ def transition(db, card, now):
         event(db, case, now, "correlated", card)
 
 
+def evaluate_sources(db, snapshots, projects, now):
+    data = analyze(snapshots, projects, now, TTL, receipts.summary(db, now))
+    if "admission" in snapshots and CDS in projects and MAP in projects:
+        data["admission"], admission = preview.evaluate(db, snapshots["admission"], now)
+        data["cards"].append(admission)
+        if result := preview.recent_result(db, snapshots.get("buildOutcomes"), now):
+            data["admission"]["recent"] = result
+    return data
+
+
 def expire_confirmations(db, projects, now):
     """After downtime, validate the previous sample before a fresh one can overwrite it."""
     pending = db.execute("SELECT id,project,signal,card FROM cases WHERE closed IS NULL AND good>0").fetchall()
     if not pending:
         return
-    previous = analyze(latest(db), projects, now, TTL, receipts.summary(db, now))
+    previous = evaluate_sources(db, latest(db), projects, now)
     valid = {(c["projectId"], c["key"]): c.get("_samples", dict.fromkeys(c["targetIds"], c["observedAt"]))
              for c in previous["cards"] if c["state"] == "ok"}
     for row in pending:
@@ -634,7 +653,7 @@ def _report(db, projects, now, records, path, required):
             stream["data"]["retained"] = stream_window(db, now)
         for name in required:
             snapshots.setdefault(name, dict(outcome="missing", at=0, data=None))
-        data = analyze(snapshots, projects, now, TTL, receipts.summary(db, now))
+        data = evaluate_sources(db, snapshots, projects, now)
         if "builds" in snapshots:
             data["buildFollowup"] = build_followup(db, now)
         if MAP in projects:
@@ -672,6 +691,8 @@ def _report(db, projects, now, records, path, required):
             cases.append(dict(separate_dispatch(card), id=row["id"], openedAt=row["opened"], taken=bool(row["owner"]),
                               work=row["work"], review=row["result"], trail=milestones(db, row["id"])))
         data["cases"] = sorted(cases, key=lambda c: (PRIORITY.index(c["state"]), c["projectId"], c["key"]))
+        if data.get("admission", {}).get("state") == "clear":
+            data["admission"]["rechecking"] = any(c["key"] == preview.SIGNAL for c in cases)
         data["quiet"] = [c for c in cards if c["state"] == "quiet"]
         data["sources"] = {name: dict(at=r["at"], outcome=r["outcome"]) for name, r in snapshots.items()}
         verifier = snapshots.get("verifier")

@@ -1,0 +1,118 @@
+import path from 'node:path';
+import { build } from 'esbuild';
+import { chromium } from 'playwright';
+import { expect, it } from 'vitest';
+
+it('实时监测优先显示在途阻塞，过期时不可用旧回执确认恢复，历史定位不触发网络请求', async () => {
+  const files = await build({
+    stdin: { resolveDir: path.resolve('web'), loader: 'tsx', contents: `
+      import { createRoot } from 'react-dom/client';
+      import { useState } from 'react';
+      import { StartupBoard } from './src/pages/status/healing/StartupBoard';
+      const at = Date.now();
+      const view = {
+        generatedAt: at, expiresAt: at + 180000, cases: [],
+        admission: {
+          at, since: at - 24000, waitingSince: at - 8000, deadlineAt: at + 1192000, first: at - 22000, confirmedAt: at - 12000,
+          state: 'confirmed', available: 1090, required: 1536, starts: 2, operations: 1, unknown: 0,
+          roles: ['api','admin'], history: [[at - 22000,1080,2], [at - 12000,1081,2], [at,1090,2]],
+          waiting: [{at: at - 22000,need: 1536,roles: ['api','llmgw']},
+            {at: at - 12000,need: 1536,roles: ['api','llmgw']},{at,need: 1536,roles: ['api','admin']}],
+          recent: {since: at - 1202500,first: at - 1201749,confirmedAt: at - 1191528,last: at - 7361,
+            ended: at - 108,outcome: 'memory',waitingSince: at - 1202500,deadlineAt: at - 2500,firstErrorAt: at - 2173},
+          action: { stage: 'verified', at: at - 60000, sha: 'a12345678', running: 6, total: 6, passes: 2 }
+        }
+      };
+      function App(){
+        const [mode, choose] = useState('deployment');
+        const [checks, setChecks] = useState(0);
+        window.checkQueue = () => setChecks(count => count + 1);
+        const current = checks ? { ...view, admission: { ...view.admission, state: 'clear',
+          starts: 0, operations: 0, rechecking: checks === 1, roles: [], history: [[at, 2300, 0]], available: 2300 } } : view;
+        return <StartupBoard key={mode} replay={mode!=='deployment'} measured={mode==='queue'} view={current} onMode={choose} reduced={true} />;
+      }
+      createRoot(document.getElementById('root')).render(<App/>);
+    ` },
+    define: { 'process.env.NODE_ENV': '"production"' }, format: 'iife', jsx: 'automatic',
+    bundle: true, write: false, outdir: 'out',
+  });
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const attempts: string[] = [], errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => { attempts.push(route.request().method()); return route.abort(); });
+    await page.clock.install({ time: new Date(2026, 11, 28) });
+    await page.clock.pauseAt(new Date(2026, 11, 28, 0, 1));
+    await page.setContent('<style>html,body,#root{height:100%;margin:0}</style><main id="root"></main>');
+    await page.addStyleTag({ content: files.outputFiles.find(f => f.path.endsWith('.css'))!.text });
+    await page.addScriptTag({ content: files.outputFiles.find(f => f.path.endsWith('.js'))!.text });
+    const text = () => page.locator('.mh.st').innerText();
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+      .evaluate((el: HTMLElement) => el.click());
+    expect(await text()).toContain('12.00 秒');
+    expect(await text()).toContain('446 MB');
+    expect(await text()).toContain('19 分 52 秒');
+    expect(await text()).not.toContain('运行清单复核通过');
+    await button('核对最近一笔原单');
+    const receipt = page.locator('.st-outcome');
+    expect(await receipt.innerText()).toContain('327 毫秒');
+    expect(await receipt.innerText()).toContain('19 分 51 秒');
+    await page.keyboard.press('Escape');
+    await receipt.waitFor({ state: 'detached' });
+    await page.evaluate(() => (window as unknown as { checkQueue(): void }).checkQueue());
+    await page.getByText('队列预警仍在复核中').waitFor();
+    expect(await text()).toContain('1 / 2');
+    expect(await text()).not.toContain('运行清单复核通过');
+    await page.evaluate(() => (window as unknown as { checkQueue(): void }).checkQueue());
+    await page.getByText('原单已超时。', { exact: false }).waitFor();
+    expect(await text()).not.toContain('运行清单复核通过');
+    await page.clock.fastForward(46000);
+    await page.getByText('暂时无法核对部署状态').waitFor();
+    expect(await text()).not.toContain('446 MB');
+    await page.locator('.mh-source select').selectOption('memory');
+    await page.locator('.st-seek').waitFor();
+    expect(await text()).not.toContain('MAP 测试分支已恢复');
+    await button('跳转到关联判断');
+    expect(await text()).toContain('5 → 1');
+    expect(await page.locator('.st-cells [data-lit]').count()).toBe(10);
+    await button('核对回执');
+    const drawer = page.locator('.st-drawer');
+    expect(await drawer.innerText()).not.toContain('部署终止');
+    expect(await drawer.innerText()).not.toContain('公网');
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached' });
+    await button('跳转到处置结果');
+    expect(await text()).toContain('9 / 9');
+    expect(await page.locator('.st-public [data-tone="ok"]').count()).toBe(9);
+    await button('跳转到容量预警');
+    expect(await page.locator('.st-cells [data-lit]').count()).toBe(0);
+    expect(await text()).not.toContain('已恢复');
+    expect(await text()).not.toContain('12 分 12 秒');
+    await page.locator('.mh-source select').selectOption('queue');
+    await button('跳转到首次采样');
+    expect(await text()).toContain('0.84');
+    expect(await text()).not.toContain('11.16');
+    await button('跳转到写入预警');
+    expect(await text()).toContain('11.16');
+    expect(await text()).not.toContain('原部署完成');
+    await button('核对回执');
+    expect(await drawer.innerText()).toContain('14:39:28.601');
+    expect(await drawer.innerText()).not.toContain('14:46');
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached' });
+    await button('跳转到读数缺失');
+    expect(await text()).toContain('暂停结案');
+    expect(await text()).toContain('缺测');
+    await button('跳转到队列复核');
+    expect(await text()).not.toContain('原部署完成');
+    await button('跳转到原单完成');
+    expect(await text()).toContain('原部署完成，无需重提');
+    expect(await text()).not.toContain('公网');
+    await button('跳转到原单入队');
+    expect(await text()).not.toContain('11.16');
+    expect(attempts).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}, 60000);

@@ -19,7 +19,7 @@ from .analysis import DIRECT_PERIOD, LEVELS, stamp
 from .ledger import TTL, history, open_db, refresh_delivery, report, review, take
 from .sources import CDS, MAP, WEBHOOK, clock, collect, identifier
 
-PERIOD = {"overview": 60, "map": DIRECT_PERIOD, "inspections": 300, "board": 3600, "boardReference": 3600,
+PERIOD = {"admission": 10, "overview": 60, "map": DIRECT_PERIOD, "inspections": 300, "board": 3600, "boardReference": 3600,
           "janitor": 300, "blocks": 60, "dispatch": 300, "verifier": 60, "builds": 300, "buildOutcomes": 300}
 STATIC_SECONDS = 30
 REVIEWS = {"tested": "本地验证通过，待线上复核", "investigated": "已核查，持续观察", "incomplete": "已核查，待补证据"}
@@ -47,6 +47,8 @@ def heartbeat(path, now):
 
 
 def channels(projects, diagnose=False, compare_board=False):
+    if "admission-only" in projects:
+        return ["admission"]
     result = ["overview"]
     if MAP in projects:
         result.extend(["map", "inspections"])
@@ -57,7 +59,7 @@ def channels(projects, diagnose=False, compare_board=False):
     if CDS in projects and diagnose:
         result.extend(["streams", "handoffs", "janitor", "blocks"])
         if MAP in projects:
-            result.extend(["dispatch", "verifier", "builds", "buildOutcomes"])
+            result.extend(["dispatch", "verifier", "builds", "buildOutcomes", "admission"])
     return result
 
 
@@ -84,6 +86,12 @@ def show(data, structured=False):
             for lane in journey["lanes"]:
                 if lane["tasks"]:
                     print(f"  {lane['signal']}  {lane['tasks']} 个任务，完整回读 {lane['complete']}，核验超时 {lane['pending']}")
+    if queue := data.get("admission"):
+        if queue["state"] == "gap":
+            print("MAP 预览启动队列待核对，当前没有可靠读数。")
+        else:
+            print(f"MAP 预览启动队列 · {stamp(queue['at'])} · 预算内可用 {queue['available']} MB · "
+                  f"{queue['operations']} 次部署共 {queue['starts']} 个服务等待内存。")
     if data["sourceAt"]:
         print(f"CDS 正式环境 · {stamp(data['sourceAt'])} · {data['total']} 个订阅目标 · "
               f"{data['red']} 红 · {data['unknown']} 未知")
@@ -134,7 +142,7 @@ def readings(projects, options, once=False, receipt_key=None):
     """Keep at most one reader per source. A stuck socket cannot delay the clock or process exit."""
     inbox = Queue()
     selected = channels(projects, options.diagnose, getattr(options, "compare_board", False))
-    folder = os.getenv("PERCEPTION_LITERARY_DIR") if MAP in projects else None
+    folder = os.getenv("PERCEPTION_LITERARY_DIR") if MAP in projects and "admission-only" not in projects else None
     if getattr(options, "literary_only", False):
         selected = []
     remote = getattr(options, "literary_api", None)
@@ -308,6 +316,7 @@ check 和 status 返回 2 表示采集缺口或执行失败。风险以事件状
     verify.add_argument("--result", choices=REVIEWS, required=True)
     verify.add_argument("--sha256", required=True)
     root.add_argument("--literary-only", action="store_true", help="仅消费 MAP 文学创作信号，使用独立的状态目录")
+    root.add_argument("--admission-only", action="store_true", help="仅读取 MAP 预览启动队列，使用独立的状态目录")
     return root
 
 
@@ -315,6 +324,10 @@ def main():
     args = parser().parse_args()
     os.umask(0o077)
     projects = tuple(sorted(set(args.project or [CDS, MAP])))
+    if args.admission_only:
+        if args.project or args.literary_only or getattr(args, "diagnose", False) or getattr(args, "duty", False):
+            raise ValueError("队列独立观测仅支持 MAP 和 CDS 联合只读，不能与其他采集或投递选项混用。")
+        projects = (CDS, MAP, "admission-only")
     if args.literary_only:
         if args.project or getattr(args, "diagnose", False):
             raise ValueError("仅文学创作模式不能同时指定项目或 CDS 诊断。")
@@ -331,7 +344,7 @@ def main():
     if args.command not in ("check", "watch") and not (path / "state.sqlite3").is_file():
         raise ValueError("尚无观测记录，请先运行 check 或 watch。")
     with closing(open_db(path, projects)) as db:
-        if args.command in ("watch", "check"):
+        if args.command in ("watch", "check") and not args.admission_only:
             args.literary_api = literary_api.bind(db, projects)
         if args.command == "watch":
             with open(path / "watch.lock", "a") as lock:
@@ -388,6 +401,8 @@ def main():
         data = report(db, projects, clock(), records=records, path=path if records else None,
                       required=() if args.literary_only else channels(projects))
         show(data, args.json)
+        if args.admission_only:
+            return 2 if not data.get("admission") or data["gaps"] else 0
         if (not data["sourceAt"] and not args.literary_only) or data["gaps"] or (
                 MAP in projects and data["literary"]["feed"] != "ok" and (
                     args.literary_only or os.getenv("PERCEPTION_LITERARY_DIR")

@@ -111,7 +111,7 @@ def workers(path, projects, options):
             server = _bind(target, Handler)
             inode = target.lstat().st_ino
             start(lambda: server.serve_forever(poll_interval=0.2))
-        if not getattr(options, "literary_only", False):
+        if not getattr(options, "literary_only", False) and not getattr(options, "admission_only", False):
             inputs = {name: os.environ[key] for name in ("cds", "map")
                       if os.getenv(key := "PERCEPTION_" + name.upper() + "_CHANGES_DIR")}
             if inputs:

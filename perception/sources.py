@@ -395,6 +395,14 @@ def build_progress(doc, now):
                 recentEvent=recent_event, staleEvent=stale_event, lastEnv=after_environment, stalledRefs=stalled_refs)
 
 
+def operation_ref(row):
+    """Bind a start request to one operation generation without retaining the branch or run."""
+    names = [identifier(row.get(k)) for k in ("branchId", "operationId")]
+    generation = row.get("operationGeneration")
+    if all(names) and type(generation) is int and generation > 0:
+        return sha256(json.dumps([*names, generation]).encode()).hexdigest()
+
+
 def build_outcomes(doc, now):
     """Keep only a private join key, an explicit terminal status and a small set of explanations."""
     rows = doc["runs"]
@@ -426,7 +434,42 @@ def build_outcomes(doc, now):
                         code = "cds.artifact.unconfirmed"
         cause = {"cds.phase.wait_timeout": "wait", "cds.artifact.unconfirmed": "artifact"}.get(code)
         results[ref] = dict(end=end, state=row["status"], cause=cause)
+        op = operation_ref(row)
+        if op and (row["status"] != "running" or (row.get("phase") == "complete" and not row.get("failure"))):
+            results[ref]["operation"] = op
+            if code == "cds.start.memory_timeout" and row.get("phase") == "start-admission":
+                results[ref]["cause"] = "memory"
     return results
+
+
+def complete_memory_result(outcomes, rows, host, key, timeout, started):
+    """Optional detail for the newest recent MAP start timeout. Never lose a valid terminal result."""
+    candidates = [(result["end"], row["id"], result) for row in rows
+                  if re.fullmatch(r"dr_[a-f0-9]{24}", row["id"])
+                  and (result := outcomes.get(verifier_ref(row["id"])))
+                  and result.get("cause") == "memory" and result.get("operation")
+                  and result["end"] >= started-600_000]
+    remaining = timeout - (clock() - started) / 1000 - .35
+    if not candidates or remaining < .5:
+        return
+    end, run_id, result = max(candidates)
+    try:
+        row = get_json(host + "/api/deployment-runs/" + run_id, key, min(2, remaining))["run"]
+        if (row["id"] != run_id or row["projectId"] != MAP or operation_ref(row) != result["operation"]
+                or row["status"] != "failed" or row["failure"]["code"] != "cds.start.memory_timeout"
+                or timestamp(row["finishedAt"]) != end or not isinstance(row["events"], list)):
+            return
+        times = [at for event in row["events"] if event.get("status") in ("failed", "error")
+                 and "启动预算内可用" in str(event.get("message") or "")
+                 and "超时" in str(event.get("message") or "")
+                 and 0 < (at := timestamp(event.get("at"))) <= end]
+        if times:
+            result["firstErrorAt"] = min(times)
+    except error.HTTPError as e:
+        e.close()
+    except (OSError, http.client.HTTPException, KeyError, TypeError, AttributeError,
+            ValueError, OverflowError, RecursionError, error.URLError):
+        return
 
 
 def verifier_queue(host, key, timeout):
@@ -667,6 +710,18 @@ def collect(source, projects, timeout=10, *, receipt_key=None):
             key = os.environ.get("PERCEPTION_CDS_KEY") or os.environ.get("AI_ACCESS_KEY")
             if not key:
                 raise KeyError
+            if source == "admission":
+                if not (MAP in projects and CDS in projects):
+                    raise ValueError
+                from .preview import normalize
+                doc = get_json(host + "/api/cds-system/perf-health", key, timeout)
+                try:
+                    data = normalize(doc, clock())
+                except (KeyError, ValueError, TypeError, AttributeError):
+                    outcome = "contract"
+                else:
+                    outcome = "ok"
+                return dict(source=source, started=started, at=clock(), outcome=outcome, data=data)
             if source == "verifier":
                 if MAP not in projects or CDS not in projects:
                     raise ValueError
@@ -715,6 +770,8 @@ def collect(source, projects, timeout=10, *, receipt_key=None):
                    "handoffs": lambda d: handoffs(d, clock())}
         try:
             data = convert[source](response)
+            if source == "buildOutcomes" and CDS in projects:
+                complete_memory_result(data, response["runs"], host, key, timeout, started)
             outcome = "ok"
         except (KeyError, TypeError, ValueError, AttributeError):
             outcome = "contract"

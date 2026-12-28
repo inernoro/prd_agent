@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { projectActivity, projectLiterary } from './literary-projection.js';
 import { join } from 'node:path';
+import { projectStartQueue } from './start-queue-projection.js';
 import { perceptionStates, type PerceptionCase, type PerceptionView } from '../shared/perception.js';
 
 type Target = { id: string; environment?: string; projectId?: string; overviewIncluded?: boolean };
@@ -78,11 +79,20 @@ export async function perceptionProjection(
     const visible = targets.filter(t => t.environment === 'production' && t.overviewIncluded && (!scope || t.projectId === scope));
     const projects = new Set(visible.map(t => t.projectId));
     const targetProjects = new Map(visible.map(t => [t.id, t.projectId]));
-    const cases = doc.cases.filter(c => projects.has(c.projectId))
+    const joint = !scope && projects.has('prd-agent') && projects.has('cds-self-monitor');
+    const cases = doc.cases.filter(c => projects.has(c.projectId)
+        && (joint || (c as { key?: string }).key !== 'preview.map.start-memory'))
       .map(c => projectCase(c, now))
       .filter(c => c.targetIds.every(id => targetProjects.get(id) === c.projectId));
     const perception: PerceptionView = { generatedAt: doc.generatedAt, expiresAt: doc.expiresAt, cases };
-    if (!scope && projects.has('prd-agent') && projects.has('cds-self-monitor') && doc.buildFollowup) {
+    if (joint && doc.admission !== undefined) {
+      try {
+        perception.admission = projectStartQueue(doc.admission, now);
+      } catch {
+        perception.admission = { at: 0, state: 'gap', starts: 0, operations: 0, unknown: 0, history: [], roles: [] };
+      }
+    }
+    if (joint && doc.buildFollowup) {
       const { observed, pending, running, cancelled, failed, wait, artifact } = doc.buildFollowup;
       if ([observed, pending, running, cancelled, failed, wait, artifact].every(
         n => Number.isSafeInteger(n) && n >= 0 && n <= 2400,

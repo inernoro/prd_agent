@@ -40,6 +40,7 @@ export interface PerceptionView {
     wait: number; artifact: number;
   };
   literary?: LiteraryView;
+  admission?: StartQueue;
   canRespond?: boolean;
 }
 
@@ -103,4 +104,27 @@ export interface ReaderRecovery {
 export interface LiteraryActivity {
   tasks: ActivityTask[];
   runs: ReaderRecovery[];
+}
+
+export const previewRoles = ['api', 'admin', 'llmgw', 'llmgw-serve', 'design-opendesign', 'llmgw-web', 'other'] as const;
+export type PreviewRole = typeof previewRoles[number];
+export type StartAction = { stage: 'unknown' } | {
+  at: number; sha: string; stage: 'dispatch' | 'accepted' | 'observe' | 'verified' | 'handoff';
+  total: number; running: number; passes: number;
+};
+export type StartResult = {
+  since: number; first: number; confirmedAt: number; last: number; ended: number;
+  outcome: 'memory' | 'running' | 'failed' | 'cancelled';
+  waitingSince?: number; deadlineAt?: number; firstErrorAt?: number;
+};
+export interface StartQueue {
+  recent?: StartResult;
+  at: number; state: 'observed' | 'confirmed' | 'clear' | 'gap';
+  starts: number; operations: number; unknown: number;
+  roles: PreviewRole[]; history: [number, number | null, number][];
+  available?: number | null; requested?: number; headroom?: number; reserved?: number;
+  required?: number; first?: number; since?: number; confirmedAt?: number; slots?: number;
+  waitingSince?: number; deadlineAt?: number; rechecking?: boolean;
+  waiting?: { at: number; roles: PreviewRole[]; need: number }[];
+  action?: StartAction;
 }

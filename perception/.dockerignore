@@ -2,6 +2,8 @@
 !__init__.py
 !__main__.py
 !analysis.py
+!preview.py
+!admission.py
 !ledger.py
 !healing.py
 !receipts.py
