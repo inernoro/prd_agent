@@ -98,6 +98,15 @@ describe('资源采样探针', () => {
     }
     expect(await check(ready)).toMatchObject({ status:'pass', observedValue:0 });
   });
+  it('等待其他探针期间到达的新帧不能被判作未来时间', async () => {
+    let newest = ready;
+    const doc = await buildSelfCheck(healthyDeps({
+      resourceSample: () => newest,
+      httpStats: async () => { newest = { ...ready, sampledAt: NOW + 25 }; return null; },
+    }));
+    expect(newest.sampledAt).toBeGreaterThan(NOW);
+    expect(doc.checks[id]).toMatchObject({ status:'pass', observedValue:0 });
+  });
   it('单次不完整跨过两轮常设检查，后续好帧不能马上抹去失败', async () => {
     expect(await check({ ...ready, lastIncompleteAt: NOW - 10 * MIN + 1 })).toMatchObject({ status:'fail', observedValue:1 });
     expect(await check({ ...ready, lastIncompleteAt: NOW - 10 * MIN })).toMatchObject({ status:'pass', observedValue:0 });

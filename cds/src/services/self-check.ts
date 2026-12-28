@@ -276,6 +276,8 @@ async function boundedSelfRead<T>(read: () => T | Promise<T>, fallback: T): Prom
 }
 
 export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc> {
+  // One synchronous observation. A frame arriving during async checks belongs to the next read.
+  const resourceFrame = deps.resourceSample?.();
   const now = deps.now();
   const time = new Date(now).toISOString();
   const checks: SelfCheckItem[] = [];
@@ -458,7 +460,7 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
   const cycle = deps.cycleHealth();
   const startedAt = deps.processStartedAt();
   if (deps.resourceSample) {
-    const frame = deps.resourceSample();
+    const frame = resourceFrame;
     const warming = !frame && startedAt !== null && now >= startedAt && now - startedAt < RESOURCE_SAMPLE_STARTUP_MS;
     const fresh = frame && Number.isFinite(frame.intervalMs) && frame.intervalMs > 0
       && now >= frame.sampledAt && now - frame.sampledAt < 2 * frame.intervalMs;
