@@ -580,21 +580,27 @@ def compute_accelerated_intervals(
         nonlocal out_cursor, accel_count
         if e_val - s_val < 0.03:
             return
-        out_dur = (e_val - s_val) / rt_val
+        # 限制倍率（<= 12x）后若单段纯静止仍超出 max_out，仅截取 max_out 对应的快进切片，
+        # 跳过其余像素完全一致的冗余静止帧，确保无论闲置 30s 还是 60s 输出都不超预算
+        trim_end = e_val
+        if rt_val > 1.05 and (e_val - s_val) / rt_val > max_out + 1e-6:
+            trim_end = min(e_val, s_val + rt_val * max_out)
+        out_dur = (trim_end - s_val) / rt_val
         if out_dur < 0.04:
             return
         if rt_val > 1.05:
             accel_count += 1
-        segments.append(
-            {
-                "start": round(s_val, 3),
-                "end": round(e_val, 3),
-                "rate": float(rt_val),
-                "outStart": round(out_cursor, 3),
-                "outEnd": round(out_cursor + out_dur, 3),
-                "savedSec": round(max(0.0, (e_val - s_val) - out_dur), 3),
-            }
-        )
+        item = {
+            "start": round(s_val, 3),
+            "end": round(trim_end, 3),
+            "rate": float(rt_val),
+            "outStart": round(out_cursor, 3),
+            "outEnd": round(out_cursor + out_dur, 3),
+            "savedSec": round(max(0.0, (e_val - s_val) - out_dur), 3),
+        }
+        if trim_end < e_val - 1e-3:
+            item["rawEnd"] = round(e_val, 3)
+        segments.append(item)
         out_cursor += out_dur
 
     for as_, ae_, rt in merged_accel:
@@ -626,12 +632,15 @@ def remap_timestamp_segments(raw_sec: float, segments: list[dict]) -> float:
     for seg in segments:
         s_val = float(seg["start"])
         e_val = float(seg["end"])
+        raw_end = float(seg.get("rawEnd") or e_val)
         os_val = float(seg["outStart"])
         rate = max(0.01, float(seg.get("rate") or 1.0))
         if raw_sec <= s_val:
             return round(os_val, 2)
         if raw_sec <= e_val:
             return round(os_val + (raw_sec - s_val) / rate, 2)
+        if raw_sec <= raw_end:
+            return round(float(seg["outEnd"]), 2)
     return round(float(segments[-1]["outEnd"]), 2)
 
 
@@ -935,6 +944,11 @@ def compact_and_transcode(
                 {
                     "start": round(eff_start + float(seg["start"]), 3),
                     "end": round(eff_start + float(seg["end"]), 3),
+                    **(
+                        {"rawEnd": round(eff_start + float(seg["rawEnd"]), 3)}
+                        if "rawEnd" in seg
+                        else {}
+                    ),
                     "rate": float(seg["rate"]),
                     "outStart": round(cumulative_out_sec + float(seg["outStart"]), 3),
                     "outEnd": round(cumulative_out_sec + float(seg["outEnd"]), 3),
@@ -946,6 +960,7 @@ def compact_and_transcode(
             rt = float(seg["rate"])
             abs_s = eff_start + float(seg["start"])
             abs_e = eff_start + float(seg["end"])
+            abs_raw_e = eff_start + float(seg.get("rawEnd") or seg["end"])
             clips_segments.append((in_idx, abs_s, abs_e, rt))
             if rt > 1.05:
                 speed_segments.append(
@@ -953,7 +968,7 @@ def compact_and_transcode(
                         "startSec": round(cumulative_out_sec + float(seg["outStart"]), 2),
                         "endSec": round(cumulative_out_sec + float(seg["outEnd"]), 2),
                         "rawStartSec": round(abs_s, 2),
-                        "rawEndSec": round(abs_e, 2),
+                        "rawEndSec": round(abs_raw_e, 2),
                         "rate": rt,
                         "savedSec": round(float(seg.get("savedSec") or 0.0), 2),
                         "label": "跳过闲置",

@@ -347,14 +347,40 @@ class VisualVideoCompactionTests(unittest.TestCase):
         accel_segs = [s for s in segs if s["rate"] > 1.05]
         self.assertEqual(len(accel_segs), 1)
         self.assertGreaterEqual(accel_segs[0]["start"], 3.80)
-        self.assertAlmostEqual(accel_segs[0]["end"], 14.86, places=2)
+        self.assertAlmostEqual(accel_segs[0].get("rawEnd", accel_segs[0]["end"]), 14.86, places=2)
         self.assertGreaterEqual(accel_segs[0]["rate"], 10.0)
-        self.assertLessEqual(accel_segs[0]["outEnd"] - accel_segs[0]["outStart"], 1.0)
+        self.assertLessEqual(accel_segs[0]["outEnd"] - accel_segs[0]["outStart"], 0.50 + 1e-3)
         # 豁免窗 2.0..3.5 保持 1:1 映射
         self.assertEqual(prepare_video.remap_timestamp_segments(2.0, segs), 2.0)
         self.assertEqual(prepare_video.remap_timestamp_segments(3.5, segs), 3.5)
-        # 15.0s 之后大幅前移（12x 上限 + 0.14s 起势锚点下原 15.0s -> ~4.9s < 5.2s）
-        self.assertLess(prepare_video.remap_timestamp_segments(15.0, segs), 5.2)
+        # 15.0s 之后大幅前移（<= 0.50s 闲置输出上限下，原 15.0s -> ~4.49s < 4.6s）
+        self.assertLess(prepare_video.remap_timestamp_segments(15.0, segs), 4.6)
+
+        # 超长单段静止（60s / 30s）即使受 12x 限幅，也严格遵守 max_accel_span=0.50s 输出上限
+        for long_dur in (30.0, 60.0):
+            long_segs, long_acc = prepare_video.compute_accelerated_intervals(
+                long_dur, [(0.0, long_dur)], max_static=0.85, keep_static=0.35, max_accel_span=0.50
+            )
+            self.assertEqual(long_acc, 1)
+            long_accel = [s for s in long_segs if s["rate"] > 1.05][0]
+            self.assertLessEqual(long_accel["rate"], 12.0)
+            self.assertLessEqual(long_accel["outEnd"] - long_accel["outStart"], 0.50 + 1e-3)
+            self.assertLessEqual(long_segs[-1]["outEnd"], 0.90)
+            self.assertGreater(long_accel["savedSec"], long_dur - 1.0)
+            self.assertEqual(prepare_video.remap_timestamp_segments(long_dur, long_segs), round(long_segs[-1]["outEnd"], 2))
+
+        # 合并相邻静止段后同样严格遵守 max_accel_span=0.50s 输出上限
+        merged_segs, merged_acc = prepare_video.compute_accelerated_intervals(
+            24.0,
+            [(1.0, 11.0), (11.02, 22.0)],
+            max_static=0.85,
+            keep_static=0.35,
+            max_accel_span=0.50,
+            freeze_bridge_gap=0.05,
+        )
+        self.assertEqual(merged_acc, 1)
+        merged_accel = [s for s in merged_segs if s["rate"] > 1.05][0]
+        self.assertLessEqual(merged_accel["outEnd"] - merged_accel["outStart"], 0.50 + 1e-3)
 
     def test_pixel_freeze_detector_preserves_small_moving_mouse_cursor(self):
         """回归保护：小面积鼠标指针移动（仅占全屏 <0.2%）绝不能被误判为静止而快进吞掉。"""
@@ -584,6 +610,16 @@ class VisualVideoCompactionTests(unittest.TestCase):
             self.assertGreaterEqual(verify_fail["endSec"] - intent_fail["startSec"], 5.0 - 0.05)
             self.assertGreaterEqual(verify_fail["endSec"] - verify_fail["startSec"], 1.2 - 0.05)
             self.assertGreaterEqual(meta_fail["acceleratedIdleCount"], 1)
+
+            # 非整帧卡片时长（如文档推荐的 cardSec=3.5 @ 25fps -> 88 帧 = 3.52s）关闭闲置快进时，
+            # tpad 补帧与字幕末尾精确对齐，绝不触发“源片帧率或时长与字幕不符”
+            plan_half_card = json.loads(json.dumps(plan))
+            plan_half_card["cardSec"] = 3.5
+            out_half_card = tdir / "demo_card35_noaccel.mp4"
+            prepare_walkthrough.render(plan_half_card, out_half_card, auto_accelerate_idle=False)
+            self.assertTrue(out_half_card.is_file())
+            meta_half = json.loads(out_half_card.with_suffix(".meta.json").read_text(encoding="utf-8"))
+            self.assertAlmostEqual(meta_half["subtitles"][0]["endSec"], 3.52, places=2)
 
 
 if __name__ == "__main__":

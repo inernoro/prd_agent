@@ -29,15 +29,20 @@ STATE = {"pass": "通过", "observe": "观察", "unverified": "未验证", "fail
 SEVERITY = {"P0": "阻断", "P1": "严重", "P2": "一般", "P3": "轻微"}
 
 
-def resolve_card_sec(plan):
-    """支持 plan['cardSec'] 配置首尾卡片时长（2~10 秒），缺省保持 CARD_SEC=10 以兼容既有契约。"""
+def resolve_card_frames(plan):
+    """将首尾卡片时长量化到输出帧率（25fps）的整数帧，确保 tpad 补帧与字幕时间轴完全一致。"""
     raw = plan.get("cardSec") if isinstance(plan, dict) else None
     if raw is None:
-        return CARD_SEC
+        return CARD_SEC * FPS
     val = float(raw)
     if not (2.0 <= val <= 10.0):
         raise ValueError(f"首尾卡片时长须在 2 至 10 秒之间，当前为 {raw!r}")
-    return val
+    return round(val * FPS)
+
+
+def resolve_card_sec(plan):
+    """支持 plan['cardSec'] 配置首尾卡片时长（2~10 秒，按输出帧率对齐），缺省保持 CARD_SEC=10。"""
+    return resolve_card_frames(plan) / FPS
 
 
 def line(value, limit):
@@ -282,7 +287,8 @@ def render(
     output = output.resolve()
     if output.suffix.lower() != ".mp4" or any((p / ".git").is_file() or (p / ".git" / "HEAD").is_file() for p in output.parents):
         raise ValueError("请输出到 Git 仓库外的 MP4 文件")
-    card_sec = resolve_card_sec(plan)
+    card_frames = resolve_card_frames(plan)
+    card_sec = card_frames / FPS
     clips, cues, chapters = build_timeline(plan)
     raw_total_sec = round(card_sec * 2 + sum(end - start for _, start, end in clips), 2)
 
@@ -404,7 +410,7 @@ def render(
                         "startSec": round(cursor_out + float(seg["outStart"]), 2),
                         "endSec": round(cursor_out + float(seg["outEnd"]), 2),
                         "rawStartSec": round(start + float(seg["start"]), 2),
-                        "rawEndSec": round(start + float(seg["end"]), 2),
+                        "rawEndSec": round(start + float(seg.get("rawEnd") or seg["end"]), 2),
                         "rate": float(seg["rate"]),
                         "savedSec": round(float(seg.get("savedSec") or 0.0), 2),
                         "label": "跳过闲置",
@@ -453,7 +459,7 @@ def render(
 
     labels = "".join(f"[v{i}]" for i in range(len(clips)))
     filters.append(f"{labels}concat=n={len(clips)}:v=1:a=0,"
-                   f"tpad=start_duration={card_sec}:stop_duration={card_sec}:color=0x15282c,ass=captions.ass[vout]")
+                   f"tpad=start={card_frames}:stop={card_frames}:color=0x15282c,ass=captions.ass[vout]")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="walkthrough-") as tmp:
         Path(tmp, "captions.ass").write_text(ass, encoding="utf-8")
