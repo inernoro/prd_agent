@@ -50,7 +50,20 @@ test('万条Offering聚合成两家供应方，但全部线路均可独立检索
   assert.equal(collectionPage(routes, 'o9999', x => x.id, 1, 10).items[0].id, 'o9999');
 });
 
-import { providerForDetail, logicalForDetail, physicalForDetail, traceRouteStatus } from '../src/lib/modelDetailIdentity.ts';
+import { providerForDetail, logicalForDetail, physicalForDetail, modelForRequest, traceRouteStatus } from '../src/lib/modelDetailIdentity.ts';
+test('从请求回查型号按当时的供应方和线路覆写定位，不套用同名路由或其他型号的价格', () => {
+  const a = { id: 'a', platformId: 'p1', modelName: 'gpt-6.3-astra' };
+  const b = { id: 'b', platformId: 'p2', modelName: 'default-chat' };
+  const route = { offerings: [
+    { targetId: 'a', targetKind: 'model' },
+    { targetId: 'b', targetKind: 'model', upstreamModelId: 'gpt-6.3-astra' },
+  ] };
+  assert.equal(modelForRequest([a,b], route, 'p2', 'gpt-6.3-astra'), b);
+  assert.equal(modelForRequest([a,b], route, '', 'gpt-6.3-astra'), null);
+  assert.equal(modelForRequest([a,b], route, 'p2', 'default-chat'), null);
+  assert.equal(modelForRequest([a,b], null, 'p2', 'gpt-6.3-astra'), null);
+  assert.equal(modelForRequest([a,b], null, 'p1', 'gpt-6.3-astra'), a);
+});
 test('同名Provider详情以ID为准，不能混入另一家的元信息', () => {
   const providers = [{ id: 'p1', name: '同名' }, { id: 'p2', name: '同名' }];
   assert.equal(providerForDetail(providers, 'p2', '同名').id, 'p2');
