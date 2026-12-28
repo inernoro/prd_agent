@@ -1,4 +1,6 @@
+import { recordSnapshot } from './record-snapshot';
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
 import { flushSync } from 'react-dom';
 import { Archive, ArrowRight, ArrowUp, BookOpen, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Clock3, Code2, CornerUpLeft, Diamond,
   GitBranch, GitFork, History, Images, Layers, List, Map as MapIcon, MessagesSquare, Network, PenTool, ScanEye, Search, ShieldCheck, Target, User, X } from 'lucide-react';
@@ -190,7 +192,17 @@ type Props = {
 };
 
 export function RecordTimeline({ renderHeader, entry, version, requirement, onView, onAccept, onOriginal, onScreen, initialProof, onProofVersion }: Props) {
+  const location = useLocation();
+  const wideMap = useMemo(() => typeof window === 'undefined' ? undefined : window.matchMedia?.('(min-width: 1021px) and (min-height: 661px)'), []);
+  const [sidebar, setSidebar] = useState(wideMap?.matches ?? false);
+  useLayoutEffect(() => {
+    if (!wideMap) return;
+    const sync = () => setSidebar(wideMap.matches);
+    wideMap.addEventListener('change', sync);
+    return () => wideMap.removeEventListener('change', sync);
+  }, [wideMap]);
   const scroll = useRef<HTMLDivElement>(null);
+  const [changeLine, setChangeLine] = useState<Line>();
   const bottomJump = useRef<{ index: number; previous: number }>();
   const [active, setActive] = useState(-1);
   const [expanded, setExpanded] = useState(false);
@@ -200,6 +212,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
   const [back, setBack] = useState('');
   const [msg, setMsg] = useState<Line>();
   const [term, setTerm] = useState('');
+  const [searchPage, setSearchPage] = useState(0);
   const [branch, setBranch] = useState('');
   const [chosen, setChosen] = useState(initialProof);
   const [quoteFrom, setQuoteFrom] = useState('');
@@ -217,6 +230,9 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
   const graph = (key = '') => { setBranch(key); setPanel('事件关系'); };
   const runs = entry.runs.filter(r => r.version === version.version).reverse();
   const recent = runs[0];
+  const snapshot = recordSnapshot(entry, version.version, recent);
+  const archived = recent && snapshot?.runId === recent.id;
+  const fromPlan = recent && location.state?.recordPlan === recent.id;
   const run = chosen ? entry.runs.find(r => r.id === chosen && r.version === (proofOrigin?.version ?? version.version)) : recent;
   const proofVersion = entry.versions.find(row => row.version === run?.version) ?? version;
   const plan = useMemo(() => nextStep(entry, version, recent), [entry, version, recent]);
@@ -243,7 +259,8 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     <GitBranch /><span><b>{deployment.label}</b>{deployment.summary && <span>{deployment.summary}</span>}</span><small>明细</small><ChevronRight />
   </button>;
   const basis = roundFacts(proofVersion, run);
-  const shots = Object.entries(run?.visual ?? {}).filter(([, row]) => row?.imageId || row?.referenceImageId);
+  const shots = Object.entries(run?.visual ?? {}).filter(([key, row]) =>
+    (row?.imageId || row?.referenceImageId) && (!snapshot || (run?.id === snapshot.runId && snapshot.pairs.includes(key))));
   const pair = shots.find(([key]) => key === proofKey) ?? shots.find(([key]) =>
     run?.programEvidence?.[key as keyof NonNullable<DesignRun['programEvidence']>]?.review?.matched === false) ?? shots[0];
   const sources = [pair?.[1]?.referenceImageId, pair?.[1]?.imageId].map(id => id && designArtifact(entry.projectId, id));
@@ -259,6 +276,17 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
       return [trace.owner, trace.result, progress?.reason, progress && progressNames[progress.stage], ...trace.items.map(item => item.id)];
     }) ?? []]
     .join(' ').toLowerCase().includes(term.trim().toLowerCase()));
+  const searchStart = Math.min(searchPage, pageOf(results.length - 1)) * pageSize;
+  const searchEnd = Math.min(searchStart + pageSize, results.length);
+  const turnSearchPage = (button: HTMLButtonElement, direction: -1 | 1) => {
+    const dialog = button.closest('dialog');
+    setSearchPage(pageOf(searchStart) + direction);
+    requestAnimationFrame(() => {
+      if (!dialog?.open) return;
+      dialog.scrollTop = 0;
+      dialog.querySelector<HTMLButtonElement>('[data-row]')?.focus({ preventScroll: true });
+    });
+  };
   const node = (n: number) => scroll.current?.querySelector<HTMLElement>('[data-node="' + n + '"]');
   function go(n: number, instant = false) {
     const switchPage = expanded && pageOf(n) !== pageOf(firstIndex);
@@ -280,7 +308,10 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     box.scrollTo({ top, behavior: instant || reduce ? 'instant' : 'smooth' });
     setActive(n);
   }
-  useLayoutEffect(() => { go(-1, true); }, []);
+  useLayoutEffect(() => {
+    go(fromPlan ? -2 : -1, true);
+    if (fromPlan && !initialProof) scroll.current?.querySelector<HTMLButtonElement>('[data-accept-link]')?.focus({ preventScroll: true });
+  }, []);
   function locate() {
     const box = scroll.current!;
     const jump = bottomJump.current;
@@ -454,7 +485,9 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     .sort((a, b) => Number(b.key === branch) - Number(a.key === branch) || b.event!.next.length - a.event!.next.length || byStart(a.key, b.key));
   const fork = links.find(row => row.event!.next.length > 1);
   const planTitle = requirement ? requirement.title : '目标与计划';
-  const showChange = (row: Group) => { setMsg(source(row)); setPanel('计划变更'); };
+  const showChange = (row: Group) => { setChangeLine(source(row)); setPanel('计划变更'); };
+  const previousRule = decision && topics.get(decision.from);
+  const reviewNote = previousRule && source(previousRule).cited;
   const label = (key: string) => {
     const [id, slot] = key.split('/');
     return (proofVersion.screens.find(screen => screen.id === id)?.name ?? id) + ' · ' + (slotNames[slot] ?? slot);
@@ -469,7 +502,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
       <button data-key aria-pressed={!expanded} onClick={() => expanded ? change() : setOpen([])}><Diamond />关键决策</button>
       <button data-all aria-pressed={expanded} onClick={() => !expanded && change()}><List />全部记录 <small>{all.length}</small></button>
     </div>
-    <button className="rt-mobile" aria-label="时间导航" title="时间导航" onClick={() => setPanel('时间导航')}><MapIcon /></button>
+    <button data-time-index={!sidebar || undefined} className="rt-mobile" aria-label="时间导航" title="时间导航" onClick={() => setPanel('时间导航')}><MapIcon /></button>
     <button data-home aria-label="回到现在" title="回到现在" onClick={() => go(-1)}><Target /><span>回到现在</span></button>
   </>;
   return <>
@@ -486,11 +519,12 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
           {counts.invalid ? '重开后先核对实际检查范围。' : '本轮机器只查有变化的检查项。'}机器检查范围不影响独立复验范围。
         </p>}
         <div className="rt-links"><button data-plan onClick={() => setPanel('目标与计划')}><BookOpen />{planTitle}<ChevronRight /></button>
-          {onAccept && <button onClick={onAccept}>前往验收<ChevronRight /></button>}</div>
+          {latest?.cited && <button data-duties onClick={() => show(latest.cited!)}>分工与原话<ChevronRight /></button>}
+          {onAccept && <button data-accept-link onClick={onAccept}>前往验收<ChevronRight /></button>}</div>
       </article><button className="rt-line" data-future onClick={() => go(active === -2 ? -1 : -2)}>
         {active === -2 ? <><ChevronDown />回到现在</> : <><ArrowUp /><span className="rt-desktop">向上看计划</span><span className="rt-mobile">下拉看计划</span></>}</button></div></div>
       <div className="rt-wrap"><article data-node="-1"><i className="rt-now" /><time>现在</time>
-        <div className="rt-links"><strong><Target />V{version.version} · 整体进度{current && !current.signed && ' · 未签收'}</strong>
+        <div className="rt-links"><strong><Target />V{version.version} · {archived ? '历史快照' : '整体进度'}{current && (current.signed ? ' · 已签收' : ' · 未签收')}</strong>
           {(recent || onAccept) && <button data-basis onClick={() => openRun(recent, 'CDS 判定依据')}><ShieldCheck />{recent && !current ? '查看上轮判定' : 'CDS 判定依据'}<ChevronRight /></button>}</div>
         <h1>{plan.headline}</h1>
         {expanded && all.length ? <button className="rt-next-link" data-next onClick={() => go(-2)}>
@@ -516,7 +550,10 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
               {tracked !== replacement && <strong>{brief(tracked.text)}</strong>}
               <TraceSummary line={tracked} explain /></span><ChevronRight />
           </button>}
-          {decision && decision !== original && (followup || !recent || counts.failed > 0) && <p>计划调整原因　{decision.reason}</p>}
+          {proposalChange && decision && decision !== original && (followup || !recent || counts.failed > 0) &&
+            <button data-reason className="rt-reason-link" onClick={() => showChange(topics.get(proposalChange.topic)!)}>
+              <span><b>调整原因</b>　{decision.reason}</span><ChevronRight />
+            </button>}
           {!followup && summary && <p><b>{version.note?.trim() ? '本版改动' : '改动原因'}　</b>{summary}</p>}
           {current && !deployment && <div className="rt-counts">画面复验<span>{counts.reviewed} 组一致</span>{counts.failed > 0 && <strong>{counts.failed} 组重拍不符</strong>}
             {counts.missing > 0 && <span>{counts.missing} 组待复验</span>}</div>}
@@ -531,6 +568,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
           {(recent || onAccept) && <><button data-proof onClick={() => openRun(recent, '同轮图证')}><Images />{recent && !current ? '上轮设计图与实拍' : '设计图与实拍'}</button>
           <button onClick={() => setPanel('验收历程')}><Layers />{runs.length} 轮验收</button></>}
           {regions.size > 0 && <button data-coedits onClick={() => setPanel('同页改动')}><GitBranch />同页改动 {regions.size} 处</button>}
+          {archived && reviewNote && <button data-review-note onClick={() => show(reviewNote)}><ScanEye />复验原话</button>}
           <button data-graph onClick={() => graph()}><Network />事件关系</button>
           <button data-proposal onClick={() => setPanel('目标与计划')}><BookOpen />{requirement ? '工程提案' : '目标与计划'}</button>
           <button data-archive onClick={() => setPanel('设计延续档案')}><Archive />设计延续档案</button>
@@ -593,7 +631,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     </div>
     <aside><h3><MapIcon />时间导航</h3>
       {compact ? <>{jumps.slice(offset, offset + 4)}
-        <button className="rt-open-map" onClick={() => setPanel('时间导航')}>全部时间节点 · {jumps.length}<ChevronRight /></button>
+        <button data-time-index={sidebar || undefined} className="rt-open-map" onClick={() => setPanel('时间导航')}>全部时间节点 · {jumps.length}<ChevronRight /></button>
       </> : jumps}
       {graphButton}
     </aside>
@@ -601,7 +639,11 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
       {panel === '设计延续档案' && <DesignArchive entry={entry} version={version} onOriginal={onOriginal} onScreen={onScreen}
         materials={onView && (() => { setPanel(''); onView('delivery'); })} coedits={() => setPanel('同页改动')}
         evidence={current && (() => openRun(current, '同轮图证'))} />}
-      {panel === '时间导航' && <nav>{jumps}{graphButton}</nav>}
+      {panel === '时间导航' && <nav>{expanded ? jumps : <>
+        {jumps.slice(0, 2)}
+        <h3>提议与变更</h3>{jumps.filter(link => link && rows[Number(link.key) - 2]?.event)}
+        <h3>原始讨论</h3>{jumps.filter(link => link && rows[Number(link.key) - 2] && !rows[Number(link.key) - 2].event)}
+      </>}{graphButton}</nav>}
       {panel === '同页改动' && <>
         <small>V{version.version} · 按画面和区域查看各方改动，正式结论见验收。</small>
         {[...regions].map(([key, notes]) => {
@@ -617,9 +659,16 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
         })}
       </>}
       {panel === '搜索原话' && <><input autoFocus type="search" aria-label="关键词" placeholder="搜索各版本的原话或角色" value={term}
-        onChange={e => setTerm(e.currentTarget.value)} />{results.map(lineButton)}{!results.length && <p>没有找到匹配的记录。请换一个词。</p>}</>}
+        onChange={e => { setTerm(e.currentTarget.value); setSearchPage(0); }} />
+        {results.slice(searchStart, searchEnd).map(lineButton)}
+        {results.length > pageSize && <nav className="rt-pager" aria-label="搜索结果分页">
+          <button disabled={searchStart === 0} onClick={e => turnSearchPage(e.currentTarget, -1)}>上一页</button>
+          <small aria-live="polite">{searchStart + 1}–{searchEnd} / {results.length}</small>
+          <button disabled={searchEnd === results.length} onClick={e => turnSearchPage(e.currentTarget, 1)}>下一页</button>
+        </nav>}
+        {!results.length && <p>没有找到匹配的记录。请换一个词。</p>}</>}
       {panel === '记录原文' && msg && <>
-        <div className="rt-links"><Role who={msg.who} />{msg.author} · V{msg.version} · {date(msg.at)} · {msg.action}</div>
+        <div className="rt-links"><Role who={msg.who} />{msg.author !== msg.who && msg.author + ' · '}V{msg.version} · {date(msg.at)} · {msg.action}</div>
         {!crossVersion(msg) && !lateNote(msg) && progress(msg) !== msg.text && <h3>{progress(msg)}</h3>}
         {lateNote(msg) && <><small>{lateNote(msg)}</small>{continuity(msg)}</>}
         {progress(msg) === msg.text && plain(msg.text) === msg.text ? <h3>{msg.text}</h3>
@@ -635,7 +684,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
             <p>目标　{msg.fact.goal}</p><p>里程碑　{msg.fact.milestone}</p><p>轮次　{msg.fact.round}</p>
             {msg.fact.refs.length > 0 && <p>引用　{msg.fact.refs.join('、')}</p>}
           </details></>}
-        <div className="rt-links">{back && <button onClick={() => setPanel(back)}><CornerUpLeft />返回{back}</button>}
+        <div className="rt-links">{back && <button data-back-panel onClick={() => setPanel(back)}><CornerUpLeft />返回{back}</button>}
           {msg.original && onOriginal && <button onClick={() => onOriginal(msg.original!, msg.raisedIn ?? msg.version)}>打开原讨论<ChevronRight /></button>}
           {msg.fact && <button onClick={() => locateLine(msg)}>定位到该事件<ChevronRight /></button>}
           {factRun && onProofVersion && <button onClick={() => showProof(factRun)}>查看同轮图证</button>}</div></>}
@@ -700,9 +749,14 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
             <button key={i} className="rt-photo" data-image={i} onClick={() => { setPic(i); setPanel('查看大图'); }}>
               <img src={src} onError={() => setUnavailable(old => [...old, src])} alt={i ? '实拍' : '设计图'} />{i ? '同轮实拍' : '同轮设计图'}</button> :
             <p key={i}>缺少{i ? '实拍' : '设计图'}</p>)}</div>
-          <p>这里对照设计图与真实页面实拍。独立重拍的结果请查判定依据。</p></> : <p>本轮还没有可打开的图证。</p>}
+          <p>这里对照设计图与真实页面实拍。独立重拍的结果请查判定依据。</p></> : <p>{snapshot ? '快照未收录这轮图证，请在原稿查看。' : '本轮还没有可打开的图证。'}</p>}
         <div className="rt-links">{proofOrigin && <button onClick={() => { setMsg(proofOrigin.line); setPanel('记录原文'); }}><CornerUpLeft />返回原话</button>}
           {quoteLinks}
+          {fromPlan && <button data-return-plan onClick={() => {
+            go(-2, true);
+            flushSync(() => setPanel(''));
+            scroll.current?.querySelector<HTMLButtonElement>('[data-accept-link]')?.focus({ preventScroll: true });
+          }}>返回后续计划</button>}
           {run && run.version !== version.version
             ? <button onClick={() => onProofVersion?.(run)}>前往 V{run.version} 查看本轮记录</button>
             : <><button onClick={() => setPanel('CDS 判定依据')}>判定依据</button>
@@ -720,8 +774,16 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
         </section>)}
         {rows.filter(row => row.lines.length > 1 && !links.includes(row)).map(row => <section key={row.key}><h3>{progress(row.lines[0])}</h3>
           <div className="rt-lanes"><div>原话{lineButton(source(row))}</div><div>最新回复{lineButton(row.lines[0])}</div></div></section>)}</>}
-      {panel === '计划变更' && msg?.fact?.change && <><h3>原计划</h3><p>{msg.fact.change.before}</p>{relation(msg.fact.change.from)}
-        <h3>{msg.fact.change.type ?? '调整'}后</h3>{lineButton(msg)}<p>{msg.fact.change.reason}</p><p>以前的验收结果仍按原轮次保留。</p></>}
+      {panel === '计划变更' && changeLine?.fact?.change && <>
+        <h3>原计划</h3><p>{changeLine.fact.change.before}</p>
+        {relation(changeLine.fact.change.from)}
+        <h3>{changeLine.fact.change.type ?? '调整'}后</h3>{lineButton(changeLine)}
+        <p>{changeLine.fact.change.reason}</p><p>以前的验收结果仍按原轮次保留。</p>
+        <div className="rt-links">
+          {reviewNote && changeLine === proposalChange && <button data-earlier-quote onClick={() => show(reviewNote)}>原计划原话<ChevronRight /></button>}
+          {changeLine.cited && <button data-new-quote onClick={() => show(changeLine.cited!)}>调整后原话<ChevronRight /></button>}
+        </div>
+      </>}
       {panel === '目标与计划' && <>{requirement && <><h2>{requirement.title}</h2><small>工程提案 {requirement.proposalId} · 计划第 {requirement.planVersion} 版</small>
         <div className="rt-text"><ReadableNotes source={requirement.requirements} /></div></>}
         <h3>V{version.version} 的目标</h3>
