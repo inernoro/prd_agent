@@ -383,6 +383,23 @@ it('改写模式回传真实选区序号和坐标，普通批注不携带改写�
   expect(comment).not.toHaveProperty('occurrence');
 });
 
+it('选项和可编辑控件计入同文序号，但不能通过改写选中控件', async () => {
+  const t = await setup(win => {
+    win.document.body.innerHTML = '<select><option>待处理</option></select><p>待处理</p>'
+      + '<div contenteditable="true">待处理</div><textarea>待处理</textarea><svg><text>待处理</text></svg>'
+      + '<section>待处理' + '文'.repeat(8000) + '</section>';
+  });
+  t.send({ type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/', enabled: true, pickingText: true, threads: [] });
+  const doc = t.win.document;
+  doc.querySelector('option')!.click();
+  doc.querySelector('div')!.click();
+  doc.querySelector('p')!.click();
+  await tick();
+  expect(t.messages.filter(m => m.type === 'map-annotation-selected')).toMatchObject([
+    { editText: '待处理', occurrence: { index: 1, total: 3 } },
+  ]);
+});
+
 it('点选改写后取消不留下批注草稿标记，普通批注仍有标记', async () => {
   const t = await setup();
   const init = { type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/index.html?v=1', dualColumn: true };

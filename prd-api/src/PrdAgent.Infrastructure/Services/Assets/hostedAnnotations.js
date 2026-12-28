@@ -119,18 +119,21 @@
     anchor.prefix = before.toString().slice(-100); anchor.suffix = after.toString().slice(0, 100);
     return anchor;
   }
-  // 只传递本次选中文本在正文文本节点中的序号。外层还需核对原文、总数和版本。
+  // 与 SiteTextChanges.Read 的片段顺序一致。选项和可编辑控件的文字也占序号，
+  // 但不能作为改写目标。保留已有版本的片段下标，外层仍核对原文、总数和版本。
+  var skippedFragments = 'script,style,template,noscript,textarea,title,iframe,xmp,noembed,noframes,plaintext,svg,math,[data-map-annotation-layer]';
   function editOccurrence(range, text) {
     var value = text.trim();
     if (!value || !range || !document.body || value.length > 8000) return;
     var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     var node, index = -1, total = 0;
     while ((node = walker.nextNode())) {
-      if (!node.parentElement || node.parentElement.closest(excluded + ',template,iframe,svg,math,[data-map-annotation-layer]')) continue;
       var from = node.data.indexOf(value);
+      if (from < 0 || !node.parentElement || node.parentElement.closest(skippedFragments) || node.data.trim().length > 8000) continue;
       while (from >= 0) {
         // 跨标签划词可能与节点后面另一个完整短语相同。起点和终点都在选区里才能命中。
-        if (index < 0 && range.comparePoint(node, from) === 0 && range.comparePoint(node, from + value.length) === 0) index = total;
+        if (index < 0 && range.comparePoint(node, from) === 0 && range.comparePoint(node, from + value.length) === 0
+          && !node.parentElement.closest(excluded)) index = total;
         total++;
         from = node.data.indexOf(value, from + 1);
       }
