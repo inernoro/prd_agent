@@ -186,8 +186,7 @@ type ChatMessage = RetrievalInfo & {
   /** 模型的思考过程（运行时支持时才有）。长推理阶段里它是唯一在动的真实内容 */
   thinking?: string;
   streaming?: boolean;
-  /** 流式阶段：thinking / streaming / done */
-  phase?: 'thinking' | 'streaming' | 'done' | 'error';
+  phase?: 'thinking' | 'streaming' | 'done' | 'stopped' | 'error';
   applied?: 'replace' | 'append' | 'new';
   quickActions?: ChatQuickAction[];
   /** 短视频解析运行：用于把粘贴链接的回复渲染成仿真短视频卡片（而非文字块） */
@@ -2051,7 +2050,7 @@ export function ReprocessChatDrawer({
   }, [dispatchLayer, docked, pickerOpen, showCreateAgent, hidden]);
 
   const threadMessages = useMemo(() => messages.map(m => ({
-    ...m, error: m.phase === 'error' ? '回答未完成' : undefined,
+    ...m, stopped: m.phase === 'stopped', error: m.phase === 'error' ? '回答未完成' : undefined,
   })), [messages]);
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
@@ -2337,8 +2336,9 @@ export function ReprocessChatDrawer({
               const original = messages.at(-2);
               if (original?.role === 'user' && !isShortVideoMode) setInput(current => current || original.content);
               abortCurrentStream();
-              setMessages(prev => prev.map(m => m.streaming ? { ...m, phase: 'error', streaming: false,
-                content: m.content || '已停止回答。' } : m));
+              setMessages(prev => prev.map(m => m.streaming ? { ...m, streaming: false,
+                phase: isShortVideoMode ? 'error' : 'stopped',
+                content: isShortVideoMode && !m.content ? '已停止回答。' : m.content } : m));
             }}
             hideActions={isShortVideoMode || !!messages.at(-1)?.shortVideoRun}
             intro={
@@ -2703,7 +2703,7 @@ function EmptyState({ loadingDoc, entryTitle, hasAgent, docLoadError, mode, onSu
 // ── 短视频卡片块：粘贴链接后用仿真短视频卡片展示封面+视频，取代文字块 ──
 function ShortVideoCardBlock({ run, phase, content }: {
   run: import('@/services').ShortVideoMaterialRun;
-  phase?: 'thinking' | 'streaming' | 'done' | 'error';
+  phase?: ChatMessage['phase'];
   content?: string;
 }) {
   const card = run.card;
@@ -2767,7 +2767,7 @@ function MessageBubble({
     return <AskQuestion content={msg.content} skill={skill} />;
   }
 
-  const canApply = allowApply && !msg.streaming && !!msg.content && msg.phase !== 'error';
+  const canApply = allowApply && !msg.streaming && !!msg.content && msg.phase !== 'error' && msg.phase !== 'stopped';
   const busyMode = applying && applying.startsWith(`${msg.id}:`)
     ? applying.split(':')[1]
     : null;
@@ -2847,7 +2847,7 @@ function MessageBubble({
           </div>
         )}
 
-        {!msg.streaming && msg.phase !== 'error' && msg.quickActions && msg.quickActions.length > 0 && (
+        {!msg.streaming && msg.phase !== 'error' && msg.phase !== 'stopped' && msg.quickActions && msg.quickActions.length > 0 && (
           <QuickActionGroups
             actions={msg.quickActions}
             applying={applying}

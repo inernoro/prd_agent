@@ -140,7 +140,7 @@ export default function AskThread({
   const empty = !editing && messages.length === 0;
   const showOpening = empty && openingQuestions.length > 0 && !refusal;
   const completedAnswer = !isBusy && latest?.role === 'assistant'
-    && !latest.streaming && !latest.error && latest.content.trim() ? latest : null;
+    && !latest.streaming && !latest.error && !latest.stopped && latest.content.trim() ? latest : null;
 
   return (
     <div
@@ -203,6 +203,12 @@ export default function AskThread({
               </div>}
             </AskAnswer>
           )}
+          {m.stopped && <div className="ask-response-stopped">
+            <span role="status">已停止</span>
+            {/* 独立历史浮窗没有草稿恢复。共享提问框由原来的发送键负责重发。 */}
+            {onCancel && !editing && m === latest && m.retryable && !refusal && !isBusy &&
+              <button type="button" onClick={onRetry}><RotateCcw size={13} aria-hidden="true" />重新回答</button>}
+          </div>}
         </div>
       ))}
       </div>

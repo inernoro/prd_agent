@@ -61,7 +61,7 @@ export function readingHistory(messages: Turn[], scope: AskScope, current: Knowl
   // 收窄范围后不带入旧答案。跨库只沿用本轮仍获授权且实际参与检索的来源。
   const accepted = messages.flatMap((m, i) => {
     const question = messages[i - 1];
-    if (m.role !== 'assistant' || !m.content || m.streaming || m.phase === 'error' || question?.role !== 'user') return [];
+    if (m.role !== 'assistant' || !m.content || m.streaming || m.phase === 'error' || m.phase === 'stopped' || question?.role !== 'user') return [];
     if ((m.scope ?? 'document') !== scope || (question.scope ?? 'document') !== scope) return [];
     if (scope !== 'document' && (!m.sources?.length || referenceOrderChanged(m.sources, current))) return [];
     return [question, m];

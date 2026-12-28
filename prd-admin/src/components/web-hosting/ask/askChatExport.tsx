@@ -52,7 +52,7 @@ const transcriptStyles = `
 `;
 
 function exportAnswerText(message: AskMessage) {
-  return message.streaming || message.error ? askStreamingText(message.content) : message.content;
+  return message.streaming || message.error || message.stopped ? askStreamingText(message.content) : message.content;
 }
 
 export function formatAskChat(title: string, messages: AskMessage[], format: AskExportFormat): string {
@@ -64,7 +64,7 @@ export function formatAskChat(title: string, messages: AskMessage[], format: Ask
     const heading = pageTitle.replace(/\s+/g, ' ').replace(/[\\`*_[\]<>#]/g, '\\$&');
     const turns = transcript.map((message, index) => {
       if (message.role === 'user') return `## 我\n\n${message.content}`;
-      const speaker = message.error ? 'AI 助手（回答未完成）' : 'AI 助手';
+      const speaker = message.stopped ? 'AI 助手（已停止）' : message.error ? 'AI 助手（回答未完成）' : 'AI 助手';
       return `## ${speaker}\n\n${namespaceAskCitations(exportAnswerText(message), index + 1)}`;
     });
     return [`# ${heading} · 聊天记录`, ...turns].join('\n\n') + '\n';
@@ -84,7 +84,7 @@ export function formatAskChat(title: string, messages: AskMessage[], format: Ask
       {transcript.map((message, index) => {
         const isQuestion = message.role === 'user';
         return <article className={`chat-message ${message.role}`} key={message.id}>
-          <div className="speaker">{isQuestion ? '我' : message.error ? 'AI 助手 · 回答未完成' : 'AI 助手'}</div>
+          <div className="speaker">{isQuestion ? '我' : message.stopped ? 'AI 助手 · 已停止' : message.error ? 'AI 助手 · 回答未完成' : 'AI 助手'}</div>
           <div className="bubble">{isQuestion ? message.content : <ExportAnswer content={exportAnswerText(message)} prefix={`answer-${index + 1}-`} />}</div>
         </article>;
       })}

@@ -1,5 +1,6 @@
 import { shownFollowUps } from '../../context-ask/followUps';
 import { hasQuestion } from './askTypes';
+import { askStreamingText } from './askStreamingText';
 import { buildAskHistory } from './askHistory';
 import { useDeadline } from './useDeadline';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -76,7 +77,7 @@ export function useAskStream(source: AskSource) {
     startedAtRef.current = null;
     setMessages((prev) => prev.map((message) => (
       message.streaming
-        ? { ...message, streaming: false, error: '已停止回答，可修改问题后再次发送。', retryable: true }
+        ? { ...message, streaming: false, stopped: true, content: askStreamingText(message.content), retryable: true }
         : message
     )));
     setStatus('idle');

@@ -96,10 +96,15 @@ export default function AskPanel({
       if (!hasQuestion(q, skill) || isBusy || blocked) return;
       pendingDraft.current = draft === text ? draft : undefined;
       setDraft(current => current === text ? '' : current);
-      if (skill) void ask(q, undefined, skill);
+      // 未编辑就重发时恢复原回合，不再追加一条相同的问题。
+      const original = messages.at(-2);
+      if (messages.at(-1)?.stopped && original?.role === 'user' && q === original.content
+          && skill?.id === original.skill?.id && skill?.kind === original.skill?.kind) {
+        void retry();
+      } else if (skill) void ask(q, undefined, skill);
       else void ask(q);
     },
-    [ask, isBusy, blocked, skill, draft],
+    [ask, isBusy, blocked, skill, draft, messages, retry],
   );
 
   const author = source.mode === 'site' && canEditSite && canWrite && isAuthenticated;
@@ -201,7 +206,7 @@ export default function AskPanel({
         phaseMessage={phaseMessage}
         elapsedSeconds={elapsedSeconds}
         onCancel={() => {
-          const pending = pendingDraft.current;
+          const pending = pendingDraft.current ?? messages.at(-2)?.content;
           if (pending) setDraft(current => current || pending);
           cancel();
         }}

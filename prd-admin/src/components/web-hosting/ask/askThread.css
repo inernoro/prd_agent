@@ -51,15 +51,18 @@
   overflow-wrap: anywhere;
 }
 
-.ask-response-error {
+.ask-response-error,
+.ask-response-stopped {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 10px;
-  color: var(--semantic-danger-text);
 }
+.ask-response-error { color: var(--semantic-danger-text); }
+.ask-response-stopped { margin-top: 6px; color: var(--text-secondary); font-size: 12px; }
 
-.ask-response-error button {
+.ask-response-error button,
+.ask-response-stopped button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -71,7 +74,8 @@
   cursor: pointer;
 }
 
-.ask-response-error button:hover {
+.ask-response-error button:hover,
+.ask-response-stopped button:hover {
   background: var(--bg-tertiary);
   color: var(--text-primary);
 }

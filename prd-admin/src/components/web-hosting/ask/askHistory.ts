@@ -6,7 +6,7 @@ export function buildAskHistory(messages: AskMessage[]) {
   let used = 0;
   for (let i = messages.length - 1; i > 0 && kept.length < 8; i--) {
     const reply = messages[i], question = messages[i - 1];
-    if (reply.role !== 'assistant' || question.role !== 'user' || reply.error || reply.streaming) continue;
+    if (reply.role !== 'assistant' || question.role !== 'user' || reply.error || reply.stopped || reply.streaming) continue;
     const q = questionText(question.content, question.skill).slice(0, 2000);
     const a = assistantHistoryText(reply.content).trim().slice(0, 2000);
     if (!a || !q) continue;

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AskMessage } from '../web-hosting/ask/askTypes';
+import { readingHistory } from '@/pages/document-store/knowledgeContext';
 import { buildAskHistory } from '../web-hosting/ask/askHistory';
 import { contextualQuestions, shownFollowUps } from './followUps';
 import { documentChanges } from './documentChanges';
@@ -146,4 +147,11 @@ describe('知识库局部改写', () => {
     await expect(undo.undo('v2')).resolves.toBe('v3');
     expect(write).toHaveBeenLastCalledWith('doc', content, 'v2', expect.objectContaining({ undo: true, offset: fragment.offset }));
   });
+});
+
+it('网页和知识库的后续历史都排除主动停止的半轮，保留之前的完整问答', () => {
+  const stopped = { ...answer, id: '4', content: '未完成内容', stopped: true, phase: 'stopped' };
+  const turns = [first, answer, { ...first, id: '3' }, stopped];
+  expect(buildAskHistory(turns)).toEqual(buildAskHistory([first, answer]));
+  expect(readingHistory(turns, 'document', [])).toEqual(readingHistory([first, answer], 'document', []));
 });

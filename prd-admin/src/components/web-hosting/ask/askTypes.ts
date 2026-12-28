@@ -35,6 +35,8 @@ export interface AskMessage {
   content: string;
   /** 仅 assistant：这条是不是还在流式输出中 */
   streaming?: boolean;
+  /** 读者主动停止，保留片段，但不作为完整回答引用。 */
+  stopped?: boolean;
   thinking?: string;
   retryable?: boolean;
   messageId?: string;

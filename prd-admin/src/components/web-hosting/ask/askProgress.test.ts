@@ -12,7 +12,8 @@ describe('网页提问等待交互', () => {
   });
 
   it('停止后终止请求并把流式消息收口为可恢复状态', () => {
-    expect(hookSource).toContain("error: '已停止回答，可修改问题后再次发送。'");
+    expect(hookSource).toContain('stopped: true');
+    expect(hookSource).not.toContain("error: '已停止回答");
     expect(hookSource).toContain("setStatus('idle')");
     expect(hookSource).toContain('abortRef.current?.abort()');
   });
