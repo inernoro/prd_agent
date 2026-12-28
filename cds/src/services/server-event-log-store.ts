@@ -533,15 +533,18 @@ export class ServerEventLogStore implements ServerEventLogSink {
   }
 
   private async pruneByCount(): Promise<void> {
-    if (!this.collection) return;
+    const collection = this.collection;
+    if (!collection) return;
     try {
-      const count = await this.collection.countDocuments();
-      if (count <= this.maxDocuments) return;
-      const old = await mongoReadMeter.read('server-prune', this.collection
+      // 精确计算超额条数。空过滤走内建主键索引，避免每轮把日志正文读进缓存。
+      const count = await mongoReadMeter.count('server-prune-count', () =>
+        collection.countDocuments({}, { hint: '_id_' }));
+      if (collection !== this.collection || count <= this.maxDocuments) return;
+      const old = await mongoReadMeter.read('server-prune', collection
         .find({}, { projection: { _id: 1 } })
         .sort({ ts: 1 })
         .limit(count - this.maxDocuments));
-      if (old.length > 0) await this.collection.deleteMany({ _id: { $in: old.map((doc) => doc._id) } });
+      if (collection === this.collection && old.length > 0) await collection.deleteMany({ _id: { $in: old.map((doc) => doc._id) } });
     } catch (err) {
       console.warn(`[server-event-log] prune failed: ${(err as Error).message}`);
     }
