@@ -3455,6 +3455,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
         : conflict.kind === 'platform-different' ? 'platform-mismatch' : 'revision-mismatch') ? conflict : undefined };
   }
 
+  function manifestReadFailure(): DeploymentFailure {
+    return {
+      code: 'registry.manifest_unavailable', owner: 'unknown', retryable: true, phase: 'artifact-wait-ended', evidenceRefs: [],
+      summary: '未能读取镜像清单，未进入应用启动，原服务保留',
+      suggestedAction: '请核对仓库访问记录中的清单检查结果与执行器连接。尚不能判定权限不足。',
+    };
+  }
+
   // 仅在本次核验明确返回 access-denied 时调用。错误原文可能包含凭据，不能进入回执。
   function registryAccessFailure(measurement?: ArtifactVerificationAttempt): DeploymentFailure {
     const missingCredentials = measurement?.hasSignal('registry-no-credentials');
@@ -3524,6 +3532,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
         const advanced = result.artifacts.some(artifact => artifact.profileIds.some(profileId => !previousRoles.has(profileId)));
         if (!advanced && !isArtifactConflict(result) && isArtifactVerifierWait(result.reason) && stalledSince !== undefined && Date.now() - stalledSince >= ARTIFACT_STALL_STOP_MS) {
           const capacity = result.reason === 'cache-budget' || measurement?.hasSignal('image-budget');
+          if (result.reason === 'verification-unavailable' && measurement?.manifestReadFailed()) {
+            await finishWait({ ...manifestReadFailure(), code: ARTIFACT_STALL_FAILURE });
+            return result;
+          }
           await finishWait({ code: ARTIFACT_STALL_FAILURE, owner: 'unknown',
             summary: '执行器镜像核验持续无进展，未进入应用启动，原服务保留',
             suggestedAction: capacity
@@ -3636,13 +3648,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
   function rejectedArtifactPreflight(req: Request, entry: BranchEntry, operationId: string, result: ArtifactAdmission,
     required: BuildProfile[], measurement: ArtifactVerificationAttempt | undefined, startedAt: number) {
     const reason = result.reason && ARTIFACT_WAIT_REASONS.includes(result.reason) ? result.reason : 'verification-unavailable';
+    const manifest = reason === 'verification-unavailable' && measurement?.manifestReadFailed();
     const hints = {
       'revision-mismatch': '镜像的提交标识缺失或不匹配，请核对部署模式的镜像配置与目标提交',
       'platform-mismatch': '镜像平台与执行器不匹配，请核对系统和架构',
       'target-unresolved': '目标提交尚未确认，请核对完整提交号',
       'image-unresolved': '镜像引用尚未确认，请核对部署模式的镜像模板',
       'cache-budget': '宿主镜像预算不足，请检查镜像占用和预留',
-      'verification-unavailable': '执行器未完成镜像核验，请核对镜像拉取和回执状态',
+      'verification-unavailable': manifest
+        ? '未能读取镜像清单，请核对仓库访问记录和执行器连接'
+        : '执行器未完成镜像核验，请核对镜像拉取和回执状态',
       'access-denied': '镜像仓库拒绝拉取，请核对访问权限',
       missing: '未找到所需镜像，请核对镜像名称、标签和发布结果',
     };
@@ -3653,6 +3668,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       .flatMap(item => Array.isArray(item?.profileIds) ? item.profileIds : []).filter(id => ids.has(id))).size;
     const code = 'deployment.artifact_preflight_rejected';
     const artifactCheck = { reason, profileId, verifiedProfiles, requiredProfiles: ids.size,
+      ...(manifest && { stage: 'manifest' }),
       ...(result.conflict && { conflict: readArtifactConflict(result.conflict) }) };
     const message = `部署未受理，未排队。已核验 ${verifiedProfiles}/${ids.size}。${profileId ? `服务 ${profileId} ` : ''}${hints[reason]}。`;
     if (measurement) {
@@ -24308,8 +24324,9 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       const measurement = artifactVerificationMonitorEnabled() ? new ArtifactVerificationAttempt() : undefined;
       const importAdmission = await containerService.inspectDeploymentArtifacts(importEffective,
         importTarget.afterFull, () => {}, { projectId: entry.projectId, measurement });
-      if (importAdmission.state === 'waiting' && importAdmission.reason === 'access-denied') {
-        const failure = registryAccessFailure(measurement);
+      const manifest = importAdmission.reason === 'verification-unavailable' && measurement?.manifestReadFailed();
+      if (importAdmission.state === 'waiting' && (importAdmission.reason === 'access-denied' || manifest)) {
+        const failure = manifest ? manifestReadFailure() : registryAccessFailure(measurement);
         const message = `${failure.summary}。${failure.suggestedAction}`;
         send('error', 'error', message);
         sendSSE(res, 'error', { code: failure.code, message, failure });

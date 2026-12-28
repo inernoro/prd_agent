@@ -5977,6 +5977,27 @@ describe('Branch Routes', () => {
       expect(mock.commands.some(isAppLaunchCommand)).toBe(false);
     });
 
+    it.each(['authorize', 'pull'])('一次性预检区分清单读取和拉取，仅返回可信阶段 %s', async lastStep => {
+      const { id, target, now } = remoteRegistryFixture();
+      const privateValue = 'synthetic-secret-manifest';
+      vi.stubGlobal('fetch', async () => Response.json({
+        state: 'waiting', targetCommitSha: target, checkedAt: now, reason: 'verification-unavailable',
+        artifacts: [], profileIds: ['api'],
+        probe: { lastStep, stepsMs: { authorize: 4050, [privateValue]: 99 }, pullRequests: 0, pullsSucceeded: 0,
+          reusedImages: 0, signals: [privateValue, 'registry-manifest-unavailable'], stderr: privateValue },
+      }));
+      try {
+        const response = await request(server, 'POST', `/api/branches/${id}/deploy?force=1`, { commitSha: target });
+        const result = JSON.parse(String(response.body).split('data: ')[1]);
+        expect(result).toMatchObject({ code: 'deployment.artifact_preflight_rejected', operationStatus: 'rejected',
+          artifactCheck: { reason: 'verification-unavailable' } });
+        expect(result.artifactCheck.stage).toBe(lastStep === 'authorize' ? 'manifest' : undefined);
+        expect(result.message.includes('镜像清单')).toBe(lastStep === 'authorize');
+        expect(JSON.stringify([result, operationEvents])).not.toContain(privateValue);
+        expect(deploymentRunService.list({ branchId: id })).toEqual([]);
+      } finally { vi.unstubAllGlobals(); }
+    });
+
     it('一次性预检仅传递允许的核验信号，不转发远端原始字段', async () => {
       const { id, target, now } = remoteRegistryFixture();
       const secret = '/private/synthetic-secret';
@@ -6181,7 +6202,9 @@ describe('Branch Routes', () => {
       } finally { github.mockRestore(); }
     });
 
-    it.each([false, true])('执行器持续核验失败时结束原等待，保留现有服务，容量证据=%s', async capacity => {
+    it.each(['pull', 'capacity', 'manifest'])('执行器持续核验失败时结束原等待，保留现有服务，阶段=%s', async stage => {
+      const capacity = stage === 'capacity';
+      vi.stubEnv('CDS_ARTIFACT_VERIFICATION_MONITOR', '1');
       const target = 'b'.repeat(40);
       const id = 'artifact-verifier-stalled';
       const image = `ghcr.io/owned/api:sha-${target}`;
@@ -6192,6 +6215,10 @@ describe('Branch Routes', () => {
         services: { api: { profileId: 'api', containerName: 'old-api', hostPort: 10031, status: 'running' } } });
       mock.addResponsePatternFirst(/docker info/, () => ({ stdout: JSON.stringify({ Architecture: 'x86_64', OSType: 'linux' }), stderr: '', exitCode: 0 }));
       mock.addResponsePatternFirst(/docker pull /, () => ({ stdout: '', stderr: 'daemon did not respond', exitCode: 1 }));
+      if (stage === 'manifest') vi.spyOn(containerService, 'inspectDeploymentArtifacts').mockImplementation(async (_profiles, target, _assert, options) => {
+        await options?.measurement?.time('authorize', async () => options.measurement?.signal('registry-manifest-unavailable'));
+        return { state: 'waiting', targetCommitSha: target, reason: 'verification-unavailable', checkedAt: new Date().toISOString(), artifacts: [] };
+      });
       if (capacity) vi.spyOn(containerService, 'inspectDeploymentArtifacts').mockResolvedValueOnce({
         state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(), reason: 'cache-budget', artifacts: [],
       });
@@ -6206,6 +6233,14 @@ describe('Branch Routes', () => {
         const run = deploymentRunService.get(String(response.headers['x-cds-deployment-run-id']))!;
         expect(run).toMatchObject({ status: 'failed', failure: { code: 'deployment.artifact_verification_stalled', owner: 'unknown' } });
         expect(run.failure?.suggestedAction?.includes('容量预算不足')).toBe(capacity);
+        expect(run.failure?.summary.includes('镜像清单')).toBe(stage === 'manifest');
+        if (stage === 'manifest') {
+          expect(run.failure?.suggestedAction).toContain('仓库访问');
+          expect(run.failure?.suggestedAction).not.toContain('宿主预留');
+          expect(run.events.find(event => event.phase === 'artifact-check')?.message).toContain('镜像清单');
+          expect(operationEvents.find(event => event.action === 'artifact-verification.attempt')?.details)
+            .toMatchObject({ lastStep: 'authorize', signals: ['registry-manifest-unavailable'], pullRequests: 0 });
+        }
         expect(branchOperationCoordinator.getArtifactWaiters()).toEqual([]);
         expect(stateService.getBranch(id)?.services.api).toMatchObject({ containerName: 'old-api', status: 'running' });
         expect(mock.commands.some(command => isAppLaunchCommand(command))).toBe(false);
@@ -9603,17 +9638,19 @@ describe('Branch Routes', () => {
       expect(stop).not.toHaveBeenCalled();
       expect(stateService.getInfraService('old-db')).toEqual(before);
     });
-    it('导入部署被镜像仓库拒绝时在启动业务服务前返回结构化错误', async () => {
+    it.each(['access-denied', 'verification-unavailable'] as const)('导入部署在仓库检查 %s 时返回结构化错误且不启动服务', async reason => {
       vi.stubEnv('CDS_ARTIFACT_VERIFICATION_MONITOR', '1');
       vi.spyOn(containerService, 'inspectDeploymentArtifacts').mockImplementationOnce(async (_profiles, target, _assert, options) => {
-        options?.measurement?.signal('registry-no-credentials');
-        return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(), reason: 'access-denied', artifacts: [] };
+        if (reason === 'access-denied') options?.measurement?.signal('registry-no-credentials');
+        else await options?.measurement?.time('authorize', async () => options.measurement?.signal('registry-manifest-unavailable'));
+        return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(), reason, artifacts: [] };
       });
       const launch = vi.spyOn(containerService, 'runService');
       const result = await request(server, 'POST', '/api/import-and-init', { config: { $schema: 'cds-config', buildProfiles: [
         { id: 'imported', projectId: 'default', name: 'imported', dockerImage: 'fixture:image', prebuiltImage: true, containerPort: 8080, workDir: '.', command: '' },
       ] } });
-      expect(String(result.body)).toContain('"code":"registry.authentication_required"');
+      expect(String(result.body)).toContain(reason === 'access-denied'
+        ? '"code":"registry.authentication_required"' : '"code":"registry.manifest_unavailable"');
       expect(launch).not.toHaveBeenCalled();
     });
     it('初始化部署已确认依赖准入超时后不再启动该依赖的下游', async () => {
