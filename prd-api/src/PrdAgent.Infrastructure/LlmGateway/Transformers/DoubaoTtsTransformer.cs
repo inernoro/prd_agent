@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using PrdAgent.Core.Interfaces;
+using PrdAgent.Core.Models;
 using PrdAgent.Core.Services;
 
 namespace PrdAgent.Infrastructure.LlmGateway.Transformers;
@@ -24,6 +25,30 @@ public sealed class DoubaoTtsTransformer : IRawExchangeResponseTransformer
 
     public string TransformerType => "doubao-tts";
     public int MaxResponseBytes => MaximumResponseBytes;
+
+    // 只读最终请求，不把路由别名写成上游型号，也不把任意请求头带入日志。
+    // https://docs.volcengine.com/docs/doubao-voice/http-chunked-sse-unidirectional-streaming-v3
+    // https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-http-streaming
+    internal static void RecordIdentity(HttpRequestMessage wire, Dictionary<string, object>? config, LlmProviderAttempt attempt)
+    {
+        if (ConfigString(config, "resourceId") == DoubaoSpeech.Resource3 &&
+            wire.RequestUri is { IsAbsoluteUri: true, AbsoluteUri: DoubaoSpeech.Xiaohe3Url })
+        {
+            // 3.0 由 BuildSeed3 写入固定 model_id，额外透传的旧版请求头不能覆盖它。
+            attempt.Model = DoubaoSpeech.Model3;
+            attempt.SpeechBillingResourceId = DoubaoSpeech.Resource3;
+            return;
+        }
+
+        var resource = wire.Headers.NonValidated.TryGetValues("X-Api-Resource-Id", out var ids) && ids.Count == 1
+            ? ids.First() : null;
+        (attempt.Model, attempt.SpeechBillingResourceId) = resource switch
+        {
+            "seed-tts-1.0" or "seed-tts-1.0-concurr" => ("seed-tts-1.0", resource),
+            DoubaoSpeech.Resource2 => (DoubaoSpeech.Resource2, resource),
+            _ => (string.Empty, string.Empty),
+        };
+    }
 
     public string? ResolveTargetUrl(string baseUrl, JsonObject standardBody, Dictionary<string, object>? config)
     {
@@ -190,6 +215,8 @@ public sealed class DoubaoTtsTransformer : IRawExchangeResponseTransformer
             using var audio = new MemoryStream();
             using var reader = new StringReader(StrictUtf8.GetString(rawResponse.Span));
             var seed3 = ConfigString(config, "resourceId") == DoubaoSpeech.Resource3;
+            long? seed3Words = null;
+            var ambiguousUsage = false;
             var ready = false;
             var completed = false;
             var frames = 0;
@@ -221,12 +248,16 @@ public sealed class DoubaoTtsTransformer : IRawExchangeResponseTransformer
                             if (!AppendChunk(audio, fragment.GetString()!))
                                 return Fail("TTS_AUDIO_TOO_LARGE", "生成的音频超过保存上限，请缩短文本后重试。");
                             continue;
-                        case "alignment" or "usage" when ready:
+                        case "alignment" when ready:
+                            continue;
+                        case "usage" when ready:
+                            ReadSeed3Usage(root);
                             continue;
                         case "final" when ready:
                             var reason = AuditSymbol(root, "reason", "provider_final_reason", audit, standardRequest);
                             completed = reason == "TTS_STREAM_FINAL_REASON_CLOSED";
                             if (!completed) return Fail("TTS_RESPONSE_INCOMPLETE", "配音未正常结束，请先核对原任务。");
+                            ReadSeed3Usage(root);
                             continue;
                         case "error":
                             var denied = false;
@@ -287,12 +318,28 @@ public sealed class DoubaoTtsTransformer : IRawExchangeResponseTransformer
                 return Fail("TTS_RESPONSE_INCOMPLETE", "语音服务连接结束，但未收到合成完成标记；请先检查原任务，避免重复生成。");
             if (audio.Length == 0)
                 return Fail("TTS_RESPONSE_EMPTY", "语音服务报告完成，但未返回音频。");
+            if (!ambiguousUsage && seed3Words.HasValue)
+                audit["usage"] = new JsonObject { ["text_words"] = seed3Words.Value };
             return new ExchangeRawResponse(true, audit.ToJsonString(), audio.ToArray(), format switch
             {
                 "ogg_opus" => "audio/ogg",
                 "pcm" => "audio/pcm",
                 _ => "audio/mpeg",
             });
+
+            // 仅接受明确报告的一份计费字数。多帧的增量或累计语义不明时不相加，不把输入长度当回执。
+            void ReadSeed3Usage(JsonElement frame)
+            {
+                if (!frame.TryGetProperty("usage", out var usage)) return;
+                if (seed3Words.HasValue || usage.ValueKind != JsonValueKind.Object ||
+                    !usage.TryGetProperty("text_words", out var words) || words.ValueKind != JsonValueKind.Number ||
+                    !words.TryGetInt64(out var count) || count < 0)
+                {
+                    ambiguousUsage = true;
+                    return;
+                }
+                seed3Words = count;
+            }
         }
         catch (JsonException)
         {
