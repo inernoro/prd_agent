@@ -60,6 +60,7 @@ export interface MapNotifierConfig {
 }
 
 export interface MapNotifierAlert {
+  storage?: import('./state-capacity.js').CapacityAlert['storage'];
   drill?: boolean;
   eventId?: string;
   firstOccurredAt?: string;
@@ -157,7 +158,7 @@ export function buildNotificationPayload(alert: MapNotifierAlert): MapNotificati
   return {
     source: 'uptime-alert',
     title: `${objectPrefix}${alert.drill ? '通知演练' : message.body} · ${message.title}`,
-    message: alert.drill ? '这是通知演练，用于核对通道设置，没有业务故障。' : down ? alert.assessment === 'observation-unavailable'
+    message: alert.storage ? alert.message : alert.drill ? '这是通知演练，用于核对通道设置，没有业务故障。' : down ? alert.assessment === 'observation-unavailable'
       ? '监控读取中断，受影响服务的当前状态尚未确认。查看监控详情检查观测链路。'
       : '该项检查未通过，业务请求的影响范围尚未确认。查看监控详情核对最近结果并检查对应服务。'
       : '检查已满足恢复条件，故障期间的请求结果仍以各任务记录为准。查看监控详情核对恢复时间。',

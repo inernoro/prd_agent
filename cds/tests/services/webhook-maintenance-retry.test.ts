@@ -79,6 +79,24 @@ describe('自更新明确拒绝后的有界补发', () => {
     branch.maintenanceDeferredDeploy = undefined; branch.lastDeployDispatchCommitSha = 'new'; branch.lastDeployDispatchStatus = 'dispatching';
     done(); await run; expect(branch.lastDeployDispatchStatus).toBe('dispatching');
   });
+  it('A 领取保存挂起或失败时，独立项目 B 仍准确补发一次', async () => {
+    const { branch, deps } = fixture();
+    const other = { ...fixture().branch, id: 'other', projectId: 'b' };
+    let fail!: (error: Error) => void;
+    const blocked = new Promise<void>((_, reject) => { fail = reject; });
+    const branches = [branch, other];
+    const state = { ...fixture().state, getAllBranches: () => branches,
+      getBranch: (id: string) => branches.find(b => b.id === id),
+      flush: (id?: string) => id === 'p' ? blocked : Promise.resolve() };
+    const result = resumeMaintenanceDeploys(state, deps);
+    await vi.waitFor(() => expect(deps.dispatch).toHaveBeenCalledWith('other', 'abc'));
+    await resumeMaintenanceDeploys(state, deps);
+    fail(new Error('A failed'));
+    await expect(result).rejects.toThrow('A failed');
+    expect(branch.maintenanceDeferredDeploy?.claimed).toBe(false);
+    expect(deps.dispatch).toHaveBeenCalledTimes(1);
+  });
+
   it('持久化失败不派发网络请求', async () => {
     const { state, deps } = fixture(); state.flush.mockRejectedValue(new Error('store down'));
     await expect(resumeMaintenanceDeploys(state, deps)).rejects.toThrow('store down'); expect(deps.dispatch).not.toHaveBeenCalled();

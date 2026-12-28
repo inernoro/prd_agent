@@ -8403,6 +8403,75 @@ describe('Branch Routes', () => {
         : { status: 'error', errorMessage: '测试准备源码失败' });
     });
 
+    it('迁移环境变量时先确认目标，拒写保留全局原件，再次提交成功后才能删除', async () => {
+      const { MongoSplitStateBackingStore } = await import('../../src/infra/state-store/mongo-split-store.js');
+      const { FakeSplitHandle } = await import('../helpers/split-mongo.js');
+      const handle = new FakeSplitHandle();
+      const backing = new MongoSplitStateBackingStore(handle);
+      await backing.init();
+      const original = stateService.getBackingStore();
+      stateService.setBackingStore(backing);
+      try {
+        stateService.setCustomEnv({ TEST_ACCOUNT_REGION: 'zone' });
+        stateService.save();
+        await stateService.flush();
+        handle.projects.failNextBulkWrite = Object.assign(Error('oversized'), { code: 10334 });
+        const move = () => request(server, 'POST', '/api/env/categorize', { targetProjectId: 'default' });
+        expect((await move()).status).toBe(503);
+        expect(handle.global.docs.get('global')?.state.customEnv?._global?.TEST_ACCOUNT_REGION).toBe('zone');
+        stateService.getProject('default')!.name += ' repaired';
+        expect((await move()).status).toBe(200);
+        const reopened = new MongoSplitStateBackingStore(handle);
+        await reopened.init();
+        const cold = reopened.load()!;
+        expect(cold.projects!.find(p => p.id === 'default')!.customEnv?.TEST_ACCOUNT_REGION).toBe('zone');
+        expect(cold.customEnv?._global?.TEST_ACCOUNT_REGION).toBeUndefined();
+      } finally {
+        stateService.setBackingStore(original);
+        await backing.close().catch(() => {});
+      }
+    });
+
+    it('项目 A 保存未返回，项目 B 仍能通过部署入口、分配端口、完成 SSE 并重开', async () => {
+      const { MongoSplitStateBackingStore } = await import('../../src/infra/state-store/mongo-split-store.js');
+      const { FakeSplitHandle } = await import('../helpers/split-mongo.js');
+      const handle = new FakeSplitHandle();
+      const backing = new MongoSplitStateBackingStore(handle);
+      await backing.init();
+      const original = stateService.getBackingStore();
+      stateService.setBackingStore(backing);
+      const id = 'independent';
+      stateService.addBuildProfile({ id: 'api', projectId: 'default', name: 'API', dockerImage: 'node',
+        workDir: '.', command: 'node server.js', containerPort: 3000 });
+      stateService.addBranch({ id, projectId: 'default', branch: 'feature/independent',
+        worktreePath: path.join(tmpDir, 'worktrees', id), status: 'idle', createdAt: new Date().toISOString(), services: {} });
+      stateService.save();
+      await stateService.flush();
+      let release!: () => void;
+      handle.projects.bulkWriteGate = new Promise(resolve => { release = resolve; });
+      stateService.addProject({ id: 'blocked', name: 'Blocked', slug: 'blocked', kind: 'git', createdAt: 't', updatedAt: 't' });
+      const blocked = stateService.flush('blocked');
+      try {
+        const response = await request(server, 'POST', '/api/branches/' + id + '/deploy', { commitSha: 'a'.repeat(40) });
+        expect(String(response.body)).toContain('event: complete');
+        expect(handle.projects.docs.has('blocked')).toBe(false);
+        // complete 确认服务已就绪。路由随后执行自动冒烟，最后才结算运行记录。
+        expect(handle.branches.docs.get(id)?.doc.status).toBe('running');
+        await stateService.flush('default');
+        const reopened = new MongoSplitStateBackingStore(handle);
+        await reopened.init();
+        const branch = reopened.load()!.branches[id];
+        expect(branch.status).toBe('running');
+        expect(branch.services.api.hostPort).toBeGreaterThan(0);
+        expect(reopened.load()!.deploymentRuns![branch.lastDeploymentRunId!].status).toBe('running');
+      } finally {
+        release();
+        await blocked;
+        await backing.close();
+        stateService.setBackingStore(original);
+      }
+    });
+
     it('记录部署活动后发生异常时仍保存已修改的项目计数与活动', async () => {
       const id = 'deploy-late-error';
       stateService.addBuildProfile({ id: 'api', projectId: 'default', name: 'API', dockerImage: 'node',

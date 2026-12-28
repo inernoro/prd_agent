@@ -367,6 +367,7 @@
 - [CDS 高可用运行验证 · 计划](./plan.cds.resilience-rollout.md) `plan.cds.resilience-rollout`
 - [CDS 服务关系与跨项目引用 · 计划](./plan.cds.service-relations.md) `plan.cds.service-relations`
 - [CDS 当前工作看板 · 计划](./plan.cds.status.md) `plan.cds.status`
+- [CDS 存储容量与项目隔离 · 计划](./plan.cds.storage-boundaries.md) `plan.cds.storage-boundaries`
 - [CDS 无横线表面规范收敛与分波次改造 · 计划](./plan.cds.borderless-surface.md) `plan.cds.borderless-surface`
 - [CDS 草稿到正式设计稿及实现全链路保真对账闭环 · 计划](./plan.cds.draft-design-fidelity.md) `plan.cds.draft-design-fidelity`
 - [CDS Legacy 前端退场 · 计划](./plan.cds.web-migration.md) `plan.cds.web-migration`

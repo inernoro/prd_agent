@@ -1881,7 +1881,7 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
       options.assertCurrent?.(`before-run-${options.profile.id}`);
       if (replacing) {
         options.service.pendingRuntime = runtimeRef(target);
-        options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush();
+        options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush(options.entry.projectId);
       }
       let grantReads: (() => Promise<void>) | undefined;
       await options.containerService.runService(
@@ -1901,7 +1901,7 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
           onRuntimeCreated: replacing ? async runtime => {
             options.assertCurrent?.('before created runtime receipt');
             options.service.pendingRuntime = runtimeRef(runtime);
-            options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush();
+            options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush(options.entry.projectId);
             options.assertCurrent?.('after created runtime receipt');
           } : undefined,
           sourceCheckout: options.sourceCheckout,
@@ -1926,7 +1926,7 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
       options.assertCurrent?.(`after candidate start ${options.profile.id}`);
       if (replacing) {
         Object.assign(options.service, target); options.service.pendingRuntime = undefined;
-        options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush();
+        options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush(options.entry.projectId);
       }
       return;
     } catch (err) {
@@ -2920,7 +2920,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }): Promise<BoundedFlushResult> {
     const timeoutMs = getBranchStateFlushTimeoutMs();
     const result = await waitForFlushWithTimeout(
-      () => stateService.flush(),
+      () => stateService.flush(context.branch.projectId),
       timeoutMs,
       (err) => {
         serverEventLogStore?.record({
@@ -3819,7 +3819,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           run = legacyId ? deploymentRunService?.get(legacyId) : undefined;
         }
         if (run) await deploymentRunService?.waitForAcceptance(run.id);
-        if (decision.cancelledPending) await deploymentRunService?.flush();
+        if (decision.cancelledPending) await deploymentRunService?.flush(entry.projectId);
       } else if (run) {
         // 内部重放复用原排队记录，不能再创建一条与调用方脱节的 run。
         await deploymentRunService?.waitForAcceptance(run.id);
@@ -15358,7 +15358,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
       const allocated = reserveServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), staticProfileIds: profiles.filter(profile => acceptedProfiles.get(profile.id)?.staticWeb).map(profile => profile.id), state: stateService,
         portStart: config.portStart, operationId: branchOperationLease?.operationId, liveUsedPorts });
-      await stateService.flush();
+      await stateService.flush(entry.projectId);
       // 仅当本轮依赖图和最终配置一致、全部服务可先启新再停旧时，允许已就绪链路独立推进。
       // 源码构建、独占数据卷、依赖歧义仍按层串行。最终入口切换继续等待整组服务。
       const overlap = topoWarnings.length === 0 && layers.length > 1 && acceptedProfiles.size === profiles.length
@@ -21648,7 +21648,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   //   unknown 撞名 → 全局删 + 项目保持原值
   //
   // dryRun=true 只返回 plan 不改 state；false 则按 plan 真改 + save。
-  router.post('/env/categorize', (req, res) => {
+  router.post('/env/categorize', async (req, res) => {
     const body = (req.body || {}) as { targetProjectId?: string; dryRun?: boolean };
     const projectSelector = (body.targetProjectId || '').trim();
     const dryRun = body.dryRun === true;
@@ -21697,25 +21697,35 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
     if (!dryRun) {
       if (!allowEnvironmentScope(req, res, '_global') || !allowEnvironmentScope(req, res, targetProject.id)) return;
-      for (const entry of plan) {
-        if (entry.flow === 'duplicate') {
-          // 两边都写：全局原本就有，项目复制
-          stateService.setCustomEnvVar(entry.key, entry.value, targetProjectId);
-        } else if (entry.flow === 'move') {
-          // 移：项目写 + 全局删
-          stateService.setCustomEnvVar(entry.key, entry.value, targetProjectId);
-          stateService.removeCustomEnvVar(entry.key, '_global');
-        } else if (entry.flow === 'move-skip') {
-          // 撞名 + unknown：项目保留原值，全局删
-          stateService.removeCustomEnvVar(entry.key, '_global');
-        }
-        // global-only / duplicate-skip：什么都不做
-      }
+      // A project write and a global write have independent failure domains.
+      // Keep the source copy until the destination is durable, including collisions.
+      const copies = plan.filter(entry => entry.flow === 'duplicate' || entry.flow === 'move');
+      const moves = plan.filter(entry => entry.flow === 'move' || entry.flow === 'move-skip');
+      for (const { key, value } of copies) stateService.setCustomEnvVar(key, value, targetProjectId);
       appendEnvironmentAudit(stateService, req, targetProjectId, 'set', projectEnv, stateService.getCustomEnvScope(targetProjectId),
-        plan.filter(entry => entry.flow === 'duplicate' || entry.flow === 'move').map(entry => entry.key));
-      appendEnvironmentAudit(stateService, req, '_global', 'delete', globalEnv, stateService.getCustomEnvScope('_global'),
-        plan.filter(entry => entry.flow === 'move' || entry.flow === 'move-skip').map(entry => entry.key));
-      stateService.save();
+        copies.map(entry => entry.key));
+      try {
+        stateService.save([{ kind: 'projects', id: targetProjectId }]);
+        await stateService.flush(targetProjectId);
+        const source = stateService.getCustomEnvScope('_global');
+        const destination = stateService.getCustomEnvScope(targetProjectId);
+        if (stateService.getProject(targetProjectId) !== targetProject ||
+            moves.some(({ key, value, flow, projectExisting }) =>
+              source[key] !== value || destination[key] !== (flow === 'move' ? value : projectExisting))) {
+          res.status(409).json({ error: '迁移期间配置发生变化，全局变量已保留，请重新核对。' });
+          return;
+        }
+        if (moves.length) {
+          for (const { key } of moves) stateService.removeCustomEnvVar(key, '_global');
+          appendEnvironmentAudit(stateService, req, '_global', 'delete', source, stateService.getCustomEnvScope('_global'),
+            moves.map(entry => entry.key));
+          stateService.save([{ kind: 'global' }]);
+          await stateService.flush(null);
+        }
+      } catch {
+        res.status(503).json({ error: '环境变量迁移保存未确认，请核对项目和全局设置后重试。' });
+        return;
+      }
     }
 
     // 给前端友好的统计 + 分组
@@ -23407,7 +23417,7 @@ router.post('/branches/:id/storage/provision',async(req,res)=>{
           assertProjectCurrent();if(stateService.getInfraServiceForProjectAndId(effectiveProjectId,service.id)!==published || storageProvisionDigest(published)!==frozenDigest)throw reject();
           stateService.updateInfraService(service.id,{status:'running'},effectiveProjectId);
           stateService.save([{kind:'global'}]);
-          await stateService.flush();assertProjectCurrent();
+          await stateService.flush(effectiveProjectId);assertProjectCurrent();
           if(stateService.getInfraServiceForProjectAndId(effectiveProjectId,service.id)!==published || storageProvisionDigest(published)!==storageProvisionDigest({...service,status:'running'}))throw reject();
           results.push({id:service.id,status:'started'});
         }
@@ -24411,7 +24421,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
 
         const allocated = reserveServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), staticProfileIds: profiles.filter(profile => importProfiles.get(profile.id)?.staticWeb).map(profile => profile.id), state: stateService,
           portStart: config.portStart });
-        await stateService.flush();
+        await stateService.flush(entry.projectId);
         const mergedEnv = getMergedEnv(entry.projectId, entry.id);
         const waits = new DeploymentAdmissionFailures();
         const runningInfra = new Set(stateService.getInfraServicesForProject(owner.id)

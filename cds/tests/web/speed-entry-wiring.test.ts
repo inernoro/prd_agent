@@ -22,7 +22,7 @@ describe('持续优化入口', () => {
     const app = read('web/src/App.tsx');
     expect(app).toMatch(/<Route path="\/perf" element=\{<PerfPage \/>\} \/>/);
     expect(app).toMatch(/<Route path="\/improvements" element=\{<ImprovementsMovedRoute \/>\} \/>/);
-    expect(read('web/src/components/layout/MonitorViewNav.tsx')).toContain('<Link to="/perf">持续优化</Link>');
+    expect(read('web/src/components/layout/MonitorViewNav.tsx')).not.toContain('持续优化');
   });
 
   it('线上真的把存储交给了页面：少了这一行，页面永远显示没在记录', () => {
