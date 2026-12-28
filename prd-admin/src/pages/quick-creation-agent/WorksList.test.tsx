@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { RecentWorks } from './Landing';
 import { WorksList } from './WorksList';
 import type { QcTemplate, QcWork } from './types';
 import { WorkCover } from './WorkCover';
@@ -49,6 +50,32 @@ afterEach(() => {
 const sample = { id: 'book', posterUrl: '/bee.webp', name: '示例视频' } as QcTemplate;
 const page = { id: 'guide', siteUrl: 'https://site.example/guide.html', entryFile: 'guide.html', contentShape: 'self-contained-html' as const };
 const film: QcWork = { ...web, runId: 'film', kind: 'video', title: '十分钟骑行入门' };
+
+it.each<{ work: QcWork; kind: string; status: string }>([
+  { work: film, kind: '视频', status: '已发布' },
+  { work: { ...film, aspect: 'portrait', status: 'trial-ready', publishStatus: 'none' }, kind: '竖屏视频', status: '试看待确认' },
+  { work: { ...web, status: 'running', publishStatus: 'none' }, kind: '网页', status: '生成中' },
+])('最近作品把 $kind 和 $status 放在标题下方，封面与状态都能打开原作', ({ work, kind, status }) => {
+  act(() => root.render(<RecentWorks tab="mine" onTabChange={vi.fn()} sectionRef={null}
+    works={[{ ...work, posterUrl: '/ride.webp' }]} total={1} templates={[sample]} onOpenWork={open}
+    onAllWorks={vi.fn()} onUseStyle={vi.fn()} onOpenAsset={vi.fn()} onOpenHosting={vi.fn()} />));
+
+  const card = host.querySelector<HTMLButtonElement>(`button[data-work="${work.runId}"]`)!;
+  const cover = card.querySelector('.site-thumb')!;
+  const image = cover.querySelector('img')!;
+  expect(image.getAttribute('src')).toBe('/ride.webp');
+  expect(cover.textContent).toBe('');
+  const title = cover.nextElementSibling!;
+  expect(title.textContent).toBe(work.title);
+  const meta = title.nextElementSibling!;
+  expect(meta.textContent).toContain(kind);
+  expect(meta.textContent).toContain(status);
+  expect(meta.querySelector('[title]')).not.toBeNull();
+  const label = Array.from(meta.querySelectorAll('span')).find(el => el.textContent === status)!;
+  act(() => image.click());
+  act(() => label.click());
+  expect(open.mock.calls).toEqual([[work.runId], [work.runId]]);
+});
 
 it.each([null, '', '  ', sample.posterUrl])('已发布视频缺少独立封面时用片名与视频图标，点击仍打开原作（%s）', posterUrl => {
   act(() => root.render(<WorksList works={[{ ...film, posterUrl }]} total={1} templates={[sample]} onOpen={open} />));

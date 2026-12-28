@@ -160,18 +160,27 @@ export function RecentWorks({ feedback, works, total, templates, onOpenWork, onA
                     className={cn('site-thumb block',
                       portrait ? 'mx-auto w-3/5 max-w-36 aspect-[9/16]' : 'aspect-video')}>
                     <WorkCover work={w} template={style(w.templateId)} />
-                    {portrait && <span className="qc-menu-surface absolute bottom-2 right-2 rounded-full px-2 py-0.5 text-[11px]">竖屏</span>}
-                    {st && (
-                      <span className={cn('qc-menu-surface absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
-                        st.tone === 'live' ? 'text-[color:var(--accent-primary)]' : st.tone === 'warn' ? 'text-[color:var(--semantic-warning-text)]' : 'text-token-secondary')}>
-                        {st.tone === 'live' && <span className="qc-pulse h-1.5 w-1.5 rounded-full bg-current" aria-hidden />}{st.text}
-                      </span>
-                    )}
                   </span>
                   <span className="mt-2.5 block truncate text-[13px] font-medium text-token-primary">{w.title}</span>
-                  <span className="flex items-center gap-1 truncate text-[12px] text-token-muted">
-                    {w.kind === 'video' ? <><PlayCircle size={12} className="shrink-0" aria-hidden />视频</> : <><Globe size={11} className="shrink-0" aria-hidden />网页</>}<span aria-hidden>·</span>
-                    <RelativeTime value={w.updatedAt} refreshIntervalMs={0} />
+                  <span className="@container flex items-center gap-1 whitespace-nowrap text-[12px] text-token-muted">
+                    {w.kind === 'video' ? <PlayCircle size={12} className="shrink-0 @max-[12em]:hidden" aria-hidden />
+                      : <Globe size={11} className="shrink-0 @max-[12em]:hidden" aria-hidden />}
+                    <span className="truncate">{w.kind === 'video' ? (portrait ? '竖屏视频' : '视频') : '网页'}</span>
+                    {st && (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span className={cn('inline-flex shrink-0 items-center gap-1 font-medium',
+                          st.tone === 'live' ? 'text-[color:var(--accent-primary)]' : st.tone === 'warn' ? 'text-[color:var(--semantic-warning-text)]' : 'text-token-secondary')}>
+                          {st.tone === 'live' && <span className="qc-pulse h-1.5 w-1.5 rounded-full bg-current" aria-hidden />}{st.text}
+                        </span>
+                      </>
+                    )}
+                    <span className="@container min-w-0 flex-1">
+                      <span className="hidden items-center gap-1 @[5.5em]:flex">
+                        <span aria-hidden>·</span>
+                        <RelativeTime className="truncate" value={w.updatedAt} refreshIntervalMs={0} />
+                      </span>
+                    </span>
                   </span>
                 </button>
               );
