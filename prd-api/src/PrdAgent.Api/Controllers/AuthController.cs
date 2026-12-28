@@ -272,14 +272,14 @@ public class AuthController : ControllerBase
         if (emergency is { } permit)
         {
             EmergencyPasswordLogin.Clear(HttpContext);
-            if (user.MiduoSsoSubjectHash != permit.SubjectHash || user.MiduoSsoDisplayNameSnapshot != permit.Snapshot
+            if (user.MiduoSsoSubjectHash != permit.SubjectHash || !EmergencyPasswordLogin.Approved(user, permit.ExternalIdHash)
                 || user.EmergencyPasswordGeneration != permit.Generation
                 || !await EmergencyPasswordLogin.CanUseAsync(HttpContext, user, cancellation))
                 return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Expired, "应急入口已失效，请重新使用米多星球登录。"));
             if (EmergencyPasswordLogin.Remaining(user) == 0)
                 return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Exhausted, "3 次应急登录已用完，请联系管理员解锁。"));
             if (await _db.Users.Find(x => x.MiduoSsoUserIdHash == permit.ExternalIdHash
-                    || (x.UserId != permit.UserId && x.MiduoSsoDisplayNameSnapshot == permit.Snapshot)).AnyAsync(cancellation)
+                    || (x.UserId != permit.UserId && x.EmergencyPasswordIdentity == permit.ExternalIdHash && x.EmergencyPasswordUntil > DateTime.UtcNow)).AnyAsync(cancellation)
                 || !await EmergencyPasswordLogin.ClaimAsync(_db.ApiRequestLogs, permit.AuditId, requestId, cancellation))
                 return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Expired, "应急入口已失效，请重新使用米多星球登录。"));
         }

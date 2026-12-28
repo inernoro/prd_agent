@@ -120,6 +120,13 @@ public class User
     [System.Text.Json.Serialization.JsonIgnore]
     public string? EmergencyPasswordGeneration { get; set; }
 
+    /// <summary>由其他管理员独立核验的临时授权，仅匹配星球用户 ID 摘要，不作为永久绑定。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? EmergencyPasswordIdentity { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTime? EmergencyPasswordUntil { get; set; }
+
     [System.Text.Json.Serialization.JsonIgnore]
     public List<EmergencyPasswordEvent> EmergencyPasswordHistory { get; set; } = new();
 

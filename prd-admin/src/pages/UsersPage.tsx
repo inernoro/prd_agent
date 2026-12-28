@@ -712,22 +712,24 @@ export default function UsersPage() {
 
   const onUnlockEmergencyPassword = async (u: UserRow) => {
     if (!canManagePassword || u.userId === currentUserId || unlockingUserId) return;
-    if (!await systemDialog.confirm({
-      title: '解锁应急密码登录',
-      message: `请先核实 ${u.displayName || u.username}（${u.username}）的身份。解锁后可再用密码登录 3 次，输错密码的临时锁定仍然有效。`,
-      confirmText: '确认解锁', cancelText: '取消', tone: 'neutral',
-    })) return;
+    const planetUserId = (await systemDialog.prompt({
+      title: '授权应急密码登录',
+      message: `请通过可信渠道核实 ${u.displayName || u.username}（${u.username}）的星球用户 ID。切勿仅凭姓名授权。授权 24 小时内有效，最多成功登录 3 次，原有密码锁定仍生效。`,
+      placeholder: '输入已核实的米多星球用户 ID',
+      confirmText: '确认授权', cancelText: '取消',
+    }))?.trim();
+    if (!planetUserId) return;
     setUnlockingUserId(u.userId);
     try {
-      const res = await unlockEmergencyPassword(u.userId);
+      const res = await unlockEmergencyPassword(u.userId, planetUserId);
       if (!res.success) {
         toast.error(res.error.message);
         return;
       }
-      toast.success('已恢复 3 次应急密码登录');
+      toast.success('已授权 3 次应急密码登录，24 小时内有效');
       await load();
     } catch {
-      toast.error('未能确认解锁结果，请刷新用户列表后核对。');
+      toast.error('未能确认授权结果，请刷新用户列表后核对。');
     } finally {
       setUnlockingUserId(null);
     }
@@ -1286,9 +1288,9 @@ export default function UsersPage() {
                               已禁用
                             </span>
                           )}
-                          {u.emergencyPasswordRemaining != null && u.emergencyPasswordRemaining < 3 && (
+                          {u.emergencyPasswordRemaining != null && (
                             <div className="mt-1 text-[11px] text-token-secondary">
-                              {u.emergencyPasswordRemaining === 0 ? '应急密码已锁定' : `应急密码剩余 ${u.emergencyPasswordRemaining} 次`}
+                              {u.emergencyPasswordRemaining === 0 ? '应急密码未授权或已用完' : `应急密码剩余 ${u.emergencyPasswordRemaining} 次`}
                             </div>
                           )}
                           <div className="mt-1 text-[10px]" style={{ color: isLockedUser(u) ? 'var(--semantic-danger-text)' : 'var(--text-tertiary)' }}>
@@ -1397,7 +1399,7 @@ export default function UsersPage() {
                                     disabled={!!unlockingUserId}
                                     onSelect={() => void onUnlockEmergencyPassword(u)}
                                   >
-                                    解锁应急密码登录
+                                    授权或解锁应急密码登录
                                   </DropdownMenu.Item>
                                 )}
                                 {isLockedUser(u) && (

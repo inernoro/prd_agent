@@ -133,6 +133,8 @@ public class DataSyncScopeCoverageTests
         // 带 Token / Secret / Password 的字段而没有交代，CI 直接红。
         var reviewedNonCredentials = new Dictionary<string, string>(StringComparer.Ordinal)
         {
+            ["users.EmergencyPasswordIdentity"] = "仅为已授权星球身份的作用域摘要，不能用于认证，本站字段导出前移除",
+            ["users.EmergencyPasswordUntil"] = "本站限时授权的截止时间，导出前移除",
             ["users.EmergencyPasswordUses"] = "本站应急次数，导出前整字段移除",
             ["users.EmergencyPasswordGeneration"] = "管理员解锁后的并发版本号，不可用于认证，导出前移除",
             ["users.EmergencyPasswordHistory"] = "操作、时间、内部操作者和请求编号，本站审计不导出",
@@ -1482,6 +1484,8 @@ public class DataSyncScopeCoverageTests
             ["MiduoSsoDisplayNameSnapshot"] = "source-name",
             ["MiduoSsoBoundAt"] = DateTime.UtcNow,
             ["EmergencyPasswordUses"] = 3,
+            ["EmergencyPasswordIdentity"] = "source-approval",
+            ["EmergencyPasswordUntil"] = DateTime.UtcNow,
             ["EmergencyPasswordGeneration"] = "generation",
             ["EmergencyPasswordHistory"] = new BsonArray()
         };

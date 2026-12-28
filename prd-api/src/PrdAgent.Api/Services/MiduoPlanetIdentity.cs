@@ -27,6 +27,12 @@ internal static class MiduoPlanetIdentity
             JsonValueKind.Number when id.TryGetUInt64(out var n) && n > 0 => id.GetRawText(),
             _ => null
         };
+        return IdentityHash(value, baseUrl, appCode);
+    }
+
+    internal static string? IdentityHash(string? value, string? baseUrl, string? appCode)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrWhiteSpace(appCode)) return null;
         if (string.IsNullOrEmpty(value) || value.Length > 128 || value.All(c => c is '0' or '-')
             || value.Equals("null", StringComparison.OrdinalIgnoreCase)
             || value.Equals("undefined", StringComparison.OrdinalIgnoreCase)

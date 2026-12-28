@@ -131,6 +131,7 @@ public static class DataSyncScope
                 {
                     "MiduoSsoSubjectType", "MiduoSsoSubjectHash", "MiduoSsoSubjectMasked",
                     "MiduoSsoDisplayNameSnapshot", "MiduoSsoBoundAt", "MiduoSsoUserIdHash",
+                    "EmergencyPasswordIdentity", "EmergencyPasswordUntil",
                     "EmergencyPasswordUses", "EmergencyPasswordGeneration", "EmergencyPasswordHistory"
                 },
             },

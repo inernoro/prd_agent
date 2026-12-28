@@ -152,12 +152,13 @@ public class MiduoPlanetSsoController : ControllerBase
         }
         Response.Headers["X-SSO-Audit-Status"] = "complete";
         if (EmergencyPasswordLogin.CanOffer(clientType, options.PasswordLoginDisabled, profile.UseBoundId,
-            profile.IdHash, decision.Outcome) && !string.IsNullOrWhiteSpace(profile.DisplayName))
+            profile.IdHash, decision.Outcome))
         {
-            // 仅以原绑定快照限制候选范围，禁止按可编辑昵称建立星球绑定。
-            var candidates = await _db.Users.Find(x => x.MiduoSsoDisplayNameSnapshot == profile.DisplayName)
+            // 只认其他管理员核实的本站限时授权，不按姓名、昵称或手机号猜测账号。
+            var candidates = await _db.Users.Find(x => x.EmergencyPasswordIdentity == profile.IdHash && x.EmergencyPasswordUntil > DateTime.UtcNow)
                 .Limit(2).ToListAsync(ct);
-            if (candidates.Count == 1 && await EmergencyPasswordLogin.CanUseAsync(HttpContext, candidates[0], ct))
+            if (candidates.Count == 1 && EmergencyPasswordLogin.Approved(candidates[0], profile.IdHash)
+                && await EmergencyPasswordLogin.CanUseAsync(HttpContext, candidates[0], ct))
             {
                 if (EmergencyPasswordLogin.Remaining(candidates[0]) == 0)
                     return StatusCode(403, ApiResponse<object>.Fail(EmergencyPasswordLogin.Exhausted, "3 次应急登录已用完，请联系管理员解锁。"));
