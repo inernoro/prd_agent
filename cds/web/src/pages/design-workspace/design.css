@@ -134,7 +134,9 @@
 }
 .dw-select-shell-arrow {
   flex: none;
-  color: var(--dw-muted);
+  width: 13px;
+  height: 13px;
+  background: var(--cds-select-arrow) center / contain no-repeat;
 }
 .dw-workspace.ep-workspace .dw-select-shell > select.dw-select-shell-native,
 .dw-workspace .dw-select-shell > select.dw-select-shell-native,

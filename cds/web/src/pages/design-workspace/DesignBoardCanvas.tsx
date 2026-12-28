@@ -64,6 +64,7 @@ import {
   type BoardSheetSeenState,
 } from './boardSheetFreshness';
 import { RouteMotionCommit } from '@/components/layout/RouteMotion';
+import { AnchoredPopover } from '@/components/ui/anchored-popover';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 
 function BoardDialog({
@@ -4440,33 +4441,6 @@ export function DesignBoardCanvas({
     };
   }, []);
 
-  // Close sheet popover on outside click or Escape
-  useEffect(() => {
-    if (!sheetPopoverOpen) return undefined;
-    const onPointerDown = (event: MouseEvent) => {
-      const el = sheetPopoverRef.current;
-      if (el && !el.contains(event.target as Node)) {
-        setSheetPopoverOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        const target = event.target as HTMLElement | null;
-        if (target && target.closest('.db-sp-rename-row')) {
-          setRenamingSheetId(null);
-          return;
-        }
-        setSheetPopoverOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [sheetPopoverOpen]);
-
   // Execute pending cross-sheet frame focus only after the target sheet is actually displayed
   useEffect(() => {
     const pending = pendingFocusTargetRef.current;
@@ -5022,7 +4996,14 @@ export function DesignBoardCanvas({
   const renderRichSheetPopover = () => {
     if (!sheetPopoverOpen) return null;
     return (
-      <section
+      <AnchoredPopover
+        open={sheetPopoverOpen}
+        anchorRef={sheetPopoverRef}
+        onDismiss={() => setSheetPopoverOpen(false)}
+        widthRem={31.5}
+        maxHeightRem={34}
+        gap={7}
+        role="region"
         className="db-sheet-popover"
         data-testid="board-sheet-popover"
         aria-label="稿纸切换与新旧状态管理"
@@ -5125,6 +5106,12 @@ export function DesignBoardCanvas({
                     <div
                       className="db-sp-rename-row"
                       onClick={event => event.stopPropagation()}
+                      onKeyDown={event => {
+                        if (event.key !== 'Escape') return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setRenamingSheetId(null);
+                      }}
                     >
                       <input
                         type="text"
@@ -5138,11 +5125,6 @@ export function DesignBoardCanvas({
                             event.preventDefault();
                             event.stopPropagation();
                             void handleRenameSheet(sheet.id);
-                          }
-                          if (event.key === 'Escape') {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            setRenamingSheetId(null);
                           }
                         }}
                       />
@@ -5272,7 +5254,7 @@ export function DesignBoardCanvas({
             <span>{`全部稿件 ${totalBoardFrameCount}`}</span>
           </button>
         </footer>
-      </section>
+      </AnchoredPopover>
     );
   };
 

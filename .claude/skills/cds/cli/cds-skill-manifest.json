@@ -68,7 +68,7 @@
     "cds/scripts/design/watch.test.mjs": "5685cb2201359a2e5186e26ebf287f97865386da664dbd63209dcacc7fc002f8",
     "cds/scripts/refresh_manifest.py": "4559a6994d8ca585034ea1e29c1f52ad4b10a3cafa123e3ac41f34150a4fcb87",
     "cds/scripts/skill-fresh.mjs": "2e53021e45503438a96e7f45392450cd8212fa48ae53418ea3f8d2a0bc7338a8",
-    "cds/SKILL.md": "7fe1d4b44b4f691c14f3e7752e8e923db228058e6fc6c2f56aad746bbf7a33c4",
+    "cds/SKILL.md": "9dfcbe2b890d3ad8d92d0ad4f4e9a76ae0aeb29f82f5dfe7a916d04696843d1c",
     "cds/tests/test_cdscli_acceptance_standard.py": "f9ee68a6c51dd8ff2ffd8f1ab093a84ce1978529fdcaef083acc77bf13fe6a3b",
     "cds/tests/test_cdscli_agent_identity.py": "706e9c146eab1fef080a79380cd8c03b2a5e0a90384ded4587754b77be293434",
     "cds/tests/test_cdscli_code_review.py": "9f4b73be9b267351d0588e96d61c90ebe0b9f5fb742739213d4633eee38b53dd",
@@ -125,5 +125,5 @@
   },
   "updatePolicy": "reuse-existing",
   "updateProtocol": "cds-skill-update.v2",
-  "generatedAt": "2026-12-28T01:51:24.595Z"
+  "generatedAt": "2026-12-28T02:30:53.063Z"
 }
