@@ -460,6 +460,7 @@
 
 ### 九、产品决策
 
+- [PDR-CDS-001 持续优化：先有慢的标准，再看整体离目标多远 · 产品决策](./pdr.cds.001.speed-health.md) `pdr.cds.001.speed-health`
 - [PDR-PLATFORM-001 知识协作的产品根基与承重契约 · 产品决策](./pdr.platform.001.product-foundation.md) `pdr.platform.001.product-foundation`
 - [PDR-PRODUCT-001 重要业务规则保留历史适用依据 · 产品决策](./pdr.product-agent.001.rule-evolution.md) `pdr.product-agent.001.rule-evolution`
 - [PDR-PRODUCT-002 正式版本申领与后续资料分离 · 产品决策](./pdr.product-agent.002.version-claim-boundary.md) `pdr.product-agent.002.version-claim-boundary`

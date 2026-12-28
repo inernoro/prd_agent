@@ -1,3 +1,9 @@
+---
+paths:
+  - ".claude/skills/{ai-defect-resolve,acceptance-debt-loop,cds-plan,work-budget}/SKILL.md"
+  - "doc/design.defect-agent.automation-autonomy.md"
+---
+
 # 长任务阻塞处理
 
 **一句话**：同一依赖反复阻塞且没有可验证进展时，合并说明一次，暂停依赖项并继续可独立完成的工作。

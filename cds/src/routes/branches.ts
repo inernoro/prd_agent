@@ -17,7 +17,7 @@ import { CDS_SKILL_KEYS } from '../shared/agent-setup.js';
 import { recoverBranchRuntime } from '../services/branch-runtime-recovery.js';
 import { isObservationUnknown } from '../services/observation-recheck.js';
 import { prepareServiceReplacement, commitServiceReplacements, preserveReplacementNames, reserveServiceReplacements, replacementLaunchEntry } from '../services/service-replacement.js';
-import { DeploymentPhaseTimeout } from '../services/deployment-admission.js';
+import { DeploymentPhaseTimeout, startupWarnings } from '../services/deployment-admission.js';
 import { DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS, deploymentPhaseBudget, type SourceStartAdmission } from '../services/deployment-phase-budget.js';
 import { remoteProxyOwner, readOwnedRemoteChunk, remoteIdentity, sameRemoteOwner, type RemoteDeploymentIdentity } from '../services/remote-deployment-owner.js';
 import { internalPendingReplayAuth } from '../services/internal-pending-replay-auth.js';
@@ -28459,7 +28459,15 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       };
     });
 
+    const deploymentPhases = deploymentPhaseBudget.snapshot();
     const warnings: Array<{ level: 'critical' | 'warning'; code: string; message: string }> = [];
+    const activityMissing = scheduler.enabled && snap?.previewActivity?.status === 'unknown';
+    warnings.push(...startupWarnings(deploymentPhases.start.queued,
+      scheduler.enabled && !activityMissing && snap?.memoryCapacity ? snap.lastCooling : undefined));
+    if (activityMissing && deploymentPhases.start.queued.some(item => item.reason === 'memory-headroom')) {
+      warnings.push({ level: 'warning', code: 'scheduler-activity-unavailable',
+        message: '预览访问记录暂时不可用，已暂停自动休眠，避免中断使用中的分支。请检查访问采集。' });
+    }
     if (scheduler.wired && !scheduler.enabled) {
       warnings.push({ level: 'critical', code: 'scheduler-disabled', message: '预览自动冷却已停用。请在调度器设置中启用空闲预览的自动冷却。' });
     } else if (snap?.memoryCapacity === null) {
@@ -28504,7 +28512,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       build,
       eventLoop,
       buildGate: { active: gate.active, queued: gate.queued, max: gate.max, load: gate.load },
-      deploymentPhases: deploymentPhaseBudget.snapshot(),
+      deploymentPhases,
       deploymentMemoryReservations: deploymentPhaseBudget.memorySnapshot(),
       deploymentMemoryReconciliation: containerService.deploymentMemoryReconciliation,
       warnings,
