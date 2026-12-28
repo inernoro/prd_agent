@@ -129,8 +129,10 @@ export type EmergenceMessage = {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  followUps?: string[];
   refs: EmergenceRef[];
   runId?: string;
+  clientRequestId?: string | null;
   createdAt: string;
 };
 

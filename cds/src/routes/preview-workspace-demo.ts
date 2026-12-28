@@ -3,7 +3,7 @@ import { PREVIEW_DEMO_PROJECT_ID } from '../services/preview-instance-seed.js';
 import { appendRecord, attachRecordTraces, deploymentItems, milestones, readTopics, type RecordIndex } from '../services/design-record.js';
 import type { RecordFact } from '../shared/design-record.js';
 import type { DesignEntry, DesignVersion, DesignWorkspace } from '../shared/design-workspace.js';
-import type { PlanningBoard } from '../shared/engineering-planning.js';
+import type { PlanningBoard, PlanningDecisionHistory } from '../shared/engineering-planning.js';
 
 const projectId = PREVIEW_DEMO_PROJECT_ID;
 const designId = 'DSN-preview-navigation';
@@ -52,9 +52,9 @@ export function createPreviewWorkspaceDemoRouter(enabled: () => boolean): Router
   // Public preview reads only generated data. No project stores, credentials, or write routes are involved.
   router.get(`${path}/planning`, (req, res, next) => {
     if (!enabled()) return next();
-    const at = new Date().toISOString();
+    const at = '2026-12-03T02:00:00.000Z';
     const board: PlanningBoard = {
-      projectId, protocolVersion: 1, permissions: ['read'], today: at.slice(0, 10),
+      projectId, protocolVersion: 1, permissions: ['read'], today: new Date().toISOString().slice(0, 10),
       proposals: [], plans: [], events: [], pendingReviewCount: 0,
       decisions: [{
         id: 'DEC-preview-loading', projectId, version: 1, createdAt: at, updatedAt: at,
@@ -65,7 +65,13 @@ export function createPreviewWorkspaceDemoRouter(enabled: () => boolean): Router
       }],
       ...(req.query.timeline === '1' ? { timeline: { debts: [], debtEvents: [] } } : {}),
     };
-    res.set('Cache-Control', 'private, no-store').json(board);
+    res.set('Cache-Control', 'private, no-store');
+    if (req.query.view === 'history') {
+      const { id, title, rationale, status, summary } = board.decisions[0];
+      return res.json({ projectId, decisions: [{ id, title, rationale, status, summary,
+        day: at.slice(0, 10), dateSource: 'entry' }] } satisfies PlanningDecisionHistory);
+    }
+    res.json(board);
   });
 
   router.get(`${path}/design`, (req, res, next) => {

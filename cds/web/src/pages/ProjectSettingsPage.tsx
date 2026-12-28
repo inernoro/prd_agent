@@ -86,6 +86,7 @@ interface ProjectSummary {
   updatedAt?: string;
   autoSmokeEnabled?: boolean;
   agentPrebuiltOnly?: boolean;
+  githubExpressLocked?: boolean;
   inheritGlobalEnv?: boolean;
   branchCount?: number;
   runningBranchCount?: number;
@@ -137,6 +138,7 @@ function normalizeResourceChipDisplay(display?: ResourceChipDisplay): Required<R
 }
 
 interface BuildProfileSummary {
+  githubExpressLocked?: boolean;
   id: string;
   name: string;
   /** 构建配置自己的基线模式：新分支默认里「跟随构建配置」用的就是它 */
@@ -954,6 +956,7 @@ function RuntimeDefaultsTab({
   // 改动就不能直接对齐 —— 否则会拿旧默认覆盖所有分支,而 toast/确认却让用户以为
   // 应用的是屏上的新选择（Codex P2: prevent aligning unsaved default selections）。
   const savedModes = project.defaultDeployModes || {};
+  const locked = project.githubExpressLocked || profiles.some(p => p.githubExpressLocked);
   const dirty = (() => {
     const keys = new Set<string>([
       ...profiles.map((p) => p.id),
@@ -1027,7 +1030,7 @@ function RuntimeDefaultsTab({
     <div className="space-y-6">
       <Section
         title="新分支默认运行模式"
-        description="这里只是项目模板。保存后不会改任何已有分支；新分支创建时会复制成该分支自己的容器覆盖。「跟随构建配置」的服务不复制，新分支直接用构建配置里的模式。"
+        description={locked ? "已锁定 GitHub 极速版，所有分支使用预构建镜像。缺少镜像时等待 CI，不回退到宿主编译。" : "这里只是项目模板。保存后不会改任何已有分支；新分支创建时会复制成该分支自己的容器覆盖。「跟随构建配置」的服务不复制，新分支直接用构建配置里的模式。"}
       >
         {loading ? <LoadingBlock label="加载构建配置" /> : null}
         {error ? <ErrorBlock message={error} /> : null}
@@ -1058,7 +1061,7 @@ function RuntimeDefaultsTab({
                 </div>
                 <select
                   className="h-9 min-w-[11.25rem] rounded-md border border-input bg-background px-3 text-sm"
-                  value={selection}
+                  value={locked ? 'express' : selection}
                   onChange={(event) => {
                     const value = event.target.value;
                     setModes((current) => {
@@ -1068,8 +1071,8 @@ function RuntimeDefaultsTab({
                       return next;
                     });
                   }}
-                  disabled={entries.length === 0}
-                  title="只作为新分支模板，不影响已有分支"
+                  disabled={locked || entries.length === 0}
+                  title={locked ? '项目锁定 GitHub 极速版' : '只作为新分支模板，不影响已有分支'}
                 >
                   <option value={FOLLOW_PROFILE_BASELINE}>跟随构建配置（{baselineLabel}）</option>
                   <option value="">热加载 / 源码</option>
@@ -1083,7 +1086,7 @@ function RuntimeDefaultsTab({
             );
           })}
         </div>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+        {!locked && <div className="mt-4 flex flex-wrap items-center gap-3">
           <Button type="button" onClick={() => void saveDefaults()} disabled={saving || loading}>
             {saving ? <Loader2 className="animate-spin" /> : <Save />}
             保存默认模式
@@ -1107,7 +1110,7 @@ function RuntimeDefaultsTab({
               ? '有未保存改动：请先「保存默认模式」，再「强制对齐」（对齐按已保存的默认执行，不是屏上未保存的选择）。'
               : '「保存默认模式」只影响新分支；「强制对齐」把当前默认写入所有已有分支（下次部署生效，不立即重启）。'}
           </span>
-        </div>
+        </div>}
       </Section>
 
       <AutoLifecycleSection
@@ -1416,7 +1419,7 @@ export function GeneralTab({
           description: description.trim(),
           gitRepoUrl: gitRepoUrl.trim(),
           autoSmokeEnabled,
-          agentPrebuiltOnly,
+          ...(project.githubExpressLocked ? {} : {agentPrebuiltOnly}),
           resourceChipDisplay,
         },
       });
@@ -1517,13 +1520,15 @@ export function GeneralTab({
             <input
               className="mt-1 h-4 w-4"
               type="checkbox"
-              checked={agentPrebuiltOnly}
+              checked={project.githubExpressLocked || agentPrebuiltOnly}
+              disabled={project.githubExpressLocked}
               onChange={(event) => setAgentPrebuiltOnly(event.target.checked)}
             />
             <span className="text-sm leading-6">
-              <span className="font-medium">Agent 只允许极速版（CI 预构建）部署</span>
+              <span className="font-medium">{project.githubExpressLocked ? '项目锁定 GitHub 极速版' : 'Agent 只允许极速版（CI 预构建）部署'}</span>
               <span className="block text-muted-foreground">
-                开启后，Agent 凭据发起的部署只要有服务会在 CDS 宿主上源码编译就被拦下，Agent 也不能把分支或项目默认切成 dev / static。真人在页面上的操作不受限。默认关闭，不影响其它项目。
+                {project.githubExpressLocked ? '所有人、Agent 和自动部署都使用 GitHub 预构建镜像，无法在此关闭。'
+                  : '开启后，Agent 只能部署预构建镜像，不能把分支或项目默认切成 dev / static。真人操作不受此开关限制。'}
               </span>
             </span>
           </label>

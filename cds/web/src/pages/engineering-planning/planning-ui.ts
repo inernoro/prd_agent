@@ -13,11 +13,11 @@ export function workspaceProjects(data?: WorkspaceProjectList): PlanningProject[
     && (data?.workspaceDemoProjectId === undefined || project.id === data.workspaceDemoProjectId));
 }
 
-export type PlanningView = 'plan' | 'timeline' | 'debts' | 'map' | 'evolution';
+export type PlanningView = 'history' | 'plan' | 'timeline' | 'debts' | 'map' | 'evolution';
 
-export const views: readonly PlanningView[] = ['plan', 'timeline', 'debts', 'map', 'evolution'];
+export const views: readonly PlanningView[] = ['history', 'plan', 'timeline', 'debts', 'map', 'evolution'];
 export const viewLabels: Record<PlanningView, string> = {
-  plan: '推进', timeline: '时间线', debts: '清单', map: '图谱', evolution: '演进',
+  history: '决策记录', plan: '看板', timeline: '进度时间线', debts: '清单', map: '图谱', evolution: '演进',
 };
 export const debtLabels: Record<DebtStatus, string> = {
   open: '待处理', deferred: '已暂缓', in_progress: '处理中', repaid: '已偿还', dropped: '已失效',
@@ -35,7 +35,7 @@ export const events: Record<PlanningEventKind, string> = {
   repaid: '偿还', reopened: '重开', dropped: '失效', extinct: '随功能消失', merged: '接纳合并', merged_into: '并入其他债务',
   verified: '认证债务', anchor_bound: '绑定功能', anchor_kept: '保留债务', extinct_pending: '疑似随功能消失', not_duplicate: '确认不同问题',
   dup_flagged: '巡检发现疑似重复', planned: '排入计划',
-  hit: '又踩到一次', branch_moved: '改挂决策', proposed: '提出', accepted: '确认', rejected: '驳回',
+  hit: '又踩到一次', branch_moved: '改挂决策', proposed: '提出', accepted: '确认', rejected: '驳回', withdrawn: '撤回',
   amended: '补充说明', reviewed: '复核', superseded: '取代', deprecated: '废弃', step_added: '添加步骤', step_changed: '更新步骤',
 };
 export const shortId = (id: string) => id.split('-').slice(0, 2).join('-');
