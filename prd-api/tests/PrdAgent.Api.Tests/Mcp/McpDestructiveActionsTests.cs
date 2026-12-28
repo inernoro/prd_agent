@@ -318,6 +318,33 @@ public class McpDestructiveActionsTests
         PrdAgent.Api.Controllers.McpGatewayController.DynamicToolVisible(uploadInfoEp, scopes, "u1", blockDestructive: true, readOnly: true).ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData("GET", "/api/defect-agent/shares/sh1/scores/stream", "api/defect-agent/shares/{shareId}/scores/stream", false)]
+    [InlineData("GET", "/api/defect-agent/shares/sh1/scores/stream", null, false)]
+    [InlineData("GET", "/api/pr-review/items/1/ai/summary/stream", "api/pr-review/items/{id}/ai/summary/stream", false)]
+    [InlineData("GET", "/api/bookshelf/books/1/digest/stream", "api/bookshelf/books/{bookId}/digest/stream", false)]
+    [InlineData("GET", "/api/defect-agent/unregistered-action", "api/defect-agent/unregistered-action", false)]
+    [InlineData("GET", "/api/defect-agent/defects/d1/upload-info", "api/defect-agent/defects/{id}/upload-info", false)]
+    [InlineData("GET", "/api/open/web-pages/upload-info", "api/open/web-pages/upload-info", false)]
+    [InlineData("POST", "/api/open/tasks", "api/open/tasks", false)]
+    [InlineData("GET", "/api/custom/live/stream", null, true)]
+    [InlineData("POST", "/api/custom/write", null, true)]
+    public void 仅只读直连白名单_拦截带副作用GET与未登记管理路由(
+        string method, string path, string? routeTemplate, bool loopback)
+        => McpDestructiveActions.IsAllowedDirectReadOnlyRequest(method, path, routeTemplate, loopback).ShouldBeFalse();
+
+    [Theory]
+    [InlineData("POST", "/api/mcp", "api/mcp", false)]
+    [InlineData("GET", "/api/open/web-pages/pages", "api/open/web-pages/pages", false)]
+    [InlineData("GET", "/api/open/speech/runs/r1/audio", "api/open/speech/runs/{runId}/audio", false)]
+    [InlineData("GET", "/api/defect-agent/defects", "api/defect-agent/defects", false)]
+    [InlineData("GET", "/api/defect-agent/shares", "api/defect-agent/shares", false)]
+    [InlineData("GET", "/api/v1/models", "api/v1/models", false)]
+    [InlineData("GET", "/api/custom/dynamic-read", null, true)]
+    public void 仅只读直连白名单_放行MCP入口与已登记只读路由(
+        string method, string path, string? routeTemplate, bool loopback)
+        => McpDestructiveActions.IsAllowedDirectReadOnlyRequest(method, path, routeTemplate, loopback).ShouldBeTrue();
+
     [Fact]
     public void 仅只读与防破坏分享可见性门禁均已正确接线()
     {
@@ -328,8 +355,7 @@ public class McpDestructiveActionsTests
         var earlyReturn = invoke.IndexOf("if (required == null)", StringComparison.Ordinal);
         readOnlyGate.ShouldBeGreaterThan(-1);
         readOnlyGate.ShouldBeLessThan(earlyReturn);
-        invoke.ShouldContain("IsMcpGatewayPath(path)");
-        invoke.ShouldContain("IsBlockedUnderReadOnly(method, path)");
+        invoke.ShouldContain("IsAllowedDirectReadOnlyRequest(method, path, matchedRoute, isGatewayLoopback)");
 
         var shareUpdate = McpSourceGuard.StripComments(
             McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Controllers/Api/WebPagesOpenApiController.FilesAndSharing.cs"));

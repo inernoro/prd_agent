@@ -132,13 +132,13 @@ public static class McpDestructiveActions
 
     private static readonly string[] ReadOnlyBlockedLastSegments =
     {
-        "upload-info", "image-upload-info",
+        "upload-info", "image-upload-info", "stream",
     };
 
     /// <summary>
     /// 密钥开启仅只读模式（ReadOnly=true）时的强制拦截判据：
     /// 拦截一切非 GET/HEAD/OPTIONS 写入、新建、修改、收藏、分享变更与删除动作，
-    /// 以及专门签发写入上传票据的 GET upload-info 端点。
+    /// 以及专门签发写入上传票据的 GET upload-info 或触发异步执行的 GET stream 端点。
     /// </summary>
     public static bool IsBlockedUnderReadOnly(string? httpMethod, string? path = null)
     {
@@ -155,6 +155,41 @@ public static class McpDestructiveActions
             if (string.Equals(last, seg, StringComparison.OrdinalIgnoreCase))
                 return true;
         return false;
+    }
+
+    /// <summary>
+    /// 仅只读密钥（ReadOnly=true）直连 HTTP 的失败关闭白名单判据：
+    /// 1. 放行 MCP JSON-RPC 网关入口（POST /api/mcp，网关内部按工具级判据过滤）；
+    /// 2. 拒绝所有非只读方法及 upload-info / image-upload-info / stream 端点；
+    /// 3. 仅放行受控开放层（/api/open/）、已登记的只读内置工具路由模板（如 /api/defect-agent/defects、/api/v1/models），
+    ///    或已经过 MCP 网关只读筛选的进程内回环请求；其余原生管理控制器 GET 路由一律默认拒绝（防止如 scores/stream 等带副作用 GET 绕过）。
+    /// </summary>
+    public static bool IsAllowedDirectReadOnlyRequest(
+        string? httpMethod,
+        string? path,
+        string? routeTemplate = null,
+        bool isGatewayLoopback = false)
+    {
+        if (IsMcpGatewayPath(path)
+            && string.Equals(httpMethod?.Trim(), "POST", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (IsBlockedUnderReadOnly(httpMethod, path)) return false;
+        if (string.IsNullOrWhiteSpace(path)) return false;
+
+        var normalized = path;
+        var cut = normalized.IndexOfAny(new[] { '?', '#' });
+        if (cut >= 0) normalized = normalized[..cut];
+        normalized = normalized.TrimEnd('/');
+
+        if (IsCuratedOpenApiPath(normalized)) return true;
+        if (isGatewayLoopback) return true;
+
+        var matchMethod = string.Equals(httpMethod?.Trim(), "HEAD", StringComparison.OrdinalIgnoreCase)
+            ? "GET"
+            : httpMethod!.Trim();
+        if (!string.IsNullOrWhiteSpace(routeTemplate))
+            return McpBuiltinTools.MatchRouteTemplate(matchMethod, routeTemplate) != null;
+        return McpBuiltinTools.MatchRequest(matchMethod, normalized) != null;
     }
 
     /// <summary>
