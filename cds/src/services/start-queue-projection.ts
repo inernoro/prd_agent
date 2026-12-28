@@ -1,5 +1,5 @@
 import { DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS } from './deployment-phase-budget.js';
-import { previewRoles, type StartAction, type StartQueue, type StartResult } from '../shared/perception.js';
+import { previewRoles, type PreviewCooling, type StartAction, type StartQueue, type StartResult } from '../shared/perception.js';
 
 const positive = (n: unknown, max: number, min = 0): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= min && n <= max;
@@ -32,6 +32,14 @@ function projectResult(result: StartResult, now: number): StartResult | undefine
   return view;
 }
 
+function projectCooling(sample: PreviewCooling, at: number, now: number): PreviewCooling | undefined {
+  const { idleSeconds, outcome, eligible, busy, recent, unknown, unobserved } = sample;
+  if (!positive(sample.at, at, Math.max(now, at) - 90000) || !positive(idleSeconds, 315360000) ||
+      !['no-candidate', 'cooled', 'failed'].includes(outcome) || (outcome === 'no-candidate') !== (eligible === 0) ||
+      ![eligible, busy, recent, unknown, unobserved, sample.protected].every(n => positive(n, 100000))) return;
+  return { at: sample.at, idleSeconds, outcome, eligible, busy, recent, unknown, unobserved, protected: sample.protected };
+}
+
 /** No deployment ID, branch, raw response or action from an unrelated project is exposed. */
 export function projectStartQueue(queue: StartQueue, now: number): StartQueue {
   const { at, state, roles, starts, operations, unknown, first, since, slots, available, history } = queue;
@@ -60,6 +68,8 @@ export function projectStartQueue(queue: StartQueue, now: number): StartQueue {
     return view;
   }
   const { requested, headroom, reserved, required, confirmedAt } = queue;
+  const cooling = queue.cooling && projectCooling(queue.cooling, at, now);
+  if (cooling) view.cooling = cooling;
   if (!roles.length || !operations || !positive(first, at, 1) || !positive(since, first, 1)
       || (state === 'confirmed') !== (at - first >= 5000)
       || (confirmedAt !== undefined && !positive(confirmedAt, at, first + 5000))

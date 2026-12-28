@@ -70,6 +70,19 @@ describe('启动队列只投影受授权的观测', () => {
     expect(projectStartQueue(clear, now + 46000)).not.toHaveProperty('rechecking');
   });
 
+  it('仅显示近期调度决策的分类数量。过期或矛盾的回收记录不影响正在等待的请求', () => {
+    const cooling = { at: now - 50000, idleSeconds: 86400, outcome: 'no-candidate' as const, eligible: 0,
+      busy: 4, protected: 5, recent: 10, unknown: 10, unobserved: 0 };
+    const raw = { ...cooling, raw: 'secret', name: 'branch' };
+    expect(projectStartQueue({ ...queue, cooling: raw }, now).cooling).toEqual(cooling);
+    for (const patch of [{ eligible: 2 }, { at: now - 90001 }, { at: now + 1 }, { busy: -1 }]) {
+      expect(projectStartQueue({ ...queue, cooling: { ...raw, ...patch } }, now)).toEqual(queue);
+    }
+    expect(projectStartQueue({ ...queue, cooling }, now + 40001)).toEqual(queue);
+    const cooled = { ...cooling, outcome: 'cooled' as const, eligible: 1 };
+    expect(projectStartQueue({ ...queue, cooling: cooled }, now).state).toBe('confirmed');
+  });
+
   it('等长队列仍能区分服务交接，不暴露分支、操作或其它字段', () => {
     const waiting = [{ at: now - 10000, roles: ['llmgw-web' as const], need: 1536 }, { at: now, roles: queue.roles, need: 1536 }];
     const projected = projectStartQueue({ ...queue, waiting: waiting.map(row => ({ ...row, branch: 'secret' })) }, now);

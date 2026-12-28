@@ -12,6 +12,27 @@ ROLES = ("api", "admin", "llmgw", "llmgw-serve", "design-opendesign", "llmgw-web
 PROFILES = {name + "-prd-agent": name for name in ROLES}
 
 
+def cooling_report(scheduler, at, now):
+    """The host's most recent scheduling decision, never a list of branches or a command."""
+    report = scheduler.get("lastCooling")
+    if (scheduler.get("enabled") is not True or not isinstance(report, dict)
+            or report.get("trigger") not in ("memory", "startup")
+            or report.get("scope") not in ("host", "docker")
+            or report["scope"] != (scheduler.get("memoryCapacity") or {}).get("scope")):
+        return None
+    observed, idle = report.get("observedAt"), report.get("idleSeconds")
+    outcome, counts = report.get("outcome"), report.get("candidates")
+    if (type(observed) is not int or not 0 < observed <= at or max(now, at)-observed > 90_000
+            or type(idle) is not int or not 0 <= idle <= 315_360_000 or not isinstance(counts, dict)
+            or outcome not in ("no-candidate", "cooled", "failed")):
+        return None
+    values = {k: counts.get(k) for k in ("eligible", "busy", "protected", "recent", "unknown", "unobserved")}
+    if (not all(type(n) is int and 0 <= n <= 100_000 for n in values.values())
+            or (outcome == "no-candidate") != (values["eligible"] == 0)):
+        return None
+    return dict(at=observed, idleSeconds=idle, outcome=outcome, **values)
+
+
 def normalize(doc, now):
     at = timestamp(doc["generatedAt"])
     start = doc["deploymentPhases"]["start"]
@@ -59,8 +80,11 @@ def normalize(doc, now):
         if "deficit" not in group or deficit < group["deficit"]:
             group.update(available=math.floor(free), requested=request, headroom=margin, reserved=reserve,
                          required=total, deficit=deficit)
-    return dict(at=at, available=available, slots=slots, unknown=unknown,
+    data = dict(at=at, available=available, slots=slots, unknown=unknown,
                 groups=sorted(groups.values(), key=lambda g: (g["since"], g["ref"])))
+    if measured and groups and (cooling := cooling_report(doc["scheduler"], at, now)):
+        data["cooling"] = cooling
+    return data
 
 
 def continue_observation(db, record, previous):
@@ -151,6 +175,13 @@ def evaluate(db, reading, now):
     card["facts"] = [dict(label="可用", value=f"{focus['available']} MB"),
                      dict(label="单项需要", value=f"{math.ceil(focus['required'])} MB"),
                      dict(label="同次受阻", value=f"{focus['count']} 项")]
+    cooling = data.get("cooling")
+    if cooling and now-cooling["at"] <= 90_000:
+        view["cooling"] = cooling
+        if confirmed and cooling["outcome"] == "no-candidate":
+            card["action"] = "CDS 最近检查没有符合回收条件的空闲分支。保留原队列，请值班核查容量。"
+        elif confirmed and cooling["outcome"] == "failed":
+            card["action"] = "CDS 最近一次自动回收失败。请值班核查调度记录，避免重复部署。"
     return view, card
 
 
@@ -175,10 +206,16 @@ def recent_result(db, reading, now):
             ref = group["ref"]
             if ref in visited:
                 continue
-            visited.add(ref)
             result = by_operation.get(ref)
             if not result or not group.get("confirmedAt") or not sample["at"] <= result["end"] <= now:
+                visited.add(ref)
                 continue
+            # Siblings can still be in the queue after the first one times out.
+            # Use the last observation before that error, never a later sibling's deadline.
+            if (result.get("cause") == "memory" and result.get("firstErrorAt")
+                    and sample["at"] > result["firstErrorAt"]):
+                continue
+            visited.add(ref)
             outcome = "memory" if result.get("cause") == "memory" else result["state"]
             entry = dict(since=group["since"], first=group["first"], confirmedAt=group["confirmedAt"],
                          last=sample["at"], ended=result["end"], outcome=outcome)

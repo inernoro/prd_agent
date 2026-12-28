@@ -103,6 +103,32 @@ class PreviewQueue(LedgerFixture):
         self.assertFalse(completed["cases"])
         self.assertFalse(completed["admission"]["rechecking"])
 
+    def test_recent_cooling_evidence_explains_when_to_handoff_without_modifying_the_queue(self):
+        counts = dict(eligible=0, busy=4, protected=5, unknown=10, recent=10, unobserved=0, raw="private")
+        report = dict(scope="host", trigger="startup", observedAt=NOW, idleSeconds=86400,
+                      outcome="no-candidate", candidates=counts, branchId="private")
+        def observe(ms, decision):
+            data = perf(ms, wait(), free=0)
+            data["scheduler"]["lastCooling"] = decision
+            event = record("admission", preview.normalize(data, NOW+ms), NOW+ms)
+            self.assertNotIn("private", json.dumps(event))
+            return self.run_at(ms, event)
+        self.assertEqual(observe(0, report)["admission"]["cooling"]["busy"], 4)
+        blocked = observe(10000, report)
+        self.assertIn("没有符合回收条件", self.only(blocked)["action"])
+        self.assertEqual(blocked["admission"]["cooling"]["eligible"], 0)
+        for n, invalid in enumerate((None, dict(report, scope="docker"), dict(report, observedAt=NOW+90000),
+                          dict(report, candidates=dict(counts, eligible=1)), dict(report, candidates={}),
+                          dict(report, candidates=dict(counts, unknown=-1)), dict(report, trigger="other"))):
+            state = observe(20000+6000*n, invalid)
+            self.assertNotIn("cooling", state["admission"])
+            self.assertEqual(self.only(state)["state"], "warn")
+        cooled = dict(report, observedAt=NOW+60000, outcome="cooled", candidates=dict(counts, eligible=1))
+        self.assertEqual(observe(60000, cooled)["admission"]["state"], "confirmed")
+        self.assertIn("回收失败", self.only(observe(70000, dict(cooled, outcome="failed")))["action"])
+        self.assertNotIn("cooling", observe(91000, report)["admission"])
+        self.assertEqual(observe(100000, report)["admission"]["confirmedAt"], NOW+10000)
+
     def test_null_memory_is_not_zero_empty_is_not_recovery_and_gaps_break_confirmation(self):
         self.run_at(0, reading(0, wait()))
         for ms, row in [(7000, wait(memory={"availableMB": None})), (14000, wait(memory={})),
@@ -187,6 +213,20 @@ class PreviewQueue(LedgerFixture):
             item = collect(bad)
             self.assertEqual(item["cause"], "memory")
             self.assertNotIn("firstErrorAt", item)
+
+    def test_first_timeout_is_compared_to_last_sample_before_it_not_a_remaining_sibling(self):
+        a = wait("api", enqueuedAt=NOW-1180000)
+        b = wait("admin", enqueuedAt=a["enqueuedAt"]+721)
+        self.run_at(0, reading(0, a, b))
+        self.run_at(10000, reading(10000, a, b))
+        self.run_at(20289, reading(20289, b))
+        ref = sources.operation_ref(a)
+        result = dict(operation=ref, state="failed", cause="memory", end=NOW+24634, firstErrorAt=NOW+20219)
+        doc = self.run_at(30000, reading(30000),
+                          record("buildOutcomes", {"terminal": result}, NOW+30000))["admission"]["recent"]
+        self.assertEqual(doc["last"], NOW+10000)
+        self.assertEqual(doc["firstErrorAt"]-doc["waitingSince"]-1200000, 219)
+        self.assertEqual(doc["ended"], NOW+24634)
 
     def test_foreign_queue_and_non_memory_contention_are_quiet(self):
         other = self.run_at(0, reading(0, wait(projectId="other"), wait("cpu", reason="cpu-startup-capacity")))

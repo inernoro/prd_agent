@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Boxes, Check, ChevronDown, CircleCheck, Clock3, FileClock, History, LockKeyhole, MemoryStick, Pause, Play, Radio, RotateCcw, Server, ShieldCheck } from 'lucide-react';
-import type { PerceptionView, StartQueue } from '../../../../../src/shared/perception';
+import type { PerceptionView, PreviewCooling, StartQueue } from '../../../../../src/shared/perception';
 import { chapters as originalChapters, count, duration as originalDuration, frame, last, moment, roles, span, stamp } from './startup';
 import { CapacityChart, Metric, StartupSignals } from './StartupSignals';
 import { EvidenceList, StartupActions } from './StartupActions';
@@ -15,6 +15,17 @@ type Mode = 'deployment' | 'memory' | 'queue' | 'business';
 interface Props {
   replay: boolean; measured?: boolean; view?: PerceptionView; issue?: string; reduced?: boolean;
   onMode?(value: Mode): void; retry?(): void; tools?: ReactNode;
+}
+
+function CoolingDecision({ report }: { report: PreviewCooling }) {
+  const { at, idleSeconds, eligible, recent, busy, unknown, unobserved } = report;
+  const idle = idleSeconds % 3600 === 0 ? idleSeconds / 3600 + ' 小时' : idleSeconds % 60 === 0
+    ? idleSeconds / 60 + ' 分钟' : idleSeconds + ' 秒';
+  return <div className="mh-panel st-policy">
+    <span><LockKeyhole/>CDS 回收检查 · {stamp(at)} · 空闲门槛 {idle}</span>
+    <p>可回收 {eligible} · 忙碌 {busy} · 受保护 {report.protected} · 近期使用 {recent} · 状态不明 {unknown}
+      {unobserved ? ' · 无访问记录 ' + unobserved : ''}</p>
+  </div>;
 }
 
 function LiveSignals({ queue, issue, retry }: { queue?: StartQueue; issue?: string; retry?: () => void }) {
@@ -43,9 +54,9 @@ function LiveSignals({ queue, issue, retry }: { queue?: StartQueue; issue?: stri
       {retry && <button onClick={retry}><RotateCcw />重新读取</button>}
     </section>}
     {waiting ? <BudgetSeries samples={waiting} /> : <CapacityChart samples={queue?.history ?? []} queued threshold={blocked ? queue?.required : undefined} />}
-    <div className="mh-panel st-policy"><span><LockKeyhole />独立进程 · 每 10 秒检查</span>
+    {blocked && queue.cooling ? <CoolingDecision report={queue.cooling}/> : <div className="mh-panel st-policy"><span><LockKeyhole />独立进程 · 每 10 秒检查</span>
       <p>{waiting ? '所选部署当前至少需要 ' + count(queue!.required!) + ' MB。' + (queue!.unknown ? '另有 ' + queue!.unknown + ' 项归属待核对。' : '') : '在途部署保留原队列。'}超时后只允许对获准的失败单复查余量、申请一次重试。</p>
-    </div>
+    </div>}
   </>;
 }
 
@@ -70,7 +81,9 @@ function BlockedAction({ queue }: { queue: StartQueue }) {
         <h2>{confirmed ? '本次部署仍有 ' + queue.roles.length + ' 项在等内存' : '先检查是否持续受阻'}</h2>
         <div className="st-number"><b>{seconds(second ?? first)} 秒</b>
           <span>{second ? '从入队到复核采样' : '从入队到首次采样'}</span></div>
-        <p>保留原队列，内存满足启动条件时由 CDS 继续调度。原单还在执行，不重复提交。</p>
+        <p>{queue.cooling ? '单项启动门槛 ' + count(queue.required!) + ' MB。' : ''}
+          保留原队列，余量充足时由 CDS 继续调度，不重复提交。
+          {queue.cooling && queue.unknown ? '另有 ' + queue.unknown + ' 项待核对。' : ''}</p>
       </div>
     </section>
     <div className="st-steps">
@@ -94,9 +107,14 @@ function LiveAction({ queue, replay }: { queue?: StartQueue; replay: () => void 
     handoff: '需要值班核查', verified: '运行清单复核通过' };
   const warning = queue?.state === 'observed' || queue?.state === 'confirmed';
   const missing = !queue || queue.state === 'gap';
+  const cooling = queue?.state === 'confirmed' && queue.cooling?.outcome;
+  const guard = cooling === 'no-candidate' ? '没有可自动回收的空闲分支，请值班核查容量'
+    : cooling === 'failed' ? '自动回收失败，请值班核查调度记录'
+    : cooling === 'cooled' ? 'CDS 已执行一次回收，仍需核对启动队列'
+    : warning ? '等待中 · 保留现有部署，继续观察' : '只读监测 · 未授权的部署不会被重试';
   return <>
     <div className="st-live-guard" data-tone={warning ? 'warn' : 'signal'}>
-      <ShieldCheck /><span>{warning ? '等待中 · 保留现有部署，继续观察' : '只读监测 · 未授权的部署不会被重试'}</span>
+      <ShieldCheck /><span>{guard}</span>
     </div>
     {warning ? <BlockedAction queue={queue} /> : queue?.rechecking ? <section className="st-hero" data-tone="signal">
       <div className="st-decision"><h2>队列预警仍在复核中</h2>

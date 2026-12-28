@@ -20,6 +20,8 @@ it('实时监测优先显示在途阻塞，过期时不可用旧回执确认恢�
             {at: at - 12000,need: 1536,roles: ['api','llmgw']},{at,need: 1536,roles: ['api','admin']}],
           recent: {since: at - 1202500,first: at - 1201749,confirmedAt: at - 1191528,last: at - 7361,
             ended: at - 108,outcome: 'memory',waitingSince: at - 1202500,deadlineAt: at - 2500,firstErrorAt: at - 2173},
+          cooling: {at: at - 15680, outcome: 'no-candidate', idleSeconds: 86400, eligible: 0,
+            protected: 5, busy: 4, recent: 10, unknown: 10, unobserved: 0},
           action: { stage: 'verified', at: at - 60000, sha: 'a12345678', running: 6, total: 6, passes: 2 }
         }
       };
@@ -54,6 +56,9 @@ it('实时监测优先显示在途阻塞，过期时不可用旧回执确认恢�
     expect(await text()).toContain('12.00 秒');
     expect(await text()).toContain('446 MB');
     expect(await text()).toContain('19 分 52 秒');
+    expect(await text()).toContain('没有可自动回收的空闲分支');
+    expect(await text()).toContain('空闲门槛 24 小时');
+    expect(await text()).toContain('状态不明 10');
     expect(await text()).not.toContain('运行清单复核通过');
     await button('核对最近一笔原单');
     const receipt = page.locator('.st-outcome');
@@ -64,6 +69,7 @@ it('实时监测优先显示在途阻塞，过期时不可用旧回执确认恢�
     await page.evaluate(() => (window as unknown as { checkQueue(): void }).checkQueue());
     await page.getByText('队列预警仍在复核中').waitFor();
     expect(await text()).toContain('1 / 2');
+    expect(await text()).not.toContain('空闲门槛');
     expect(await text()).not.toContain('运行清单复核通过');
     await page.evaluate(() => (window as unknown as { checkQueue(): void }).checkQueue());
     await page.getByText('原单已超时。', { exact: false }).waitFor();

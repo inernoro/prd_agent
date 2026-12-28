@@ -61,7 +61,7 @@ export function ResultDetails({ item, close }: { item: StartResult; close(): voi
     { label: '服务首次入队', at: since, value: '开始计时' },
     { label: '首次采到缺口', at: first, value: '+' + ((first - since) / 1000).toFixed(3) + ' 秒' },
     { label: '复核同一部署', at: confirmedAt, value: '+' + ((confirmedAt - since) / 1000).toFixed(3) + ' 秒' },
-    { label: '最后一次采到受阻', at: last, value: '仍在等待' },
+    { label: firstErrorAt ? '首次超时前末次采样' : '最后一次采到受阻', at: last, value: '仍在等待' },
     { label: '最早排队上限', at: deadlineAt, value: '按在队请求计算' },
     { label: '首次超时错误', at: firstErrorAt, value: '服务回执' },
     { label: '原单结束', at: ended, value: status[outcome] },
