@@ -85,6 +85,7 @@ import { OwnedResourceLifecycle } from './services/owned-resource-task.js';
 import { IMAGE_CACHE_DISK_RESERVE_BYTES, ImageCacheGovernance, collectImageCacheReferences, configureImageCacheGovernance } from './services/image-cache-governance.js';
 import { rememberReclaim } from './services/preview-reclaim.js';
 import { startReclaimSchedule } from './services/reclaim-lock.js';
+import { beginOffsiteBackup } from './services/ops-signals.js';
 import { r2BackupConfigFromEnv, uploadAndVerifyR2Backup } from './services/infra-backup-r2.js';
 import { evaluateInfrastructureHealth, infrastructureContainerHealth } from './services/infrastructure-health.js';
 import {
@@ -126,6 +127,7 @@ import { runMonitorDiscovery, type DiscoveryRunSummary } from './services/monito
 import { customProbeTargetId } from './services/uptime-custom-monitor.js';
 import { observeScheduledJobs } from './services/scheduled-job-health.js';
 import { UptimeHistoryPrefetch, UptimeMonitorService, uptimeConfigFromEnv, type UptimeAlertEventType, type UptimeAlertEventData } from './services/uptime-monitor.js';
+import { StateCapacity, type CapacityAlert } from './services/state-capacity.js';
 import { cdsEventsBus } from './services/cds-events-bus.js';
 import { setReleaseHealthSource } from './services/release-health-snapshot.js';
 import { availabilityOverRange } from './services/uptime-metrics.js';
@@ -136,7 +138,7 @@ import { updateEnvFile, defaultEnvFilePath } from './services/env-file.js';
 import { getCdsAiAccessKey } from './config/known-env-keys.js';
 import { createGracefulShutdownController } from './services/graceful-shutdown.js';
 import { ForwarderRoutePublisher } from './services/forwarder-route-publisher.js';
-import { PreviewCanaryService, type PreviewCanaryTarget } from './services/preview-canary.js';
+import { PreviewCanaryService, type PreviewCanaryTarget, branchProbeTarget, selectCanaryTargets } from './services/preview-canary.js';
 import { syncAllSystemdUnits } from './services/systemd-sync.js';
 import { resolveWorkloadCgroup } from './services/workload-cgroup.js';
 import { startEventLoopLagMonitor } from './services/event-loop-lag.js';
@@ -149,7 +151,7 @@ import { hasYoungActiveLease } from './services/deploy-stuck-reconciler.js';
 import { AsyncStuckDeployReconciler, stuckDeploySaveHints } from './services/async-stuck-deploy-reconciler.js';
 import { createReleaseGitRunner } from './services/release-git-reader.js';
 import { shouldRetryInterruptedWebhookDispatch, isDeployDispatchRetryEnabled } from './services/deploy-dispatch-retry.js';
-import { ResourceUsageSampler, getObservedRunningContainerNames, forgetConfirmedStoppedContainers } from './services/resource-usage-sampler.js';
+import { ResourceUsageSampler, getLatestResourceUsage, getObservedRunningContainerNames, forgetConfirmedStoppedContainers } from './services/resource-usage-sampler.js';
 import { serviceRuntimeRefs, servingRuntime } from './services/service-runtime.js';
 import { stopServiceForCooling } from './services/scheduler-service-stop.js';
 import { deploymentPhaseBudget, deploymentPreviewMemoryCapacity, restoreDeploymentMemoryReservations } from './services/deployment-phase-budget.js';
@@ -1050,12 +1052,15 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
           } else if (shouldSkipOffsiteThisRound(offsiteConsecutiveFailures)) {
             offsiteError = `本轮离机已连续失败 ${offsiteConsecutiveFailures} 次，跳过后续上传（下一轮会重试）`;
           } else {
+            const endTransfer = beginOffsiteBackup();
             try {
               remote = await uploadAndVerifyR2Backup({ config: r2, filePath: out, fileName: t.fileName });
               offsiteConsecutiveFailures = 0;
             } catch (err) {
               offsiteConsecutiveFailures += 1;
               offsiteError = (err as Error).message;
+            } finally {
+              endTransfer();
             }
           }
 
@@ -1779,7 +1784,7 @@ function startStaleDeployDispatchReconciler(
           draining: () => isSelfUpdateDraining(Date.now()), dispatch: defaultLocalhostDeploy(config, state),
           record: (branchId, message) => store?.record({ category: 'system', severity: 'info', source: 'webhook-maintenance-retry',
             action: 'webhook.maintenance-retry', branchId, message }),
-        }).catch(() => console.warn('[webhook] 自更新补发记录持久化失败，停止本轮补发'));
+        }).catch(() => console.warn('[webhook] 部分项目的自更新补发记录持久化失败'));
         try {
           const reconciled = reconcileStaleDeployDispatches(state, {
             source: 'deploy-dispatch-reconciler.interval',
@@ -2075,6 +2080,10 @@ let stateService!: StateService;
 /** When mongo is active (either mode=mongo or mode=auto + connected)
  *  we stash the handle here so the Settings panel / shutdown hook
  *  can flush + close it without reaching back into StateService. */
+type CapacitySource = import('./infra/state-store/mongo-split-store.js').MongoSplitStateBackingStore;
+let capacitySource: CapacitySource | undefined;
+let restartStorageMonitor: (() => void) | undefined;
+let stateCapacity: StateCapacity | undefined;
 let activeMongoHandle: { close: () => Promise<void> } | null = null;
 /** Records which backend actually ended up running — surfaced via
  *  GET /api/storage-mode for the Settings panel and startup logs. */
@@ -2176,9 +2185,10 @@ async function initStateService(): Promise<void> {
     }
     stateService = new StateService(stateFile, config.repoRoot, splitStore);
     stateService.load();
-    await stateService.flush();
+    await splitStore.flushStartup();
     storageModeResolved = 'mongo-split';
     activeMongoHandle = splitHandle;
+    capacitySource = splitStore;
     console.log(
       `  [storage] mongo-split backend active (uri=${uri.replace(/\/\/[^@]*@/, '//***:***@')}, db=${dbName}, collections=cds_projects/cds_branches/cds_global_state)`,
     );
@@ -3005,20 +3015,17 @@ if (config.mode !== 'executor' && !isPreviewInstance()) {
   const explicitCanaryUrls = parseCsv(process.env.CDS_PREVIEW_CANARY_URLS || '') ?? [];
   previewCanaryService = new PreviewCanaryService({
     getTargets: (): PreviewCanaryTarget[] => {
-      if (explicitCanaryUrls.length) {
-        return explicitCanaryUrls.map((url) => ({ url, label: url }));
-      }
       const previewHost = config.previewDomain || config.rootDomains?.[0];
-      if (!previewHost) return [];
+      if (!previewHost) return selectCanaryTargets([], explicitCanaryUrls);
       const targets: PreviewCanaryTarget[] = [];
       for (const branch of stateService.getAllBranches()) {
         if (branch.status !== 'running' || !branch.branch) continue;
         const project = stateService.getProject(branch.projectId);
         const built = buildPreviewUrlForProject(previewHost, branch.branch, project, branch.projectId);
-        if (!built.url) continue;
-        targets.push({ url: built.url, label: branch.id });
+        const target = branchProbeTarget(previewHost, built, branch.id);
+        if (target) targets.push(target);
       }
-      return targets;
+      return selectCanaryTargets(targets, explicitCanaryUrls);
     },
     intervalMs: Math.max(10_000, Number.parseInt(process.env.CDS_PREVIEW_CANARY_INTERVAL_MS || '', 10) || 30_000),
     timeoutMs: Math.max(2_000, Number.parseInt(process.env.CDS_PREVIEW_CANARY_TIMEOUT_MS || '', 10) || 8_000),
@@ -4729,7 +4736,7 @@ janitorService.setRemoveFn(async id => {
                   branchName: branch.branch, actor: 'auto-restart', note: profileId + ' 已恢复并通过就绪检查' });
                 stateService.save([{ kind: 'activityLogs' }]);
               }
-              await stateService.flush();
+              await stateService.flush(branch.projectId);
               check();
               activeServerEventLogStore?.record({ category: 'container', source: 'auto-restart',
                 severity: progress.phase === 'failed' ? 'error' : progress.phase === 'backoff' ? 'warn' : 'info',
@@ -5027,6 +5034,7 @@ async function shutdown(signal: string): Promise<void> {
   // Stop capability producers immediately, while observation and reserved cleanup
   // slots remain available; cancelling a CLI alone cannot revoke daemon creation.
   const resourceShutdown = Promise.allSettled([...resourceShutdownTasks].map(close => close()));
+  stateCapacity?.stop();
   if (masterMemoryMonitor) clearInterval(masterMemoryMonitor);
   if (buildGateWatchdog) clearInterval(buildGateWatchdog);
   if (artifactReceiptTimer) clearInterval(artifactReceiptTimer);
@@ -5785,6 +5793,14 @@ let clusterStrategy: 'least-branches' | 'least-load' | 'round-robin' = 'least-lo
 // runtime. initStateService() seeded the mutable fields above; we
 // just wrap them in a plain object the router can hold by reference.
 const storageModeContext = {
+  onStorageChanged(store?: CapacitySource) {
+    if (capacitySource) {
+      capacitySource.onCapacityWrite = undefined;
+      capacitySource.onHistoryCleanup = undefined;
+    }
+    capacitySource = store;
+    restartStorageMonitor?.();
+  },
   resolvedMode: storageModeResolved,
   mongoHandle: activeMongoHandle as { close: () => Promise<void>; ping: () => Promise<boolean> } | null,
   mongoUri: process.env.CDS_MONGO_URI || null,
@@ -6456,7 +6472,7 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
     return hosts;
   };
 
-  const alarmEventFor = (type: UptimeAlertEventType, data: UptimeAlertEventData): AlarmEvent => {
+  const alarmEventFor = (type: UptimeAlertEventType, data: CapacityAlert): AlarmEvent => {
     return {
         notificationFacts: { environment: data.notificationEnvironment || 'unknown', system: systemForProject(data.projectId === '__self__' ? 'cds' : stateService.getProject(data.projectId)?.slug),
           function: notificationFunction(data.targetName) },
@@ -6467,7 +6483,8 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
         incidentId: data.incidentId,
         targetId: data.targetId,
         urgency: data.urgency,
-        kind: classifyAlert(type, data.source),
+        storage: data.storage,
+        kind: data.storage ? (type === 'uptime.target.down' ? 'infra-down' : 'infra-recovered') : classifyAlert(type, data.source),
         businessName: data.businessName, finding: data.finding, assessment: data.assessment, affectedChecks: data.affectedChecks, environmentLabel: data.environmentLabel,
         projectId: data.projectId,
         targetName: data.targetName,
@@ -6502,7 +6519,8 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
       getPreviewUrl: (branch) => {
         const previewHost = config.previewDomain || config.rootDomains?.[0];
         if (!previewHost || !branch.branch) return '';
-        return buildPreviewUrlForProject(previewHost, branch.branch, stateService.getProject(branch.projectId), branch.projectId).url;
+        const built = buildPreviewUrlForProject(previewHost, branch.branch, stateService.getProject(branch.projectId), branch.projectId);
+        return branchProbeTarget(previewHost, built, branch.id)?.url ?? '';
       },
     },
     config: uptimeConfig,
@@ -6524,13 +6542,30 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
       void notificationReports.record(alarmEventFor(type, data))
         .catch(() => console.warn('[alarm] 未发送通知的状态事实归档失败，请检查报告存储。'));
     },
-    onAlert: async (type, data) => {
-      // 第三个出口：用户自己配的通知通道（Bark / Webhook / MAP）。
-      // 同样不 await、不重试——理由与上面那条一致（探测轮次不该被投递拖住；
-      // 上游已去抖，重试会把一次翻转变成多条通知）。
-      const event = alarmEventFor(type, data);
-      let boardUrl = alarmBoardUrl(data.targetId, data.incidentId, data.detectedAt);
-      try {
+    onAlert: dispatchMonitorAlarm,
+  });
+  restartStorageMonitor = () => {
+    stateCapacity?.stop();
+    stateCapacity = undefined;
+    const read = capacitySource?.capacityReader;
+    if (!read || !capacitySource) return;
+    const monitor = stateCapacity = new StateCapacity(read, activeServerEventLogStore, dispatchMonitorAlarm);
+    capacitySource.onCapacityWrite = monitor.writeResult.bind(monitor);
+    capacitySource.onHistoryCleanup = monitor.cleanupResult.bind(monitor);
+    monitor.start();
+    for (const id of capacitySource.quarantinedProjects) monitor.historyUnavailable(id);
+  };
+  restartStorageMonitor();
+  async function dispatchMonitorAlarm(type: UptimeAlertEventType, data: CapacityAlert) {
+    // 第三个出口：用户自己配的通知通道（Bark / Webhook / MAP）。
+    // 同样不 await、不重试——理由与上面那条一致（探测轮次不该被投递拖住；
+    // 上游已去抖，重试会把一次翻转变成多条通知）。
+    const event = alarmEventFor(type, data);
+    let boardUrl = data.storage ? undefined : alarmBoardUrl(data.targetId, data.incidentId, data.detectedAt);
+    try {
+      // Storage evidence belongs to the independent server event log. A
+      // capacity alert must never append report snapshots to the stressed global document.
+      if (!data.storage) {
         const record = await notificationReports.record(event);
         event.reportId = record.reportId;
         event.eventId = record.eventId;
@@ -6540,60 +6575,61 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
         // 已有更晚的失败事实时，保留迟到恢复记录，但不把它外发成当前恢复。
         if (type === 'uptime.target.recovered' && Date.parse(record.lastOccurredAt) > Date.parse(data.detectedAt)) return;
         if (boardUrl) { boardUrl = monitorReportUrl(boardUrl, record.reportId); }
-      } catch { console.warn('[alarm] 监控事件报告归档失败，通知继续发送，详情保留监控入口。'); }
-      cdsEventsBus.publish(type, data);
-      // 第二个出口：站内通知。不 await——探测轮次不该被一次通知投递拖住；
-      // 也不重试——上游已经去抖，只在真翻转时调一次，重试会把一次翻转变成多条通知。
-      // 投递失败只留日志（MapNotifier 内部已把异常转成结果值，这里的 catch 是兜底）。
-      if (notificationChannelSelected(stateService.getMonitorNotifications(), data.targetId, 'legacy-map') && (!data.recoveryChannelIds || data.recoveryChannelIds.includes('legacy-map'))) void sendLegacyAlarm({
-        type,
-        urgency: data.urgency,
-        businessName: data.businessName, finding: data.finding, assessment: data.assessment, affectedChecks: data.affectedChecks, environmentLabel: data.environmentLabel,
-        targetId: data.targetId,
-        targetName: data.targetName,
-        projectId: data.projectId,
-        branchId: data.branchId,
-        probeUrl: data.probeUrl,
-        boardUrl,
-        notificationFacts: event.notificationFacts,
-        eventId: event.eventId, firstOccurredAt: event.firstOccurredAt, lastOccurredAt: event.lastOccurredAt, occurrenceCount: event.occurrenceCount,
-        message: data.message,
-        consecutiveFailures: data.consecutiveFailures,
-        detectedAt: data.detectedAt,
-      }, 'alert')
-        // 每一次投递都记账：面板上「铃通不通」这句话的唯一数据源。
-        ?.then((r) => {
-          alarmChannel.record(r, 'alert', Date.now());
-          if (r.ok && type === 'uptime.target.down') return uptimeMonitor.markAlarmDelivered(data.targetId, 'legacy-map', data.detectedAt)
+      }
+    } catch { console.warn('[alarm] 监控事件报告归档失败，通知继续发送，详情保留监控入口。'); }
+    cdsEventsBus.publish(type, data);
+    // 第二个出口：站内通知。不 await——探测轮次不该被一次通知投递拖住；
+    // 也不重试——上游已经去抖，只在真翻转时调一次，重试会把一次翻转变成多条通知。
+    // 投递失败只留日志（MapNotifier 内部已把异常转成结果值，这里的 catch 是兜底）。
+    if (notificationChannelSelected(stateService.getMonitorNotifications(), data.targetId, 'legacy-map') && (!data.recoveryChannelIds || data.recoveryChannelIds.includes('legacy-map'))) void sendLegacyAlarm({
+      type,
+      urgency: data.urgency,
+      storage: data.storage,
+      businessName: data.businessName, finding: data.finding, assessment: data.assessment, affectedChecks: data.affectedChecks, environmentLabel: data.environmentLabel,
+      targetId: data.targetId,
+      targetName: data.targetName,
+      projectId: data.projectId,
+      branchId: data.branchId,
+      probeUrl: data.probeUrl,
+      boardUrl,
+      notificationFacts: event.notificationFacts,
+      eventId: event.eventId, firstOccurredAt: event.firstOccurredAt, lastOccurredAt: event.lastOccurredAt, occurrenceCount: event.occurrenceCount,
+      message: data.message,
+      consecutiveFailures: data.consecutiveFailures,
+      detectedAt: data.detectedAt,
+    }, 'alert')
+      // 每一次投递都记账：面板上「铃通不通」这句话的唯一数据源。
+      ?.then((r) => {
+        alarmChannel.record(r, 'alert', Date.now());
+        if (!data.storage && r.ok && type === 'uptime.target.down') return uptimeMonitor.markAlarmDelivered(data.targetId, 'legacy-map', data.detectedAt)
+          .catch(() => console.warn('[uptime] 已投递通知的历史回执保存未确认。'));
+      })
+      .catch((err) => {
+        const reason = `未捕获的投递异常: ${(err as Error).message}`;
+        alarmChannel.record({ ok: false, reason }, 'alert', Date.now());
+        console.warn(`[map-notifier] ${reason}`);
+      });
+
+    for (const channel of routeAlarm(stateService.listAlarmChannels(), event, stateService.getMonitorNotifications())) {
+      if (data.recoveryChannelIds && !data.recoveryChannelIds.includes(channel.id)) continue;
+      if (alarmRelay.owns(channel.id)) {
+        alarmRelay.enqueue(channel.id, { ...event, recoveryConfirmed: data.recoveryChannelIds?.includes(channel.id) }, boardUrl);
+        continue;
+      }
+      void sendAlarm(channel, event, { boardUrl, history: activeServerEventLogStore })
+        .then((r) => {
+          alarmLedger.record(channel.id, r, 'alert', Date.now());
+          if (!r.ok) console.warn(`[alarm] 通道「${channel.name}」投递失败: ${r.reason ?? '原因不明'}`);
+          if (!data.storage && r.ok && type === 'uptime.target.down') return uptimeMonitor.markAlarmDelivered(data.targetId, channel.id, data.detectedAt)
             .catch(() => console.warn('[uptime] 已投递通知的历史回执保存未确认。'));
         })
         .catch((err) => {
           const reason = `未捕获的投递异常: ${(err as Error).message}`;
-          alarmChannel.record({ ok: false, reason }, 'alert', Date.now());
-          console.warn(`[map-notifier] ${reason}`);
+          alarmLedger.record(channel.id, { ok: false, reason }, 'alert', Date.now());
+          console.warn(`[alarm] 通道「${channel.name}」${reason}`);
         });
-
-      for (const channel of routeAlarm(stateService.listAlarmChannels(), event, stateService.getMonitorNotifications())) {
-        if (data.recoveryChannelIds && !data.recoveryChannelIds.includes(channel.id)) continue;
-        if (alarmRelay.owns(channel.id)) {
-          alarmRelay.enqueue(channel.id, { ...event, recoveryConfirmed: data.recoveryChannelIds?.includes(channel.id) }, boardUrl);
-          continue;
-        }
-        void sendAlarm(channel, event, { boardUrl, history: activeServerEventLogStore })
-          .then((r) => {
-            alarmLedger.record(channel.id, r, 'alert', Date.now());
-            if (!r.ok) console.warn(`[alarm] 通道「${channel.name}」投递失败: ${r.reason ?? '原因不明'}`);
-            if (r.ok && type === 'uptime.target.down') return uptimeMonitor.markAlarmDelivered(data.targetId, channel.id, data.detectedAt)
-              .catch(() => console.warn('[uptime] 已投递通知的历史回执保存未确认。'));
-          })
-          .catch((err) => {
-            const reason = `未捕获的投递异常: ${(err as Error).message}`;
-            alarmLedger.record(channel.id, { ok: false, reason }, 'alert', Date.now());
-            console.warn(`[alarm] 通道「${channel.name}」${reason}`);
-          });
-      }
-    },
-  });
+    }
+  }
   configurePhoneDispatch(path.join(config.repoRoot, '.cds', 'phone-dispatch.json'), activeServerEventLogStore, async (item, result) => {
     alarmLedger.record(item.channel.id, result, item.event.drill ? 'drill' : 'alert', Date.now());
     if (result.ok && !item.event.drill && item.event.targetId && !item.event.kind.endsWith('-recovered')) {
@@ -6675,6 +6711,7 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
   const selfCheckDeps: SelfCheckDeps = {
     now: () => Date.now(),
     ...(previewActivitySelfCheck ? { previewActivity: previewActivitySelfCheck } : {}),
+    ...(resourceUsageSampler ? { resourceSample: getLatestResourceUsage } : {}),
     deploymentRuns: () => stateService.getDeploymentRuns(),
     unresolvedWebhookDispatches: () => unresolvedWebhookDispatches(stateService.getAllBranches()),
     webhookDeliveries: (limit) => stateService.getGithubWebhookDeliveries(limit),

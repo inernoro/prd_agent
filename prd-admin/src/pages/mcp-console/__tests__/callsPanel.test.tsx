@@ -135,8 +135,10 @@ it('历史列表按失效时间排序，刚断开的客户端出现在较早的�
   document.body.innerHTML = '<div id="root"></div>';
   root = createRoot(document.getElementById('root')!);
   await act(async () => root.render(<MemoryRouter><McpConsolePage /></MemoryRouter>));
-  await click('查看历史（2）');
-  const names = [...document.querySelectorAll('[aria-label="历史客户端"] .mcp-client-heading strong')].map(item => item.textContent);
+  const inactiveTab = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    .find(el => el.textContent?.startsWith('已停用'))!;
+  await act(async () => inactiveTab.click());
+  const names = [...document.querySelectorAll('[aria-label="客户端列表"] .mcp-client-heading strong')].map(item => item.textContent);
   expect(names).toEqual(['刚刚断开', '较早过期']);
 });
 
@@ -307,7 +309,7 @@ it('概览读取失败保留上次额度和到期时间，禁止重复放行', a
   expect(last?.textContent).toContain('有效至');
   expect(last?.textContent).toContain('当前状态待核实');
   expect(last?.querySelector('button')).toBeNull();
-  expect(document.querySelector('.mcp-rail-card.mcp-relief')?.textContent).toContain('上次数据');
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('保留上次加载的数据');
 });
 
 it('确认框在概览暂时不可用时保持打开，重新读取会同步核实概览和记录', async () => {

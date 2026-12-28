@@ -15,8 +15,9 @@ const views = [
 export function MonitorViewNav(): JSX.Element {
   const { status } = useContext(ConsoleAuthContext);
   const { search } = useLocation();
-  const { view } = readStatusLocation(new URLSearchParams(search));
-  const active = new URLSearchParams(search).get('view') === 'healing' ? 'healing'
+  const params = new URLSearchParams(search);
+  const { view } = readStatusLocation(params);
+  const active = params.get('view') === 'healing' ? 'healing'
     : view === 'all' ? 'owner' : view === 'detail' ? 'catalog' : view;
   const nav = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -24,7 +25,7 @@ export function MonitorViewNav(): JSX.Element {
     if (menu && menu.scrollWidth > menu.clientWidth) {
       menu.querySelector('[aria-current=page]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
     }
-  }, [active, status?.healingAccess, status?.improvementAccess]);
+  }, [active, status?.healingAccess]);
   return (
     <nav ref={nav} className="monitor-view-nav" aria-label="监控视图">
       {views.map(({ value, label }) => (
@@ -37,7 +38,6 @@ export function MonitorViewNav(): JSX.Element {
         </Link>
       ))}
       {status?.healingAccess && <Link to="/status?view=healing" aria-current={active === 'healing' ? 'page' : undefined}>自愈中心</Link>}
-      {status?.improvementAccess && <Link to="/perf">持续优化</Link>}
     </nav>
   );
 }

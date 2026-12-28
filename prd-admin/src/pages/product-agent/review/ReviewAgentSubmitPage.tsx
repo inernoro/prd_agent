@@ -128,7 +128,7 @@ export function ReviewAgentSubmitPage() {
             </div>
           ) : (
             <div
-              className="border-2 border-dashed border-token-subtle rounded-lg p-4 sm:p-8 text-center hover:border-indigo-500/40 hover-bg-soft transition-colors cursor-pointer"
+              className="border-2 border-dashed border-token-subtle rounded-lg p-4 sm:p-8 text-center hover-bg-soft transition-colors cursor-pointer"
               onClick={() => fileInputRef.current?.click()}
               onDragOver={e => e.preventDefault()}
               onDrop={handleDrop}

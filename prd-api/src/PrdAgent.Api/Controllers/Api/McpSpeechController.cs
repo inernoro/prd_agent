@@ -63,14 +63,7 @@ public sealed class McpSpeechController(SpeechGenerationService speech, IAdminPe
             {
                 pools = await speech.GetModelPoolsAsync();
                 var candidates = await speech.GetDoubaoStartersAsync(pools, HttpContext.RequestAborted);
-                if (settings.Profiles.Count == 0) starter = candidates.FirstOrDefault();
-                foreach (var candidate in candidates.Where(p => DoubaoSpeech.SupportsDirections(p.DefaultVoiceId)))
-                {
-                    if (settings.Profiles.Any(p => p.ModelPoolId == candidate.ModelPoolId &&
-                        p.Voices.Any(v => v.Id == candidate.DefaultVoiceId))) continue;
-                    if (candidate != starter) candidate.IsDefault = false;
-                    additionalStarters.Add(candidate);
-                }
+                (starter, additionalStarters) = SelectStarters(settings.Profiles, candidates);
             }
             catch (HttpRequestException) { directoryError = "网关模型目录暂不可用，请检查模型网关连接后刷新。"; }
             catch (TimeoutException) { directoryError = "网关查询超时，请重新检测语音模型。"; }
@@ -152,5 +145,25 @@ public sealed class McpSpeechController(SpeechGenerationService speech, IAdminPe
         var result = await speech.ReadAudioAsync(this.GetRequiredUserId(), id, normalizeForMedia: playable);
         Response.Headers.CacheControl = "private, no-store";
         return File(result.Bytes, result.Mime, result.FileName, enableRangeProcessing: true);
+    }
+
+    internal static (SpeechProfile? Starter, List<SpeechProfile> AdditionalStarters) SelectStarters(
+        IReadOnlyList<SpeechProfile> existing,
+        IReadOnlyList<SpeechProfile> candidates)
+    {
+        // 优先把包含完整音色表的豆包配音作为首次启用默认项，同时把其余已核验线路（小何2.0/3.0/豆包1.0）全部放进一键添加清单。
+        SpeechProfile? starter = existing.Count == 0
+            ? candidates.OrderByDescending(c => c.Voices.Count).FirstOrDefault()
+            : null;
+        var additional = new List<SpeechProfile>();
+        foreach (var candidate in candidates)
+        {
+            if (existing.Any(p => p.ModelPoolId == candidate.ModelPoolId &&
+                p.Voices.Any(v => v.Id == candidate.DefaultVoiceId)))
+                continue;
+            if (candidate != starter) candidate.IsDefault = false;
+            additional.Add(candidate);
+        }
+        return (starter, additional);
     }
 }

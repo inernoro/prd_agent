@@ -180,6 +180,16 @@ db.users.createIndex(
   { sparse: true }
 )
 
+// 同一星球身份只能绑定一个账号。仅限制已经建立双重绑定的记录，兼容存量空值。
+db.users.createIndex(
+  { "MiduoSsoUserIdHash": 1 },
+  { name: "uniq_users_miduo_user_id", unique: true, partialFilterExpression: { "MiduoSsoUserIdHash": { $type: "string" } } }
+)
+db.users.createIndex(
+  { "MiduoSsoSubjectHash": 1 },
+  { name: "uniq_users_miduo_bound_mobile", unique: true, partialFilterExpression: { "MiduoSsoUserIdHash": { $type: "string" } } }
+)
+
 // collection: console_sso_tickets
 // 一次性票据按哈希原子消费；明文授权码不进入数据库。
 db.console_sso_tickets.createIndex(

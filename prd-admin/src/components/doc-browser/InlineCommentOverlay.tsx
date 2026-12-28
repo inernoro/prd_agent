@@ -267,7 +267,7 @@ export function InlineCommentOverlay({
                             ? `2px solid ${col}`
                             : `2px solid var(--bg-card, #1e1f20)`,
                           boxShadow: active && isRightmost
-                            ? `0 0 0 2px ${withAlpha(col, 0.5)}, 0 1px 3px rgba(0,0,0,0.45)`
+                            ? `inset 0 0 0 2px ${withAlpha(col, 0.5)}, 0 1px 3px rgba(0,0,0,0.45)`
                             : '0 1px 3px rgba(0,0,0,0.45)',
                           zIndex: 10 + i,
                           position: 'relative',
@@ -299,7 +299,7 @@ export function InlineCommentOverlay({
                         zIndex: 20,
                         position: 'relative',
                         boxShadow: active
-                          ? `0 0 0 2px ${withAlpha(col, 0.5)}, 0 1px 3px rgba(0,0,0,0.45)`
+                          ? `inset 0 0 0 2px ${withAlpha(col, 0.5)}, 0 1px 3px rgba(0,0,0,0.45)`
                           : '0 1px 3px rgba(0,0,0,0.45)',
                       }}
                     >

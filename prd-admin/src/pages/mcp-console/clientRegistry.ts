@@ -69,3 +69,31 @@ export function buildConnectionPrompt(
   const task = shareUrl ? `\n${defectShareTask(shareUrl)}` : '';
   return mapTaskPrompt(`接入 MAP 到 ${CLIENT_REGISTRY[client].label} 并自检。一次性配对码 ${pairingCode}${task}`, endpointUrl);
 }
+
+/** 统一零代码接入指令：通过 SKILL.md?task=connect 下发统一接入指引，一次性配对码放在正文行而非 URL 查询串中，避免泄露到访问日志。 */
+export function buildUnifiedConnectionPrompt(
+  endpointUrl: string,
+  pairingCode: string,
+  shareUrl?: string,
+): string {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(pairingCode)) throw new Error('配对码无效，请使用手动配置');
+  const guideUrl = `${mapSkillUrl(endpointUrl, 'SKILL.md')}?task=connect`;
+  const lines = [`read ${guideUrl}`, `一次性配对码：${pairingCode}`];
+  if (shareUrl) lines.push(defectShareTask(shareUrl));
+  return lines.join('\n');
+}
+
+export type SpeechQuickTask = 'tts' | 'doc' | 'video';
+
+const SAFE_VOICE_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+/** 让智能体直接执行语音配音的参数化指令，只传递稳定音色 ID 数据，不嵌入自由文本展示名。 */
+export function buildSpeechTaskPrompt(
+  endpointUrl: string,
+  task: SpeechQuickTask,
+  voiceId?: string,
+): string {
+  const qs = new URLSearchParams({ task });
+  if (voiceId && SAFE_VOICE_ID_PATTERN.test(voiceId)) qs.set('voice', voiceId);
+  return `read ${mapSkillUrl(endpointUrl, 'SKILL.md')}?${qs.toString()}`;
+}

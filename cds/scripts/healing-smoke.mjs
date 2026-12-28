@@ -66,6 +66,9 @@ try {
   await player.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
   await player.goto(origin + '/status?view=healing');
   await player.locator('[data-lane=waiting] .pulse-ticket').first().waitFor();
+  const monitorNav = player.getByRole('navigation', { name: '监控视图' });
+  assert.equal(await monitorNav.locator('[aria-current=page]').innerText(), '自愈中心');
+  assert.equal(await monitorNav.getByRole('link', { name: '持续优化' }).count(), 0);
   const first = await queue.claim(localDiagnosticAgent.name);
   assert.equal(first.task.count, 100);
   const selector = '[data-issue="' + first.task.id + '"]';

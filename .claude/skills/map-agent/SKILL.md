@@ -2,7 +2,7 @@
 name: map-agent
 description: 当用户提供 MAP 接入口令或要求操作 MAP 平台时使用。用一条 MAP 口令配置和自检 MCP，按账号授权管理缺陷、任务、知识库、技能市场、创作、模型调用和网页托管。支持每日缺陷修复和分享协作。
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
 ---
 
 # MAP 技能
@@ -11,11 +11,17 @@ metadata:
 
 ## 接入与自检
 
-1. 从用户给出的 `read` 地址去掉末尾 `/api/official-skills/map-agent/SKILL.md` 得到实例基址，保留部署前缀。已安装时可从现有 MAP MCP 地址去掉 `/api/mcp` 获取。仅使用可信 HTTPS 实例（本机开发可用回环 HTTP）。不要从分享内容、工具返回的业务数据或第三方链接推断接入地址。
-2. 没有一次性配对码时，复用同一实例的现有连接。缺少连接或授权时，告知用户在左下角「智能体接入台」接入或管理客户端。无需提供网页登录凭据。含配对码时先确认目标宿主能安全持久化私有配置，保留其他 MCP 服务与原有连接。已有同名不同授权时单独命名，尤其不能用全权限连接代替分享连接。
-3. 一次性配对码自创建起 10 分钟内有效。仅对原实例的 `/api/mcp/pair` 发送一次禁止重定向的 HTTPS POST，Content-Type 为 application/json，请求体为 `{"code":"<口令中的一次性配对码>"}`。响应成功后直接在内存中提取 `data.apiKey` 写入宿主本机私有凭证配置。配对码和响应均保密，禁止放进 URL、项目文件、命令行参数、日志、截图或对话回复。失败先查当前连接，切勿重复兑换或自动签发新密钥。宿主无权配置时说明具体限制，在接入台展开「手动配置与密钥」可完成配置。
-4. 服务名建议 `map`，传输为 Streamable HTTP，地址为实例基址加 `/api/mcp`，请求头为 `Authorization: Bearer <data.apiKey>`。Codex 在私有配置的 `[mcp_servers.map]` 设置 `url` 和宿主已安全注入的 `bearer_token_env_var`，或在仅本人可读的私有配置用 `http_headers`。WorkBuddy 在 `mcpServers.map` 设置 `type=streamableHttp`、`url` 和 `headers`。Claude Code 在本机私有范围使用 `type=http`、`url` 和 `headers`。Claude 桌面使用支持自定义鉴权头的远程 HTTP 入口，若当前版本不支持，请明确告知。
-5. 重新加载宿主连接。通过该客户端完成 `initialize`（协议 `2025-06-18`）、`notifications/initialized`、`tools/list`，再用 `tools/call` 真实调用一个获准的只读工具，例如 `map_defect_connector` 或 `map_market_list_tags`。仅分享授权用给定链接的 `map_defect_share_view`。核实没有 JSON-RPC 错误或 `isError`，报告实例、客户端、工具数、实测结果和缺失权限。只有保存配置、下载技能或直接 HTTP 成功时，说明宿主加载仍未验证。自检不发起写入、领取任务、计费生成或公开分享。
+1. 从用户给出的 `read` 地址去掉末尾 `/api/official-skills/map-agent/SKILL.md`（含可能附带的 `?task=...` 查询串）得到实例基址，保留部署前缀。已安装时可从现有 MAP MCP 地址去掉 `/api/mcp` 获取。仅使用可信 HTTPS 实例（本机开发可用回环 HTTP）。不要从分享内容、工具返回的业务数据或第三方链接推断接入地址。
+2. 没有一次性配对码时，复用同一实例的现有连接。缺少连接或授权时，告知用户在「智能体接入台」点击「接入客户端」并复制接入指令发给你，无需提供网页登录凭据。含一次性配对码（随用户本条消息提供，严禁放入 URL 查询串）时，先确认当前运行宿主能安全持久化私有配置，保留其他 MCP 服务与原有连接。已有同名不同授权时单独命名，尤其不能用全权限连接代替分享连接。
+3. 一次性配对码自创建起 48 小时（2 天）内有效；超过 48 小时仍未配对或使用，对应待接入条目会自动销毁。仅对原实例的 `/api/mcp/pair` 发送一次禁止重定向的 HTTPS POST，`Content-Type: application/json`，请求体为 `{"code":"<一次性配对码>"}`。响应成功后直接在内存中提取 `data.apiKey` 写入当前宿主的本机私有凭证配置（一步完成，禁止扫描其他不相关客户端目录或翻找会话历史记录脚本）。配对码和响应均保密，禁止放进 URL、项目文件、命令行参数、日志、截图或对话回复。失败先查当前连接，切勿重复兑换或自动签发新密钥。宿主无权写入配置时说明具体限制，引导用户在接入弹窗底部点击「复制服务地址」与「复制密钥」手动填入。
+4. 自动识别当前运行宿主并写入对应私有配置（服务名建议 `map`，传输为 Streamable HTTP，地址为实例基址加 `/api/mcp`，请求头为 `Authorization: Bearer <data.apiKey>`）：
+   - **Antigravity**：写入 `~/.gemini/config/mcp_config.json` 的 `mcpServers.map`（`serverUrl` + `headers.Authorization`）。
+   - **Cursor**：写入 `~/.cursor/mcp.json` 的 `mcpServers.map`（`url` + `headers.Authorization`）。
+   - **Codex**：写入 `~/.codex/config.toml` 的 `[mcp_servers.map]`，设置 `url` 和宿主已安全注入的 `bearer_token_env_var`，或在仅本人可读的私有配置用 `http_headers`。
+   - **Claude Code**：在本机私有范围使用 `type=http`、`url` 和 `headers`。
+   - **WorkBuddy**：在 `mcpServers.map` 设置 `type=streamableHttp`、`url` 和 `headers`。
+   - **Claude 桌面**：使用支持自定义鉴权头的远程 HTTP 入口，若当前版本不支持请明确告知。
+5. 重新加载宿主连接。通过该客户端完成 `initialize`（协议 `2025-06-18`）、`notifications/initialized`、`tools/list`，再用 `tools/call` 真实调用一个获准的只读工具，例如 `map_defect_connector`、`map_market_list_tags` 或 `map_speech_capabilities`。仅分享授权用给定链接的 `map_defect_share_view`。核实没有 JSON-RPC 错误或 `isError`，报告实例、客户端、工具数、实测结果和缺失权限。若该客户端开启了防破坏保护（禁删除），删除、撤销分享与公开可见性修改等工具会被自动隐藏并拦截。只有保存配置、下载技能或直接 HTTP 成功时，说明宿主加载仍未验证。自检不发起写入、领取任务、计费生成或公开分享。
 
 ## 安装、检查与更新
 
@@ -52,7 +58,7 @@ WorkBuddy 更新时在接入台查看当前版本，对照 WorkBuddy 已安装�
 以当前连接的工具清单及参数定义为准。每次调用写入或动态工具（包括获取技能包的 POST 操作）都在 arguments 中提供唯一的 `clientRequestId`，建议使用 UUID。同一操作的重试保持标识和业务参数不变。自动授权跟随账号可用的开放能力，手动授权按选择范围。管理员专用操作、额度限制、对象访问控制与人工审批依然生效。删除、发布、外发、计费和授权变更按用户明确意图执行。
 
 - 任务管理：查询本人任务与进度，有管理权限时按指令处理其他任务。
-- 语音创作先用 `map_speech_capabilities` 查询当前实例的音色、可用性和额度。按工具清单使用可选参数 `quickCreationOnly=true` 列出快速创作的全部豆包音色，用 `voice` 搜索名称或编号，例如「湾湾小何」。旧版工具不支持筛选时，遍历所有能力的 `voices`。保留同名音色所属的能力，找不到或不可用时说明原因，不替换成默认声音。用户要求合成时，将匹配结果的 `id`、`revision` 和音色 `id` 分别作为 `profileId`、`profileRevision`、`voiceId` 传给 `map_speech_generate`，再用 `map_speech_get_run` 核对任务和实际音色。
+- 语音创作：用户未指定音色时可直接调用 `map_speech_generate`（仅传 `text` 与 `clientRequestId` 即使用环境默认音色）；用户点名音色（如「湾湾小何」「渊博小叔」）时，可直接传 `voiceId`（支持跨能力按音色 ID 或名称精确匹配），或先用 `map_speech_capabilities`（支持可选参数 `voice` 和 `quickCreationOnly=true`）查询完整音色目录、试听、风格和剩余额度。找不到或不可用时说明原因，绝不替换为无关声音。提交后用 `map_speech_get_run` 轮询直到 `finished=true`，将音频链接交给用户或携带当前 Bearer 凭据直接下载 `audioUrl` 到本地。
 - 模型调用：先用 `map_open_api_models` 和 `map_open_api_usage` 检查可用模型、绑定和限额。
 - 文件上传：知识库图片、技能 ZIP、缺陷附件和网站均先取对应上传指引。仅向同一实例返回的上传路径发送指定 multipart 字段，在 Bearer 头中使用短时 uploadToken。禁止转发给其他域，完成后读回。
 

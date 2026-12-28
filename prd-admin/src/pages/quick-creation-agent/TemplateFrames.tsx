@@ -24,7 +24,8 @@ export function TemplatePageBody({ sections, activeAnchor, pendingFrom, maxHeigh
               <div className="qc-skel h-2 w-11/12 rounded" /><div className="qc-skel h-2 w-3/4 rounded" />
             </section>
           : <section key={section.anchor} id={`qc-${section.anchor}`}
-              className="rounded-md p-2" style={{ outline: activeAnchor === section.anchor ? '2px solid var(--accent-primary)' : undefined }}>
+              data-selected={activeAnchor === section.anchor || undefined}
+              className="surface-selectable rounded-md p-2">
               <h3 className="m-0 text-sm font-semibold">{section.title}</h3>
               <p className="m-0 mt-1 text-[12.5px] leading-6 text-token-secondary">{section.body}</p>
             </section>

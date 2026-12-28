@@ -142,8 +142,9 @@ function AssetGridCard({
     >
       {/* Thumbnail */}
       <div
-        className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-lg"
-        style={{ background: 'var(--nested-block-bg)', boxShadow: isSelected ? '0 0 0 2px var(--accent-primary)' : undefined }}
+        data-selected={isSelected ? 'true' : undefined}
+        className="surface-selectable surface-thumb-hover relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-lg"
+        style={{ background: 'var(--nested-block-bg)' }}
       >
         {isImageAsset(asset) && (asset.thumbnailUrl || asset.url) ? (
           // 图片：直接渲染，无 overlay

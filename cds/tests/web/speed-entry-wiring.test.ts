@@ -22,7 +22,7 @@ describe('持续优化入口', () => {
     const app = read('web/src/App.tsx');
     expect(app).toMatch(/<Route path="\/perf" element=\{<PerfPage \/>\} \/>/);
     expect(app).toMatch(/<Route path="\/improvements" element=\{<ImprovementsMovedRoute \/>\} \/>/);
-    expect(read('web/src/components/layout/MonitorViewNav.tsx')).toContain('<Link to="/perf">持续优化</Link>');
+    expect(read('web/src/components/layout/MonitorViewNav.tsx')).not.toContain('持续优化');
   });
 
   it('线上真的把存储交给了页面：少了这一行，页面永远显示没在记录', () => {
@@ -43,6 +43,19 @@ describe('持续优化入口', () => {
 });
 
 describe('列表画法', () => {
+  it('超过 100 个同值和超出横轴上限的样本仍能分辨，后面的点会复用空闲行', () => {
+    for (const [width, size] of [[320, 8], [950, 11]]) {
+      const ratios = Array.from({ length: 160 }, (_, i) => i % 2 ? 8 + i : 8);
+      const { dots, height } = laneLayout([...ratios, ...ratios.map(() => 0.4)], width, size);
+      expect(new Set(dots.map(p => p.x + ',' + p.y)).size).toBe(320);
+      expect(dots[0].x).toBe(width - size);
+      expect(dots[160].y).toBe(0);
+      expect(height).toBeLessThan(165 * size);
+      const ys = dots.slice(0, 160).map(p => p.y).sort((a, b) => a - b);
+      expect(ys.slice(1).every((y, i) => y - ys[i] >= size)).toBe(true);
+    }
+  });
+
   const item = (p75: number, std: number) => ({ std, now: { n: 9, p50: p75, p75, p95: p75 } });
   it('同组标准线在同一位置，刚过线的条一定越过标准线，极端值封顶', () => {
     const s = barScale([item(900, 500), item(60_000, 500)]);
@@ -56,6 +69,16 @@ describe('列表画法', () => {
     expect(nameOf('GET /a/:id')).toEqual({ path: '/a/:id', tag: '' });
     expect(nameOf('PAGE /login')).toEqual({ path: '/login', tag: '打开页面' });
     expect(nameOf('POST /a').tag).toBe('POST');
+  });
+  it('密集与稀疏区间交替时，半行与同行分别到期，仍和原始接口一一对应', () => {
+    const ratios = Array.from({ length: 260 }, (_, i) => 0.01 * (1.023 ** ((i * 157) % 260)));
+    for (const [width, size] of [[300, 8], [740, 11]]) {
+      const { dots } = laneLayout(ratios, width, size);
+      dots.forEach(({ x, y }, i) => {
+        expect(x).toBeCloseTo(laneX(ratios[i]) * width);
+        expect(dots.slice(i + 1).every(p => Math.hypot(p.x - x, p.y - y) >= size - 1e-8)).toBe(true);
+      });
+    }
   });
   it('泳道里过标准的点一定画在标准线右边，点与点不重叠，也不出界', () => {
     for (const width of [320, 1050]) {

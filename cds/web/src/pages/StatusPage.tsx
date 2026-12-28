@@ -415,7 +415,6 @@ function MonitoringPage(): JSX.Element {
                 <option value="all">本 CDS · 全部环境</option>
                 {environmentOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </select>
-              <PaletteHint />
               <Button variant="outline" size="sm" onClick={() => void load()} disabled={refreshing}>
                 <RefreshCw className={refreshing ? 'animate-spin' : undefined} />
                 {refreshing ? '刷新中' : '刷新'}
