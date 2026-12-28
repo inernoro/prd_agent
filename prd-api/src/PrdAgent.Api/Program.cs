@@ -249,7 +249,7 @@ builder.Services.AddHostedService<PrdAgent.Api.Middleware.TranscriptRunWatchdog>
 // 应用设置服务（带缓存）
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<PrdAgent.Core.Interfaces.IAppSettingsService, PrdAgent.Infrastructure.Services.AppSettingsService>();
-// 更新中心：从仓库 changelogs/ 与 CHANGELOG.md 解析代码级周报
+// 更新中心：从 Git 版本范围与 CHANGELOG.md 解析代码级周报
 // 终身存储（changelog_snapshots）+ SSE 推送中枢：加载只读存量、后台固定周期刷新、有更新主动推送
 builder.Services.AddSingleton<PrdAgent.Infrastructure.Services.Changelog.IChangelogSnapshotStore, PrdAgent.Infrastructure.Services.Changelog.ChangelogSnapshotStore>();
 builder.Services.AddSingleton<PrdAgent.Infrastructure.Services.Changelog.IChangelogPushHub, PrdAgent.Infrastructure.Services.Changelog.ChangelogPushHub>();
