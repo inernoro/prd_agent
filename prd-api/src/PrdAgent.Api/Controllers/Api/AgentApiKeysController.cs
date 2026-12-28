@@ -149,6 +149,8 @@ public class AgentApiKeysController : ControllerBase
         public bool IncludePairingCode { get; set; }
         /// <summary>防破坏保护：开启后硬拦截所有删除、撤销分享与不可逆发布/回滚动作。</summary>
         public bool BlockDestructive { get; set; }
+        /// <summary>仅只读模式：开启后服务端强制仅放行只读查询（GET/HEAD/OPTIONS）。</summary>
+        public bool ReadOnly { get; set; }
 
         /// <summary>
         /// `auto` = 能力范围跟着主人走，不存清单；其余（含缺省）= 按 Scopes 钉死。
@@ -230,7 +232,7 @@ public class AgentApiKeysController : ControllerBase
             : null;
         var (entity, plaintext) = await _keyService.CreateAsync(
             userId, req.Name, req.Description, scopes, ttl, ct, scopeMode,
-            req.BlockDestructive, pendingPairExpiresAt);
+            req.BlockDestructive || req.ReadOnly, pendingPairExpiresAt, req.ReadOnly);
 
         Response.Headers.CacheControl = "no-store";
         string? pairingCode = null;
@@ -283,6 +285,9 @@ public class AgentApiKeysController : ControllerBase
 
         /// <summary>防破坏保护开关；null = 不改。</summary>
         public bool? BlockDestructive { get; set; }
+
+        /// <summary>仅只读模式开关；null = 不改。</summary>
+        public bool? ReadOnly { get; set; }
     }
 
     /// <summary>
@@ -491,16 +496,21 @@ public class AgentApiKeysController : ControllerBase
                 events.Add(stamp);
             }
         }
-        if (req.BlockDestructive.HasValue && req.BlockDestructive.Value != key.BlockDestructive)
+        var effectiveReadOnly = req.ReadOnly ?? key.ReadOnly;
+        var resolvedBlockDestructive = effectiveReadOnly ? true : req.BlockDestructive;
+        if (resolvedBlockDestructive.HasValue && resolvedBlockDestructive.Value != key.BlockDestructive)
             events.Add(McpReliefPolicy.Stamp(key, User, now,
-                req.BlockDestructive.Value ? "block-destructive-on" : "block-destructive-off", "permission"));
+                resolvedBlockDestructive.Value ? "block-destructive-on" : "block-destructive-off", "permission"));
+        if (req.ReadOnly.HasValue && req.ReadOnly.Value != key.ReadOnly)
+            events.Add(McpReliefPolicy.Stamp(key, User, now,
+                req.ReadOnly.Value ? "read-only-on" : "read-only-off", "permission"));
         var patch = new AgentApiKeyQuotaPatch(req.McpDailyImageQuota, req.McpDailyWriteQuota, req.McpRateLimitPerMin)
         {
             ExpectedReliefRevision = key.McpRelief?.Revision,
             UpdatedLedger = events.Count == 0 ? null : McpReliefPolicy.Append(key, now, events.ToArray())
         };
         if (!await _keyService.UpdateMetadataAsync(id, req.Name, req.Description, req.Scopes, req.IsActive,
-                ct, patch, explicitScopeMode, literaryImageModelPatch, null, req.BlockDestructive))
+                ct, patch, explicitScopeMode, literaryImageModelPatch, null, resolvedBlockDestructive, req.ReadOnly))
             return Conflict(ApiResponse<object>.Fail("KEY_CHANGED", "客户端设置已变化，请刷新后重试。"));
 
         var reloaded = await _keyService.GetByIdAsync(id, ct);
@@ -594,6 +604,7 @@ public class AgentApiKeysController : ControllerBase
             scopes,
             scopeMode = k.ScopeMode == AgentApiKeyScopeMode.Auto ? "auto" : "manual",
             blockDestructive = k.BlockDestructive,
+            readOnly = k.ReadOnly,
             pendingPairExpiresAt = k.PendingPairExpiresAt,
             webPublicExposureAllowed = scopes
                 .Contains(McpCapabilityCatalog.ScopeWebPagesWrite, StringComparer.OrdinalIgnoreCase),

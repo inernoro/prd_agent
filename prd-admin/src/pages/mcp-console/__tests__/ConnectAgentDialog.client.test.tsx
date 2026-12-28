@@ -3,7 +3,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ConnectAgentDialog } from '../ConnectAgentDialog';
-import { createAgentApiKey } from '@/services';
+import { createAgentApiKey, deleteAgentApiKey } from '@/services';
 import { copyToClipboard } from '../clipboard';
 import { toast } from '@/lib/toast';
 import type { McpCapabilityDto } from '@/services/contracts/mcpConsole';
@@ -12,6 +12,9 @@ vi.mock('@/components/ui/Dialog', () => ({ Dialog: ({ content }: { content: Reac
 vi.mock('@/services', () => ({
   createAgentApiKey: vi.fn().mockResolvedValue({
     success: true, data: { apiKey: 'sk-private-test', pairingCode: 't'.repeat(43), item: { id: 'key-test' } }, error: null,
+  }),
+  deleteAgentApiKey: vi.fn().mockResolvedValue({
+    success: true, data: { deleted: true }, error: null,
   }),
 }));
 vi.mock('../clipboard', () => ({ copyToClipboard: vi.fn().mockResolvedValue(true) }));
@@ -69,13 +72,14 @@ it('默认开启「禁删除」防破坏保护，一步复制参数化接入指�
   expect(createAgentApiKey).toHaveBeenCalledTimes(1);
 });
 
-it('切换「仅只读」只授予只读 scope 并保持禁删除保护', async () => {
+it('切换「仅只读」签发服务端强制只读模式（auto + readOnly=true + blockDestructive=true）', async () => {
   await act(async () => button('仅只读').click());
   await act(async () => button('复制接入指令').click());
   expect(createAgentApiKey).toHaveBeenCalledWith(expect.objectContaining({
-    scopeMode: 'manual',
-    scopes: ['document-store:read', 'mcp-speech:read'],
+    scopeMode: 'auto',
+    scopes: [],
     blockDestructive: true,
+    readOnly: true,
   }));
 });
 
@@ -133,4 +137,61 @@ it('手动填表兜底按钮直接复制服务地址和密钥，无需展示原�
   expect(vi.mocked(copyToClipboard)).toHaveBeenLastCalledWith('https://map.example.test/api/mcp');
   await act(async () => button('复制密钥').click());
   expect(vi.mocked(copyToClipboard)).toHaveBeenLastCalledWith('sk-private-test');
+});
+
+it('并发点击复制接入指令与复制密钥时只签发一次凭证，不重复建表', async () => {
+  let resolveCreate!: (value: Awaited<ReturnType<typeof createAgentApiKey>>) => void;
+  vi.mocked(createAgentApiKey).mockImplementationOnce(() => new Promise((resolve) => { resolveCreate = resolve; }));
+
+  await act(async () => {
+    button('复制接入指令').click();
+    button('复制密钥').click();
+  });
+  expect(createAgentApiKey).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    resolveCreate({
+      success: true,
+      data: { apiKey: 'sk-single-flight', pairingCode: 'p'.repeat(43), warning: '', item: { id: 'key-sf' } as never },
+      error: null,
+    });
+  });
+  expect(createAgentApiKey).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(copyToClipboard)).toHaveBeenCalledWith('sk-single-flight');
+});
+
+it('签发后更改权限档位重新复制时自动删除旧的未使用密钥', async () => {
+  vi.mocked(createAgentApiKey)
+    .mockResolvedValueOnce({
+      success: true,
+      data: { apiKey: 'sk-first', pairingCode: 'a'.repeat(43), warning: '', item: { id: 'key-first' } as never },
+      error: null,
+    })
+    .mockResolvedValueOnce({
+      success: true,
+      data: { apiKey: 'sk-second', pairingCode: 'b'.repeat(43), warning: '', item: { id: 'key-second' } as never },
+      error: null,
+    });
+
+  await act(async () => button('全部权限').click());
+  await act(async () => button('复制接入指令').click());
+  expect(deleteAgentApiKey).not.toHaveBeenCalled();
+
+  await act(async () => button('禁删除').click());
+  await act(async () => button('复制接入指令').click());
+  expect(deleteAgentApiKey).toHaveBeenCalledWith({ id: 'key-first' });
+});
+
+it('剪贴板失败时使用多行文本框保留接入指令换行，复制密钥失败时同样展示可手动复制的明文密钥', async () => {
+  vi.mocked(copyToClipboard).mockResolvedValue(false);
+
+  await act(async () => button('复制接入指令').click());
+  const promptBox = container.querySelector('textarea');
+  expect(promptBox).not.toBeNull();
+  expect(promptBox!.value).toContain('\n一次性配对码：');
+
+  await act(async () => button('复制密钥').click());
+  const keyBox = container.querySelector('textarea');
+  expect(keyBox).not.toBeNull();
+  expect(keyBox!.value).toBe('sk-private-test');
 });

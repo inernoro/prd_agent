@@ -158,6 +158,7 @@ public class McpConsoleController : ControllerBase
                 scopes,
                 scopeMode = k.ScopeMode == AgentApiKeyScopeMode.Auto ? "auto" : "manual",
                 blockDestructive = k.BlockDestructive,
+                readOnly = k.ReadOnly,
                 pendingPairExpiresAt = k.PendingPairExpiresAt,
                 createdAt = k.CreatedAt,
                 totalRequests = k.TotalRequests,
@@ -285,6 +286,7 @@ public class McpConsoleController : ControllerBase
             var filter = f.And(
                 f.Eq(k => k.OwnerUserId, userId),
                 f.In(k => k.Id, unusedIds),
+                f.Eq(k => k.RevokedAt, null),
                 f.Eq(k => k.LastUsedAt, null),
                 f.Or(f.Eq(k => k.TotalRequests, 0), f.Exists(k => k.TotalRequests, false)));
             var result = await _db.AgentApiKeys.DeleteManyAsync(filter, ct);
@@ -612,6 +614,7 @@ public class McpConsoleController : ControllerBase
         var scopes = EffectiveScopesOf(key, ownedPermissions, McpCapabilityCatalog.WithRegistered(endpoints))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var visible = McpBuiltinTools.All
+            .Where(t => !(key.ReadOnly && McpDestructiveActions.IsBlockedUnderReadOnly(t.Method, t.PathTemplate)))
             .Where(t => !(key.BlockDestructive && McpDestructiveActions.IsBlockedUnderNoDelete(t.Method, t.PathTemplate)))
             .Where(t => McpCapabilityCatalog.ScopeSatisfies(scopes, t.RequiredScope))
             .Select(t => new VisibleTool(
@@ -623,7 +626,7 @@ public class McpConsoleController : ControllerBase
         // 而它连上去其实好好的 —— 自检的用处就是回答「授权对不对」，报少了比不报还糟。
         // 可见性判据复用网关那一处 McpGatewayController.DynamicToolVisible，不另写一份。
         visible.AddRange(endpoints
-            .Where(e => McpGatewayController.DynamicToolVisible(e, scopes, key.OwnerUserId, key.BlockDestructive))
+            .Where(e => McpGatewayController.DynamicToolVisible(e, scopes, key.OwnerUserId, key.BlockDestructive, key.ReadOnly))
             .Select(e => new VisibleTool(
                 McpGatewayController.DynamicToolName(e),
                 string.IsNullOrWhiteSpace(e.Description) ? e.Title : $"{e.Title} — {e.Description}",
@@ -638,6 +641,7 @@ public class McpConsoleController : ControllerBase
             keyPrefix = key.KeyPrefix,
             isActive = true,
             blockDestructive = key.BlockDestructive,
+            readOnly = key.ReadOnly,
             expiresAt = key.ExpiresAt,
             // 宽限期内还能用，但用户得知道它正在倒计时 —— 不说的话，某天突然全部调不动。
             unusableReason = inGrace ? "这把钥匙已经过期，正在宽限期里，续期之前随时会停" : null,

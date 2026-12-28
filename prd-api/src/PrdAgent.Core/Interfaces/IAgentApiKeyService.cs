@@ -42,7 +42,8 @@ public interface IAgentApiKeyService
         CancellationToken ct = default,
         AgentApiKeyScopeMode scopeMode = AgentApiKeyScopeMode.Manual,
         bool blockDestructive = false,
-        DateTime? pendingPairExpiresAt = null);
+        DateTime? pendingPairExpiresAt = null,
+        bool readOnly = false);
 
     /// <summary>
     /// 通过明文 Key 查找（鉴权路径；返回 null 表示无效/未启用/已撤销/已超宽限期）。
@@ -80,7 +81,8 @@ public interface IAgentApiKeyService
         AgentApiKeyScopeMode? scopeMode = null,
         AgentApiKeyLiteraryImageModelPatch? literaryImageModel = null,
         bool? webPublicExposureAllowed = null,
-        bool? blockDestructive = null);
+        bool? blockDestructive = null,
+        bool? readOnly = null);
 
     /// <summary>标记一次性配对已完成（或转手动配置），清除配对过期自动销毁截止时间</summary>
     Task MarkPairedAsync(string id, CancellationToken ct = default);

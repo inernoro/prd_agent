@@ -189,10 +189,38 @@ public sealed class McpWebHostingPermissionTests
     }
 
 
-    private static WebPagesOpenApiController WebController(IHostedSiteService sites, MongoDbContext? db = null)
+    [Theory]
+    [InlineData("public")]
+    [InlineData("logged-in")]
+    public async Task 防破坏保护开启时_禁止创建对外公开或登录可见分享(string visibility)
     {
-        Claim[] claims = [new("boundUserId", "u"), new("agentApiKeyId", "k"),
-            new("scope", McpCapabilityCatalog.ScopeWebPagesWrite)];
+        var site = new HostedSite { Id = "s", OwnerUserId = "u", Visibility = "private" };
+        var sites = new Mock<IHostedSiteService>(MockBehavior.Strict);
+        sites.Setup(x => x.GetByIdAsync("s", "u", CancellationToken.None)).ReturnsAsync(site);
+        sites.Setup(x => x.CanCreateShareAsync(It.IsAny<IReadOnlyCollection<string>>(), "u", CancellationToken.None)).ReturnsAsync(true);
+        var controller = WebController(sites.Object, blockDestructive: true);
+        var response = await controller.CreateShare("s", new() { Visibility = visibility }, CancellationToken.None);
+        var objectResult = response.ShouldBeOfType<ObjectResult>();
+        objectResult.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+        sites.VerifyAll();
+    }
+
+    private static WebPagesOpenApiController WebController(
+        IHostedSiteService sites,
+        MongoDbContext? db = null,
+        bool blockDestructive = false,
+        bool readOnly = false)
+    {
+        var claims = new List<Claim>
+        {
+            new("boundUserId", "u"),
+            new("agentApiKeyId", "k"),
+            new("scope", McpCapabilityCatalog.ScopeWebPagesWrite),
+        };
+        if (blockDestructive || readOnly)
+            claims.Add(new(ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1"));
+        if (readOnly)
+            claims.Add(new(ApiKeyAuthenticationHandler.ReadOnlyClaim, "1"));
         var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "ApiKey")) };
         context.Request.Scheme = "https";
         context.Request.Host = new HostString("map.example");

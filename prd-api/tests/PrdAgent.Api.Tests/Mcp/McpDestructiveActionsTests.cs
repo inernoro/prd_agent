@@ -254,4 +254,91 @@ public class McpDestructiveActionsTests
     [InlineData("POST", "/api/open/visual/images")]
     public void 防破坏保护开启时_正常读写与生成不误拦(string method, string path)
         => McpDestructiveActions.IsBlockedUnderNoDelete(method, path).ShouldBeFalse();
+
+    [Theory]
+    [InlineData("POST", "/api/open/tasks")]
+    [InlineData("POST", "/api/open/defect-agent/defects")]
+    [InlineData("POST", "/api/open/marketplace/skills/s1/favorite")]
+    [InlineData("POST", "/api/open/marketplace/skills/s1/unfavorite")]
+    [InlineData("POST", "/api/open/web-pages/pages")]
+    [InlineData("PATCH", "/api/open/web-pages/shares/sh1")]
+    [InlineData("PUT", "/api/open/document-store/entries/e1/content")]
+    [InlineData("DELETE", "/api/open/web-pages/pages/s1")]
+    [InlineData("GET", "/api/open/web-pages/upload-info")]
+    [InlineData("GET", "/api/open/web-pages/upload-info/?siteId=s1")]
+    [InlineData("GET", "/api/open/defect-agent/defects/d1/upload-info")]
+    [InlineData("GET", "/api/open/marketplace/skills/upload-info")]
+    [InlineData("GET", "/api/open/document-store/publisher/image-upload-info")]
+    public void 仅只读模式开启时_一切写入修改与上传票据一并拦截(string method, string path)
+        => McpDestructiveActions.IsBlockedUnderReadOnly(method, path).ShouldBeTrue();
+
+    [Theory]
+    [InlineData("GET", "/api/open/tasks/mine")]
+    [InlineData("GET", "/api/open/defect-agent/defects")]
+    [InlineData("GET", "/api/open/web-pages/pages")]
+    [InlineData("GET", "/api/open/web-pages/shares")]
+    [InlineData("GET", "/api/open/marketplace/skills")]
+    [InlineData("GET", "/api/open/document-store/stores")]
+    [InlineData("HEAD", "/api/open/web-pages/pages")]
+    [InlineData("OPTIONS", "/api/open/web-pages/pages")]
+    public void 仅只读模式开启时_纯只读查询正常放行(string method, string path)
+        => McpDestructiveActions.IsBlockedUnderReadOnly(method, path).ShouldBeFalse();
+
+    [Theory]
+    [InlineData("/api/mcp", true)]
+    [InlineData("/api/mcp/", true)]
+    [InlineData("/API/MCP?v=1", true)]
+    [InlineData("/api/mcp-console/clients/delete", false)]
+    [InlineData("/api/open/web-pages/pages", false)]
+    public void MCP网关路径判据只精确放行JSON_RPC入口(string path, bool expected)
+        => McpDestructiveActions.IsMcpGatewayPath(path).ShouldBe(expected);
+
+    [Fact]
+    public void 动态工具在仅只读模式下仅暴露纯查询端点()
+    {
+        var scopes = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase) { "agent.demo:invoke" };
+        var getEp = new PrdAgent.Core.Models.AgentOpenEndpoint
+        {
+            Id = "ep-get", AgentKey = "demo", Title = "查询", HttpMethod = "GET", Path = "/api/open/demo/items",
+            IsActive = true, RequiredScopes = ["agent.demo:invoke"],
+        };
+        var postEp = new PrdAgent.Core.Models.AgentOpenEndpoint
+        {
+            Id = "ep-post", AgentKey = "demo", Title = "写入", HttpMethod = "POST", Path = "/api/open/demo/items",
+            IsActive = true, RequiredScopes = ["agent.demo:invoke"],
+        };
+        var uploadInfoEp = new PrdAgent.Core.Models.AgentOpenEndpoint
+        {
+            Id = "ep-up", AgentKey = "demo", Title = "上传票据", HttpMethod = "GET", Path = "/api/open/demo/upload-info",
+            IsActive = true, RequiredScopes = ["agent.demo:invoke"],
+        };
+
+        PrdAgent.Api.Controllers.McpGatewayController.DynamicToolVisible(getEp, scopes, "u1", blockDestructive: true, readOnly: true).ShouldBeTrue();
+        PrdAgent.Api.Controllers.McpGatewayController.DynamicToolVisible(postEp, scopes, "u1", blockDestructive: true, readOnly: true).ShouldBeFalse();
+        PrdAgent.Api.Controllers.McpGatewayController.DynamicToolVisible(uploadInfoEp, scopes, "u1", blockDestructive: true, readOnly: true).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void 仅只读与防破坏分享可见性门禁均已正确接线()
+    {
+        var mw = McpSourceGuard.StripComments(
+            McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Middleware/AdminPermissionMiddleware.cs"));
+        var invoke = mw[mw.IndexOf("public async Task Invoke(", StringComparison.Ordinal)..];
+        var readOnlyGate = invoke.IndexOf("ReadOnlyClaim", StringComparison.Ordinal);
+        var earlyReturn = invoke.IndexOf("if (required == null)", StringComparison.Ordinal);
+        readOnlyGate.ShouldBeGreaterThan(-1);
+        readOnlyGate.ShouldBeLessThan(earlyReturn);
+        invoke.ShouldContain("IsMcpGatewayPath(path)");
+        invoke.ShouldContain("IsBlockedUnderReadOnly(method, path)");
+
+        var shareUpdate = McpSourceGuard.StripComments(
+            McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Controllers/Api/WebPagesOpenApiController.FilesAndSharing.cs"));
+        var updateBody = McpSourceGuard.Slice(shareUpdate, "public async Task<IActionResult> UpdatePageShare", "public sealed class RenewPageShareRequest");
+        updateBody.ShouldContain("BlockDestructiveClaim");
+
+        var shareCreate = McpSourceGuard.StripComments(
+            McpSourceGuard.Read("prd-api/src/PrdAgent.Api/Controllers/Api/WebPagesOpenApiController.cs"));
+        var createBody = McpSourceGuard.Slice(shareCreate, "public async Task<IActionResult> CreateShare", "BuildSiteManagementUrl");
+        createBody.ShouldContain("BlockDestructiveClaim");
+    }
 }

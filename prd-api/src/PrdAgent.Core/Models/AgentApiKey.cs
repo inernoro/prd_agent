@@ -92,6 +92,12 @@ public class AgentApiKey
     public bool BlockDestructive { get; set; }
 
     /// <summary>
+    /// 仅只读模式：开启后服务端强制仅放行 GET/HEAD/OPTIONS 查询请求，
+    /// 隐藏并拦截一切新建、修改、收藏、生图、配音、分享变更与删除动作。
+    /// </summary>
+    public bool ReadOnly { get; set; }
+
+    /// <summary>
     /// 一次性配对等待截止时间；配对成功或首次调用后清空。
     /// 超过该时间仍未配对且从未使用过时，条目自动彻底销毁，避免在列表中堆积废弃凭证。
     /// </summary>

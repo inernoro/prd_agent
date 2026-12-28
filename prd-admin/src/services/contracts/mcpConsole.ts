@@ -71,6 +71,8 @@ export interface McpClientDto {
   scopeMode: 'auto' | 'manual';
   /** 防破坏保护：开启后拦截所有删除、撤销分享与公开覆盖动作 */
   blockDestructive?: boolean;
+  /** 仅只读模式：开启后硬拦截一切写入、上传与删除动作 */
+  readOnly?: boolean;
   /** 一次性配对等待截止时间；超期仍未使用将自动彻底销毁 */
   pendingPairExpiresAt?: string | null;
   createdAt?: string | null;
@@ -175,6 +177,7 @@ export interface McpVisibleToolsDto {
   keyPrefix: string;
   isActive: boolean;
   blockDestructive?: boolean;
+  readOnly?: boolean;
   expiresAt?: string | null;
   /** 不可用（或宽限期）时的一句大白话原因；可用且不在宽限期时为 null。 */
   unusableReason?: string | null;

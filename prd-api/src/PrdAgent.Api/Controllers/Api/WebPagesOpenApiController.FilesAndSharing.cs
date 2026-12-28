@@ -216,11 +216,13 @@ public partial class WebPagesOpenApiController
         var site = await _sites.GetByIdAsync(siteId, userId, ct);
         if (site == null || !await _sites.CanEditSiteAsync(site, userId, ct)) return MissingSite();
         var externalAccess = await IsSiteExternallyAccessibleAsync(site, ct);
-        var canWrite = User.FindAll("scope").Any(claim => string.Equals(claim.Value, ScopeWrite, StringComparison.OrdinalIgnoreCase));
+        var isReadOnly = User.HasClaim(Authentication.ApiKeyAuthenticationHandler.ReadOnlyClaim, "1");
+        var blockDestructive = User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1");
+        var canWrite = !isReadOnly && User.FindAll("scope").Any(claim => string.Equals(claim.Value, ScopeWrite, StringComparison.OrdinalIgnoreCase));
         return Ok(ApiResponse<object>.Ok(new
         {
             siteId, title = site.Title, visibility = site.Visibility, site.CommentsEnabled, externalAccess,
-            canWrite, canPublish = canWrite, canSetVisibility = canWrite && _sites.CanSetVisibility(site, userId),
+            canWrite, canPublish = canWrite, canSetVisibility = canWrite && !blockDestructive && _sites.CanSetVisibility(site, userId),
             canUpdateContent = canWrite,
             requiresExposureConfirmation = false,
             clientSettingsUrl = Request.ResolveAbsoluteUrl("/mcp-console"),
@@ -335,6 +337,14 @@ public partial class WebPagesOpenApiController
             .FirstOrDefaultAsync(CancellationToken.None);
         if (share == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "分享不存在或无权操作"));
         var visibility = NormalizeShareVisibility(request.Visibility);
+        if (User.HasClaim(Authentication.ApiKeyAuthenticationHandler.BlockDestructiveClaim, "1")
+            && visibility != null
+            && !string.Equals(visibility, share.Visibility, StringComparison.OrdinalIgnoreCase))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(
+                ErrorCodes.PERMISSION_DENIED,
+                "当前客户端已开启防破坏保护（禁删除），已拦截修改分享公开可见性操作。如需放行，请在智能体接入台调整该客户端权限。"));
+        }
         var external = IsExternallyAccessibleShare(share, visibility);
         // 放宽范围或延续对外暴露时，均重新核查当前线上内容引用的私有资料。
         if (!share.IsRevoked && external

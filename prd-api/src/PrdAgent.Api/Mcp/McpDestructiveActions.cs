@@ -113,6 +113,50 @@ public static class McpDestructiveActions
         "delete", "revoke", "rollback", "trash", "batch-delete", "bulk-delete", "delete-all", "purge", "visibility",
     };
 
+    /// <summary>纯只读 HTTP 方法。</summary>
+    public static bool IsReadOnlyMethod(string? httpMethod)
+        => string.Equals(httpMethod?.Trim(), "GET", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(httpMethod?.Trim(), "HEAD", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(httpMethod?.Trim(), "OPTIONS", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>MCP JSON-RPC 传输入口（POST /api/mcp）；仅只读模式在网关内按工具方法拦截，传输层必须放行。</summary>
+    public static bool IsMcpGatewayPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var normalized = path;
+        var cut = normalized.IndexOfAny(new[] { '?', '#' });
+        if (cut >= 0) normalized = normalized[..cut];
+        normalized = normalized.TrimEnd('/');
+        return normalized.Equals("/api/mcp", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static readonly string[] ReadOnlyBlockedLastSegments =
+    {
+        "upload-info", "image-upload-info",
+    };
+
+    /// <summary>
+    /// 密钥开启仅只读模式（ReadOnly=true）时的强制拦截判据：
+    /// 拦截一切非 GET/HEAD/OPTIONS 写入、新建、修改、收藏、分享变更与删除动作，
+    /// 以及专门签发写入上传票据的 GET upload-info 端点。
+    /// </summary>
+    public static bool IsBlockedUnderReadOnly(string? httpMethod, string? path = null)
+    {
+        if (!IsReadOnlyMethod(httpMethod)) return true;
+        if (string.IsNullOrWhiteSpace(path)) return false;
+
+        var normalized = path;
+        var cut = normalized.IndexOfAny(new[] { '?', '#' });
+        if (cut >= 0) normalized = normalized[..cut];
+        normalized = normalized.TrimEnd('/');
+        var slash = normalized.LastIndexOf('/');
+        var last = slash >= 0 ? normalized[(slash + 1)..] : normalized;
+        foreach (var seg in ReadOnlyBlockedLastSegments)
+            if (string.Equals(last, seg, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
+    }
+
     /// <summary>
     /// 密钥开启防破坏保护（BlockDestructive=true）时的严格拦截判据。
     /// 与通用规则的区别：连开放层（/api/open/）内的 DELETE、撤销分享、公开可见性修改、发布与回滚一并拦下，
@@ -121,10 +165,7 @@ public static class McpDestructiveActions
     public static bool IsBlockedUnderNoDelete(string? httpMethod, string? path)
     {
         if (IsDestructiveMethod(httpMethod)) return true;
-        if (string.Equals(httpMethod?.Trim(), "GET", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(httpMethod?.Trim(), "HEAD", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(httpMethod?.Trim(), "OPTIONS", StringComparison.OrdinalIgnoreCase))
-            return false;
+        if (IsReadOnlyMethod(httpMethod)) return false;
         if (IsDestructiveRequest(httpMethod, path)) return true;
         if (string.IsNullOrWhiteSpace(path)) return false;
 

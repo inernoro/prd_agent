@@ -70,7 +70,7 @@ public sealed class McpCapabilityPatchTests
         var service = new Mock<IAgentApiKeyService>();
         service.Setup(x => x.GetByIdAsync("k", It.IsAny<CancellationToken>())).ReturnsAsync(key);
         service.Setup(x => x.UpdateMetadataAsync("k", null, null, It.IsAny<IEnumerable<string>?>(), null,
-            It.IsAny<CancellationToken>(), It.IsAny<AgentApiKeyQuotaPatch?>(), AgentApiKeyScopeMode.Manual, null, null, null))
+            It.IsAny<CancellationToken>(), It.IsAny<AgentApiKeyQuotaPatch?>(), AgentApiKeyScopeMode.Manual, null, null, null, null))
             .ReturnsAsync(true);
         var permissions = new Mock<IAdminPermissionService>();
         permissions.Setup(x => x.GetEffectivePermissionsAsync("u", false, It.IsAny<CancellationToken>()))
@@ -91,7 +91,7 @@ public sealed class McpCapabilityPatchTests
             service.Verify(x => x.UpdateMetadataAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(),
                 It.IsAny<IEnumerable<string>?>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>(),
                 It.IsAny<AgentApiKeyQuotaPatch?>(), It.IsAny<AgentApiKeyScopeMode?>(),
-                It.IsAny<AgentApiKeyLiteraryImageModelPatch?>(), It.IsAny<bool?>(), It.IsAny<bool?>()), Times.Never());
+                It.IsAny<AgentApiKeyLiteraryImageModelPatch?>(), It.IsAny<bool?>(), It.IsAny<bool?>(), It.IsAny<bool?>()), Times.Never());
         }
         else
         {
@@ -99,7 +99,7 @@ public sealed class McpCapabilityPatchTests
             service.Verify(x => x.UpdateMetadataAsync("k", null, null,
                 It.Is<IEnumerable<string>>(s => s.SequenceEqual(new[] { McpCapabilityCatalog.ScopeVisualUse, "agent.example:invoke" })),
                 null, It.IsAny<CancellationToken>(), It.IsAny<AgentApiKeyQuotaPatch?>(),
-                AgentApiKeyScopeMode.Manual, null, null, null), Times.Once());
+                AgentApiKeyScopeMode.Manual, null, null, null, null), Times.Once());
         }
     }
 }

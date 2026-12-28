@@ -23,6 +23,7 @@ export const createAgentApiKeyReal: CreateAgentApiKeyContract = async (input) =>
       ttlDays: input.ttlDays,
       includePairingCode: input.includePairingCode,
       ...(input.blockDestructive === undefined ? {} : { blockDestructive: input.blockDestructive }),
+      ...(input.readOnly === undefined ? {} : { readOnly: input.readOnly }),
       scopeMode: input.scopeMode,
     },
   });
@@ -38,6 +39,7 @@ export const updateAgentApiKeyReal: UpdateAgentApiKeyContract = async (input) =>
       ...(input.mcpCapabilityAccess === undefined ? {} : { mcpCapabilityAccess: input.mcpCapabilityAccess }),
       scopeMode: input.scopeMode,
       ...(input.blockDestructive === undefined ? {} : { blockDestructive: input.blockDestructive }),
+      ...(input.readOnly === undefined ? {} : { readOnly: input.readOnly }),
       isActive: input.isActive,
       mcpDailyImageQuota: input.mcpDailyImageQuota,
       mcpDailyWriteQuota: input.mcpDailyWriteQuota,

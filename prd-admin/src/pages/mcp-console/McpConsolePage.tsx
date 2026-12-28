@@ -81,6 +81,7 @@ function remainingHours(iso?: string | null): number | null {
 }
 
 function isReadOnlyClient(client: McpClientDto): boolean {
+  if (client.readOnly) return true;
   return client.scopeMode === 'manual'
     && client.scopes.length > 0
     && client.scopes.every(scope => READONLY_SCOPES.has(scope));

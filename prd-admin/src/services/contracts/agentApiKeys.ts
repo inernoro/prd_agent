@@ -32,6 +32,8 @@ export interface AgentApiKeyDto {
   scopeMode: 'auto' | 'manual';
   /** 防破坏保护：拦截所有删除、撤销分享与公开覆盖动作 */
   blockDestructive?: boolean;
+  /** 仅只读模式：硬拦截一切新建、修改、生图、上传与删除动作 */
+  readOnly?: boolean;
   /** 一次性配对等待截止时间；超期未使用将自动销毁 */
   pendingPairExpiresAt?: string | null;
   /** 跟随用户面板，或由这把密钥固定一个文学配图逻辑模型 */
@@ -65,6 +67,8 @@ export type CreateAgentApiKeyContract = (input: {
   includePairingCode?: boolean;
   /** 防破坏保护开关：接入台默认开启，拦截删除与不可逆覆盖 */
   blockDestructive?: boolean;
+  /** 仅只读模式开关：硬拦截一切写入、上传与删除动作 */
+  readOnly?: boolean;
   /**
    * 缺省 = manual，跟老路径（密钥管理页）语义一致。
    * 接入台默认走 'auto'：用户没动过高级设置，能力就跟着他的权限走。
@@ -92,6 +96,8 @@ export type UpdateAgentApiKeyContract = (input: {
   scopeMode?: 'auto' | 'manual';
   /** 防破坏保护开关；不传表示不改 */
   blockDestructive?: boolean;
+  /** 仅只读模式开关；不传表示不改 */
+  readOnly?: boolean;
   isActive?: boolean;
   /** 接入台配额上限（每日生图张数，1-500） */
   mcpDailyImageQuota?: number;

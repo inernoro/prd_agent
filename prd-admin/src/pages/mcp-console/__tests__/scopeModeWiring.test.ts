@@ -10,7 +10,7 @@ const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f: string) => fs.readFileSync(path.join(DIR, f), 'utf8');
 
 describe('自动 / 手动能力范围与防破坏保护的接线', () => {
-  it('接入弹窗签发时必须把 scopeMode 与 blockDestructive 一起发过去', () => {
+  it('接入弹窗签发时必须把 scopeMode、blockDestructive 与 readOnly 一起发过去', () => {
     const source = read('ConnectAgentDialog.tsx');
     const call = source.slice(
       source.indexOf('await createAgentApiKey('),
@@ -19,12 +19,14 @@ describe('自动 / 手动能力范围与防破坏保护的接线', () => {
     expect(call.length).toBeGreaterThan(0);
     expect(call).toContain('scopeMode');
     expect(call).toContain('blockDestructive');
+    expect(call).toContain('readOnly');
   });
 
-  it('接入弹窗默认档为「禁删除」（auto + blockDestructive=true），只读与自选模块显式走 manual', () => {
+  it('接入弹窗默认档为「禁删除」（auto + blockDestructive=true），只读档走服务端 readOnly=true，自选模块显式走 manual', () => {
     const source = read('ConnectAgentDialog.tsx');
     expect(source).toContain("useState<PermissionPreset>('no-delete')");
     expect(source).toContain("preset === 'no-delete'");
+    expect(source).toContain('readOnly: true');
     expect(source).toContain("scopeMode: 'manual'");
   });
 

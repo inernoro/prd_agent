@@ -13,7 +13,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { Dialog } from '@/components/ui/Dialog';
-import { createAgentApiKey } from '@/services';
+import { createAgentApiKey, deleteAgentApiKey } from '@/services';
 import type { McpCapabilityDto } from '@/services/contracts/mcpConsole';
 import { toast } from '@/lib/toast';
 import { copyToClipboard } from './clipboard';
@@ -55,9 +55,15 @@ const PRESETS: Array<{
 ];
 
 interface IssuedCredential {
+  keyId: string;
   signature: string;
   apiKey: string;
   pairingCode: string;
+}
+
+interface ManualCopyState {
+  label: string;
+  text: string;
 }
 
 /**
@@ -86,9 +92,9 @@ export function ConnectAgentDialog({
   const [selectedModules, setSelectedModules] = useState<string[]>([]);
   const [customBlockDestructive, setCustomBlockDestructive] = useState(true);
   const [creating, setCreating] = useState(false);
-  const [issued, setIssued] = useState<IssuedCredential | null>(null);
+  const [, setIssued] = useState<IssuedCredential | null>(null);
   const [copiedWhat, setCopiedWhat] = useState<'prompt' | 'endpoint' | 'key' | null>(null);
-  const [manualCopyText, setManualCopyText] = useState<string | null>(null);
+  const [manualCopy, setManualCopy] = useState<ManualCopyState | null>(null);
   const [pairingUnavailable, setPairingUnavailable] = useState(false);
 
   const availableCapabilities = useMemo(
@@ -96,17 +102,16 @@ export function ConnectAgentDialog({
     [capabilities],
   );
 
-  const readOnlyScopes = useMemo(
-    () => availableCapabilities
-      .map((cap) => cap.readScope)
-      .filter((scope): scope is string => Boolean(scope)),
-    [availableCapabilities],
-  );
-
   const modulesInitializedRef = useRef(false);
+  const issuedRef = useRef<IssuedCredential | null>(null);
+  const inFlightRef = useRef<{ signature: string; promise: Promise<IssuedCredential | null> } | null>(null);
+  const sessionGenRef = useRef(0);
 
   useEffect(() => {
     if (!open) {
+      sessionGenRef.current += 1;
+      inFlightRef.current = null;
+      issuedRef.current = null;
       modulesInitializedRef.current = false;
       return;
     }
@@ -116,7 +121,15 @@ export function ConnectAgentDialog({
     }
   }, [open, availableCapabilities]);
 
+  useEffect(() => () => {
+    sessionGenRef.current += 1;
+    inFlightRef.current = null;
+  }, []);
+
   const reset = useCallback(() => {
+    sessionGenRef.current += 1;
+    inFlightRef.current = null;
+    issuedRef.current = null;
     modulesInitializedRef.current = false;
     setClientName('我的办公智能体');
     setPreset('no-delete');
@@ -125,12 +138,12 @@ export function ConnectAgentDialog({
     setCreating(false);
     setIssued(null);
     setCopiedWhat(null);
-    setManualCopyText(null);
+    setManualCopy(null);
     setPairingUnavailable(false);
   }, [availableCapabilities]);
 
   const handleClose = useCallback((next: boolean) => {
-    if (!next && creating) return;
+    if (!next && (creating || inFlightRef.current !== null)) return;
     onOpenChange(next);
     if (!next) reset();
   }, [creating, onOpenChange, reset]);
@@ -141,6 +154,7 @@ export function ConnectAgentDialog({
         scopeMode: 'manual' as const,
         scopes: ['defect-agent:share'],
         blockDestructive: true,
+        readOnly: false,
         ttlDays: 1,
       };
     }
@@ -149,6 +163,7 @@ export function ConnectAgentDialog({
         scopeMode: 'auto' as const,
         scopes: [] as string[],
         blockDestructive: true,
+        readOnly: false,
         ttlDays: 365,
       };
     }
@@ -157,15 +172,16 @@ export function ConnectAgentDialog({
         scopeMode: 'auto' as const,
         scopes: [] as string[],
         blockDestructive: false,
+        readOnly: false,
         ttlDays: 365,
       };
     }
     if (preset === 'readonly') {
-      const scopes = readOnlyScopes.length > 0 ? readOnlyScopes : ['marketplace.skills:read'];
       return {
-        scopeMode: 'manual' as const,
-        scopes,
+        scopeMode: 'auto' as const,
+        scopes: [] as string[],
         blockDestructive: true,
+        readOnly: true,
         ttlDays: 365,
       };
     }
@@ -179,9 +195,10 @@ export function ConnectAgentDialog({
       scopeMode: 'manual' as const,
       scopes,
       blockDestructive: customBlockDestructive,
+      readOnly: false,
       ttlDays: 365,
     };
-  }, [availableCapabilities, customBlockDestructive, preset, readOnlyScopes, selectedModules, shareUrl]);
+  }, [availableCapabilities, customBlockDestructive, preset, selectedModules, shareUrl]);
 
   const configSignature = useMemo(
     () => JSON.stringify({
@@ -192,43 +209,112 @@ export function ConnectAgentDialog({
     [clientName, resolvedConfig, shareUrl],
   );
 
+  useEffect(() => {
+    setManualCopy(null);
+    setCopiedWhat(null);
+    setPairingUnavailable(false);
+  }, [configSignature]);
+
   const ensureCredential = useCallback(async (): Promise<IssuedCredential | null> => {
-    if (issued && issued.signature === configSignature) return issued;
+    const targetSig = configSignature;
+    if (issuedRef.current && issuedRef.current.signature === targetSig) {
+      return issuedRef.current;
+    }
+    const activeFlight = inFlightRef.current;
+    if (activeFlight) {
+      if (activeFlight.signature === targetSig) {
+        return await activeFlight.promise;
+      }
+      const genBeforeWait = sessionGenRef.current;
+      await activeFlight.promise;
+      if (genBeforeWait !== sessionGenRef.current) return null;
+      if (issuedRef.current && issuedRef.current.signature === targetSig) {
+        return issuedRef.current;
+      }
+    }
     if (!shareUrl && resolvedConfig.scopeMode === 'manual' && resolvedConfig.scopes.length === 0) {
       toast.error('至少选择一个模块', '未勾选任何模块时，智能体接入后无法调用任何工具');
       return null;
     }
+
+    const gen = sessionGenRef.current;
+    const prevKeyId = issuedRef.current?.keyId ?? null;
     setCreating(true);
     setPairingUnavailable(false);
-    try {
-      const name = (clientName.trim() || '我的办公智能体') + (shareUrl ? ' · 缺陷分享' : '');
-      const res = await createAgentApiKey({
-        name,
-        scopes: resolvedConfig.scopes,
-        scopeMode: resolvedConfig.scopeMode,
-        blockDestructive: resolvedConfig.blockDestructive,
-        ttlDays: resolvedConfig.ttlDays,
-        includePairingCode: true,
-      });
-      if (!res.success || !res.data) {
-        toast.error('创建接入指令失败', res.error?.message);
+
+    const flight: { signature: string; promise: Promise<IssuedCredential | null> } = {
+      signature: targetSig,
+      promise: Promise.resolve(null),
+    };
+
+    const run = async (): Promise<IssuedCredential | null> => {
+      try {
+        const name = (clientName.trim() || '我的办公智能体') + (shareUrl ? ' · 缺陷分享' : '');
+        const res = await createAgentApiKey({
+          name,
+          scopes: resolvedConfig.scopes,
+          scopeMode: resolvedConfig.scopeMode,
+          blockDestructive: resolvedConfig.blockDestructive,
+          readOnly: resolvedConfig.readOnly,
+          ttlDays: resolvedConfig.ttlDays,
+          includePairingCode: true,
+        });
+        if (!res.success || !res.data) {
+          if (gen === sessionGenRef.current) {
+            toast.error('创建接入指令失败', res.error?.message);
+          }
+          return null;
+        }
+        const createdId = res.data.item?.id ?? '';
+        if (gen !== sessionGenRef.current) {
+          if (createdId) {
+            void deleteAgentApiKey({ id: createdId }).catch(() => {});
+          }
+          return null;
+        }
+        const next: IssuedCredential = {
+          keyId: createdId,
+          signature: targetSig,
+          apiKey: res.data.apiKey,
+          pairingCode: res.data.pairingCode ?? '',
+        };
+        issuedRef.current = next;
+        setIssued(next);
+        if (prevKeyId && prevKeyId !== createdId) {
+          try {
+            const delRes = await deleteAgentApiKey({ id: prevKeyId });
+            if (!delRes.success && gen === sessionGenRef.current) {
+              toast.error('旧凭证未能自动清理', '请在客户端列表中手动删除上一次生成的未使用条目');
+            }
+          } catch {
+            if (gen === sessionGenRef.current) {
+              toast.error('旧凭证未能自动清理', '请在客户端列表中手动删除上一次生成的未使用条目');
+            }
+          }
+        }
+        if (gen === sessionGenRef.current) {
+          onCreated();
+        }
+        return next;
+      } catch {
+        if (gen === sessionGenRef.current) {
+          toast.error('网络异常，未能创建接入指令，请重试');
+        }
         return null;
+      } finally {
+        if (inFlightRef.current === flight) {
+          inFlightRef.current = null;
+        }
+        if (gen === sessionGenRef.current) {
+          setCreating(false);
+        }
       }
-      const next: IssuedCredential = {
-        signature: configSignature,
-        apiKey: res.data.apiKey,
-        pairingCode: res.data.pairingCode ?? '',
-      };
-      setIssued(next);
-      onCreated();
-      return next;
-    } catch {
-      toast.error('网络异常，未能创建接入指令，请重试');
-      return null;
-    } finally {
-      setCreating(false);
-    }
-  }, [clientName, configSignature, issued, onCreated, resolvedConfig, shareUrl]);
+    };
+
+    flight.promise = run();
+    inFlightRef.current = flight;
+    return await flight.promise;
+  }, [clientName, configSignature, onCreated, resolvedConfig, shareUrl]);
 
   const markCopied = (target: 'prompt' | 'endpoint' | 'key') => {
     setCopiedWhat(target);
@@ -252,21 +338,29 @@ export function ConnectAgentDialog({
       return;
     }
     if (await copyToClipboard(prompt)) {
-      setManualCopyText(null);
+      setManualCopy(null);
       markCopied('prompt');
       toast.success('接入指令已复制，直接发送给任意智能体即可');
     } else {
-      setManualCopyText(prompt);
-      toast.error('剪贴板受限，请在下方输入框直接复制指令');
+      setManualCopy({
+        label: '浏览器限制了自动复制，请选中下方完整指令（保留两行）手动复制：',
+        text: prompt,
+      });
+      toast.error('剪贴板受限，请在下方文本框直接复制完整指令');
     }
   };
 
   const copyEndpoint = async () => {
     if (await copyToClipboard(endpointUrl)) {
+      setManualCopy(null);
       markCopied('endpoint');
       toast.success('服务地址已复制');
     } else {
-      toast.error('复制失败，请检查浏览器剪贴板权限');
+      setManualCopy({
+        label: '浏览器限制了自动复制，请选中下方服务地址手动复制：',
+        text: endpointUrl,
+      });
+      toast.error('剪贴板受限，请在下方文本框手动复制服务地址');
     }
   };
 
@@ -274,10 +368,15 @@ export function ConnectAgentDialog({
     const cred = await ensureCredential();
     if (!cred) return;
     if (await copyToClipboard(cred.apiKey)) {
+      setManualCopy(null);
       markCopied('key');
       toast.success('密钥已复制（仅本次可见）');
     } else {
-      toast.error('复制失败，请检查浏览器剪贴板权限');
+      setManualCopy({
+        label: '浏览器限制了自动复制，请选中下方密钥手动复制（仅本次可见）：',
+        text: cred.apiKey,
+      });
+      toast.error('剪贴板受限，请在下方文本框手动复制密钥');
     }
   };
 
@@ -328,9 +427,10 @@ export function ConnectAgentDialog({
               <Bot size={15} aria-hidden style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
               <input
                 value={clientName}
+                disabled={creating}
                 onChange={(e) => setClientName(e.target.value)}
                 placeholder="例如：我的办公智能体"
-                className="min-w-0 flex-1 bg-transparent text-[13.5px] outline-none"
+                className="min-w-0 flex-1 bg-transparent text-[13.5px] outline-none disabled:opacity-60"
                 style={{ color: 'var(--text-primary)' }}
               />
             </div>
@@ -362,6 +462,7 @@ export function ConnectAgentDialog({
                       type="button"
                       role="radio"
                       aria-checked={active}
+                      disabled={creating}
                       onClick={() => setPreset(item.key)}
                       className="flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] font-medium transition-colors"
                       style={active
@@ -410,6 +511,7 @@ export function ConnectAgentDialog({
                           key={cap.key}
                           type="button"
                           aria-pressed={picked}
+                          disabled={creating}
                           onClick={() => toggleModule(cap.key)}
                           className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full px-3 text-[12px] font-medium"
                           style={picked
@@ -428,6 +530,7 @@ export function ConnectAgentDialog({
                   <label className="flex cursor-pointer items-center gap-2 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
                     <input
                       type="checkbox"
+                      disabled={creating}
                       checked={customBlockDestructive}
                       onChange={(e) => setCustomBlockDestructive(e.target.checked)}
                     />
@@ -449,14 +552,15 @@ export function ConnectAgentDialog({
             {creating ? '正在生成接入指令…' : copiedWhat === 'prompt' ? '已复制接入指令，发给智能体即可' : '复制接入指令'}
           </button>
 
-          {manualCopyText && (
+          {manualCopy && (
             <label className="flex flex-col gap-1 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-              <span>浏览器限制了自动复制，请选中下方指令手动复制：</span>
-              <input
+              <span>{manualCopy.label}</span>
+              <textarea
                 readOnly
-                value={manualCopyText}
+                rows={manualCopy.text.includes('\n') ? 3 : 2}
+                value={manualCopy.text}
                 onFocus={(e) => e.currentTarget.select()}
-                className="h-9 rounded-lg px-2.5 text-[12px]"
+                className="w-full resize-none rounded-lg px-2.5 py-2 font-mono text-[12px] leading-relaxed"
                 style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}
               />
             </label>

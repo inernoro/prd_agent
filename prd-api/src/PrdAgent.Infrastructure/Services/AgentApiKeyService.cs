@@ -35,7 +35,8 @@ public class AgentApiKeyService : IAgentApiKeyService
         CancellationToken ct = default,
         AgentApiKeyScopeMode scopeMode = AgentApiKeyScopeMode.Manual,
         bool blockDestructive = false,
-        DateTime? pendingPairExpiresAt = null)
+        DateTime? pendingPairExpiresAt = null,
+        bool readOnly = false)
     {
         var plaintext = GenerateApiKey();
         var hash = ComputeSha256(plaintext);
@@ -56,7 +57,8 @@ public class AgentApiKeyService : IAgentApiKeyService
                 ? new List<string>()
                 : scopes?.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).Distinct().ToList() ?? new List<string>(),
             ScopeMode = scopeMode,
-            BlockDestructive = blockDestructive,
+            BlockDestructive = blockDestructive || readOnly,
+            ReadOnly = readOnly,
             PendingPairExpiresAt = pendingPairExpiresAt,
             IsActive = true,
             CreatedAt = DateTime.UtcNow,
@@ -175,7 +177,8 @@ public class AgentApiKeyService : IAgentApiKeyService
         AgentApiKeyScopeMode? scopeMode = null,
         AgentApiKeyLiteraryImageModelPatch? literaryImageModel = null,
         bool? webPublicExposureAllowed = null,
-        bool? blockDestructive = null)
+        bool? blockDestructive = null,
+        bool? readOnly = null)
     {
         var updates = new List<UpdateDefinition<AgentApiKey>>();
         if (name != null) updates.Add(Builders<AgentApiKey>.Update.Set(k => k.Name, name.Trim()));
@@ -201,7 +204,11 @@ public class AgentApiKeyService : IAgentApiKeyService
             updates.Add(Builders<AgentApiKey>.Update.Set(k => k.IsActive, isActive.Value));
         if (webPublicExposureAllowed.HasValue)
             updates.Add(Builders<AgentApiKey>.Update.Set(k => k.WebPublicExposureAllowed, webPublicExposureAllowed.Value));
-        if (blockDestructive.HasValue)
+        if (readOnly.HasValue)
+            updates.Add(Builders<AgentApiKey>.Update.Set(k => k.ReadOnly, readOnly.Value));
+        if (readOnly == true)
+            updates.Add(Builders<AgentApiKey>.Update.Set(k => k.BlockDestructive, true));
+        else if (blockDestructive.HasValue)
             updates.Add(Builders<AgentApiKey>.Update.Set(k => k.BlockDestructive, blockDestructive.Value));
 
         // 配额与元数据必须落在同一次写里：分两次写时第二次失败，调用方收到的是「更新失败」，
