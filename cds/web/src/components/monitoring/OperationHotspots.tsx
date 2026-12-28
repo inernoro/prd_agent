@@ -25,6 +25,7 @@ interface Hotspots {
   infrastructure?: null | {
     sampledAt: number;
     hostMiB: number | null;
+    degraded?: boolean;
     rows: { label: string; system: boolean; memMiB: number; cpuPercent: number }[];
   };
   services: null | {
@@ -141,6 +142,7 @@ function InfrastructureMemory({ frame }: { frame: NonNullable<Hotspots['infrastr
   return <Block icon={Database} title="基础设施内存"
     tools={rows.length > 5 && <button type="button" className="ops-link" aria-expanded={expanded}
       onClick={()=>setExpanded(!expanded)}>{expanded ? '收起' : '查看全部 ' + rows.length + ' 项'}</button>}>
+    {frame.degraded && <p className="text-xs leading-5 text-warn" role="status">基础设施采样不完整。下轮自动重试，持续缺测请查看采集告警。</p>}
     <p className={hint}>{time(frame.sampledAt)} 采样{hostMiB ? ' · 主机 ' + format(hostMiB) : ''} · 只显示已确认运行且有读数的容器</p>
     <ol className={list}>{rows.slice(0, expanded ? undefined : 5).map(r => {
       const share = hostMiB && hostMiB > 0 ? (100 * r.memMiB / hostMiB).toFixed(1) + '% 主机内存 · ' : '';

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StateService } from '../../src/services/state.js';
 import { __setLatestResourceUsageForTests, countReservedContainers, forgetConfirmedStoppedContainers,
-  getInfrastructureMemory, ResourceUsageSampler } from '../../src/services/resource-usage-sampler.js';
+  getInfrastructureMemory, getLatestResourceUsage, ResourceUsageSampler } from '../../src/services/resource-usage-sampler.js';
 
 const mysql = { projectId:'app', id:'mysql', scope:'project', dockerImage:'mysql:8', status:'running',
   containerName:'cds-infra-app-mysql', name:'private-display', env:{ PASSWORD:'private-env' } };
@@ -17,7 +17,7 @@ function setup(resources=[mysql, state, other], branchName='web') {
   const provider={getRunningContainerNamesSnapshot:vi.fn(async()=>new Set(names)),getServiceStats:vi.fn(async(_names:string[])=>stats)};
   return { resources, stats, names, provider, sampler:new ResourceUsageSampler(svc as unknown as StateService, provider, 30_000) };
 }
-afterEach(()=>{__setLatestResourceUsageForTests(null);vi.useRealTimers();vi.unstubAllEnvs();});
+afterEach(()=>{vi.restoreAllMocks();__setLatestResourceUsageForTests(null);vi.useRealTimers();vi.unstubAllEnvs();});
 
 describe('所有者资源热点中的基础设施内存',()=>{
   it('只取本项目和固定状态库，复用同一轮 Docker 采样，不改变分支记账',async()=>{
@@ -45,7 +45,7 @@ describe('所有者资源热点中的基础设施内存',()=>{
     stats.set(other.containerName,stat(NaN));
     await sampler.sampleOnce();
     expect(getInfrastructureMemory('app')).toBeNull();
-    expect(getInfrastructureMemory('other')).toBeNull();
+    expect(getInfrastructureMemory('other')).toMatchObject({ rows:[], degraded:true });
     const collision=setup([mysql],mysql.containerName);
     await collision.sampler.sampleOnce();
     expect(getInfrastructureMemory('app')).toBeNull();
@@ -74,6 +74,7 @@ describe('所有者资源热点中的基础设施内存',()=>{
   });
   it.each(['empty','rejection'])('基础设施采样失败 %s 不能拖空原有分支数据', async mode=>{
     const { sampler, provider }=setup([mysql]);
+    const warn = vi.spyOn(console,'warn').mockImplementation(()=>{});
     provider.getServiceStats.mockImplementation(async names=>{
       if (names.includes(mysql.containerName)) {
         if (mode === 'rejection') throw new Error('sample unavailable');
@@ -84,6 +85,39 @@ describe('所有者资源热点中的基础设施内存',()=>{
     expect((await sampler.sampleOnce())?.totals.memUsedMB).toBe(99);
     expect(provider.getServiceStats).toHaveBeenCalledTimes(2);
     expect(provider.getServiceStats).toHaveBeenLastCalledWith(['web']);
+    expect(getInfrastructureMemory('app')).toMatchObject({ rows:[], degraded:true });
+    expect(getInfrastructureMemory('other')).toBeNull();
+    const first = getLatestResourceUsage()?.lastIncompleteAt;
+    expect(first).toBeGreaterThan(0);
+    await sampler.sampleOnce();
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0][0]).toContain('infrastructure_sample_incomplete');
+    expect(warn.mock.calls[0][0]).not.toMatch(/private|sample unavailable|cds-infra/);
+    const degradedAt=getLatestResourceUsage()?.lastIncompleteAt;
+    provider.getServiceStats.mockResolvedValue(new Map([[mysql.containerName,stat(99)],['web',stat(100)]]));
+    expect((await sampler.sampleOnce())?.lastIncompleteAt).toBe(degradedAt);
+    expect(getInfrastructureMemory('app')).toMatchObject({ degraded:false, rows:[{memMiB:99}] });
+  });
+  it('init 的固定状态库需要启动配置和运行清单双重确认，不能冒用其它项目或重复记旧名', async()=>{
+    const name = 'cds-state-mongo';
+    const { sampler, stats, names, provider }=setup([]);
+    names.add(name);stats.set(name,stat(512));
+    for(const invalid of ['', 'unrelated', 'cds-state-mongo-old']) {
+      vi.stubEnv('CDS_MONGO_CONTAINER',invalid);
+      await sampler.sampleOnce();
+      expect(getInfrastructureMemory('app')).toBeNull();
+    }
+    vi.stubEnv('CDS_MONGO_CONTAINER',name);
+    await sampler.sampleOnce();
+    expect(provider.getServiceStats).toHaveBeenLastCalledWith(['web',name]);
+    expect(getInfrastructureMemory('app')?.rows).toEqual([{system:true,label:'CDS 状态库',memMiB:512,cpuPercent:12.5}]);
+    names.delete(name);await sampler.sampleOnce();
+    expect(getInfrastructureMemory('app')).toBeNull();
+    const conflicting = setup([{...mysql,containerName:name},state]);
+    await conflicting.sampler.sampleOnce();
+    expect(getInfrastructureMemory('app')).toBeNull();
+    const branch = setup([],name);
+    await branch.sampler.sampleOnce();
     expect(getInfrastructureMemory('app')).toBeNull();
   });
   it('整机预算保留原盘点，未知 daemon 总量不套用主控主机分母',async()=>{

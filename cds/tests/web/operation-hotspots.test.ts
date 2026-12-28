@@ -59,4 +59,7 @@ it('分开主控与项目内存，显示主体、分母和口径，证据不足�
   expect(render({data:{...data,infrastructure:{...infrastructure,hostMiB:null}},local,hasProject:true})).not.toContain('25.0%');
   expect(render({data:{...data,infrastructure},local,hasProject:false})).not.toContain('CDS 状态库');
   expect(render({data,local,hasProject:true})).not.toContain('基础设施内存');
+  const missing = render({data:{...data,infrastructure:{...infrastructure,rows:[],degraded:true}},local,hasProject:true});
+  expect(missing).toContain('基础设施采样不完整');
+  expect(missing).not.toContain('本项目 · mysql');
 });
