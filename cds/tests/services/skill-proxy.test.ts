@@ -184,6 +184,15 @@ describe('SkillProxy', () => {
     expect(result.body.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
     expect(result.body.toString('utf8')).toContain('cds-plan/SKILL.md');
     expect(fetchImpl).not.toHaveBeenCalled();
+
+    const contrast = skills.find(skill => skill.key === 'cds-contrast');
+    expect(contrast).toBeDefined();
+    const contrastZip = await proxy.fetchSkill(contrast!.key);
+    expect(contrastZip.source).toBe('local');
+    expect(contrastZip.stale).toBe(false);
+    expect(contrastZip.body.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+    expect(contrastZip.body.toString('utf8')).toContain('cds-contrast/SKILL.md');
+    expect(contrastZip.body.toString('utf8')).toContain('cds-contrast/reference/contrast-canvas-template.md');
   });
 
   it('来源自述如实数出本机自带的技能，剩下的算回源', async () => {
