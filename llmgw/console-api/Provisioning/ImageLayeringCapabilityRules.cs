@@ -1,4 +1,6 @@
 using MongoDB.Bson;
+using MongoDB.Driver;
+using PrdAgent.GatewayTransport;
 using PrdAgent.LlmGw.Mongo;
 
 namespace PrdAgent.LlmGw.Provisioning;
@@ -19,6 +21,19 @@ public static class ImageLayeringCapabilityRules
     /// 写成常量，让查询侧和展示侧共用同一个名字。
     /// </summary>
     public const string UpstreamModelLogField = "Model";
+
+    public static FilterDefinition<BsonDocument> VerifiedLogFilter(string tenantId)
+    {
+        var fb = Builders<BsonDocument>.Filter;
+        // 升级后仍承认此前已有的分层成功记录，不改历史凭证。
+        return fb.And(
+            fb.Eq("TenantId", tenantId),
+            fb.Eq("LogicalModelPublicId", FalImageLayeringProvisioning.CapabilityId),
+            fb.Gte("StatusCode", 200),
+            fb.Lt("StatusCode", 300),
+            fb.In(UpstreamModelLogField, new[] { FalImageLayeringProtocol.Model, FalImageLayeringProvisioning.ModelId }),
+            fb.Gt("ImageSuccessCount", 0));
+    }
 
     /// <summary>凭据是否已录入。展示用的 HasKey 与下面的安装判定共用这一处判据。</summary>
     public static bool HasKey(BsonDocument? exchange)

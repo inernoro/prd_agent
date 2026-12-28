@@ -27,7 +27,15 @@ public sealed record LiveAsrOrchestrationResult(
     LiveAsrSessionResult? SessionResult,
     string? Failure,
     string? ErrorCode = null,
-    int? StatusCode = null);
+    int? StatusCode = null)
+{
+    // 一次实时会话可能尝试多条线路。后续握手失败不能改写已发出的识别请求。
+    public (string? Provider, string Model)? SentStream { get; init; }
+
+    public LlmLogError ToLogError() => new(
+        Failure ?? SessionResult?.Error ?? "实时转写未完成，已交由完整录音校准",
+        StatusCode ?? 502, SentStream?.Provider, SentStream?.Model);
+}
 
 /// <summary>
 /// 实时 ASR 会话的核心编排：模型解析、流式候选切换、双通道生命周期和滚动窗口兜底。
@@ -75,6 +83,9 @@ public sealed class LiveAsrSessionOrchestrator
         string? sessionFailure = null;
         string? admissionError = null;
         int? admissionStatus = null;
+        (string? Provider, string Model)? sentStream = null;
+        LiveAsrOrchestrationResult Outcome() =>
+            new(sessionResult, sessionFailure, admissionError, admissionStatus) { SentStream = sentStream };
         Channel<LiveAsrAudioFrame>? frames = null;
         Channel<LiveAsrAudioFrame>? batchFrames = null;
         Task? receiveTask = null;
@@ -101,7 +112,7 @@ public sealed class LiveAsrSessionOrchestrator
                     ErrorCode = "LIVE_ASR_START_TIMEOUT",
                     Message = sessionFailure,
                 });
-                return new LiveAsrOrchestrationResult(sessionResult, sessionFailure);
+                return Outcome();
             }
             if (!startAccepted)
             {
@@ -112,7 +123,7 @@ public sealed class LiveAsrSessionOrchestrator
                     ErrorCode = "LIVE_ASR_START_INVALID",
                     Message = sessionFailure,
                 });
-                return new LiveAsrOrchestrationResult(sessionResult, sessionFailure);
+                return Outcome();
             }
 
             // 一个会话只解析一次完整候选计划。流式与批量降级都从同一模型池快照筛选，
@@ -173,7 +184,7 @@ public sealed class LiveAsrSessionOrchestrator
                         }
                     }
                     await Task.WhenAll(receiveTask, drainPrimaryTask);
-                    return new LiveAsrOrchestrationResult(sessionResult, sessionFailure);
+                    return Outcome();
                 }
 
                 await emit(new LiveAsrEvent
@@ -189,7 +200,7 @@ public sealed class LiveAsrSessionOrchestrator
                     receiveTask,
                     DrainFramesAsync(frames.Reader),
                     DrainFramesAsync(batchFrames.Reader));
-                return new LiveAsrOrchestrationResult(sessionResult, sessionFailure);
+                return Outcome();
             }
 
             LiveAsrSessionResult? finalResult = null;
@@ -204,7 +215,6 @@ public sealed class LiveAsrSessionOrchestrator
                         ? $"正在连接实时转写方案 {index + 1}/{candidates.Count}"
                         : "正在连接实时转写",
                     Provider = candidate.ActualPlatformName,
-                    Model = candidate.ActualModel,
                     Attempt = index + 1,
                     TotalAttempts = candidates.Count,
                 });
@@ -218,7 +228,6 @@ public sealed class LiveAsrSessionOrchestrator
                     {
                         Degraded = true,
                         Provider = candidate.ActualPlatformName,
-                        Model = candidate.ActualModel,
                         Error = "实时 ASR 凭据缺失",
                     };
                 }
@@ -236,7 +245,6 @@ public sealed class LiveAsrSessionOrchestrator
                         frames.Reader,
                         emit,
                         candidate.ActualPlatformName,
-                        candidate.ActualModel,
                         index + 1,
                         candidates.Count,
                         candidate.ExchangeTransformerConfig,
@@ -244,6 +252,9 @@ public sealed class LiveAsrSessionOrchestrator
                         requirePublicPinnedWebSocket: true,
                         upstreamProxy: candidate.UpstreamProxy,
                         allowPrivateProxy: string.Equals(requestContext.TenantId, _internalTenantId, StringComparison.Ordinal));
+                    // 只有实时执行器在识别帧发出后才设置型号。分段备用窗口有独立调用记录。
+                    if (finalResult.Model is { Length: > 0 } sentModel)
+                        sentStream = (finalResult.Provider, sentModel);
                 }
 
                 platformCancellationToken.ThrowIfCancellationRequested();
@@ -275,11 +286,11 @@ public sealed class LiveAsrSessionOrchestrator
                     sessionResult = finalResult;
                     await Task.WhenAll(receiveTask, drainPrimaryTask);
                     if (finalResult.Completed)
-                        return new LiveAsrOrchestrationResult(sessionResult, sessionFailure);
+                        return Outcome();
                     if (!string.IsNullOrWhiteSpace(finalResult.Transcript))
                     {
                         sessionFailure = finalResult.Error ?? "备用实时预览需要完整音频校准";
-                        return new LiveAsrOrchestrationResult(sessionResult, sessionFailure);
+                        return Outcome();
                     }
                 }
 
@@ -299,7 +310,7 @@ public sealed class LiveAsrSessionOrchestrator
                     receiveTask,
                     DrainFramesAsync(frames.Reader),
                     DrainFramesAsync(batchFrames.Reader));
-                return new LiveAsrOrchestrationResult(sessionResult, sessionFailure);
+                return Outcome();
             }
 
             await receiveTask;
@@ -352,7 +363,7 @@ public sealed class LiveAsrSessionOrchestrator
             });
         }
 
-        return new LiveAsrOrchestrationResult(sessionResult, sessionFailure, admissionError, admissionStatus);
+        return Outcome();
     }
 
     internal static async Task<bool> ReceiveStartWithDeadlineAsync(

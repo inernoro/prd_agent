@@ -417,6 +417,13 @@ public class LlmImageReference
 
 public class LlmProviderAttempt
 {
+    /// <summary>终态型号和线路必须取自同一次已触达的发送。后续轮询、未发送的候选都不算换线。</summary>
+    public static LlmProviderAttempt? LastRoutedSend(List<LlmProviderAttempt>? attempts)
+    {
+        var sent = attempts?.LastOrDefault(a => a.Stage == "send" && a.ReachedProvider == true);
+        return sent?.ProviderOfferingId is null ? null : sent;
+    }
+
     public string? AttemptId { get; set; }
     public string? ProviderRequestId { get; set; }
     public string? ProviderTaskId { get; set; }
@@ -431,6 +438,12 @@ public class LlmProviderAttempt
     public string? PlatformId { get; set; }
     public string? PlatformName { get; set; }
     public string? Model { get; set; }
+    /// <summary>仅供终态写入使用，避免首选线路与最终触达线路混用。只保留来源站点，不携带认证、请求体或参数。</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnore, System.Text.Json.Serialization.JsonIgnore]
+    public (string Origin, string? TargetKind, bool IsExchange, string? Exchange, string? Name, string? Transformer)? RawRoute { get; set; }
+    /// <summary>本次触达上游的线路快照。缺字段表示历史记录或不适用，空串表示此次发送没有线路 ID。</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? ProviderOfferingId { get; set; }
     /// <summary>本次实际发送的语音计费资源。缺字段表示历史记录或不适用，空串表示已检查但未能确认。</summary>
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
     public string? SpeechBillingResourceId { get; set; }

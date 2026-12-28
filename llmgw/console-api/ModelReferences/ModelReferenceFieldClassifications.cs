@@ -54,6 +54,7 @@ public static class ModelReferenceFieldClassifications
         ["PrdAgent.Core.Models.LLMModel.PlatformId"] = "handler:map.legacy-physical",
         ["PrdAgent.Core.Models.LlmProviderAttempt.Model"] = "snapshot:never-rewrite",
         ["PrdAgent.Core.Models.LlmProviderAttempt.PlatformId"] = "snapshot:never-rewrite",
+        ["PrdAgent.Core.Models.LlmProviderAttempt.ProviderOfferingId"] = "snapshot:never-rewrite",
         ["PrdAgent.Core.Models.LlmProviderAttempt.SpeechOfferingId"] = "snapshot:never-rewrite",
         ["PrdAgent.Core.Models.LlmRequestLog.ExpectedModel"] = "snapshot:never-rewrite",
         ["PrdAgent.Core.Models.LlmRequestLog.LogicalModelId"] = "snapshot:never-rewrite",

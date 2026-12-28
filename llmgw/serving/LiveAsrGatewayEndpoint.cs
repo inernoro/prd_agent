@@ -163,12 +163,9 @@ public static class LiveAsrGatewayEndpoint
                 }
                 else
                 {
-                    logWriter.MarkError(
-                        logId,
-                        outcome.Failure
-                            ?? outcome.SessionResult?.Error
-                            ?? "实时转写未完成，已交由完整录音校准",
-                        outcome.StatusCode ?? StatusCodes.Status502BadGateway);
+                    var failure = outcome.ToLogError();
+                    if (failure.Model is null) logWriter.MarkError(logId, failure.Error, failure.StatusCode);
+                    else logWriter.MarkError(logId, failure);
                 }
             }
             if (socket.State == WebSocketState.Open)
@@ -218,7 +215,8 @@ public static class LiveAsrGatewayEndpoint
         => new(
             RequestId: admission.RequestId,
             Provider: "gateway-live-asr",
-            Model: "auto",
+            // 握手阶段还没有实际型号，完成后按最终识别结果回填。
+            Model: string.Empty,
             ApiBase: null,
             Path: "/gw/v1/asr/live",
             HttpMethod: "GET",

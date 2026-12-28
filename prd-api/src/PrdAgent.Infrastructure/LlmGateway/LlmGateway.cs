@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using PrdAgent.Infrastructure.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
+using PrdAgent.GatewayTransport;
 using PrdAgent.Infrastructure.LLM;
 using PrdAgent.Infrastructure.LlmGateway.Adapters;
 using PrdAgent.Infrastructure.LlmGateway.Transformers;
@@ -1895,7 +1896,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         HttpRequestMessage HttpRequest,
         string Endpoint,
         string RequestBodyForLog,
-        bool IsExchange);
+        bool IsExchange,
+        string? VideoModelForLog);
 
     private GatewayRawResponse? TryBuildRawHttpRequest(
         GatewayRawRequest request,
@@ -1925,6 +1927,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
         HttpRequestMessage httpRequest;
         string requestBodyForLog;
+        string? videoModelForLog = null;
 
         if (isExchange)
         {
@@ -1955,6 +1958,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             if (resolvedUrl != null) endpoint = resolvedUrl;
 
             var transformedBody = transformer.TransformRequest(rawBody, resolution.ExchangeTransformerConfig);
+            videoModelForLog = ReadVideoSubmitModel(request, transformer, transformedBody);
             _logger.LogInformation(
                 "[LlmGateway.Exchange] 请求转换完成\n" +
                 "  Exchange: {ExchangeName}\n" +
@@ -2056,7 +2060,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
         ApplyOpenRouterAttribution(httpRequest, resolution.ApiUrl, request.AppCallerCode);
 
-        result = new RawHttpRequestBuildResult(httpRequest, endpoint, requestBodyForLog, isExchange);
+        result = new RawHttpRequestBuildResult(httpRequest, endpoint, requestBodyForLog, isExchange, videoModelForLog);
         return null;
     }
 
@@ -2825,7 +2829,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             if (!concurrency.Allowed)
             {
                 var admissionMessage = ProviderAdmissionMessage(concurrency.ErrorCode);
-                CompleteLastSendAttempt(rawProviderAttempts, 429, 0, admissionMessage);
+                CompleteRawAdmissionRejection(request, resolution, rawProviderAttempts, admissionMessage);
                 var legalCandidates = GetProviderRetryResolutions(resolution, request);
                 if (!ct.IsCancellationRequested && request.CanonicalImageRequest is not null
                     && legalCandidates.Count > 1)
@@ -2842,7 +2846,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 using var rejectedRequest = rejectedBuild?.HttpRequest;
                 logId = await StartRawLogAsync(request, gatewayResolution,
                     rejectedBuild?.Endpoint ?? resolution.ApiUrl!, rejectedBuild?.RequestBodyForLog ?? "{}",
-                    startedAt, CancellationToken.None);
+                    startedAt, CancellationToken.None, rawProviderAttempts[^1]);
                 await FinishRawLogAsync(logId, 429, admissionMessage,
                     (long)(DateTime.UtcNow - startedAt).TotalMilliseconds, resolution, request,
                     gatewayTransport, CancellationToken.None, rawProviderAttempts);
@@ -2924,6 +2928,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 if (resolvedUrl != null) endpoint = resolvedUrl;
 
                 var transformedBody = transformer.TransformRequest(rawBody, resolution.ExchangeTransformerConfig);
+                if (ReadVideoSubmitModel(request, transformer, transformedBody) is { } videoModel)
+                    rawProviderAttempts[^1].Model = videoModel;
 
                 _logger.LogInformation(
                     "[LlmGateway.Exchange] 请求转换完成\n" +
@@ -3040,7 +3046,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             ApplyOpenRouterAttribution(httpRequest, resolution.ApiUrl, request.AppCallerCode);
 
             // 5. 写入日志（开始）
-            RecordSpeechIdentity(request, resolution, httpRequest, rawProviderAttempts[^1]);
+            RecordRawIdentity(request, resolution, httpRequest, rawProviderAttempts);
             logId = await StartRawLogAsync(request, gatewayResolution, endpoint, requestBodyForLog, startedAt, ct, rawProviderAttempts[^1]);
 
             // 6. 发送请求
@@ -3067,7 +3073,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             try
             {
                 if (_invocationAuthority is not null) await _invocationAuthority.AssertCurrentAsync(request.AppCallerCode, request.Context, ct);
-                MarkLastSendAttemptReachedProvider(rawProviderAttempts);
+                MarkLastSendAttemptReachedProvider(rawProviderAttempts, resolution.OfferingId);
                 response = await httpClient.SendAsync(httpRequest,
                     RequiresBoundedRawRead(request, resolution)
                         ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, ct);
@@ -3080,7 +3086,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 _logger.LogWarning(sendException,
                     "[LlmGateway.SendRaw] HttpClient.SendAsync 失败 status={Code} model={Model}",
                     sendStatusCode,
-                    resolution.ActualModel);
+                    rawProviderAttempts[^1].Model);
                 lastTransportFailure = sendException;
                 RecordTransportFailure(rawProviderAttempts, sendException, sendStatusCode,
                     (long)(DateTime.UtcNow - submitStartedAt).TotalMilliseconds, sendMessage);
@@ -3140,14 +3146,16 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
                     AddPendingProviderAttempt(rawProviderAttempts, resolution, gatewayTransport,
                         $"pocket quota exhausted with HTTP {(int)response.StatusCode}, switched to pocket #{resolution.PocketSlot}");
-                    RecordSpeechIdentity(request, resolution, pocketRetryBuild.HttpRequest, rawProviderAttempts[^1]);
+                    if (pocketRetryBuild.VideoModelForLog is { } pocketVideoModel)
+                        rawProviderAttempts[^1].Model = pocketVideoModel;
+                    RecordRawIdentity(request, resolution, pocketRetryBuild.HttpRequest, rawProviderAttempts);
                     response.Dispose();
                     gatewayResolution = resolution.ToGatewayResolution(billingAlerts);
                     submitStartedAt = DateTime.UtcNow;
                     try
                     {
                         if (_invocationAuthority is not null) await _invocationAuthority.AssertCurrentAsync(request.AppCallerCode, request.Context, ct);
-                        MarkLastSendAttemptReachedProvider(rawProviderAttempts);
+                        MarkLastSendAttemptReachedProvider(rawProviderAttempts, resolution.OfferingId);
                         response = await httpClient.SendAsync(pocketRetryBuild.HttpRequest,
                             RequiresBoundedRawRead(request, resolution)
                                 ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, ct);
@@ -3281,7 +3289,9 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     };
                 }
 
-                RecordSpeechIdentity(request, resolution, nextBuild.HttpRequest, rawProviderAttempts[^1]);
+                if (nextBuild.VideoModelForLog is { } retryVideoModel)
+                    rawProviderAttempts[^1].Model = retryVideoModel;
+                RecordRawIdentity(request, resolution, nextBuild.HttpRequest, rawProviderAttempts);
                 if (providerLease is not null)
                 {
                     await providerLease.DisposeAsync();
@@ -3292,7 +3302,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 {
                     var dur = (long)(DateTime.UtcNow - startedAt).TotalMilliseconds;
                     var message = ProviderAdmissionMessage(retryConcurrency.ErrorCode);
-                    CompleteLastSendAttempt(rawProviderAttempts, 429, 0, message);
+                    CompleteRawAdmissionRejection(request, resolution, rawProviderAttempts, message);
                     if (attemptIndex < retryResolutions.Count - 1)
                     {
                         continue;
@@ -3337,8 +3347,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 try
                 {
                     if (_invocationAuthority is not null) await _invocationAuthority.AssertCurrentAsync(request.AppCallerCode, request.Context, ct);
-                    MarkLastSendAttemptReachedProvider(rawProviderAttempts);
                     httpClient = outboundClients.Get(resolution, request.TimeoutSeconds);
+                    MarkLastSendAttemptReachedProvider(rawProviderAttempts, resolution.OfferingId);
                     response = await httpClient.SendAsync(nextBuild.HttpRequest,
                         RequiresBoundedRawRead(request, resolution)
                             ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, ct);
@@ -3351,7 +3361,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     _logger.LogWarning(sendException,
                         "[LlmGateway.SendRaw] retry HttpClient.SendAsync 失败 status={Code} model={Model}",
                         sendStatusCode,
-                        resolution.ActualModel);
+                        rawProviderAttempts[^1].Model);
                     lastTransportFailure = sendException;
                     RecordTransportFailure(rawProviderAttempts, sendException, sendStatusCode,
                         (long)(DateTime.UtcNow - submitStartedAt).TotalMilliseconds, sendMessage);
@@ -3902,9 +3912,13 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
     {
         var wsUrl = ResolveDoubaoStreamAsrUrl(resolution);
         var requestBodyForLog = BuildDoubaoStreamAsrRequestLogBody(request);
-        var logId = await StartRawLogAsync(request, gatewayResolution, wsUrl, requestBodyForLog, startedAt, ct);
         var gatewayTransport = request.Context?.GatewayTransport ?? GatewayTransports.Http;
         var providerAttempts = BuildProviderAttempts(resolution, gatewayTransport);
+        // 建连或本地转码失败时尚未提交识别帧，不能把线路名当作厂商型号。
+        providerAttempts[^1].Model = string.Empty;
+        if (Uri.TryCreate(wsUrl, UriKind.Absolute, out var target))
+            RecordRawRoute(providerAttempts[^1], resolution, target);
+        var logId = await StartRawLogAsync(request, gatewayResolution, wsUrl, requestBodyForLog, startedAt, ct, providerAttempts[^1]);
 
         try
         {
@@ -3948,14 +3962,13 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             }
 
             _logger.LogInformation(
-                "[LlmGateway.DoubaoStreamAsr] 经网关执行 WebSocket ASR appCaller={AppCallerCode} model={Model} audio={AudioName} bytes={Bytes}",
+                "[LlmGateway.DoubaoStreamAsr] 经网关执行 WebSocket ASR appCaller={AppCallerCode} offering={Offering} audio={AudioName} bytes={Bytes}",
                 request.AppCallerCode,
-                resolution.ActualModel,
+                resolution.OfferingId,
                 audioName,
                 audioBytes.Length);
 
             if (_invocationAuthority is not null) await _invocationAuthority.AssertCurrentAsync(request.AppCallerCode, request.Context, ct);
-            MarkLastSendAttemptReachedProvider(providerAttempts);
             var streamResult = await _doubaoStreamAsr.TranscribeAsync(
                 wsUrl,
                 appKey,
@@ -3965,6 +3978,13 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 ct,
                 requirePublicPinnedWebSocket: externalTenant,
                 upstreamProxy: resolution.UpstreamProxy);
+
+            // 本地转码失败或握手前拒绝没有提交识别帧，不计作已发送。
+            if (streamResult.RecognitionRequestSent || streamResult.Success)
+            {
+                MarkLastSendAttemptReachedProvider(providerAttempts, resolution.OfferingId);
+                providerAttempts[^1].Model = DoubaoAsrTransformer.ModelName;
+            }
 
             var endedAt = DateTime.UtcNow;
             var durationMs = (long)(endedAt - startedAt).TotalMilliseconds;
@@ -5666,14 +5686,66 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         return arr;
     }
 
-    private void RecordSpeechIdentity(GatewayRawRequest request, ModelResolutionResult resolution,
-        HttpRequestMessage wire, LlmProviderAttempt attempt)
+    private static bool IsVolcengineVideoSubmit(GatewayRawRequest request, IExchangeTransformer? transformer)
+        => transformer is VolcengineVideoTransformer && request.ModelType == ModelTypes.VideoGen
+            && ResolveRawOperation(request) == GatewayOperations.Submit;
+
+    // 换线时请求体可沿用首选型号。只读最终转换结果，不能改写用于轮询和计价的路由。
+    private static string? ReadVideoSubmitModel(GatewayRawRequest request, IExchangeTransformer transformer, JsonObject body)
+        => IsVolcengineVideoSubmit(request, transformer) && body["model"] is JsonValue value
+           && value.TryGetValue<string>(out var model) && !string.IsNullOrWhiteSpace(model) ? model : null;
+
+    private static bool TracksRawRoute(GatewayRawRequest request, ModelResolutionResult resolution,
+        List<LlmProviderAttempt> attempts) =>
+        request.ModelType == ModelTypes.Asr ||
+        IsLayering(resolution.IsExchange, resolution.ExchangeTransformerType) ||
+        (request.ModelType == ModelTypes.VideoGen && ResolveRawOperation(request) == GatewayOperations.Submit) ||
+        attempts.Any(a => a.RawRoute.HasValue);
+
+    internal static void CompleteRawAdmissionRejection(GatewayRawRequest request, ModelResolutionResult resolution,
+        List<LlmProviderAttempt> attempts, string message)
     {
+        // 首次限流发生在构建请求前。没有发送证据，不能把候选型号和线路快照当成已使用的上游。
+        if (TracksRawRoute(request, resolution, attempts))
+        {
+            var attempt = attempts[^1];
+            attempt.Model = string.Empty;
+            RecordRawRoute(attempt, resolution, null);
+        }
+        CompleteLastSendAttempt(attempts, 429, 0, message);
+    }
+
+    private static void RecordRawRoute(LlmProviderAttempt attempt, ModelResolutionResult resolution, Uri? target)
+    {
+        attempt.RawRoute = (target?.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped) ?? string.Empty,
+            resolution.OfferingTargetKind, resolution.IsExchange, resolution.ExchangeId,
+            resolution.ExchangeName, resolution.ExchangeTransformerType);
+    }
+
+    private void RecordRawIdentity(GatewayRawRequest request, ModelResolutionResult resolution,
+        HttpRequestMessage wire, List<LlmProviderAttempt> attempts)
+    {
+        var attempt = attempts[^1];
+        // 继续记录跨协议的备用线路，即使它没有转换器或未绑定 Offering。
+        if (wire.RequestUri is { IsAbsoluteUri: true } target &&
+            TracksRawRoute(request, resolution, attempts))
+            RecordRawRoute(attempt, resolution, target);
+        if (IsLayering(resolution.IsExchange, resolution.ExchangeTransformerType))
+        {
+            attempt.Model = FalImageLayeringProtocol.SentModel(wire.RequestUri);
+            return;
+        }
         if (IsSpeechRawRequest(request) && resolution.IsExchange &&
             _transformerRegistry.Get(resolution.ExchangeTransformerType) is DoubaoTtsTransformer)
         {
             attempt.SpeechOfferingId = resolution.OfferingId;
             DoubaoTtsTransformer.RecordIdentity(wire, resolution.ExchangeTransformerConfig, attempt);
+        }
+        else if (request.ModelType == ModelTypes.Asr && resolution.IsExchange && wire.Content is not null &&
+                 _transformerRegistry.Get(resolution.ExchangeTransformerType) is DoubaoAsrTransformer)
+        {
+            // 只取提交体的固定型号。资源、价格和选路仍使用各自的原始依据。
+            attempt.Model = DoubaoAsrTransformer.ModelName;
         }
     }
 
@@ -5692,10 +5764,10 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         {
             var isSpeech = IsSpeechRawRequest(request);
             var attempts = BuildProviderAttempts(resolution, request.Context?.GatewayTransport ?? GatewayTransports.Http);
+            // 开始快照与后续会被更新的发送记录保持独立。
+            if (sent is not null) attempts[^1].Model = sent.Model;
             if (sent?.SpeechBillingResourceId is not null)
             {
-                // 开始快照与后续会被更新的发送记录保持独立。
-                attempts[^1].Model = sent.Model;
                 attempts[^1].SpeechBillingResourceId = sent.SpeechBillingResourceId;
                 attempts[^1].SpeechOfferingId = sent.SpeechOfferingId;
             }
@@ -5913,12 +5985,32 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 }
                 : null;
             var operation = ResolveRawOperation(request);
+            var layering = IsLayering(resolution.IsExchange, resolution.ExchangeTransformerType);
+            // 分层的型号只由实际命中的端点确定，视频请求体中的显式型号则保留在未发出的尝试中。
+            if (layering && providerAttempts is not null)
+                foreach (var unsent in providerAttempts)
+                    if (unsent.Stage == "send" && unsent.ReachedProvider == false)
+                        unsent.Model = string.Empty;
+            var sent = LlmProviderAttempt.LastRoutedSend(providerAttempts);
+            var tracked = providerAttempts?.Any(a => a.RawRoute.HasValue) == true;
+            var logModel = tracked ? sent?.Model ?? string.Empty : layering ? string.Empty : resolution.ActualModel;
             var cost = EstimateCost(
                 resolution,
                 tokenUsage,
                 countCall: failureCode is null && statusCode >= 200
                     && statusCode < 300
                     && GatewayOperations.CountsPricePerCall(operation));
+
+            if (request.ModelType == ModelTypes.Asr && resolution.IsExchange &&
+                _transformerRegistry.Get(resolution.ExchangeTransformerType) is DoubaoAsrTransformer or DoubaoStreamAsrTransformer &&
+                providerAttempts?.LastOrDefault(a => a.Stage == "send") is { ReachedProvider: true } submitted)
+            {
+                // query 只查询已提交的任务，没有 model_name。不能把轮询、候选或上次重试的别名当作最终型号。
+                logModel = submitted.Model;
+                foreach (var attempt in providerAttempts)
+                    if (attempt.Order > submitted.Order && attempt.Stage is "poll" or "poll-timeout")
+                        attempt.Model = submitted.Model;
+            }
 
             _logWriter.MarkDone(
                 logId,
@@ -5959,13 +6051,13 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                         statusCode: statusCode,
                         durationMs: durationMs,
                         error: statusCode >= 200 && statusCode < 300 ? null : TryExtractErrorMessage(responseBody) ?? $"HTTP {statusCode}"),
-                    Provider: resolution.ActualPlatformName ?? resolution.ActualPlatformId,
+                    Provider: tracked ? sent?.Provider : resolution.ActualPlatformName ?? resolution.ActualPlatformId,
                     Model: providerAttempts?.LastOrDefault() is { SpeechBillingResourceId: not null } speech
-                        ? speech.Model : resolution.ActualModel,
-                    ApiBase: resolution.ApiUrl,
-                    PlatformId: resolution.ActualPlatformId,
-                    PlatformName: resolution.ActualPlatformName,
-                    Protocol: resolution.Protocol,
+                        ? speech.Model : logModel,
+                    ApiBase: tracked ? sent?.RawRoute?.Origin : resolution.ApiUrl,
+                    PlatformId: tracked ? sent?.PlatformId : resolution.ActualPlatformId,
+                    PlatformName: tracked ? sent?.PlatformName : resolution.ActualPlatformName,
+                    Protocol: tracked ? sent?.Protocol : resolution.Protocol,
                     ResolutionReason: resolution.ResolutionReason,
                     ModelResolutionType: ParseResolutionType(resolution.ResolutionType),
                     ModelGroupId: resolution.ModelGroupId,
@@ -6015,6 +6107,9 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         return ModelResolutionTypeMapper.Parse(resolutionType);
     }
 
+    private static bool IsLayering(bool isExchange, string? transformer) =>
+        isExchange && string.Equals(transformer, FalImageLayeringProtocol.TransformerType, StringComparison.OrdinalIgnoreCase);
+
     private static List<LlmProviderAttempt> BuildProviderAttempts(ModelResolutionResult resolution, string transport)
     {
         var attempts = new List<LlmProviderAttempt>();
@@ -6056,6 +6151,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             Status = "sent",
             Reason = resolution.IsFallback ? resolution.FallbackReason : resolution.ResolutionReason,
         });
+        // 构建或准入失败时尚无最终请求，不能把线路名写成型号。
+        if (IsLayering(resolution.IsExchange, resolution.ExchangeTransformerType)) attempts[^1].Model = string.Empty;
 
         return attempts;
     }
@@ -6135,6 +6232,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             Status = "sent",
             Reason = reason,
         });
+        if (IsLayering(resolution.IsExchange, resolution.ExchangeTransformerType)) attempts[^1].Model = string.Empty;
     }
 
     private static List<LlmProviderAttempt> BuildProviderAttempts(GatewayModelResolution resolution, string transport)
@@ -6178,6 +6276,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             Status = "sent",
             Reason = resolution.IsFallback ? resolution.FallbackReason : resolution.ResolutionReason,
         });
+        if (IsLayering(resolution.IsExchange, resolution.ExchangeTransformerType)) attempts[^1].Model = string.Empty;
 
         return attempts;
     }
@@ -6251,13 +6350,14 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         }
     }
 
-    private static void MarkLastSendAttemptReachedProvider(List<LlmProviderAttempt> attempts)
+    private static void MarkLastSendAttemptReachedProvider(List<LlmProviderAttempt> attempts, string? providerOfferingId = null)
     {
         var attempt = attempts.LastOrDefault(x => string.Equals(x.Stage, "send", StringComparison.OrdinalIgnoreCase));
         if (attempt is not null)
         {
             attempt.AttemptId ??= Guid.NewGuid().ToString("N");
             attempt.ReachedProvider = true;
+            if (attempt.RawRoute.HasValue) attempt.ProviderOfferingId = providerOfferingId ?? string.Empty;
         }
     }
 

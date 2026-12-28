@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using PrdAgent.Core.Interfaces;
+using PrdAgent.GatewayTransport;
 
 namespace PrdAgent.Infrastructure.LlmGateway.Transformers;
 
@@ -9,7 +10,7 @@ namespace PrdAgent.Infrastructure.LlmGateway.Transformers;
 /// </summary>
 public sealed class FalImageLayeredTransformer : IExchangeTransformer
 {
-    public string TransformerType => "fal-image-layered";
+    public string TransformerType => FalImageLayeringProtocol.TransformerType;
 
     public string? ResolveTargetUrl(
         string baseUrl,

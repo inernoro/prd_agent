@@ -85,8 +85,7 @@ public sealed class LlmRequestLogBackground
                             await WithRetryAsync(op, () => UpdateDoneAsync(op.LogId, (LlmLogDone)op.Payload));
                             break;
                         case LlmLogOpType.MarkError:
-                            var (err, code) = ((string, int?))op.Payload;
-                            await WithRetryAsync(op, () => UpdateErrorAsync(op.LogId, err, code));
+                            await WithRetryAsync(op, () => UpdateErrorAsync(op.LogId, (LlmLogError)op.Payload));
                             break;
                     }
                 }
@@ -108,7 +107,7 @@ public sealed class LlmRequestLogBackground
         return _db.LlmRequestLogs.UpdateOneAsync(l => l.Id == logId && l.FirstByteAt == null, update);
     }
 
-    private async Task UpdateDoneAsync(string logId, LlmLogDone done)
+    internal static UpdateDefinition<LlmRequestLog> BuildDoneUpdate(LlmLogDone done)
     {
         // 二次保险：避免超长文本导致 Mongo 文档过大（使用系统配置，默认 200k）
         var answerText = done.AnswerText;
@@ -177,27 +176,42 @@ public sealed class LlmRequestLogBackground
                 .Set(l => l.OutputImageCaptureError, null)
                 .Set(l => l.OutputImageCapturedAt, null);
         }
+        var tracked = done.ProviderAttempts?.Any(a => a.RawRoute.HasValue) == true;
         if (done.ProviderAttempts is not null)
         {
             update = update.Set(l => l.ProviderAttempts, done.ProviderAttempts);
+            var sent = LlmProviderAttempt.LastRoutedSend(done.ProviderAttempts);
+            // 同时切换型号、平台和转换器。所有尝试都未触达时清除开始日志中的计划线路。
+            if (tracked)
+            {
+                var route = sent?.RawRoute;
+                update = update.Set(l => l.OfferingTargetKind, route?.TargetKind)
+                    .Set(l => l.IsExchange, route?.IsExchange == true ? true : (bool?)null)
+                    .Set(l => l.ExchangeId, route?.Exchange)
+                    .Set(l => l.ExchangeName, route?.Name)
+                    .Set(l => l.ExchangeTransformerType, route?.Transformer);
+            }
             if (done.ProviderAttempts.LastOrDefault() is { SpeechBillingResourceId: not null } speech)
                 update = update.Set(l => l.OfferingId, speech.SpeechOfferingId);
+            else if (tracked || sent is not null)
+                update = update.Set(l => l.OfferingId, string.IsNullOrWhiteSpace(sent?.ProviderOfferingId) ? null : sent.ProviderOfferingId);
         }
-        if (!string.IsNullOrWhiteSpace(done.Provider))
-            update = update.Set(l => l.Provider, done.Provider);
-        // 末次语音资源无法确认时清掉首轮型号，防止把前一条线路显示为成功上游。
-        if (done.Model is not null && (!string.IsNullOrWhiteSpace(done.Model) ||
+        if (tracked || !string.IsNullOrWhiteSpace(done.Provider))
+            update = update.Set(l => l.Provider, done.Provider ?? string.Empty);
+        // 末次资源或分层端点无法确认时清掉首轮型号，防止把前一条线路显示为成功上游。
+        if (done.Model is not null && (tracked || !string.IsNullOrWhiteSpace(done.Model) ||
+            (done.Model.Length == 0 && done.ProviderAttempts?.LastOrDefault()?.Model == string.Empty) ||
             done.ProviderAttempts?.LastOrDefault()?.SpeechBillingResourceId == string.Empty))
             update = update.Set(l => l.Model, done.Model);
-        if (!string.IsNullOrWhiteSpace(done.ApiBase))
+        if (tracked || !string.IsNullOrWhiteSpace(done.ApiBase))
             update = update.Set(l => l.ApiBase, done.ApiBase);
         if (!string.IsNullOrWhiteSpace(done.Path))
             update = update.Set(l => l.Path, done.Path);
-        if (!string.IsNullOrWhiteSpace(done.PlatformId))
+        if (tracked || !string.IsNullOrWhiteSpace(done.PlatformId))
             update = update.Set(l => l.PlatformId, done.PlatformId);
-        if (!string.IsNullOrWhiteSpace(done.PlatformName))
+        if (tracked || !string.IsNullOrWhiteSpace(done.PlatformName))
             update = update.Set(l => l.PlatformName, done.PlatformName);
-        if (!string.IsNullOrWhiteSpace(done.Protocol))
+        if (tracked || !string.IsNullOrWhiteSpace(done.Protocol))
             update = update.Set(l => l.Protocol, done.Protocol);
         if (!string.IsNullOrWhiteSpace(done.ResolutionReason))
             update = update.Set(l => l.ResolutionReason, done.ResolutionReason);
@@ -211,6 +225,12 @@ public sealed class LlmRequestLogBackground
         if (!string.IsNullOrWhiteSpace(done.ProviderTaskId))
             update = update.Set(l => l.ProviderTaskId, done.ProviderTaskId);
 
+        return update;
+    }
+
+    private async Task UpdateDoneAsync(string logId, LlmLogDone done)
+    {
+        var update = BuildDoneUpdate(done);
         // blackhole 占位记录由 LlmRequestLogWriter.StartAsync 失败路径返回 null 保护——logId 永不复用，
         // 故这里无需再按 Status 过滤；按主键直接更新即可。
         await _db.LlmRequestLogs.UpdateOneAsync(l => l.Id == logId, update);
@@ -328,23 +348,32 @@ public sealed class LlmRequestLogBackground
         return (output.ToArray(), contentType);
     }
 
-    private async Task UpdateErrorAsync(string logId, string error, int? statusCode)
+    internal static UpdateDefinition<LlmRequestLog> BuildErrorUpdate(LlmLogError failure, DateTime endedAt)
     {
+        var update = Builders<LlmRequestLog>.Update
+            .Set(l => l.Error, failure.Error)
+            .Set(l => l.StatusCode, failure.StatusCode)
+            .Set(l => l.Status, "failed")
+            .Set(l => l.EndedAt, endedAt);
+        if (string.IsNullOrWhiteSpace(failure.Model)) return update;
+        update = update.Set(l => l.Model, failure.Model);
+        return string.IsNullOrWhiteSpace(failure.Provider) ? update : update.Set(l => l.Provider, failure.Provider);
+    }
+
+    private async Task UpdateErrorAsync(string logId, LlmLogError failure)
+    {
+        var error = failure.Error;
         var errorMaxChars = LlmLogLimits.DefaultErrorMaxChars;
         if (!string.IsNullOrEmpty(error) && error.Length > errorMaxChars) error = error[..errorMaxChars] + "...[TRUNCATED]";
         var endedAt = DateTime.UtcNow;
-        var update = Builders<LlmRequestLog>.Update
-            .Set(l => l.Error, error)
-            .Set(l => l.StatusCode, statusCode)
-            .Set(l => l.Status, "failed")
-            .Set(l => l.EndedAt, endedAt);
+        var update = BuildErrorUpdate(failure with { Error = error }, endedAt);
 
         // 同上：blackhole 占位记录的 logId 不会被复用（StartAsync 失败返回 null），按主键直接更新即可。
         await _db.LlmRequestLogs.UpdateOneAsync(l => l.Id == logId, update);
 
         var attemptUpdate = Builders<LlmRequestLog>.Update
             .Set("ProviderAttempts.$[send].Status", "failed")
-            .Set("ProviderAttempts.$[send].StatusCode", statusCode)
+            .Set("ProviderAttempts.$[send].StatusCode", failure.StatusCode)
             .Set("ProviderAttempts.$[send].Error", error)
             .Set("ProviderAttempts.$[send].EndedAt", endedAt);
 

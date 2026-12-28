@@ -1,4 +1,5 @@
 using MongoDB.Bson;
+using PrdAgent.GatewayTransport;
 
 namespace PrdAgent.LlmGw.Provisioning;
 
@@ -11,9 +12,10 @@ public static class FalImageLayeringProvisioning
     public const string CapabilityId = "image-layering";
     public const string ExchangeName = "fal.ai Qwen Image Layered";
     public const string ExchangeNameNormalized = "fal.ai qwen image layered";
+    // 已安装的 Exchange 和 Offering 仍按此别名路由。
     public const string ModelId = "fal-qwen-image-layered";
-    public const string TargetUrl = "https://fal.run/fal-ai/qwen-image-layered";
-    public const string TransformerType = "fal-image-layered";
+    public const string TargetUrl = FalImageLayeringProtocol.TargetUrl;
+    public const string TransformerType = FalImageLayeringProtocol.TransformerType;
     public const string RequestType = "generation";
     public const string LogicalModelName = "图片分层";
 

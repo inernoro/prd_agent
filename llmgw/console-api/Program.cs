@@ -3114,6 +3114,7 @@ app.MapGet("/gw/logs/summary", async (
         .Include("HttpMethod")
         .Include("Path")
         .Include("IsHealthProbe")
+        .Include("ApiBase")
         .Include("Model")
         .Include("ExchangeTransformerType")
         .Include("Provider")
@@ -3260,6 +3261,10 @@ app.MapGet("/gw/overview", async (HttpContext http, string? from, string? to) =>
         .Include("AppCallerCodeDisplayName")
         .Include("AppCallerTitle")
         .Include("RequestType")
+        .Include("ApiBase")
+        .Include("Path")
+        .Include("ProviderAttempts.Stage")
+        .Include("ProviderAttempts.ReachedProvider")
         .Include("ExchangeTransformerType")
         .Include("Model");
     var docs = await logs.Aggregate().Match(overviewFilter).ForSummary().Project<BsonDocument>(projection).ToListAsync(http.RequestAborted);
@@ -3588,6 +3593,7 @@ app.MapGet("/gw/logs/{id}", async (HttpContext http, string id) =>
             .Include("RequestType")
             .Include("HttpMethod")
             .Include("Path")
+            .Include("ApiBase")
             .Include("ProviderTaskId")
             .Include("Model")
             .Include("ExchangeTransformerType")
@@ -19772,13 +19778,7 @@ static async Task<ImageLayeringCapabilityStatus> BuildImageLayeringCapabilitySta
     BsonDocument? verifiedLog = null;
     if (installed)
     {
-        var successFilter = fb.And(
-            fb.Eq("TenantId", tenantId),
-            fb.Eq("LogicalModelPublicId", FalImageLayeringProvisioning.CapabilityId),
-            fb.Gte("StatusCode", 200),
-            fb.Lt("StatusCode", 300),
-            fb.Eq(ImageLayeringCapabilityRules.UpstreamModelLogField, FalImageLayeringProvisioning.ModelId),
-            fb.Gt("ImageSuccessCount", 0));
+        var successFilter = ImageLayeringCapabilityRules.VerifiedLogFilter(tenantId);
         verifiedLog = await requestLogs.Find(successFilter)
             .Sort(Builders<BsonDocument>.Sort.Descending("EndedAt").Descending("CreatedAt"))
             .FirstOrDefaultAsync(ct);

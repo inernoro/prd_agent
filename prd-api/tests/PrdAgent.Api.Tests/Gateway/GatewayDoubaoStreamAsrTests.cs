@@ -16,6 +16,7 @@ public class GatewayDoubaoStreamAsrTests
     {
         var request = DoubaoStreamAsrService.BuildRecognitionRequest(1, 16, 16000, null);
 
+        request["request"]!["model_name"]!.GetValue<string>().ShouldBe("bigmodel");
         request["request"]!["result_type"]!.GetValue<string>().ShouldBe("full");
         request["request"]!["show_utterances"]!.GetValue<bool>().ShouldBeTrue();
         request["request"]!["enable_speaker_info"]!.GetValue<bool>().ShouldBeTrue();
@@ -26,6 +27,20 @@ public class GatewayDoubaoStreamAsrTests
             16000,
             new Dictionary<string, object> { ["enableSpeakerInfo"] = false });
         explicitlyDisabled["request"]!["enable_speaker_info"]!.GetValue<bool>().ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("实时字幕", true)]
+    [InlineData(" ", false)]
+    public void LiveSession_ReportsTheSentModelEvenOnEmptyTranscript(string text, bool completed)
+    {
+        var result = DoubaoStreamAsrService.BuildLiveResult(text, "provider", true);
+        var sent = DoubaoStreamAsrService.BuildRecognitionRequest(1, 16, 16000, null);
+        Assert.Equal(sent["request"]!["model_name"]!.GetValue<string>(), result.Model);
+        Assert.Equal(completed, result.Completed);
+        Assert.Equal(!completed, result.Degraded);
+        Assert.Equal(text, result.Transcript);
+        Assert.True(result.ConsumedAudio);
     }
 
     private static AsrResponseFrame Frame(string json) =>
@@ -166,6 +181,10 @@ public class GatewayDoubaoStreamAsrTests
         logWriter.Done.ShouldNotBeNull();
         logWriter.Done!.ProviderAttempts.ShouldNotBeNull();
         logWriter.Done.ProviderAttempts!.Single().ReachedProvider.ShouldBe(true);
+        logWriter.Done.Model.ShouldBe("bigmodel");
+        logWriter.Done.ProviderAttempts!.Single().Model.ShouldBe("bigmodel");
+        response.Resolution!.ActualModel.ShouldBe("doubao-asr-stream");
+        logWriter.Done.ProviderReportedCost.ShouldBeNull();
     }
 
     [Fact]
@@ -212,6 +231,36 @@ public class GatewayDoubaoStreamAsrTests
         logWriter.Done.ShouldNotBeNull();
         logWriter.Done!.ProviderAttempts.ShouldNotBeNull();
         logWriter.Done.ProviderAttempts!.Single().ReachedProvider.ShouldBe(false);
+        logWriter.Done.Model.ShouldNotBe("bigmodel");
+        logWriter.Done.ProviderAttempts!.Single().Model.ShouldNotBe("bigmodel");
+    }
+
+    [Theory]
+    [InlineData(false, "")]
+    [InlineData(true, "bigmodel")]
+    public async Task FailedWebSocket_OnlyLabelsASentRecognitionFrame(bool sent, string expected)
+    {
+        var logs = new CapturingLogWriter();
+        var gateway = new LlmGateway(new NoopModelResolver(), new NoopHttpClientFactory(),
+            NullLogger<LlmGateway>.Instance, logs, doubaoStreamAsr: new FakeDoubaoStreamAsrExecutor(sent));
+        var response = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
+        {
+            AppCallerCode = AppCallerRegistry.DocumentStoreAgent.Subtitle.Audio, ModelType = ModelTypes.Asr,
+            RequestBody = new System.Text.Json.Nodes.JsonObject { ["audio_data"] = "UklGRg==" },
+        }, new GatewayModelResolution
+        {
+            Success = true, IsExchange = true, ExchangeTransformerType = "doubao-asr-stream",
+            ActualPlatformId = "exchange-stream", ActualModel = "stream-route", OfferingId = "stream-offering",
+            ApiUrl = "wss://example.test/asr", ApiKey = "test",
+        });
+        Assert.False(response.Success);
+        Assert.Equal("DOUBAO_STREAM_ASR_FAILED", response.ErrorCode);
+        Assert.Equal(expected, logs.Done!.Model);
+        var physical = Assert.Single(logs.Done.ProviderAttempts!);
+        Assert.Equal(expected, physical.Model);
+        Assert.Equal(sent, physical.ReachedProvider);
+        Assert.Equal(sent ? "stream-offering" : null, physical.ProviderOfferingId);
+        Assert.Equal(sent ? "exchange-stream" : null, logs.Done.PlatformId);
     }
 
     [Fact]
@@ -230,6 +279,7 @@ public class GatewayDoubaoStreamAsrTests
             });
 
         result.Success.ShouldBeFalse();
+        result.RecognitionRequestSent.ShouldBeFalse();
         result.Error.ShouldNotBeNullOrWhiteSpace();
         result.Diagnostic.WsUrl.ShouldBe("not-a-ws-url");
         result.Diagnostic.ResourceId.ShouldBe("volc.test.resource");
@@ -271,7 +321,7 @@ public class GatewayDoubaoStreamAsrTests
         return ms.ToArray();
     }
 
-    private sealed class FakeDoubaoStreamAsrExecutor : IDoubaoStreamAsrExecutor
+    private sealed class FakeDoubaoStreamAsrExecutor(bool? failedAfterSend = null) : IDoubaoStreamAsrExecutor
     {
         public string? WsUrl { get; private set; }
         public string? AppKey { get; private set; }
@@ -296,6 +346,8 @@ public class GatewayDoubaoStreamAsrTests
             AudioBytes = audioData;
             RequirePublicPinnedWebSocket = requirePublicPinnedWebSocket;
             UpstreamProxy = upstreamProxy;
+            if (failedAfterSend is bool sent)
+                return Task.FromResult(new StreamAsrResult { RecognitionRequestSent = sent, Error = "failed" });
 
             using var payload = JsonDocument.Parse("""
                 {

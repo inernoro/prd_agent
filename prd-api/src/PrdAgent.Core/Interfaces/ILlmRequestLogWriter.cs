@@ -181,6 +181,9 @@ public sealed record LlmLogImagePayload(
     string? SourceUrl,
     string MimeType);
 
+/// <summary>失败时仅附加已发送请求的上游身份，未发送时保留原始错误行为。</summary>
+public readonly record struct LlmLogError(string Error, int? StatusCode, string? Provider = null, string? Model = null);
+
 public interface ILlmRequestLogWriter
 {
     Task<string?> StartAsync(LlmLogStart start, CancellationToken ct = default);
@@ -197,4 +200,5 @@ public interface ILlmRequestLogWriter
     void MarkFirstByte(string logId, DateTime at);
     void MarkDone(string logId, LlmLogDone done);
     void MarkError(string logId, string error, int? statusCode = null);
+    void MarkError(string logId, LlmLogError failure) => MarkError(logId, failure.Error, failure.StatusCode);
 }

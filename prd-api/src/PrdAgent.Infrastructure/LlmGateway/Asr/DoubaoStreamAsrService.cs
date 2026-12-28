@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using PrdAgent.Infrastructure.LlmGateway.Asr;
+using PrdAgent.Infrastructure.LlmGateway.Transformers;
 using PrdAgent.Infrastructure.Services;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.LlmGateway.Asr;
@@ -249,6 +250,7 @@ public class DoubaoStreamAsrService : IDoubaoStreamAsrExecutor
             // 2. 发送 FullClientRequest
             var fullRequest = BuildFullClientRequest(seq, channels, bitsPerSample, actualRate, config);
             await ws.SendAsync(new ArraySegment<byte>(fullRequest), WebSocketMessageType.Binary, true, ct);
+            result.RecognitionRequestSent = true;
             _logger.LogInformation("[DoubaoStreamAsr] 已发送 FullClientRequest, seq={Seq}", seq);
             seq++;
 
@@ -579,7 +581,6 @@ public class DoubaoStreamAsrService : IDoubaoStreamAsrExecutor
         ChannelReader<LiveAsrAudioFrame> frames,
         Func<LiveAsrEvent, Task> emit,
         string? provider,
-        string? model,
         int attempt,
         int totalAttempts,
         Dictionary<string, object>? config = null,
@@ -613,6 +614,7 @@ public class DoubaoStreamAsrService : IDoubaoStreamAsrExecutor
         IDisposable? safeTransport = null;
         long latestAudioSequence = 0;
         long consumedAudioFrames = 0;
+        string? model = null;
         var latestText = string.Empty;
         try
         {
@@ -623,6 +625,7 @@ public class DoubaoStreamAsrService : IDoubaoStreamAsrExecutor
             var protocolSequence = 1;
             var fullRequest = BuildFullClientRequest(protocolSequence, channels: 1, bits: 16, rate: 16000, config);
             await ws.SendAsync(fullRequest, WebSocketMessageType.Binary, endOfMessage: true, setupCts.Token);
+            model = DoubaoAsrTransformer.ModelName;
             var init = await ReceiveOneAsync(ws, setupCts.Token);
             if (init.Code != 0)
                 throw new InvalidOperationException($"ASR 初始化失败: code={init.Code}");
@@ -740,16 +743,7 @@ public class DoubaoStreamAsrService : IDoubaoStreamAsrExecutor
                 throw new TimeoutException($"实时 ASR 在 {finalTimeoutSeconds} 秒内未返回最终结果");
             }
             await receiveTask;
-            return new LiveAsrSessionResult
-            {
-                Completed = !string.IsNullOrWhiteSpace(latestText),
-                Degraded = string.IsNullOrWhiteSpace(latestText),
-                ConsumedAudio = Interlocked.Read(ref consumedAudioFrames) > 0,
-                Transcript = latestText,
-                Provider = provider,
-                Model = model,
-                Error = string.IsNullOrWhiteSpace(latestText) ? "实时 ASR 未返回可用文字" : null,
-            };
+            return BuildLiveResult(latestText, provider, Interlocked.Read(ref consumedAudioFrames) > 0);
         }
         catch (Exception ex)
         {
@@ -786,6 +780,22 @@ public class DoubaoStreamAsrService : IDoubaoStreamAsrExecutor
             }
             safeTransport?.Dispose();
         }
+    }
+
+    // 仅在发出识别请求并结束收包后调用。空转写不改变已经发给厂商的型号。
+    internal static LiveAsrSessionResult BuildLiveResult(string text, string? provider, bool consumedAudio)
+    {
+        var completed = !string.IsNullOrWhiteSpace(text);
+        return new LiveAsrSessionResult
+        {
+            Completed = completed,
+            Degraded = !completed,
+            ConsumedAudio = consumedAudio,
+            Transcript = text,
+            Provider = provider,
+            Model = DoubaoAsrTransformer.ModelName,
+            Error = completed ? null : "实时 ASR 未返回可用文字",
+        };
     }
 
     // 文件与实时转写共用连接出口；实时目标仍做既有安全校验，仅内部组织可用私网代理。
@@ -988,7 +998,7 @@ public class DoubaoStreamAsrService : IDoubaoStreamAsrExecutor
             },
             ["request"] = new JsonObject
             {
-                ["model_name"] = "bigmodel",
+                ["model_name"] = DoubaoAsrTransformer.ModelName,
                 ["enable_itn"] = GetBool(config, "enableItn", true),
                 ["enable_punc"] = GetBool(config, "enablePunc", true),
                 ["enable_ddc"] = GetBool(config, "enableDdc", true),
@@ -1493,6 +1503,8 @@ public class AsrResponseFrame
 /// <summary>流式 ASR 转录结果</summary>
 public class StreamAsrResult
 {
+    // 握手和本地音频转换都可能失败，进入执行器不能证明识别首帧已经发出。
+    internal bool RecognitionRequestSent { get; set; }
     public bool Success { get; set; }
     public string FullText { get; set; } = "";
     public List<StreamAsrSegment> Segments { get; set; } = new();

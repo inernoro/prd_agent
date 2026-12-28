@@ -29,6 +29,11 @@ namespace PrdAgent.Infrastructure.LlmGateway.Transformers;
 /// </summary>
 public class DoubaoAsrTransformer : IAsyncExchangeTransformer
 {
+    // HTTP 提交与 WebSocket 首帧共用 request.model_name。版本与计费方式由资源头单独选择。
+    // https://docs.volcengine.com/docs/doubao-voice/task-submission-http-1
+    // https://docs.volcengine.com/docs/doubao-voice/bidirectional-streaming-automatic-speech-recognition-websocket
+    internal const string ModelName = "bigmodel";
+
     public string TransformerType => "doubao-asr";
     public int PollIntervalMs => 1000;
     public int MaxPollAttempts => 600; // 最多 10 分钟
@@ -77,7 +82,7 @@ public class DoubaoAsrTransformer : IAsyncExchangeTransformer
             audio["format"] = format;
 
         // 构建 request
-        var requestObj = new JsonObject { ["model_name"] = "bigmodel" };
+        var requestObj = new JsonObject { ["model_name"] = ModelName };
 
         requestObj["enable_itn"] = GetConfigBool(config, "enableItn", true);
         requestObj["enable_punc"] = GetConfigBool(config, "enablePunc", true);

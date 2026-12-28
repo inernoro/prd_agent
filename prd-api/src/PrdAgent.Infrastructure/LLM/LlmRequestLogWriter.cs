@@ -337,11 +337,12 @@ public class LlmRequestLogWriter : ILlmRequestLogWriter
     }
 
     public void MarkError(string logId, string error, int? statusCode = null)
+        => MarkError(logId, new LlmLogError(error, statusCode));
+
+    public void MarkError(string logId, LlmLogError failure)
     {
         if (string.IsNullOrWhiteSpace(logId)) return;
-        // 使用默认值（错误信息通常不会太大，使用默认值即可）
-        var errorMaxChars = LlmLogLimits.DefaultErrorMaxChars;
-        var payload = (Truncate(error, errorMaxChars), statusCode);
+        var payload = failure with { Error = Truncate(failure.Error, LlmLogLimits.DefaultErrorMaxChars) };
         LlmLogQueue.Queue.Writer.TryWrite(new LlmLogOp(LlmLogOpType.MarkError, logId, payload));
     }
 

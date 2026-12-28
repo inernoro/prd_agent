@@ -14,12 +14,17 @@ using Microsoft.Extensions.DependencyInjection;
 using Xunit.Abstractions;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 using Moq;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Services;
+using PrdAgent.Infrastructure.LLM;
 using PrdAgent.Infrastructure.LlmGateway;
 using PrdAgent.Infrastructure.Services;
+using PrdAgent.LlmGw.Mongo;
 using Shouldly;
 using Xunit;
 using PrdAgent.Core.LlmGateway;
@@ -356,6 +361,157 @@ public class OpenRouterVideoClientGatewayTests
         download.Success.ShouldBeTrue(download.ErrorMessage);
         gateway.ResolveCalls.Count.ShouldBe(2);
         gateway.ResolveCalls.ShouldAllBe(call => call.ExpectedModel == "recorded/video-model");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, false)]
+    [InlineData(HttpStatusCode.Forbidden, false)]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    public async Task VolcengineRetry_LogsTheSentVideoModelOnTheActualOffering(HttpStatusCode? lastStatus, bool firstDnsFailure)
+    {
+        static ModelResolutionResult Route(string name, decimal price) => ModelResolutionResult.FromExchangePool(
+            "LogicalModel", null,
+            new ModelGroupItem { ModelId = "future-video-" + name, PlatformId = name, PricePerCall = price, PriceCurrency = "USD" },
+            new ModelGroup { Id = "future-video", ModelType = ModelTypes.VideoGen },
+            new ModelExchange
+            {
+                Id = name, Name = name, TransformerType = "volcengine-video",
+                ModelAlias = "future-video-" + name, TargetUrl = $"https://{name}.example/api/v3/contents/generations/tasks",
+            },
+            apiKey: null, logicalModelId: "future-video", logicalModelPublicId: "future-video",
+            offeringId: "offering-" + name, offeringTargetKind: "exchange");
+        var primary = Route("primary", 1m);
+        var backup = Route("backup", 2m);
+        primary.RetryCandidates = [backup];
+        var caller = AppCallerRegistry.VideoAgent.VideoGen.Generate;
+        var resolver = new Mock<IModelResolver>();
+        resolver.Setup(r => r.ResolveAsync(caller, ModelTypes.VideoGen, null, null, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(primary);
+        var logs = new Mock<ILlmRequestLogWriter>();
+        logs.Setup(l => l.StartAsync(It.IsAny<LlmLogStart>(), It.IsAny<CancellationToken>())).ReturnsAsync("video");
+        var sent = new List<(string Host, string Model)>();
+        var factory = new SingleClientFactory(new HttpClient(new CapturingHandler(async request =>
+        {
+            var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync())!;
+            sent.Add((request.RequestUri!.Host, body["model"]!.GetValue<string>()));
+            var status = sent.Count == 1 && !firstDnsFailure ? HttpStatusCode.Forbidden : lastStatus;
+            if (status is null) throw new HttpRequestException(HttpRequestError.NameResolutionError, "模拟域名解析失败");
+            return new HttpResponseMessage(status.Value)
+            {
+                Content = new StringContent(status == HttpStatusCode.OK ? """{"id":"task-1"}"""
+                    : """{"error":{"message":"route unavailable"}}""", Encoding.UTF8, "application/json"),
+            };
+        })));
+        var gateway = new LlmGateway(resolver.Object, factory, NullLogger<LlmGateway>.Instance, logs.Object);
+        var result = await StatusQueryClient(gateway).SubmitAsync(new OpenRouterVideoSubmitRequest
+        {
+            AppCallerCode = caller, Prompt = "测试镜头", UserId = "video-user", RequestId = "video-request",
+        });
+        Assert.Equal(lastStatus == HttpStatusCode.OK, result.Success);
+        Assert.Equal(new[] { ("primary.example", "future-video-primary"), ("backup.example", "future-video-primary") }, sent);
+        var start = (LlmLogStart)logs.Invocations.Single(i => i.Method.Name == "StartAsync").Arguments[0];
+        var done = (LlmLogDone)logs.Invocations.Single(i => i.Method.Name == "MarkDone").Arguments[1];
+        Assert.Equal(primary.OfferingId, start.OfferingId);
+        Assert.Equal(sent[0].Model, start.Model);
+        Assert.Null(Assert.Single(start.ProviderAttempts!).ProviderOfferingId);
+        if (firstDnsFailure)
+        {
+            Assert.All(done.ProviderAttempts!, a => { Assert.False(a.ReachedProvider); Assert.Null(a.ProviderOfferingId); });
+            Assert.Equal(string.Empty, done.Model);
+            Assert.Null(done.PlatformId);
+            var rejected = RenderDoneFields(done);
+            Assert.Equal(string.Empty, rejected["Model"].AsString);
+            Assert.True(rejected["OfferingId"].IsBsonNull);
+            Assert.True(rejected["ApiBase"].IsBsonNull);
+            Assert.True(rejected["PlatformId"].IsBsonNull);
+            Assert.Null(LogModelIdentity.ReadOfferingId(rejected));
+            Assert.Null(LogModelIdentity.ForOverview(rejected.Set("LogicalModelPublicId", "video-route")));
+            Assert.Null(done.EstimatedCallCost);
+            return;
+        }
+        var reached = lastStatus is not null ? backup : primary;
+        Assert.Equal(reached.ActualPlatformId, done.PlatformId);
+        Assert.Equal(reached.ActualPlatformName, done.PlatformName);
+        Assert.Equal(reached.ActualPlatformName, done.Provider);
+        Assert.Equal(sent.Select(x => x.Model), done.ProviderAttempts!.Select(a => a.Model));
+        Assert.Collection(done.ProviderAttempts!,
+            first => { Assert.True(first.ReachedProvider); Assert.Equal(primary.OfferingId, first.ProviderOfferingId); },
+            last =>
+            {
+                Assert.Equal(lastStatus is not null, last.ReachedProvider);
+                Assert.Equal(lastStatus is not null ? backup.OfferingId : null, last.ProviderOfferingId);
+            });
+        Assert.Equal(sent[1].Model, done.Model);
+        Assert.Equal(result.Success ? backup.PricePerCall : null, done.EstimatedCallCost);
+        var fields = RenderDoneFields(done);
+        Assert.Equal(sent[1].Model, LogModelIdentity.Read(fields));
+        Assert.Equal(sent[1].Model, LogModelIdentity.Read(fields, fields["ProviderAttempts"][1].AsBsonDocument));
+        Assert.Equal(reached.OfferingId, LogModelIdentity.ReadOfferingId(fields));
+        Assert.Equal(reached.ActualPlatformId, fields["PlatformId"].AsString);
+        Assert.Equal(new Uri(reached.ApiUrl!).Host, new Uri(fields["ApiBase"].AsString).Host);
+        Assert.All(fields["ProviderAttempts"].AsBsonArray, a => Assert.False(a.AsBsonDocument.Contains("RawRoute")));
+        Assert.Equal(lastStatus is not null, fields["ProviderAttempts"][1].AsBsonDocument.Contains("ProviderOfferingId"));
+        if (result.Success)
+        {
+            Assert.Equal(backup.ActualModel, result.ActualModel);
+            Assert.Equal(backup.OfferingId, result.OfferingId);
+        }
+    }
+
+    private static BsonDocument RenderDoneFields(LlmLogDone done) =>
+        LlmRequestLogBackground.BuildDoneUpdate(done).Render(new RenderArgs<LlmRequestLog>(
+            BsonSerializer.LookupSerializer<LlmRequestLog>(), BsonSerializer.SerializerRegistry))["$set"].AsBsonDocument;
+
+    [Theory]
+    [InlineData(ModelTypes.VideoGen, "volcengine-video")]
+    [InlineData(ModelTypes.Asr, "doubao-asr")]
+    [InlineData(ModelTypes.Asr, "doubao-asr-stream")]
+    [InlineData(ModelTypes.ImageGen, "fal-image-layered")]
+    public void DoneOffering_AdmissionDeniedBeforeSendDoesNotClaimThePlannedRoute(string type, string adapter)
+    {
+        var request = new GatewayRawRequest { AppCallerCode = "audit", ModelType = type, HttpMethod = "POST" };
+        var plan = new ModelResolutionResult
+        {
+            ActualModel = "planned-only", IsExchange = true, ExchangeTransformerType = adapter,
+            ActualPlatformId = "unavailable", OfferingId = "not-sent",
+        };
+        var attempt = new LlmProviderAttempt { Model = plan.ActualModel, ReachedProvider = false };
+        LlmGateway.CompleteRawAdmissionRejection(request, plan, [attempt], "busy");
+        Assert.Equal(429, attempt.StatusCode);
+        Assert.Equal("failed", attempt.Status);
+        Assert.Empty(attempt.Model!);
+        Assert.False(attempt.ReachedProvider);
+        Assert.Null(attempt.ProviderOfferingId);
+        Assert.Equal("planned-only", plan.ActualModel);
+        var fields = RenderDoneFields(new LlmLogDone(
+            429, null, null, null, null, null, null, null, null, null, null, null,
+            "failed", DateTime.UtcNow, 0, ProviderAttempts: [attempt], Model: attempt.Model));
+        Assert.True(fields["OfferingId"].IsBsonNull);
+        Assert.True(fields["PlatformId"].IsBsonNull);
+        Assert.True(fields["ExchangeTransformerType"].IsBsonNull);
+        Assert.Null(LogModelIdentity.ForOverview(fields.Set("LogicalModelPublicId", "planned-only")));
+    }
+
+    [Fact]
+    public void DoneOffering_RespectsLegacySpeechAndSendEvidence()
+    {
+        BsonDocument Fields(params LlmProviderAttempt[] attempts) => RenderDoneFields(new LlmLogDone(
+            200, null, null, null, null, null, null, null, null, null, null, null,
+            "succeeded", DateTime.UtcNow, 1, ProviderAttempts: attempts.ToList()));
+
+        var historical = new LlmProviderAttempt { ReachedProvider = true };
+        Assert.False(historical.ToBsonDocument().Contains("ProviderOfferingId"));
+        Assert.False(Fields(historical).Contains("OfferingId"));
+        Assert.False(Fields(new LlmProviderAttempt { ReachedProvider = false, ProviderOfferingId = "not-sent" }).Contains("OfferingId"));
+        var sent = new LlmProviderAttempt { ReachedProvider = true, ProviderOfferingId = "backup" };
+        Assert.Equal("backup", Fields(sent, new LlmProviderAttempt { Stage = "poll", ReachedProvider = true })["OfferingId"].AsString);
+        Assert.False(Fields(sent, historical).Contains("OfferingId"));
+        Assert.True(Fields(new LlmProviderAttempt { ReachedProvider = true, ProviderOfferingId = "" })["OfferingId"].IsBsonNull);
+        Assert.Equal("speech", Fields(new LlmProviderAttempt
+        {
+            ReachedProvider = true, SpeechBillingResourceId = "seed-tts-2.0", SpeechOfferingId = "speech"
+        })["OfferingId"].AsString);
     }
 
     [Fact]

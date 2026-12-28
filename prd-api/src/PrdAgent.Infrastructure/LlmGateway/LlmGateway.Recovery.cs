@@ -48,7 +48,11 @@ public partial class LlmGateway
         CompleteLastSendAttempt(attempts, status, duration,
             notSent ? message : $"{OutcomeUnknownErrorCode}: {message}");
         var attempt = attempts.Last(a => a.Stage == "send");
-        if (notSent) attempt.ReachedProvider = false;
+        if (notSent)
+        {
+            attempt.ReachedProvider = false;
+            attempt.ProviderOfferingId = null;
+        }
         attempt.Reason = $"{(notSent ? "not_sent" : "outcome_unknown")}; recovery=stop; {message}";
     }
 
