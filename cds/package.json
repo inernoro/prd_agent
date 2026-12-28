@@ -20,6 +20,7 @@
     "drill:r2-mongo": "tsx src/cli/r2-recovery-drill.ts",
     "audit:ui": "node ../scripts/audit-cds-ui-regressions.mjs",
     "smoke:mobile-layout": "node scripts/mobile-layout-smoke.mjs",
+    "smoke:healing": "tsx scripts/healing-smoke.mjs",
     "smoke:branch-lifecycle": "node scripts/branch-lifecycle-smoke.mjs",
     "smoke:mobile-layout:offline": "node scripts/mobile-layout-smoke.mjs --offline",
     "smoke:card-navigation": "node scripts/card-navigation-smoke.mjs",

@@ -235,6 +235,10 @@ describe('CDS Agent 接入口令', () => {
     expect(CDS_AGENT_CAPABILITY_DEFINITIONS.every((item) => item.access && item.risk && item.agentUse)).toBe(true);
     expect(CDS_AGENT_CAPABILITY_DEFINITIONS.find((item) => item.id === 'executor-agent')?.agentUse).toBe('internal-only');
     expect(CDS_AGENT_CAPABILITY_DEFINITIONS.find((item) => item.id === 'bridge')?.agentUse).toBe('protocol-only');
+    expect(CDS_AGENT_CAPABILITY_DEFINITIONS.find(item => item.id === 'healing')).toMatchObject({
+      routeSource: 'healing.ts', scope: 'system', access: 'human-only', risk: 'write',
+      agentUse: 'internal-only', mcpExposure: 'not-exposed',
+    });
     const monitorOnboarding = CDS_AGENT_CAPABILITY_DEFINITIONS.find(item => item.id === 'monitor-onboarding');
     expect(monitorOnboarding).toMatchObject({ routeSource: 'monitor-onboarding.ts', scope: 'system', access: 'protocol-token', risk: 'write', agentUse: 'protocol-only', mcpExposure: 'not-exposed' });
     expect(monitorOnboarding?.cliFamily).toBeUndefined();

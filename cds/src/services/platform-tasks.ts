@@ -51,7 +51,13 @@ const MAX_MESSAGE = 300;
 
 export class PlatformTaskRegistry {
   private readonly entries = new Map<string, Entry>();
+  private readonly onFailures = new Set<(id: string) => void>();
   constructor(private readonly now: () => number = Date.now) {}
+
+  onFailure(listener: (id: string) => void) {
+    this.onFailures.add(listener);
+    return () => this.onFailures.delete(listener);
+  }
 
   /** 登记并包一层计时。返回的函数交给原来的定时器；它从不抛错。 */
   track(definition: PlatformTaskDefinition, run: () => void | Promise<void>): () => Promise<void> {
@@ -72,7 +78,12 @@ export class PlatformTaskRegistry {
         entry.running = false;
         entry.finishedAt = this.now();
         entry.runs += 1;
-        if (entry.outcome?.status === 'failed') entry.failures += 1;
+        if (entry.outcome?.status === 'failed') {
+          entry.failures += 1;
+          for (const listener of this.onFailures) {
+            try { listener(definition.id); } catch { /* observations cannot fail a platform task */ }
+          }
+        }
       }
     };
   }
