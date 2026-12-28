@@ -41,7 +41,8 @@ if (!course.openQuestions.length) {
     const labels = (values, max, length) => Array.isArray(values) && values.length >= 2 && values.length <= max
       && values.every(x => text(x, length) && x.trim() === x && !/[\x00-\x1f\x7f-\x9f]/.test(x))
       && new Set(values.map(norm)).size === values.length;
-    const questions = new Set();
+    const questions = new Set(), covered = new Map(), values = new Set();
+    const includesValue = (s, v) => new RegExp('(?<![0-9.:])' + v + '(?![0-9]|[.:][0-9])').test(s);
     for (const [i, ch] of course.chapters.entries()) {
       const where = '第 ' + (i + 1) + ' 章';
       const scene = ch.scene;
@@ -51,6 +52,16 @@ if (!course.openQuestions.length) {
       const sentences = ch.narration.split(/[。！？!?\n]/).map(norm).filter(s => s.length >= 8);
       assert(ch.narration.length <= 120 && new Set(sentences).size === sentences.length,
         where + '的讲稿最多 120 字，勿重复整句。只讲本章必要的条件、动作和例外，完整条文写进步骤和依据。');
+      // Same thresholds as DeliveryLesson.Passages. A short reminder on its own is allowed.
+      const checkPassage = key => {
+        assert(!covered.has(key), where + '和第 ' + covered.get(key) + ' 章重复了同一段讲稿。完整讲一次条件和例外，其他章只教新的动作。');
+        covered.set(key, i + 1);
+      };
+      for (const [j, sentence] of sentences.entries()) {
+        if (sentence.length >= 32) checkPassage(sentence);
+        if (j > 0 && sentences[j - 1].length + sentence.length >= 24)
+          checkPassage(sentences[j - 1] + '\n' + sentence);
+      }
       if (scene.kind === 'decision') {
         const a = ch.narration.indexOf(scene.labels[0]);
         const b = ch.narration.indexOf(scene.labels[1], a + scene.labels[0].length);
@@ -61,8 +72,9 @@ if (!course.openQuestions.length) {
       if (scene.kind === 'split' || scene.kind === 'clock') {
         assert(typeof v === 'string' && (scene.kind === 'clock'
           ? /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v) : /^[1-9]\d{0,2}$/.test(v) && +v >= 2 && +v <= 400)
-          && new RegExp('(?<![0-9.:])' + v + '(?![0-9]|[.:][0-9])').test(ch.narration),
+          && includesValue(ch.narration, v),
           where + '的 scene.value 必须是讲稿中实际出现的完整数值字符串，clock 用 HH:mm，split 用 2 至 400 的整数。');
+        values.add(v);
       } else assert(!('value' in scene), where + '的分镜无需 value，请删去该字段。');
       const p = ch.practice;
       if (p == null) continue;
@@ -77,6 +89,9 @@ if (!course.openQuestions.length) {
         where + '请换一个未出过的题目，narration 只教做法，不念练习题或公布答案。');
       questions.add(q);
     }
+    for (const value of values)
+      assert(course.chapters.some(ch => ch.practice && includesValue(ch.practice.question, value)),
+        '请在练习题干中保留分镜里的完整数值 ' + value + ' 和对应条件，考察此时应如何行动。');
     assert(questions.size >= Math.min(course.chapters.length, 2), '请在不同章节给出至少两道有依据的选择题，只有一章时给一道。');
   }
   const spec = contract.spokenPractice;

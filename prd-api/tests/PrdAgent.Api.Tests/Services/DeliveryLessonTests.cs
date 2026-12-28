@@ -79,6 +79,48 @@ public sealed class DeliveryLessonTests
                 Course(Decision(bad, "若有任意一项未获确认", "交班人继续负责")), NewRun()));
     }
 
+    static string WithSecondScene(string first, string second, string? value = null, string? test = null)
+    {
+        var lesson = System.Text.Json.Nodes.JsonNode.Parse(Lesson)!;
+        var chapters = lesson["chapters"]!.AsArray();
+        chapters[0]!["narration"] = first;
+        var next = chapters[0]!.DeepClone();
+        next["title"] = "复核";
+        next["narration"] = second;
+        next["practice"]!["question"] = test ?? "复核时看什么记录？";
+        if (value != null)
+        {
+            next["scene"]!["value"] = value;
+            next["scene"]!["kind"] = value.Contains(':') ? "clock" : "split";
+        }
+        chapters.Add(next);
+        return lesson.ToJsonString();
+    }
+
+    [Fact]
+    public void RepeatedParagraphsAreRepairedAtCreationAndHistoricalLessonsRemainPlayable()
+    {
+        const string shared = "接班人须逐项确认后才能交接。未全部确认时交班人继续负责。";
+        var copy = WithSecondScene("交班人通知接班人。" + shared, "复核这两项。接班人须逐项确认后才能交接！未全部确认时交班人继续负责。");
+        Assert.Equal(2, InformationDeliveryTemplates.ReadReadyCourse(Course(copy), true).Count);
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(Course(WithSecondScene(
+            "交班人通知接班人。" + shared, "接班人须逐项确认后才能交接。交班人向主管请求代班。")), NewRun()));
+        Assert.Contains("重复", InformationDeliveryTemplates.OutlineProblem(Course(copy), NewRun()));
+    }
+
+    [Theory]
+    [InlineData("09:30", "19:30", "09:30 交接时如何确认？")]
+    [InlineData("24", "124", "交班人拆分 24 项时怎么确认？")]
+    public void NumericScenesNeedOnePracticeOnTheActualValue(string value, string different, string question)
+    {
+        const string first = "交班人通知接班人。";
+        string Build(string prompt) => WithSecondScene(first, $"接班人逐项核对，交班人记录 {value}。", value, prompt);
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(Course(Build(question)), NewRun()));
+        var old = Course(Build($"交班人遇到 {different} 时如何确认？"));
+        Assert.Equal(2, InformationDeliveryTemplates.ReadReadyCourse(old, true).Count);
+        Assert.Contains("练习", InformationDeliveryTemplates.OutlineProblem(old, NewRun()));
+    }
+
     static DesignArtifactRun NewRun() => new()
     {
         Id = "tutorial", UserId = "author", Operation = DesignArtifactOperations.Generate, DeliverySessionContainers = true,
