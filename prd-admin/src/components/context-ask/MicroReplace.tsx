@@ -99,13 +99,14 @@ function EditNotice({ saved, reveal, undo, next, close, busy, frozen, error }: {
 }) {
   const [expanded, setExpanded] = useState(false);
   const result = useRef<HTMLDivElement>(null);
+  const interacting = useRef<EditResult>();
   const dismiss = useRef(close);
   dismiss.current = close;
   useEffect(() => {
     if (expanded || busy || error) return;
     const expire = () => {
-      // 键盘用户仍在操作提示时不夺走焦点。鼠标停在按钮原位置不应永久占住对话。
-      if (result.current?.querySelector(':focus-visible')) timer = window.setTimeout(expire, 1000);
+      // 提示恰好出现在鼠标下方不算操作。实际移入或按下后保留本条提示，离开后再收起。
+      if (interacting.current === saved || result.current?.querySelector(':focus-visible')) timer = window.setTimeout(expire, 1000);
       else dismiss.current();
     };
     let timer = window.setTimeout(expire, 8000);
@@ -119,7 +120,9 @@ function EditNotice({ saved, reveal, undo, next, close, busy, frozen, error }: {
     const mark = el?.querySelector('mark');
     if (el && mark) el.scrollTop += mark.getBoundingClientRect().top - el.getBoundingClientRect().top - 28;
   }, [expanded, saved]);
-  return <div ref={result} className="micro-result">
+  return <div ref={result} className="micro-result"
+    onPointerMove={() => { interacting.current = saved; }} onPointerDown={() => { interacting.current = saved; }}
+    onPointerLeave={() => { interacting.current = undefined; }} onPointerCancel={() => { interacting.current = undefined; }}>
     <button type="button" className="micro-summary" aria-expanded={expanded} title="查看改动位置"
       onClick={() => {
         setExpanded(!expanded);
