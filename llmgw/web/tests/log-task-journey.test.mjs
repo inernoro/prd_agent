@@ -18,7 +18,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
   dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   dom.window.HTMLElement.prototype.scrollTo = () => {};
   const router = await import('react-router-dom'); globalThis.__journeyRouter = { ...router.default, ...router };
-  const base = { appCallerCode: 'shared-code', requestType: 'chat', platformId: 'upstream', status: 'failed', statusCode: 403, model: 'sample-model', logicalModelPublicId: 'business-route', logicalModelId: 'route-id', provider: 'example-upstream', operation: 'invoke', startedAt: new Date(Date.now() - 60 * 60_000).toISOString(), upstreamCallCount: 1, error: '账户额度不足', providerAttempts: [] };
+  const base = { appCallerCode: 'shared-code', requestType: 'chat', platformId: 'upstream', status: 'failed', statusCode: 403, model: 'sample-model', logicalModelPublicId: 'business-route', logicalModelId: 'route-id', offeringId: 'matched-offering', provider: 'example-upstream', operation: 'invoke', startedAt: new Date(Date.now() - 60 * 60_000).toISOString(), upstreamCallCount: 1, error: '账户额度不足', providerAttempts: [] };
   globalThis.__journey = { calls: [], rows: [1, 2, 3, 4].map(i => ({ ...base, isFallback: i === 4, expectedModel: 'business-route', id: `row-${i}`, requestId: `request-${i}` })) };
   globalThis.__journey.rows[3].routerTrace = {
     actualModel: base.model, requestedModel: 'business-route', logicalModelPublicId: 'business-route', logicalModelId: 'route-id',
@@ -89,6 +89,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.equal(modelLink.searchParams.get('model'), 'sample-model');
     assert.equal(modelLink.searchParams.get('modelSource'), 'request');
     assert.equal(modelLink.searchParams.get('logicalModelId'), 'route-id');
+    assert.equal(modelLink.searchParams.get('requestOfferingId'), 'matched-offering');
     let entityReturn;
     for (const path of ['/models/view', '/platforms/view', '/app-callers/view']) {
       const link = lastRow.querySelector(`a[href^="${path}"]`);assert.ok(link,`rendered ${path} entry`);const target=new URL(link.getAttribute('href'),'http://local');const context=new URLSearchParams(target.searchParams.get('context'));assert.equal(context.get('status'),'failed');assert.equal(context.get('model'),'sample-model');assert.equal(context.get('selectedLogId'),'row-4');assert.ok(context.get('from'));assert.ok(context.get('to'));if(path==='/app-callers/view')assert.equal(target.searchParams.get('requestType'),'chat');
