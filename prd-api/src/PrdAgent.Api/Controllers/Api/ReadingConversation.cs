@@ -2,8 +2,10 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using MongoDB.Driver;
+using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Controllers.Api.MarketplaceSkills;
 using PrdAgent.Api.Controllers.Api.OfficialSkills;
+using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Database;
@@ -31,20 +33,36 @@ internal static class ReadingSkills
         return text.Length == 0 && skill != null ? "请直接用所选技能处理当前阅读范围内的资料。" : text;
     }
 
+    // 站内网页与分享问答只校验阅读权限，管理中间件不一定注入 permissions。
+    // 沿用已核验的请求权限。仅在普通浏览器登录缺少快照时，按读者本人回查，不能借用站点作者或密钥持有者的身份。
+    internal static async Task<bool> CanUseLocalSkillAsync(HttpContext context, string userId, string required)
+    {
+        var user = context.User;
+        if (user.Identity?.IsAuthenticated != true || !user.HasClaim("sub", userId)) return false;
+        IReadOnlyList<string> grants = user.FindAll("permissions").Select(c => c.Value).ToList();
+        if (grants.Count == 0)
+        {
+            if (!FederatedConsoleSessionPolicy.CanUseMap(context)) return false;
+            grants = await context.RequestServices.GetRequiredService<IAdminPermissionService>()
+                .GetEffectivePermissionsAsync(userId, user.HasClaim("isRoot", "1"), context.RequestAborted);
+        }
+        return grants.Contains(AdminPermissionCatalog.Super)
+            || (grants.Contains(AdminPermissionCatalog.Access) && grants.Contains(required));
+    }
+
     public static async Task<string?> ResolveAsync(MongoDbContext db, HttpContext context, string? userId, ReadingSkillRef skill)
     {
         if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(skill.Id) || skill.Id.Length > 200) return null;
         var ct = context.RequestAborted;
-        bool Can(string name) => context.User.FindAll("permissions").Any(c => c.Value == name || c.Value == AdminPermissionCatalog.Super);
         string? text;
         switch (skill.Kind)
         {
-            case "quick" when Can(AdminPermissionCatalog.DocumentStoreRead):
+            case "quick" when await CanUseLocalSkillAsync(context, userId, AdminPermissionCatalog.DocumentStoreRead):
                 text = await db.ReprocessAgents.Find(a => a.Id == skill.Id &&
                     (a.Visibility == ReprocessAgentVisibility.System || a.OwnerUserId == userId))
                     .Project(a => a.SystemPrompt).FirstOrDefaultAsync(ct);
                 break;
-            case "toolbox" when Can(AdminPermissionCatalog.AiToolboxUse):
+            case "toolbox" when await CanUseLocalSkillAsync(context, userId, AdminPermissionCatalog.AiToolboxUse):
                 text = await db.ToolboxItems.Find(a => a.Id == skill.Id && a.CreatedByUserId == userId)
                     .Project(a => a.SystemPrompt).FirstOrDefaultAsync(ct);
                 break;

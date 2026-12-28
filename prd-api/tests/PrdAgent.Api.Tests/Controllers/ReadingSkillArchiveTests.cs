@@ -1,6 +1,13 @@
 using System.IO.Compression;
 using System.Net;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using PrdAgent.Api.Tests.Services;
+using PrdAgent.Core.Interfaces;
+using PrdAgent.Core.Models.Toolbox;
+using PrdAgent.Core.Security;
 using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Api.Controllers.Api.MarketplaceSkills;
 using PrdAgent.Core.Models;
@@ -19,6 +26,69 @@ public sealed class ReadingSkillArchiveTests
         Assert.Contains("所选技能", ReadingSkills.Question(" ", skill));
         Assert.Equal("看看", ReadingSkills.Question(" 看看 ", skill));
         Assert.Equal("1", ReadingSkills.Question("1", skill));
+    }
+
+    [Theory]
+    [InlineData("reader", null, true, true)]
+    [InlineData("reader", null, false, false)]
+    [InlineData("reader", "agent-apikey", true, false)]
+    [InlineData("reader", "apikey", true, false)]
+    [InlineData("author", null, true, false)]
+    public async Task PersonalSkill_OnlySignedInReaderMayResolveMissingPermissions(
+        string requestedUser, string? authType, bool access, bool allowed)
+    {
+        var identity = new ClaimsIdentity([new Claim("sub", "reader"), new Claim("clientType", "admin"),
+            new Claim("sessionKey", "reading-test")], "Bearer");
+        if (authType != null) identity.AddClaim(new Claim("authType", authType));
+        var permissions = new List<string> { AdminPermissionCatalog.DocumentStoreRead };
+        if (access) permissions.Add(AdminPermissionCatalog.Access);
+        var rights = new Mock<IAdminPermissionService>(MockBehavior.Strict);
+        if (authType == null && requestedUser == "reader")
+            rights.Setup(x => x.GetEffectivePermissionsAsync("reader", false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(permissions);
+        using var services = new ServiceCollection().AddSingleton(rights.Object).BuildServiceProvider();
+        var http = new DefaultHttpContext { User = new ClaimsPrincipal(identity), RequestServices = services };
+
+        Assert.Equal(allowed, await ReadingSkills.CanUseLocalSkillAsync(http, requestedUser, AdminPermissionCatalog.DocumentStoreRead));
+        Assert.False(await ReadingSkills.CanUseLocalSkillAsync(http, requestedUser, AdminPermissionCatalog.AiToolboxUse));
+    }
+
+    [Fact]
+    [Trait("Category", TestCategories.Integration)]
+    public async Task PersonalSkills_UseReaderPermissionsWithoutInjectedClaims_AndKeepOwnership()
+    {
+        await using var fixture = await RunMongoFixture.CreateAsync("reading_skill");
+        var db = fixture.Db;
+        const string reader = "reader";
+        var own = new ReprocessAgent { Key = "summary", OwnerUserId = reader, SystemPrompt = "列出交付" };
+        var other = new ReprocessAgent { Key = "private", OwnerUserId = "other", SystemPrompt = "私有" };
+        var builtin = new ReprocessAgent { Key = "system", Visibility = ReprocessAgentVisibility.System, SystemPrompt = "总结" };
+        await db.ReprocessAgents.InsertManyAsync([own, other, builtin]);
+        var tool = new ToolboxItem { Id = "tool", CreatedByUserId = reader, SystemPrompt = "列风险" };
+        await db.ToolboxItems.InsertOneAsync(tool);
+        var rights = new Mock<IAdminPermissionService>(MockBehavior.Strict);
+        rights.Setup(x => x.GetEffectivePermissionsAsync(reader, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([AdminPermissionCatalog.Access, AdminPermissionCatalog.DocumentStoreRead, AdminPermissionCatalog.AiToolboxUse]);
+        using var services = new ServiceCollection().AddSingleton(rights.Object).BuildServiceProvider();
+        var identity = new ClaimsIdentity([new Claim("sub", reader), new Claim("clientType", "admin"),
+            new Claim("sessionKey", "reading-test")], "Bearer");
+        var http = new DefaultHttpContext { User = new ClaimsPrincipal(identity), RequestServices = services };
+        Task<string?> Read(string id, string kind = "quick") =>
+            ReadingSkills.ResolveAsync(db, http, reader, new ReadingSkillRef(kind, id));
+
+        Assert.Equal(own.SystemPrompt, await Read(own.Id));
+        Assert.Equal(builtin.SystemPrompt, await Read(builtin.Id));
+        Assert.Equal(tool.SystemPrompt, await Read(tool.Id, "toolbox"));
+        Assert.Null(await Read(other.Id));
+        Assert.Null(await ReadingSkills.ResolveAsync(db, http, null, new ReadingSkillRef("quick", own.Id)));
+
+        // 有权限快照时必须遵从本次请求，不能拿账号的完整权限补齐。
+        identity.AddClaim(new Claim("permissions", AdminPermissionCatalog.Access));
+        Assert.Null(await Read(own.Id));
+        identity.AddClaim(new Claim("permissions", AdminPermissionCatalog.DocumentStoreRead));
+        Assert.Equal(own.SystemPrompt, await Read(own.Id));
+        Assert.Null(await Read(tool.Id, "toolbox"));
+        rights.Verify(x => x.GetEffectivePermissionsAsync(reader, false, It.IsAny<CancellationToken>()), Times.Exactly(4));
     }
 
     private sealed class ArchiveHandler(byte[] bytes) : HttpMessageHandler
