@@ -21,6 +21,7 @@ import {
   isBoardVisibleInActorList,
   isDesignBoardLayoutMode,
   materializeBoardWithSheets,
+  projectBoardLibraryCard,
   normalizeDraftTopicKey,
   parseBoardZipBytes,
   parsePortableDcHtml,
@@ -746,44 +747,21 @@ function sanitizeEdges(raw: unknown, fallback?: DesignBoardEdge[]): DesignBoardE
   return out.length ? out : undefined;
 }
 
+// readHistory replaces edited snapshots. Keep only the derived preview of an
+// immutable frame, never a whole response, actor permissions or design links.
+// projectBoardLibraryCard detaches these values before returning to a caller.
+const framePreviews = new WeakMap<DesignBoardFrame, Pick<DesignBoardFrame, 'htmlBytes' | 'previewMeta'>>();
+
 function summarizeFrameForLibrary(frame: DesignBoardFrame): DesignBoardFrame {
   const comments = frame.comments?.map(({ visualPatch: _patch, ...comment }) => comment);
-  const previewMeta = extractBoardFramePreviewMeta(frame);
-  if (!frame.html) return { ...frame, comments, previewMeta };
-  const htmlBytes = Buffer.byteLength(frame.html, 'utf8');
+  if (!frame.html) return { ...frame, comments, previewMeta: extractBoardFramePreviewMeta(frame) };
+  let preview = framePreviews.get(frame);
+  if (!preview) {
+    preview = { htmlBytes: Buffer.byteLength(frame.html, 'utf8'), previewMeta: extractBoardFramePreviewMeta(frame) };
+    framePreviews.set(frame, preview);
+  }
   const { html: _omitted, ...rest } = frame;
-  return {
-    ...rest,
-    comments,
-    htmlBytes,
-    htmlOmitted: true,
-    previewMeta,
-  };
-}
-
-function summarizeBoardForLibrary(board: DesignBoardEntry): DesignBoardEntry {
-  const materialized = materializeBoardWithSheets(structuredClone(board), ensureBoardSheets(board), board.activeSheetId);
-  return {
-    ...materialized,
-    sheets: undefined,
-    summaryProjection: true,
-    ...(materialized.tags?.length ? { tags: [...materialized.tags] } : {}),
-    ...(materialized.shares?.length
-      ? {
-          shares: materialized.shares.map(s => ({
-            id: s.id,
-            tokenHash: '',
-            tokenPrefix: s.tokenPrefix,
-            ...(s.label ? { label: s.label } : {}),
-            createdAt: s.createdAt,
-            expiresAt: s.expiresAt,
-            createdBy: s.createdBy,
-            ...(s.revokedAt ? { revokedAt: s.revokedAt } : {}),
-          })),
-        }
-      : {}),
-    frames: materialized.frames.map(summarizeFrameForLibrary),
-  };
+  return { ...rest, comments, htmlBytes: preview.htmlBytes, htmlOmitted: true, previewMeta: preview.previewMeta };
 }
 
 function sanitizeBoardForClient(board: DesignBoardEntry): DesignBoardEntry {
@@ -1682,7 +1660,7 @@ export class DesignBoardService {
     if (!state.boards.size) return [];
     const ordered = [...state.boards.values()]
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
-      .map(board => (options?.summary ? summarizeBoardForLibrary(board) : sanitizeBoardForClient(board)));
+      .map(board => (options?.summary ? projectBoardLibraryCard(board, summarizeFrameForLibrary) : sanitizeBoardForClient(board)));
     const designs =
       options?.designs ?? (this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : []);
     const attached = attachBoardDesignReferences(ordered, designs);
