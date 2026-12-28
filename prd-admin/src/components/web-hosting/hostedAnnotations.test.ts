@@ -382,3 +382,34 @@ it('改写模式回传真实选区序号和坐标，普通批注不携带改写�
   expect(comment).not.toHaveProperty('editText');
   expect(comment).not.toHaveProperty('occurrence');
 });
+
+it('划词跨标签时不借用选区之外的同文，批注仍保留原句', async () => {
+  const t = await setup();
+  const p = t.win.document.querySelector('p')!;
+  p.innerHTML = '第<strong>二批，第二批</strong>';
+  const range = t.win.document.createRange();
+  range.setStart(p.firstChild!, 0);
+  range.setEnd(p.lastChild!.firstChild!, 2);
+  t.send({ type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/index.html?v=1', enabled: true, pickingText: true, threads: [] });
+  t.win.getSelection()!.addRange(range);
+  p.click();
+  await tick();
+  const selected = t.messages.find(m => m.type === 'map-annotation-selected');
+  expect(selected).toMatchObject({ editText: '', anchor: { text: '第二批' } });
+  expect(selected?.occurrence).toBeUndefined();
+});
+
+it('网页连续数字按真实选区回传重叠序号', async () => {
+  const t = await setup();
+  const p = t.win.document.querySelector('p')!;
+  p.textContent = '111';
+  const range = t.win.document.createRange();
+  range.setStart(p.firstChild!, 1);
+  range.setEnd(p.firstChild!, 3);
+  t.send({ type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/index.html?v=1', enabled: true, pickingText: true, threads: [] });
+  t.win.getSelection()!.addRange(range);
+  p.click();
+  await tick();
+  expect(t.messages.find(m => m.type === 'map-annotation-selected'))
+    .toMatchObject({ editText: '11', occurrence: { index: 1, total: 2 } });
+});

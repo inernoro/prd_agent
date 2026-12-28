@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest';
-import { documentPicker, resolveTextHit } from './rewriteSelection';
+import { documentHit, documentPicker, resolveTextHit } from './rewriteSelection';
 
 it('正文点选与拖选都按真实位置改第二处同文，退出后不拦截正文', () => {
   const paper = document.createElement('article');
@@ -53,4 +53,16 @@ it('选区跨越软换行时按原文验证换行和偏移，重选不会改变�
   expect(resolveTextHit(fragments, hit, body.replace('第二行', '已修改'))).toBeUndefined();
   expect(resolveTextHit(fragments, hit)).toBeUndefined();
   expect(resolveTextHit(fragments, { text: '第二行', offset: body.indexOf('第二行') }, body)).toMatchObject({ index: 2, start: 0, end: 3 });
+});
+
+it('点到连续相同字符的后两个时网页和知识库都不能改前两个', () => {
+  const text = '111';
+  expect(resolveTextHit([{ offset: 0, text }], { text: '11', occurrence: { index: 1, total: 2 } }))
+    .toMatchObject({ index: 0, start: 1, end: 3 });
+  const paper = document.createElement('article');
+  paper.textContent = text;
+  const range = document.createRange();
+  range.setStart(paper.firstChild!, 1);
+  range.setEnd(paper.firstChild!, 3);
+  expect(documentHit(paper, range, text, 0)).toMatchObject({ offset: 1, text: '11' });
 });

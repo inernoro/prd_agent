@@ -248,6 +248,7 @@ import {
   stripDuplicatedBlockPrefix,
   type ResolvedRange,
 } from './selectionEdit';
+import { documentOccurrence } from '../context-ask/rewriteSelection';
 import { useScrollFollowTransform, usePaneRect } from './useOverlayFollow';
 import { buildInlineDiffBody } from './selectionDiffMarkup';
 import {
@@ -1882,19 +1883,7 @@ export function DocBrowser({
     const container = contentAreaRef.current;
     if (range && container && liveSelection.selectedText) {
       try {
-        const pre = document.createRange();
-        pre.selectNodeContents(container);
-        pre.setEnd(range.startContainer, range.startOffset);
-        const prefixText = pre.toString();
-        const fullText = container.textContent ?? '';
-        const needle = liveSelection.selectedText;
-        const countIn = (s: string) => {
-          let i = 0; let n = 0;
-          while ((i = s.indexOf(needle, i)) >= 0) { n += 1; i += needle.length; }
-          return n;
-        };
-        domOccurrenceIndex = countIn(prefixText);
-        domOccurrenceTotal = countIn(fullText);
+        ({ domOccurrenceIndex, domOccurrenceTotal } = documentOccurrence(container, range, liveSelection.selectedText));
       } catch { /* 序号算不出就不带，resolveSelectionRange 会按"无法定位"禁用替换 */ }
     }
     return {

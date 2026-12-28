@@ -41,28 +41,35 @@ export function resolveTextHit(fragments: Fragment[], hit: TextHit, documentText
     while (start >= 0) {
       matches.push({ index, start, end: start + text.length, locate });
       if (matches.length > (occurrence?.total ?? 1)) return;
-      start = part.text.indexOf(text, start + text.length);
+      start = part.text.indexOf(text, start + 1);
     }
   }
   if (matches.length === (occurrence?.total ?? 1)) return matches[occurrence?.index ?? 0];
 }
 
-function count(value: string, needle: string) {
-  let total = 0;
-  for (let i = value.indexOf(needle); i >= 0; i = value.indexOf(needle, i + needle.length)) total++;
-  return total;
+/** 使用真实起点统计同文序号，包含「111」中相互重叠的两个「11」。 */
+export function documentOccurrence(paper: HTMLElement, range: Range, text: string) {
+  const before = range.cloneRange();
+  before.selectNodeContents(paper);
+  before.setEnd(range.startContainer, range.startOffset);
+  const original = range.toString();
+  const at = before.toString().length + Math.max(0, original.indexOf(text));
+  const all = paper.textContent ?? '';
+  let domOccurrenceIndex = 0, domOccurrenceTotal = 0;
+  if (text) {
+    for (let i = all.indexOf(text); i >= 0; i = all.indexOf(text, i + 1)) {
+      if (i < at) domOccurrenceIndex++;
+      domOccurrenceTotal++;
+    }
+  }
+  return { domOccurrenceIndex, domOccurrenceTotal };
 }
 
 export function documentHit(paper: HTMLElement, range: Range, body: string, prefix: number): TextSelection | undefined {
   const selectedText = range.toString().trim();
   if (!paper.contains(range.commonAncestorContainer) || !selectedText || selectedText.length > 8000) return;
-  const before = range.cloneRange();
-  before.selectNodeContents(paper);
-  before.setEnd(range.startContainer, range.startOffset);
   const position = resolveSelectionRange(body, {
-    selectedText, startOffset: -1, endOffset: -1,
-    domOccurrenceIndex: count(before.toString(), selectedText),
-    domOccurrenceTotal: count(paper.textContent ?? '', selectedText),
+    selectedText, startOffset: -1, endOffset: -1, ...documentOccurrence(paper, range, selectedText),
   });
   if (!position || !isReplaceSafe(body, position)) return;
   const text = body.slice(position.start, position.end);

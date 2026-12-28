@@ -113,9 +113,10 @@
       if (!node.parentElement || node.parentElement.closest(excluded + ',template,iframe,svg,math,[data-map-annotation-layer]')) continue;
       var from = node.data.indexOf(value);
       while (from >= 0) {
-        if (index < 0 && range.intersectsNode(node) && (node !== range.startContainer || from >= range.startOffset)) index = total;
+        // 跨标签划词可能与节点后面另一个完整短语相同。起点和终点都在选区里才能命中。
+        if (index < 0 && range.comparePoint(node, from) === 0 && range.comparePoint(node, from + value.length) === 0) index = total;
         total++;
-        from = node.data.indexOf(value, from + value.length);
+        from = node.data.indexOf(value, from + 1);
       }
     }
     return index >= 0 ? { index: index, total: total } : undefined;
@@ -785,7 +786,7 @@
     var result = { anchor: anchor, rect: previewRect((range || el).getBoundingClientRect()) };
     if (context.pickingText) {
       result.occurrence = editOccurrence(range, anchor.text);
-      result.editText = anchor.text.slice(0, 8001);
+      result.editText = result.occurrence ? anchor.text.slice(0, 8001) : '';
       anchor.text = anchor.text.slice(0, 1000);
     }
     post('map-annotation-selected', result);

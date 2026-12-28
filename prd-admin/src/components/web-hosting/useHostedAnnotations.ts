@@ -336,7 +336,8 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
     const { rect, anchor, occurrence } = candidate;
     const bounds = frame.getBoundingClientRect(), scroll = documentScroll.current?.top;
     dismissSelection();
-    return { text: anchor.text.trim(), occurrence, locate: () => {
+    // 缺少精确的节点位置时保留原文并让作者重选，不能用别处唯一出现的同一句来替代。
+    return { text: occurrence ? anchor.text.trim() : '', occurrence, locate: () => {
       const now = frame.getBoundingClientRect();
       if (!frame.isConnected || bounds.width !== now.width || bounds.height !== now.height || scroll !== documentScroll.current?.top
         || rect.left < 0 || rect.top < 0 || rect.left + rect.width > now.width || rect.top + rect.height > now.height) return null;
