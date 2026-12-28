@@ -196,7 +196,7 @@ export function describeAgentKey(input: DescribeInput, totalProjects?: number, n
   // 只限一个项目的新 Key 不能管理 Key；全局 Key 与旧版 Key 沿用原有能力。
   const limitedKey = access.scope === 'project' && !access.canCreateProjects && !access.legacyFullAccess;
   cannot.push(!limitedKey ? '不能签发或吊销全局 Key' : projectAccess === 'admin' ? '不能签发新的 Key' : '不能签发或吊销 Key');
-  if (writesProject) cannot.push('写数据库时，每次都要等系统所有者批准');
+  if (writesProject) cannot.push('写数据库时，每次都要等系统管理员批准');
   if (access.oneTime) cannot.push('建成第一个项目后自动吊销，只能用一次');
 
   let risk: AgentKeyDescription['risk'];

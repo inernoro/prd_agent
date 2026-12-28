@@ -247,7 +247,7 @@ export class CdsPairingService {
     if (member) {
       const origin = clusterMapOrigin(req.partnerBaseUrl);
       if (req.partnerKind !== 'map' || !origin || origin !== conn.partnerBaseUrl) {
-        throw new PairingError('pairing_origin_mismatch', 403, 'MAP 地址与系统所有者批准的地址不一致');
+        throw new PairingError('pairing_origin_mismatch', 403, 'MAP 地址与系统管理员批准的地址不一致');
       }
       const projectId = conn.projectId;
       boundProject = projectId && Object.hasOwn(member.projects, projectId)

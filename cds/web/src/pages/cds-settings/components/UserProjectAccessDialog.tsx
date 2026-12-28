@@ -10,12 +10,14 @@ export interface GrantProject {
   id: string;
   name: string;
   authorized?: boolean;
+  assigned?: boolean;
   previouslyAuthorized?: boolean;
   repository?: string;
 }
 interface UserProjects {
   userId: string;
   allProjects: boolean;
+  canEditProjectGrants?: boolean;
   canGrantFutureProjects?: boolean;
   includeFutureProjects?: boolean;
   projects: GrantProject[];
@@ -55,14 +57,15 @@ export function UserProjectAccessDialog({ user, onClose, onToast }: {
     apiRequest<UserProjects>(`/api/auth/users/${encodeURIComponent(user.id)}/projects`, { signal: ctrl.signal })
       .then(result => {
         setData(result);
-        setSelection({ projectIds: result.projects.filter(p => p.authorized).map(p => p.id), includeFutureProjects: Boolean(result.includeFutureProjects) });
+        setSelection({ projectIds: result.projects.filter(p => p.assigned ?? p.authorized).map(p => p.id), includeFutureProjects: Boolean(result.includeFutureProjects) });
       })
       .catch(err => { if (!ctrl.signal.aborted) setError(err instanceof Error ? err.message : String(err)); });
     return () => ctrl.abort();
   }, [user]);
 
+  const canEdit = data && (data.canEditProjectGrants ?? !data.allProjects);
   const save = async (): Promise<void> => {
-    if (!user || !data || busy) return;
+    if (!user || !data || !canEdit || busy) return;
     setBusy(true);
     setError('');
     try {
@@ -81,13 +84,14 @@ export function UserProjectAccessDialog({ user, onClose, onToast }: {
       <DialogContent frame className="max-w-xl" onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onPointerDownOutside={event => { if (busy) event.preventDefault(); }}>
         <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12">
           <DialogTitle>项目授权 · {user?.username || user?.githubLogin}</DialogTitle>
-          <DialogDescription>保存后立即生效。取消勾选可撤销对应项目的访问权限。</DialogDescription>
+          <DialogDescription>{data?.allProjects
+            ? '管理员登录后可访问全部项目。单独授权用于限制设备范围，并在撤销管理员后决定成员可访问的项目。'
+            : '保存后立即生效。取消勾选可撤销对应项目的访问权限。'}</DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-3">
           {error ? <ErrorBlock message={error} /> : null}
           {!data && !error ? <LoadingBlock label="加载项目授权" /> : null}
-          {data?.allProjects ? <p className="text-sm text-muted-foreground">系统所有者始终可访问全部项目，无需逐项授权。</p> : null}
-          {data && !data.allProjects ? (
+          {data && canEdit ? (
             <ProjectGrantPicker key={data.userId} projects={data.projects} selection={selection} onChange={setSelection}
               busy={busy} owner={Boolean(data.canGrantFutureProjects)} history />
 
@@ -95,7 +99,7 @@ export function UserProjectAccessDialog({ user, onClose, onToast }: {
         </DialogBody>
         <DialogFooter className="shrink-0 border-t border-border px-5 py-4">
           <Button variant="outline" disabled={busy} onClick={onClose}>取消</Button>
-          <Button disabled={!data || data.allProjects || busy} onClick={() => void save()}>{busy ? '保存中' : '保存授权'}</Button>
+          <Button disabled={!canEdit || busy} onClick={() => void save()}>{busy ? '保存中' : '保存授权'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -111,7 +115,7 @@ export function ProjectGrantPicker({ projects, selection, onChange, busy, owner,
   const [search, setSearch] = useState('');
   const [originalOnly, setOriginalOnly] = useState(false);
   const query = search.trim().toLocaleLowerCase();
-  const originalProjects = projects.filter(project => project.authorized || project.previouslyAuthorized);
+  const originalProjects = projects.filter(project => (project.assigned ?? project.authorized) || project.previouslyAuthorized);
   const visibleProjects = (originalOnly ? originalProjects : projects).filter(project =>
     !query || [project.name, project.repository ?? '', project.id].some(value => value.toLocaleLowerCase().includes(query)));
   const visibleIds = new Set(visibleProjects.map(project => project.id));
@@ -173,7 +177,7 @@ export function ProjectGrantPicker({ projects, selection, onChange, busy, owner,
                 <span className="block break-words font-medium">{project.name}</span>
                 <span className="block truncate text-xs text-muted-foreground">{project.repository ? `${project.repository} · ` : ''}{project.id}</span>
               </span>
-              {project.authorized || project.previouslyAuthorized ? <span className="text-xs text-muted-foreground">{project.authorized ? '当前已授权' : '曾授权，当前已撤回'}</span> : null}
+              {(project.assigned ?? project.authorized) || project.previouslyAuthorized ? <span className="text-xs text-muted-foreground">{(project.assigned ?? project.authorized) ? '当前已授权' : '曾授权，当前已撤回'}</span> : null}
             </label>
           ))}
         </div>

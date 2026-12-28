@@ -92,7 +92,7 @@ export function createPlanningPreviewAccessRouter(
       const startUrl = new URL(hosted ? '/' : '/api/auth/sso/start', client.origin);
       if (!hosted) startUrl.searchParams.set('redirect', path);
       const decisionUrl = allowed && !hosted ? await decisionLink(client).catch(() => undefined) : undefined;
-      const approver = allowed ? undefined : (await service.approver(client.projectId))?.name ?? 'CDS 系统所有者';
+      const approver = allowed ? undefined : (await service.approver(client.projectId))?.name ?? 'CDS 系统管理员';
       res.json({ project: client.projectName, branch: client.branchName, pullRequest: client.pullRequest,
         ...(hosted ? { review: accessReview(client, person), applicant: person.username } : {}),
         state: allowed ? 'ready' : pending ? 'requested' : 'forbidden',
@@ -154,7 +154,7 @@ export function createPlanningPreviewAccessRouter(
   });
   router.get('/api/auth/preview/approvers/:projectId', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
-    if (!directory || !previewAccessPerson(req)?.owner) return res.status(403).json({ message: '请由 CDS 系统所有者配置预览审批人' });
+    if (!directory || !previewAccessPerson(req)?.owner) return res.status(403).json({ message: '请由 CDS 系统管理员配置预览审批人' });
     const { projectId } = req.params;
     if (!directory.projects().some(project => project.id === projectId)) return res.status(404).json({ message: '没有可配置的预览项目' });
     try {
@@ -165,7 +165,7 @@ export function createPlanningPreviewAccessRouter(
   router.put('/api/auth/preview/approvers/:projectId', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     if (!directory || !previewAccessPerson(req)?.owner || req.headers['sec-fetch-site'] === 'cross-site' || !req.is('application/json')) {
-      return res.status(403).json({ message: '请由 CDS 系统所有者在 CDS 页面配置预览审批人' });
+      return res.status(403).json({ message: '请由 CDS 系统管理员在 CDS 页面配置预览审批人' });
     }
     const { projectId } = req.params;
     if (!directory.projects().some(project => project.id === projectId)) return res.status(404).json({ message: '没有可配置的预览项目' });

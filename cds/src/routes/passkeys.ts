@@ -1,5 +1,5 @@
 import { Router, type Request, type Response, type RequestHandler } from 'express';
-import type { CdsSession, CdsUser } from '../domain/auth.js';
+import { isSystemAdministrator, type CdsSession, type CdsUser } from '../domain/auth.js';
 import type { CdsPasskeyStore } from '../domain/passkey.js';
 import type { AuthService } from '../services/auth-service.js';
 import { readBrowserCookie } from '../services/browser-session-cookies.js';
@@ -52,7 +52,7 @@ export function createPasskeyRouter({ origin, auth, store, enabled, ownerVerific
   const scope = (req: Request): boolean => enabled() && req.get('host')?.toLowerCase() === origin.host;
   const currentSession = async (req: Request) => {
     const session = await auth.validateSession(readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true)), { renew: false });
-    return ownerVerificationOnly && !session?.user.isSystemOwner ? null : session;
+    return ownerVerificationOnly && !isSystemAdministrator(session?.user) ? null : session;
   };
   const action = (handler: (req: Request, res: Response) => Promise<unknown>): RequestHandler => (req, res, next) => {
     res.set('Cache-Control', 'no-store');

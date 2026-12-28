@@ -682,7 +682,7 @@ function SignForm(props: FormProps & { canRestrict: boolean }): JSX.Element {
                     options={levels(DESIGN_LEVELS)} onChange={(value) => grant('designAccess', value)} />
                 </div>
               ) : <button type="button" className="min-h-[2.75rem] text-sm text-primary hover:underline lg:min-h-0" onClick={() => setMore(true)}>再加上工程规划或设计稿的权限</button>}
-              {canRestrict ? null : <p className="text-sm text-muted-foreground">项目管理员、工程规划和设计稿权限只能由登录的系统所有者签发。</p>}
+              {canRestrict ? null : <p className="text-sm text-muted-foreground">项目管理员、工程规划和设计稿权限只能由登录的系统管理员签发。</p>}
             </div>
           ) : <p className="text-sm">读写</p>}
           {canAlsoCreate ? (

@@ -27,11 +27,11 @@ import {
   buildSsoLogoutCookie,
   GH_SESSION_COOKIE,
 } from './auth.js';
-import { accountRole, toPublicUser, type AccountIdentityProvider, type CdsUser, type PublicCdsUser, type UserActivityRecord } from '../domain/auth.js';
+import { accountRole, canManageAccount, toPublicUser, type AccountIdentityProvider, type CdsUser, type PublicCdsUser, type UserActivityRecord } from '../domain/auth.js';
 import { AccountActionError, AccountActionsService, publicAccountAction } from '../services/account-actions.js';
 import type { StateService } from '../services/state.js';
 import { isHumanSystemOwner } from '../services/human-auth.js';
-import { humanPrincipalId, canManageAccountScope, beginHumanProjectGrantUpdate, boundedHumanAccessFlush,
+import { humanPrincipalId, beginHumanProjectGrantUpdate, boundedHumanAccessFlush,
   markHumanProjectGrantRecovery, reconcileHumanAccessRestore, type FinishHumanAccessUpdate } from '../services/human-project-access.js';
 
 export interface LegacyLocalLoginResult {
@@ -149,7 +149,7 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
         userId: user.id,
         userLogin: user.username || user.githubLogin,
         action: 'bootstrap',
-        summary: '首次启动创建本地系统所有者账号',
+        summary: '首次启动创建本地系统管理员账号',
         ip: clientIp(req),
       });
       res.setHeader('Set-Cookie', [
@@ -285,14 +285,14 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
   });
 
   // ── Account management ──
-  function requireAccountManager(req: AuthedRequest, res: Response, ownerOnly = false): CdsUser | null {
+  function requireAccountManager(req: AuthedRequest, res: Response): CdsUser | null {
     const me = req.cdsUser;
     if (!me) {
       res.status(401).json({ error: 'unauthenticated' });
       return null;
     }
-    if (me.authProvider === 'sso' || (!me.isSystemOwner && (ownerOnly || !me.isAdministrator))) {
-      res.status(403).json({ error: ownerOnly ? '仅系统所有者可执行此操作' : '需要账号管理权限' });
+    if (!isHumanSystemOwner(req)) {
+      res.status(403).json({ error: '需要系统管理员权限' });
       return null;
     }
     return me;
@@ -305,8 +305,8 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
       const users = await authService.listUsers();
       res.setHeader('Cache-Control', 'private, no-store');
       res.json({
-        users: users.filter(user => me.isSystemOwner || user.id === me.id || accountRole(user) === 'member').map(user => ({
-          ...toPublicUser(user), canManageAccount: canManageAccountScope(deps.stateService, me, user),
+        users: users.map(user => ({
+          ...toPublicUser(user), canManageAccount: canManageAccount(me, user),
         })),
       });
     } catch {
@@ -320,13 +320,12 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
     res.setHeader('Cache-Control', 'private, no-store');
     try {
       const user = await authService.findUserById(req.params.id);
-      if (!user || user.id === me.id || user.isSystemOwner || (!me.isSystemOwner && user.isAdministrator)) {
+      if (!user || !canManageAccount(me, user)) {
         res.status(404).json({ error: '当前管理范围内没有该账号' });
         return;
       }
       const affectedSessions = await authService.countAccountSessions(user);
-      res.json({ affectedSessions, canDisableImmediately: affectedSessions === 0 && accountRole(user) === 'member'
-        && canManageAccountScope(deps.stateService, me, user) });
+      res.json({ affectedSessions, canDisableImmediately: affectedSessions === 0 && accountRole(user) === 'member' });
     } catch {
       res.status(503).json({ error: '会话影响读取失败，请重试' });
     }
@@ -336,10 +335,6 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
     const me = requireAccountManager(req, res);
     if (!me) return;
     const { username, password, name, isSystemOwner, role, externalLoginAllowed, invite, temporaryPassword } = req.body || {};
-    if (!me.isSystemOwner && (isSystemOwner === true || role === 'admin' || role === 'owner')) {
-      res.status(403).json({ error: '仅系统所有者可创建授权账号' });
-      return;
-    }
     if (role !== undefined && role !== 'admin' && role !== 'member') {
       res.status(400).json({ error: '请选择成员或管理员' });
       return;
@@ -361,7 +356,8 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
       const account = {
         username: normalizedUsername,
         name: typeof name === 'string' ? name : undefined,
-        isAdministrator: role === 'admin',
+        // Existing clients may still send the legacy flag. New grants must remain revocable.
+        isAdministrator: role === 'admin' || isSystemOwner === true,
         externalLoginAllowed: externalLoginAllowed === true,
         createdByAccountId: me.id,
       };
@@ -371,13 +367,13 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
       }
       const activation = invite === true ? await authService.createAccountInvitation(account) : null;
       const user = activation?.user ?? await authService.createLocalUser({
-        ...account, password: String(password || ''), isSystemOwner: isSystemOwner === true, temporaryPassword: temporaryPassword === true,
+        ...account, password: String(password || ''), temporaryPassword: temporaryPassword === true,
       });
       await authService.recordActivity({
         userId: me.id,
         userLogin: me.username || me.githubLogin,
         action: 'create-user',
-        summary: `创建${role === 'admin' ? '管理员' : '本地'}账号 ${user.username}`,
+        summary: `创建${account.isAdministrator ? '管理员' : '本地'}账号 ${user.username}`,
         targetType: 'user',
         targetId: user.id,
         ip: clientIp(req),
@@ -403,8 +399,7 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
     const { status, newPassword, role, externalLoginAllowed } = req.body || {};
     const bindingChange = status === undefined && newPassword === undefined && role === undefined
       && typeof externalLoginAllowed === 'boolean';
-    const enableMember = status === 'active' && newPassword === undefined && role === undefined && externalLoginAllowed === undefined;
-    const me = requireAccountManager(req, res, !bindingChange && !enableMember);
+    const me = requireAccountManager(req, res);
     if (!me) return;
     try {
       let result: CdsUser | null = await authService.findUserById(targetId);
@@ -413,10 +408,6 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
         return;
       }
       if (bindingChange) {
-        if (!me.isSystemOwner && (result.id === me.id || accountRole(result) !== 'member')) {
-          res.status(403).json({ error: '管理员只能为普通成员设置绑定资格' });
-          return;
-        }
         const current = await authService.setExternalLoginAllowed(result, externalLoginAllowed);
         if (!current) {
           res.status(409).json({ error: '账号已停用或权限有变化，请刷新当前成员' });
@@ -436,7 +427,7 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
       }
       if (role === 'admin') {
         if (status !== undefined || result.isSystemOwner || result.status !== 'active') {
-          res.status(400).json({ error: '只能为单个启用的非所有者账号授予管理员角色' });
+          res.status(400).json({ error: '只能为启用的成员账号授予管理员角色' });
           return;
         }
         if (result.isAdministrator) {
@@ -461,10 +452,6 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
         return;
       }
       if (status === 'active') {
-        if (!me.isSystemOwner && !canManageAccountScope(deps.stateService, me, result)) {
-          res.status(403).json({ error: '管理员只能启用当前管理范围内的普通成员' });
-          return;
-        }
         await setLinkedAccountStatus(deps.stateService, result, me, 'active', async () => {
           result = await authService.setUserStatus(targetId, 'active');
           if (!result) throw new AccountActionError(404, 'account_not_found', '目标账号不存在');
@@ -495,15 +482,13 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
   });
 
   const accountActions = new AccountActionsService(authService, (target, actor, apply) =>
-    setLinkedAccountStatus(deps.stateService, target, actor, 'disabled', apply), deps.availableProviders,
-    (actor, target) => canManageAccountScope(deps.stateService, actor, target));
+    setLinkedAccountStatus(deps.stateService, target, actor, 'disabled', apply), deps.availableProviders);
 
   function accountActionRoute(
-    ownerOnly: boolean,
     handle: (req: AuthedRequest, res: Response, actor: CdsUser) => Promise<void>,
   ) {
     return async (req: AuthedRequest, res: Response): Promise<void> => {
-      const actor = requireAccountManager(req, res, ownerOnly);
+      const actor = requireAccountManager(req, res);
       if (!actor) return;
       res.setHeader('Cache-Control', 'private, no-store');
       try {
@@ -518,27 +503,27 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
     };
   }
 
-  router.get('/auth/account-actions', accountActionRoute(false, async (_req, res, actor) => {
+  router.get('/auth/account-actions', accountActionRoute(async (_req, res, actor) => {
     const requests = await accountActions.list(actor);
     res.json({ requests: requests.map(publicAccountAction) });
   }));
-  router.get('/auth/account-actions/pending', accountActionRoute(true, async (_req, res, actor) => {
+  router.get('/auth/account-actions/pending', accountActionRoute(async (_req, res, actor) => {
     const requests = await accountActions.list(actor);
     res.json({ pending: requests.filter(item => item.status === 'pending').length });
   }));
-  router.post('/auth/account-actions', accountActionRoute(false, async (req, res, actor) => {
+  router.post('/auth/account-actions', accountActionRoute(async (req, res, actor) => {
     const request = await accountActions.submit(actor, req.body || {});
     res.status(201).json({ request: publicAccountAction(request) });
   }));
-  router.post('/auth/account-actions/:id/confirm', accountActionRoute(true, async (req, res, actor) => {
+  router.post('/auth/account-actions/:id/confirm', accountActionRoute(async (req, res, actor) => {
     const request = await accountActions.confirm(actor, req.params.id, req.body || {});
     res.json({ request: publicAccountAction(request) });
   }));
-  router.post('/auth/account-actions/:id/reject', accountActionRoute(true, async (req, res, actor) => {
+  router.post('/auth/account-actions/:id/reject', accountActionRoute(async (req, res, actor) => {
     const request = await accountActions.decide(actor, req.params.id, 'rejected', req.body?.reason);
     res.json({ request: publicAccountAction(request) });
   }));
-  router.post('/auth/account-actions/:id/cancel', accountActionRoute(false, async (req, res, actor) => {
+  router.post('/auth/account-actions/:id/cancel', accountActionRoute(async (req, res, actor) => {
     const request = await accountActions.decide(actor, req.params.id, 'cancelled', req.body?.reason);
     res.json({ request: publicAccountAction(request) });
   }));
@@ -556,7 +541,7 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
       else res.status(503).json({ error: '账号审计读取失败，请重试' });
     }
   });
-  router.post('/auth/account-action-audit/backfill', accountActionRoute(true, async (req, res, actor) => {
+  router.post('/auth/account-action-audit/backfill', accountActionRoute(async (req, res, actor) => {
     const request = await accountActions.backfill(actor, req.body || {});
     res.status(201).json({ request: publicAccountAction(request) });
   }));
@@ -580,9 +565,9 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
     }
     const limitRaw = Number(req.query.limit);
     const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 1000) : 200;
-    // System owner can query any user (or all); others are pinned to themselves.
+    // System administrators may query any user. Other accounts see their own activity.
     let userId: string | undefined;
-    if (me.isSystemOwner) {
+    if (isHumanSystemOwner(req)) {
       userId = typeof req.query.userId === 'string' && req.query.userId ? req.query.userId : undefined;
     } else {
       userId = me.id;

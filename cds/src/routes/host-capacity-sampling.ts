@@ -5,7 +5,7 @@ export function createHostCapacitySamplingRouter(service: HostCapacitySamplingSe
   const router = Router();
   router.use('/host-capacity/sampling', (req, res, next) => {
     if ((req as any).cdsProjectKey || !isHumanSystemOwner(req)) {
-      res.status(403).json({ error: '仅 CDS 系统所有者可配置只读容量采样' }); return;
+      res.status(403).json({ error: '仅 CDS 系统管理员可配置只读容量采样' }); return;
     }
     next();
   });

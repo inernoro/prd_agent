@@ -2,9 +2,9 @@ import { Router, type Request, type Response } from 'express';
 import crypto from 'node:crypto';
 import type { StateService } from '../services/state.js';
 import type { AuthService } from '../services/auth-service.js';
-import type { CdsUser } from '../domain/auth.js';
-import { isAuthenticatedHuman, isHumanSystemOwner } from '../services/human-auth.js';
-import { accountAdministrationScope, canManageAccountScope, humanPrincipalId, supportsHumanProjectGrant, beginHumanProjectGrantUpdate, isHumanProjectGrantUpdatePending,
+import { isSystemAdministrator, type CdsUser } from '../domain/auth.js';
+import { isHumanSystemOwner } from '../services/human-auth.js';
+import { humanPrincipalId, supportsHumanProjectGrant, beginHumanProjectGrantUpdate, isHumanProjectGrantUpdatePending,
   humanProjectGrantUpdateStatus, markHumanProjectGrantRecovery,
   boundedHumanAccessFlush as boundedFlush, reconcileHumanAccessRestore as reconcileGrantRestore,
   type FinishHumanAccessUpdate } from '../services/human-project-access.js';
@@ -19,9 +19,8 @@ export function createUserProjectAccessRouter(deps: {
     res.set('Cache-Control', 'private, no-store');
     const previewRequest: unknown = req.method === 'POST' ? req.body?.previewRequestId : undefined;
     const actor = (req as typeof req & { cdsUser?: CdsUser }).cdsUser;
-    const scopedAdmin = previewRequest === undefined && !isHumanSystemOwner(req);
-    if (scopedAdmin && (!actor?.isAdministrator || actor.authProvider === 'sso' || !isAuthenticatedHuman(req))) {
-      res.status(403).json({ error: '需要系统所有者或账号管理员权限。' }); return;
+    if (previewRequest === undefined && !isHumanSystemOwner(req)) {
+      res.status(403).json({ error: '需要系统管理员权限。' }); return;
     }
     const previewApproved = () => typeof previewRequest === 'string' && req.is('application/json')
       && req.headers['sec-fetch-site'] !== 'cross-site'
@@ -35,10 +34,9 @@ export function createUserProjectAccessRouter(deps: {
         res.status(403).json({ error: '没有可由你处理的预览访问申请。' }); return;
       }
       const user = await auth.findUserById(req.params.id);
-      if (!user || (scopedAdmin && !canManageAccountScope(state, actor!, user))) {
+      if (!user) {
         res.status(404).json({ error: '当前管理范围内没有该账号。' }); return;
       }
-      const allowed = scopedAdmin ? accountAdministrationScope(state, actor!.id) : undefined;
       const principalId = humanPrincipalId(user.id);
       if (isHumanProjectGrantUpdatePending(state, principalId)) {
         const update = humanProjectGrantUpdateStatus(state, principalId);
@@ -49,21 +47,18 @@ export function createUserProjectAccessRouter(deps: {
       const current = () => state.getProjectGrants().filter(g => g.principalId === principalId && !g.revokedAt);
       if (req.method !== 'GET') {
         if (user.isSystemOwner) {
-          res.status(400).json({ error: '系统所有者始终可访问全部项目，无需逐项授权。' }); return;
+          res.status(400).json({ error: '系统管理员始终可访问全部项目，无需逐项授权。' }); return;
         }
         const includeFuture = req.method === 'PUT' ? req.body?.includeFutureProjects : undefined;
         if (includeFuture !== undefined && typeof includeFuture !== 'boolean') {
           res.status(400).json({ error: '请重新选择是否自动授权未来项目。' }); return;
         }
         if (includeFuture === true && !isHumanSystemOwner(req)) {
-          res.status(403).json({ error: '请联系系统所有者开通未来项目授权。' }); return;
+          res.status(403).json({ error: '请联系系统管理员开通未来项目授权。' }); return;
         }
         const input = req.method === 'POST' ? [...current().map(grant => grant.projectId), req.params.projectId] : req.body?.projectIds;
         if (!Array.isArray(input) || input.some(id => typeof id !== 'string')) {
           res.status(400).json({ error: '请选择可操作分支的项目。' }); return;
-        }
-        if (allowed && input.some(id => !allowed.has(id))) {
-          res.status(403).json({ error: '只能授予当前管理员已获授权的项目。' }); return;
         }
         if (input.some(id => !supportsHumanProjectGrant(state.getProject(id)))) {
           res.status(400).json({ error: '请选择可操作分支的项目；共享服务暂不支持账号项目授权。' }); return;
@@ -85,13 +80,10 @@ export function createUserProjectAccessRouter(deps: {
         if (previewRequest !== undefined && (lockedUser.status !== 'active' || !await previewApproved())) {
           res.status(403).json({ error: '申请人或审批权限已变化，请刷新申请。' }); return;
         }
-        if (allowed) {
+        if (previewRequest === undefined && actor.isAdministrator) {
           const freshActor = await auth.findUserById(actor.id);
-          const freshScope = accountAdministrationScope(state, actor.id);
-          if (!freshActor?.isAdministrator || freshActor.status !== 'active' || lockedUser.isAdministrator || lockedUser.isSystemOwner
-            || state.getPrincipal(principalId)?.futureProjectGrant
-            || [...ids].some(id => !freshScope.has(id)) || current().some(grant => !freshScope.has(grant.projectId))) {
-            res.status(403).json({ error: '当前管理范围已更新，请重新打开项目授权。' }); return;
+          if (!isSystemAdministrator(freshActor)) {
+            res.status(403).json({ error: '当前管理权限已更新，请重新打开项目授权。' }); return;
           }
         }
         const priorPrincipal = state.getPrincipal(principalId);
@@ -204,13 +196,17 @@ export function createUserProjectAccessRouter(deps: {
       if (previewRequest !== undefined) {
         res.set('Cache-Control', 'private, no-store').json({ projectId: req.params.projectId, state: 'ready' }); return;
       }
-      res.json({ userId: user.id, allProjects: user.isSystemOwner,
+      res.json({ userId: user.id, allProjects: isSystemAdministrator(user),
+        // Explicit project grants remain independent of full access via a human login.
+        // They bound delegated devices and become effective again after revocation.
+        canEditProjectGrants: !user.isSystemOwner,
         canGrantFutureProjects: isHumanSystemOwner(req),
         includeFutureProjects: Boolean(state.getPrincipal(principalId)?.futureProjectGrant),
-        projects: state.getProjects().filter(supportsHumanProjectGrant).filter(p => !allowed || allowed.has(p.id)).map(p => ({
+        projects: state.getProjects().filter(supportsHumanProjectGrant).map(p => ({
         id: p.id, name: p.aliasName || p.name, repository: p.gitRepoUrl,
         previouslyAuthorized: state.getProjectGrants().some(g => g.principalId === humanPrincipalId(user.id) && g.projectId === p.id),
-        authorized: user.isSystemOwner || active.has(p.id),
+        authorized: isSystemAdministrator(user) || active.has(p.id),
+        assigned: active.has(p.id),
       })) });
     } catch (err) {
       if (finishUpdate) {
