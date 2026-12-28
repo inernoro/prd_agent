@@ -10,7 +10,18 @@ export function forEachStar(draw: (angle: number, radius: number, energy: number
   }
 }
 
-// 静止时恰好覆盖视口，细星核对齐像素中心。只生成一张透明矢量图，无逐星节点或逐帧绘制。
+const glow = (id: string, color: string) =>
+  `<radialGradient id="${id}"><stop stop-color="${color}" stop-opacity=".52"/><stop offset=".23" stop-color="${color}" stop-opacity=".105"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>`;
+const defs = `<defs>${glow('ice', '#91bfff')}${glow('sun', '#ffc387')}</defs>`;
+
+function image(width: number, height: number, content: string) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${defs}${content}</svg>`;
+  return 'url("data:image/svg+xml,' + encodeURIComponent(svg).replaceAll('(', '%28').replaceAll(')', '%29') + '")';
+}
+
+// 亮星沿用原来的光晕和落点。31px 容纳半径 15px 的光晕，中心仍对齐半像素。
+export const glintSize = 31;
+
 export function starField(
   width: number,
   height: number,
@@ -18,30 +29,32 @@ export function starField(
   y: number,
   radius: number,
   rotation: number,
+  dark: boolean,
 ) {
   const stars: string[] = [];
+  const glints: { left: number; top: number; image: string }[] = [];
   const turn = (rotation * Math.PI) / 180;
   forEachStar((angle, d, energy, tint) => {
-    const sx = Math.floor(x + radius * d * Math.cos(angle + turn)) + 0.5;
-    const sy = Math.floor(y + radius * d * Math.sin(angle + turn)) + 0.5;
-    if (sx < 0 || sy < 0 || sx > width || sy > height) return;
+    const px = Math.floor(x + radius * d * Math.cos(angle + turn)) + 0.5;
+    const py = Math.floor(y + radius * d * Math.sin(angle + turn)) + 0.5;
+    if (px < 0 || py < 0 || px > width || py > height) return;
+    // 仅入夜时单独合成少数亮星，其余星点共用一张静态图。
+    const twinkle = dark && energy > 0.71 && glints.length < 18;
+    const sx = twinkle ? glintSize / 2 : px;
+    const sy = twinkle ? glintSize / 2 : py;
     const color = tint < 0.25 ? '#ffe3bd' : tint < 0.74 ? '#c0dcff' : '#f4f5ff';
     const size = (0.52 + energy * 1.02).toFixed(2);
     const alpha = Math.min(1, 0.46 + 0.18 * tint + energy).toFixed(2);
+    let glyph = '';
     if (energy > 0.71) {
       const key = tint < 0.25 ? 'sun' : 'ice';
-      stars.push(`<circle cx="${sx}" cy="${sy}" r="${energy > 0.88 ? 15 : 7}" fill="url(#${key})"/>`);
+      glyph = `<circle cx="${sx}" cy="${sy}" r="${energy > 0.88 ? 15 : 7}" fill="url(#${key})"/>`;
       if (energy > 0.88)
-        stars.push(
-          `<path transform="translate(${sx} ${sy})" d="M0 -12L.58 -.58 10 0 .58 .58 0 12 -.58 .58 -10 0 -.58 -.58Z" fill="${color}" opacity=".68"/>`,
-        );
+        glyph += `<path transform="translate(${sx} ${sy})" d="M0 -12L.58 -.58 10 0 .58 .58 0 12 -.58 .58 -10 0 -.58 -.58Z" fill="${color}" opacity=".68"/>`;
     }
-    stars.push(
-      `<circle cx="${sx}" cy="${sy}" r="${size}" fill="${energy > 0.78 ? 'white' : color}" opacity="${alpha}"/>`,
-    );
+    glyph += `<circle cx="${sx}" cy="${sy}" r="${size}" fill="${energy > 0.78 ? 'white' : color}" opacity="${alpha}"/>`;
+    if (twinkle) glints.push({ left: px - sx, top: py - sy, image: image(glintSize, glintSize, glyph) });
+    else stars.push(glyph);
   });
-  const glow = (id: string, color: string) =>
-    `<radialGradient id="${id}"><stop stop-color="${color}" stop-opacity=".52"/><stop offset=".23" stop-color="${color}" stop-opacity=".105"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><defs>${glow('ice', '#91bfff')}${glow('sun', '#ffc387')}</defs>${stars.join('')}</svg>`;
-  return 'url("data:image/svg+xml,' + encodeURIComponent(svg).replaceAll('(', '%28').replaceAll(')', '%29') + '")';
+  return { background: image(width, height, stars.join('')), glints };
 }

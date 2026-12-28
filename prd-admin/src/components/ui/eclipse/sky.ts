@@ -1,8 +1,8 @@
 import sparks from '@/assets/eclipse/sparks.webp';
 import drift from '@/assets/eclipse/drift.webp';
-import { starField } from './stars';
+import { glintSize, starField } from './stars';
 import { getThemeTransitionRadius } from '@/lib/themeTransition';
-import { contactMs, eclipseMs, nightSkyMs } from './motion';
+import { contactMs, eclipseMs, nightSkyMs, starsFadeAt, starsSettleAt } from './motion';
 import { eclipseDepth } from './depth';
 
 // 预先取回两层透明星轨，切换过程中只做位移、旋转、透明度合成。
@@ -41,6 +41,7 @@ export function createSky() {
     animations = [];
     layer.remove();
     dust.style.backgroundImage = '';
+    dust.replaceChildren();
     trails.style.maskImage = '';
     reflection.style.maskImage = '';
   }
@@ -53,7 +54,8 @@ export function createSky() {
     const endRadius = edge * 1.16;
     const endAngle = 106;
     const depth = eclipseDepth(box);
-    dust.style.backgroundImage = starField(window.innerWidth, window.innerHeight, x, y, endRadius, endAngle);
+    const field = starField(window.innerWidth, window.innerHeight, x, y, endRadius, endAngle, dark);
+    dust.style.backgroundImage = field.background;
     trails.style.maskImage = depth.trails;
     reflection.style.maskImage = depth.reflection;
     reflection.hidden = !depth.reflection;
@@ -115,7 +117,7 @@ export function createSky() {
       [0.69, edge * 1.02, 89, 0.92],
       [0.795, edge * 1.115, 101, 0.62],
       [0.87, edge * 1.15, 105, 0.27],
-      [0.935, endRadius, endAngle, 0],
+      [starsSettleAt / eclipseMs, endRadius, endAngle, 0],
     ];
     run(
       ice,
@@ -133,7 +135,30 @@ export function createSky() {
       ],
       contactMs,
     );
-    // 入夜后留一段纯星空，再柔和消隐。天亮沿用原来的时长，开关和背景换色不等待星空。
+    // 星轨停稳后错开明暗和周期。只合成小块透明度，闪两次即止，整体亮度由父层控制。
+    field.glints.forEach(({ left, top, image }, i) => {
+      const star = document.createElement('span');
+      Object.assign(star.style, {
+        position: 'absolute',
+        left: left + 'px',
+        top: top + 'px',
+        width: glintSize + 'px',
+        height: glintSize + 'px',
+        backgroundImage: image,
+      });
+      dust.append(star);
+      animations.push(
+        star.animate(
+          [
+            { opacity: 1, easing: 'ease-in-out' },
+            { opacity: 0.16 + (i % 5) * 0.05, easing: 'ease-in-out' },
+            { opacity: 1 },
+          ],
+          { delay: starsSettleAt + ((i * 617) % 1000), duration: 1100 + ((i * 293) % 490), iterations: 2 },
+        ),
+      );
+    });
+    // 天亮沿用原来的时长，开关和背景换色不等待星空。
     const duration = dark ? nightSkyMs : eclipseMs;
     const brightness = dark
       ? [
@@ -141,10 +166,8 @@ export function createSky() {
           [1040, 0],
           [1390, 0.33],
           [1660, 0.8],
-          [1870, 1],
-          [2510, 1],
-          [2900, 0.8],
-          [3380, 0.21],
+          [starsSettleAt, 1],
+          [starsFadeAt, 1],
           [duration, 0],
         ]
       : [
@@ -156,7 +179,11 @@ export function createSky() {
         ];
     run(
       dust,
-      brightness.map(([ms, opacity]) => ({ offset: ms / duration, opacity })),
+      brightness.map(([ms, opacity]) => ({
+        offset: ms / duration,
+        opacity,
+        easing: ms === starsFadeAt ? 'ease-in-out' : 'linear',
+      })),
       duration,
     ).onfinish = finish;
     run(

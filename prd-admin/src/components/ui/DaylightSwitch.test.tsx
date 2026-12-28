@@ -128,13 +128,37 @@ it('短轨减速到星核落点，星空原尺寸停留后单独淡出，清理�
   const settled = Number(motion.frames.at(-1)?.offset) * eclipseMs;
   const plateau = still.frames.filter((f) => f.opacity === 1).map((f) => Number(f.offset) * nightSkyMs);
   expect(plateau[0]).toBeCloseTo(settled);
-  expect(plateau[1] - plateau[0]).toBeGreaterThanOrEqual(600);
-  expect(nightSkyMs - plateau[1]).toBeGreaterThan(1000);
+  expect(plateau[1] - plateau[0]).toBeCloseTo(2200);
+  expect(nightSkyMs - plateau[1]).toBeCloseTo(2000);
   expect(still.frames.at(-1)?.opacity).toBe(0);
   expect(decodeURIComponent(field.style.backgroundImage)).toContain('<circle');
   still.onfinish!();
   expect(field.style.backgroundImage).toBe('');
   expect(field.isConnected).toBe(false);
+});
+
+it('入夜落定后少数亮星错峰明灭，反向切换清除闪烁，天亮不重播', () => {
+  render().click();
+  const button = render(true);
+  const dust = document.querySelector<HTMLElement>('.eclipse-dust')!;
+  const twinkles = animations.filter((a) => a.target.parentElement === dust);
+  expect(twinkles.length).toBeGreaterThan(1);
+  expect(twinkles.length).toBeLessThanOrEqual(18);
+  expect(new Set(twinkles.map((a) => a.timing.delay)).size).toBeGreaterThan(1);
+  expect(new Set(twinkles.map((a) => a.timing.duration)).size).toBeGreaterThan(1);
+  for (const { timing, frames } of twinkles) {
+    expect(timing.delay).toBeGreaterThanOrEqual(1870);
+    expect(Number(timing.delay) + Number(timing.duration) * Number(timing.iterations)).toBeLessThan(nightSkyMs);
+    expect(frames.map((f) => f.opacity)).toEqual([1, expect.any(Number), 1]);
+    expect(Number(frames[1].opacity)).toBeGreaterThan(0);
+    expect(Number(frames[1].opacity)).toBeLessThan(0.5);
+    expect(frames.every((f) => !f.transform)).toBe(true);
+  }
+  Object.assign(animations.find((a) => a.target.className === 'eclipse-shade')!, { playState: 'finished' });
+  button.click();
+  render(false);
+  for (const a of twinkles) expect(a.cancel).toHaveBeenCalledOnce();
+  expect(document.querySelector('.eclipse-dust')!.childElementCount).toBe(0);
 });
 
 it('星轨慢放不延长月面与换色，余辉中再点击仍按正常速度切换', () => {
