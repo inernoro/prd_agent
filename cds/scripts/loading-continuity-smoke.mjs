@@ -66,6 +66,11 @@ try {
       }
       if (!p.startsWith('/api/auth/')) { requests.push(p); await data.promise; }
       let payload = resolveFixture(p) ?? {};
+      // Older controllers can return HTTP 200 with no memory contract. Exercise the
+      // degraded path explicitly instead of racing the assertion with React's render.
+      if (p === '/api/speed/memory') payload = requestUrl.searchParams.get('period') === '1h'
+        ? { now:50, projects:1, current:{ waiting:1, unknown:0, measured:0, sampledAt:null, running:null,
+          longestMs:7000, serviceMiB:null, minDeficitMiB:123 }, timeline:null } : {};
       if (p === `/api/projects/${FIXTURE_PROJECT_ID}/planning` && requestUrl.searchParams.get('timeline') === '1') {
         payload = { ...payload, timeline: { debts: [], debtEvents: [] } };
       }
@@ -154,6 +159,15 @@ try {
         // 旧地址转到 /perf，并读取接口快慢。
         assert(new URL(page.url()).pathname === '/perf', 'improvements must redirect to /perf');
         assert(requests.includes('/api/speed'), 'improvements must read the speed overview');
+        await page.getByText('内存数据暂时不可用', {exact:true}).waitFor();
+        await page.getByText('这台 CDS 还没开始记录', {exact:true}).waitFor();
+        assert(await page.getByRole('combobox',{name:'系统',exact:true}).isEnabled(), 'project switching must remain available');
+        const panel = page.getByRole('region',{name:'内存与启动'});
+        await panel.getByRole('button',{name:/看趋势/}).click();
+        await panel.getByText('内存历史暂时不可用。',{exact:true}).waitFor();
+        assert((await panel.innerText()).includes('123 MiB'), 'a null timeline must preserve the current deficit');
+        assert(requests.includes('/api/client-events'), 'invalid readings must leave a client event');
+        await panel.getByRole('button',{name:/收起/}).click();
       }
       if (!before && scene.kind === 'personal-settings') {
         await page.getByRole('heading', { name: '个人设置', exact: true }).waitFor();

@@ -222,11 +222,7 @@ public static class OverviewConsoleEndpoints
                             ?? "未声明调用方";
                     }
 
-                    var model = doc.AsNullableString("Model")?.Trim();
-                    if (string.IsNullOrWhiteSpace(model))
-                    {
-                        model = doc.AsNullableString("LogicalModelPublicId")?.Trim() ?? "未知型号";
-                    }
+                    var model = LogModelIdentity.ForOverview(doc) ?? "未知型号";
 
                     var ok = string.Equals(sample.Status, "succeeded", StringComparison.OrdinalIgnoreCase);
                     var isFailed = string.Equals(sample.Status, "failed", StringComparison.OrdinalIgnoreCase);
@@ -551,9 +547,7 @@ public static class OverviewConsoleEndpoints
             cacheSavings = Math.Max(0m, cacheReadTokens * inputPrice.Value / 1_000_000m - cacheReadCost.Value);
         }
 
-        var modelName = d.AsNullableString("Model")?.Trim();
-        if (string.IsNullOrWhiteSpace(modelName))
-            modelName = d.AsNullableString("LogicalModelPublicId")?.Trim();
+        var modelName = LogModelIdentity.ForOverview(d);
 
         return new LogSample(
             StartedAtUtc: d.AsNullableUtcDateTime("StartedAt"),
