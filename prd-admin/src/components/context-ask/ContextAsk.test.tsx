@@ -368,7 +368,11 @@ it('隐藏提示保留连续撤回，失败后不丢步骤，下一步只使用�
     await act(async () => button('一键撤回').click());
     expect(el.querySelector('[role=alert]')).toBeTruthy();
     expect(previous).not.toHaveBeenCalled();
-    await act(async () => button('一键撤回').click());
+    act(() => el.querySelector<HTMLButtonElement>('.rewrite-record')!.click());
+    expect(el.querySelectorAll('.micro-undo')).toHaveLength(1);
+    expect(el.querySelector('[role=alert]')).toBeTruthy();
+    expect(button('关闭修改结果')).toBeUndefined();
+    await act(async () => button('撤回上次').click());
     expect(latest.mock.calls).toEqual([['v3'], ['v3']]);
     vi.useFakeTimers();
     await act(async () => button('继续撤回').click());

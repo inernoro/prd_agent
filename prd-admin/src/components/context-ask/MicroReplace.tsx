@@ -406,7 +406,7 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
     </section>;
   const historyButton = recordCount > 0 && <button type="button" className="rewrite-record" aria-expanded={showHistory}
       aria-label={compactRecord ? `改写记录 ${recordCount}${changed ? ' 待确认' : ''}` : undefined}
-      onClick={() => setShowHistory(v => !v)}>
+      onClick={() => { setSaved(undefined); setShowHistory(v => !v); }}>
       <History size={15} />{!compactRecord && '改写记录'}<strong>{recordCount}</strong>{!compactRecord && open && changed && <small>待确认</small>}
     </button>;
   const record = !compactRecord && (recordCount > 0 || saved || error) && <RewriteCorner>
