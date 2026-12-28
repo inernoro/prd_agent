@@ -244,6 +244,11 @@ export async function startEgressRelay(options: EgressRelayOptions): Promise<Egr
         const responseHeaders = { ...upstreamResponse.headers };
         delete responseHeaders.location;
 
+        // A 403 may carry a provider billing code instead of a gateway auth
+        // rejection. Observe the same bytes before either forwarding path.
+        if (options.browserFilm && options.runId && options.sourceSystem === 'map')
+          observeFilmBalance(upstreamResponse, code => { balanceRefusal = code; });
+
         if (statusCode === 401 || statusCode === 403) {
           const chunks: Buffer[] = [];
           let totalBytes = 0;
@@ -314,8 +319,6 @@ export async function startEgressRelay(options: EgressRelayOptions): Promise<Egr
           return;
         }
 
-        if (options.browserFilm && options.runId && options.sourceSystem === 'map')
-          observeFilmBalance(upstreamResponse, code => { balanceRefusal = code; });
         res.writeHead(statusCode, responseHeaders);
         upstreamResponse.pipe(res);
         // pipe 不会把上游响应体的中断传给下游：MAP 发完响应头后断流，下游要等 90 秒超时才知道。

@@ -316,6 +316,7 @@ describe('model egress relay', () => {
 
   it('leaves temporary failures, oversized frames and billing text in model output retryable', async () => {
     const code = 'insufficient_balance';
+    const authRejections: string[] = [];
     const events = [
       'data: {"type":"response.output_text.delta","delta":"insufficient_balance","error":{"code":"insufficient_balance"}}',
       'data: {"type":"response.completed","response":{"status":"completed","error":{"code":"insufficient_balance"}}}',
@@ -338,15 +339,23 @@ describe('model egress relay', () => {
       modelBaseUrl: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/gw/v1`,
       modelGatewayCredential: 'ticket', relayClientToken: 'placeholder', port: 0, isDeniedAddress: () => false,
       sourceSystem: 'map', runId: 'film', browserFilm: true,
+      onTerminalGatewayRejection: ({ errorCode }) => authRejections.push(errorCode),
     });
     for (const status of [200, 429, 403, 402]) {
       const response = await fetch(`${relay.proxiedBaseUrl}/responses`, {
         method: 'POST', headers: { Authorization: 'Bearer placeholder' }, body: '{}',
       });
       expect(response.status).toBe(status);
-      await response.text();
+      if (status === 403) {
+        expect(await response.json()).toEqual({ error: { code, message: code } });
+      } else if (status === 402) {
+        expect(await response.json()).toMatchObject({ error: { code, type: 'insufficient_quota' } });
+      } else {
+        await response.text();
+      }
     }
     expect(calls).toBe(3);
+    expect(authRejections).toEqual([]);
   });
 
   it('closes the downstream stream as soon as the upstream drops mid-response', async () => {
@@ -562,6 +571,7 @@ describe('model egress relay', () => {
       relayClientToken: 'placeholder',
       port: 0,
       isDeniedAddress: () => false,
+      sourceSystem: 'map', runId: 'film-policy', browserFilm: true,
       onTerminalGatewayRejection: (info) => notifications.push(info),
     });
 
