@@ -454,7 +454,7 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
   };
 
   const copyAgentTask = async (task: SpeechQuickTask) => {
-    const prompt = buildSpeechTaskPrompt(resolvedEndpoint, task, selectedVoice?.name);
+    const prompt = buildSpeechTaskPrompt(resolvedEndpoint, task, selectedVoice?.id);
     if (await copyToClipboard(prompt)) {
       setCopiedTask(task);
       toast.success('配音指令已复制，直接发送给任意智能体即可');

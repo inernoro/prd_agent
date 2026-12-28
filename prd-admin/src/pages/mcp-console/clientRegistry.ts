@@ -85,13 +85,15 @@ export function buildUnifiedConnectionPrompt(
 
 export type SpeechQuickTask = 'tts' | 'doc' | 'video';
 
-/** 让智能体直接执行语音配音的参数化指令，无需粘贴任何代码或配置片段。 */
+const SAFE_VOICE_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+/** 让智能体直接执行语音配音的参数化指令，只传递稳定音色 ID 数据，不嵌入自由文本展示名。 */
 export function buildSpeechTaskPrompt(
   endpointUrl: string,
   task: SpeechQuickTask,
-  voiceName?: string,
+  voiceId?: string,
 ): string {
   const qs = new URLSearchParams({ task });
-  if (voiceName?.trim()) qs.set('voice', voiceName.trim());
+  if (voiceId && SAFE_VOICE_ID_PATTERN.test(voiceId)) qs.set('voice', voiceId);
   return `read ${mapSkillUrl(endpointUrl, 'SKILL.md')}?${qs.toString()}`;
 }
