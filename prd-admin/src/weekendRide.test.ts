@@ -1,10 +1,29 @@
 import { expect, it } from 'vitest'
 import {
-  addRoute, deleteRoute, editRoute, initialState, isBeginner, isValidRoute, loadState, recordRide, routeErrors,
+  addRoute, deleteRoute, editRoute, filterRoutes, initialState, isBeginner, isValidRoute, loadState, recordRide, routeErrors,
   routes, saveState, storageKey, toggleFavorite, totalKm,
 } from './weekendRide'
 
 const custom = { id: 'test', name: '测试线', km: 15, maxSlope: 5, waterKm: 7, waterPlace: '亭子' }
+
+it('includes km 6 but not km 7 and combines water with search and mode', () => {
+  const six = { ...custom, id: 'six', waterKm: 6 }
+  const steep = { ...six, id: 'steep', maxSlope: 6 }
+  const state = { ...initialState(), customRoutes: [six, custom, steep], favorites: ['six', 'test'] }
+  expect(filterRoutes(state, '全部', '测试线')).toEqual([six, custom, steep])
+  expect(filterRoutes(state, '全部', '测试线', true)).toEqual([six, steep])
+  expect(filterRoutes(state, '新手', '亭子', true)).toEqual([six])
+  expect(filterRoutes(state, '收藏', '亭子', true)).toEqual([six])
+  expect(filterRoutes(state, '收藏', '湖心驿站', true)).toEqual([])
+})
+
+it('restores all routes after an empty combined search without changing saved data', () => {
+  const state = recordRide(toggleFavorite(addRoute(initialState(), custom), custom.id), custom.id, '2026-01-01', 30)
+  const before = JSON.stringify(state)
+  expect(filterRoutes(state, '收藏', '亭子', true)).toEqual([])
+  expect(filterRoutes(state, '全部', '', false)).toEqual([...routes, custom])
+  expect(JSON.stringify(state)).toBe(before)
+})
 
 it('includes both limits but excludes either excess', () => {
   expect(routes.filter(isBeginner).map(r => r.name)).toEqual(['环湖绿道', '湖畔线', '白鹭湾', '北岸绿道'])

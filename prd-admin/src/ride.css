@@ -8,6 +8,11 @@ small,.line .star,.row span,.meter strong{margin-left:auto}
 header small{font:bold 17px serif;letter-spacing:.22em}
 .layout{display:grid;grid-template-columns:minmax(290px,29%) minmax(0,1fr);gap:3%;padding:22px 0}
 section,article,.row button,strong{min-width:0}
+button.water-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:44px;padding:6px 10px;color:var(--ink);background:#e5ede4;white-space:normal}
+.water-toggle i{flex:0 0 40px;padding:3px;border-radius:20px;background:#64746e}
+.water-toggle i::before{content:'';display:block;width:18px;height:18px;border-radius:50%;background:white}
+.water-toggle[aria-checked=true] i{background:var(--orange)}
+.water-toggle[aria-checked=true] i::before{margin-left:auto}
 section{border-right:1px solid #a5afa1;padding-right:7%}
 .line{min-height:44px}
 button,input{font:inherit;color:inherit;background:none;border:none;min-height:44px}

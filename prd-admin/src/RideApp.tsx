@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { Search, Star, Droplet, Mountain, BookOpen, Plus } from 'lucide-react'
 import RideLog from './RideLog'
 import RideRouteEditor, { type EditorAction } from './RideRouteEditor'
-import { allRoutes, isBeginner, loadState, saveState, toggleFavorite, type Route } from './weekendRide'
+import { filterRoutes, isBeginner, loadState, saveState, toggleFavorite, type Route } from './weekendRide'
 import './ride.css'
 
 function Terrain({ route }: { route: Route }) {
@@ -42,8 +42,13 @@ function RideApp() {
   const [filter,setFilter] = useState<typeof filters[number]>('全部')
   const [selected,select] = useState('')
   const starred = (id:string) => state.favorites.includes(id)
-  const list = allRoutes(state).filter(r => `${r.name} ${r.waterPlace}`.toLowerCase().includes(query.trim().toLowerCase()) &&
-    (filter==='全部' || (filter==='新手' ? isBeginner(r) : starred(r.id))))
+  const [earlyWater,setEarlyWater] = useState(false)
+  const list = filterRoutes(state, filter, query, earlyWater)
+  function resetFilters() {
+    setFilter('全部')
+    setQuery('')
+    setEarlyWater(false)
+  }
   const current = list.find(r=>r.id===selected) ?? list[0]
   const [log,setLog] = useState<'history' | 'new' | null>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -64,16 +69,14 @@ function RideApp() {
     {log && <RideLog route={log==='new' ? current ?? null : null} state={state} failed={failed} update={update} dismiss={choose=>{
       setLog(null)
       if (choose) {
-        setFilter('全部')
-        setQuery('')
+        resetFilters()
         search.current?.focus()
       }
     }}/> }
     <div className="layout"><section aria-label="路线目录">
       {editor && <RideRouteEditor action={editor} state={state} dismiss={()=>setEditor(null)} commit={(next,id)=>{
         update(next)
-        setFilter('全部')
-        setQuery('')
+        resetFilters()
         select(id)
         requestAnimationFrame(()=>directory.current?.querySelector<HTMLButtonElement>('[data-active="true"] button')?.focus())
       }}/>}
@@ -83,6 +86,9 @@ function RideApp() {
       <p className="storage-note">自建路线、收藏和记录仅保存在当前浏览器。</p>
       <label><Search size={19}/><input ref={search} type="search" aria-label="查找路线或补水点" placeholder="查找路线或补水点" value={query} onChange={e=>setQuery(e.target.value)}/></label>
       <nav aria-label="路线筛选">{filters.map(f=><button key={f} aria-pressed={filter===f} onClick={()=>setFilter(f)}>{f}</button>)}</nav>
+      <button className="water-toggle" role="switch" aria-checked={earlyWater} onClick={()=>setEarlyWater(v=>!v)}>
+        <span>前 6 公里可补水</span><i aria-hidden="true"/>
+      </button>
       {failed && <p role="alert">本地保存失败，更改仅在本次浏览中有效。</p>}
       <div className="list" ref={directory}>{list.map(r=><div key={r.id} className="row" data-active={r.id===current?.id}>
         <button aria-pressed={r.id===current?.id} onClick={()=>select(r.id)}><strong>{r.name}</strong><span>{r.km} km · {r.maxSlope}%</span></button>{favorite(r)}
@@ -101,7 +107,12 @@ function RideApp() {
       <figure><Terrain route={current}/><figcaption>地形与轨迹仅为示意，不作导航。补水点请出发前核实。</figcaption></figure>
       <div className="stats"><div><Mountain/>最大坡度 <b>{current.maxSlope}%</b></div><div><Droplet/>第 {current.waterKm} 公里补水 <b>{current.waterPlace}</b></div></div>
       <p>新手标准：全程 ≤ 15 公里，最大坡度 ≤ 5%。</p>
-    </article> : <article><h2>没有符合条件的路线</h2><p>换个关键词，或点亮路线旁的星标加入收藏。</p><button className="reset" onClick={()=>{setFilter('全部');setQuery('')}}>查看全部路线</button></article>}
+    </article> : <article>
+      <h2 role="status">没有符合条件的路线</h2>
+      <p>{filter==='收藏' && !state.favorites.length ? '还没有收藏路线。返回全部路线后，点亮星标即可收藏。' : '试试其他关键词，或放宽筛选条件。'}</p>
+      <p>清除筛选会清空搜索、关闭补水筛选并显示全部路线，保留收藏和骑行记录。</p>
+      <button className="reset" onClick={()=>{ resetFilters(); search.current?.focus() }}>清除筛选</button>
+    </article>}
     </div>
   </main>
 }

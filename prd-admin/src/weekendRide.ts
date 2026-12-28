@@ -32,6 +32,16 @@ export interface RideState {
   rides: readonly Ride[]
 }
 
+export function filterRoutes(state: RideState, mode: '全部' | '新手' | '收藏', query: string, earlyWater = false) {
+  const term = query.trim().toLowerCase()
+  return allRoutes(state).filter(r =>
+    (!earlyWater || r.waterKm <= 6) &&
+    (mode !== '新手' || isBeginner(r)) &&
+    (mode !== '收藏' || state.favorites.includes(r.id)) &&
+    `${r.name} ${r.waterPlace}`.toLowerCase().includes(term)
+  )
+}
+
 export function initialState(): RideState {
   return { customRoutes: [], favorites: [], rides: [] }
 }
