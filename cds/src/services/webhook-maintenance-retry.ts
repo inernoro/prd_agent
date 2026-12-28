@@ -21,9 +21,9 @@ type RetryState = {
   getBranch(id: string): BranchEntry | undefined;
   getProject(id: string): { paused?: boolean } | undefined;
   save(hints: Array<{ kind: 'branches'; id: string }>): void;
-  flush(): Promise<void>;
+  flush(projectId?: string): Promise<void>;
 };
-const running = new WeakSet<RetryState>();
+const running = new WeakMap<RetryState, Set<string>>();
 
 // 两条补发路径只修改当前分支的派发字段。领取和结果仍分别落盘，
 // 不能让一次补发把其他项目的构建日志和部署历史一起复制到主线程。
@@ -37,10 +37,25 @@ export async function resumeMaintenanceDeploys(state: RetryState, deps: {
   now?: () => number;
   record?(branchId: string, result: string): void;
 }): Promise<void> {
-  if (running.has(state) || deps.draining()) return;
-  running.add(state);
-  try {
-    for (const branch of state.getAllBranches()) {
+  if (deps.draining()) return;
+  const active = running.get(state) ?? new Set<string>();
+  running.set(state, active);
+  const projects = new Map<string, BranchEntry[]>();
+  for (const branch of state.getAllBranches()) {
+    if (!branch.maintenanceDeferredDeploy || active.has(branch.projectId)) continue;
+    const group = projects.get(branch.projectId) ?? [];
+    group.push(branch);
+    projects.set(branch.projectId, group);
+  }
+  const results = await Promise.allSettled([...projects].map(async ([id, branches]) => {
+    active.add(id);
+    try { await retryProject(branches); }
+    finally { active.delete(id); }
+  }));
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
+
+  async function retryProject(branches: BranchEntry[]) {
+    for (const branch of branches) {
       const pending = branch.maintenanceDeferredDeploy;
       if (!pending || deps.draining()) continue;
       const now = (deps.now ?? Date.now)();
@@ -52,13 +67,24 @@ export async function resumeMaintenanceDeploys(state: RetryState, deps: {
       if (obsolete || failure) {
         branch.maintenanceDeferredDeploy = undefined;
         if (failure) { branch.lastDeployDispatchStatus = 'failed'; branch.lastDeployDispatchError = failure; }
-        saveDispatchBranch(state, branch.id); await state.flush(); deps.record?.(branch.id, failure ?? '已被更新的部署取代');
+        saveDispatchBranch(state, branch.id); await state.flush(branch.projectId); deps.record?.(branch.id, failure ?? '已被更新的部署取代');
         continue;
       }
       if (state.getProject(branch.projectId)?.paused) continue;
       pending.claimed = true;
       pending.attempts += 1;
-      saveDispatchBranch(state, branch.id); await state.flush(); // 先持久化领取；重启后不盲目重复一个可能已被接收的请求。
+      try {
+        saveDispatchBranch(state, branch.id);
+        await state.flush(branch.projectId);
+      } catch (error) {
+        // No network request was issued. Undo only this claim, never a successor.
+        if (state.getBranch(branch.id)?.maintenanceDeferredDeploy === pending) {
+          pending.claimed = false;
+          pending.attempts--;
+          saveDispatchBranch(state, branch.id);
+        }
+        throw error;
+      }
       if (state.getBranch(branch.id)?.maintenanceDeferredDeploy !== pending || branch.githubCommitSha !== pending.commitSha) continue;
       try {
         await deps.dispatch(branch.id, pending.commitSha);
@@ -66,7 +92,7 @@ export async function resumeMaintenanceDeploys(state: RetryState, deps: {
         branch.maintenanceDeferredDeploy = undefined;
         branch.lastDeployDispatchStatus = 'accepted';
         branch.lastDeployDispatchError = undefined;
-        saveDispatchBranch(state, branch.id); await state.flush(); deps.record?.(branch.id, '自更新结束，部署端点已接收补发');
+        saveDispatchBranch(state, branch.id); await state.flush(branch.projectId); deps.record?.(branch.id, '自更新结束，部署端点已接收补发');
       } catch (error) {
         if (state.getBranch(branch.id)?.maintenanceDeferredDeploy !== pending) continue;
         if (error instanceof SelfUpdateDeferredError) pending.claimed = false;
@@ -75,8 +101,8 @@ export async function resumeMaintenanceDeploys(state: RetryState, deps: {
           branch.lastDeployDispatchStatus = 'failed';
           branch.lastDeployDispatchError = '补发失败或接收结果未确认，需要检查部署记录后手动重试';
         }
-        saveDispatchBranch(state, branch.id); await state.flush(); deps.record?.(branch.id, branch.lastDeployDispatchError ?? '仍在自更新，等待下轮有界补发');
+        saveDispatchBranch(state, branch.id); await state.flush(branch.projectId); deps.record?.(branch.id, branch.lastDeployDispatchError ?? '仍在自更新，等待下轮有界补发');
       }
     }
-  } finally { running.delete(state); }
+  }
 }
