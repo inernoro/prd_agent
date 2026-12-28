@@ -56,11 +56,15 @@ public class EmergenceSourcesTests
             TreeId = run.TreeId, CreatedAt = start.AddSeconds(i), Text = i == 0 ? "怎么限流?" : $"消息{i}",
             Role = i % 2 == 0 ? EmergenceMessageRole.User : EmergenceMessageRole.Assistant,
         }).ToList();
+        var requestId = Guid.NewGuid().ToString("D");
+        rows[2].ClientRequestId = requestId;
         rows.Add(new EmergenceMessage { TreeId = "elsewhere", Role = EmergenceMessageRole.User, Text = "怎样验证？" });
         rows.Add(new EmergenceMessage { TreeId = run.TreeId, Role = EmergenceMessageRole.User, Text = run.Prompt, RunId = run.Id, CreatedAt = start.AddSeconds(11) });
         await messages.InsertManyAsync(rows);
 
         var (history, asked) = await EmergenceRunner.DiscussionHistoryAsync(messages, run, CancellationToken.None);
+        history.First().ClientRequestId.ShouldBe(requestId);
+        history.Skip(1).ShouldAllBe(m => m.ClientRequestId == null);
         history.Select(m => m.Text).ShouldBe(Enumerable.Range(2, 8).Select(i => $"消息{i}"));
         asked.Count().ShouldBe(6);
         var raw = "分开排队。\n追问：怎么限流？\n追问：如何排队？\n追问：怎样验证？";

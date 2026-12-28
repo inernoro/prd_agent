@@ -91,6 +91,8 @@ public class EmergenceMessage
     public List<string> FollowUps { get; set; } = new();
     public List<EmergenceRef> Refs { get; set; } = new();
     public string? RunId { get; set; }
+    /// <summary>用户提问的提交编号。回执丢失后区分同文的手写提问和追问，随消息删除。</summary>
+    public string? ClientRequestId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 

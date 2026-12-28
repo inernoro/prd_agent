@@ -84,9 +84,9 @@ export async function installEmergenceFixture(target, { thinkMs = 5000, posterSu
         if (sub === 'materials') { t.materials = [...t.materials, ...(body().entryIds ?? []).map((e) => material(e.replace('e-', '')))]; t.tree.useSystem = false; return send({ skipped: [] }); }
         if (sub === 'runs' && body().kind === 'launch') { launched = Date.now(); t.run = run({ id: `go-${id}`, treeId: id, picked: [] }); return send({ treeId: id, run: t.run }); }
         if (sub === 'runs' && body().kind === 'discuss') {
-          const { prompt } = body(), runId = `talk-${id}-${t.messages.length}`;
+          const { prompt, clientRequestId } = body(), runId = `talk-${id}-${t.messages.length}`;
           t.messages = [...t.messages,
-            { id: `${runId}-q`, role: 'user', runId, text: prompt, refs: [], createdAt: AT },
+            { id: `${runId}-q`, role: 'user', runId, clientRequestId, text: prompt, refs: [], createdAt: AT },
             { id: `${runId}-a`, role: 'assistant', runId, text: '可以先问有几个人一起用[1]。', refs: [ref('talk', 3)], followUps: ['如果三个人都要审稿，该选哪个套餐？'], createdAt: AT }];
           return send({ treeId: id, run: run({ id: runId, treeId: id, kind: 'discuss', status: 'Done', prompt }) });
         }

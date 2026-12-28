@@ -132,6 +132,7 @@ export type EmergenceMessage = {
   followUps?: string[];
   refs: EmergenceRef[];
   runId?: string;
+  clientRequestId?: string | null;
   createdAt: string;
 };
 

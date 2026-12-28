@@ -60,11 +60,16 @@ export function writeDraft(key: string | undefined, draft: Draft) {
 }
 
 // 只认这次发送以后出现的任务。同一方向可以多次问「怎么写？」，旧答案不能证明新稿已发送。
-function matchingRuns(s: Session, action: string, node: string, draft: Draft, requestId?: string) {
+function matchingRuns(s: Session, action: string, node: string, draft: Draft, requestId?: string, allowLegacy = true) {
   const text = draft.text.trim(), run = s.run;
   const ids = new Set<string>();
   if (action === 'discuss' && !node) {
-    for (const m of s.messages) if (m.role === 'user' && m.text === text && m.runId) ids.add(m.runId);
+    // 讨论先建任务再写消息。运行中的同文任务不能证明是哪一次提交，等用户消息里的编号。
+    for (const m of s.messages) {
+      if (m.role !== 'user' || m.text !== text || !m.runId) continue;
+      if (m.clientRequestId ? m.clientRequestId === requestId : allowLegacy) ids.add(m.runId);
+    }
+    return ids;
   } else if (action === 'launch' && !node) {
     // 同一摘要后面可能是两份不同的原稿。只有旧画布没有提交编号，才沿用原来的核对方式。
     if (s.launchRequestId ? s.launchRequestId !== requestId : s.focus !== clip(text, 200, 'stored')) return ids;
@@ -80,13 +85,15 @@ function matchingRuns(s: Session, action: string, node: string, draft: Draft, re
   return ids;
 }
 
+const followUpSlot = (text: string) => 'followUp:' + text.trim();
+
 // 把待确认状态放在这一版草稿里。任何键入或改选都会通过 writeDraft 整份替换，自然撤销这个标记。
 export function markSubmission(s: Session, input: StartEmergenceRunInput, followUp = false) {
   const action = input.kind;
   if (action !== 'discuss' && action !== 'launch' && action !== 'root' && action !== 'explore') return;
   const node = action === 'root' ? ORIGIN : input.nodeId ?? '';
   // 每个待确认的追问独立重试，不占用输入框的草稿和手动提交编号。
-  const key = draftKey(s.id, followUp ? 'followUp:' + input.prompt : node), stored = readStored(key);
+  const key = draftKey(s.id, followUp ? followUpSlot(input.prompt ?? '') : node), stored = readStored(key);
   const draft: Draft | undefined = followUp ? { text: input.prompt ?? '' } : stored?.draft;
   if (!key || !draft) return;
   const submitted = action === 'launch' ? draft.text : draft.text.trim();
@@ -95,8 +102,8 @@ export function markSubmission(s: Session, input: StartEmergenceRunInput, follow
   const scope = JSON.stringify([s.system, s.materials.filter(m => m.kind !== 'system').map(m => m.id).sort(), input.picked]);
   const requestId = stored?.action === action && stored.scope === scope && typeof stored.requestId === 'string'
     && /^[a-f0-9-]{36}$/i.test(stored.requestId) ? stored.requestId : crypto.randomUUID();
-  // 追问只按请求回执确认，不参加清稿。再涌现会另开画布，不能拿原画布的内容作证。
-  const before = followUp || (action === 'launch' && s.directions.length) ? undefined : [...matchingRuns(s, action, node, draft, requestId)];
+  // 再涌现会另开画布，不能拿原画布的内容作证。
+  const before = action === 'launch' && s.directions.length ? undefined : [...matchingRuns(s, action, node, draft, requestId)];
   const marked = JSON.stringify({ ...draft, action, before, requestId, scope });
   try { sessionStorage.setItem(key, marked); } catch { return; }
   const unmark = () => {
@@ -116,9 +123,14 @@ export function reconcileSubmissions(s: Session) {
       if (!entry?.action || !Array.isArray(entry.before) || !entry.before.every(id => typeof id === 'string')) continue;
       const { draft, action, before } = entry;
       const node = key.slice(base.length);
-      const accepted = [...matchingRuns(s, action, node, draft, entry.requestId)].some(id => !before.includes(id));
+      const followUp = action === 'discuss' && node === followUpSlot(draft.text);
+      // 旧消息没有提交编号。若两个同文请求都没有回执，不能凭一条消息清掉其中任何一份。
+      const other = action === 'discuss' ? readStored(followUp ? base : base + followUpSlot(draft.text)) : undefined;
+      const ambiguous = other?.action === 'discuss' && other.draft.text.trim() === draft.text.trim();
+      const accepted = [...matchingRuns(s, action, followUp ? '' : node, draft, entry.requestId, !ambiguous)].some(id => !before.includes(id));
       if (!accepted) { result.pending = true; continue; }
       writeDraft(key, { text: '' });
+      if (followUp) continue;
       if (node) panelDrafts.setState(fields => new Map(fields).set(key, { text: '' }), true);
       else result.questionSent = true;
     }

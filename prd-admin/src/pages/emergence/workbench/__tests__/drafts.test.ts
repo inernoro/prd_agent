@@ -171,6 +171,31 @@ it('断线后重开重试只复用同一追问的编号，收到回执后下一�
   expect(readDraft(draftKey('t'))?.text).toBe('新草稿');
 });
 
+it.each(['手写', '追问', '均未受理', '旧版无编号'])('同文手写和追问都断线，只确认实际入库的提交（%s）', async acceptedBy => {
+  const text = '压测该比较哪些指标？', follow = () => current().ask(text, 'followUp');
+  await current().open('t');
+  current().patch({ draft: text });
+  api.start.mockResolvedValue({ success: false, error: { code: 'DISCONNECTED' } });
+  await current().ask(text);
+  await follow();
+  const [manual, clicked] = api.start.mock.calls.map(call => call[2]);
+  const clientRequestId = acceptedBy === '追问' ? clicked : acceptedBy === '手写' ? manual : undefined;
+  const messages = acceptedBy === '均未受理' ? [] : [{ role: 'user', runId: 'r', text, clientRequestId }];
+  api.get.mockResolvedValue({ success: true, data: {
+    tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [], messages,
+    run: { id: 'r', kind: 'discuss', prompt: text, status: 'Running' },
+  } });
+  await current().open('t');
+  await current().open('t');
+  expect(current().draft).toBe(acceptedBy === '手写' ? '' : text);
+  expect(api.start).toHaveBeenCalledTimes(2);
+  useWorkbench.setState(s => ({ session: { ...s.session, run: undefined } }));
+  await follow();
+  const next = api.start.mock.calls[2][2];
+  if (acceptedBy === '追问') expect(next).not.toBe(clicked);
+  else expect(next).toBe(clicked);
+});
+
 it('追问重试区分材料范围，和同文的手动提问互不占用编号', async () => {
   const text = '怎么限流？', follow = () => current().ask(text, 'followUp');
   await current().open('t');
@@ -246,7 +271,7 @@ it.each(['INVALID_FORMAT', 'DISCONNECTED'])('同文追问失败（%s）后，仍
   expect(current().draft).toBe(text);
   api.get.mockResolvedValueOnce({ success: true, data: {
     tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [],
-    messages: [{ id: 'm', role: 'user', runId: 'manual', text, refs: [] }],
+    messages: [{ id: 'm', role: 'user', runId: 'manual', text, refs: [], clientRequestId: api.start.mock.calls[0][2] }],
   } });
   await current().open('t');
   expect(current().draft).toBe('');
