@@ -17,7 +17,7 @@ public sealed class EmergencyPasswordLoginTests
 {
     private static User Member() => new()
     {
-        UserId = "member", MiduoSsoSubjectType = "mobile", MiduoSsoSubjectHash = "phone-hash",
+        UserId = "member", Username = "member-account", MiduoSsoSubjectType = "mobile", MiduoSsoSubjectHash = "phone-hash",
         MiduoSsoDisplayNameSnapshot = "member-test", PasswordHash = "fixture-password-hash"
     };
 
@@ -47,15 +47,16 @@ public sealed class EmergencyPasswordLoginTests
         Assert.Contains("samesite=strict", header, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("max-age=300", header, StringComparison.OrdinalIgnoreCase);
         var request = new DefaultHttpContext { RequestServices = services };
-        Assert.Null(EmergencyPasswordLogin.Read(request, version));
+        Assert.Null(EmergencyPasswordLogin.Read(request, version, "member-account"));
         request.Request.Headers.Cookie = header.Split(';')[0];
-        var result = EmergencyPasswordLogin.Read(request, version);
+        Assert.Null(EmergencyPasswordLogin.Read(request, version, "another-account"));
+        var result = EmergencyPasswordLogin.Read(request, version, "member-account");
         Assert.Equal("audit", result?.AuditId);
         Assert.Equal("member", result?.UserId);
         Assert.Equal("phone-hash", result?.SubjectHash);
-        Assert.Null(EmergencyPasswordLogin.Read(request, version.AddSeconds(1)));
+        Assert.Null(EmergencyPasswordLogin.Read(request, version.AddSeconds(1), "member-account"));
         request.Request.Headers.Cookie = header.Split(';')[0] + "bad";
-        Assert.Null(EmergencyPasswordLogin.Read(request, version));
+        Assert.Null(EmergencyPasswordLogin.Read(request, version, "member-account"));
     }
 
     [Theory]
