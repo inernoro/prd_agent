@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 const LOAD_TIMEOUT = 1800;
-const PLAYBACK_TIMEOUT = 1950;
+const STALL_TIMEOUT = 1950;
 const FADE_DURATION = 140;
 let prepared: HTMLVideoElement | undefined;
 
@@ -53,12 +53,14 @@ export function ArrivalVideo({ src }: { src: string }) {
     if (prepared === video) prepared = undefined;
     let timer: number;
     let finished = false;
+    let lastPosition = 0;
 
     const finish = () => {
       if (finished) return;
       finished = true;
       window.clearTimeout(timer);
       video.removeEventListener('playing', playing);
+      video.removeEventListener('timeupdate', progress);
       video.removeEventListener('ended', fade);
       video.removeEventListener('error', finish);
       release(video);
@@ -68,14 +70,23 @@ export function ArrivalVideo({ src }: { src: string }) {
       video.dataset.playback = 'leaving';
       timer = window.setTimeout(finish, FADE_DURATION);
     };
+    // Media time can lag the wall clock. Only a stalled decoder needs a
+    // fallback. Normal playback hands off at the native ended event.
+    const progress = () => {
+      if (video.dataset.playback !== 'playing' || video.currentTime <= lastPosition) return;
+      lastPosition = video.currentTime;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(fade, STALL_TIMEOUT);
+    };
     const playing = () => {
       if (video.dataset.playback !== 'loading') return;
       video.dataset.playback = 'playing';
       window.clearTimeout(timer);
-      timer = window.setTimeout(fade, PLAYBACK_TIMEOUT);
+      timer = window.setTimeout(fade, STALL_TIMEOUT);
     };
     video.dataset.playback = 'loading';
     video.addEventListener('playing', playing);
+    video.addEventListener('timeupdate', progress);
     video.addEventListener('ended', fade);
     video.addEventListener('error', finish);
     host.append(video);

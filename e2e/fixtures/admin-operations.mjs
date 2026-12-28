@@ -86,6 +86,9 @@ export async function installOperationsFixtures(page, { quickstart = false } = {
     const req = route.request(),
       path = new URL(req.url()).pathname;
     const reply = (data) => route.fulfill({ json: data });
+    // 本地验收服务器持有长连接。专测断线重连的用例仍由后注册的路由主动结束响应。
+    if (req.method() === "GET" && path === "/api/cds-events" && new URL(req.url()).origin === "http://127.0.0.1:5273")
+      return route.continue();
     if (req.resourceType() === "eventsource")
       return route.fulfill({
         contentType: "text/event-stream",

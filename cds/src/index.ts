@@ -4672,7 +4672,9 @@ janitorService.setRemoveFn(async id => {
       for (const branch of stateService.getAllBranches()) {
         if (!canInspectPreview(branch)) continue;
         for (const [profileId, svc] of Object.entries(branch.services)) {
-          if (branch.replicaSets?.[profileId] || svc.pendingRuntime || svc.profileId !== profileId) continue;
+          // A queued replacement can outlive the observation TTL. Keep checking
+          // the exact current ID and name. Only repairAfterInventory must wait.
+          if (branch.replicaSets?.[profileId] || svc.profileId !== profileId) continue;
           observeRuntime(svc, discovery.ok, discovery.containers.get(branch.id + '/' + profileId));
         }
       }
