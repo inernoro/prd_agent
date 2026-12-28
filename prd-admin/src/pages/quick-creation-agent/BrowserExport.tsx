@@ -10,7 +10,7 @@ import { detectBrowserExport, exportFilmInBrowser, type ExportContainer, type Ex
 import { formatClock } from './format';
 import type { QcRun } from './types';
 
-export function BrowserFilmPlayer({ run, controlsBelow = false }: { run: QcRun; controlsBelow?: boolean }) {
+export function BrowserFilmPlayer({ run, controlsBelow = !!run.project }: { run: QcRun; controlsBelow?: boolean }) {
   // 更换作品或版本时，旧播放包和未执行的点播操作一起释放。
   return <FilmPreview key={JSON.stringify([run.id, run.narrationRevision, run.cover?.revision])} run={run} controlsBelow={controlsBelow} />;
 }

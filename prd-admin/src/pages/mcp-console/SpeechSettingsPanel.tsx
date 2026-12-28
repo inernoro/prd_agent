@@ -68,7 +68,7 @@ export function SpeechSettingsPanel({ settings, onSaved }: { settings: SpeechSet
       </summary>
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <SettingsField label="能力名称"><input className={speechInputClass} value={profile.name} onChange={event => patch(profile.id, { name: event.target.value })} placeholder="例如：中文解说" /></SettingsField>
-        <SettingsField label="上游协议"><select aria-label="上游协议" className={speechInputClass} value={profile.protocol} onChange={event => patch(profile.id, { protocol: event.target.value })}>{Object.entries(PROTOCOL_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></SettingsField>
+        <SettingsField label="上游协议"><select aria-label="上游协议" className={speechInputClass} value={profile.protocol} onChange={event => patch(profile.id, { protocol: event.target.value, enableOpenAiNarration: false })}>{Object.entries(PROTOCOL_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></SettingsField>
         <SettingsField label="模型网关中的语音模型池"><select aria-label="模型网关中的语音模型池" className={speechInputClass} value={profile.modelPoolId} onChange={event => patch(profile.id, { modelPoolId: event.target.value })}><option value="">请选择已配置的模型池</option>{!(settings.modelPools ?? []).some(pool => pool.id === profile.modelPoolId) && profile.modelPoolId && <option value={profile.modelPoolId}>{profile.modelPoolId}（当前目录不可用）</option>}{(settings.modelPools ?? []).map(pool => <option value={pool.id} key={pool.id}>{pool.name}</option>)}</select></SettingsField>
         <SettingsField label="默认音色"><select aria-label="默认音色" className={speechInputClass} value={profile.defaultVoiceId} onChange={event => patch(profile.id, { defaultVoiceId: event.target.value })}><option value="">请选择音色</option>{profile.voices.map(voice => <option key={voice.id} value={voice.id}>{voice.name || voice.id}</option>)}</select></SettingsField>
       </div>
@@ -77,6 +77,11 @@ export function SpeechSettingsPanel({ settings, onSaved }: { settings: SpeechSet
           onChange={event => patch(profile.id, { enabled: event.target.checked })} />启用能力</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={profile.isDefault}
           onChange={event => patch(profile.id, { isDefault: event.target.checked })} />作为默认能力</label>
+        {profile.protocol === 'openai' && <label className="flex items-center gap-2">
+          <input type="checkbox" checked={!!profile.enableOpenAiNarration}
+            onChange={event => patch(profile.id, { enableOpenAiNarration: event.target.checked })} />
+          用于快速创作配音和试听（需 PCM 或 MP3）
+        </label>}
       </div>
       <h3 className="mt-6 text-sm font-semibold">用量与额度</h3>
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">

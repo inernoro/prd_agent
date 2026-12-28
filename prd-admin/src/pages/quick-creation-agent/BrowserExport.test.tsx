@@ -201,6 +201,10 @@ it('项目影片为控制条单独留位，原快速创作仍按原比例加载�
     expect(project.getAttribute('sandbox')).toBe('allow-scripts');
     expect(project.allowFullscreen).toBe(true);
     expect(project.parentElement?.classList.contains(aspect === 'portrait' ? 'aspect-[9/16]' : 'aspect-video')).toBe(true);
+    // 同一影片从快速创作任务页回看也要为字幕腾出位置，不能只在项目作品页有效。
+    const source = { sessionId: 'ride', revision: 'draft', path: 'ride.html' };
+    await act(async () => { root.render(<BrowserFilmPlayer run={{ ...film, project: source }} />); });
+    expect(host.querySelector('iframe')?.name).toBe('map-film-controls-below');
     await act(async () => { root.render(<BrowserFilmPlayer run={film} />); });
     const regular = host.querySelector('iframe')!;
     expect(regular.name).toBe('map-quick-film');

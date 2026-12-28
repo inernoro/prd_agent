@@ -48,7 +48,7 @@ public sealed class QuickCreationNarrationService(
         var entry = (await speech.GetQuickCreationProfilesAsync(profileId: request?.ProfileId, ct: ct)).FirstOrDefault();
         if (entry == null)
         {
-            if (required || request != null) throw new SpeechException("VOICE_UNAVAILABLE", "当前环境暂未配置豆包配音。", 503);
+            if (required || request != null) throw new SpeechException("VOICE_UNAVAILABLE", "没有找到可用的配音，请重新选择音色或联系管理员检查语音配置。", 503);
             return null;
         }
         var profile = entry.Profile;

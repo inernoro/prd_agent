@@ -238,6 +238,22 @@ it('普通用户看见自己的额度及分段计费提示，无法进入额度�
   expect(host.querySelector('textarea')!.value.length).toBe(3801);
 });
 
+it('已有 OpenAI 语音默认不参与视频配音，管理员可在当前环境独立启用', async () => {
+  services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 2, profiles: [profile], canManage: true }));
+  services.saveSpeechSettings.mockResolvedValue(ok({}));
+  await render();
+  await clickStudioButton('环境配置');
+  const checkbox = [...host.querySelectorAll('label')].find(label => label.textContent?.includes('用于快速创作配音和试听'))
+    ?.querySelector<HTMLInputElement>('input');
+  if (!checkbox) throw new Error('找不到快速创作配音开关');
+  expect(checkbox.checked).toBe(false);
+  await act(async () => checkbox.click());
+  await clickStudioButton('保存当前环境配置');
+  expect(services.saveSpeechSettings).toHaveBeenCalledWith({
+    revision: 2, profiles: [{ ...profile, enableOpenAiNarration: true }], quotaRules: [],
+  });
+});
+
 it('管理员扩容先选用户，校验保底，允许自定义倍数和独立开启快速创作扣量', async () => {
   const target = { ...profile, protocol: 'doubao-tts', dailyCharacterQuota: 2000 };
   services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 4, profiles: [target], canManage: true,

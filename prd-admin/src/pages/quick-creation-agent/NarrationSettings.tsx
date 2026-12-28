@@ -7,6 +7,22 @@ import { speechQuotaSummary } from '@/lib/speechQuota';
 import { getQuickCreationNarration, sampleQuickCreationNarration } from '@/services/real/quickCreation';
 import type { QcNarrationChoice, QcNarrationOptions, QcNarrationProfile } from './types';
 
+// 只透传配音服务给用户写的恢复指引。网关原文及网络异常不直接进入界面。
+export function narrationIssue(error?: { code?: string; message?: string } | null) {
+  switch (error?.code) {
+    case 'VOICE_PROVIDER_RESTRICTED':
+    case 'VOICE_MODEL_CHANGED':
+    case 'VOICE_RESOURCE_CHANGED':
+    case 'NARRATION_CONFIG_UNAVAILABLE':
+    case 'NARRATION_ROUTE_UNAVAILABLE':
+    case 'NARRATION_UPSTREAM_UNAVAILABLE':
+    case 'NARRATION_UPSTREAM_LIMIT':
+      return error.message?.trim() || '当前配音服务不可用，请联系管理员检查配音设置。';
+    default:
+      return '';
+  }
+}
+
 export function defaultNarration(options: QcNarrationOptions): QcNarrationChoice {
   const voiceId = options.voices.find(voice => voice.recommended)?.id ?? options.defaultVoiceId;
   return { profileId: options.profileId, profileRevision: options.profileRevision, voiceId, speed: 1 };
@@ -106,7 +122,7 @@ export function NarrationSettings({ options, value, onChange, disabled, previewT
           value={selectedKey} onChange={event => selectVoice(event.target.value)}>
           {!currentVoice && <option value={selectedKey} disabled>原音色暂不可用，请选择一个音色</option>}
           {profiles.length === 1 ? voiceOptions(profiles[0]) : profiles.map(profile => (
-            <optgroup key={profile.profileId} label={profile.profileName || '豆包配音'}>
+            <optgroup key={profile.profileId} label={profile.profileName || '配音'}>
               {voiceOptions(profile)}
             </optgroup>
           ))}

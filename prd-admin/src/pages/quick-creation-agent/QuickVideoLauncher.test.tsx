@@ -127,6 +127,30 @@ it('等音色就绪后提交，试听所选配音，并在配置更新后保留�
   }
 });
 
+it('配音线路被策略限制时给出准确原因，不能按不可用的默认音色提交', async () => {
+  vi.clearAllMocks();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const message = '当前环境只允许使用 OpenAI，请联系管理员检查配音设置。';
+  vi.mocked(getQuickCreationNarration).mockResolvedValueOnce({
+    success: false, data: null, error: { code: 'VOICE_PROVIDER_RESTRICTED', message },
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<QuickVideoLauncher source={{ kind: 'site', id: 'source' }} onClose={vi.fn()} onStarted={vi.fn()} />));
+    expect(document.body.textContent).toContain(message);
+    expect(document.body.textContent).not.toContain('按系统配音生成');
+    const start = [...document.querySelectorAll('button')].find(b => b.textContent === '开始生成')!;
+    expect(start.disabled).toBe(true);
+    expect(createQuickCreationRun).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('音色查询失败时可以明确选择按系统配音生成', async () => {
   vi.clearAllMocks();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

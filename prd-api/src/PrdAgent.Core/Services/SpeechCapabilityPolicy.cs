@@ -47,6 +47,8 @@ public static class SpeechCapabilityPolicy
         if (p.Formats.Count == 0 || p.Formats.Distinct().Count() != p.Formats.Count || p.Formats.Any(x => !supportedFormats.Contains(x))
             || !p.Formats.Contains(p.DefaultFormat))
             throw new SpeechException("FORMAT_UNSUPPORTED", "输出格式或默认格式不符合当前协议，请检查能力配置。");
+        if (p.EnableOpenAiNarration && (p.Protocol != "openai" || !p.Formats.Any(f => f is "pcm" or "mp3")))
+            throw new SpeechException("NARRATION_FORMAT_UNSUPPORTED", "快速创作的 OpenAI 配音需要启用 PCM 或 MP3，请检查语音协议和输出格式。");
         if (p.Voices.Count is < 1 or > 200 || p.Voices.Any(v => string.IsNullOrWhiteSpace(v.Id) || v.Id.Length > 160 || string.IsNullOrWhiteSpace(v.Name))
             || p.Voices.Select(x => x.Id).Distinct(StringComparer.Ordinal).Count() != p.Voices.Count || !p.Voices.Any(x => x.Id == p.DefaultVoiceId))
             throw new SpeechException("VOICE_INVALID", "音色标识需唯一，并且默认音色必须在当前音色目录内。");

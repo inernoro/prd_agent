@@ -9,7 +9,7 @@ import { getEmergenceHandoffByEntry, getEmergenceHandoffBySite } from '@/service
 import { cn } from '@/lib/cn';
 import { AspectOptions, DurationOptions, TrialToggle } from './Duration';
 import { XiaoheSamples } from './XiaoheSamples';
-import { defaultNarration, NarrationSettings, refreshNarrationChoice } from './NarrationSettings';
+import { defaultNarration, narrationIssue, NarrationSettings, refreshNarrationChoice } from './NarrationSettings';
 import { CompactStyleBrowser, useStyleFilter } from './StyleLibrary';
 import type { DurationChoice, QcAspect, QcSourceDefaults, QcSourceIdentity, QcSourceVideoJob, QcNarrationOptions, QcNarrationChoice, QcTemplate, QcTemplateCategory } from './types';
 import './quickCreation.css';
@@ -93,7 +93,7 @@ export function QuickVideoLauncher({ source, onClose, onStarted, onEmergence }: 
   const [catalogReload, setCatalogReload] = useState(0);
   const [narrationOptions, setNarrationOptions] = useState<QcNarrationOptions | null>();
   const [narration, setNarration] = useState<QcNarrationChoice>();
-  const [voiceError, setVoiceError] = useState(false);
+  const [voiceError, setVoiceError] = useState<{ reason?: string }>();
   const [voiceUpdated, setVoiceUpdated] = useState(false);
   const [voiceReload, setVoiceReload] = useState(0);
   const [duration, setDuration] = useState<DurationChoice>('auto');
@@ -132,7 +132,7 @@ export function QuickVideoLauncher({ source, onClose, onStarted, onEmergence }: 
     const controller = new AbortController();
     void getQuickCreationNarration(controller.signal).then(result => {
       if (controller.signal.aborted) return;
-      if (!result.success) { setVoiceError(true); return; }
+      if (!result.success) { setVoiceError({ reason: narrationIssue(result.error) }); return; }
       const options = result.data.options;
       setNarrationOptions(options);
       setNarration(current => {
@@ -141,7 +141,7 @@ export function QuickVideoLauncher({ source, onClose, onStarted, onEmergence }: 
           && profile.voices.some(voice => voice.id === current.voiceId));
         return available ? refreshNarrationChoice(options, current) : defaultNarration(options);
       });
-    });
+    }).catch(() => { if (!controller.signal.aborted) setVoiceError({}); });
     return () => controller.abort();
   }, [voiceReload]);
 
@@ -152,12 +152,12 @@ export function QuickVideoLauncher({ source, onClose, onStarted, onEmergence }: 
   const voicePending = narrationOptions === undefined && !voiceError;
   const reloadVoiceOptions = () => {
     setNarrationOptions(undefined);
-    setVoiceError(false);
+    setVoiceError(undefined);
     setVoiceReload(value => value + 1);
   };
 
   const start = async () => {
-    if (!defaults || !template || voicePending || busy) return;
+    if (!defaults || !template || voicePending || voiceError?.reason || busy) return;
     const selectedNarration = narrationOptions ? narration : undefined;
     setVoiceUpdated(false);
     const key = JSON.stringify([defaults.contentHash, template, duration, trial, aspect, selectedNarration]);
@@ -206,8 +206,8 @@ export function QuickVideoLauncher({ source, onClose, onStarted, onEmergence }: 
         setDraftStyle(undefined);
       }}>确定风格</Button>
     </> : <Button type="button" variant="primary" className="max-md:min-h-11"
-      disabled={busy || !defaults || !template || voicePending} onClick={() => void start()}>
-      {busy ? '正在提交' : voiceError ? '按系统配音生成' : '开始生成'}
+      disabled={busy || !defaults || !template || voicePending || !!voiceError?.reason} onClick={() => void start()}>
+      {busy ? '正在提交' : voiceError && !voiceError.reason ? '按系统配音生成' : '开始生成'}
     </Button>}
     content={<div className="qc-scope space-y-4">
       {choosingStyle ? catalog ? (
@@ -249,7 +249,7 @@ export function QuickVideoLauncher({ source, onClose, onStarted, onEmergence }: 
             {narrationOptions && narration
               ? <NarrationSettings options={narrationOptions} value={narration} onChange={setNarration} disabled={busy} />
               : voiceError ? <p role="alert" className="flex items-center gap-2 text-xs text-token-secondary">
-                配音选项暂时没读到，可重试或按系统配音生成。<Button type="button" size="sm" variant="ghost"
+                {voiceError.reason || '配音选项暂时没读到，可重试或按系统配音生成。'}<Button type="button" size="sm" variant="ghost"
                   onClick={reloadVoiceOptions}>重试</Button>
               </p> : narrationOptions === null ? <XiaoheSamples />
                 : <p role="status" className="m-0 text-xs text-token-muted">正在读取配音选项</p>}

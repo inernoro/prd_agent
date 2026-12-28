@@ -45,6 +45,8 @@ public sealed class SpeechProfile
     public bool IsDefault { get; set; }
     public long Revision { get; set; }
     public string Protocol { get; set; } = "openai";
+    /// <summary>仅对 OpenAI 语音协议显式开放视频配音。已有语音服务保持原使用范围。</summary>
+    public bool EnableOpenAiNarration { get; set; }
     /// <summary>网关 AppCaller 目录中的公开模型标识，不是供应商的型号或凭据。</summary>
     public string ModelPoolId { get; set; } = string.Empty;
     public string Model { get; set; } = string.Empty;

@@ -206,7 +206,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
           <EmptyState title="从哪一处开始改？" description="直接说出想做的改动，也可以从「我的作品」选一份网页或视频做参考。" />}
       </div>
       {showingChat && feedback}
-      {verified && draft?.executor && draft.model && <p className="truncate text-xs text-token-secondary" title={['项目线路 ' + draft.model, draft.sdkVersion && names[draft.executor] + ' SDK ' + draft.sdkVersion].filter(Boolean).join(' · ')}>
+      {verified && draft?.executor && draft.model && <p className="truncate text-xs text-token-secondary" title={draft.sdkVersion ? names[draft.executor] + ' SDK ' + draft.sdkVersion : undefined}>
         {names[draft.executor]} · {draft.executionStatus === 'completed'
           ? draft.commit ? '已提交至预览分支 ' + draft.commit.slice(0, 8) : '上次修改已完成'
           : draft.executionStatus === 'failed' ? '上次未完成' : '处理中'}

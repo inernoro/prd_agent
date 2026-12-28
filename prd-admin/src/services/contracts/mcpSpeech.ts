@@ -51,6 +51,7 @@ export interface SpeechProfile {
   id: string;
   name: string;
   protocol: string;
+  enableOpenAiNarration?: boolean;
   model: string;
   modelPoolId: string;
   revision: number;

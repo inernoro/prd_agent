@@ -151,8 +151,9 @@ internal static class SpeechVoiceCatalog
         }).Where(e => e.Voices.Length > 0);
     }
 
-    private static bool SupportsNarration(SpeechProfile profile) => profile.Protocol == "doubao-tts"
-        && (profile.Formats.Contains("pcm") || profile.Formats.Contains("mp3"));
+    private static bool SupportsNarration(SpeechProfile profile) =>
+        (profile.Protocol == "doubao-tts" || profile is { Protocol: "openai", EnableOpenAiNarration: true })
+        && profile.Formats.Any(f => f is "pcm" or "mp3");
 
     private static Entry CreateEntry(SpeechProfile profile, string? recommendedVoiceId)
     {

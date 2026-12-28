@@ -134,7 +134,8 @@ public sealed class SpeechGenerationService(
             }
             catch (Exception ex) when (!ct.IsCancellationRequested && ex is SpeechException or HttpRequestException or TimeoutException or TaskCanceledException)
             {
-                logger.LogWarning("配音线路未通过校验 {ProfileId} {Reason}", entry.Profile.Id, ex.GetType().Name);
+                logger.LogWarning("配音线路未通过校验 {ProfileId} {Reason}", entry.Profile.Id,
+                    ex is SpeechException speechError ? speechError.Code : ex.GetType().Name);
                 // 首项是已配置的推荐音色，或用户明确选择的音色。不能把下一项悄悄提升为默认。
                 if (available.Count == 0)
                 {
@@ -185,7 +186,7 @@ public sealed class SpeechGenerationService(
         RequireOwner(owner);
         var settings = await GetSettingsAsync();
         var profile = SpeechVoiceCatalog.Read(settings.Profiles, quickCreationOnly: true).FirstOrDefault(e => e.Profile.Id == choice.ProfileId)?.Profile
-            ?? throw new SpeechException("VOICE_UNAVAILABLE", "当前环境的豆包配音暂不可用。", 503);
+            ?? throw new SpeechException("VOICE_UNAVAILABLE", "此音色暂不可用，请重新选择配音。", 503);
         var options = SpeechVoiceCatalog.NarrationOptions(profile, choice.ProfileRevision, choice.VoiceId, choice.Speed, choice.StyleId);
         if (lines.Count == 0 || lines.Any(string.IsNullOrWhiteSpace))
             throw new SpeechException("NARRATION_TEXT_UNAVAILABLE", "没有读到可配音的字幕，请检查稿件与字幕后再试。", 409);
@@ -201,9 +202,6 @@ public sealed class SpeechGenerationService(
         if (prepared.Sum(line => line.Length) > remainingCalls)
             throw new SpeechException("NARRATION_CALL_BUDGET", "这次任务的配音处理次数已达上限。请分段制作，或稍后单独换配音。", 409);
         var resolution = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, profile.ModelPoolId, ct: ct);
-        if (!resolution.Success)
-            throw NarrationFailure(GatewayRawResponse.Fail(resolution.FailureCode ?? "MODEL_UNAVAILABLE", "",
-                GatewayRouteFailure.HttpStatusCode(resolution.FailureCode)));
         ValidateResolution(profile, resolution);
         var quotaRun = new SpeechRun { OwnerUserId = owner, Environment = EnvironmentId, ProfileId = profile.Id,
             UsageSource = previewOnly ? SpeechUsageSources.Preview : SpeechUsageSources.Narration,
@@ -529,7 +527,8 @@ public sealed class SpeechGenerationService(
                     var metadata = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, p.ModelPoolId, ct: CancellationToken.None);
                     ValidateResolution(p, metadata);
                 }
-                catch (Exception ex) when (ex is SpeechException or HttpRequestException or TimeoutException or TaskCanceledException)
+                catch (SpeechException ex) { reason = ex.Message; }
+                catch (Exception ex) when (ex is HttpRequestException or TimeoutException or TaskCanceledException)
                 { reason = "网关路由当前无法满足该语音能力，请检查模型和协议配置。"; }
             }
             profiles.Add(new { p.Id, p.Name, p.Protocol, p.Model, p.ModelPoolId, p.Revision, p.IsDefault, available = reason == null,
@@ -681,6 +680,10 @@ public sealed class SpeechGenerationService(
 
     public static void ValidateResolution(SpeechProfile profile, GatewayModelResolution resolution, bool allowRebind = false)
     {
+        if (resolution is { Success: false, FailureStage: "openai-only" })
+            throw new SpeechException("VOICE_PROVIDER_RESTRICTED", "当前环境只允许使用 OpenAI，所选配音线路不符合要求。请联系管理员绑定可用的 OpenAI 语音服务。", 503);
+        if (!resolution.Success && resolution.FailureCode is { Length: > 0 } code)
+            throw NarrationFailure(GatewayRawResponse.Fail(code, "", GatewayRouteFailure.HttpStatusCode(code)));
         if (!resolution.Success || !string.Equals(resolution.LogicalModelPublicId, profile.ModelPoolId, StringComparison.Ordinal))
             throw new SpeechException("MODEL_UNAVAILABLE", "当前网关无法解析所选语音模型，系统没有切换到其他模型。", 503);
         var protocol = resolution.IsExchange ? resolution.ExchangeTransformerType : resolution.Protocol ?? resolution.PlatformType;

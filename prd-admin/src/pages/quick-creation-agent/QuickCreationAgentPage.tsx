@@ -50,7 +50,7 @@ import { BrowserExport, BrowserFilmPlayer } from './BrowserExport';
 import { RunNoteComposer, RunNoteHistory } from './RunNotes';
 import { FilmCoverSettings } from './FilmCoverSettings';
 import { XiaoheSamples } from './XiaoheSamples';
-import { defaultNarration, NarrationSettings, refreshNarrationChoice } from './NarrationSettings';
+import { defaultNarration, narrationIssue, NarrationSettings, refreshNarrationChoice } from './NarrationSettings';
 import { readNarrationCommand, type NarrationCommand } from './narrationCommand';
 import { StyleLibrary, StylePickerChip } from './StyleLibrary';
 import { AssetLibrary } from './AssetLibrary';
@@ -160,7 +160,7 @@ export function QuickCreationAgentPage() {
   const [approving, setApproving] = useState(false);
   const [trialApprovalError, setTrialApprovalError] = useState<{ runId: string; message: string; notRetained: boolean }>();
   const [narrationOptions, setNarrationOptions] = useState<QcNarrationOptions | null>();
-  const [narrationLoadError, setNarrationLoadError] = useState(false);
+  const [narrationLoadError, setNarrationLoadError] = useState('');
   const [narrationRetry, setNarrationRetry] = useState(0);
   const [narrationChoice, setNarrationChoice] = useState<QcNarrationChoice>();
   const [voiceEditChoice, setVoiceEditChoice] = useState<QcNarrationChoice>();
@@ -237,7 +237,7 @@ export function QuickCreationAgentPage() {
   useEffect(() => {
     if (!browserFilm) return;
     const controller = new AbortController();
-    setNarrationLoadError(false);
+    setNarrationLoadError('');
     setNarrationOptions(undefined);
     if (voiceScope.current !== projectVideo) {
       voiceScope.current = projectVideo;
@@ -246,11 +246,11 @@ export function QuickCreationAgentPage() {
     }
     void getQuickCreationNarration(controller.signal, projectVideo).then(result => {
       if (controller.signal.aborted) return;
-      if (!result.success) { setNarrationLoadError(true); return; }
+      if (!result.success) { setNarrationLoadError(narrationIssue(result.error) || '暂时没能读取配音选项，请在视频设置里重新加载音色。'); return; }
       const options = result.data.options;
       setNarrationOptions(options);
       setNarrationChoice(current => options ? current ?? defaultNarration(options) : undefined);
-    }).catch(() => { if (!controller.signal.aborted) setNarrationLoadError(true); });
+    }).catch(() => { if (!controller.signal.aborted) setNarrationLoadError('读取配音选项时连接中断，请在视频设置里重新加载音色。'); });
     return () => controller.abort();
   }, [browserFilm, narrationRetry, projectVideo]);
   useEffect(() => { setVoiceEditChoice(undefined); setNarrationChangeError(undefined); }, [runId]);
@@ -564,8 +564,8 @@ export function QuickCreationAgentPage() {
       return;
     }
     if (browserFilm && !filmComparison && (fromBrief?.kind ?? kind) === 'video' && narrationOptions === undefined) {
-      toast.info(narrationLoadError ? '暂时没能读取配音选项' : '正在读取配音选项',
-        narrationLoadError ? '请在视频设置里重新加载音色，再生成视频。' : '请稍候再生成视频。');
+      toast.info(narrationLoadError ? '配音尚未就绪' : '正在读取配音选项',
+        narrationLoadError || '请稍候再生成视频。');
       return;
     }
     speech.cancel();
@@ -605,7 +605,8 @@ export function QuickCreationAgentPage() {
   else if (lesson && !lessonSources) quickBlockReason = '请从知识库选择 1 至 3 篇教材';
   else if (updatingBrief) quickBlockReason = '正在同步资料和设置，请稍候';
   else if (briefError) quickBlockReason = briefError;
-  else if (checkingProjectVoice) quickBlockReason = narrationLoadError ? '暂时没能读取配音选项，请在视频设置里重新加载音色' : '正在核对项目可用音色';
+  else if (checkingProjectVoice) quickBlockReason = narrationLoadError || '正在核对项目可用音色';
+  else if (browserFilm && kind === 'video' && !filmComparison && narrationLoadError) quickBlockReason = narrationLoadError;
   else if (!template) quickBlockReason = '正在加载风格，请稍候';
   else if (brief && !brief.brief.ready) quickBlockReason = `请补充${brief.brief.missing.join('、') || '创作要求'}，然后发送`;
   else if (!brief && !hasText) quickBlockReason = '写下想做什么，或添加一份稿件';
@@ -808,7 +809,7 @@ export function QuickCreationAgentPage() {
               </div>}
               {browserFilm && narrationOptions === undefined && (narrationLoadError
                 ? <div role="alert" className="mt-3 flex items-center gap-2 text-xs text-token-secondary">
-                  暂时没能读取配音选项。<Button type="button" size="sm" variant="ghost"
+                  {narrationLoadError}<Button type="button" size="sm" variant="ghost"
                     onClick={() => setNarrationRetry(n => n + 1)}>重新加载音色</Button>
                 </div>
                 : <p role="status" className="mt-3 text-xs text-token-muted">正在读取配音选项</p>)}

@@ -20,6 +20,60 @@ public sealed class SpeechCapabilityPolicyTests
     };
 
     [Fact]
+    public void OpenAiNarrationRequiresExplicitConsentAndKeepsTheBoundOffering()
+    {
+        var voice = Profile();
+        voice.ModelPoolId = "default-tts";
+        voice.Model = "gpt-4o-mini-tts";
+        voice.OfferingId = "line-a";
+        voice.DefaultVoiceId = voice.Voices[0].Id = "marin";
+        Assert.Empty(SpeechVoiceCatalog.Read([voice], quickCreationOnly: true));
+        Assert.Single(SpeechVoiceCatalog.Read([voice], quickCreationOnly: false));
+        voice.EnableOpenAiNarration = true;
+        SpeechCapabilityPolicy.ValidateProfile(voice);
+        var entry = Assert.Single(SpeechVoiceCatalog.Read([voice], quickCreationOnly: true));
+        Assert.Equal("marin", entry.PreferredVoiceId);
+        Assert.Empty(Assert.Single(entry.Voices).Styles);
+        var selected = SpeechVoiceCatalog.NarrationOptions(voice, 1, "marin", 1, null);
+        Assert.Equal("mp3", selected.Format);
+        voice.Formats.Add("pcm");
+        var pcm = SpeechVoiceCatalog.NarrationOptions(voice, 1, "marin", 1, null);
+        Assert.Equal("pcm", pcm.Format);
+        var body = SpeechCapabilityPolicy.BuildRequestBody(new SpeechRun
+        {
+            VoiceId = pcm.VoiceId!, Format = pcm.Format!, ProfileSnapshot = voice, Text = "周末骑行", Speed = 1,
+        });
+        Assert.Equal("marin", body["voice"]!.GetValue<string>());
+        Assert.False(body.ContainsKey("sample_rate"));
+        Assert.False(body.ContainsKey("emotion"));
+        Assert.False(body.ContainsKey("instructions"));
+        var other = new GatewayModelResolution { Success = true, Protocol = "openai",
+            OfferingId = "line-b", LogicalModelPublicId = voice.ModelPoolId, ActualModel = voice.Model };
+        Assert.Equal("VOICE_RESOURCE_CHANGED", Assert.Throws<SpeechException>(
+            () => SpeechGenerationService.ValidateResolution(voice, other)).Code);
+        voice.Formats = ["opus"];
+        voice.DefaultFormat = "opus";
+        Assert.Empty(SpeechVoiceCatalog.Read([voice], true));
+        Assert.Equal("NARRATION_FORMAT_UNSUPPORTED", Assert.Throws<SpeechException>(
+            () => SpeechCapabilityPolicy.ValidateProfile(voice)).Code);
+    }
+
+    [Fact]
+    public void VoicePolicyRejectionHasItsOwnGuidanceWithoutLeakingDiagnostics()
+    {
+        var error = Assert.Throws<SpeechException>(() => SpeechGenerationService.ValidateResolution(
+            Profile("doubao-tts"), new GatewayModelResolution {
+                FailureCode = GatewayRouteFailure.RouteConfigIncompatible, FailureStage = "openai-only", ErrorMessage = "internal trace"
+            }));
+        Assert.Equal("VOICE_PROVIDER_RESTRICTED", error.Code);
+        Assert.Contains("只允许使用 OpenAI", error.Message);
+        Assert.DoesNotContain("internal trace", error.Message);
+        var outage = Assert.Throws<SpeechException>(() => SpeechGenerationService.ValidateResolution(
+            Profile(), new GatewayModelResolution { FailureCode = GatewayRouteFailure.ProviderUnavailable }));
+        Assert.Equal("NARRATION_UPSTREAM_UNAVAILABLE", outage.Code);
+    }
+
+    [Fact]
     public async Task ProjectOffersOnlyUsableVoicesWithoutChangingTheOrdinaryCatalog()
     {
         var allowed = Profile("doubao-tts");
