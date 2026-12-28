@@ -12,38 +12,45 @@ import { useProjectLessons } from './ProjectLessonLinks';
 function LessonFrame({ lesson, epoch }: { lesson: ProjectLesson; epoch: number }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const url = useMemo(() => lessonSource(lesson.entryUrl, window.location.origin), [lesson.entryUrl]);
-  const [state, setState] = useState<'starting' | 'ready' | 'timeout'>('starting');
+  const [state, setState] = useState<'starting' | 'waiting' | 'ready' | 'timeout'>('starting');
   const [attempt, setAttempt] = useState(0);
 
   useLayoutEffect(() => {
     const source = frame.current;
     if (!url || !source) return;
-    const timer = window.setTimeout(() => setState('timeout'), 16000);
+    // 休眠中的课程由 CDS 自行唤醒。让出画面显示启动进度，等待同一窗口发出账号请求。
+    const showFrame = window.setTimeout(() => setState('waiting'), 2000);
+    const offerRetry = window.setTimeout(() => setState('timeout'), 16000);
+    const clearTimers = () => {
+      window.clearTimeout(showFrame);
+      window.clearTimeout(offerRetry);
+    };
     const disconnect = listenForLesson({
       lesson, source, origin: url.origin,
       current: () => useAuthStore.getState().authSessionEpoch === epoch,
       ready: () => {
-        window.clearTimeout(timer);
+        clearTimers();
         setState('ready');
       },
     });
     return () => {
-      window.clearTimeout(timer);
+      clearTimers();
       disconnect();
     };
   }, [url, lesson, epoch, attempt]);
 
   if (!url) return <EmptyState title="课程地址暂不可用" description="请返回项目选择其他课程，或联系课程作者。" />;
   return <div className="relative flex min-h-0 flex-1 flex-col">
-    {state === 'timeout' && <div role="status" className="flex shrink-0 flex-wrap items-center justify-center gap-2 px-3 py-1 text-sm">
-      课程未连接，学习进度尚未确认。
-      <Button className="min-h-11" onClick={() => { setState('starting'); setAttempt(n => n + 1); }}>重新打开课程</Button>
+    {(state === 'waiting' || state === 'timeout') && <div role="status" className="flex shrink-0 flex-wrap items-center justify-center gap-2 px-3 py-1 text-sm">
+      <MapSpinner size={16} />
+      <span>正在等待课程响应，连接后会自动读取你的学习进度。</span>
+      {state === 'timeout' && <Button className="min-h-11" onClick={() => { setState('starting'); setAttempt(n => n + 1); }}>重新打开课程</Button>}
     </div>}
     <iframe key={attempt} ref={frame} title={lesson.title} src={url.href}
       sandbox="allow-scripts allow-same-origin" referrerPolicy="origin"
       className="block min-h-0 w-full flex-1 border-0" />
     {state === 'starting' && <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 bg-[var(--bg-base)] text-sm text-token-secondary">
-      <MapSpinner size={18} />正在读取账号进度，通常只需几秒
+      <MapSpinner size={18} />正在打开互动课
     </div>}
   </div>;
 }

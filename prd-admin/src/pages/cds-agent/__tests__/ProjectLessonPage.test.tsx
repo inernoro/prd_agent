@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ok, fail } from '@/types/api';
 import { ProjectLessonLinks } from '../ProjectLessonLinks';
 import ProjectLessonPage from '../ProjectLessonPage';
-import { getProjectLessons } from '@/services/real/projectLessons';
+import { getProjectLessons, readProgress, saveProgress } from '@/services/real/projectLessons';
 
 const lesson = { id: 'work', title: '实训课', version: 'test:v1', entryUrl: 'https://lesson.example.org/lesson.html' };
 const state = vi.hoisted(() => ({ user: { userId: 'student', displayName: '学习者甲' }, authSessionEpoch: 12 }));
@@ -35,6 +35,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
+  vi.clearAllMocks();
   host.remove();
   vi.unstubAllGlobals();
 });
@@ -51,6 +53,31 @@ it('使用服务器的课件地址，不接受链接中的替代地址或账号'
   expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin');
   expect(frame.getAttribute('referrerpolicy')).toBe('origin');
   expect(host.textContent).toContain('学习者甲');
+});
+
+it('等待预览唤醒时不重复加载或误报失败，原窗口迟到的进度请求仍会生效', async () => {
+  vi.useFakeTimers();
+  vi.mocked(readProgress).mockResolvedValueOnce(ok({ revision: '1'.repeat(32), history: [], allowImport: false }));
+  await mount();
+  const frame = host.querySelector('iframe')!;
+  act(() => vi.advanceTimersByTime(2000));
+  expect(host.textContent).toContain('正在等待课程响应');
+  expect(host.querySelector('button')).toBeNull();
+  act(() => vi.advanceTimersByTime(20000));
+  expect(host.textContent).toContain('重新打开课程');
+  expect(host.textContent).not.toContain('未连接');
+  expect(host.querySelector('iframe')).toBe(frame);
+  expect(readProgress).not.toHaveBeenCalled();
+  await act(async () => {
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'map:lesson:request', id: crypto.randomUUID(), version: lesson.version, op: 'load' },
+      origin: new URL(lesson.entryUrl).origin, source: frame.contentWindow,
+    }));
+  });
+  expect(readProgress).toHaveBeenCalledTimes(1);
+  expect(saveProgress).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(host.querySelector('iframe')).toBe(frame);
 });
 
 it('未开放的项目没有可写入的页面', async () => {
