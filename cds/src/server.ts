@@ -1525,6 +1525,7 @@ function buildApiLabelIndex() {
     [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)$/, '创建设计草稿'],
     [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/map-import$/, '导入托管网页'],
     [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/merge$/, '合并设计草稿'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/fidelity-check$/, '核对草稿保真度'],
     [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/sheets$/, '读取草稿纸张'],
     [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/sheets$/, '新增草稿纸张'],
     [/^PUT \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/sheets\/[^/]+$/, '更新草稿纸张'],
@@ -2155,6 +2156,7 @@ export function projectKeyAllowsRequest(
       || normDesignPath === `${designRouteBase}/boards/map-import`
       || normDesignPath === `${designRouteBase}/boards/:boardId`
       || normDesignPath === `${designRouteBase}/boards/:boardId/merge`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/fidelity-check`
       || normDesignPath === `${designRouteBase}/boards/:boardId/sheets`
       || normDesignPath === `${designRouteBase}/boards/:boardId/sheets/:sheetId`
       || normDesignPath === `${designRouteBase}/boards/:boardId/export`
@@ -2267,7 +2269,7 @@ export function projectKeyAllowsRequest(
           || path === `${route}/boards/:boardId/export` || path === `${route}/boards/:boardId/versions`
           || path === `${route}/boards/:boardId/sheets`))
         || (method === 'POST' && (path === `${route}/boards-mcp` || path === `${route}/boards` || path === `${route}/boards/map-import`
-          || path === `${route}/boards/:boardId/merge` || path === `${route}/boards/:boardId/sheets`
+          || path === `${route}/boards/:boardId/merge` || path === `${route}/boards/:boardId/fidelity-check` || path === `${route}/boards/:boardId/sheets`
           || path === `${route}/boards/:boardId/frames` || path === `${route}/boards/:boardId/frames/:frameId/decide`
           || path === `${route}/boards/:boardId/notes`
           || path === `${route}/boards/:boardId/versions` || path === `${route}/boards/:boardId/versions/:version/rollback`

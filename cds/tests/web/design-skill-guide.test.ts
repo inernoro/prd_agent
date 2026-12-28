@@ -24,7 +24,7 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(examples.has('做一个 xx 的原型')).toBe(true);
     expect(lifecycle.map(step => step.stage)).toEqual(['规划', '设计', '实现', '验收', '发布', '监控']);
     for (const step of lifecycle) expect(examples.has(step.say.slice('/cds '.length))).toBe(true);
-    expect(lifecycle.find(step => step.key === 'design')?.steps.join(' ')).toContain('G-01 至 G-14');
+    expect(lifecycle.find(step => step.key === 'design')?.steps.join(' ')).toContain('G-01 至 G-15');
     expect(lifecycle.find(step => step.key === 'build')?.steps[0]).toBe('确认要实施的稿件版本');
     const html = renderToStaticMarkup(
       createElement(SkillGuide, { projectId: 'fixture-project', onAccess() {}, onOpenTutorial() {} }),

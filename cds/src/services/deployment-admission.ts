@@ -1,3 +1,4 @@
+import type { CoolingReport } from './scheduler.js';
 import type { DeploymentFailure } from '../types.js';
 import type { DeploymentPhase, DeploymentPhaseOwner } from './deployment-phase-budget.js';
 
@@ -41,4 +42,29 @@ export class DeploymentPhaseTimeout extends Error {
       summary: this.message, owner: 'cds', retryable: true, suggestedAction, evidenceRefs: [],
     };
   }
+}
+
+/** Read the live admission decision. A low host percentage does not mean a
+ * queued service fits. Never combine one waiter's balance with another's cost. */
+export function startupWarnings(queue: readonly QueuedPhase[], last?: CoolingReport, now = Date.now()) {
+  const warnings: Array<{ level: 'warning'; code: string; message: string }> = [];
+  const waits = queue.flatMap(item => item.reason === 'memory-headroom' && item.memory ? [item.memory] : []);
+  const known = waits.filter(m => m.availableMB !== null && m.deficitMB !== null && m.deficitMB > 0);
+  const cpu = queue.filter(item => item.reason === 'cpu-startup-capacity').length;
+  if (known.length) {
+    const m = known.reduce((best, next) => next.deficitMB! < best.deficitMB! ? next : best);
+    const c = last?.candidates;
+    const sameWait = last && queue.some(item => item.memory === m && item.enqueuedAt <= last.observedAt);
+    const decision = last && sameWait && last.trigger === 'startup' && now >= last.observedAt && now - last.observedAt < 120_000 && c
+      ? last.outcome === 'no-candidate'
+        ? ` 最近一次调度没有符合条件的预览。保护 ${c.protected}，在途 ${c.busy}，未满 ${last.idleSeconds % 3600 === 0 ? last.idleSeconds / 3600 + ' 小时' : Math.ceil(last.idleSeconds / 60) + ' 分钟'} ${c.recent}，访问时间缺失 ${c.unobserved}，状态不明 ${c.unknown}。`
+        : last.outcome === 'failed' ? ' 最近一次休眠未确认成功，请核对系统事件。' : ''
+      : '';
+    warnings.push({ level: 'warning', code: 'startup-memory',
+      message: `${known.length} 个服务等启动内存。最接近启动的服务还差 ${Math.ceil(m.deficitMB!)} MB，预算可用 ${Math.floor(m.availableMB!)} MB，需要 ${Math.ceil(m.requiredMB)} MB（申请 ${m.requestedMB}、余量 ${m.headroomMB}、其他预留 ${m.reservedMB} MB）。${decision}` });
+  }
+  if (waits.length > known.length) warnings.push({ level: 'warning', code: 'startup-sample',
+    message: `${waits.length - known.length} 个服务缺少启动内存采样，请检查主机和执行器采集。` });
+  if (cpu) warnings.push({ level: 'warning', code: 'startup-cpu', message: `${cpu} 个服务正在等待 CPU 启动名额，请查看在途启动与负载。` });
+  return warnings;
 }

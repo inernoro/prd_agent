@@ -1,3 +1,12 @@
+---
+paths:
+  - "cds/src/routes/{reports,bug-reports}.ts"
+  - "cds/src/services/report-object-store.ts"
+  - "prd-api/src/**/AssetStorage/*.cs"
+  - "prd-api/src/**/*{AssetStorageReadinessProbe,CheckpointStorage}.cs"
+  - "doc/design.platform.storage-migration.md"
+---
+
 # 账在哪，货就在哪（持久等级必须一致）
 
 **一句话**：一条记录的元数据和它的实体必须存在同一个持久等级上——账进了库、货落在容器本地盘，容器一重建就得到一本翻得开却取不出货的幽灵台账。

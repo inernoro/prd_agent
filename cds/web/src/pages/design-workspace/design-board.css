@@ -1,7 +1,7 @@
 /* CDS 设计 · 自由画板与设计稿同库混排双主题样式
  * 色彩准则：对齐 CDS 原生暖纸中性体系与 Claude Design 无色安静画板宿主——
  * 宿主外壳退为暖石白 / 石墨灰中性色，不设独立电光紫或高饱和标签色，把色彩完整留给沙箱内的业务作品。 */
-:is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-present-theater, .db-embed-shell, .db-studio-shell, .db-board-root--fullscreen, .cds-topbar) {
+:is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-present-theater, .db-embed-shell, .db-studio-shell, .db-board-root--fullscreen, .cds-topbar, .db-sheet-popover) {
   --db-font-sans: var(--cds-font-sans), var(--cds-font-cjk);
   --db-font-mono: var(--cds-font-mono), var(--cds-font-cjk);
   --db-canvas-bg: #f2f0ea;
@@ -29,7 +29,7 @@
   --db-frame-shadow: 0 28px 60px -14px rgba(28, 25, 23, 0.13), 0 6px 18px -4px rgba(28, 25, 23, 0.05), 0 0 0 1px rgba(28, 25, 23, 0.075);
 }
 
-[data-theme='dark'] :is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-present-theater, .db-embed-shell, .db-studio-shell, .db-board-root--fullscreen, .cds-topbar) {
+[data-theme='dark'] :is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-present-theater, .db-embed-shell, .db-studio-shell, .db-board-root--fullscreen, .cds-topbar, .db-sheet-popover) {
   --db-canvas-bg: #121316;
   --db-canvas-dot: rgba(255, 255, 255, 0.11);
   --db-glass-float: rgba(24, 25, 30, 0.92);
@@ -3022,12 +3022,9 @@ main.cds-main {
 }
 
 .db-sheet-popover {
-  position: absolute;
-  left: 0;
-  top: calc(100% + 0.4375rem);
-  width: min(31.5rem, calc(100vw - 1.75rem));
-  max-height: min(34rem, 72dvh);
-  z-index: 60;
+  box-sizing: border-box;
+  color: var(--db-ink);
+  z-index: 300;
   border-radius: 1rem;
   background: var(--db-card-bg);
   box-shadow: 0 0 0 1px var(--db-line), 0 1rem 2.5rem -0.5rem rgba(24, 20, 16, 0.2);

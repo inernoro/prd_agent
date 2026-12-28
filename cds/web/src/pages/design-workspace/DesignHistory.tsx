@@ -48,7 +48,7 @@ export function DesignHistory({ entry, version: viewing, onVersion, onRun, onFee
       const reply = row.replies.filter(item => item.revision === n).at(-1);
       return reply ? [{ row, reply }] : [];
     });
-    const comments = entry.comments.filter(comment => Object.hasOwn(version.resolves, comment.id));
+    const comments = entry.comments.filter(comment => Object.hasOwn(version.resolves ?? {}, comment.id));
     const changedScreens = new Set([...handled.map(({ row }) => row.screenId), ...comments.map(comment => comment.screenId)].filter(Boolean));
     const pendingImplementation = (handled.length > 0 || comments.length > 0)
       && (entry.implementedVersion === undefined || n > entry.implementedVersion);

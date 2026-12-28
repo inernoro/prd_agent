@@ -21,6 +21,7 @@ import {
   isBoardVisibleInActorList,
   isDesignBoardLayoutMode,
   materializeBoardWithSheets,
+  projectBoardLibraryCard,
   normalizeDraftTopicKey,
   parseBoardZipBytes,
   parsePortableDcHtml,
@@ -52,6 +53,14 @@ import {
   type DesignBoardVisibility,
   type JsonCanvasDocument,
 } from '../shared/design-board.js';
+import {
+  buildDesignSourceAnchor,
+  compareDesignHtmlAgainstAnchor,
+  type DesignFidelityDeviation,
+  type DesignFidelityDimension,
+  type DesignFidelityReport,
+  type DesignSourceAnchor,
+} from '../shared/design-fidelity.js';
 import type { DesignActor } from './design-workspace.js';
 import { parseDesignScope } from './design-package.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
@@ -119,6 +128,7 @@ type PendingBriefPromotion = {
   title: string;
   requirements: string;
   scope?: DesignScope;
+  sourceAnchor?: DesignSourceAnchor;
 };
 
 type RequestReceipt = {
@@ -737,44 +747,21 @@ function sanitizeEdges(raw: unknown, fallback?: DesignBoardEdge[]): DesignBoardE
   return out.length ? out : undefined;
 }
 
+// readHistory replaces edited snapshots. Keep only the derived preview of an
+// immutable frame, never a whole response, actor permissions or design links.
+// projectBoardLibraryCard detaches these values before returning to a caller.
+const framePreviews = new WeakMap<DesignBoardFrame, Pick<DesignBoardFrame, 'htmlBytes' | 'previewMeta'>>();
+
 function summarizeFrameForLibrary(frame: DesignBoardFrame): DesignBoardFrame {
   const comments = frame.comments?.map(({ visualPatch: _patch, ...comment }) => comment);
-  const previewMeta = extractBoardFramePreviewMeta(frame);
-  if (!frame.html) return { ...frame, comments, previewMeta };
-  const htmlBytes = Buffer.byteLength(frame.html, 'utf8');
+  if (!frame.html) return { ...frame, comments, previewMeta: extractBoardFramePreviewMeta(frame) };
+  let preview = framePreviews.get(frame);
+  if (!preview) {
+    preview = { htmlBytes: Buffer.byteLength(frame.html, 'utf8'), previewMeta: extractBoardFramePreviewMeta(frame) };
+    framePreviews.set(frame, preview);
+  }
   const { html: _omitted, ...rest } = frame;
-  return {
-    ...rest,
-    comments,
-    htmlBytes,
-    htmlOmitted: true,
-    previewMeta,
-  };
-}
-
-function summarizeBoardForLibrary(board: DesignBoardEntry): DesignBoardEntry {
-  const materialized = materializeBoardWithSheets(structuredClone(board), ensureBoardSheets(board), board.activeSheetId);
-  return {
-    ...materialized,
-    sheets: undefined,
-    summaryProjection: true,
-    ...(materialized.tags?.length ? { tags: [...materialized.tags] } : {}),
-    ...(materialized.shares?.length
-      ? {
-          shares: materialized.shares.map(s => ({
-            id: s.id,
-            tokenHash: '',
-            tokenPrefix: s.tokenPrefix,
-            ...(s.label ? { label: s.label } : {}),
-            createdAt: s.createdAt,
-            expiresAt: s.expiresAt,
-            createdBy: s.createdBy,
-            ...(s.revokedAt ? { revokedAt: s.revokedAt } : {}),
-          })),
-        }
-      : {}),
-    frames: materialized.frames.map(summarizeFrameForLibrary),
-  };
+  return { ...rest, comments, htmlBytes: preview.htmlBytes, htmlOmitted: true, previewMeta: preview.previewMeta };
 }
 
 function sanitizeBoardForClient(board: DesignBoardEntry): DesignBoardEntry {
@@ -997,6 +984,7 @@ function buildBriefPromotionInput(
   rawTitle: unknown,
   rawRequestId: unknown,
   revision: number,
+  options?: { sheetId?: string; capturedAt?: string; boardRevision?: number },
 ): PendingBriefPromotion {
   const linkedNote = (board.notes ?? []).find(n => n.linkedFrameId === target.id);
   const fallbackTitle = `${board.title} · 拍板方案 ${target.code}（${target.title}）`.slice(0, 180).trim();
@@ -1004,11 +992,27 @@ function buildBriefPromotionInput(
     typeof rawTitle === 'string' && rawTitle.trim()
       ? planningText(rawTitle, '设计需求标题', 180)
       : planningText(fallbackTitle || board.title.slice(0, 180), '设计需求标题', 180);
+  const resolvedSheetId = options?.sheetId || board.activeSheetId || 'sheet-1';
+  const resolvedBoardRevision = options?.boardRevision ?? board.revision ?? 1;
+  const resolvedCapturedAt = options?.capturedAt || board.updatedAt || new Date().toISOString();
+  const sourceAnchor = buildDesignSourceAnchor({
+    boardId: board.id,
+    sheetId: resolvedSheetId,
+    frameId: target.id,
+    frameCode: target.code,
+    frameTitle: target.title,
+    boardRevision: resolvedBoardRevision,
+    handoffRevision: revision,
+    capturedAt: resolvedCapturedAt,
+    width: target.width,
+    height: target.height,
+    html: resolveBoardFrameSrcDoc(target),
+  });
   const reqBody = planningText(
     [
       `由设计草稿 ${board.id}（${board.title}）拍板选定画框 ${target.code} · ${target.title}（${target.width}×${target.height}，文件 ${target.file}）转入正式结构化设计稿需求。`,
       `关联草稿: ${board.id}`,
-      `选定快照 R${revision} · ${target.comments?.filter(c => c.visualPatch).length ?? 0} 条微调。先读原画框、完整批注和设计意图，保留既有设计标识 ${designKey}。`,
+      `选定快照 R${revision} · 源锚点指纹 ${sourceAnchor.htmlSha256.slice(0, 12)} · ${target.comments?.filter(c => c.visualPatch).length ?? 0} 条微调。先读原画框、完整批注和设计意图，保留既有设计标识 ${designKey}。`,
       `cdscli design draft pull ${board.id} --handoff ${revision}`,
       ...(linkedNote?.definition ? [`方案定义：${linkedNote.definition}`] : []),
       ...(linkedNote?.approach ? [`实现做法：${linkedNote.approach}`] : []),
@@ -1033,6 +1037,7 @@ function buildBriefPromotionInput(
     title: reqTitle,
     requirements: reqBody,
     scope: board.scope,
+    sourceAnchor,
   };
 }
 
@@ -1351,6 +1356,7 @@ export class DesignBoardService {
           title: string;
           requirements: string;
           scope?: DesignScope;
+          sourceAnchor?: DesignSourceAnchor;
         },
       ) => Promise<unknown>;
       renderSnapshot?: (
@@ -1654,7 +1660,7 @@ export class DesignBoardService {
     if (!state.boards.size) return [];
     const ordered = [...state.boards.values()]
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
-      .map(board => (options?.summary ? summarizeBoardForLibrary(board) : sanitizeBoardForClient(board)));
+      .map(board => (options?.summary ? projectBoardLibraryCard(board, summarizeFrameForLibrary) : sanitizeBoardForClient(board)));
     const designs =
       options?.designs ?? (this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : []);
     const attached = attachBoardDesignReferences(ordered, designs);
@@ -3920,6 +3926,11 @@ export class DesignBoardService {
             body.title,
             body.requestId,
             state.revision + 1,
+            {
+              sheetId: targetSheet.id,
+              capturedAt: now,
+              boardRevision: (current.revision ?? 1) + 1,
+            },
           );
           current.promotedDesignKey = designKey;
         }
@@ -3975,7 +3986,19 @@ export class DesignBoardService {
         );
         const resolvedKey = receipt.result.designKey ?? receipt.board.promotedDesignKey;
         if (targetFrame && resolvedKey && receipt.result.handoffRevision) {
-          promotion = buildBriefPromotionInput(receipt.board, targetFrame, resolvedKey, body.title, body.requestId, receipt.result.handoffRevision!);
+          promotion = buildBriefPromotionInput(
+            receipt.board,
+            targetFrame,
+            resolvedKey,
+            body.title,
+            body.requestId,
+            receipt.result.handoffRevision!,
+            {
+              sheetId: receipt.result.sheetId ?? receipt.board.activeSheetId,
+              capturedAt: receipt.board.updatedAt,
+              boardRevision: receipt.board.revision ?? 1,
+            },
+          );
         }
       }
       if (promotion) {
@@ -5572,13 +5595,156 @@ export class DesignBoardService {
       ? targetSheet.winnerFrameId
       : (targetSheet.winnerFrameId ?? board.winnerFrameId);
     if (!frame || frame.id !== sheetWinner) return missing();
+    const resolvedHtml = resolveBoardFrameSrcDoc(frame);
+    const sourceAnchor =
+      commit.request.pendingBriefPromotion.sourceAnchor ??
+      buildDesignSourceAnchor({
+        boardId,
+        sheetId: targetSheet.id,
+        frameId: frame.id,
+        frameCode: frame.code,
+        frameTitle: frame.title,
+        boardRevision: board.revision ?? 1,
+        handoffRevision: revision,
+        capturedAt: board.updatedAt,
+        width: frame.width,
+        height: frame.height,
+        html: resolvedHtml,
+      });
     return {
       boardId,
       revision,
       boardRevision: board.revision,
       designKey: commit.request.result.designKey,
-      frame: { ...structuredClone(frame), html: resolveBoardFrameSrcDoc(frame) },
+      sourceAnchor,
+      frame: { ...structuredClone(frame), html: resolvedHtml },
       notes: (targetSheet.notes ?? board.notes)?.filter(row => row.linkedFrameId === frame.id) ?? [],
+    };
+  }
+
+  /**
+   * 对照草稿（冻结 handoff 快照或当前指定画框）校验候选 HTML/正式稿渲染页的保真度。
+   * 仅只读计算，不修改草稿状态；可供 G-15 本地脚本、MCP 与前端实时自查复用。
+   */
+  async checkBoardFidelity(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    input: unknown,
+  ): Promise<{
+    projectId: string;
+    boardId: string;
+    anchor: DesignSourceAnchor;
+    report: DesignFidelityReport;
+  }> {
+    requireRead(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const body = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
+    const candidateHtml =
+      typeof body.candidateHtml === 'string'
+        ? body.candidateHtml
+        : typeof body.html === 'string'
+          ? body.html
+          : '';
+    if (!candidateHtml.trim()) {
+      rejectPlanning(400, 'invalid_fidelity_html', '请提供待对账的候选页面 HTML（candidateHtml）');
+    }
+    if (Buffer.byteLength(candidateHtml, 'utf8') > 2 * 1024 * 1024) {
+      rejectPlanning(413, 'fidelity_html_too_large', '待对账 HTML 超过 2 MiB 上限');
+    }
+
+    const rawHandoff = body.handoffRevision ?? body.handoff;
+    const handoffRev =
+      typeof rawHandoff === 'number' && Number.isSafeInteger(rawHandoff) && rawHandoff >= 1
+        ? rawHandoff
+        : typeof rawHandoff === 'string' && /^[1-9][0-9]*$/.test(rawHandoff.trim())
+          ? Number(rawHandoff.trim())
+          : undefined;
+
+    let anchor: DesignSourceAnchor;
+    if (handoffRev !== undefined) {
+      const snap = await this.handoffSnapshot(projectId, actor, boardId, handoffRev);
+      anchor = snap.sourceAnchor;
+    } else {
+      const board = await this.get(projectId, actor, boardId, undefined, undefined, body.sheetId);
+      const rawSel =
+        typeof body.frameCode === 'string' && body.frameCode.trim()
+          ? body.frameCode.trim().toLowerCase()
+          : typeof body.frameId === 'string' && body.frameId.trim()
+            ? body.frameId.trim().toLowerCase()
+            : '';
+      const target = rawSel
+        ? board.frames.find(f => f.code.toLowerCase() === rawSel || f.id.toLowerCase() === rawSel)
+        : (board.frames.find(f => f.id === board.winnerFrameId) ?? board.frames[0]);
+      if (!target) {
+        rejectPlanning(404, 'board_frame_not_found', `草稿 ${boardId} 中未找到匹配画框`);
+      }
+      anchor = buildDesignSourceAnchor({
+        boardId: board.id,
+        sheetId: board.viewedSheetId ?? board.sheetId ?? board.activeSheetId ?? 'sheet-1',
+        frameId: target!.id,
+        frameCode: target!.code,
+        frameTitle: target!.title,
+        boardRevision: board.revision ?? 1,
+        handoffRevision: 0,
+        capturedAt: board.updatedAt,
+        width: target!.width,
+        height: target!.height,
+        html: resolveBoardFrameSrcDoc(target!),
+      });
+    }
+
+    const validDims = new Set<DesignFidelityDimension>(['layout', 'copy', 'palette', 'borders', 'visual']);
+    const deviations: DesignFidelityDeviation[] = [];
+    if (Array.isArray(body.deviations)) {
+      for (const raw of body.deviations.slice(0, 24)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const row = raw as Record<string, unknown>;
+        const dim = typeof row.dimension === 'string' ? row.dimension.trim() : '';
+        if (!validDims.has(dim as DesignFidelityDimension)) continue;
+        deviations.push({
+          ...(typeof row.screenId === 'string' && row.screenId.trim() ? { screenId: row.screenId.trim().slice(0, 64) } : {}),
+          ...(typeof row.driftId === 'string' && row.driftId.trim() ? { driftId: row.driftId.trim().slice(0, 64) } : {}),
+          dimension: dim as DesignFidelityDimension,
+          what: typeof row.what === 'string' ? row.what.trim().slice(0, 240) : '',
+          why: typeof row.why === 'string' ? row.why.trim().slice(0, 400) : '',
+        });
+      }
+    }
+
+    const visualSimilarity =
+      typeof body.visualSimilarity === 'number' && Number.isFinite(body.visualSimilarity)
+        ? body.visualSimilarity
+        : undefined;
+    const minScore =
+      typeof body.minScore === 'number' && Number.isFinite(body.minScore)
+        ? body.minScore
+        : undefined;
+    const prototypeDigest =
+      typeof body.prototypeDigest === 'string' && /^[a-f0-9]{64}$/i.test(body.prototypeDigest.trim())
+        ? body.prototypeDigest.trim().toLowerCase()
+        : undefined;
+    const width = typeof body.width === 'number' && Number.isFinite(body.width) ? body.width : undefined;
+    const height = typeof body.height === 'number' && Number.isFinite(body.height) ? body.height : undefined;
+    const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 120) : undefined;
+    const screenId = typeof body.screenId === 'string' && body.screenId.trim() ? body.screenId.trim().slice(0, 64) : undefined;
+
+    const report = compareDesignHtmlAgainstAnchor(anchor, candidateHtml, {
+      width,
+      height,
+      title,
+      screenId,
+      deviations,
+      visualSimilarity,
+      minScore,
+      prototypeDigest,
+      checkedAt: this.nowIso(),
+    });
+    return {
+      projectId,
+      boardId,
+      anchor,
+      report,
     };
   }
 

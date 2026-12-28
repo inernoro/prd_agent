@@ -119,13 +119,23 @@ export class SpeedService {
   }
 
   async overview(projects: readonly SpeedProject[], canEditStandards: boolean): Promise<SpeedOverview> {
-    if (!this.store.ready()) return { recording: false, projects: [...projects], standards: defaultStandards(), canEditStandards: false, items: [], few: 0, curve: [] };
+    if (!this.store.ready()) return { recording: false, projects: [...projects], standards: defaultStandards(), canEditStandards: false, items: [], few: 0, curve: [], systems: [], kinds: [] };
     const [snap, standards] = await Promise.all([this.snapshot(), this.standards()]);
     const rows = await this.rows(projects, snap, standards);
-    const points = curve(rows.map(r => ({ std: r.item.std, days: r.days, state: r.item.state })), snap.names);
-    const first = points.findIndex(p => p.ok + p.slow > 0);
-    return { recording: true, ...(first >= 0 ? { from: points[first].day } : {}), projects: [...projects], standards, canEditStandards,
-      items: rows.filter(r => r.item.state !== 'few').map(r => r.item), few: rows.filter(r => r.item.state === 'few').length, curve: first >= 0 ? points.slice(first) : [] };
+    const line = (list: readonly Row[]) => {
+      const points = curve(list.map(r => ({ std: r.item.std, days: r.days, state: r.item.state })), snap.names);
+      const at = points.findIndex(p => p.ok + p.slow > 0);
+      return at < 0 ? [] : points.slice(at);
+    };
+    const split = <K extends string>(by: (r: Row) => K) => {
+      const groups = new Map<K, Row[]>();
+      for (const r of rows) { const k = by(r), list = groups.get(k); if (list) list.push(r); else groups.set(k, [r]); }
+      return [...groups].map(([key, list]) => ({ key, curve: line(list) })).filter(g => g.curve.length);
+    };
+    const points = line(rows);
+    return { recording: true, ...(points.length ? { from: points[0].day } : {}), projects: [...projects], standards, canEditStandards,
+      items: rows.filter(r => r.item.state !== 'few').map(r => r.item), few: rows.filter(r => r.item.state === 'few').length, curve: points,
+      systems: split(r => r.item.projectId).map(g => ({ id: g.key, curve: g.curve })), kinds: split(r => r.item.kind).map(g => ({ kind: g.key, curve: g.curve })) };
   }
 
   /** 一个接口的证据：分支对比、变慢前的耗时、当天的提交。 */
