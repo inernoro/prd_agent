@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
-import { BellRing, CheckCircle2, Plus, Send, ShieldAlert, Trash2 } from 'lucide-react';
+import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
+import { BellRing, CheckCircle2, ChevronRight, Plus, Send, ShieldAlert, Trash2 } from 'lucide-react';
 import { getBarkAlertSettings, saveBarkAlertSettings, testBarkAlert } from '@/lib/api';
 import type { BarkDeliveryAudit, SaveBarkDeviceInput } from '@/lib/types';
 import { Button, Card, Chip, InlineAlert, Spinner } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { canUseCapability } from '@/lib/access';
-import { GAP, INSET_BLOCK } from '@/lib/surface';
+import { GAP } from '@/lib/surface';
 import { FIELD_INPUT, FIELD_LABEL, MONO_META, SECTION_TITLE } from '@/lib/typography';
+import './proactive.css';
 
 type EditableDevice = {
   localKey: string;
@@ -17,7 +18,23 @@ type EditableDevice = {
   enabled: boolean;
 };
 
-export function BarkAlertCenterCard() {
+export type BarkAlertCenterHandle = {
+  save: () => Promise<void>;
+};
+
+export type BarkAlertCenterProps = {
+  /** 在 /settings A3 纯平页签内嵌时去掉外层卡片壳，贴边纯平排布 */
+  flat?: boolean;
+  /** 由外层页头承载唯一主按钮「保存提醒设置」时隐藏内部主按钮 */
+  hidePrimaryAction?: boolean;
+  /** 同步保存忙态给外层页头按钮 */
+  onBusyChange?: (saving: boolean) => void;
+};
+
+export const BarkAlertCenterCard = forwardRef<BarkAlertCenterHandle, BarkAlertCenterProps>(function BarkAlertCenterCard(
+  { flat = false, hidePrimaryAction = false, onBusyChange },
+  ref,
+) {
   let canWrite = true;
   try {
     const auth = useAuth();
@@ -35,6 +52,12 @@ export function BarkAlertCenterCard() {
   const [notifyOnUpstreamFailover, setNotifyOnUpstreamFailover] = useState(true);
   const [notifyOnAllUnavailable, setNotifyOnAllUnavailable] = useState(true);
   const [notifyOnRefillRecovered, setNotifyOnRefillRecovered] = useState(true);
+  const [notifyOnCallerAnomaly, setNotifyOnCallerAnomaly] = useState(true);
+  const [anomalyWindowMinutes, setAnomalyWindowMinutes] = useState(10);
+  const [anomalyMinFailures, setAnomalyMinFailures] = useState(5);
+  const [anomalyMinFailureRatePercent, setAnomalyMinFailureRatePercent] = useState(15);
+  const [anomalyCooldownMinutes, setAnomalyCooldownMinutes] = useState(30);
+  const [notifyOnBusinessInputErrors, setNotifyOnBusinessInputErrors] = useState(false);
   const [cooldownMinutes, setCooldownMinutes] = useState(5);
   const [devices, setDevices] = useState<EditableDevice[]>([]);
   const [deliveries, setDeliveries] = useState<BarkDeliveryAudit[]>([]);
@@ -42,6 +65,11 @@ export function BarkAlertCenterCard() {
   const [saving, setSaving] = useState(false);
   const [testingKind, setTestingKind] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [lastTestReceipt, setLastTestReceipt] = useState<{
+    kind: 'pocket_switch' | 'all_unavailable' | 'caller_anomaly';
+    ok: boolean;
+    summary: string;
+  } | null>(null);
 
   async function loadSettings() {
     if (!canWrite) return;
@@ -60,6 +88,12 @@ export function BarkAlertCenterCard() {
       setNotifyOnUpstreamFailover(d.notifyOnUpstreamFailover !== false);
       setNotifyOnAllUnavailable(d.notifyOnAllUnavailable !== false);
       setNotifyOnRefillRecovered(d.notifyOnRefillRecovered !== false);
+      setNotifyOnCallerAnomaly(d.notifyOnCallerAnomaly !== false);
+      setAnomalyWindowMinutes(d.anomalyWindowMinutes ?? 10);
+      setAnomalyMinFailures(d.anomalyMinFailures ?? 5);
+      setAnomalyMinFailureRatePercent(d.anomalyMinFailureRatePercent ?? 15);
+      setAnomalyCooldownMinutes(d.anomalyCooldownMinutes ?? 30);
+      setNotifyOnBusinessInputErrors(Boolean(d.notifyOnBusinessInputErrors));
       setCooldownMinutes(d.cooldownMinutes ?? 5);
       setDevices(
         d.devices.map((dev) => ({
@@ -83,7 +117,9 @@ export function BarkAlertCenterCard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canWrite]);
 
-  if (!canWrite) return null;
+  useEffect(() => {
+    onBusyChange?.(saving);
+  }, [onBusyChange, saving]);
 
   function addDeviceRow() {
     setDevices((prev) => [
@@ -98,6 +134,7 @@ export function BarkAlertCenterCard() {
   }
 
   async function handleSave() {
+    if (!canWrite || saving) return;
     setSaving(true);
     setFeedback(null);
     const payloadDevices: SaveBarkDeviceInput[] = devices.map((d) => ({
@@ -115,12 +152,18 @@ export function BarkAlertCenterCard() {
       notifyOnUpstreamFailover,
       notifyOnAllUnavailable,
       notifyOnRefillRecovered,
+      notifyOnCallerAnomaly,
+      anomalyWindowMinutes,
+      anomalyMinFailures,
+      anomalyMinFailureRatePercent,
+      anomalyCooldownMinutes,
+      notifyOnBusinessInputErrors,
       cooldownMinutes,
       devices: payloadDevices,
     });
     setSaving(false);
     if (!res.success || !res.data) {
-      setFeedback({ tone: 'error', text: res.error?.message || '保存 Bark 告警设置失败' });
+      setFeedback({ tone: 'error', text: res.error?.message || '保存手机提醒设置失败' });
       return;
     }
     setDevices(
@@ -134,239 +177,483 @@ export function BarkAlertCenterCard() {
       })),
     );
     setDeliveries(res.data.recentDeliveries ?? []);
-    setFeedback({ tone: 'ok', text: 'Bark 手机告警设置已保存生效（设备 Key 已加密存储）。' });
+    setFeedback({ tone: 'ok', text: '手机提醒设置已保存生效（设备推送码已加密存储）。' });
   }
 
-  async function handleTestPush(kind: 'pocket_switch' | 'all_unavailable') {
+  useImperativeHandle(ref, () => ({ save: handleSave }));
+
+  async function handleTestPush(kind: 'pocket_switch' | 'all_unavailable' | 'caller_anomaly') {
+    if (!canWrite || testingKind !== null || saving) return;
     setTestingKind(kind);
     setFeedback(null);
     const res = await testBarkAlert({ kind });
     setTestingKind(null);
     if (!res.success || !res.data) {
-      setFeedback({ tone: 'error', text: res.error?.message || '发送测试推送失败，请先保存至少一台启用的 Bark 设备' });
+      const msg = res.error?.message || '发送测试提醒失败，请先保存至少一台启用的 Bark 设备';
+      setLastTestReceipt({ kind, ok: false, summary: msg });
+      setFeedback({ tone: 'error', text: msg });
       return;
     }
+    const ok = res.data.succeededCount === res.data.sentCount && res.data.sentCount > 0;
+    setLastTestReceipt({ kind, ok, summary: res.data.summary });
     setFeedback({
-      tone: res.data.succeededCount === res.data.sentCount ? 'ok' : 'error',
+      tone: ok ? 'ok' : 'error',
       text: res.data.summary,
     });
     void loadSettings();
   }
 
-  return (
-    <Card id="bark-alerts" className="lg-gws-card" data-testid="bark-alert-center">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: GAP.normal, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <BellRing size={17} style={{ color: 'var(--accent)' }} />
-          <span style={SECTION_TITLE}>Bark 手机实时告警中心</span>
-          <Chip
-            label={enabled ? `已启用 · ${devices.filter((d) => d.enabled).length} 台设备` : '未启用'}
-            color={enabled ? 'var(--ok)' : 'var(--text-muted)'}
-            bg={enabled ? 'var(--ok-bg)' : 'var(--bg-elevated)'}
-          />
-        </div>
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-secondary)', cursor: 'pointer' }}>
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-          <strong>开启 Bark 手机推送告警</strong>
-        </label>
+  if (!canWrite) {
+    if (!flat) return null;
+    return (
+      <div className="a3-notice is-neutral" role="status" style={{ margin: 0 }}>
+        <span className="a3-grow">配置手机提醒需要租户管理员权限；你可以继续查看「补齐模型单价」或切换「外观主题」。</span>
       </div>
+    );
+  }
 
-      <div style={{ fontSize: 'var(--fs-secondary)', color: 'var(--text-secondary)' }}>
-        当上游口袋发生欠费接力（1号切 2/3号）、某上游熔断切换，或模型池内所有上游全部不可用时，第一时间向手机发送分级通知，并自动持久化脱敏响应回执。
-      </div>
+  const notifyBackupAndRecovery = notifyOnPocketSwitch || notifyOnRefillRecovered || notifyOnUpstreamFailover;
+  const enabledRulesCount = [notifyOnAllUnavailable, notifyOnCallerAnomaly, notifyBackupAndRecovery].filter(Boolean).length;
+  const activeDevicesCount = devices.filter((d) => d.enabled).length;
+
+  function computePhonePreview() {
+    if (lastTestReceipt?.ok) {
+      if (lastTestReceipt.kind === 'all_unavailable') {
+        return {
+          status: '测试已送达',
+          title: '[测试·紧急强响铃] 所有线路不可用演练告警已送达',
+          body: '你的值班设备已收到忽略静音的紧急强提醒；真出全线故障时会第一时间响铃并附带排障入口。',
+        };
+      }
+      return {
+        status: '测试已送达',
+        title: `[测试] 手机提醒通道畅通，当前已开启 ${enabledRulesCount} 项规则`,
+        body: '你的值班设备已成功收到这条测试推送，真出异常时会附带直达失败记录的排障链接。',
+      };
+    }
+    if (lastTestReceipt && !lastTestReceipt.ok) {
+      return {
+        status: '测试未送达',
+        title: '测试推送未能送达接收设备',
+        body: lastTestReceipt.summary,
+      };
+    }
+    if (!enabled) {
+      return {
+        status: '提醒未开启',
+        title: '手机提醒当前处于关闭状态',
+        body: '打开左侧「开启手机提醒」开关并保存接收设备后，异常与切备用通知将自动推送到这里。',
+      };
+    }
+    if (notifyOnCallerAnomaly) {
+      return {
+        status: '刚刚',
+        title: `「缺陷描述润色」刚刚连续报错 ${anomalyMinFailures} 次`,
+        body: `原因：上游太忙限流，已自动合并推送（${anomalyCooldownMinutes} 分钟内不重复轰炸）。点这条消息可直接打开对应失败记录。`,
+      };
+    }
+    if (notifyOnAllUnavailable) {
+      return {
+        status: '刚刚',
+        title: '[紧急强提醒] 主力与备用线路全部不可用',
+        body: '主力密钥与备用线路均探测失败，请立即检查上游状态与密钥余额，避免业务停摆。',
+      };
+    }
+    if (notifyBackupAndRecovery) {
+      return {
+        status: '刚刚',
+        title: '主账号余额用完，已无感切到 2 号备用密钥',
+        body: '当前业务未中断，安排充值后网关会在下次探测或刷新时间自动切回主力密钥。',
+      };
+    }
+    return {
+      status: '未勾选规则',
+      title: '尚未开启任何提醒规则',
+      body: '打开左侧任意一项紫胶囊开关，这里会实时预览手机上收到的推送内容。',
+    };
+  }
+
+  const preview = computePhonePreview();
+
+  const content = (
+    <div id="bark-alerts" className="pg-alerts-root" data-testid="bark-alert-center">
+      {!flat ? (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: GAP.normal, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <BellRing size={17} style={{ color: 'var(--accent)' }} />
+            <span style={SECTION_TITLE}>手机提醒（Bark）</span>
+            <Chip
+              label={enabled ? `已开启 · ${activeDevicesCount} 台设备` : '未开启'}
+              color={enabled ? 'var(--ok)' : 'var(--text-muted)'}
+              bg={enabled ? 'var(--ok-bg)' : 'var(--bg-elevated)'}
+            />
+          </div>
+          {!hidePrimaryAction ? (
+            <button
+              type="button"
+              className="a3-btn is-primary"
+              data-a3="save-alerts-btn"
+              disabled={saving}
+              onClick={() => void handleSave()}
+            >
+              {saving ? '正在保存…' : '保存提醒设置'}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {!loaded ? <Spinner size={16} /> : null}
-      {feedback ? <InlineAlert tone={feedback.tone}>{feedback.text}</InlineAlert> : null}
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: GAP.normal }}>
-        <label style={FIELD_LABEL}>
-          <span>Bark 服务器地址（仅限 HTTPS 公网）</span>
-          <input
-            aria-label="Bark 服务器地址"
-            value={serverUrl}
-            onChange={(e) => setServerUrl(e.target.value)}
-            placeholder="https://api.day.app"
-            style={FIELD_INPUT}
-          />
-        </label>
-        <label style={FIELD_LABEL}>
-          <span>通知分组名</span>
-          <input
-            aria-label="Bark 通知分组名"
-            value={group}
-            onChange={(e) => setGroup(e.target.value)}
-            placeholder="MAP System-LLMGW"
-            style={FIELD_INPUT}
-          />
-        </label>
-        <label style={FIELD_LABEL}>
-          <span>同类通知防轰炸冷却（分钟）</span>
-          <input
-            type="number"
-            min={1}
-            max={120}
-            aria-label="防轰炸冷却分钟"
-            value={cooldownMinutes}
-            onChange={(e) => setCooldownMinutes(Math.max(1, Number(e.target.value) || 5))}
-            style={FIELD_INPUT}
-          />
-        </label>
-      </div>
-
-      {/* 分级告警开关 */}
-      <div style={{ ...INSET_BLOCK, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 10 }}>
-        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 'var(--fs-secondary)', cursor: 'pointer' }}>
-          <input type="checkbox" checked={notifyOnPocketSwitch} onChange={(e) => setNotifyOnPocketSwitch(e.target.checked)} style={{ marginTop: 3 }} />
-          <span>
-            <strong>口袋欠费切换通知（时效通知）</strong>
-            <span style={{ display: 'block', color: 'var(--text-muted)' }}>1 号主力口袋耗尽切 2/3 号口袋时推送（timeSensitive）</span>
-          </span>
-        </label>
-        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 'var(--fs-secondary)', cursor: 'pointer' }}>
-          <input type="checkbox" checked={notifyOnUpstreamFailover} onChange={(e) => setNotifyOnUpstreamFailover(e.target.checked)} style={{ marginTop: 3 }} />
-          <span>
-            <strong>跨上游故障切换通知（时效通知）</strong>
-            <span style={{ display: 'block', color: 'var(--text-muted)' }}>单家上游异常、模型池自动改走备用上游时推送</span>
-          </span>
-        </label>
-        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 'var(--fs-secondary)', cursor: 'pointer' }}>
-          <input type="checkbox" checked={notifyOnAllUnavailable} onChange={(e) => setNotifyOnAllUnavailable(e.target.checked)} style={{ marginTop: 3 }} />
-          <span>
-            <strong>池内全部不可用紧急响铃（Critical）</strong>
-            <span style={{ display: 'block', color: 'var(--warn)' }}>所有上游与兜底均失败时忽略静音持续响铃（call=1）</span>
-          </span>
-        </label>
-        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 'var(--fs-secondary)', cursor: 'pointer' }}>
-          <input type="checkbox" checked={notifyOnRefillRecovered} onChange={(e) => setNotifyOnRefillRecovered(e.target.checked)} style={{ marginTop: 3 }} />
-          <span>
-            <strong>财务充值归位恢复通知</strong>
-            <span style={{ display: 'block', color: 'var(--text-muted)' }}>到点探测通过切回 1 号主力口袋时推送平安回执</span>
-          </span>
-        </label>
-      </div>
-
-      {/* 接收设备列表 */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <strong style={{ fontSize: 'var(--fs-secondary)' }}>接收手机设备（支持直接粘贴 Bark App 复制的完整地址或 Key）</strong>
-          <Button size="sm" variant="ghost" onClick={addDeviceRow}>
-            <Plus size={13} />添加接收手机
-          </Button>
+      {feedback ? (
+        <div data-a3="alerts-saved-notice">
+          <InlineAlert tone={feedback.tone}>{feedback.text}</InlineAlert>
         </div>
+      ) : null}
 
-        {devices.length === 0 ? (
-          <div style={{ ...INSET_BLOCK, fontSize: 'var(--fs-secondary)', color: 'var(--text-muted)' }}>
-            尚未添加接收设备。点右上角「添加接收手机」，打开 iPhone Bark App 复制推送码粘贴即可。
-          </div>
-        ) : (
-          devices.map((dev, idx) => (
-            <div
-              key={dev.localKey}
-              style={{
-                ...INSET_BLOCK,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                flexWrap: 'wrap',
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={dev.enabled}
-                aria-label={`启用设备 ${dev.name}`}
-                onChange={(e) => setDevices((prev) => prev.map((x, i) => (i === idx ? { ...x, enabled: e.target.checked } : x)))}
-              />
-              <input
-                value={dev.name}
-                aria-label={`设备名称 ${idx + 1}`}
-                onChange={(e) => setDevices((prev) => prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))}
-                placeholder="设备名称（如：值班运维手机）"
-                style={{ ...FIELD_INPUT, width: 180, height: 34 }}
-              />
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={dev.barkKey}
-                aria-label={`Bark 推送码 ${idx + 1}`}
-                onChange={(e) => setDevices((prev) => prev.map((x, i) => (i === idx ? { ...x, barkKey: e.target.value } : x)))}
-                placeholder={dev.fingerprint ? `已加密保存（${dev.fingerprint}），留空不变` : '粘贴 Bark Key 或 https://api.day.app/xxx/'}
-                style={{ ...FIELD_INPUT, flex: '1 1 240px', height: 34 }}
-              />
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setDevices((prev) => prev.filter((_, i) => i !== idx))}
-              >
-                <Trash2 size={13} />移除
-              </Button>
-            </div>
-          ))
-        )}
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <Button
-            size="sm"
-            disabled={testingKind !== null || saving || devices.length === 0}
-            onClick={() => void handleTestPush('pocket_switch')}
-          >
-            {testingKind === 'pocket_switch' ? <Spinner size={14} /> : <Send size={14} />}
-            测试「口袋切换」推送
-          </Button>
-          <Button
-            size="sm"
-            disabled={testingKind !== null || saving || devices.length === 0}
-            onClick={() => void handleTestPush('all_unavailable')}
-          >
-            {testingKind === 'all_unavailable' ? <Spinner size={14} /> : <ShieldAlert size={14} />}
-            测试「全部不可用」强响铃
-          </Button>
-        </div>
-        <Button variant="primary" disabled={saving} onClick={() => void handleSave()}>
-          {saving ? '正在保存…' : '保存 Bark 告警设置'}
-        </Button>
-      </div>
-
-      {deliveries.length > 0 ? (
-        <details>
-          <summary style={{ cursor: 'pointer', fontSize: 'var(--fs-secondary)', color: 'var(--text-secondary)' }}>
-            最近 {deliveries.length} 条 Bark 推送脱敏审计回执（第三方响应持久化证据）
-          </summary>
-          <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {deliveries.slice(0, 8).map((item) => (
-              <div
-                key={item.id}
-                style={{
-                  ...INSET_BLOCK,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  flexWrap: 'wrap',
-                  fontSize: 'var(--fs-secondary)',
+      <div className="pg-alerts-grid">
+        {/* 左列：总开关 + 3 个紫胶囊白话开关 + 接收设备 + 折叠高级选项 */}
+        <section className="pg-alerts-left">
+          <div className="pg-col-head">
+            <h2>什么情况发手机提醒</h2>
+            <div className="pg-col-head-end">
+              <span className="a3-small a3-t2">
+                {enabled ? `总开关已开 · ${activeDevicesCount} 台设备` : '总开关未开'}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={enabled}
+                aria-label="开启手机提醒"
+                className="pg-switch"
+                data-a3="sw-master"
+                onClick={() => {
+                  setLastTestReceipt(null);
+                  setEnabled((v) => !v);
                 }}
-              >
-                <span>
-                  <CheckCircle2
-                    size={13}
-                    style={{
-                      verticalAlign: -2,
-                      marginRight: 6,
-                      color: item.localConclusion === 'delivered' ? 'var(--ok)' : 'var(--err)',
-                    }}
-                  />
-                  <strong>{item.title}</strong> · {item.deviceName}
-                  <code style={{ ...MONO_META, marginLeft: 6 }}>{item.deviceKeyFingerprint}</code>
-                </span>
-                <span style={{ color: 'var(--text-muted)' }}>
-                  HTTP {item.httpStatus ?? '—'} · {item.elapsedMs}ms · {item.localConclusion}
+              />
+            </div>
+          </div>
+
+          <div className="pg-switch-list">
+            <div className="pg-switch-row">
+              <div className="pg-switch-text">
+                <span className="pg-switch-title">所有线路都不可用时，立刻强提醒</span>
+                <span className="pg-switch-desc">只有主力与备用全部失败才会响铃，第一时间避免业务停摆。</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={notifyOnAllUnavailable}
+                aria-label="所有线路都不可用时立刻强提醒"
+                className="pg-switch"
+                data-a3="sw-critical"
+                onClick={() => {
+                  setLastTestReceipt(null);
+                  setNotifyOnAllUnavailable((v) => !v);
+                }}
+              />
+            </div>
+
+            <div className="pg-switch-row">
+              <div className="pg-switch-text">
+                <span className="pg-switch-title">某个业务短时间连续报错时提醒我</span>
+                <span className="pg-switch-desc">
+                  同一业务连续出错自动合并成 1 条提醒（{anomalyCooldownMinutes} 分钟内不重复轰炸），告别靠翻日志才发现问题。
                 </span>
               </div>
-            ))}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={notifyOnCallerAnomaly}
+                aria-label="某个业务短时间连续报错时提醒我"
+                className="pg-switch"
+                data-a3="sw-anomaly"
+                onClick={() => {
+                  setLastTestReceipt(null);
+                  setNotifyOnCallerAnomaly((v) => !v);
+                }}
+              />
+            </div>
+
+            <div className="pg-switch-row">
+              <div className="pg-switch-text">
+                <span className="pg-switch-title">余额用完切到备用密钥 / 充值恢复时告诉我</span>
+                <span className="pg-switch-desc">业务会自动无感切换不中断，手机收到提醒后安排充值即可。</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={notifyBackupAndRecovery}
+                aria-label="余额用完切到备用密钥或充值恢复时告诉我"
+                className="pg-switch"
+                data-a3="sw-failover"
+                onClick={() => {
+                  setLastTestReceipt(null);
+                  const next = !notifyBackupAndRecovery;
+                  setNotifyOnPocketSwitch(next);
+                  setNotifyOnRefillRecovered(next);
+                  setNotifyOnUpstreamFailover(next);
+                }}
+              />
+            </div>
           </div>
-        </details>
-      ) : null}
-    </Card>
+
+          <div className="pg-devices-section">
+            <div className="pg-devices-head">
+              <span className="pg-devices-title">接收设备（粘贴 Bark 推送码或完整链接）</span>
+              <Button size="sm" variant="ghost" onClick={addDeviceRow}>
+                <Plus size={13} />添加接收手机
+              </Button>
+            </div>
+
+            {devices.length === 0 ? (
+              <div className="pg-device-row">
+                <span className="a3-t2">尚未添加接收设备。点右侧「添加接收手机」粘贴 Bark 推送码即可。</span>
+              </div>
+            ) : (
+              devices.map((dev, idx) => (
+                <div key={dev.localKey} className="pg-device-row">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={dev.enabled}
+                    aria-label={`启用设备 ${dev.name || idx + 1}`}
+                    className="pg-switch is-sm"
+                    onClick={() =>
+                      setDevices((prev) => prev.map((x, i) => (i === idx ? { ...x, enabled: !x.enabled } : x)))
+                    }
+                  />
+                  <input
+                    value={dev.name}
+                    aria-label={`设备名称 ${idx + 1}`}
+                    onChange={(e) =>
+                      setDevices((prev) => prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))
+                    }
+                    placeholder="设备名称（如：值班 iPhone）"
+                    className="a3-input pg-device-name-input"
+                  />
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={dev.barkKey}
+                    aria-label={`Bark 推送码 ${idx + 1}`}
+                    onChange={(e) =>
+                      setDevices((prev) => prev.map((x, i) => (i === idx ? { ...x, barkKey: e.target.value } : x)))
+                    }
+                    placeholder={dev.fingerprint ? `已加密保存（${dev.fingerprint}），留空不变` : '粘贴 Bark Key 或 https://api.day.app/xxx/'}
+                    className="a3-input pg-device-key-input"
+                  />
+                  {dev.fingerprint ? <span className="pg-device-fp">{dev.fingerprint}</span> : null}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setDevices((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    <Trash2 size={13} />移除
+                  </Button>
+                </div>
+              ))
+            )}
+          </div>
+
+          <details className="pg-details" data-a3="bark-advanced">
+            <summary>
+              <ChevronRight size={14} className="pg-details-chev" aria-hidden="true" />
+              <span>高级选项（一般不用改：触发门槛、免打扰与 Bark 服务器地址）</span>
+            </summary>
+            <div className="pg-details-body">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: GAP.normal }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: GAP.normal }}>
+                  <label style={FIELD_LABEL}>
+                    <span>连续报错检测窗口（分钟）</span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={60}
+                      aria-label="连续报错检测窗口"
+                      value={anomalyWindowMinutes}
+                      onChange={(e) => setAnomalyWindowMinutes(Math.max(5, Number(e.target.value) || 10))}
+                      style={FIELD_INPUT}
+                    />
+                  </label>
+                  <label style={FIELD_LABEL}>
+                    <span>最少连续失败次数</span>
+                    <input
+                      type="number"
+                      min={3}
+                      max={100}
+                      aria-label="最少连续失败次数"
+                      value={anomalyMinFailures}
+                      onChange={(e) => setAnomalyMinFailures(Math.max(3, Number(e.target.value) || 5))}
+                      style={FIELD_INPUT}
+                    />
+                  </label>
+                  <label style={FIELD_LABEL}>
+                    <span>最低失败占比（%）</span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={100}
+                      aria-label="最低失败占比"
+                      value={anomalyMinFailureRatePercent}
+                      onChange={(e) => setAnomalyMinFailureRatePercent(Math.max(5, Number(e.target.value) || 15))}
+                      style={FIELD_INPUT}
+                    />
+                  </label>
+                  <label style={FIELD_LABEL}>
+                    <span>同类异常冷却防轰炸（分钟）</span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={240}
+                      aria-label="同类异常冷却分钟"
+                      value={anomalyCooldownMinutes}
+                      onChange={(e) => setAnomalyCooldownMinutes(Math.max(5, Number(e.target.value) || 30))}
+                      style={FIELD_INPUT}
+                    />
+                  </label>
+                </div>
+
+                <div className="pg-switch-row is-compact" style={{ borderBottom: 0 }}>
+                  <span className="a3-small a3-t2">也推送用户输入超长 / 内容审核类 400 错误（默认关闭，仅在概览可见）</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={notifyOnBusinessInputErrors}
+                    aria-label="也推送用户输入超长或内容审核类 400 错误"
+                    className="pg-switch is-sm"
+                    onClick={() => setNotifyOnBusinessInputErrors((v) => !v)}
+                  />
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: GAP.normal }}>
+                  <label style={FIELD_LABEL}>
+                    <span>Bark 服务器地址（仅限 HTTPS 公网）</span>
+                    <input
+                      aria-label="Bark 服务器地址"
+                      value={serverUrl}
+                      onChange={(e) => setServerUrl(e.target.value)}
+                      placeholder="https://api.day.app"
+                      style={FIELD_INPUT}
+                    />
+                  </label>
+                  <label style={FIELD_LABEL}>
+                    <span>通知分组名</span>
+                    <input
+                      aria-label="Bark 通知分组名"
+                      value={group}
+                      onChange={(e) => setGroup(e.target.value)}
+                      placeholder="MAP System-LLMGW"
+                      style={FIELD_INPUT}
+                    />
+                  </label>
+                  <label style={FIELD_LABEL}>
+                    <span>同类基础设施通知冷却（分钟）</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={120}
+                      aria-label="防轰炸冷却分钟"
+                      value={cooldownMinutes}
+                      onChange={(e) => setCooldownMinutes(Math.max(1, Number(e.target.value) || 5))}
+                      style={FIELD_INPUT}
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        {/* 右列：手机上收到的样子实时预览 + 测试推送 + 回执折叠 */}
+        <section className="pg-alerts-right">
+          <div className="pg-col-head">
+            <h2>手机上收到的样子</h2>
+            <button
+              type="button"
+              className="a3-btn is-sm"
+              data-a3="send-test-push"
+              disabled={testingKind !== null || saving || devices.length === 0}
+              onClick={() => void handleTestPush('caller_anomaly')}
+            >
+              {testingKind === 'caller_anomaly' ? <Spinner size={13} /> : <Send size={13} />}
+              发一条测试提醒
+            </button>
+          </div>
+
+          <div className="pg-phone-card" data-a3="phone-preview" data-testid="bark-phone-preview">
+            <div className="pg-phone-top">
+              <span>{group || 'LLM Gateway'} · 手机提醒</span>
+              <span data-a3="phone-preview-status">{preview.status}</span>
+            </div>
+            <div className="pg-phone-title">{preview.title}</div>
+            <div className="pg-phone-body">{preview.body}</div>
+          </div>
+
+          <div className="pg-phone-actions">
+            <button
+              type="button"
+              className="a3-btn is-sm is-ghost"
+              data-a3="send-critical-push"
+              disabled={testingKind !== null || saving || devices.length === 0}
+              onClick={() => void handleTestPush('all_unavailable')}
+            >
+              {testingKind === 'all_unavailable' ? <Spinner size={13} /> : <ShieldAlert size={13} />}
+              测试紧急强响铃
+            </button>
+            {!hidePrimaryAction && flat ? (
+              <button
+                type="button"
+                className="a3-btn is-primary"
+                data-a3="save-alerts-btn"
+                disabled={saving}
+                onClick={() => void handleSave()}
+              >
+                {saving ? '正在保存…' : '保存提醒设置'}
+              </button>
+            ) : null}
+          </div>
+
+          {lastTestReceipt ? (
+            <p className={`a3-small ${lastTestReceipt.ok ? 'a3-ok' : 'a3-err'}`} style={{ margin: '10px 0 0' }}>
+              {lastTestReceipt.summary}
+            </p>
+          ) : null}
+
+          {deliveries.length > 0 ? (
+            <details className="pg-details">
+              <summary>
+                <ChevronRight size={14} className="pg-details-chev" aria-hidden="true" />
+                <span>最近 {deliveries.length} 条推送回执记录</span>
+              </summary>
+              <div className="pg-details-body">
+                {deliveries.slice(0, 8).map((item) => (
+                  <div key={item.id} className="pg-delivery-row">
+                    <span>
+                      <CheckCircle2
+                        size={13}
+                        style={{
+                          verticalAlign: -2,
+                          marginRight: 6,
+                          color: item.localConclusion === 'delivered' ? 'var(--ok)' : 'var(--err)',
+                        }}
+                      />
+                      <strong>{item.title}</strong> · {item.deviceName}
+                      <code style={{ ...MONO_META, marginLeft: 6 }}>{item.deviceKeyFingerprint}</code>
+                    </span>
+                    <span className="a3-t3">
+                      HTTP {item.httpStatus ?? '—'} · {item.elapsedMs}ms · {item.localConclusion}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </details>
+          ) : null}
+        </section>
+      </div>
+    </div>
   );
-}
+
+  if (flat) return content;
+
+  return <Card className="lg-gws-card">{content}</Card>;
+});

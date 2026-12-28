@@ -120,7 +120,7 @@ const violations = [];
 const warnings = [];
 
 for (const full of walk(SRC)) {
-  const rel = path.relative(SRC, full);
+  const rel = path.relative(SRC, full).replace(/\\/g, '/');
   if (!/^pages\//.test(rel) && rel !== 'components/LogsView.tsx') continue;
   if (!/\.tsx$/.test(rel)) continue;
 
@@ -206,7 +206,7 @@ for (const full of walk(SRC)) {
  */
 const EMPHASIS = /\*\*[^*\n]{1,60}\*\*/g;
 for (const full of walk(SRC)) {
-  const rel = path.relative(SRC, full);
+  const rel = path.relative(SRC, full).replace(/\\/g, '/');
   if (!/\.tsx$/.test(rel)) continue;
   let source;
   try {

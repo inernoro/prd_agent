@@ -2104,6 +2104,12 @@ export type BarkAlertSettings = {
   notifyOnUpstreamFailover: boolean;
   notifyOnAllUnavailable: boolean;
   notifyOnRefillRecovered: boolean;
+  notifyOnCallerAnomaly?: boolean;
+  anomalyWindowMinutes?: number;
+  anomalyMinFailures?: number;
+  anomalyMinFailureRatePercent?: number;
+  anomalyCooldownMinutes?: number;
+  notifyOnBusinessInputErrors?: boolean;
   cooldownMinutes: number;
   devices: BarkDeviceItem[];
   recentDeliveries: BarkDeliveryAudit[];
@@ -2126,6 +2132,12 @@ export type SaveBarkAlertSettingsRequest = {
   notifyOnUpstreamFailover: boolean;
   notifyOnAllUnavailable: boolean;
   notifyOnRefillRecovered: boolean;
+  notifyOnCallerAnomaly?: boolean;
+  anomalyWindowMinutes?: number;
+  anomalyMinFailures?: number;
+  anomalyMinFailureRatePercent?: number;
+  anomalyCooldownMinutes?: number;
+  notifyOnBusinessInputErrors?: boolean;
   cooldownMinutes?: number;
   devices: SaveBarkDeviceInput[];
 };
@@ -2135,4 +2147,83 @@ export type TestBarkAlertResult = {
   succeededCount: number;
   summary: string;
   deliveries: BarkDeliveryAudit[];
+};
+
+export type FailoverReadinessItem = {
+  callerCode: string;
+  displayName: string;
+  calls7d: number;
+  logicalModelId?: string | null;
+  logicalModelPublicId?: string | null;
+  logicalModelName?: string | null;
+  hasBackupKey: boolean;
+  hasBackupRoute: boolean;
+  status: 'ready' | 'missing_backup_key' | 'missing_backup_route' | 'missing_both' | 'unbound' | string;
+  statusText: string;
+  actionLabel: string;
+  actionTo: string;
+  lastDrillAt?: string | null;
+  lastDrillOk?: boolean | null;
+};
+
+export type FailoverReadinessResponse = {
+  totalChecked: number;
+  readyCount: number;
+  needsAttentionCount: number;
+  items: FailoverReadinessItem[];
+};
+
+export type FailoverDrillStep = {
+  key: string;
+  title: string;
+  detail: string;
+  ok: boolean;
+  skipped: boolean;
+  elapsedMs?: number | null;
+  resultText: string;
+  fixTo?: string | null;
+};
+
+export type FailoverDrillResult = {
+  callerCode: string;
+  displayName: string;
+  allPassed: boolean;
+  summary: string;
+  ranAt: string;
+  steps: FailoverDrillStep[];
+};
+
+export type UnpricedModelCandidate = {
+  modelId?: string | null;
+  modelName: string;
+  displayName?: string | null;
+  platformId?: string | null;
+  platformName?: string | null;
+  calls30d: number;
+  suggestedInputPricePerMillion?: number | null;
+  suggestedOutputPricePerMillion?: number | null;
+  referenceSource?: string | null;
+  canApplyDirectly: boolean;
+};
+
+export type UnpricedModelsResponse = {
+  totalRequests30d: number;
+  pricedRequests30d: number;
+  unpricedRequests30d: number;
+  coveragePercent: number;
+  items: UnpricedModelCandidate[];
+};
+
+export type ApplyReferencePriceItem = {
+  modelId?: string | null;
+  modelName?: string | null;
+  platformId?: string | null;
+  inputPricePerMillion: number;
+  outputPricePerMillion: number;
+};
+
+export type ApplyReferencePricesResult = {
+  updatedCount: number;
+  skippedCount: number;
+  message: string;
 };
