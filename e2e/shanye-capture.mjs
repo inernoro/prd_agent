@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, unlinkSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium, webkit, devices } from '@playwright/test';
-import { shot, writeManifest } from '../.claude/skills/create-visual-test-to-kb/scripts/harness.mjs';
+import { shot, box, clearBoxes, writeManifest } from '../.claude/skills/create-visual-test-to-kb/scripts/harness.mjs';
 const { ICONS_TARGET:target, ICONS_COMMIT:commit, RUNNER_TEMP:tmp } = process.env;
 const origin = { production:'https://map.ebcone.net', main:'https://main-prd-agent.miduo.org', preview:'https://map-shanye-home-hidpi-codex-prd-agent.miduo.org' }[target];
 const prod = target === 'production';
@@ -14,7 +14,14 @@ const mark = name => { results.cases.push(name); console.log(name); };
 async function login(page, engine) {
   const html = await page.request.get(origin+'/',{maxRedirects:0});
   assert.equal(html.status(),200);
-  assert.ok((await html.text()).includes('-'+commit+'.js'), 'entry bundle SHA mismatch');
+  const entry = (await html.text()).match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1];
+  assert.ok(entry);
+  if (prod) assert.ok(entry.endsWith('-'+commit+'.js'),'entry bundle SHA mismatch');
+  else {
+    assert.equal(entry,process.env.ICONS_ENTRY);
+    assert.equal(html.headers()['x-cds-branch'], target==='main'?'prd-agent-main':'prd-agent-codex-map-shanye-home-hidpi');
+  }
+  results.entry=entry;
   if (prod) {
     const v = await (await page.request.get(origin+'/api/version')).json();
     assert.equal(v.actualCommit,commit);
@@ -38,7 +45,7 @@ async function login(page, engine) {
   }
   await page.locator('.mobile-home .mh-grid').first().waitFor({timeout:45000});
   assert.equal(new URL(page.url()).origin,origin);
-  assert.ok(await page.locator('script[src$="-'+commit+'.js"]').count());
+  assert.ok(await page.locator('script[src="'+entry+'"]').count());
   mark(engine+' verified frontend '+commit);
 }
 async function ready(page,section) {
@@ -53,7 +60,9 @@ async function photo(page,section,name,theme,stage='result') {
   await section.screenshot({path:join(out,name+'.png'),scale:'device'});
   if (target==='preview' && name.startsWith('webkit-390')) {
     const title = stage==='entry'?'手机首页常用应用':stage==='operation'?'编辑常用应用':'常用应用保存后重新进入';
+    await box(page,section.locator('.mh-grid'),'四列应用图标');
     await shot(page,out,'mobile-'+name,title+'，'+(theme==='light'?'浅色':'深色')+'模式。核对四列图标、标题与触控范围。',{expectText:'常用应用',theme, environment:target,commit,mobilePathId:'home',mobileStage:stage,breadcrumb:'MAP / 手机首页 / 常用应用',module:'手机首页',allowBlockingOverlay:stage==='operation'});
+    await clearBoxes(page);
   }
 }
 async function measure(page,section,id) {
@@ -66,7 +75,7 @@ async function measure(page,section,id) {
       const svg=url.startsWith('data:image/svg+xml,')?decodeURIComponent(url.slice(url.indexOf(',')+1)):url.startsWith('data:image/svg+xml;base64,')?atob(url.split(',')[1]):'';
       return { key:b.dataset.mobileEntry, area:[hit.width,hit.height], x:r.left,y:r.top,width:r.width,height:r.height,container:icon.getBoundingClientRect().width,
         source:url.startsWith('data:')?url.split(',')[0]:url.split('/').at(-1).split('?')[0],filter:style.filter,transform:style.transform,natural:img?.naturalWidth,
-        shadow:(svg.match(/filter="url/g)||[]).length,viewBox:svg.match(/viewBox="([^"]+)"/)?.[1] };
+        shadow:(svg.match(/filter=["']url/g)||[]).length,viewBox:svg.match(/viewBox=["']([^"']+)["']/)?.[1] };
     });
     return {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,scale:visualViewport.scale,overflow:document.documentElement.scrollWidth-innerWidth,icons};
   });
@@ -95,6 +104,31 @@ async function check(page,engine) {
       const id=engine+'-'+width+'-'+theme;
       await photo(page,section,id,theme,'entry');
       const keys=await measure(page,section,id);
+      if(target==='preview' && commit==='77c93043082b37beecd5d04bf8ccd8ce9ea8ae0e' && width===390 && engine==='webkit' && theme==='light') {
+        // 单独标记的诊断对照，只改变这个测试浏览器内的拷贝，刷新后再走真实验收。
+        for(const mode of ['integer','intrinsic','vector','shadow','shadow-only']) {
+          await section.locator('.mh-icon img').evaluateAll((nodes,mode)=>{
+            for(const img of nodes) {
+              img.dataset.original ||= img.src;
+              const raw=img.dataset.original;
+              let svg=raw.startsWith('data:image/svg+xml,')?decodeURIComponent(raw.slice(raw.indexOf(',')+1)):atob(raw.split(',')[1]);
+              img.style.cssText='inset:-2px;width:calc(100% + 4px);height:calc(100% + 4px)';
+              if(mode==='intrinsic') svg=svg.replace('<svg ','<svg width="288" height="288" ');
+              if(mode==='vector'||mode==='shadow') svg=svg.replace(/ filter=["']url\(#(sh|soft)\)["']/g,'');
+              if(mode==='shadow') img.style.filter='drop-shadow(0 1.45px 1.28px rgba(64,38,17,.25))';
+              if(mode==='shadow-only') {
+                svg=svg.replace(/<filter[\s\S]*?<\/filter>/g,'').replace(/ filter=["']url\(#(sh|soft)\)["']/g,'');
+                svg=svg.replace('</defs>', '<filter id="under" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur in="SourceAlpha" stdDeviation="2.2"/><feOffset dy="2.5" result="s"/><feFlood flood-color="#402611" flood-opacity=".25"/><feComposite in2="s" operator="in"/></filter></defs><use href="#illustration" filter="url(#under)"/><g id="illustration">').replace('</svg>','</g></svg>');
+              }
+              img.src='data:image/svg+xml,'+encodeURIComponent(svg);
+            }
+          },mode);
+          await ready(page,section);
+          await section.screenshot({path:join(out,'diagnostic-'+mode+'.png'),scale:'device'});
+        }
+        await page.reload({waitUntil:'domcontentloaded'});
+        await section.waitFor();
+      }
       if(prod||width!==390||theme!=='dark') continue;
       const edit=section.getByRole('button',{name:/编辑/});
       const sheet=page.getByRole('dialog',{name:'编辑常用应用'});
@@ -130,6 +164,7 @@ for(const [engine,client,device] of [['webkit',webkit,'iPhone 13'],['chromium',c
   try { await login(page,engine); await check(page,engine); }
   catch(e){
     const info=String(e.message).split('\n')[0].replace(/https?:\/\/[^ ]+/g,'[origin]').slice(0,160);
+    console.error(engine,'home state',await page.locator('.mobile-home').count(),await page.locator('.mh-grid').count(),await page.locator('.daylight-switch').count());
     console.error(engine,info,e.stack?.split('\n').find(s=>s.includes('shanye-capture.mjs'))?.trim());
     process.exitCode=1;
   } finally {

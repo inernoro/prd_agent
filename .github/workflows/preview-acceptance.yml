@@ -13,6 +13,11 @@ on:
         type: string
         required: false
         default: ''
+      icons_entry:
+        type: string
+        required: false
+        default: ''
+        description: '从已核对部署记录的 CDS 页面抄取入口文件指纹'
       smoke_host:
         description: '冒烟测试目标 URL；留空则跳过 smoke'
         required: false
@@ -319,6 +324,7 @@ jobs:
     timeout-minutes: 12
     env:
       ICONS_TARGET: ${{ inputs.icons_target }}
+      ICONS_ENTRY: ${{ inputs.icons_entry }}
       ICONS_COMMIT: ${{ inputs.icons_commit }}
     steps:
       - uses: actions/checkout@v4
