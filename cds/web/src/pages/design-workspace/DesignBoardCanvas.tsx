@@ -127,14 +127,18 @@ import type {
   DesignTeamGroup,
 } from '../../../../src/shared/design-workspace';
 import {
+  BOARD_PINCH_MAX_STEP,
   activateBoardSheet,
   alignNotesToFrames,
   applyJsonCanvasDocument,
   canvasBoardSource,
   classifyBoardWheelEvent,
   cleanBoardSheetTitle,
+  computeBoardPinchZoomStep,
   computeFrameMaxHeaderScale,
   computeNextGridFramePosition,
+  computeNextPresentZoom,
+  computeNextPresentZoomByRatio,
   createBoardWheelStreamState,
   defaultBoardSheetTitle,
   detectMacLikePlatform,
@@ -928,6 +932,9 @@ export function DesignBoardCanvas({
   const hudTimerRef = useRef<number | null>(null);
   const lastInvZRef = useRef<number>(-1);
   const [presentFit, setPresentFit] = useState<'fit' | 'actual'>('fit');
+  const [presentZoom, setPresentZoom] = useState<number>(1);
+  const presentTheaterRef = useRef<HTMLElement | null>(null);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const [presentStageSize, setPresentStageSize] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
   const [zoom, setZoom] = useState(0.86);
   const [pan, setPan] = useState({ x: 48, y: 78 });
@@ -1276,6 +1283,7 @@ export function DesignBoardCanvas({
     zoom,
     activeBoard,
     presentMode,
+    allArtifactsOpen,
     selectedFrame,
     canWrite,
     embedMode,
@@ -1291,6 +1299,7 @@ export function DesignBoardCanvas({
     zoom: cameraRef.current.zoom,
     activeBoard,
     presentMode,
+    allArtifactsOpen,
     selectedFrame,
     canWrite,
     embedMode,
@@ -1623,6 +1632,91 @@ export function DesignBoardCanvas({
     return () => ro.disconnect();
   }, [presentMode, selectedFrame?.id, activeBoard.frames]);
 
+  // Reset Present mode pinch multiplier whenever changing frame, fit mode, or exiting Present mode.
+  useEffect(() => {
+    setPresentZoom(1);
+  }, [presentMode, selectedFrame?.id, presentFit]);
+
+  // Present mode Apple Mac trackpad two-finger pinch-to-zoom (Ctrl+Wheel & Safari GestureEvent; per .claude/rules/gesture-unification.md).
+  const hasPresentSelectedFrame = Boolean(selectedFrame);
+  useEffect(() => {
+    if (!presentMode) return undefined;
+    const theater = presentTheaterRef.current;
+    let presentSafariActive = false;
+    let presentSafariLastScale = 1;
+    let presentSafariLastAt = 0;
+
+    const resetPresentSafari = () => {
+      presentSafariActive = false;
+      presentSafariLastScale = 1;
+      presentSafariLastAt = 0;
+    };
+
+    const isPresentSafariActive = () => {
+      if (!presentSafariActive) return false;
+      if (performance.now() - presentSafariLastAt > 1500) {
+        resetPresentSafari();
+        return false;
+      }
+      return true;
+    };
+
+    const isInsideTheater = (target: EventTarget | null) => {
+      if (!theater) return false;
+      if (target instanceof Element && target.closest('[role="dialog"]')) return false;
+      return target instanceof Node && theater.contains(target);
+    };
+
+    const onPresentWheel = (event: WheelEvent) => {
+      if (event.defaultPrevented || !isInsideTheater(event.target)) return;
+      if (!(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      if (isPresentSafariActive()) return;
+      setPresentZoom(prev => computeNextPresentZoom(prev, event.deltaY, event.deltaMode));
+    };
+
+    const onPresentGestureStart = (rawEvent: Event) => {
+      if (rawEvent.defaultPrevented || !isInsideTheater(rawEvent.target)) return;
+      const event = rawEvent as WebKitGestureEvent;
+      event.preventDefault();
+      presentSafariActive = true;
+      presentSafariLastAt = performance.now();
+      presentSafariLastScale = typeof event.scale === 'number' && event.scale > 0 ? event.scale : 1;
+    };
+
+    const onPresentGestureChange = (rawEvent: Event) => {
+      if (rawEvent.defaultPrevented || !isInsideTheater(rawEvent.target)) return;
+      const event = rawEvent as WebKitGestureEvent;
+      event.preventDefault();
+      if (!presentSafariActive) return;
+      presentSafariLastAt = performance.now();
+      const curScale = typeof event.scale === 'number' && event.scale > 0 ? event.scale : 1;
+      const ratio = presentSafariLastScale > 0 ? curScale / presentSafariLastScale : 1;
+      presentSafariLastScale = curScale;
+      if (Math.abs(ratio - 1) <= 0.0005) return;
+      setPresentZoom(prev => computeNextPresentZoomByRatio(prev, ratio));
+    };
+
+    const onPresentGestureEnd = (rawEvent: Event) => {
+      if (rawEvent.defaultPrevented || !isInsideTheater(rawEvent.target)) return;
+      rawEvent.preventDefault();
+      resetPresentSafari();
+    };
+
+    theater?.addEventListener('wheel', onPresentWheel, { passive: false });
+    theater?.addEventListener('gesturestart', onPresentGestureStart, { passive: false });
+    theater?.addEventListener('gesturechange', onPresentGestureChange, { passive: false });
+    theater?.addEventListener('gestureend', onPresentGestureEnd, { passive: false });
+    window.addEventListener('blur', resetPresentSafari);
+    return () => {
+      theater?.removeEventListener('wheel', onPresentWheel);
+      theater?.removeEventListener('gesturestart', onPresentGestureStart);
+      theater?.removeEventListener('gesturechange', onPresentGestureChange);
+      theater?.removeEventListener('gestureend', onPresentGestureEnd);
+      window.removeEventListener('blur', resetPresentSafari);
+    };
+  }, [presentMode, hasPresentSelectedFrame]);
+
   const focusSingleFrameRef = useRef<(frameId: string, immediate?: boolean) => void>(() => {});
 
   // Listen for bridge messages (Escape / Arrow / Prototype Nav Guard / Ctrl+Wheel pinch / Real-DOM Inspector) from active sandboxed iframe
@@ -1714,6 +1808,11 @@ export function DesignBoardCanvas({
           }
         }
       } else if (data.kind === 'pinch' && typeof data.deltaY === 'number') {
+        const dMode = typeof data.deltaMode === 'number' ? data.deltaMode : 0;
+        if (gestureCtxRef.current.presentMode) {
+          setPresentZoom(prev => computeNextPresentZoom(prev, data.deltaY, dMode));
+          return;
+        }
         const stage = stageRef.current;
         if (!stage) return;
         stopCameraAnim();
@@ -1736,22 +1835,21 @@ export function DesignBoardCanvas({
             sy = fr.top - rect.top + data.clientY * cur.zoom;
           }
         }
-        const normDy =
-          data.deltaMode === 1
-            ? data.deltaY * 18
-            : data.deltaMode === 2
-              ? data.deltaY * 120
-              : data.deltaY;
-        const finePinch = data.deltaMode === 0 && Math.abs(normDy) < 28;
-        const clampedStep = Math.max(-0.22, Math.min(0.22, -normDy * (finePinch ? 0.0095 : 0.006)));
-        const nextZ = Math.min(
-          MAX_CANVAS_ZOOM,
-          Math.max(MIN_CANVAS_ZOOM, cur.zoom * Math.exp(clampedStep)),
+        const clampedStep = computeBoardPinchZoomStep(data.deltaY, dMode);
+        const nextZ = Number(
+          Math.min(
+            MAX_CANVAS_ZOOM,
+            Math.max(MIN_CANVAS_ZOOM, cur.zoom * Math.exp(clampedStep)),
+          ).toFixed(4),
         );
         const wx = (sx - cur.x) / cur.zoom;
         const wy = (sy - cur.y) / cur.zoom;
         applyCameraDom(sx - wx * nextZ, sy - wy * nextZ, nextZ, false);
       } else if (data.kind === 'safari-pinch' && typeof data.scaleRatio === 'number' && data.scaleRatio > 0) {
+        if (gestureCtxRef.current.presentMode) {
+          setPresentZoom(prev => computeNextPresentZoomByRatio(prev, data.scaleRatio));
+          return;
+        }
         const stage = stageRef.current;
         if (!stage) return;
         stopCameraAnim();
@@ -1760,19 +1858,22 @@ export function DesignBoardCanvas({
         const cur = cameraRef.current;
         let sx = rect.width / 2;
         let sy = rect.height / 2;
-        if (
-          typeof data.frameId === 'string' &&
-          typeof data.clientX === 'number' &&
-          typeof data.clientY === 'number'
-        ) {
+        if (typeof data.frameId === 'string') {
           const frameNode = stage.querySelector<HTMLElement>(
             `.db-frame-node[data-frame-id="${CSS.escape(data.frameId)}"] .db-frame-viewport`,
           );
           if (frameNode) {
             const fr = frameNode.getBoundingClientRect();
-            sx = fr.left - rect.left + data.clientX * cur.zoom;
-            sy = fr.top - rect.top + data.clientY * cur.zoom;
+            const hasPoint =
+              typeof data.clientX === 'number' &&
+              typeof data.clientY === 'number' &&
+              (data.clientX !== 0 || data.clientY !== 0);
+            sx = hasPoint ? fr.left - rect.left + data.clientX * cur.zoom : fr.left - rect.left + fr.width / 2;
+            sy = hasPoint ? fr.top - rect.top + data.clientY * cur.zoom : fr.top - rect.top + fr.height / 2;
           }
+        } else if (lastPointerRef.current) {
+          sx = Math.max(0, Math.min(rect.width, lastPointerRef.current.x - rect.left));
+          sy = Math.max(0, Math.min(rect.height, lastPointerRef.current.y - rect.top));
         }
         const nextZ = Number(
           Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, cur.zoom * data.scaleRatio)).toFixed(4),
@@ -2299,6 +2400,9 @@ export function DesignBoardCanvas({
     };
 
     const onMove = (event: PointerEvent) => {
+      if (typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+        lastPointerRef.current = { x: event.clientX, y: event.clientY };
+      }
       const dragState = dragStateRef.current;
       if (!dragState || event.pointerId !== dragState.pointerId) return;
       if (
@@ -2493,33 +2597,77 @@ export function DesignBoardCanvas({
     };
 
     // Safari native trackpad GestureEvent pinch + Smooth Analog Exponential Pinch / Mouse Wheel Zoom + 120fps Two-Finger Mac Trackpad 2D Pan
+    // (Aligned with `.claude/rules/gesture-unification.md`.)
     let safariPinchActive = false;
     let safariLastScale = 1;
+    let safariPinchLastAt = 0;
     let safariCooldownUntil = 0;
 
+    const resetSafariPinch = () => {
+      safariPinchActive = false;
+      safariLastScale = 1;
+      safariPinchLastAt = 0;
+    };
+
+    const isSafariPinchActive = (now: number) => {
+      if (!safariPinchActive) return false;
+      if (now - safariPinchLastAt > 1500) {
+        resetSafariPinch();
+        return false;
+      }
+      return true;
+    };
+
+    const onWindowBlur = () => {
+      resetSafariPinch();
+      onUp();
+    };
+
+    const resolveCanvasFocal = (clientX: unknown, clientY: unknown, rect: DOMRect) => {
+      const hasEventPoint =
+        typeof clientX === 'number' &&
+        typeof clientY === 'number' &&
+        (clientX !== 0 || clientY !== 0);
+      if (hasEventPoint) {
+        return {
+          sx: Math.max(0, Math.min(rect.width, clientX - rect.left)),
+          sy: Math.max(0, Math.min(rect.height, clientY - rect.top)),
+        };
+      }
+      const ptr = lastPointerRef.current;
+      if (ptr) {
+        return {
+          sx: Math.max(0, Math.min(rect.width, ptr.x - rect.left)),
+          sy: Math.max(0, Math.min(rect.height, ptr.y - rect.top)),
+        };
+      }
+      return { sx: rect.width / 2, sy: rect.height / 2 };
+    };
+
     const onSafariGestureStart = (rawEvent: Event) => {
-      if (isMobileBoardViewport()) return;
+      if (isMobileBoardViewport() || rawEvent.defaultPrevented) return;
       const event = rawEvent as WebKitGestureEvent;
       event.preventDefault();
       stopCameraAnim();
       userMovedCameraRef.current = true;
       safariPinchActive = true;
+      safariPinchLastAt = performance.now();
       safariLastScale = typeof event.scale === 'number' && event.scale > 0 ? event.scale : 1;
     };
 
     const onSafariGestureChange = (rawEvent: Event) => {
-      if (isMobileBoardViewport()) return;
+      if (isMobileBoardViewport() || rawEvent.defaultPrevented) return;
       const event = rawEvent as WebKitGestureEvent;
       event.preventDefault();
       if (!safariPinchActive) return;
+      safariPinchLastAt = performance.now();
       const curScale = typeof event.scale === 'number' && event.scale > 0 ? event.scale : 1;
       const ratio = safariLastScale > 0 ? curScale / safariLastScale : 1;
       safariLastScale = curScale;
       if (Math.abs(ratio - 1) <= 0.0005) return;
       const cur = cameraRef.current;
       const rect = stage.getBoundingClientRect();
-      const sx = (typeof event.clientX === 'number' ? event.clientX : rect.left + rect.width / 2) - rect.left;
-      const sy = (typeof event.clientY === 'number' ? event.clientY : rect.top + rect.height / 2) - rect.top;
+      const { sx, sy } = resolveCanvasFocal(event.clientX, event.clientY, rect);
       const nextZoom = Number(
         Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, cur.zoom * ratio)).toFixed(4),
       );
@@ -2529,10 +2677,9 @@ export function DesignBoardCanvas({
     };
 
     const onSafariGestureEnd = (rawEvent: Event) => {
-      if (isMobileBoardViewport()) return;
+      if (isMobileBoardViewport() || rawEvent.defaultPrevented) return;
       rawEvent.preventDefault();
-      safariPinchActive = false;
-      safariLastScale = 1;
+      resetSafariPinch();
       safariCooldownUntil = performance.now() + 120;
     };
 
@@ -2543,14 +2690,8 @@ export function DesignBoardCanvas({
       }
     };
 
-    const onWheel = (event: WheelEvent) => {
-      if (isMobileBoardViewport()) return;
-      event.preventDefault();
+    const applyCanvasPinchWheel = (event: WheelEvent) => {
       const now = performance.now();
-      const isPinchOrMod = event.ctrlKey || event.metaKey;
-      if (!isPinchOrMod && (safariPinchActive || now < safariCooldownUntil)) return;
-      stopCameraAnim();
-      userMovedCameraRef.current = true;
       const cur = cameraRef.current;
       const legacyWheelDeltaY = (event as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY;
       const classified = classifyBoardWheelEvent(
@@ -2568,14 +2709,13 @@ export function DesignBoardCanvas({
         wheelStreamRef.current,
         inputModeRef.current,
       );
-
       if (classified.action === 'zoom') {
         const rect = stage.getBoundingClientRect();
-        const sx = event.clientX - rect.left;
-        const sy = event.clientY - rect.top;
+        const { sx, sy } = resolveCanvasFocal(event.clientX, event.clientY, rect);
+        const maxStep = classified.source === 'pinch' ? BOARD_PINCH_MAX_STEP : 0.22;
         const clampedStep = Math.max(
-          -0.22,
-          Math.min(0.22, -classified.normY * classified.zoomSensitivity),
+          -maxStep,
+          Math.min(maxStep, -classified.normY * classified.zoomSensitivity),
         );
         const nextZoom = Number(
           Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, cur.zoom * Math.exp(clampedStep))).toFixed(4),
@@ -2588,12 +2728,40 @@ export function DesignBoardCanvas({
       }
     };
 
+    const onWheel = (event: WheelEvent) => {
+      if (isMobileBoardViewport()) return;
+      event.preventDefault();
+      const now = performance.now();
+      const isPinchOrMod = event.ctrlKey || event.metaKey;
+      // Suppress synthetic Safari wheel events while native gesturechange owns the pinch.
+      if (isSafariPinchActive(now) || (!isPinchOrMod && now < safariCooldownUntil)) return;
+      stopCameraAnim();
+      userMovedCameraRef.current = true;
+      applyCanvasPinchWheel(event);
+    };
+
     const rootEl = boardRootRef.current;
+    const isCanvasShellGuardActive = (target: EventTarget | null) => {
+      if (isMobileBoardViewport() || gestureCtxRef.current.allArtifactsOpen) return false;
+      if (!rootEl || !(target instanceof Node) || !rootEl.contains(target)) return false;
+      if (target instanceof Element && target.closest('[role="dialog"]')) return false;
+      return true;
+    };
+
     const onRootHorizontalOverscrollGuard = (event: WheelEvent) => {
-      if (isMobileBoardViewport() || event.defaultPrevented) return;
+      if (event.defaultPrevented || !isCanvasShellGuardActive(event.target)) return;
+      // Intercept Mac trackpad pinch / Cmd+Wheel anywhere inside the canvas shell (topbar, dock, margin)
+      // without hijacking surrounding CDS chrome or host pages in embed mode.
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        if (isSafariPinchActive(performance.now())) return;
+        stopCameraAnim();
+        userMovedCameraRef.current = true;
+        applyCanvasPinchWheel(event);
+        return;
+      }
       if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) || Math.abs(event.deltaX) === 0) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest('[role="dialog"]')) return;
       // Allow horizontal scroll inside overflow strips (e.g. sheet tabs) until reaching scroll edge.
       let node: HTMLElement | null = target;
       while (node && node !== rootEl) {
@@ -2611,6 +2779,19 @@ export function DesignBoardCanvas({
       event.preventDefault();
     };
 
+    const onRootSafariGestureStart = (rawEvent: Event) => {
+      if (rawEvent.defaultPrevented || !isCanvasShellGuardActive(rawEvent.target)) return;
+      onSafariGestureStart(rawEvent);
+    };
+    const onRootSafariGestureChange = (rawEvent: Event) => {
+      if (rawEvent.defaultPrevented || !isCanvasShellGuardActive(rawEvent.target)) return;
+      onSafariGestureChange(rawEvent);
+    };
+    const onRootSafariGestureEnd = (rawEvent: Event) => {
+      if (rawEvent.defaultPrevented || !isCanvasShellGuardActive(rawEvent.target)) return;
+      onSafariGestureEnd(rawEvent);
+    };
+
     stage.addEventListener('pointerdown', onDown);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -2619,12 +2800,15 @@ export function DesignBoardCanvas({
     stage.addEventListener('contextmenu', onContextMenu);
     stage.addEventListener('dragstart', preventNativeDragOrSelect);
     stage.addEventListener('selectstart', preventNativeDragOrSelect);
-    window.addEventListener('blur', onUp);
+    window.addEventListener('blur', onWindowBlur);
     stage.addEventListener('wheel', onWheel, { passive: false });
     stage.addEventListener('gesturestart', onSafariGestureStart, { passive: false });
     stage.addEventListener('gesturechange', onSafariGestureChange, { passive: false });
     stage.addEventListener('gestureend', onSafariGestureEnd, { passive: false });
     rootEl?.addEventListener('wheel', onRootHorizontalOverscrollGuard, { passive: false });
+    rootEl?.addEventListener('gesturestart', onRootSafariGestureStart, { passive: false });
+    rootEl?.addEventListener('gesturechange', onRootSafariGestureChange, { passive: false });
+    rootEl?.addEventListener('gestureend', onRootSafariGestureEnd, { passive: false });
     return () => {
       stage.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
@@ -2634,12 +2818,15 @@ export function DesignBoardCanvas({
       stage.removeEventListener('contextmenu', onContextMenu);
       stage.removeEventListener('dragstart', preventNativeDragOrSelect);
       stage.removeEventListener('selectstart', preventNativeDragOrSelect);
-      window.removeEventListener('blur', onUp);
+      window.removeEventListener('blur', onWindowBlur);
       stage.removeEventListener('wheel', onWheel);
       stage.removeEventListener('gesturestart', onSafariGestureStart);
       stage.removeEventListener('gesturechange', onSafariGestureChange);
       stage.removeEventListener('gestureend', onSafariGestureEnd);
       rootEl?.removeEventListener('wheel', onRootHorizontalOverscrollGuard);
+      rootEl?.removeEventListener('gesturestart', onRootSafariGestureStart);
+      rootEl?.removeEventListener('gesturechange', onRootSafariGestureChange);
+      rootEl?.removeEventListener('gestureend', onRootSafariGestureEnd);
       cancelCameraAnim();
       resetDragUi();
     };
@@ -3996,8 +4183,9 @@ export function DesignBoardCanvas({
             ).toFixed(4),
           )
         : 1;
-    const scaledPresentW = Math.round(selectedFrame.width * presentScale);
-    const scaledPresentH = Math.round(selectedFrame.height * presentScale);
+    const effectivePresentScale = Number((presentScale * presentZoom).toFixed(4));
+    const scaledPresentW = Math.round(selectedFrame.width * effectivePresentScale);
+    const scaledPresentH = Math.round(selectedFrame.height * effectivePresentScale);
     const cleanSelectedTitle = cleanFrameDisplayTitle(selectedFrame.code, selectedFrame.title);
     const presentSheets = ensureBoardSheets(activeBoard);
     const presentIsWinner = activeBoard.winnerFrameId === selectedFrame.id;
@@ -4007,6 +4195,7 @@ export function DesignBoardCanvas({
 
     const theaterNode = (
       <main
+        ref={presentTheaterRef}
         className="cds-main db-present-theater"
         data-board-screen="present"
         aria-label="草稿逐帧演示舞台"
@@ -4022,7 +4211,7 @@ export function DesignBoardCanvas({
               <select
                 aria-label="切换演示纸张"
                 data-testid="present-sheet-switcher"
-                className="ep-select"
+                className="db-present-sheet-select"
                 value={displayedSheetId ?? presentSheets[0]?.id}
                 onChange={event => {
                   const targetSheetId = event.target.value;
@@ -4133,12 +4322,26 @@ export function DesignBoardCanvas({
                 <span className="db-float-divider" aria-hidden="true" />
               </div>
             )}
+            {Math.abs(presentZoom - 1) > 0.005 && (
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline db-present-zoom-reset-btn"
+                data-testid="present-zoom-reset-btn"
+                onClick={() => setPresentZoom(1)}
+                title="点击复位为默认演示比例"
+              >
+                {`${Math.round(effectivePresentScale * 100)}% · 复位`}
+              </button>
+            )}
             <button
               type="button"
               className="db-dock-btn db-dock-btn--outline"
               data-testid="present-fit-toggle-btn"
               aria-pressed={presentFit === 'fit'}
-              onClick={() => setPresentFit(mode => (mode === 'fit' ? 'actual' : 'fit'))}
+              onClick={() => {
+                setPresentZoom(1);
+                setPresentFit(mode => (mode === 'fit' ? 'actual' : 'fit'));
+              }}
               title="切换适应舞台完整比例或 100% 原始像素"
             >
               {presentFit === 'fit' ? `适应 ${Math.round(presentScale * 100)}%` : '100% 像素'}
@@ -4200,7 +4403,7 @@ export function DesignBoardCanvas({
               style={{
                 width: `${selectedFrame.width}px`,
                 height: `${selectedFrame.height}px`,
-                transform: presentScale < 1 ? `scale(${presentScale})` : undefined,
+                transform: effectivePresentScale !== 1 ? `scale(${effectivePresentScale})` : undefined,
               }}
             >
               <MemoBoardFrameIframe frame={selectedFrame} interactive />

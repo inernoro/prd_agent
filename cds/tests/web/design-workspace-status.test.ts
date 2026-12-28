@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { designStatus } from '../../web/src/pages/design-workspace/design-ui';
+import { designStatus, effectiveDesignFeedbackAt } from '../../web/src/pages/design-workspace/design-ui';
 import type { DesignEntry, DesignRun, DesignVersion } from '../../src/shared/design-workspace.js';
 
 const at = '2026-11-21T09:05:00.000Z';
@@ -29,5 +29,55 @@ describe('design board signatures', () => {
     expect(designStatus({ ...entry, runs: [signed, { ...open, pullRequest: 8 }] })).toBe('passed');
     const failure = { ...open, verdict: 'failed' as const };
     expect(designStatus({ ...entry, versions: [first, { ...first, version: 2 }], runs: [failure] })).toBe('failed');
+  });
+
+  it('falls back to librarySummary.latestFeedbackAt when feedback has not hydrated yet and picks the newest timestamp', () => {
+    const summaryOnly: DesignEntry = {
+      ...entry,
+      feedback: [],
+      librarySummary: { latestFeedbackAt: '2026-12-28T05:00:00.000Z', reviewVersions: {} },
+    };
+    expect(effectiveDesignFeedbackAt(summaryOnly)).toBe('2026-12-28T05:00:00.000Z');
+
+    const hydratedNewer: DesignEntry = {
+      ...summaryOnly,
+      feedback: [{
+        id: 'fb-1',
+        version: 1,
+        category: 'gap',
+        text: '补充细节',
+        author: { id: 'u1', label: 'Reviewer' },
+        handler: { id: 'u2', label: 'Author' },
+        createdAt: '2026-12-28T04:00:00.000Z',
+        stage: 'open',
+        stageAt: '2026-12-28T06:30:00.000Z',
+        replies: [],
+        decisions: [],
+      }],
+    };
+    expect(effectiveDesignFeedbackAt(hydratedNewer)).toBe('2026-12-28T06:30:00.000Z');
+
+    const summaryNewer: DesignEntry = {
+      ...hydratedNewer,
+      librarySummary: { latestFeedbackAt: '2026-12-28T07:00:00.000Z', reviewVersions: {} },
+    };
+    expect(effectiveDesignFeedbackAt(summaryNewer)).toBe('2026-12-28T07:00:00.000Z');
+    expect(effectiveDesignFeedbackAt({ ...entry, feedback: [], librarySummary: undefined })).toBeUndefined();
+
+    // Direct open loads `view=content` which omits `librarySummary`; passing the cached/workspace summary
+    // `latestFeedbackAt` must immediately resolve the unread feedback timestamp before comments hydrate.
+    const contentOnlyDetail: DesignEntry = {
+      ...entry,
+      feedback: [],
+      librarySummary: undefined,
+    };
+    const workspaceSummary: DesignEntry = {
+      ...entry,
+      feedback: undefined,
+      librarySummary: { latestFeedbackAt: '2026-12-28T08:15:00.000Z', reviewVersions: {} },
+    };
+    expect(
+      effectiveDesignFeedbackAt(contentOnlyDetail, workspaceSummary.librarySummary?.latestFeedbackAt),
+    ).toBe('2026-12-28T08:15:00.000Z');
   });
 });
