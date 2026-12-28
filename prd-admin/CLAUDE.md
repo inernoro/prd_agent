@@ -35,3 +35,7 @@ pnpm test         # vitest
 | `SseStreamPanel` | `components/sse/SseStreamPanel.tsx` | 组合面板（PhaseBar + TypingBlock + 业务内容） |
 | `StreamingText` | `components/streaming/StreamingText.tsx` | 统一流式文本动效（默认 Blur focus），所有 LLM 流式输出必须用它替代自行实现的 typing/markdown 重渲染。详见 `doc/rule.frontend.streaming-text.md` |
 | `DocBrowser` | `components/doc-browser/DocBrowser.tsx` | 左右分栏阅读或编辑页面必须先复用此受控组件。省略写回调即只读。私库编辑参考 DocumentStorePage，分享页参考 LibraryShareViewPage（`created-desc` 与 `?entry=`），更新中心参考 WeeklyReportsTab（`cards` 与 NEW 徽章）。按组件契约选 `sortMode`、`appearance`、`isEntryFresh`、`sidebarHeader`。留债条件见 `https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.knowledge-base.md「知识库文档阅读器」` 和 `https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.report-agent.md「周报 Agent 详情页」`。 |
+
+## 请求封装
+
+新 `services/real/*.ts` 先读 `prd-admin/src/services/real/apiClient.ts`：`apiRequest` 的 body 传原始对象；FormData 用直接 fetch；响应判断 `res.success`，错误取 `res.error?.message`。

@@ -167,7 +167,7 @@ known_bots: ["*[bot]", "dependabot", "renovate", "github-actions", "claude-code-
 
   ## 改动 diff
   - `path/to/file.ts`：一句话说明
-  - `changelogs/YYYY-MM-DD_xxx.md`：新增碎片
+  - 关联原 issue。改变长期业务约定时说明决策依据。
 
   ## 测试
   - [x] tsc / build 通过

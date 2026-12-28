@@ -10,6 +10,8 @@ export interface ChangelogEntry {
   type: ChangelogChangeType;
   module: string;
   description: string;
+  /** 历史归档条目无逐条提交信息。 */
+  commitSha?: string | null;
 }
 
 export interface ChangelogFragment {
@@ -20,16 +22,16 @@ export interface ChangelogFragment {
 }
 
 export interface CurrentWeekView {
-  /** YYYY-MM-DD（最早待发布碎片日期；无碎片时为今天） */
+  /** YYYY-MM-DD（最早待发布记录日期；无记录时为今天） */
   weekStart: string;
-  /** YYYY-MM-DD（最新待发布碎片日期；无碎片时为今天） */
+  /** YYYY-MM-DD（最新待发布记录日期；无记录时为今天） */
   weekEnd: string;
   dataSourceAvailable: boolean;
   /** 数据来源："local" / "github" / "none" */
   source: 'local' | 'github' | 'none';
   /** ISO 8601 拉取时间 */
   fetchedAt: string;
-  /** 全量日期组数（=碎片文件数），不受 daysLimit 影响，用于 chip 计数 */
+  /** 全量日期组数（按自然日合并），不受 daysLimit 影响，用于 chip 计数 */
   totalDays?: number;
   /** 全量 entries 总数，不受 daysLimit 影响，用于 chip 计数 */
   totalEntries?: number;
@@ -199,7 +201,7 @@ export interface GitHubHotfixesView {
 // ============ API Calls ============
 
 /**
- * 获取待发布更新（基于全部 changelogs/*.md 碎片，按日期倒序）
+ * 获取待发布更新（基于 Git 范围和历史归档，按日期倒序）
  * 支持瀑布式分页：daysLimit + daysOffset
  */
 export async function getCurrentWeekChangelog(opts: {
