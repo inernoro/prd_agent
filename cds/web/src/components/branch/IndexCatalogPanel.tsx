@@ -9,8 +9,9 @@
  *        GET /api/index-apply-jobs/:jobId（进度）、GET /api/branches/:id/index-apply-audits（记录）
  * 挂载点：分支抽屉「配置检查器」里，紧挨库探测。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Database, Loader2, RefreshCw } from 'lucide-react';
+import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { Button } from '@/components/ui/button';
 import { apiRequest, ApiError } from '@/lib/api';
 
@@ -19,6 +20,7 @@ export interface IndexPlanItem {
   collection: string;
   name: string;
   keys: Record<string, unknown>;
+  options?: { partialFilterExpression?: Record<string, unknown>; expireAfterSeconds?: number };
   unique: boolean;
   status: 'present' | 'missing' | 'conflict' | 'error';
   collectionExists: boolean;
@@ -36,6 +38,7 @@ export interface IndexPlan {
   dbName: string;
   checkedAt: string;
   catalogPath: string;
+  revision: string;
   catalogError: string | null;
   totals: { declared: number; present: number; missing: number; ready: number; blocked: number };
   items: IndexPlanItem[];
@@ -68,6 +71,16 @@ type LoadState =
   | { status: 'error'; message: string };
 
 export function IndexCatalogPanel({ branchId, onToast }: { branchId: string; onToast?: (m: string) => void }): JSX.Element {
+  // 分支切换重新挂载，旧库的检查结果、勾选与正在确认的操作不能带到另一个库。
+  return <BranchIndexes key={branchId} branchId={branchId} onToast={onToast} />;
+}
+
+function BranchIndexes({ branchId, onToast }: { branchId: string; onToast?: (m: string) => void }): JSX.Element {
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [submitting, setSubmitting] = useState(false);
+  const [failure, setFailure] = useState('');
+  const sending = useRef(false);
   const [state, setState] = useState<LoadState>({ status: 'idle' });
   const [elapsed, setElapsed] = useState(0);
   const [confirming, setConfirming] = useState(false);
@@ -82,9 +95,14 @@ export function IndexCatalogPanel({ branchId, onToast }: { branchId: string; onT
   }, [branchId]);
 
   const load = useCallback(async () => {
+    setConfirming(false);
+    setFailure('');
+    setSelected(new Set());
+    setQuery('');
     setState({ status: 'loading', startedAt: Date.now() });
     try {
       const plan = await apiRequest<IndexPlan>(`/api/branches/${encodeURIComponent(branchId)}/index-plan`);
+      if (plan.branchId !== branchId || !plan.revision) throw new Error('检查结果已过期，请刷新页面后重试。');
       setState({ status: 'ok', plan });
     } catch (err) {
       setState({ status: 'error', message: err instanceof ApiError ? err.message : String(err) });
@@ -104,32 +122,62 @@ export function IndexCatalogPanel({ branchId, onToast }: { branchId: string; onT
   // 执行中轮询进度；结束后自动重新检查，让清单当场变化
   useEffect(() => {
     if (!job || job.status !== 'running') return undefined;
+    let closed = false;
+    let polling = false;
     const t = window.setInterval(async () => {
+      if (closed || polling) return;
+      polling = true;
       try {
         const next = await apiRequest<IndexApplyJob>(`/api/index-apply-jobs/${encodeURIComponent(job.id)}`);
+        if (closed) return;
         setJob(next);
         if (next.status !== 'running') {
           onToast?.(`建索引结束：${next.summary ?? ''}`);
           void load();
         }
-      } catch { /* 下一轮再取 */ }
+      } catch { /* 下一轮再取 */ } finally { polling = false; }
     }, 1500);
-    return () => window.clearInterval(t);
+    return () => { closed = true; window.clearInterval(t); };
   }, [job, load, onToast]);
 
-  const ready = useMemo(() => (state.status === 'ok' ? state.plan.items.filter((i) => !i.blocked) : []), [state]);
+  const ready = useMemo(() => (state.status === 'ok' ? state.plan.items.filter((i) => !i.blocked && i.status === 'missing') : []), [state]);
   const blocked = useMemo(() => (state.status === 'ok' ? state.plan.items.filter((i) => i.blocked) : []), [state]);
-  const hasLarge = ready.some((i) => i.impact === 'large');
+  const pending = state.status === 'ok' ? state.plan.items : [];
+  const match = query.trim().toLowerCase();
+  const visible = pending.filter(i => i.id.toLowerCase().includes(match));
+  const available = ready.filter(i => i.id.toLowerCase().includes(match));
+  const chosen = ready.filter(i => selected.has(i.id));
+  const locked = confirming || submitting || job?.status === 'running' || (state.status === 'ok' && !!state.plan.catalogError);
+  const toggle = (ids: string[], checked: boolean) => {
+    if (locked) return;
+    setSelected(prev => {
+      const next = new Set(prev);
+      for (const id of ids) { if (checked) next.add(id); else next.delete(id); }
+      return next;
+    });
+  };
+  const hasLarge = chosen.some((i) => i.impact === 'large');
 
   const apply = async () => {
-    setConfirming(false);
+    if (!confirming || sending.current || !chosen.length || state.status !== 'ok' || state.plan.catalogError) return;
+    sending.current = true;
+    setSubmitting(true);
+    setFailure('');
     try {
       const started = await apiRequest<IndexApplyJob>(`/api/branches/${encodeURIComponent(branchId)}/index-plan/apply`, {
-        method: 'POST', body: { ids: ready.map((i) => i.id) },
+        method: 'POST', body: { ids: chosen.map(i => i.id), revision: state.plan.revision },
       });
+      setSelected(new Set());
       setJob(started);
+      if (started.status !== 'running') void load();
     } catch (err) {
-      onToast?.(`没能开始建索引：${err instanceof ApiError ? err.message : String(err)}`);
+      setFailure(err instanceof ApiError ? err.message : '提交结果未确认，请先检查执行记录。');
+      setSelected(new Set());
+      void loadAudits();
+    } finally {
+      setConfirming(false);
+      sending.current = false;
+      setSubmitting(false);
     }
   };
 
@@ -144,7 +192,7 @@ export function IndexCatalogPanel({ branchId, onToast }: { branchId: string; onT
           <Database className="h-3.5 w-3.5" />
           MongoDB 待建索引
         </div>
-        <Button size="sm" variant={state.status === 'idle' ? 'outline' : 'ghost'} onClick={() => void load()} disabled={state.status === 'loading' || running} title="对照索引清单检查库里缺哪些索引（只读）">
+        <Button size="sm" variant={state.status === 'idle' ? 'outline' : 'ghost'} onClick={() => void load()} disabled={state.status === 'loading' || submitting || running} title="对照索引清单检查库里缺哪些索引（只读）">
           {state.status === 'idle' ? '检查' : <RefreshCw className={state.status === 'loading' ? 'animate-spin' : ''} />}
         </Button>
       </div>
@@ -154,7 +202,7 @@ export function IndexCatalogPanel({ branchId, onToast }: { branchId: string; onT
       ) : null}
       {state.status === 'loading' ? (
         <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <ContentLoading variant="inline" label="比对索引" className="w-8 shrink-0" />
           正在读清单、逐个集合比对索引并检查唯一索引的重复数据…已等待 {elapsed}s（小库数秒，大表查重可能 1 分钟）
         </div>
       ) : null}
@@ -169,11 +217,23 @@ export function IndexCatalogPanel({ branchId, onToast }: { branchId: string; onT
             库 {state.plan.dbName} · 清单 {state.plan.totals.declared} 条，已建 {state.plan.totals.present} 条 · {new Date(state.plan.checkedAt).toLocaleString('zh-CN')} 检查
           </div>
 
-          {state.plan.items.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[46rem] table-fixed text-xs [&_td]:break-words">
-                <colgroup><col className="w-[30%]" /><col className="w-[16%]" /><col className="w-[24%]" /><col className="w-[30%]" /></colgroup>
-                <thead>
+          {failure && <p role="alert" className="break-words text-xs text-destructive">{failure}</p>}
+          {pending.length > 0 && <div className="flex flex-wrap items-center gap-2 text-xs">
+            <input type="search" value={query} onChange={e => setQuery(e.currentTarget.value)} disabled={submitting}
+              aria-label="筛选集合或索引名" placeholder="筛选集合或索引名"
+              className="h-8 min-w-0 flex-1 basis-40 rounded-md border border-[hsl(var(--hairline))] bg-transparent px-2" />
+            <span aria-live="polite">已选 {chosen.length} / {ready.length}</span>
+            <Button size="sm" variant="ghost" disabled={locked || available.length === 0}
+              onClick={() => toggle(available.map(i => i.id), true)}>选中当前可建项</Button>
+            <Button size="sm" variant="ghost" disabled={locked || chosen.length === 0}
+              onClick={() => setSelected(new Set())}>清空选择</Button>
+          </div>}
+          {pending.length > 0 && !visible.length && <p className="text-xs text-muted-foreground">没有匹配的索引</p>}
+          {visible.length > 0 ? (
+            <div className="max-h-[50vh] min-w-0 overflow-auto">
+              <table className="block w-full table-fixed text-xs [&_td]:break-words lg:table">
+                <colgroup className="hidden lg:table-column-group"><col className="w-[30%]" /><col className="w-[16%]" /><col className="w-[24%]" /><col className="w-[30%]" /></colgroup>
+                <thead className="hidden lg:table-header-group">
                   <tr className="text-left text-muted-foreground">
                     <th className="py-1 pr-3 font-medium">集合 / 索引</th>
                     <th className="py-1 pr-3 font-medium">文档数 · 唯一</th>
@@ -181,14 +241,23 @@ export function IndexCatalogPanel({ branchId, onToast }: { branchId: string; onT
                     <th className="py-1 font-medium">能否直接建</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {state.plan.items.map((i) => {
+                <tbody className="block lg:table-row-group">
+                  {visible.map((i) => {
                     const progress = job?.items.find((x) => x.id === i.id);
                     return (
-                      <tr key={i.id} className="border-t border-[hsl(var(--hairline))]/60 align-top" data-index-item={i.id} data-index-blocked={i.blocked ? 'true' : 'false'}>
+                      <tr key={i.id} className="block border-t border-[hsl(var(--hairline))]/60 align-top [&_td]:block lg:table-row lg:[&_td]:table-cell" data-index-item={i.id} data-index-blocked={i.blocked ? 'true' : 'false'}>
                         <td className="py-1.5 pr-3">
-                          <div className="font-mono text-foreground">{i.collection}</div>
-                          <div className="font-mono text-[0.6875rem] text-muted-foreground">{i.name} · {keysText(i.keys)}</div>
+                          <label className="flex min-w-0 items-start gap-2">
+                            <input type="checkbox" aria-label={i.id} className="mt-0.5 size-4 shrink-0"
+                              checked={selected.has(i.id)} disabled={locked || i.blocked || i.status !== 'missing'}
+                              onChange={e => toggle([i.id], e.currentTarget.checked)} />
+                            <span className="min-w-0 font-mono [overflow-wrap:anywhere]">
+                              {i.collection}
+                              <span className="block text-[0.6875rem] text-muted-foreground">{i.name} · {keysText(i.keys)}</span>
+                              {i.options?.partialFilterExpression && <span className="block">仅 {JSON.stringify(i.options.partialFilterExpression)}</span>}
+                              {i.options?.expireAfterSeconds != null && <span className="block text-warn">自动过期 {i.options.expireAfterSeconds} 秒</span>}
+                            </span>
+                          </label>
                         </td>
                         <td className="py-1.5 pr-3">
                           <div>{i.collectionExists ? i.docCount.toLocaleString('zh-CN') : '集合未建'}</div>
@@ -230,16 +299,21 @@ export function IndexCatalogPanel({ branchId, onToast }: { branchId: string; onT
             confirming ? (
               <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-2 text-xs">
                 <div className="text-foreground">
-                  将在库 {state.plan.dbName} 上建 {ready.length} 条索引{blocked.length ? `，${blocked.length} 条被拦下的不会建` : ''}。
+                  将在库 {state.plan.dbName} 上建 {chosen.length} 条索引{blocked.length ? `，${blocked.length} 条被拦下的不会建` : ''}。
                   {hasLarge ? ' 其中有大表，建索引期间会占用 IO / CPU。' : ''}执行前会再检查一次，结果写入执行记录。
                 </div>
-                <div className="mt-2 flex gap-2">
-                  <Button size="sm" onClick={() => void apply()} data-index-apply-confirm>确定，开始建</Button>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>取消</Button>
+                <ul className="mt-2 max-h-40 overflow-auto font-mono [overflow-wrap:anywhere]" data-index-confirmed-items>
+                  {chosen.map(i => <li key={i.id}>{i.id}{i.unique ? ' · 唯一' : ''}{i.options?.expireAfterSeconds != null ? ' · 自动过期' : ''}</li>)}
+                </ul>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => void apply()} disabled={submitting} data-index-apply-confirm>
+                    {submitting ? '正在复核目标库…' : '确定，开始建'}
+                  </Button>
+                  <Button size="sm" variant="ghost" disabled={submitting} onClick={() => setConfirming(false)}>取消</Button>
                 </div>
               </div>
             ) : (
-              <Button size="sm" onClick={() => setConfirming(true)} data-index-apply-open>建这 {ready.length} 条索引</Button>
+              <Button size="sm" disabled={locked || !chosen.length} onClick={() => setConfirming(true)} data-index-apply-open>复核所选 {chosen.length} 条索引</Button>
             )
           ) : null}
         </div>
