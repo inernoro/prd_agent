@@ -142,12 +142,15 @@
   color: var(--text-primary);
   font-size: 13.5px;
 }
+.annotation-selection-action:has(.annotation-rewrite) { left:min(calc(100% - 148px), var(--annotation-selection-left)); }
+.annotation-rewrite { min-height:32px; white-space:nowrap; padding-inline:9px; color:var(--text-primary); border-radius:var(--radius-control); }
+.annotation-rewrite:hover { background:var(--bg-tertiary); }
 .annotation-selection-confirm { min-height: 28px; padding: 0 9px; border-radius: var(--radius-tag); background: var(--accent-fg-blue, #2a5bd7); color: white; }
 .annotation-selection-quote, .annotation-selection-cancel { display: none; }
 @container (max-width: 767px) {
-  .annotation-selection-action { top: auto; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .annotation-selection-action, .annotation-selection-action:has(.annotation-rewrite) { top: auto; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
   .annotation-selection-quote { display: block; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 7px; }
-  .annotation-selection-confirm, .annotation-selection-cancel { display: inline-block; min-height: 44px; min-width: 44px; }
+  .annotation-selection-confirm, .annotation-selection-cancel, .annotation-rewrite { display: inline-block; min-height: 44px; min-width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .annotation-bubble-canvas[data-review-margin] .annotation-chat-bubble { transition: none; }

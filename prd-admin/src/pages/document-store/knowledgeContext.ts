@@ -1,5 +1,5 @@
 import { shownFollowUps } from '@/components/context-ask/followUps';
-import type { AskMessage } from '@/components/web-hosting/ask/askTypes';
+import { questionText, type AskMessage } from '@/components/web-hosting/ask/askTypes';
 import type { AskMemory, AskScope, KnowledgeHit, KnowledgeSource, QuestionFocus } from '@/services/real/knowledgeAsk';
 
 export const knowledgeScopes: Record<AskScope, string> = {
@@ -68,7 +68,9 @@ export function readingHistory(messages: Turn[], scope: AskScope, current: Knowl
   }).slice(-20);
   const allowed = new Set(accepted.map(m => m.id));
   return {
-    history: accepted.map(({ role, content }) => ({ role, content })),
+    history: accepted.map(({ role, content, skill }) => ({
+      role, content: role === 'user' && skill ? questionText(content, skill) : content,
+    })),
     seenFollowUps: shownFollowUps(messages.map(m => m.phase === 'error' ? { ...m, error: '中断' } : m), allowed),
   };
 }

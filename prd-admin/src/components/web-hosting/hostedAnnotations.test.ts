@@ -365,3 +365,20 @@ describe('hosted page annotation runtime', () => {
 
   });
 });
+
+it('改写模式回传真实选区序号和坐标，普通批注不携带改写素材', async () => {
+  const t = await setup();
+  t.send({ type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/index.html?v=1', enabled: true, pickingText: true, threads: [] });
+  const last = t.win.document.querySelectorAll('p')[2];
+  last.click();
+  await tick();
+  const chosen = t.messages.find(m => m.type === 'map-annotation-selected');
+  expect(chosen).toMatchObject({ editText: '重复文字', occurrence: { index: 1, total: 2 },
+    rect: { left: 10, top: 20, width: 200, height: 40 } });
+  t.init();
+  last.click();
+  await tick();
+  const comment = t.messages.filter(m => m.type === 'map-annotation-selected')[1];
+  expect(comment).not.toHaveProperty('editText');
+  expect(comment).not.toHaveProperty('occurrence');
+});

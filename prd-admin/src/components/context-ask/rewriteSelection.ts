@@ -1,0 +1,112 @@
+import { isReplaceSafe, resolveSelectionRange } from '../doc-browser/selectionEdit';
+import type { EditTarget } from './editMotion';
+import type { Fragment, TextSelection } from './MicroReplace';
+
+/** 网页只回传可见文本及同文序号。写入用服务器快照里的原文和偏移，绝不信任 iframe 的源坐标。 */
+export type TextHit = {
+  text: string;
+  locate?: EditTarget;
+  offset?: number;
+  occurrence?: { index: number; total: number };
+};
+export type PagePicker = (picked: (hit: TextHit | null) => void, invalid: (message: string) => void) => () => void;
+
+export function resolveTextHit(fragments: Fragment[], hit: TextHit) {
+  const { text, offset, occurrence, locate } = hit;
+  if (!text.trim()) return;
+  const matches: { index: number; start: number; end: number; locate?: EditTarget }[] = [];
+  for (const [index, part] of fragments.entries()) {
+    if (offset != null) {
+      const start = offset - part.offset;
+      if (start >= 0 && part.text.startsWith(text, start)) return { index, start, end: start + text.length, locate };
+      continue;
+    }
+    let start = part.text.indexOf(text);
+    while (start >= 0) {
+      matches.push({ index, start, end: start + text.length, locate });
+      if (matches.length > (occurrence?.total ?? 1)) return;
+      start = part.text.indexOf(text, start + text.length);
+    }
+  }
+  if (matches.length === (occurrence?.total ?? 1)) return matches[occurrence?.index ?? 0];
+}
+
+function count(value: string, needle: string) {
+  let total = 0;
+  for (let i = value.indexOf(needle); i >= 0; i = value.indexOf(needle, i + needle.length)) total++;
+  return total;
+}
+
+export function documentHit(paper: HTMLElement, range: Range, body: string, prefix: number): TextSelection | undefined {
+  const selectedText = range.toString().trim();
+  if (!paper.contains(range.commonAncestorContainer) || !selectedText || selectedText.length > 8000) return;
+  const before = range.cloneRange();
+  before.selectNodeContents(paper);
+  before.setEnd(range.startContainer, range.startOffset);
+  const position = resolveSelectionRange(body, {
+    selectedText, startOffset: -1, endOffset: -1,
+    domOccurrenceIndex: count(before.toString(), selectedText),
+    domOccurrenceTotal: count(paper.textContent ?? '', selectedText),
+  });
+  if (!position || !isReplaceSafe(body, position)) return;
+  const text = body.slice(position.start, position.end);
+  return { text, offset: prefix + position.start, locate: () => {
+    if (!paper.isConnected || !paper.contains(range.commonAncestorContainer) || range.toString().trim() !== selectedText) return null;
+    const rect = range.getBoundingClientRect(), bounds = paper.getBoundingClientRect();
+    return rect.top >= bounds.top && rect.bottom <= bounds.bottom ? rect : null;
+  } };
+}
+
+export function documentPicker(entryId: string, body: string, prefix: number): PagePicker {
+  return (picked, invalid) => {
+    const paper = Array.from(document.querySelectorAll<HTMLElement>('[data-document-entry]'))
+      .find(el => el.dataset.documentEntry === entryId && el.clientWidth > 0);
+    if (!paper) {
+      invalid('请先打开当前文档的正文。');
+      return () => {};
+    }
+    paper.dataset.rewritePick = '';
+    let hover: HTMLElement | undefined;
+    const blockAt = (target: EventTarget | null) => {
+      if (!(target instanceof Element) || target.closest('button, input, textarea, [contenteditable="true"]')) return;
+      const block = target.closest<HTMLElement>('p, li, h1, h2, h3, h4, h5, h6, td, th, pre, blockquote, figcaption');
+      if (block && paper.contains(block) && block.textContent?.trim()) return block;
+    };
+    const highlight = (next?: HTMLElement) => {
+      if (hover === next) return;
+      hover?.removeAttribute('data-rewrite-hover');
+      hover = next;
+      if (hover) hover.dataset.rewriteHover = '';
+    };
+    const move = (e: PointerEvent) => highlight(blockAt(e.target));
+    const leave = () => highlight();
+    const choose = (event: MouseEvent) => {
+      const block = blockAt(event.target);
+      const sel = window.getSelection();
+      const selected = sel && sel.rangeCount === 1 && !sel.isCollapsed ? sel.getRangeAt(0) : null;
+      const range = selected && paper.contains(selected.commonAncestorContainer) ? selected.cloneRange() : null;
+      if (!block && !range) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const target = range ?? document.createRange();
+      if (!range && block) target.selectNodeContents(block);
+      const hit = documentHit(paper, target, body, prefix);
+      sel?.removeAllRanges();
+      if (!hit) { invalid('无法确认这处原文。请重新划选一段连续的文字。'); return; }
+      cleanup();
+      picked(hit);
+    };
+    // 只在显式开启后接管正文。原生拖选、滚动与移动端长按保留给浏览器。
+    const cleanup = () => {
+      highlight();
+      paper.removeAttribute('data-rewrite-pick');
+      paper.removeEventListener('pointermove', move);
+      paper.removeEventListener('pointerleave', leave);
+      paper.removeEventListener('click', choose, true);
+    };
+    paper.addEventListener('pointermove', move);
+    paper.addEventListener('pointerleave', leave);
+    paper.addEventListener('click', choose, true);
+    return cleanup;
+  };
+}

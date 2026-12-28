@@ -18,6 +18,15 @@ export type AskRole = 'user' | 'assistant';
 
 export type ReadingSkill = { kind: 'market' | 'quick' | 'toolbox'; id: string; label: string };
 
+/** 选中只形成草稿。只有明确提交时才会使用这个判据。 */
+export function hasQuestion(text: string, skill?: ReadingSkill) {
+  return !!(text.trim() || skill?.id);
+}
+
+export function questionText(text: string, skill?: ReadingSkill) {
+  return skill ? [`@${skill.label}`, text.trim()].filter(Boolean).join('\n') : text.trim();
+}
+
 export interface AskMessage {
   followUps?: string[];
   skill?: ReadingSkill;

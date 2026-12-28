@@ -287,7 +287,7 @@ export default function SiteEditStage({
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <p className="font-semibold">
-                {change ? [revision.versionLabel, change.undo ? '撤回微替换' : '微替换',
+                {change ? [revision.versionLabel, change.undo ? '撤回 AI 改写' : 'AI 改写',
                   '第 ' + (change.index + 1) + ' 段', revision.isCurrent ? '当前版' : null].filter(Boolean).join(' · ') : showIntro
                   ? `网页已生成，用时 ${intro.durationText}`
                   : isFirst ? '最初的版本' : revisionLabel(revision)}

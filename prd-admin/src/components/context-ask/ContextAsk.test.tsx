@@ -52,8 +52,8 @@ function editor() {
   const el = document.createElement('div');
   document.body.append(el);
   const root = createRoot(el);
-  const input = () => el.querySelector<HTMLTextAreaElement>('textarea')!;
-  const button = (label: string) => Array.from(el.querySelectorAll('button'))
+  const input = () => document.body.querySelector<HTMLTextAreaElement>('textarea')!;
+  const button = (label: string) => Array.from(document.body.querySelectorAll('button'))
     .find(b => b.getAttribute('aria-label') === label || b.textContent === label)!;
   const type = (text: string) => act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), text);
@@ -61,7 +61,7 @@ function editor() {
   });
   const enter = () => act(() => { input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
   const dispose = () => { act(() => root.unmount()); el.remove(); vi.unstubAllGlobals(); };
-  return { root, el, input, type, enter, button, dispose };
+  return { root, el: document.body, input, type, enter, button, dispose };
 }
 
 it.each(['55', '55个名额'])('原句内核对模型返回的 %s，确认后只改选区并回到追问', async (draft) => {
@@ -76,12 +76,12 @@ it.each(['55', '55个名额'])('原句内核对模型返回的 %s，确认后只
       openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()}
       phaseMessage="" elapsedSeconds={0} />));
     expect(el.querySelectorAll('textarea')).toHaveLength(1);
-    expect(document.querySelector('dialog[aria-label="微替换"]')).toBeNull();
+    expect(document.querySelector('dialog[aria-label="AI 改写"]')).toBeNull();
     expect(el.querySelector('mark')?.textContent).toBe('37');
     expect(input().value).toBe('37');
     act(() => button('用 AI 改写').click());
     type('改成 55'); enter();
-    expect(el.querySelector('[role=status]')?.textContent).toContain('预计');
+    expect(el.querySelector('.micro-review [role=status]')?.textContent).toContain('预计');
     const stream = vi.mocked(streamDirectChat).mock.calls[0][0];
     await act(async () => stream.onThinking?.('正在核对名额'));
     expect(el.querySelector('[aria-label="模型思考内容"]')?.textContent).toContain('核对名额');
@@ -109,7 +109,7 @@ it.each(['55', '55个名额'])('原句内核对模型返回的 %s，确认后只
   } finally { dispose(); }
 });
 
-it('替换提示自动收起后仍可直接撤回，冲突保留重试入口和原提问草稿', async () => {
+it('替换提示自动收起后仍可从改写记录撤回，冲突保留重试入口和原提问草稿', async () => {
   const { root, el, input, type, button, dispose } = editor();
   const item = { offset: 0, text: '37' };
   const undo = vi.fn().mockRejectedValueOnce(new Error('保存超时')).mockResolvedValueOnce('v3');
@@ -125,13 +125,15 @@ it('替换提示自动收起后仍可直接撤回，冲突保留重试入口和�
     type('55');
     await act(async () => button('替换原文').click());
     const trigger = button('一键撤回');
-    expect(trigger.closest('.context-ask-tools')).toBeTruthy();
+    expect(trigger.closest('.rewrite-corner')).toBeTruthy();
     act(() => vi.advanceTimersByTime(9000));
     expect(el.querySelector('.micro-result')).toBeNull();
-    expect(button('一键撤回')).toBe(trigger);
-    await act(async () => trigger.click());
+    expect(button('一键撤回')).toBeUndefined();
+    act(() => el.querySelector<HTMLButtonElement>('.rewrite-record')!.click());
+    expect(el.querySelector('.rewrite-log')?.textContent).toContain('37 → 55');
+    await act(async () => button('撤回上次').click());
     expect(el.querySelector('[role=alert]')).toBeTruthy();
-    await act(async () => button('一键撤回').click());
+    await act(async () => button('撤回上次').click());
     expect(undo.mock.calls).toEqual([['v2'], ['v2']]);
     expect(button('一键撤回')).toBeUndefined();
     expect(input().value).toBe('怎么去？');
@@ -140,21 +142,22 @@ it('替换提示自动收起后仍可直接撤回，冲突保留重试入口和�
 
 it('显式开启前只会提问，退出后不把迟到的改写写到正文或下一次编辑', async () => {
   const { root, input, type, enter, button, dispose } = editor();
+  let pick!: (hit: { text: string }) => void;
   const item = { offset: 0, text: '首批名额' };
   const apply = vi.fn(), ask = vi.fn(), cancel = vi.fn();
   const load = vi.fn(async () => ({ fragments: [item], apply }));
   vi.mocked(streamDirectChat).mockReturnValueOnce(cancel);
   try {
     await act(async () => root.render(<ContextAsk title="示例" draft="改成55" onDraft={vi.fn()}
-      edit={{ sourceKey: 'one', canGenerate: true, load }}
+      edit={{ sourceKey: 'one', canGenerate: true, load, pickOnPage: cb => { pick = cb; return vi.fn(); } }}
       messages={[]} placeholder="提问" isBusy={false} onPick={ask}
       openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()}
       phaseMessage="" elapsedSeconds={0} />));
     enter(); expect(ask).toHaveBeenCalledWith('改成55'); expect(load).not.toHaveBeenCalled();
-    await act(async () => button('微替换').click());
-    act(() => button('1首批名额').click()); type('简化'); enter();
+    await act(async () => button('AI 改写').click());
+    act(() => pick(item)); type('简化'); enter();
     const stream = vi.mocked(streamDirectChat).mock.calls[0][0];
-    act(() => button('退出微替换').click());
+    act(() => button('退出 AI 改写').click());
     expect(cancel).toHaveBeenCalledOnce();
     await act(async () => { stream.onText('过期'); stream.onDone?.(); });
     expect(input().value).toBe('改成55');
@@ -163,21 +166,22 @@ it('显式开启前只会提问，退出后不把迟到的改写写到正文或�
   } finally { dispose(); }
 });
 
-it('点选网页时收起段落列表，遇到重复选区再由编辑者确认位置', async () => {
+it('点选网页没有段落列表，重复文字须有可核实的序号，允许重新划词', async () => {
   const { root, el, input, button, dispose } = editor();
   const fragments = [{ offset: 0, text: '第一批 37' }, { offset: 10, text: '第二批 37' }];
   const apply = vi.fn();
-  let pick!: (value: string) => void;
+  let pick!: (value: { text: string; occurrence?: { index: number; total: number } }) => void;
   try {
     await act(async () => root.render(<MicroReplace sourceKey="pick" startOpen web canGenerate
       pickOnPage={cb => { pick = cb; return vi.fn(); }}
       load={async () => ({ fragments, apply })}/>));
     expect(el.querySelector('.micro-list')).toBeNull();
     expect(button('搜索原文')).toBeTruthy();
-    act(() => pick('37'));
-    expect(el.querySelectorAll('.micro-list button')).toHaveLength(2);
+    act(() => pick({ text: '37' }));
+    expect(el.querySelector('.micro-list')).toBeNull();
+    expect(el.querySelector('[role=alert]')?.textContent).toContain('无法唯一定位');
     expect(input()).toBeNull();
-    act(() => button('2第二批 37').click());
+    act(() => pick({ text: '37', occurrence: { index: 1, total: 2 } }));
     expect(el.querySelector('.micro-location')?.textContent).toBe('第二批 37');
     expect(el.querySelectorAll('textarea')).toHaveLength(1);
     expect(apply).not.toHaveBeenCalled();
@@ -278,7 +282,7 @@ it('失败后可就地手改，切回保留指令，切换或按回车均不发�
     expect(button('发送修改要求')).toBeUndefined();
     const manual = item.text.replace('37', '58');
     type(manual); enter();
-    expect(button('替换并发布').closest('.micro-preview')).toBeTruthy();
+    expect(button('替换并发布').closest('.rewrite-actions')).toBeTruthy();
     act(() => button('用 AI 改写').click());
     expect(input().value).toBe('第二批增加到 55 个');
     expect(button('替换并发布')).toBeUndefined();
@@ -308,18 +312,18 @@ it('修改时收起开场和追问操作，保留历史及提问草稿，退出�
   try {
     await render(false);
     expect(button('首批几个？')).toBeTruthy();
-    await act(async () => button('微替换').click());
+    await act(async () => button('AI 改写').click());
     expect(button('首批几个？')).toBeUndefined();
     expect(el.textContent).not.toContain('问问本文');
-    act(() => button('退出微替换').click());
+    act(() => button('退出 AI 改写').click());
     expect(input().value).toBe('周五晚上会收到邮件吗？');
     await render(true);
     expect(button('评价')).toBeTruthy();
     const answer = el.querySelector('#ask-msg-a');
-    await act(async () => button('微替换').click());
+    await act(async () => button('AI 改写').click());
     expect(el.querySelector('#ask-msg-a')).toBe(answer);
     expect(el.querySelector('.ask-answer-footer')).toBeNull();
-    act(() => button('退出微替换').click());
+    act(() => button('退出 AI 改写').click());
     expect(button('再问一次')).toBeTruthy();
     expect(input().value).toBe('周五晚上会收到邮件吗？');
   } finally { dispose(); }
@@ -478,4 +482,47 @@ it('正文与提问切回时在首次布局避开新位置，不等待下一次�
     expect([inset('left'), inset('right')]).toEqual(['', '']);
     expect(input().value).toBe('未发送');
   } finally { geometry.mockRestore(); host.remove(); dispose(); }
+});
+
+it.each(['monthly-report', 'goal-pipeline-board'])('选择 %s 后明确发送才调用，支持附言、纯技能、移除、原位停止', async (label) => {
+  const { root, el, input, type, enter, button, dispose } = editor();
+  const run = vi.fn(), stop = vi.fn();
+  const selected = { kind: 'market' as const, id: 'skill-42', label };
+  function Reader() {
+    const [draft, setDraft] = useState('');
+    const [skill, setSkill] = useState<import('../web-hosting/ask/askTypes').ReadingSkill>();
+    const [busy, setBusy] = useState(false);
+    return <ContextAsk title="复盘" placeholder="请提问" messages={[]} draft={draft} onDraft={setDraft}
+      localSkills={[selected]} skill={skill} onSkill={setSkill} allowMarket={false} isBusy={busy}
+      onPick={text => { run(skill, text); setBusy(true); setDraft(''); }} onCancel={() => { stop(); setBusy(false); }}
+      openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()} phaseMessage="" elapsedSeconds={0} />;
+  }
+  try {
+    await act(async () => root.render(<Reader />));
+    expect(button('发送').disabled).toBe(true);
+    type('@' + label); enter();
+    expect(input().value).toBe('');
+    expect(button('发送').disabled).toBe(false);
+    act(() => { input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true })); });
+    act(() => { input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })); });
+    expect(run).not.toHaveBeenCalled();
+    const send = button('发送');
+    act(() => send.click());
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith(selected, '');
+    expect(el.querySelectorAll('[aria-label="停止回答"]')).toHaveLength(1);
+    expect(button('停止回答')).toBe(send);
+    act(() => button('停止回答').click());
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(button('发送')).toBe(send);
+    act(() => button('移除技能').click());
+    expect(send.disabled).toBe(true);
+    type('分析 /' + label);
+    act(() => button(label).click());
+    expect(input().value).toBe('分析 ');
+    expect(run).toHaveBeenCalledTimes(1);
+    type('分析 项目风险'); enter();
+    expect(run).toHaveBeenLastCalledWith(selected, '分析 项目风险');
+    expect(run).toHaveBeenCalledTimes(2);
+  } finally { dispose(); }
 });

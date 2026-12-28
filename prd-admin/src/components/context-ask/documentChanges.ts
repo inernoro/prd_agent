@@ -1,3 +1,4 @@
+import { documentPicker } from './rewriteSelection';
 import type { TextChangeDetail } from '@/services/contracts/textChange';
 import { parseFrontmatter } from '@/lib/frontmatter';
 import { getDocumentContent, type DocumentChangeRange } from '@/services/real/documentStore';
@@ -57,9 +58,9 @@ export async function documentChanges(
     }
   }
   return {
-    fragments, initial,
+    fragments, initial, pickOnPage: documentPicker(entryId, body, prefix),
     locate: paragraph => {
-      // 从问答列表进入时没有浏览器选区。只认当前文档中完整、唯一、仍然可见的原句。
+      // 从原文搜索进入时没有浏览器选区。只认当前文档中完整、唯一、仍然可见的原句。
       const paper = Array.from(document.querySelectorAll<HTMLElement>('[data-document-entry]'))
         .find(el => el.dataset.documentEntry === entryId && el.clientWidth > 0);
       const text = paper?.textContent;

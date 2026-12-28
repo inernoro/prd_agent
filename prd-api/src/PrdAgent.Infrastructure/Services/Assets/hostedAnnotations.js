@@ -42,7 +42,7 @@
     }
     restore();
   }
-  var context = null, host = null, shadow = null, flowLayer = null, hover = null, frame = 0;
+  var context = null, host = null, shadow = null, flowLayer = null, hover = null, reticle = null, frame = 0;
   var currentHover = null, pending = null, lastLocations = '', activeId = null;
   var records = new Map(), structureDirty = true, geometryDirty = true, hoverDirty = true, threadsKey = '';
   var viewportAnchors = false, wheelAck = 0;
@@ -103,6 +103,27 @@
     anchor.prefix = before.toString().slice(-100); anchor.suffix = after.toString().slice(0, 100);
     return anchor;
   }
+  // 只传递本次选中文本在正文文本节点中的序号。外层还需核对原文、总数和版本。
+  function editOccurrence(range, text) {
+    var value = text.trim();
+    if (!value || !range || !document.body || value.length > 8000) return;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    var node, index = -1, total = 0;
+    while ((node = walker.nextNode())) {
+      if (!node.parentElement || node.parentElement.closest(excluded + ',template,iframe,svg,math,[data-map-annotation-layer]')) continue;
+      var from = node.data.indexOf(value);
+      while (from >= 0) {
+        if (index < 0 && range.intersectsNode(node) && (node !== range.startContainer || from >= range.startOffset)) index = total;
+        total++;
+        from = node.data.indexOf(value, from + value.length);
+      }
+    }
+    return index >= 0 ? { index: index, total: total } : undefined;
+  }
+  function editBlock(target) {
+    if (!selectable(target) || !context.pickingText) return target;
+    return target.closest('p,li,h1,h2,h3,h4,h5,h6,td,th,pre,blockquote,figcaption') || target;
+  }
   function clearSelectionCandidate() {
     if (!selectionLast) return;
     selectionLast = '';
@@ -114,13 +135,14 @@
     if (!context?.suggestSelection || context.enabled || context.pending || !selection || selection.isCollapsed || selection.rangeCount !== 1)
       return clearSelectionCandidate();
     var range = selection.getRangeAt(0), value = range.toString();
-    if (value.trim().length < 2 || value.length > 1000) return clearSelectionCandidate();
+    if (value.trim().length < (context.canRewrite ? 1 : 2) || value.length > 1000) return clearSelectionCandidate();
     var common = range.commonAncestorContainer;
     var paragraph = (common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement)?.closest('p');
     if (!selectable(paragraph)) return clearSelectionCandidate();
     var rect = range.getBoundingClientRect();
     if (!rect.width || !rect.height || rect.bottom < 0 || rect.top > innerHeight) return clearSelectionCandidate();
     var candidate = { anchor: selectedTextAnchor(paragraph, range), rect: previewRect(rect) };
+    if (context.canRewrite) candidate.occurrence = editOccurrence(range, value);
     var key = JSON.stringify(candidate);
     if (key !== selectionLast) { selectionLast = key; post('map-annotation-selection', candidate); }
   }
@@ -178,6 +200,9 @@
     style.textContent = ':host{all:initial}*{box-sizing:border-box}'
       + '.outline,.highlight{z-index:0;position:absolute;pointer-events:none;border-radius:3px}'
       + '.outline{border:1px solid #ad6a2359}'
+      + '.rewrite-reticle{pointer-events:none;position:fixed;z-index:9;width:17px;height:17px;border:2px solid #a15b08;border-radius:50%;background:#ffefc9bb;box-shadow:0 0 0 1px white}'
+      + '.rewrite-reticle:before,.rewrite-reticle:after{content:"";position:absolute;top:6px;left:-4px;width:21px;height:1px;background:#713700}'
+      + '.rewrite-reticle:after{transform:rotate(90deg)}'
       + '.highlight{background:#efb24b30;border-bottom:1px solid #b6690b}'
       + '.outline.active,.highlight.active{border:1px solid #a15b08;background:#efb24b4d}'
       + '.pin{z-index:2;position:absolute;pointer-events:auto;width:25px;height:25px;border-radius:50%;border:2px solid #fff;background:#f3d08a;color:#392509;font:650 12px/1 system-ui;box-shadow:0 1px 4px #0002;cursor:pointer}'
@@ -204,6 +229,7 @@
     flowLayer = document.createElement('div');
     flowLayer.style.cssText = 'position:absolute;inset:0;pointer-events:none;';
     shadow.appendChild(flowLayer); document.body.appendChild(host);
+    reticle = document.createElement('div'); reticle.className = 'rewrite-reticle'; reticle.hidden = true; shadow.appendChild(reticle);
     hover = document.createElement('div'); hover.className = 'outline hover'; hover.hidden = true; flowLayer.appendChild(hover);
   }
   function mountMark(mark, viewportPositioned) {
@@ -565,7 +591,7 @@
     }
     if (hoverDirty && context.enabled && pointer) {
       var target = document.elementFromPoint ? document.elementFromPoint(pointer.x, pointer.y) : currentHover;
-      currentHover = selectable(target) ? target : null;
+      currentHover = selectable(target) ? editBlock(target) : null;
     }
     var hoverRect = currentHover && context.enabled && currentHover.isConnected ? currentHover.getBoundingClientRect() : null;
     var hoverViewportPositioned = !!hoverRect && viewportPositioned(currentHover);
@@ -625,6 +651,8 @@
       var serialized = JSON.stringify(missing.sort());
       if (serialized !== lastLocations) { lastLocations = serialized; post('map-annotation-locations', { missingIds: missing }); }
     }
+    reticle.hidden = !(context.pickingText && hoverRect && pointer);
+    if (!reticle.hidden) { reticle.style.left = pointer.x + 12 + 'px'; reticle.style.top = pointer.y + 12 + 'px'; }
     hover.hidden = !hoverRect; if (hoverRect) { mountMark(hover, hoverViewportPositioned); place(hover, hoverRect, origin); }
     if (context.dualColumn) publishHeaderTints();
     publishReadingPosition(topInset);
@@ -709,6 +737,10 @@
     if (!context || !context.enabled) return;
     pointer = { x: event.clientX, y: event.clientY }; currentHover = selectable(event.target) ? event.target : null; hoverDirty = true; schedule(false);
   }, true);
+  document.addEventListener('pointerleave', function () {
+    if (!context?.pickingText) return;
+    pointer = null; currentHover = null; schedule(false);
+  });
   document.addEventListener('click', function (event) {
     if (!context || !selectable(event.target) || event.composedPath().indexOf(host) >= 0) return;
     if (!context.enabled) {
@@ -736,10 +768,27 @@
       el = common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement;
       if (!selectable(el) || range.toString().length > 1000) return;
       anchor = selectedTextAnchor(el, range);
+    } else if (context.pickingText) {
+      el = editBlock(el);
+      range = document.createRange();
+      range.selectNodeContents(el);
+      // 点到带内联标签的段落时只选实际命中的文字节点，绝不跨标签替换、破坏链接。
+      if (el.childElementCount) {
+        var caret = document.caretRangeFromPoint?.(event.clientX, event.clientY);
+        if (caret && caret.startContainer.nodeType === Node.TEXT_NODE && el.contains(caret.startContainer))
+          range.selectNodeContents(caret.startContainer);
+      }
+      anchor = selectedTextAnchor(el, range);
     } else anchor = baseAnchor(el);
     pending = anchor; context.enabled = false; currentHover = null;
     // 仅回传本次选择在预览中的位置。保存仍由外层按正文版本和原文校验。
-    post('map-annotation-selected', { anchor: anchor, rect: previewRect((range || el).getBoundingClientRect()) });
+    var result = { anchor: anchor, rect: previewRect((range || el).getBoundingClientRect()) };
+    if (context.pickingText) {
+      result.occurrence = editOccurrence(range, anchor.text);
+      result.editText = anchor.text.slice(0, 8001);
+      anchor.text = anchor.text.slice(0, 1000);
+    }
+    post('map-annotation-selected', result);
     schedule();
   }, true);
   document.addEventListener('keydown', function (event) {

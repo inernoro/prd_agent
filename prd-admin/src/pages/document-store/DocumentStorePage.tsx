@@ -1387,7 +1387,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
   const [readingDrafts] = useState(() => new Map<string, ReadingDraft>());
   const { width: readerWidth } = useBreakpoint();
   const dockAsk = !!reprocessTarget?.id && reprocessTarget.id === selectedEntryId
-    && reprocessTarget.mode !== 'short-video' && readerWidth >= 1200;
+    && !reprocessTarget.selection && reprocessTarget.mode !== 'short-video' && readerWidth >= 1200;
   useEffect(() => {
     setReprocessTarget(current => current?.id && current.id !== selectedEntryId ? null : current);
   }, [selectedEntryId]);

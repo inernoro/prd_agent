@@ -9,6 +9,8 @@
 .context-ask-tools { gap:4px; margin-bottom:7px; }
 .context-ask-tools button,.context-ask-row button { display:inline-flex; flex:none; align-items:center; justify-content:center; gap:5px; font-size:12px; font-weight:500; padding:5px 8px; border-radius:var(--radius-control); min-height:30px; cursor:pointer; color:var(--text-secondary); }
 .context-ask-tools button:first-child { min-width:0; flex:0 1 auto; }
+.context-ask-tools button[data-selected] { color:var(--text-primary); background:var(--bg-tertiary); }
+.context-ask-tools button[data-selected] svg { color:var(--accent-primary); flex:none; }
 .context-ask-tools button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .context-ask-tools button:hover,.context-ask-tools button[aria-pressed=true],.context-ask-tools button[aria-expanded=true],.context-skill-results button:hover { color:var(--text-primary); background:var(--bg-tertiary); }
 .context-skills button[aria-pressed=true] { font-weight:600; }

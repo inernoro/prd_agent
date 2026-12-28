@@ -99,7 +99,7 @@
 .review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger[data-off] {
   color: var(--text-muted); background: var(--bg-tertiary); border-color: transparent; font-weight: 500;
 }
-.review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger:disabled { cursor: not-allowed; opacity: .7; }
+.review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger:is(:disabled, [aria-disabled=true]) { cursor: not-allowed; opacity: .7; }
 .review-ask-wrap { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .review-ask-error { max-width: 180px; color: var(--accent-fg-error); font-size: 12px; line-height: 1.3; }
 .review-workbench .review-count, .review-workbench .related-count {

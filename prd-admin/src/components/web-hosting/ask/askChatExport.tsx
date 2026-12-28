@@ -7,7 +7,7 @@ import { namespaceAskCitations } from './askAnswerText';
 import { AskCitationExcerpt } from './AskCitationExcerpt';
 import { excerptText } from './citationNodes';
 import { askStreamingText } from './askStreamingText';
-import type { AskMessage } from './askTypes';
+import { questionText, type AskMessage } from './askTypes';
 
 export type AskExportFormat = 'html' | 'md';
 
@@ -57,7 +57,9 @@ function exportAnswerText(message: AskMessage) {
 
 export function formatAskChat(title: string, messages: AskMessage[], format: AskExportFormat): string {
   const pageTitle = title.trim() || '网页托管';
-  const transcript = messages.filter((message) => message.content.trim());
+  const transcript = messages.map(message => message.role === 'user' && message.skill
+    ? { ...message, content: questionText(message.content, message.skill) } : message)
+    .filter(message => message.content.trim());
   if (format === 'md') {
     const heading = pageTitle.replace(/\s+/g, ' ').replace(/[\\`*_[\]<>#]/g, '\\$&');
     const turns = transcript.map((message, index) => {

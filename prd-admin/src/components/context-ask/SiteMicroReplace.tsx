@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Replace } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Sparkles } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { hasEffectivePermission } from '@/lib/permissionAccess';
 import {
@@ -8,6 +8,7 @@ import {
 } from '@/services/real/webPages';
 import { runWithPrivateSourceGate } from '../web-hosting/privateSourceConfirm';
 import type { HostedReview } from '../web-hosting/useHostedReview';
+import type { TextHit } from './rewriteSelection';
 import type { EditOptions } from './MicroReplace';
 
 export async function publishTextChange(siteId: string, body: Parameters<typeof prepareSiteTextChange>[1]) {
@@ -18,7 +19,7 @@ export async function publishTextChange(siteId: string, body: Parameters<typeof 
   const gated = await runWithPrivateSourceGate({
     inspect: () => getRevisionPrivateSources(siteId, draftRevisionId),
     run: fingerprint => publishHostedSiteRevision(siteId, draftRevisionId, fingerprint),
-    actionLabel: 'undoRevisionId' in body ? '撤回微替换' : '替换并发布',
+    actionLabel: 'undoRevisionId' in body ? '撤回 AI 改写' : '替换并发布',
   });
   if (gated.status !== 'done') {
     const rejected = await rejectHostedSiteRevision(siteId, draftRevisionId);
@@ -29,22 +30,28 @@ export async function publishTextChange(siteId: string, body: Parameters<typeof 
 }
 
 /** 更多菜单和问答里的入口复用同一份编辑状态。手机点选时才让出正文。 */
-export function useSiteTextEdit(review: HostedReview, enabled: boolean, narrow: boolean, setOpen: (visible: boolean) => void) {
-  const [request, setRequest] = useState(0);
+export function useSiteTextEdit(review: HostedReview, enabled: boolean, mountEditor: () => void) {
+  const [request, setRequest] = useState<{ siteId: string; hit?: TextHit }>();
+  const [editing, setEditing] = useState(false);
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    // 问答开关或版本切换可能重挂载面板。已结束的外部点选不再重放。
+    if (wasEditing.current && !editing) setRequest(undefined);
+    wasEditing.current = editing;
+  }, [editing]);
   const canGenerate = useAuthStore(s => hasEffectivePermission(s.permissions, 'ai-toolbox.use', s.isRoot));
   const canWrite = useAuthStore(s => s.isAuthenticated && hasEffectivePermission(s.permissions, 'web-pages.write', s.isRoot));
   const siteId = review.site?.id;
   const bridge = review.annotations;
   const edit: EditOptions | undefined = enabled && canWrite && !review.historical && siteId ? {
     sourceKey: siteId, web: true, canGenerate, disabled: review.loading || review.uploading,
-    openRequest: request, reveal: narrow ? undefined : bridge.revealText,
-    pickOnPage: bridge.ready ? picked => {
-      if (narrow) setOpen(false);
-      return bridge.selectForEdit((anchor, locate) => {
-        if (narrow) setOpen(true);
-        picked(anchor ? anchor.text || anchor.elementText : null, narrow ? undefined : locate);
-      });
-    } : undefined,
+    openRequest: request?.siteId === siteId ? request : undefined,
+    initialHit: request?.siteId === siteId ? request.hit : undefined,
+    startOpen: request?.siteId === siteId && !!request.hit,
+    onEditingChange: setEditing, reveal: bridge.revealText,
+    pickOnPage: bridge.ready ? picked => bridge.selectForEdit((anchor, locate, occurrence) => {
+      picked(anchor ? { text: (anchor.text || anchor.elementText).trim(), locate, occurrence } : null);
+    }) : undefined,
     load: async () => {
       const result = await getSiteTextFragments(siteId);
       if (!result.success) throw new Error(result.error?.message || '无法读取网页，请刷新重试。');
@@ -71,11 +78,26 @@ export function useSiteTextEdit(review: HostedReview, enabled: boolean, narrow: 
       };
     },
   } : undefined;
+  const allowSelection = !!edit && !editing && !edit.disabled;
+  const { setCanRewrite } = bridge;
+  useEffect(() => {
+    setCanRewrite(allowSelection);
+    return () => setCanRewrite(false);
+  }, [allowSelection, setCanRewrite]);
+  const open = (hit?: TextHit) => {
+    if (!siteId || !edit || edit.disabled || editing) return;
+    setRequest({ siteId, hit });
+    // 更多菜单只负责首次挂载，不把原来收起的提问栏展开。
+    mountEditor();
+  };
   return {
-    edit,
+    edit, editing, onRewrite: allowSelection ? () => {
+      const hit = bridge.selectedForEdit();
+      if (hit) open(hit);
+    } : undefined,
     menu: edit && <button type="button" role="menuitem" className="share-topbar-btn"
-      disabled={edit.disabled} onClick={() => { setOpen(true); setRequest(n => n + 1); }}>
-      <Replace size={15}/>微替换
+      disabled={edit.disabled || editing} onClick={() => open()}>
+      <Sparkles size={15}/>AI 改写
     </button>,
   };
 }

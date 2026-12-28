@@ -115,9 +115,9 @@ export default function SitePreviewModal({
   // 三态：站点未表态时先按系统默认关闭展示，再读取 owner 自己的全局默认。
   // 站点明确设置过 true / false 时优先，不让个人默认覆盖单站点选择。
   const [askEnabled, setAskEnabled] = useState(site.askEnabled === true);
-  const textEdit = useSiteTextEdit(review, canToggleComments && !site.wrappedAssetType, isMobile, open => {
-    if (open) setAskEverOpened(true);
-    setRightPanel(open ? 'ask' : 'none');
+  const textEdit = useSiteTextEdit(review, canToggleComments && !site.wrappedAssetType, () => {
+    setAskEverOpened(true);
+    setRightPanel(current => current === 'comments' ? 'none' : current);
   });
   const [commentsEnabled, setCommentsEnabled] = useState(site.commentsEnabled !== false);
   const [togglingComments, setTogglingComments] = useState(false);
@@ -350,7 +350,7 @@ export default function SitePreviewModal({
         >
           {/* iframe 容器（底色用面板深色，避免站点白底加载瞬间在暗色后台里突兀闪白） */}
           <div id={documentPanelId} role={isMobile ? 'tabpanel' : undefined} aria-labelledby={isMobile ? `${documentPanelId}-tab` : undefined}
-            aria-hidden={isMobile && rightPanel !== 'none' ? true : undefined}
+            aria-hidden={isMobile && !textEdit.editing && rightPanel !== 'none' ? true : undefined}
             className="review-document-stage flex-1 min-w-0 min-h-0 relative" style={{ background: 'var(--review-b-paper)' }}>
             {/* loading 遮罩只在「还没到慢提示阈值」时盖住——超过阈值就让位给 iframe，
                 因为此时页面大概率已经画出来了，只是 load 事件还没来。 */}
@@ -426,7 +426,7 @@ export default function SitePreviewModal({
                 : `${useSrcDoc ? SRCDOC_PREVIEW_SANDBOX : directPreviewSandbox(previewSource.src)} allow-modals`}
               title={site.title}
             />}
-            <AnnotationBubble annotations={annotations} hidden={showComments || isMobile} />
+            <AnnotationBubble annotations={annotations} onRewrite={textEdit.onRewrite} hidden={showComments || isMobile} />
           </div>
 
           {/* 评论面板 */}
@@ -477,16 +477,16 @@ export default function SitePreviewModal({
               流式输出中途切走还会让那次请求无人认领地跑完。 */}
           {askEverOpened && (
             <aside
-              data-ask-visible={rightPanel === 'ask' && !review.historical || undefined}
+              data-ask-visible={!textEdit.editing && rightPanel === 'ask' && !review.historical || undefined}
               className={isMobile ? 'absolute inset-0 z-20 flex min-h-0 w-full flex-col' : 'flex min-h-0 flex-col reader-ask-width sm:shrink-0'}
               style={{
                 background: 'var(--ask-edit-background, var(--dialog-surface))',
-                display: rightPanel === 'ask' && !review.historical ? 'flex' : 'none',
+                display: !textEdit.editing && rightPanel === 'ask' && !review.historical ? 'flex' : 'none',
               }}
             >
               {!askEnabled && textEdit.edit ? <div className="micro-standalone">
                 <MicroReplace key={site.id} {...textEdit.edit} onDismiss={() => setRightPanel('none')} />
-              </div> : <AskPanelInline hidden={rightPanel !== 'ask' || review.historical} siteId={site.id} title={site.title}
+              </div> : <AskPanelInline hidden={textEdit.editing || rightPanel !== 'ask' || review.historical} siteId={site.id} title={site.title}
                 canEditSite={canToggleComments && !site.wrappedAssetType && !review.historical}
                 edit={textEdit.edit} />}
             </aside>

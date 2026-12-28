@@ -103,7 +103,7 @@ const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
 );
 
 /**
- * 仅在当前页面微替换或撤回时保留上一帧。旧页只负责显示，不能接收输入、
+ * 仅在当前页面AI 改写或撤回时保留上一帧。旧页只负责显示，不能接收输入、
  * 标注消息或新版的下载指令。新页按原有的选源、沙箱规则加载一次，绘制后原位接手。
  */
 const PreviewFrame = forwardRef<HTMLIFrameElement, Props>(function PreviewFrame(

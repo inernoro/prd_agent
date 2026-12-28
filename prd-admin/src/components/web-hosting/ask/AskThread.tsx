@@ -58,7 +58,7 @@ interface Props {
   isBusy: boolean;
   phaseMessage: string;
   elapsedSeconds: number;
-  onCancel: () => void;
+  onCancel?: () => void;
   /** 起手态（长条）下不渲染开场白那段引导——长条自己已经写了「只依据本页正文」 */
   hideIntro?: boolean;
 }
@@ -210,10 +210,10 @@ export default function AskThread({
       {isBusy && <div role="status" aria-live="polite"
         style={{ marginTop: 10, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary)', fontSize: 12 }}>
         <span>{phaseMessage || '正在思考…'}{elapsedSeconds > 0 ? ` · 已等待 ${elapsedSeconds} 秒` : ''}</span>
-        <button type="button" onClick={onCancel} aria-label="停止回答"
+        {onCancel && <button type="button" onClick={onCancel} aria-label="停止回答"
           style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minHeight: 28, marginLeft: 'auto' }}>
           <Square size={10} fill="currentColor" />停止
-        </button>
+        </button>}
       </div>}
       {!editing && afterMessages}
       {!editing && !hideActions && completedAnswer && <AskAnswerFooter key={completedAnswer.id} answer={completedAnswer}

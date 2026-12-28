@@ -8,12 +8,12 @@
 .micro-toolbar span,.micro-edit .context-ask-hint span:first-child {
   flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
 }
-.micro-toolbar button,.micro-result button,.micro-list button {
+.micro-toolbar button,.micro-result button {
   color:var(--text-secondary); font-size:12px; min-height:32px; min-width:32px; justify-content:center;
   border-radius:var(--radius-control); cursor:pointer; padding:4px;
 }
-.micro-toolbar button:hover,.micro-result button:hover,.micro-list button:hover { background:var(--bg-tertiary); color:var(--text-primary); }
-.micro-list,.micro-review { min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+.micro-toolbar button:hover,.micro-result button:hover { background:var(--bg-tertiary); color:var(--text-primary); }
+.micro-review { min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
 .micro-preview { display:flex; min-height:0; align-items:flex-end; margin:0 0 10px; gap:8px; }
 .micro-review { min-width:0; flex:1; max-height:40dvh; align-self:stretch; }
 .micro-edit .micro-apply {
@@ -21,10 +21,6 @@
 }
 .micro-recovery { display:flex; align-items:center; flex-wrap:wrap; margin-bottom:4px; }
 .micro-recovery button { cursor:pointer; text-decoration:underline; text-underline-offset:3px; min-height:32px; color:var(--accent-primary); }
-.micro-list { max-height:32dvh; }
-.micro-list button { width:100%; text-align:left; align-items:flex-start; justify-content:flex-start; font-size:13px; padding:8px 5px; color:var(--text-primary); }
-.micro-list small { min-width:24px; font-variant-numeric:tabular-nums; color:var(--text-muted); }
-.micro-list span { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
 .micro-search { width:100%; font-size:14px; background:var(--bg-secondary); border-radius:var(--radius-control); padding:9px 11px; margin-bottom:6px; }
 .micro-search input { min-width:0; flex:1; outline:none; background:none; }
 .micro-search:focus-within { box-shadow:inset 0 0 0 1px var(--accent-primary); }
@@ -51,13 +47,11 @@
 .micro-result .micro-undo { color:var(--text-primary); font-weight:600; flex:none; }
 .micro-detail { width:100%; max-height:18dvh; overflow:auto; overscroll-behavior:contain; }
 .micro-edit button:focus-visible,.micro-result button:focus-visible { outline:2px solid var(--accent-primary); outline-offset:1px; }
-[data-edit-empty]+.micro-edit { max-height:100%; }
-[data-edit-empty]+.micro-edit .micro-review { max-height:48dvh; }
 .micro-edit [role=alert],.micro-result [role=alert] { color:var(--semantic-danger-text); font-size:13px; overflow-wrap:anywhere; flex-basis:auto; }
 .micro-result [role=alert] { width:100%; }
 @media(max-width:767px) {
   .micro-search input { font-size:16px; }
-  .micro-edit .micro-apply,.micro-recovery button,.micro-list button { min-height:44px; }
+  .micro-edit .micro-apply,.micro-recovery button { min-height:44px; }
 }
 .micro-standalone { display:flex; flex-direction:column; justify-content:flex-end; height:100%; background:var(--dialog-surface); }
 .micro-standalone .micro-edit { max-height:100%; }
@@ -90,8 +84,77 @@
   .change-fold,.change-restore button { min-height:44px; }
   .micro-toolbar button,.micro-result button { min-height:44px; min-width:44px; }
 }
-.micro-preview[data-stacked] { flex-direction:column; gap:4px; }
-.micro-preview[data-stacked] .micro-review { flex:1 1 auto; width:100%; }
-.context-ask-tools .micro-undo { margin-inline-start:auto; color:var(--text-primary); font-weight:600; }
-/* 单边增删随长句自然换行，让末尾标点跟住原文。前后值成对时仍整体显示。 */
-.micro-preview[data-stacked] .micro-change:has(> :only-child) { display:inline; }
+/* 问答与直接划选共用。定位提示不挡住正文，选定后只有一个输入框。 */
+body:has(.rewrite-surface) .reader-ask-room { padding-inline-end:0; }
+[data-rewrite-pick], [data-rewrite-pick] * { cursor:crosshair !important; }
+[data-rewrite-hover], .rewrite-highlight {
+  background:color-mix(in srgb, var(--accent-primary) 15%, transparent);
+  outline:1.5px solid color-mix(in srgb, var(--accent-primary) 74%, transparent);
+  outline-offset:2px; border-radius:var(--radius-tag);
+}
+.rewrite-highlight { position:fixed; z-index:1301; pointer-events:none; }
+.rewrite-surface,.rewrite-corner {
+  position:fixed; z-index:1302; color:var(--text-primary); font:inherit;
+  --rewrite-paper:color-mix(in srgb,var(--dialog-surface) 90%,var(--bg-tertiary));
+}
+.rewrite-surface,.rewrite-log,.rewrite-record,.rewrite-corner .micro-result {
+  background:var(--rewrite-paper); border-radius:var(--radius-panel);
+  box-shadow:var(--paper-lift-2),0 0 0 1px var(--border-subtle);
+}
+.rewrite-surface {
+  width:min(440px,calc(100vw - 24px)); max-height:var(--rewrite-height,78dvh);
+  display:flex; flex-direction:column; overscroll-behavior:contain;
+}
+.rewrite-surface .micro-edit { max-height:inherit; overflow:auto; margin:0; padding:10px 14px 14px; }
+.rewrite-surface[data-picking] { width:min(362px,calc(100vw - 24px)); }
+.rewrite-surface[data-picking] .micro-edit { padding-block:6px; }
+.rewrite-surface[data-picking] .micro-toolbar { margin:0; }
+.rewrite-surface .micro-toolbar strong { font-size:13px; }
+.rewrite-presets { display:inline-flex; align-items:center; gap:3px; position:relative; min-height:32px; white-space:nowrap; }
+.rewrite-presets select { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
+.rewrite-presets:focus-within { outline:2px solid var(--border-focus); outline-offset:1px; border-radius:var(--radius-control); }
+.rewrite-surface .micro-toolbar > svg { color:var(--accent-primary); }
+.rewrite-surface .micro-toolbar button { padding-inline:6px; }
+.rewrite-surface .micro-preview { min-height:45px; padding-bottom:2px; }
+.rewrite-surface .micro-review { max-height:min(33dvh, 290px); }
+.rewrite-surface .micro-location { font-size:15px; line-height:1.85; }
+.rewrite-surface .context-ask-row textarea { background:var(--bg-tertiary); }
+.rewrite-surface .context-ask-hint { min-height:0; }
+.rewrite-actions { display:flex; align-items:center; gap:5px; margin-top:10px; flex-shrink:0; }
+.rewrite-actions button:not(.micro-apply),.micro-search button,.rewrite-log button {
+  color:var(--text-secondary); padding:5px 8px; font-size:13px; border-radius:var(--radius-control);
+  min-width:32px; min-height:34px; justify-content:center; cursor:pointer;
+}
+.rewrite-actions button:not(.micro-apply):hover,.micro-search button:hover,.rewrite-log button:hover {
+  color:var(--text-primary); background:var(--bg-tertiary);
+}
+.rewrite-actions .rewrite-cancel { margin-inline-start:auto; }
+.rewrite-corner {
+  bottom:max(18px,env(safe-area-inset-bottom)); right:18px; width:max-content;
+  max-width:min(420px,calc(100vw - 32px)); display:flex; flex-direction:column; align-items:flex-end; gap:8px;
+  pointer-events:none;
+}
+.rewrite-corner > * { pointer-events:auto; }
+.rewrite-record,.rewrite-log button { display:inline-flex; align-items:center; gap:7px; }
+.rewrite-record { min-height:38px; padding:6px 12px; cursor:pointer; font-size:13px; }
+.rewrite-record strong { color:var(--accent-primary); font-variant-numeric:tabular-nums; }
+.rewrite-record small,.rewrite-log small { color:var(--text-secondary); font-size:12px; }
+.rewrite-log { padding:8px 14px; max-height:38dvh; overflow:auto; overscroll-behavior:contain; font-size:14px; }
+.rewrite-log > div { padding:7px 0; overflow-wrap:anywhere; line-height:1.85; }
+.rewrite-log small { display:block; }
+.rewrite-corner .micro-result { margin:0; padding:8px 10px; }
+.rewrite-corner .micro-summary { flex-basis:auto; }
+@media(max-width:767px) {
+  .rewrite-surface:not([data-picking]) { width:100%; border-radius:var(--radius-panel) var(--radius-panel) 0 0; }
+  .rewrite-surface .micro-review { max-height:min(28dvh,calc(var(--rewrite-height) - 194px)); }
+  .rewrite-surface .micro-edit { padding:6px 12px max(12px,env(safe-area-inset-bottom)); }
+  .rewrite-surface .context-ask-row textarea { max-height:78px; }
+  .rewrite-actions button:not(.micro-apply),.rewrite-record,.micro-search button,.rewrite-log button { min-height:44px; }
+  .rewrite-corner { bottom:max(12px,env(safe-area-inset-bottom)); right:12px; max-width:calc(100vw - 24px); }
+  body:has(.rewrite-surface) .rewrite-corner { top:calc(58px + env(safe-area-inset-top)); bottom:auto; flex-direction:column-reverse; }
+  body:has(.rewrite-surface) .rewrite-record { min-height:36px; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .rewrite-surface { animation:rewrite-appear .12s ease-out; }
+  @keyframes rewrite-appear { from { opacity:0; } to { opacity:1; } }
+}

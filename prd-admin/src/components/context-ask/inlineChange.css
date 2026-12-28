@@ -45,7 +45,7 @@
 .micro-flight, .micro-anchor {
   position: fixed;
   pointer-events: none;
-  z-index: 1300;
+  z-index: 1304;
 }
 .micro-flight {
   left: 0;
