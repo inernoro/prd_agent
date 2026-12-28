@@ -114,7 +114,7 @@ function animateMoves(moves: Move[], arrivals: Arrival[]) {
     const incoming = arrivals.find(a => a.current.lane === last.lane && a.current.top === last.top);
     if (incoming) {
       const animation = incoming.slot.animate([
-        { visibility: 'hidden', opacity: 0, transform: 'translateY(8px)' },
+        { visibility: 'hidden', opacity: 0, transform: 'translateY(.5rem)' },
         { visibility: 'visible', opacity: 1, transform: 'none' },
       ], { duration: 220, delay: delay + 240, fill: 'backwards', easing: 'ease-out' });
       animations.push({ animation, from: last.lane, to: last.lane });
