@@ -72,6 +72,31 @@ describe('对着库比对（用桩库模拟 mongosh 的 db）', () => {
     return vm.runInContext(`${INSPECT_SOURCE}\n__cdsInspect(db, declared)`, ctx);
   };
 
+  it('请求巡检只索引运行中的记录，保留大表提示、人工选择和选项冲突检查', () => {
+    const name = 'idx_api_request_logs_running_deadline';
+    const definitions = extract(catalog).indexes.filter((i) => i.collection === 'apirequestlogs' && i.options.name === name);
+    const keys = { Status: 1, EndedAt: 1, StartedAt: 1 };
+    const options = { name, partialFilterExpression: { Status: 'running' } };
+    expect(definitions).toEqual([{ collection: 'apirequestlogs', keys, options }]);
+    expect(Object.keys(definitions[0].keys)).toEqual(['Status', 'EndedAt', 'StartedAt']);
+
+    const plan = (indexes: Array<Record<string, unknown>>) =>
+      inspect(stubDb({ apirequestlogs: { count: 1_004_839, indexes } }), definitions)[0];
+    const item = judgeIndexItem(plan([{ name: '_id_', key: { _id: 1 } }]));
+    expect(item).toMatchObject({ impact: 'large', blocked: false, status: 'missing', unique: false });
+    expect(plan([{ key: keys, ...options }]).status).toBe('present');
+    expect(judgeIndexItem(plan([{ key: keys, name }]))).toMatchObject({ status: 'conflict', blocked: true });
+
+    const calls: unknown[] = [];
+    vm.runInNewContext(buildApplyEval(item), {
+      db: { getCollection: (collection: string) => ({
+        createIndex: (key: unknown, opts: unknown) => calls.push({ collection, keys: key, options: opts }),
+      }) },
+      print: () => {},
+    });
+    expect(calls).toEqual(definitions);
+  });
+
   it('已有 / 缺失 / 集合不存在 / 同名不同键 / 唯一有重复，各归其位', () => {
     const items = inspect(stubDb({
       a: { count: 10, indexes: [{ name: 'ix_a', key: { X: 1 } }] },

@@ -336,6 +336,12 @@ db.behavior_events.createIndex({ "OccurredAt": 1 })
 db.behavior_events.createIndex({ "Route": 1, "OccurredAt": 1 })
 
 // collection: apirequestlogs
+// ApiRequestLogWatchdog 按状态、结束时间等值匹配，再按开始时间找出超时项。
+// 历史请求结束后立即退出部分索引。保留正文和审计记录，不设 TTL。
+db.apirequestlogs.createIndex(
+  { "Status": 1, "EndedAt": 1, "StartedAt": 1 },
+  { name: "idx_api_request_logs_running_deadline", partialFilterExpression: { "Status": "running" } }
+)
 db.apirequestlogs.createIndex({ "StartedAt": -1 })
 db.apirequestlogs.createIndex({ "RequestId": 1 })
 db.apirequestlogs.createIndex({ "UserId": 1 })
