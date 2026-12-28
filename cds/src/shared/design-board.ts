@@ -5284,25 +5284,33 @@ export function cleanBoardSheetTitle(rawTitle: string | undefined | null, indexZ
   return cur || trimmed;
 }
 
-export function ensureBoardSheets(
-  board: Pick<
-    DesignBoardEntry,
-    | 'createdAt'
-    | 'updatedAt'
-    | 'defaultLayout'
-    | 'deviceHint'
-    | 'winnerFrameId'
-    | 'notes'
-    | 'edges'
-    | 'frames'
-    | 'sheets'
-    | 'activeSheetId'
-  >,
-): DesignBoardSheet[] {
+type BoardSheetSource = Pick<
+  DesignBoardEntry,
+  | 'createdAt'
+  | 'updatedAt'
+  | 'defaultLayout'
+  | 'deviceHint'
+  | 'winnerFrameId'
+  | 'notes'
+  | 'edges'
+  | 'frames'
+  | 'sheets'
+  | 'activeSheetId'
+>;
+
+export function ensureBoardSheets(board: BoardSheetSource): DesignBoardSheet[] {
+  return normalizeBoardSheets(board, structuredClone);
+}
+
+// Only the synchronous library projection borrows immutable input. Editor and
+// persistence callers keep the existing detached materialization.
+const borrow = <T>(value: T): T => value;
+
+function normalizeBoardSheets(board: BoardSheetSource, copy: typeof borrow): DesignBoardSheet[] {
   if (Array.isArray(board.sheets) && board.sheets.length > 0) {
     const sorted = [...board.sheets]
       .map((sheet, idx) => ({
-        ...structuredClone(sheet),
+        ...copy(sheet),
         id: sheet.id?.trim() || `sheet-${idx + 1}`,
         title: cleanBoardSheetTitle(sheet.title, idx),
         order: Number.isFinite(sheet.order) ? sheet.order : idx + 1,
@@ -5325,9 +5333,9 @@ export function ensureBoardSheets(
       defaultLayout: board.defaultLayout || 'grid',
       deviceHint: board.deviceHint || summarizeBoardDeviceHint(board.frames ?? []),
       ...(board.winnerFrameId ? { winnerFrameId: board.winnerFrameId } : {}),
-      ...(board.notes?.length ? { notes: structuredClone(board.notes) } : {}),
-      ...(board.edges?.length ? { edges: structuredClone(board.edges) } : {}),
-      frames: structuredClone(board.frames ?? []),
+      ...(board.notes?.length ? { notes: copy(board.notes) } : {}),
+      ...(board.edges?.length ? { edges: copy(board.edges) } : {}),
+      frames: copy(board.frames ?? []),
     },
   ];
 }
@@ -5363,8 +5371,17 @@ export function materializeBoardWithSheets(
   rawSheets: readonly DesignBoardSheet[],
   preferredActiveSheetId?: string,
 ): DesignBoardEntry {
+  return materializeSheets(board, rawSheets, preferredActiveSheetId, structuredClone);
+}
+
+function materializeSheets(
+  board: DesignBoardEntry,
+  rawSheets: readonly DesignBoardSheet[],
+  preferredActiveSheetId: string | undefined,
+  copy: typeof borrow,
+): DesignBoardEntry {
   const sheets = (rawSheets.length > 0 ? rawSheets : ensureBoardSheets(board)).map((sheet, idx) => ({
-    ...structuredClone(sheet),
+    ...copy(sheet),
     id: sheet.id?.trim() || `sheet-${idx + 1}`,
     title: cleanBoardSheetTitle(sheet.title, idx),
     order: idx + 1,
@@ -5396,10 +5413,34 @@ export function materializeBoardWithSheets(
     defaultLayout: active.defaultLayout,
     deviceHint: active.deviceHint,
     ...(active.winnerFrameId ? { winnerFrameId: active.winnerFrameId } : { winnerFrameId: undefined }),
-    ...(active.notes?.length ? { notes: structuredClone(active.notes) } : { notes: undefined }),
-    ...(active.edges?.length ? { edges: structuredClone(active.edges) } : { edges: undefined }),
-    frames: structuredClone(active.frames),
+    ...(active.notes?.length ? { notes: copy(active.notes) } : { notes: undefined }),
+    ...(active.edges?.length ? { edges: copy(active.edges) } : { edges: undefined }),
+    frames: copy(active.frames),
   };
+}
+
+/** Apply exactly the editor's sheet ordering, selection and counters. Only
+ * detach the compact result, never the discarded sheets or frame bodies. */
+export function projectBoardLibraryCard(
+  board: DesignBoardEntry,
+  summarizeFrame: (frame: DesignBoardFrame) => DesignBoardFrame,
+): DesignBoardEntry {
+  const sheets = normalizeBoardSheets(board, borrow);
+  const view = materializeSheets(board, sheets, board.activeSheetId, borrow);
+  return structuredClone({
+    ...view,
+    sheets: undefined,
+    summaryProjection: true,
+    frames: view.frames.map(summarizeFrame),
+    ...(view.shares?.length ? {
+      shares: view.shares.map(s => ({
+        id: s.id, tokenHash: '', tokenPrefix: s.tokenPrefix,
+        ...(s.label ? { label: s.label } : {}),
+        createdAt: s.createdAt, expiresAt: s.expiresAt, createdBy: s.createdBy,
+        ...(s.revokedAt ? { revokedAt: s.revokedAt } : {}),
+      })),
+    } : {}),
+  });
 }
 
 /**
