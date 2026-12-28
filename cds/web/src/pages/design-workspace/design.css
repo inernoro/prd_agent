@@ -445,8 +445,8 @@
   color: hsl(var(--primary-foreground, 0 0% 100%));
 }
 .dw-quick-status-strip[data-tone='warn'] .dw-quick-status-pill {
-  background: var(--dw-danger);
-  color: #ffffff;
+  background: color-mix(in srgb, var(--dw-danger) 82%, black);
+  color: #fff;
 }
 .dw-quick-status-actions {
   display: inline-flex;
