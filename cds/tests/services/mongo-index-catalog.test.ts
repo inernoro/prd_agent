@@ -4,7 +4,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import {
-  buildApplyEval, buildCatalogExtractionSource, buildPlanScript, indexPlanHeadline, INSPECT_SOURCE,
+  readCatalogForBranch, buildApplyEval, buildCatalogExtractionSource, buildPlanScript, indexPlanHeadline, INSPECT_SOURCE,
   judgeIndexItem, LARGE_COLLECTION_DOCS, type RawIndexItem,
 } from '../../src/services/mongo-index-catalog.js';
 
@@ -219,5 +219,31 @@ describe('点确定后的执行流程（桩 docker exec）', () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe('极速版主干清单随控制面发布', () => {
+  it('绑定目标项目和真实仓库，忽略旧工作区，其他项目或分支继续用自己的清单', () => {
+    const tmp = fs.mkdtempSync(path.join(repoRoot, 'cds', '.tmp-idx-'));
+    try {
+      fs.mkdirSync(path.join(tmp,'scripts'));
+      fs.writeFileSync(path.join(tmp,'scripts/mongodb-indexes.js'), 'old');
+      const read = (projectId:string, repo:string, branch:string, worktreePath = tmp) => readCatalogForBranch({
+        repoRoot: tmp, stateService: {
+          getProject: () => ({ id:projectId, githubRepoFullName:repo }),
+          getBranch: () => ({ projectId, branch, worktreePath }),
+          getProjectRepoRoot: () => tmp,
+        } as never,
+      },'b');
+      const map = 'prd-agent', repo = 'inernoro/prd_agent';
+      const current = read(map,repo,'main');
+      expect(current.catalogSource).toBe('published');
+      expect(current.source).toBe(catalog);
+      expect(current.source).toContain('idx_api_request_logs_running_deadline');
+      expect(read('cds-self',repo,'main')).toMatchObject({source:'old',catalogSource:'branch'});
+      expect(read(map,'other/repo','main').source).toBe('old');
+      expect(read(map,repo,'feature').source).toBe('old');
+      expect(read('other',repo,'feature','')).toMatchObject({source:'old',catalogSource:'project'});
+    } finally { fs.rmSync(tmp, { recursive:true, force:true }); }
   });
 });
