@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { interactiveCourse } from '../DeliveryInteractiveLesson';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
@@ -209,4 +210,22 @@ it('v2开页有直接视频，进入练习暂停并隐藏讲稿', async () => {
   expect(container.querySelector('video')?.closest('[hidden]')).toBeTruthy();
   expect(container.querySelector('article')?.textContent).not.toContain('每批小于100，先备份');
   pause.mockRestore();
+});
+
+it('条件和执行动作一一对应，旧的三段短语和被截断的否定不画成选项', async () => {
+  const name = '若有任意一项未获确认';
+  const action = '交班人继续负责';
+  const course = (narration: string, labels: string[]) => JSON.stringify({
+    ...lesson, chapters: [{ ...lesson.chapters[0], narration, scene: { kind: 'decision', labels } }, lesson.chapters[1]],
+  });
+  const mismatch = course('逐项确认后，' + name + '，' + action + '。', ['逐项确认后', name, action]);
+  expect(interactiveCourse(mismatch)?.chapters[0].scene).toBeUndefined();
+  expect(interactiveCourse(course('未确认时，不允许离开。', ['未确认时', '允许离开']))?.chapters[0].scene).toBeUndefined();
+  const data = await vi.mocked(readInformationDeliveryArchive)('store', 'run');
+  if (!data.success) throw Error('测试数据无效');
+  data.data.course = course(name + '，' + action + '。', [name, action]);
+  vi.mocked(readInformationDeliveryArchive).mockResolvedValue(data);
+  await render();
+  expect(container.querySelector('[data-rule="condition"]')?.textContent).toContain(name);
+  expect(container.querySelector('[data-rule="action"]')?.textContent).toContain(action);
 });

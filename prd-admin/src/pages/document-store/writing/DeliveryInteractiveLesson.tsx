@@ -17,6 +17,14 @@ type Chapter = {
   practice?: Practice;
 };
 export type InteractiveCourse = { chapters: Chapter[]; openQuestions: string[] };
+// One explicit rule per diagram. Older arbitrary keywords must not acquire a causal arrow.
+function pairedRule(line: string, labels: string[]) {
+  if (labels.length !== 2) return false;
+  const start = line.indexOf(labels[0]);
+  const end = line.indexOf(labels[1], start + labels[0].length);
+  return start >= 0 && end >= 0 && [start, end].every(i => i === 0 || !/[不未无非禁勿没别]/.test(line[i - 1]));
+}
+
 export function interactiveCourse(content: string): InteractiveCourse | null {
   try {
     const data = JSON.parse(content);
@@ -51,6 +59,7 @@ export function interactiveCourse(content: string): InteractiveCourse | null {
           s.labels.every(
             (x) => typeof x === 'string' && x.length <= 14 && c.narration!.toString().includes(x),
           ) &&
+          (s.kind !== 'decision' || pairedRule(c.narration, s.labels)) &&
           (!['split', 'clock'].includes(s.kind) ||
             (typeof s.value === 'string' && /^(\d+|\d{1,2}:\d{2})$/.test(s.value)))
             ? s
@@ -107,7 +116,7 @@ function LessonScene({ scene }: { scene: Scene }) {
       <svg
         key={replay}
         role="img"
-        aria-label={`${scene.kind === 'split' ? '分包' : scene.kind === 'clock' ? '时间' : scene.kind === 'decision' ? '条件分支' : '交接顺序'}图解：${scene.labels.join('，')}${scene.value ? '，' + scene.value : ''}`}
+        aria-label={`${scene.kind === 'split' ? '分包' : scene.kind === 'clock' ? '时间' : scene.kind === 'decision' ? '条件与行动' : scene.kind === 'sequence' ? '操作顺序' : '角色交接'}图解：${scene.labels.join('，')}${scene.value ? '，' + scene.value : ''}`}
         viewBox="0 0 480 190"
         className="mx-auto w-full max-w-xl"
       >
@@ -173,29 +182,16 @@ function LessonScene({ scene }: { scene: Scene }) {
           </>
         ) : scene.kind === 'decision' ? (
           <>
-            <path d="M240 8 L333 48 L240 88 L147 48 Z" fill="none" stroke="var(--text-muted)" />
-            {scene.labels.length === 3 && label(scene.labels[0], 240, 49)}
-            <path
-              className="lesson-motion"
-              d="M240 88 V100 H116 V119 M240 100 H364 V119"
-              fill="none"
-              stroke="var(--text-primary)"
-              strokeWidth="2"
-            />
-            {scene.labels.slice(-2).map((t, i) => (
-              <g key={i}>
-                <rect
-                  x={24 + i * 248}
-                  y="122"
-                  width="200"
-                  height="54"
-                  rx="8"
-                  fill="none"
-                  stroke="var(--text-muted)"
-                />
-                {label(t, 124 + i * 248, 154)}
+            {scene.labels.map((text, i) => (
+              <g key={i} data-rule={i ? 'action' : 'condition'} className={i ? 'lesson-motion' : undefined}>
+                <rect x={16 + i * 251} y="22" width="197" height="144" rx="16" fill="var(--bg-card)" stroke="var(--text-muted)" />
+                <text x={114 + i * 251} y="62" textAnchor="middle" fontSize="19" fill="var(--text-secondary)">
+                  {i ? '应对行动' : '触发条件'}
+                </text>
+                {label(text, 114 + i * 251, 114)}
               </g>
             ))}
+            <path className="lesson-motion" d="M220 94 H260 M250 84 L260 94 L250 104" fill="none" stroke="var(--text-primary)" strokeWidth="3" />
           </>
         ) : scene.kind === 'handoff' ? (
           <>

@@ -1439,7 +1439,7 @@ public static class DesignArtifactWorkspaceContract
                 },
             }, JsonOptions);
         if (run.DeliveryInteractiveLesson)
-            semantic = JsonSerializer.SerializeToUtf8Bytes(new { inputRevision = HashBytes(semantic), lessonVersion = DeliveryLesson.Version }, JsonOptions);
+            semantic = JsonSerializer.SerializeToUtf8Bytes(new { inputRevision = HashBytes(semantic), lessonVersion = DeliveryLesson.Version, brief = DeliveryLesson.Brief }, JsonOptions);
         if (spokenPractice != null)
             semantic = JsonSerializer.SerializeToUtf8Bytes(new { inputRevision = HashBytes(semantic), spokenPractice }, JsonOptions);
         if (run.PresentationInput != null)

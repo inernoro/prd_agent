@@ -52,6 +52,33 @@ public sealed class DeliveryLessonTests
         Assert.NotNull(problem);
     }
 
+    [Theory]
+    [InlineData("逐项确认后，若有任意一项未获确认，交班人继续负责。", "逐项确认后", "若有任意一项未获确认", "交班人继续负责")]
+    [InlineData("若无人确认，交班人继续负责。", "交班人继续负责", "若无人确认", null)]
+    [InlineData("所有人未确认时，不允许离开。", "未确认时", "允许离开", null)]
+    public void AmbiguousDecisionIsNotAnAction(string line, string condition, string action, string? extra)
+    {
+        var chapter = Decision(line, condition, action, extra);
+        Assert.NotNull(InformationDeliveryTemplates.OutlineProblem(Course(chapter), NewRun()));
+    }
+
+    static string Decision(string line, string condition, string action, string? extra = null) =>
+        Lesson.Replace("交班人通知接班人，接班人须书面确认。", line)
+            .Replace("\"handoff\"", "\"decision\"")
+            .Replace("[\"交班人\",\"接班人\"]", JsonSerializer.Serialize(extra == null
+                ? new[] { condition, action } : new[] { condition, action, extra }));
+
+    [Fact]
+    public void ADecisionPairsOneCompleteConditionAndActionAndKeepsTheNarrationShort()
+    {
+        const string line = "若有任意一项未获确认，交班人继续负责。";
+        var ok = Decision(line, "若有任意一项未获确认", "交班人继续负责");
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(Course(ok), NewRun()));
+        foreach (var bad in new[] { line + line, line + new string('甲', 121) })
+            Assert.NotNull(InformationDeliveryTemplates.OutlineProblem(
+                Course(Decision(bad, "若有任意一项未获确认", "交班人继续负责")), NewRun()));
+    }
+
     static DesignArtifactRun NewRun() => new()
     {
         Id = "tutorial", UserId = "author", Operation = DesignArtifactOperations.Generate, DeliverySessionContainers = true,

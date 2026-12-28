@@ -10,6 +10,7 @@ import { generateSpeech, getSpeechRun } from '@/services/real/mcpSpeech';
 import type { SpeechRun } from '@/services/contracts/mcpSpeech';
 import { assembleInformationDeliveryMedia, addInformationDeliveryCorrection, createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery, findInformationDeliveryRequest } from '@/services/real/webPages';
 
+const taskRead = vi.hoisted(() => vi.fn<(id: string) => string | undefined>());
 const progressStream = vi.hoisted(() => vi.fn<() => Promise<void>>());
 const session = vi.hoisted(() => ({ deliveryCorrections: [] as { id: string; text: string; revision: number }[],
   speechRevision: 1, shortCourse: false, noDraft: false, fileError: false, courseError: false, staleFiles: false, uploads: false, reserved: false, deliveryWorkspaceRestartedAt: '', failureCode: '', boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
@@ -25,7 +26,10 @@ vi.mock('@/services/real/webPages', () => ({
   listInformationDeliveryTemplates: async () => ({ success: true, data: { templates: [{
     id: 'guide', version: 'v1', title: '说明', useWhen: '培训', exampleTitle: '归档', sections: [],
   }] } }),
-  getDesignArtifactRun: async (runId: string) => session.status === 'Denied'
+  getDesignArtifactRun: async (runId: string) => {
+    const error = taskRead(runId);
+    if (error) return { success: false, error: { code: error, message: '暂时无法读取' } };
+    return session.status === 'Denied'
     ? { success: false, error: { code: 'NOT_FOUND', message: '该任务不可读' } }
     : ({ success: true, data: {
     runId, deliveryTemplateId: 'team-tutorial', ...session,
@@ -33,7 +37,8 @@ vi.mock('@/services/real/webPages', () => ({
     uploadedSources: session.uploads ? [{ attachmentId: 'one', fileName: '原文.md', contentHash: 'source' }] : [],
     deliveryPendingBoundaries: session.status === 'Queued' ? session.boundaries : [],
     ...(session.status === 'Done' ? { deliveryResultHash: 'fixed', deliveryMediaFormats: session.hasVideo ? ['video'] : [] } : {}),
-  } }),
+  } });
+  },
   streamDesignArtifactRun: progressStream,
   readInformationDeliveryFiles: async (_runId: string, path: string) => session.fileError || (session.courseError && path === 'assets/delivery.json')
     ? { success: false, error: { message: '成品文件读取失败' } }
@@ -295,6 +300,46 @@ const byCaption = (value: string) => Array.from(container.querySelectorAll('butt
 const capability = (enabled: boolean) => ({ success: true, data: { runtimes: [
   { id: 'open-design', enabled, configured: enabled, healthy: enabled, reasonCode: enabled ? null : 'workspace_startup_busy' },
 ] } }) as never;
+
+it.each(['INVALID_FORMAT', 'NETWORK_ERROR', 'SERVER_UNAVAILABLE', 'TIMEOUT'])('首次读取进度遇到 %s 时只重读原任务并连回事件流', async code => {
+  vi.useFakeTimers();
+  try {
+    taskRead.mockReturnValueOnce(code);
+    await renderTask('Running');
+    expect(container.textContent).toContain('正在重新读取本次任务');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(taskRead.mock.calls).toEqual([['original'], ['original']]);
+    expect(progressStream).toHaveBeenCalledTimes(1);
+    expect(byCaption('重试')).toBeUndefined();
+    expect(createDesignArtifactRun).not.toHaveBeenCalled();
+    expect(restartDesignArtifactRun).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+it('首次读取持续失败后保留手动重试，不能自动重新生成', async () => {
+  vi.useFakeTimers();
+  try {
+    taskRead.mockReturnValue('INVALID_FORMAT');
+    await renderTask('Running');
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(taskRead).toHaveBeenCalledTimes(4);
+    expect(byCaption('重试')).toBeTruthy();
+    expect(progressStream).not.toHaveBeenCalled();
+    expect(createDesignArtifactRun).not.toHaveBeenCalled();
+    expect(restartDesignArtifactRun).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+it('读取任务被拒绝时不自动重试', async () => {
+  vi.useFakeTimers();
+  try {
+    taskRead.mockReturnValue('FORBIDDEN');
+    await renderTask('Running');
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(taskRead).toHaveBeenCalledTimes(1);
+    expect(progressStream).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
 
 it.each(['Error', 'Done', 'Cancelled'])('断流后轮询确认 %s，移除过期的进度重连操作', async status => {
   vi.useFakeTimers();

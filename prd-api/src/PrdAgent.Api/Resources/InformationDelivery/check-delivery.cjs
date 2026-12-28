@@ -48,6 +48,15 @@ if (!course.openQuestions.length) {
       assert(['handoff', 'sequence', 'decision', 'clock', 'split'].includes(scene?.kind)
         && labels(scene.labels, 3, 14) && scene.labels.every(s => ch.narration.includes(s)),
         where + '的 scene 需有效 kind 和 labels，逐字从本章 narration 选取 2 至 3 个不同短语，每个 1 至 14 字。');
+      const sentences = ch.narration.split(/[。！？!?\n]/).map(norm).filter(s => s.length >= 8);
+      assert(ch.narration.length <= 120 && new Set(sentences).size === sentences.length,
+        where + '的讲稿最多 120 字，勿重复整句。只讲本章必要的条件、动作和例外，完整条文写进步骤和依据。');
+      if (scene.kind === 'decision') {
+        const a = ch.narration.indexOf(scene.labels[0]);
+        const b = ch.narration.indexOf(scene.labels[1], a + scene.labels[0].length);
+        assert(scene.labels.length === 2 && [a, b].every(i => i >= 0 && (i === 0 || !/[不未无非禁勿没别]/.test(ch.narration[i - 1]))),
+          where + '的 decision 只画一条规则。请按讲稿顺序使用两个短语，依次为完整的触发条件和对应的行动，不能省略否定词。');
+      }
       const v = scene.value;
       if (scene.kind === 'split' || scene.kind === 'clock') {
         assert(typeof v === 'string' && (scene.kind === 'clock'

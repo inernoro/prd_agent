@@ -405,8 +405,26 @@ function DeliveryExecution({ runId, storeId, initialDraft, onTransfer }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    const fetchState = async () => {
-      const result = await getDesignArtifactRun(runId);
+    const fetchState = async (opening = false) => {
+      let result = await getDesignArtifactRun(runId);
+      // The submit receipt is final. A preview update can briefly return HTML on the first
+      // status read. Recover only that GET before connecting the stream, never the POST.
+      for (const [attempt, delay] of [800, 1600, 3200].entries()) {
+        if (!opening || controller.signal.aborted || result.success
+          || !['INVALID_FORMAT', 'NETWORK_ERROR', 'TIMEOUT', 'SERVER_UNAVAILABLE'].includes(result.error?.code ?? '')) break;
+        setPhase(`进度暂时不可用，正在重新读取本次任务（${attempt + 1}/3）`);
+        await new Promise<void>(resolve => {
+          const finish = () => {
+            window.clearTimeout(timer);
+            controller.signal.removeEventListener('abort', finish);
+            resolve();
+          };
+          const timer = window.setTimeout(finish, delay);
+          controller.signal.addEventListener('abort', finish, { once: true });
+        });
+        if (controller.signal.aborted) return null;
+        result = await getDesignArtifactRun(runId);
+      }
       if (controller.signal.aborted) return null;
       if (!result.success || result.data.runId !== runId || !result.data.deliveryTemplateId) {
         setError(result.success ? '这不是信息传递任务' : result.error?.message || '任务不可读');
@@ -427,7 +445,7 @@ function DeliveryExecution({ runId, storeId, initialDraft, onTransfer }: {
       return result.data;
     };
     const observe = async () => {
-      const initial = await fetchState();
+      const initial = await fetchState(true);
       if (!initial || terminal(initial.status)) return;
       try {
         await streamDesignArtifactRun({

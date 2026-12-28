@@ -248,18 +248,22 @@ internal sealed class DeliveryMotion(FontFamily family)
 
     private void Branch(IImageProcessingContext g, DeliveryScene scene, float t)
     {
-        var count = scene.Labels.Length;
-        Dot(g, 480, 288, 54, Peach);
-        Text(g, "?", 480, 286, 64, Rust, 100);
-        for (var i = 0; i < count; i++)
+        var progress = Ease(t, .06f, .74f);
+        Arrow(g, 414, 460, 546, 460, progress);
+        for (var i = 0; i < 2; i++)
         {
-            var x = 32 + (i + .5f) * 896f / count;
-            var p = Ease(t, i * .21f, i * .21f + .5f);
-            Arrow(g, 480, 349, x, 493, p);
-            Dot(g, x, 538, 31, p >= .99f ? Green : Track);
-            Text(g, ((char)('A' + i)).ToString(), x, 538, 32, p >= .99f ? Paper : Muted, 47);
+            var x = i == 0 ? 224 : 736;
+            var active = i == 0 || progress > .92f;
+            var accent = i == 0 ? Rust : active ? Green : Muted;
+            Pill(g, x - 176, 271, 352, 369, 32, i == 0 ? Peach : active ? Mint : Color.White);
+            Text(g, i == 0 ? "触发条件" : "应对行动", x, 350, 39, accent, 290);
+            var phrase = scene.Labels[i];
+            var mid = phrase.Length > 7 ? Boundary(phrase, (phrase.Length + 1) / 2) : 0;
+            if (mid > 0) Text(g, phrase[..mid], x, 455, 43, Ink, 321);
+            Text(g, phrase[mid..], x, mid > 0 ? 519 : 485, 43, Ink, 321);
+            var width = i == 0 ? Ease(t, 0, .26f) : Ease(t, .72f, 1);
+            Pill(g, x - 125, 579, 10 + 240 * width, 10, 5, accent);
         }
-        Legend(g, scene.Labels, t);
     }
 
     private void Sequence(IImageProcessingContext g, DeliveryScene scene, float t)
