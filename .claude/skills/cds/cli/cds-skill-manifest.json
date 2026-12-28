@@ -18,7 +18,7 @@
     "cds/cli/acceptance/design-browser.mjs": "1d2e474d5d4a6f93e34f78b52bae070b174a5cbb793871bf4be6e475dc997c97",
     "cds/cli/acceptance/driver.template.mjs": "8da890248268ecb8a578cb37bc3e8c645b916487690f7706d59f9965c38e8dd3",
     "cds/cli/acceptance/proxyroute.mjs": "9800de2267fa8c02aa34350c5c1fbc5652caaa77c65d4b789ec865c40022f8fb",
-    "cds/cli/cdscli.py": "f067a39ae13956884a6d06286da9b119f24811f53da4040165a24d362d2151ee",
+    "cds/cli/cdscli.py": "bf88024b354e517ce59f33bc59e1cdc8495bd612756d31bf4d9574cac95fac76",
     "cds/cli/design_preview.py": "64bff0257bb9fa1bacaacc13460341671b621e09cc0b6a9758ff8b603a31207e",
     "cds/cli/design-acceptance-policy.json": "b69c9a397a679b7738d8a3addef4fbd1571ed6bbfd0957eee359be9040eb899c",
     "cds/cli/design-acceptance-standard.mjs": "8d9bd9ff954afeac44c0ddfd548cdd8935c8bb389cb163450c535e6121a69ba2",
@@ -36,7 +36,7 @@
     "cds/reference/diagnose.md": "f947824668ce4c5c493b241ff293cae2bb572fa6b117949aea13c99316ef92c5",
     "cds/reference/drop-in.md": "88b87b364f2ce7aed8a3627901a9a58e9639c15307faef0b37a7ad2c1a2b0156",
     "cds/reference/instance-catalog.json": "ba7e9fe58f72fc6eddd2a016ee15ff4cf09d57b588e017d7e99be2f8272fbb92",
-    "cds/reference/maintainer.md": "3ace117ea9f3f3a3b87ceeb83de2b51924cd805946be8b6b23cc332102f04b38",
+    "cds/reference/maintainer.md": "b1b63f6f4378866d9b74c80cd79ca1739b096201dc5d9f547a432127d5ced854",
     "cds/reference/menu-intents.json": "3cd90c649b44bd8354abe552105a141f6ed2efb3326b83a7daf1f6bd2fd4a90f",
     "cds/reference/menu.md": "f7331eb411eccdf3a3c4dc5d769520ba6f4628503aa4c2bbc610fc3c937378c5",
     "cds/reference/preview-apollo.md": "8d5e23815b2b82ddfc4d5133092d8f15f96017c4565a4e02c04f93ec3515f67b",
@@ -125,5 +125,5 @@
   },
   "updatePolicy": "reuse-existing",
   "updateProtocol": "cds-skill-update.v2",
-  "generatedAt": "2026-12-28T06:56:09.939Z"
+  "generatedAt": "2026-12-28T07:31:22.051Z"
 }

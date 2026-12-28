@@ -14,6 +14,15 @@ ASSEMBLE = "scripts/assemble-changelog.sh"
 
 
 class ArchiveContract(unittest.TestCase):
+    def test_project_instructions_do_not_reintroduce_retired_writers(self):
+        instructions = [ROOT / "AGENTS.md", *ROOT.glob("*/AGENTS.md"),
+                        *ROOT.glob(".claude/skills/*/SKILL.md"),
+                        ROOT / ".claude/skills/cds/cli/cdscli.py"]
+        for path in instructions:
+            with self.subTest(file=path.relative_to(ROOT)):
+                self.assertNotRegex(path.read_text(encoding="utf-8"),
+                                    r"(?i)changelogs/yyyy-mm-dd|(?:必须写|加|创建) *changelog 碎片")
+
     def test_frozen_history_survives_the_next_release(self):
         text = (ROOT / "CHANGELOG.md").read_text()
         self.assertEqual(text.count("<!-- changelog-base:"), 1)
