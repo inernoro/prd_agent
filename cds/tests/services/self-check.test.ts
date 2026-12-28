@@ -75,6 +75,35 @@ function healthyDeps(overrides: Partial<SelfCheckDeps> = {}): SelfCheckDeps {
 
 const URL_ = selfCheckUrl(7000);
 
+describe('资源采样探针', () => {
+  const id = 'host.resource-sample';
+  const ready = { sampledAt: NOW - 1000, intervalMs: 30_000 };
+  const check = async (frame: ReturnType<NonNullable<SelfCheckDeps['resourceSample']>>) =>
+    (await buildSelfCheck(healthyDeps({ resourceSample: () => frame }))).checks[id];
+  it('只在启用了采样的主控声明，可发现，启动首轮不能给成功', async () => {
+    expect((await buildSelfCheck(healthyDeps())).checks[id]).toBeUndefined();
+    const doc = await buildSelfCheck(healthyDeps({ resourceSample: () => null, processStartedAt: () => NOW - 15_000 }));
+    const parsed = discoverMonitors(doc, URL_);
+    expect(parsed.rejected).toEqual([]);
+    expect(parsed.monitors.find(m => m.componentId === id)).toMatchObject({ intervalSeconds: 300, failuresToAlarm: 1 });
+    expect(doc.checks[id]).toMatchObject({ status: 'warn', observedValue: null });
+    expect(doc.checks['host.resource-sample-ready'].observedValue).toBe(0);
+    const entry = readFileSync(fileURLToPath(new URL('../../src/index.ts', import.meta.url)), 'utf8');
+    expect(entry).toContain('resourceUsageSampler ? { resourceSample: getLatestResourceUsage }');
+  });
+  it('过期、缺测、未来时间和无效间隔均报警，当前读数可用后恢复', async () => {
+    for (const sample of [null, { ...ready, sampledAt: NOW - MIN }, { ...ready, sampledAt: NOW + 1 },
+      { ...ready, intervalMs: Infinity }, { ...ready, lastIncompleteAt: NaN }]) {
+      expect(await check(sample)).toMatchObject({ status:'fail', observedValue:1 });
+    }
+    expect(await check(ready)).toMatchObject({ status:'pass', observedValue:0 });
+  });
+  it('单次不完整跨过两轮常设检查，后续好帧不能马上抹去失败', async () => {
+    expect(await check({ ...ready, lastIncompleteAt: NOW - 10 * MIN + 1 })).toMatchObject({ status:'fail', observedValue:1 });
+    expect(await check({ ...ready, lastIncompleteAt: NOW - 10 * MIN })).toMatchObject({ status:'pass', observedValue:0 });
+  });
+});
+
 it('流恢复的200不抵消原上游失败，声明六小时常设监控且未知日志不能报零', async () => {
   const doc = await buildSelfCheck(healthyDeps({ httpStats: async () => ({ requests: 5, serverErrors: 0,
     branchesP95Ms: 1, branchesRequests: 5, widgetStreamFailures: 1 }) }));
