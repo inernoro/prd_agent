@@ -1,0 +1,188 @@
+using System.Diagnostics;
+using System.Net;
+using System.Text.Json;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using PrdAgent.Core.Models;
+using PrdAgent.Infrastructure.Services.Changelog;
+using Xunit;
+
+namespace PrdAgent.Tests;
+
+public sealed class ChangelogHistoryTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("history-").FullName;
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private static string Hash(int n) => n.ToString("x40");
+    private static string Archive(string start) => $"# 更新\n<!-- changelog-base: {start} -->\n\n## [未发布]\n\n" +
+        "### 2026-01-01\n| fix | web | 旧记录 |\n| fix | web | 旧记录 |\n\n## [1.0.0] - 2025-01-01\n";
+
+    private string Git(params string[] args)
+    {
+        var info = new ProcessStartInfo("git") { WorkingDirectory = _root, RedirectStandardOutput = true };
+        foreach (var arg in args) info.ArgumentList.Add(arg);
+        using var proc = Process.Start(info)!;
+        var text = proc.StandardOutput.ReadToEnd();
+        proc.WaitForExit();
+        Assert.Equal(0, proc.ExitCode);
+        return text.Trim();
+    }
+
+    private ChangelogReader Reader(Fixture source)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Changelog:RootPath"] = _root, ["Changelog:GitHubBranch"] = "main",
+            ["Changelog:GitHubApiBase"] = "https://api.example.invalid",
+            ["Changelog:GitHubRawBase"] = "https://raw.example.invalid",
+            ["Changelog:GitHubToken"] = "sensitive-fixture",
+        }).Build();
+        return new ChangelogReader(new MemoryCache(new MemoryCacheOptions()), config, source, source,
+            NullLogger<ChangelogReader>.Instance, source);
+    }
+
+    [Fact]
+    public async Task ActualGit_PreparedBlockStaysPendingUntilTag_ThenUsesNextRange()
+    {
+        Git("init", "-q");
+        Git("config", "user.name", "Fixture");
+        Git("config", "user.email", "fixture@example.invalid");
+        Git("config", "commit.gpgsign", "false");
+        Git("commit", "--allow-empty", "-qm", "fix: 归档前");
+        var start = Git("rev-parse", "HEAD");
+        var path = Path.Combine(_root, "CHANGELOG.md");
+        File.WriteAllText(path, Archive(start));
+        Git("add", "CHANGELOG.md");
+        Git("commit", "-qm", "feat(map): 新功能 (#15)", "-m", "不可出现在公开摘要的内部正文");
+        var through = Git("rev-parse", "HEAD");
+        var reader = Reader(new Fixture());
+        var first = await reader.GetCurrentWeekAsync(true);
+        Assert.True(first.DataSourceAvailable);
+        var entries = first.Fragments.SelectMany(f => f.Entries).ToArray();
+        Assert.Equal(2, entries.Length);
+        var change = Assert.Single(entries, e => e.CommitSha != null);
+        Assert.Equal("feat", change.Type);
+        Assert.Equal("map", change.Module);
+        Assert.Equal("新功能 (#15)", change.Description);
+        Assert.Equal(through, change.CommitSha);
+        File.WriteAllText(path, Archive(start).Replace("## [未发布]\n",
+            $"## [未发布]\n\n## [2.0.0] - 2026-01-02\n<!-- changelog-range: {start}..{through} -->\n> - 更新说明\n"));
+        Git("commit", "-am", "docs(release): 备料");
+        var untagged = await reader.GetReleasesAsync(20, true);
+        Assert.Equal("1.0.0", Assert.Single(untagged.Releases).Version);
+        Assert.Contains((await reader.GetCurrentWeekAsync(true)).Fragments.SelectMany(f => f.Entries),
+            e => e.Description == "旧记录");
+        Git("tag", "-a", "v2.0.0", "-m", "fixture");
+        var tagged = await reader.GetReleasesAsync(20, true);
+        Assert.Equal("2.0.0", tagged.Releases[0].Version);
+        Assert.Equal("更新说明", Assert.Single(tagged.Releases[0].Highlights));
+        var empty = await reader.GetCurrentWeekAsync(true);
+        Assert.True(empty.DataSourceAvailable);
+        Assert.Empty(empty.Fragments);
+        Git("commit", "--allow-empty", "-qm", "fix: 下一轮");
+        var next = await reader.GetCurrentWeekAsync(true);
+        Assert.Equal("下一轮", Assert.Single(Assert.Single(next.Fragments).Entries).Description);
+    }
+
+    [Fact]
+    public async Task Compare_PinsElevenPages_GroupsInChinaTimeAndPersistsSafeEvidence()
+    {
+        var source = new Fixture();
+        var view = await Reader(source).GetCurrentWeekAsync(true);
+        Assert.True(view.DataSourceAvailable);
+        Assert.Equal(11, source.Pages);
+        Assert.Equal(2, view.Fragments.Count);
+        var live = view.Fragments[0];
+        Assert.Equal(new DateOnly(2026, 1, 2), live.Date);
+        Assert.Equal(1001, live.Entries.Count);
+        Assert.Equal(1001, live.Entries.Select(e => e.CommitSha).Distinct().Count());
+        Assert.All(live.Entries, e => Assert.Equal("更新 (#99)", e.Description));
+        Assert.Equal(13, source.Audits.Count);
+        Assert.All(source.Audits, a =>
+        {
+            Assert.Equal("completed", a.Status);
+            Assert.DoesNotContain("sensitive-fixture", JsonSerializer.Serialize(a));
+            Assert.DoesNotContain("internal-body", JsonSerializer.Serialize(a));
+        });
+        Assert.Single(source.Audits.Select(a => a.RequestId).Distinct());
+    }
+
+    [Theory]
+    [InlineData("failed")]
+    [InlineData("short")]
+    [InlineData("duplicate")]
+    [InlineData("diverged")]
+    [InlineData("truncated")]
+    public async Task BrokenRange_RetainsCompleteSnapshot(string failure)
+    {
+        var source = new Fixture();
+        var reader = Reader(source);
+        var before = await reader.GetCurrentWeekAsync(true);
+        Assert.True(before.DataSourceAvailable);
+        source.Failure = failure;
+        var after = await reader.GetCurrentWeekAsync(true);
+        Assert.Same(before, after);
+        Assert.Equal(1, source.Writes);
+        Assert.Equal("failed", source.Audits.Last().Status);
+        Assert.DoesNotContain("sensitive-fixture", JsonSerializer.Serialize(source.Audits));
+    }
+
+    private sealed class Fixture : HttpMessageHandler, IHttpClientFactory, IHostEnvironment, IChangelogSnapshotStore
+    {
+        public string EnvironmentName { get; set; } = "Development";
+        public string ApplicationName { get; set; } = "Tests";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+        public HttpClient CreateClient(string name) => new(this, false);
+        public List<ApiRequestLog> Audits { get; } = [];
+        public int Pages { get; private set; }
+        public int Writes { get; private set; }
+        public string? Failure { get; set; }
+
+        public Task RecordSourceAsync(ApiRequestLog audit, CancellationToken ct)
+        {
+            Audits.Add(audit);
+            return Task.CompletedTask;
+        }
+        public Task<ChangelogSnapshot?> GetAsync(string key, CancellationToken ct = default) =>
+            Task.FromResult<ChangelogSnapshot?>(null);
+        public Task<bool> UpsertIfChangedAsync(string key, string payloadJson, string contentHash,
+            string source, DateTime fetchedAt, CancellationToken ct = default)
+        {
+            Writes++;
+            return Task.FromResult(true);
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            static Task<HttpResponseMessage> Reply(string text, HttpStatusCode code = HttpStatusCode.OK) =>
+                Task.FromResult(new HttpResponseMessage(code) { Content = new StringContent(text) });
+            var uri = request.RequestUri!;
+            if (uri.AbsolutePath.EndsWith("/commits", StringComparison.Ordinal))
+                return Reply(JsonSerializer.Serialize(new[] { new { sha = Hash(1001), parents = Array.Empty<object>() } }));
+            if (uri.AbsolutePath.EndsWith($"/{Hash(1001)}/CHANGELOG.md", StringComparison.Ordinal))
+                return Reply(Archive(Hash(0)));
+            Assert.EndsWith($"/compare/{Hash(0)}...{Hash(1001)}", uri.AbsolutePath);
+            var page = int.Parse(uri.Query.Split("page=").Last());
+            Pages++;
+            if (page == 2 && Failure == "failed") return Reply("sensitive-fixture", HttpStatusCode.Forbidden);
+            if (page == 2 && Failure == "truncated") return Reply("{");
+            var first = page == 2 && Failure == "duplicate" ? 1 : (page - 1) * 100 + 1;
+            var count = page == 2 && Failure == "short" ? 0 : Math.Min(100, 1002 - first);
+            var commits = Enumerable.Range(first, count).Select(i => new
+            {
+                sha = Hash(i), parents = new[] { new { sha = Hash(i - 1) } },
+                commit = new { message = "fix(map): 更新 (#99)\n\ninternal-body", committer = new { date = "2026-01-01T17:00:00Z" } },
+            });
+            return Reply(JsonSerializer.Serialize(new
+            {
+                status = Failure == "diverged" ? "diverged" : "ahead",
+                merge_base_commit = new { sha = Hash(0) }, total_commits = 1001, commits,
+            }));
+        }
+    }
+}

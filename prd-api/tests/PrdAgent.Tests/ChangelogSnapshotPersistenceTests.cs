@@ -118,6 +118,8 @@ public sealed class ChangelogSnapshotPersistenceTests : IDisposable
     {
         private readonly ConcurrentDictionary<string, (string payload, string hash, string source, DateTime fetchedAt)> _data = new();
 
+        public Task RecordSourceAsync(PrdAgent.Core.Models.ApiRequestLog audit, CancellationToken ct) => Task.CompletedTask;
+
         public void Seed(string key, string payload, string source, DateTime fetchedAt)
             => _data[key] = (payload, "seed-hash", source, fetchedAt);
 
