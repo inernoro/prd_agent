@@ -6,7 +6,7 @@ export function createHostCapacityObservationRouter(service: HostCapacityObserva
   const router = Router();
   router.get('/host-capacity/observation', (req, res) => {
     if ((req as any).cdsProjectKey || !isHumanSystemOwner(req)) {
-      res.status(403).json({ error: '仅 CDS 系统所有者可查看宿主容量观测' }); return;
+      res.status(403).json({ error: '仅 CDS 系统管理员可查看宿主容量观测' }); return;
     }
     res.json(service.getSnapshot());
   });

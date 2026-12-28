@@ -37,8 +37,9 @@ it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试�
       import { UsersTab } from './src/pages/cds-settings/tabs/UsersTab';
       import { ProjectCard } from './src/pages/ProjectListPage';
       import { ConsoleAuthContext } from './src/lib/consoleAuthContext';
-      const owner = location.search === '?owner';
-      const status = { enabled: true, user: { id: 'viewer', isSystemOwner: owner } };
+      const role = location.search.slice(1) || 'member';
+      const owner = role === 'owner' || role === 'admin';
+      const status = { enabled: true, user: { id: 'viewer', role, isSystemOwner: owner } };
       const project = { id: 'demo', name: '示例', slug: 'demo', branchCount: 0, runningServiceCount: 0 };
       const noop = () => {};
       createRoot(document.getElementById('root')).render(<MemoryRouter>
@@ -64,11 +65,13 @@ it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试�
     const projects = [{ id: 'demo', name: '示例' }, { id: 'other', name: '其他' }];
     const pathToActivate = '/activate#invite=fixture';
     let attempts = 0;
+    const createdRoles: string[] = [];
     await page.route('**/*', serve((route, api) => {
       const req = route.request();
       if (req.method() === 'GET') return route.fulfill({ json: { users: [], sessions: [], requests: [], projects } });
       writes.push(req.method() + ' ' + api);
       if (req.method() === 'POST' && api === '/api/auth/users') {
+        createdRoles.push(req.postDataJSON().role);
         return route.fulfill({ json: { user: { id: 'new', username: 'example' },
           invitation: { path: pathToActivate, expiresAt: '2099-01-01T00:00:00Z' } } });
       }
@@ -124,6 +127,21 @@ it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试�
       expect(writes).toHaveLength(3);
       expect(copies).toHaveLength(1);
     }
+
+    // The role-switch must discard the stale member selection at submit time.
+    allowCopy = true;
+    await page.goto('https://cds.example.test/?admin');
+    await page.getByRole('button', { name: '邀请成员' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('用户名').fill('next-admin');
+    await dialog.getByText('示例', { exact: true }).click();
+    await dialog.getByText('管理员', { exact: true }).click();
+    await dialog.getByText(/管理员可管理全部现有及未来项目/).waitFor();
+    expect(await dialog.getByText('自动授权未来所有项目').count()).toBe(0);
+    await dialog.getByRole('button', { name: '创建并复制邀请链接' }).click();
+    await dialog.getByText(/激活后可管理全部项目/).waitFor();
+    expect(createdRoles).toEqual(['member', 'admin']);
+    expect(writes.slice(3)).toEqual(['POST /api/auth/users']);
   } finally { await browser.close(); }
 }, 30_000);
 
@@ -141,6 +159,7 @@ it('激活时密码被拒后原地重试，只有结果未知时才建议登录�
     page.setDefaultTimeout(6_000);
     const policy = '口令需为 8–512 位且不含换行';
     let attempts = 0;
+    const createdRoles: string[] = [];
     await page.route('**/*', serve((route, pathname) => {
       if (pathname === '/api/auth/invitations/preview') return route.fulfill({ json: { username: 'example', providers: {} } });
       if (pathname !== '/api/auth/invitations/activate') return route.fulfill({ status: 404 });

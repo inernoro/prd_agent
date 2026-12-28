@@ -113,6 +113,7 @@ describe('account access via the CDS server', () => {
 
   beforeEach(async () => {
     root = await mkdtemp(path.join(tmpdir(), 'cds-account-access-'));
+    vi.stubEnv('CDS_CACHE_BASE', path.join(root, 'cache'));
     vi.stubEnv('CDS_AUTH_MODE', 'basic');
     vi.stubEnv('CDS_USERNAME', 'fixture-environment-owner');
     vi.stubEnv('CDS_PASSWORD', 'fixture-environment-83+');
@@ -271,44 +272,69 @@ describe('account access via the CDS server', () => {
       });
     });
 
-    it('lets an admin add a member, limits admin listings, and denies creating privileged peers', async () => {
+    it('lets system administrators manage the same accounts and create revocable peers', async () => {
       const admin = await createAdmin();
-      await createAdmin('fixture-peer-admin');
       const cookie = await signIn(admin.username, adminPassword);
       const created = await call('POST', usersPath, cookie, {
-        username: 'fixture-new-member',
-        password: memberPassword,
-        role: 'member',
+        username: 'fixture-new-member', password: memberPassword, role: 'member',
       });
       expect(created.status).toBe(201);
       expect(created.json().user.role).toBe('member');
+      const peer = await call('POST', usersPath, cookie, {
+        username: 'fixture-peer-admin', password: adminPassword, role: 'admin',
+      });
+      expect(peer.status).toBe(201);
+      expect(peer.json().user).toMatchObject({ role: 'admin', isSystemOwner: true });
+      expect(await store.findUserById(peer.json().user.id)).toMatchObject({ isSystemOwner: false, isAdministrator: true });
       const list = await call('GET', usersPath, cookie);
       expect(list.status).toBe(200);
       expect(list.json().users.map(user => user.id).sort()).toEqual(
-        [admin.id, member.id, created.json().user.id].sort(),
+        [oldOwner.id, peer.json().user.id, admin.id, member.id, created.json().user.id].sort(),
       );
-      for (const privilege of [{ role: 'admin' }, { role: 'owner' }, { isSystemOwner: true }]) {
-        const denied = await call('POST', usersPath, cookie, {
-          username: 'fixture-admin-privileged-create',
-          password: adminPassword,
-          ...privilege,
-        });
-        expect(denied.status).toBe(403);
-      }
       expect((await call('GET', usersPath, memberCookie)).status).toBe(403);
+      for (const privilege of [{ role: 'admin' }, { role: 'owner' }, { isSystemOwner: true }]) {
+        expect((await call('POST', usersPath, memberCookie, {
+          username: 'fixture-unprivileged', password: adminPassword, ...privilege,
+        })).status).toBe(403);
+      }
     });
 
-    it('lets only an owner grant admin and applies the new permission to the existing browser session', async () => {
+    it('opens existing operator requests to system administrators, including a promoted live session', async () => {
+      const base = '/api/cds-system/operator';
+      const inbox = base + '/requests?view=inbox';
+      const created = await call<{ request: { id: string } }>('POST', base + '/request', ownerCookie, { opId: 'host.stats' });
+      expect(created.status).toBe(202);
+      const id = created.json().request.id;
+      const detail = base + '/requests/' + id;
+      const accountPath = usersPath + '/' + member.id;
+      expect((await call('GET', inbox, memberCookie)).status).toBe(403);
+      expect((await call('POST', detail + '/approve', memberCookie, { scope: 'once' })).status).toBe(403);
+      expect((await call('PATCH', accountPath, memberCookie, { role: 'admin' })).status).toBe(403);
       const admin = await createAdmin();
       const adminCookie = await signIn(admin.username, adminPassword);
-      const accountPath = `${usersPath}/${member.id}`;
-      for (const cookie of [memberCookie, adminCookie]) {
-        expect((await call('PATCH', accountPath, cookie, { role: 'admin' })).status).toBe(403);
-      }
-      const granted = await call('PATCH', accountPath, ownerCookie, { role: 'admin' });
+      const granted = await call('PATCH', accountPath, adminCookie, { role: 'admin' });
       expect(granted.status).toBe(200);
-      expect(granted.json().user.role).toBe('admin');
-      expect((await call('GET', usersPath, memberCookie)).status).toBe(200);
+      expect(granted.json().user).toMatchObject({ role: 'admin', isSystemOwner: true });
+      for (const cookie of [ownerCookie, adminCookie, memberCookie]) {
+        expect((await call('GET', '/api/auth/status', cookie)).json()).toMatchObject({
+          user: { isSystemOwner: true }, accountApprovalNotices: true,
+          approvalCapabilities: { operator: true, accessRequests: true },
+        });
+        expect((await call('GET', '/api/me', cookie)).json().user).toMatchObject({ isSystemOwner: true });
+        expect((await call('GET', usersPath, cookie)).status).toBe(200);
+        expect((await call('GET', inbox, cookie)).json()).toMatchObject({
+          pending: expect.arrayContaining([expect.objectContaining({ id, status: 'pending' })]),
+        });
+        expect((await call('GET', detail, cookie)).status).toBe(200);
+      }
+      const approved = await call('POST', detail + '/approve', memberCookie, { scope: 'once' });
+      expect(approved.status).toBe(200);
+      expect(approved.json()).toMatchObject({ request: { id, approvedBy: member.username } });
+      expect((await call('POST', detail + '/approve', adminCookie)).status).toBe(404);
+      const next = await call<{ request: { id: string } }>('POST', base + '/request', ownerCookie, { opId: 'host.stats' });
+      expect(next.status).toBe(202);
+      const rejected = await call('POST', base + '/requests/' + next.json().request.id + '/reject', adminCookie);
+      expect(rejected.json()).toMatchObject({ request: { status: 'rejected', approvedBy: admin.username } });
     });
 
     it.each([
@@ -438,19 +464,20 @@ describe('account access via the CDS server', () => {
       }
     });
 
-    it('lets an admin request an action against a member while reserving confirmation for the owner', async () => {
+    it('allows administrators to confirm account actions and protects bootstrap and self targets', async () => {
       const admin = await createAdmin();
       const peer = await createAdmin('fixture-peer-admin');
       const cookie = await signIn(admin.username, adminPassword);
       const request = await submitRequest('disable-user', member.id, cookie);
-      for (const targetId of [oldOwner.id, peer.id, admin.id]) {
+      expect((await submitRequest('revoke-admin', peer.id, cookie)).status).toBe('pending');
+      for (const targetId of [oldOwner.id, admin.id]) {
         expect((await submit('disable-user', targetId, cookie)).status).toBe(403);
       }
       expect((await submit('revoke-sessions', oldOwner.id, memberCookie)).status).toBe(403);
-      expect((await confirm(request.id, member.username, cookie)).status).toBe(403);
+      expect((await confirm(request.id, member.username, memberCookie)).status).toBe(403);
       expect((await me(memberCookie)).status).toBe(200);
 
-      const completed = await confirm(request.id, member.username);
+      const completed = await confirm(request.id, member.username, cookie);
       expect(completed.status).toBe(200);
       expect(completed.json().request).toMatchObject({ id: request.id, status: 'completed' });
       expect((await me(memberCookie)).status).toBe(401);
@@ -557,7 +584,14 @@ describe('account access via the CDS server', () => {
       expect([401, 403]).toContain(accessAttempt.status);
       const loginResult = await login(admin.username, adminPassword);
       expect(loginResult.status).toBe(200);
-      expect(loginResult.json().user.role).toBe('member');
+      expect(loginResult.json().user).toMatchObject({ role: 'member', isSystemOwner: false });
+      const freshCookie = await signIn(admin.username, adminPassword);
+      for (const session of [cookie, freshCookie]) {
+        expect([401, 403]).toContain((await call('GET', '/api/cds-system/operator/requests', session)).status);
+      }
+      expect((await call('GET', '/api/auth/status', freshCookie)).json()).toMatchObject({
+        approvalCapabilities: { operator: false, accessRequests: false }, accountApprovalNotices: false,
+      });
     });
   });
 });

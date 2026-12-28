@@ -12,7 +12,7 @@ export const projectSetupPrompt = [
   'async function onCdsConfirm(event) { let saved; try { saved = await savePendingBindingOnce(); } catch { saved = null; } event.detail?.complete?.({ saved }); await refreshAccountState(); }',
   'complete 是 CDS 为这一次确认提供的回调，在刷新状态或站内跳转前调用。refreshAccountState() 重新查询并发布快照。取消只清理并刷新。等待或超时不重复写入，切换账号后丢弃旧响应。',
   '事件只触发界面操作。服务端对变更做防跨站请求校验，验证两边会话、一次性绑定请求和本人确认后才绑定。按签发者、受信任项目、账号库和稳定主体标识隔离绑定，同项目同账号库内复用，支持多账号选择和撤销，禁止按用户名或邮箱自动合并。无效、过期或取消都保留原登录方式。',
-  '告诉我承接回调的服务和路径，等系统所有者在 CDS 批准后，仅在指定预览部署验证。实测无提示文案的首次绑定、退出后一键登录回跳、重绑被拒仍保留旧绑定、取消、超时和未授权场景。不要索要或输出任何密钥、令牌和密码。'
+  '告诉我承接回调的服务和路径，等系统管理员在 CDS 批准后，仅在指定预览部署验证。实测无提示文案的首次绑定、退出后一键登录回跳、重绑被拒仍保留旧绑定、取消、超时和未授权场景。不要索要或输出任何密钥、令牌和密码。'
 ].join('\n');
 
 export const previewSetupScript = String.raw`
@@ -116,7 +116,7 @@ export const previewSetupScript = String.raw`
       seen=shown.has(scope);
       try{seen=seen||localStorage.getItem(scope)==='1';}catch(_error){}
       var text=portal?'本入口使用独立登录。请先到项目主入口绑定 CDS 账号，再从主入口打开本服务。'
-        :'这个项目还没接入一键登录。把提示词交给开发助手，完成接入后由 CDS 系统所有者确认。';
+        :'这个项目还没接入一键登录。把提示词交给开发助手，完成接入后由 CDS 系统管理员确认。';
       [tip,section].forEach(function(box){
         box.querySelector('p').textContent=text;
         var link=box.querySelector('a');

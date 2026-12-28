@@ -292,14 +292,14 @@ describe('operator-console 人类鉴权门', () => {
     expect(res.body.error).toBe('human_owner_required');
   });
 
-  it('系统所有者调用 GET /operator/ops → 放行(200)', async () => {
+  it('系统管理员调用 GET /operator/ops → 放行(200)', async () => {
     const res = await request(server, 'GET', '/api/cds-system/operator/ops', undefined, OWNER);
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
     expect(Array.isArray(res.body.ops)).toBe(true);
   });
 
-  it('系统所有者调用 approve(请求不存在)→ 过了鉴权门,落到 404 而非 403', async () => {
+  it('系统管理员调用 approve(请求不存在)→ 过了鉴权门,落到 404 而非 403', async () => {
     const res = await request(server, 'POST', '/api/cds-system/operator/requests/nope/approve', {}, OWNER);
     expect(res.status).toBe(404);
   });

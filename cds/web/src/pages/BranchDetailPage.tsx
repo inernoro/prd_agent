@@ -1706,7 +1706,7 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
                       ) : null}
                     </div>
                   ))}
-              </DisclosurePanel> : <p className="text-sm text-muted-foreground">HTTP 转发日志仅系统所有者可用；分支构建和容器日志仍可查看。</p>}
+              </DisclosurePanel> : <p className="text-sm text-muted-foreground">HTTP 转发日志仅系统管理员可用；分支构建和容器日志仍可查看。</p>}
 
                 </TabsContent>
 
@@ -1747,7 +1747,7 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
                             恢复公共配置
                           </Button>
                         ) : null}
-                      </div> : <p className="text-muted-foreground">配置仅供查看，修改请联系系统所有者。</p>}
+                      </div> : <p className="text-muted-foreground">配置仅供查看，修改请联系系统管理员。</p>}
                       <Field label="镜像" value={selectedProfile.effective?.dockerImage || '未设置'} />
                       <Field label="端口" value={selectedProfile.effective?.containerPort || '未设置'} />
                       <Field label="路径前缀" value={(selectedProfile.effective?.pathPrefixes || []).join(', ') || '默认'} />
@@ -2075,7 +2075,7 @@ function FailureDiagnosticPanel({
               {canManageConsole || !['command', 'image', 'port'].includes(issue.action || '') ? <Button size="sm" variant={issue.action === 'command' || issue.action === 'image' || issue.action === 'port' ? 'default' : 'outline'} onClick={() => onAction(issue)}>
                 <Wrench />
                 {diagnosticActionLabel(issue)}
-              </Button> : <span className="text-sm text-muted-foreground">配置修改请联系系统所有者。</span>}
+              </Button> : <span className="text-sm text-muted-foreground">配置修改请联系系统管理员。</span>}
             </div>
           </div>
         ))}

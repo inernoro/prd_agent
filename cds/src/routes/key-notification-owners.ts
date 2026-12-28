@@ -1,5 +1,5 @@
 import { Router, type Request } from 'express';
-import type { CdsUser } from '../domain/auth.js';
+import { isSystemAdministrator, type CdsUser } from '../domain/auth.js';
 import type { NotificationKeyRef } from '../types.js';
 import type { AuthService } from '../services/auth-service.js';
 import { cdsEventsBus } from '../services/cds-events-bus.js';
@@ -38,9 +38,9 @@ export function createKeyNotificationOwnersRouter(deps: {
 
   function eligible(account: CdsUser | undefined, ref: NotificationKeyRef, transfer: boolean): boolean {
     if (!account || account.status !== 'active') return false;
-    if (account.isSystemOwner) return true;
-    if (transfer && !account.isAdministrator) return false;
-    return ref.kind === 'project' ? hasActiveGrant(state.getProjectGrants(), humanPrincipalId(account.id), ref.projectId) : account.isAdministrator === true;
+    if (isSystemAdministrator(account)) return true;
+    if (transfer) return false;
+    return ref.kind === 'project' && hasActiveGrant(state.getProjectGrants(), humanPrincipalId(account.id), ref.projectId);
   }
 
   function view(key: NotificationKey, ref: NotificationKeyRef, accounts: Map<string, CdsUser>) {
@@ -73,7 +73,7 @@ export function createKeyNotificationOwnersRouter(deps: {
       const keys = rows.filter(({ key }) => owner || keyNotificationRecipient(key) === who.id).map(({ key, ref }) => view(key, ref, accounts));
       res.json({
         keys,
-        accounts: owner ? Array.from(accounts.values()).filter(account => account.status === 'active' && (account.isSystemOwner || account.isAdministrator))
+        accounts: owner ? Array.from(accounts.values()).filter(account => account.status === 'active' && isSystemAdministrator(account))
           .map(account => ({ id: account.id, name: account.name || account.username || account.githubLogin })) : [],
       });
     } catch {
@@ -83,7 +83,7 @@ export function createKeyNotificationOwnersRouter(deps: {
 
   router.post('/auth/key-notification-owners/assign', async (req, res) => {
     const who = actor(req);
-    if (!who || !isHumanSystemOwner(req)) { res.status(403).json({ error: '仅系统所有者可确认通知交接' }); return; }
+    if (!who || !isHumanSystemOwner(req)) { res.status(403).json({ error: '仅系统管理员可确认通知交接' }); return; }
     res.setHeader('Cache-Control', 'private, no-store');
     const ref = reference(req.body?.ref);
     const targetId = req.body?.recipientAccountId;
@@ -102,7 +102,7 @@ export function createKeyNotificationOwnersRouter(deps: {
         res.status(409).json({ error: '该 Key 沿用历史受众或已停止使用，不能进行交接' }); return;
       }
       if (!eligible(accounts.get(targetId), ref, true)) {
-        res.status(403).json({ error: '接手人需要有效的管理角色和对应的项目权限' }); return;
+        res.status(403).json({ error: '接手人需要启用中的系统管理员账号' }); return;
       }
       const current = keyNotificationRecipient(key);
       if (current !== previous) {

@@ -170,7 +170,7 @@ function ProjectAgentRequests({ projectId }: { projectId: string }): JSX.Element
     try {
       const url = apiUrl(`/api/projects/${encodeURIComponent(projectId)}/agent-sessions/${encodeURIComponent(sessionId)}/stream?afterSeq=0`);
       const response = await fetch(url, { credentials: 'include', signal: controller.signal });
-      if (!response.ok || !response.body) throw new Error(response.status === 403 ? '没有权限读取这条会话的事件，请联系系统所有者。' : response.status === 404 ? '这条会话的事件已不可用；仍可查看上方保留的收发摘要。' : '暂时无法读取事件，请稍后重试。');
+      if (!response.ok || !response.body) throw new Error(response.status === 403 ? '没有权限读取这条会话的事件，请联系系统管理员。' : response.status === 404 ? '这条会话的事件已不可用；仍可查看上方保留的收发摘要。' : '暂时无法读取事件，请稍后重试。');
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';

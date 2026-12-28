@@ -68,7 +68,7 @@ export function IdentityRecoveryPanel({ onToast, showLegacy = true }: { onToast:
                   <input type="checkbox" className="mt-1" checked={choices[r.id]?.accountProposals === true}
                     onChange={event => setChoices(value => ({ ...value, [r.id]: { projectId, userId, accountProposals: event.target.checked } }))}
                     disabled={Boolean(busy)} />
-                  允许该设备为本项目成员提交账号操作提案，执行仍由系统所有者逐次确认。
+                  允许该设备为本项目成员提交账号操作提案，执行仍由系统管理员逐次确认。
                 </label>
               ) : null}
               {!r.candidates.length ? <p className="mt-2 text-sm text-muted-foreground">没有匹配仓库的原项目，不会自动新建。请核对Agent所在仓库。</p> : null}
