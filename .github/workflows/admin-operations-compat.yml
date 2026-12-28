@@ -119,6 +119,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pulseaudio pulseaudio-utils
+          if [ -n "${{ matrix.shard }}" ]; then
+            sudo apt-get install -y xvfb xauth
+          fi
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/gateway-audio-runtime"
           install -d -m 700 "$XDG_RUNTIME_DIR"
           mkdir -p work/compat/audio-system
@@ -147,7 +150,9 @@ jobs:
             pnpm -C e2e exec playwright test -c admin-operations.config.ts design-prototype-mobile-compat.spec.ts --project=webkit --workers=1
           elif [ -n "$WEBKIT_SHARD" ]; then
             # 按测试而非文件均分。每个独立音频设备只跑一个 worker，避免录到另一条用例的声音。
-            pnpm -C e2e exec playwright test -c admin-operations.config.ts --project=webkit --fully-parallel --workers=1 --shard="$WEBKIT_SHARD/2"
+            # 给 WebKit 提供前台显示时钟。无显示时，点击前的稳定帧检测曾消耗 1.15 秒，跨过 1.6 秒短片的片尾。
+            xvfb-run -a -s '-screen 0 1920x1080x24' pnpm -C e2e exec playwright test -c admin-operations.config.ts \
+              --project=webkit --headed --fully-parallel --workers=1 --shard="$WEBKIT_SHARD/2"
           else
             pnpm -C e2e exec playwright test -c admin-operations.config.ts --project="$PLAYWRIGHT_PROJECT" --workers=2
           fi
