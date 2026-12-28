@@ -29,12 +29,18 @@ describe('空间驱动的真实监控布局', () => {
     expect(wide.bands.flatMap(b => b.parts).some(part => part.columns > 1)).toBe(true);
     for (const band of narrow.bands) expect(band.parts.reduce((sum, part) => sum + part.span, 0)).toBe(24);
   });
-  it('手机按分类纵向展示且大分类只露出六项，保留进入分类的位置；低于 480px 自动切单列避免标题截断', () => {
+  it('手机按分类纵向展示且大分类只露出六项，保留进入分类的位置；480px 及以下自动切单列与 CSS 断点一致', () => {
     const phone = planMonitorLayout(categories([89, 4]), 370, 540, 'auto', true);
     expect(phone.narrow).toBe(true);
     expect(phone.bands.map(b => b.parts[0].visible)).toEqual([6, 4]);
     expect(phone.bands.every(b => b.level.key === 'L2')).toBe(true);
     expect(phone.bands.every(b => b.parts[0].columns === 1)).toBe(true);
+
+    const exactBoundary = planMonitorLayout(categories([89, 4]), 480, 540, 'auto', true);
+    expect(exactBoundary.bands.every(b => b.parts[0].columns === 1)).toBe(true);
+
+    const aboveBoundary = planMonitorLayout(categories([89, 4]), 481, 540, 'auto', true);
+    expect(aboveBoundary.bands.every(b => b.parts[0].columns === 2)).toBe(true);
 
     const phablet = planMonitorLayout(categories([89, 4]), 600, 540, 'auto', true);
     expect(phablet.bands.every(b => b.parts[0].columns === 2)).toBe(true);

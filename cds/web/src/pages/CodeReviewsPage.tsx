@@ -149,7 +149,11 @@ export function CodeReviewsPage(): JSX.Element {
           <select aria-label="筛选任务状态" className="cr-input cr-filter-state" value={status} onChange={e => updateList({ status: e.target.value })}><option value="all">全部状态</option><option value="active">处理中</option><option value="partial">部分覆盖</option><option value="attention">需处理</option><option value="completed">已完成 / 已保存</option><option value="failed">失败</option><option value="cancelled">已取消</option><option value="queued">排队中</option></select>
           <label className="cr-search cr-filter-query"><Search aria-hidden="true" /><span className="sr-only">搜索审查任务</span><input type="search" className="cr-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索报告、分支、SHA" maxLength={300} /></label>
           <ReviewButton tone="ghost" className="cr-end cr-history-pill" onClick={() => updateList({ history: history ? undefined : '1' })}>
-            {history ? '返回最近审查' : data && data.historyCount > 0 ? <><span className="cr-history-label-full">历史执行</span><span className="cr-history-label-short">历史</span> · <span className="cr-num">{data.historyCount.toLocaleString()}</span><ChevronRight aria-hidden="true" /></> : '查看历史审查'}
+            {history
+              ? <><span className="cr-history-label-full">返回最近审查</span><span className="cr-history-label-short">返回</span></>
+              : data && data.historyCount > 0
+                ? <><span className="cr-history-label-full">历史执行</span><span className="cr-history-label-short">历史</span> · <span className="cr-num">{data.historyCount.toLocaleString()}</span><ChevronRight aria-hidden="true" /></>
+                : <><span className="cr-history-label-full">查看历史审查</span><span className="cr-history-label-short">历史</span></>}
           </ReviewButton>
         </div>
         {listError ? <div className="cr-row-inline"><ErrorNotice message={listError} title="审查记录暂时无法读取" next={data ? "以下保留上次读取结果，可继续阅读或重试读取。" : "请重试读取，或稍后返回。"} /><ReviewButton onClick={requestRefresh}>重试读取</ReviewButton></div> : null}

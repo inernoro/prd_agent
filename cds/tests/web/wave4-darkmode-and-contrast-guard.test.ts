@@ -6,6 +6,18 @@ import { chromium, type Browser } from 'playwright';
 import { afterAll, describe, expect, it } from 'vitest';
 import { INITIAL_PROJECT_SELECTION, ProjectInventoryHeader } from '../../web/src/components/project/ProjectInventoryHeader.js';
 import type { ProjectSummary } from '../../web/src/pages/ProjectListPage.js';
+import {
+  BOARD_FINE_PINCH_SENSITIVITY,
+  BOARD_PINCH_MAX_STEP,
+  MAX_PRESENT_ZOOM,
+  MIN_PRESENT_ZOOM,
+  buildBoardFrameRuntimeBridge,
+  classifyBoardWheelEvent,
+  computeBoardPinchZoomStep,
+  computeNextPresentZoom,
+  computeNextPresentZoomByRatio,
+  createBoardWheelStreamState,
+} from '../../src/shared/design-board.js';
 
 let sharedBrowser: Promise<Browser> | undefined;
 afterAll(async () => {
@@ -185,7 +197,7 @@ describe('CDS Wave 4 dark-mode controls, topbar geometry, and 375px mobile guard
           <article class="cds-project-card"><footer class="cds-project-card-footer"><span>production</span></footer></article>
         </div>
         <div class="cr-ui" style="padding:16px;">
-          <div class="cr-filters">
+          <div class="cr-filters" data-case="counted">
             <div class="cr-segment" role="group">
               <button type="button" aria-pressed="true">源码审查<span class="cr-muted cr-num">1</span></button>
               <button type="button" aria-pressed="false">导入文档<span class="cr-muted cr-num">12</span></button>
@@ -195,6 +207,22 @@ describe('CDS Wave 4 dark-mode controls, topbar geometry, and 375px mobile guard
             <select class="cr-input cr-filter-state"><option>全部状态</option></select>
             <label class="cr-search cr-filter-query"><input class="cr-input" placeholder="搜索" /></label>
             <button type="button" class="cr-button cr-button-ghost cr-end cr-history-pill"><span class="cr-history-label-full">历史执行</span><span class="cr-history-label-short">历史</span> · <span class="cr-num">525</span></button>
+          </div>
+          <div class="cr-filters" data-case="active" style="margin-top:12px;">
+            <div class="cr-segment" role="group">
+              <button type="button" aria-pressed="true">源码审查<span class="cr-muted cr-num">1</span></button>
+              <button type="button" aria-pressed="false">导入文档<span class="cr-muted cr-num">12</span></button>
+              <button type="button" aria-pressed="false">全部<span class="cr-muted cr-num">13</span></button>
+            </div>
+            <button type="button" class="cr-button cr-button-ghost cr-end cr-history-pill"><span class="cr-history-label-full">返回最近审查</span><span class="cr-history-label-short">返回</span></button>
+          </div>
+          <div class="cr-filters" data-case="empty" style="margin-top:12px;">
+            <div class="cr-segment" role="group">
+              <button type="button" aria-pressed="true">源码审查</button>
+              <button type="button" aria-pressed="false">导入文档</button>
+              <button type="button" aria-pressed="false">全部</button>
+            </div>
+            <button type="button" class="cr-button cr-button-ghost cr-end cr-history-pill"><span class="cr-history-label-full">查看历史审查</span><span class="cr-history-label-short">历史</span></button>
           </div>
         </div>
       </body></html>`);
@@ -206,17 +234,28 @@ describe('CDS Wave 4 dark-mode controls, topbar geometry, and 375px mobile guard
         const sub = document.querySelector<HTMLElement>('.cds-project-inventory-heading p')!;
         const subRect = sub.getBoundingClientRect();
         const cardFoot = document.querySelector<HTMLElement>('.cds-project-card-footer')!;
-        const seg = document.querySelector<HTMLElement>('.cr-filters > .cr-segment')!;
-        const hist = document.querySelector<HTMLElement>('.cr-filters > .cr-history-pill')!;
-        const segRect = seg.getBoundingClientRect();
-        const histRect = hist.getBoundingClientRect();
+        const checkReviewCase = (name: string) => {
+          const wrap = document.querySelector<HTMLElement>(`.cr-filters[data-case="${name}"]`)!;
+          const seg = wrap.querySelector<HTMLElement>('.cr-segment')!;
+          const hist = wrap.querySelector<HTMLElement>('.cr-history-pill')!;
+          const segRect = seg.getBoundingClientRect();
+          const histRect = hist.getBoundingClientRect();
+          const shortEl = hist.querySelector<HTMLElement>('.cr-history-label-short')!;
+          const fullEl = hist.querySelector<HTMLElement>('.cr-history-label-full')!;
+          return {
+            sameRow: Math.abs(segRect.top - histRect.top) < 8 && histRect.right <= 375 + 1,
+            shortVisible: getComputedStyle(shortEl).display !== 'none',
+            fullHidden: getComputedStyle(fullEl).display === 'none',
+          };
+        };
         return {
           overflow: document.documentElement.scrollWidth - window.innerWidth,
           monitorSingleCol: tile2.top >= tile1.bottom - 1 && tile1.width > 280,
           projectSubFullWidth: subRect.width > 300,
           projectFootBorderTop: getComputedStyle(cardFoot).borderTopWidth,
-          reviewsSameRow: Math.abs(segRect.top - histRect.top) < 8 && histRect.right <= 375 + 1,
-          reviewsShortVisible: getComputedStyle(document.querySelector('.cr-history-label-short')!).display !== 'none',
+          reviewsCounted: checkReviewCase('counted'),
+          reviewsActive: checkReviewCase('active'),
+          reviewsEmpty: checkReviewCase('empty'),
         };
       });
 
@@ -224,8 +263,106 @@ describe('CDS Wave 4 dark-mode controls, topbar geometry, and 375px mobile guard
       expect(mobileMetrics.monitorSingleCol, 'Monitoring 375px auto density must render single full-width column').toBe(true);
       expect(mobileMetrics.projectSubFullWidth, 'Projects 375px subtitle must span full width').toBe(true);
       expect(mobileMetrics.projectFootBorderTop, 'Projects card footer must drop hairline border-top').toBe('0px');
-      expect(mobileMetrics.reviewsSameRow, 'Code Reviews 375px history pill must sit inline with tabs row').toBe(true);
-      expect(mobileMetrics.reviewsShortVisible, 'Code Reviews 375px history pill shows compact 历史 label').toBe(true);
+      for (const [label, state] of [
+        ['counted (历史 · 525)', mobileMetrics.reviewsCounted],
+        ['active (返回)', mobileMetrics.reviewsActive],
+        ['empty (历史)', mobileMetrics.reviewsEmpty],
+      ] as const) {
+        expect(state.sameRow, `Code Reviews 375px ${label} must sit inline with tabs row without overflow`).toBe(true);
+        expect(state.shortVisible, `Code Reviews 375px ${label} shows compact label`).toBe(true);
+        expect(state.fullHidden, `Code Reviews 375px ${label} hides verbose desktop label`).toBe(true);
+      }
+    } finally {
+      await page.close();
+    }
+  }, 20_000);
+
+  it('optimizes Apple Mac trackpad two-finger pinch across Canvas, Present mode, and iframe bridge without Safari double-fire or (0,0) focal jump', async () => {
+    // 1. Pure pinch math & sensitivity SSOT checks
+    const macState = createBoardWheelStreamState();
+    const fine = classifyBoardWheelEvent(
+      { deltaX: 0, deltaY: -3, deltaMode: 0, ctrlKey: true, timeStamp: 100, isMac: true },
+      macState,
+      'auto',
+    );
+    expect(fine.action).toBe('zoom');
+    expect(fine.source).toBe('pinch');
+    expect(fine.zoomSensitivity).toBeCloseTo(BOARD_FINE_PINCH_SENSITIVITY, 4);
+    expect(computeBoardPinchZoomStep(-3, 0)).toBeCloseTo(3 * BOARD_FINE_PINCH_SENSITIVITY, 4);
+    expect(computeBoardPinchZoomStep(-500, 0)).toBe(BOARD_PINCH_MAX_STEP);
+    expect(computeNextPresentZoom(1, -8, 0)).toBeGreaterThan(1.1);
+    expect(computeNextPresentZoom(MAX_PRESENT_ZOOM, -40, 0)).toBe(MAX_PRESENT_ZOOM);
+    expect(computeNextPresentZoom(MIN_PRESENT_ZOOM, 40, 0)).toBe(MIN_PRESENT_ZOOM);
+    expect(computeNextPresentZoomByRatio(1, 1.35)).toBeCloseTo(1.35, 4);
+
+    // 2. Canvas & Present source-level wiring checks (rootEl/document pinch intercept, Safari dedupe, Present zoom reset pill)
+    const canvasSrc = await readFile(path.resolve('web/src/pages/design-workspace/DesignBoardCanvas.tsx'), 'utf-8');
+    expect(canvasSrc).toContain('present-zoom-reset-btn');
+    expect(canvasSrc).toContain('presentTheaterRef');
+    expect(canvasSrc).toContain('onDocumentPinchWheelGuard');
+    expect(canvasSrc).toContain('onDocumentSafariGestureChange');
+    expect(canvasSrc).toContain('if (isSafariPinchActive(now) || (!isPinchOrMod && now < safariCooldownUntil)) return;');
+    expect(canvasSrc).toContain('if (gestureCtxRef.current.presentMode)');
+
+    // 3. Execute the real generated iframe bridge in Chromium to prove Safari (0,0) focal fallback & double-fire suppression
+    const bridgeHtml = buildBoardFrameRuntimeBridge('__cdsBoardBridge', 'frame-1');
+    const browser = await getBrowser();
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body>
+        <iframe id="sandbox" style="width:600px;height:400px;border:0;"></iframe>
+      </body></html>`);
+
+      const events = await page.evaluate(async (bridgeSnippet: string) => {
+        const received: Array<Record<string, unknown>> = [];
+        window.addEventListener('message', ev => {
+          if (ev.data && ev.data.__cdsBoardBridge === true && (ev.data.kind === 'pinch' || ev.data.kind === 'safari-pinch')) {
+            received.push(ev.data);
+          }
+        });
+        const iframe = document.getElementById('sandbox') as HTMLIFrameElement;
+        await new Promise<void>(resolve => {
+          iframe.onload = () => resolve();
+          iframe.srcdoc = `<!doctype html><html><body><div>Frame</div>${bridgeSnippet}</body></html>`;
+        });
+        const win = iframe.contentWindow!;
+        // Record a real pointer position inside iframe
+        win.dispatchEvent(new win.PointerEvent('pointermove', { clientX: 240, clientY: 180 }));
+        // Start Safari gesture -> synthetic ctrl+wheel during active gesture must be suppressed (no double-zoom),
+        // while gesturechange reporting clientX=0,clientY=0 must substitute (240, 180) instead of jumping to (0, 0).
+        const gsStart = new win.Event('gesturestart', { cancelable: true }) as Event & { scale?: number };
+        gsStart.scale = 1;
+        win.dispatchEvent(gsStart);
+        const synWheel = new win.WheelEvent('wheel', { deltaY: -6, ctrlKey: true, cancelable: true, clientX: 240, clientY: 180 });
+        win.dispatchEvent(synWheel);
+        const gsChange = new win.Event('gesturechange', { cancelable: true }) as Event & { scale?: number; clientX?: number; clientY?: number };
+        gsChange.scale = 1.25;
+        gsChange.clientX = 0;
+        gsChange.clientY = 0;
+        win.dispatchEvent(gsChange);
+        const gsEnd = new win.Event('gestureend', { cancelable: true });
+        win.dispatchEvent(gsEnd);
+        // After gestureend, normal Chrome Mac trackpad ctrl+wheel pinch must fire normally.
+        const chromePinch = new win.WheelEvent('wheel', { deltaY: -4, ctrlKey: true, cancelable: true, clientX: 240, clientY: 180 });
+        win.dispatchEvent(chromePinch);
+        await new Promise(r => setTimeout(r, 30));
+        return {
+          received,
+          synWheelPrevented: synWheel.defaultPrevented,
+          chromePinchPrevented: chromePinch.defaultPrevented,
+        };
+      }, bridgeHtml);
+
+      expect(events.synWheelPrevented, 'Safari synthetic wheel still prevents browser page zoom').toBe(true);
+      expect(events.chromePinchPrevented, 'Chrome trackpad pinch prevents browser page zoom').toBe(true);
+      expect(events.received.map(e => e.kind), 'Safari gesture suppresses duplicate wheel pinch; subsequent Chrome pinch fires').toEqual([
+        'safari-pinch',
+        'pinch',
+      ]);
+      expect(events.received[0].clientX, 'Safari (0,0) focal point uses last real pointer X').toBe(240);
+      expect(events.received[0].clientY, 'Safari (0,0) focal point uses last real pointer Y').toBe(180);
+      expect(events.received[0].scaleRatio).toBeCloseTo(1.25, 4);
+      expect(events.received[1].deltaY).toBe(-4);
     } finally {
       await page.close();
     }

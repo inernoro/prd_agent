@@ -24,7 +24,7 @@ export function planMonitorLayout(categories: readonly LayoutCategory[], workspa
   const unitWidth = Math.max(8, (width - 230) / 24);
   const widthOf = (span: number) => span * unitWidth + (span - 1) * 10;
   if (narrow) {
-    const columns = workspaceWidth < 480 ? 1 : 2;
+    const columns = workspaceWidth <= 480 ? 1 : 2;
     return { ...base, fits: false, height: 0, overflow: true, bands: categories.map((category, i) => {
       const visible = category.count <= 8 ? category.count : 6;
       return { level: MONITOR_LEVELS.L2, height: 0, rows: Math.ceil(visible / columns), spans: [24], parts: [{ indices: [i], stacked: false, span: 24, width, columns, rows: Math.ceil(visible / columns) + (visible < category.count ? 1 : 0), visible }] };

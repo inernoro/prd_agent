@@ -120,5 +120,26 @@ describe('真实监控工作区', () => {
       'MAP · 自检数据获取 · aaaa11',
       'MAP · 自检数据获取 · bbbb22',
     ]);
+
+    // Distinct IDs sharing the exact same last 6 characters must still produce strictly pairwise-unique labels.
+    const collidingTailIds = buildWorkspaceModel([
+      target('monitor@health-alpha-123456', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取' }),
+      target('monitor@health-beta-123456', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取' }),
+      target('monitor@health-gamma-123456', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取' }),
+    ], now);
+    expect(collidingTailIds.services.map(s => s.name)).toEqual([
+      'MAP · 自检数据获取 · alpha',
+      'MAP · 自检数据获取 · beta',
+      'MAP · 自检数据获取 · gamma',
+    ]);
+    expect(new Set(collidingTailIds.services.map(s => s.name)).size).toBe(3);
+
+    // Partial metadata + colliding trailing IDs must remain strictly pairwise unique.
+    const partialEnvCollidingIds = buildWorkspaceModel([
+      target('monitor@node-east-shared999999', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取', environmentLabel: '生产' }),
+      target('monitor@node-west-shared999999', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取', environmentLabel: '生产' }),
+      target('monitor@node-test-shared999999', { projectId: 'map', projectName: 'MAP', name: 'MAP · 自检数据获取', environmentLabel: '测试' }),
+    ], now);
+    expect(new Set(partialEnvCollidingIds.services.map(s => s.name)).size).toBe(3);
   });
 });

@@ -97,8 +97,8 @@
 .pt-label { display: block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 16px; padding-left: 1px; }
 .pt-label b { font-weight: 650; margin-right: 5px; font-variant-numeric: tabular-nums; }
 .pt-label em { font-style: normal; margin-left: 6px; font-size: 11.5px; color: var(--ep-muted); }
-.pt-label em.pt-settled-badge { display: inline-block; padding: 0 5px; border-radius: 999px; background: var(--ep-ok-soft); color: hsl(var(--ok-ink)); font-size: 10.5px; line-height: 15px; font-weight: 600; vertical-align: 1px; }
-[data-tone="muted"] > .pt-item .pt-label em.pt-settled-badge { background: var(--ep-inset); color: var(--ep-muted); }
+.pt-label .pt-settled-badge { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: var(--ep-ok-soft); color: hsl(var(--ok-ink)); font-size: 10.5px; line-height: 15px; font-weight: 600; vertical-align: 1px; }
+[data-tone="muted"] > .pt-item .pt-label .pt-settled-badge { background: var(--ep-inset); color: var(--ep-muted); }
 .pt-del { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ep-muted) 78%, transparent); color: var(--ep-muted); }
 [data-tone="bad"] > .pt-item .pt-label em { color: var(--ep-danger); font-weight: 600; }
 [data-tone="warn"] > .pt-item .pt-label em { color: var(--ep-warn); font-weight: 600; }
@@ -187,6 +187,7 @@
 /* ── 窄屏：右栏放到时间线下面；手机换成按周无框防溢出列表 ── */
 @media (max-width: 1180px) { .pt-body { grid-template-columns: minmax(0, 1fr); } .pt-side { position: static; } }
 .pt-weeklist-wrap { display: grid; gap: 12px; min-width: 0; width: 100%; }
+.pt-weeklist-today { margin: 0; justify-self: start; padding: 2px 9px; border-radius: 999px; background: var(--ep-fg); color: var(--ep-base); font-size: 11.5px; line-height: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .pt-weeklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; min-width: 0; }
 .pt-weeklist > li { min-width: 0; }
 .pt-weeklist h3 { margin: 0 0 6px; font-size: 13px; font-weight: 650; }

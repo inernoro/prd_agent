@@ -227,7 +227,7 @@ function Chart({
                 style={{ top: row * ROW + 6, left, maxWidth: width - left }}>
                 <button type="button" className="pt-item" aria-pressed={item.key === focus} onClick={() => onFocus(item.key === focus ? '' : item.key)}
                   title={`${item.id} ${stripStrikethroughSyntax(item.title)} · ${item.state}`}>
-                  <span className="pt-label"><b>{shortId(item.id)}</b><FormattedTitle title={item.title} /><em className={settledDebt ? 'pt-settled-badge' : undefined}>{settledDebt ? '已结' : item.state}</em></span>
+                  <span className="pt-label"><b>{shortId(item.id)}</b><FormattedTitle title={item.title} />{settledDebt ? <span className="pt-settled-badge">{item.state || '已结'}</span> : <em>{item.state}</em>}</span>
                   <span className="pt-bar" style={{ width: bar, ...(item.late && dueAt !== undefined ? { ['--pt-due' as string]: `${dueAt}px` } : {}) }} />
                 </button>
                 {item.marks.filter(mark => mark.at >= range.start && mark.at <= range.end).map((mark, index) =>
@@ -281,9 +281,11 @@ function WeekList({
   ]).filter(row => row.at >= range.start && row.at <= range.end);
   const weeks = [...range.weekStarts].reverse().map(week => ({ week, rows: happenings.filter(row => row.at >= week && row.at < addDays(week, 7)).sort((a, b) => b.at.localeCompare(a.at)) }))
     .filter(group => group.rows.length);
+  const hasCurrentWeek = weeks.some(({ week }) => week <= today && today < addDays(week, 7));
   return <div className="pt-weeklist-wrap">
+    {!hasCurrentWeek && <p className="pt-weeklist-today">今天 {monthDay(today)}</p>}
     {weeks.length ? <ol className="pt-weeklist">{weeks.map(({ week, rows }) => <li key={week}>
-      <h3>{week > today ? '之后' : week <= today && today < addDays(week, 7) ? '本周' : `${monthDay(week)} 那周`}</h3>
+      <h3>{week > today ? '之后' : week <= today && today < addDays(week, 7) ? `本周 · 今天 ${monthDay(today)}` : `${monthDay(week)} 那周`}</h3>
       <ul>{rows.map((row, index) => <li key={index} data-tone={row.item.tone} data-dim={lit.size > 0 && !lit.has(row.item.key) || undefined}>
         <button type="button" aria-pressed={row.item.key === focus} onClick={() => onFocus(row.item.key === focus ? '' : row.item.key)}>
           <time dateTime={row.at}>{monthDay(row.at)}</time><span className="pt-lane-tag" data-lane={row.item.lane}>{laneNames[row.item.lane]}</span>

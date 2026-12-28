@@ -1522,11 +1522,13 @@ export function DesignWorkspacePage() {
     const baseViewer = read?.key === readKey && read ? read.viewer : workspace.viewer ?? emptyDesignViewer;
     const unreadEntries: Array<{ id: string; version: number; feedbackAt?: string; recordAt?: string }> = [];
     const optimisticDesigns = { ...baseViewer.designs };
+    const cachedSummaryDesigns = previousList?.summary?.projectId === project ? previousList.summary.designs : undefined;
     for (const item of workspace.designs) {
       if (item.readOnlyDemo) continue;
       if (allowedDesigns && !allowedDesigns.has(item.id)) continue;
       const latestVer = latestDesign(item).version;
-      const fbAt = effectiveDesignFeedbackAt(item);
+      const cachedSummaryFeedbackAt = cachedSummaryDesigns?.find(row => row.id === item.id)?.librarySummary?.latestFeedbackAt;
+      const fbAt = effectiveDesignFeedbackAt(item, cachedSummaryFeedbackAt);
       const recAt = latestDesignRecordAt(item) || undefined;
       const old = optimisticDesigns[item.id];
       if (
@@ -1585,7 +1587,7 @@ export function DesignWorkspacePage() {
         }
       })();
     }
-  }, [boardReadStorageKey, boards, project, read, readKey, serverReading, workspace]);
+  }, [boardReadStorageKey, boards, previousList, project, read, readKey, serverReading, workspace]);
   const dismissedStatusStorageKey = project ? `cds.design.dismissed-status.${project}.${permissions?.actorId ?? 'anon'}` : '';
   const [dismissedStatusState, setDismissedStatusState] = useState<{
     key: string;
@@ -1639,8 +1641,16 @@ export function DesignWorkspacePage() {
   const isViewingLatestVersion = Boolean(version && currentVersion !== undefined && version.version >= currentVersion);
   const viewedVersion = draftVisible ? version?.version : undefined;
   const viewedDesign = draftVisible ? entry?.id : undefined;
+  const summaryEntryForViewed = entry
+    ? (previousList?.summary?.projectId === project
+      ? previousList.summary.designs.find(row => row.id === entry.id)
+      : undefined)
+      ?? workspace?.designs.find(row => row.id === entry.id)
+    : undefined;
   const viewedFeedback = draftVisible && entry && isViewingLatestVersion
-    && (params.get('part') !== 'files' && !params.has('file')) ? effectiveDesignFeedbackAt(entry) : undefined;
+    && (params.get('part') !== 'files' && !params.has('file'))
+    ? effectiveDesignFeedbackAt(entry, summaryEntryForViewed?.librarySummary?.latestFeedbackAt)
+    : undefined;
   const viewedRecord = draftVisible && entry && isViewingLatestVersion ? latestDesignRecordAt(entry) || undefined : undefined;
   const viewedBrief = requirement?.designKey;
   const viewedBriefAt = requirement?.sharedAt;

@@ -150,15 +150,15 @@ export function isNewDesignRequirement(requirement: DesignRequirement, viewer: D
 }
 
 /**
- * Returns the latest non-empty feedback timestamp across hydrated feedback rows
- * and the library list summary so directly opening a design immediately clears
- * the unread feedback badge even before full comments finish hydrating.
+ * Returns the latest non-empty feedback timestamp across hydrated feedback rows,
+ * the entry's embedded librarySummary, and an optional summary timestamp from
+ * the cached/workspace list so directly opening a `view=content` detail entry
+ * immediately clears the unread feedback badge even before full comments hydrate.
  */
-export function effectiveDesignFeedbackAt(entry: DesignEntry): string | undefined {
-  const fromFeedback = latestDesignFeedbackAt(entry);
-  const fromSummary = entry.librarySummary?.latestFeedbackAt ?? '';
-  if (fromFeedback && fromSummary) {
-    return fromFeedback >= fromSummary ? fromFeedback : fromSummary;
+export function effectiveDesignFeedbackAt(entry: DesignEntry, summaryFeedbackAt?: string): string | undefined {
+  let latest = '';
+  for (const candidate of [latestDesignFeedbackAt(entry), entry.librarySummary?.latestFeedbackAt ?? '', summaryFeedbackAt ?? '']) {
+    if (candidate && candidate > latest) latest = candidate;
   }
-  return fromFeedback || fromSummary || undefined;
+  return latest || undefined;
 }

@@ -185,10 +185,78 @@ function shortIdSuffixes(group: readonly WorkspaceService[]): string[] {
   let prefix = 0;
   const minLen = Math.min(...ids.map(id => id.length));
   while (prefix < minLen && ids.every(id => id[prefix] === ids[0][prefix])) prefix++;
-  return ids.map((id, idx) => {
-    const tail = id.slice(prefix).replace(/^[@:/_-]+/, '');
-    if (tail) return tail.length > 8 ? tail.slice(-6) : tail;
-    return `#${idx + 1}`;
+  const rawTails = ids.map(id => id.slice(prefix).replace(/^[@:/_-]+/, ''));
+
+  const pickDistinct = (candidates: string[]): string[] | null =>
+    candidates.every(c => c.length > 0) && new Set(candidates).size === candidates.length ? candidates : null;
+
+  // Prefer short trailing slice when unique, then leading slice of differing tail, then wider slices, then full differing tail.
+  const trailing6 = rawTails.map(tail => (tail.length > 8 ? tail.slice(-6) : tail));
+  const uniqueTrailing6 = pickDistinct(trailing6);
+  if (uniqueTrailing6) return uniqueTrailing6;
+
+  // Strip shared suffix as well so IDs like `monitor@alpha-123456` / `monitor@beta-123456` reduce cleanly to `alpha` / `beta`.
+  let sharedEnd = 0;
+  const minTailLen = Math.min(...rawTails.map(t => t.length));
+  while (
+    sharedEnd < minTailLen &&
+    rawTails.every(t => t[t.length - 1 - sharedEnd] === rawTails[0][rawTails[0].length - 1 - sharedEnd])
+  ) {
+    sharedEnd++;
+  }
+  if (sharedEnd > 0) {
+    const sharedSuffix = rawTails[0].slice(rawTails[0].length - sharedEnd);
+    const delimIdx = sharedSuffix.search(/[@:/_-]/);
+    const stripLengths = delimIdx >= 0 ? [sharedEnd - delimIdx, sharedEnd] : [sharedEnd];
+    for (const stripLen of stripLengths) {
+      if (stripLen <= 0) continue;
+      const trimmed = rawTails.map(t => t.slice(0, t.length - stripLen).replace(/[@:/_-]+$/, ''));
+      const uniqueTrimmed = pickDistinct(trimmed.map(t => (t.length > 12 ? t.slice(0, 12) : t)));
+      if (uniqueTrimmed) return uniqueTrimmed;
+      const uniqueFullTrimmed = pickDistinct(trimmed);
+      if (uniqueFullTrimmed) return uniqueFullTrimmed;
+    }
+  }
+
+  for (const width of [8, 12, 16]) {
+    const leading = pickDistinct(rawTails.map(tail => (tail.length > width ? tail.slice(0, width) : tail)));
+    if (leading) return leading;
+    const trailing = pickDistinct(rawTails.map(tail => (tail.length > width ? tail.slice(-width) : tail)));
+    if (trailing) return trailing;
+  }
+
+  const fullUnique = pickDistinct(rawTails);
+  if (fullUnique) return fullUnique;
+
+  const fullIdUnique = pickDistinct(ids);
+  if (fullIdUnique) return fullIdUnique;
+
+  // Defensive final guarantee when malformed input repeats identical IDs.
+  const seen = new Map<string, number>();
+  return rawTails.map((tail, idx) => {
+    const base = tail || ids[idx] || `#${idx + 1}`;
+    const count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+    return count === 1 ? base : `${base} #${count}`;
+  });
+}
+
+function ensurePairwiseUnique(labels: string[], fallbacks: readonly string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  if ([...counts.values()].every(c => c === 1) && labels.every(l => l.length > 0)) return labels;
+
+  const resolved = labels.map((label, idx) => {
+    if (!label) return fallbacks[idx];
+    return (counts.get(label) ?? 0) > 1 ? `${label} · ${fallbacks[idx]}` : label;
+  });
+
+  const finalSeen = new Map<string, number>();
+  return resolved.map((label, idx) => {
+    const base = label || `#${idx + 1}`;
+    const count = (finalSeen.get(base) ?? 0) + 1;
+    finalSeen.set(base, count);
+    return count === 1 ? base : `${base} #${count}`;
   });
 }
 
@@ -225,13 +293,8 @@ export function computeDuplicateServiceSuffixes(group: readonly WorkspaceService
 
   const bestSingle = informative[0];
   const fallbacks = shortIdSuffixes(group);
-  if (!bestSingle) return fallbacks;
-  const counts = new Map<string, number>();
-  for (const label of bestSingle) counts.set(label, (counts.get(label) ?? 0) + 1);
-  return bestSingle.map((label, idx) => {
-    if (!label) return fallbacks[idx];
-    return (counts.get(label) ?? 0) > 1 ? `${label} · ${fallbacks[idx]}` : label;
-  });
+  if (!bestSingle) return ensurePairwiseUnique(fallbacks, fallbacks);
+  return ensurePairwiseUnique(bestSingle, fallbacks);
 }
 
 export function disambiguateDuplicateServiceNames(services: WorkspaceService[]): void {

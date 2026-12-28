@@ -63,5 +63,21 @@ describe('design board signatures', () => {
     };
     expect(effectiveDesignFeedbackAt(summaryNewer)).toBe('2026-12-28T07:00:00.000Z');
     expect(effectiveDesignFeedbackAt({ ...entry, feedback: [], librarySummary: undefined })).toBeUndefined();
+
+    // Direct open loads `view=content` which omits `librarySummary`; passing the cached/workspace summary
+    // `latestFeedbackAt` must immediately resolve the unread feedback timestamp before comments hydrate.
+    const contentOnlyDetail: DesignEntry = {
+      ...entry,
+      feedback: [],
+      librarySummary: undefined,
+    };
+    const workspaceSummary: DesignEntry = {
+      ...entry,
+      feedback: undefined,
+      librarySummary: { latestFeedbackAt: '2026-12-28T08:15:00.000Z', reviewVersions: {} },
+    };
+    expect(
+      effectiveDesignFeedbackAt(contentOnlyDetail, workspaceSummary.librarySummary?.latestFeedbackAt),
+    ).toBe('2026-12-28T08:15:00.000Z');
   });
 });
