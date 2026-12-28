@@ -2,6 +2,7 @@
  * 色彩准则：对齐 CDS 原生暖纸中性体系与 Claude Design 无色安静画板宿主——
  * 宿主外壳退为暖石白 / 石墨灰中性色，不设独立电光紫或高饱和标签色，把色彩完整留给沙箱内的业务作品。 */
 :is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-present-theater, .db-embed-shell, .db-studio-shell, .db-board-root--fullscreen, .cds-topbar, .db-sheet-popover) {
+  color-scheme: light;
   --db-font-sans: var(--cds-font-sans), var(--cds-font-cjk);
   --db-font-mono: var(--cds-font-mono), var(--cds-font-cjk);
   --db-canvas-bg: #f2f0ea;
@@ -30,6 +31,7 @@
 }
 
 [data-theme='dark'] :is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-present-theater, .db-embed-shell, .db-studio-shell, .db-board-root--fullscreen, .cds-topbar, .db-sheet-popover) {
+  color-scheme: dark;
   --db-canvas-bg: #121316;
   --db-canvas-dot: rgba(255, 255, 255, 0.11);
   --db-glass-float: rgba(24, 25, 30, 0.92);
@@ -1907,6 +1909,58 @@ main.cds-main {
   overflow: hidden;
 }
 
+.db-present-sheet-select {
+  color-scheme: light;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(19rem, 30vw);
+  height: 2.125rem;
+  padding: 0 1.85rem 0 0.6875rem;
+  border-radius: 0.5625rem;
+  border: 1px solid var(--db-line);
+  background-color: var(--db-card-alt);
+  background-image: var(--cds-select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 0.5625rem center;
+  background-size: 0.9375rem 0.9375rem;
+  color: var(--db-ink);
+  font-family: var(--db-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.db-present-sheet-select:hover {
+  background-color: var(--db-card-bg);
+  border-color: var(--db-line-strong);
+}
+
+.db-present-sheet-select option,
+.db-present-sheet-select optgroup {
+  background-color: var(--db-card-bg);
+  color: var(--db-ink);
+}
+
+[data-theme='dark'] .db-present-sheet-select {
+  color-scheme: dark;
+  background-color: var(--db-card-alt);
+  color: var(--db-ink);
+  border-color: var(--db-line-strong);
+}
+
+[data-theme='dark'] .db-present-sheet-select option,
+[data-theme='dark'] .db-present-sheet-select optgroup {
+  background-color: var(--db-card-bg);
+  color: var(--db-ink);
+}
+
 .db-present-actions {
   flex: none;
 }
@@ -2227,6 +2281,12 @@ main.cds-main {
   border: 1px solid var(--db-line-strong);
   border-radius: 0.4375rem;
   padding: 0.3125rem 0.5625rem;
+}
+
+:is(.db-board-root, .dw-board-dialog, .db-present-theater, .dw-workspace) select option,
+:is(.db-board-root, .dw-board-dialog, .db-present-theater, .dw-workspace) select optgroup {
+  background-color: var(--db-card-bg);
+  color: var(--db-ink);
 }
 
 .dw-board-dialog :is(input:not([type='checkbox']):not([type='radio']):not([type='file']), select, textarea)::placeholder,
@@ -2871,8 +2931,10 @@ main.cds-main {
   display: inline-flex;
   align-items: baseline;
   gap: 0.4375rem;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: min(22rem, 28vw);
+  overflow: hidden;
   padding: 0.25rem 0.5rem;
   border-radius: 0.5rem;
   cursor: text;
@@ -2938,12 +3000,15 @@ main.cds-main {
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: min(22rem, 28vw);
 }
 
 .db-sheet-popover-anchor--mobile {
   flex: 1 1 0%;
   min-width: 0;
+  max-width: none;
 }
 
 .db-sheet-trigger {
@@ -2952,7 +3017,8 @@ main.cds-main {
   gap: 0.375rem;
   height: 2.125rem;
   min-height: 2.125rem;
-  max-width: min(24rem, 32vw);
+  max-width: 100%;
+  overflow: hidden;
   padding: 0 0.625rem 0 0.6875rem;
   border-radius: 0.5625rem;
   border: 0;
@@ -3018,6 +3084,8 @@ main.cds-main {
 }
 
 .db-all-trigger-btn {
+  flex: none;
+  white-space: nowrap;
   gap: 0.375rem;
 }
 

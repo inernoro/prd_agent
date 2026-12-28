@@ -32,6 +32,11 @@
   border: 1px solid var(--ep-line); border-radius: .4rem; background: var(--ep-panel); color: var(--ep-fg);
   min-height: 2.25rem; min-width: 0; max-width: 100%; padding: .35rem .65rem; font: inherit;
 }
+:is(.ep-workspace, .ep-dialog) select option,
+:is(.ep-workspace, .ep-dialog) select optgroup {
+  background: var(--ep-panel);
+  color: var(--ep-fg);
+}
 .ep-project-picker, .ep-branch-picker { min-width: 0; max-width: 18rem; }
 .ep-project-picker select { min-width: 8.5rem; max-width: min(17rem, 100%); }
 .ep-branch-picker select { min-width: 8rem; max-width: min(15rem, 100%); }
