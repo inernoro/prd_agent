@@ -2407,18 +2407,10 @@ static async Task<IResult> DeepHealth(
                     ["output"] = visualImageRecentRequests > 0
                         ? $"最近 {faults.WindowMinutes} 分钟采样到 {visualImageRecentRequests} 笔生图真实调用"
                         : $"最近 {faults.WindowMinutes} 分钟没有生图真实调用",
-                    ["cds:monitor"] = new
-                    {
-                        name = "MAP 生图近期真实调用数",
-                        field = "observedValue",
-                        op = "gt",
-                        value = 0,
-                        intervalSeconds = 21600,
-                        failuresToAlarm = 2,
-                        severity = "P2",
-                        environment = "production",
-                        publicVisible = false,
-                    },
+                    // 仅作为 visual-image.recent-outcomes 与 visual-image.latency 两条被动监控的
+                    // sampleComponentId 样本量分母保留在自检响应中（与 CDS 自身的 deploy.finished-24h /
+                    // api.requests-30m 一致），不再声明独立的 observedValue > 0 主动告警，避免夜间或
+                    // 低频无人画图窗口反复触发红灯误报；零样本时两条被动监控仍会如实显示无观测而非假绿。
                 },
             },
             ["visual-image:latency"] = new object[]
