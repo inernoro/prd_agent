@@ -62,7 +62,8 @@ import { resolveArtifactCommitIdentity } from '../services/artifact-commit-ident
 import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh, scheduleArtifactRecheck } from '../services/artifact-admission-wait.js';
 import { ARTIFACT_STALL_FAILURE, ARTIFACT_STALL_STOP_MS, artifactVerificationStalledSince, isArtifactVerifierWait } from '../services/artifact-verification-stall.js';
 import { ciDiagnosisSnapshot, diagnoseCiImage, mapArtifactProducer } from '../services/ci-image-diagnosis.js';
-import { ContainerStopUnconfirmedError, resolveEffectiveProfile, resolveDeployReadinessFloorSeconds, applyDeployReadinessFloor } from '../services/container.js';
+import { isDamagedCleanupCandidate, runtimeChanging } from '../shared/cleanup-eligibility.js';
+import { StoppedAppCleanupError, ContainerStopUnconfirmedError, resolveEffectiveProfile, resolveDeployReadinessFloorSeconds, applyDeployReadinessFloor } from '../services/container.js';
 import { dockerRuntimeResourceFlags } from '../services/runtime-resource-limits.js';
 import { diskGuard } from '../services/disk-guard.js';
 import { createJanitorObservationRouter } from './janitor-observation.js';
@@ -5848,9 +5849,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const { id, status, projectId, lastDeployAt, lastStoppedAt, executorId } = branch;
       const services = Object.entries(branch.services || {});
       for (const [, svc] of services) {
-        const { containerName, containerId, status, hostPort, errorMessage } = svc;
+        const { containerName, containerId, status, hostPort, errorMessage, runtimeKind, staticWeb, creationIssued,
+          servingRuntime, pendingRuntime, retainedRuntimes } = svc;
         current.set(svc, () => svc.containerName === containerName && svc.containerId === containerId
-          && svc.status === status && svc.hostPort === hostPort && svc.errorMessage === errorMessage);
+          && svc.status === status && svc.hostPort === hostPort && svc.errorMessage === errorMessage
+          && svc.runtimeKind === runtimeKind && svc.staticWeb === staticWeb && svc.creationIssued === creationIssued
+          && svc.servingRuntime === servingRuntime && svc.pendingRuntime === pendingRuntime && svc.retainedRuntimes === retainedRuntimes);
       }
       local.set(branch, () => stateService.getBranch(id) === branch && branch.projectId === projectId
         && branch.executorId === executorId && !isRemoteExecutorOwned(branch.executorId)
@@ -5876,6 +5880,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }
         return {
           runningNames, readMs: Date.now() - startedAt,
+          sameService: (svc: ServiceState) => current.get(svc)?.() === true,
           unchanged: (branch: BranchEntry) => local.get(branch)?.() === true,
           reconcileInfra: () => {
             let changed = false;
@@ -5902,6 +5907,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const { status, lastReadyAt, errorMessage } = b;
     let changed = false;
     for (const svc of Object.values(b.services || {})) {
+      if (runtimeChanging(svc)) continue;
       if (svc.status === 'running' && !runningNames.has(svc.containerName)) {
         svc.status = 'stopped';
         changed = true;
@@ -6190,7 +6196,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         const recovered = new Map<ServiceState, string>();
         for (const [profileId, svc] of Object.entries(b.services)) {
           // 替换旧容器时残留的退出通知需经 HTTP 就绪探测才能修正，真实崩溃不走此路径。
-          if (svc.status !== 'error' || !svc.errorMessage?.includes('kind=cds-pre-run-replace')
+          if (runtimeChanging(svc) || svc.status !== 'error' || !svc.errorMessage?.includes('kind=cds-pre-run-replace')
             || !runningNames.has(svc.containerName)) continue;
           const baseline = stateService.getEffectiveProfilesForBranch(b).find((p) => p.id === profileId);
           const probe = baseline ? resolveEffectiveProfile(baseline, b).readinessProbe : undefined;
@@ -6738,6 +6744,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const removed: Array<{ branchId: string; branch: string; profileId: string; containerName: string }> = [];
     const skippedRunning: Array<{ branchId: string; profileId: string; containerName: string }> = [];
     const skippedBusy: Array<{ branchId: string; reason: string }> = [];
+    const failed: Array<{ branchId: string; profileId: string; containerName: string; reason: StoppedAppCleanupError['reason'] | 'operation_failed' }> = [];
+    const protectedService = (svc: ServiceState) => !isDamagedCleanupCandidate(svc)
+      || runningNames.has(svc.containerName) || !!servingRuntime(svc);
     const changedBranchIds = new Set<string>();
 
     for (const branch of branches) {
@@ -6750,13 +6759,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       let branchChanged = false;
       const candidates = Object.entries(activeBranchServices(branch) || {}).filter(([_, svc]) => {
         if (!svc.containerName) return false;
-        if (
-          runningNames.has(svc.containerName)
-          || svc.status === 'running'
-          || svc.status === 'building'
-          || svc.status === 'starting'
-          || svc.status === 'restarting'
-        ) {
+        if (protectedService(svc)) {
           skippedRunning.push({ branchId: branch.id, profileId: svc.profileId, containerName: svc.containerName });
           return false;
         }
@@ -6773,39 +6776,49 @@ export function createBranchRouter(deps: RouterDeps): Router {
           skippedBusy.push({ branchId: branch.id, reason: '同分支已有写操作正在运行' });
           continue;
         }
-      for (const [profileId, svc] of candidates) {
-        assertBranchOperationCurrent(branchOperationLease, `cleanup damaged before ${profileId}`);
-        await containerService.remove(svc.containerName, {
-          projectId: branch.projectId,
-          branchId: branch.id,
-          profileId,
-          requestId: String((req as any).cdsRequestId || req.headers['x-cds-request-id'] || '').trim() || null,
-          operationId: branchOperationLease?.operationId || null,
-          actor: resolveActorFromRequest(req),
-          trigger: triggerFromRequest(req),
-          operation: 'cleanup-damaged-containers',
-          source: 'api.cleanup-damaged-containers',
-          reason: '批量清理损坏容器：状态未运行且容器不可用',
-        }).catch(() => undefined);
-        assertBranchOperationCurrent(branchOperationLease, `cleanup damaged before deleting state ${profileId}`);
-        delete branch.services[profileId];
-        removed.push({ branchId: branch.id, branch: branch.branch, profileId, containerName: svc.containerName });
-        changedBranchIds.add(branch.id);
-        branchChanged = true;
-      }
-
-      if (branchChanged) {
-        if (Object.keys(branch.services || {}).length === 0) {
-          branch.status = 'idle';
-          branch.errorMessage = undefined;
-        } else {
-          reconcileBranchStatus(branch);
-          if (branch.status !== 'error') branch.errorMessage = undefined;
+        const source = { executorId: branch.executorId, projectId: branch.projectId, lastDeployAt: branch.lastDeployAt, lastStoppedAt: branch.lastStoppedAt };
+        for (const [profileId, svc] of candidates) {
+          const containerName = svc.containerName;
+          const assertCurrent = (step: string) => {
+            assertBranchOperationCurrent(branchOperationLease, step);
+            if (stateService.getBranch(branch.id) !== branch || branch.archive || isRemoteExecutorOwned(branch.executorId)
+              || branch.executorId !== source.executorId || branch.projectId !== source.projectId || !canObserveRuntime(req, branch.projectId || 'default')
+              || branch.lastDeployAt !== source.lastDeployAt || branch.lastStoppedAt !== source.lastStoppedAt
+              || activeBranchServices(branch)[profileId] !== svc || !observation.sameService(svc)
+              || svc.profileId !== profileId || protectedService(svc)) throw new StoppedAppCleanupError('target_changed');
+          };
+          try {
+            assertCurrent('before cleaning stopped app');
+            await containerService.remove(containerName, {
+              projectId: branch.projectId || 'default', branchId: branch.id, profileId, assertCurrent,
+              stoppedApp: { containerId: svc.containerId, staticWeb: svc.staticWeb,
+                runtimeKind: svc.runtimeKind, creationIssued: svc.creationIssued },
+              requestId: String((req as any).cdsRequestId || req.headers['x-cds-request-id'] || '').trim() || null,
+              operationId: branchOperationLease?.operationId || null,
+              actor: resolveActorFromRequest(req), trigger: triggerFromRequest(req),
+              operation: 'cleanup-damaged-containers', source: 'api.cleanup-damaged-containers',
+              reason: '批量清理损坏容器：只回收归属和停机均已确认的旧服务',
+            });
+            assertCurrent('before deleting stopped service record');
+          } catch (error) {
+            if (error instanceof BranchOperationSupersededError) throw error;
+            branchOperationFinalStatus = 'failed';
+            failed.push({ branchId: branch.id, profileId, containerName,
+              reason: error instanceof StoppedAppCleanupError ? error.reason : 'operation_failed' });
+            continue;
+          }
+          delete branch.services[profileId];
+          removed.push({ branchId: branch.id, branch: branch.branch, profileId, containerName });
+          changedBranchIds.add(branch.id);
+          branchChanged = true;
         }
-      }
+
+        if (branchChanged) {
+          reconcileBranchStatus(branch);
+        }
       } catch (err) {
         branchOperationFinalStatus = err instanceof BranchOperationSupersededError ? 'cancelled' : 'failed';
-        skippedBusy.push({ branchId: branch.id, reason: (err as Error).message });
+        skippedBusy.push({ branchId: branch.id, reason: err instanceof BranchOperationSupersededError ? '操作已换代，需核对最新状态' : '未能确认分支清理状态' });
       } finally {
         completeBranchOperation(branchOperationLease, branchOperationFinalStatus);
       }
@@ -6834,20 +6847,22 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
     serverEventLogStore?.record({
       category: 'container',
-      severity: removed.length > 0 ? 'warn' : 'info',
+      severity: failed.length ? 'error' : removed.length > 0 ? 'warn' : 'info',
       source: 'bulk-damaged-container-cleanup',
       action: 'app.damaged-containers.cleanup',
-      message: `cleaned ${removed.length} non-running damaged container(s)${projectFilter ? ` for project ${projectFilter}` : ''}`,
+      message: `unconfirmed ${failed.length}, cleaned ${removed.length} non-running damaged container(s)${projectFilter ? ` for project ${projectFilter}` : ''}`,
       projectId: projectFilter || null,
       details: {
-        removed,
+        removed, failed,
         skippedRunning,
         skippedBusy,
       },
     });
 
     res.json({
-      ok: true,
+      ok: !failed.length,
+      ...(failed.length ? { code: 'runtime.cleanup_incomplete', nextAction: 'verify_result' } : {}),
+      failedCount: failed.length, failed,
       removedCount: removed.length,
       skippedRunningCount: skippedRunning.length,
       skippedBusyCount: skippedBusy.length,

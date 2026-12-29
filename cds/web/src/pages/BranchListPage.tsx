@@ -74,6 +74,7 @@ import {
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace, ConsoleAuthContext, useCanManageConsole, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE, isPaletteShortcut, openCommandPalette } from '@/components/layout/AppShell';
 import { BranchListSkeleton } from '@/components/skeletons/PageSkeletons';
 import type { BranchDeploymentItem, BranchDetailSnapshot, BranchDrawerNavContext, BranchResourceDetailTab } from '@/components/BranchDetailDrawer';
+import { isDamagedCleanupCandidate, type CleanupService } from '../../../src/shared/cleanup-eligibility';
 import { startDrawerRead, type FirstDrawerRead } from '@/components/useDrawerRead';
 import { showBranchOpenFeedback } from '@/lib/branchOpenFeedback';
 import { DatabaseDirectoryDialog } from '@/components/branch/DatabaseDirectoryDialog';
@@ -206,7 +207,7 @@ const EMPTY_ACTIVITY: ActivityEvent[] = [];
 
 // BranchListSkeleton 的 SSOT 在 @/components/skeletons/PageSkeletons（路由切换骨架与本页数据骨架共用同一副）。
 
-interface ServiceState {
+interface ServiceState extends CleanupService {
   profileId: string;
   containerName: string;
   hostPort: number;
@@ -466,7 +467,7 @@ type LoadState =
       /** 构建配置这一轮真的取到了。取失败时 buildProfiles 是空数组，不能拿它去认「僵尸服务」。 */
       buildProfilesLoaded: boolean;
       infraServices: InfraServiceSummary[];
-      infraRequest?: { version: number; url: string };
+      infraRequest?: { version: number; url: string; live: boolean };
       capacity?: BranchesResponse['capacity'];
       projectWarning?: string;
       // Codex review(PR #590):banner 条件需要 infra service dockerImage,而非 branch.services 的 key。
@@ -2324,7 +2325,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           ...applied.state,
           project,
           previewMode, config,
-          infraRequest: { version, url: infraUrl },
+          infraRequest: { version, url: infraUrl, live: forceLive },
           capacity: branchesRes.capacity,
           projectWarning: applied.state.projectWarning || projectWarning,
         };
@@ -2372,7 +2373,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         if (!infraServices.length && !previous.infraServices.length && !previous.hasSchemafulInfra) return previous;
         return { ...previous, infraServices, hasSchemafulInfra };
       });
-    }).catch(() => { /* Retain the last successful infrastructure snapshot. */ });
+    }).catch(() => {
+      if (!signal.aborted && version === refreshVersion.current && request.live) {
+        setToast('基础设施刷新失败，已保留上次状态。请稍后重试。');
+      }
+    });
   }, [authPending, canManageConsole]);
 
   useEffect(() => {
@@ -2823,13 +2828,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     return targets;
   }, [branches, projectProfileIds]);
   const damagedContainerCount = useMemo(() => branches.reduce((count, branch) => (
-    count + Object.values(branch.services || {}).filter((service) => (
-      Boolean(service.containerName)
-      && service.status !== 'running'
-      && service.status !== 'building'
-      && service.status !== 'starting'
-      && service.status !== 'restarting'
-    )).length
+    count + (branch.archive || branch.mirror ? 0 : Object.values(branch.services || {}).filter(isDamagedCleanupCandidate).length)
   ), 0), [branches]);
   const baseSortedBranches = useMemo(
     () => sortBranchList(branches, activeTagFilter, projectProfileIds),
@@ -4001,14 +4000,20 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     }
     setCleanupDamagedRunning(true);
     try {
-      const result = await apiRequest<{ removedCount?: number; skippedRunningCount?: number }>(
+      const result = await apiRequest<{ removedCount?: number; failedCount?: number; skippedBusyCount?: number }>(
         `/api/branches/cleanup-damaged-containers?project=${encodeURIComponent(projectId)}`,
         { method: 'POST' },
       );
       const removed = result.removedCount || 0;
-      setToast(removed > 0
-        ? `已删除 ${removed} 个未运行的损坏容器`
-        : '没有可删除的损坏容器，运行中的容器已保留');
+      if (result.failedCount) {
+        setToast(`已清理 ${removed} 个，另有 ${result.failedCount} 个未能确认，已保留记录。请在运维活动中核对。`);
+      } else if (result.skippedBusyCount) {
+        setToast(`已清理 ${removed} 个，跳过 ${result.skippedBusyCount} 条正在操作或需在远程核对的分支。`);
+      } else {
+        setToast(removed > 0
+          ? `已删除 ${removed} 个未运行的损坏容器`
+          : '没有可删除的损坏容器，运行中的容器已保留');
+      }
       await refresh(false);
     } catch (err) {
       const message = err instanceof ApiError ? err.message : String(err);

@@ -40,7 +40,7 @@ import type { ServerEventLogSink, ServerEventRecord } from '../../src/services/s
 
 import { ShellExecutor, MockShellExecutor } from '../../src/services/shell-executor.js';
 import { IsolatedShellExecutor } from '../../src/services/isolated-shell-executor.js';
-import type { BranchEntry, CdsConfig, ExecOptions } from '../../src/types.js';
+import type { BranchEntry, CdsConfig, ExecOptions, ServiceState } from '../../src/types.js';
 import { computePreviewSlug } from '../../src/services/preview-slug.js';
 import { namedServiceLabel } from '../../src/services/preview-entrypoints.js';
 
@@ -4524,6 +4524,26 @@ describe('Branch Routes', () => {
       expect(ps).not.toHaveBeenCalled();
     });
 
+    it('已发布的当前版本仍需对账，独立旧入口及正在切换的版本不受清理影响', async () => {
+      const current = seed('published');
+      const separate = seed('switching');
+      const pending = seed('advertised');
+      const svc = current.services.api;
+      svc.servingRuntime = { containerName: svc.containerName, hostPort: svc.hostPort };
+      separate.services.api.servingRuntime = { containerName: 'old', hostPort: 18457 };
+      pending.services.api.pendingRuntime = { containerName: 'new', hostPort: 18458 };
+      vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(new Set(['old']));
+      const removal = vi.spyOn(containerService, 'remove').mockResolvedValue(undefined);
+      const live = await request(server, 'GET', '/api/branches?project=default&live=true');
+      expect(live.status).toBe(200);
+      expect(svc.status).toBe('stopped');
+      expect(separate.services.api.status).toBe('running');
+      expect(pending.services.api.status).toBe('running');
+      const result = await request(server, 'POST', '/api/branches/cleanup-damaged-containers?project=default');
+      expect(result.body).toMatchObject({ removedCount: 1, skippedRunningCount: 2 });
+      expect(removal.mock.calls.map(args => args[0])).toEqual(['published-api']);
+    });
+
     it.each(['master-preview', 'embedded'])('内嵌执行器 %s 仍对账和清理，采样期间换代则跳过', async executor => {
       const row = seed('local-app', executor);
       const next = seed('next-master', executor);
@@ -4586,6 +4606,37 @@ describe('Branch Routes', () => {
   });
 
   describe('POST /api/branches/cleanup-damaged-containers', () => {
+    it('一个服务删除失败仍清理已证实的其他目标，保留失败服务和所有在途、旧入口', async () => {
+      const service = (name: string, extra: Partial<ServiceState> = {}): ServiceState => ({
+        profileId: name, containerName: name + '-app', hostPort: 18450, status: 'error', ...extra });
+      stateService.addBranch({ id: 'partial', projectId: 'default', branch: 'partial', worktreePath: path.join(tmpDir, 'partial'),
+        status: 'error', createdAt: new Date().toISOString(), services: {
+          api: service('api'), web: service('web'), late: service('late'),
+          draining: service('draining', { status: 'stopping' }),
+          old: service('old', { servingRuntime: { containerName: 'serving', hostPort: 18456 } }),
+          retained: service('retained', { retainedRuntimes: [{ containerName: 'candidate', hostPort: 19456 }] }),
+          waiting: service('waiting', { pendingRuntime: { containerName: 'starting', hostPort: 19457 } }),
+        } });
+      const entry = stateService.getBranch('partial')!;
+      vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(new Set(['serving']));
+      const removal = vi.spyOn(containerService, 'remove').mockImplementation(async (name) => {
+        if (name === 'api-app') throw new Error('PRIVATE_REMOVE_DIAGNOSTIC');
+        if (name === 'late-app') entry.services.late = service('late', { status: 'running', containerName: 'new' });
+      });
+      const res = await request(server, 'POST', '/api/branches/cleanup-damaged-containers?project=default');
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ ok: false, removedCount: 1, failedCount: 2, skippedRunningCount: 4, code: 'runtime.cleanup_incomplete' });
+      expect(res.body.failed.map((item: { reason: string }) => item.reason)).toEqual(['operation_failed', 'target_changed']);
+      expect(JSON.stringify(res.body)).not.toContain('PRIVATE_REMOVE_DIAGNOSTIC');
+      expect(removal.mock.calls.map(args => args[0])).toEqual(['api-app', 'web-app', 'late-app']);
+      expect(removal.mock.calls.every(([, ctx]) => ctx?.stoppedApp && ctx.assertCurrent)).toBe(true);
+      expect(Object.keys(entry.services).sort()).toEqual(['api', 'draining', 'late', 'old', 'retained', 'waiting']);
+      expect(entry.services.late.status).toBe('running');
+      expect(entry.status).toBe('error');
+      expect(operationEvents.some(e => e.branchId === entry.id && e.action === 'branch.operation.failed')).toBe(true);
+      expect(operationEvents.find(e => e.source === 'bulk-damaged-container-cleanup')?.details?.failed).toHaveLength(2);
+    });
+
     it('removes only non-running damaged services and records branch operations', async () => {
       const now = new Date().toISOString();
       stateService.addBranch({
@@ -4616,6 +4667,9 @@ describe('Branch Routes', () => {
         exitCode: 0,
       });
 
+      mock.addResponsePatternFirst(/docker inspect .*missing-(api|container)/, cmd => ({
+        exitCode: 1, stdout: '', stderr: 'Error: No such container: ' + (cmd.input?.includes('missing-api') ? 'missing-api' : 'missing-container'),
+      }));
       const res = await request(server, 'POST', '/api/branches/cleanup-damaged-containers');
 
       expect(res.status).toBe(200);
@@ -4687,6 +4741,9 @@ describe('Branch Routes', () => {
         exitCode: 0,
       });
 
+      mock.addResponsePatternFirst(/docker inspect .*missing-(api|container)/, cmd => ({
+        exitCode: 1, stdout: '', stderr: 'Error: No such container: ' + (cmd.input?.includes('missing-api') ? 'missing-api' : 'missing-container'),
+      }));
       const res = await request(server, 'POST', '/api/branches/cleanup-damaged-containers');
 
       expect(res.status).toBe(200);
@@ -4699,7 +4756,8 @@ describe('Branch Routes', () => {
         'staleButRunning',
         'starting',
       ]);
-      expect(mock.commands.some((command) => command.includes('docker rm missing-container'))).toBe(true);
+      expect(mock.commands.some((command) => command.includes('docker inspect') && command.includes('missing-container'))).toBe(true);
+      expect(mock.commands.some((command) => command.includes('docker rm missing-container'))).toBe(false);
       expect(mock.commands.some((command) => command.includes('docker rm building-container'))).toBe(false);
       expect(mock.commands.some((command) => command.includes('docker rm starting-container'))).toBe(false);
       expect(mock.commands.some((command) => command.includes('docker rm restarting-container'))).toBe(false);

@@ -516,3 +516,65 @@ it('归档行无需打开详情即可按服务端口过滤、核对退役项和�
     expect(errors).toEqual([]);
   } finally { await browser.close(); }
 }, 30_000);
+
+it('基础设施实时刷新出错仍可操作，清理部分失败不报全部删除或反复重试', async () => {
+  const bundle = await buildBranchApp(`
+    createRoot(document.getElementById('root')).render(
+      <MemoryRouter initialEntries={['/branches/demo']}>
+        <ConsoleAuthContext.Provider value={{status:{enabled:true,user:{isSystemOwner:true}},pending:false}}>
+          <Routes><Route path="/branches/:projectId" element={<BranchListPage />} /></Routes>
+        </ConsoleAuthContext.Provider>
+      </MemoryRouter>);
+  `);
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8_000);
+    const errors: string[] = [], writes: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const base = { projectId: 'demo', createdAt: '2026-01-01T10:00:00Z', status: 'idle', services: {} };
+    await page.route('**/*', route => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const api = url.pathname.replace(/^\/_cds\//, '/');
+      if (req.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div><script type="module" src="/ui.js"></script>' });
+      if (api === '/ui.js') return route.fulfill({ contentType: 'application/javascript', body: bundle.outputFiles[0].text });
+      if (req.method() !== 'GET' && api.startsWith('/api/branches')) writes.push(api);
+      if (api === '/api/projects/demo') return route.fulfill({ json: { id: 'demo', name: 'demo', branchPreview: { mode: 'multi', address: {} } } });
+      if (api === '/api/branches/stream') return route.fulfill({ status: 503, body: '' });
+      if (api === '/api/infra' && url.searchParams.get('live') === 'true') {
+        return route.fulfill({ status: 503, json: { error: '读取运行清单失败', code: 'runtime.inventory_unavailable' } });
+      }
+      if (api === '/api/branches/cleanup-damaged-containers') {
+        return route.fulfill({ json: { ok: false, removedCount: 1, failedCount: 1, code: 'runtime.cleanup_incomplete' } });
+      }
+      if (api === '/api/branches') {
+        return route.fulfill({ json: { branches: [{ ...base, id: 'latest', branch: 'latest', status: 'error', services: {
+          api: { profileId: 'api', status: 'error', containerName: 'api', hostPort: 18100 },
+          web: { profileId: 'web', status: 'error', containerName: 'web', hostPort: 18101 },
+          busy: { profileId: 'busy', status: 'stopping', containerName: 'busy', hostPort: 18102 },
+          serving: { profileId: 'serving', status: 'error', containerName: 'a', hostPort: 18103, servingRuntime: { containerName: 'a', hostPort: 18103 } },
+          retained: { profileId: 'retained', status: 'stopped', containerName: 'b', hostPort: 18104, retainedRuntimes: [{ containerName: 'earlier', hostPort: 19032 }] },
+          pending: { profileId: 'pending', status: 'error', containerName: 'c', hostPort: 18105, pendingRuntime: { containerName: 'next', hostPort: 19033 } },
+        } }] } });
+      }
+      return route.fulfill({ json: {} });
+    });
+    await page.goto('http://cds.test/branches/demo');
+    const active = page.locator('[data-branch-card-id="latest"]');
+    await active.waitFor();
+    await page.getByLabel('重新拉取(SSE 已中断)').first().click();
+    await page.getByText('基础设施刷新失败，已保留上次状态。请稍后重试。', { exact: true }).waitFor();
+    expect(await active.isVisible()).toBe(true);
+    await page.getByLabel('更多分支操作').first().click();
+    const item = page.getByText(/^清理损坏的 \d+$/).first();
+    await item.waitFor();
+    expect((await item.textContent())?.trim()).toBe('清理损坏的 2');
+    await item.click();
+    await page.getByText('已清理 1 个，另有 1 个未能确认，已保留记录。请在运维活动中核对。', { exact: true }).waitFor();
+    expect(writes).toEqual(['/api/branches/cleanup-damaged-containers']);
+    expect(await active.isVisible()).toBe(true);
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}, 30_000);
