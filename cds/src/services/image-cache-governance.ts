@@ -53,6 +53,8 @@ interface PullBudget {
   filesystemAvailableBytes?: number;
 }
 
+const missingBranchAlias = Symbol('missing-branch-alias');
+
 export class ImageCacheGovernance {
   private execution: { id: string; status: string; startedAt: string; report?: any; error?: string } | null = null;
   private overdue = false;
@@ -63,7 +65,7 @@ export class ImageCacheGovernance {
   constructor(readonly options: { shell: IShellExecutor; catalog: string; instanceId: string; budgetBytes: number; diskReserveBytes?: number; protectedReferences: () => string[]; peakBytes?: number; audit?: ServerEventLogSink | null; journal?: ReclaimExecutionJournal }) { this.execution = resumedReclaimExecution(options.journal); }
   private persist() { recordReclaimExecution(this.options.journal, this.execution); }
   private async registryManifest(reference: string, audit: ReturnType<typeof createExternalResponseAudit>,
-    lookup?: { assertCurrent: () => void; timeout: number }) {
+    lookup?: { assertCurrent: () => void; timeout: number; optionalAlias?: boolean }) {
     audit.assertAvailable();const started = Date.now();let result: Awaited<ReturnType<IShellExecutor['exec']>> | undefined;
     const timeout = lookup?.timeout ?? 8000;
     const method = lookup ? 'docker manifest inspect --verbose' : 'docker manifest inspect';
@@ -71,15 +73,32 @@ export class ImageCacheGovernance {
       executionLane: 'observation', timeout, beforeStart: lookup?.assertCurrent,
     }); } catch { /* No response remains distinct from native CLI diagnostics. */ }
     let parsed: any;try { parsed = result?.exitCode === 0 ? JSON.parse(result.stdout) : undefined; } catch { /* Audit preserves malformed response evidence. */ }
+    // Only this exact native diagnostic has been observed for an absent GHCR tag.
+    // Mixed diagnostics, no response and exit codes from timeouts are inconclusive.
+    const absent = lookup?.optionalAlias && result?.exitCode === 1
+      && !result.stdout.trim() && result.stderr.trim() === 'manifest unknown';
     const target = reference.split('@')[0], slash=target.indexOf('/'), registry=slash<0?'registry-1.docker.io':target.slice(0,slash);
     await audit.record({ peerId: registry, url: lookup ? `oci://${reference}` : `oci://${registry}/${target.slice(slash+1)}@${reference.split('@')[1]}`,
       method, startedAt: new Date(started).toISOString(), durationMs: Date.now()-started, timeoutMs: timeout,
       responseReceived: Boolean(parsed), httpStatus: null, contentType: parsed ? 'application/json' : null, upstreamRequestId: null,
       text: result?.exitCode === 0 ? result.stdout : result?.stderr || '', json: parsed,
-      parseState: parsed ? 'json' : result ? 'native-cli-diagnostic' : 'no-cli-response', localDecision: parsed ? 'success' : 'registry-proof-unconfirmed',
+      parseState: parsed ? 'json' : absent ? 'native-manifest-unknown' : result ? 'native-cli-diagnostic' : 'no-cli-response',
+      localDecision: parsed || absent ? 'success' : 'registry-proof-unconfirmed',
       error: parsed ? undefined : 'Native CLI does not expose HTTP status/headers; no HTTP response fact is inferred.', secrets: [] });
+    if (absent) return missingBranchAlias;
     if (!parsed) throw new Error('registry 返回未确认，相关镜像已保留；可在系统事件查询脱敏响应证据。');
     return parsed;
+  }
+  /** A negative hint for an intermediate GHCR branch alias only. It cannot
+   * prove a deployment image, release a reservation or pin any content. */
+  async optionalAliasMissing(reference: string, projectId: string, assertCurrent: () => void): Promise<boolean> {
+    if (!projectId || !/^ghcr\.io\/[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)+:branch-[a-zA-Z0-9_.-]{1,121}$/.test(reference)) return false;
+    const audit = createExternalResponseAudit(this.options.audit, { projectId, remoteProjectId: 'registry',
+      policy: 'host-image-cache', dryRun: false },
+      { source: 'image-cache-registry-audit', action: 'image-cache.registry.response', message: '核对可选分支镜像标签是否缺失' });
+    assertCurrent();
+    const data = await this.registryManifest(reference, audit, { assertCurrent, timeout: 1500, optionalAlias: true });
+    return data === missingBranchAlias;
   }
   /** An unresolved tag writer keeps its reservation. Only an independently
    * addressable manifest from this same GHCR alias can be checked in parallel.
