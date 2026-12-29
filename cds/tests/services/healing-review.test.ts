@@ -1,0 +1,93 @@
+import path from 'node:path';
+import { describe, it, expect, vi } from 'vitest';
+import { review, type Adapter } from '../../src/cli/healing-review.js';
+import { changedFiles, confirmProposal, evaluateReport, scopes } from '../../src/cli/healing-verification.js';
+import { HealingInvestigations } from '../../src/services/healing-investigations.js';
+import { LocalHealingStore } from '../../src/services/healing-store.js';
+import type { HealingLiveIssue } from '../../src/shared/healing.js';
+
+const branch = 'codex/cds-healing-trial';
+const base = '1'.repeat(40), red = 'a'.repeat(40), fix = 'b'.repeat(40);
+const file = scopes.branch_stop_partial.tests[0];
+const diagnostic = '停止结果未确认';
+const scope = scopes.branch_stop_partial;
+const ref = { repo: { full_name: 'inernoro/prd_agent' }, ref: 'main', sha: base };
+const remote = { number: 19, state: 'open', merged: false, draft: false, auto_merge: null,
+  base: ref, head: { ...ref, ref: branch, sha: fix } };
+const report = (status: string, error = 'AssertionError: expected ...') => ({
+  numFailedTests: status === 'failed' ? 1 : 0, success: status !== 'failed',
+  testResults: [{ name: path.resolve('..', file), assertionResults: [{ status, fullName: diagnostic, failureMessages: [error] }] }],
+});
+
+async function fixture() {
+  const now = Date.now();
+  const row: HealingLiveIssue = {
+    source: 'http', projectId: 'first', branchId: 'private', operation: 'POST /branches/:id/stop',
+    id: 'opaque', code: 'branch_stop_partial', firstSeenAt: now, lastSeenAt: now, priority: 1, attempts: 0,
+    count: 2, state: 'diagnosed', dayActivity: [[now, 2]], activity: [],
+  };
+  const queue = new HealingInvestigations(new LocalHealingStore(null));
+  await queue.observe([row], now);
+  const lease = (await queue.claim('first'))!;
+  const request = vi.fn<Adapter>(async msg => msg.stage === 'publish' ? { number: 19 } : { head: msg.stage === 'test' ? red : fix });
+  const verifier = { checkout: vi.fn(async () => {}), checkCommit: vi.fn(async () => [file]),
+    runChecks: vi.fn(async () => [diagnostic]), readProposal: vi.fn(async () => ({ number: 19, sha: fix })) };
+  const run = () => review(branch, base, async () => lease, request, 1, verifier);
+  return { lease, verifier, request, run, status: () => queue.status(row) };
+}
+
+describe('隔离修复凭证', () => {
+  it('只接受连续的测试和修复，独立复验、回读远端后保留两次提交', async () => {
+    const { run, verifier, request, status } = await fixture();
+    expect(await run()).toEqual({ processed: 1, number: 19, sha: fix });
+    expect(request.mock.calls.map(([msg]) => msg.stage)).toEqual(['test', 'fix', 'publish']);
+    expect(JSON.stringify(request.mock.calls)).not.toMatch(/private|projectId|branchId|requestId/);
+    expect(verifier.checkCommit.mock.calls).toEqual([[branch, base, red, scope.tests], [branch, red, fix, scope.fixes]]);
+    expect(verifier.runChecks.mock.calls).toEqual([[[file]], [[file], [diagnostic]]]);
+    expect(verifier.readProposal).toHaveBeenCalledWith(19, branch, fix);
+    expect(await status()).toEqual({ stage: 'submitted', pr: { number: 19, sha: fix,
+      proof: { reproduction: red, fix, assertions: 1 } } });
+  });
+  it('无法复现、租约失效、复验失败均不能发起提案', async () => {
+    for (const reason of ['red', 'lease', 'green']) {
+      const { lease, verifier, run, request } = await fixture();
+      if (reason === 'lease') vi.spyOn(lease, 'renew').mockResolvedValue(false);
+      else {
+        if (reason === 'green') verifier.runChecks.mockResolvedValueOnce([diagnostic]);
+        verifier.runChecks.mockRejectedValueOnce(new Error('unproven'));
+      }
+      await expect(run()).rejects.toThrow();
+      expect(request.mock.calls.some(([msg]) => msg.stage === 'publish')).toBe(false);
+      expect(verifier.readProposal).not.toHaveBeenCalled();
+    }
+  });
+  it('提交后回执不明转人工，不能重发', async () => {
+    const { verifier, run, status } = await fixture();
+    verifier.readProposal.mockRejectedValue(new Error('timeout'));
+    await expect(run()).rejects.toThrow();
+    expect(await status()).toEqual({ stage: 'needs-human' });
+  });
+  it('不能删除、替换为链接、改调度器或混改测试', () => {
+    const line = ':100644 100644 ' + red + ' ' + fix + ' M\t' + file;
+    expect(changedFiles(line, scope.tests)).toEqual([file]);
+    for (const raw of ['', line.replace(' M\t', ' D\t'), line.replace(':100644 100644', ':100644 120000'),
+      line.replace(file, 'cds/src/services/scheduler.ts')]) expect(() => changedFiles(raw, scope.tests)).toThrow();
+    expect(() => changedFiles(line, scope.fixes)).toThrow();
+  });
+  it('环境中断、没有断言失败、跳过或漏跑相同断言都不算验证', () => {
+    const failures = evaluateReport(report('failed'), [file], 1);
+    expect(evaluateReport(report('passed'), [file], 0, failures)).toEqual(failures);
+    expect(() => evaluateReport(report('failed', 'Timeout'), [file], 1)).toThrow();
+    expect(() => evaluateReport(report('passed'), [file], 0)).toThrow();
+    expect(() => evaluateReport(report('pending'), [file], 0, failures)).toThrow();
+    expect(() => evaluateReport(report('passed'), [file, 'other'], 0, failures)).toThrow();
+    expect(() => evaluateReport(report('passed'), [file], 0, ['another'])).toThrow();
+  });
+  it('远端仓库、主分支、分支头、提交和开放状态必须同时匹配', () => {
+    expect(confirmProposal(remote, 19, branch, fix)).toEqual({ number: 19, sha: fix });
+    for (const replacement of [{ state: 'closed' }, { number: 3 }, { draft: true }, { auto_merge: {} },
+      { base: { ...ref, ref: 'dev' } }, { head: { ...remote.head, sha: base } }, { head: { ...remote.head, ref: 'other' } },
+      { head: { ...remote.head, repo: { full_name: 'other/prd_agent' } } }])
+      expect(() => confirmProposal({ ...remote, ...replacement }, 19, branch, fix)).toThrow();
+  });
+});

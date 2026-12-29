@@ -1,0 +1,140 @@
+/**
+ * Single-use, external worker. Standard output carries only a fixed diagnosis, paths and commit IDs.
+ * A trusted host attaches a coding agent and a separate publisher over JSON Lines.
+ * Neither their credentials nor an execution endpoint belong in the CDS web process.
+ */
+import { createInterface } from 'node:readline';
+import { pathToFileURL } from 'node:url';
+import { openInvestigations, type InvestigationLease } from '../services/healing-investigations.js';
+import { HEARTBEAT_MS } from '../services/healing-queue.js';
+import { checkout, checkCommit, ensure, git, readProposal, runChecks, scopes } from './healing-verification.js';
+
+type Lease = InvestigationLease;
+type Verified = { lease: Lease; reproduction: string; fix: string; files: string[]; failures: string[] };
+type Response = { head?: string; number?: number };
+type Request =
+  | { stage: 'test' | 'fix'; base: string; task: Lease['work']; allowed: string[] }
+  | { stage: 'publish'; base: 'main'; head: string; branch: string; repo: 'inernoro/prd_agent';
+      changes: { title: string; reproduction: string; fix: string; assertions: number }[] };
+export type Adapter = (message: Request) => Promise<Response>;
+
+export async function review(branch: string, base: string, claim: () => Promise<Lease | undefined>, request: Adapter,
+  limit = 1, verifier = { checkout, checkCommit, runChecks, readProposal }) {
+  ensure(Number.isInteger(limit) && limit >= 1 && limit <= 3, 'invalid_batch_size');
+  await verifier.checkout(branch, base);
+  const active = new Set<Lease>();
+  const verified: Verified[] = [];
+  let head = base;
+  let publishing = false;
+  let stopped = false;
+  const renew = async () => {
+    for (const lease of active) {
+      if (!await lease.renew() && active.has(lease)) stopped = true;
+    }
+    ensure(!stopped, 'lease_lost');
+  };
+  let timer: NodeJS.Timeout;
+  const heartbeat = () => {
+    timer = setTimeout(() => {
+      void renew().then(() => { if (!stopped) heartbeat(); }, () => { stopped = true; });
+    }, HEARTBEAT_MS).unref();
+  };
+  heartbeat();
+  try {
+    while (active.size < limit) {
+      const lease = await claim();
+      if (!lease) break;
+      active.add(lease);
+      const task = lease.work;
+      const { tests, fixes } = scopes[task.code];
+      const commit = async (stage: 'test' | 'fix', allowed: string[]) => {
+        await renew();
+        const { head: next } = await request({ stage, base: head, task, allowed: [...allowed] });
+        ensure(next && /^[a-f0-9]{40}$/.test(next), 'missing_commit');
+        await renew();
+        const files = await verifier.checkCommit(branch, head, next, allowed);
+        head = next;
+        return files;
+      };
+      const files = await commit('test', tests);
+      const reproduction = head;
+      const failures = await verifier.runChecks(files);
+      await verifier.checkout(branch, head);
+      ensure(await lease.advance('reproduced'), 'lease_lost');
+      await commit('fix', fixes);
+      ensure(await lease.advance('verifying'), 'lease_lost');
+      await verifier.runChecks(files, failures);
+      await verifier.checkout(branch, head);
+      ensure(await lease.advance('verified'), 'lease_lost');
+      verified.push({ lease, reproduction, fix: head, files, failures });
+    }
+    if (!verified.length) return { processed: 0 };
+    // A later fix must not invalidate an earlier case in the same proposal.
+    if (verified.length > 1) {
+      const files = [...new Set(verified.flatMap(v => v.files))];
+      await verifier.runChecks(files, verified.flatMap(v => v.failures));
+    }
+    await verifier.checkout(branch, head);
+    await renew();
+    publishing = true;
+    const { number } = await request({ stage: 'publish', base: 'main', repo: 'inernoro/prd_agent', head, branch,
+      changes: verified.map(({ lease, reproduction, fix, failures }) => ({
+        title: lease.work.title, reproduction, fix, assertions: failures.length,
+      })) });
+    ensure(number && Number.isSafeInteger(number) && number > 0, 'missing_proposal');
+    await verifier.checkout(branch, head);
+    const proposal = await verifier.readProposal(number, branch, head);
+    await renew();
+    for (const { lease, reproduction, fix, failures } of verified) {
+      ensure(await lease.submit({ ...proposal, proof: { reproduction, fix, assertions: failures.length } }), 'lease_lost');
+      active.delete(lease);
+    }
+    return { processed: verified.length, ...proposal };
+  } catch (error) {
+    // Retrying an unknown push/PR result could create a second remote side effect.
+    await Promise.allSettled([...active].map(lease => publishing ? lease.block() : lease.fail()));
+    throw error;
+  } finally {
+    stopped = true;
+    clearTimeout(timer!);
+  }
+}
+
+export function stdio() {
+  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false });
+  const replies = lines[Symbol.asyncIterator]();
+  const request: Adapter = async message => {
+    process.stdout.write(JSON.stringify(message) + '\n');
+    let timer: NodeJS.Timeout;
+    try {
+      const reply = await Promise.race([replies.next(), new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('agent_timeout')), 45 * 60_000);
+      })]);
+      ensure(!reply.done && reply.value.length < 256, 'agent_disconnected');
+      return JSON.parse(reply.value);
+    } finally { clearTimeout(timer!); }
+  };
+  return { request, close() { lines.close(); } };
+}
+
+async function main() {
+  const { CDS_HEALING_REVIEW_URI: uri, CDS_HEALING_REVIEW_PROJECT: project, CDS_HEALING_REVIEW_BASE: base } = process.env;
+  ensure(process.argv[2] === '--stdio' && uri && project && base, 'missing_review_configuration');
+  const desk = openInvestigations(uri, project);
+  const channel = stdio();
+  try {
+    const result = await review(await git('branch', '--show-current'), base, () => desk.claim(project), channel.request);
+    process.stdout.write(JSON.stringify({ stage: 'done', ...result }) + '\n');
+  } finally {
+    channel.close();
+    await desk.close();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(error => {
+    const reason = error instanceof Error && /^[a-z_]{3,48}$/.test(error.message) ? error.message : 'review_failed';
+    process.stderr.write(JSON.stringify({ stage: 'stopped', reason }) + '\n');
+    process.exitCode = 1;
+  });
+}
