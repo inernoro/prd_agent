@@ -10,6 +10,21 @@ namespace PrdAgent.Tests;
 public class ModelCatalogContractProbeTests
 {
     [Fact]
+    public async Task LiteraryFocusReadsOnlyOneSelectorAndNeverClaimsRecoveryLease()
+    {
+        var catalog = new FakeCatalog(false, healthStatus: "Unavailable", duplicateDisplayNames: true);
+        var gateway = new FakeGateway(healthStatus: "Unavailable", includeSecondary: true);
+        var result = await new ModelCatalogContractProbe(catalog, gateway).CheckLiteraryChatAsync(default);
+
+        Assert.Equal(1, result.TargetCount);
+        Assert.Equal(2, result.CatalogEntryCount);
+        Assert.Equal(new LiteraryChatAvailability(2, 0, 2, 0, false), result.LiteraryChat);
+        Assert.Single(result.Failures, f => f.EndsWith(":MODEL_UNAVAILABLE", StringComparison.Ordinal));
+        Assert.Single(gateway.CatalogCalls);
+        Assert.Empty(gateway.ResolveCalls);
+    }
+
+    [Fact]
     public async Task CheckAsync_PassesWhenEverySelectorUsesResolvablePublicId()
     {
         var catalog = new FakeCatalog(useDisplayNameAsMemberId: false);
@@ -22,6 +37,7 @@ public class ModelCatalogContractProbeTests
         Assert.Equal(5, result.TargetCount);
         Assert.Equal(5, result.CatalogEntryCount);
         Assert.Empty(result.Failures);
+        Assert.Equal(new LiteraryChatAvailability(1, 1, 0, 0, true), result.LiteraryChat);
         Assert.Equal(5, gateway.CatalogCalls.Count);
         Assert.Empty(gateway.ResolveCalls);
     }
@@ -66,6 +82,7 @@ public class ModelCatalogContractProbeTests
 
         Assert.Equal(5, result.FailureCount);
         Assert.Equal(0, result.CatalogEntryCount);
+        Assert.Null(result.LiteraryChat);
         Assert.All(result.Failures, failure => Assert.EndsWith(":CATALOG_EMPTY", failure));
         Assert.Empty(gateway.ResolveCalls);
     }
@@ -82,6 +99,7 @@ public class ModelCatalogContractProbeTests
         Assert.Equal(5, result.CatalogEntryCount);
         Assert.Equal(5, result.FailureCount);
         Assert.All(result.Failures, failure => Assert.EndsWith(":MODEL_UNAVAILABLE", failure));
+        Assert.Equal(new LiteraryChatAvailability(1, 0, 1, 0, false), result.LiteraryChat);
         Assert.Empty(gateway.ResolveCalls);
     }
 

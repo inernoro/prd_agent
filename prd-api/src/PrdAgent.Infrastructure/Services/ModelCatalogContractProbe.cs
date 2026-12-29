@@ -15,9 +15,11 @@ namespace PrdAgent.Infrastructure.Services;
 /// </summary>
 public sealed class ModelCatalogContractProbe
 {
+    private static readonly ModelCatalogContractTarget LiteraryChat =
+        new("文学创作对话", AppCallerRegistry.LiteraryAgent.Content.Chat, ModelTypes.Chat);
     internal static readonly ModelCatalogContractTarget[] Targets =
     [
-        new("文学创作对话", AppCallerRegistry.LiteraryAgent.Content.Chat, ModelTypes.Chat),
+        LiteraryChat,
         new("文学创作文生图", AppCallerRegistry.LiteraryAgent.Illustration.Text2Img, ModelTypes.ImageGen),
         new("文学创作图生图", AppCallerRegistry.LiteraryAgent.Illustration.Img2Img, ModelTypes.ImageGen),
         new("视频直出", AppCallerRegistry.VideoAgent.VideoGen.Generate, ModelTypes.VideoGen),
@@ -33,12 +35,21 @@ public sealed class ModelCatalogContractProbe
         _gateway = gateway;
     }
 
-    public async Task<ModelCatalogContractProbeResult> CheckAsync(CancellationToken ct = default)
+    public Task<ModelCatalogContractProbeResult> CheckAsync(CancellationToken ct = default)
+        => CheckTargetsAsync(Targets, ct);
+
+    // 仅复核文学创作对话，绝不调用付费模型，也不认领恢复租约。
+    public Task<ModelCatalogContractProbeResult> CheckLiteraryChatAsync(CancellationToken ct)
+        => CheckTargetsAsync([LiteraryChat], ct);
+
+    private async Task<ModelCatalogContractProbeResult> CheckTargetsAsync(
+        ModelCatalogContractTarget[] targets, CancellationToken ct)
     {
+        LiteraryChatAvailability? chat = null;
         var failures = new List<string>();
         var catalogEntries = 0;
 
-        foreach (var target in Targets)
+        foreach (var target in targets)
         {
             try
             {
@@ -117,6 +128,10 @@ public sealed class ModelCatalogContractProbe
                     failures.Add($"{target.Label}:DEFAULT_COUNT_{defaults.Length}");
                 }
 
+                var available = 0;
+                var unavailable = 0;
+                var probeEligible = 0;
+                bool? defaultAvailable = null;
                 foreach (var pool in pools)
                 {
                     var publicId = pool.Code?.Trim() ?? string.Empty;
@@ -137,8 +152,22 @@ public sealed class ModelCatalogContractProbe
                     else if (!string.Equals(member.HealthStatus, "Healthy", StringComparison.OrdinalIgnoreCase)
                         && !string.Equals(member.HealthStatus, "Degraded", StringComparison.OrdinalIgnoreCase))
                     {
+                        unavailable++;
+                        if (member.IsRecoveryProbeAvailable) probeEligible++;
+                        if (pool.IsDefault && defaults.Length == 1) defaultAvailable = false;
                         failures.Add($"{target.Label}:MODEL_UNAVAILABLE");
                     }
+                    else
+                    {
+                        available++;
+                        if (pool.IsDefault && defaults.Length == 1) defaultAvailable = true;
+                    }
+                }
+
+                if (target == LiteraryChat)
+                {
+                    // 失配代码会去重，不能据此推断受影响的目录项数。未知项也不能算作可用。
+                    chat = new LiteraryChatAvailability(pools.Count, available, unavailable, probeEligible, defaultAvailable);
                 }
 
                 var runtimeDefaults = runtimePools.Where(pool => pool.IsDefault).ToArray();
@@ -155,22 +184,27 @@ public sealed class ModelCatalogContractProbe
                     failures.Add($"{target.Label}:DEFAULT_RUNTIME_MISMATCH");
                 }
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
+                if (target == LiteraryChat) chat = null;
                 failures.Add($"{target.Label}:PROBE_{ex.GetType().Name.ToUpperInvariant()}");
             }
         }
 
         var distinctFailures = failures.Distinct(StringComparer.Ordinal).ToArray();
         var output = distinctFailures.Length == 0
-            ? $"{Targets.Length} 个业务选择器、{catalogEntries} 个对外模型均与运行时目录一致且当前可用"
+            ? $"{targets.Length} 个业务选择器、{catalogEntries} 个对外模型均与运行时目录一致且当前可用"
             : $"业务模型目录有 {distinctFailures.Length} 处契约失配：{string.Join("、", distinctFailures.Take(5))}";
         return new ModelCatalogContractProbeResult(
             distinctFailures.Length,
-            Targets.Length,
+            targets.Length,
             catalogEntries,
             output,
-            distinctFailures);
+            distinctFailures) { LiteraryChat = chat };
     }
 }
 
@@ -181,4 +215,10 @@ public sealed record ModelCatalogContractProbeResult(
     int TargetCount,
     int CatalogEntryCount,
     string Output,
-    IReadOnlyList<string> Failures);
+    IReadOnlyList<string> Failures)
+{
+    public LiteraryChatAvailability? LiteraryChat { get; init; }
+}
+
+public sealed record LiteraryChatAvailability(
+    int Total, int Available, int Unavailable, int ProbeEligible, bool? DefaultAvailable);

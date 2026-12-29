@@ -1,0 +1,86 @@
+using PrdAgent.Api.Middleware;
+using PrdAgent.Infrastructure.Services;
+
+namespace PrdAgent.Api.Services;
+
+/// <summary>
+/// 仅在带版本的 CDS 分支提供只读、固定字段的监测摘要。不可读日志原文、指定 URL、
+/// 选用户或触发生成。逐次完成的业务记录仍走有身份校验的采集接口。
+/// </summary>
+internal sealed class PerceptionHealth
+{
+    private readonly SemaphoreSlim _gate = new(1);
+    private readonly TimeProvider _clock;
+    private readonly string _revision;
+    private FocusSample? _last;
+
+    private PerceptionHealth(string revision, TimeProvider clock)
+    {
+        _revision = revision;
+        _clock = clock;
+    }
+
+    internal static PerceptionHealth? Create(string? branch, string? scope, string? actualCommit, TimeProvider? clock = null)
+    {
+        if (string.IsNullOrWhiteSpace(branch) || !branch.Contains("::")
+            || actualCommit is not { Length: 40 } || !actualCommit.All(char.IsAsciiHexDigit)
+            || !string.Equals(scope, $"{branch}::revision::{actualCommit}", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return new PerceptionHealth(actualCommit, clock ?? TimeProvider.System);
+    }
+
+    internal sealed record FocusSample(string Revision, DateTimeOffset CheckedAt, int Failures, LiteraryChatAvailability? LiteraryChat);
+
+    // 共享复查结果并拒绝并发排队。重复读到同一时间戳不构成第二次观测。
+    internal async Task<FocusSample?> ReadAsync(
+        Func<CancellationToken, Task<ModelCatalogContractProbeResult>> read, CancellationToken ct)
+    {
+        if (!await _gate.WaitAsync(0, ct)) return null;
+        try
+        {
+            if (_last is not null && _clock.GetUtcNow() - _last.CheckedAt < TimeSpan.FromSeconds(12))
+                return _last;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(6));
+            var result = await read(timeout.Token);
+            timeout.Token.ThrowIfCancellationRequested();
+            _last = new FocusSample(_revision, _clock.GetUtcNow(), result.FailureCount, result.LiteraryChat);
+            return _last;
+        }
+        finally { _gate.Release(); }
+    }
+
+    internal void Map(IEndpointRouteBuilder app)
+    {
+        app.MapGet("/api/healthz/perception", (HttpContext context, ApiFaultTracker faults) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            return Results.Json(new
+            {
+                revision = _revision,
+                checkedAt = _clock.GetUtcNow(),
+                polls = faults.ReadPollLog(),
+                literary = faults.ReadLiteraryLog(),
+                requests = faults.RequestsWithinWindow(),
+                exceptions = faults.CountWithinWindow(),
+            }, contentType: "application/health+json");
+        }).AllowAnonymous();
+
+        app.MapGet("/api/healthz/perception/literary", async (
+            HttpContext context, ModelCatalogContractProbe catalog, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            try
+            {
+                var sample = await ReadAsync(catalog.CheckLiteraryChatAsync, ct);
+                return sample is null
+                    ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable)
+                    : Results.Json(sample, contentType: "application/health+json");
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+        }).AllowAnonymous();
+    }
+}
