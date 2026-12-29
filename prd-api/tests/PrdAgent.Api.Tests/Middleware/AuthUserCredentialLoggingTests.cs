@@ -4,6 +4,9 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Configuration;
+using PrdAgent.Api.Services.BackgroundTasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Driver;
 using Moq;
@@ -332,6 +335,56 @@ public sealed class AuthUserCredentialLoggingTests
         Assert.Equal("RESPONSE_INCOMPLETE", log.ErrorCode);
         Assert.Null(log.ResponseBody);
         Assert.Equal(65537, log.ResponseBodyBytes);
+    }
+
+    private static TaskAdmissionService Admission() =>
+        new(null!, new ConfigurationBuilder().Build(), executions: Mock.Of<ITaskExecutionCoordinator>());
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StreamingResponseWithoutAcceptSendsFirstChunkBeforeHandlerReturns(bool eventStream)
+    {
+        var fixture = new LogFixture();
+        var context = NewContext("/api/example", false);
+        var output = (MemoryStream)context.Response.Body;
+        var task = new TaskAdmissionMiddleware(async ctx =>
+        {
+            if (eventStream) ctx.Response.ContentType = "text/event-stream; charset=utf-8";
+            else ctx.Features.Get<IHttpResponseBodyFeature>()!.DisableBuffering();
+            await ctx.Response.WriteAsync("data: first\n\n");
+            await ctx.Response.Body.FlushAsync();
+            Assert.Equal("data: first\n\n", Encoding.UTF8.GetString(output.ToArray()));
+            await ctx.Response.WriteAsync("data: last\n\n");
+        });
+        await new RequestResponseLoggingMiddleware(ctx => task.InvokeAsync(ctx, Admission()),
+            NullLogger<RequestResponseLoggingMiddleware>.Instance, fixture.Db, fixture.Cache.Object).InvokeAsync(context);
+        Assert.Equal("data: first\n\ndata: last\n\n", Encoding.UTF8.GetString(output.ToArray()));
+        var log = Assert.Single(fixture.Completed);
+        Assert.Null(log.ResponseBody);
+        Assert.Equal(eventStream, log.IsEventStream);
+    }
+
+    [Fact]
+    public async Task CleanupErrorAfterHandlerReturnsRetainsReceiptAndCountsFault()
+    {
+        var fixture = new LogFixture();
+        var context = NewContext("/api/example", false);
+        var output = (MemoryStream)context.Response.Body;
+        const string receipt = "{\"success\":true,\"data\":{\"id\":\"receipt-id\"}}";
+        var faults = new ApiFaultTracker();
+        var task = new TaskAdmissionMiddleware(ctx => ctx.Response.WriteAsync(receipt));
+        var errors = new ExceptionMiddleware(async ctx =>
+        {
+            await task.InvokeAsync(ctx, Admission());
+            throw new InvalidOperationException("cleanup failed");
+        }, NullLogger<ExceptionMiddleware>.Instance, faults);
+        await new RequestResponseLoggingMiddleware(errors.InvokeAsync,
+            NullLogger<RequestResponseLoggingMiddleware>.Instance, fixture.Db, fixture.Cache.Object).InvokeAsync(context);
+        Assert.Equal(receipt, Encoding.UTF8.GetString(output.ToArray()));
+        Assert.Equal(200, context.Response.StatusCode);
+        Assert.Equal("completed", Assert.Single(fixture.Completed).Status);
+        Assert.Equal(1, faults.CountWithinWindow());
     }
 
     private static async Task<ApiRequestLog> RecordAsync(string path, int code, string response, string? request = null)

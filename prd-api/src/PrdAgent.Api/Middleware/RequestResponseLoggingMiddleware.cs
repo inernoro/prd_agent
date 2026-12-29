@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.AspNetCore.Http.Features;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Diagnostics;
@@ -329,10 +330,10 @@ public class RequestResponseLoggingMiddleware
             }
 
             // 只允许在检查上限内暂存。敏感及排除路径不解码、不提取摘要或长度。
-            var originalBodyStream = context.Response.Body;
+            var originalBody = context.Features.GetRequiredFeature<IHttpResponseBodyFeature>();
             var inspect = shouldPersistApiLog && !carriesCredential;
-            using var capture = new ApiLogResponseStream(originalBodyStream, MaxInspectResponseBytes);
-            context.Response.Body = capture;
+            using var capture = new ApiLogResponseStream(originalBody.Stream, context.Response, MaxInspectResponseBytes);
+            context.Features.Set<IHttpResponseBodyFeature>(new ApiLogBodyFeature(capture, originalBody));
             var sent = false;
             try
             {
@@ -345,14 +346,17 @@ public class RequestResponseLoggingMiddleware
             }
             finally
             {
-                context.Response.Body = originalBodyStream;
+                context.Features.Set(originalBody);
                 sw.Stop();
                 preInsertCts?.Cancel();
 
                 var statusCode = context.Response.StatusCode;
-                var responseBody = sent && inspect ? capture.Text : null;
-                var apiSummary = sent ? SummarizeApiResponse(responseBody) : "success=false errorCode=RESPONSE_INCOMPLETE";
-                long? responseBytes = inspect ? capture.Bytes : null;
+                var streaming = capture.Streaming;
+                var responseBody = sent && inspect && !streaming ? capture.Text : null;
+                var apiSummary = !sent ? "success=false errorCode=RESPONSE_INCOMPLETE"
+                    : capture.IsEventStream ? "stream=text/event-stream"
+                    : streaming ? "stream=unbuffered" : SummarizeApiResponse(responseBody);
+                long? responseBytes = inspect && !streaming ? capture.Bytes : null;
 
                 if (shouldPersistApiLog && requestCtx != null)
                 {
@@ -367,7 +371,7 @@ public class RequestResponseLoggingMiddleware
                         startedAt,
                         endedAt: DateTime.UtcNow,
                         durationMs: sw.ElapsedMilliseconds,
-                        isEventStream: false,
+                        isEventStream: capture.IsEventStream,
                         apiSummary: apiSummary,
                         ctx: finalCtx,
                         responseBodyText: carriesCredential ? null : responseBody,

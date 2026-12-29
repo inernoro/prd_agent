@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.AspNetCore.Http.Features;
 
 namespace PrdAgent.Api.Middleware;
 
@@ -6,9 +7,24 @@ namespace PrdAgent.Api.Middleware;
 /// 普通响应在检查上限内暂存，允许异常处理器替换未发送的内容。
 /// 首次越界时按顺序送出暂存区和当前块，之后只计数，绝不解析半段 JSON。
 /// </summary>
-internal sealed class ApiLogResponseStream(Stream destination, int limit) : Stream
+internal sealed class ApiLogResponseStream(Stream destination, HttpResponse response, int limit) : Stream
 {
     private readonly MemoryStream _pending = new();
+    // 请求的 Accept 不足以判定流式输出，控制器可能在开始响应后才确定格式。
+    private bool _disableBuffering;
+    internal bool IsEventStream
+    {
+        get
+        {
+            var type = response.ContentType.AsSpan();
+            var separator = type.IndexOf(';');
+            if (separator >= 0) type = type[..separator];
+            return type.Trim().Equals("text/event-stream", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+    internal bool Streaming => _disableBuffering || IsEventStream;
+    internal void DisableBuffering() => _disableBuffering = true;
+    internal bool HandlerReturned { get; set; }
     internal bool Forwarding { get; private set; }
     internal long Bytes { get; private set; }
     internal string? Text => Forwarding || Bytes == 0
@@ -23,7 +39,7 @@ internal sealed class ApiLogResponseStream(Stream destination, int limit) : Stre
 
     private bool Buffer(ReadOnlySpan<byte> data)
     {
-        if (Forwarding || data.Length > limit - Bytes) return false;
+        if (Forwarding || data.Length > limit - Bytes || Streaming) return false;
         // 限制 MemoryStream 最后一次扩容，避免按两倍增长越过上限。
         var needed = (int)Bytes + data.Length;
         if (needed > _pending.Capacity)
@@ -50,6 +66,7 @@ internal sealed class ApiLogResponseStream(Stream destination, int limit) : Stre
             Forwarding = true;
             if (_pending.Length > 0) destination.Write(_pending.GetBuffer(), 0, (int)_pending.Length);
         }
+        if (buffer.IsEmpty) return;
         destination.Write(buffer);
         Bytes += buffer.Length;
     }
@@ -66,13 +83,23 @@ internal sealed class ApiLogResponseStream(Stream destination, int limit) : Stre
             Forwarding = true;
             await SendPendingAsync(ct);
         }
+        if (buffer.IsEmpty) return;
         await destination.WriteAsync(buffer, ct);
         Bytes += buffer.Length;
     }
 
-    // JSON 写入器也会 Flush。尚未越界时必须保留改写机会，流式端点在外层跳过本包装。
-    public override void Flush() { if (Forwarding) destination.Flush(); }
-    public override Task FlushAsync(CancellationToken ct) => Forwarding ? destination.FlushAsync(ct) : Task.CompletedTask;
+    // JSON 写入器也会 Flush。仅流式输出和已经越界的响应在处理器返回前提交。
+    public override void Flush()
+    {
+        if (!Forwarding && Streaming) Write(ReadOnlySpan<byte>.Empty);
+        if (Forwarding) destination.Flush();
+    }
+
+    public override async Task FlushAsync(CancellationToken ct)
+    {
+        if (!Forwarding && Streaming) await WriteAsync(ReadOnlyMemory<byte>.Empty, ct);
+        if (Forwarding) await destination.FlushAsync(ct);
+    }
     public override bool CanWrite => destination.CanWrite;
     public override bool CanRead => false;
     public override bool CanSeek => false;
@@ -86,5 +113,15 @@ internal sealed class ApiLogResponseStream(Stream destination, int limit) : Stre
     {
         if (disposing) _pending.Dispose();
         base.Dispose(disposing);
+    }
+}
+
+internal sealed class ApiLogBodyFeature(ApiLogResponseStream buffer, IHttpResponseBodyFeature original)
+    : StreamResponseBodyFeature(buffer, original)
+{
+    public override void DisableBuffering()
+    {
+        buffer.DisableBuffering();
+        base.DisableBuffering();
     }
 }

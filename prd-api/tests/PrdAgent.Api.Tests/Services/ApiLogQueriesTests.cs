@@ -91,6 +91,26 @@ public class ApiLogQueriesTests
     }
 
     [Fact]
+    public async Task DeepPageKeepsTheOriginalTimeSortAndComputesLastPageTotal()
+    {
+        var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);
+        var filter = Builders<ApiRequestLog>.Filter.Empty;
+        logs.Setup(x => x.FindAsync(filter, It.IsAny<FindOptions<ApiRequestLog, ApiRequestLog>>(), It.IsAny<CancellationToken>()))
+            .Callback<FilterDefinition<ApiRequestLog>, FindOptions<ApiRequestLog, ApiRequestLog>, CancellationToken>((_, opts, _) =>
+            {
+                Assert.Equal(2000, opts.Skip);
+                var sort = opts.Sort.Render(new RenderArgs<ApiRequestLog>(
+                    BsonSerializer.LookupSerializer<ApiRequestLog>(), BsonSerializer.SerializerRegistry));
+                Assert.Equal(new BsonDocument("StartedAt", -1), sort);
+            })
+            .ReturnsAsync(Cursor([new ApiRequestLog { Id = "last" }]));
+
+        var (rows, count) = await ApiLogQueries.PageAsync(logs.Object, filter, false, 21, 100, default);
+        Assert.Equal("last", Assert.Single(rows).Id);
+        Assert.Equal(2001, count);
+    }
+
+    [Fact]
     public async Task HistoryRanksIdsAndReadsOnlyTheRequestedPage()
     {
         var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);

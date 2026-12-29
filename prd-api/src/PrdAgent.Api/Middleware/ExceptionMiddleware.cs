@@ -13,10 +13,13 @@ public class ExceptionMiddleware
     private readonly RequestDelegate _next;
     private readonly ILogger<ExceptionMiddleware> _logger;
 
-    public ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionMiddleware> logger)
+    private readonly ApiFaultTracker? _faults;
+
+    public ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionMiddleware> logger, ApiFaultTracker? faults = null)
     {
         _next = next;
         _logger = logger;
+        _faults = faults;
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -47,6 +50,12 @@ public class ExceptionMiddleware
                     context.Request.Method, preview.Path, ex.GetType().Name);
             else
                 _logger.LogError(ex, "Unhandled exception occurred");
+            // 仅保护已经正常返回且确有输出的业务结果。清理异常仍进入现有故障探针。
+            if (context.Response.Body is ApiLogResponseStream { HandlerReturned: true, Bytes: > 0 })
+            {
+                _faults?.Record();
+                return;
+            }
             // 已发送的响应无法改写。让服务器中止传输，避免给半段业务结果追加错误 JSON。
             if (context.Response.HasStarted || context.Response.Body is ApiLogResponseStream { Forwarding: true })
                 throw;

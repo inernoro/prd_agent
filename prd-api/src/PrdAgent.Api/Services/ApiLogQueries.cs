@@ -86,16 +86,16 @@ internal static class ApiLogQueries
         var offset = (long)(page - 1) * size;
         var options = new FindOptions { MaxTime = TimeLimit };
         var countOptions = new CountOptions { MaxTime = TimeLimit };
-        var order = Builders<ApiRequestLog>.Sort.Descending(x => x.StartedAt).Descending(x => x.Id);
+        var byTime = Builders<ApiRequestLog>.Sort.Descending(x => x.StartedAt);
 
         // 运行中轮询走 Status 部分索引。常见的空页/不足一页只查一次，不碰历史正文。
-        // 深页沿用分页，避免把不受限的用户输入传给 $topN。
+        // 深页保留原来的单字段排序，避免依赖额外的复合索引。
         if (running || offset + size > MaxRankedIds)
         {
             if (offset > int.MaxValue)
                 return ([], await logs.CountDocumentsAsync(filter, countOptions, ct));
 
-            var rows = await logs.Find(filter, options).Sort(order).Skip((int)offset).Limit(size + 1)
+            var rows = await logs.Find(filter, options).Sort(byTime).Skip((int)offset).Limit(size + 1)
                 .Project<ApiRequestLog>(ListProjection()).ToListAsync(ct);
             var total = rows.Count <= size && (rows.Count > 0 || offset == 0)
                 ? offset + rows.Count : await logs.CountDocumentsAsync(filter, countOptions, ct);
@@ -111,7 +111,7 @@ internal static class ApiLogQueries
         var count = ranked["total"].ToInt64();
         if (ids.Count == 0) return ([], count);
         var pageFilter = filter & new BsonDocument("_id", new BsonDocument("$in", ids));
-        var items = await logs.Find(pageFilter, options).Sort(order).Project<ApiRequestLog>(ListProjection()).ToListAsync(ct);
+        var items = await logs.Find(pageFilter, options).Sort(byTime.Descending(x => x.Id)).Project<ApiRequestLog>(ListProjection()).ToListAsync(ct);
         return (items, count);
     }
 }
