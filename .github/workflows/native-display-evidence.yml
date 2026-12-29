@@ -3,93 +3,71 @@ on:
   push:
     branches: [codex/verify-win-display-54ed8e]
     paths: [.github/workflows/native-display-evidence.yml]
-permissions: {}
+permissions: {contents: read}
 jobs:
   display:
     runs-on: windows-2025
-    timeout-minutes: 6
+    timeout-minutes: 12
     steps:
-      - name: Check native scale on the ephemeral Windows desktop
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/native-display
+      - name: Prepare one-use transport
+        run: node .github/native-display/envelope.cjs init "$env:RUNNER_TEMP"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: request
+          path: ${{ runner.temp }}/public.der
+          if-no-files-found: error
+          retention-days: 1
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.12.4
+      - name: Install the pinned browser driver in isolation
         shell: pwsh
         run: |
+          $dir=Join-Path $env:RUNNER_TEMP 'probe'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          Copy-Item .github/native-display/* $dir
+          Set-Location $dir
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Receive the verified offline fixture
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_HASH: 5bb010cbbbd5cef8fbdc971ef3d77955f82753f84b9f009557897f74245b00aa
+        run: node .github/native-display/envelope.cjs receive "$env:RUNNER_TEMP"
+      - name: Capture using real Chrome windows at two native display scales
+        shell: pwsh
+        env:
+          RETURN_KEY: MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAzUaKfwwmdrXixyeAbf3MsiXGgRLZSYlj1Ipe4nstcGSJz4J4t/iG4YD7QGSNUmnSv9CIaj3/B+pORPjz6WqqN1G613Q68ze310aHcHZp/R9jnLbMcivcbyRIsgIeNi8SVdAJR0PF7tp/oWdwrBRvJvnJ8zGoHqO7pt1ptuSFwpqoZQUCPhBYohESp5G3SZUZWETaNXrdcvdiWC3zqAOf/Iwl1FC7cL++6PaFmAbN/IVCRJYif2RiuB5und69JhWDSYf4slp8D9YYjLlqiMG08pA64g/SJun5meHxzbbVNOMIWr5Q4H+p8S8S1A7SE94cH7lXcx5yFaIgVgan86IJ5faW2E75z0eFHqVKqrQOP3AFd0il/Vuogbc0kboxav+hiHtUiXhJo+oXgA+SVr4p85PIYywJQlvE+yXvuZmRCsrJT+OZoc/gv3eM+FkVslOBjj81aebaWiFSejN7xcxas0B2GNUNXV0EaP2tWys7yuIPjwbQGT/LXf93e17bjTVTAgMBAAE=
+        run: |
           $ErrorActionPreference='Stop'
-          Add-Type -TypeDefinition @'
-          using System;
-          using System.Runtime.InteropServices;
-          public static class DisplayScale {
-           [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint f,out uint paths,out uint modes);
-           [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint f,ref uint n,IntPtr paths,ref uint m,IntPtr modes,IntPtr t);
-           [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(IntPtr v);
-           [DllImport("user32.dll")] static extern int DisplayConfigSetDeviceInfo(IntPtr v);
-           [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
-           [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr w,uint flags);
-           [DllImport("user32.dll")] static extern int GetSystemMetrics(int x);
-           [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr m,int kind,out uint x,out uint y);
-           [DllImport("shcore.dll")] static extern int GetScaleFactorForMonitor(IntPtr m,out int pct);
-           public static string Read() {
-             var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
-             try {
-               var mon=MonitorFromWindow(IntPtr.Zero,1);
-               uint x,y;int pct;
-               int a=GetDpiForMonitor(mon,0,out x,out y), b=GetScaleFactorForMonitor(mon,out pct);
-               return String.Format("monitor={0}x{1} dpi={2},{3} scale={4} codes={5},{6}",GetSystemMetrics(0),GetSystemMetrics(1),x,y,pct,a,b);
-             } finally {SetThreadDpiAwarenessContext(old);}
-           }
-           public static int Apply(int percent) {
-             uint n,m;int err=GetDisplayConfigBufferSizes(2,out n,out m); if(err!=0||n==0)return err==0?-1:err;
-             IntPtr p=Marshal.AllocHGlobal(checked((int)n*128)),q=Marshal.AllocHGlobal(checked((int)m*128)),v=Marshal.AllocHGlobal(32);
-             try {
-              err=QueryDisplayConfig(2,ref n,p,ref m,q,IntPtr.Zero); if(err!=0||n==0)return err==0?-2:err;
-              Marshal.WriteInt32(v,0,-3); Marshal.WriteInt32(v,4,32);
-              for(int j=0;j<3;j++) Marshal.WriteInt32(v,8+4*j,Marshal.ReadInt32(p,4*j));
-              err=DisplayConfigGetDeviceInfo(v);if(err!=0)return err;
-              int min=Marshal.ReadInt32(v,20), current=Marshal.ReadInt32(v,24), max=Marshal.ReadInt32(v,28);
-              Console.WriteLine("scale range {0}/{1}/{2}",min,current,max);
-              int target=min+(percent-100)/25; if(target>max)return -3;
-              Marshal.WriteInt32(v,0,-4);Marshal.WriteInt32(v,4,24);Marshal.WriteInt32(v,20,target);
-              return DisplayConfigSetDeviceInfo(v);
-             }finally{Marshal.FreeHGlobal(v);Marshal.FreeHGlobal(q);Marshal.FreeHGlobal(p);}
-           }
-          }
-          '@
-          Write-Output "Session $((Get-Process -Id $PID).SessionId) interactive $([Environment]::UserInteractive)"
-          Write-Output ([DisplayScale]::Read())
-          Add-Type -TypeDefinition @'
-          using System;
-          using System.Runtime.InteropServices;
-          using System.Collections.Generic;
-          public static class VideoMode {
-           [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool EnumDisplaySettings(string device,int mode,IntPtr dm);
-           [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int ChangeDisplaySettings(IntPtr dm,uint flags);
-           public static int Select() {
-            var p=Marshal.AllocHGlobal(4096);
-            try {
-             int best=-1,score=-1;
-             var list=new SortedSet<string>();
-             for (int i=0;i<1024;i++) {
-              Marshal.WriteInt16(p,68,220);Marshal.WriteInt16(p,70,0);
-              if(!EnumDisplaySettings(null,i,p))break;
-              int width=Marshal.ReadInt32(p,172),height=Marshal.ReadInt32(p,176),bits=Marshal.ReadInt32(p,168);
-              if(bits!=32) continue;
-              list.Add(width+"x"+height);
-              int q=width*height;
-              if(width==1920 && height==1080)q=Int32.MaxValue;
-              if(q>score){best=i;score=q;}
-             }
-             Console.WriteLine("modes "+string.Join(" ",list));
-             if(best<0||!EnumDisplaySettings(null,best,p))return -1;
-             Marshal.WriteInt32(p,72,0x180000);
-             return ChangeDisplaySettings(p,0);
-            }finally{Marshal.FreeHGlobal(p);}
-           }
-          }
-          '@
-          Write-Output "set-resolution $([VideoMode]::Select())"
-          Start-Sleep -Seconds 2
-          Write-Output "actual $([DisplayScale]::Read())"
-          Write-Output "fonts $((Get-ChildItem 'C:\Windows\Fonts' | Where-Object Name -match 'msyh|simsun|deng|notosans(cjk|sc)|simhei' | Select-Object -ExpandProperty Name) -join ',')"
+          Set-Location (Join-Path $env:RUNNER_TEMP 'probe')
+          . ./dpi-lib.ps1
+          . ./resolution.ps1
           foreach ($pct in @(125,150)) {
             $rc=[DisplayScale]::Apply($pct)
             Start-Sleep -Seconds 2
-            Write-Output "request=$pct rc=$rc $([DisplayScale]::Read())"
+            $readout=[DisplayScale]::Read()
+            Write-Output "AUDIT request=$pct rc=$rc $readout"
+            if ($rc -ne 0 -or $readout -notlike "*scale=$pct *") {throw "Scale unavailable"}
+            @{percent=$pct;native=$readout;result=$rc;session=(Get-Process -Id $PID).SessionId;interactive=[Environment]::UserInteractive} | ConvertTo-Json -Compress | Set-Content -Encoding utf8 -Path (Join-Path $env:RUNNER_TEMP "display-$pct.json")
+            node ./capture.cjs "$env:RUNNER_TEMP" "$pct"
+            if ($LASTEXITCODE -ne 0) { throw "Native capture stopped" }
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: evidence
+          path: ${{ runner.temp }}/evidence-*.bin
+          if-no-files-found: error
+          retention-days: 1
+      - name: Remove temporary inputs
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($item in @('source.gz','session.pem','public.der','evidence-125.bin','evidence-150.bin')) {
+            $file=Join-Path $env:RUNNER_TEMP $item
+            if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
           }
