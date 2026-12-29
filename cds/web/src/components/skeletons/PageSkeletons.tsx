@@ -287,6 +287,18 @@ export function pageSkeletonForPath(pathname: string, capabilities: { canManageP
       const hasScope = Boolean((params.get('project') && params.get('target')) || params.get('request') || pathname.split('/')[3]);
       return <ReleaseApprovalSkeleton hasScope={hasScope} />;
     }
+    case 'perception': return (
+      <div className="flex min-h-0 flex-1 flex-col gap-4 p-5" role="status" aria-label="正在载入感知网络">
+        <span className="cds-loading-skeleton-line h-8 w-40" />
+        <div className="cds-loading-skeleton-panel min-h-0 flex-1" />
+        <div className="grid grid-cols-3 gap-4 sm:grid-cols-6">
+          {Array.from({ length: 6 }, (_, i) => <span key={i} className="cds-loading-skeleton-line h-6" />)}
+        </div>
+        <div className="grid h-[24%] grid-cols-2 gap-3 sm:grid-cols-3">
+          {Array.from({ length: 6 }, (_, i) => <div key={i} className="cds-loading-skeleton-panel" />)}
+        </div>
+      </div>
+    );
     case 'monitor': return scene.route === '/status' && readStatusLocation(new URLSearchParams(capabilities.search)).view === 'home' ? <MonitorHomeSkeleton /> : <MonitorCenterSkeleton />;
     case 'project-monitor': return <ProjectStatusSkeleton />;
     case 'branch-detail': {

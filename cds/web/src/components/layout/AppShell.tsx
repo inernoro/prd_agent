@@ -13,7 +13,7 @@ import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Activity, ChartNoAxesCombined, Check, CircleAlert, Clock, Contrast, Database, Expand, FileText, Gauge, KeyRound, Layers, LayoutGrid,
-  LogOut, Menu, Monitor, Moon, MoreVertical, Plus, RefreshCw, Rocket, Scaling, Search, SearchCode, Settings, ShieldCheck,
+  LogOut, Menu, Monitor, Moon, MoreVertical, Plus, Radar, RefreshCw, Rocket, Scaling, Search, SearchCode, Settings, ShieldCheck,
   ChartColumn, ClipboardList, Shrink, SlidersHorizontal, SquareTerminal, Sun, Target, Upload, UserRound, X } from 'lucide-react';
 import { CommandPalette } from '@/components/CommandPalette';
 import { BugReportDialog, OPEN_BUG_REPORT_EVENT } from '@/components/BugReportDialog';
@@ -198,6 +198,7 @@ const preloadReportsPage = (): void => { void import('@/pages/ReportsPage'); };
 const preloadCodeReviewsPage = (): void => { void import('@/pages/CodeReviewsPage'); };
 const preloadTaskSchedulePage = (): void => { void import('@/pages/TaskSchedulePage'); };
 const preloadStatusPage = (): void => { void import('@/pages/StatusPage'); };
+const preloadPerceptionPage = (): void => { void import('@/pages/PerceptionPage'); };
 
 function shellLoginHref(mode?: string): string {
   const path = mode === 'github' ? '/api/auth/github/login' : '/login';
@@ -222,6 +223,7 @@ function activeNavKeyFor(pathname: string): AppNavKey {
   if (pathname.startsWith('/release-center') || pathname.startsWith('/release-console')) return 'release-center';
   if (pathname.startsWith('/task-schedule')) return 'task-schedule';
   if (pathname.startsWith('/reports')) return 'reports';
+  if (/^\/perception\/?$/.test(pathname)) return 'perception';
   if (pathname === '/perf') return 'improvements';
   if (pathname.startsWith('/code-reviews')) return 'code-reviews';
   if (pathname.startsWith('/engineering-planning')) return 'engineering-planning';
@@ -755,6 +757,21 @@ function RailNav({
           <span className="cds-rail-short">监控</span>
         </Link>
         </> : null}
+        {canManageSettings && <Link
+          to="/perception"
+          className="cds-rail-item"
+          data-active={active === 'perception' ? 'true' : 'false'}
+          aria-current={active === 'perception' ? 'page' : undefined}
+          aria-label="感知"
+          title="感知（查看部署信号与判定依据）"
+          onClick={onNavigate}
+          onMouseEnter={preloadPerceptionPage}
+          onFocus={preloadPerceptionPage}
+        >
+          <Radar />
+          <span className="cds-rail-full">感知</span>
+          <span className="cds-rail-short">感知</span>
+        </Link>}
         {(status?.user?.id || status?.improvementAccess) && <Link to={projectDestination('perf', projectId)} className="cds-rail-item" onClick={onNavigate}
           data-active={active === 'improvements' ? 'true' : 'false'} aria-label="持续优化" title="持续优化（哪些接口慢、怎么改、改了有没有变快）">
           <ChartNoAxesCombined />
