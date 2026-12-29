@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Driver;
 using Moq;
 using PrdAgent.Api.Middleware;
+using PrdAgent.Api.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
@@ -82,6 +83,7 @@ public sealed class AuthUserCredentialLoggingTests
     }
 
     [Theory]
+    [InlineData("/api/instance-sync/token", 200, false)]
     [InlineData("/api/v1/auth/login", 200, false)]
     [InlineData("/api/v1/auth/login", 401, false)]
     [InlineData("/api/v1/auth/reset-password", 200, false)]
@@ -190,6 +192,108 @@ public sealed class AuthUserCredentialLoggingTests
         Assert.Equal(requestBody, log.RequestBody);
         Assert.Equal(responseBody, log.ResponseBody);
         AssertMetadata(context, log, path, 200, false);
+    }
+
+    [Theory]
+    [InlineData("/api/daily-tips/visible", "{\"success\":true,\"data\":{\"items\":[1,2],\"total\":42}}", "items=2 total=42")]
+    [InlineData("/api/logs/api/abc", "{\"success\":true,\"data\":{\"responseBody\":\"prior\"}}", "omitted(log)")]
+    [InlineData("/api/logs/llm/meta", "opaque", "omitted(log)")]
+    [InlineData("/api/web-pages/annotation-runtime.js", "function annotate() {}", "omitted(static)")]
+    [InlineData("/api/version/", "{\"version\":\"test\"}", "omitted(static)")]
+    public async Task SuccessfulReadsRetainMetadataWithoutCopyingResponses(string path, string body, string summary)
+    {
+        var log = await RecordAsync(path, 200, body);
+        Assert.Equal("completed", log.Status);
+        Assert.Contains(summary, log.ApiSummary);
+        Assert.True(log.ResponseBodyTruncated);
+        Assert.Equal(Encoding.UTF8.GetByteCount(body), log.ResponseBodyBytes);
+        Assert.Null(log.ResponseBody);
+        Assert.Null(log.Curl);
+        Assert.StartsWith("curl -X GET", ApiLogReplay.Curl(log));
+    }
+
+    [Theory]
+    [InlineData(200)]
+    [InlineData(503)]
+    public async Task FailureKeepsEvidenceEvenOnReadAndHttpSuccess(int code)
+    {
+        const string body = "{\"success\":false,\"error\":{\"code\":\"QUERY_TIMEOUT\",\"message\":\"重试\"}}";
+        var log = await RecordAsync("/api/logs/api", code, body);
+        Assert.Equal("failed", log.Status);
+        Assert.Equal("QUERY_TIMEOUT", log.ErrorCode);
+        Assert.Equal(body, log.ResponseBody);
+        Assert.Equal(Encoding.UTF8.GetByteCount(body), log.ResponseBodyBytes);
+        Assert.False(log.ResponseBodyTruncated);
+    }
+
+    [Fact]
+    public async Task OnlySanitizedRequestIsStoredAndReplayUsesThatCopy()
+    {
+        const string request = "{\"prompt\":\"sensitive-example\",\"page\":3}";
+        var log = await RecordAsync("/api/example", 201, "{\"success\":true}", request);
+        Assert.Null(log.Curl);
+        Assert.DoesNotContain("sensitive-example", log.RequestBody);
+        Assert.Contains("\"page\":3", log.RequestBody);
+        Assert.Contains(log.RequestBody!, ApiLogReplay.Curl(log));
+        var malformed = await RecordAsync("/api/example", 400, "invalid", request[..^1]);
+        Assert.Null(malformed.RequestBody);
+        Assert.True(malformed.RequestBodyTruncated);
+        Assert.DoesNotContain("sensitive-example", ApiLogReplay.Curl(malformed));
+    }
+
+    [Fact]
+    public async Task OversizedResponseIsForwardedInFullAndNeverRecordedAsPartialJson()
+    {
+        var log = await RecordAsync("/api/example", 200, new string('中', 50000));
+        Assert.Equal(150000, log.ResponseBodyBytes);
+        Assert.Null(log.ResponseBody);
+        Assert.Contains("omitted(size)", log.ApiSummary);
+    }
+
+    [Fact]
+    public async Task LargeSuccessfulWriteResponseIsOmittedButNonstandardNeighborRemains()
+    {
+        var body = "{\"success\":true,\"data\":\"" + new string('x', 5000) + "\"}";
+        Assert.Null((await RecordAsync("/api/example", 200, body, "{}")).ResponseBody);
+        Assert.Equal("plain", (await RecordAsync("/api/logs-neighbor", 200, "plain")).ResponseBody);
+    }
+
+    [Fact]
+    public async Task SlowWriteUsesOneIdentityAndOnlyFinalRecordContainsRequest()
+    {
+        var fixture = new LogFixture();
+        var context = NewContext("/api/example", false);
+        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes("{\"value\":17}"));
+        await new RequestResponseLoggingMiddleware(async ctx =>
+        {
+            var running = await fixture.Running.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            Assert.Null(running.RequestBody);
+            Assert.Null(running.Curl);
+            await ctx.Response.WriteAsync("{\"success\":true}");
+        }, NullLogger<RequestResponseLoggingMiddleware>.Instance, fixture.Db, fixture.Cache.Object).InvokeAsync(context);
+        var final = Assert.Single(fixture.Completed);
+        Assert.Equal((await fixture.Running.Task).Id, final.Id);
+        Assert.Equal("{\"value\":17}", final.RequestBody);
+        Assert.Null(final.Curl);
+    }
+
+    private static async Task<ApiRequestLog> RecordAsync(string path, int code, string response, string? request = null)
+    {
+        var fixture = new LogFixture();
+        var context = NewContext(path, false);
+        context.Request.Method = request == null ? "GET" : "POST";
+        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(request ?? ""));
+        context.Request.ContentLength = context.Request.Body.Length;
+        var output = (MemoryStream)context.Response.Body;
+        await new RequestResponseLoggingMiddleware(async ctx =>
+        {
+            ctx.Response.StatusCode = code;
+            await ctx.Response.WriteAsync(response[..1]);
+            await ctx.Response.WriteAsync(response[1..]);
+        }, NullLogger<RequestResponseLoggingMiddleware>.Instance, fixture.Db, fixture.Cache.Object).InvokeAsync(context);
+        Assert.Same(output, context.Response.Body);
+        Assert.Equal(response, Encoding.UTF8.GetString(output.ToArray()));
+        return Assert.Single(fixture.Completed);
     }
 
     private static DefaultHttpContext NewContext(string path, bool stream)
