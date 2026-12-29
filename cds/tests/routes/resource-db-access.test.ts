@@ -1120,6 +1120,16 @@ describe('resource database access', () => {
         expect((await call(read)).status).toBe(410);
         const next = await call(open);
         expect(next.status).toBe(200);
+        h.stateService.updateProject(args.projectId, { gitDefaultBranch: h.entry.branch });
+        expect((await call(catalog)).status).toBe(403);
+        expect((await call({ ...read, id: next.body.id })).status).toBe(403);
+        const privileged = await request(server!, 'POST', url + 'sqlserver-read', open, owner);
+        expect(privileged.status).toBe(200);
+        await request(server!, 'POST', url + 'sqlserver-read', { action: 'close', id: privileged.body.id }, owner);
+        h.stateService.updateProject(args.projectId, { gitDefaultBranch: 'develop' });
+        expect((await call(catalog)).status).toBe(200);
+        h.entry.branch = 'develop';
+        expect((await call(catalog)).status).toBe(403);
         h.entry.branch = 'main';
         expect((await call(catalog)).status).toBe(403);
         h.entry.branch = 'feature/goose-migrations';

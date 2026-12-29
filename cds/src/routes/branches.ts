@@ -7698,6 +7698,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   function isProductionLikeResource(branch: BranchEntry, resource: UnifiedBranchResource): boolean {
+    // A repository's main line can have any name. Recheck it on every SQL Server web read.
+    if (resource.runtime === 'SQL Server' && isTrunkBranch(branch, stateService.getProject(branch.projectId || 'default'))) return true;
     const raw = `${branch.branch} ${resource.displayName} ${resource.serviceName}`.toLowerCase();
     return /\b(prod|production|main|master)\b/.test(raw);
   }
