@@ -165,7 +165,13 @@ function MonitoringPage(): JSX.Element {
   const [addedServices, setAddedServices] = useState<{ key: number; targetIds: string[] }>();
   const [workspacePanel, setWorkspacePanel] = useState<{ panel: 'connect' | 'notify'; targetId?: string } | null>(null);
   const boardView = resultEvent !== null ? 'home' : location.view;
-  const setBoardView = (view: BoardView): void => { setSearchParams(view === 'home' ? {} : { view }); };
+  const setBoardView = (view: BoardView): void => {
+    const next = new URLSearchParams();
+    const explicitProject = searchParams.get('project');
+    if (explicitProject) next.set('project', explicitProject);
+    if (view !== 'home') next.set('view', view);
+    setSearchParams(next);
+  };
   useEffect(() => {
     if (location.targetId) setSelectedId(location.targetId);
   }, [location.targetId]);
@@ -301,11 +307,14 @@ function MonitoringPage(): JSX.Element {
   const ongoingCount = visibleIncidents.filter((i) => i.ongoing).length;
 
   const openTarget = useCallback((id: string): void => {
-    setSearchParams({ target: id });
+    const next = new URLSearchParams({ target: id });
+    const explicitProject = searchParams.get('project');
+    if (explicitProject) next.set('project', explicitProject);
+    setSearchParams(next);
     setSelectedId(id);
     setRightTab('detail');
     setMobileView('detail');
-  }, [setSearchParams]);
+  }, [searchParams, setSearchParams]);
   const openBranch = useCallback((branch: BranchView): void => { openTarget(branch.primary.id); }, [openTarget]);
   const openBranches = useCallback((group: ProjectBranchGroup): void => { setBranchModalProject(group.projectId); }, []);
 

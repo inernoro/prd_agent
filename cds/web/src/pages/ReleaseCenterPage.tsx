@@ -765,6 +765,7 @@ export function ReleaseCenterPage(): JSX.Element {
               <ReleaseAllProjectsView
                 projects={projects}
                 refreshToken={sectionRefresh}
+                onRetry={() => setSectionRefresh((value) => value + 1)}
                 onSelectProject={(nextId, nextSection) => {
                   setProjectId(nextId);
                   setSelectedTargetId('');

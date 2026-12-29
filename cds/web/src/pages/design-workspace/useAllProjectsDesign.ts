@@ -16,32 +16,32 @@ export interface AllProjectsDesignState {
   loading: boolean;
   error?: string;
   workspace?: DesignWorkspace;
+  /** 以 DesignEntry 对象引用为键，彻底避免跨项目同名 ID 碰撞 */
+  entryProjectByRef: WeakMap<DesignEntry, { id: string; name: string }>;
   entryProjectMap: Record<string, { id: string; name: string }>;
   frameworkProjectMap: Record<string, string>;
   projectNamesById: Record<string, string>;
 }
 
-/**
- * 合并当前用户所有授权项目的设计库摘要（用于设计页默认「全部项目」全景模式）。
- * 每份稿件、草稿与框架均记录其真实所属项目 ID，点击即可进入对应项目详情，不越权、不混写。
- */
 export function useAllProjectsDesign(
   enabled: boolean,
   options: readonly PlanningProject[],
   reload: number,
 ): AllProjectsDesignState {
-  const [state, setState] = useState<AllProjectsDesignState>({
+  const [state, setState] = useState<AllProjectsDesignState>(() => ({
     loading: enabled && options.length > 0,
+    entryProjectByRef: new WeakMap(),
     entryProjectMap: {},
     frameworkProjectMap: {},
     projectNamesById: {},
-  });
+  }));
   const optionKey = options.map(o => `${o.id}:${o.aliasName || o.name}`).join('|');
 
   useEffect(() => {
     if (!enabled || options.length === 0) {
       setState({
         loading: false,
+        entryProjectByRef: new WeakMap(),
         entryProjectMap: {},
         frameworkProjectMap: {},
         projectNamesById: {},
@@ -85,6 +85,7 @@ export function useAllProjectsDesign(
         setState({
           loading: false,
           error: firstError ?? '暂时无法读取设计工作区，请稍后重试',
+          entryProjectByRef: new WeakMap(),
           entryProjectMap: {},
           frameworkProjectMap: {},
           projectNamesById,
@@ -96,6 +97,7 @@ export function useAllProjectsDesign(
         loaded.find(item => item.workspace.permissions?.write)?.workspace ??
         loaded[0]!.workspace;
 
+      const entryProjectByRef = new WeakMap<DesignEntry, { id: string; name: string }>();
       const entryProjectMap: Record<string, { id: string; name: string }> = {};
       const frameworkProjectMap: Record<string, string> = {};
       const designs: DesignEntry[] = [];
@@ -119,7 +121,11 @@ export function useAllProjectsDesign(
           if (seenDesignKeys.has(dedupeKey)) continue;
           seenDesignKeys.add(dedupeKey);
           designs.push(entry);
-          entryProjectMap[entry.id] = { id: project.id, name: label };
+          const ownerInfo = { id: project.id, name: label };
+          entryProjectByRef.set(entry, ownerInfo);
+          if (!entryProjectMap[entry.id]) {
+            entryProjectMap[entry.id] = ownerInfo;
+          }
         }
         for (const board of workspace.boards ?? []) {
           const ownerId = board.projectId || project.id;
@@ -197,6 +203,7 @@ export function useAllProjectsDesign(
       setState({
         loading: false,
         workspace: mergedWorkspace,
+        entryProjectByRef,
         entryProjectMap,
         frameworkProjectMap,
         projectNamesById,

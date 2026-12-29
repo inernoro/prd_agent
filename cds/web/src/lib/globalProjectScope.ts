@@ -89,18 +89,22 @@ export function displayProjectName(project: ScopedProjectOption): string {
 }
 
 let cachedProjects: ScopedProjectOption[] | null = null;
-let inflightProjectsRequest: Promise<ScopedProjectOption[]> | null = null;
+let inflightProjectsRequest: Promise<ScopedProjectOption[] | null> | null = null;
 
 /**
- * 供没有自带项目列表请求的页面（如感知、监控中心等）轻量复用 `/api/projects`。
- * 同会话内共享缓存并自动去重，不制造额外轮询请求。
+ * 供没有自带项目列表请求的页面（如监控中心等）轻量复用 `/api/projects`。
+ * 同会话内仅缓存成功响应并自动去重；请求失败时不缓存空结果，并在恢复联网或重新激活页面时自动重试。
  */
 export function useAccessibleProjects(enabled = true): {
   projects: ScopedProjectOption[];
   loading: boolean;
+  failed: boolean;
+  retry: () => void;
 } {
   const [projects, setProjects] = useState<ScopedProjectOption[]>(() => cachedProjects ?? []);
   const [loading, setLoading] = useState<boolean>(() => enabled && cachedProjects === null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -108,9 +112,11 @@ export function useAccessibleProjects(enabled = true): {
     if (cachedProjects !== null) {
       setProjects(cachedProjects);
       setLoading(false);
+      setFailed(false);
       return undefined;
     }
     setLoading(true);
+    setFailed(false);
     const req =
       inflightProjectsRequest ??
       apiRequest<{ projects?: ScopedProjectOption[] }>('/api/projects')
@@ -119,20 +125,38 @@ export function useAccessibleProjects(enabled = true): {
           cachedProjects = next;
           return next;
         })
-        .catch(() => [] as ScopedProjectOption[])
+        .catch(() => null)
         .finally(() => {
           inflightProjectsRequest = null;
         });
     inflightProjectsRequest = req;
     void req.then((list) => {
       if (cancelled) return;
-      setProjects(list);
+      if (list !== null) {
+        setProjects(list);
+        setFailed(false);
+      } else {
+        setFailed(true);
+      }
       setLoading(false);
     });
     return () => {
       cancelled = true;
     };
-  }, [enabled]);
+  }, [enabled, attempt]);
 
-  return { projects, loading };
+  useEffect(() => {
+    if (!enabled || !failed || typeof window === 'undefined') return undefined;
+    const onRecover = () => {
+      if (document.visibilityState === 'visible') setAttempt((n) => n + 1);
+    };
+    window.addEventListener('online', onRecover);
+    document.addEventListener('visibilitychange', onRecover);
+    return () => {
+      window.removeEventListener('online', onRecover);
+      document.removeEventListener('visibilitychange', onRecover);
+    };
+  }, [enabled, failed]);
+
+  return { projects, loading, failed, retry: () => setAttempt((n) => n + 1) };
 }

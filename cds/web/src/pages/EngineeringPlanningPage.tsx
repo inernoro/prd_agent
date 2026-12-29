@@ -71,7 +71,9 @@ export function EngineeringPlanningPage() {
   const itemId = params.get('item') || '';
   const itemKind = params.get('kind') || '';
   const scopedProject = resolveScopedProjectId(urlProjectParam, globalProjectScope);
-  const activeProject = demo ? (urlProjectParam || options[0]?.id || '') : scopedProject;
+  const activeProject = demo
+    ? (urlProjectParam || options[0]?.id || '')
+    : (scopedProject || (itemId ? (options[0]?.id || '') : ''));
   const allProjectsMode = !demo && !activeProject && !itemId && options.length > 0;
   const allowed = options.some(row => row.id === activeProject);
   const target = allowed ? planningPath(activeProject) : null;

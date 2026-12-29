@@ -474,7 +474,10 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
       headers: { Accept: 'application/json' },
       signal: ctrl.signal,
     })
-      .then((res) => res.ok ? res.json() as Promise<ShellAuthStatus> : null)
+      .then((res) => {
+        if (res.status === 401 || res.status === 403) clearRailContour();
+        return res.ok ? res.json() as Promise<ShellAuthStatus> : null;
+      })
       .then((data) => {
         if (cancelled) return;
         if (data?.user || data?.enabled === false) rememberProjectActionsContour(canShowProjectActions(data));
@@ -534,6 +537,7 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
       <AppRail
         active={active}
         authPending={authPending || !authStatus}
+        authLoading={authPending}
         canManageSettings={canManageSettings}
         canLogout={Boolean(authStatus?.logoutEndpoint)}
         authMode={authStatus?.mode}
@@ -549,6 +553,7 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
         onClose={() => setNavOpen(false)}
         active={active}
         authPending={authPending || !authStatus}
+        authLoading={authPending}
         canManageSettings={canManageSettings}
         canLogout={Boolean(authStatus?.logoutEndpoint)}
         authMode={authStatus?.mode}
@@ -643,6 +648,8 @@ export function PaletteHint({ inlineSearch }: { inlineSearch?: () => void } = {}
 interface RailNavProps {
   active: AppNavKey;
   authPending?: boolean;
+  /** 仅在 /api/auth/status 请求在途期间为 true；请求失败或返回未登录时立即为 false。 */
+  authLoading?: boolean;
   canManageSettings: boolean;
   canLogout: boolean;
   authMode?: string;
@@ -675,6 +682,7 @@ const mobileWidth = () => window.matchMedia(railPhoneQuery).matches;
 function RailNav({
   active,
   authPending = false,
+  authLoading = false,
   canManageSettings,
   canLogout,
   authMode,
@@ -689,7 +697,7 @@ function RailNav({
   const { pathname } = useLocation();
   const globalProjectScope = useGlobalProjectScope();
   const projectId = railProjectId(pathname, globalProjectScope);
-  const railContour = authPending && !status ? readRailContour() : null;
+  const railContour = authLoading && !status ? readRailContour() : null;
   const showMemberNav = canManageSettings || Boolean(status?.user?.id) || Boolean(railContour?.memberNav);
   const showAdminNav = canManageSettings || Boolean(railContour?.adminNav);
   const showImprovementNav = Boolean(status?.user?.id || status?.improvementAccess || railContour?.improvementNav);

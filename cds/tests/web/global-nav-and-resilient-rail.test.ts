@@ -138,6 +138,7 @@ describe('左轨加载轮廓（防重载瞬时塌缩且不授予权限）', () =
           createElement(AppRail, {
             active: 'design',
             authPending: true,
+            authLoading: true,
             canManageSettings: false,
             canLogout: false,
             logoutState: 'idle',
@@ -151,6 +152,32 @@ describe('左轨加载轮廓（防重载瞬时塌缩且不授予权限）', () =
     expect(pendingHtml).toContain('href="/release-center"');
     expect(pendingHtml).toContain('href="/perception"');
     expect(pendingHtml).toContain('href="/cds-settings"');
+
+    // /api/auth/status 请求失败或非 OK 返回后（authLoading=false, status=null）必须立刻收回轮廓（fail-closed）
+    const failedAuthHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(
+          ConsoleAuthContext.Provider,
+          { value: { status: null, pending: false, retry() {} } },
+          createElement(AppRail, {
+            active: 'design',
+            authPending: true,
+            authLoading: false,
+            canManageSettings: false,
+            canLogout: false,
+            logoutState: 'idle',
+            onLogout() {},
+            onAgentAccess() {},
+            onBugReport() {},
+          }),
+        ),
+      ),
+    );
+    expect(failedAuthHtml).not.toContain('href="/release-center"');
+    expect(failedAuthHtml).not.toContain('href="/perception"');
+    expect(failedAuthHtml).not.toContain('CDS 系统设置');
 
     // 认证明确返回未登录或普通成员时绝不复用管理员轮廓
     const resolvedMemberHtml = renderToStaticMarkup(
@@ -300,8 +327,8 @@ describe('全站顶栏面包屑统一与设计左轨单行防折行契约', () =
     expect(designPage).not.toContain('<span aria-hidden="true">/</span>');
   });
 
-  it('十大模块页面全部接入统一 TopBarProjectSwitcher 与现代 CDS 根面包屑', () => {
-    const pages = [
+  it('所有按项目筛选的模块页面全部接入统一 TopBarProjectSwitcher 与现代 CDS 根面包屑，感知页诚实保持全局视图', () => {
+    const scopedPages = [
       'pages/DesignWorkspacePage.tsx',
       'pages/ReleaseCenterPage.tsx',
       'pages/EngineeringPlanningPage.tsx',
@@ -309,12 +336,11 @@ describe('全站顶栏面包屑统一与设计左轨单行防折行契约', () =
       'pages/TaskSchedulePage.tsx',
       'pages/StatusPage.tsx',
       'pages/ProjectStatusPage.tsx',
-      'pages/PerceptionPage.tsx',
       'pages/PerfPage.tsx',
       'pages/CodeReviewsPage.tsx',
       'pages/DtsPage.tsx',
     ];
-    for (const file of pages) {
+    for (const file of scopedPages) {
       const src = readWeb(file);
       expect(src, `${file} 必须接入 TopBarProjectSwitcher`).toContain('<TopBarProjectSwitcher');
       expect(
@@ -322,6 +348,21 @@ describe('全站顶栏面包屑统一与设计左轨单行防折行契约', () =
         `${file} 必须包含 CDS 根路径`,
       ).toBe(true);
     }
+    const perception = readWeb('pages/PerceptionPage.tsx');
+    expect(perception).toContain("label: 'CDS'");
+    expect(perception).not.toContain('<TopBarProjectSwitcher');
+
+    // 回归守卫：全项目发布总览显式展示读取失败且不把故障伪报成空状态
+    const releaseAll = readWeb('pages/release-center/ReleaseAllProjectsView.tsx');
+    expect(releaseAll).toContain('release-all-projects-partial-error');
+    expect(releaseAll).toContain('重试读取');
+    // 回归守卫：任务中心兼容 ?project=all，工程规划兼容无 project 的 ?item= 深链，监控中心切换视图保留 ?project=
+    expect(readWeb('pages/TaskSchedulePage.tsx')).toContain("toLowerCase() === 'all'");
+    expect(readWeb('pages/EngineeringPlanningPage.tsx')).toContain("itemId ? (options[0]?.id || '') : ''");
+    expect(readWeb('pages/StatusPage.tsx')).toContain("const explicitProject = searchParams.get('project')");
+    // 回归守卫：全项目设计库按 WeakMap 引用定位归属避免同名 ID 碰撞，且已读写入发往真实所属项目
+    expect(readWeb('pages/design-workspace/useAllProjectsDesign.ts')).toContain('entryProjectByRef');
+    expect(readWeb('pages/DesignWorkspacePage.tsx')).toContain('designPath(targetProject) + \'/viewed\'');
   });
 
   it('设计库左轨维度切换锁定为严格单行双列网格（禁止 flex-wrap 折行）', () => {

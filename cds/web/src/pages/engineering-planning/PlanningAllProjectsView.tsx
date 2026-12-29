@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, BookOpen, List, Target } from 'lucide-react';
+import { ArrowRight, BookOpen, List, RefreshCw, Target } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 import { writeGlobalProjectScope } from '@/lib/globalProjectScope';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
@@ -30,6 +30,7 @@ export function PlanningAllProjectsView({
 }: PlanningAllProjectsViewProps): JSX.Element {
   const [bundles, setBundles] = useState<ProjectPlanningBundle[]>([]);
   const [loading, setLoading] = useState(true);
+  const [localRetry, setLocalRetry] = useState(0);
   const projectKey = projects.map((p) => p.id).join(',');
 
   useEffect(() => {
@@ -61,7 +62,7 @@ export function PlanningAllProjectsView({
     return () => {
       cancelled = true;
     };
-  }, [projectKey, reload]);
+  }, [projectKey, reload, localRetry]);
 
   if (loading && bundles.length === 0) {
     return <ContentLoading variant="table" label="正在读取全部项目的工程规划" />;
@@ -93,10 +94,12 @@ export function PlanningAllProjectsView({
     })
     .sort((a, b) => b.attentionScore - a.attentionScore);
 
-  const totalPending = rows.reduce((s, r) => s + r.pendingProposals, 0);
-  const totalPlans = rows.reduce((s, r) => s + r.activePlans, 0);
-  const totalDebts = rows.reduce((s, r) => s + r.unpaidDebts, 0);
-  const totalDecisions = rows.reduce((s, r) => s + r.decisionsCount, 0);
+  const failedRows = rows.filter((r) => Boolean(r.error));
+  const okRows = rows.filter((r) => !r.error);
+  const totalPending = okRows.reduce((s, r) => s + r.pendingProposals, 0);
+  const totalPlans = okRows.reduce((s, r) => s + r.activePlans, 0);
+  const totalDebts = okRows.reduce((s, r) => s + r.unpaidDebts, 0);
+  const totalDecisions = okRows.reduce((s, r) => s + r.decisionsCount, 0);
 
   const openProject = (projectId: string, view: PlanningView) => {
     writeGlobalProjectScope(projectId);
@@ -105,12 +108,30 @@ export function PlanningAllProjectsView({
 
   return (
     <div className="space-y-5" data-testid="planning-all-projects-overview">
+      {failedRows.length > 0 ? (
+        <div role="alert" className="ep-error flex flex-wrap items-center justify-between gap-2">
+          <span>
+            有 {failedRows.length} / {rows.length} 个项目的工程规划读取失败（下方汇总仅含已读通项目）。
+          </span>
+          <button
+            type="button"
+            className="ep-button"
+            disabled={loading}
+            onClick={() => setLocalRetry((n) => n + 1)}
+          >
+            <RefreshCw size={13} aria-hidden="true" />
+            重试读取
+          </button>
+        </div>
+      ) : null}
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="cds-bl-card p-4">
           <div className="text-xs text-muted-foreground">全部项目</div>
           <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="text-2xl font-semibold tabular-nums">{rows.length}</span>
-            <span className="text-xs text-muted-foreground">{totalDecisions} 条决策记录</span>
+            <span className="text-2xl font-semibold tabular-nums">{okRows.length}</span>
+            <span className="text-xs text-muted-foreground">
+              {failedRows.length > 0 ? `已读通（${failedRows.length} 失败）` : `${totalDecisions} 条决策记录`}
+            </span>
           </div>
         </div>
         <div className="cds-bl-card p-4">

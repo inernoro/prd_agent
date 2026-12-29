@@ -1686,7 +1686,7 @@ function DesignBoardCard({
 
 const frameworkDrawer = cardSnapshot<string>();
 
-export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, viewedBoards, dismissedStatusMap, onMarkAllChangesRead, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onMergeBoard, onDeleteBoard, onOpenTutorial, allProjectsMode = false, entryProjectMap, projectNamesById }: {
+export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, viewedBoards, dismissedStatusMap, onMarkAllChangesRead, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onMergeBoard, onDeleteBoard, onOpenTutorial, allProjectsMode = false, entryProjectByRef, entryProjectMap, projectNamesById }: {
   workspace: DesignWorkspace;
   boards?: DesignBoardEntry[];
   kindFilter?: LibraryKindFilter;
@@ -1705,6 +1705,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   onDeleteBoard?: (boardId: string) => void | boolean | Promise<void | boolean>;
   onOpenTutorial?: () => void;
   allProjectsMode?: boolean;
+  entryProjectByRef?: WeakMap<DesignEntry, { id: string; name: string }>;
   entryProjectMap?: Readonly<Record<string, { id: string; name: string }>>;
   projectNamesById?: Readonly<Record<string, string>>;
 }) {
@@ -1716,10 +1717,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const org = workspace.libraryOrganization;
   const folderAliases = org?.folderAliases ?? {};
   const canHumanOrganize = Boolean(
-    permissions.human !== false &&
+    !allProjectsMode &&
+      permissions.human !== false &&
       (permissions.write || permissions.steward) &&
       (command || onPatchBoard),
   );
+  const ownerOfDesign = (entry: DesignEntry) => entryProjectByRef?.get(entry) ?? entryProjectMap?.[entry.id];
 
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
@@ -2253,7 +2256,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     sections.get(key)!.push(row);
   }
   function draftHref(entry: DesignEntry) {
-    const ownerProject = entryProjectMap?.[entry.id]?.id || projectId;
+    const ownerProject = ownerOfDesign(entry)?.id || projectId;
     const params = new URLSearchParams({ project: ownerProject, design: entry.id });
     if (query.system && query.module) { params.set('system', query.system); params.set('module', query.module); }
     else if (query.group && query.group !== '__root__') params.set('group', query.group);
@@ -2402,7 +2405,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     const fKey = folderOf(entry);
     const fName = folderTitle(fKey);
     const showFolderChip = !isInsideNamedFolder && fName !== '未分组';
-    const entryOwner = entryProjectMap?.[entry.id];
+    const entryOwner = ownerOfDesign(entry);
     return (
       <DesignCard
         key={`${entryOwner?.id ?? projectId}:${entry.id}`}

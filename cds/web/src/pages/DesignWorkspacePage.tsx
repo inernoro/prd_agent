@@ -1537,12 +1537,13 @@ export function DesignWorkspacePage() {
     const allowedDesigns = scope ? new Set(scope.designIds) : null;
     if (allowedDesigns && allowedDesigns.size === 0) return;
     const baseViewer = read?.key === readKey && read ? read.viewer : workspace.viewer ?? emptyDesignViewer;
-    const unreadEntries: Array<{ id: string; version: number; feedbackAt?: string; recordAt?: string }> = [];
+    const unreadEntries: Array<{ projectId: string; id: string; version: number; feedbackAt?: string; recordAt?: string }> = [];
     const optimisticDesigns = { ...baseViewer.designs };
     const cachedSummaryDesigns = previousList?.summary?.projectId === project ? previousList.summary.designs : undefined;
     for (const item of workspace.designs) {
       if (item.readOnlyDemo) continue;
       if (allowedDesigns && !allowedDesigns.has(item.id)) continue;
+      const itemProject = (allProjectsMode ? (allProjectsDesign.entryProjectByRef.get(item)?.id ?? allProjectsDesign.entryProjectMap[item.id]?.id) : undefined) || project;
       const latestVer = latestDesign(item).version;
       const cachedSummaryFeedbackAt = cachedSummaryDesigns?.find(row => row.id === item.id)?.librarySummary?.latestFeedbackAt;
       const fbAt = effectiveDesignFeedbackAt(item, cachedSummaryFeedbackAt);
@@ -1554,7 +1555,7 @@ export function DesignWorkspacePage() {
         (fbAt && fbAt > (old.feedbackAt ?? '')) ||
         (recAt && recAt > (old.recordAt ?? ''))
       ) {
-        unreadEntries.push({ id: item.id, version: latestVer, feedbackAt: fbAt, recordAt: recAt });
+        unreadEntries.push({ projectId: itemProject, id: item.id, version: latestVer, feedbackAt: fbAt, recordAt: recAt });
         optimisticDesigns[item.id] = {
           version: Math.max(old?.version ?? 0, latestVer),
           ...(fbAt ? { feedbackAt: fbAt } : old?.feedbackAt ? { feedbackAt: old.feedbackAt } : {}),
@@ -1571,8 +1572,9 @@ export function DesignWorkspacePage() {
       void (async () => {
         for (const u of unreadEntries) {
           try {
+            const targetProject = u.projectId || project;
             const res = await apiRequest<{ projectId: string; viewer: DesignViewerState }>(
-              designPath(project) + '/viewed',
+              designPath(targetProject) + '/viewed',
               {
                 method: 'POST',
                 body: {
@@ -1584,7 +1586,7 @@ export function DesignWorkspacePage() {
                 },
               },
             );
-            if (res.projectId === project) {
+            if (res.projectId === targetProject) {
               setRead(cur => {
                 if (cur && cur.key === readKey) {
                   return {
@@ -1604,7 +1606,7 @@ export function DesignWorkspacePage() {
         }
       })();
     }
-  }, [boardReadStorageKey, boards, previousList, project, read, readKey, serverReading, workspace]);
+  }, [allProjectsDesign.entryProjectByRef, allProjectsDesign.entryProjectMap, allProjectsMode, boardReadStorageKey, boards, previousList, project, read, readKey, serverReading, workspace]);
   const dismissedStatusStorageKey = project ? `cds.design.dismissed-status.${project}.${permissions?.actorId ?? 'anon'}` : '';
   const [dismissedStatusState, setDismissedStatusState] = useState<{
     key: string;
@@ -1849,7 +1851,9 @@ export function DesignWorkspacePage() {
   };
   const openReview = (row: DesignEntry, comment: DesignComment, version: DesignVersion) => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const ownerId = allProjectsMode ? (allProjectsDesign.entryProjectMap[row.id]?.id || project) : project;
+    const ownerId = allProjectsMode
+      ? (allProjectsDesign.entryProjectByRef.get(row)?.id ?? allProjectsDesign.entryProjectMap[row.id]?.id ?? project)
+      : project;
     setReview({ projectId: ownerId, entryId: row.id, commentId: comment.id, version: version.version, sourceVersion: comment.version });
   };
   const openLarge = (row: DesignEntry, targetVersion: DesignVersion) => {
@@ -1858,7 +1862,9 @@ export function DesignWorkspacePage() {
     const root = document.documentElement;
     if (!document.fullscreenElement && root.requestFullscreen) root.requestFullscreen({ navigationUI: 'hide' }).catch(() => undefined);
     const activeScreenId = row.id === entry?.id && targetVersion.version === version?.version ? scene?.id : undefined;
-    const ownerId = allProjectsMode ? (allProjectsDesign.entryProjectMap[row.id]?.id || project) : project;
+    const ownerId = allProjectsMode
+      ? (allProjectsDesign.entryProjectByRef.get(row)?.id ?? allProjectsDesign.entryProjectMap[row.id]?.id ?? project)
+      : project;
     setLarge({ projectId: ownerId, entryId: row.id, version: targetVersion.version, ...(activeScreenId ? { screenId: activeScreenId } : {}) });
   };
   const replayFocus = () => window.requestAnimationFrame(() => returnFocus.current?.isConnected && returnFocus.current.focus());
@@ -2868,14 +2874,19 @@ export function DesignWorkspacePage() {
         types={params.get('types') === '1'} canWrite={Boolean(permissions?.write)} onChange={fields => onChange(fields, true)} /> : <>
         <DesignLibrary workspace={workspace} boards={boards} kindFilter={kindFilter} query={query} onChange={changeLibrary} mode={mode}
           allProjectsMode={allProjectsMode}
+          entryProjectByRef={allProjectsMode ? allProjectsDesign.entryProjectByRef : undefined}
           entryProjectMap={allProjectsMode ? allProjectsDesign.entryProjectMap : undefined}
           projectNamesById={allProjectsMode ? allProjectsDesign.projectNamesById : undefined}
-          viewer={viewer} viewedBoards={viewedBoards} dismissedStatusMap={dismissedStatusMap} onMarkAllChangesRead={markAllChangesRead} frameworkList={frameworkList} onFramework={selectFramework} command={command}
+          viewer={viewer} viewedBoards={viewedBoards} dismissedStatusMap={dismissedStatusMap} onMarkAllChangesRead={markAllChangesRead} frameworkList={frameworkList} onFramework={selectFramework}
+          command={allProjectsMode ? undefined : command}
           onPatchBoard={patchBoardFromLibrary}
-          onMergeBoard={mergeBoardFromLibrary}
+          onMergeBoard={allProjectsMode ? undefined : mergeBoardFromLibrary}
           onDeleteBoard={deleteBoardById}
           onOpenTutorial={() => onChange({ panel: 'tutorial' })}
-          onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : <>
+          onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : allProjectsMode && options.length > 1 ? <>
+            <button className="ep-button" type="button" disabled title="当前处于「全部项目」全景浏览模式；请先在顶栏切换到目标项目后再新建草稿"><BoardCanvasGlyph size={14} />新建草稿</button>
+            {permissions?.write && <button className="ep-button ep-button--primary" type="button" disabled title="当前处于「全部项目」全景浏览模式；请先在顶栏切换到目标项目后再发布稿件"><Upload />发布稿件</button>}
+          </> : <>
             <DesignSkillsMenu linked={panel === 'cli' || panel === 'skills'} projectId={workspace.projectId}
               dismiss={() => { if (panel === 'cli' || panel === 'skills') dismissPanel(panel); }} onAccess={() => requestAgentAccess('design-publish')} onOpenTutorial={() => onChange({ panel: 'tutorial' })} />
             {Boolean(permissions) && <button className="ep-button" type="button" data-testid="open-new-board-btn" title="免申请设计发布权限，上传 HTML 一步创建草稿并在内部新增纸张迭代" onClick={() => onChange({ panel: 'new-board' })}><BoardCanvasGlyph size={14} />新建草稿</button>}

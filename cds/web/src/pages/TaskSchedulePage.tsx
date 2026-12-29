@@ -178,7 +178,13 @@ function TaskScheduleWorkspace(): JSX.Element {
     const params = new URLSearchParams(location.search);
     params.delete('job');
     params.delete('section');
-    if (!params.has('project') && globalProjectScope) {
+    const explicitProject = params.get('project');
+    if (explicitProject !== null) {
+      const normalized = explicitProject.trim();
+      if (!normalized || normalized.toLowerCase() === 'all') {
+        params.delete('project');
+      }
+    } else if (globalProjectScope) {
       params.set('project', globalProjectScope);
     }
     return params.toString();
