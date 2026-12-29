@@ -45,7 +45,10 @@ function runStatusInfo(status: string): { label: string; className: string } {
   if (status === 'success' || status === 'succeeded') {
     return { label: '发布成功', className: 'text-[hsl(var(--ok-ink))] font-medium' };
   }
-  if (status === 'failed' || status === 'rollback_failed') {
+  if (status === 'rollback_failed') {
+    return { label: '回滚失败', className: 'text-[hsl(var(--bad))] font-medium' };
+  }
+  if (status === 'failed') {
     return { label: '发布失败', className: 'text-[hsl(var(--bad))] font-medium' };
   }
   if (status === 'rolled_back') {
@@ -54,7 +57,10 @@ function runStatusInfo(status: string): { label: string; className: string } {
   if (status === 'cancelled') {
     return { label: '已取消', className: 'text-muted-foreground' };
   }
-  if (status === 'running' || status === 'queued' || status === 'healthchecking' || status === 'rollback_running') {
+  if (status === 'rollback_running') {
+    return { label: '回滚中', className: 'text-[hsl(var(--warn-ink))] font-medium' };
+  }
+  if (status === 'running' || status === 'queued' || status === 'healthchecking') {
     return { label: '发布中', className: 'text-[hsl(var(--primary))] font-medium' };
   }
   return { label: status, className: 'text-muted-foreground' };

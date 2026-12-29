@@ -948,6 +948,7 @@ export function ReportsPage(): JSX.Element {
                   ariaLabel="验收项目"
                   value={projectId}
                   projects={topBarProjectOptions}
+                  loading={state.status === 'loading' && projects.length === 0}
                   onChange={handleTopBarProjectChange}
                 />
               ),
