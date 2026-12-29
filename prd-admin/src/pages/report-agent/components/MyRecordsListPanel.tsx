@@ -1,5 +1,5 @@
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
   Search, Calendar, ChevronLeft, ChevronRight, RefreshCw, Inbox,
   Tag, Code2, Users, MessageCircle, FileText, TestTube, Check, MoreHorizontal,
@@ -109,6 +109,7 @@ function buildCategoryConfig(isLight: boolean): Record<string, { label: string; 
 }
 
 export function MyRecordsListPanel({ onToday }: { onToday?: () => void }) {
+  const searchFormId = useId();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const dataTheme = useDataTheme();
   const isLight = dataTheme === 'light';
@@ -235,7 +236,7 @@ export function MyRecordsListPanel({ onToday }: { onToday?: () => void }) {
         <div className="flex flex-col gap-3 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
           {/* 搜索 + 时间范围 */}
           <div className="flex items-center gap-2 flex-wrap">
-            <form onSubmit={onKeywordSubmit} className="flex items-center gap-1.5 flex-1 min-w-[240px] max-md:min-w-0 max-md:basis-full">
+            <form id={searchFormId} onSubmit={onKeywordSubmit} className="flex items-center gap-1.5 flex-1 min-w-[240px] max-md:min-w-0 max-md:basis-full max-md:[&>div]:border-0!">
               <div
                 className="flex items-center gap-2 flex-1 min-w-0 px-3 py-1.5 rounded-lg"
                 style={{
@@ -249,23 +250,23 @@ export function MyRecordsListPanel({ onToday }: { onToday?: () => void }) {
                   value={keywordInput}
                   onChange={(e) => setKeywordInput(e.target.value)}
                   placeholder="搜索工作内容或标签..."
-                  className="min-w-0 flex-1 bg-transparent outline-none text-[13px] max-md:text-base"
+                  className="min-w-0 flex-1 bg-transparent outline-none text-[13px] max-md:text-base max-md:placeholder:text-[color:var(--text-secondary)] max-md:placeholder:opacity-100"
                   style={{ color: 'var(--text-primary)' }}
                 />
                 {keywordInput && (
                   <button
                     type="button"
                     onClick={onClearKeyword}
-                    aria-label="清空搜索" className="opacity-60 hover:opacity-100"
+                    aria-label="清空搜索" className="opacity-60 hover:opacity-100 max-md:grid max-md:place-items-center max-md:opacity-100"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     <X size={13} />
                   </button>
                 )}
               </div>
-              <Button type="submit" variant="primary" size="sm" disabled={loading}>
+              {!onToday && <Button type="submit" variant="primary" size="sm" disabled={loading}>
                 搜索
-              </Button>
+              </Button>}
             </form>
 
             <div
@@ -280,8 +281,9 @@ export function MyRecordsListPanel({ onToday }: { onToday?: () => void }) {
                 return (
                   <button
                     key={p}
+                    aria-pressed={active}
                     type="button"
-                    className="whitespace-nowrap px-2.5 py-1 rounded-md text-[12px] font-medium transition-all duration-200"
+                    className="whitespace-nowrap px-2.5 py-1 rounded-md text-[12px] font-medium transition-all duration-200 max-md:text-sm max-md:aria-pressed:font-semibold max-md:shadow-none!"
                     style={{
                       color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                       background: active
@@ -327,7 +329,7 @@ export function MyRecordsListPanel({ onToday }: { onToday?: () => void }) {
 
           {/* 系统分类筛选 */}
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[11px] mr-1" style={{ color: 'var(--text-muted)' }}>分类</span>
+            <span className="text-[11px] mr-1 max-md:text-sm max-md:font-medium" style={{ color: 'var(--text-muted)' }}>分类</span>
             {SYSTEM_CATEGORIES.map((cat) => {
               const cfg = CATEGORY_CONFIG[cat];
               const Icon = cfg.icon;
@@ -336,7 +338,7 @@ export function MyRecordsListPanel({ onToday }: { onToday?: () => void }) {
                 <button
                   key={cat}
                   type="button"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] font-medium transition-all"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] font-medium transition-all max-md:text-sm max-md:border-0! max-md:text-[color:var(--text-secondary)]! max-md:aria-pressed:font-semibold max-md:aria-pressed:text-[color:var(--text-primary)]!" aria-pressed={active}
                   style={{
                     color: active ? cfg.color : 'var(--text-muted)',
                     background: active ? cfg.bg : 'transparent',
@@ -354,14 +356,14 @@ export function MyRecordsListPanel({ onToday }: { onToday?: () => void }) {
           {/* 自定义标签筛选 */}
           {availableTags.length > 0 && (
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] mr-1" style={{ color: 'var(--text-muted)' }}>标签</span>
+              <span className="text-[11px] mr-1 max-md:text-sm max-md:font-medium" style={{ color: 'var(--text-muted)' }}>标签</span>
               {availableTags.map((tag) => {
                 const active = selectedTags.includes(tag);
                 return (
                   <button
                     key={tag}
                     type="button"
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] font-medium transition-all"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] font-medium transition-all max-md:text-sm max-md:border-0! max-md:text-[color:var(--text-secondary)]! max-md:aria-pressed:font-semibold max-md:aria-pressed:text-[color:var(--text-primary)]!" aria-pressed={active}
                     style={{
                       color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                       background: active
@@ -413,14 +415,15 @@ export function MyRecordsListPanel({ onToday }: { onToday?: () => void }) {
               <ChevronLeft size={16} />今日打点
             </button>
             <button type="button" aria-label="搜索和筛选记录" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}
-              className="ml-auto flex min-h-11 min-w-11 max-w-[55%] items-center gap-2 text-sm text-token-secondary">
-              <Search size={16} className="shrink-0" /><span className="truncate">{keyword || DATE_RANGE_LABELS[datePreset]}</span>
+              className="ml-auto flex min-h-11 min-w-11 min-w-0 max-w-[64%] items-center gap-1.5 text-sm text-token-secondary">
+              <Search size={16} className="shrink-0" />{keyword && <span className="truncate font-medium text-token-primary">{keyword}</span>}
+              <span className="shrink-0">{DATE_RANGE_LABELS[datePreset]}</span>
               {hasActiveFilter && <Check size={15} className="shrink-0" />}
             </button>
           </div>
           <MobileBottomSheet open={filtersOpen} title="搜索和筛选记录" onClose={() => setFiltersOpen(false)}>
             <div className="px-4 pb-5">{filters}
-              <button type="button" className="mt-3 min-h-11 w-full text-sm font-semibold text-token-primary" onClick={() => setFiltersOpen(false)}>查看记录</button>
+              <Button type="submit" form={searchFormId} variant="primary" className="mt-3 min-h-11 w-full text-[15px] font-semibold shadow-none!">查看记录</Button>
             </div>
           </MobileBottomSheet>
         </>
@@ -453,11 +456,11 @@ export function MyRecordsListPanel({ onToday }: { onToday?: () => void }) {
             >
               <Inbox size={26} style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
             </div>
-            <div className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>
+            <div className="text-[13px] max-md:font-semibold max-md:text-base max-md:text-[color:var(--text-primary)]!" style={{ color: 'var(--text-secondary)' }}>
               {hasActiveFilter ? '没有匹配的记录' : '当前时间范围内还没有日常记录'}
             </div>
             {hasActiveFilter && (
-              <Button variant="secondary" size="sm" onClick={onResetFilters}>
+              <Button variant="secondary" size="sm" className="max-md:min-h-11 max-md:text-sm max-md:shadow-none!" onClick={onResetFilters}>
                 清除筛选
               </Button>
             )}

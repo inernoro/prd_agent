@@ -1259,7 +1259,7 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                 今天
               </Button>
             )}
-            {onRecords && <button type="button" className="ml-auto text-sm font-medium text-token-primary" onClick={onRecords}>我的记录</button>}
+            {onRecords && <button type="button" className="ml-auto min-h-11 text-[15px] font-semibold text-token-primary" onClick={onRecords}>我的记录</button>}
           </div>
           <div className="flex items-center gap-3 max-md:flex-wrap max-md:gap-2 max-md:px-1">
             {!isToday && onRecords && <button type="button" className="min-h-11 min-w-11 text-sm text-token-primary"
@@ -1294,7 +1294,7 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
         <div className="flex min-w-0 flex-col gap-4 md:flex-1">
           {/* Quick input area */}
           <GlassCard mobileFlush variant="subtle" className="px-4 py-3 max-md:px-1!">
-            <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-2.5 max-md:gap-0">
               <div className="flex items-start gap-2">
                 <div className="flex-1 flex flex-col gap-1.5 min-w-0">
                   <textarea
@@ -1305,7 +1305,7 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                       background: 'var(--bg-secondary)',
                       color: 'var(--text-primary)',
                       border: '1px solid var(--border-primary)',
-                      minHeight: 38,
+                      minHeight: isMobile ? 44 : 38,
                       maxHeight: 320,
                       overflow: 'auto',
                     }}
@@ -1336,7 +1336,7 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                   >
                     <Send size={13} />
                   </Button>
-                  <Button
+                  {!isMobile && <Button
                     variant="ghost"
                     size="sm"
                     className="max-md:min-h-11 max-md:min-w-11 max-md:disabled:hidden"
@@ -1346,9 +1346,23 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                     style={{ borderRadius: 'var(--radius-control)' }}
                   >
                     <Sparkles size={13} style={{ color: 'rgba(168, 85, 247, 0.9)' }} />
-                  </Button>
+                  </Button>}
                 </div>
               </div>
+              {isMobile && (
+                <div className="flex min-h-11 items-center justify-between gap-2 px-1">
+                  <p role="status" className="text-sm font-medium text-token-secondary">
+                    {totalSelectedTagCount ? `已选 ${totalSelectedTagCount} 个标签` : '先选一个标签，再添加记录'}
+                  </p>
+                  {quickInput.trim() && (
+                    <button type="button" className="flex min-h-11 shrink-0 items-center gap-1 text-sm font-medium text-token-primary"
+                      aria-label="AI 润色当前输入" disabled={saving}
+                      onClick={() => setPolishTarget({ scope: 'quick', text: quickInput.trim() })}>
+                      <Sparkles size={15} />润色
+                    </button>
+                  )}
+                </div>
+              )}
               {/* Category quick-pick tags（系统 + 自定义统一按 tagOrder 顺序渲染） */}
               <div className="flex items-center gap-2.5 flex-wrap">
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -1479,10 +1493,10 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                   return (
                     <button
                       key={`tag-${entry.kind}-${tag}`} aria-pressed={isActive}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150 max-md:min-h-11 max-md:min-w-11 max-md:px-2 max-md:text-[13px] max-md:border-0! max-md:[overflow-wrap:anywhere]"
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150 max-md:min-h-11 max-md:min-w-11 max-md:px-2 max-md:text-sm max-md:border-0! max-md:[overflow-wrap:anywhere] max-md:aria-pressed:font-semibold"
                       style={{
-                        background: chipBg,
-                        color: chipColor,
+                        background: isMobile && isActive ? 'var(--bg-tertiary)' : chipBg,
+                        color: isMobile ? (isActive ? 'var(--text-primary)' : 'var(--text-secondary)') : chipColor,
                         border: `1px solid ${chipBorder}`,
                       }}
                       onClick={() => {
@@ -1490,7 +1504,7 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                         else handleCustomTagToggle(tag);
                       }}
                     >
-                      <Icon size={isSystem ? 11 : 10} />
+                      {isMobile && isActive ? <Check size={14} /> : <Icon size={isMobile ? 14 : isSystem ? 11 : 10} />}
                       {isSystem ? sysCfg!.label : tag}
                     </button>
                   );
@@ -1519,7 +1533,7 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                 )}
                 </div>
                 <div className="h-4 w-px max-md:hidden" style={{ background: 'var(--border-primary)' }} />
-                <div className="flex items-center">
+                <div className={isMobile && quickInput.trim() && !showTagManager ? 'hidden' : 'flex items-center'}>
                 <button
                   className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150 whitespace-nowrap max-md:border-0! max-md:min-h-11 max-md:text-[13px]"
                   style={{
@@ -1534,9 +1548,9 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                 </button>
                 </div>
               </div>
-              <div className="text-[10px] mt-0.5 max-md:text-xs" style={{ color: 'var(--text-muted)' }}>
-                {isMobile ? totalSelectedTagCount ? `已选 ${totalSelectedTagCount} 个标签` : '选择至少一个标签后可添加记录' : `已选标签 ${totalSelectedTagCount} 个，提交前至少选择 1 个`}
-              </div>
+              {!isMobile && <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                已选标签 {totalSelectedTagCount} 个，提交前至少选择 1 个
+              </div>}
               {hasTodoSelected && (
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>计划周次</span>
@@ -1634,7 +1648,7 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
             <MapSectionLoader />
           ) : items.length === 0 && dayCommits.length === 0 ? (
             /* ── Empty State ── */
-            <div className="flex-1 flex items-center justify-center max-md:py-6" style={{ minHeight: isMobile ? undefined : 300 }}>
+            isMobile && quickInput.trim() ? null : <div className="flex-1 flex items-center justify-center max-md:py-6" style={{ minHeight: isMobile ? undefined : 300 }}>
               <div className="flex flex-col items-center gap-5 text-center max-w-sm max-md:gap-2">
                 <div
                   className="w-16 h-16 rounded-2xl flex items-center justify-center max-md:hidden"
@@ -1643,10 +1657,10 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                   <Calendar size={28} style={{ color: 'rgba(59, 130, 246, 0.5)' }} />
                 </div>
                 <div>
-                  <div className="text-[15px] font-medium mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                  <div className="text-[15px] font-medium mb-1.5 max-md:text-base max-md:font-semibold" style={{ color: 'var(--text-primary)' }}>
                     {isToday ? '今天还没有记录' : `${getDateDisplayLabel(selectedDate)} 暂无记录`}
                   </div>
-                  <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                  <div className="text-[12px] leading-relaxed max-md:text-sm" style={{ color: 'var(--text-muted)' }}>
                     {isMobile ? '可从下面的示例开始' : '在上方输入框快速记一笔，或点击下方标签快速开始'}
                   </div>
                 </div>
@@ -1662,7 +1676,7 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                     return (
                       <button
                         key={cat}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-medium transition-all duration-150 hover:scale-[1.03] max-md:min-h-11 max-md:text-[13px] max-md:px-2"
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-medium transition-all duration-150 hover:scale-[1.03] max-md:min-h-11 max-md:text-sm max-md:px-2"
                         style={isMobile ? { color: 'var(--text-secondary)' } : {
                           background: CATEGORY_CONFIG[cat]?.bg || 'var(--bg-tertiary)',
                           color: CATEGORY_CONFIG[cat]?.color || 'var(--text-secondary)',
@@ -1680,7 +1694,7 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                   })}
                 </div>
                 <div
-                  className="text-[11px] px-4 py-2 rounded-lg flex items-center gap-1.5 max-md:bg-transparent! max-md:text-xs"
+                  className="text-[11px] px-4 py-2 rounded-lg flex items-center gap-1.5 max-md:bg-transparent! max-md:text-[13px]"
                   style={{ color: 'var(--text-muted)', background: 'var(--bg-tertiary)' }}
                 >
                   <Lightbulb size={12} />

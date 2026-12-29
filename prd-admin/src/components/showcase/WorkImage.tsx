@@ -5,6 +5,7 @@ type Props = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src' | 'onError'> & {
   src: string;
   alt: string;
   primary?: boolean;
+  onUnavailable?: () => void;
   onExpand?: (url: string) => void;
   promptText?: string;
 };
@@ -14,7 +15,7 @@ export function WorkImage(props: Props) {
   return <Source key={props.src} {...props} />;
 }
 
-function Source({ src, primary, onExpand, promptText, alt, fetchPriority, ...props }: Props) {
+function Source({ src, primary, onUnavailable, onExpand, promptText, alt, fetchPriority, ...props }: Props) {
   const [state, setState] = useState<'loading' | 'slow' | 'ready' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
   const waiting = !!onExpand && !!src && state === 'loading';
@@ -47,7 +48,7 @@ function Source({ src, primary, onExpand, promptText, alt, fetchPriority, ...pro
       </div>
     );
   }
-  const onError = () => setState('failed');
+  const onError = () => { setState('failed'); onUnavailable?.(); };
   // React 18 透传原生图片优先级时使用小写 HTML 属性名。
   const priority = { fetchpriority: onExpand ? 'high' : fetchPriority };
   if (!onExpand) return <img {...props} {...priority} src={src} alt={alt} data-work-image="original" onError={onError} />;

@@ -109,7 +109,7 @@ export function MonthlyReportListView() {
     const canCreate = !!team && !creating && items !== null && !failed;
     const history = items?.filter(report => report.id !== existing?.id) ?? [];
     const scope = managedTeams.length ? (
-      <ReportChoice title="月报范围" className="shrink-0 font-medium text-token-primary" value={mode}
+      <ReportChoice title="月报范围" className="shrink-0 text-[15px]! font-semibold text-token-primary" value={mode}
         items={[{ key: 'mine', label: '我的月报' }, { key: 'team', label: '团队月报' }]}
         onChange={key => setMode(key as ViewMode)} />
     ) : null;
@@ -121,7 +121,8 @@ export function MonthlyReportListView() {
     );
     return (
       <div className="flex h-full min-h-0 flex-col px-2" data-testid="monthly-report-list">
-        {mode === 'team' && managedTeams.length ? <MonthlyTeamView managedTeams={managedTeams} scope={scope} /> : (
+        {mode === 'team' && managedTeams.length ? <MonthlyTeamView managedTeams={managedTeams} scope={scope}
+          period={ym} onPeriodChange={setYm} preferredTeamId={teamId} onTeamChange={setTeamId} /> : (
           <>
             <div className="flex shrink-0 items-center gap-3">
               {scope}
@@ -136,7 +137,7 @@ export function MonthlyReportListView() {
                   setYm({ year, month });
                 }}>{ym.year}年{ym.month}月</ReportChoice>
             </div>
-            {team && !existing && <ReportCreate label="写月报" context={`${month} · ${team.name}`} onCreate={handlePrimary} disabled={!canCreate} />}
+            {team && !existing && <ReportCreate label={primaryLabel} context={`${month} · ${team.name}`} onCreate={handlePrimary} disabled={!canCreate} />}
             {items === null ? <MapSectionLoader text="正在加载月报…" /> : failed ? (
               <button type="button" className="min-h-11 text-sm text-token-secondary" onClick={() => void load()}>未能读取月报，点此重试</button>
             ) : (
@@ -144,15 +145,15 @@ export function MonthlyReportListView() {
                 {existing ? row(existing) : (
                   <div className={`flex flex-col items-center justify-center gap-2 text-center ${history.length ? 'py-6' : 'min-h-[70%]'}`}>
                     <CalendarRange size={28} strokeWidth={1.5} className="mb-2 text-token-muted" aria-hidden />
-                    <h3 className="text-base font-semibold text-token-primary">{team ? `${ym.month} 月还没有月报` : '还没有加入团队'}</h3>
-                    <p className="text-sm text-token-secondary">{team ? '可以直接从本月周报整理工作成果' : '加入团队后即可撰写月报'}</p>
+                    <h3 className="text-[18px] font-semibold text-token-primary">{team ? `${ym.month} 月还没有月报` : '还没有加入团队'}</h3>
+                    <p className="text-sm text-token-secondary">{team ? `从 ${ym.month} 月的周报整理工作成果` : '加入团队后即可撰写月报'}</p>
                     {team && <Button variant="primary" size="sm" disabled={!canCreate} onClick={handlePrimary}
                       className="mt-2 min-h-11 gap-1.5 px-4! text-sm shadow-none!">
-                      {creating ? <MapSpinner size={16} /> : <Pencil size={15} />} {creating ? '正在创建' : '写月报'}
+                      {creating ? <MapSpinner size={16} /> : <Pencil size={15} />} {creating ? '正在创建' : primaryLabel}
                     </Button>}
                   </div>
                 )}
-                {history.length > 0 && <><h3 className="mt-4 text-[13px] text-token-muted">其他月报</h3>{history.map(row)}</>}
+                {history.length > 0 && <><h3 className="mt-4 text-sm font-semibold text-token-secondary">其他月报</h3>{history.map(row)}</>}
               </div>
             )}
           </>
@@ -238,7 +239,7 @@ export function MonthlyReportListView() {
       ) : items.length === 0 ? (
         <GlassCard variant="subtle" className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 px-6 py-10 text-center max-md:min-h-fit max-md:py-5">
           <CalendarRange size={28} style={{ color: 'var(--text-muted)' }} />
-          <div className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>还没有写过月报</div>
+          <div className="text-[15px] font-semibold max-md:text-base" style={{ color: 'var(--text-primary)' }}>还没有写过月报</div>
           <div className="text-[12px] max-w-[420px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
             月报分四章：本月工作成果（可直接勾选这个月的周报）、问题与对策、本月印象最深刻的伙伴、对上级/团队/公司的建议。只有第一章必填。
           </div>
@@ -299,19 +300,19 @@ function MonthlyReportCard({
           <div className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>
             {formatYearMonth(report.year, report.month)}
           </div>
-          <div className="text-[12px] mt-0.5 truncate" style={{ color: 'var(--text-muted)' }}>{report.teamName}</div>
+          <div className="text-[12px] mt-0.5 truncate max-md:text-sm" style={{ color: 'var(--text-muted)' }}>{report.teamName}</div>
         </div>
         <span
-          className="text-[11px] px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap"
+          className="text-[11px] px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap max-md:border-0! max-md:bg-transparent! max-md:text-sm max-md:text-[var(--text-secondary)]! max-md:font-medium"
           style={{ color: meta.color, background: meta.bg, border: `1px solid ${meta.border}` }}
         >
           {meta.label}
         </span>
       </div>
-      <div className="text-[12px] leading-relaxed line-clamp-2" style={{ color: 'var(--text-secondary)' }}>
+      <div className="text-[12px] leading-relaxed line-clamp-2 max-md:text-[15px]" style={{ color: 'var(--text-secondary)' }}>
         {report.achievementsText?.trim() || (report.weeklyLinks.length > 0 ? '本月成果见关联的周报' : '还没有填写本月成果')}
       </div>
-      <div className="mt-auto flex items-center gap-3 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+      <div className="mt-auto flex items-center gap-3 text-[11px] max-md:text-[13px] max-md:flex-wrap" style={{ color: 'var(--text-muted)' }}>
         <span className="inline-flex items-center gap-1"><Link2 size={11} /> {report.weeklyLinks.length} 份周报</span>
         {report.partners.length > 0 && (
           <span className="inline-flex items-center gap-1"><Users size={11} /> {report.partners.length} 位伙伴</span>

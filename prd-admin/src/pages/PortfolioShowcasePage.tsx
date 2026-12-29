@@ -52,7 +52,7 @@ export default function PortfolioShowcasePage() {
       </div>
       {/* 作者筛选随搜索展开。已经选中的作者保留在作品上方，方便直接取消。 */}
       <div className={`min-h-0 flex-1 overflow-y-auto max-md:overflow-x-hidden max-md:[&>[data-tour-id=showcase-gallery]]:gap-3 ${mobile && !showSearch ? '[&_[data-tour-id=showcase-creators]:not(:has([aria-pressed=true]))]:hidden' : ''}`} style={{ overscrollBehavior: 'contain' }}>
-        <ShowcaseGallery type={type} search={keyword} onShowAll={() => { setSearch(''); changeType(''); }} />
+        <ShowcaseGallery type={type} search={keyword} onShowAll={() => { setSearch(''); setSearchOpen(false); changeType(''); }} />
       </div>
     </div>
   );

@@ -21,8 +21,8 @@ export function MobileReportRows({ columns, rows, renderCell, actions }: {
               const label = columns[column] || `列${column + 1}`;
               return (
                 <div key={column} className="min-w-0 [overflow-wrap:anywhere]">
-                  <dt className="mb-1 text-[13px] font-medium text-token-secondary">{label}</dt>
-                  <dd className="m-0 whitespace-pre-wrap text-[15px] leading-relaxed text-token-primary">
+                  <dt className="mb-1 text-sm font-semibold text-token-primary">{label}</dt>
+                  <dd className="m-0 whitespace-pre-wrap text-base leading-relaxed text-token-primary">
                     {renderCell ? renderCell(cell, row, column, label) : cell || '—'}
                   </dd>
                 </div>

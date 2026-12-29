@@ -1,5 +1,6 @@
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { useBreakpoint, useIsMobile } from '@/hooks/useBreakpoint';
+import { ReportChoice } from './MobileReportControls';
 import { MobileReportRows } from './MobileReportRows';
 import { useShallow } from 'zustand/react/shallow';
 import { useState, useEffect, useCallback, useRef, type ClipboardEvent, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
@@ -1194,8 +1195,13 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
 
   // Create flow
   if (isNew && !report) {
+    const templateChoices = templates.map(t => {
+      const suffix = teamDefaultTemplateId === t.id ? ' (团队默认)'
+        : myDefaultTemplateId === t.id ? ' (我的默认)' : t.isDefault && t.isSystem ? ' (系统默认)' : '';
+      return { key: t.id, label: t.name + suffix };
+    });
     return (
-      <div className="flex flex-col gap-6 max-md:gap-3 max-md:pb-5 max-md:px-2 max-md:[&_button]:min-h-11">
+      <div className="flex flex-col gap-6 max-md:gap-3 max-md:pb-5 max-md:px-2 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
         {/* Back + title */}
         <div className="flex items-center gap-3">
           <Button variant="ghost" size="sm" aria-label="返回周报列表" onClick={onClose}>
@@ -1211,8 +1217,8 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
             >
               创建周报
             </div>
-            <div className="text-[12px] mt-1" style={{ color: 'var(--text-muted)' }}>
-              {formatWeekDateRange({ weekYear, weekNumber })} · W{String(weekNumber).padStart(2, '0')}
+            <div className="text-[12px] mt-1 max-md:text-sm" style={{ color: 'var(--text-muted)' }}>
+              {formatWeekDateRange({ weekYear, weekNumber })}{mobile ? ` · 第 ${weekNumber} 周` : ` · W${String(weekNumber).padStart(2, '0')}`}
             </div>
           </div>
         </div>
@@ -1233,43 +1239,53 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
               </div>
             </div>
             <div className="flex flex-col gap-4">
-              <div>
-                <label className="text-[12px] font-medium mb-2 block" style={{ color: 'var(--text-secondary)' }}>所属团队</label>
-                <select aria-label="所属团队"
-                  className="w-full px-3.5 py-2.5 rounded-xl text-[13px] max-md:min-h-11 max-md:text-[15px] max-md:border-0! max-md:bg-token-card!"
-                  style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
-                  value={selectedTeamId}
-                  onChange={(e) => setSelectedTeamId(e.target.value)}
-                >
-                  <option value="">请选择团队</option>
-                  {teams.map((t) => (
-                    <option key={t.id} value={t.id}>{t.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-[12px] font-medium mb-2 block" style={{ color: 'var(--text-secondary)' }}>周报模板</label>
-                <select aria-label="周报模板"
-                  className="w-full px-3.5 py-2.5 rounded-xl text-[13px] max-md:min-h-11 max-md:text-[15px] max-md:border-0! max-md:bg-token-card!"
-                  style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
-                  value={selectedTemplateId}
-                  onChange={(e) => setSelectedTemplateId(e.target.value)}
-                >
-                  <option value="">请选择模板</option>
-                  {templates.map((t) => {
-                    const suffix = teamDefaultTemplateId === t.id
-                      ? ' (团队默认)'
-                      : myDefaultTemplateId === t.id
-                        ? ' (我的默认)'
-                        : t.isDefault && t.isSystem
-                          ? ' (系统默认)'
-                          : '';
-                    return (
-                      <option key={t.id} value={t.id}>{t.name}{suffix}</option>
-                    );
-                  })}
-                </select>
-              </div>
+              {mobile ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="shrink-0 text-sm text-token-secondary">所属团队</span>
+                    <ReportChoice title="所属团队" value={selectedTeamId} onChange={setSelectedTeamId}
+                      className="text-base! font-semibold text-token-primary" items={teams.map(t => ({ key: t.id, label: t.name }))}>
+                      {teams.find(t => t.id === selectedTeamId)?.name || '请选择团队'}
+                    </ReportChoice>
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="shrink-0 text-sm text-token-secondary">周报模板</span>
+                    <ReportChoice title="周报模板" value={selectedTemplateId} onChange={setSelectedTemplateId}
+                      className="text-base! font-semibold text-token-primary" items={templateChoices}>
+                      {templates.find(t => t.id === selectedTemplateId)?.name || '请选择模板'}
+                    </ReportChoice>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="text-[12px] font-medium mb-2 block" style={{ color: 'var(--text-secondary)' }}>所属团队</label>
+                    <select aria-label="所属团队"
+                      className="w-full px-3.5 py-2.5 rounded-xl text-[13px] max-md:min-h-11 max-md:text-[15px] max-md:border-0! max-md:bg-token-card!"
+                      style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
+                      value={selectedTeamId}
+                      onChange={(e) => setSelectedTeamId(e.target.value)}
+                    >
+                      <option value="">请选择团队</option>
+                      {teams.map((t) => (
+                        <option key={t.id} value={t.id}>{t.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[12px] font-medium mb-2 block" style={{ color: 'var(--text-secondary)' }}>周报模板</label>
+                    <select aria-label="周报模板"
+                      className="w-full px-3.5 py-2.5 rounded-xl text-[13px] max-md:min-h-11 max-md:text-[15px] max-md:border-0! max-md:bg-token-card!"
+                      style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
+                      value={selectedTemplateId}
+                      onChange={(e) => setSelectedTemplateId(e.target.value)}
+                    >
+                      <option value="">请选择模板</option>
+                      {templateChoices.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+                    </select>
+                  </div>
+                </>
+              )}
               <div className="grid grid-cols-2 gap-2 mt-1 max-md:[&_button]:px-1! max-md:[&_button]:shadow-none!">
                 <Button
                   variant="secondary"
@@ -1293,22 +1309,34 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                 </Button>
               </div>
               {/* 次级入口：从 Markdown 文件导入 —— 不分散主推的 AI 草稿 */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (!selectedTeamId || !selectedTemplateId) {
-                    toast.error('请先选择团队和模板');
-                    return;
-                  }
-                  setShowMarkdownImport(true);
-                }}
-                disabled={!!createModeLoading || !selectedTeamId || !selectedTemplateId}
-                className="text-[12px] mt-2 inline-flex items-center gap-1.5 self-center opacity-80 hover:opacity-100 disabled:opacity-40 disabled:cursor-not-allowed transition"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <Upload size={12} />
-                或 从 Markdown 文件导入
-              </button>
+              {mobile ? (
+                <button type="button" className="inline-flex items-center justify-center gap-1.5 self-center text-sm text-token-secondary"
+                  aria-haspopup="dialog" onClick={() => setActionsOpen(true)}><Ellipsis size={18} />更多</button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!selectedTeamId || !selectedTemplateId) {
+                      toast.error('请先选择团队和模板');
+                      return;
+                    }
+                    setShowMarkdownImport(true);
+                  }}
+                  disabled={!!createModeLoading || !selectedTeamId || !selectedTemplateId}
+                  className="text-[12px] mt-2 inline-flex items-center gap-1.5 self-center opacity-80 hover:opacity-100 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  <Upload size={12} />
+                  或 从 Markdown 文件导入
+                </button>
+              )}
+              {mobile && <MobileBottomSheet open={actionsOpen} title="更多创建方式" onClose={() => setActionsOpen(false)}>
+                <button type="button" className="flex min-h-12 w-full items-center gap-3 px-5 text-left text-base font-medium text-token-primary disabled:opacity-50"
+                  disabled={!!createModeLoading || !selectedTeamId || !selectedTemplateId}
+                  onClick={() => { setActionsOpen(false); setShowMarkdownImport(true); }}>
+                  <Upload size={16} />从 Markdown 文件导入
+                </button>
+              </MobileBottomSheet>}
             </div>
           </GlassCard>
         </div>
@@ -1393,10 +1421,9 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
           <div className="flex items-center gap-1">
             <button type="button" className="grid size-11 shrink-0 place-items-center text-token-primary" onClick={onClose} aria-label="返回周报列表"><ArrowLeft size={18} /></button>
             <div className="min-w-0 flex-1">
-              <h2 className="truncate text-[15px] font-semibold text-token-primary">{report.teamName}</h2>
-              <p className="truncate text-xs text-token-secondary">
+              <h2 className="truncate text-base font-semibold text-token-primary">{report.teamName}</h2>
+              <p className="truncate text-[13px] text-token-secondary">
                 {formatWeekDateRange({ weekYear: report.weekYear, weekNumber: report.weekNumber })}
-                {canEdit && totalItems > 0 && ` · ${filledItems}/${totalItems}`}
               </p>
             </div>
             {canEdit && <button type="button" className="min-h-11 min-w-11 text-sm text-token-secondary disabled:opacity-50"
@@ -1406,9 +1433,10 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
             {(canGenerate || canDelete) && <button type="button" className="grid size-11 shrink-0 place-items-center" aria-haspopup="dialog"
               aria-label="周报更多" onClick={() => setActionsOpen(true)}><Ellipsis size={20} /></button>}
           </div>
-          <div className="flex flex-wrap items-center gap-2 px-2 text-xs text-token-secondary empty:hidden" role="status">
+          <div className="flex flex-wrap items-center gap-2 px-2 text-sm text-token-secondary empty:hidden" role="status">
+            {canEdit && totalItems > 0 && <span className="font-medium text-token-primary">已填 {filledItems} 条</span>}
             {generating && <span className="flex items-center gap-1"><MapSpinner size={13} /> 正在生成草稿</span>}
-            {usedRuleFallback ? <span>{fallbackReasonLabel}，已按规则生成草稿，请核对后提交。</span>
+            {usedRuleFallback ? <span><strong className="font-semibold text-token-primary">提交前请核对草稿</strong>。{fallbackReasonLabel}，已按规则生成。</span>
               : report.autoGeneratedAt && <span>AI 草稿 · {generationModelLabel}</span>}
             {canEdit && <AutosaveIndicator status={autosave.status} lastSavedAt={autosave.lastSavedAt}
               lastError={autosave.lastError} onRetry={() => { void autosave.flush(); }} />}
@@ -1701,7 +1729,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                         </h3>
                         {required && (
                           <span
-                            className="text-[10px] px-1.5 py-[2px] rounded font-medium uppercase tracking-wider"
+                            className="text-[10px] px-1.5 py-[2px] rounded font-medium uppercase tracking-wider max-md:text-[13px] max-md:font-semibold max-md:bg-transparent! max-md:px-0 max-md:text-[color:var(--accent-fg-warning)]!"
                             style={{
                               color: isLight ? 'rgba(154, 52, 18, 0.95)' : 'rgba(251, 146, 60, 0.9)',
                               background: isLight ? 'rgba(249, 115, 22, 0.08)' : 'rgba(249, 115, 22, 0.12)',
@@ -1714,14 +1742,14 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                           </span>
                         )}
                         <span
-                          className="ml-auto text-[11px] font-mono tabular-nums flex-shrink-0"
+                          className="ml-auto text-[11px] font-mono tabular-nums flex-shrink-0 max-md:hidden"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           {filledCount}/{totalCount}
                         </span>
                       </div>
                       {section.templateSection.description && (
-                        <p className="text-[12.5px] mt-1.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                        <p className="text-[12.5px] mt-1.5 leading-relaxed max-md:text-sm max-md:text-[color:var(--text-secondary)]!" style={{ color: 'var(--text-muted)' }}>
                           {section.templateSection.description}
                         </p>
                       )}

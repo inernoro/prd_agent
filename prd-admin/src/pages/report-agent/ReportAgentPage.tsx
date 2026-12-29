@@ -1,4 +1,5 @@
 import { useShallow } from 'zustand/react/shallow';
+import './mobile-report.css';
 import { MobilePageTitle } from '@/components/mobile/pageTitle';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { ReportChoiceRows } from './components/MobileReportControls';
@@ -213,7 +214,7 @@ export default function ReportAgentPage() {
   };
 
   return (
-    <div className="h-full min-h-0 min-w-0 flex flex-col md:gap-4">
+    <div className="mobile-report h-full min-h-0 min-w-0 flex flex-col md:gap-4">
       {isMobile && setHeader ? (
         <MobileBottomSheet open={sectionsOpen && !editorOpen} onClose={() => setSectionsOpen(false)} title="报告栏目">
           <ReportChoiceRows items={tabItems} value={currentTab} onChange={selectTab} />
@@ -250,7 +251,7 @@ export default function ReportAgentPage() {
         {currentTab === 'report' && <ReportMainView />}
         {currentTab === 'monthly' && <MonthlyReportListView />}
         {currentTab === 'team' && <TeamDashboard />}
-        {currentTab === 'settings' && <SettingsPanel />}
+        {currentTab === 'settings' && <SettingsPanel defaultTab={defaultTabPref === null ? hasTeamWorkspace ? 'team' : 'report' : defaultTabPref} onDefaultTabChange={setDefaultTabPref} />}
       </div>
     </div>
   );

@@ -177,7 +177,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
 
   return createPortal(
     <div
-      role="dialog" aria-modal="true" aria-label="作品详情"
+      role="dialog" aria-modal="true" aria-label="作品详情" data-mobile-work={isMobile || undefined}
       className="fixed inset-0 z-[200] flex items-center justify-center max-md:z-[1900]"
       style={{ background: 'rgba(0, 0, 0, 0.88)', backdropFilter: 'blur(8px)' }}
       onClick={onClose}
@@ -207,10 +207,12 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
             <button type="button" aria-label="关闭作品" onClick={onClose} className="grid size-11 shrink-0 place-items-center rounded-full hover-bg-soft">
               <ChevronLeft size={22} />
             </button>
-            <h2 className="m-0 min-w-0 flex-1 truncate text-base font-semibold">{sub?.title || '作品详情'}</h2>
+            <h2 className="m-0 min-w-0 flex-1 line-clamp-2 text-[17px] leading-snug font-semibold [overflow-wrap:anywhere]">{sub?.title || '作品详情'}</h2>
             {detail && alternate && (
-              <button type="button" className="min-h-11 min-w-11 text-sm font-medium text-token-secondary active:opacity-60"
-                onClick={() => switchView(alternate.value)}>{alternate.label}</button>
+              <button type="button" className="min-h-11 min-w-11 shrink-0 text-sm font-semibold text-token-primary active:opacity-60"
+                aria-label={alternate.label} onClick={() => switchView(alternate.value)}>
+                {alternate.label}{alternate.value === 'image' && <span className="ml-1 font-medium tabular-nums text-token-secondary">{assets.length}</span>}
+              </button>
             )}
             {detail && <button type="button" aria-label="作品更多" aria-haspopup="dialog" aria-expanded={moreOpen}
               onClick={() => setMoreOpen(true)} className="grid size-11 shrink-0 place-items-center"><Ellipsis size={20} /></button>}
@@ -227,7 +229,15 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
             </MobileBottomSheet>
           </header>
         )}
-        {expanded && <ImageLightbox images={[expanded]} index={0} onClose={() => setExpanded('')} />}
+        {expanded && <ImageLightbox images={isMobile && selectedAsset ? assets.map(asset => asset.url) : [expanded]}
+          index={isMobile && selectedAsset ? selectedAssetIndex : 0} onClose={() => setExpanded('')}
+          onIndexChange={isMobile ? index => {
+            const url = assets[index]?.url;
+            if (!url) return;
+            lastPhoto.current = { submission: submissionId, index };
+            setSelectedAssetIndex(index);
+            setExpanded(url);
+          } : undefined} />
         {loading ? (
           <div className="flex-1 flex items-center justify-center">
             <MapSectionLoader />
@@ -355,16 +365,16 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                   <div className="flex items-center gap-3 min-w-0">
                     <PersonAvatar file={sub?.ownerAvatarFileName} name={sub?.ownerUserName || ''} size={isMobile ? 32 : 40} />
                     <div className="min-w-0">
-                      <div className="text-sm font-medium truncate" style={{ color: 'var(--text-primary, #fff)' }}>
+                      <div className="text-sm font-medium truncate max-md:text-[15px] max-md:font-semibold" style={{ color: 'var(--text-primary, #fff)' }}>
                         {sub?.ownerUserName}
                       </div>
-                      <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted, var(--text-muted))' }}>
+                      <div className="text-xs mt-0.5 max-md:text-[13px]" style={{ color: 'var(--text-muted, var(--text-muted))' }}>
                         {sub?.createdAt ? new Date(sub.createdAt).toLocaleDateString('zh-CN') : ''}
                       </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
-                    <span className="flex items-center gap-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+                    <span className="flex items-center gap-1 text-xs max-md:text-[13px]" style={{ color: 'var(--text-muted)' }}>
                       <Eye size={13} />
                       {sub?.viewCount ?? 0}
                     </span>
@@ -404,9 +414,9 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                 </div>}
 
                 <div key={rightTab} ref={attachReading} data-work-content={rightTab}
-                  className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-3 max-md:px-4 max-md:pb-12 max-md:pt-2 max-md:[body:has(#cds-v13-widget)_&]:pb-28 [overflow-wrap:anywhere]">
+                  className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-3 max-md:px-4 max-md:pb-12 max-md:pt-2 [overflow-wrap:anywhere]">
                   {isMobile && rightTab === 'image' && (
-                    <MobileWorkImages assets={assets} title={sub?.title || '作品'} index={selectedAssetIndex} promptText={promptText}
+                    <MobileWorkImages key={submissionId} assets={assets} title={sub?.title || '作品'} index={selectedAssetIndex} promptText={promptText}
                       onChange={setSelectedAssetIndex} onExpand={url => {
                         lastPhoto.current = { submission: submissionId, index: selectedAssetIndex };
                         setExpanded(url);
@@ -414,7 +424,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                   )}
                   {/* ── 正文 Tab（仅文学创作） ── */}
                   {rightTab === 'article' && isLiterary && (
-                    <div className="text-sm leading-relaxed arena-markdown max-md:text-base max-md:leading-[1.85] max-md:[&_pre]:overflow-x-auto max-md:[&_img]:max-w-full" style={{ color: 'var(--text-secondary, var(--text-secondary))' }}>
+                    <div className="text-sm leading-relaxed arena-markdown max-md:text-base max-md:text-[color:var(--text-primary)]! max-md:font-normal max-md:leading-[1.85] max-md:[&_pre]:overflow-x-auto max-md:[&_img]:max-w-full" style={{ color: 'var(--text-secondary, var(--text-secondary))' }}>
                       <Markdown>
                         {detail.articleContent || '暂无文章内容'}
                       </Markdown>
@@ -426,7 +436,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                     <div className="space-y-4">
                       {/* 当前图片的提示词 */}
                       <div>
-                        <div className="text-xs font-medium mb-2 flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
+                        <div className="text-xs font-medium mb-2 max-md:text-sm max-md:font-semibold max-md:text-[color:var(--text-primary)]! flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
                           <Wand2 size={12} />
                           提示词
                         </div>
@@ -441,7 +451,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                       {/* 风格提示词 */}
                       {genInfo?.stylePrompt && (
                         <div>
-                          <div className="text-xs font-medium mb-2 flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
+                          <div className="text-xs font-medium mb-2 max-md:text-sm max-md:font-semibold max-md:text-[color:var(--text-primary)]! flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
                             <Palette size={12} />
                             风格提示词
                           </div>
@@ -461,7 +471,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                       {/* 系统提示词 */}
                       {genInfo?.systemPromptName && (
                         <div>
-                          <div className="text-xs font-medium mb-2 flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
+                          <div className="text-xs font-medium mb-2 max-md:text-sm max-md:font-semibold max-md:text-[color:var(--text-primary)]! flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
                             <FileText size={12} />
                             系统提示词
                           </div>
@@ -484,7 +494,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                       {/* 生成参数标签 */}
                       {genInfo && (genInfo.modelName || genInfo.size) && (
                         <div>
-                          <div className="text-xs font-medium mb-2 flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
+                          <div className="text-xs font-medium mb-2 max-md:text-sm max-md:font-semibold max-md:text-[color:var(--text-primary)]! flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
                             <Sparkles size={12} />
                             生成参数
                           </div>
@@ -502,7 +512,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                       {/* 文学创作：每张图的提示词列表 */}
                       {isLiterary && assets.length > 0 && (
                         <div>
-                          <div className="text-xs font-medium mb-2" style={{ color: 'var(--text-muted)' }}>
+                          <div className="text-xs font-medium mb-2 max-md:text-sm max-md:font-semibold max-md:text-[color:var(--text-primary)]!" style={{ color: 'var(--text-muted)' }}>
                             各配图提示词
                           </div>
                           <div className="space-y-2">
@@ -555,7 +565,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                           {/* 单图初始化 */}
                           {genInfo.initImageUrl && (
                             <div>
-                              <div className="text-xs font-medium mb-2" style={{ color: 'var(--text-muted)' }}>初始参考图</div>
+                              <div className="text-xs font-medium mb-2 max-md:text-sm max-md:font-semibold max-md:text-[color:var(--text-primary)]!" style={{ color: 'var(--text-muted)' }}>初始参考图</div>
                               <WorkImage
                                 src={genInfo.initImageUrl}
                                 alt="参考图"
@@ -568,7 +578,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                           {/* 多图引用 */}
                           {genInfo.imageRefs && genInfo.imageRefs.length > 0 && (
                             <div>
-                              <div className="text-xs font-medium mb-2" style={{ color: 'var(--text-muted)' }}>参考图列表</div>
+                              <div className="text-xs font-medium mb-2 max-md:text-sm max-md:font-semibold max-md:text-[color:var(--text-primary)]!" style={{ color: 'var(--text-muted)' }}>参考图列表</div>
                               <div className="grid grid-cols-2 gap-2">
                                 {genInfo.imageRefs.map((ref, i) => (
                                   <div key={ref.refId || i} className="rounded-xl overflow-hidden border border-token-subtle" >
@@ -644,7 +654,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                 {/* ── 右下角：输出物（同项目作品扇形列表） ── */}
                 {!isMobile && assets.length > 1 && (
                   <div className="shrink-0 px-5 pb-4 pt-2 border-t border-t-token-subtle" >
-                    <div className="text-xs font-medium mb-2" style={{ color: 'var(--text-muted)' }}>
+                    <div className="text-xs font-medium mb-2 max-md:text-sm max-md:font-semibold max-md:text-[color:var(--text-primary)]!" style={{ color: 'var(--text-muted)' }}>
                       同项目作品 ({assets.length})
                     </div>
                     <div

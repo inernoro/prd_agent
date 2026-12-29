@@ -341,7 +341,7 @@ export function ReportMainView() {
 
       {hasReports ? (
         isMobile ? (
-          <MobileReportList groups={groupedReports} onOpen={handleEditReport} />
+          <MobileReportList showDates={weekFilterMode === 'all'} groups={groupedReports} onOpen={handleEditReport} />
         ) : effectiveViewMode === 'cards' ? (
           <ReportHistoryStrip
             groupedReports={groupedReports}
@@ -357,7 +357,7 @@ export function ReportMainView() {
         <div className="flex-1 flex items-center justify-center" style={{ minHeight: 240 }}>
           <div className="flex flex-col items-center gap-4 text-center max-w-sm">
             <div
-              className="w-16 h-16 rounded-2xl flex items-center justify-center"
+              className="w-16 h-16 rounded-2xl flex items-center justify-center max-md:bg-transparent!"
               style={{ background: 'var(--bg-tertiary)' }}
             >
               <FileText size={28} style={{ color: 'var(--text-muted)', opacity: 0.4 }} />
@@ -385,7 +385,8 @@ export function ReportMainView() {
 }
 
 /** 手机按周合并重复的日期。整行可点，同一周有多份时以团队名区分。 */
-function MobileReportList({ groups, onOpen }: {
+function MobileReportList({ groups, onOpen, showDates }: {
+  showDates: boolean;
   groups: { week: WeekRef; items: WeeklyReport[] }[];
   onOpen: (id: string) => void;
 }) {
@@ -393,10 +394,10 @@ function MobileReportList({ groups, onOpen }: {
     <div className="flex min-w-0 flex-col gap-5">
       {groups.map(({ week, items }) => (
         <section key={getWeekKey(week)}>
-          <h3 className="mb-1 flex items-baseline gap-2 text-[16px] font-semibold text-token-primary">
+          {showDates && <h3 className="mb-1 flex items-baseline gap-2 text-sm font-medium text-token-secondary">
             {formatWeekDateRange(week)}
-            <span className="text-xs font-normal text-token-muted">{week.weekYear} · 第 {week.weekNumber} 周</span>
-          </h3>
+            <span className="text-[13px] font-normal text-token-muted">{week.weekYear} · 第 {week.weekNumber} 周</span>
+          </h3>}
           {items.map((report) => {
             const status = STATUS_LABELS[report.status];
             const updated = new Date(report.updatedAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
@@ -404,10 +405,10 @@ function MobileReportList({ groups, onOpen }: {
               <button key={report.id} type="button" onClick={() => onOpen(report.id)}
                 className="flex w-full min-w-0 items-center gap-2 py-2.5 text-left active:opacity-60">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] text-token-primary">{report.teamName || '未命名团队'}</span>
-                  <span className="mt-0.5 block text-xs text-token-muted">{updated} 更新</span>
+                  <span className="block truncate text-base font-semibold text-token-primary">{report.teamName || '未命名团队'}</span>
+                  <span className="mt-1 block text-[13px] text-token-muted">{updated} 更新</span>
                 </span>
-                <span className="shrink-0 text-[13px]" style={{ color: report.status === WeeklyReportStatus.Returned || report.status === WeeklyReportStatus.Overdue ? 'var(--accent-fg-danger)' : 'var(--text-secondary)' }}>
+                <span className="shrink-0 text-sm font-medium" style={{ color: report.status === WeeklyReportStatus.Returned || report.status === WeeklyReportStatus.Overdue ? 'var(--accent-fg-danger)' : 'var(--text-secondary)' }}>
                   {status?.label ?? report.status}
                 </span>
                 <ChevronRight size={15} className="shrink-0 text-token-muted" aria-hidden />

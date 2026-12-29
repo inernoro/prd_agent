@@ -73,13 +73,14 @@ export function VideoPreview({ runId, onClose }: { runId: string; onClose: () =>
   );
 }
 
-export function VideoShelf({ scope, compact = false, search = '', onWatch, hideWhenEmpty = false, className = '' }: {
+export function VideoShelf({ scope, compact = false, search = '', onWatch, onShowAll, hideWhenEmpty = false, className = '' }: {
   scope: AssetScope | 'showcase';
   compact?: boolean;
   search?: string;
   onWatch?: (runId: string) => void;
   /** 放在别的页面里当一段内容时用：读取中、没有或没读到都不占位置 */
   hideWhenEmpty?: boolean;
+  onShowAll?: () => void;
   className?: string;
 }) {
   const [list, setList] = useState<{ items: QcAsset[]; total: number }>();
@@ -106,7 +107,7 @@ export function VideoShelf({ scope, compact = false, search = '', onWatch, hideW
   return (
     <>
     {(!hideWhenEmpty || !!matching?.length) && <section className={`min-w-0 text-token-primary ${className}`} data-video-shelf={scope}>
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+      <div className={`mb-3 flex flex-wrap items-baseline justify-between gap-2 ${showcase && !compact ? 'max-md:hidden' : ''}`}>
         <h2 className="m-0 text-lg font-semibold tracking-tight">{mine ? '我的视频' : '看看别人在做什么'}
           {mine && list && <span className="ml-2 text-sm font-normal tabular-nums text-token-muted">{list.total}</span>}
         </h2>
@@ -119,9 +120,18 @@ export function VideoShelf({ scope, compact = false, search = '', onWatch, hideW
       ) : !list ? (
         <p role="status" className="flex items-center gap-2 rounded-xl border border-token-subtle p-4 text-sm text-token-secondary"><MapSpinner size={14} />正在读取视频</p>
       ) : !matching?.length ? (
-        <p className="rounded-xl border border-token-subtle p-4 text-sm text-token-secondary">
+        <>
+          {showcase && onShowAll && (
+            <div className="flex flex-col items-center gap-2 py-16 text-center md:hidden">
+              <h3 className="text-base font-semibold text-token-primary">{searchTerm ? '没有匹配的视频' : '暂时没有可见的视频'}</h3>
+              <button type="button" className="inline-flex min-h-11 items-center gap-1 text-[15px] font-medium text-token-secondary"
+                onClick={onShowAll}>看全部作品<ArrowRight size={16} aria-hidden /></button>
+            </div>
+          )}
+          <p className={`rounded-xl border border-token-subtle p-4 text-sm text-token-secondary ${showcase && onShowAll ? 'max-md:hidden' : ''}`}>
           {searchTerm ? '没有找到符合条件的视频。' : mine ? '完成的成片会自动出现在这里。进行中的作品可在快速创作里查看。' : '发布到你可见范围的成片会出现在这里。'}
-        </p>
+          </p>
+        </>
       ) : (
         <ul className="m-0 grid list-none grid-cols-2 items-start gap-3 p-0 md:grid-cols-3 lg:grid-cols-4">
           {matching.slice(0, compact ? 4 : undefined).map(asset => (

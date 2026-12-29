@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link2, FileBarChart, Building2, Sparkles, Bell, ChevronRight, LogIn } from 'lucide-react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { Check, Link2, FileBarChart, Building2, Sparkles, Bell, ChevronRight, LogIn } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { GlassCard } from '@/components/design/GlassCard';
 import { useAuthStore } from '@/stores/authStore';
@@ -88,7 +89,11 @@ const SECTIONS: SectionDef[] = [
   },
 ];
 
-export function SettingsPanel() {
+type Preference = { defaultTab?: DefaultTabKey; onDefaultTabChange?: (tab: DefaultTabKey) => void };
+
+export function SettingsPanel({ defaultTab, onDefaultTabChange }: Preference) {
+  const mobile = useIsMobile();
+  const preference = DEFAULT_TAB_OPTIONS.find(opt => opt.key === defaultTab)?.label;
   const [activeSection, setActiveSection] = useState<SettingsSection>('overview');
   const permissions = useAuthStore((s) => s.permissions);
   const isSuper = permissions.includes('super');
@@ -107,7 +112,9 @@ export function SettingsPanel() {
 
   const gateCtx = { isLeaderOrDeputyOfAny, permissions, isSuper };
 
-  const visibleSections = SECTIONS.filter((s) => {
+  const sections = mobile ? SECTIONS.map(section => section.key === 'default-tab'
+    ? { ...section, label: '默认打开的栏目', desc: '从周报通用入口进入时生效' } : section) : SECTIONS;
+  const visibleSections = sections.filter((s) => {
     if (s.isPersonal) return true;
     if (s.customGate) return s.customGate(gateCtx);
     if (!s.requirePerm) return true;
@@ -120,7 +127,7 @@ export function SettingsPanel() {
       <div className="flex flex-col gap-4 max-md:px-2 max-md:gap-2 max-md:pb-5">
         {/* Personal section */}
         <div className="px-1">
-          <span className="text-[12px] font-medium" style={{ color: 'var(--text-muted)' }}>
+          <span className="text-[12px] font-medium max-md:text-sm max-md:font-semibold" style={{ color: 'var(--text-muted)' }}>
             个人设置
           </span>
         </div>
@@ -129,6 +136,7 @@ export function SettingsPanel() {
             <SettingSectionCard
               key={section.key}
               section={section}
+              value={mobile && section.key === 'default-tab' ? preference : undefined}
               onClick={() => setActiveSection(section.key)}
             />
           ))}
@@ -138,7 +146,7 @@ export function SettingsPanel() {
         {visibleSections.some((s) => !s.isPersonal) && (
           <>
             <div className="px-1 mt-2">
-              <span className="text-[12px] font-medium" style={{ color: 'var(--text-muted)' }}>
+              <span className="text-[12px] font-medium max-md:text-sm max-md:font-semibold" style={{ color: 'var(--text-muted)' }}>
                 管理设置
               </span>
             </div>
@@ -158,7 +166,7 @@ export function SettingsPanel() {
   }
 
   // Sub-page with back navigation
-  const currentSection = SECTIONS.find((s) => s.key === activeSection);
+  const currentSection = sections.find((s) => s.key === activeSection);
 
   return (
     <div className="flex flex-col gap-3 h-full">
@@ -169,12 +177,12 @@ export function SettingsPanel() {
       >
         <ChevronRight size={14} className="rotate-180" />
         返回设置
-        {currentSection && (
+        {currentSection && !mobile && (
           <span style={{ color: 'var(--text-muted)' }}>/ {currentSection.label}</span>
         )}
       </button>
       <div className="flex-1 min-h-0">
-        {activeSection === 'default-tab' && <DefaultTabSettingPanel />}
+        {activeSection === 'default-tab' && <DefaultTabSettingPanel defaultTab={defaultTab} onDefaultTabChange={onDefaultTabChange} />}
         {activeSection === 'my-sources' && <PersonalSourcesPanel />}
         {activeSection === 'ai-prompt' && <AiPromptSettingsPanel />}
         {activeSection === 'team-ai-prompt' && <TeamAiPromptSettingsPanel />}
@@ -201,7 +209,8 @@ const DEFAULT_TAB_OPTIONS: DefaultTabOption[] = [
   { key: 'settings', label: '设置', desc: '直接进入设置（不常用）' },
 ];
 
-function DefaultTabSettingPanel() {
+function DefaultTabSettingPanel({ defaultTab, onDefaultTabChange }: Preference) {
+  const mobile = useIsMobile();
   // 未设置偏好时显示为「团队」(规则 #2 默认值)
   const [current, setCurrent] = useState<DefaultTabKey>('team');
   const [loaded, setLoaded] = useState(false);
@@ -211,11 +220,11 @@ function DefaultTabSettingPanel() {
     void (async () => {
       const res = await getMyDefaultTab();
       if (res.success && res.data) {
-        setCurrent((res.data.tab as DefaultTabKey | null) ?? 'team');
+        setCurrent(res.data.tab ?? (mobile ? defaultTab ?? 'team' : 'team'));
       }
       setLoaded(true);
     })();
-  }, []);
+  }, [defaultTab, mobile]);
 
   const handleSelect = async (next: DefaultTabKey) => {
     if (saving || next === current) return;
@@ -225,12 +234,30 @@ function DefaultTabSettingPanel() {
     const res = await updateMyDefaultTab({ tab: next });
     setSaving(false);
     if (res.success) {
-      toast.success('已保存默认登录页面');
+      if (mobile) onDefaultTabChange?.(next);
+      toast.success(mobile ? '已保存默认栏目' : '已保存默认登录页面');
     } else {
       setCurrent(prev);
       toast.error(res.error?.message || '保存失败');
     }
   };
+
+  if (mobile) return (
+    <section className="px-3 pb-5">
+      <h2 className="text-[18px] font-semibold text-token-primary">默认打开的栏目</h2>
+      <p className="mt-2 mb-4 text-sm leading-relaxed text-token-secondary">
+        从周报通用入口进入时打开所选栏目。首页的“周报”和“记日报”会直接打开对应页面。
+      </p>
+      {DEFAULT_TAB_OPTIONS.map(opt => (
+        <button key={opt.key} type="button" aria-pressed={loaded && opt.key === current}
+          className="flex min-h-12 w-full items-center justify-between text-left text-base text-token-primary aria-pressed:font-semibold"
+          disabled={!loaded || saving} onClick={() => void handleSelect(opt.key)}>
+          {opt.label}
+          {loaded && opt.key === current && <Check size={18} aria-hidden />}
+        </button>
+      ))}
+    </section>
+  );
 
   return (
     <GlassCard variant="subtle" className="p-5 flex flex-col gap-3">
@@ -284,7 +311,7 @@ function DefaultTabSettingPanel() {
   );
 }
 
-function SettingSectionCard({ section, onClick }: { section: SectionDef; onClick: () => void }) {
+function SettingSectionCard({ section, value, onClick }: { section: SectionDef; value?: string; onClick: () => void }) {
   const Icon = section.icon;
   return (
     <GlassCard mobileFlush interactive padding="none" onClick={onClick} className="group cursor-pointer">
@@ -296,14 +323,15 @@ function SettingSectionCard({ section, onClick }: { section: SectionDef; onClick
           <Icon size={18} style={{ color: section.color }} />
         </div>
         <div className="flex-1 min-w-0">
-          <div className="text-[13px] font-semibold mb-0.5 max-md:text-[15px] max-md:font-medium" style={{ color: 'var(--text-primary)' }}>
+          <div className="text-[13px] font-semibold mb-0.5 max-md:text-base max-md:font-semibold" style={{ color: 'var(--text-primary)' }}>
             {section.label}
           </div>
-          <div className="text-[11px] leading-relaxed max-md:text-[13px]" style={{ color: 'var(--text-muted)' }}>
+          <div className="text-[11px] leading-relaxed max-md:text-sm max-md:text-[color:var(--text-secondary)]!" style={{ color: 'var(--text-muted)' }}>
             {section.desc}
           </div>
         </div>
-        <ChevronRight size={14} style={{ color: 'var(--text-muted)', opacity: 0.4 }} className="mt-1 flex-shrink-0 group-hover:opacity-100 transition-opacity" />
+        {value && <span className="text-sm font-medium text-token-secondary">{value}</span>}
+        <ChevronRight size={14} style={{ color: 'var(--text-muted)', opacity: 0.4 }} className="mt-1 flex-shrink-0 max-md:opacity-100! group-hover:opacity-100 transition-opacity" />
       </div>
     </GlassCard>
   );

@@ -1,5 +1,6 @@
 import { MobileBottomSheet, MobileSheetRow } from '@/components/mobile/MobileBottomSheet';
 import { useIsMobile } from '@/hooks/useBreakpoint';
+import { MobileSubmissionProgress } from './MobileSubmissionProgress';
 import { ReportChoice } from './MobileReportControls';
 import { useShallow } from 'zustand/react/shallow';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
@@ -253,7 +254,9 @@ export function TeamDashboard() {
   const canManageMembers = !!reportsView?.canManageMembers;
   const canAccessTeamAiSummary = teamScope === 'managed' && !!reportsView?.canGenerateSummary;
 
+  const reportsRequest = useRef(0);
   const loadReportsView = useCallback(async () => {
+    const request = ++reportsRequest.current;
     if (!teamsLoaded || !selectedTeam) {
       setReportsLoading(false);
       setReportsView(null);
@@ -261,6 +264,7 @@ export function TeamDashboard() {
     }
     setReportsLoading(true);
     const res = await getTeamReportsView({ teamId: selectedTeamId, weekYear, weekNumber });
+    if (request !== reportsRequest.current) return;
     if (res.success && res.data) {
       setReportsView(res.data);
       const key = `${selectedTeamId}|${weekYear}|${weekNumber}`;
@@ -954,19 +958,21 @@ export function TeamDashboard() {
               <div className="flex items-center gap-5">
                 {(['report_list', 'issues'] as const).map(key => (
                   <button type="button" key={key} aria-pressed={viewMode === key} onClick={() => setViewMode(key)}
-                    className="min-h-11 min-w-11 text-left text-[15px] text-token-muted aria-pressed:font-semibold aria-pressed:text-token-primary">
+                    className={`min-h-11 min-w-11 text-left text-base ${viewMode === key ? 'font-semibold text-token-primary' : 'text-token-muted'}`}>
                     {key === 'report_list' ? '团队周报' : '问题'}
                   </button>
                 ))}
               </div>
-              {reportsView && (
-                <p className="flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-token-secondary">
-                  <span>成员 {reportsView.stats.totalMembers}</span>
-                  {typeof reportsView.stats.expectedCount === 'number' && <span>应交 {reportsView.stats.expectedCount}</span>}
-                  <span>已交 {reportsView.stats.submittedCount}</span>
-                  <span>待交 {reportsView.stats.pendingCount}</span>
-                  {!!reportsView.submissionDeadline && <span>超时 {overdueCount}</span>}
-                </p>
+              {viewMode === 'report_list' && !reportsLoading && reportsView?.team.id === selectedTeamId &&
+                reportsView.weekYear === weekYear && reportsView.weekNumber === weekNumber && (
+                <MobileSubmissionProgress kind="周报" key={`${selectedTeamId}-${weekYear}-${weekNumber}`}
+                  period={`${reportsView.team.name} · ${weekYear} 年第 ${weekNumber} 周`}
+                  pending={reportsView.stats.pendingCount} total={reportsView.stats.totalMembers}
+                  expected={reportsView.stats.expectedCount} submitted={reportsView.stats.submittedCount}
+                  overdue={reportsView.submissionDeadline ? overdueCount : undefined}
+                  members={reportsView.canViewAllMembers ? pendingMembers.map(m => ({
+                    ...m, statusLabel: statusConfig[m.reportStatus]?.label,
+                  })) : undefined} />
               )}
             </div>
           ) : <div className="px-5 py-4 flex items-center justify-between gap-3 flex-wrap max-md:px-1 max-md:py-2" style={{ borderBottom: '1px solid var(--border-primary)' }}>

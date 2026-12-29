@@ -62,10 +62,10 @@ it('读取失败时只提供重试，重试成功后按当前团队和月份创�
   create.mockResolvedValue({ success: true, data: { report: { id: 'fresh' } } });
   await show();
   const button = (label: string) => [...host.querySelectorAll('button')].find(el => el.textContent?.includes(label));
-  expect(button('写月报')).toBeUndefined();
+  expect(button(`写 ${currentYearMonth().month} 月月报`)).toBeUndefined();
   await act(async () => button('重试')!.click());
   expect(dock.querySelectorAll('button')).toHaveLength(1);
-  await act(async () => button('写月报')!.click());
+  await act(async () => button(`写 ${currentYearMonth().month} 月月报`)!.click());
   expect(create).toHaveBeenCalledTimes(1);
   expect(create).toHaveBeenCalledWith({ teamId: team.id, ...currentYearMonth() });
   expect(host.querySelector('output')?.textContent).toBe('/report-agent/monthly/fresh/edit');

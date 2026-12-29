@@ -83,7 +83,7 @@ export function TeamIssuesPanel({ teamId, weekYear, weekNumber }: TeamIssuesPane
           onChange={setStatusKey}
           isLight={isLight}
         />
-        <div className="ml-auto text-[11px] font-mono" style={{ color: 'var(--text-muted)' }}>
+        <div className="ml-auto text-[11px] font-mono max-md:hidden" style={{ color: 'var(--text-muted)' }}>
           {data?.totalCount ?? 0} 条
         </div>
       </div>
@@ -92,8 +92,8 @@ export function TeamIssuesPanel({ teamId, weekYear, weekNumber }: TeamIssuesPane
 
       {!loading && items.length === 0 && (
         <div className="flex flex-col items-center gap-3 py-10 text-center">
-          <Filter size={28} style={{ color: 'var(--text-muted)', opacity: 0.4 }} />
-          <div className="text-[13px]" style={{ color: 'var(--text-muted)' }}>
+          <Filter className="max-md:hidden" size={28} style={{ color: 'var(--text-muted)', opacity: 0.4 }} />
+          <div className="text-[13px] max-md:text-base max-md:font-semibold max-md:text-[var(--text-primary)]!" style={{ color: 'var(--text-muted)' }}>
             {data?.visibilityScope === 'self_only'
               ? '当前团队未公开成员周报，仅展示你本周已提交的问题条目'
               : '本周暂无符合筛选条件的问题'}
@@ -106,14 +106,14 @@ export function TeamIssuesPanel({ teamId, weekYear, weekNumber }: TeamIssuesPane
           {groupedByUser.map((grp) => (
             <div
               key={grp.userId}
-              className="rounded-xl"
+              className="rounded-xl max-md:border-0! max-md:bg-transparent! max-md:shadow-none!"
               style={{
                 background: isLight ? 'var(--bg-nested)' : 'var(--surface-glass)',
                 border: '1px solid var(--hairline)',
                 boxShadow: isLight ? 'var(--shadow-card-sm)' : undefined,
               }}
             >
-              <div className="px-5 py-3 flex items-center justify-between" style={{ borderBottom: '1px solid var(--hairline)' }}>
+              <div className="px-5 py-3 max-md:px-0 max-md:border-0! flex items-center justify-between" style={{ borderBottom: '1px solid var(--hairline)' }}>
                 <div
                   className="text-[15px] font-semibold"
                   style={{
@@ -126,21 +126,21 @@ export function TeamIssuesPanel({ teamId, weekYear, weekNumber }: TeamIssuesPane
                   {grp.items.length} 条
                 </div>
               </div>
-              <div className="px-5 py-4 flex flex-col gap-3">
+              <div className="px-5 py-4 max-md:p-0 flex flex-col gap-3">
                 {grp.items.map((it, i) => {
                   const cat = data?.categories.find((c) => c.key === it.categoryKey);
                   const st  = data?.statuses.find((s) => s.key === it.statusKey);
                   return (
                     <div
                       key={`${it.reportId}-${it.sectionIndex}-${it.itemIndex}-${i}`}
-                      className="rounded-lg p-3"
+                      className="rounded-lg p-3 max-md:border-0! max-md:bg-transparent! max-md:px-0"
                       style={{
                         background: isLight ? 'var(--bg-base)' : 'var(--bg-secondary)',
                         border: '1px solid var(--hairline)',
                       }}
                     >
                       <div className="flex items-center gap-2 mb-2 flex-wrap">
-                        <span className="text-[10px] uppercase font-mono" style={{ color: 'var(--text-muted)', letterSpacing: '0.04em' }}>
+                        <span className="text-[10px] uppercase font-mono max-md:text-sm max-md:font-sans max-md:font-medium" style={{ color: 'var(--text-muted)', letterSpacing: '0.04em' }}>
                           {it.sectionTitle}
                         </span>
                         {cat && <IssueChip option={cat} kind="category" />}
