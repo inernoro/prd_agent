@@ -108,6 +108,7 @@ import { InfraFlapWatchdog } from './services/infra-flap-watchdog.js';
 import { InfraLifecycleWatcher } from './services/infra-lifecycle-watcher.js';
 import { BackupRetentionOperationError } from './services/backup-retention.js';
 import { runMysqlExport, type ExportProgress } from './services/infra-backup-progress.js';
+import { scheduleInfraBackups, startupInspector, StartupAuditUnavailable, verifyBackupResume, type BackupResume } from './services/infra-backup-resume.js';
 import { runBackupTargetWithLease } from './services/infra-backup-target.js';
 import { BridgeService } from './services/bridge.js';
 import { buildPreviewUrlForProject } from './services/comment-template.js';
@@ -702,7 +703,7 @@ function startInfraExposureAudit(store: ServerEventLogSink | null): NodeJS.Timeo
  * 磁盘闸在最前面：宿主根盘写满会同时打死所有预览、构建和 CDS 自己，那比这一轮
  * 没有新备份糟得多。读不到可用空间也按「不够」处理。
  */
-function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout | null {
+function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<typeof scheduleInfraBackups> | null {
   // 「定时备份实际停摆」是这件事最糟的失败方式，整轮炸掉必须留痕（E36 同族）。
   const backupLiveness = new AuditLiveness(INFRA_BACKUP_INTERVAL_MS);
   if (config.mode === 'executor') return null;
@@ -723,6 +724,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
    */
   let holder: { roundId: string; startedAt: number } | null = null;
   let consecutiveSkips = 0;
+  let startup = true;
   /** 超过这个时长仍未放闸，基本可以认定不是「跑得慢」而是「卡住了」。 */
   const STUCK_AFTER_MS = INFRA_BACKUP_INTERVAL_MS;
 
@@ -746,6 +748,8 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
       });
       return;
     }
+    const firstAttempt = startup;
+    startup = false;
     consecutiveSkips = 0;
     holder = { roundId: `bk-${new Date().toISOString().replace(/[-:.]/g, '').slice(0, 15)}`, startedAt: Date.now() };
     try {
@@ -786,7 +790,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
       // 可能把真正可用的旧副本挤掉；备份历史也会把它列出来供人恢复。
       // 放子目录而不是加后缀，这样上层 ls 既看不到它，也不会把它算进份数。
       const tmpDir = `${dir}/.tmp/${holder.roundId}-${crypto.randomBytes(8).toString('hex')}`;
-      await shell.exec(`mkdir -p ${shq(tmpDir)}`, { timeout: 15_000 });
+
 
       /**
        * 磁盘闸。**每个目标之前都要重跑一次**，不是每轮开头查一次就完事——
@@ -823,22 +827,81 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
       // `running === false` 这一档永远不成立——首轮实跑就撞上了：一个已停止的
       // mongo 被当成目标，`docker exec` 报 No such container。字段名对不上是
       // 编译器发现不了的那种错（可选字段缺省即 undefined），只能靠真跑一轮。
-      const plan = planInfraBackups(
+      const definition = () => createHash('sha256').update(JSON.stringify(stateService.getInfraServices())).digest('hex');
+      const planned = firstAttempt ? definition() : '';
+      const buildPlan = () => planInfraBackups(
         (stateService.getInfraServices() || []).map((s) => ({ ...s, running: s.status === 'running' })),
         { now: new Date() },
       );
-      const coverageGaps = backupCoverageGaps(plan);
+      let plan = buildPlan();
+      let coverageGaps = backupCoverageGaps(plan);
       if (plan.targets.length === 0 && coverageGaps.length === 0) return;
 
+      // This is the extra startup tick, not a scheduled full export. A restart
+      // never makes an old artifact newer. Never reuse a failed target.
+      let resumed: BackupResume | null = null;
+      const offsite = firstAttempt ? r2BackupConfigFromEnv() : null;
+      const roundId = holder.roundId;
+      if (offsite) {
+        try {
+          const candidate = await verifyBackupResume({
+            inspect: startupInspector({ config: offsite, roundId, store,
+              repoRoot: config.repoRoot, instanceId: config.storageInstanceId }),
+            directory: dir, candidates, plan, retention: backupRetentionService,
+            startupDelay: INFRA_BACKUP_STARTUP_DELAY_MS, prefix: offsite.prefix,
+            stateDatabase: process.env.CDS_MONGO_URI ? process.env.CDS_MONGO_DB || 'cds_state_db' : undefined,
+            current: () => definition() === planned,
+            onFallback: stage => store?.record({
+              category: 'system', severity: 'info', source: 'infra-backup', action: 'infra.backup.startup-full',
+              message: '启动时未复用上一轮副本，将按完整清单执行备份。',
+              details: { roundId, stage, targetCount: plan.targets.length },
+            }),
+          });
+          if (candidate && timer.advance(candidate.due)) resumed = candidate;
+        } catch (error) {
+          store?.record({
+            category: 'system', severity: 'warn', source: 'infra-backup', action: 'infra.backup.resume-unconfirmed',
+            message: '缺少可信的上轮凭据，按完整清单执行本轮备份。',
+            details: { roundId, ...(error instanceof BackupRetentionOperationError ? error.diagnostic
+              : { stage: error instanceof StartupAuditUnavailable ? 'offsite-audit' : 'startup-verify' }) },
+          });
+        }
+      }
+      if (firstAttempt && planned !== definition()) {
+        // A changed project or new target cannot inherit a stale plan during storage checks.
+        resumed = null;
+        plan = buildPlan();
+        coverageGaps = backupCoverageGaps(plan);
+        if (!plan.targets.length && !coverageGaps.length) return;
+      }
+      const work = resumed?.retry ?? plan.targets;
+      if (resumed) {
+        const due = new Date(resumed.due).toISOString();
+        const attention = !!(work.length || coverageGaps.length);
+        const message = `已核对 ${resumed.retained.length} 份现有副本，未重复导出。待补 ${work.length} 项，覆盖缺口 ${coverageGaps.length} 项。下轮完整备份 ${due}。`;
+        store?.record({
+          category: 'system', severity: attention ? 'warn' : 'info', source: 'infra-backup',
+          action: 'infra.backup.resumed', message, details: { roundId, previousCompletedAt: resumed.completedAt, due,
+            retainedCount: resumed.retained.length, retainedBytes: resumed.retainedBytes, retryCount: work.length,
+            coverageGapCount: coverageGaps.length },
+        });
+        if (!work.length) {
+          await resumed.syncDeadline();
+          platformTasks.report('infra-backup', attention ? 'attention' : 'success', message);
+          return;
+        }
+      }
+      await shell.exec(`mkdir -p ${shq(tmpDir)}`, { timeout: 15_000 });
       const outcomes: BackupOutcome[] = [];
       // 本轮离机连续失败计数。离机整体挂掉时用它止损，别对每个目标都重试一次
       // 注定失败的大文件上传；成功一次即归零，避免个别超时误伤整轮。
       let offsiteConsecutiveFailures = 0;
       for (const t of plan.targets) {
+        if (resumed && !work.includes(t)) continue;
         // 前一个目标可能刚写掉几个 GiB，这个目标的前提要重新确认一次。
         const pressure = await diskGate();
         if (pressure) {
-          const remaining = plan.targets.slice(plan.targets.indexOf(t));
+          const remaining = work.slice(work.indexOf(t));
           for (const r of remaining) {
             outcomes.push({ id: r.id, projectId: r.projectId, ok: false, error: `磁盘不足，未执行：${pressure}` });
           }
@@ -1126,9 +1189,11 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
 
       await shell.exec(`rmdir ${shq(tmpDir)}`, { timeout: 15_000 }).catch(() => undefined);
 
-      const summary = summarizeBackupRound(outcomes, plan.skipped.length);
+      const summary = resumed
+        ? `启动时保留 ${resumed.retained.length} 份已核对的副本，只重做缺口目标。${summarizeBackupRound(outcomes, plan.skipped.length)}`
+        : summarizeBackupRound(outcomes, plan.skipped.length);
       const failed = outcomes.filter((o) => !o.ok);
-      const coverageComplete = isBackupRoundHealthy(plan, outcomes);
+      const coverageComplete = isBackupRoundHealthy(plan, [...(resumed?.retained || []), ...outcomes]);
       platformTasks.report('infra-backup', coverageComplete ? 'success' : 'attention', summary);
       // 缺口有两种来源，落盘时必须合起来：计划阶段就知道备不了的（按服务类型判），
       // 和**跑完才知道只备到一部分**的（导出脚本自己报的范围限制，如 postgres 只导了
@@ -1137,7 +1202,8 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
       // 备份是缺的（Codex review P1）。
       const allCoverageGaps = [...coverageGaps, ...backupScopeGaps(outcomes)];
       if (outcomes.length > 0 || allCoverageGaps.length > 0) {
-        const completedAt = new Date().toISOString();
+        const attemptedAt = new Date().toISOString();
+        const completedAt = resumed?.completedAt ?? attemptedAt;
         // 「这一轮什么时候跑完的」和「这一轮备全了没有」是**两个事实**，必须分开存。
         //
         // 原来两个时间戳都写成 `coverageComplete ? completedAt : null`，于是只要有一个
@@ -1171,6 +1237,8 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
         const health = {
           coverageComplete,
           completedAt,
+          nextFullAt: new Date(timer.next()).toISOString(),
+          ...(resumed && { startupRetryAt: attemptedAt }),
           localVerifiedAt: localFailures.length === 0 ? completedAt : previous.localVerifiedAt,
           remoteVerifiedAt: failed.length === 0 ? completedAt : previous.remoteVerifiedAt,
           coverageGaps: allCoverageGaps,
@@ -1199,7 +1267,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
           })),
           // objects 是「这一轮尝试过的全部目标」，面板靠它算出「哪些是正常的」。
           // 同样要带 projectId，否则按项目筛不出来。
-          objects: outcomes.map((outcome) => ({
+          objects: [...(resumed?.retained || []), ...outcomes].map((outcome) => ({
             id: outcome.id,
             projectId: outcome.projectId,
             fileName: outcome.fileName,
@@ -1222,14 +1290,14 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
         store?.record({
           category: 'system', severity: 'warn', source: 'infra-backup',
           action: 'infra.backup.partial-failure', message: summary, status: 'warn',
-          details: { outcomes, skipped: plan.skipped, coverageGaps: allCoverageGaps, directory: dir },
+          details: { roundId, mode: resumed ? 'startup-retry' : 'full', outcomes, skipped: plan.skipped, coverageGaps: allCoverageGaps, directory: dir },
         });
       } else {
         console.log(`[infra-backup] ${summary}`);
         store?.record({
           category: 'system', severity: 'info', source: 'infra-backup',
           action: 'infra.backup.completed', message: summary, status: 'info',
-          details: { outcomes, skipped: plan.skipped, directory: dir },
+          details: { roundId, mode: resumed ? 'startup-retry' : 'full', outcomes, skipped: plan.skipped, directory: dir },
         });
       }
     } catch (err) {
@@ -1248,11 +1316,9 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
     }
   };
 
+  const timer = scheduleInfraBackups(() => { void tracked(); }, INFRA_BACKUP_STARTUP_DELAY_MS);
   const tracked = platformTasks.track({ id: 'infra-backup', name: '基础设施备份', group: '备份',
-    intervalMs: INFRA_BACKUP_INTERVAL_MS, firstDelayMs: INFRA_BACKUP_STARTUP_DELAY_MS }, run);
-  setTimeout(() => { void tracked(); }, INFRA_BACKUP_STARTUP_DELAY_MS).unref?.();
-  const timer = setInterval(() => { void tracked(); }, INFRA_BACKUP_INTERVAL_MS);
-  timer.unref?.();
+    intervalMs: INFRA_BACKUP_INTERVAL_MS, firstDelayMs: INFRA_BACKUP_STARTUP_DELAY_MS }, run, timer.next);
   return timer;
 }
 
@@ -5058,7 +5124,7 @@ async function shutdown(signal: string): Promise<void> {
   if (artifactReceiptTimer) clearInterval(artifactReceiptTimer);
   if (staleDeployDispatchReconciler) clearInterval(staleDeployDispatchReconciler);
   if (infraExposureAudit) clearInterval(infraExposureAudit);
-  if (infraAutoBackup) clearInterval(infraAutoBackup);
+  infraAutoBackup?.stop();
   stopBackupRetention?.();
   stopAcceptanceRetention?.();
   stopImageCacheRetention?.();

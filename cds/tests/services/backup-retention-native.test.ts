@@ -94,6 +94,64 @@ ${wait.split('\n').map(line=>' '+line).join('\n')}
       expect(f.request({ action: 'reconcile' }).removed).toEqual([old]);
       expect(fs.existsSync(destination)).toBe(true);
     }, 15000);
+  it('startup cadence only accepts matching, verified, live automatic recovery points and leaves the catalog untouched', () => {
+    const f = fixture();
+    const script = f.program.replace("action=req['action']", `
+def sample(args,**kwargs):
+ if args[1]=='info':
+  value=json.dumps({'ID':'fixture-daemon'} if args[-1]=='{{json .}}' else 'fixture-daemon')
+ elif args[1]=='inspect':
+  value={'Id':req.get('fakeId','original-id'),'Name':'/fixture','Mounts':[],'HostConfig':{},'Running':req.get('fakeRunning',True)}
+  if '--format' in args:
+   if args[-2:]!=['--','fixture']:raise ValueError('argument-mismatch')
+   value=json.dumps(value)
+  else:value=json.dumps([value])
+ else:raise ValueError('unexpected-operation')
+ return subprocess.CompletedProcess(args,0,stdout=value,stderr='')
+subprocess.run=sample
+action=req['action']`);
+    const ask = (args: Record<string, unknown>) => JSON.parse(execFileSync('python3', ['-c', script], {
+      input: f.payload(args), encoding: 'utf8', timeout: 15_000, stdio: 'pipe',
+    }));
+    const source = ask({ action: 'source', containerName: 'fixture' }).sourceFingerprint;
+    expect(source).toMatch(/^[a-f0-9]{64}$/);
+    const fileName = 'owner--db-auto-20261229T010000Z.archive.gz';
+    const file = path.join(f.directory, fileName);
+    const data = gzipSync(Buffer.from('temporary fixture'));
+    fs.writeFileSync(file, data);
+    const t = { projectId: 'owner', id: 'db', fileName, bytes: data.length, containerName: 'fixture',
+      sha256: createHash('sha256').update(data).digest('hex') };
+    const proof = { action: 'cadence', targets: [t] };
+    const catalog = path.join(f.directory, '.cds-retention', 'backups.json');
+    expect(ask(proof).confirmed).toBeUndefined();
+    expect(fs.existsSync(path.dirname(catalog))).toBe(false);
+    const register = { action: 'register', origin: 'automatic', projectId: 'owner', serviceId: 'db',
+      path: file, sourceFingerprint: source, sourceComplete: false };
+    f.request(register);
+    expect(() => ask(proof)).toThrow();
+    f.request({ ...register, sourceComplete: true });
+    const snapshot = fs.readFileSync(catalog);
+    expect(ask(proof)).toEqual({ confirmed: 1 });
+    for (const changes of [{ fakeId: 'replaced-id' }, { fakeRunning: false }, { instanceId: 'other' },
+      { targets: [t, t] }, { targets: [] }]) {
+      expect(() => ask({ ...proof, ...changes })).toThrow();
+    }
+    for (const changes of [{ projectId: 'other' }, { id: 'other' }, { containerName: '-flag' },
+      { fileName: '../' + fileName }, { bytes: 1 }, { sha256: '0'.repeat(64) }, { stateDatabase: 'wrong' }]) {
+      expect(() => ask({ ...proof, targets: [{ ...t, ...changes }] })).toThrow();
+    }
+    expect(fs.readFileSync(catalog)).toEqual(snapshot);
+    const lease = { projectId: t.projectId, serviceId: t.id, kind: 'restore', token: 'active' };
+    f.request({ action: 'lease', ...lease });
+    expect(() => ask(proof)).toThrow();
+    f.request({ action: 'release', ...lease });
+    expect(ask(proof).confirmed).toBe(1);
+    fs.renameSync(file, file + '.old'); fs.writeFileSync(file, data);
+    expect(() => ask(proof)).toThrow();
+    fs.unlinkSync(file); fs.symlinkSync(file + '.old', file);
+    expect(() => ask(proof)).toThrow();
+    expect(fs.readFileSync(file + '.old')).toEqual(data);
+  });
   it.each(['backup', 'restore'])('checks the previous live %s lease under the catalog lock, including the final release', kind => {
     const f = fixture();
     const lease = { projectId: 'owner', serviceId: 'retired-db', token: 'first', kind };

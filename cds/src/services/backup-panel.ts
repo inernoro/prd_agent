@@ -83,6 +83,8 @@ export interface BackupPanelTarget {
 
 /** 落盘的那份健康文件（`.cds-backup-health.json`）里，面板要用到的字段。 */
 export interface BackupHealthRecord {
+  /** Real periodic deadline. A startup retry must not move this to retry completion + interval. */
+  nextFullAt?: string;
   completedAt?: string | null;
   localVerifiedAt?: string | null;
   remoteVerifiedAt?: string | null;
@@ -415,12 +417,14 @@ export function buildBackupPanel(input: {
   });
 
   const lastRoundMs = Date.parse(String(health?.completedAt || ''));
+  const scheduled = Date.parse(health?.nextFullAt || '');
+  const next = scheduled > lastRoundMs && scheduled <= lastRoundMs + intervalMs ? scheduled : lastRoundMs + intervalMs;
   const nothingToBackUp = computeNothingToBackUp(targets, input.infra ? infraAll : null);
 
   return {
     lastRoundAt: health?.completedAt ?? null,
     nextRoundEstimatedAt: Number.isFinite(lastRoundMs)
-      ? new Date(lastRoundMs + intervalMs).toISOString()
+      ? new Date(next).toISOString()
       : null,
     localVerifiedAt: health?.localVerifiedAt ?? null,
     remoteVerifiedAt: health?.remoteVerifiedAt ?? null,
