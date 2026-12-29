@@ -4123,6 +4123,45 @@ describe('工程规划与设计 V2 前端回归', () => {
     expect(html).toContain(unboundTitle);
   });
 
+  it('框架更多工具随触发按钮避边，缩放后可键盘返回且点击菜单项不被外部关闭拦截', async () => {
+    await withDesignBrowser(() => workspace, async (page, commands) => {
+      await page.goto(browserDesignUrl({ framework: frameworkId, version: '2' }));
+      const trigger = page.getByRole('button', { name: '更多工具' });
+      await trigger.waitFor();
+      await applyFixtureStyles(page, await layoutStyles(await page.content(), [
+        ...draftStyles, 'web/src/pages/design-workspace/design-framework-v2.css',
+      ]));
+      const menu = page.getByRole('menu');
+      const scaffold = menu.getByRole('menuitem', { name: /生成脚手架/ });
+      await trigger.click();
+      await scaffold.waitFor();
+      for (const [width, height, theme] of [[1440, 900, 'dark'], [340, 600, 'light']] as const) {
+        await page.setViewportSize({ width, height });
+        await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+        await trigger.scrollIntoViewIfNeeded();
+        await expect.poll(() => menu.evaluate(node => {
+          const rect = node.getBoundingClientRect();
+          return rect.left >= 7 && rect.right <= innerWidth - 7 && rect.top >= 7 && rect.bottom <= innerHeight - 7
+            && node.scrollWidth <= node.clientWidth + 1
+            && node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+        })).toBe(true);
+        if (process.env.CDS_FRAMEWORK_EVIDENCE_DIR) await page.screenshot({
+          path: path.join(process.env.CDS_FRAMEWORK_EVIDENCE_DIR, 'framework-more-' + theme + '.png'),
+        });
+      }
+      await page.keyboard.press('Home');
+      expect(await menu.getByRole('menuitem').first().evaluate(el => document.activeElement === el)).toBe(true);
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'detached' });
+      expect(await trigger.evaluate(el => document.activeElement === el)).toBe(true);
+      await trigger.click();
+      await scaffold.click();
+      await page.getByTestId('copy-framework-mcp-template').waitFor();
+      expect(await menu.count()).toBe(0);
+      expect(commands).toHaveLength(0);
+    }, { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  }, 25_000);
+
   it('已发布框架待采用时可读，保留模块默认和稿件绑定，成员采用后才提示升级', async () => {
     const input = structuredClone(workspace);
     const candidate = input.frameworks[0].versions[1];

@@ -1,4 +1,5 @@
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
+import { AnchoredPopover } from '@/components/ui/anchored-popover';
 import { marked } from 'marked';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
@@ -7071,7 +7072,7 @@ export function DesignFrameworkView({
   const [copied, setCopied] = useState(false);
   const [showCli, setShowCli] = useState(false);
   const [moreToolsOpen, setMoreToolsOpen] = useState(false);
-  const moreToolsRef = useRef<HTMLDivElement>(null);
+  const moreToolsRef = useRef<HTMLButtonElement>(null);
   const [metaGovOpen, setMetaGovOpen] = useState(false);
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [selectedCustomNo, setSelectedCustomNo] = useState<string | null>(null);
@@ -7119,24 +7120,6 @@ export function DesignFrameworkView({
     setMoreToolsOpen(false);
     setPropFrom(designs[0]?.id ? `${designs[0].id}` : `${framework.id} 关联模块`);
   }, [framework.id, revision?.version, designs]);
-
-  useEffect(() => {
-    if (!moreToolsOpen) return;
-    const onPointerDown = (ev: MouseEvent) => {
-      if (moreToolsRef.current && !moreToolsRef.current.contains(ev.target as Node)) {
-        setMoreToolsOpen(false);
-      }
-    };
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') setMoreToolsOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [moreToolsOpen]);
 
   const allFrameworks = useMemo<Framework[]>(() => {
     const map = new Map<string, Framework>();
@@ -7461,20 +7444,36 @@ export function DesignFrameworkView({
 
           <ConstraintTriggerButton activeTier={effectiveTier} testId="detail-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
 
-          <div ref={moreToolsRef} className="fw2-more-menu" data-open={moreToolsOpen || undefined}>
+          <div className="fw2-more-menu" data-open={moreToolsOpen || undefined}>
             <button
+              ref={moreToolsRef}
               type="button"
               className="ep-button fw2-more-trigger"
               aria-haspopup="menu"
               aria-expanded={moreToolsOpen}
               onClick={() => setMoreToolsOpen(open => !open)}
+              onKeyDown={event => {
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  setMoreToolsOpen(true);
+                }
+              }}
             >
               <MoreHorizontal size={14} />
               更多工具
               <ChevronDown size={13} />
             </button>
-            {moreToolsOpen && (
-              <div className="fw2-more-popover" role="menu">
+            <AnchoredPopover
+              open={moreToolsOpen}
+              anchorRef={moreToolsRef}
+              onDismiss={() => setMoreToolsOpen(false)}
+              className="fw2-more-popover"
+              role="menu"
+              aria-label="更多工具"
+              align="end"
+              widthRem={15}
+              autoFocus="first"
+            >
                 {isLatestRevision ? (
                   <button
                     type="button"
@@ -7545,8 +7544,7 @@ export function DesignFrameworkView({
                     <span>迁移归属项目</span>
                   </button>
                 )}
-              </div>
-            )}
+            </AnchoredPopover>
           </div>
 
           <button type="button" className={pendingVersion ? 'ep-button' : 'ep-button ep-button--primary'} data-testid="detail-open-canvas" onClick={openCanvas}>

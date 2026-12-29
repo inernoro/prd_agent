@@ -484,3 +484,10 @@ html[data-entry-arriving] .gateway-quickstart-stage .lg-page-body::-webkit-scrol
 }
 .gateway-intent-options > button:focus-visible { outline-offset: -2px; }
 .gateway-intent-options > button:disabled { opacity: .45; cursor: default; }
+
+/* While the 60 fps backdrop is moving, avoid re-blurring its pixels for every
+   control on each frame. Removing the film restores the regular glass layers. */
+.is-entry-workspace:has(.portrait-arrival) :is(.gateway-intent-composer, .gateway-intent-options, .lg-user-popover) {
+  backdrop-filter: none;
+  background-color: color-mix(in srgb, var(--cinema-night) 85%, var(--cinema-glass));
+}

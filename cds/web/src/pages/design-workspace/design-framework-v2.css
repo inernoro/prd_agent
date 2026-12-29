@@ -5525,10 +5525,6 @@
 }
 
 /* 顶部次级动作收口下拉菜单（更多工具） */
-.fw2-more-menu {
-  position: relative;
-}
-
 .fw2-more-trigger {
   list-style: none;
   display: inline-flex;
@@ -5547,10 +5543,6 @@
 }
 
 .fw2-more-popover {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 0.375rem);
-  min-width: 12.5rem;
   padding: 0.3125rem;
   border-radius: 0.625rem;
   background: hsl(var(--surface-raised));
@@ -5558,7 +5550,7 @@
   box-shadow: 0 0.625rem 1.75rem hsl(var(--foreground) / 0.14);
   display: grid;
   gap: 0.125rem;
-  z-index: 30;
+  z-index: 300;
 }
 
 [data-theme='dark'] .fw2-more-popover {
@@ -5567,6 +5559,7 @@
 
 .fw2-more-item {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 0.5rem;
   width: 100%;
@@ -5579,10 +5572,15 @@
   font-size: 0.8125rem;
   text-align: left;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-.fw2-more-item:hover:not(:disabled) {
+.fw2-more-item > svg {
+  flex-shrink: 0;
+}
+
+.fw2-more-item:is(:hover, :focus-visible):not(:disabled) {
   background: hsl(var(--surface-sunken));
 }
 
@@ -6174,11 +6172,6 @@
 
   .fw2-head-title h1 {
     font-size: 1.0625rem;
-  }
-
-  .fw2-more-popover {
-    left: 0;
-    right: auto;
   }
 
   .fw2-adopt-summary {
