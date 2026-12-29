@@ -11872,7 +11872,12 @@ app.MapPost("/gw/app-callers/bulk-governance", async (HttpContext http, [FromBod
 }).RequireAuthorization("ConfigWrite");
 
 // GW 操作审计：控制台配置动作统一写 llm_gateway.llmgw_operation_audits，此处提供只读筛选面。
-string[] systemAuditActions = ["map.preview-session-check"];
+string[] systemAuditActions =
+[
+    "map.preview-session-check",
+    "model-upgrade.discovery.response",
+    "model-upgrade.check",
+];
 app.MapGet("/gw/audits", async (
     HttpContext http,
     string? action,

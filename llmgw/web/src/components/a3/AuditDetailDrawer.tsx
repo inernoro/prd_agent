@@ -4,12 +4,15 @@ import { fmtDate } from '@/lib/logsHelpers';
 
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'map.preview-session-check': '预览会话巡检',
+  'model-upgrade.discovery.response': '模型升级发现巡检',
+  'model-upgrade.check': '模型升级版本巡检',
   'platform.create': '添加上游',
   'platform.update': '修改上游配置',
   'platform.set_enabled': '修改上游启停状态',
   'platform.delete': '删除上游',
   'platform.models.import': '导入上游模型',
   'platform.claim_to_gateway': '导入上游配置',
+  'platform.check_api_key': '验证上游密钥',
   'platform.rotate_api_key': '轮换上游密钥',
   'platform.delete_api_key': '删除上游密钥',
   'platform.bulk_rotate_api_key': '批量轮换上游密钥',
@@ -55,7 +58,11 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'logical_model.create': '新建公开模型',
   'logical_model.update': '修改公开模型',
   'logical_model.delete': '删除公开模型',
+  'logical-model.create': '新建公开模型',
+  'logical-model.update': '修改公开模型',
+  'logical-model.delete': '删除公开模型',
   'app_caller.update': '更新调用方治理',
+  'app-caller.update': '更新调用方治理',
   'cost.reconciliation.import': '导入供应商账单',
   'governance.tenant.update': '修改租户预算与限流',
 };
@@ -64,6 +71,7 @@ export const AUDIT_TARGET_LABELS: Record<string, string> = {
   'gateway-request': '网关会话请求',
   llmgw_platform: '上游供应方',
   platform: '上游供应方',
+  llmgw_key_pocket_group: '多口袋轮换组',
   llmgw_pocket_group: '多口袋轮换组',
   pocket_group: '多口袋轮换组',
   llmgw_tenant: '租户',
@@ -90,7 +98,9 @@ export function auditTargetTypeLabel(value?: string | null): string {
 }
 
 export function isSystemAuditAction(value?: string | null): boolean {
-  return value === 'map.preview-session-check';
+  return value === 'map.preview-session-check'
+    || value === 'model-upgrade.discovery.response'
+    || value === 'model-upgrade.check';
 }
 
 export function formatAuditTime(value?: string | null): string {
