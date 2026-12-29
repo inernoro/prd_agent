@@ -28,6 +28,8 @@
 .ps-clock time,.ps-log time,.ps-inspect time,.ps-receipt time,.ps-board code,.ps-receipt code { font-family:var(--cds-font-mono); }
 .ps-zone,.ps-version,.ps-guard,.ps-claim small { font-size:.8125rem; }
 .ps-icon { flex-shrink:0; }
+.ps-tools :is(button,a) { border-radius:.5rem; }
+.ps-tools .ps-icon { width:2rem; padding-inline:0; }
 .ps-head { flex:none; display:flex; align-items:center; justify-content:space-between; padding:.25rem var(--inset) .5rem; gap:1rem; --state-ink:hsl(var(--group-blue)); --state-soft:hsl(var(--info-soft)); }
 .ps-head[data-tone='risk'] { --state-ink:hsl(var(--bad)); --state-soft:hsl(var(--bad-soft)); }
 .ps-head[data-tone='warm'] { --state-ink:hsl(var(--warn-ink)); --state-soft:hsl(var(--warn-soft)); }

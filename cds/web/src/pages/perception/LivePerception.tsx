@@ -156,7 +156,7 @@ function Board({ feed }: { feed: Feed }) {
             <Button
               type="button"
               variant="ghost"
-              size="icon"
+              size="sm"
               aria-label={full ? '退出全屏' : '全屏'}
               title={full ? '退出全屏' : '全屏'}
               onClick={toggleFull}
