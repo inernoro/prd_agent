@@ -211,6 +211,20 @@ it('连续刷新最近列表时先发后到的旧列表不会让已删的方向�
   expect(useWorkbench.getState().history).toEqual(reply(2).data.items);
 });
 
+it('再次刷新失败时，先发后到的成功结果仍可恢复星系入口', async () => {
+  const items = galaxyRows.slice(0, 6);
+  let finish!: () => void;
+  api.trees.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ success: true, data: { items, total: 124 } }); }))
+    .mockResolvedValueOnce({ success: false, error: { message: '网络中断' } });
+  const earlier = useWorkbench.getState().loadHistory();
+  await useWorkbench.getState().loadHistory();
+  expect(useWorkbench.getState().historyError).toBe('网络中断');
+  finish();
+  await earlier;
+  expect(useWorkbench.getState().history).toEqual(items);
+  expect(useWorkbench.getState().historyError).toBeUndefined();
+});
+
 it('上百棵树各记各的，重新打开最早一棵也能取回原方向和镜头', () => {
   const frame = { zoom: .8, x: .27, y: -.19 };
   galaxyRows.forEach(({ id }) => saveStop('owner', { tree: id, node: id + '-3', depth: 4, frame }));
