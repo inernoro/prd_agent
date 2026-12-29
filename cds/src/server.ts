@@ -1377,6 +1377,10 @@ function buildApiLabelIndex() {
     'POST /hosted-sso/panel/check': '核验绑定查询',
     'GET /hosted-sso/panel/start': '跳转项目登录入口',
     'GET /hosted-sso/project-ready': '查询正式登录',
+    'GET /hosted-sso/google/ready': '检查 Google 登录配置',
+    'GET /hosted-sso/google/authorize': '发起 Google 身份验证',
+    'GET /hosted-sso/google/callback': '接收 Google 身份验证结果',
+    'POST /hosted-sso/google/exchange': '兑换 Google 身份凭据',
     'GET /hosted-sso/project-session': '检查项目会话',
     'GET /hosted-sso/sites': '列出站点授权',
     'GET /instance-mode': '获取实例模式',
@@ -1804,6 +1808,8 @@ function buildApiLabelIndex() {
     [/^POST \/infra\/(.+)\/query$/, '查询数据库'],
     [/^POST \/identity\/connections\/[^/]+\/self-confirm$/, '确认本人设备'],
     [/^POST \/identity-connections\/[^/]+\/cancel$/, '取消设备接入'],
+    [/^GET \/hosted-sso\/google\/settings\/[^/]+\/[^/]+$/, '读取 Google 登录配置'],
+    [/^PUT \/hosted-sso\/google\/settings\/[^/]+\/[^/]+$/, '保存 Google 登录配置'],
     [/^PUT \/hosted-sso\/sites\/[^/]+$/, '保存站点授权'],
     [/^PUT \/hosted-sso\/projects\/[^/]+$/, '保存项目授权'],
     [/^(GET|POST) \/hosted-sso\/interaction\/[^/]+$/, '验证应用登录'],
@@ -3760,6 +3766,7 @@ export function createServer(deps: ServerDeps): express.Express {
     resolvePanelSso = () => acceptingHostSessions() ? sso : undefined;
     app.use('/api', createHostedSsoRouter({
       sso, auth: authService, state: deps.stateService, accepting: acceptingHostSessions, oidcStore: authStore.oidcArtifacts,
+      repoRoot: deps.config.repoRoot,
       bindingAudit: deps.serverEventLogStore,
       hasSystemSession: req => authEnabled && verifyHumanSessionToken(
         readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)),

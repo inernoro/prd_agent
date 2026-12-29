@@ -18,6 +18,7 @@ namespace PrdAgent.Api.Tests.Authentication;
 /// null / 缺失 / 已有数组三种形态下都只补缺项、只摘矩阵项、其余原样保留。
 /// CI 的 Server Build &amp; Test 自带 mongo:8.0 服务，与线上部署同版本。
 /// </summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class StableSmokePermissionReconcileUpdateTests
 {
     private static readonly string[] Grant = ["users.read", "authz.manage"];

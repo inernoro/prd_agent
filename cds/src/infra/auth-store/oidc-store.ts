@@ -1,4 +1,5 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import type { SealedSecret } from '../secret-seal.js';
 import type { Collection } from 'mongodb';
 import type { Adapter, AdapterPayload } from 'oidc-provider';
 
@@ -11,6 +12,7 @@ export interface OidcArtifact {
   payload?: AdapterPayload;
   expiresAt?: Date;
   key?: ReturnType<typeof createSigningMaterial>;
+  googleSettings?: { version: string; keyScope: 'system' | 'node'; sealed: SealedSecret };
   authorization?: { siteId: string; revision: string; cdsToken: string };
   browser?: { sessions: Record<string, string>; preferences: Record<string, string> };
 }

@@ -30,6 +30,7 @@ using Xunit;
 namespace PrdAgent.Api.Tests.Services;
 
 /// <summary>真实建群控制器、后台建议服务和模型业务链；只用独立 Mongo，发送端为本地替身。</summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class GroupNameTaskAdmissionTests : IAsyncLifetime
 {
     private const string Caller = AppCallerRegistry.Desktop.GroupName.SuggestIntent;

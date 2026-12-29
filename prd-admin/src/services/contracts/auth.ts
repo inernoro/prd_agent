@@ -33,6 +33,8 @@ export type SsoLoginOption = {
 export type SsoOptionsResponse = {
   items: SsoLoginOption[];
   passwordLoginDisabled: boolean;
+  passkeyEnabled?: boolean;
+  googleEnabled?: boolean;
   cdsEnabled?: boolean;
   cdsProjectStatusUrl?: string | null;
   cdsPreviewBindingCheck?: boolean;

@@ -22,6 +22,7 @@ namespace PrdAgent.Api.Tests.Gateway;
 ///
 /// 这两条用例分别钉住修复与它的边界：未登记要能回落到默认池，被阻挡的仍要 fail closed。
 /// </summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class GatewayUnregisteredAppCallerFallbackTests
 {
     private const string PlatformId = "openai-platform";
