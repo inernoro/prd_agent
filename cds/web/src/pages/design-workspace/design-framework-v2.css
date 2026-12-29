@@ -1396,7 +1396,7 @@
   width: 100%;
   max-width: 3.5rem;
   height: 2.5rem;
-  background: var(--fw-stage-card);
+  background: hsl(var(--surface-sunken));
   border: 1.5px solid var(--fw-brand);
 }
 
@@ -6299,8 +6299,8 @@
  * 严格遵循零十六进制色值与双主题根语义令牌约定
  * ============================================================================ */
 
-/* 左标题内联框架切换器（替代右端重复展示同一标题的下拉框） */
-.fw2-title-switcher {
+/* 左标题内联框架切换器（替代右端重复展示同一标题的下拉框；高于 .dw-workspace select 特异性确保无描边） */
+.fw2-shell .fw2-title-switcher {
   -webkit-appearance: none;
   -moz-appearance: none;
   appearance: none;
@@ -6324,7 +6324,7 @@
   white-space: nowrap;
 }
 
-.fw2-title-switcher:hover:not(:disabled) {
+.fw2-shell .fw2-title-switcher:hover:not(:disabled) {
   background-color: hsl(var(--accent) / 0.75);
   color: hsl(var(--foreground));
 }
