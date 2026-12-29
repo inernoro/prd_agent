@@ -565,3 +565,16 @@ it.each(['div', 'input', 'label', 'h3'])('改写模式点击 %s 能锁定控件�
   expect(JSON.stringify(t.messages.find(m => m.type === 'map-annotation-selected'))).not.toContain('im-private');
   expect(input.checked).toBe(true);
 });
+
+it('不同表单的勾选不是同一个单选组，定位不会误选', async () => {
+  const t = await setup();
+  const body = t.win.document.body;
+  body.innerHTML = '<div><form><label><input type="checkbox">甲</label></form><form><label><input type="checkbox">乙</label></form></div>';
+  t.send({ type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/', threads: [], enabled: true, pickingText: true });
+  const input = body.querySelector('input')!;
+  input.click();
+  await expect.poll(() => t.messages.find(m => m.type === 'map-annotation-selected')).toMatchObject({
+    choice: { unsupported: true },
+  });
+  expect(input.checked).toBe(false);
+});

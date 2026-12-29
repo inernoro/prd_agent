@@ -155,7 +155,7 @@
     if (!box || !selectable(box)) return;
     var items = Array.from(box.querySelectorAll(choiceInputs));
     if (items.length < 2 || items.length > 80 || !items.every(function (x) {
-      return x.type === items[0].type && choiceOwner(x) === box;
+      return x.type === items[0].type && x.form === items[0].form && choiceOwner(x) === box;
     })) return;
     return { box: box, items: items };
   }

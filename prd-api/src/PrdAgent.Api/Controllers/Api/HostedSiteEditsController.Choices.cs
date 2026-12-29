@@ -77,7 +77,8 @@ internal static class SiteChoices
             var type = inputs[0].GetAttribute("type")!.ToLowerInvariant();
             if (inputs.Any(x => !type.Equals(x.GetAttribute("type"), StringComparison.OrdinalIgnoreCase)
                     || x.Closest("template,noscript,svg,math,[contenteditable=true]") != null)
-                || inputs.Select(x => x.GetAttribute("form")).Distinct().Count() > 1) continue;
+                // 同名 radio 跨表单仍能同时选中，不能承诺互斥。显式归属与外层表单都要一致。
+                || inputs.Select(x => (x.GetAttribute("form"), x.Closest("form"))).Distinct().Count() > 1) continue;
             var labelText = inputs.Select(x => Label(x, labels)).ToArray();
             if (labelText.Any(l => l.Length is 0 or > 500)) continue;
             var first = indices[0];

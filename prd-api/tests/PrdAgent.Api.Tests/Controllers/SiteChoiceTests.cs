@@ -70,6 +70,8 @@ public sealed class SiteChoiceTests
     [InlineData("<label><input type=checkbox>独立</label>")]
     [InlineData("<label><input type=radio name=a>甲</label><label><input type=radio name=b>乙</label>")]
     [InlineData("<input type=checkbox><input type=checkbox>")]
+    [InlineData("<form><label><input type=checkbox>甲</label></form><form><label><input type=checkbox>乙</label></form>")]
+    [InlineData("<label><input type=checkbox form=a>甲</label><label><input type=checkbox form=b>乙</label>")]
     [InlineData("<label><input type=checkbox>甲</label><label><input type=radio>乙</label>")]
     public void NoSilentReinterpretationOfAmbiguousInputs(string markup)
     {
