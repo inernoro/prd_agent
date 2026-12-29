@@ -2384,8 +2384,8 @@ export function DesignWorkspacePage() {
         </div>
       </section>
     );
-    // 记录页已在页头和验收标签展示失败状态。只收起重复提醒，接手和评审操作仍然常驻。
-    return { strip, inMenu: timeline && tone === 'warn' };
+    // 记录和验收页已展示失败状态，重复告警保留在稿件菜单。接手和评审操作仍然常驻。
+    return { strip, inMenu: (timeline || tab === 'accept') && tone === 'warn' };
   })();
   const draftHeader = renderDraftHeader(quickStatus?.inMenu ? quickStatus.strip : null);
   const quickStatusStrip = quickStatus?.inMenu ? null : quickStatus?.strip;
