@@ -59,8 +59,16 @@ function watch(page,engine) {
       const same=createHash('sha256').update(url.pathname).digest('hex')==='a009eede276936ae5a9dca33e3c06408d5e313d46debb5438f1985b8e97789c3';
       record.avatars.push({status:r.status(),match:same,source:url.hostname==='cfi.miduo.org'?'current':'alternate'});
     }
+    if(!prod && r.request().resourceType()==='image' && url.protocol==='https:'){
+      const shape=url.pathname.split('/').slice(1,4).map(word=>/^(data|icon|visual-agent|literary-agent|image-master|backups|img|images|image|assets|uploads|public|files|api|v1|v2|head|generated|media|prd-agent|upload)$/.test(word)?word:'*').join('/');
+      const host=/\.(?:miduo\.org|ebcone\.net)$/.test(url.hostname)?url.hostname:url.origin===origin?'preview':url.hostname.endsWith('myqcloud.com')?'cos':'external';
+      const key=[host,shape,url.pathname.match(/\.(jpg|jpeg|gif|webp|png|svg|avif)$/i)?.[1]??'-',!!url.search,r.status()].join(' ');
+      record.images??={};record.images[key]=(record.images[key]??0)+1;
+    }
+    if(!prod && url.pathname.includes('authz/me')&&r.ok())r.json().then(j=>{record.config=[!!j.data?.cdnBaseUrl,!!j.data?.legacyCdnBaseUrl]}).catch(()=>{});
     if(!prod&&r.status()>=400 && url.pathname.startsWith('/api/')) record.errors.push([url.pathname.split('/').slice(0,4).join('/'),r.status()]);
   });
+  page.on('requestfailed',r=>{if(r.resourceType()==='image'&&!prod)(record.missed??=[]).push(r.failure()?.errorText?.split(' ')[0].slice(0,35))});
   page.on('pageerror',e=>record.events.push(e.name));
 }
 const pause=(p,n=650)=>p.waitForTimeout(n);
@@ -118,7 +126,16 @@ async function check(p,engine){
     for(let i=0;i<await works(p).count();i++){
       const item=works(p).nth(i);
       const type=await item.locator('.person-line-text').evaluate(el=>el.textContent.includes('写了')?'article':'image');
-      await item.tap(); await modal(p).waitFor();await snap('work-'+i+'-'+type,1850);
+      await item.tap(); await modal(p).waitFor();await snap('work-'+i+'-'+type,4700);
+      const m=modal(p);
+      if(type==='article'){
+        const article=m.getByRole('button',{name:'正文',exact:true});
+        if(await article.count()){await article.first().tap();await snap('content-'+i)}
+      }
+      const media=await m.evaluate(el=>[...el.querySelectorAll('img')].slice(0,5).map(img=> {
+        const url=new URL(img.src);return [url.hostname.endsWith('.miduo.org')||url.hostname.endsWith('.ebcone.net')?url.hostname:'external',url.pathname.split('/').slice(1,5).map(s=>s.replace(/[a-z0-9]{8,}/gi,'*').replace(/[^-a-zA-Z*._]/g,'').slice(0,20)),!!url.search,img.complete,img.naturalWidth]
+      }));
+      (results.media??=[]).push([engine,i,media]);
       await modal(p).locator('button').first().tap();await modal(p).waitFor({state:'hidden'});await pause(p,240)
     }
   }
@@ -130,6 +147,12 @@ async function check(p,engine){
     if(!await tab(p,label).count())continue;
     await tab(p,label).tap();await snap(key,1450);
     if(key==='week')results.week={enabled:await p.locator('[data-tour-id="report-template-picker"]').isEnabled({timeout:1100}).catch(()=>false),cards:await p.locator('[data-tour-id="report-overview"] button').count()};
+    if(key==='week'){
+      const card=p.locator('[data-tour-id=report-overview] [title][class*=cursor-pointer]').first();
+      if(await card.count()){await card.tap();await snap('editor',2150);await p.goBack();await p.locator('[data-tour-id=report-overview]').waitFor()}
+      const write=p.locator('[data-tour-id=report-template-picker]');
+      if(await write.count()&&await write.isEnabled()){await write.tap();await snap('write',1750);await p.goBack();await p.locator('[data-tour-id=report-overview]').waitFor()}
+    }
     if(key==='day'){
       const records=p.getByRole('button',{name:'我的记录',exact:true});
       if(await records.count()){await records.first().tap();await snap('records')}
