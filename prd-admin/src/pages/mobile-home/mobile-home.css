@@ -126,7 +126,11 @@
 
 /* Radix 已将预览挂件标为对话框外部内容。手机操作面板打开时，让其高层浮球跟随宿主留在遮罩下。 */
 @media (max-width: 767px) {
-  body:has(> .mh-sheet) > [data-cds-widget-root][aria-hidden="true"] { isolation: isolate; }
+  /* 挂件宿主默认 display: contents，没有自身的叠放层。 */
+  body:has(> .mh-sheet) > #cds-widget[data-cds-widget-root][aria-hidden="true"] {
+    display: block;
+    isolation: isolate;
+  }
 }
 
 .mh-overlay { position: fixed; inset: 0; z-index: 2000; background: var(--modal-overlay); touch-action: none; }

@@ -1,5 +1,5 @@
-import { useState, type ImgHTMLAttributes } from 'react';
-import { ImageOff } from 'lucide-react';
+import { useEffect, useState, type ImgHTMLAttributes } from 'react';
+import { ImageOff, LoaderCircle } from 'lucide-react';
 
 type Props = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src' | 'onError'> & {
   src: string;
@@ -15,15 +15,26 @@ export function WorkImage(props: Props) {
 }
 
 function Source({ src, primary, onExpand, promptText, alt, ...props }: Props) {
-  const [failed, setFailed] = useState(false);
-  if (!src || failed) {
+  const [state, setState] = useState<'loading' | 'slow' | 'ready' | 'failed'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  const waiting = !!onExpand && !!src && state === 'loading';
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setTimeout(() => setState(prev => prev === 'loading' ? 'slow' : prev), 6000);
+    return () => window.clearTimeout(timer);
+  }, [waiting]);
+  const retry = () => {
+    setState('loading');
+    setAttempt(n => n + 1);
+  };
+  if (!src || state === 'failed') {
     if (!primary) {
       return <span role="img" aria-label="图片暂不可用" data-work-image="unavailable"
         className="grid h-full min-h-10 place-items-center text-token-muted"><ImageOff size={18} /></span>;
     }
     return (
       <div data-work-image="unavailable" className="w-full text-sm text-token-secondary">
-        <button type="button" onClick={() => setFailed(false)} disabled={!src}
+        <button type="button" onClick={retry} disabled={!src}
           className="flex min-h-28 w-full flex-col items-center justify-center gap-2 rounded-xl bg-token-nested">
           <ImageOff size={22} />{src ? '图片未加载，点此重试' : '没有可用的图片地址'}
         </button>
@@ -36,8 +47,20 @@ function Source({ src, primary, onExpand, promptText, alt, ...props }: Props) {
       </div>
     );
   }
-  const image = <img {...props} src={src} alt={alt} data-work-image="original" onError={() => setFailed(true)} />;
-  if (!onExpand) return image;
-  return <button type="button" className="flex w-full justify-center" aria-label="放大查看作品"
-    onClick={() => onExpand(src)}>{image}</button>;
+  const onError = () => setState('failed');
+  if (!onExpand) return <img {...props} src={src} alt={alt} data-work-image="original" onError={onError} />;
+  const ready = state === 'ready';
+  return (
+    <button type="button" disabled={waiting} aria-busy={!ready}
+      aria-label={ready ? '放大查看作品' : waiting ? '正在加载图片' : '重新加载图片'}
+      className="relative flex w-full items-center justify-center aria-busy:min-h-[min(38dvh,18rem)]"
+      onClick={ready ? () => onExpand(src) : retry}>
+      <img key={attempt} {...props} src={src} alt={alt} data-work-image="original" fetchPriority="high"
+        onError={onError} onLoad={event => { setState('ready'); props.onLoad?.(event); }} />
+      {!ready && <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-xl bg-token-nested text-sm text-token-secondary">
+        <LoaderCircle size={20} className="motion-safe:animate-spin" aria-hidden />
+        {waiting ? '正在加载图片' : '图片加载较慢，点此重试'}
+      </span>}
+    </button>
+  );
 }

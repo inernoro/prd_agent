@@ -36,7 +36,7 @@ export function MobileWorkImages({ assets, index, title, promptText, onChange, o
               <button key={asset.id} type="button" aria-label={`查看第 ${i + 1} 张`} aria-pressed={index === i}
                 className="size-14 shrink-0 overflow-hidden rounded-lg p-0.5 opacity-65 aria-pressed:opacity-100 aria-pressed:inset-ring-2"
                 onClick={() => onChange(i)}>
-                <WorkImage src={asset.url} alt="" className="size-full rounded-md object-cover" loading="lazy" />
+                <WorkImage src={asset.url} alt="" className="size-full rounded-md object-cover" loading="lazy" fetchPriority="low" />
               </button>
             ))}
           </div>

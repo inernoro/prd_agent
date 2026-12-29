@@ -2,7 +2,7 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { WorkImage } from './WorkImage';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SubmissionDetail } from '@/services/real/submissions';
 import { submissionAssets } from './submissionMedia';
 
@@ -51,6 +51,37 @@ it('缺图保留提示词和原图错误，用户重试只加载原地址，切�
     await act(async () => render('/next.jpg'));
     expect(image().getAttribute('src')).toBe('/next.jpg');
   } finally {
+    await act(async () => root.unmount());
+    Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  }
+});
+
+it('手机大图慢加载时保留原地址和重试，图片可用后才允许放大', async () => {
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const expand = vi.fn();
+  const image = () => container.querySelector('img')!;
+  const button = () => container.querySelector('button')!;
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  try {
+    await act(async () => root.render(createElement(WorkImage, {
+      src: '/chosen.png', alt: '作品', primary: true, onExpand: expand,
+    })));
+    const pending = image();
+    expect(button().disabled).toBe(true);
+    expect(button().textContent).toContain('正在加载图片');
+    await act(async () => { vi.advanceTimersByTime(6000); });
+    expect(button().textContent).toContain('重试');
+    await act(async () => button().click());
+    expect(image()).not.toBe(pending);
+    expect(image().getAttribute('src')).toBe('/chosen.png');
+    expect(expand).not.toHaveBeenCalled();
+    await act(async () => { image().dispatchEvent(new Event('load')); });
+    await act(async () => button().click());
+    expect(expand).toHaveBeenCalledWith('/chosen.png');
+  } finally {
+    vi.useRealTimers();
     await act(async () => root.unmount());
     Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
   }
