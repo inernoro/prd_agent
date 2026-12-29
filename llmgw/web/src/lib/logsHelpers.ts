@@ -247,6 +247,7 @@ export interface ColumnDef {
   width: string;
   align?: 'left' | 'right' | 'center';
   tip?: string;
+  tipIcon?: 'i' | '?';
   required?: boolean;
   defaultVisible?: boolean;
 }
@@ -260,7 +261,13 @@ export const GENERATIONS_COLUMNS: ColumnDef[] = [
   { key: 'provider', label: '供应商', width: 'minmax(100px, 1fr)' },
   { key: 'input', label: '输入', width: 'minmax(60px, 0.6fr)' },
   { key: 'output', label: '输出', width: 'minmax(64px, 0.64fr)' },
-  { key: 'cost', label: '金额', width: 'minmax(112px, 1.12fr)' },
+  {
+    key: 'cost',
+    label: '金额',
+    width: 'minmax(112px, 1.12fr)',
+    tip: '默认按公开价估算（有上游回报金额时优先显示上游金额）；仅未计价、无用量或待核对行会单独标出，悬停或点开详情可查看完整计价口径。',
+    tipIcon: '?',
+  },
   { key: 'usage', label: '用途', width: 'minmax(84px, 0.84fr)', defaultVisible: false },
   { key: 'speed', label: '速度 / 耗时', width: 'minmax(88px, 0.88fr)' },
   { key: 'finish', label: '结束原因', width: 'minmax(88px, 0.88fr)', defaultVisible: false },

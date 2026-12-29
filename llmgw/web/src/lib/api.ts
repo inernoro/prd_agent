@@ -976,6 +976,7 @@ export function getOperationAudits(params?: {
   success?: boolean;
   search?: string;
   sinceHours?: number;
+  includeSystem?: boolean;
 }): Promise<ApiResponse<OperationAuditsData>> {
   return apiRequest<OperationAuditsData>('/audits', {
     query: {
@@ -987,6 +988,7 @@ export function getOperationAudits(params?: {
       success: params?.success === undefined ? undefined : String(params.success),
       search: params?.search,
       sinceHours: params?.sinceHours,
+      includeSystem: params?.includeSystem === undefined ? undefined : String(params.includeSystem),
     },
   });
 }
