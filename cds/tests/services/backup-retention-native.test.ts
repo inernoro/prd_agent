@@ -1,3 +1,6 @@
+import { BackupRetentionService } from '../../src/services/backup-retention.js';
+import { ShellExecutor } from '../../src/services/shell-executor.js';
+import type { StateService } from '../../src/services/state.js';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -32,6 +35,39 @@ function fixture(mountProbe = ' return [] # Unit descriptor fixture; Docker moun
 }
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 describe('independent native backup retention', () => {
+  it.each(['backup', 'restore'])('checks the previous live %s lease under the catalog lock, including the final release', kind => {
+    const f = fixture();
+    const lease = { projectId: 'owner', serviceId: 'retired-db', token: 'first', kind };
+    const renew = { ...lease, action: 'lease', requireCurrent: true };
+    const release = { ...renew, action: 'release' };
+    expect(() => f.request(renew)).toThrow();
+    expect(f.request({ ...lease, action: 'lease' })).toEqual({ leased: true });
+    expect(() => f.request({ ...renew, token: 'wrong' })).toThrow();
+    expect(() => f.request({ ...release, kind: 'different' })).toThrow();
+    expect(f.request({ ...renew, nowMs: now + 599_999 })).toEqual({ leased: true, continued: true });
+    expect(() => f.request({ ...renew, nowMs: now + 1_199_999 })).toThrow();
+    expect(() => f.request({ ...release, nowMs: now + 1_199_999 })).toThrow();
+    const next = { ...lease, token: 'second', nowMs: now + 1_200_000 };
+    expect(f.request({ ...next, action: 'lease' })).toEqual({ leased: true });
+    expect(() => f.request({ ...release, nowMs: next.nowMs })).toThrow();
+    expect(f.request({ ...release, ...next })).toEqual({ released: true, continued: true });
+    expect(() => f.request({ ...renew, ...next })).toThrow();
+  });
+
+  it('checks the previous live lease through the real service and native catalog, rejects overlapping restore', async () => {
+    const { directory } = fixture();
+    const state = { resourceRetirementJournal: () => undefined } as unknown as StateService;
+    const service = new BackupRetentionService({ shell: new ShellExecutor(), state, repoRoot: directory, instanceId: 'fixture' });
+    const restore = () => service.withLease(directory, 'owned-project', 'db', 'restore', async () => 'restored');
+    await expect(service.withLease(directory, 'owned-project', 'db', 'backup', async () => {
+      await expect(restore()).rejects.toMatchObject({ diagnostic: { action: 'lease', failureKind: 'native-exit' } });
+      return 'exported';
+    })).resolves.toBe('exported');
+    await expect(restore()).resolves.toBe('restored');
+    const catalog = JSON.parse(fs.readFileSync(path.join(directory, '.cds-retention', 'backups.json'), 'utf8'));
+    expect(catalog.leases).toEqual({});
+  });
+
   // Run the actual native retention program and real file checks. Only Docker's
   // read-only inventory is simulated. A stopped container can mount a parent.
   function inspectInventory(scenario: string) {

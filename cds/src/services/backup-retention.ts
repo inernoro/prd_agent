@@ -2,6 +2,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { IShellExecutor } from '../types.js';
 import type { StateService } from './state.js';
+import { OperationExecutionError } from './isolated-shell-executor.js';
 import { BACKUP_RETENTION_PROGRAM } from './backup-retention-program.js';
 import { backupDirCandidates, backupKey, DEFAULT_KEEP_COUNT, DEFAULT_KEEP_DAYS } from './infra-backup-schedule.js';
 import { reclaimLock, type ReclaimSkip } from './reclaim-lock.js';
@@ -23,9 +24,9 @@ export interface BackupRetentionReport {
 export class BackupRetentionOperationError extends Error {
   constructor(readonly diagnostic: {
     action: string; failureKind: 'transport' | 'native-exit' | 'output-budget' | 'invalid-result';
-    exitCode: number | null; nativeException?: string; errno?: number; nativeLines?: number[];
+    exitCode: number | null; stage?: 'renew'; transportCode?: OperationExecutionError['code']; phase?: 'queued' | 'running'; nativeException?: string; errno?: number; nativeLines?: number[];
   }) {
-    super(`备份资源核查未确认（${diagnostic.action}，${diagnostic.failureKind}，exit=${diagnostic.exitCode ?? 'unknown'}${diagnostic.nativeException ? `，${diagnostic.nativeException}` : ''}${diagnostic.errno == null ? '' : `，errno=${diagnostic.errno}`}${diagnostic.nativeLines?.length ? `，native-lines=${diagnostic.nativeLines.join('/')}` : ''}），相关文件已保留。`);
+    super(`备份资源核查未确认（${diagnostic.action}${diagnostic.stage ? ' 续期' : ''}，${diagnostic.failureKind}，exit=${diagnostic.exitCode ?? 'unknown'}${diagnostic.nativeException ? `，${diagnostic.nativeException}` : ''}${diagnostic.errno == null ? '' : `，errno=${diagnostic.errno}`}${diagnostic.nativeLines?.length ? `，native-lines=${diagnostic.nativeLines.join('/')}` : ''}），相关文件已保留。`);
     this.name = 'BackupRetentionOperationError';
   }
 }
@@ -108,7 +109,14 @@ export class BackupRetentionService {
       stdin: JSON.stringify({ ...input, automaticPolicy: { keepCount: DEFAULT_KEEP_COUNT, keepDays: DEFAULT_KEEP_DAYS }, catalog: path.join(directory, '.cds-retention'), directories: [directory], instanceId: this.options.instanceId }),
       timeout: action === 'register' ? 905_000 : action === 'reconcile' ? 305_000 : leaseRequest ? 80_000 : 30_000,
       executionLane: action === 'preview' ? 'observation' : 'operation',
-    }); } catch { throw new BackupRetentionOperationError({ action, failureKind: 'transport', exitCode: null }); }
+    }); } catch (error) {
+      const known = error instanceof OperationExecutionError &&
+        ['capacity', 'deadline', 'cancelled', 'unavailable', 'closed', 'callback', 'cleanup'].includes(error.code) ? {
+          transportCode: error.code,
+          ...(error.timing?.phase === 'queued' || error.timing?.phase === 'running' ? { phase: error.timing.phase } : {}),
+        } : {};
+      throw new BackupRetentionOperationError({ action, failureKind: 'transport', exitCode: null, ...known });
+    }
     if (result.exitCode !== 0) {
       let native: { nativeException?: string; errno?: number; nativeLines?: number[] } = {};
       const line = result.stderr.slice(-2048).split('\n').find(row => row.startsWith('CDS_BACKUP_DIAGNOSTIC='));
@@ -124,6 +132,8 @@ export class BackupRetentionService {
     try {
       const value = JSON.parse(result.stdout);
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
+      if (leaseRequest && (value[action === 'lease' ? 'leased' : 'released'] !== true ||
+        (input.requireCurrent === true && value.continued !== true))) throw new Error();
       return value;
     } catch { throw new BackupRetentionOperationError({ action, failureKind: 'invalid-result', exitCode: 0 }); }
   }
@@ -163,21 +173,30 @@ export class BackupRetentionService {
     const token = randomBytes(24).toString('hex');
     const request = { projectId, serviceId, token, kind };
     await this.run(directory, { ...request, action: 'lease' });
-    let renewal: Promise<unknown> = Promise.resolve();
+    let renewal: Promise<void> | undefined;
     let failure: unknown;
     const timer = setInterval(() => {
-      renewal = renewal.then(() => this.run(directory, { ...request, action: 'lease' })).catch(error => { failure = error; });
+      // A slow call already owns this tick. Never build an unbounded queue of old renewals.
+      if (renewal) return;
+      renewal = this.run(directory, { ...request, action: 'lease', requireCurrent: true })
+        .catch(error => {
+          // A successful release proves ownership, not healthy communication.
+          // Keep the first failure visible to the target, health file and standing monitor.
+          failure ??= error instanceof BackupRetentionOperationError
+            ? new BackupRetentionOperationError({ ...error.diagnostic, stage: 'renew' })
+            : error;
+        }).finally(() => { renewal = undefined; });
     }, 60_000);
     timer.unref();
     try {
-      const result = await operation();
-      await renewal;
-      if (failure) throw failure;
-      return result;
+      return await operation();
     } finally {
       clearInterval(timer);
       await renewal;
-      await this.run(directory, { ...request, action: 'release' });
+      // The final check must still observe this exact live lease. No retries of
+      // the export, restore or release are safe when that evidence is absent.
+      await this.run(directory, { ...request, action: 'release', requireCurrent: true });
+      if (failure) throw failure;
     }
   }
   async inspect(dryRun = true, maxRemovals = 8): Promise<BackupRetentionReport | ReclaimSkip> {
