@@ -14,8 +14,9 @@ export async function historyFileMatches(target: string, saved: BigIntStats): Pr
 }
 
 /** 保持原v1文件；逐目标序列化，异步写盘，避免整份历史同步复制和拼接。 */
-export async function writeUptimeHistory(
-  target: string, savedAt: number, records: ReadonlyArray<unknown>,
+export async function writeUptimeHistory<T>(
+  target: string, savedAt: number, records: ReadonlyArray<T>,
+  encode: (record: T, first: boolean) => Buffer[],
 ): Promise<BigIntStats | undefined> {
   await fs.mkdir(path.dirname(target), { recursive: true });
   const tmp = `${target}.tmp.${process.pid}.${randomUUID()}`;
@@ -28,17 +29,27 @@ export async function writeUptimeHistory(
     while (index < records.length) {
       const chunk = timeMainThreadSection('uptime.persist', () => {
         const started = performance.now();
-        const parts: string[] = [];
-        let chars = 0;
-        // 单个目标仍同步序列化；不能把8ms视作单目标的硬期限。
-        while (index < records.length && parts.length < 16) {
-          const part = `${index ? ',' : ''}${JSON.stringify(records[index++])}`;
-          parts.push(part); chars += part.length;
-          if (performance.now() - started >= 8 || chars >= 256 * 1024) break;
+        const parts: Buffer[] = [];
+        let bytes = 0;
+        const first = index;
+        while (index < records.length && index - first < 16) {
+          for (const part of encode(records[index], index === 0)) {
+            parts.push(part); bytes += part.byteLength;
+          }
+          index++;
+          if (performance.now() - started >= 8 || bytes >= 256 * 1024) break;
         }
-        return parts.join('');
-      }, json => json.length);
-      await handle.writeFile(chunk);
+        return parts;
+      }, parts => parts.reduce((n, p) => n + p.byteLength, 0));
+      let offset = 0;
+      while (offset < chunk.length) {
+        let { bytesWritten } = await handle.writev(chunk.slice(offset));
+        if (!bytesWritten) throw new Error('存活历史写入未前进');
+        while (offset < chunk.length && bytesWritten >= chunk[offset].length) {
+          bytesWritten -= chunk[offset++].length;
+        }
+        if (bytesWritten > 0) chunk[offset] = chunk[offset].subarray(bytesWritten);
+      }
       await yieldToLoop();
     }
     await handle.writeFile(']}');
