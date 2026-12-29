@@ -250,8 +250,8 @@ html[data-title-masked="true"] .hero-title-wrap{position:absolute;width:1px;heig
 .vw-vtools>button.active{background:var(--soft-2);color:var(--dw-ink);border-color:color-mix(in srgb,var(--dw-primary) 38%,var(--dw-line))}
 .viewer[data-stage-mode="image"] [data-vw-video-only]{display:none}
 .viewer:not([data-stage-mode="image"]) [data-vw-image-only]{display:none}
-.vw-stage-deck{position:relative;height:clamp(280px,calc(100vh - 244px),540px);background:var(--dw-sunken);overflow:hidden}
-html[data-title-masked="true"] .vw-stage-deck{height:clamp(290px,calc(100vh - 216px),570px)}
+.vw-stage-deck{position:relative;height:clamp(260px,min(calc(100vh - 244px),45vw),540px);background:var(--dw-sunken);overflow:hidden}
+html[data-title-masked="true"] .vw-stage-deck{height:clamp(270px,min(calc(100vh - 216px),46vw),560px)}
 .vw-vmedia{position:relative;width:100%;height:100%;background:var(--dw-sunken);transform:translateZ(0)}
 .vw-vmedia video{width:100%;height:100%;max-height:none;background:var(--dw-sunken);object-fit:contain}
 /* 点击视频画面即可播放/暂停（避开底部 50px 原生控制条，跨 Chrome/Edge/Firefox/Safari 零双击冲突） */
@@ -323,7 +323,7 @@ html[data-title-masked="true"] .vw-stage-deck{height:clamp(290px,calc(100vh - 21
 .vw-step-pick-flag.is-fail{background:var(--fail-soft);color:var(--dw-bad)}
 .vw-step-pick-flag.is-risk{background:var(--warn-soft);color:var(--warn)}
 .vw-chapters.vw-scrubber-bar{display:flex;flex-wrap:nowrap;align-items:stretch;gap:3px;width:100%;padding:0;border-top:0;background:transparent;overflow:visible}
-.vw-chapter.vw-seg{position:relative;display:flex;flex-direction:column;gap:4px;flex:1 1 0;min-width:0;max-width:none;padding:3px 0 0;border:0;border-radius:0;background:transparent;color:var(--dw-muted);text-align:left;cursor:pointer}
+.vw-chapter.vw-seg{position:relative;display:flex;flex-direction:column;align-items:stretch;gap:4px;flex:1 1 0;min-width:0;max-width:none;overflow:hidden;padding:3px 0 0;border:0;border-radius:0;background:transparent;color:var(--dw-muted);text-align:left;cursor:pointer}
 .vw-scrubber.is-dense .vw-chapter.vw-seg{min-width:4px;padding:6px 0 5px;gap:0}
 .vw-scrubber.is-dense .vw-seg-cap{position:absolute;width:1px;height:1px;margin:0;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .vw-chapter.vw-seg:hover{background:transparent;color:var(--dw-ink)}
@@ -336,9 +336,9 @@ html[data-title-masked="true"] .vw-stage-deck{height:clamp(290px,calc(100vh - 21
 .vw-chapter.vw-seg.is-fail .vw-seg-fill{background:var(--dw-bad)}
 .vw-chapter.vw-seg.is-risk .vw-seg-fill{background:var(--warn)}
 .vw-seg-fast{position:absolute;top:0;bottom:0;z-index:2;background:repeating-linear-gradient(-45deg,rgba(245,158,11,.55),rgba(245,158,11,.55) 3px,rgba(245,158,11,.14) 3px,rgba(245,158,11,.14) 6px);pointer-events:none}
-.vw-seg-cap{display:flex;align-items:center;gap:4px;min-width:0;font-size:11.5px;line-height:1.25}
+.vw-seg-cap{display:flex;align-items:center;gap:4px;width:100%;max-width:100%;min-width:0;overflow:hidden;font-size:11.5px;line-height:1.25}
 .vw-seg-cap b{flex-shrink:0;font-family:var(--mono);font-size:10.5px;font-weight:700;color:var(--dw-muted)}
-.vw-seg-cap span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vw-seg-cap span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vw-chapter.vw-seg.is-active{background:transparent;color:var(--dw-ink);font-weight:600}
 .vw-chapter.vw-seg.is-active .vw-seg-cap b{color:var(--dw-primary)}
 .vw-chapter.vw-seg.is-fail .vw-seg-cap b{color:var(--dw-bad)}
