@@ -115,10 +115,10 @@ async function theme(p,key){
 }
 
 const evidence=async(p,engine,el,name,title,expectText,stage,id='report')=>{
-  if(engine!=='chromium')return;
-  await box(p,el,title);
+  if(engine==='webkit')name='1'+name.slice(1);
+  await box(p,el,title.split(/[，。]/)[0].slice(0,16));
   try{
-    await shot(p,out,name,title+'。核对当前入口、操作区和结果。',{theme:await p.evaluate(()=>document.documentElement.dataset.theme||'dark'),expectText,environment:target,commit,mobilePathId:id,mobileStage:stage,breadcrumb:'MAP / 手机首页 / '+(id==='report'?'周报':'大家最近做的'),module:id==='report'?'周报':'作品',allowBlockingOverlay:id==='work'});
+    await shot(p,out,name,title,{theme:await p.evaluate(()=>document.documentElement.dataset.theme||'dark'),expectText,environment:target,commit,mobilePathId:id+'-'+engine,mobileStage:stage,breadcrumb:'MAP / 手机首页 / '+(id==='report'?'周报':'大家最近做的'),module:id==='report'?'周报':'作品',allowBlockingOverlay:id==='work'});
   }finally{await clearBoxes(p)}
 };
 async function check(p,engine){
@@ -146,7 +146,7 @@ async function check(p,engine){
     await p.waitForFunction(()=>document.querySelector('.mobile-home .person-line img')?.naturalWidth>0);
     assert.equal(await avatar.getAttribute('data-fallback-applied'),null);
   });
-  await evidence(p,engine,works(p).first(),'01-home','首页查看同事作品','大家最近做的','entry','work');
+  await evidence(p,engine,works(p).first(),'01-home','首页第一条作品读到作者头像，未设置照片的作者显示名字首字','大家最近做的','entry','work');
   for(let i=0;i<rowCount;i++)await part('work-'+i,async()=>{
     const item=works(p).nth(i);
     const type=await item.locator('.person-line-text').evaluate(el=>el.textContent.includes('写了')?'article':'image');
@@ -176,6 +176,7 @@ async function check(p,engine){
     const count=await work.locator('[aria-label="图片暂不可用"]').count();
     (results.selected??=[]).push([engine,i,view,detail.relatedAssets.length,focus,!!primary,!!same,count,await content.getByText(/图片未加载/).count()]);
     await snap('gallery-'+i,250);
+    if(i===3 && primary)await evidence(p,engine,stage,'05-visual','点图片作品优先显示投稿原图，可切换和放大','提示词','result','work');
     if(!i)await evidence(p,engine,work.getByRole('button',{name:'配图',exact:true}),'03-photos','正文切换配图，点击可放大','配图','result','work');
     if(primary){
       if(want)assert.ok(same);
@@ -191,6 +192,11 @@ async function check(p,engine){
       assert.ok(await content.locator('[data-work-image=unavailable]').count());
       const failures=await p.evaluate(()=>JSON.parse(sessionStorage.getItem('map.client-errors.v1')||'[]').filter(e=>e.kind==='window-error'&&e.message?.startsWith('Resource load failed: img')).length);
       (results.unavailable??=[]).push([engine,i,failures,await content.getByText('创作提示词',{exact:true}).count()]);
+      if(engine==='chromium'&&i===2){
+        const reason='这组作品的 9 张历史图片返回 404，能重试和读提示词，仍然看不到原图。';
+        await box(p,retry,'原图不可用，重试入口可见',{color:'#ff3b30'});
+        try{await shot(p,out,'04-missing','首页第三件作品的旧图片无法加载',{expectText:'图片未加载',mobilePathId:'work-chromium',mobileStage:'result',module:'作品',environment:target,commit,breadcrumb:'MAP / 手机首页 / 大家最近做的 / 第三件作品',allowBlockingOverlay:true,failureEvidence:true,failureReason:reason,failureSeverity:'P1',status:'不通过'})}finally{await clearBoxes(p)}
+      }
       await retry.tap();await pause(p,1900);
       assert.ok(await stage.count()||await retry.count());
     }
@@ -214,7 +220,7 @@ async function check(p,engine){
   };
   await part('reports',async()=>{
     await p.locator('.mobile-home [data-mobile-entry="report-agent"]').first().scrollIntoViewIfNeeded();
-    await evidence(p,engine,p.locator('.mobile-home [data-mobile-entry="report-agent"]').first(),'04-report-entry','手机首页周报入口','常用应用','entry');
+    await evidence(p,engine,p.locator('.mobile-home [data-mobile-entry="report-agent"]').first(),'06-report-entry','手机首页周报入口','常用应用','entry');
     await openWeek();
     assert.equal(await tab(p,'周报').getAttribute('aria-pressed'),'true');
     await snap('week');
@@ -222,7 +228,7 @@ async function check(p,engine){
     const overview=p.locator('[data-tour-id=report-overview]');
     const card=overview.locator('section button').first();
     await card.waitFor();
-    await evidence(p,engine,card,'05-weeks','同一周的报告按团队打开','写周报','operation');
+    await evidence(p,engine,card,'07-weeks','同一周的报告按团队区分，可按周筛选或写新周报','写周报','operation');
     const picker=p.getByLabel('周次范围',{exact:true});
     await picker.selectOption({index:1});await pause(p,350);await picker.selectOption('all');await card.waitFor();
     await card.tap();
@@ -230,7 +236,7 @@ async function check(p,engine){
     await back.waitFor();await snap('editor');
     const fields=p.locator('textarea[aria-label^="第 1 行"]');
     assert.ok(await fields.count()>=2);
-    await evidence(p,engine,fields.first(),'06-fields','周报表格逐项阅读和填写','保存','result');
+    await evidence(p,engine,fields.first(),'08-fields','周报字段纵向排列，内容完整换行，点入可以聚焦','保存','result');
     const data=await fields.evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return [r.left,r.right,el.scrollWidth-el.clientWidth,el.scrollHeight-el.clientHeight]}));
     assert.ok(data.every(([x,y,w,h])=>x>=0&&y<=p.viewportSize().width+1&&w<=2&&h<=3));
     const startSize=p.viewportSize();
@@ -254,6 +260,12 @@ async function check(p,engine){
     const returned=await overview.evaluate(el=>el.scrollTop);
     (results.weekReturn??=[]).push([engine,bottom,returned]);
     assert.ok(bottom>100&&Math.abs(bottom-returned)<25);
+    const middle=await overview.evaluate(el=>el.scrollTop=Math.round(el.scrollTop/2));
+    await pause(p,360);await p.goForward();await back.waitFor();await pause(p,750);
+    await p.goBack();await card.waitFor();await pause(p,980);
+    const restored=await overview.evaluate(el=>el.scrollTop);
+    (results.weekHistory??=[]).push([engine,middle,restored]);assert.ok(Math.abs(middle-restored)<25);
+    await snap('history',230);
     await home(p);
   });
   await part('tabs',async()=>{
@@ -261,6 +273,7 @@ async function check(p,engine){
     for (const [key,label] of [['monthly','月报'],['team','团队'],['settings','设置'],['day','日常记录']]){
       await tab(p,label).tap();await snap(key,1300);
       if(key==='monthly'){
+        await evidence(p,engine,p.locator('[data-testid=monthly-report-list]').getByRole('button',{name:/写.*月报|继续|查看/}).first(),'09-month','月报的月份选择和写月报按钮不再超出屏幕','我的月报','result');
         const box=await p.locator('[data-testid=monthly-report-list]').getByRole('button',{name:/写.*月报|继续|查看/}).first().boundingBox();
         assert.ok(box&&box.x+box.width<=p.viewportSize().width);
       }
@@ -276,7 +289,19 @@ async function check(p,engine){
     await p.waitForURL(url=>url.pathname==='/showcase');await snap('showcase',1900);
     const item=p.locator('.work-card-open').first();await item.tap();await content.waitFor();
     await snap('public',2600);
-    await p.goBack();await work.waitFor({state:'hidden'});await item.waitFor();assert.equal(new URL(p.url()).pathname,'/showcase');await home(p);
+    await p.goBack();await work.waitFor({state:'hidden'});await item.waitFor();assert.equal(new URL(p.url()).pathname,'/showcase');
+    await p.locator('[data-tour-id=showcase-tabs]').getByText('视频',{exact:true}).tap();
+    const shelf=p.locator('[data-video-shelf=showcase]').first();await shelf.waitFor();
+    await shelf.getByText('正在读取视频').waitFor({state:'hidden'});await snap('videos',950);
+    const video=shelf.locator('li button').first();const listed=await video.count();
+    (results.videos??=[]).push([engine,listed]);
+    if(listed){
+      await video.tap();const overlay=p.locator('[data-video-preview]');await overlay.waitFor();
+      await pause(p,1800);const rect=await overlay.boundingBox();
+      assert.ok(rect&&rect.y>=0&&rect.y+rect.height<=p.viewportSize().height+1);
+      await snap('film',400);await p.goBack();await overlay.waitFor({state:'hidden'});
+    }else assert.ok(await shelf.getByText(/发布到你可见范围/).count());
+    await home(p);
   });
   await part('reload',async()=>{
     await works(p).first().tap();await content.waitFor();await pause(p);
@@ -310,7 +335,7 @@ async function check(p,engine){
 for(const [engine,client,device] of [['webkit',webkit,'iPhone 13'],['chromium',chromium,'Pixel 5']]){
   const browser=await client.launch();
   let page;
-  if (engine==='chromium' && target==='preview') {
+  if (target==='preview') {
     ({page}=await createMobileContext(browser,{}, {deviceName:'iPhone 13',environment:target,mobilePathId:'home'}));
   } else {
     const ctx=await browser.newContext({...devices[device],viewport:{width:390,height:844},deviceScaleFactor:3,isMobile:true,hasTouch:true});
@@ -329,4 +354,4 @@ for(const [engine,client,device] of [['webkit',webkit,'iPhone 13'],['chromium',c
     writeFileSync(join(out,'metrics.json'),JSON.stringify(results,null,2));
   }
 }
-if (target==='preview') writeManifest(out,{target:'首页头像、作品阅读和周报',commit});
+if (target==='preview') writeManifest(out,{target:'手机首页作品与周报',branch:'codex/mobile-report-works-access',commit});

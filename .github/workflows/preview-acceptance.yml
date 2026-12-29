@@ -6,7 +6,7 @@ on:
     inputs:
       access_target:
         type: choice
-        options: [preview, production]
+        options: [preview]
         default: preview
       access_commit:
         description: '本次验收的 MAP 完整前端版本号'
