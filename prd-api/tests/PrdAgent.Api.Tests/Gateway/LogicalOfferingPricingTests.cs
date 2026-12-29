@@ -28,6 +28,7 @@ namespace PrdAgent.Api.Tests.Gateway;
 /// 所以这里刻意走真 Mongo、真解析器，且价格用**弱类型**写进去——就是控制台那条写入路径的形态。
 /// 强类型 seed 会绕开「读方字段对不对得上」这个问题，那样它测不到要测的东西。
 /// </summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class LogicalOfferingPricingTests
 {
     private const string Caller = "pricing-probe.chat::chat";

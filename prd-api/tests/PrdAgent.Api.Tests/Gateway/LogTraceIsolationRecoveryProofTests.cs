@@ -10,6 +10,7 @@ using Xunit;
 namespace PrdAgent.Api.Tests.Gateway;
 
 /// <summary>同一测试先对 c259f5626 失败，再对修复后通过；只使用独立 Mongo 数据库。</summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public class LogTraceIsolationRecoveryProofTests
 {
     private static LlmGatewayDataContext CreateData() => new(

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { previewGutter } from './AskViewport';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { act, useState } from 'react';
@@ -525,29 +524,7 @@ it('网页和文档的短数字选区直接选中原值，输入和回车都不�
   } finally { dispose(); }
 });
 
-it('手机预览按实际位置避开左右悬浮徽章，键盘已避开或未注入时不占位', () => {
-  const viewport = new DOMRect(0, 110, 375, 702);
-  const left = new DOMRect(16, 713, 34, 34);
-  expect(previewGutter(viewport, left)).toEqual({ left: 58 });
-  expect(previewGutter(viewport, new DOMRect(325, 713, 34, 34))).toEqual({ right: 58 });
-  expect(previewGutter(viewport, new DOMRect(150, 713, 34, 34))).toEqual({ bottom: 107 });
-  expect(previewGutter(new DOMRect(0, 110, 375, 383), left)).toEqual({});
-  expect(previewGutter(viewport)).toEqual({});
-});
-
-it('手机问答从右侧滑入时，按落位后的全宽面板为预览浮标留空，首帧不盖字', () => {
-  const badge = new DOMRect(16, 712.8125, 35.1875, 35.1875);
-  for (const x of [375, 124, 0.25, 0]) {
-    expect(previewGutter(new DOMRect(x, 110, 375, 702), badge, 375)).toEqual({ left: 60 });
-  }
-  expect(previewGutter(new DOMRect(323, 110, 375.00003, 702), badge, 375)).toEqual({ left: 60 });
-  expect(previewGutter(new DOMRect(375, 110, 375, 360), badge, 375)).toEqual({});
-  const right = new DOMRect(768.8125, 712.8125, 35.1875, 35.1875);
-  expect(previewGutter(new DOMRect(379.55, 110, 440, 702), right, 820)).toEqual({ right: 60 });
-  expect(previewGutter(new DOMRect(450, 110, 375, 702), badge, 825)).toEqual({});
-});
-
-it('正文与提问切回时在首次布局避开新位置，不等待下一次尺寸通知，也不占用已移除浮标的空间', async () => {
+it('浮窗位于左右侧、中央和移除后，切回提问保持相同布局和草稿', async () => {
   const { el, root, input, dispose } = editor();
   const host = document.createElement('div');
   host.id = 'cds-v13-widget';
@@ -571,11 +548,15 @@ it('正文与提问切回时在首次布局避开新位置，不等待下一次�
   const inset = (side: string) => el.querySelector<HTMLElement>('.context-ask-viewport')!.style.getPropertyValue('--ask-preview-' + side);
   try {
     await render(true);
-    expect(inset('left')).toBe('60px');
+    expect([inset('left'), inset('bottom')]).toEqual(['', '']);
     await render(false);
     x = 323;
     await render(true);
-    expect([inset('left'), inset('right')]).toEqual(['', '60px']);
+    expect([inset('left'), inset('right')]).toEqual(['', '']);
+    await render(false);
+    x = 160;
+    await render(true);
+    expect(inset('bottom')).toBe('');
     await render(false);
     host.remove();
     await render(true);

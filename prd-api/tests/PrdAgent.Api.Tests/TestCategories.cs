@@ -4,22 +4,15 @@ namespace PrdAgent.Api.Tests;
 /// 测试分类常量
 /// </summary>
 /// <remarks>
-/// 原则：默认所有测试都是 CI 测试，只标记需要排除的
-///
-/// 分类：
-/// - Integration：需要真实外部服务（API、数据库）
-/// - Manual：本地手动运行（压力测试、矩阵渲染、批量数据）
-///
-/// 用法：
-/// - 需要真实外部服务的测试加 [Trait("Category", TestCategories.Integration)]
-/// - 耗时/压力/本地专用测试加 [Trait("Category", TestCategories.Manual)]
-/// - CI 运行: dotnet test --filter "Category!=Integration&amp;Category!=Manual"
-/// - 本地全量: dotnet test
+/// 常规回归使用 Category!=Integration&amp;Category!=Manual。
+/// 需要真实 MongoDB 或 FFmpeg 的测试标为 Integration。仅依赖 CI 隔离服务、
+/// 不访问外部账号或付费接口的用例另加 [Trait("CIService", "MongoDB")] 或
+/// [Trait("CIService", "FFmpeg")]，由 CI 按测试全名运行。混合测试类按方法标注。
 /// </remarks>
 public static class TestCategories
 {
     /// <summary>
-    /// 集成测试 - 需要真实外部服务（API、数据库），CI 中排除
+    /// 依赖真实服务或媒体工具的集成测试
     /// </summary>
     public const string Integration = "Integration";
 

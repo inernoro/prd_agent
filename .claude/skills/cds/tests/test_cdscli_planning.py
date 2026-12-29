@@ -65,6 +65,9 @@ class PlanningCliTest(unittest.TestCase):
         self.sweep_receipt_overrides = {}
         self.existing_decisions = []
         self.proposal_override = {}
+        self.confirmation = {"proposalId": "PRO-1", "requestId": "abcde012-3456-4789-8012-3456789abcef",
+                             "expectedVersion": 1, "expiresAt": "2030-02-01T00:15:00.000Z"}
+        self.confirmed = {"status": "confirmed", "decisionId": "ADR-2"}
         self.sweep_statuses = []
         fixture = self
 
@@ -102,7 +105,12 @@ class PlanningCliTest(unittest.TestCase):
 
                 project = "other-project" if fixture.foreign else PROJECT
                 debt = {"id": "D-0001", "projectId": project, "title": "导出结果"}
-                if url.path == BASE + "/capabilities":
+                if url.path == BASE + "/decision-confirmations" and self.command == "POST":
+                    self.respond(201, {"projectId": project, **fixture.confirmation, "ticket": "x" * 43,
+                                       "title": "导出后再通知", "status": "pending", "confirmationUrl": "https://example.invalid"})
+                elif url.path == BASE + "/decision-confirmations/PRO-1" and self.command == "GET":
+                    self.respond(200, {"projectId": project, **fixture.confirmation, **fixture.confirmed})
+                elif url.path == BASE + "/capabilities":
                     self.respond(200, {
                         "projectId": PROJECT, "protocolVersion": 1, "permissions": fixture.permissions,
                     })
@@ -425,6 +433,36 @@ class PlanningCliTest(unittest.TestCase):
             self.assert_error(self.call(*args))
         self.assert_error(self.call(*args[:-1], " "))
         self.assert_error(self.call(*args, "--project", "another"))
+
+    def test_decision_link_prints_before_wait_and_reads_only_the_scoped_receipt(self):
+        result = self.call("decision", "request-confirmation", "PRO-1", "--if-version", "1")
+        self.assertEqual(self.assert_ok(result)["decisionId"], "ADR-2")
+        self.assertEqual([row[0] for row in self.requests], ["POST", "GET"])
+        self.assertEqual(self.requests[0][2], {"proposalId": "PRO-1", "expectedVersion": 1})
+        self.assertEqual(parse_qs(self.requests[1][1].query), {"requestId": [self.confirmation["requestId"]]})
+        self.assertNotIn("x" * 43, result[0].stdout)
+        link = json.loads(result[0].stderr.splitlines()[-1])
+        url = urlsplit(link["confirmationUrl"])
+        self.assertEqual(url.netloc, f"127.0.0.1:{self.server.server_port}")
+        self.assertEqual((url.path, url.query), ("/confirm-decision", ""))
+        self.assertEqual(parse_qs(url.fragment), {"ticket": ["x" * 43], "project": [PROJECT], "proposal": ["PRO-1"]})
+        self.assertNotIn(KEY, result[0].stderr)
+
+    def test_decision_wait_resumes_only_with_the_right_request_and_does_not_assume_success(self):
+        first = self.assert_ok(self.call("decision", "request-confirmation", "PRO-1", "--if-version", "1", "--no-wait"))
+        self.assertIn("confirmationUrl", first)
+        wait = ("decision", "wait-confirmation", "PRO-1", "--request-id", first["requestId"], "--if-version", "1")
+        self.assertEqual(self.assert_ok(self.call(*wait))["status"], "confirmed")
+        for patch in ({"decisionId": ""}, {"status": "withdrawn"}, {"status": "expired"}, {"status": "accepted"},
+                      {"requestId": "a" * 36}, {"expectedVersion": 2}, {"proposalId": "other"}, {"projectId": "other"}):
+            self.confirmed = {"status": "confirmed", "decisionId": "ADR-2", **patch}
+            self.assert_error(self.call(*wait))
+        self.confirmed = {"status": "pending"}
+        timeout = self.call(*wait, "--timeout", "1")
+        self.assert_error(timeout)
+        self.assertEqual(timeout[1]["confirmation"]["status"], "pending")
+        self.assertEqual([row[0] for row in self.requests].count("POST"), 1)
+        self.assertTrue(all(row[3] == KEY for row in self.requests))
 
     def test_decision_confirmation_is_a_separate_member_action(self):
         self.permissions.append("approve")

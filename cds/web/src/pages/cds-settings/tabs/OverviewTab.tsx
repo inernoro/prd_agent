@@ -55,8 +55,8 @@ export function OverviewTab(): JSX.Element {
         <div
           className={
             storageReady
-              ? 'rounded-md border border-ok/30 bg-ok-soft px-4 py-4'
-              : 'rounded-md border border-warn/40 bg-warn-soft px-4 py-4'
+              ? 'rounded-lg bg-ok-soft/75 px-4 py-3.5'
+              : 'rounded-lg bg-warn-soft/80 px-4 py-3.5'
           }
         >
           <div className="grid gap-4 md:grid-cols-3">

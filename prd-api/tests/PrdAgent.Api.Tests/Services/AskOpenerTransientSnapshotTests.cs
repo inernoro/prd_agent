@@ -22,6 +22,7 @@ namespace PrdAgent.Api.Tests.Services;
 /// </summary>
 public sealed class AskOpenerTransientSnapshotTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 暂时读不到正文_不盖版本戳_留给下次重试()
     {
@@ -38,6 +39,7 @@ public sealed class AskOpenerTransientSnapshotTests
         AskOpeningQuestionGenerator.NeedsGeneration(stored).ShouldBeTrue();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 确定没有正文_照常盖版本戳_不让每个访客都再排一次()
     {
@@ -54,6 +56,7 @@ public sealed class AskOpenerTransientSnapshotTests
     }
 
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 落库时发现站点被顶掉_不许报成已完成()
     {

@@ -21,6 +21,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public class ProductVersionClaimGuardTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task VersionExportResolvesUniqueHistoryNamesAndKeepsAmbiguousIdsBlank()
     {
@@ -53,6 +54,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(new[] { "成员实名", "简称", "重名", "member" }, stored.TeamMemberIds);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("missing")]
     [InlineData("invalid")]
@@ -99,6 +101,7 @@ public class ProductVersionClaimGuardTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FormalVoidAndPhysicalDeleteEachQueueOnlyAfterSuccess()
     {
@@ -129,6 +132,7 @@ public class ProductVersionClaimGuardTests
         Assert.Contains(pending, notice => notice.Text.StartsWith("【版本删除】") && notice.Text.Contains("重复登记，删除此版本记录"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task HistoricalFormalVersionAcceptsTapdLinksWithoutNames()
     {
@@ -160,6 +164,7 @@ public class ProductVersionClaimGuardTests
         Assert.Empty(cleared.TapdLinks);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task EditFormalVersionUpdatesOnlyItsBasicInformationWithoutTouchingTNumberOrNotification()
     {
@@ -187,6 +192,7 @@ public class ProductVersionClaimGuardTests
         Assert.IsType<ConflictObjectResult>(await fixture.Controller().UpdateRelease("v-edit", request));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("other-owner", 403)]
     [InlineData("voided", 409)]
@@ -213,6 +219,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(before.ToBsonDocument(), (await fixture.Db.ProductReleases.Find(x => x.Id == "v-edit").SingleAsync()).ToBsonDocument());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task VoidKeepsExistingWriteAuthorityAndRefusesSendingNotification()
     {
@@ -233,6 +240,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal("approved", (await fixture.Db.ProductInitiations.Find(x => x.Id == "sending").SingleAsync()).Status);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("T")] [InlineData("V")]
     public async Task VoidOldRecordKeepsNumberAndDownstreamAndNeverCallsPhysicalDeletion(string kind)
@@ -272,6 +280,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.Database.GetCollection<BsonDocument>(ProductVersionApplicationLease.CollectionName).CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("T")] [InlineData("V")]
     public async Task VoidLatestDoesNotRecycleItsNumberAndRejectsShortReason(string kind)
@@ -287,6 +296,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(kind + "6.19.6", await ProductVersionClaimGuard.NextWorkflowCodeAsync(fixture.Db, kind, "minor", kind == "T" ? "initiation:new" : "release:new", "product", lease));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("T")] [InlineData("V")]
     public async Task LegacyRowsCanBeVoidedWithoutMigrationOrNumberRecycling(string kind)
@@ -308,6 +318,7 @@ public class ProductVersionClaimGuardTests
         else Assert.Equal("voided", Assert.Single((await ProductVersionListReader.ReadReleasesAsync(fixture.Db, null, "me", false)).Items).Record.Status);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("T", null)] [InlineData("V", null)]
     [InlineData("T", "")] [InlineData("V", "")]
@@ -332,6 +343,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.Database.GetCollection<BsonDocument>(ProductVersionApplicationLease.CollectionName).CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("T")] [InlineData("V")]
     public async Task PhysicalDeletionRemovesRecordAndPreservesTrimmedReasonAndActor(string prefix)
@@ -355,6 +367,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.Database.GetCollection<BsonDocument>(ProductVersionApplicationLease.CollectionName).CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExactImpNoticeReturnsCamelCaseSourceAndApplicationFromAuthorizedInitiation()
     {
@@ -388,6 +401,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.ProductReleases.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RepeatedNoticesResolveCanonicalApplicationAndLatestSourceWithoutIssuingNumbers()
     {
@@ -419,6 +433,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.ProductReleases.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FormalNumberFromExistingTCompletesWithoutAnnouncementAndProgramCanWriteLinkLater()
     {
@@ -459,6 +474,7 @@ public class ProductVersionClaimGuardTests
             [PrdAgent.Infrastructure.Security.DeploymentAuthority.SharedScheduledWorkEnabledKey] = "true",
         }).Build();
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FormalClaimCopiesStoredTTitleAndNeverChangesOriginalTRecord()
     {
@@ -493,6 +509,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(1, await fixture.Db.ProductReleases.CountDocumentsAsync(x => x.InitiationId == "numbering-source"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task NewTNameUsesActualIssuedCodeAndLeavesPreviouslyIssuedTUntouched()
     {
@@ -511,6 +528,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal("旧T名称原样保留", (await fixture.Db.ProductInitiations.Find(x => x.Id == "old-t").SingleAsync()).PlanName);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("missing")]
     [InlineData("manual")]
@@ -541,6 +559,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.Database.GetCollection<BsonDocument>(ProductVersionClaimGuard.CollectionName).CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CustomVCompletesOnIssuanceWithoutAnnouncementAndExistingCustomPendingCanComplete()
     {
@@ -578,6 +597,7 @@ public class ProductVersionClaimGuardTests
         Assert.True(string.IsNullOrWhiteSpace(saved.AnnouncementUrl));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TemporaryOptimizationAndExplicitManifestStillUseExistingValidation()
     {
@@ -596,6 +616,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.ProductReleases.CountDocumentsAsync(x => x.CreatedBy == "me"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TemporaryOptimizationCreatesWithoutNumberAndRejectsDuplicateTitle()
     {
@@ -616,6 +637,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.Database.GetCollection<BsonDocument>(ProductVersionClaimGuard.CollectionName).CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ReleaseTableRestoresOriginalRecordAndAssociations()
     {
@@ -676,6 +698,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal("history-matched-t", (await fixture.Db.ProductReleases.Find(x => x.VCode == "V6.19.7").SingleAsync()).InitiationId);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task HistoryImportOnlyAddsMissingReleaseCodesAndTemporaryTitles()
     {
@@ -714,6 +737,7 @@ public class ProductVersionClaimGuardTests
         Assert.Null(temporary.TCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task InternalHistoryImportOnlyAddsMissingApplicationAndTCodePairs()
     {
@@ -747,6 +771,7 @@ public class ProductVersionClaimGuardTests
         Assert.DoesNotContain(saved, x => x.TCode == "T6.19.6");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task VersionHistoryImportRestoresBusinessFieldsWithoutUpdatingExistingRecords()
     {
@@ -796,6 +821,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(row.VoidReason, t.VoidReason);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(null, "me", "真实申请人")]
     [InlineData("owner", "owner", "其他负责人")]
@@ -825,6 +851,7 @@ public class ProductVersionClaimGuardTests
         Assert.Null(saved.PrimaryOwnerId);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -854,6 +881,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(saved.OwnerId, Assert.Single(list.Items).Record.OwnerId);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("")]
     [InlineData("missing")]
@@ -868,6 +896,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal("原负责人", (await fixture.Db.ProductInitiations.Find(x => x.Id == "draft").SingleAsync()).OwnerName);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task BusinessOwnerDoesNotReplaceCreatorEditPermission()
     {
@@ -879,6 +908,7 @@ public class ProductVersionClaimGuardTests
             new CreateInitiationRequest { LinkedProductId = "product", PlanName = "不能借负责人身份修改" })).StatusCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("minor", "T6.19.6", "V6.19.6")]
     [InlineData("medium", "T6.20.0", "V6.20.0")]
@@ -900,6 +930,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal("released", release.Status);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task WorkflowNumberingFormalDeletedHistoryDoesNotAdvanceTheRemainingBase()
     {
@@ -913,6 +944,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal("V6.19.5", Assert.IsType<ProductRelease>(Assert.IsType<ApiResponse<object>>(result.Value).Data).VCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task WorkflowNumberingUsesBusinessRecordsInsteadOfOldNumericReservations()
     {
@@ -924,6 +956,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal("V6.19.6", Assert.IsType<ProductRelease>(Assert.IsType<ApiResponse<object>>(result.Value).Data).VCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task WorkflowNumberingLegacyBaseMatchesApplicationAndTClaimsDoNotAffectV()
     {
@@ -937,6 +970,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal("V6.19.10", Assert.IsType<ProductRelease>(Assert.IsType<ApiResponse<object>>(result.Value).Data).VCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task WorkflowNumberingInvalidFormalRequestDoesNotAllocateANumber()
     {
@@ -949,6 +983,7 @@ public class ProductVersionClaimGuardTests
             .CountDocumentsAsync(Builders<BsonDocument>.Filter.Regex("_id", new BsonRegularExpression("^workflow-code:V:"))));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(null)]
     [InlineData(30)]
@@ -972,6 +1007,7 @@ public class ProductVersionClaimGuardTests
         Assert.StartsWith("V", record.VCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task OtherApplicationsStillRequireTrainingMinutes()
     {
@@ -982,6 +1018,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.ProductReleases.CountDocumentsAsync(x => x.InitiationId == request.InitiationId));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task WorkflowNumberingConcurrentDifferentTSourcesGetDistinctFormalNumbers()
     {
@@ -1026,6 +1063,7 @@ public class ProductVersionClaimGuardTests
     private static string WorkflowClaimKey(string productId, string prefix, string code) => "workflow-code:" + prefix + ":"
         + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(productId))).ToLowerInvariant() + ":" + code;
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task WorkflowNumberingLinkedApplicationHistoryIsUsedForBothTypes()
     {
@@ -1043,6 +1081,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal("V6.19.6", Assert.IsType<ProductRelease>(Assert.IsType<ApiResponse<object>>(v.Value).Data).VCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task WorkflowNumberingDoesNotRestoreAnOldUnwrittenNumber()
     {
@@ -1058,6 +1097,7 @@ public class ProductVersionClaimGuardTests
             .CountDocumentsAsync(Builders<BsonDocument>.Filter.Eq("targetId", "initiation:numbering-source")));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("T")]
     [InlineData("V")]
@@ -1086,6 +1126,7 @@ public class ProductVersionClaimGuardTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task WorkflowNumberingLegacyTMatchesApplicationWithNumericOrdering()
     {
@@ -1101,6 +1142,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal("T6.19.11", Assert.IsType<ProductInitiation>(Assert.IsType<ApiResponse<object>>(result.Value).Data).TCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task WorkflowNumberingDistinctApplicationsCanIndependentlyIssueSameNumber()
     {
@@ -1155,6 +1197,7 @@ public class ProductVersionClaimGuardTests
         Assert.NotEqual(ProductVersionClaimPolicy.ReviewKey("id"), ProductVersionClaimPolicy.ReviewKey("ID"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("review:source")]
     [InlineData("release:application-t")]
@@ -1171,6 +1214,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(1, await fixture.Db.Database.GetCollection<BsonDocument>(ProductVersionClaimGuard.CollectionName).CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1197,6 +1241,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(claimTest ? 1 : 0, await fixture.Db.ProductInitiations.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ActualConcurrentInitiationsCannotReuseOneReview()
     {
@@ -1214,6 +1259,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(1, await fixture.Db.ProductInitiations.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(ReviewStatuses.Done, false, "REVIEW_NOT_PASSED")]
     [InlineData(ReviewStatuses.Running, null, "REVIEW_NOT_READY")]
@@ -1229,6 +1275,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.Database.GetCollection<BsonDocument>(ProductVersionClaimGuard.CollectionName).CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ListDoesNotTruncateAtNinetyThreeOrHideClaimedSources()
     {
@@ -1240,6 +1287,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(125, payload.GetProperty("items").GetArrayLength());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task IssuedRecordCanEditMetadataWithoutChangingCodeOrReview()
     {
@@ -1264,6 +1312,7 @@ public class ProductVersionClaimGuardTests
         Assert.IsType<BadRequestObjectResult>(await fixture.Controller().UpdateInitiation("issued", request));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DeletedSourcesAreReleasedWhileLegacyAndPendingSourcesStayOccupied()
     {
@@ -1283,6 +1332,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(2, used.Count);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentDecisionCannotReturnTwoTCodes()
     {
@@ -1298,6 +1348,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal("approved", stored.Status);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(ReviewStatuses.Done)]
     [InlineData(ReviewStatuses.Error)]
@@ -1346,6 +1397,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(1, await fixture.Db.ProductInitiations.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task NoMeetingIssuesTImmediatelyAfterReviewWithoutChoosingAnApprover()
     {
@@ -1364,6 +1416,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal("approved", pending.Status); Assert.Null(pending.PrimaryOwnerId); Assert.NotNull(pending.TCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task BackfillOnlyIssuesPassedPendingRecordsAndPreservesOriginalData()
     {
@@ -1403,6 +1456,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(1, await fixture.Db.ProductItemActivities.CountDocumentsAsync(x => x.EntityId == "req"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentBackfillsAndNewDecisionsDoNotDuplicateOrOverwriteNumbers()
     {
@@ -1424,6 +1478,7 @@ public class ProductVersionClaimGuardTests
             Assert.Equal(item.TCode, (await fixture.Db.ProductInitiations.Find(x => x.Id == item.Id).SingleAsync()).TCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false)]
     [InlineData(null)]
@@ -1440,6 +1495,7 @@ public class ProductVersionClaimGuardTests
         Assert.Null(await ProductInitiationIssuance.IssueAsync(fixture.Db, "not-passed", "decision_pending"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task WorkerBackfillsWithoutOpeningOrSubmittingTheRecord()
     {
@@ -1481,6 +1537,7 @@ public class ProductVersionClaimGuardTests
         await worker.StopAsync(CancellationToken.None);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DuplicateRequestsIssueOnceFromBusinessRecordsAndReleaseTheirApplicationQueue()
     {
@@ -1498,6 +1555,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.Database.GetCollection<BsonDocument>(ProductVersionApplicationLease.CollectionName).CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task AutomaticDecisionStillRequiresTheApplicantOrAdministrator()
     {
@@ -1509,6 +1567,7 @@ public class ProductVersionClaimGuardTests
         Assert.Null((await fixture.Db.ProductInitiations.Find(x => x.Id == "not-mine").SingleAsync()).TCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task IssuedRecordWithInterruptedRequirementSyncIsRecoveredWithoutReissuing()
     {
@@ -1530,6 +1589,7 @@ public class ProductVersionClaimGuardTests
         CreatedAt = new DateTime(2026, 10, 21, 5, 0, 0, DateTimeKind.Utc),
     };
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task OneTimeLegacyTargetNeverAdoptsAnotherRecordAfterIssuanceOrRestart()
     {
@@ -1545,6 +1605,7 @@ public class ProductVersionClaimGuardTests
         Assert.Null((await fixture.Db.ProductInitiations.Find(x => x.Id == "not-authorized").SingleAsync()).TCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task MultipleLegacyPendingRecordsFailClosedEvenWhenOnlyOnePassesReview()
     {
@@ -1559,6 +1620,7 @@ public class ProductVersionClaimGuardTests
         Assert.Null((await fixture.Db.ProductInitiations.Find(x => x.Id == "one").SingleAsync()).TCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task EmptyLegacySnapshotDoesNotAdoptLaterOrBackdatedRecords()
     {
@@ -1571,6 +1633,7 @@ public class ProductVersionClaimGuardTests
         Assert.Null((await fixture.Db.ProductInitiations.Find(x => x.Id == "later").SingleAsync()).TCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LegacySelectionCannotChooseAnApplicationCreatedAfterAuthorizationCutoff()
     {
@@ -1584,6 +1647,7 @@ public class ProductVersionClaimGuardTests
         Id = id, SubmitterId = submitter, Title = id, Status = ReviewStatuses.Done, IsPassed = passed,
     };
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FormalVersionIsIssuedWithoutApprovalAndStillRequiresAnAnnouncement()
     {
@@ -1606,6 +1670,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(1, await fixture.Db.ProductReleases.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task HistoricalVRawTMappingBlocksNewVDespiteDifferentPlanName()
     {
@@ -1627,6 +1692,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(1, await fixture.Db.ProductReleases.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExistingLegacyVBlocksProductManualTClaim()
     {
@@ -1641,6 +1707,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.ProductReleases.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LegacyHistoryReadsPersistedTCodeWithoutProductRawFields()
     {
@@ -1655,6 +1722,7 @@ public class ProductVersionClaimGuardTests
         Assert.Contains("V8.9.0", result.Message);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task SelectedInitiationUsesItsActualApplicationForLegacyDuplicateCheck()
     {
@@ -1669,6 +1737,7 @@ public class ProductVersionClaimGuardTests
         Assert.IsType<BadRequestObjectResult>(result);
         Assert.Equal(0, await fixture.Db.ProductReleases.CountDocumentsAsync(_ => true));
     }
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task OnlyLatestTWithinEachApplicationCanBePhysicallyDeleted()
     {
@@ -1690,6 +1759,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.ProductReleases.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task OtherApplicationsDoNotHideThisApplicationsLatestFromListOrDetail()
     {
@@ -1711,6 +1781,7 @@ public class ProductVersionClaimGuardTests
         Assert.Contains("\"canDelete\":true", JsonSerializer.Serialize(singleProduct.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task OnlyApplicationLatestHasReadOnlyEligibilityIgnoringDraftsDeletedAndEditTimes()
     {
@@ -1729,6 +1800,7 @@ public class ProductVersionClaimGuardTests
         Assert.IsType<OkObjectResult>(await fixture.Controller().DeleteInitiation("latest", new ProductVersionVoidRequest { Reason = "重复申领需要作废" }));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("T9.0.0")]
     [InlineData("T1.2.3")]
@@ -1746,6 +1818,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal("INITIATION_NOT_LATEST", Assert.IsType<ApiResponse<object>>(rejected.Value).Error!.Code);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DeleteRechecksApplicationLatestAfterPageWasLoaded()
     {
@@ -1762,6 +1835,7 @@ public class ProductVersionClaimGuardTests
         Assert.False((await fixture.Db.ProductInitiations.Find(x => x.Id == "item").SingleAsync()).IsDeleted);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("release")]
     [InlineData("legacy")]
@@ -1787,6 +1861,7 @@ public class ProductVersionClaimGuardTests
         Assert.False((await fixture.Db.ProductInitiations.Find(x => x.Id == "latest").SingleAsync()).IsDeleted);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DeleteAndFormalClaimCannotBothWinAndNonOwnerCannotDelete()
     {
@@ -1805,6 +1880,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(deletion.Result is OkObjectResult, !await fixture.Db.ProductInitiations.Find(x => x.Id == "latest").AnyAsync());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task IssuingTIgnoresConfirmedDeletedNumbersAndUsesTheRemainingBase()
     {
@@ -1821,6 +1897,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal("T9.2.3", (await fixture.Db.ProductInitiations.Find(x => x.Id == "new").SingleAsync()).TCode);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("internal")]
     [InlineData("formal")]
@@ -1909,6 +1986,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(otherCount, await ListCount(otherKind));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DebugClearRechecksAndClearsLegacyOnlyRecords()
     {
@@ -1931,6 +2009,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.VersionRegistrations.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DebugClearRejectsNonAdminAndWrongKindOrConfirmation()
     {
@@ -1946,6 +2025,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.ProductVersionWorkflowSnapshots.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1964,6 +2044,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.ProductVersionWorkflowSnapshots.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DebugClearBackupFailureDoesNotClearAnything()
     {
@@ -1980,6 +2061,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.ProductVersionWorkflowSnapshots.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DebugClearTokensAreTypeBoundAndEmptyClearDoesNotWriteBackup()
     {
@@ -1993,6 +2075,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.ProductVersionWorkflowSnapshots.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LatestFormalDeletionPreservesTAndReclaimsTheCodeFromTheRemainingBase()
     {
@@ -2020,6 +2103,7 @@ public class ProductVersionClaimGuardTests
             & claimFilter.Regex("_id", new BsonRegularExpression("^workflow-code:V:"))).AnyAsync());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("T", false)]
     [InlineData("T", true)]
@@ -2049,6 +2133,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(prefix + "6.19.7", await ProductVersionClaimGuard.NextWorkflowCodeAsync(fixture.Db, prefix, "minor", nextTarget + "-second", "product", lease));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("T")]
     [InlineData("V")]
@@ -2082,6 +2167,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.Database.GetCollection<BsonDocument>(ProductVersionApplicationLease.CollectionName).CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ApplicationQueueSerializesOneApplicationWithoutBlockingAnotherAndReleasesAfterUse()
     {
@@ -2099,6 +2185,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.Database.GetCollection<BsonDocument>(ProductVersionApplicationLease.CollectionName).CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExpiredApplicationQueueHolderCannotWriteOrReleaseTheNewHolder()
     {
@@ -2116,6 +2203,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await collection.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RejectedClaimReleasesApplicationQueueAndDoesNotAdvanceTheNextNumber()
     {
@@ -2131,6 +2219,7 @@ public class ProductVersionClaimGuardTests
         Assert.Equal(0, await fixture.Db.Database.GetCollection<BsonDocument>(ProductVersionApplicationLease.CollectionName).CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ReissuedTAfterDeletionCanStillClaimVFromTheNewRecord()
     {
@@ -2156,6 +2245,7 @@ public class ProductVersionClaimGuardTests
         Assert.IsType<BadRequestObjectResult>(await fixture.Controller().CreateRelease("product", NumberingReleaseRequest("removed")));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FormalDeleteEligibilityIsPerApplicationAndRejectsStalePageAndForeignOwner()
     {
@@ -2179,6 +2269,7 @@ public class ProductVersionClaimGuardTests
         Assert.True(await fixture.Db.ProductReleases.Find(x => x.Id == "v-new").AnyAsync());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("legacy")]
     [InlineData("release")]
@@ -2205,6 +2296,7 @@ public class ProductVersionClaimGuardTests
         LinkedProductId = "product", PlanName = "申领测试方案", ReviewSubmissionId = review,
     };
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("review_pending")]
     [InlineData("review_failed")]

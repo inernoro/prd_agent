@@ -24,6 +24,7 @@ namespace PrdAgent.Api.Tests.Mcp;
 
 public class LiteraryMcpJourneyTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -59,6 +60,7 @@ public class LiteraryMcpJourneyTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CreateGenerateReplayReadAndMoveAreOwnedAndVersioned()
     {
@@ -197,6 +199,7 @@ public class LiteraryMcpJourneyTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task McpWorkspaceStaysPrivateUntilManualSubmitAndDeleteCascades()
     {

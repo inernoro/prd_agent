@@ -240,6 +240,15 @@ export const SYSTEM_SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ['认证', 'auth', '登录', '认证模式', 'basic auth', 'oauth', '密码登录', '退出'],
   },
 
+  {
+    id: 'sys:auth:google',
+    label: 'Google 登录',
+    hint: 'CDSIdentity · 分支预览和正式环境的客户端凭据',
+    tab: 'auth',
+    scope: 'system',
+    keywords: ['Google', '谷歌', 'CDSIdentity', 'OAuth', 'Client ID', 'Client Secret', '回调地址'],
+  },
+
   // —— 用户管理 ——
   {
     id: 'sys:users:manage',

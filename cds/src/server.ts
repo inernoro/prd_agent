@@ -802,6 +802,9 @@ function normalizedPrivateWorkspacePath(value: unknown) {
   if (/^\/api\/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-read\/?$/i.test(path)) {
     return '/api/branches/:id/resources/:resourceId/data/sqlserver-read';
   }
+  if (/^\/api\/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-schema\/?$/i.test(path)) {
+    return '/api/branches/:id/resources/:resourceId/data/sqlserver-schema';
+  }
   if (isImprovementPath(path)) return '/api/improvements';
   const environment = /^\/api\/env(?:\/(?:[^/]+))?\/?$/i.test(path) ? '/api/env' : undefined;
   const profile = /^\/api\/build-profiles(?:\/[^/]+)?\/?$/i.test(path) ? '/api/build-profiles'
@@ -1377,6 +1380,10 @@ function buildApiLabelIndex() {
     'POST /hosted-sso/panel/check': '核验绑定查询',
     'GET /hosted-sso/panel/start': '跳转项目登录入口',
     'GET /hosted-sso/project-ready': '查询正式登录',
+    'GET /hosted-sso/google/ready': '检查 Google 登录配置',
+    'GET /hosted-sso/google/authorize': '发起 Google 身份验证',
+    'GET /hosted-sso/google/callback': '接收 Google 身份验证结果',
+    'POST /hosted-sso/google/exchange': '兑换 Google 身份凭据',
     'GET /hosted-sso/project-session': '检查项目会话',
     'GET /hosted-sso/sites': '列出站点授权',
     'GET /instance-mode': '获取实例模式',
@@ -1609,6 +1616,10 @@ function buildApiLabelIndex() {
     [/^PUT \/projects\/[^/]+\/speed\/kind$/, '修改接口归类'],
     [/^GET \/projects\/[^/]+\/planning\/capabilities$/, '查看规划权限'],
     [/^GET \/projects\/[^/]+\/planning\/decisions$/, '检索决策'],
+    [/^POST \/projects\/[^/]+\/planning\/decision-confirmations$/, '发起决策确认'],
+    [/^GET \/projects\/[^/]+\/planning\/decision-confirmations\/[^/]+$/, '查询决策确认结果'],
+    [/^POST \/projects\/[^/]+\/planning\/decision-confirmations\/review$/, '核对待确认的决定'],
+    [/^POST \/projects\/[^/]+\/planning\/decision-confirmations\/confirm$/, '成员确认决定'],
     [/^GET \/projects\/[^/]+\/planning\/debts$/, '查询债务'],
     [/^GET \/projects\/[^/]+\/planning\/debts\/[^/]+$/, '查看债务详情'],
     [/^GET \/projects\/[^/]+\/planning\/duplicates$/, '查询疑似重复债务'],
@@ -1800,6 +1811,8 @@ function buildApiLabelIndex() {
     [/^POST \/infra\/(.+)\/query$/, '查询数据库'],
     [/^POST \/identity\/connections\/[^/]+\/self-confirm$/, '确认本人设备'],
     [/^POST \/identity-connections\/[^/]+\/cancel$/, '取消设备接入'],
+    [/^GET \/hosted-sso\/google\/settings\/[^/]+\/[^/]+$/, '读取 Google 登录配置'],
+    [/^PUT \/hosted-sso\/google\/settings\/[^/]+\/[^/]+$/, '保存 Google 登录配置'],
     [/^PUT \/hosted-sso\/sites\/[^/]+$/, '保存站点授权'],
     [/^PUT \/hosted-sso\/projects\/[^/]+$/, '保存项目授权'],
     [/^(GET|POST) \/hosted-sso\/interaction\/[^/]+$/, '验证应用登录'],
@@ -1987,6 +2000,7 @@ function buildApiLabelIndex() {
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/database-passes$/, '列出分支数据库通行证'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/database-passes$/, '申请分支数据库通行证'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-read$/, '只读查表'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-schema$/, '核验预览库结构与迁移历史'],
     [/^GET \/bug-reports\/[^/]+\/attachments\/[^/]+$/, '查看缺陷截图'],
     [/^GET \/projects\/[^/]+\/activity\/[^/]+$/, '查看项目运行与验收'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/database-passes\/[^/]+\/activate$/, '激活分支数据库通行证'],
@@ -2324,7 +2338,8 @@ export function projectKeyAllowsRequest(
   if (/^\/planning(?:\/|$)/.test(suffix)) {
     const path = normalizedPlanningPath(url);
     return Boolean(path && key.planningAccess && (read
-      || (key.planningAccess === 'propose' && method === 'POST' && path === '/api/projects/:projectId/planning/commands')));
+      || (key.planningAccess === 'propose' && method === 'POST'
+        && (path === '/api/projects/:projectId/planning/commands' || path === '/api/projects/:projectId/planning/decision-confirmations'))));
   }
   if (key.designAccess && method === 'POST' && suffix === '/access-requests') return true;
   if (/^\/agent-keys(?:\/|$)/.test(suffix)) {
@@ -2952,7 +2967,12 @@ export function createServer(deps: ServerDeps): express.Express {
   // 之前识别并脱敏；否则畸形或超限 JSON 会在 Express 解析阶段提前失败，
   // 让请求内容绕过路由级保护。匹配语义与 Express 默认的大小写/尾斜杠一致。
   app.use((req, res, next) => {
-    if (/^\/(?:login|connect-device|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
+    if (/^\/(?:login|connect-device|confirm-decision|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
+    if (/\/decision-confirmations(?:\/|$)/i.test(req.path)
+        && normalizedPlanningPath(req.originalUrl)?.startsWith('/api/projects/:projectId/planning/decision-confirmations')) {
+      res.locals.cdsSuppressRequestBodyLog = true;
+      if (req.method === 'GET') res.locals.cdsSuppressActivity = true;
+    }
     if ((req.method === 'GET' || req.method === 'HEAD') && /^\/api\/cds-system\/diagnostics\/(?:operation-hotspots|ops-trend|ops-events|ops-visits)\/?$/i.test(req.path)) {
       res.locals.cdsOperationHotspots = true;
     }
@@ -3750,6 +3770,7 @@ export function createServer(deps: ServerDeps): express.Express {
     resolvePanelSso = () => acceptingHostSessions() ? sso : undefined;
     app.use('/api', createHostedSsoRouter({
       sso, auth: authService, state: deps.stateService, accepting: acceptingHostSessions, oidcStore: authStore.oidcArtifacts,
+      repoRoot: deps.config.repoRoot,
       bindingAudit: deps.serverEventLogStore,
       hasSystemSession: req => authEnabled && verifyHumanSessionToken(
         readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)),

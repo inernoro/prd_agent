@@ -192,6 +192,14 @@
     "scope": "standalone"
   },
   {
+    "route": "/confirm-decision",
+    "name": "决策确认",
+    "page": "pages/DecisionConfirmationPage.tsx",
+    "kind": "decision-confirmation",
+    "workspace": "standalone",
+    "scope": "standalone"
+  },
+  {
     "route": "/preview-access",
     "name": "分支预览访问",
     "page": "pages/PreviewAccessPage.tsx",

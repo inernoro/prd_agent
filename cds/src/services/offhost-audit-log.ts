@@ -365,6 +365,7 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
     const day = safeTs.toISOString().slice(0, 10).replaceAll('-', '/');
     const objectKey = `${this.opts.prefix}/${day}/${safeTs.getTime()}-${id}.json`;
     await uploadAndVerifyR2Object({
+      purpose: 'audit',
       config: this.opts.config,
       objectKey,
       // BSON normalizes undefined to null. Use the same bytes after a restart.

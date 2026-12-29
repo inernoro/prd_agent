@@ -924,6 +924,12 @@ export function ReportsPage(): JSX.Element {
             reportsRoot,
             ...directoryCrumbs,
           ]} />}
+          mobilePrimary={centerView === 'reports' ? (
+            <Button size="sm" onClick={() => setCreateOpen(true)}>
+              <Plus />
+              新建
+            </Button>
+          ) : undefined}
           right={(
             <>
               <PaletteHint />
@@ -1501,16 +1507,19 @@ function ReportsHome({
           <h2 tabIndex={-1} className="sr-only">{eventsSection ? '监控告警清单' : '验收报告清单'}</h2>
           {lead}
           {eventsSection ? <Button variant="ghost" size="sm" className="h-7 px-2" onClick={() => onSectionChange('reports')}><ArrowLeft />验收报告</Button> : null}
-          <div className={`flex min-w-0 flex-wrap items-center gap-0.5 ${compact ? 'lg:hidden' : ''}`} role="group" aria-label={eventsSection ? '告警状态' : '验收结论'}>
+          <div className={`flex min-w-0 items-center gap-1 max-lg:w-full max-lg:flex-nowrap max-lg:overflow-x-auto max-lg:pb-0.5 lg:flex-wrap ${compact ? 'lg:hidden' : ''}`} role="group" aria-label={eventsSection ? '告警状态' : '验收结论'}>
             {outcomeTabs.map((tab) => (
-              <button key={tab.id} type="button" aria-pressed={outcomeFilter === tab.id} className={`inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm ${outcomeFilter === tab.id ? 'bg-[hsl(var(--accent))] font-semibold text-foreground' : 'text-[hsl(var(--foreground-muted))] hover:text-foreground'}`} onClick={() => { setOutcomeFilter(tab.id); showFromTop(); }}>
-                {tab.label}<b className={`font-mono text-[0.75rem] font-medium ${tab.count > 0 && (tab.id === 'fail' || tab.id === 'open') ? 'text-bad' : 'text-muted-foreground'}`}>{tab.count}</b>
+              <button key={tab.id} type="button" aria-pressed={outcomeFilter === tab.id} className={`inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm transition-colors ${outcomeFilter === tab.id ? 'bg-[hsl(var(--surface-raised))] font-semibold text-foreground ring-1 ring-primary/45 shadow-sm' : 'text-[hsl(var(--foreground-muted))] hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground'}`} onClick={() => { setOutcomeFilter(tab.id); showFromTop(); }}>
+                {tab.label}<b className={`font-mono text-[0.75rem] font-medium ${tab.count > 0 && (tab.id === 'fail' || tab.id === 'open') ? 'text-bad' : 'text-[hsl(var(--foreground-muted))]'}`}>{tab.count}</b>
               </button>
             ))}
             {!eventsSection && eventCount > 0 ? (
-              <button type="button" className="ml-1 inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm text-[hsl(var(--foreground-muted))] hover:text-foreground" title="监控自动生成的告警记录，不参与验收结论" onClick={() => onSectionChange('events')}>
-                监控告警<b className="font-mono text-[0.75rem] font-medium text-muted-foreground">{eventCount}</b>
-              </button>
+              <>
+                <span className="mx-1 h-4 w-px shrink-0 bg-[hsl(var(--hairline-strong))]" aria-hidden="true" />
+                <button type="button" className="inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md bg-warn-soft/75 px-2.5 text-sm font-medium text-warn-ink transition-colors hover:bg-warn-soft" title="监控自动生成的告警记录，不参与验收结论" onClick={() => onSectionChange('events')}>
+                  监控告警<b className="font-mono text-[0.75rem] font-semibold text-warn-ink">{eventCount}</b>
+                </button>
+              </>
             ) : null}
           </div>
           <div className={`flex min-w-0 basis-full flex-wrap items-center gap-1 ${compact ? '' : 'lg:flex-1 lg:basis-[24rem] lg:justify-end'}`}>
@@ -1634,9 +1643,9 @@ function ReportsHome({
                 ? event.state === 'recovered' ? <CircleCheck className="h-[1.125rem] w-[1.125rem]" /> : <CircleAlert className="h-[1.125rem] w-[1.125rem]" />
                 : <VerdictIcon verdict={rowVerdict} />}</span>
               <span className="min-w-0">
-                <span className={`block break-words text-sm text-foreground ${active ? 'font-semibold' : compact ? '' : 'font-medium'} ${compact ? 'lg:line-clamp-2' : 'lg:truncate'}`}><span>{r.title}</span>{superseded || (ref && ref.version > 1) || r.tier ? <small className="ml-2 text-xs font-normal text-muted-foreground">{superseded ? '已被更新的版本取代' : ref && ref.version > 1 ? `v${ref.version} · 取代 ${ref.supersedes.length} 份早期版本` : ''}{r.tier ? <span className="ml-1" title="验收档位">{r.tier}</span> : null}</small> : null}</span>
+                <span className={`block break-words text-sm text-foreground ${active ? 'font-semibold' : compact ? '' : 'font-medium'} ${compact ? 'lg:line-clamp-2' : 'max-lg:line-clamp-1 lg:truncate'}`}><span>{r.title}</span>{superseded || (ref && ref.version > 1) || r.tier ? <small className="ml-2 text-xs font-normal text-[hsl(var(--foreground-muted))]">{superseded ? '已被更新的版本取代' : ref && ref.version > 1 ? `v${ref.version} · 取代 ${ref.supersedes.length} 份早期版本` : ''}{r.tier ? <span className="ml-1.5 inline-flex items-center rounded bg-[hsl(var(--surface-sunken))] px-1.5 py-0.5 font-mono text-[0.6875rem] font-medium text-[hsl(var(--foreground-muted))]" title="验收档位">{r.tier}</span> : null}</small> : null}</span>
                 {/* 手机与收窄时的第二行：结论用字写出来，颜色不是唯一线索。 */}
-                <span className={`mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground ${compact ? '' : 'lg:hidden'}`}>
+                <span className={`mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[hsl(var(--foreground-muted))] ${compact ? '' : 'lg:hidden'}`}>
                   <span className={`font-medium lg:hidden ${outcome.tone}`}>{outcome.label}</span>
                   {project ? <span>{project}</span> : null}
                   {defectFact}
@@ -1645,10 +1654,10 @@ function ReportsHome({
                 </span>
               </span>
               {compact ? null : <>
-                <span className="hidden truncate text-xs text-muted-foreground lg:block">{project}</span>
-                <span className="hidden text-xs text-muted-foreground lg:block">{defectFact ?? unrecorded}</span>
-                <span className="hidden min-w-0 items-center gap-3 text-xs text-muted-foreground lg:flex">{hasChange ? changeFact : unrecorded}</span>
-                <span className="hidden text-right font-mono text-xs text-muted-foreground lg:block">{time}</span>
+                <span className="hidden truncate text-xs text-[hsl(var(--foreground-muted))] lg:block">{project}</span>
+                <span className="hidden text-xs text-[hsl(var(--foreground-muted))] lg:block">{defectFact ?? unrecorded}</span>
+                <span className="hidden min-w-0 items-center gap-3 text-xs text-[hsl(var(--foreground-muted))] lg:flex">{hasChange ? changeFact : unrecorded}</span>
+                <span className="hidden text-right font-mono text-xs text-[hsl(var(--foreground-muted))] lg:block">{time}</span>
               </>}
               <span className="shrink-0 justify-self-end" onClick={(clicked) => clicked.stopPropagation()}><ReportRowActions
                 folderActionsAvailable={folderActionsAvailable}
