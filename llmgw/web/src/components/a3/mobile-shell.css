@@ -501,12 +501,23 @@
   }
 
   /* R-36：桌面宽表与手机卡片的统一响应切换 */
+  .lg-app-caller-mobile-facts > div {
+    overflow: hidden;
+  }
+
   .lg-app-caller-mobile-facts dd .lg-app-caller-stack,
   .lg-app-caller-mobile-facts dd select {
     width: 100%;
     min-width: 0;
     max-width: 100% !important;
     box-sizing: border-box;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .lg-app-caller-mobile-facts dd .lg-app-caller-stack {
+    white-space: normal;
   }
 
   .lg-desktop-only-table {
