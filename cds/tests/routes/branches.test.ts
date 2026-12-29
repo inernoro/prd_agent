@@ -2774,6 +2774,388 @@ describe('Branch Routes', () => {
     });
   });
 
+  describe('容器日志按内容归档和读取故障隔离', () => {
+    const endpoint = '/api/branches/log-watch/container-logs';
+    const seed = () => {
+      const service = (profileId: string): ServiceState => ({ profileId, containerName: 'log-' + profileId, status: 'running', hostPort: 18450 });
+      stateService.addBranch({ id: 'log-watch', projectId: 'default', branch: 'log-watch', worktreePath: path.join(tmpDir, 'log-watch'),
+        status: 'running', createdAt: new Date().toISOString(), services: { api: service('api'), web: service('web') } });
+      return stateService.getBranch('log-watch')!;
+    };
+    const read = (profileId = 'api', query = '') => request(server, 'POST', endpoint + query, { profileId });
+    const archive = () => stateService.getContainerLogArchives('log-watch');
+    it.each(['save', 'appendContainerLogArchive'] as const)('读取成功但 %s 抛错，结束响应并允许持久化重试', async op => {
+      seed();
+      const secret = 'synthetic-private-fixture';
+      const failure = Object.assign(new Error(secret), { code: 'ENOSPC' });
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      vi.spyOn(stateService, op).mockImplementationOnce(() => { throw failure; });
+      const result = await Promise.race([read(), new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('归档发生错误后未结束请求')), 1500).unref();
+      })]);
+      expect(result.status).toBe(500);
+      expect(result.body).toMatchObject({ code: 'runtime.logs_archive_failed', requestId: expect.any(String), retryable: true });
+      expect(archive()).toHaveLength(0);
+      const failures = events.mock.calls.map(([e]) => e).filter(e => e.action === 'container.logs.archive-failed');
+      expect(failures).toMatchObject([{ requestId: (result.body as any).requestId, details: { stage: 'archive', storageCode: 'ENOSPC' } }]);
+      expect(JSON.stringify([failures, result.body])).not.toContain(secret);
+      expect((await read()).status).toBe(200);
+      expect(archive()).toHaveLength(1);
+    });
+    it.each([0, 4, 17, 33, 260000])('裁剪点在多行凭据附近 %i 字节，归档与审计始终脱敏', async offset => {
+      seed();
+      const secret = 'fixture-private-body-7654321';
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      const head = '-----BEGIN OPENSSH PRIVATE KEY-----\n';
+      const end = secret + '\n-----END OPENSSH PRIVATE KEY-----\nsafe-last-message\n';
+      const padding = 'y'.repeat(256 * 1024 + offset - head.length - end.length - 1) + '\n';
+      const start = 'x'.repeat(98) + '\n' + head;
+      vi.spyOn(containerService, 'streamLogs').mockImplementation((_name, data, close) => {
+        queueMicrotask(() => {
+          data(start.slice(0, 107)); data(start.slice(107)); data(padding); data(end);
+          close({ reason: 'closed' });
+        });
+        return new AbortController();
+      });
+      expect((await request(server, 'GET', endpoint + '-stream/api?unmask=1')).status).toBe(200);
+      const closed = events.mock.calls.map(([e]) => e).filter(e => e.action === 'container.logs.stream-closed');
+      expect(closed).toHaveLength(1);
+      expect(archive()[0]?.logs).toContain('safe-last-message');
+      expect(JSON.stringify([closed, archive()]).includes(secret)).toBe(false);
+    });
+    it('晚加入的日志查看者从私钥中间恢复，跨字节和行窗口继续遮蔽，清空后不串流', async () => {
+      const { BoundedLogTail } = await import('../../src/services/bounded-log-tail.js');
+      const { maskSecrets } = await import('../../src/services/secret-masker.js');
+      const original = '-----BEGIN RSA PRIVATE KEY-----\nfirst\nsecond\n';
+      for (const capacity of [12, 32, 58, 200]) {
+        const replay = new BoundedLogTail(capacity);
+        for (const c of original) replay.append(c);
+        const follower = new BoundedLogTail();
+        follower.append(replay.text(1));
+        follower.append('private-last-line\n');
+        expect(maskSecrets(follower.text(undefined, true))).not.toContain('private-last-line');
+        follower.append('-----END RSA PRIVATE KEY-----\nordinary\n');
+        const closed = maskSecrets(follower.text(undefined, true));
+        expect(closed).not.toContain('second');
+        expect(closed).toContain('ordinary');
+        replay.clear();
+        replay.append('normal\n');
+        expect(replay.text(1)).toBe('normal\n');
+      }
+    });
+    it('磁盘写满不会挤掉已保存的历史现场，异常信息不回显', async () => {
+      seed();
+      for (let i = 0; i < 10; i++) stateService.appendContainerLogArchive('log-watch', {
+        profileId: 'web', source: 'deploy-finalize', masked: true, logs: 'incident-' + i,
+      });
+      const ids = archive().map(x => x.id);
+      vi.spyOn(stateService, 'save').mockImplementationOnce(() => { throw new Error('readonly-private-path'); });
+      vi.spyOn(serverEventLogStore, 'record').mockImplementationOnce(() => { throw new Error('audit-private-path'); });
+      const response = await read();
+      expect(response.status).toBe(500);
+      expect(JSON.stringify(response.body)).not.toContain('private-path');
+      expect(archive().map(x => x.id)).toEqual(ids);
+    });
+    it('双栏跟随每次仍读并审计，相同正文不挤掉故障现场或反复写入全局状态', async () => {
+      const branch = seed();
+      stateService.appendContainerLogArchive(branch.id, {
+        projectId: 'default', profileId: 'api', source: 'crash-detected', masked: true, logs: 'original-incident',
+      });
+      const save = vi.spyOn(stateService, 'save');
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      const first = mock.commands.length;
+      for (let i = 0; i < 6; i++) {
+        const responses = await Promise.all([read(), read('web')]);
+        for (const r of responses) expect(r.body).toMatchObject({ logs: 'log output' });
+      }
+      const reads = events.mock.calls.map(([r]) => r).filter(r => r.action === 'container.logs.read');
+      expect(reads).toHaveLength(12);
+      expect(archive().map(a => a.source)).toEqual(['crash-detected', 'container-logs-api', 'container-logs-api']);
+      expect(save).toHaveBeenCalledTimes(2);
+      for (const [hints] of save.mock.calls) expect(hints).toEqual([{ kind: 'global' }]);
+      expect(reads.filter(r => (r.details as any)?.reused)).toHaveLength(10);
+      expect(reads.filter(r => r.logs)).toHaveLength(2);
+      expect(mock.commands.slice(first).filter(c => c.includes('docker logs'))).toHaveLength(12);
+      expect(mock.commands.slice(first).some(c => c.includes('docker inspect'))).toBe(false);
+      branch.services.api = { ...branch.services.api };
+      await read();
+      expect(archive()).toHaveLength(4);
+      branch.services.api.status = 'stopped';
+      await read();
+      expect(archive()).toHaveLength(5);
+      mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: 'new body', stderr: '', exitCode: 0 }));
+      await read();
+      expect(archive()[5]).toMatchObject({ profileId: 'api', logs: 'new body' });
+    });
+    it('重复刷新不会从已淘汰归档复用旧索引，非连续内容仍会记录', async () => {
+      seed();
+      const bodies = ['first', 'second', 'first'];
+      mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: bodies.shift() ?? 'first', stderr: '', exitCode: 0 }));
+      await read(); await read(); await read();
+      expect(archive().map(a => a.logs)).toEqual(['first', 'second', 'first']);
+      for (let i = 0; i < 10; i++) stateService.appendContainerLogArchive('log-watch', { profileId: 'web', source: 'deploy-finalize', masked: true, logs: String(i) });
+      const prior = archive().map(a => a.id);
+      await read();
+      expect(prior).not.toContain(archive().at(-1)?.id);
+      expect(archive().at(-1)?.logs).toBe('first');
+    });
+    it('授权查看原文不把未遮蔽值写入持久记录，保留可见截断提示和响应全文', async () => {
+      seed();
+      const secret = 'fixture-original-diagnostic-012345';
+      const text = 'x'.repeat(310_000) + '\nPASSWORD=' + secret + '\nlast-message';
+      mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: text, stderr: '', exitCode: 0 }));
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      const result = await read('api', '?unmask=1');
+      expect((result.body as any).logs).toContain(secret);
+      expect(archive()[0].masked).toBe(true);
+      expect(archive()[0].logs).toContain('已截断');
+      expect(archive()[0].logs).toContain('last-message');
+      expect(archive()[0].byteLength).toBeLessThan(256 * 1024 + 128);
+      expect(JSON.stringify(archive())).not.toContain(secret);
+      expect(JSON.stringify(events.mock.calls)).not.toContain(secret);
+    });
+    it('按读取逐次查回脱敏失败证据，持久层区分命令失败和未收到响应', async () => {
+      seed();
+      const file = path.join(tmpDir, 'observations.ndjson');
+      serverEventLogStore.recordImmediate = async record => {
+        await fs.promises.appendFile(file, JSON.stringify(record) + '\n');
+      };
+      serverEventLogStore.findRecent = async filter => (await fs.promises.readFile(file, 'utf8'))
+        .trim().split('\n').map(row => JSON.parse(row)).filter(e => e.requestId === filter?.requestId);
+      const secret = 'fixture-private-never-persist';
+      for (const [message, signature] of [
+        ['permission denied while trying to connect', 'permission_denied'],
+        ['Cannot connect to the Docker daemon', 'daemon_unreachable'],
+        ['daemon timed out', 'timeout'],
+        ['Error response from daemon: No such container: wrong', 'container_not_found'],
+        ['logging driver does not support reading', 'unsupported_driver'],
+        ['unfamiliar message', 'unclassified'],
+      ]) {
+        const stderr = message + ' password=' + secret + '\n' + 'y'.repeat(50_000);
+        mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: secret, stderr, exitCode: 17 }));
+        const r = await read();
+        expect(r.status).toBe(503);
+        const body = r.body as { requestId: string };
+        expect(body.requestId).toBeTruthy();
+        const saved = await serverEventLogStore.findRecent!({ requestId: body.requestId });
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({
+          action: 'container.logs.unavailable', category: 'container', branchId: 'log-watch', profileId: 'api',
+          projectId: 'default', requestId: body.requestId,
+          details: { code: 'runtime.logs_unavailable', observation: {
+            received: true, operation: 'docker.logs', timeoutMs: 7000, exitCode: 17, stage: 'command',
+            stderrBytes: Buffer.byteLength(stderr), stdoutBytes: secret.length, signature,
+            truncated: true, sampleLimit: 4096, omitted: 'untrusted-command-output',
+          } },
+        });
+        expect(JSON.stringify(saved).length).toBeLessThan(1800);
+        expect(JSON.stringify([r.body, saved])).not.toContain(secret);
+      }
+      const timeout = new ObservationExecutionError('deadline');
+      timeout.timing = { phase: 'queued', timeoutMs: 7000, queuedMs: 7000, runningMs: 0 };
+      mock.addResponsePatternFirst(/docker logs/, () => { throw timeout; });
+      const result = await read();
+      const [row] = await serverEventLogStore.findRecent!({ requestId: (result.body as any).requestId });
+      expect(row.details?.observation).toMatchObject({
+        received: false, exitCode: null, stage: 'queued', signature: 'deadline', queuedMs: 7000, runningMs: 0,
+      });
+      expect(row.details?.observation).not.toHaveProperty('stderrBytes');
+      expect(archive()).toHaveLength(0);
+    });
+    it('保留执行器错误类型和排队计时，API 按每次请求只记一份', async () => {
+      seed();
+      const timeout = new ObservationExecutionError('deadline');
+      timeout.timing = { phase: 'queued', timeoutMs: 7000, queuedMs: 7000, runningMs: 0 };
+      mock.addResponsePatternFirst(/docker logs/, () => { throw timeout; });
+      await expect(containerService.getLogs('log-api')).rejects.toBe(timeout);
+      expect((await read()).status).toBe(503);
+      expect(operationEvents.filter(r => r.action === 'container.logs.unavailable')).toHaveLength(1);
+    });
+    it.each(['stdout', 'stderr'])('从 %s 尾部识别失败且不保存原文', async channel => {
+      seed();
+      const secret = 'PRIVATE_FINAL_LINE';
+      const output = 'unknown '.repeat(5000) + '\n' + secret + ' no space left on device';
+      mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: '', stderr: '', exitCode: 1, [channel]: output }));
+      expect((await read()).status).toBe(503);
+      const saved = operationEvents.filter(r => r.action === 'container.logs.unavailable');
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({ details: { observation: {
+        channel, truncated: true, diagnostic: 'no space left on device', signature: 'storage_full',
+      } } });
+      expect(JSON.stringify(saved)).not.toContain(secret);
+    });
+    it('故障证据写入阻塞时有界返回，不重复插入，另一个服务仍可读', async () => {
+      seed();
+      let release!: () => void;
+      const delayed = vi.fn(() => new Promise<void>(resolve => { release = resolve; }));
+      serverEventLogStore.recordImmediate = delayed;
+      mock.addResponsePatternFirst(/docker logs .* (log-api|log-web)/, ([, target]) => target === 'log-api'
+        ? { stdout: '', stderr: 'permission denied', exitCode: 1 } : { stdout: 'healthy', stderr: '', exitCode: 0 });
+      const fallback = vi.spyOn(serverEventLogStore, 'record');
+      const [a, b] = await Promise.all([read(), read('web')]);
+      expect(a.status).toBe(503);
+      expect((b.body as any).logs).toBe('healthy');
+      expect(delayed).toHaveBeenCalledTimes(1);
+      expect(fallback.mock.calls.some(([event]) => event.action === 'container.logs.unavailable')).toBe(false);
+      release();
+    }, 3000);
+    it('故障证据立即写入失败后转入原持久队列，回执省略任意异常文本', async () => {
+      seed();
+      serverEventLogStore.recordImmediate = async () => { throw Error('not recorded yet'); };
+      mock.addResponsePatternFirst(/docker logs/, () => { throw Error('PRIVATE_CAUSE'); });
+      const r = await read();
+      expect(r.status).toBe(503);
+      const rows = operationEvents.filter(e => e.action === 'container.logs.unavailable');
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ requestId: (r.body as any).requestId, details: {
+        observation: { received: false, exitCode: null, stage: 'execution', signature: 'transport_unconfirmed' },
+      } });
+      expect(JSON.stringify([r, rows])).not.toContain('PRIVATE_CAUSE');
+    });
+    it.each(['permission denied', 'daemon timed out', 'Error response from daemon: No such container: wrong'])('执行器异常 %s 不得冒充清理或日志正文', async stderr => {
+      seed();
+      mock.addResponsePatternFirst(/docker (logs|inspect)/, () => ({ stdout: '', stderr: stderr + '\nPRIVATE_TEST', exitCode: 1 }));
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      const response = await read();
+      expect(response.status).toBe(503);
+      expect(response.body).toMatchObject({ code: 'runtime.logs_unavailable', retryable: true });
+      expect(archive()).toHaveLength(0);
+      expect(JSON.stringify([events.mock.calls, response.body])).not.toContain('PRIVATE_TEST');
+      expect(events.mock.calls.some(([r]) => r.action === 'container.logs.unavailable')).toBe(true);
+      mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: 'ok', stderr: '', exitCode: 0 }));
+      expect((await read('web')).body).toMatchObject({ logs: 'ok' });
+    });
+    it('只有明确的目标缺失可提示清理，每次查看记录都保留', async () => {
+      seed();
+      mock.addResponsePatternFirst(/docker (logs|inspect)/, () => ({ stdout: '', stderr: 'Error response from daemon: No such container: log-api\n', exitCode: 1 }));
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      for (let i = 0; i < 2; i++) {
+        const r = await read();
+        expect((r.body as any).logs).toContain('可能已被清理');
+      }
+      expect(archive()).toHaveLength(1);
+      expect(events.mock.calls.filter(([r]) => r.action === 'container.logs.missing')).toHaveLength(2);
+    });
+    it('读取期间切换目标，不把旧日志发布到新服务', async () => {
+      const b = seed();
+      mock.addResponsePatternFirst(/docker logs/, () => {
+        b.services.api = { ...b.services.api, containerName: 'new-runtime' };
+        return { stdout: 'old-log', stderr: '', exitCode: 0 };
+      });
+      expect((await read()).status).toBe(409);
+      expect(archive()).toHaveLength(0);
+    });
+    it('双次日志流关闭只保存一次遮蔽后的尾部，分别保留两次查看事件', async () => {
+      seed();
+      const secret = 'fixture-original-diagnostic-012345';
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      vi.spyOn(containerService, 'streamLogs').mockImplementation((_name, data, close) => {
+        queueMicrotask(() => { data('PASSWORD=' + secret + '\nlast-message\n'); close({ reason: 'closed' }); });
+        return new AbortController();
+      });
+      const url = '/api/branches/log-watch/container-logs-stream/api?unmask=1';
+      for (let i = 0; i < 2; i++) expect((await request(server, 'GET', url)).status).toBe(200);
+      const closed = events.mock.calls.map(([r]) => r).filter(r => r.action === 'container.logs.stream-closed');
+      expect(closed).toHaveLength(2);
+      expect(archive()).toHaveLength(1);
+      expect(archive()[0].masked).toBe(true);
+      expect(archive()[0].logs).toContain('last-message');
+      expect(JSON.stringify([closed, archive()])).not.toContain(secret);
+    });
+    it('同名换代使用不同的容器标识，即使正文没变也独立留痕', async () => {
+      const b = seed();
+      b.services.api.containerId = 'a'.repeat(64);
+      await read();
+      b.services.api.containerId = 'b'.repeat(64);
+      await read();
+      expect(archive()).toHaveLength(2);
+      expect(mock.commands.filter(c => c.includes('docker logs')).at(-1)).toContain('b'.repeat(64));
+    });
+    it('Docker 成功时完整保留 stderr，容量异常时不回传执行细节', async () => {
+      seed();
+      mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: 'start', stderr: 'process notice', exitCode: 0 }));
+      expect((await read()).body).toMatchObject({ logs: expect.stringContaining('process notice') });
+      mock.addResponsePatternFirst(/docker logs/, () => { throw new Error('OPERATION_TEST_PRIVATE'); });
+      const r = await read();
+      expect(r.status).toBe(503);
+      expect(JSON.stringify(r)).not.toContain('OPERATION_TEST_PRIVATE');
+      expect(archive()).toHaveLength(1);
+    });
+    it('更换复制集成员时不复用原成员留痕', async () => {
+      const b = seed();
+      const member = { id: 'replica-1', containerName: 'replica-a', hostPort: 19032, status: 'running' };
+      b.replicaSets = { api: { members: [member] } } as unknown as BranchEntry['replicaSets'];
+      const readMember = () => request(server, 'POST', endpoint, { profileId: 'api', memberId: member.id });
+      await readMember(); await readMember();
+      expect(archive()).toHaveLength(1);
+      b.replicaSets!.api.members[0] = { ...b.replicaSets!.api.members[0] };
+      await readMember();
+      expect(archive()).toHaveLength(2);
+    });
+    it('旧流的超长首行截断后无足够上下文脱敏，整行不入档。跟随新容器时使用实际标识', async () => {
+      const b = seed();
+      const id = 'a'.repeat(64);
+      b.services.api.containerId = id;
+      const secret = 'fixture-end-of-private-value-000013';
+      const open = vi.spyOn(containerService, 'streamLogs').mockImplementation((_name, data, close) => {
+        queueMicrotask(() => { data('PASSWORD=' + 'x'.repeat(300 * 1024)); data(secret + '\nlast-message\n'); close({ reason: 'closed' }); });
+        return new AbortController();
+      });
+      const url = '/api/branches/log-watch/container-logs-stream/api';
+      expect((await request(server, 'GET', url)).status).toBe(200);
+      expect(archive()[0]?.logs).toContain('已截断');
+      expect(archive()[0]?.logs).toContain('last-message');
+      expect(archive()[0]?.logs?.includes(secret)).toBe(false);
+      expect(open.mock.calls[0][0]).toBe(id);
+    });
+    it('跟随中项目被替换，不能将旧日志写进同名新分支', async () => {
+      const branch = seed();
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      vi.spyOn(containerService, 'streamLogs').mockImplementation((_name, data, close) => {
+        queueMicrotask(() => {
+          data('last-message\n');
+          stateService.removeBranch(branch.id);
+          stateService.addBranch({ ...branch, projectId: 'new-project' });
+          close({ reason: 'closed' });
+        });
+        return new AbortController();
+      });
+      const url = '/api/branches/log-watch/container-logs-stream/api';
+      expect((await request(server, 'GET', url)).status).toBe(200);
+      expect(archive()).toHaveLength(0);
+      expect(events.mock.calls.some(([r]) => r.action === 'container.logs.stream-target-changed' && r.projectId === 'default')).toBe(true);
+    });
+    it('获取结果后服务换代应提示重试，旧日志不进入新服务快照', async () => {
+      const b = seed();
+      mock.addResponsePatternFirst(/docker logs/, () => {
+        b.services.api.containerId = 'c'.repeat(64);
+        return { stdout: 'old-log-must-not-be-returned', stderr: '', exitCode: 0 };
+      });
+      const r = await read();
+      expect(r.status).toBe(409);
+      expect(r.body).toMatchObject({ code: 'runtime.logs_changed', retryable: true });
+      expect(archive()).toHaveLength(0);
+    });
+    it('无效的服务名和行数不会进入命令，启动诊断保留观察命令格式', async () => {
+      const first = mock.commands.length;
+      for (const name of ['', '-other', 'contains space', 'bad\nline', "demo'quote", 'bad/path', 'bad;name']) {
+        await expect(containerService.getLogs(name, 30)).rejects.toMatchObject({ reason: 'unavailable' });
+      }
+      for (const tail of [-1, Number.NaN, 1.5, Number.POSITIVE_INFINITY]) {
+        await expect(containerService.getLogs('normal-1', tail)).rejects.toMatchObject({ reason: 'unavailable' });
+      }
+      await containerService.getLogs('normal-1', 30);
+      expect(mock.commands.slice(first)).toEqual(['docker logs --timestamps --tail 30 normal-1']);
+    });
+    it('远端执行器目标不能读取同名本机日志', async () => {
+      const b = seed(); b.executorId = 'remote-node';
+      const first = mock.commands.length;
+      expect((await read()).status).toBe(409);
+      expect(archive()).toHaveLength(0);
+      expect(mock.commands.slice(first).some(c => c.includes('docker'))).toBe(false);
+    });
+  });
+
   describe('分支级额外服务 /api/branches/:id/extra-services', () => {
     const extraSvc = (id: string) => ({ id, name: id, dockerImage: 'nginx:alpine', containerPort: 80, prebuiltImage: true });
     function seedBranch(id: string, projectId = 'default') {
