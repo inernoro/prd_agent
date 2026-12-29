@@ -3081,3 +3081,94 @@ describe('Mongo 分片冷启动', () => {
     expect(store.startupStages.every(row => Object.keys(row).sort().join() === 'endedAt,name,startedAt')).toBe(true);
   });
 });
+
+describe('投递回执按 ID 持久化', () => {
+  const at = (n: number) => new Date(Date.UTC(2026, 1, 1, 0, 0, n)).toISOString();
+  async function start(n: number) {
+    const handle = new FakeSplitHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const live = emptyState();
+    live.githubWebhookDeliveries = Array.from({ length: n }, (_, i) => makeDelivery('d' + i, at(i)));
+    store.save(live);
+    await store.flush();
+    handle.webhookDeliveries.bulkWrites.length = 0;
+    return { store, live, handle };
+  }
+
+  it('真实回执追加跨过全局上限时只删被裁剪的项，不复制幸存历史正文', async () => {
+    const { store, handle } = await start(1000);
+    const state = new StateService('/tmp/cds-delivery-unused/state.json', undefined, store);
+    state.load();
+    await state.flush();
+    let reads = 0;
+    const prior = state.getGithubWebhookDeliveries(1)[0];
+    Object.defineProperty(prior, 'payloadSnippet', { enumerable: true, get() { reads++; return undefined; } });
+    state.recordGithubWebhookDelivery(makeDelivery('next', at(1001)));
+    await state.flush();
+    expect(reads).toBe(0);
+    expect(handle.webhookDeliveries.docs.size).toBe(1000);
+    expect(handle.webhookDeliveries.docs.has('d0')).toBe(false);
+    expect(handle.webhookDeliveries.docs.has('d999')).toBe(true);
+    const result = await coldState(handle);
+    expect(result.githubWebhookDeliveries?.at(-1)?.id).toBe('next');
+  });
+
+  it('一个批次保留多个追加、未入库记录和删除，未点名的全量变更优先', async () => {
+    const { store, handle, live } = await start(3);
+    const list = live.githubWebhookDeliveries!;
+    list.shift();
+    list.push(makeDelivery('prior', at(4)));
+    for (const id of ['aa', 'bb']) {
+      list.push(makeDelivery(id, at(list.length + 2)));
+      store.save(live, [{ kind: 'webhookDeliveries', id }]);
+    }
+    await store.flush();
+    expect([...handle.webhookDeliveries.docs.keys()].sort()).toEqual(['aa', 'bb', 'd1', 'd2', 'prior']);
+    list[0].payloadSnippet = 'revised';
+    store.save(live, [{ kind: 'webhookDeliveries' }]);
+    list.push(makeDelivery('cc', at(10)));
+    store.save(live, [{ kind: 'webhookDeliveries', id: 'cc' }]);
+    await store.flush();
+    expect(handle.webhookDeliveries.docs.get('d1')?.doc.payloadSnippet).toBe('revised');
+    expect(handle.webhookDeliveries.docs.has('cc')).toBe(true);
+  });
+
+  it('相同时间有多次强制刷新时，以最后一次快照为准，异步落库不读后续改动', async () => {
+    const { store, handle, live } = await start(1);
+    let resume!: () => void;
+    handle.webhookDeliveries.bulkWriteGate = new Promise(resolve => { resume = resolve; });
+    const saves = ['a', 'b', 'c'].map((id, i) => {
+      live.githubWebhookDeliveries!.push(makeDelivery(id, at(i + 1)));
+      store.save(live, [{ kind: 'webhookDeliveries', id }]);
+      return store.flush();
+    });
+    live.githubWebhookDeliveries![1].error = 'later';
+    live.githubWebhookDeliveries!.pop();
+    resume();
+    await Promise.all(saves);
+    const durable = await coldState(handle);
+    expect(durable.githubWebhookDeliveries?.map(row => row.id)).toEqual(['d0', 'a', 'b', 'c']);
+    expect(durable.githubWebhookDeliveries?.[1].error).toBeUndefined();
+  });
+
+  it('真实写失败后，下个不同 ID 的回执会带回未确认的投递', async () => {
+    const { store, handle, live } = await start(1);
+    handle.webhookDeliveries.failNextBulkWrite = new Error('delivery retry');
+    live.githubWebhookDeliveries!.push(makeDelivery('x', at(1)));
+    store.save(live, [{ kind: 'webhookDeliveries', id: 'x' }]);
+    await expect(store.flush()).rejects.toThrow('delivery retry');
+    live.githubWebhookDeliveries!.push(makeDelivery('y', at(2)));
+    store.save(live, [{ kind: 'webhookDeliveries', id: 'y' }]);
+    await store.flush();
+    expect((await coldState(handle)).githubWebhookDeliveries?.map(row => row.id)).toEqual(['d0', 'x', 'y']);
+  });
+
+  it('旧 ID 与归一化值不同时保留原始记录和写入顺序', async () => {
+    const { store, handle, live } = await start(1);
+    live.githubWebhookDeliveries!.push(makeDelivery('odd/id', at(1)));
+    store.save(live, [{ kind: 'webhookDeliveries', id: 'odd/id' }]);
+    await store.flush();
+    expect(handle.webhookDeliveries.docs.get('odd-id')?.doc.id).toBe('odd/id');
+  });
+});
