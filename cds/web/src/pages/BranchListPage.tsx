@@ -125,7 +125,7 @@ import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/co
 import { apiRequest, ApiError, apiUrl, postSse } from '@/lib/api';
 import { consumeSse } from '@/lib/sse';
 import { canQuickStartBranch } from '@/lib/branch-quick-actions';
-import { branchCardPhase, deployOutcome, deployingServiceIds, isDeployPhase, isDeployStartedPhase, type BranchCardPhase } from '@/lib/branchCardPhase';
+import { branchCardPhase, deployOutcome, deployingServiceIds, dispatchFromSnapshot, isDeployPhase, isDeployStartedPhase, type BranchCardPhase } from '@/lib/branchCardPhase';
 import { profileColor, profileShortName } from '@/lib/replica-colors';
 import { branchSnapshotEmpty, reduceBranchListState, type BranchSnapshotFrame, type BranchListAction, type BranchListSlice } from '@/lib/branch-list-state';
 import { releaseCenterHref } from '@/lib/releaseCenter';
@@ -240,6 +240,8 @@ interface BranchSummary {
   lastPullAt?: string;
   lastDeployAt?: string;
   lastDeployStartedAt?: string;
+  lastDeployDispatchStatus?: string;
+  lastDeployDispatchCommitSha?: string;
   /** 构建并发闸排队快照（2026-07-09）：存在 = 有服务仍在排队等构建槽位。 */
   buildQueue?: {
     queuedAt: string;
@@ -1451,13 +1453,18 @@ function runningServiceCount(branch: BranchSummary): number {
   return Object.values(branch.services || {}).filter((svc) => svc.status === 'running').length;
 }
 
+function maintenanceQueued(branch: BranchSummary): boolean {
+  return branch.lastDeployDispatchStatus === 'queued' && !!branch.lastDeployDispatchCommitSha
+    && branch.lastDeployDispatchCommitSha === (branch.githubCommitSha || branch.ciTargetSha);
+}
+
 /**
  * 「未运行」分组的判据（2026-09-29）：停下的、从没部署过的分支收到网格下方一个可折叠分组里，
  * 真有服务或部署操作在跑的留在活跃区；CI等待/失败但没有任何活跃服务的归入未运行。
  */
 function isDormantBranch(branch: BranchSummary, action?: BranchAction): boolean {
   if (branch.archive || action?.status === 'running') return false;
-  if (branch.status !== 'idle' || branch.buildQueue) return false;
+  if (branch.status !== 'idle' || branch.buildQueue || maintenanceQueued(branch)) return false;
   // 从停止状态单独部署一个服务时，分支聚合状态到结束前一直是 idle，只有那个服务在 building / starting；
   // 这时它在部署，不许收进「未运行」分组被折叠藏起来（Codex P2，PR #1646）。
   if (deployingServiceIds(branch.services).length > 0) return false;
@@ -1495,6 +1502,7 @@ function summarizeBranchStates(
       status: branch.status,
       services: branch.services,
       buildQueue: branch.buildQueue,
+      maintenanceQueued: maintenanceQueued(branch),
       ciImageStatus: branch.ciImageStatus,
       prebuilt: branch.deployRuntime?.prebuilt,
       prebuiltProfileIds: branch.deployRuntime?.prebuiltProfileIds,
@@ -1505,8 +1513,8 @@ function summarizeBranchStates(
     // 只有被动的「等 CI 镜像」让位给真实失败（Codex P2，PR #1646）
     const failed = branchHasDeployFailure(branch, projectProfileIds);
     const cardPhase = phase?.key === 'ci-waiting' && failed ? null : phase;
-    if (branch.status === 'error' || (failed && !cardPhase)) errored += 1;
-    else if (cardPhase?.key === 'queued') queued += 1;
+    if (cardPhase?.key === 'queued') queued += 1;
+    else if (branch.status === 'error' || (failed && !cardPhase)) errored += 1;
     else if (cardPhase && isDeployPhase(cardPhase)) building += 1;
     else if (branch.status === 'running') running += 1;
   }
@@ -2618,6 +2626,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     source.onopen = diagnostics.open;
     source.onerror = () => handleFailure('transport');
     const applySseAction = (action: BranchListAction<BranchSummary>) => {
+      if (action.type === 'sseBranchUpsert') {
+        action = { ...action, branch: { ...action.branch, ...dispatchFromSnapshot(action.branch) } };
+      }
       for (const pending of pendingSnapshots.current) pending.accept(action);
       let needsEmptyRecheck = false;
       setState((current) => {
@@ -6646,6 +6657,7 @@ const BranchCard = memo(function BranchCard({
     status: branch.status,
     services: branch.services,
     buildQueue: branch.buildQueue,
+    maintenanceQueued: maintenanceQueued(branch),
     ciImageStatus: branch.ciImageStatus,
     prebuilt: branch.deployRuntime?.prebuilt,
     prebuiltProfileIds: branch.deployRuntime?.prebuiltProfileIds,
@@ -6750,7 +6762,8 @@ const BranchCard = memo(function BranchCard({
     // 停止 / 重启 / 前端占位不是部署，不拿部署中位值去比。
     const estimate = isDeployPhase(buildPhase) ? pickDeployEstimate(branch, phaseIsSourceSequence) : null;
     if (buildPhase.key === 'queued') {
-      return { elapsedMs: 0, estimate, overdue: false, text: `已等 ${formatElapsedFrom(branch.buildQueue?.queuedAt, now)}`, estimateText: '' };
+      const queuedAt = maintenanceQueued(branch) ? branch.lastDeployDispatchAt : branch.buildQueue?.queuedAt;
+      return { elapsedMs: 0, estimate, overdue: false, text: `已等 ${formatElapsedFrom(queuedAt, now)}`, estimateText: '' };
     }
     if (buildPhase.key === 'ci-waiting') {
       return { elapsedMs: 0, estimate: null, overdue: false, text: `已等 ${formatElapsedFrom(branch.ciWaitingSince || branch.lastPushAt, now)}`, estimateText: '' };
@@ -6768,7 +6781,9 @@ const BranchCard = memo(function BranchCard({
     };
   })() : null;
   const buildTitle = buildPhase && buildClock
-    ? buildPhase.key === 'queued' && branch.buildQueue
+    ? maintenanceQueued(branch)
+      ? '部署已排队，CDS 自更新结束后自动继续，无需重复部署。'
+      : buildPhase.key === 'queued' && branch.buildQueue
       ? `构建并发已满（${branch.buildQueue.active}/${branch.buildQueue.max} 进行中），本分支排在第 ${branch.buildQueue.ahead + 1} 位；已等待 ${formatElapsedFrom(branch.buildQueue.queuedAt, now)}。排队时间不计入构建耗时对比。`
       : buildPhase.key === 'ci-waiting'
         ? `极速版：等待 GitHub Actions 把 commit ${(branch.ciTargetSha || '').slice(0, 7)} 编译成镜像，完成后自动拉取部署。${isRunning ? '期间旧版本继续服务，预览照常可用。' : ''}`
@@ -8004,7 +8019,7 @@ const BranchCard = memo(function BranchCard({
             data-footer-status
           >
             <span className={`h-1.5 w-1.5 shrink-0 animate-pulse rounded-full ${buildClock.overdue ? 'bg-warn' : 'bg-info'}`} aria-hidden />
-            {buildPhase.key === 'queued' ? (
+            {buildPhase.key === 'queued' && branch.buildQueue && !maintenanceQueued(branch) ? (
               <span className="shrink-0 whitespace-nowrap font-medium text-foreground">
                 排队中 · 第{' '}
                 <span className="inline-block overflow-hidden align-bottom font-mono">

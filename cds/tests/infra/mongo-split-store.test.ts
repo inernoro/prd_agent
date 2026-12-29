@@ -712,7 +712,8 @@ describe('MongoSplitStateBackingStore', () => {
         expect(claims).toEqual(sends ? [{ commitSha: 'abc', createdAt, attempts: 1, claimed: true }] : []);
         const durable = await readDurable();
         const branch = durable.branches.b;
-        expect(branch.lastDeployDispatchStatus).toBe(mode === 'accepted' || mode === 'pending-full' ? 'accepted' : 'failed');
+        expect(branch.lastDeployDispatchStatus).toBe(mode === 'accepted' || mode === 'pending-full' ? 'accepted'
+          : mode === 'deferred' ? 'queued' : mode === 'obsolete' ? undefined : 'failed');
         expect(branch.maintenanceDeferredDeploy).toEqual(mode === 'deferred'
           ? { commitSha: 'abc', createdAt, attempts: 1, claimed: false } : undefined);
         expect(durable.branches.other.status).toBe('running');

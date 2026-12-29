@@ -1,4 +1,24 @@
 {
+  "BranchEntry.lastDeployDispatchStatus": {
+    "owner": "cds/services/webhook-maintenance-retry",
+    "location": "document",
+    "growth": "current",
+    "maxBytes": 64,
+    "retentionDays": "while-current",
+    "overflow": "reject-before-change",
+    "evidence": "分支只覆盖一个派发状态，新增 queued 不长于已有 dispatching，不追加排队历史。",
+    "shape": "770b232da244b2b95f4733719438678f8cca28d64cc09b7e752bbb923e59caf9"
+  },
+  "GithubWebhookDelivery.dispatchAction": {
+    "owner": "cds/routes/github-webhook",
+    "location": "document",
+    "growth": "current",
+    "maxBytes": 64,
+    "retentionDays": "while-current",
+    "overflow": "reject-before-change",
+    "evidence": "每条投递沿用一个有限枚举，queued 比现有 branch-created 更短，随同一投递记录淘汰。",
+    "shape": "3ffe526445ffa7b541e6f3599f8f3143ae70e14c32e3cdb6e481b232ce099f06"
+  },
   "Mongo.src/services/ops-history.ts#memoryFrames.1": {
     "owner": "cds/services/ops-history",
     "contract": "Mongo.src/services/ops-history.ts#flush.1",
