@@ -1,3 +1,4 @@
+import { r2RequestMeter } from './r2-request-meter.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,7 +25,7 @@ export async function inspectR2BackupObject(opts: {
 }): Promise<VerifiedRemoteBackup> {
   const objectKey = [opts.config.prefix, opts.fileName].filter(Boolean).join('/');
   const url = objectUrl(opts.config, objectKey);
-  const response = await (opts.fetchImpl ?? fetch)(url, {
+  const response = await r2RequestMeter.observe('backup', opts.fetchImpl ?? fetch)(url, {
     method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(8000),
     headers: {
       ...signedHeaders({ config: opts.config, method: 'HEAD', url, now: new Date(),
@@ -85,7 +86,7 @@ export async function downloadAndVerifyR2Backup(opts: {
   if (pinned && (!Number.isSafeInteger(pinned.bytes) || pinned.bytes <= 0 || !/^[a-f0-9]{64}$/.test(pinned.sha256))) {
     throw new Error('已核对备份的大小或 sha256 无效');
   }
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = r2RequestMeter.observe('backup', opts.fetchImpl ?? fetch);
   const url = objectUrl(opts.config, opts.objectKey);
   const now = opts.now ?? new Date();
   const emptyHash = crypto.createHash('sha256').update('').digest('hex');
@@ -162,6 +163,7 @@ export async function downloadAndVerifyR2Backup(opts: {
 }
 
 export async function uploadAndVerifyR2Object(opts: {
+  purpose?: 'report' | 'audit';
   config: R2BackupConfig;
   objectKey: string;
   body: Buffer;
@@ -170,7 +172,7 @@ export async function uploadAndVerifyR2Object(opts: {
   fetchImpl?: typeof fetch;
 }): Promise<VerifiedRemoteBackup> {
   if (opts.body.byteLength <= 0) throw new Error('拒绝上传空对象');
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = r2RequestMeter.observe(opts.purpose ?? 'object', opts.fetchImpl ?? fetch, opts.body.byteLength);
   const sha256 = crypto.createHash('sha256').update(opts.body).digest('hex');
   const url = objectUrl(opts.config, opts.objectKey);
   const now = opts.now ?? new Date();
@@ -236,13 +238,14 @@ export async function uploadAndVerifyR2Object(opts: {
  * 前者是历史数据，后者是故障，两者绝不能混成同一条错误。
  */
 export async function fetchR2ObjectBuffer(opts: {
+  purpose?: 'report';
   config: R2BackupConfig;
   objectKey: string;
   signal?: AbortSignal;
   now?: Date;
   fetchImpl?: typeof fetch;
 }): Promise<Buffer | null> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = r2RequestMeter.observe(opts.purpose ?? 'object', opts.fetchImpl ?? fetch);
   const url = objectUrl(opts.config, opts.objectKey);
   const now = opts.now ?? new Date();
   const emptyHash = crypto.createHash('sha256').update('').digest('hex');
@@ -268,12 +271,13 @@ export async function fetchR2ObjectBuffer(opts: {
  * 否则「删一半失败重试」会卡在一个已经达成的目标上。
  */
 export async function deleteR2Object(opts: {
+  purpose?: 'report';
   config: R2BackupConfig;
   objectKey: string;
   now?: Date;
   fetchImpl?: typeof fetch;
 }): Promise<void> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = r2RequestMeter.observe(opts.purpose ?? 'object', opts.fetchImpl ?? fetch);
   const url = objectUrl(opts.config, opts.objectKey);
   const now = opts.now ?? new Date();
   const emptyHash = crypto.createHash('sha256').update('').digest('hex');
@@ -369,14 +373,15 @@ export async function sha256File(filePath: string): Promise<{ sha256: string; by
 }
 
 export async function uploadAndVerifyR2Backup(opts: {
+  purpose?: 'verification';
   config: R2BackupConfig;
   filePath: string;
   fileName: string;
   now?: Date;
   fetchImpl?: typeof fetch;
 }): Promise<VerifiedRemoteBackup> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
   const digest = await sha256File(opts.filePath);
+  const fetchImpl = r2RequestMeter.observe(opts.purpose ?? 'backup', opts.fetchImpl ?? fetch, digest.bytes);
   if (digest.bytes <= 0) throw new Error('离机备份拒绝上传空文件');
   const objectKey = [opts.config.prefix, opts.fileName].filter(Boolean).join('/');
   const url = objectUrl(opts.config, objectKey);
