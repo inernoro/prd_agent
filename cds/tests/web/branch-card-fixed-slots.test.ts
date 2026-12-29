@@ -19,7 +19,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { branchCardPhase, deployOutcome, deployingServiceIds, isDeployPhase, isDeployStartedPhase } from '../../web/src/lib/branchCardPhase';
+import { branchCardPhase, deployOutcome, deployingServiceIds, dispatchFromSnapshot, isDeployPhase, isDeployStartedPhase } from '../../web/src/lib/branchCardPhase';
+import { reduceBranchListState } from '../../web/src/lib/branch-list-state';
 import { expectGuardRedOnMutation, mutate } from '../helpers/guard-mutation.js';
 
 const WEB_SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../web/src');
@@ -27,6 +28,23 @@ const read = (relative: string): string => fs.readFileSync(path.join(WEB_SRC, re
 
 describe('branchCardPhase：阶段只来自真实状态', () => {
   const running = { api: { status: 'running' } };
+
+  it('同一提交排队状态清除后，完整事件和迟到的快照合并均不遗留 queued', () => {
+    const queued = { id: 'b', projectId: 'p', githubCommitSha: 'abc', lastDeployDispatchCommitSha: 'abc', lastDeployDispatchStatus: 'queued' };
+    const snapshot = JSON.parse(JSON.stringify({ ...queued, lastDeployDispatchStatus: undefined }));
+    const branch = { ...snapshot, ...dispatchFromSnapshot(snapshot) };
+    const { state } = reduceBranchListState({ branches: [queued], lastKnownGoodBranches: [queued] },
+      { type: 'sseBranchUpsert', projectId: 'p', branch });
+    expect(state.branches[0].lastDeployDispatchStatus).toBeUndefined();
+    expect({ ...queued, ...branch }.lastDeployDispatchStatus).toBeUndefined();
+  });
+
+  it('自更新排队不编造构建名次，也不算已经开始部署', () => {
+    const phase = branchCardPhase({ status: 'running', services: running, maintenanceQueued: true });
+    expect(phase).toMatchObject({ key: 'queued', label: 'CDS 自更新 · 排队中', showStep: false });
+    expect(isDeployStartedPhase(phase!)).toBe(false);
+    expect(branchCardPhase({ status: 'running', services: running, maintenanceQueued: false })).toBeNull();
+  });
 
   it('运行中 / 已停止 / 出错 不在部署里，返回 null', () => {
     expect(branchCardPhase({ status: 'running', services: running })).toBeNull();
@@ -328,7 +346,8 @@ describe('构建页脚：阶段条接线', () => {
   it('卡片与页头汇总共用 branchCardPhase 一个判定源', () => {
     const calls = page.split('branchCardPhase({').length - 1;
     expect(calls, '卡片页脚 + 页头汇总两处调用').toBe(2);
-    expect(page).toContain("import { branchCardPhase, deployOutcome, deployingServiceIds, isDeployPhase, isDeployStartedPhase, type BranchCardPhase } from '@/lib/branchCardPhase';");
+    expect(page).toContain("import { branchCardPhase, deployOutcome, deployingServiceIds, dispatchFromSnapshot, isDeployPhase, isDeployStartedPhase, type BranchCardPhase } from '@/lib/branchCardPhase';");
+    expect(page).toContain('...dispatchFromSnapshot(action.branch)');
   });
 
   const wired = (source: string) => {
