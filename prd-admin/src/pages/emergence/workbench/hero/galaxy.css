@@ -1,0 +1,75 @@
+/* 镜头只改变星体与空间的取景。原始首页保留草稿、滚动位置和主星的时间。 */
+.emw[data-galaxy] .emw-motion { visibility: hidden; }
+.emw[data-galaxy] .emw-hero-fx, .emw-galaxy-space { will-change: transform; }
+/* 拉远后保留中央日冕，淡出原首页文字和输入框周围的矩形暗区。 */
+.emw[data-galaxy] .emw-hero-fx {
+  mask-image: radial-gradient(ellipse calc(var(--cr) * 4.7) calc(var(--cr) * 3.3) at var(--cx) var(--cy),
+    var(--emw-paper) 37%, color-mix(in srgb, var(--emw-paper) var(--emw-haze, 0%), transparent) 97%);
+}
+.emw[data-galaxy] :is(.emw-home,.emw-top), .emw-outer-stars { will-change: opacity; }
+.emw[data-galaxy] .emw-moon-stop { animation-play-state: paused; }
+.emw[data-galaxy] .emw-moons { opacity: 0; transition: none; }
+.emw-galaxy:focus { outline: none; }
+.emw[data-galaxy] .emw-moon-note { visibility: hidden; }
+.emw-galaxy { position: absolute; inset: 0; z-index: 8; overflow: hidden; isolation: isolate; }
+.emw-galaxy-space, .emw-galaxy-space canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.emw-galaxy-space canvas { pointer-events: none; }
+.emw-outer-stars { position: absolute; inset: 0; pointer-events: none; }
+.emw-outer-stars > button { pointer-events: auto; }
+.emw-galaxy-star[data-inner] { z-index: 1; }
+.emw-galaxy > :is(header,footer), .emw-star-tag { position: absolute; z-index: 3; }
+.emw-galaxy > header { top: 18px; left: 26px; right: 34px; display: flex; align-items: center; gap: 18px; }
+.emw-galaxy > header > span { font-size: 17px; font-weight: 560; color: var(--text-primary); }
+.emw-galaxy > header > span::before { content: ''; display: inline-block; width: 1px; height: .85em; background: var(--border-default); margin-right: 24px; }
+.emw-galaxy > header b { color: var(--emw-blast-core); margin-left: 6px; font-weight: 550; font-size: 15px; font-variant-numeric: tabular-nums; }
+.emw-galaxy > header label { display: flex; align-items: center; gap: 9px; margin-left: auto; width: 222px; padding: 0 11px; height: 36px;
+  color: var(--text-secondary); background: var(--bg-elevated); border-radius: var(--radius-card); }
+.emw-galaxy > header input { min-width: 0; flex: 1; outline: none; border: none; background: transparent; color: var(--text-primary); font-size: 14px; }
+.emw .emw-galaxy header input:focus-visible { outline: none; }
+.emw-galaxy > header label:focus-within { box-shadow: inset 0 0 0 1px var(--emw-blast-core); }
+.emw .emw-galaxy header label button { height: 32px; width: 24px; display: grid; place-items: center; }
+.emw-galaxy footer { left: 5%; right: 5%; bottom: 26px; display: flex; justify-content: center; color: var(--text-secondary); font-size: 14px; align-items: center; }
+.emw .emw-galaxy footer > button { display: flex; align-items: center; max-width: min(100%, 680px); gap: 11px; line-height: 1.6; min-height: 40px; }
+.emw-galaxy footer :is(span,svg) { flex: none; color: var(--emw-blast-core); }
+.emw-galaxy footer b { font-weight: 500; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.emw-galaxy footer button:hover b { color: var(--emw-blast-core); }
+.emw .emw-galaxy-star { position: absolute; aspect-ratio: 1; display: grid; place-items: center; border-radius: 50%; touch-action: manipulation; }
+.emw .emw-galaxy-star .emw-moon { width: var(--diameter); background: currentColor; }
+.emw-galaxy-star .emw-moon img { width: 100%; height: 100%; max-width: none; border-radius: 50%; pointer-events: none; }
+.emw-galaxy-star:nth-child(5n) .emw-moon { rotate: -41deg; }
+.emw-galaxy-star:nth-child(3n) .emw-moon { rotate: 18deg; }
+.emw .emw-galaxy-star[data-distant] .emw-moon { background: none; rotate: 0deg; }
+.emw .emw-galaxy-star[data-distant] .emw-moon img { scale: 3.95; }
+.emw .emw-galaxy-star[data-distant] .emw-moon::after { content: none; }
+.emw .emw-galaxy-star[data-pin] .emw-moon::before {
+  inset: -7px; opacity: 1; border-color: var(--emw-blast-core); scale: 1;
+  box-shadow: 0 0 13px color-mix(in srgb,var(--emw-blast-core) 36%,transparent);
+}
+.emw-galaxy-star[data-pin]::before { content: ''; position: absolute; bottom: calc(50% + var(--diameter) * .5 + 13px);
+  width: 7px; height: 7px; rotate: 45deg; background: var(--emw-blast-core); }
+.emw:not([data-no-motion]) .emw-galaxy-star .emw-moon { transition: scale .28s cubic-bezier(.2,.71,.22,1), opacity .27s; }
+.emw-galaxy-star[data-glow] { z-index: 1; }
+.emw-galaxy-star[data-glow] .emw-moon { scale: 1.45; }
+.emw-galaxy-star:is([data-match],[data-glow]) .emw-moon::before { opacity: .95; scale: 1.12; }
+.emw-galaxy-star[data-match] .emw-moon { box-shadow: 0 0 19px currentColor; }
+.emw .emw-galaxy-star:disabled { opacity: .15; pointer-events: none; }
+.emw-galaxy:not([data-ready]) .emw-galaxy-star { pointer-events: none; }
+.emw-galaxy-star > .emw-moon { pointer-events: none; }
+.emw-star-tag { pointer-events: none; width: min(312px,100% - 28px); padding: 14px 17px; border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--bg-elevated) 95%,var(--emw-ink)); box-shadow: 0 10px 34px color-mix(in srgb,var(--emw-ink) 55%,transparent); }
+.emw-star-tag strong { color: var(--text-primary); font-size: 16px; font-weight: 550; line-height: 1.58; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.emw-star-tag small { display: flex; justify-content: space-between; align-items: center; font-size: 13px; margin-top: 7px; color: var(--text-secondary); }
+.emw-star-tag small span { display: inline-flex; align-items: center; gap: 3px; color: var(--emw-blast-core); }
+.emw[data-riding] .emw-galaxy > :is(header,footer,.emw-star-tag) { opacity: 0; transition: opacity .19s; }
+.emw-galaxy:not([data-ready]) .emw-star-tag { opacity: 0; }
+.emw-star-tag strong { text-wrap: balance; }
+@media (width < 768px) {
+  .emw-galaxy > header { left: 10px; right: 10px; top: 8px; gap: 5px; flex-wrap: wrap; }
+  .emw-galaxy > header > span { font-size: 14px; margin-left: auto; margin-right: 8px; }
+  .emw-galaxy > header > span::before { display: none; }
+  .emw .emw-galaxy header label button, .emw .emw-galaxy header .map-btn, .emw .emw-galaxy footer > button { min-width: 44px; min-height: 44px; }
+  .emw-galaxy > header label { width: 100%; height: 44px; padding-right: 0; }
+  .emw-galaxy > header input { font-size: 16px; }
+  .emw-galaxy footer { font-size: 13px; bottom: 9px; }
+  .emw .emw-galaxy footer > button { gap: 6px; }
+}

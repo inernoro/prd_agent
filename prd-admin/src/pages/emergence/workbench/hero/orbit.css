@@ -1,0 +1,93 @@
+/* 轨道、文字和首页的核共用 Hero 量得的原点。小球的点击区跟着同一条曲线移动。 */
+.emw-moons {
+  --moon-size: clamp(33px,calc(var(--cr) * .44),51px);
+  position: absolute; pointer-events: none; z-index: 2;
+  top: var(--cy); left: var(--cx); width: calc(2 * var(--emw-orbit-x)); height: calc(2 * var(--emw-orbit-y));
+  translate: -50% -50%; rotate: -14deg;
+}
+@media (min-width: 768px) {
+  .emw-moons { translate: -50% calc(-50% + var(--slide, 0px)); }
+}
+.emw-moons::before, .emw-moons::after {
+  content: ''; position: absolute; inset: 0; border-radius: 50%;
+  border: 1px solid color-mix(in srgb,var(--emw-blast-core) 21%, transparent);
+  mask-image: linear-gradient(142deg, black, transparent 42%, black 74%,transparent);
+}
+.emw-moons::after { inset: 3% 1.7%; border-style: dashed; opacity: .38; rotate: 2deg; }
+.emw .emw-moon-stop {
+  position: absolute; top: 0; left: 0; width: calc(var(--moon-size) + 22px); aspect-ratio: 1;
+  display: grid; place-items: center; pointer-events: auto; border-radius: 50%;
+  offset-path: ellipse(50% 50% at 50% 50%); offset-rotate: 0deg; offset-distance: var(--offset);
+  animation: emw-revolve 102s linear infinite;
+  touch-action: manipulation; z-index: 1;
+}
+@keyframes emw-revolve { to { offset-distance: calc(100% + var(--offset)); } }
+.emw :is(.emw-moons[data-paused],.emw-moons:focus-within) .emw-moon-stop,
+.emw[data-no-motion] .emw-moon-stop { animation-play-state: paused; }
+.emw .emw-moon-stop .emw-moon { width: var(--moon-size); rotate: 14deg; transition: scale .33s cubic-bezier(.2,.7,.15,1), opacity .28s; }
+.emw-moon { display: block; position: relative; border-radius: 50%; aspect-ratio: 1; pointer-events: none; }
+.emw-moon[data-color="0"] { color: var(--emw-m2); }
+.emw-moon[data-color="1"] { color: var(--emw-m1); }
+.emw-moon[data-color="2"] { color: var(--emw-m3); }
+.emw-moon[data-color="3"] { color: var(--emw-m0); }
+.emw-moon svg {
+  width: 100%; height: 100%; border-radius: 50%; overflow: hidden; background: currentColor;
+  box-shadow: 0 0 2px currentColor,0 0 17px color-mix(in srgb,currentColor 36%,transparent),0 3px 12px var(--emw-ink);
+}
+.emw-moon::before, .emw-moon::after {
+  content: ''; border-radius: 50%; position: absolute; pointer-events: none;
+}
+.emw-moon::before { inset: -15%; border: 1px solid currentColor; opacity: 0; scale: .75; transition: opacity .25s,scale .24s; }
+.emw-moon[data-color="1"]::after {
+  inset: 33% -36%; border: 2px solid color-mix(in srgb,currentColor 78%,transparent);
+  border-top-color: transparent; box-shadow: 0 1px 1px var(--emw-paper); rotate: -23deg;
+  clip-path: polygon(0 0,19% 0,23% 30%,78% 30%,82% 0,100% 0,100% 120%,0 120%);
+}
+.emw .emw-moon-stop[data-lit] .emw-moon { scale: 1.16; }
+.emw .emw-moon-stop[data-lit] .emw-moon::before { opacity: .9; scale: 1; }
+.emw[data-recalling] .emw-moon-stop:not([data-lit]) .emw-moon { opacity: .54; }
+.emw .emw-inscription { transition: opacity .42s; }
+.emw[data-recalling] .emw-inscription { opacity: .7; }
+.emw-moon-note {
+  position: absolute; z-index: 5; width: max-content; max-width: min(305px,75vw);
+  border-radius: var(--radius-card); padding: 14px 17px; pointer-events: none;
+  background: color-mix(in srgb,var(--bg-elevated) 94%, var(--emw-ink));
+  box-shadow: inset 0 0 0 1px var(--border-default), 0 9px 35px color-mix(in srgb,var(--emw-ink) 45%,transparent);
+}
+.emw:not([data-no-motion]) .emw-moon-note { animation: emw-find-idea .21s ease-out; }
+@keyframes emw-find-idea { from { opacity: 0; translate: 0 4px; } }
+.emw-moon-note strong { display: -webkit-box; font-size: 16px; color: var(--text-primary); font-weight: 530; line-height: 1.58; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+.emw-moon-note small { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--emw-blast-core); margin-top: 6px; }
+.emw-recent .emw-history > div:nth-child(1) { --sat-color: var(--emw-m2); }
+.emw-recent .emw-history > div:nth-child(2) { --sat-color: var(--emw-m1); }
+.emw-recent .emw-history > div:nth-child(3) { --sat-color: var(--emw-m3); }
+.emw-recent .emw-history > div:nth-child(4) { --sat-color: var(--emw-m0); }
+.emw-recent .emw-history strong::before { content:''; width: .66em; height: .66em; display: inline-block; margin-right: 8px; border-radius: 50%; background: radial-gradient(circle at 32% 30%, var(--emw-paper), var(--sat-color) 37%,var(--emw-sky) 90%); }
+.emw-recent .emw-history > div { transition: opacity .3s; }
+.emw-recent:is([data-orbit="1"],[data-orbit="2"],[data-orbit="3"],[data-orbit="4"]) .emw-history > div { opacity: .52; }
+.emw-recent[data-orbit="1"] .emw-history > div:nth-child(1), .emw-recent[data-orbit="2"] .emw-history > div:nth-child(2),
+.emw-recent[data-orbit="3"] .emw-history > div:nth-child(3), .emw-recent[data-orbit="4"] .emw-history > div:nth-child(4) { opacity: 1; --text-primary: var(--sat-color); }
+@media (width <= 767px) {
+  .emw-moons { --moon-size: 25px; rotate: -9deg; }
+  .emw-moons .emw-moon-stop { width: 44px; }
+  .emw .emw-moon-stop .emw-moon { rotate: 9deg; }
+}
+.emw:has(.emw-question textarea:not(:placeholder-shown)) .emw-moons,
+.emw:has(.emw-orbit[aria-pressed=true]) .emw-moons, .emw[data-held] .emw-moons { opacity: 0; visibility: hidden; }
+.emw-moons { transition: opacity .32s, visibility .32s; }
+.emw[data-riding=tree] .emw-moons { opacity: 0; transition: opacity .36s ease-in; }
+.emw[data-riding=home] .emw-moons { opacity: var(--emw-open, 0); transition: none; }
+.emw-moon-note strong { text-wrap: balance; }
+.emw-flight { position: absolute; z-index: 22; inset: 0; overflow: hidden; cursor: progress; }
+.emw-flight .emw-flight-veil {
+  position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, color-mix(in srgb,var(--emw-blast) 11%,var(--bg-base)), var(--bg-base) 64%);
+}
+.emw-flight .emw-moon { position: absolute; top: 0; left: 0; width: 144px; will-change: transform; }
+.emw-return-dust { position: absolute; left: 0; top: 0; color: var(--emw-blast-core); fill: currentColor; width: 480px; height: 210px; max-width: none; will-change: transform, opacity; }
+.emw-flight [role=status] { position: absolute; top: 65%; left: 50%; translate: -50% 0; color: var(--text-secondary); font-size: 14px; opacity: 0; }
+.emw-flight[data-wait] [role=status] { opacity: 1; transition: opacity .3s; }
+.emw-flight[data-wait] .emw-moon::before { animation: emw-wait-moon 1.6s ease-out infinite; }
+@keyframes emw-wait-moon { from { opacity: .7; scale: .85; } to { opacity: 0; scale: 1.5; } }
+body:has(.emw[data-riding]) .map-navigation-progress { visibility: hidden; }
+.emw[data-riding=tree] .emw-canvas { clip-path: circle(calc(3% + 113% * var(--emw-open, 0)) at 50% 45%); }
+.emw[data-no-motion] :is(.emw-inscription,.emw-moons,.emw-moon-stop .emw-moon,.emw-moon::before,.emw-recent .emw-history > div) { transition: none; }
