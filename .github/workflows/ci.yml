@@ -1178,7 +1178,7 @@ jobs:
             tests/services/hosted-sso.test.ts tests/middleware/browser-origin.test.ts \
             tests/services/identity-quorum.test.ts tests/services/preview-instance.test.ts \
             tests/services/registry-credentials.test.ts tests/services/registry-access.test.ts \
-            tests/web/auth-sso-readback.test.ts tests/web/settings-taxonomy-guard.test.ts
+            tests/web/agent-onboarding.test.ts tests/web/auth-sso-readback.test.ts tests/web/settings-taxonomy-guard.test.ts
       - name: Check framework adoption in desktop and mobile Chrome
         if: needs.changes.outputs.cds_framework == 'true'
         env:

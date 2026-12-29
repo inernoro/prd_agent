@@ -182,6 +182,7 @@ const CDS_AGENT_CAPABILITY_SEEDS = [
   ['account-proposals', '设备账号操作提案与回执', 'account-proposals.ts', 'project', 'project', 'write', 'guided', 'cds', 'account', '限已授权管理员设备凭据及当前获授权项目内的成员，仅提交提案和回读同一设备的回执。系统管理员在页面批准实际账号操作。'],
   ['passkeys', '通行密钥登录', 'passkeys.ts', 'system', 'human-only', 'protocol', 'guided', 'cds', '', '由用户在 CDS 登录域完成绑定和身份验证'],
   ['hosted-sso', '托管站点登录与授权', 'hosted-sso.ts', 'system', 'human-only', 'protocol', 'guided', 'cds', '', '系统管理员在 CDS 登录域登记已发布的同注册域站点，项目自行实现登录与回调。面板只从本机代理读取接入状态和站内登录入口'],
+  ['hosted-google', 'CDSIdentity 托管 Google 登录', 'hosted-google.ts', 'system', 'human-only', 'protocol', 'protocol-only', 'cds', '', '用户在浏览器完成 Google 授权，CDSIdentity 统一接收回调。原站点仅允许已绑定的 MAP 账号登录。'],
   ['user-project-access', '人类账号项目授权', 'user-project-access.ts', 'system', 'human-only', 'write', 'guided', 'cds', '', '系统管理员可分配当前项目，也可单独开启未来项目自动授权'],
   ['project-activity', '项目运行与验收', 'project-activity.ts', 'project', 'human-only', 'read-only', 'guided', 'cds', '', '成员在已授权项目查看发布、任务、监控、验收结果和异常汇总'],
   ['auth-session', '会话与 GitHub 登录', 'auth.ts', 'system', 'human-only', 'protocol', 'protocol-only', 'cds', '', 'OAuth 回调和浏览器会话不是普通 Agent 工具'],
