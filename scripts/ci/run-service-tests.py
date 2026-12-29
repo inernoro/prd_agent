@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 API = Path(__file__).resolve().parents[2] / "prd-api"
 SERVICE = "Category=Integration&Category!=Manual&(CIService=MongoDB|CIService=FFmpeg)"
-BATCH = 120  # 限制单个 VSTest 过滤表达式长度
+BATCH = 220  # 限制单个 VSTest 过滤表达式长度，同时减少重复启动测试宿主的开销
 
 
 def discover(dll, directory, selector):
@@ -49,10 +49,13 @@ def verify_results(path, expected):
 
 
 def run_suite(dll, directory, list_only):
-    names = sorted(discover(dll, directory, SERVICE))
-    if dll.stem == "PrdAgent.Api.Tests":
-        for tool in ("MongoDB", "FFmpeg"):
-            discover(dll, directory, f"Category=Integration&Category!=Manual&CIService={tool}")
+    services = ["MongoDB", "FFmpeg"] if dll.stem == "PrdAgent.Api.Tests" else ["MongoDB"]
+    selected = set()
+    for tool in services:
+        group = discover(dll, directory, f"Category=Integration&Category!=Manual&CIService={tool}")
+        print(f"{dll.name} 依赖 {tool} 的方法有 {len(group)} 个", flush=True)
+        selected.update(group)  # 同时依赖数据库和媒体工具的方法只跑一次。
+    names = sorted(selected)
     print(f"{dll.name} 选中 {len(names)} 个集成测试方法", flush=True)
     if list_only:
         print(*names, sep="\n")

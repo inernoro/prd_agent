@@ -654,7 +654,8 @@ jobs:
     # 临时兼容：24.04 镜像 20261018.339.1 的 Azure 7.0 内核被 Mongo 8.0 拒绝。
     # SERVER-131779 修复在 8.0.35；可用并在原 runner 真验后回迁，见 debt.platform.md。
     runs-on: ubuntu-22.04
-    timeout-minutes: 6
+    # 首次拉取服务、编译和按全名分批执行均计时，仍受全流程十分钟上限约束。
+    timeout-minutes: 9
     services:
       mongodb:
         # 与 CDS 的真实 MongoDB 检查使用同一份官方 8.0 镜像，启动时只拉取已核对的摘要。
@@ -690,11 +691,13 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Install video test dependencies
-        timeout-minutes: 10
+        timeout-minutes: 3
         run: |
-          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg --no-install-recommends
+          fi
 
       - name: Cache NuGet packages
         uses: actions/cache@v4

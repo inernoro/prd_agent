@@ -1,7 +1,7 @@
-// Run with node --test cds-identity/identity.test.mjs. No network, browser profile or account required.
+// Run with pnpm test cds-identity. No network, browser profile or account required.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { runInNewContext } from 'node:vm';
 
 const file = name => readFileSync(new URL('./extension/' + name, import.meta.url), 'utf8');
