@@ -1175,16 +1175,16 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
         if (!isVisible(box)) continue;
         const s = getComputedStyle(box);
         if (s.overflowX === 'auto' || s.overflowX === 'scroll') continue;
-        if (s.textOverflow === 'ellipsis') continue;
         const clipBox = s.overflowX === 'hidden' || s.overflowX === 'clip';
         if (!clipBox) continue;
-        if (box.clientWidth > 1 && (box.scrollWidth - box.clientWidth) > 3 && cleanText(box).length > 0) {
+        if (s.textOverflow !== 'ellipsis' && box.clientWidth > 1 && (box.scrollWidth - box.clientWidth) > 3 && cleanText(box).length > 0) {
           clipped = true;
           break;
         }
         const boxRect = box.getBoundingClientRect();
-        for (const action of box.querySelectorAll('button, a[href]')) {
-          if (!isVisible(action)) continue;
+        const actionSelector = s.textOverflow === 'ellipsis' ? 'button' : 'button, a[href]';
+        for (const action of box.querySelectorAll(actionSelector)) {
+          if (!isVisible(action) || cleanText(action).length === 0) continue;
           const ar = action.getBoundingClientRect();
           if (ar.right > boxRect.right + 2 || ar.left < boxRect.left - 2) {
             clipped = true;
