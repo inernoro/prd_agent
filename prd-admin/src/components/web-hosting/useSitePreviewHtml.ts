@@ -15,7 +15,10 @@ import { canUseSrcDocPreview, filmPreviewError, shouldFetchPreviewHtml, withPrev
  */
 
 /** 已经备好的 srcDoc；`null` 表示确认过、这个站点走不了 srcDoc（包装站 / 模块脚本 / 取不回） */
-type CacheEntry = { srcDoc: string | null; error: string | null };
+type CacheEntry = { srcDoc: string | null; error: string | null; proxyUnavailable?: boolean };
+
+// 仅正文代理的大小、并发和传输限制允许换用静态地址。关联或分享失效等错误不能降级。
+const PROXY_FAILURES = new Set(['INVALID_FORMAT', 'RATE_LIMITED', 'NETWORK_ERROR', 'TIMEOUT', 'DISCONNECTED']);
 
 /**
  * 进程内缓存。键带上 siteUrl —— 它自带 `?v={Ticks}` 缓存击穿参数，站点一重传就换新键，
@@ -65,9 +68,9 @@ function loadSrcDoc(site: SitePreviewHtmlSite, key: string): PreviewRead {
         return { srcDoc: withPreviewBase(html, site.siteUrl), error: null };
       }
       if (site.isCodeVideo) return { srcDoc: null, error: filmPreviewError(res.error) };
-      return { srcDoc: null, error: res.error?.message || '未能取回网页原文' };
+      return { srcDoc: null, error: res.error?.message || '未能取回网页原文', proxyUnavailable: PROXY_FAILURES.has(res.error?.code ?? '') };
     } catch {
-      return { srcDoc: null, error: site.isCodeVideo ? filmPreviewError() : '未能取回网页原文' };
+      return { srcDoc: null, error: site.isCodeVideo ? filmPreviewError() : '未能取回网页原文', proxyUnavailable: !site.isCodeVideo };
     }
   })();
 
@@ -139,6 +142,7 @@ export function useSitePreviewHtml(site: SitePreviewHtmlSite | null, enabled: bo
   return {
     srcDoc: fetchable ? current.srcDoc : null,
     error: fetchable ? current.error : null,
+    proxyUnavailable: fetchable && entry.key === key && !!entry.proxyUnavailable,
     loading: fetchable && loading,
     settled: !enabled || !fetchable || (entry.key === key && !loading),
     retry,

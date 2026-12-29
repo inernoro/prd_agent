@@ -60,17 +60,21 @@ export function RelatedPreview({ siteId, targetId, source }: Props) {
   const site = item && preview && { ...preview, title: item.title, shareAccess: preview.useShareAccess && token ? { token, password } : undefined };
   const direct = site && resolveSitePreviewSource({ siteUrl: site.siteUrl, pdfAssetUrl: site.pdfAssetUrl }, { nativePdfViewer: supportsNativePdfViewer() });
   const nativePdf = direct?.usingNativePdfViewer;
-  const { srcDoc, settled, error } = useSitePreviewHtml(nativePdf ? null : site ?? null, !!site);
-  const message = result?.error || error || (site && settled && !srcDoc && (site.isCodeVideo || !direct?.src) ? '无法加载关联内容。' : null);
-  return <div className="relative flex h-full min-h-0 flex-1 items-center justify-center overflow-hidden text-sm text-token-primary">
+  const { srcDoc, settled, error, proxyUnavailable } = useSitePreviewHtml(nativePdf ? null : site ?? null, !!site);
+  const useDirect = proxyUnavailable && !site?.isCodeVideo && !!direct?.src;
+  const message = result?.error || (!useDirect && error) || (site && settled && !srcDoc && (site.isCodeVideo || !direct?.src) ? '无法加载关联内容。' : null);
+  return <div className="relative flex h-full min-h-0 flex-1 flex-col items-center justify-center overflow-hidden text-sm text-token-primary">
     {message ? <div role="alert" className="p-4 text-center">{message}
       <button type="button" className="ml-2 underline" onClick={() => setAttempt(n => n + 1)}>重新加载</button>
     </div> : !site || !settled ? <div role="status" className="flex items-center gap-2"><MapSpinner size={16} />正在打开关联内容…</div>
-      : <PublishedPreviewFrame frameKey={site.id} pending={false} title={site.title}
-        film={site.isCodeVideo ? site : undefined}
-        src={srcDoc ? undefined : direct?.src} srcDoc={srcDoc || undefined}
-        // 与站内预览一致，只让原生 PDF 阅读器接管 PDF 直链。HTML 包装页仍需隔离。
-        sandbox={nativePdf ? undefined : srcDoc ? SRCDOC_PREVIEW_SANDBOX : directPreviewSandbox(site.siteUrl)}
-        className="block h-full w-full border-0" referrerPolicy="no-referrer" allow="fullscreen" allowFullScreen />}
+      : <>
+        {useDirect && <p role="status" className="m-0 shrink-0 py-1 text-xs text-token-secondary">未能读取正文，已切换至原网页预览。</p>}
+        <PublishedPreviewFrame frameKey={site.id} pending={false} title={site.title}
+          film={site.isCodeVideo ? site : undefined}
+          src={srcDoc ? undefined : direct?.src} srcDoc={srcDoc || undefined}
+          // 与站内预览一致，只让原生 PDF 阅读器接管 PDF 直链。HTML 包装页仍需隔离。
+          sandbox={nativePdf ? undefined : srcDoc ? SRCDOC_PREVIEW_SANDBOX : directPreviewSandbox(site.siteUrl)}
+          className="block h-full min-h-0 w-full flex-1 border-0" referrerPolicy="no-referrer" allow="fullscreen" allowFullScreen />
+      </>}
   </div>;
 }

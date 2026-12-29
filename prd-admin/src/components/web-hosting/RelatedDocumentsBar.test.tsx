@@ -343,6 +343,35 @@ describe('顶部关联文档', () => {
     expect(createShareLink).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['INVALID_FORMAT', true, false, true],
+    ['NETWORK_ERROR', false, false, true],
+    ['RATE_LIMITED', true, false, true],
+    ['NOT_FOUND', true, false, false],
+    ['FORBIDDEN', false, false, false],
+    ['SHARE_PASSWORD_REQUIRED', true, false, false],
+    ['INVALID_FORMAT', true, true, false],
+  ] as const)('正文失败 %s，分享 %s，代码影片 %s，允许原网页预览 %s', async (code, shared, film, allowDirect) => {
+    const preview = { id: 'article', relatedFromSiteId: 'a', useShareAccess: shared, siteUrl: 'https://assets.example/article/index.html',
+      entryFile: 'index.html', isCodeVideo: film };
+    const article = { id: 'article', title: '骑行手册', isManual: true, preview };
+    vi.mocked(getRelatedDocuments).mockResolvedValue({ success: true, data: { ...data, items: [article] }, error: null });
+    const failure = { success: false as const, data: null as never, error: { code, message: '正文读取失败' } };
+    vi.mocked(shared ? getShareSiteContent : getSiteContent).mockResolvedValue(failure);
+    await act(async () => root.render(<RelatedPreview siteId="a" targetId="article" source={shared ? { token: 'original' } : undefined} />));
+    expect(shared ? getShareSiteContent : getSiteContent).toHaveBeenCalledTimes(1);
+    const frame = container.querySelector('iframe');
+    if (allowDirect) {
+      expect(frame?.getAttribute('src')).toBe(preview.siteUrl);
+      expect(frame?.hasAttribute('sandbox')).toBe(true);
+      expect(container.querySelector('[role="status"]')?.textContent).toContain('原网页');
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+    } else {
+      expect(frame).toBeNull();
+      expect(container.querySelector('[role="alert"]')).toBeTruthy();
+    }
+  });
+
   it.each([true, false])('随文 PDF 在原生阅读器下直连，HTML 包装页仍受沙箱保护，支持原生 %s', async native => {
     vi.stubGlobal('navigator', { pdfViewerEnabled: native });
     const preview = { id: 'p', relatedFromSiteId: 'a', useShareAccess: true, siteUrl: 'https://assets.example/p/index.html',
