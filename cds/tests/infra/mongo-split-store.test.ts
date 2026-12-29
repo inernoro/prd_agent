@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
+import { ReportVideoBackfill, videoInventory } from '../../src/services/report-video-backfill.js';
 import { describe, expect, it, vi } from 'vitest';
 import { MongoSplitStateBackingStore, type GlobalUpdate, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
 import type { BranchEntry, CdsState, DeploymentRun, DeploymentVersion, GithubWebhookDelivery, Project, ProjectActivityLog, SelfUpdateRecord, PersistedDeploymentIntent } from '../../src/types.js';
@@ -453,6 +454,48 @@ async function globalFixture() {
 }
 
 describe('global 文档按确认过的根字段写入', () => {
+  it('验收报告视频标记经版本检查落库，冷读仅多出 hasVideo，已有报告和其他字段不变', async () => {
+    const handle = new PatchHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const at = '2026-11-10T06:02:03.000Z';
+    const body = '<video src="walkthrough.webm"></video>';
+    const report = { id: 'legacy', title: '旧验收', format: 'html' as const, storage: 'object' as const,
+      objectKey: 'legacy.html', sizeBytes: Buffer.byteLength(body), createdAt: at, updatedAt: at, verdict: 'pass' as const };
+    const known = { ...report, id: 'existing', objectKey: 'existing.html', hasVideo: false };
+    store.save({ ...emptyState(), acceptanceReports: structuredClone([report, known]) });
+    await store.flush();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load();
+    state.setReportObjectStore({ isConfigured: () => true, get: async () => body, put: vi.fn(), remove: vi.fn() });
+    state.save();
+    await state.flush();
+    handle.updates.length = 0;
+    const replaced = handle.global.replaceWrites.length;
+    const stored = handle.global.docs.get('global')!.state;
+    expect(stored).not.toHaveProperty('acceptanceReports');
+    const history = structuredClone((stored as { historyV1: Record<string, string> }).historyV1);
+    expect(history.acceptanceReports).toMatch(/^[a-f0-9]{64}$/);
+    const readback = new MongoSplitStateBackingStore(handle);
+    try {
+      const plan = videoInventory(state, null, '', 1);
+      expect(plan.missing).toBe(1);
+      await new ReportVideoBackfill(state).apply(null, plan.candidates, new AbortController().signal);
+      expect(handle.global.replaceWrites).toHaveLength(replaced);
+      expect(handle.updates).toHaveLength(1);
+      const patch = handle.updates[0].$set;
+      expect(Object.keys(patch).sort()).toEqual(['state.historyV1', 'updatedAt']);
+      expect(patch['state.historyV1']).toStrictEqual({ ...history, acceptanceReports: expect.stringMatching(/^[a-f0-9]{64}$/) });
+      expect(patch['state.historyV1']).not.toEqual(history);
+      expect(handle.updates[0].$unset).toBeUndefined();
+      await readback.init();
+      expect(readback.load()!.acceptanceReports).toStrictEqual([{ ...report, hasVideo: true }, known]);
+    } finally {
+      await readback.close();
+      await store.close();
+    }
+  });
+
   it('只发变化字段，删除使用 unset，更新与旧值都不受异步期间的 live 变化影响', async () => {
     const { handle, state, save, doc } = await globalFixture();
     await save();

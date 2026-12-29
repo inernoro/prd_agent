@@ -1,0 +1,182 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { StateService } from '../../src/services/state.js';
+import { ReportVideoBackfill, videoInventory } from '../../src/services/report-video-backfill.js';
+import type { AcceptanceReportMeta } from '../../src/types.js';
+
+describe('历史报告视频标记', () => {
+  let dir: string;
+  let state: StateService;
+  let backfill: ReportVideoBackfill;
+  const player = '<video controls><source src="sample.webm"></video>';
+  const create = (content: string, extra: Partial<AcceptanceReportMeta> = {}) => {
+    const report = state.createAcceptanceReport({ title: '回填样例', format: 'html', content, verdict: 'conditional' });
+    Object.assign(report, extra);
+    delete report.hasVideo;
+    return report;
+  };
+  const plan = (after = '', limit = 5) => videoInventory(state, null, after, limit);
+  const apply = (batch = plan(), signal = new AbortController().signal) => backfill.apply(null, batch.candidates, signal);
+  const file = (id: string) => path.join(state.getReportsBase(), id + '.html');
+  const readDisk = () => JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).acceptanceReports;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-video-test-'));
+    vi.stubEnv('CDS_CACHE_BASE', path.join(dir, 'cache'));
+    state = new StateService(path.join(dir, 'state.json'));
+    state.load();
+    backfill = new ReportVideoBackfill(state);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await state.flush();
+    vi.unstubAllEnvs();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  });
+
+  it('只读统计按验收中心口径分组，不读正文、不将浏览提示或已存 false 计作待写值', async () => {
+    const report = create(player);
+    create('event', { monitorEvent: { eventId: 'e', state: 'open', targetId: 't', snapshots: [] } });
+    create('audit', { reportType: 'code-review' });
+    create('legacy', { title: '代码审查报告 · 项目 · 2026-12-22' });
+    state.createAcceptanceReport({ title: '已有', format: 'html', content: 'text' });
+    state.createAcceptanceReport({ title: '已有录屏', format: 'html', content: player });
+    await state.readAcceptanceReportContentAsync(report.id);
+    const read = vi.spyOn(state, 'readReportForVideoBackfill');
+    const save = vi.spyOn(state, 'save');
+    const stats = plan();
+    expect(stats).toMatchObject({ total: 6, missing: 4, byCategory: {
+      monitor: { total: 1, missing: 1 }, codeReview: { total: 2, missing: 2 }, other: { total: 3, missing: 1 },
+    } });
+    expect(stats.candidates).toHaveLength(4);
+    expect(read).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('小批试写、续跑与持久化核对只改变缺失的 hasVideo，失败项不堵塞后续游标', async () => {
+    const reports = [create(player), create('只有文本'), create('missing')].sort((a, b) => a.id.localeCompare(b.id));
+    const kept = state.createAcceptanceReport({ title: '已有标记', format: 'html', content: player });
+    kept.hasVideo = false;
+    await state.flush();
+    const before = readDisk();
+    fs.unlinkSync(file(reports[0].id));
+    const first = plan('', 1);
+    expect(await apply(first)).toEqual([{ id: reports[0].id, status: 'unreadable' }]);
+    const rest = plan(first.nextAfter!);
+    const bodies = rest.candidates.map(({ id }) => fs.readFileSync(file(id), 'utf8'));
+    const save = vi.spyOn(state, 'save');
+    const results = await apply(rest);
+    expect(results?.map(r => r.status)).toEqual(['updated', 'updated']);
+    expect(save).toHaveBeenCalledTimes(1);
+    const expected = before.map((r: AcceptanceReportMeta) => {
+      const i = rest.candidates.findIndex(c => c.id === r.id);
+      return i < 0 ? r : { ...r, hasVideo: bodies[i] === player };
+    });
+    expect(readDisk()).toEqual(expected);
+    expect(rest.candidates.map(({ id }) => fs.readFileSync(file(id), 'utf8'))).toEqual(bodies);
+    expect(plan().missing).toBe(1);
+    expect((await apply(rest))?.every(r => r.status === 'changed')).toBe(true);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('权威对象优先于旧缓存，解析大报告不拦住清单，重叠批次被拒绝', async () => {
+    const body = ' '.repeat(40000) + player;
+    const report = create('x'.repeat(body.length), { storage: 'object', objectKey: 'object' });
+    const get = vi.fn(async () => body);
+    state.setReportObjectStore({ isConfigured: () => true, get, put: vi.fn(), remove: vi.fn() });
+    const pending = apply();
+    expect(await apply()).toBeNull();
+    expect(state.listAcceptanceReports()).toHaveLength(1);
+    expect(await pending).toEqual([{ id: report.id, status: 'updated', hasVideo: true }]);
+    expect(get).toHaveBeenCalledOnce();
+    expect(fs.readFileSync(file(report.id), 'utf8')).toEqual('x'.repeat(body.length));
+  });
+
+  it('对象缺失、读取失败、正文不完整时均不从缓存猜测 false', async () => {
+    const row = create(player, { storage: 'object', objectKey: 'object' });
+    const get = vi.fn().mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('read failed')).mockResolvedValueOnce('short');
+    state.setReportObjectStore({ isConfigured: () => true, get, put: vi.fn(), remove: vi.fn() });
+    for (let i = 0; i < 3; i++) {
+      expect(await apply()).toEqual([{ id: row.id, status: 'unreadable' }]);
+      expect(row).not.toHaveProperty('hasVideo');
+    }
+  });
+
+  it('跳过盘点后或读取期间的并发改动，即使时间没有变化也不覆盖', async () => {
+    const row = create(player);
+    const old = plan();
+    row.title = '改名';
+    const read = vi.spyOn(state, 'readReportForVideoBackfill');
+    expect(await apply(old)).toEqual([{ id: row.id, status: 'changed' }]);
+    expect(read).not.toHaveBeenCalled();
+    read.mockImplementationOnce(async () => { row.verdict = 'fail'; return player; });
+    expect(await apply()).toEqual([{ id: row.id, status: 'changed' }]);
+    expect(row).not.toHaveProperty('hasVideo');
+    read.mockImplementationOnce(async () => { row.hasVideo = false; return player; });
+    expect(await apply()).toEqual([{ id: row.id, status: 'changed' }]);
+    expect(row.hasVideo).toBe(false);
+  });
+
+  it('正文写入尚未完成时不读旧版本', async () => {
+    const row = create(player);
+    const before = plan();
+    const writing = state.updateAcceptanceReportAsync(row.id, { content: '替换' });
+    const read = vi.spyOn(state, 'readReportForVideoBackfill');
+    expect(await apply(before)).toEqual([{ id: row.id, status: 'changed' }]);
+    expect(read).not.toHaveBeenCalled();
+    await writing;
+    expect(row.hasVideo).toBe(false);
+  });
+
+  it('中断不提交在途结果，重试仍能识别，同一服务的批次之间也有限速', async () => {
+    const row = create(player);
+    const controller = new AbortController();
+    const times: number[] = [];
+    vi.spyOn(state, 'readReportForVideoBackfill').mockImplementation(async () => {
+      times.push(performance.now());
+      controller.abort();
+      return player;
+    });
+    expect(await apply(plan(), controller.signal)).toEqual([]);
+    expect(row).not.toHaveProperty('hasVideo');
+    expect(await apply()).toEqual([{ id: row.id, status: 'updated', hasVideo: true }]);
+    expect(times[1] - times[0]).toBeGreaterThanOrEqual(490);
+  });
+
+  it('取消慢读会通知对象存储并释放批次，不会写入迟到的结果', async () => {
+    const report = create(player, { storage: 'object', objectKey: 'object' });
+    const controller = new AbortController();
+    let cancelled = false;
+    state.setReportObjectStore({
+      isConfigured: () => true, put: vi.fn(), remove: vi.fn(),
+      get: (_key, signal) => new Promise((_resolve, reject) => signal!.addEventListener('abort', () => {
+        cancelled = true;
+        reject(signal!.reason);
+      })),
+    });
+    const pending = apply(plan(), controller.signal);
+    controller.abort();
+    expect(await pending).toEqual([]);
+    expect(cancelled).toBe(true);
+    expect(report).not.toHaveProperty('hasVideo');
+    expect(await apply({ ...plan(), candidates: [] })).toEqual([]);
+  });
+
+  it('保存未确认时不返回已更新，也不覆盖后来的业务编辑', async () => {
+    const row = create(player);
+    await state.flush();
+    vi.spyOn(state, 'flush').mockRejectedValueOnce(new Error('unconfirmed'));
+    await expect(apply()).rejects.toThrow('unconfirmed');
+    expect(row).not.toHaveProperty('hasVideo');
+    vi.spyOn(state, 'flush').mockImplementationOnce(async () => {
+      row.title = '并发修改';
+      row.hasVideo = false;
+      throw new Error('unconfirmed');
+    });
+    await expect(apply()).rejects.toThrow('unconfirmed');
+    expect(row.hasVideo).toBe(false);
+  });
+});

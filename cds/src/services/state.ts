@@ -85,6 +85,7 @@ import { sealToken, unsealToken, isSealedSecret } from '../infra/secret-seal.js'
 import { pruneWebhookDeliveries, WEBHOOK_DELIVERY_GLOBAL_MAX } from './webhook-delivery-retention.js';
 import { sanitizeProfileOverride, resolveEffectiveProfile } from './container.js';
 import { normalizeCacheHostPath, resolveCacheBase } from './cache-paths.js';
+import { reportHasVideo } from './report-video.js';
 import { createReportObjectStore, type ReportObjectStore } from './report-object-store.js';
 import { retireGeneratedCatalogCaches, mergeRetiredCatalogCaches } from './cache-catalog.js';
 import { isLegacySelfCache } from './legacy-self-cache.js';
@@ -437,6 +438,13 @@ export class StateService {
    * 幽灵报告。未配置对象存储时它 isConfigured()=false，写入方如实标 storage='local'。
    */
   private reportObjects: ReportObjectStore = createReportObjectStore();
+  // 浏览的临时提示不进入持久化快照，不能让一次 GET 或无关 save 改写历史报告。
+  private readonly viewedReportVideos = new WeakMap<AcceptanceReportMeta, boolean>();
+  private readonly reportWrites = new Map<string, number>();
+
+  isReportWritePending(id: string): boolean {
+    return this.reportWrites.has(id);
+  }
   /** Project slug derived from repoRoot directory name, used for cache isolation */
   readonly projectSlug: string;
   /**
@@ -7052,7 +7060,10 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (updatedSince) {
       filtered = filtered.filter((r) => (r.updatedAt || r.createdAt) > updatedSince);
     }
-    return [...filtered].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+    return filtered.map(report => {
+      const viewed = this.viewedReportVideos.get(report);
+      return viewed !== undefined && !Object.hasOwn(report, 'hasVideo') ? { ...report, hasVideo: viewed } : report;
+    }).sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
   }
 
   getAcceptanceReport(id: string): AcceptanceReportMeta | undefined {
@@ -7100,6 +7111,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     }
   }
 
+  /** 回填只读权威正文。对象读取失败不能用过期缓存代替，也不创建或刷新缓存。 */
+  async readReportForVideoBackfill(meta: AcceptanceReportMeta, signal: AbortSignal): Promise<string | undefined> {
+    if (meta.storage === 'object' || meta.objectKey) {
+      return meta.objectKey ? (await this.reportObjects.get(meta.objectKey, signal)) ?? undefined : undefined;
+    }
+    return fs.promises.readFile(this.reportFilePath(meta), { encoding: 'utf8', signal });
+  }
+
   /**
    * Async variant of readAcceptanceReportContent — offloads disk I/O to the
    * libuv threadpool instead of blocking the event loop. peer-sync export builds
@@ -7114,9 +7133,17 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       if (meta.storage !== 'object' || !meta.objectKey) return undefined;
       return (await this.reportObjects.get(meta.objectKey)) ?? undefined;
     }
+    const format = meta.format;
+    const rememberVideo = (body: string) => {
+      if (!Object.hasOwn(meta, 'hasVideo') && !this.viewedReportVideos.has(meta)
+          && format === meta.format && Buffer.byteLength(body) === meta.sizeBytes) {
+        this.viewedReportVideos.set(meta, reportHasVideo(body, format));
+      }
+      return body;
+    };
     // 本地盘现在只是读缓存：命中就用，未命中不代表正文没了。
     try {
-      return await fs.promises.readFile(this.reportFilePath(meta), 'utf-8');
+      return rememberVideo(await fs.promises.readFile(this.reportFilePath(meta), 'utf-8'));
     } catch {
       // 落到对象存储——这才是正文的权威地址。
     }
@@ -7142,7 +7169,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
       await fs.promises.rm(cachePath, { force: true, recursive: true }).catch(() => {});
     }
-    return content;
+    return rememberVideo(content);
   }
 
   /**
@@ -7430,6 +7457,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       branchId: input.branchId ?? null,
       folderId,
       sizeBytes: Buffer.byteLength(input.content, 'utf8'),
+      hasVideo: reportHasVideo(input.content, input.format),
       verdict: input.verdict ?? null,
       tier: input.tier ?? null,
       defectCounts: input.defectCounts ?? null,
@@ -7478,6 +7506,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const meta = this.getAcceptanceReport(id);
     if (!meta) return null;
     const previousPath = this.reportFilePath(meta);
+    const source = updates.content ?? (updates.format && updates.format !== meta.format
+      ? this.readAcceptanceReportContent(id) : undefined);
+    const hasVideo = source === undefined ? undefined : reportHasVideo(source, updates.format ?? meta.format);
     if (typeof updates.title === 'string') meta.title = updates.title;
     let formatChanged = false;
     if (updates.format !== undefined && updates.format !== meta.format) {
@@ -7506,7 +7537,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         fs.renameSync(previousPath, nextPath);
       }
     }
-    this.applyAcceptanceReportFieldUpdates(meta, updates);
+    this.applyAcceptanceReportFieldUpdates(meta, updates, hasVideo);
     this.save(HINT_GLOBAL);
     return meta;
   }
@@ -7533,13 +7564,23 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       title: meta.title, format: meta.format,
       objectKey: meta.objectKey, storage: meta.storage, sizeBytes: meta.sizeBytes,
     };
+    this.reportWrites.set(id, (this.reportWrites.get(id) ?? 0) + 1);
+    let hasVideo: boolean | undefined;
     try {
+      // 同一段代码在 HTML 中是播放器，在 Markdown 代码围栏里则只是示例。
+      const source = updates.content ?? (updates.format && updates.format !== meta.format
+        ? await this.readAcceptanceReportContentAsync(id) : undefined);
+      if (source !== undefined) hasVideo = reportHasVideo(source, updates.format ?? meta.format);
       await this.rewriteAcceptanceReportPayloadAsync(meta, updates, previousPath);
     } catch (err) {
       Object.assign(meta, before);
       throw err;
+    } finally {
+      const pending = this.reportWrites.get(id)! - 1;
+      if (pending) this.reportWrites.set(id, pending);
+      else this.reportWrites.delete(id);
     }
-    this.applyAcceptanceReportFieldUpdates(meta, updates);
+    this.applyAcceptanceReportFieldUpdates(meta, updates, hasVideo);
     this.save(HINT_GLOBAL);
     return meta;
   }
@@ -7599,7 +7640,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   private applyAcceptanceReportFieldUpdates(
     meta: AcceptanceReportMeta,
     updates: Parameters<StateService['updateAcceptanceReport']>[1],
+    hasVideo: boolean | undefined,
   ): void {
+    if (hasVideo !== undefined) meta.hasVideo = hasVideo;
     if (updates.classification !== undefined) meta.classification = updates.classification;
     if (updates.monitorEvent !== undefined) meta.monitorEvent = updates.monitorEvent;
     if (updates.verdict !== undefined) meta.verdict = updates.verdict;

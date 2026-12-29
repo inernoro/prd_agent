@@ -115,6 +115,42 @@ describe('Acceptance report routes — project-scoped key access', () => {
     expect(res.body.error).toBe('project_mismatch');
   });
 
+  it('历史视频盘点和写入均校验身份、项目、版本及批次边界', async () => {
+    const api = '/api/reports/video-backfill';
+    const projectKey = 'proj-a';
+    const a = service.getAcceptanceReport(reportA.id)!;
+    const b = service.getAcceptanceReport(reportB.id)!;
+    delete a.hasVideo;
+    delete b.hasVideo;
+    expect((await call(server, 'GET', api)).status).toBe(403);
+    expect((await call(server, 'GET', api + '?projectId=proj-b', { projectKey })).status).toBe(403);
+    expect((await call(server, 'GET', api + '?limit=6', { projectKey })).status).toBe(400);
+    const plan = (await call(server, 'GET', api, { projectKey })).body;
+    expect(plan).toMatchObject({ total: 1, missing: 1, projectId: projectKey, candidates: [{ id: a.id }] });
+    expect(Object.keys(plan.candidates[0]).sort()).toEqual(['id', 'version']);
+    const post = (body: unknown, key?: string) => call(server, 'POST', api, { projectKey: key, body });
+    const batch = { projectId: projectKey, candidates: plan.candidates, apply: true };
+    expect((await post(batch)).status).toBe(403);
+    expect((await post(batch, 'proj-b')).status).toBe(403);
+    expect((await post({ ...batch, projectId: null }, projectKey)).status).toBe(403);
+    for (const invalid of [
+      { apply: false }, { hasVideo: true }, { candidates: [] }, { candidates: [null] },
+      { candidates: [plan.candidates[0], plan.candidates[0]] },
+      { candidates: [{ ...plan.candidates[0], hasVideo: true }] },
+      { candidates: Array.from({ length: 6 }, (_, i) => ({ ...plan.candidates[0], id: 'id' + i })) },
+    ]) {
+      expect((await post({ ...batch, ...invalid }, projectKey)).status).toBe(400);
+    }
+    const foreign = (await call(server, 'GET', api, { projectKey: 'proj-b' })).body;
+    expect((await post({ ...batch, candidates: foreign.candidates }, projectKey)).body.results[0].status).toBe('changed');
+    expect(a).not.toHaveProperty('hasVideo');
+    expect(b).not.toHaveProperty('hasVideo');
+    expect((await post(batch, projectKey)).body.results).toEqual([{ id: a.id, status: 'updated', hasVideo: false }]);
+    expect((await post(batch, projectKey)).body.results[0].status).toBe('changed');
+    expect((await call(server, 'GET', api, { projectKey })).body.missing).toBe(0);
+    expect(b).not.toHaveProperty('hasVideo');
+  });
+
   it('project-a key can read its own project report (200)', async () => {
     const res = await call(server, 'GET', `/api/reports/${reportA.id}`, { projectKey: 'proj-a' });
     expect(res.status).toBe(200);

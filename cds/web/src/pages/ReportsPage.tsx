@@ -10,7 +10,7 @@ import { resolveKindFilter } from '@/lib/reportKindFilter';
 import { effectiveVerdict, severityCount } from '@/lib/defectCounts';
 import {
   ArrowLeft, ArrowUpDown, Boxes, CalendarDays, ChartColumn, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, CircleCheck, CircleX, ClipboardCheck, ClipboardList, Clock3, Database, Download, FileCode2, FileText, FolderOpen,
-  GitPullRequest, History, Inbox, Layers, Link2, Link2Off, Maximize2, Minimize2, MoreVertical, Network, Pencil, Plus, RefreshCw, Save, Search, Share2, SlidersHorizontal, Trash2, Upload, X,
+  GitPullRequest, History, Inbox, Layers, Link2, Link2Off, Maximize2, Minimize2, MoreVertical, Network, Pencil, Plus, RefreshCw, Save, Search, Share2, SlidersHorizontal, Trash2, Upload, Video, X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { buildMarkdownReportDocument } from '@/lib/report-document';
@@ -1628,13 +1628,28 @@ function ReportsHome({
               role="button"
               tabIndex={0}
               title={reportTooltip(r, projectLabel)}
-              aria-label={`打开报告：${r.title}（${outcome.label}）`}
+              aria-label={`打开报告：${r.title}（${outcome.label}${r.hasVideo ? '，含视频' : ''}）`}
             >
               <span className={`flex h-5 items-center ${outcome.tone}`} title={outcome.label}>{event
                 ? event.state === 'recovered' ? <CircleCheck className="h-[1.125rem] w-[1.125rem]" /> : <CircleAlert className="h-[1.125rem] w-[1.125rem]" />
                 : <VerdictIcon verdict={rowVerdict} />}</span>
               <span className="min-w-0">
-                <span className={`block break-words text-sm text-foreground ${active ? 'font-semibold' : compact ? '' : 'font-medium'} ${compact ? 'lg:line-clamp-2' : 'lg:truncate'}`}><span>{r.title}</span>{superseded || (ref && ref.version > 1) || r.tier ? <small className="ml-2 text-xs font-normal text-muted-foreground">{superseded ? '已被更新的版本取代' : ref && ref.version > 1 ? `v${ref.version} · 取代 ${ref.supersedes.length} 份早期版本` : ''}{r.tier ? <span className="ml-1" title="验收档位">{r.tier}</span> : null}</small> : null}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className={`min-w-0 break-words text-sm text-foreground ${active ? 'font-semibold' : compact ? '' : 'font-medium'} ${compact ? 'lg:line-clamp-2' : 'lg:truncate'}`}>
+                    <span>{r.title}</span>
+                    {superseded || (ref && ref.version > 1) || r.tier ? (
+                      <small className="ml-2 text-xs font-normal text-muted-foreground">
+                        {superseded ? '已被更新的版本取代' : ref && ref.version > 1 ? `v${ref.version} · 取代 ${ref.supersedes.length} 份早期版本` : ''}
+                        {r.tier ? <span className="ml-1" title="验收档位">{r.tier}</span> : null}
+                      </small>
+                    ) : null}
+                  </span>
+                  {r.hasVideo && (
+                    <span title="含视频" className="shrink-0 text-info" aria-hidden="true">
+                      <Video className="h-4 w-4" />
+                    </span>
+                  )}
+                </span>
                 {/* 手机与收窄时的第二行：结论用字写出来，颜色不是唯一线索。 */}
                 <span className={`mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground ${compact ? '' : 'lg:hidden'}`}>
                   <span className={`font-medium lg:hidden ${outcome.tone}`}>{outcome.label}</span>

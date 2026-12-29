@@ -1279,6 +1279,8 @@ function buildApiLabelIndex() {
     'POST /build-profiles/bulk-set-modes': '批量设置部署命令',
     'GET /export-config': '导出配置',
     'GET /reports': '列出验收报告',
+    'GET /reports/video-backfill': '统计视频标记',
+    'POST /reports/video-backfill': '补齐视频标记',
     'GET /reports/overview': '验收主页聚合',
       'GET /reports/pipeline': '验收流水线总览',
     'POST /reports': '创建验收报告',
