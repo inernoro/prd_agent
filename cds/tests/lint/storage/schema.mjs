@@ -163,7 +163,7 @@ export function changes(previous,current) {
     .map(path=>({path,kind:!previous[path]?'新增':!current[path]?'删除':'变更',field:current[path]}));
 }
 
-export function evaluate(previous,current,policy) {
+export function evaluate(previous,current,policy,verifiedHistory = new Set()) {
   const list=changes(previous,current);
   const issues=[];
   const totals=new Map();
@@ -184,7 +184,18 @@ export function evaluate(previous,current,policy) {
     }
     if (entry.location === 'read-only' &&
         path === 'Mongo.src/infra/state-store/mongo-split-handle.ts#capacityPage.1' && isString(entry.evidence)) continue;
-    const collection=path.startsWith('ISplitMongoHandle.') || path.startsWith('Mongo.');
+    // A domain array is a collection only after a split-store round trip proved
+    // that the global document holds just its root, with pages in the history store.
+    const paged = verifiedHistory.has(path);
+    if (paged) {
+      const history = policy['ISplitMongoHandle.historyPartsCollection'];
+      if (!path.startsWith('CdsState.') || !field.flags.includes('list') ||
+          !history || history.shape !== current['ISplitMongoHandle.historyPartsCollection']?.shape ||
+          history.location !== 'collection' || history.overflow !== 'chunk' || history.growth !== 'history' ||
+          ['collection', 'growth', 'overflow', 'retentionDays', 'maxBytes'].some(key => entry[key] !== history[key]))
+        report('历史字段与实际分片集合的容量或保留约定不一致');
+    }
+    const collection=paged || path.startsWith('ISplitMongoHandle.') || path.startsWith('Mongo.');
     if(entry.location!==(collection?'collection':'document')) report('存放位置与模型不一致');
     if(!positive(entry.maxBytes) || entry.maxBytes>12*1024*1024) report('缺少合法的单项字节上限或超过 12 MiB 的单文档预算');
     if(!positive(entry.retentionDays) && entry.retentionDays!=='while-current' &&

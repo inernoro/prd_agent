@@ -1,4 +1,28 @@
 {
+  "CdsState.acceptanceReports": {
+    "owner": "cds/services/reports",
+    "location": "collection",
+    "growth": "history",
+    "collection": "cds_state_history",
+    "partition": "global + acceptanceReports + kind + content digest",
+    "maxBytes": 1048576,
+    "retentionDays": "while-referenced",
+    "overflow": "chunk",
+    "evidence": "每条元数据最多新增一个布尔值。报告按既有历史页拆分，全局文档仅保存根摘要。schema.test.ts 验证跨页大小上限和冷读，mongo-split-store.test.ts 验证回填只变更报告引用。",
+    "shape": "d48309ccf7c11078faf54310e2f273348e48c215d4e9d714b69b7e7819113f6b"
+  },
+  "Mongo.src/services/identity-quorum.ts#read.3": {
+    "owner": "cds/services/identity-quorum",
+    "location": "collection",
+    "growth": "current",
+    "collection": "cds_global_state",
+    "partition": "global",
+    "maxBytes": 12582912,
+    "retentionDays": "while-current",
+    "overflow": "reject-before-change",
+    "evidence": "身份服务只投影 globalFields，不读取报告或历史页。此次仅 Partial<CdsState> 的嵌套类型变化，底层全局文档维持 MAX_GLOBAL_REST_BYTES 上限。",
+    "shape": "4ef56bfbef45e8ef1e879221c0c35ad7371fe5407b82ff389b25df1d1795d26c"
+  },
   "BranchEntry.lastDeployDispatchStatus": {
     "owner": "cds/services/webhook-maintenance-retry",
     "location": "document",
