@@ -517,12 +517,30 @@ await serviceKeys.Indexes.CreateManyAsync(new[]
 await logs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
     Builders<BsonDocument>.IndexKeys
         .Ascending("TenantId")
+        .Descending("StartedAt")
+        .Ascending("_id"),
+    new CreateIndexOptions { Name = "idx_llmgw_logs_tenant_started_id" }));
+await logs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
+    Builders<BsonDocument>.IndexKeys
+        .Ascending("TenantId")
+        .Ascending("Operation")
+        .Descending("StartedAt"),
+    new CreateIndexOptions { Name = "idx_llmgw_logs_tenant_operation_started" }));
+await logs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
+    Builders<BsonDocument>.IndexKeys
+        .Ascending("TenantId")
         .Ascending("TeamId")
         .Ascending("ServiceKeyId")
         .Ascending("ClientCode")
         .Ascending("Environment")
         .Descending("StartedAt"),
     new CreateIndexOptions { Name = "idx_llmgw_logs_tenant_workload_started" }));
+await operationAudits.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
+    Builders<BsonDocument>.IndexKeys
+        .Ascending("TenantId")
+        .Ascending("Action")
+        .Descending("CreatedAt"),
+    new CreateIndexOptions { Name = "idx_llmgw_audits_tenant_action_created" }));
 await logs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
     Builders<BsonDocument>.IndexKeys
         .Ascending("TenantId")
@@ -2217,20 +2235,26 @@ app.MapGet("/gw/organization", async (HttpContext http) =>
     {
         tenant = tenant is null ? null : new { tenant.Id, tenant.Name, tenant.Slug, tenant.Status, tenant.IsInternal },
         teams = tenantTeams.Select(x => new { x.Id, x.Name, x.Status, x.CreatedAt, x.UpdatedAt }),
-        members = tenantMemberships.Select(x => new
+        members = tenantMemberships.Select(x =>
         {
-            x.Id,
-            x.UserId,
-            username = userById.GetValueOrDefault(x.UserId)?.Username,
-            displayName = userById.GetValueOrDefault(x.UserId)?.DisplayName,
-            x.Role,
-            teamIds = canReadEntireOrganization
-                ? x.TeamIds
-                : x.TeamIds.Where(teamId => access.TeamIds.Contains(teamId, StringComparer.Ordinal)).ToList(),
-            x.Status,
-            x.Version,
-            x.CreatedAt,
-            x.UpdatedAt,
+            var u = userById.GetValueOrDefault(x.UserId);
+            return new
+            {
+                x.Id,
+                x.UserId,
+                username = u?.Username,
+                displayName = u?.DisplayName,
+                identityProvider = u?.IdentityProvider,
+                hasLocalPassword = u is not null && LocalPasswordPolicy.HasUsablePassword(u.IdentityProvider, u.PasswordChangedByUser),
+                x.Role,
+                teamIds = canReadEntireOrganization
+                    ? x.TeamIds
+                    : x.TeamIds.Where(teamId => access.TeamIds.Contains(teamId, StringComparer.Ordinal)).ToList(),
+                x.Status,
+                x.Version,
+                x.CreatedAt,
+                x.UpdatedAt,
+            };
         }),
     }), jsonOptions);
 }).RequireAuthorization("LogsRead");
@@ -3045,7 +3069,26 @@ app.MapGet("/gw/logs/meta", async (HttpContext http) =>
     return Json(ApiEnvelope<LogsMeta>.Ok(builtMeta), jsonOptions);
 }).RequireAuthorization("LogsRead");
 
-// ───────────────────────────── 时间序列（需鉴权，数据库端直接按 UTC 日分组）─────────────────────────────
+// ───────────────────────────── 时间序列（需鉴权，数据库端按 UTC 日分组 + 20 秒租户窗口短缓存）─────────────────────────────
+var logsTimeseriesCache = new System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresAtUtc, TimeseriesData Data)>(StringComparer.Ordinal);
+var logsSummaryCache = new System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresAtUtc, LogsSummaryData Data)>(StringComparer.Ordinal);
+string BuildLogsInsightsCacheKey(HttpContext http, string kind, DateTime fromUtc, DateTime toUtc, string? rawTo, DateTime nowUtc, string? model, string? status,
+    string? provider, string? appCallerCode, string? transport, string? requestType, string? sourceSystem,
+    string? ingressProtocol, string? modelPolicy, string? releaseCommit, string? sessionId, string? modelPoolId,
+    string? serviceKeyId, string? clientCode, string? environment, string? operation, string? view, string? platformId, string? purpose)
+{
+    var access = TenantAccess.GetRequired(http);
+    var isTenantWide = access.Role is LlmGwTenantRoles.Owner or LlmGwTenantRoles.Admin or LlmGwTenantRoles.Billing;
+    var scope = isTenantWide ? "*" : $"{access.UserId}:{string.Join(",", access.TeamIds.OrderBy(x => x, StringComparer.Ordinal))}";
+    // 仅对实时滚动预设窗口（未指定 to，或 to 紧邻当前时间且跨度 >= 30 分钟）按分钟分桶；
+    // 显式历史或短自定义时间窗保留完整 UTC 时间精度，避免同分钟不同秒区间误命中缓存。
+    var isLiveRollingWindow = string.IsNullOrWhiteSpace(rawTo)
+        || (Math.Abs((nowUtc - toUtc).TotalSeconds) <= 90 && (toUtc - fromUtc) >= TimeSpan.FromMinutes(30));
+    var fromBucket = isLiveRollingWindow ? fromUtc.ToString("yyyyMMddHHmm") : fromUtc.ToString("O");
+    var toBucket = isLiveRollingWindow ? toUtc.ToString("yyyyMMddHHmm") : toUtc.ToString("O");
+    return $"{kind}|{access.TenantId}|{scope}|{fromBucket}|{toBucket}|{model}|{status}|{provider}|{appCallerCode}|{transport}|{requestType}|{sourceSystem}|{ingressProtocol}|{modelPolicy}|{releaseCommit}|{sessionId}|{modelPoolId}|{serviceKeyId}|{clientCode}|{environment}|{operation}|{view}|{platformId}|{purpose}";
+}
+
 app.MapGet("/gw/logs/timeseries", async (
     HttpContext http,
     string? from, string? to, string? model, string? status,
@@ -3056,6 +3099,18 @@ app.MapGet("/gw/logs/timeseries", async (
     string? operation, string? view, string? platformId, string? purpose) =>
 {
     var (fromUtc, toUtc) = ResolveRange(from, to, defaultDays: 7);
+    var canCache = string.IsNullOrWhiteSpace(runId) && string.IsNullOrWhiteSpace(requestId);
+    var nowUtc = DateTime.UtcNow;
+    string? cacheKey = null;
+    if (canCache)
+    {
+        cacheKey = BuildLogsInsightsCacheKey(http, "ts", fromUtc, toUtc, to, nowUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId, purpose);
+        if (logsTimeseriesCache.TryGetValue(cacheKey, out var hit) && hit.ExpiresAtUtc > nowUtc)
+        {
+            return Json(ApiEnvelope<TimeseriesData>.Ok(hit.Data), jsonOptions);
+        }
+    }
+
     var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId: platformId, purpose: purpose));
 
     var grouped = await logs.Aggregate()
@@ -3073,10 +3128,20 @@ app.MapGet("/gw/logs/timeseries", async (
         .Select(d => new TimeseriesPoint { Date = d["_id"].AsString, Count = d.GetValue("count", 0).ToInt32() })
         .ToList();
 
-    return Json(ApiEnvelope<TimeseriesData>.Ok(new TimeseriesData { Items = items }), jsonOptions);
+    var tsData = new TimeseriesData { Items = items };
+    if (cacheKey is not null)
+    {
+        if (logsTimeseriesCache.Count > 128)
+        {
+            foreach (var kv in logsTimeseriesCache)
+                if (kv.Value.ExpiresAtUtc <= nowUtc) logsTimeseriesCache.TryRemove(kv.Key, out _);
+        }
+        logsTimeseriesCache[cacheKey] = (nowUtc.AddSeconds(20), tsData);
+    }
+    return Json(ApiEnvelope<TimeseriesData>.Ok(tsData), jsonOptions);
 }).RequireAuthorization("UsageRead");
 
-// ───────────────────────────── 窗口汇总（需鉴权）─────────────────────────────
+// ───────────────────────────── 窗口汇总（需鉴权，精简投影 + 20 秒租户窗口短缓存）─────────────────────────────
 app.MapGet("/gw/logs/summary", async (
     HttpContext http,
     string? from, string? to, string? model, string? status,
@@ -3087,6 +3152,18 @@ app.MapGet("/gw/logs/summary", async (
     string? operation, string? view, string? platformId, string? purpose) =>
 {
     var (fromUtc, toUtc) = ResolveRange(from, to, defaultDays: 7);
+    var canCache = string.IsNullOrWhiteSpace(runId) && string.IsNullOrWhiteSpace(requestId);
+    var nowUtc = DateTime.UtcNow;
+    string? cacheKey = null;
+    if (canCache)
+    {
+        cacheKey = BuildLogsInsightsCacheKey(http, "sum", fromUtc, toUtc, to, nowUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId, purpose);
+        if (logsSummaryCache.TryGetValue(cacheKey, out var hit) && hit.ExpiresAtUtc > nowUtc)
+        {
+            return Json(ApiEnvelope<LogsSummaryData>.Ok(hit.Data), jsonOptions);
+        }
+    }
+
     var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId: platformId, purpose: purpose));
     var physicalFilter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation: null, view: "physical", platformId: platformId, purpose: purpose));
     var projection = Builders<BsonDocument>.Projection
@@ -3117,9 +3194,25 @@ app.MapGet("/gw/logs/summary", async (
         .Include("Model")
         .Include("ExchangeTransformerType")
         .Include("Provider")
-        .Include("ProviderAttempts");
+        .Include("ProviderAttempts.ReachedProvider")
+        .Include("ProviderAttempts.SpeechBillingResourceId");
+    // 物理计数分支只需要操作类型与 ProviderAttempts 的 Stage/ReachedProvider/Model/Provider，绝不拖取完整上游响应体。
+    var physicalProjection = Builders<BsonDocument>.Projection
+        .Include("Operation")
+        .Include("RequestType")
+        .Include("HttpMethod")
+        .Include("Path")
+        .Include("IsHealthProbe")
+        .Include("Status")
+        .Include("Model")
+        .Include("ExchangeTransformerType")
+        .Include("Provider")
+        .Include("ProviderAttempts.Stage")
+        .Include("ProviderAttempts.ReachedProvider")
+        .Include("ProviderAttempts.Model")
+        .Include("ProviderAttempts.Provider");
     var docsTask = logs.Aggregate().Match(filter).AppendStage<BsonDocument>(LogTaskQuery.SummaryPreProjectStage).ForSummary().Project<BsonDocument>(projection).ToListAsync(http.RequestAborted);
-    var physicalDocsTask = logs.Find(physicalFilter).Project(projection).ToListAsync(http.RequestAborted);
+    var physicalDocsTask = logs.Find(physicalFilter).Project(physicalProjection).ToListAsync(http.RequestAborted);
     await Task.WhenAll(docsTask, physicalDocsTask);
     var docs = await docsTask;
     var physicalDocs = await physicalDocsTask;
@@ -3215,6 +3308,15 @@ app.MapGet("/gw/logs/summary", async (
         ModelPolicyDistribution = BuildBucket(docs, "ModelPolicy", fallbackKey: "unknown"),
     };
     data.TotalTokens = data.InputTokens + data.OutputTokens;
+    if (cacheKey is not null)
+    {
+        if (logsSummaryCache.Count > 128)
+        {
+            foreach (var kv in logsSummaryCache)
+                if (kv.Value.ExpiresAtUtc <= nowUtc) logsSummaryCache.TryRemove(kv.Key, out _);
+        }
+        logsSummaryCache[cacheKey] = (nowUtc.AddSeconds(20), data);
+    }
 
     return Json(ApiEnvelope<LogsSummaryData>.Ok(data), jsonOptions);
 }).RequireAuthorization("UsageRead");
@@ -11777,6 +11879,12 @@ app.MapPost("/gw/app-callers/bulk-governance", async (HttpContext http, [FromBod
 }).RequireAuthorization("ConfigWrite");
 
 // GW 操作审计：控制台配置动作统一写 llm_gateway.llmgw_operation_audits，此处提供只读筛选面。
+string[] systemAuditActions =
+[
+    "map.preview-session-check",
+    "model-upgrade.discovery.response",
+    "model-upgrade.check",
+];
 app.MapGet("/gw/audits", async (
     HttpContext http,
     string? action,
@@ -11785,13 +11893,19 @@ app.MapGet("/gw/audits", async (
     bool? success,
     string? search,
     double? sinceHours,
+    bool? includeSystem,
     int? page,
     int? pageSize) =>
 {
     var p = Math.Max(1, page ?? 1);
     var ps = Math.Clamp(pageSize ?? 50, 1, 200);
+    var showSystem = includeSystem ?? true;
     var fb = Builders<BsonDocument>.Filter;
     var filters = new List<FilterDefinition<BsonDocument>>();
+    if (!showSystem && string.IsNullOrWhiteSpace(action))
+    {
+        filters.Add(fb.Nin("Action", systemAuditActions));
+    }
     if (!string.IsNullOrWhiteSpace(action)) filters.Add(fb.Eq("Action", action.Trim()));
     if (!string.IsNullOrWhiteSpace(targetType)) filters.Add(fb.Eq("TargetType", targetType.Trim()));
     if (!string.IsNullOrWhiteSpace(actor)) filters.Add(fb.Eq("ActorUsername", actor.Trim()));
@@ -11812,26 +11926,38 @@ app.MapGet("/gw/audits", async (
             fb.Regex("ActorUsername", pattern)));
     }
 
+    var tenantScope = TenantAccess.Filter(http);
     var filter = TenantAccess.Filter(http, filters.Count > 0 ? fb.And(filters) : fb.Empty);
-    var total = await operationAudits.CountDocumentsAsync(filter);
-    var docs = await operationAudits.Find(filter)
+    var totalTask = operationAudits.CountDocumentsAsync(filter);
+    var configTotalTask = operationAudits.CountDocumentsAsync(tenantScope & fb.Nin("Action", systemAuditActions));
+    var systemTotalTask = operationAudits.CountDocumentsAsync(tenantScope & fb.In("Action", systemAuditActions));
+    var docsTask = operationAudits.Find(filter)
         .Sort(Builders<BsonDocument>.Sort.Descending("CreatedAt"))
         .Skip((p - 1) * ps)
         .Limit(ps)
         .ToListAsync();
 
-    var metaDocs = await operationAudits.Find(TenantAccess.Filter(http))
+    var metaFilter = showSystem ? tenantScope : (tenantScope & fb.Nin("Action", systemAuditActions));
+    var metaDocsTask = operationAudits.Find(metaFilter)
         .Project(Builders<BsonDocument>.Projection
             .Include("Action")
             .Include("TargetType")
             .Include("ActorUsername"))
         .Limit(5000)
         .ToListAsync();
+    await Task.WhenAll(totalTask, configTotalTask, systemTotalTask, docsTask, metaDocsTask);
+    var total = await totalTask;
+    var configTotal = await configTotalTask;
+    var systemTotal = await systemTotalTask;
+    var docs = await docsTask;
+    var metaDocs = await metaDocsTask;
 
     var data = new OperationAuditsData
     {
         Items = docs.Select(MapOperationAudit).ToList(),
         Total = total,
+        ConfigTotal = configTotal,
+        SystemTotal = systemTotal,
         Page = p,
         PageSize = ps,
         Actions = NormalizeDistinct(metaDocs.Select(d => d.AsNullableString("Action")).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!).ToList(), 200),
