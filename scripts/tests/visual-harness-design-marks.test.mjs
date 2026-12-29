@@ -190,6 +190,116 @@ test('harness.mjs exposes design acceptance helpers and records normalized marks
   assert.match(source, /\.\.\.\(marks\.length \? \{ marks \} : \{\}\),/);
 });
 
+test('stepHover records both intent and verify cues with shotName and observation window', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const workDir = mkdtempSync(join(tmpdir(), 'harness-stephover-'));
+  const prevPw = process.env.PWPATH;
+  const fakePwPath = join(workDir, 'fake-pw.cjs');
+  const fakePng = Buffer.from(
+    '89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63f8cfc000000301010018dd8db00000000049454e44ae426082',
+    'hex',
+  );
+  writeFileSync(
+    fakePwPath,
+    `const fs = require('node:fs');
+const png = Buffer.from(${JSON.stringify(fakePng.toString('base64'))}, 'base64');
+module.exports = {
+  chromium: {
+    async launch() {
+      const page = {
+        _ctx: null,
+        context() { return this._ctx; },
+        on() {},
+        off() {},
+        mainFrame() { return { url: () => 'https://preview.example.test/models' }; },
+        url() { return 'https://preview.example.test/models'; },
+        viewportSize() { return { width: 1440, height: 900 }; },
+        mouse: { async move() {} },
+        async waitForTimeout() {},
+        async waitForLoadState() {},
+        async waitForFunction() {},
+        async evaluate(fn) {
+          const s = String(fn);
+          if (s.includes('__acc_box')) return true;
+          if (s.includes('maxTouchPoints')) return 0;
+          if (s.includes('innerText')) return 'gpt-6.3-astra OpenAI '.repeat(10);
+          return null;
+        },
+        locator() {
+          return {
+            first() { return this; },
+            async count() { return 0; },
+            async isVisible() { return false; },
+          };
+        },
+        async screenshot({ path }) { fs.writeFileSync(path, Buffer.concat([png, Buffer.alloc(12000)])); },
+        async close() {},
+      };
+      const ctx = {
+        async exposeBinding() {},
+        async addInitScript() {},
+        async newPage() { page._ctx = ctx; return page; },
+        async close() {},
+      };
+      return {
+        async newContext() { return ctx; },
+        async close() {},
+      };
+    },
+  },
+};`,
+    'utf8',
+  );
+  process.env.PWPATH = fakePwPath;
+  try {
+    const { launch, stepHover, finalizeVideo } = await import(
+      `${harnessPath.href}?stephover=${Date.now()}`
+    );
+    const { browser, ctx, page } = await launch(
+      { screenshot: { viewport: { width: 1440, height: 900 } } },
+      { recordVideoDir: workDir },
+    );
+    const boxRect = { x: 200, y: 180, width: 120, height: 32 };
+    const locator = {
+      first() { return this; },
+      async waitFor() {},
+      async scrollIntoViewIfNeeded() {},
+      async boundingBox() { return boxRect; },
+      async elementHandle() { return { async boundingBox() { return boxRect; } }; },
+      async hover() {},
+    };
+    const res = await stepHover(
+      page,
+      workDir,
+      3,
+      locator,
+      '03-hover-card',
+      '悬停模型标签查看供应商悬浮卡',
+      { skipReady: true, allowBlockingOverlay: true, settleMs: 10, verifyHoldMs: 120 },
+    );
+    assert.equal(res.ok, true, res.error || 'stepHover should succeed');
+    assert.equal(res.rec.name, '03-hover-card');
+    await finalizeVideo(page, ctx, workDir);
+    await browser.close();
+    const timeline = JSON.parse(readFileSync(join(workDir, 'video-timeline.json'), 'utf8'));
+    const intents = timeline.subtitles.filter((c) => c.phase === 'intent');
+    const verifies = timeline.subtitles.filter((c) => c.phase === 'verify');
+    assert.equal(intents.length, 1);
+    assert.equal(verifies.length, 1);
+    assert.equal(verifies[0].shotName, '03-hover-card');
+    assert.equal(verifies[0].stepNo, 3);
+    assert.ok(verifies[0].rawStartSec >= intents[0].rawActionSec);
+    assert.ok(verifies[0].rawEndSec > verifies[0].rawStartSec);
+    assert.ok(timeline.preserveRanges.some((r) => String(r.reason).includes('03-hover-card')));
+  } finally {
+    if (prevPw === undefined) delete process.env.PWPATH;
+    else process.env.PWPATH = prevPw;
+    rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
 test('standalone checks need no design, mixed task references fail before claim', () => {
   const task = { id: 'task', projectId: 'p', version: 4, commit: '1'.repeat(40), cases: [] };
   const run = { id: 'run', taskId: 'task', version: 4, commit: task.commit };
