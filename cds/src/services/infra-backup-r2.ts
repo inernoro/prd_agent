@@ -162,29 +162,39 @@ export async function downloadAndVerifyR2Backup(opts: {
   }
 }
 
+interface AuditRecovery {
+  httpStatus: number;
+  outcome: 'found' | 'created' | 'raced';
+}
+
 export async function uploadAndVerifyR2Object(opts: {
   purpose?: 'report' | 'audit';
+  /** 仅普通异步审计可在 PUT 结果不确定时认领一次核对机会。 */
+  claimAuditCheck?: () => boolean;
   config: R2BackupConfig;
   objectKey: string;
   body: Buffer;
   contentType?: string;
   now?: Date;
   fetchImpl?: typeof fetch;
-}): Promise<VerifiedRemoteBackup> {
+}): Promise<VerifiedRemoteBackup & { recovery?: AuditRecovery }> {
   if (opts.body.byteLength <= 0) throw new Error('拒绝上传空对象');
   const fetchImpl = r2RequestMeter.observe(opts.purpose ?? 'object', opts.fetchImpl ?? fetch, opts.body.byteLength);
   const sha256 = crypto.createHash('sha256').update(opts.body).digest('hex');
   const url = objectUrl(opts.config, opts.objectKey);
   const now = opts.now ?? new Date();
-  const put = await fetchImpl(url, {
+  const check = opts.purpose === 'audit' ? opts.claimAuditCheck : undefined;
+  const upload = (signal?: AbortSignal) => fetchImpl(url, {
     method: 'PUT', redirect: 'error',
+    ...(signal ? { signal } : {}),
     headers: signedHeaders({
       config: opts.config,
       method: 'PUT',
       url,
       payloadHash: sha256,
-      now,
+      now: signal ? new Date() : now,
       extra: {
+        ...(check ? { 'if-none-match': '*' } : {}),
         'content-length': String(opts.body.byteLength),
         'content-type': opts.contentType || 'application/octet-stream',
         'x-amz-meta-sha256': sha256,
@@ -192,17 +202,16 @@ export async function uploadAndVerifyR2Object(opts: {
     }),
     body: opts.body as unknown as BodyInit,
   });
-  if (!put.ok) throw await r2HttpFailure('离机对象上传失败', put);
-  await put.body?.cancel().catch(() => undefined);
-  const head = await fetchImpl(url, {
+  const inspect = (signal?: AbortSignal) => fetchImpl(url, {
     method: 'HEAD', redirect: 'error',
+    ...(signal ? { signal } : {}),
     headers: {
       ...signedHeaders({
         config: opts.config,
         method: 'HEAD',
         url,
         payloadHash: crypto.createHash('sha256').update('').digest('hex'),
-        now: new Date(now.getTime() + 1),
+        now: signal ? new Date() : new Date(now.getTime() + 1),
       }),
       // 回读比的是“存进去的字节数”。fetch 默认带 gzip/br 协商，文本类对象经过边缘时
       // 可能按压缩后的形态回应，长度就不再是原始字节数。这个头不纳入签名，避免边缘
@@ -210,6 +219,29 @@ export async function uploadAndVerifyR2Object(opts: {
       'accept-encoding': 'identity',
     },
   });
+  const put = await upload();
+  let head: Response;
+  let recovery: AuditRecovery | undefined;
+  if ([502, 503, 504].includes(put.status) && !put.headers.has('retry-after') && check?.()) {
+    // 先查同一个键。只有明确缺失时才允许条件创建，原请求晚到也不能覆盖。
+    // 首次核对、条件写和最终核对共用两秒。412 仅表示对象已存在，仍须完成下方核验。
+    const signal = AbortSignal.timeout(2_000);
+    await put.body?.cancel().catch(() => undefined);
+    head = await inspect(signal);
+    recovery = { httpStatus: put.status, outcome: 'found' };
+    if (head.status === 404) {
+      await head.body?.cancel().catch(() => undefined);
+      const replay = await upload(signal);
+      await replay.body?.cancel().catch(() => undefined);
+      if (!replay.ok && replay.status !== 412) throw new Error(`审计副本条件写失败（HTTP ${replay.status}）`);
+      recovery.outcome = replay.ok ? 'created' : 'raced';
+      head = await inspect(signal);
+    }
+  } else {
+    if (!put.ok) throw await r2HttpFailure('离机对象上传失败', put);
+    await put.body?.cancel().catch(() => undefined);
+    head = await inspect();
+  }
   if (!head.ok) throw await r2HttpFailure('离机对象回读校验失败', head);
   const lengthHeader = head.headers.get('content-length');
   const bytes = Number(lengthHeader || '0');
@@ -226,7 +258,7 @@ export async function uploadAndVerifyR2Object(opts: {
     ].filter(Boolean).join('；');
     throw new Error(`离机对象大小或 checksum 与本地产物不一致：${parts}`);
   }
-  return { objectKey: opts.objectKey, bytes, sha256 };
+  return { objectKey: opts.objectKey, bytes, sha256, ...(recovery ? { recovery } : {}) };
 }
 
 /**
