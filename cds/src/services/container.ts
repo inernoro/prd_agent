@@ -109,7 +109,15 @@ export interface ProjectNetworkResolver {
   resolveProfileStorage?(entry: Pick<BranchEntry,'id'|'projectId'>,profile: BuildProfile): BuildProfile;
 }
 
+export class StoppedAppCleanupError extends Error {
+  constructor(readonly reason: 'identity_unconfirmed' | 'target_changed' | 'state_unconfirmed' | 'inspect_unavailable'
+    | 'removal_unconfirmed' | 'absence_unconfirmed') {
+    super('未能确认旧服务已安全清理，已保留服务记录');
+  }
+}
+
 export interface ContainerRemoveContext {
+  stoppedApp?: Pick<ServiceState, 'containerId' | 'runtimeKind' | 'staticWeb' | 'creationIssued'>;
   beforeRemove?: () => Promise<void>;
   requiredRunningContainerId?: string;
   assertCurrent?: (step: string) => void;
@@ -3456,7 +3464,80 @@ export class ContainerService {
    * force-rebuild / janitor 回收)。停止后还想唤醒请用 stop()。
    * (这是 2026-05 重构前 stop() 的原始行为,改名以显式暴露"删"的语义。)
    */
+  // 清理“损坏”服务不是普通停服。清单只能选出候选，实际删除必须核实实例、
+  // 项目和旧容器身份。只用不可变 ID 执行非强制 rm，让 Docker 兜住并发启动。
+  private async removeStoppedApp(containerName: string, context: ContainerRemoveContext): Promise<void> {
+    const saved = context.stoppedApp!;
+    const fail = (reason: StoppedAppCleanupError['reason'] = 'identity_unconfirmed') => new StoppedAppCleanupError(reason);
+    if (!context.projectId || !context.branchId || !context.profileId || !context.assertCurrent) throw fail();
+    const check = context.assertCurrent;
+    check('before stopped service inspection');
+    if (this.staticSites?.has(containerName)) throw fail('state_unconfirmed');
+    if (saved.runtimeKind === 'static' || containerName.startsWith('static:') || saved.staticWeb) {
+      const runtime = saved.staticWeb;
+      if (!runtime || runtime.id !== saved.containerId || runtime.serviceName !== containerName
+        || runtime.projectId !== context.projectId || runtime.branchId !== context.branchId
+        || runtime.profileId !== context.profileId || this.staticSites?.has(runtime.id)) throw fail();
+      const tracked = this.stoppedStaticSites.get(runtime.id);
+      if (!tracked || tracked.runtime.serviceName !== runtime.serviceName || tracked.runtime.projectId !== runtime.projectId
+        || tracked.runtime.branchId !== runtime.branchId || tracked.runtime.profileId !== runtime.profileId) throw fail();
+      check('before stopped static artifact discard');
+      await this.staticWebService().discard(tracked.runtime);
+      check('after stopped static artifact discard');
+      if (this.staticSites?.has(runtime.id) || this.stoppedStaticSites.get(runtime.id) !== tracked) throw fail();
+      this.stoppedStaticSites.delete(runtime.id);
+      return;
+    }
+    const validId = (id: string) => /^[a-f0-9]{64}$/.test(id);
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,255}$/.test(containerName)
+      || (saved.containerId && !validId(saved.containerId)) || (saved.creationIssued && !saved.containerId)) throw fail();
+    const shell = this.qualifiedShell(check);
+    const releaseMemory = deploymentPhaseBudget.captureMemoryRelease(containerName);
+    const format = '{"id":{{json .Id}},"name":{{json .Name}},"running":{{json .State.Running}},"restarting":{{json .State.Restarting}},"status":{{json .State.Status}},"managed":{{json (index .Config.Labels "cds.managed")}},"type":{{json (index .Config.Labels "cds.type")}},"project":{{json (index .Config.Labels "cds.project.id")}},"branch":{{json (index .Config.Labels "cds.branch.id")}},"profile":{{json (index .Config.Labels "cds.profile.id")}},"instance":{{json (index .Config.Labels "cds.instance")}}}';
+    const inspect = async (target: string): Promise<string | null> => {
+      const result = await shell.exec(`docker inspect --type container --format ${this.shellQuote(format)} -- ${this.shellQuote(target)}`,
+        { executionLane: 'observation', timeout: 5000 });
+      check('after stopped service inspection');
+      if (result.exitCode !== 0) {
+        const missing = /^(?:error(?::| response from daemon:)\s*)?no such (?:container|object):\s*([^\s]+)$/i.exec(result.stderr.trim());
+        if (result.exitCode === 1 && ['', '[]'].includes(result.stdout.trim()) && missing?.[1] === target) return null;
+        throw fail('inspect_unavailable');
+      }
+      let value;
+      try { value = JSON.parse(result.stdout); } catch { throw fail('inspect_unavailable'); }
+      if (!value || typeof value.id !== 'string' || !validId(value.id) || value.name !== '/' + containerName
+        || (saved.containerId && saved.containerId !== value.id)
+        || value.instance !== computeCdsInstanceId(this.config.repoRoot) || value.type !== 'app' || value.managed !== 'true'
+        || value.project !== context.projectId || value.branch !== context.branchId || value.profile !== context.profileId) throw fail();
+      if (value.running !== false || value.restarting !== false || !['exited', 'dead'].includes(value.status)) {
+        throw fail('state_unconfirmed');
+      }
+      return value.id;
+    };
+    const id = await inspect(containerName);
+    if (id) {
+      check('before stopped service removal');
+      const result = await shell.exec('docker rm ' + id, {
+        executionLane: 'operation', executionPurpose: 'temporary-cleanup', timeout: 10000,
+      });
+      check('after stopped service removal');
+      if (result.exitCode !== 0 && !(result.exitCode === 1 && !result.stdout.trim()
+        && result.stderr.trim() === 'Error response from daemon: No such container: ' + id)) throw fail('removal_unconfirmed');
+      if (await inspect(containerName)) throw fail('absence_unconfirmed');
+    }
+    const expected = id || saved.containerId;
+    if (expected && await inspect(expected)) throw fail('absence_unconfirmed');
+    check('after stopped service absence confirmed');
+    releaseMemory();
+  }
+
   async remove(containerName: string, context: ContainerRemoveContext = {}): Promise<void> {
+    if (context.stoppedApp) {
+      return deploymentPhaseBudget.run('cleanup', { projectId: context.projectId || undefined,
+        branchId: context.branchId || undefined, profileId: context.profileId || undefined,
+        operationId: context.operationId, operationGeneration: context.operationGeneration },
+      () => this.removeStoppedApp(containerName, context), { check: () => context.assertCurrent?.('stopped cleanup admission') });
+    }
     if (this.staticSites?.has(containerName) || containerName.startsWith('static:')
       || [...this.stoppedStaticSites.values()].some(site => site.runtime.serviceName === containerName)) {
       context.assertCurrent?.('before static site removal');
