@@ -7216,7 +7216,9 @@ function summarizeVersionNote(rawNote: string): { headline: string; tags: string
     pushTag(m[0]);
   }
   if (/无横线|去横线/.test(clean)) pushTag('无横线');
-  if (/375px|窄屏|mobilePrimary/i.test(clean)) pushTag('窄屏可达');
+  const mentionsPhoneWidth = [...clean.matchAll(/(\d+(?:\.\d+)?)\s*px\b/gi)]
+    .some(([, width]) => Number(width) === 375);
+  if (mentionsPhoneWidth || /窄屏|mobilePrimary/i.test(clean)) pushTag('窄屏可达');
   if (/16:10|实拍/.test(clean)) pushTag('16:10 实拍');
   if (/画板|沙盒/.test(clean)) pushTag('多画板');
 
@@ -8044,6 +8046,8 @@ export function DesignFrameworkView({
               type="button"
               ref={toolsButton}
               className="ep-button fw2-more-trigger"
+              aria-label="更多工具"
+              title="更多工具"
               aria-haspopup="menu"
               aria-expanded={moreToolsOpen}
               aria-controls={moreToolsOpen ? toolsMenuId : undefined}
