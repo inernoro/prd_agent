@@ -125,14 +125,18 @@ export { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, framework
 
 export type FrameworkTab = (typeof frameworkTabs)[number] | `custom-${string}`;
 
-const PRIMARY_TABS: Array<{ id: (typeof frameworkTabs)[number]; no?: string; label: string; firstWord?: string }> = [
-  { id: 'overview', no: '00', firstWord: '初衷与范围', label: '首页 · 截图与外壳' },
-  { id: 'principles', no: '01', label: '交互原则与架构' },
-  { id: 'tokens', no: '02', label: '设计规范' },
-  { id: 'components', no: '03', label: '组件 (14)' },
-  { id: 'states', no: '04', label: '通用状态 (10)' },
-  { id: 'adoption', label: '采用与绑定' },
-  { id: 'history', label: '提议与版本' },
+const PRIMARY_TABS: Array<{
+  id: (typeof frameworkTabs)[number];
+  group: 'spec' | 'gov';
+  label: string;
+}> = [
+  { id: 'overview', group: 'spec', label: '初衷与范围' },
+  { id: 'principles', group: 'spec', label: '交互原则' },
+  { id: 'tokens', group: 'spec', label: '设计规范' },
+  { id: 'components', group: 'spec', label: '组件' },
+  { id: 'states', group: 'spec', label: '通用状态' },
+  { id: 'adoption', group: 'gov', label: '采用与绑定' },
+  { id: 'history', group: 'gov', label: '提议与版本' },
 ];
 
 const diffDecision = { framework: '进入公共框架', module: '留在模块规则', pending: '待实现方确认' } as const;
@@ -8191,64 +8195,81 @@ export function DesignFrameworkView({
         </div>
       )}
 
-      {/* A-20 回归契约：aria-label="框架标签"，且首项文本以「初衷与范围」开头 */}
+      {/* A-20 回归契约：aria-label="框架标签"，且首项文本以「初衷与范围」开头；双区暖石分段槽紧凑左对齐 */}
       <nav ref={tabBar} className="fw2-tabs dw-tabrow dw-tablinks" aria-label="框架标签">
-        {PRIMARY_TABS.map(item => {
-          const isCurrent = !activeCustomBoard && normalizedTab === item.id;
+        {(['spec', 'gov'] as const).map(groupKey => {
+          const groupTabs = PRIMARY_TABS.filter(item => item.group === groupKey);
           return (
-            <button
-              key={item.id}
-              type="button"
-              className="fw2-tab dw-tab"
-              data-testid={`fw-tab-${item.id}`}
-              aria-current={isCurrent}
-              onClick={() => {
-                setSelectedCustomNo(null);
-                onTab(item.id);
-              }}
+            <div
+              key={groupKey}
+              className="fw2-tab-track"
+              role="group"
+              aria-label={groupKey === 'spec' ? '规范视图' : '治理与版本'}
             >
-              {item.firstWord ? (
-                <>
-                  <span>{item.firstWord}</span>
-                  <span className="fw2-tab-no"> {item.no}</span>
-                </>
-              ) : (
-                <>
-                  {item.no && <span className="fw2-tab-no">{item.no} </span>}
-                  <span>
-                    {item.id === 'components'
-                      ? effectiveTier === 'strict'
-                        ? `组件全集 (${COMMERCIAL_COMPONENT_DEFS.length})`
-                        : effectiveTier === 'loose'
-                          ? '核心组件 (6)'
-                          : `组件 (${profile.componentSpecimens.length})`
-                      : item.id === 'states'
-                        ? effectiveTier === 'loose'
-                          ? '核心状态 (4)'
-                          : `通用状态 (${profile.stateSpecimens.length})`
-                        : item.label}
-                  </span>
-                </>
-              )}
-              {item.id === 'adoption' && used.length > 0 && <span className="fw2-tab-count">{used.length}</span>}
-              {item.id === 'history' && pendingProposals > 0 && <span className="fw2-tab-count">{pendingProposals}</span>}
-            </button>
+              {groupTabs.map(item => {
+                const isCurrent = !activeCustomBoard && normalizedTab === item.id;
+                const label =
+                  item.id === 'components'
+                    ? effectiveTier === 'strict'
+                      ? '组件全集'
+                      : effectiveTier === 'loose'
+                        ? '核心组件'
+                        : '组件'
+                    : item.id === 'states'
+                      ? effectiveTier === 'loose'
+                        ? '核心状态'
+                        : '通用状态'
+                      : item.label;
+                const count =
+                  item.id === 'components'
+                    ? effectiveTier === 'strict'
+                      ? COMMERCIAL_COMPONENT_DEFS.length
+                      : effectiveTier === 'loose'
+                        ? 6
+                        : profile.componentSpecimens.length
+                    : item.id === 'states'
+                      ? effectiveTier === 'loose'
+                        ? 4
+                        : profile.stateSpecimens.length
+                      : item.id === 'adoption'
+                        ? used.length
+                        : item.id === 'history'
+                          ? pendingProposals
+                          : 0;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="fw2-tab dw-tab"
+                    data-testid={`fw-tab-${item.id}`}
+                    aria-current={isCurrent}
+                    onClick={() => {
+                      setSelectedCustomNo(null);
+                      onTab(item.id);
+                    }}
+                  >
+                    <span>{label}</span>
+                    {count > 0 && <span className="fw2-tab-count">{count}</span>}
+                  </button>
+                );
+              })}
+
+              {groupKey === 'spec' &&
+                customBoards.map(cb => (
+                  <button
+                    key={cb.no}
+                    type="button"
+                    className="fw2-tab dw-tab"
+                    data-testid={`fw-tab-custom-${cb.no}`}
+                    aria-current={activeCustomBoard?.no === cb.no}
+                    onClick={() => setSelectedCustomNo(cb.no)}
+                  >
+                    <span>{cb.shortTitle}</span>
+                  </button>
+                ))}
+            </div>
           );
         })}
-
-        {customBoards.map(cb => (
-          <button
-            key={cb.no}
-            type="button"
-            className="fw2-tab dw-tab"
-            data-testid={`fw-tab-custom-${cb.no}`}
-            aria-current={activeCustomBoard?.no === cb.no}
-            onClick={() => setSelectedCustomNo(cb.no)}
-          >
-            <span className="fw2-tab-no">{cb.no} </span>
-            <span>{cb.shortTitle}</span>
-          </button>
-        ))}
       </nav>
 
       <div style={{ marginTop: '0.875rem' }}>
