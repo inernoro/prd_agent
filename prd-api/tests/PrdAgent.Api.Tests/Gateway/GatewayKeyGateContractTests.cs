@@ -823,6 +823,36 @@ public class GatewayKeyGateContractTests
     }
 
     [Theory]
+    [InlineData("Key limit exceeded (total limit). Does not reset.", true)]
+    [InlineData("Access denied", false)]
+    public async Task NativeResponses_QuotaDenialPreservesEvidenceAndUsesRecoverableHealth(string message, bool quota)
+    {
+        var payload = JsonSerializer.Serialize(new { error = new { message, code = 403 } });
+        var handler = new NativeResponsesHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)
+        { Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json") }));
+        var starts = new List<LlmLogStart>();
+        var dones = new List<LlmLogDone>();
+        var resolver = NativeResponsesResolver(offeringId: "tracked-route");
+        await using var app = BuildHostWithGateway(NativeResponsesGateway(resolver, handler, NativeResponsesLogWriter(starts, dones).Object));
+        await app.StartAsync();
+        try
+        {
+            using var response = await GatewayAuthorizedTaskFixture.Client(app).SendAsync(
+                NativeResponsesRequest(new JsonObject { ["store"] = false, ["input"] = "test" }, "native-403"));
+            response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+            (await response.Content.ReadAsStringAsync()).ShouldBe(payload);
+            dones.Single().ProviderAttempts!.Last(x => x.ReachedProvider == true).Error.ShouldBe(
+                quota ? GatewayBillingFailure.QuotaExceeded : "NATIVE_RESPONSES_UPSTREAM_FAILED");
+            resolver.Verify(x => x.RecordFailureAsync(It.Is<ModelResolutionResult>(r => r.OfferingId == "tracked-route"),
+                It.IsAny<CancellationToken>()), quota ? Times.Once() : Times.Never());
+            resolver.Verify(x => x.RecordUnavailableAsync(It.IsAny<ModelResolutionResult>(), It.IsAny<CancellationToken>()),
+                quota ? Times.Never() : Times.Once());
+            resolver.Verify(x => x.RecordSuccessAsync(It.IsAny<ModelResolutionResult>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+        finally { await app.StopAsync(); }
+    }
+
+    [Theory]
     [InlineData(429, "{\"error\":{\"code\":\"rate_limit\"}}", "application/json")]
     [InlineData(200, "data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}}\n\n", "text/event-stream")]
     [InlineData(200, "data: {\"type\":\"response.created\"}\n\n", "text/event-stream")]
@@ -1237,14 +1267,14 @@ public class GatewayKeyGateContractTests
     }
 
     private static Mock<IModelResolver> NativeResponsesResolver(bool? functionCalling = true,
-        string model = "native-model", bool? vision = true, string? logicalModelPublicId = null)
+        string model = "native-model", bool? vision = true, string? logicalModelPublicId = null, string? offeringId = null)
     {
         var resolver = new Mock<IModelResolver>();
         resolver.Setup(x => x.ResolveAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(),
             It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ModelResolutionResult
             {
                 Success = true, ActualModel = model, ActualPlatformId = "native-platform", ApiUrl = "https://upstream.test",
-                LogicalModelPublicId = logicalModelPublicId,
+                LogicalModelPublicId = logicalModelPublicId, OfferingId = offeringId,
                 ApiKey = "synthetic-provider-key", PlatformType = "openai", Protocol = "openai",
                 SupportsFunctionCalling = functionCalling, SupportsThinking = true, SupportsVision = vision,
                 InputPricePerMillion = 1, OutputPricePerMillion = 2,

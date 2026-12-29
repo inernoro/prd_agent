@@ -179,12 +179,16 @@ public partial class LlmGateway
                 await write(new(status, contentType, ReadOnlyMemory<byte>.Empty), deadline.Token);
                 await write(new(status, contentType, buffered.ToArray()), deadline.Token);
             }
+            // 仅从网关已提取的终态 error 分类。保留原生响应和 HTTP 状态，内部尝试记录
+            // 不再把明确的额度拒绝压成通用错误，否则 403 会误进永久隔离。
+            var billing = response.IsSuccessStatusCode ? null : GatewayBillingFailure.Classify(status, auditBody);
             outcome = new GatewayRawResponse
             {
                 Success = successful,
                 StatusCode = successful ? status : response.IsSuccessStatusCode ? 502 : status,
-                ErrorCode = successful ? null : response.IsSuccessStatusCode ? "NATIVE_RESPONSES_OUTCOME_UNKNOWN" : "NATIVE_RESPONSES_UPSTREAM_FAILED",
-                ErrorMessage = successful ? null : "上游未返回完整成功结果，请检查本次任务记录",
+                ErrorCode = successful ? null : response.IsSuccessStatusCode ? "NATIVE_RESPONSES_OUTCOME_UNKNOWN"
+                    : billing?.Code ?? "NATIVE_RESPONSES_UPSTREAM_FAILED",
+                ErrorMessage = successful ? null : billing?.UserMessage ?? "上游未返回完整成功结果，请检查本次任务记录",
                 Resolution = resolution,
                 TokenUsage = usage,
                 LogId = logId,
@@ -229,7 +233,8 @@ public partial class LlmGateway
                 {
                     if (outcome.Success) await _modelResolver.RecordSuccessAsync(resolved, CancellationToken.None);
                     else if (!ct.IsCancellationRequested)
-                        await RecordRawProviderFailureAsync(resolved, outcome.StatusCode, outcome.ErrorCode, request, CancellationToken.None);
+                        await RecordRawProviderFailureAsync(resolved, outcome.StatusCode,
+                            auditBody == "{}" ? outcome.ErrorCode : auditBody, request, CancellationToken.None);
                 }
                 catch { /* 健康投影失败不能改变已返回的原生结果或审计结算。 */ }
             }

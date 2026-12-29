@@ -1,4 +1,6 @@
 using PrdAgent.Api.Middleware;
+using PrdAgent.Core.LlmGateway;
+using PrdAgent.Infrastructure.Database;
 using PrdAgent.Infrastructure.Services;
 
 namespace PrdAgent.Api.Services;
@@ -13,6 +15,8 @@ internal sealed class PerceptionHealth
     private readonly TimeProvider _clock;
     private readonly string _revision;
     private FocusSample? _last;
+    private readonly SemaphoreSlim _history = new(1);
+    private (LiteraryModelRoute Route, DateTimeOffset CheckedAt, DateTimeOffset? QuotaAt)? _diagnosis;
 
     private PerceptionHealth(string revision, TimeProvider clock)
     {
@@ -32,7 +36,8 @@ internal sealed class PerceptionHealth
 
     internal LiteraryRecovery Recovery { get; }
     internal sealed record FocusSample(string Revision, DateTimeOffset CheckedAt, int Failures,
-        LiteraryChatAvailability? LiteraryChat, LiteraryRecovery.Receipt? Recovery);
+        LiteraryChatAvailability? LiteraryChat, LiteraryRecovery.Receipt? Recovery,
+        DateTimeOffset? LastQuotaAt = null);
 
     // 共享复查结果并拒绝并发排队。重复读到同一时间戳不构成第二次观测。
     internal async Task<FocusSample?> ReadAsync(
@@ -54,8 +59,42 @@ internal sealed class PerceptionHealth
         finally { _gate.Release(); }
     }
 
+    private async Task<FocusSample> DiagnoseAsync(FocusSample sample, HttpContext context, CancellationToken ct)
+    {
+        var route = Recovery.Candidate(sample.Recovery);
+        if (route == null || !await _history.WaitAsync(0, ct)) return sample;
+        try
+        {
+            if (_diagnosis is not { } last || last.Route != route
+                || sample.CheckedAt - last.CheckedAt >= TimeSpan.FromMinutes(1)
+                || sample.Recovery?.CompletedAt > last.CheckedAt)
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromSeconds(2));
+                var db = context.RequestServices.GetRequiredService<MongoDbContext>();
+                var config = context.RequestServices.GetRequiredService<IConfiguration>();
+                var tenant = config["LlmGateway:InternalTenantId"]?.Trim() is { Length: > 0 } configured
+                    ? configured : GatewayTenantDefaults.InternalTenantId;
+                var at = await LiteraryFailureHistory.LastQuotaAsync(db.LlmRequestLogs, tenant, route, sample.CheckedAt, deadline.Token);
+                _diagnosis = (route, sample.CheckedAt, at);
+            }
+            return sample with { LastQuotaAt = _diagnosis.Value.QuotaAt };
+        }
+        // 旁证失败不能遮蔽实时状态，也不能沿用过期的拒绝原因。
+        catch (Exception e) when (!ct.IsCancellationRequested
+            && e is MongoDB.Driver.MongoException or OperationCanceledException or FormatException)
+        {
+            context.RequestServices.GetRequiredService<ILogger<PerceptionHealth>>()
+                .LogWarning("文学创作历史拒绝证据暂不可读，保留实时读数。类型 {Kind}", e.GetType().Name);
+            _diagnosis = (route, sample.CheckedAt, null);
+            return sample;
+        }
+        finally { _history.Release(); }
+    }
+
     internal void Map(IEndpointRouteBuilder app)
     {
+        var digest = Environment.GetEnvironmentVariable("MAP_PERCEPTION_READER_SHA256");
         app.MapGet("/api/healthz/perception", (HttpContext context, ApiFaultTracker faults) =>
         {
             context.Response.Headers.CacheControl = "private, no-store";
@@ -76,10 +115,19 @@ internal sealed class PerceptionHealth
             context.Response.Headers.CacheControl = "private, no-store";
             try
             {
+                var authorized = LiteraryFailureHistory.Authorized(digest, context.Request.Headers.Authorization.ToString());
+                if (!authorized && context.Request.Headers.ContainsKey("Authorization")) return Results.Unauthorized();
                 var sample = await ReadAsync(catalog.CheckLiteraryChatAsync, ct);
-                return sample is null
-                    ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable)
-                    : Results.Json(sample, contentType: "application/health+json");
+                if (sample is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+                // 公开接口始终返回匿名聚合。分支绑定的专用读取方才能核对故障证据。
+                var visible = authorized
+                    ? await DiagnoseAsync(sample, context, ct)
+                    : sample with { Recovery = null, LastQuotaAt = null };
+                return Results.Json(visible, contentType: "application/health+json");
+            }
+            catch (MongoDB.Driver.MongoException)
+            {
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {

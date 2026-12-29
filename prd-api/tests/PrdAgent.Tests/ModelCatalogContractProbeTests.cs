@@ -230,8 +230,19 @@ public class ModelCatalogContractProbeTests
         await foreach (var chunk in client.StreamGenerateAsync("system", [new() { Role = "user", Content = "test" }], false))
             chunks.Add(chunk);
         Assert.Equal(["start", "delta", "done"], chunks.Select(x => x.Type));
-        Assert.Equal(new StreamRouteReceipt(route.PublicId, route.Platform, route.Model, true, false), chunks[0].RouteReceipt);
+        var expected = StreamRouteReceipt.Create(route.PublicId, route.Platform, route.Model, true, false);
+        Assert.Equal(expected, chunks[0].RouteReceipt);
+        var json = new System.Text.Json.JsonSerializerOptions();
+        var start = GatewayClientStreamProtocol.Encode(chunks[0], json);
+        var received = GatewayClientStreamProtocol.Decode(start, json);
+        Assert.Equal(expected, received?.RouteReceipt);
+        Assert.DoesNotContain("provider-primary", start);
+        Assert.DoesNotContain("server-only", start);
+        var previous = System.Text.Json.JsonSerializer.Serialize(chunks[0]);
+        Assert.Null(GatewayClientStreamProtocol.Decode(previous, json)?.RouteReceipt);
+        Assert.Equal(previous, System.Text.Json.JsonSerializer.Serialize(received));
         Assert.DoesNotContain("RouteReceipt", System.Text.Json.JsonSerializer.Serialize(chunks));
+        Assert.Equal("one", GatewayClientStreamProtocol.Decode(GatewayClientStreamProtocol.Encode(chunks[1], json), json)?.Content);
     }
 
     private sealed class FakeGateway(
@@ -318,6 +329,7 @@ public class ModelCatalogContractProbeTests
             {
                 LogicalModelPublicId = request.ExpectedModel,
                 ActualPlatformId = "provider-primary",
+                ActualPlatformName = "Provider display label",
                 ActualModel = $"actual-{request.ExpectedModel}",
                 OfferingId = "server-only",
                 Success = true,

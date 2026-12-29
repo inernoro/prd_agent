@@ -1,3 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
+using MongoDB.Driver;
+using PrdAgent.Core.Models;
+using PrdAgent.Core.LlmGateway;
 using Microsoft.AspNetCore.Http;
 using PrdAgent.Core.Interfaces;
 using System.Text.Json;
@@ -11,6 +16,85 @@ namespace PrdAgent.Api.Tests.Middleware;
 
 public sealed class PerceptionLogTests
 {
+    private const string QuotaTerminal =
+        """{"_gateway_audit":"native-responses-terminal-usage","error":{"message":"Key limit exceeded (total limit). Does not reset.","code":403}}""";
+
+    [Fact]
+    public void OnlyTheBoundReaderCanSeeRouteEvidence()
+    {
+        var reader = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(reader)));
+        Assert.True(LiteraryFailureHistory.Authorized(digest.ToLowerInvariant(), "Bearer " + reader));
+        Assert.False(LiteraryFailureHistory.Authorized(null, "Bearer " + reader));
+        Assert.False(LiteraryFailureHistory.Authorized(digest, "Bearer " + digest));
+        Assert.False(LiteraryFailureHistory.Authorized(digest, "Bearer " + reader + " "));
+        Assert.False(LiteraryFailureHistory.Authorized(new string('g', 64), "Bearer " + reader));
+        Assert.False(LiteraryFailureHistory.Authorized(digest, ""));
+    }
+
+    [Fact]
+    public void QuotaNeedsAStructuredRejectionNeverAnAnswerOrAnOrdinaryForbidden()
+    {
+        Assert.True(LiteraryFailureHistory.IsQuota(403, QuotaTerminal, "NATIVE_RESPONSES_UPSTREAM_FAILED"));
+        Assert.True(LiteraryFailureHistory.IsQuota(429, null, GatewayBillingFailure.QuotaExceeded));
+        Assert.False(LiteraryFailureHistory.IsQuota(200, QuotaTerminal, GatewayBillingFailure.QuotaExceeded));
+        Assert.False(LiteraryFailureHistory.IsQuota(403, QuotaTerminal.Replace("Key limit exceeded", "Forbidden"), null));
+        Assert.False(LiteraryFailureHistory.IsQuota(403, QuotaTerminal.Replace("_gateway_audit", "body"), null));
+        Assert.False(LiteraryFailureHistory.IsQuota(403, QuotaTerminal.Replace("error", "prompt"), null));
+        Assert.False(LiteraryFailureHistory.IsQuota(403, "Key limit exceeded", null));
+        Assert.False(LiteraryFailureHistory.IsQuota(403, "{", null));
+        Assert.False(LiteraryFailureHistory.IsQuota(403, "[]", null));
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task LastRejectionIsBoundToThePhysicalRouteAndSupersededBySuccess()
+    {
+        var client = new MongoClient("mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=3000");
+        var dbName = "perception_" + Guid.NewGuid().ToString("N");
+        var logs = client.GetDatabase(dbName).GetCollection<LlmRequestLog>("events");
+        var now = DateTimeOffset.FromUnixTimeSeconds(1800000000);
+        var route = new LiteraryModelRoute("logical", "p", "m", "Unavailable", true);
+        LlmRequestLog Row(int age) => new()
+        {
+            StartedAt = now.AddSeconds(-age).UtcDateTime, TenantId = "tenant", SourceSystem = "map",
+            PlatformId = route.Platform, Model = route.Model, LogicalModelPublicId = route.PublicId,
+            StatusCode = 403, Status = "failed", AnswerText = QuotaTerminal,
+            ProviderAttempts = [new LlmProviderAttempt
+                { ReachedProvider = true, StatusCode = 403, PlatformId = route.Platform, Model = route.Model }]
+        };
+        Task<DateTimeOffset?> Read() =>
+            LiteraryFailureHistory.LastQuotaAsync(logs, "tenant", route, now, CancellationToken.None);
+        try
+        {
+            var otherTenant = Row(2);
+            otherTenant.TenantId = "other";
+            var otherPlatform = Row(3);
+            otherPlatform.PlatformId = "other";
+            var otherPool = Row(4);
+            otherPool.LogicalModelPublicId = "other";
+            var wrongSource = Row(5);
+            wrongSource.SourceSystem = "other";
+            var wrongAttempt = Row(6);
+            wrongAttempt.ProviderAttempts![0].Model = "different";
+            await logs.InsertManyAsync([otherTenant, otherPlatform, otherPool, wrongSource, Row(31 * 86400), Row(-1)]);
+            Assert.Null(await Read());
+            await logs.InsertOneAsync(Row(7));
+            Assert.Equal(now.AddSeconds(-7), await Read());
+            await logs.InsertOneAsync(wrongAttempt);
+            Assert.Null(await Read());
+            await logs.InsertOneAsync(Row(2));
+            Assert.Equal(now.AddSeconds(-2), await Read());
+            var success = Row(1);
+            success.Status = "succeeded";
+            success.StatusCode = 200;
+            success.ProviderAttempts = null;
+            await logs.InsertOneAsync(success);
+            Assert.Null(await Read());
+        }
+        finally { await client.DropDatabaseAsync(dbName); }
+    }
+
     private static DefaultHttpContext LocalPoll()
     {
         var ctx = new DefaultHttpContext();
@@ -150,7 +234,7 @@ public sealed class PerceptionLogTests
     }
 
     private static LLMStreamChunk Start(string platform = "provider-A", bool halfOpen = true, bool fallback = false)
-        => new() { Type = "start", RouteReceipt = new("public-model", platform, "actual-model", halfOpen, fallback) };
+        => new() { Type = "start", RouteReceipt = StreamRouteReceipt.Create("public-model", platform, "actual-model", halfOpen, fallback) };
 
     [Fact]
     public void RecoveryRequiresTheSameHalfOpenRouteAndCompletedPersistedWork()

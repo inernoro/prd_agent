@@ -18,6 +18,13 @@ internal sealed class LiteraryRecovery(TimeProvider clock)
     private DateTimeOffset _eligibleAt;
     private Attempt? _active;
 
+    internal LiteraryModelRoute? Candidate(Receipt? receipt)
+    {
+        lock (_gate)
+            return receipt is { Phase: "waiting" or "failed" or "fallback" } && receipt == _receipt
+                && _eligibleAt != DateTimeOffset.MinValue ? _route : null;
+    }
+
     internal Receipt? Observe(ModelCatalogContractProbeResult snapshot)
     {
         lock (_gate)
@@ -94,8 +101,7 @@ internal sealed class LiteraryRecovery(TimeProvider clock)
                     _started = true;
                     var r = chunk.RouteReceipt;
                     _fallback = r?.Fallback == true;
-                    _matched = r is { HalfOpen: true, Fallback: false } && r.PublicId == route.PublicId
-                        && r.Platform == route.Platform && r.Model == route.Model;
+                    _matched = r == StreamRouteReceipt.Create(route.PublicId, route.Platform, route.Model, true, false);
                     break;
                 case "delta":
                     if (_matched && !string.IsNullOrWhiteSpace(chunk.Content)) _hasOutput = true;

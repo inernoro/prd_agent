@@ -2502,14 +2502,8 @@ public class ImageMasterController : ControllerBase
             var appCallerCode = AppCallerRegistry.LiteraryAgent.Content.Chat;
             // 用户指定的模型作为 expectedModel 提示 Gateway 调度
             var userModelId = (request?.ModelId ?? string.Empty).Trim();
-            var expected = string.IsNullOrWhiteSpace(userModelId) ? null : userModelId;
-            var preview = HttpContext.RequestServices?.GetService<PrdAgent.Api.Services.PerceptionHealth>();
-            // 预览使用相同的 Gateway 请求构造器，在 MAP 进程读取 /gw/v1/stream 的最终解析。
-            // 原 client-stream 仅传递展示名，不能判断是否换线。两条路径都只发一次业务请求。
-            ILLMClient llmClient = preview == null || expected == null
-                ? _gateway.CreateClient(appCallerCode, "chat", includeThinking: true, expectedModel: expected)
-                : new GatewayLLMClient(_gateway, appCallerCode, "chat", includeThinking: true,
-                    contextAccessor: _llmRequestContext, expectedModel: expected);
+            var llmClient = _gateway.CreateClient(appCallerCode, "chat", includeThinking: true,
+                expectedModel: string.IsNullOrWhiteSpace(userModelId) ? null : userModelId);
             var requestId = Guid.NewGuid().ToString("N");
             using var _ = _llmRequestContext.BeginScope(new LlmRequestContext(
                 RequestId: requestId,
@@ -2582,6 +2576,7 @@ public class ImageMasterController : ControllerBase
                 catch (Exception ex) when (ex.InnerException is OperationCanceledException) { clientDisconnected = true; }
             }
 
+            var preview = HttpContext.RequestServices?.GetService<PrdAgent.Api.Services.PerceptionHealth>();
             using var evidence = preview?.Recovery.Begin(userModelId);
             await foreach (var chunk in client.StreamGenerateAsync(systemPrompt, messages, false, CancellationToken.None))
             {
