@@ -6588,7 +6588,7 @@ export function createServer(deps: ServerDeps): express.Express {
   };
   const reports = monitorMemoryReport(
     (projects, includeHost, global, period) => readMemoryProgress(projects,includeHost,global,
-      () => deps.stateService.getAllBranches(),period,operations),
+      () => deps.stateService.getAllBranches(),period,operations,deps.schedulerService),
     () => deps.stateService.getProjects().filter(p => !p.mirror).map(p => p.id), !!operations, deps.serverEventLogStore);
   deps.registerMemoryReportCheck?.(reports.healthy);
   app.use('/api', createSpeedRouter({

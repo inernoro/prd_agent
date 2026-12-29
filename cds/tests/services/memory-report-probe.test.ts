@@ -41,3 +41,13 @@ it('容忍无历史的预览实例，拒绝空对象、序列化缺失或读取�
   }
   expect(await monitorMemoryReport(async()=>{throw Error('refused');},all,true).healthy()).toBe(false);
 });
+
+it('休眠估算部分缺测却显示总量时，主动健康检查也要报警', async () => {
+  const reading: MemoryReport = { ...report, current:{...report.current, sleep:{
+    status:'enabled',tickSeconds:60,tiers:[{waitSeconds:0,idleSeconds:3600,candidates:5,measured:2,observedMiB:500}],
+  }} };
+  const record=vi.fn();
+  const probe=monitorMemoryReport(async (_a,_b,_c,period)=>period==='now'?report:reading, all,true,{record} as never);
+  expect(await probe.healthy()).toBe(false);
+  expect(record).toHaveBeenCalledWith(expect.objectContaining({action:'contract-invalid',details:{period:'1h'}}));
+});

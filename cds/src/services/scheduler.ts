@@ -4,6 +4,7 @@ import type { StateService } from './state.js';
 import { resolveBranchProtection } from './branch-protection.js';
 import { resolvePreviewActivity, type PreviewActivityUnknownReason } from '../forwarder/preview-activity.js';
 import { serviceRuntimeRefs } from './service-runtime.js';
+import type { SleepEstimate } from '../shared/memory-progress.js';
 import type { PreviewMemoryCapacity } from './deployment-phase-budget.js';
 import { isRemoteExecutorOwned } from './executor-ownership.js';
 import { isAutoWakeEligible } from './branch-wake-eligibility.js';
@@ -709,6 +710,45 @@ export class SchedulerService {
     return [branch.createdAt, branch.lastAccessedAt, branch.lastPushAt, branch.lastDeployDispatchAt,
       branch.lastDeployAt, branch.lastDeployStartedAt, branch.lastReadyAt, branch.restoredFromArchiveAt,
       branch.lastAiOccupantAt, branch.lastPullAt].every(t => t == null || Date.parse(t) <= through);
+  }
+
+  /** 供已展开的内存报告使用。与实际调度共用压力分档和保护判断，不触发采样、策略推进或休眠。 */
+  sleepEstimate(projects: ReadonlySet<string>, memory: (branch: BranchEntry) => number | null): SleepEstimate | undefined {
+    if (!this.memoryCapacityProvider) return;
+    const now = this.clock.now();
+    const ttl = this.config.idleTTLSeconds || 900;
+    const tickSeconds = Math.max(1, this.config.tickIntervalSeconds || 60);
+    const activity = this.previewActivityStatus();
+    const age = now - Date.parse(activity?.observedAt ?? '');
+    const known = activity?.status === 'ready' && age >= 0 && age <= tickSeconds * 2000;
+    const status = !this.isEnabled() ? 'disabled' : known && this.readRunningNames() ? 'enabled' : 'unknown';
+    const tiers = [{ wait: 0, idle: ttl }, ...STARTUP_IDLE_TIERS.filter(t => t.idle < ttl).reverse()]
+      .map(({ wait, idle }) => ({
+        waitSeconds: wait, idleSeconds: idle, candidates: status === 'enabled' ? 0 : null,
+        measured: 0, observedMiB: null as number | null,
+      }));
+    if (status !== 'enabled') return { status, tickSeconds, tiers };
+    // 即使常规门槛也采用严格初筛。真正执行时须重新检查活动、部署和可用预算。
+    for (const branch of this.stateService.getAllBranches()) {
+      if (!projects.has(branch.projectId || 'default') || this.cooling.has(branch.id)
+        || this.occupancy(branch).state !== 'resident' || this.isPinned(branch)) continue;
+      const first = tiers.findIndex(t => this.canRelaxIdle(branch, now - t.idleSeconds * 1000));
+      if (first < 0) continue;
+      const mib = memory(branch);
+      for (let i = first; i < tiers.length; i++) {
+        const tier = tiers[i];
+        tier.candidates = (tier.candidates ?? 0) + 1;
+        if (mib != null && Number.isFinite(mib) && mib > 0) {
+          tier.measured++;
+          tier.observedMiB = (tier.observedMiB ?? 0) + mib;
+        }
+      }
+    }
+    for (const tier of tiers) {
+      if (tier.candidates !== tier.measured) tier.observedMiB = null;
+      else if (tier.observedMiB !== null) tier.observedMiB = Math.ceil(tier.observedMiB);
+    }
+    return { status, tickSeconds, tiers };
   }
 
   private startupPolicy(id: string | undefined, configured: number): CoolingPolicy | undefined {

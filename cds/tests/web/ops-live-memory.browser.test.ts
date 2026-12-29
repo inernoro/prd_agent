@@ -87,3 +87,45 @@ it('历史模块挂起或返回空 400 时，内存准入和告警仍能查看�
     await browser.close();
   }
 }, 30_000);
+
+it('手机展开休眠估算，区分已测占用和缺数，坏的读数只影响该区', async () => {
+  const bundle = await build({
+    stdin: { resolveDir: path.resolve('web'), loader: 'tsx', contents: `
+      import { createRoot } from 'react-dom/client';
+      import { MemoryDetails } from './src/pages/perf/MemoryProgress';
+      const root = createRoot(document.getElementById('root'));
+      window.show = sleep => root.render(<MemoryDetails report={{timeline:null,current:{
+        waiting:2, longestMs:4000, sampledAt:null, sleep,
+      }}}/>);
+    ` },
+    alias: { '@': path.resolve('web/src') }, define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+    loader: { '.css': 'css', '.svg': 'dataurl' }, jsx:'automatic', bundle:true, write:false, outdir:'out',
+  });
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  try {
+    const page = await browser.newPage({ viewport:{width:360,height:800}, offline:true });
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.setContent('<main id="root" class="sp-memory" style="padding:16px"></main>');
+    await page.addStyleTag({content:bundle.outputFiles.find(x=>x.path.endsWith('.css'))!.text});
+    await page.addScriptTag({content:bundle.outputFiles.find(x=>x.path.endsWith('.js'))!.text});
+    const show = (value:unknown) => page.evaluate(v=>(window as any).show(v),value);
+    await show({status:'enabled',tickSeconds:60,tiers:[
+      {waitSeconds:0,idleSeconds:86400,candidates:1,measured:1,observedMiB:1400},
+      {waitSeconds:120,idleSeconds:43200,candidates:5,measured:4,observedMiB:null},
+    ]});
+    const table = page.getByRole('table',{name:'当前休眠候选占用'});
+    await table.waitFor({timeout:4000});
+    expect(await table.innerText()).toMatch(/1\.4 GiB/);
+    expect(await table.innerText()).toContain('已测 4/5');
+    expect(await page.evaluate(()=>document.body.scrollWidth<=innerWidth)).toBe(true);
+    await show({status:'enabled',tickSeconds:60,tiers:[null]});
+    await page.getByText('休眠估算暂时不可用。').waitFor({timeout:3000});
+    expect(await page.getByText('4 秒').count()).toBe(1);
+    expect(await table.count()).toBe(0);
+    await show(undefined);
+    await page.getByText('休眠估算暂时不可用。').waitFor({state:'detached',timeout:3000});
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}, 30_000);

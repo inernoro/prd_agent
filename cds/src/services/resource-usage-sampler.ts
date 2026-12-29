@@ -105,6 +105,34 @@ let observedRunningNames: ReadonlySet<string> | null = null;
 // 分支额度只信任已知分支身份；完整宿主盘点仍供真实内存与驻留查询使用。
 let observedBranchRunningNames = new Set<string>();
 
+// Only one verified sample, never an operation log. The top five in the
+// hotspots panel are insufficient for a complete branch estimate.
+type SleepFrame = Map<string, { projectId: string; branchId: string; service: string; id: string; mib: number }>;
+let sleepFrame: SleepFrame = new Map();
+
+export function observedBranchMiB(branch: BranchEntry, now: number): number | null {
+  if (!latest || now < latest.sampledAt || now - latest.sampledAt >= 2 * latest.intervalMs
+    || !observedRunningNames || !isLocallyOwned(branch.executorId) || branch.remoteDeployment || branch.mirror) return null;
+  const seen = new Set<string>();
+  let mib = 0;
+  for (const [service, svc] of Object.entries(branch.services || {})) {
+    if (svc.staticWeb || svc.runtimeKind === 'static') continue;
+    const running = servingRuntime(svc);
+    if (!running || svc.pendingRuntime || svc.status !== 'running' || svc.profileId !== service
+      || serviceRuntimeRefs(svc).length !== 1 || seen.has(running.containerName)) return null;
+    const id = running.containerId ?? svc.containerId;
+    const sample = sleepFrame.get(running.containerName);
+    if (!id || !sample || !observedRunningNames.has(running.containerName)
+      || sample.projectId !== branch.projectId || sample.branchId !== branch.id || sample.service !== service
+      || !(sample.id === id || sample.id.length === 12 && id.startsWith(sample.id))) return null;
+    seen.add(running.containerName);
+    mib += sample.mib;
+  }
+  // Replicas are not part of the primary service sampler.
+  if (Object.values(branch.replicaSets || {}).some(set => set.members.some(m => m.containerName && observedRunningNames?.has(m.containerName)))) return null;
+  return mib > 0 && Number.isFinite(mib) ? mib : null;
+}
+
 export function getObservedRunningContainerNames(): ReadonlySet<string> | null { return observedRunningNames; }
 
 /** 只由真实停止确认调用；未知或失败停止必须保留盘点。 */
@@ -112,6 +140,7 @@ export function forgetConfirmedStoppedContainers(names: readonly string[]): void
   if (names.length) inventory = null;
   for (const name of names) {
     observedBranchRunningNames.delete(name);
+    sleepFrame.delete(name);
     infraFrame.delete(name);
     missingInfra.delete(name);
     for (const project of serviceFrame.values()) if (project.delete(name)) break;
@@ -149,6 +178,7 @@ export function __setLatestResourceUsageForTests(snapshot: ResourceUsageSnapshot
   samplingIncomplete = false;
   inventory = null;
   serviceFrame.clear();
+  sleepFrame.clear();
   infraFrame.clear();
   missingInfra.clear();
   infraHostMiB = null;
@@ -242,7 +272,7 @@ function safeSampleLabel(label: string): boolean {
 /** Reuse the sampler's exact frame. A Docker name is not an ownership proof:
  * reject ambiguous owners and a prior lifecycle with the same name. */
 function collectServiceFrame(branches: BranchEntry[], stats: Map<string, ContainerStatLite>,
-  running: ReadonlySet<string>, inventory?: ReadonlySet<string> | null): ServiceFrame {
+  running: ReadonlySet<string>, sleeping: SleepFrame, inventory?: ReadonlySet<string> | null): ServiceFrame {
   const frame: ServiceFrame = new Map();
   if (!stats.size) return frame;
   const candidates = new Map<string, { projectId: string; sample: ServiceSample & { branchId:string } } | null>();
@@ -279,6 +309,14 @@ function collectServiceFrame(branches: BranchEntry[], stats: Map<string, Contain
   const groups = new Map<string, [string, ServiceSample & { branchId:string }][]>();
   for (const [name, owner] of candidates) {
     if (!owner) continue;
+    const stat = stats.get(name);
+    // Track exact identities before the top-five cut, only for the latest
+    // confirmed inventory. Unknown identities remain unmeasured.
+    if (inventory?.has(name) && stat?.id && /^[0-9a-f]{12}(?:[0-9a-f]{52})?$/.test(stat.id)
+      && owner.sample.memUsedMB > 0) {
+      sleeping.set(name, { projectId: owner.projectId, branchId: owner.sample.branchId,
+        service: owner.sample.service, id: stat.id, mib: owner.sample.memUsedMB });
+    }
     const rows = groups.get(owner.projectId) ?? [];
     rows.push([name, owner.sample]);
     groups.set(owner.projectId, rows);
@@ -506,7 +544,8 @@ export class ResourceUsageSampler {
       );
       // A stop can be confirmed while docker stats is in flight. Consult the
       // post-await inventory, not the stale names passed to the provider.
-      serviceFrame = collectServiceFrame(branches, statsByContainer, runningNames, actualRunningNames && observedRunningNames);
+      const sleeping: SleepFrame = new Map();
+      const nextFrame = collectServiceFrame(branches, statsByContainer, runningNames, sleeping, actualRunningNames && observedRunningNames);
       // A stop, project move or registry edit may have landed during docker stats.
       const current = infrastructureRefs(this.stateService.getInfraServices?.() ?? [], actualRunningNames && observedRunningNames);
       const infra = new Map<string, InfraMemory>();
@@ -547,6 +586,8 @@ export class ResourceUsageSampler {
       missingInfra = missing;
       infraFrame = infra;
       infraHostMiB = daemonBudget === null ? os.totalmem() / 1048576 : null;
+      serviceFrame = nextFrame;
+      sleepFrame = sleeping;
       latest = snapshot;
       return snapshot;
     } catch (err) {
