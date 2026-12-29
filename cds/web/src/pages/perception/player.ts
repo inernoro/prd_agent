@@ -1,11 +1,10 @@
 import { reducedSurfaceMotion } from '@/lib/surfaceMotion';
-import { createNetwork } from './geometry';
 import { caption, header } from './head';
 import { layout, paint, readPalette, type Layout, type Paint, type Palette, type Target } from './ink';
 import { instruments } from './instruments';
-import { network, type Drawing } from './network';
+import { createNetwork, network, type Drawing } from './replayNetwork';
 import { clamp, frame, duration, slot, time, type Playback, type ReadingFrame, type Signal } from './story';
-import { attachGestures } from './gestures';
+import { attachGestures, panField } from './gestures';
 
 export type Inspection = {
   type: 'sample';
@@ -299,6 +298,11 @@ export class SignalPlayer {
     else this.seek(duration * fraction);
   }
 
+  factLabel(index: number) {
+    const field = this.model.facts[index];
+    return field ? time(field.at, true) + '  ' + field.key + '  ' + field.value : '';
+  }
+
   activate(q: Target, x?: number) {
     const { model, state } = this;
     this.tooltip.hidden = true;
@@ -394,12 +398,7 @@ export class SignalPlayer {
     } = this;
     ui.paused = true;
     ui.hot = -1;
-    const move = (mid: number, prev: number, distance: number, extent: number, world: number) => {
-      const lo = (mid - world * 1.12) * ui.zoom + prev,
-        hi = (mid + world * 0.12) * ui.zoom + prev;
-      return clamp(prev + (((distance * ui.zoom) / cam.scale) * world) / extent, lo, hi);
-    };
-    ui.shift = [move(cam.x, ui.shift[0], dx, size.gw, 1000), move(cam.y, ui.shift[1], dy, size.gh, 780)];
+    panField(ui, cam, size, dx, dy);
     this.draw();
   }
 
