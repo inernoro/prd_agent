@@ -228,15 +228,15 @@ export function MyRecordsListPanel() {
   };
 
   return (
-    <div className="flex flex-col gap-3 h-full min-h-0">
+    <div className="flex flex-col gap-3 h-full min-h-0 max-md:h-auto">
       {/* ── Filter bar ── */}
-      <GlassCard variant="subtle" className="px-4 py-3">
+      <GlassCard variant="subtle" className="px-4 py-3 max-md:px-1!">
         <div className="flex flex-col gap-3">
           {/* 搜索 + 时间范围 */}
           <div className="flex items-center gap-2 flex-wrap">
-            <form onSubmit={onKeywordSubmit} className="flex items-center gap-1.5 flex-1 min-w-[240px]">
+            <form onSubmit={onKeywordSubmit} className="flex items-center gap-1.5 flex-1 min-w-[240px] max-md:min-w-0 max-md:basis-full">
               <div
-                className="flex items-center gap-2 flex-1 px-3 py-1.5 rounded-lg"
+                className="flex items-center gap-2 flex-1 min-w-0 px-3 py-1.5 rounded-lg"
                 style={{
                   background: 'var(--bg-secondary)',
                   border: '1px solid var(--border-primary)',
@@ -248,7 +248,7 @@ export function MyRecordsListPanel() {
                   value={keywordInput}
                   onChange={(e) => setKeywordInput(e.target.value)}
                   placeholder="搜索工作内容或标签..."
-                  className="flex-1 bg-transparent outline-none text-[13px]"
+                  className="min-w-0 flex-1 bg-transparent outline-none text-[13px] max-md:text-base"
                   style={{ color: 'var(--text-primary)' }}
                 />
                 {keywordInput && (
@@ -402,7 +402,7 @@ export function MyRecordsListPanel() {
       </GlassCard>
 
       {/* ── List ── */}
-      <div className="flex-1 min-h-0 overflow-y-auto pr-1" style={{ overscrollBehavior: 'contain', scrollbarWidth: 'thin' }}>
+      <div className="flex-1 min-h-0 overflow-y-auto pr-1 max-md:flex-none max-md:overflow-visible" style={{ overscrollBehavior: 'contain', scrollbarWidth: 'thin' }}>
         {error && (
           <GlassCard variant="subtle" className="px-4 py-3 mb-3">
             <div className="flex items-center justify-between">

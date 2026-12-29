@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { DEFAULT_AVATAR_FALLBACK, resolveLegacyAvatarUrl } from '@/lib/avatar';
 import { useAuthStore } from '@/stores/authStore';
 import { UserAvatar } from './UserAvatar';
+import { PersonAvatar } from './PersonAvatar';
 
 describe('迁移期间的真实历史头像读取', () => {
   beforeAll(() => { Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true); });
@@ -28,6 +29,25 @@ describe('迁移期间的真实历史头像读取', () => {
     await act(async () => changed.dispatchEvent(new Event('error')));
     expect(changed.src).toBe('https://legacy.example/icon/backups/head/new.jpg');
     await act(async () => root.unmount());
+  });
+
+  it('作品作者在旧源恢复前后保留姓名占位，换人时重新从当前源读取', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    useAuthStore.setState({ cdnBaseUrl: 'https://current.example', legacyCdnBaseUrl: '' });
+    try {
+      await act(async () => root.render(<PersonAvatar file="author.jpg" name="林溪" />));
+      const image = () => container.querySelector('img')!;
+      expect(image().src).toBe('https://current.example/icon/backups/head/author.jpg');
+      await act(async () => image().dispatchEvent(new Event('error')));
+      expect(container.textContent).toBe('林');
+      await act(async () => useAuthStore.setState({ legacyCdnBaseUrl: 'https://legacy.example' }));
+      expect(image().src).toBe('https://legacy.example/icon/backups/head/author.jpg');
+      await act(async () => image().dispatchEvent(new Event('error')));
+      expect(container.textContent).toBe('林');
+      await act(async () => root.render(<PersonAvatar file="other.jpg" name="周宁" />));
+      expect(image().src).toBe('https://current.example/icon/backups/head/other.jpg');
+    } finally { await act(async () => root.unmount()); }
   });
 
   it('不改写外部头像、默认头像、目录穿越或非HTTPS旧源', () => {

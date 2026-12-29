@@ -3,6 +3,7 @@ import { ArrowRight, Film, Play, X } from 'lucide-react';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/design/Button';
+import { useWorkPreview } from '@/components/showcase/useWorkPreview';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { getQuickCreationRun, listQuickCreationAssets } from '@/services/real/quickCreation';
@@ -33,12 +34,12 @@ export function VideoPreview({ runId, onClose }: { runId: string; onClose: () =>
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[100] bg-[var(--modal-overlay)]" />
-        <Dialog.Content aria-describedby={undefined} data-video-preview className="fixed left-1/2 top-1/2 z-[101] flex max-h-[calc(100dvh-24px)] w-[min(960px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-3xl border border-token-subtle bg-[var(--bg-secondary)] text-token-primary shadow-2xl">
+        <Dialog.Content aria-describedby={undefined} data-video-preview style={{ maxHeight: 'calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom))' }} className="fixed left-1/2 top-1/2 z-[101] flex overflow-y-auto overscroll-contain w-[min(960px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-3xl border border-token-subtle bg-[var(--bg-secondary)] text-token-primary shadow-2xl">
           <div className="flex items-center justify-between gap-3 border-b border-token-subtle p-4">
             <Dialog.Title className="m-0 min-w-0 truncate text-base font-semibold">{run?.title ?? '视频预览'}</Dialog.Title>
             <Dialog.Close aria-label="关闭预览" className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg hover-bg-soft"><X size={18} /></Dialog.Close>
           </div>
-          <div className="min-h-36">
+          <div className="min-h-36 shrink-0">
             {error ? (
               <div role="status" className="flex flex-wrap items-center gap-3 p-5 text-sm text-token-secondary">
                 {error}<Button size="sm" variant="secondary" onClick={() => setAttempt(value => value + 1)}>重新打开</Button>
@@ -46,7 +47,7 @@ export function VideoPreview({ runId, onClose }: { runId: string; onClose: () =>
             ) : !run ? (
               <p role="status" className="flex items-center gap-2 p-5 text-sm text-token-secondary"><MapSpinner size={16} />正在打开视频</p>
             ) : run.bundleUrl ? (
-              <div className="h-[min(67dvh,590px)] min-h-0">
+              <div className="min-h-0" style={{ height: 'min(67dvh, 590px, max(144px, calc(100dvh - 152px)))' }}>
                 <Suspense fallback={<p role="status" className="flex items-center gap-2 p-5 text-sm"><MapSpinner size={16} />正在打开播放器</p>}>
                   <FilmPlayer run={run} />
                 </Suspense>
@@ -84,7 +85,7 @@ export function VideoShelf({ scope, compact = false, search = '', onWatch, hideW
   const [list, setList] = useState<{ items: QcAsset[]; total: number }>();
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useWorkPreview('filmPreview', scope === 'showcase' && !onWatch);
   const mine = scope === 'mine';
 
   useEffect(() => {
@@ -150,7 +151,7 @@ export function VideoShelf({ scope, compact = false, search = '', onWatch, hideW
           ))}
         </ul>
       )}
-      {selected && <VideoPreview key={selected} runId={selected} onClose={() => setSelected(undefined)} />}
+      {selected && <VideoPreview key={selected} runId={selected} onClose={() => setSelected(null)} />}
     </section>
   );
 }

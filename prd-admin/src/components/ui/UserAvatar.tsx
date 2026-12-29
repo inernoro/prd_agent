@@ -1,72 +1,37 @@
-import { useEffect, useRef } from 'react';
+import { useState } from 'react';
 import { DEFAULT_AVATAR_FALLBACK, resolveLegacyAvatarUrl } from '@/lib/avatar';
 import { useAuthStore } from '@/stores/authStore';
 
-function applyLegacyAvatar(image: HTMLImageElement, url: string) {
-  image.setAttribute('data-legacy-applied', '1');
-  image.setAttribute('data-legacy-url', url);
-  image.removeAttribute('data-fallback-applied');
-  image.src = url;
-}
-
-/**
- * 统一用户头像组件
- *
- * 当前 CDN 加载失败时先读取受信旧存储的同名真实头像，再使用内联兜底。
- * 用法：<UserAvatar src={resolveAvatarUrl(...)} className="w-8 h-8 rounded-full" />
- */
-export function UserAvatar({
-  src,
-  alt = '',
-  className,
-  style,
-  title,
-  loading,
-}: {
+interface UserAvatarProps {
   src: string;
   alt?: string;
   className?: string;
   style?: React.CSSProperties;
   title?: string;
   loading?: 'eager' | 'lazy';
-}) {
-  const imageRef = useRef<HTMLImageElement>(null);
-  const cdnBaseUrl = useAuthStore((state) => state.cdnBaseUrl);
-  const legacyCdnBaseUrl = useAuthStore((state) => state.legacyCdnBaseUrl);
+  fallback?: React.ReactNode;
+}
 
-  useEffect(() => {
-    const image = imageRef.current;
-    // 持久登录可先渲染头像，再取得本次 authz 的旧源元数据。
-    // 只恢复已经进入占位的图片，不重拉仍在加载或已显示的当前源。
-    if (image?.getAttribute('data-fallback-applied') !== '1') return;
-    const legacy = resolveLegacyAvatarUrl(src);
-    if (!legacy || image.getAttribute('data-legacy-url') === legacy) return;
-    applyLegacyAvatar(image, legacy);
-  }, [src, cdnBaseUrl, legacyCdnBaseUrl]);
+/** 当前存储 → 受信旧存储的同名头像 → 本地占位。切人时连同失败记录一起重置。 */
+export function UserAvatar(props: UserAvatarProps) {
+  return <AvatarSource key={props.src} {...props} />;
+}
 
+function AvatarSource({ src, alt = '', fallback, ...props }: UserAvatarProps) {
+  const [failed, setFailed] = useState<string[]>([]);
+  const primaryFailed = !src || failed.includes(src);
+  // /authz/me 可能晚于首屏，旧源配置到达或切换后只尝试未失败过的候选。
+  const legacy = useAuthStore((state) => primaryFailed ? resolveLegacyAvatarUrl(src, state) : null);
+  const current = primaryFailed ? legacy && !failed.includes(legacy) ? legacy : null : src;
+  if (!current && fallback != null) return <>{fallback}</>;
   return (
     <img
-      key={src}
-      ref={imageRef}
-      src={src || DEFAULT_AVATAR_FALLBACK}
+      {...props}
+      src={current || DEFAULT_AVATAR_FALLBACK}
       alt={alt}
-      title={title}
-      loading={loading}
-      className={className}
-      style={style}
-      onError={(e) => {
-        const el = e.currentTarget;
-        if (el.getAttribute('data-legacy-applied') !== '1') {
-          const legacy = resolveLegacyAvatarUrl(el.src);
-          if (legacy) {
-            applyLegacyAvatar(el, legacy);
-            return;
-          }
-        }
-        if (el.getAttribute('data-fallback-applied') === '1') return;
-        el.setAttribute('data-fallback-applied', '1');
-        el.src = DEFAULT_AVATAR_FALLBACK;
-      }}
+      data-legacy-applied={current && current === legacy ? '1' : undefined}
+      data-fallback-applied={!current ? '1' : undefined}
+      onError={current ? () => setFailed((previous) => previous.includes(current) ? previous : [...previous, current]) : undefined}
     />
   );
 }

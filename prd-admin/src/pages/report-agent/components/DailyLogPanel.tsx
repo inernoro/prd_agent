@@ -1197,13 +1197,13 @@ export function DailyLogPanel() {
   // ── Render ──
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-4 max-md:gap-2">
       {/* ── Top Bar: Date nav + streak ── */}
-      <GlassCard variant="subtle" className="px-4 py-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Calendar size={16} style={{ color: 'var(--text-muted)' }} />
-            <Button variant="ghost" size="sm" onClick={() => navigateDate(-1)}>
+      <GlassCard variant="subtle" className="px-4 py-3 max-md:px-1! max-md:py-1!">
+        <div className="flex items-center justify-between max-md:flex-col max-md:items-stretch max-md:gap-1">
+          <div className="flex items-center gap-3 max-md:gap-1 max-md:justify-between max-md:whitespace-nowrap max-md:[&>button]:min-h-10">
+            <Calendar className="max-md:hidden" size={16} style={{ color: 'var(--text-muted)' }} />
+            <Button variant="ghost" size="sm" aria-label="前一天" onClick={() => navigateDate(-1)}>
               <ChevronLeft size={14} />
             </Button>
             <div style={{ position: 'relative', display: 'inline-flex' }}>
@@ -1221,7 +1221,7 @@ export function DailyLogPanel() {
                   el.focus();
                   el.click();
                 }}
-                className="text-[14px] font-medium px-2 py-1 rounded transition-colors"
+                className="text-[14px] font-medium px-2 py-1 rounded transition-colors max-md:min-h-10"
                 style={{
                   color: 'var(--text-primary)',
                   background: 'transparent',
@@ -1251,7 +1251,7 @@ export function DailyLogPanel() {
                 }}
               />
             </div>
-            <Button variant="ghost" size="sm" onClick={() => navigateDate(1)}>
+            <Button variant="ghost" size="sm" aria-label="后一天" onClick={() => navigateDate(1)}>
               <ChevronRight size={14} />
             </Button>
             {!isToday && (
@@ -1260,7 +1260,7 @@ export function DailyLogPanel() {
               </Button>
             )}
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 max-md:flex-wrap max-md:gap-2 max-md:px-1">
             {items.length > 0 && (
               <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                 {items.length} 条记录{todayMinutes > 0 && ` · ${formatMinutes(todayMinutes)}`}
@@ -1290,14 +1290,14 @@ export function DailyLogPanel() {
         {/* ── Left: Main Content ── */}
         <div className="flex min-w-0 flex-col gap-4 md:flex-1">
           {/* Quick input area */}
-          <GlassCard variant="subtle" className="px-4 py-3">
+          <GlassCard variant="subtle" className="px-4 py-3 max-md:px-1!">
             <div className="flex flex-col gap-2.5">
               <div className="flex items-start gap-2">
                 <div className="flex-1 flex flex-col gap-1.5 min-w-0">
                   <textarea
                     ref={inputRef}
                     rows={1}
-                    className="w-full px-3 py-2 rounded-xl text-[13px] outline-none resize-none"
+                    className="w-full px-3 py-2 rounded-xl text-[13px] outline-none resize-none max-md:text-base"
                     style={{
                       background: 'var(--bg-secondary)',
                       color: 'var(--text-primary)',
@@ -1325,6 +1325,8 @@ export function DailyLogPanel() {
                   <Button
                     variant="primary"
                     size="sm"
+                    aria-label="添加记录"
+                    className="max-md:min-h-10 max-md:min-w-10"
                     onClick={handleQuickAdd}
                     disabled={!quickInput.trim() || saving || totalSelectedTagCount === 0}
                     style={{ borderRadius: 'var(--radius-control)' }}
@@ -1595,7 +1597,7 @@ export function DailyLogPanel() {
                         来自 {todo.logDate}
                       </div>
                     </div>
-                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="flex items-center gap-0.5 opacity-0 max-md:opacity-100 group-hover:opacity-100 transition-opacity">
                       <button
                         className="p-1 rounded transition-colors"
                         title="标记完成"
@@ -1960,7 +1962,7 @@ export function DailyLogPanel() {
 
                         {/* Actions (visible on hover) */}
                         {!isEditing && (
-                          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <div className="flex items-center gap-0.5 opacity-0 max-md:opacity-100 group-hover:opacity-100 transition-opacity">
                             {/* Todo 未完成：显示「标记完成」；已完成：不显示完成按钮；非 todo：显示「编辑」 */}
                             {item.category === DailyLogCategory.Todo ? (
                               !item.completedAt && (
@@ -2061,7 +2063,7 @@ export function DailyLogPanel() {
 
                       {/* Quick add button */}
                       <button
-                        className="p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity hover:bg-[rgba(59,130,246,0.1)]"
+                        className="p-1 rounded opacity-0 max-md:opacity-100 group-hover:opacity-100 transition-opacity hover:bg-[rgba(59,130,246,0.1)]"
                         onClick={() => void handleAddCommitAsLog(commit)}
                         title="补充到日志"
                       >

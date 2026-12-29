@@ -12,6 +12,8 @@ import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import { adminWithdrawSubmission, likeSubmission, listPublicSubmissions, unlikeSubmission, type SubmissionItem } from '@/services/real/submissions';
 import { useAuthStore } from '@/stores/authStore';
 import { CreatorFilterRow } from './CreatorFilterRow';
+import { WorkImage } from './WorkImage';
+import { useWorkPreview } from './useWorkPreview';
 import { SubmissionDetailModal } from './SubmissionDetailModal';
 import { distributeToColumns, getAspectRatio } from './waterfall';
 import './showcase.css';
@@ -25,7 +27,6 @@ function WorkCard({ item, onOpen, onLike, onWithdraw }: {
   onLike: (liked: boolean) => Promise<void>;
   onWithdraw?: () => void;
 }) {
-  const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [liking, setLiking] = useState(false);
   const [boxRef, inView] = useInViewport<HTMLDivElement>();
@@ -43,9 +44,9 @@ function WorkCard({ item, onOpen, onLike, onWithdraw }: {
       <button type="button" className="work-card-open" onClick={onOpen} aria-label={`打开「${title}」`}>
         <div ref={boxRef} className="site-thumb" style={text ? undefined : { aspectRatio: getAspectRatio(item) }}>
           {text ? <p className="work-card-text">{title}</p>
-            : !item.coverUrl || failed ? <span className="work-card-missing"><ImageOff size={22} aria-hidden /></span>
-              : inView && <img src={item.coverUrl} alt="" loading="lazy" decoding="async" data-loaded={loaded || undefined}
-                onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />}
+            : !item.coverUrl ? <span className="work-card-missing"><ImageOff size={22} aria-hidden /></span>
+              : inView && <WorkImage src={item.coverUrl} alt="" loading="lazy" decoding="async" data-loaded={loaded || undefined}
+                onLoad={() => setLoaded(true)} />}
         </div>
         {!text && <h3 className="work-card-title">{title}</h3>}
       </button>
@@ -78,7 +79,7 @@ export function ShowcaseGallery({ type, search = '', onShowAll }: {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useWorkPreview('submission');
   const { creators, creatorsLoading, selectedCreatorId, selectedCreatorRef, fetchCreators, selectCreator, resetCreator } = useCreatorFilter();
   const requestRef = useRef(0);
   const keyword = search.trim();

@@ -233,7 +233,7 @@ export function ReportMainView() {
         data-tour-id="report-template-picker"
         onClick={handleCreateReport}
         disabled={!hasTemplate}
-        className="whitespace-nowrap shrink-0"
+        className="whitespace-nowrap shrink-0 max-md:min-h-10"
         title={hasTemplate ? undefined : '当前团队还未配置周报模板，请联系团队负责人在"设置"中绑定模板'}
       >
         <Plus size={14} /> 写周报
@@ -248,12 +248,12 @@ export function ReportMainView() {
 
   // ── Main workspace ──
   return (
-    <div data-tour-id="report-overview" className="flex flex-col gap-4 h-full overflow-y-auto pb-6" style={{ scrollbarWidth: 'thin' }}>
+    <div data-tour-id="report-overview" className="flex flex-col gap-4 h-full overflow-y-auto pb-6 max-md:gap-3 max-md:overscroll-contain max-md:[&>*]:shrink-0" style={{ scrollbarWidth: 'thin' }}>
       {isMobile ? (
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
           <select
             aria-label="周次范围"
-            className="toolbar-fill h-9 min-w-0 w-full px-2 text-[13px]"
+            className="toolbar-fill h-10 min-w-0 w-full px-2 text-[14px]"
             value={weekFilterMode === 'all' ? 'all' : selectedWeekKey}
             onChange={(e) => {
               const key = e.target.value;
@@ -338,12 +338,14 @@ export function ReportMainView() {
         </div>
       )}
 
-      {!hasTeam && !hasTemplate && (
+      {!hasTeam && (!hasTemplate || (isMobile && !hasReports)) && (
         <OnboardingGuide hasTeam={hasTeam} hasTemplate={hasTemplate} />
       )}
 
       {hasReports ? (
-        effectiveViewMode === 'cards' ? (
+        isMobile ? (
+          <MobileReportList groups={groupedReports} onOpen={handleEditReport} />
+        ) : effectiveViewMode === 'cards' ? (
           <ReportHistoryStrip
             groupedReports={groupedReports}
             onOpen={handleEditReport}
@@ -373,7 +375,7 @@ export function ReportMainView() {
                   : `${formatWeekLabel(parseWeekKey(selectedWeekKey))} 暂无周报`}
               </div>
             </div>
-            {hasTeam && hasTemplate && (
+            {!isMobile && hasTeam && hasTemplate && (
               <Button variant="primary" onClick={handleCreateReport}>
                 <Plus size={14} /> 写周报
               </Button>
@@ -381,6 +383,42 @@ export function ReportMainView() {
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/** 手机按周合并重复的日期。整行可点，同一周有多份时以团队名区分。 */
+function MobileReportList({ groups, onOpen }: {
+  groups: { week: WeekRef; items: WeeklyReport[] }[];
+  onOpen: (id: string) => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-5">
+      {groups.map(({ week, items }) => (
+        <section key={getWeekKey(week)}>
+          <h3 className="mb-1 flex items-baseline gap-2 text-[15px] font-semibold text-token-primary">
+            {formatWeekDateRange(week)}
+            <span className="text-xs font-normal text-token-muted">{week.weekYear} · 第 {week.weekNumber} 周</span>
+          </h3>
+          {items.map((report) => {
+            const status = STATUS_LABELS[report.status];
+            const updated = new Date(report.updatedAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+            return (
+              <button key={report.id} type="button" onClick={() => onOpen(report.id)}
+                className="flex w-full min-w-0 items-center gap-2 rounded-xl py-2.5 text-left hover-bg-soft active:opacity-70">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] text-token-primary">{report.teamName || '未命名团队'}</span>
+                  <span className="mt-0.5 block text-xs text-token-muted">{updated} 更新</span>
+                </span>
+                <span className="shrink-0 text-[13px]" style={{ color: report.status === WeeklyReportStatus.Returned ? 'var(--accent-fg-danger)' : 'var(--text-secondary)' }}>
+                  {status?.label ?? report.status}
+                </span>
+                <ChevronRight size={15} className="shrink-0 text-token-muted" aria-hidden />
+              </button>
+            );
+          })}
+        </section>
+      ))}
     </div>
   );
 }
@@ -1071,7 +1109,7 @@ function OnboardingGuide({ hasTeam, hasTemplate }: { hasTeam: boolean; hasTempla
   ];
 
   return (
-    <div className="flex flex-1 flex-col justify-center p-6">
+    <div className="flex flex-1 flex-col justify-center p-6 max-md:px-1 max-md:py-3">
       <div className="flex flex-col items-center text-center mb-6">
         <FileText
           size={32}
@@ -1091,13 +1129,13 @@ function OnboardingGuide({ hasTeam, hasTemplate }: { hasTeam: boolean; hasTempla
       </div>
 
       {/* Steps */}
-      <div className="flex items-start justify-center gap-3 mb-6">
+      <div className="flex items-start justify-center gap-3 mb-6 max-md:flex-col max-md:items-stretch">
         {steps.map((step, i) => (
           <div key={i} className="flex items-start gap-3">
             <button
               onClick={step.action}
               disabled={!step.action}
-              className="flex w-[140px] cursor-pointer flex-col items-center gap-2 rounded-xl p-4 transition-colors hover-bg-soft disabled:cursor-default"
+              className="flex w-[140px] cursor-pointer flex-col items-center gap-2 rounded-xl p-4 max-md:w-full max-md:flex-row max-md:text-left max-md:p-3 transition-colors hover-bg-soft disabled:cursor-default"
               style={{ background: step.done ? 'var(--semantic-success-soft)' : 'var(--bg-secondary)', opacity: step.action ? 1 : 0.5 }}
             >
               <div
@@ -1117,7 +1155,7 @@ function OnboardingGuide({ hasTeam, hasTemplate }: { hasTeam: boolean; hasTempla
               </div>
             </button>
             {i < steps.length - 1 && (
-              <ArrowRight size={14} className="mt-6 flex-shrink-0" style={{ color: 'var(--text-muted)', opacity: 0.3 }} />
+              <ArrowRight size={14} className="mt-6 flex-shrink-0 max-md:hidden" style={{ color: 'var(--text-muted)', opacity: 0.3 }} />
             )}
           </div>
         ))}

@@ -106,19 +106,19 @@ export function MonthlyReportListView() {
 
   return (
     <div className="h-full min-h-0 flex flex-col gap-4" data-testid="monthly-report-list">
-      <GlassCard variant="subtle" className="px-4 py-3 shrink-0">
-        <div className="flex items-center gap-2 overflow-x-auto">
-          <CalendarRange size={16} className="shrink-0" style={{ color: 'var(--text-secondary)' }} />
-          <span className="text-[14px] font-semibold shrink-0 whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
+      <GlassCard variant="subtle" className="px-4 py-3 shrink-0 max-md:p-0!">
+        <div className="flex items-center gap-2 overflow-x-auto max-md:flex-wrap max-md:overflow-visible max-md:[&>select]:min-h-10 max-md:[&>button]:min-h-10">
+          <CalendarRange size={16} className="shrink-0 max-md:hidden" style={{ color: 'var(--text-secondary)' }} />
+          <span className="text-[14px] font-semibold shrink-0 whitespace-nowrap max-md:hidden" style={{ color: 'var(--text-primary)' }}>
             月报
           </span>
           {managedTeams.length > 0 && (
-            <div className="flex items-center rounded-lg p-0.5 shrink-0" style={{ background: 'var(--bg-secondary)' }}>
+            <div className="flex items-center rounded-lg p-0.5 shrink-0 max-md:w-full" style={{ background: 'var(--bg-secondary)' }}>
               {(['mine', 'team'] as ViewMode[]).map((m) => (
                 <button
                   key={m}
                   type="button"
-                  className="px-2.5 py-1 text-[12px] rounded-md whitespace-nowrap"
+                  className="px-2.5 py-1 text-[12px] rounded-md whitespace-nowrap max-md:min-h-9 max-md:flex-1"
                   style={{
                     background: mode === m ? 'var(--bg-elevated)' : 'transparent',
                     color: mode === m ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -131,12 +131,12 @@ export function MonthlyReportListView() {
               ))}
             </div>
           )}
-          <div className="flex-1" />
+          <div className="flex-1 max-md:hidden" />
           {mode === 'mine' && (
             <>
               {myTeams.length > 1 && (
                 <select
-                  className="text-[12px] px-2 py-1.5 rounded-lg shrink-0"
+                  className="text-[12px] px-2 py-1.5 rounded-lg shrink-0 max-md:min-w-0 max-md:w-full"
                   style={selectStyle}
                   value={teamId}
                   onChange={(e) => setTeamId(e.target.value)}
@@ -146,7 +146,7 @@ export function MonthlyReportListView() {
                 </select>
               )}
               <select
-                className="text-[12px] px-2 py-1.5 rounded-lg shrink-0"
+                className="text-[12px] px-2 py-1.5 rounded-lg shrink-0 max-md:flex-1 max-md:min-w-0"
                 style={selectStyle}
                 value={`${ym.year}-${ym.month}`}
                 onChange={(e) => {
@@ -173,13 +173,13 @@ export function MonthlyReportListView() {
       ) : items === null ? (
         <MapSectionLoader text="正在加载月报…" />
       ) : items.length === 0 ? (
-        <GlassCard variant="subtle" className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 px-6 py-10 text-center">
+        <GlassCard variant="subtle" className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 px-6 py-10 text-center max-md:min-h-fit max-md:py-5">
           <CalendarRange size={28} style={{ color: 'var(--text-muted)' }} />
           <div className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>还没有写过月报</div>
           <div className="text-[12px] max-w-[420px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
             月报分四章：本月工作成果（可直接勾选这个月的周报）、问题与对策、本月印象最深刻的伙伴、对上级/团队/公司的建议。只有第一章必填。
           </div>
-          <Button variant="primary" size="sm" onClick={handlePrimary} disabled={creating || myTeams.length === 0}>
+          <Button variant="primary" size="sm" className={myTeams.length ? 'max-md:hidden' : undefined} onClick={handlePrimary} disabled={creating || myTeams.length === 0}>
             {creating ? <MapSpinner size={13} /> : <FilePlus2 size={13} />}
             {myTeams.length === 0 ? '加入团队后才能写月报' : primaryLabel}
           </Button>

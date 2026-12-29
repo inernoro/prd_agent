@@ -1,3 +1,5 @@
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { MobileReportRows } from './MobileReportRows';
 import type { CSSProperties } from 'react';
 import type { WeeklyReportSection, WeeklyReportItem } from '@/services/contracts/reportAgent';
 import { DEFAULT_TABLE_COLUMNS } from '@/services/contracts/reportAgent';
@@ -17,6 +19,10 @@ export function ReportTableSectionView({ section, isLight }: { section: WeeklyRe
   const columns = section.templateSection.tableColumns && section.templateSection.tableColumns.length > 0
     ? section.templateSection.tableColumns
     : DEFAULT_TABLE_COLUMNS;
+  const mobile = useIsMobile();
+  if (mobile) {
+    return <MobileReportRows columns={columns} rows={section.items.map((item) => resolveRowCells(item, columns.length))} />;
+  }
   // 列宽：0 = 自动；任一列有自定义宽度则整表切 fixed 布局，与编辑器观感一致
   const widths = columns.map((_, i) => section.templateSection.tableColumnWidths?.[i] ?? 0);
   const hasCustomWidths = widths.some((w) => w > 0);

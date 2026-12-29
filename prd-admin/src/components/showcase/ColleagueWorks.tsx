@@ -1,4 +1,6 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense } from 'react';
+import { MapSectionLoader } from '@/components/ui/VideoLoader';
+import { useWorkPreview } from './useWorkPreview';
 import { PersonLine } from '@/components/ui/PersonLine';
 import type { SubmissionItem } from '@/services/real/submissions';
 
@@ -6,7 +8,7 @@ const SubmissionDetailModal = lazy(() => import('./SubmissionDetailModal').then(
 
 /** 谁、做了什么、什么时候。一人一行，点开就是那件作品。 */
 export function ColleagueWorks({ items }: { items: SubmissionItem[] }) {
-  const [opened, setOpened] = useState<string | null>(null);
+  const [opened, setOpened] = useWorkPreview('submission');
   return (
     <>
       <ul className="m-0 list-none p-0">
@@ -19,7 +21,7 @@ export function ColleagueWorks({ items }: { items: SubmissionItem[] }) {
           </li>
         ))}
       </ul>
-      {opened && <Suspense fallback={null}><SubmissionDetailModal submissionId={opened} onClose={() => setOpened(null)} /></Suspense>}
+      {opened && <Suspense fallback={<MapSectionLoader text="正在打开作品…" />}><SubmissionDetailModal submissionId={opened} onClose={() => setOpened(null)} /></Suspense>}
     </>
   );
 }

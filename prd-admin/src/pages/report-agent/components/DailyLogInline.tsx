@@ -39,7 +39,7 @@ export function DailyLogInline({ onClose }: Props) {
         onChange={(key) => setSubTab(key as SubTabKey)}
         actions={backButton}
       />
-      <div className="flex-1 min-h-0">
+      <div key={subTab} className="flex-1 min-h-0 min-w-0 max-md:overflow-y-auto max-md:overscroll-contain">
         {subTab === 'today' && <DailyLogPanel />}
         {subTab === 'records' && <MyRecordsListPanel />}
       </div>

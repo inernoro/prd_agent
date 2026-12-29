@@ -179,7 +179,7 @@ export default function ReportAgentPage() {
   const currentTab = tabItems.find((t) => t.key === activeTab) ? activeTab : 'report';
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-2 md:gap-4">
+    <div className="h-full min-h-0 min-w-0 flex flex-col gap-2 md:gap-4 max-md:[&>.surface-nav-bar_.surface-segment]:min-h-9 max-md:[&>.surface-nav-bar_.surface-segment]:flex-1 max-md:[&>.surface-nav-bar_.surface-segment]:px-1!">
       <TabBar
         items={isMobile ? tabItems.map(({ key, label }) => ({ key, label })) : tabItems}
         activeKey={currentTab}
@@ -216,8 +216,8 @@ export default function ReportAgentPage() {
       )}
 
       <div
-        className="flex-1 min-h-0"
-        style={{ zoom: ZOOM_SCALE[zoom] }}
+        className="flex-1 min-h-0 min-w-0 max-md:overflow-y-auto max-md:overscroll-contain"
+        style={{ zoom: isMobile ? undefined : ZOOM_SCALE[zoom] }}
       >
         {currentTab === 'dailyLog' && <DailyLogInline />}
         {currentTab === 'report' && <ReportMainView />}

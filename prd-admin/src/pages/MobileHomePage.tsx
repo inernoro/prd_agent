@@ -65,7 +65,7 @@ function Home({ userId }: { userId: string }) {
   const agents = useMemo(
     () => BUILTIN_TOOLS.filter((t) => !t.wip && t.routePath && hasAgentCardArtwork(t.agentKey)
       && resolveMobileCompat(t.routePath)?.level !== 'pc-only' && canOpen(t.routePath)
-      && !HOME_APPS.some((a) => a.route === t.routePath)
+      && !HOME_APPS.some((a) => a.route.split('?')[0] === t.routePath)
       && !MORE_ROWS.some((row) => row.route === t.routePath)).slice(0, 6),
     [canOpen],
   );
