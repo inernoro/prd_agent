@@ -45,7 +45,12 @@ const results = [];
 try {
   for (const scene of scenes.filter(s => s.scope !== 'standalone' && s.route !== '/branch-panel' && (!only || only.includes(s.route)))) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 940 } });
-    const code = gate(), data = gate();
+    const code = gate(), data = gate(), historyChunk = gate();
+    const localReplay = scene.kind === 'perception';
+    const asset = '**/assets/PerceptionHistory-*.js';
+    if (localReplay) {
+      await context.route(asset, async route => { await historyChunk.promise; await route.continue(); });
+    }
     const errors = [], requests = [];
     let authRequests = 0;
     const chunk = path.basename(scene.page, '.tsx');
@@ -122,7 +127,6 @@ try {
       if (scene.kind !== 'personal-settings') await page.locator('a.cds-rail-item[aria-label="发布中心"]').first().waitFor({ state: 'attached' });
       result.code = await inspect('code');
       // 感知回放的采样随代码包加载。把接口继续拦住，验证不用等接口也能打开记录。
-      const localReplay = scene.kind === 'perception';
       async function verifyViewport() {
         if (!before) {
           await page.emulateMedia({reducedMotion:'reduce'});
@@ -141,10 +145,19 @@ try {
         assert(result.code.width > 0 && result.code.height > 0, 'the replay skeleton must be visible');
         await verifyViewport();
       }
+      const readingHistory = localReplay ? page.waitForRequest(asset) : undefined;
       code.release();
       await page.getByRole('status', { name: '页面加载中', exact: true }).waitFor({ state: 'hidden' });
       if (localReplay) {
-        const canvas = page.locator('main .cds-workspace canvas[role="group"]');
+        await readingHistory;
+        const pending = await inspect('history');
+        assert(result.code.present && pending.present && result.code.shape === pending.shape, 'history skeleton mismatch');
+        const delta = Math.max(...['x', 'y', 'width', 'height'].map(k => Math.abs(result.code[k] - pending[k])));
+        assert(delta < 1, 'history skeleton moved ' + delta);
+        result.history = pending;
+        result.maxGeometryDelta = delta;
+        historyChunk.release();
+        const canvas = page.getByRole('group', { name: 'MAP 测试部署信号网络', exact: true });
         await canvas.waitFor();
         await page.locator(`main .cds-workspace ${selector}`).waitFor({ state: 'hidden' });
         await page.getByRole('navigation', { name: '感知回放操作', exact: true }).waitFor({ state: 'attached' });
@@ -263,7 +276,7 @@ try {
       }
       assert.deepEqual(errors, []);
     } catch (e) { await page.screenshot({path:path.join(out,`failure-${scene.kind}.jpg`)}); result.failure = String(e); result.requests = [...new Set(requests)]; await fs.writeFile(path.join(out, `failed-${scene.kind}.html`), await page.content()); }
-    finally { code.release(); data.release(); await context.close(); }
+    finally { code.release(); historyChunk.release(); data.release(); await context.close(); }
     results.push(result);
     if (result.interactiveBeforeData && !result.failure) console.log(`PASS ${route} interactive while data pending`);
     else console.log(`${result.failure ? 'FAIL' : 'PASS'} ${route} same=${result.sameShape} geometry=${result.maxGeometryDelta}`);
