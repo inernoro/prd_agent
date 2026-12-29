@@ -1,7 +1,7 @@
 /**
  * A planned restart still has one master and one writer. An isolated Linux
- * helper holds a duplicate of the existing TCP listener, never accept()s on
- * it, and returns it once via SCM_RIGHTS. The kernel backlog, not a reverse
+ * helper holds copies of the existing TCP listeners, never accept()s on
+ * them, and returns each once via SCM_RIGHTS. The kernel backlog, not a reverse
  * proxy, holds new connections. No HTTP parsing, replay, or cached health.
  */
 import { spawn } from 'node:child_process';
@@ -11,12 +11,22 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 
 let dashboard: Server | undefined;
+let preview: Server | undefined;
 // server.close() stops accepting new sockets. It does not keep process.exit()
 // from cutting through an already accepted response. Track only live responses,
 // including those waiting on authentication. No request/body copies or timers.
 const responses = new WeakMap<Server, Set<ServerResponse>>();
 export function registerDashboard(server: Server): void {
   dashboard = server;
+  track(server);
+}
+
+export function registerPreview(server: Server): void {
+  preview = server;
+  track(server);
+}
+
+function track(server: Server): void {
   if (responses.has(server)) return;
   const active = new Set<ServerResponse>();
   responses.set(server, active);
@@ -25,7 +35,10 @@ export function registerDashboard(server: Server): void {
     active.add(res);
     res.once('close', finished);
   });
-  server.once('close', () => { if (dashboard === server) dashboard = undefined; });
+  server.once('close', () => {
+    if (dashboard === server) dashboard = undefined;
+    if (preview === server) preview = undefined;
+  });
 }
 
 // Node has no public API for receiving an inherited listener from an unrelated
@@ -56,13 +69,13 @@ function bindings() {
   if (api.constants.IPC === 2 && api.Pipe && api.PipeConnectWrap) return api;
 }
 
-function endpoint(cdsDir: string, create: boolean) {
+function endpoint(cdsDir: string, create: boolean, channel: 'dashboard' | 'preview' = 'dashboard') {
   if (process.platform !== 'linux' || process.ppid <= 1 || process.env.CDS_LISTENER_HANDOFF === '0') return;
   const dir = path.join(cdsDir, '.cds', 'listener');
   if (create) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
   if (!stat?.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) return;
-  const file = path.join(dir, process.ppid + '.sock');
+  const file = path.join(dir, process.ppid + (channel === 'preview' ? '.prev' : '.sock'));
   if (Buffer.byteLength(file) < 108) return file;
 }
 
@@ -70,8 +83,8 @@ function endpoint(cdsDir: string, create: boolean) {
 // supervisor, running as the same user in the same CDS directory, can claim it.
 // The old process might already have exited by the time Python gets scheduled.
 const hold = String.raw`
-import os, socket, struct, sys, signal
-endpoint, parent, old = sys.argv[1:]
+import os, socket, struct, sys, signal, select
+endpoint, parent, old, preview = sys.argv[1:]
 def expire(*args): raise SystemExit(1)
 signal.signal(signal.SIGALRM, expire)
 signal.alarm(45)
@@ -79,13 +92,38 @@ os.umask(0o077)
 tcp = socket.socket(fileno=3)
 if not tcp.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN):
     sys.exit(1)
-with socket.socket(socket.AF_UNIX) as listener:
-    listener.bind(endpoint)
-    try:
-        listener.listen(1)
-        try: print('ready',flush=True)
-        except BrokenPipeError: pass
-        while True:
+# Keep the original .sock for older binaries. A new process asks for .prev
+# first. Claiming the dashboard relinquishes any unclaimed preview listener
+# before a legacy process tries to bind the worker port.
+listeners = {}
+def add(name, connection):
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(name)
+    listeners[listener] = (name,connection)
+    listener.listen(1)
+def release(listener):
+    name,connection = listeners.pop(listener)
+    connection.close()
+    listener.close()
+    try: os.unlink(name)
+    except FileNotFoundError: pass
+try:
+    add(endpoint,tcp)
+    if preview:
+        worker = socket.socket(fileno=4)
+        try:
+            if worker.getsockopt(socket.SOL_SOCKET,socket.SO_ACCEPTCONN):
+                add(preview,worker)
+        except OSError:
+            # A stale preview socket must not displace a valid dashboard.
+            for listener,(name,_) in list(listeners.items()):
+                if name == preview: release(listener)
+            worker.close()
+    try: print('P' if len(listeners)==2 else 'D',flush=True)
+    except BrokenPipeError: pass
+    while listeners:
+        for listener in select.select(list(listeners),[],[])[0]:
+            if listener not in listeners: continue
             peer,_ = listener.accept()
             with peer:
                 pid,uid,_ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
@@ -95,13 +133,16 @@ with socket.socket(socket.AF_UNIX) as listener:
                     if not os.path.samefile(base+'cwd','.'): continue
                     with open(base+'stat') as f:
                         if f.read().rsplit(') ',1)[1].split()[1] != parent: continue
-                    peer.sendmsg([b'L'],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,struct.pack('i',3))])
-                    tcp.close()  # peer EOF must follow release of the helper's copy
-                    break
+                    name,connection = listeners[listener]
+                    if name == endpoint:
+                        for spare in list(listeners):
+                            if spare != listener: release(spare)
+                    peer.sendmsg([b'L'],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,struct.pack('i',connection.fileno()))])
+                    release(listener)  # close our TCP reference before the claimant sees EOF
                 except OSError:
                     continue
-    finally:
-        os.unlink(endpoint)
+finally:
+    for listener in list(listeners): release(listener)
 `;
 
 type FinishHandoff = ((exit: () => void, remainingMs?: number) => void) & { listening: Promise<void> };
@@ -135,15 +176,15 @@ export function scheduleDashboardExit(handoff: FinishHandoff, deadline: number,
   return () => { retained = true; check(); };
 }
 
-function finishResponses(server: Server, exit: () => void, remainingMs = 0): void {
+function finishResponses(servers: Server[], exit: () => void, remainingMs = 0): void {
   // Early draining must not shorten the response window for in-flight requests.
   const graceMs = 1500 + Math.min(1000, remainingMs);
   const started = performance.now();
-  const active = responses.get(server);
+  const active = servers.map(server => responses.get(server));
   const check = () => {
     const elapsed = Math.round(performance.now() - started);
     let waiting = 0;
-    for (const res of active ?? []) {
+    for (const pending of active) for (const res of pending ?? []) {
       if (res.destroyed || res.writableFinished) continue;
       // writeHead(status, headers) may send Content-Length without putting
       // it in getHeader(). Only actual chunked streams can be skipped. An
@@ -169,15 +210,21 @@ export function parkDashboard(cdsDir: string, server = dashboard): FinishHandoff
   try {
     if (!server?.listening || !fs.existsSync(path.join(cdsDir,'dist/services/dashboard-handoff.js'))) return;
     const file = endpoint(cdsDir, true);
-    const fd = (server as Server & { _handle?: { fd?: number } })._handle?.fd;
+    const descriptor = (s?: Server) => (s as { _handle?: { fd?: number } } | undefined)?._handle?.fd;
+    const fd = descriptor(server);
     if (!file || fd == null || fd < 3 || !bindings()) return;
-    const holder = spawn('python3', ['-I','-S','-c',hold,file,String(process.ppid),String(process.pid)], {
+    const worker = server === dashboard && preview?.listening && preview !== server ? preview : undefined;
+    const workerFd = descriptor(worker);
+    const dual = workerFd != null && workerFd >= 3 && workerFd !== fd;
+    const workerPath = dual ? endpoint(cdsDir, false, 'preview') : undefined;
+    const holder = spawn('python3', ['-I','-S','-c',hold,file,String(process.ppid),String(process.pid),workerPath ?? ''], {
       cwd: cdsDir, detached: true, env: { PATH: process.env.PATH || '/usr/bin:/bin' },
-      stdio: ['ignore','pipe','ignore',fd],
+      stdio: ['ignore','pipe','ignore',fd,...(workerPath && dual ? [workerFd] : [])],
     });
     holder.once('error', () => console.warn('[handoff] 监听交接不可用，按常规重启'));
     const listening = new Promise<void>(resolve => {
-      holder.stdout?.once('data', () => {
+      holder.stdout?.once('data', chunk => {
+        if (worker?.listening && chunk.toString().startsWith('P')) worker.close();
         if (server.listening) server.close();
         resolve();
       });
@@ -186,15 +233,23 @@ export function parkDashboard(cdsDir: string, server = dashboard): FinishHandoff
     // The old exit timer can run before Python prints ready if the final
     // checkpoint used its entire budget. The child already inherited fd 3.
     if (holder.pid) return Object.assign(
-      (exit: () => void, remainingMs?: number) => finishResponses(server, exit, remainingMs),
+      (exit: () => void, remainingMs?: number) => finishResponses(worker ? [server, worker] : [server], exit, remainingMs),
       { listening },
     );
   } catch { console.warn('[handoff] 监听交接不可用，按常规重启'); }
 }
 
-export async function takeDashboard(cdsDir: string, host: string, port: number): Promise<Listener | undefined> {
+export function takeDashboard(cdsDir: string, host: string, port: number): Promise<Listener | undefined> {
+  return takeListener(cdsDir, host, port, 'dashboard');
+}
+
+export function takePreview(cdsDir: string, host: string, port: number): Promise<Listener | undefined> {
+  return takeListener(cdsDir, host, port, 'preview');
+}
+
+async function takeListener(cdsDir: string, host: string, port: number, channel: 'dashboard' | 'preview'): Promise<Listener | undefined> {
   try {
-    const file = endpoint(cdsDir, false);
+    const file = endpoint(cdsDir, false, channel);
     if (!file) return;
     const stat = fs.lstatSync(file, { throwIfNoEntry: false });
     if (!stat?.isSocket() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) return;

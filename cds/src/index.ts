@@ -1,6 +1,6 @@
 import { githubExpressLocked } from './services/github-express-policy.js';
 import { RouteProbeTiming, scheduleHandoffMonitor } from './services/readiness-monitor.js';
-import { dashboardParkedAt, registerDashboard, takeDashboard } from './services/dashboard-handoff.js';
+import { dashboardParkedAt, registerDashboard, registerPreview, takeDashboard, takePreview } from './services/dashboard-handoff.js';
 import { logLauncherStages, logStartupStage, restoreWithPools, watchFirstDashboardRequest } from './services/startup-timing.js';
 import { notificationFunction } from './shared/notification-templates.js';
 import { HOLE_ICON } from './loading-pages/gem.js';
@@ -6011,8 +6011,8 @@ function listenWithRetry(
     const inherited = attempt === 0 && opts.handoff?.listener;
     const ready = () => {
       if (inherited) {
-        logStartupStage('dashboard-adopted', listenStartedAt);
-        watchFirstDashboardRequest(s, dashboardParkedAt(inherited));
+        logStartupStage(`${label.toLowerCase()}-adopted`, listenStartedAt);
+        if (label === 'Dashboard') watchFirstDashboardRequest(s, dashboardParkedAt(inherited));
       }
       listening = true;
       // 监听地址永远不该靠猜：直连裸端口失败时，这一行就是答案。
@@ -6184,6 +6184,8 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
 } else {
   // ── Standalone or Scheduler mode: start dashboard + proxy ──
   const bind = currentListenDecision();
+  // A dashboard claim closes any unclaimed preview handle for rollback compatibility.
+  const previewListener = await takePreview(path.join(config.repoRoot, 'cds'), bind.host, config.workerPort);
   const listener = await takeDashboard(path.join(config.repoRoot, 'cds'), bind.host, config.masterPort);
   listenWithRetry(app, config.masterPort, 'Dashboard', () => {
     // 只以 Dashboard 成功监听为交接终点，Worker、Executor 端口就绪不能代替主控。
@@ -6240,7 +6242,10 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
     console.log(`  Worker proxy listening on :${config.workerPort}`);
     console.log(`  Route via X-Branch header or configure routing rules in dashboard.`);
     console.log('');
-  }, { optional: true, onServer: (server) => { workerHttpServer = server; } });
+  }, { optional: true, handoff: { bind, listener: previewListener }, onServer: (server) => {
+    workerHttpServer = server;
+    registerPreview(server);
+  } });
 
   // ── Always-on scheduler router (standalone + scheduler modes) ──
   //
