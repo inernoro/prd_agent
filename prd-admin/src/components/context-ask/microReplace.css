@@ -1,4 +1,5 @@
 .micro-edit { display:flex; flex-direction:column; margin-top:auto; min-height:0; max-height:min(66dvh,78%); font-size:14px; line-height:1.6; }
+.micro-body,.micro-draft { display:contents; }
 .micro-toolbar,.micro-search,.micro-result,.micro-edit button,.micro-result button {
   display:flex; align-items:center; gap:6px;
 }
@@ -162,7 +163,18 @@ body:has(.rewrite-surface) .reader-ask-room { padding-inline-end:0; }
   }
   /* 改写时记录跟着工具栏，给原文和页面标题让出空间。 */
   .micro-toolbar .rewrite-record { gap:3px; background:none; box-shadow:none; flex:none; }
-  .micro-edit .rewrite-log { flex:none; max-height:22dvh; margin-bottom:6px; box-shadow:var(--edge-subtle); }
+  /* 记录与草稿复用同一块空间。保留草稿的高度、选区和滚动位置，隐藏时不可聚焦。 */
+  .micro-body,.micro-draft { display:flex; flex-direction:column; min-height:0; }
+  .micro-body { position:relative; }
+  .micro-draft[aria-hidden=true] { visibility:hidden; }
+  .micro-body .rewrite-log { position:absolute; inset:0; max-height:none; padding:0 4px; box-shadow:none; }
+  /* 靠近文末也能把最后一个选项完整滚到记录按钮上方。 */
+  .review-workbench:has(.rewrite-corner) .review-document-stage:not([aria-hidden=true]) {
+    margin-bottom:calc(52px + max(12px,env(safe-area-inset-bottom)));
+  }
+  body:has(.mobile-reader-bar):has(.rewrite-corner) [data-document-entry]::after {
+    content:''; display:block; height:64px;
+  }
 }
 @media(max-width:379px) {
   .micro-toolbar:has(.rewrite-record) [role=status] { position:absolute; width:1px; height:1px; clip-path:inset(50%); }

@@ -735,3 +735,58 @@ it('回答变长时跟随正文，滚动区自身为对齐文字调整内边距�
     expect(view.scrollTop).toBe(36);
   } finally { dispose(); }
 });
+
+it.each([true, false])('手机查看记录只切换内容，返回还可编辑同一份草稿，网页模式 %s', async web => {
+  const { root, type, input, button, el, dispose } = editor();
+  const item = { text: '第二批开放 37 个名额。', offset: 0 };
+  const apply = vi.fn();
+  vi.stubGlobal('innerWidth', 390);
+  window.dispatchEvent(new Event('resize'));
+  try {
+    await act(async () => root.render(<MicroReplace sourceKey="页" web={web} startOpen canGenerate={false}
+      load={async () => ({ fragments: [item], initial: item, apply })} />));
+    const draft = input();
+    type('第二批开放 55 个名额。');
+    const history = el.querySelector<HTMLButtonElement>('.micro-toolbar .rewrite-record')!;
+    const openAndCheck = () => {
+      act(() => history.click());
+      expect(history.getAttribute('aria-expanded')).toBe('true');
+      expect(el.querySelector('.rewrite-log')?.textContent).toContain('待确认');
+      expect(draft.closest('[aria-hidden="true"]')).toBeTruthy();
+      expect(button(web ? '替换并发布' : '替换原文').closest('[aria-hidden="true"]')).toBeTruthy();
+    };
+    openAndCheck();
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })));
+    expect(history.getAttribute('aria-expanded')).toBe('false');
+    openAndCheck();
+    act(() => button('返回改写').click());
+    expect(el.querySelector('.rewrite-log')).toBeNull();
+    expect(input()).toBe(draft);
+    expect(input().closest('[aria-hidden="true"]')).toBeNull();
+    expect(input().value).toBe('第二批开放 55 个名额。');
+    expect(apply).not.toHaveBeenCalled();
+  } finally {
+    dispose();
+    window.dispatchEvent(new Event('resize'));
+  }
+});
+
+it('靠近页尾的单选预览留出原选项，滚动时不追着手指移动', () => {
+  const { root, el, dispose } = editor();
+  const view = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0 });
+  vi.stubGlobal('visualViewport', view);
+  vi.stubGlobal('innerHeight', 844);
+  let y = 624;
+  const measure = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(316);
+  try {
+    act(() => root.render(<RewriteSurface picking={false} choices locate={() => new DOMRect(20, y, 349, 121)}
+      onCancel={vi.fn()}>选项</RewriteSurface>));
+    const style = el.querySelector<HTMLElement>('.rewrite-surface')!.style;
+    const top = Number.parseFloat(style.top);
+    expect(top).toBeGreaterThanOrEqual(48);
+    expect(top + 316).toBeLessThan(y);
+    y = 569;
+    act(() => window.dispatchEvent(new Event('scroll')));
+    expect(style.top).toBe(top + 'px');
+  } finally { measure.mockRestore(); dispose(); }
+});

@@ -403,6 +403,8 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
   const recordCount = live.length + Number(open && !!selection);
   const undo = () => void write(true);
   const compactRecord = useIsMobile() && open && !!selection;
+  const readingLog = compactRecord && showHistory && !busy;
+  const backToDraft = () => setShowHistory(false);
   const log = showHistory && <section className="rewrite-log" aria-label="本次改写记录">
       {open && selection && <div><small>{changed ? '待确认' : '正在改写'}</small>
         {changed ? <InlineChange parts={changes} /> : original}</div>}
@@ -412,7 +414,8 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
       {!open && nextUndo && <button type="button" className="micro-undo" disabled={frozen} onClick={undo}>
         <Undo2 size={14} />撤回上次</button>}
     </section>;
-  const historyButton = recordCount > 0 && <button type="button" className="rewrite-record" aria-expanded={showHistory}
+  const historyButton = recordCount > 0 && <button type="button" className="rewrite-record"
+      aria-expanded={compactRecord ? readingLog : showHistory} disabled={compactRecord && !!busy}
       aria-label={compactRecord ? `改写记录 ${recordCount}${changed ? ' 待确认' : ''}` : undefined}
       onClick={() => { setSaved(undefined); setShowHistory(v => !v); }}>
       <History size={15} />{!compactRecord && '改写记录'}<strong>{recordCount}</strong>{!compactRecord && open && changed && <small>待确认</small>}
@@ -451,28 +454,28 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
       setGenerated(''); setManualDraft(undefined); setError(''); setRewriteError(''); sel.removeAllRanges();
     }
   };
-  const editor = <section className="context-ask-input micro-edit" aria-label="AI 改写">
-    <div className="micro-toolbar">
-      {selection ? <button type="button" aria-label="重选文字" title="重选文字" disabled={!!busy}
-        onClick={() => { reset(); setSelection(undefined); if (snapshot) pick(snapshot); }}><ArrowLeft size={15}/></button>
-        : <Crosshair size={16} aria-hidden="true" />}
-      {selection && !choice && !direct && canUsePresets ? <RewritePresets disabled={frozen} onPick={text => {
-        setInstruction(value => value.trim() ? text + '。' + value : text);
-        field.current?.focus({ preventScroll: true });
-      }} /> : <strong>{selection && direct && !choice ? '直接改字' : 'AI 改写'}</strong>}
-      <span role="status">{selection ? changed ? '预览改动' : '已选文字'
-        : busy === 'loading' ? '正在读取原文…' : !snapshot ? '' : searching ? '定位原文' : web && snapshot.choices?.length ? '点选段落、选项组或划词' : '点选一段，或划选文字'}</span>
-      {!selection && !snapshot && error && <button type="button" aria-label="重试读取原文"
-        disabled={frozen} onClick={() => void begin(!!startOpen)}><RefreshCw size={14}/>重试</button>}
-      {!selection && snapshot && !searching && <button type="button" aria-label="搜索原文" title="搜索原文"
-        onClick={() => { cancel(); setError(''); setSearching(true); }}><Search size={15}/></button>}
-      {selection && !choice && canGenerate && !rewriteError && <button type="button" disabled={frozen}
-        onClick={switchMode}>{direct ? <Sparkles size={15}/> : <Pencil size={14}/>}
-        {direct ? '用 AI 改写' : '直接改字'}</button>}
-      {compactRecord && historyButton}
-      <button type="button" title="退出 AI 改写" aria-label="退出 AI 改写" disabled={busy === 'writing'} onClick={close}><X size={16}/></button>
-    </div>
-    {compactRecord && log}
+  const actions = readingLog ? <>
+    <button type="button" onClick={backToDraft}><ArrowLeft size={15}/>返回改写</button>
+    <span role="status">改写记录</span>
+  </> : <>
+    {selection ? <button type="button" aria-label="重选文字" title="重选文字" disabled={!!busy}
+      onClick={() => { reset(); setSelection(undefined); if (snapshot) pick(snapshot); }}><ArrowLeft size={15}/></button>
+      : <Crosshair size={16} aria-hidden="true" />}
+    {selection && !choice && !direct && canUsePresets ? <RewritePresets disabled={frozen} onPick={text => {
+      setInstruction(value => value.trim() ? text + '。' + value : text);
+      field.current?.focus({ preventScroll: true });
+    }} /> : <strong>{selection && direct && !choice ? '直接改字' : 'AI 改写'}</strong>}
+    <span role="status">{selection ? changed ? '预览改动' : '已选文字'
+      : busy === 'loading' ? '正在读取原文…' : !snapshot ? '' : searching ? '定位原文' : web && snapshot.choices?.length ? '点选段落、选项组或划词' : '点选一段，或划选文字'}</span>
+    {!selection && !snapshot && error && <button type="button" aria-label="重试读取原文"
+      disabled={frozen} onClick={() => void begin(!!startOpen)}><RefreshCw size={14}/>重试</button>}
+    {!selection && snapshot && !searching && <button type="button" aria-label="搜索原文" title="搜索原文"
+      onClick={() => { cancel(); setError(''); setSearching(true); }}><Search size={15}/></button>}
+    {selection && !choice && canGenerate && !rewriteError && <button type="button" disabled={frozen}
+      onClick={switchMode}>{direct ? <Sparkles size={15}/> : <Pencil size={14}/>}
+      {direct ? '用 AI 改写' : '直接改字'}</button>}
+  </>;
+  const draft = <>
     {!selection ? searching && snapshot && <>
       <form className="micro-search" onSubmit={e => { e.preventDefault(); if (searchTarget) choose(searchTarget); }}>
         <Search size={14}/><input aria-label="查找原文" placeholder="输入一段原文" autoFocus value={search}
@@ -530,10 +533,22 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
       {!direct && model && <div className="context-ask-hint"><span>{model}</span></div>}
     </>}
     {!selection && error && <div role="alert">{error}</div>}
+  </>;
+  const editor = <section className="context-ask-input micro-edit" aria-label="AI 改写">
+    <div className="micro-toolbar">
+      {actions}
+      {compactRecord && historyButton}
+      <button type="button" title="退出 AI 改写" aria-label="退出 AI 改写" disabled={busy === 'writing'} onClick={close}><X size={16}/></button>
+    </div>
+    <div className="micro-body">
+      {readingLog && log}
+      <div className="micro-draft" aria-hidden={readingLog || undefined}>{draft}</div>
+    </div>
   </section>;
   return <>
     {children?.(null, undefined, <span hidden />)}
-    <RewriteSurface locate={selection?.locate} picking={!selection} onCancel={close}>{editor}</RewriteSurface>
+    <RewriteSurface locate={selection?.locate} picking={!selection} choices={!!choice}
+      onCancel={readingLog ? backToDraft : close}>{editor}</RewriteSurface>
     {selection && record}
   </>;
 }
