@@ -1,3 +1,5 @@
+import { Play, RotateCcw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { channels, fmt, lead, roles, seconds, services, time } from './story';
 import type { Inspection, SignalPlayer } from './player';
 import type { Network } from './geometry';
@@ -36,7 +38,8 @@ export function describeSample(model: Network, panel: Inspection) {
   }
   if (done) {
     rows.push(['原单结果', result]);
-    if (deployment.mode === 'timeout') rows.push(['早于原单失败', lead(deployment.ended - deployment.confirmedAt, true)]);
+    if (deployment.mode === 'timeout')
+      rows.push(['早于原单失败', lead(deployment.ended - deployment.confirmedAt, true)]);
   }
 
   const title = signal ? channels[signal.ch] : done ? '原单核验' : '采样明细';
@@ -93,9 +96,17 @@ export function ReadingDetails({ player, panel }: { player: SignalPlayer; panel:
         ))}
       </dl>
       <div className="signal-sample-controls">
-        <button type="button" aria-label="上一份采样" disabled={index === 0} onClick={() => player.sample(index - 1)}>
+        <Button
+          size="sm"
+          className="cds-bl-fill"
+          variant="ghost"
+          type="button"
+          aria-label="上一份采样"
+          disabled={index === 0}
+          onClick={() => player.sample(index - 1)}
+        >
           上一份
-        </button>
+        </Button>
         <input
           aria-label="拖动选择采样"
           type="range"
@@ -105,18 +116,22 @@ export function ReadingDetails({ player, panel }: { player: SignalPlayer; panel:
           aria-valuetext={'第 ' + (index + 1) + ' 份，' + time(samples[index].at, true)}
           onChange={(e) => player.sample(e.currentTarget.valueAsNumber)}
         />
-        <button
+        <Button
+          size="sm"
+          className="cds-bl-fill"
+          variant="ghost"
           type="button"
           aria-label="下一份采样"
           disabled={index === samples.length - 1}
           onClick={() => player.sample(index + 1)}
         >
           下一份
-        </button>
+        </Button>
       </div>
-      <button type="button" className="signal-continue" onClick={() => player.close(true)}>
+      <Button type="button" className="signal-continue" onClick={() => player.close(true)}>
+        {done ? <RotateCcw aria-hidden /> : <Play aria-hidden />}
         {done ? '从头回放' : '从这里继续播放'}
-      </button>
+      </Button>
     </>
   );
 }

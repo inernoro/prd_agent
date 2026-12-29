@@ -168,6 +168,9 @@ try {
         await canvas.press('m');
         const records = page.getByRole('dialog', { name: '部署记录', exact: true });
         await records.waitFor();
+        const speeds = records.getByRole('group', { name: '播放速度', exact: true });
+        assert.equal(await speeds.getByRole('button', { pressed: true }).count(), 1);
+        assert(await speeds.evaluate(el => el.classList.contains('cds-bl-fill')), 'playback should reuse the CDS segmented control');
         await records.getByRole('button', { name: '关闭', exact: true }).click();
         await records.waitFor({ state: 'hidden' });
         result.interactiveBeforeData = true;
@@ -202,9 +205,19 @@ try {
         result.dataReplacedSkeleton = true;
         if (scene.kind === 'perception') {
           assert(requests.includes('/api/perception/live'), 'live view must read the independent observer');
-          await page.getByRole('heading', { name: '等待感知进程' }).waitFor();
+          await page.getByRole('heading', { name: '等待感知进程', level: 1 }).waitFor();
+          const retry = page.getByRole('button', { name: '重新读取', exact: true });
+          const history = page.getByRole('link', { name: '查看部署回放', exact: true });
+          assert(await retry.evaluate(el => el.classList.contains('bg-primary')), 'retry must be the primary action');
+          assert(await history.evaluate(el => el.classList.contains('cds-bl-fill')), 'history is a secondary action');
           assert.equal(await page.getByRole('group', { name: 'MAP 测试部署信号网络' }).count(), 0);
         }
+      }
+      if (scene.kind === 'perception') {
+        const tabs = page.getByRole('navigation', { name: '感知数据来源', exact: true });
+        assert(await tabs.evaluate(el => el.classList.contains('monitor-view-nav')), 'use the shared CDS module navigation');
+        assert.equal(await tabs.getByRole('link').count(), 2);
+        assert.equal(await tabs.locator('[aria-current="page"]').innerText(), localReplay ? '部署回放' : '实时感知');
       }
       if (!before && scene.route === '/improvements') {
         // 旧地址转到 /perf，并读取接口快慢。

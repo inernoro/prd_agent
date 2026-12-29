@@ -1,5 +1,17 @@
-import { Activity, BookOpenText, Boxes, CircleAlert, Focus, MessagesSquare, Network, Radio, Wrench, X } from 'lucide-react';
+import {
+  Activity,
+  BookOpenText,
+  Boxes,
+  CircleAlert,
+  Focus,
+  MessagesSquare,
+  Network,
+  Radio,
+  Wrench,
+  X,
+} from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { Button } from '@/components/ui/button';
 import type { ObservationKind } from '../../../../src/shared/perception';
 import { makeLayout, nodes, paintField, type PointName } from './signalField';
 import { type Feed, type Live, timeOf } from './liveData';
@@ -70,6 +82,11 @@ export function LiveNetwork({ feed }: { feed: Feed }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [selection, select] = useState<PointName | null>(null);
+  const selectedNode = useRef<HTMLButtonElement>(null);
+  function dismissEvidence() {
+    selectedNode.current?.focus({ preventScroll: true });
+    select(null);
+  }
   const prior = useRef<Live | undefined>(undefined);
   const drawn = useRef<Live>(s);
   const inactive = feed.status === 'stale' || !!s.fault;
@@ -118,14 +135,14 @@ export function LiveNetwork({ feed }: { feed: Feed }) {
   useEffect(() => {
     if (!selection) return;
     const dismiss = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') select(null);
+      if (e.key === 'Escape' && !(e.target instanceof Element && e.target.closest('dialog'))) dismissEvidence();
     };
     document.addEventListener('keydown', dismiss);
     return () => document.removeEventListener('keydown', dismiss);
   }, [selection]);
 
   return (
-    <div ref={container} className="ps-field" role="group" aria-label="MAP 实时感知网络">
+    <div ref={container} className="ps-field" data-slim={slim} role="group" aria-label="MAP 实时感知网络">
       <canvas ref={canvas} aria-hidden="true" />
       {nodes.map((key) => {
         const v = layout[key];
@@ -141,6 +158,7 @@ export function LiveNetwork({ feed }: { feed: Feed }) {
           <button
             type="button"
             key={key}
+            ref={selection === key ? selectedNode : undefined}
             className="ps-node"
             data-node={key}
             data-tone={v.tone}
@@ -160,16 +178,23 @@ export function LiveNetwork({ feed }: { feed: Feed }) {
       })}
       {selection && details && (
         <div
-          className="ps-inspect"
+          className="ps-inspect cds-bl-card"
           role="region"
           aria-label="关联证据"
           data-side={layout[selection].x > 0.5 ? 'left' : 'right'}
         >
           <div className="ps-row">
-            <strong>{layout[selection].text}</strong>
-            <button type="button" className="ps-icon" aria-label="关闭关联证据" onClick={() => select(null)}>
-              <X size={16} />
-            </button>
+            <h2>{layout[selection].text}</h2>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="ps-icon"
+              aria-label="关闭关联证据"
+              onClick={dismissEvidence}
+            >
+              <X />
+            </Button>
           </div>
           <p>{layout[selection].hint}</p>
           <div className="ps-row">

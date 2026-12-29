@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Check, ChevronRight, Expand, Minimize, Radio, RefreshCw, ShieldCheck, X } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  Expand,
+  Minimize,
+  Radio,
+  RefreshCw,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { MotionLink as Link } from '@/components/layout/RouteMotion';
 import { pageSkeletonForPath } from '@/components/skeletons/PageSkeletons';
 import { Button } from '@/components/ui/button';
 import { LiveNetwork } from './LiveNetwork';
@@ -33,7 +44,7 @@ export function ReadSource({ children }: { children: (feed: Feed) => JSX.Element
       <h1>{info[0]}</h1>
       <p>{info[1]}</p>
       {feed.status === 'idle' && (
-        <details className="ps-connect">
+        <details className="cds-bl-fold ps-connect">
           <summary>接入 MAP 测试分支</summary>
           <p>
             在部署目录运行 <code>node perception/live.mjs --help</code>，按提示核对测试站地址、分支和运行版本。
@@ -43,22 +54,24 @@ export function ReadSource({ children }: { children: (feed: Feed) => JSX.Element
       )}
       <div className="flex items-center justify-center gap-3">
         {feed.status !== 'restricted' && (
-          <Button variant="outline" size="sm" onClick={retry}>
-            <RefreshCw size={14} />
+          <Button size="sm" onClick={retry}>
+            <RefreshCw />
             重新读取
           </Button>
         )}
-        <Link to="/perception?view=history">查看部署回放</Link>
+        <Button asChild className="cds-bl-fill" variant="ghost" size="sm">
+          <Link to="/perception?view=history">查看部署回放</Link>
+        </Button>
       </div>
     </section>
   );
 }
 
-function Ledger({ events }: { events: Live['events'] }) {
+function Ledger({ events, expanded = false }: { events: Live['events']; expanded?: boolean }) {
   return (
-    <ol className="ps-log">
+    <ol className={expanded ? 'ps-log cds-bl-compact-list' : 'ps-log'}>
       {events.map((e) => (
-        <li key={e.id} data-event={e.kind}>
+        <li key={e.id} data-event={e.kind} className={expanded ? 'cds-bl-compact-row' : undefined}>
           <time>{timeOf(e.at)}</time>
           <i aria-hidden />
           <span>{describe(e)}</span>
@@ -74,11 +87,15 @@ function Inset({ data: s }: { data: Live }) {
   return (
     <>
       <div className="ps-row ps-smallTitle">
-        文学对话模型<span>按目录项</span>
+        <h2>文学对话模型</h2>
+        <span className="cds-bl-pill">按目录项</span>
       </div>
       <div className="ps-bars" aria-hidden>
         {Array.from({ length: Math.min(total, 96) }, (_, n) => (
-          <i key={n} data-state={m && n < m.available ? 'ok' : m && n < m.available + m.unavailable ? 'bad' : 'unknown'} />
+          <i
+            key={n}
+            data-state={m && n < m.available ? 'ok' : m && n < m.available + m.unavailable ? 'bad' : 'unknown'}
+          />
         ))}
       </div>
       <div className="ps-tally">
@@ -114,8 +131,8 @@ function Proof({ data: s, offline }: { data: Live; offline: boolean }) {
   return (
     <>
       <div className="ps-row ps-smallTitle">
-        自愈处置
-        <span>{j ? '#' + j.id.slice(0, 8) : '尚无任务'}</span>
+        <h2>自愈处置</h2>
+        {j ? <code className="cds-bl-pill">#{j.id.slice(0, 8)}</code> : <span className="cds-bl-pill">尚无任务</span>}
       </div>
       <div className="ps-guard" data-confirmed={!!j?.verifiedAt && !offline}>
         <ShieldCheck size={19} />
@@ -123,9 +140,11 @@ function Proof({ data: s, offline }: { data: Live; offline: boolean }) {
       </div>
       <p className="ps-caption">{guardCaption(s, offline)}</p>
       {j && (
-        <Link className="ps-receiptLink" to={'/status?view=healing&panel=perception&issue=' + j.id}>
-          查看自愈回执 <ArrowUpRight size={15} />
-        </Link>
+        <Button asChild size="sm" className="ps-receiptLink">
+          <Link to={'/status?view=healing&panel=perception&issue=' + j.id}>
+            查看自愈回执 <ArrowUpRight aria-hidden />
+          </Link>
+        </Button>
       )}
     </>
   );
@@ -179,32 +198,40 @@ function Board({ feed }: { feed: Feed }) {
   }
   return (
     <section className="ps-board" ref={root} data-quiet={inactive} aria-label="文学创作实时感知">
-      <div className="ps-row ps-meta">
+      <div className="cds-bl-toolbar ps-row ps-meta">
         <div>
-          <span className="ps-run">
-            <i />
+          <span className="cds-bl-pill ps-run">
+            <i aria-hidden />
             {feed.status === 'stale' ? '已断流' : s.fault ? '待重试' : '实时'}
           </span>
           <b>MAP</b>
           <span className="ps-slash">/</span>文学创作
-          <span className="ps-env">测试分支</span>
+          <span className="cds-bl-pill ps-env">测试分支</span>
         </div>
         <div>
           <code className="ps-version">{s.revision.slice(0, 8)}</code>
           <span className="ps-zone">北京时间</span>
           <time>{timeOf(s.asOf)}</time>
           {document.fullscreenEnabled && (
-            <button type="button" aria-label={full ? '退出全屏' : '全屏'} onClick={toggleFull} className="ps-icon">
-              {full ? <Minimize size={16} /> : <Expand size={16} />}
-            </button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={full ? '退出全屏' : '全屏'}
+              title={full ? '退出全屏' : '全屏'}
+              onClick={toggleFull}
+              className="cds-bl-fill ps-icon"
+            >
+              {full ? <Minimize /> : <Expand />}
+            </Button>
           )}
         </div>
       </div>
       <div className="ps-head" data-tone={title.tone}>
         <div aria-live="polite">
           <div className="ps-claim">
-            <span>{title.tag}</span>
             <h1>{title.title}</h1>
+            <span className="cds-bl-pill ps-state">{title.tag}</span>
           </div>
           <p>{denied ? '浏览器未允许全屏' : title.sub}</p>
         </div>
@@ -224,10 +251,19 @@ function Board({ feed }: { feed: Feed }) {
       <div className="ps-panels">
         <section className="ps-list">
           <div className="ps-row ps-smallTitle">
-            信号日志
-            <button ref={logBtn} type="button" onClick={() => showLogs(true)} aria-expanded={logs}>
-              查看记录 <ChevronRight size={13} />
-            </button>
+            <h2>信号日志</h2>
+            <Button
+              ref={logBtn}
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="cds-bl-fill"
+              onClick={() => showLogs(true)}
+              aria-haspopup="dialog"
+              aria-expanded={logs}
+            >
+              查看记录 <ChevronRight aria-hidden />
+            </Button>
           </div>
           <Ledger events={s.events.slice(0, 4)} />
           {!s.events.length && <p className="ps-caption">等待第一条日志</p>}
@@ -243,7 +279,13 @@ function Board({ feed }: { feed: Feed }) {
         <span>风起于青萍之末，浪成于微澜之间</span>
         <span>
           {s.logs
-            ? '探活 ' + s.logs.polls + ' 次 · 业务请求 ' + s.logs.requests + ' 次 · 最近 ' + s.logs.minutes / 60 + ' 小时'
+            ? '探活 ' +
+              s.logs.polls +
+              ' 次 · 业务请求 ' +
+              s.logs.requests +
+              ' 次 · 最近 ' +
+              s.logs.minutes / 60 +
+              ' 小时'
             : '等待日志窗口'}
         </span>
       </div>
@@ -260,8 +302,14 @@ function Board({ feed }: { feed: Feed }) {
   );
 }
 
-function HistoryLog({ s, close }: { s: Live; close: () => void }) {
+function HistoryLog({ s, close: onDismiss }: { s: Live; close: () => void }) {
+  // 保持在浏览器顶层，关系图进入原生全屏后仍可打开，关闭时回到触发按钮。
   const dialog = useRef<HTMLDialogElement>(null);
+  function close() {
+    // 先解除模态，触发按钮才可以重新接收键盘焦点。
+    dialog.current?.close();
+    onDismiss();
+  }
   useEffect(() => {
     const target = dialog.current;
     target?.showModal();
@@ -279,15 +327,15 @@ function HistoryLog({ s, close }: { s: Live; close: () => void }) {
     >
       <div className="ps-row ps-drawerTitle">
         <h2 id="ps-history-title">信号记录</h2>
-        <button type="button" className="ps-icon" aria-label="关闭信号记录" onClick={close}>
-          <X size={17} />
-        </button>
+        <Button type="button" variant="ghost" size="icon" className="ps-icon" aria-label="关闭信号记录" onClick={close}>
+          <X />
+        </Button>
       </div>
       <div className="ps-provenance">
         <code>{s.branch}</code>
         <span>北京时间 · 最近 {s.events.length} 条 · 新记录在前</span>
       </div>
-      <Ledger events={s.events} />
+      <Ledger events={s.events} expanded />
     </dialog>
   );
 }
@@ -306,7 +354,12 @@ export function HealingReceipt({ issue }: { issue: string | null }) {
           return (
             <section className="ps-empty">
               <h1>当前没有对应的自愈回执</h1>
-              <Link to="/perception">返回实时感知</Link>
+              <Button variant="ghost" size="sm" className="cds-bl-fill" asChild>
+                <Link to="/perception">
+                  <ArrowLeft />
+                  返回实时感知
+                </Link>
+              </Button>
             </section>
           );
         const offline = feed.status === 'stale' || !!s.fault;
@@ -323,16 +376,20 @@ export function HealingReceipt({ issue }: { issue: string | null }) {
         ] as const;
         return (
           <section className="ps-receipt" data-quiet={offline}>
-            <Link to="/perception" className="ps-back">
-              ← 返回感知
-            </Link>
-            <div className="ps-row">
-              <span>MAP · 文学创作 / 自愈回执</span>
-              <code>#{j.id.slice(0, 12)}</code>
+            <div className="ps-row ps-receiptTools">
+              <Button asChild variant="ghost" size="sm" className="cds-bl-fill ps-back">
+                <Link to="/perception">
+                  <ArrowLeft aria-hidden />
+                  返回感知
+                </Link>
+              </Button>
+              <code className="cds-bl-pill">#{j.id.slice(0, 12)}</code>
             </div>
+            <div className="ps-source">MAP · 文学创作 / 自愈回执</div>
             <h1>{offline ? '处置证据待更新' : guardState(s)}</h1>
             <p>
-              {titleFor(feed).title}。{s.incident?.closedAt ? '已结束本轮专项监测。' : '未改动模型配置，未发起生成请求。'}
+              {titleFor(feed).title}。
+              {s.incident?.closedAt ? '已结束本轮专项监测。' : '未改动模型配置，未发起生成请求。'}
             </p>
             <ol>
               {records.map(([title, at, description]) => (
@@ -340,7 +397,7 @@ export function HealingReceipt({ issue }: { issue: string | null }) {
                   <i>{at && <Check size={16} />}</i>
                   <time>{timeOf(at)}</time>
                   <div>
-                    <strong>{title}</strong>
+                    <h2>{title}</h2>
                     <p>{at ? description : '等待处理回执'}</p>
                   </div>
                 </li>
