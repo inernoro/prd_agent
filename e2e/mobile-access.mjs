@@ -1,23 +1,40 @@
 import assert from 'node:assert/strict';
 import { chromium, devices } from '@playwright/test';
 const { ACCESS_TARGET:target, ACCESS_COMMIT:commit } = process.env;
-assert.equal(target,'production');
-const origin='https://map.ebcone.net';
-const mark=n=>console.log('STEP',n);
-async function login(page){
-  page.setDefaultTimeout(15000);
-  const v=await (await page.request.get(origin+'/api/version',{maxRedirects:0})).json();
-  assert.ok(v.actualCommit===commit);
-  const html=await page.request.get(origin+'/',{maxRedirects:0});
-  assert.ok(html.status()===200&&(await html.text()).includes('-'+commit+'.js'));
-  mark('public version '+commit);
-  let s='';for await (const chunk of process.stdin) s+=chunk;
-  const u=s.match(/登录地址:\s*(https:\/\/\S+)/)?.[1];
-  assert.ok(u&&new URL(u).origin===origin);
-  await page.goto(u,{waitUntil:'domcontentloaded',timeout:30000}).catch(()=>{throw Error('sign-in unavailable')});
-  await page.locator('.mobile-home').first().waitFor({timeout:26000});
-  assert.ok(new URL(page.url()).origin===origin);mark('signed in');
+assert.equal(target, 'preview');
+const origin='https://mobile-report-works-access-codex-prd-agent.miduo.org';
+assert.match(commit,/^[a-f0-9]{40}$/);
+const results = { target, origin, commit, cases:[], measurements:[] };
+const mark = name => { results.cases.push(name); console.log(name); };
+async function login(page, engine) {
+  page.setDefaultTimeout(21000);
+  const html = await page.request.get(origin+'/',{maxRedirects:0});
+  assert.equal(html.status(),200);
+  const entry = (await html.text()).match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1];
+  assert.ok(entry);
+  {
+    assert.equal(entry,process.env.ACCESS_ENTRY);
+    assert.equal(html.headers()['x-cds-branch'], 'prd-agent-codex-mobile-report-works-access');
+  }
+  results.entry=entry;
+  {    await page.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:30000});mark(engine+' preview loaded');
+    const user = page.locator('input[autocomplete="username"]').first();
+    const form = page.getByRole('button',{name:'登录 / 注册',exact:true});
+    await user.or(form).first().waitFor();
+    if (!await user.isVisible()) await form.click();
+    assert.equal(new URL(page.url()).origin,origin);
+    await user.fill(process.env.E2E_USER);
+    await page.locator('input[autocomplete="current-password"]').first().fill(process.env.E2E_PASSWORD);
+    const [resp] = await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/auth/login' && r.request().method()==='POST'),page.getByRole('button',{name:'开始身份确认',exact:true}).click({noWaitAfter:true,timeout:12500})]);
+    assert.equal(resp.status(),200);
+    mark(engine+' login responded');
+  }
+  await page.locator('.mobile-home .mh-grid').first().waitFor({timeout:28000});
+  assert.equal(new URL(page.url()).origin,origin);
+  assert.ok(await page.locator('script[src="'+entry+'"]').count());
+  mark(engine+' verified frontend '+commit);
 }
+
 const pause=(p,n=650)=>p.waitForTimeout(n);
 const works=p=>p.locator('.mobile-home .person-line');
 const nav=p=>p.getByRole('navigation',{name:'主导航'});
@@ -58,116 +75,107 @@ u.pathname.match(/^\/(api|assets?|public|data|uploads?|images?|visual-agent|lite
 u.search?'query':'plain',u.pathname.match(/[a-f0-9]{64}/i)?'content':'opaque'].join('/')}catch{return 'invalid'}};
 const nameOf=(e)=>[e.name,e.stack?.split('\n').find(s=>s.includes('mobile-access.mjs'))?.match(/mjs:\d+:\d+/)?.[0]];
 async function job(key,fn) {try{await fn();stage('done',key)}catch(e){stage('stop',[key,...nameOf(e)]);process.exitCode=1}}
-async function workInfo(p,open){
-  const images=new Map(),pending=[];
-  const onResponse=r=>{if (r.request().resourceType()!=='image')return;
-    const type=r.headers()['content-type']?.split(';')[0]||'unknown';
-    const record=[r.status(),/^image\/[a-z0-9+-]+$|^application\/(xml|json|octet-stream)$|^text\/(html|plain|xml)$/i.test(type)?type:'unknown'];
-    images.set(r.url(),record);
-    if(r.status()>=400&&/xml|json|plain/i.test(type)&&Number(r.headers()['content-length']||2048)<8192)pending.push(r.text().then(x=>{record.push(x.match(/(?:<Code>|"code":\s*")(NoSuchKey|NoSuchBucket|AccessDenied|ExpiredToken|RequestTimeTooSkewed|NotFound|NOT_FOUND|IMAGE_NOT_FOUND|UNAUTHORIZED|Forbidden|SignatureDoesNotMatch|InvalidAccessKeyId|ObjectNotFound)\b/i)?.[1]||'unclassified')}).catch(()=>{}));
-  };
-  p.on('response',onResponse);
-  p.on('requestfailed',r=>{if(r.resourceType()==='image'&&!images.has(r.url()))images.set(r.url(),[r.failure()?.errorText?.match(/net::ERR_[A-Z0-9_]+/)?.[0]||'http-error'])});
-  const receipt=listen(p,/\/submissions\/(?!public|mine|check)[a-zA-Z0-9_-]+\/?$/);
-  await open();const data=await receipt;
-  if(!data?.submission){stage('work-detail',data?.code??'none');return}
-  const s=data.submission, urls=data.relatedAssets.map(a=>a.url);
-  if(!urls.includes(s.coverUrl)&&s.coverUrl&&s.contentType!=='literary')urls.unshift(s.coverUrl);
-  const fingerprint=alias(s.id), records=urls.map(u=>new URL(u,origin).href);
-  stage("work-keys",{fingerprint,kind:s.contentType,n:records.length,distinct:new Set(records).size,assetNames:alias(urls.map(u=>new URL(u,origin).pathname.split('/').pop()).sort().join('|')),original:alias(data.relatedAssets.map(x=>x.id).sort().join('|')),delivery:groupBy(urls.map(classify)),cover:classify(s.coverUrl),coverMatches:urls.includes(s.coverUrl)});
 
-  const family=records.map(u=>new URL(u));
-  stage('stored-kind',{knownBucket:family.every(u=>u.hostname==='md-private-1251304948.cos.ap-guangzhou.myqcloud.com'),paths:groupBy(family.map(u=>u.pathname.match(/^\/data\/(visual-agent|literary-agent|imagegen|uploads|assets)\/(img|bin)\/[a-z2-7]{26}\.(png|jpeg|jpg|webp)$/)?.slice(1,3).join('/')||'other')),publicBase:[cdn,legacy].map(v=>v?classify(v):'absent'),createdMonth:(s.createdAt||'').match(/^\d{4}-\d{2}/)?.[0]});
-
-  const output=[];
-  for(const raw of [...new Set(records)]){
-    const u=new URL(raw);
-    if(u.protocol!=='https:'||!u.hostname.endsWith('.myqcloud.com')||u.search||u.username||u.password||u.port||!u.pathname.startsWith('/data/'))continue;
-    try{
-      const r=await fetch(u,{headers:{Range:'bytes=0-1023'},redirect:'manual',credentials:'omit',signal:AbortSignal.timeout(9600)});
-      const mime=r.headers.get('content-type')?.split(';')?.[0]??'';
-      const bytes=await r.body?.getReader().read();
-      const start=Buffer.from(bytes?.value||[]).subarray(0,1024);
-      const reason=start.toString().match(/<Code>(NoSuchKey|AccessDenied|NoSuchBucket|RequestTimeTooSkewed|InvalidObjectState|NoSuchObject|InvalidBucketName|SlowDown|InvalidRequest|Forbidden|MissingSecurityHeader|SignatureDoesNotMatch|RequestExpired)<\/Code>/)?.[1];
-      const shape=start.subarray(1,4).toString()==='PNG'?'PNG':start[0]===255&&start[1]===216?'JPEG':reason||'other';
-      output.push([r.status,/^(application\/xml|text\/(plain|xml|html)|image\/(jpeg|png|webp)|application\/octet-stream)$/.test(mime)?mime:'other',shape,Boolean(r.headers.get('x-cos-request-id'))].join('/'));
-    }catch{output.push('no response')}
-  }
-  stage('storage-response',{checked:output.length,totals:groupBy(output)});
-
-  await pause(p,4300);
-  const work=modal(p),controls=p.getByRole('button',{name:/^(图片未加载，点此重试|重新加载图片)$/}).first();
-  const summary=async k=>{await Promise.allSettled(pending);
-    const hints=await p.locator('img').evaluateAll((arr,us)=>arr.filter(e=>us.includes(e.src)).map(e=>e.naturalWidth>0&&e.naturalHeight>0?'decoded':e.complete?'failed':'waiting'),records);
-    stage(k,{requests:groupBy(records.map(u=>(images.get(u)||['none']).join(' '))),ui:groupBy(hints),groupFailed:await p.getByText(/这组.*张图片暂时无法打开/).isVisible(),retry:await controls.isVisible()})
-  };await summary('work-image');
-  if(await controls.isVisible()){await controls.tap();await pause(p,5400);await summary('second-try')}
-}
-
-let cdn,legacy;
-
-async function match(p,key){
-  const seen=new Set();let item=null,total,owner,creators=[];
-  const list=async r=>{
-    if(pathname(r).endsWith('/submissions/public/creators')){creators=(await r.json().catch(()=>null))?.data?.creators||[];return}
-    if(!/\/submissions\/public\/?$/.test(pathname(r))||r.status()!==200)return;
-    const data=await r.json().catch(()=>null);
-    if(!data?.success)return;
-    if(owner&&!new URL(r.url()).searchParams.has('ownerUserId'))return;
-    total=data.data.total;
-    for(const entry of data.data.items){
-      seen.add(entry.id);
-      if(alias(entry.id)===key)item=entry;
+import {readFileSync} from 'node:fs';
+const tasks=[
+ {categoryKey:'build',statusKey:'open',content:'周次切换后还显示上周的问题'},
+ {categoryKey:'build',statusKey:'closed',content:'手机横屏的标题在返回后被截断'},
+ {categoryKey:'policy',statusKey:'open',content:'团队周报的提交范围需要再次确认'}
+];
+const cats=[{key:'build',label:'研发与交付'},{key:'policy',label:'流程问题'}],states=[{key:'open',label:'待处理'},{key:'closed',label:'已解决'}];
+const issuePath=/\/api\/report-agent\/teams\/[^/]+\/issues(?:\?|$)/;
+let record=[],failNext=false;
+async function examples(p){
+  await p.route(issuePath,async route=>{
+    const req=route.request(),u=new URL(req.url());if(req.method()!=='GET'||u.origin!==origin)return route.continue();
+    const q=u.searchParams,team=u.pathname.split('/').at(-2);
+    const items=tasks.map((v,i)=>({...v,userName:i===1?'孟遥':'李青',userId:'member-'+(i===1?1:2),sectionTitle:'本周问题',itemIndex:i,sectionIndex:0,reportId:'demo-'+i,updatedAt:'2026-12-28T08:00:00Z',imageUrls:[]}))
+      .filter(v=>(!q.get('categoryKey')||v.categoryKey===q.get('categoryKey'))&&(!q.get('statusKey')||v.statusKey===q.get('statusKey')));
+    record.push([!!q.get('categoryKey'),!!q.get('statusKey'),items.length]);
+    if(failNext){failNext=false;return route.fulfill({json:{success:false,error:{code:'SERVICE_UNAVAILABLE',message:'test'}}})}
+    return route.fulfill({json:{success:true,data:{weekYear:Number(q.get('weekYear')),weekNumber:Number(q.get('weekNumber')),team:{id:team,name:'研发'},categories:cats,statuses:states,items,totalCount:items.length,visibilityScope:'full_team'}}});
+  });
+  const films=['landscape','portrait'].map((aspect,i)=>{const id=(i?'a':'b').repeat(32);return {aspect,id,runId:id,title:(i?'竖屏影片':'横屏影片')+' · 本周项目进展与下周安排，供团队回看',kind:'video',templateId:'sketchnote',templateName:'视觉笔记',ownerName:'设计组与研发团队',mine:false,durationSec:19,updatedAt:'2026-12-27T01:00:00Z',publishStatus:'done'}});
+  await p.route(/\/api\/quick-creation\/(?:assets\?|runs\/(?:a{32}|b{32}))/,async route=>{
+    const u=new URL(route.request().url());if(u.origin!==origin||route.request().method()!=='GET')return route.continue();
+    if(u.pathname.endsWith('/assets')&&u.searchParams.get('kind')==='video')return route.fulfill({json:{success:true,data:{items:films,total:films.length}}});
+    const app=films.find(e=>u.pathname.includes('/'+e.id));if(!app)return route.continue();
+    if(u.pathname.endsWith('/'+app.id))return route.fulfill({json:{success:true,data:{...app,status:'done',isOwner:false,bundleUrl:u.pathname+'/film-bundle',publish:{status:'none'}}}});
+    if(u.pathname.endsWith('/film-bundle')){
+      const source=app.aspect==='portrait'?'e2e/fixtures/media/portrait-motion-baseline.mp4':'cds/web/public/tutorials/starter-lab/media/account-grant-recovery.mp4';
+      const clip=readFileSync(source).toString('base64');
+      return route.fulfill({contentType:'text/html',body:'<!doctype html><style>html,body,video{display:block;width:100%;height:100%;background:black;margin:0}button{position:absolute;top:40%;left:40%;height:44px;min-width:44px}</style><video muted playsinline preload="auto" src="data:video/mp4;base64,'+clip+'"></video><button onclick="const v=document.querySelector(\'video\');if(v.paused){v.play();this.innerText=\'暂停\'}else{v.pause();this.innerText=\'播放\'}">播放</button>'});
     }
-  };
-  p.on('response',list);await view(p,'/showcase');
-  const cards=p.locator('button.work-card-open');await cards.first().waitFor({timeout:17000});await pause(p,1700);
-  const slot=creators.findIndex(c=>alias(c.ownerUserId)==='d55a69aab9cde0ae');
-  stage('in-authors',[slot,creators.length]);
-  if(slot>=0&&!item){
-    owner=creators[slot].ownerUserId;
-    const chooser=p.locator('[data-tour-id=showcase-creators] .creator-chip').nth(slot);
-    await chooser.scrollIntoViewIfNeeded();seen.clear();
-    await chooser.tap();await pause(p,2100);await cards.first().waitFor();
-  }
-   if(!item&&slot<0)stage('gallery-mode','ordered public visual items');
-  let missing=0;
-  for(let i=0;i<172&&!item&&seen.size<(total??1);i++){
-    const count=seen.size;
-    const edge=p.locator('[data-tour-id=showcase-gallery] > .h-1').first();
-    if(!await edge.count())break;
-    await edge.scrollIntoViewIfNeeded();
-    for(let n=0;n<12&&seen.size===count;n++)await pause(p,270);
-    await pause(p,495);if(i%25===0)stage('advanced',seen.size);
-    if(seen.size===count&&++missing>2)break;
-  }
-  p.off('response',list);
-  stage('matching-work',{checked:seen.size,total,matched:!!item});
-  if(!item)return;
-  const card=btn(p,'打开「'+item.title+'」');
-  if(await p.getByRole('button',{name:'打开「'+item.title+'」',exact:true}).count()!==1){stage('ambiguous',true);return}
-  await card.scrollIntoViewIfNeeded();await pause(p,680);
-  await workInfo(p,()=>card.tap());
+    return route.continue()
+  });
+}
+const size=async p=>p.evaluate(()=>[innerWidth,innerHeight,document.body.scrollWidth]);
+async function demoIssues(p,strict){
+  await view(p,'/report-agent?tab=team');const tab=btn(p,'问题');await tab.waitFor();await pause(p,650);await tab.tap();
+  const first=p.getByText(tasks[0].content,{exact:true}).first();await first.waitFor();
+  const count=async()=>{await pause(p,470);let v=[];for (const t of tasks)v.push(await p.getByText(t.content,{exact:true}).first().isVisible());return v};
+  const cat=btn(p,'选择问题分类'),status=btn(p,'选择问题状态');stage('choices',[await bounds(cat),await bounds(status),await size(p)]);
+  assert.deepEqual(await count(),[true,true,true]);
+  await choose(p,'选择问题分类',cats[0].label);
+  assert.deepEqual(await count(),[true,true,false]);
+  await choose(p,'选择问题状态',states[1].label);
+  assert.deepEqual(await count(),[false,true,false]);
+  const last=p.getByText(tasks[1].content,{exact:true}).first();await last.scrollIntoViewIfNeeded();await pause(p,450);stage('filtered',[await bounds(last),record.slice(-3)]);
+  await choose(p,'选择问题分类','全部分类');await choose(p,'选择问题状态','全部状态');
+  assert.deepEqual(await count(),[true,true,true]);
+  await choose(p,'选择问题状态',states[0].label);
+  const idx=record.length;
+  await btn(p,'团队周次').tap();const pane=dialog(p,'团队周次');await pane.waitFor();await pause(p,400);const w=pane.getByLabel('周次',{exact:true});const box=await bounds(w);
+  await w.selectOption(String(Number(await w.inputValue())-1));await pane.waitFor({state:'hidden'});await pause(p,690);
+  stage('period',[box,record.slice(idx),await count()]);
+  if(strict){assert.ok(box[1]>=44);assert.deepEqual(record.slice(idx),[[false,false,3]])}
+  await choose(p,'选择问题分类',cats[1].label);
+  const index=record.length;await btn(p,'选择团队').tap();const teams=dialog(p,'选择团队');await teams.waitFor();await pause(p,410);
+  const alt=teams.locator('button[aria-pressed=false]').first();await alt.tap();await teams.waitFor({state:'hidden'});await pause(p,900);
+  const keep=(await tab.getAttribute('aria-pressed'))==='true';stage('changed-team',[keep,record.slice(index)]);
+  if(strict){assert.ok(keep);assert.deepEqual(record.slice(index),[[false,false,3]])}
+  if(!keep)await tab.tap();
+  assert.deepEqual(await count(),[true,true,true]);
+  failNext=true;await choose(p,'选择问题分类',cats[0].label);await pause(p,600);
+  const tryAgain=btn(p,'重新加载问题');
+  stage('read-error',[await tryAgain.isVisible(),await p.getByText(/本周暂无符合筛选条件/).isVisible()]);
+  if(strict){await tryAgain.tap();assert.deepEqual(await count(),[true,true,false]);}
+}
+async function videoCase(p,route,aspect,strict){
+  const card=p.locator('[data-video-shelf="'+(route.includes('showcase')?'showcase':'team')+'"] [data-video-card]').nth(aspect==='portrait'?1:0);
+  await view(p,route);await card.waitFor();await card.scrollIntoViewIfNeeded();await pause(p,600);await card.tap();
+  const modal=p.locator('[data-video-preview]'),frame=modal.locator('iframe'),close=btn(modal,'关闭预览');
+  await frame.waitFor({timeout:17000});await pause(p,690);
+  const frameBox=await bounds(frame),panel=await bounds(modal),exit=await bounds(close);
+  const clip=frame.contentFrame().locator('video'),play=frame.contentFrame().getByRole('button');
+  stage('geometry',{aspect,window:await size(p),frameBox,panel,exit,inside:await modal.evaluate(e=>[e.scrollHeight-e.clientHeight,e.scrollWidth-e.clientWidth])});
+  await play.tap();await pause(p,980);
+  const a=await clip.evaluate(v=>[v.currentTime>0,!v.paused,v.readyState,v.videoWidth,v.videoHeight,v.error?.code]);
+  await play.tap();const time=await clip.evaluate(v=>v.currentTime);await pause(p,540);const halt=await clip.evaluate((v,t)=>v.paused&&Math.abs(v.currentTime-t)<.08,time);
+  await play.tap();await pause(p,680);const resume=await clip.evaluate((v,t)=>v.currentTime>t+.08,time);
+  stage('playback',[aspect,a,halt,resume]);
+  if(aspect==='portrait')await p.goBack();else await close.tap();
+  await modal.waitFor({state:'hidden'});await card.waitFor();
+  stage('exit',[await card.isVisible(),!new URL(p.url()).searchParams.has('filmPreview')&&!new URL(p.url()).searchParams.has('watch')]);
+  assert.ok(a[0]&&a[1]&&halt&&resume);
+  if(strict){assert.ok(exit[2]&&exit[0]>=44&&exit[1]>=44&&frameBox[3]&&frameBox[4]);assert.ok(panel[1]-frameBox[1]<126);assert.ok(Math.abs(frameBox[0]/frameBox[1]-(aspect==='portrait'?9/16:16/9))<.04)}
 }
 
-const browser=await chromium.launch();
+const strict=false;
+const browser=await chromium.launch({channel:'chrome'});
+const mode=process.env.MAP_THEME==='chromium'?'dark':'light';
 try{
  const ctx=await browser.newContext({...devices['iPhone 13'],viewport:{width:375,height:812},isMobile:true,hasTouch:true,deviceScaleFactor:3,locale:'zh-CN'});
  const p=await ctx.newPage();
-
- let observed=0; p.on('response',async r=>{
-   if(pathname(r).endsWith('/authz/me')){
-     const d=(await r.json().catch(()=>null))?.data;
-     if(d){cdn=d.cdnBaseUrl;legacy=d.legacyCdnBaseUrl;}
-   }
-   if(pathname(r).endsWith('/submissions/public')&&!observed++){
-     const h=(await r.json().catch(()=>null))?.data?.items||[];
-     stage('work-order',{rank:h.findIndex(s=>alias(s.id)==='6ebb75b411aa4139'),n:h.length,type:groupBy(h.map(s=>classify(s.coverUrl)))});
-   }
- });
- await job('login',async()=>{await login(p,'chromium');await pause(p,1400)});
- p.setDefaultTimeout(9000);
+ await job('login',async()=>{await login(p,mode);await pause(p,1200);await theme(p,mode)});
+ p.setDefaultTimeout(8500);
  if(!process.exitCode){
-   await job('public-work',()=>match(p,'6ebb75b411aa4139'));
+   stage("source","in-memory example issues and repository MP4 on live preview, no server writes");
+   await examples(p);
+   await job('issues',()=>demoIssues(p,strict));
+   await job('landscape',()=>videoCase(p,'/showcase?type=video','landscape',strict));
+   await job('portrait',()=>videoCase(p,'/showcase?type=video','portrait',strict));
+   await p.setViewportSize({width:320,height:568});
+   await job('small',()=>videoCase(p,'/videos#team','portrait',strict));
  }
 }finally{await browser.close()}
