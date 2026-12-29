@@ -4123,6 +4123,18 @@ describe('工程规划与设计 V2 前端回归', () => {
     expect(html).toContain(unboundTitle);
   });
 
+  it('框架历史按版本说明中的完整视口宽度标注窄屏，避免匹配更大宽度的尾数', () => {
+    const input = structuredClone(workspace);
+    const tags = (note: string) => {
+      input.frameworks[0].versions[1].note = note;
+      return design(`&framework=${frameworkId}&version=2&tab=history`, input).includes('>窄屏可达</span>');
+    };
+    expect(tags('适配 375px 手机')).toBe(true);
+    expect(tags('适配 375 px 手机')).toBe(true);
+    expect(tags('支持窄屏和触控')).toBe(true);
+    expect(tags('桌面 1375px，间距 1.375px')).toBe(false);
+  });
+
   it('框架更多工具随触发按钮避边，缩放后可键盘返回且点击菜单项不被外部关闭拦截', async () => {
     await withDesignBrowser(() => workspace, async (page, commands) => {
       await page.goto(browserDesignUrl({ framework: frameworkId, version: '2' }));
