@@ -27,6 +27,9 @@ function AvatarSource({ src, alt = '', fallback, ...props }: UserAvatarProps) {
   return (
     <img
       {...props}
+      // WebKit 的懒加载图片失败后，在同一节点只替换 src 可能不会再次发起请求。
+      key={props.loading === 'lazy' ? current : undefined}
+      loading={primaryFailed ? 'eager' : props.loading}
       src={current || DEFAULT_AVATAR_FALLBACK}
       alt={alt}
       data-legacy-applied={current && current === legacy ? '1' : undefined}

@@ -127,9 +127,12 @@ export default function ReportAgentPage() {
       const stillInReportAgent = pn === '/report-agent' || pn.startsWith('/report-agent/');
       if (!stillInReportAgent) {
         window.sessionStorage.removeItem('report-agent:session-landed');
+        // 编辑对象由 report 参数恢复，离开后不把“正在编辑”带到下次首页点周报。
+        setShowReportEditor(false);
+        setSelectedReportId(null);
       }
     };
-  }, []);
+  }, [setShowReportEditor, setSelectedReportId]);
 
   // 兼容旧 tab key —— 如果用户通过外部导航到旧 tab, 映射到新 tab
   useEffect(() => {
@@ -185,7 +188,7 @@ export default function ReportAgentPage() {
         activeKey={currentTab}
         onChange={(key) => {
           setActiveTab(key as typeof activeTab);
-          if (searchParams.has('tab')) {
+          if (searchParams.has('tab') || (key !== 'report' && searchParams.has('report'))) {
             const next = new URLSearchParams(searchParams);
             next.delete('tab');
             if (key !== 'report') next.delete('report');

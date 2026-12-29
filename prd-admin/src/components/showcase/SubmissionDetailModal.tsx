@@ -130,6 +130,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
   const genInfo = detail?.generationInfo;
   const mainImageUrl = selectedAsset?.url || sub?.coverUrl || '';
   const avatarUrl = sub ? resolveAvatarUrl({ avatarFileName: sub.ownerAvatarFileName }) : '';
+  const promptText = selectedAsset?.prompt || genInfo?.promptText || sub?.prompt;
   const hasArticle = isLiterary && !!detail?.articleContent?.trim();
   const mobileTabs = [
     ...(hasArticle ? [{ value: 'article', label: '正文' }] : []),
@@ -358,7 +359,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                 <div key={rightTab} data-work-content={rightTab}
                   className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-3 max-md:px-4 max-md:pb-14 [overflow-wrap:anywhere]">
                   {isMobile && rightTab === 'image' && (
-                    <MobileWorkImages assets={assets} title={sub?.title || '作品'} index={selectedAssetIndex}
+                    <MobileWorkImages assets={assets} title={sub?.title || '作品'} index={selectedAssetIndex} promptText={promptText}
                       onChange={setSelectedAssetIndex} onExpand={setExpanded} />
                   )}
                   {/* ── 正文 Tab（仅文学创作） ── */}
@@ -383,7 +384,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                           className="text-sm leading-relaxed rounded-xl p-3.5 bg-token-nested border border-token-subtle"
                           style={{ color: 'var(--text-secondary, var(--text-secondary))' }}
                         >
-                          {selectedAsset?.prompt || genInfo?.promptText || sub?.prompt || '无提示词'}
+                          {promptText || '无提示词'}
                         </div>
                       </div>
 

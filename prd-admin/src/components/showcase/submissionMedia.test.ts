@@ -1,6 +1,10 @@
+// @vitest-environment jsdom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { WorkImage } from './WorkImage';
 import { describe, expect, it } from 'vitest';
 import type { SubmissionDetail } from '@/services/real/submissions';
-import { alternateWorkImage, submissionAssets } from './submissionMedia';
+import { submissionAssets } from './submissionMedia';
 
 const detail: SubmissionDetail = {
   submission: {
@@ -21,15 +25,33 @@ describe('首页和广场按点击的作品打开', () => {
     const submission = { ...detail.submission, imageAssetId: undefined, coverUrl: '/chosen' };
     expect(submissionAssets({ ...detail, submission }).map((item) => item.id)).toEqual(['chosen', 'latest']);
   });
-  it('只对两处配置中的公开作品读取同一文件', () => {
-    const current = 'https://new.example';
-    const old = 'https://old.example';
-    const key = '/data/visual-agent/img/id-7.jpg';
-    expect(alternateWorkImage(old + key, current, old)).toBe(current + key);
-    expect(alternateWorkImage(current + key, current, old)).toBe(old + key);
-    for (const url of [old + key + '?x=1', old + key + '#a', old + '/other.jpg', 'https://outside.example' + key]) {
-      expect(alternateWorkImage(url, current, old)).toBeNull();
-    }
-    expect(alternateWorkImage(old + key, '', old)).toBeNull();
+  it('只有封面的文章依旧可看配图', () => {
+    const submission = { ...detail.submission, contentType: 'literary' as const, imageAssetId: undefined };
+    expect(submissionAssets({ submission, relatedAssets: [] }).map((image) => image.url)).toEqual(['/cover']);
   });
+});
+
+it('缺图保留提示词和原图错误，用户重试只加载原地址，切图重置错误', async () => {
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const errors: Event[] = [];
+  container.addEventListener('error', event => errors.push(event), true);
+  const render = (src: string) => root.render(createElement(WorkImage, { src, primary: true, alt: '作品', promptText: '创作内容' }));
+  const image = () => container.querySelector('img')!;
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+  try {
+    await act(async () => render('/original.jpg'));
+    await act(async () => image().dispatchEvent(new Event('error')));
+    expect(errors).toHaveLength(1);
+    expect(container.querySelector('[data-work-image="unavailable"]')?.textContent).toContain('创作内容');
+    expect(image()).toBeNull();
+    await act(async () => container.querySelector('button')!.click());
+    expect(image().getAttribute('src')).toBe('/original.jpg');
+    await act(async () => image().dispatchEvent(new Event('error')));
+    await act(async () => render('/next.jpg'));
+    expect(image().getAttribute('src')).toBe('/next.jpg');
+  } finally {
+    await act(async () => root.unmount());
+    Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  }
 });

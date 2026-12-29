@@ -103,9 +103,9 @@ export function VideoShelf({ scope, compact = false, search = '', onWatch, hideW
   const searchTerm = search.trim().toLocaleLowerCase();
   const matching = list?.items?.filter(asset => !searchTerm || [asset.title, asset.ownerName, asset.templateName]
     .some(value => value?.toLocaleLowerCase().includes(searchTerm)));
-  if (hideWhenEmpty && !matching?.length) return null;
   return (
-    <section className={`min-w-0 text-token-primary ${className}`} data-video-shelf={scope}>
+    <>
+    {(!hideWhenEmpty || !!matching?.length) && <section className={`min-w-0 text-token-primary ${className}`} data-video-shelf={scope}>
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="m-0 text-lg font-semibold tracking-tight">{mine ? '我的视频' : '看看别人在做什么'}
           {mine && list && <span className="ml-2 text-sm font-normal tabular-nums text-token-muted">{list.total}</span>}
@@ -151,7 +151,8 @@ export function VideoShelf({ scope, compact = false, search = '', onWatch, hideW
           ))}
         </ul>
       )}
-      {selected && <VideoPreview key={selected} runId={selected} onClose={() => setSelected(null)} />}
-    </section>
+    </section>}
+    {selected && <VideoPreview key={selected} runId={selected} onClose={() => setSelected(null)} />}
+    </>
   );
 }

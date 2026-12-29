@@ -31,6 +31,24 @@ describe('迁移期间的真实历史头像读取', () => {
     await act(async () => root.unmount());
   });
 
+  it('懒加载头像失败时用新节点立即请求旧源，避免 WebKit 复用坏图', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    useAuthStore.setState({ cdnBaseUrl: 'https://current.example', legacyCdnBaseUrl: 'https://legacy.example' });
+    try {
+      await act(async () => root.render(<PersonAvatar file="author.jpg" name="林溪" />));
+      const original = container.querySelector('img')!;
+      expect(original.getAttribute('loading')).toBe('lazy');
+      await act(async () => original.dispatchEvent(new Event('error')));
+      const legacy = container.querySelector('img')!;
+      expect(legacy).not.toBe(original);
+      expect(legacy.src).toBe('https://legacy.example/icon/backups/head/author.jpg');
+      expect(legacy.getAttribute('loading')).toBe('eager');
+      await act(async () => legacy.dispatchEvent(new Event('error')));
+      expect(container.textContent).toBe('林');
+    } finally { await act(async () => root.unmount()); }
+  });
+
   it('作品作者在旧源恢复前后保留姓名占位，换人时重新从当前源读取', async () => {
     const container = document.createElement('div');
     const root = createRoot(container);

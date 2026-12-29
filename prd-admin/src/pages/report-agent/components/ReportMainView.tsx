@@ -60,6 +60,9 @@ const STATUS_LABELS: Record<string, { label: string; icon: React.ElementType }> 
   [WeeklyReportStatus.Reviewed]:   { label: '已审阅', icon: CheckCircle2 },
   [WeeklyReportStatus.Returned]:   { label: '已退回', icon: AlertCircle },
   [WeeklyReportStatus.NotStarted]: { label: '未开始', icon: Clock },
+  [WeeklyReportStatus.Overdue]:    { label: '逾期',   icon: AlertCircle },
+  [WeeklyReportStatus.Vacation]:   { label: '休假',   icon: Clock },
+  [WeeklyReportStatus.Viewed]:     { label: '已查看', icon: CheckCircle2 },
 };
 
 // ────── component ──────
@@ -164,12 +167,20 @@ export function ReportMainView() {
 
   const hasReports = filteredReports.length > 0;
 
+  const listRef = useRef<HTMLDivElement>(null);
+  const savedScroll = useRef(0);
+  useEffect(() => {
+    if (!showReportEditor && listRef.current) listRef.current.scrollTop = savedScroll.current;
+  }, [showReportEditor]);
+
   const handleCreateReport = useCallback(() => {
+    savedScroll.current = listRef.current?.scrollTop ?? 0;
     setEditingReportId(null);
     setShowReportEditor(true);
   }, [setShowReportEditor]);
 
   const handleEditReport = useCallback((id: string) => {
+    savedScroll.current = listRef.current?.scrollTop ?? 0;
     setEditingReportId(id);
     setSelectedReportId(id);
     setShowReportEditor(true);
@@ -248,7 +259,7 @@ export function ReportMainView() {
 
   // ── Main workspace ──
   return (
-    <div data-tour-id="report-overview" className="flex flex-col gap-4 h-full overflow-y-auto pb-6 max-md:gap-3 max-md:overscroll-contain max-md:[&>*]:shrink-0" style={{ scrollbarWidth: 'thin' }}>
+    <div ref={listRef} data-tour-id="report-overview" className="flex flex-col gap-4 h-full overflow-y-auto pb-6 max-md:gap-3 max-md:overscroll-contain max-md:[&>*]:shrink-0" style={{ scrollbarWidth: 'thin' }}>
       {isMobile ? (
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
           <select
@@ -410,7 +421,7 @@ function MobileReportList({ groups, onOpen }: {
                   <span className="block truncate text-[15px] text-token-primary">{report.teamName || '未命名团队'}</span>
                   <span className="mt-0.5 block text-xs text-token-muted">{updated} 更新</span>
                 </span>
-                <span className="shrink-0 text-[13px]" style={{ color: report.status === WeeklyReportStatus.Returned ? 'var(--accent-fg-danger)' : 'var(--text-secondary)' }}>
+                <span className="shrink-0 text-[13px]" style={{ color: report.status === WeeklyReportStatus.Returned || report.status === WeeklyReportStatus.Overdue ? 'var(--accent-fg-danger)' : 'var(--text-secondary)' }}>
                   {status?.label ?? report.status}
                 </span>
                 <ChevronRight size={15} className="shrink-0 text-token-muted" aria-hidden />

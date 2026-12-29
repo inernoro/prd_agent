@@ -3,10 +3,11 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { RelatedAsset } from '@/services/real/submissions';
 import { WorkImage } from './WorkImage';
 
-export function MobileWorkImages({ assets, index, title, onChange, onExpand }: {
+export function MobileWorkImages({ assets, index, title, promptText, onChange, onExpand }: {
   assets: RelatedAsset[];
   index: number;
   title: string;
+  promptText?: string;
   onChange: (index: number) => void;
   onExpand: (url: string) => void;
 }) {
@@ -18,7 +19,7 @@ export function MobileWorkImages({ assets, index, title, onChange, onExpand }: {
   if (!current) return null;
   return (
     <div className="flex flex-col gap-2">
-      <WorkImage primary src={current.url} alt={title} onExpand={onExpand}
+      <WorkImage primary src={current.url} alt={title} onExpand={onExpand} promptText={promptText}
         className="max-w-full rounded-xl object-contain"
         style={{ maxHeight: assets.length > 1 ? 'max(160px, calc(100dvh - 320px))' : 'max(160px, calc(100dvh - 206px))' }} />
       {assets.length > 1 && (

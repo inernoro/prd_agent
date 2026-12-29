@@ -1,4 +1,4 @@
-import { useIsMobile } from '@/hooks/useBreakpoint';
+import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { MobileReportRows } from './MobileReportRows';
 import { useShallow } from 'zustand/react/shallow';
 import { useState, useEffect, useCallback, useRef, type ClipboardEvent, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
@@ -356,7 +356,7 @@ function TableSectionEditor({
     fontSize: 13,
     lineHeight: 1.5,
   };
-  const mobile = useIsMobile();
+  const { isMobile: mobile, width: viewportWidth } = useBreakpoint();
   const rowLimitReached = maxItems != null && rows.length >= maxItems;
 
   // 列宽：0 = 自动。任一列被手动调宽后整表切 fixed 布局，宽度可被精确控制
@@ -398,6 +398,7 @@ function TableSectionEditor({
             <AutoGrowCellTextarea
               style={{ ...inputStyle, fontSize: 16, minHeight: 44, borderRadius: 'var(--radius-control)', background: 'var(--bg-tertiary)' }}
               value={value}
+              reflowKey={String(viewportWidth)}
               placeholder={`填写${label}`}
               ariaLabel={`第 ${row + 1} 行 ${label}`}
               onChange={(next) => onCellChange(row, column, next)}
