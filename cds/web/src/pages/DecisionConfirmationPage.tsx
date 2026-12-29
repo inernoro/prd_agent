@@ -63,7 +63,7 @@ function Confirmation({ handle }: { handle: string | null }) {
     return () => controller.abort();
   }, [link]);
 
-  async function confirm() {
+  async function submitDecision() {
     if (!review || !link || busy || saved || error) return;
     setBusy(true);
     try {
@@ -123,7 +123,7 @@ function Confirmation({ handle }: { handle: string | null }) {
           </details>
           <div className="space-y-3 border-t border-border pt-4">
             <p className="text-sm">将以 <strong>{review.member.label}</strong> 的身份{amendment ? '保存修订，原状态保持不变。' : '确认并写入决策记录。'}</p>
-            <Button type="button" className="min-h-[44px] w-full text-base" disabled={busy} onClick={confirm}>
+            <Button type="button" className="min-h-[3.25rem] w-full text-base" disabled={busy} onClick={submitDecision}>
               {busy ? <LoaderCircle className="animate-spin" aria-hidden /> : <Check aria-hidden />}
               {busy ? '正在确认…' : amendment ? '确认修订' : '确认并记录'}
             </Button>
