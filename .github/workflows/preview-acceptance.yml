@@ -21,49 +21,51 @@ on:
 permissions:
   contents: read
 jobs:
-  mobile-access-player:
-    if: inputs.access_commit != '' && github.ref == 'refs/heads/codex/mobile-report-works-access-evidence'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 10
-    env:
-      PRODUCT_SHA: ${{ inputs.access_commit }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.access_commit }}
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - name: Test production player shells and hosted playback
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
-          dotnet --info
-          cd prd-api
-          dotnet restore tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj
-          dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-restore --filter '(FullyQualifiedName~QuickCreationBrowserPlaybackTests|FullyQualifiedName~QuickCreationFilmDeliveryTests)&Category!=Integration&Category!=Manual' --logger 'console;verbosity=normal'
-  mobile-access-lint:
-    if: inputs.access_commit != '' && github.ref == 'refs/heads/codex/mobile-report-works-access-evidence'
+  mobile-access:
+    strategy:
+      fail-fast: false
+      matrix:
+        theme: [chromium, second]
+    if: github.event_name == 'workflow_dispatch' && inputs.access_commit != '' && github.ref == 'refs/heads/codex/mobile-report-works-access-evidence'
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     env:
-      PRODUCT_SHA: ${{ inputs.access_commit }}
+      MAP_THEME: ${{ matrix.theme }}
+      ACCESS_TARGET: ${{ inputs.access_target }}
+      ACCESS_ENTRY: ${{ inputs.access_entry }}
+      ACCESS_COMMIT: ${{ inputs.access_commit }}
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - name: Read the exact branch video player template
+        uses: actions/checkout@v4
+        with:
+          path: product
           ref: ${{ inputs.access_commit }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: prd-api/src/PrdAgent.Api/Services/QuickCreationBrowserPlayback.cs
           persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
-          version: 10.28.2
+          version: 9
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check video library changes and compare repository warnings
+      - name: Prepare mobile browsers in CI
         run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
-          pnpm -C prd-admin install --frozen-lockfile
-          pnpm -C prd-admin exec eslint --max-warnings=0 src/pages/video-library/VideoShelf.tsx
-          pnpm -C prd-admin lint
+          pnpm -C e2e install --frozen-lockfile --ignore-scripts
+          command -v google-chrome
+          test "$(git -C product rev-parse HEAD)" = "${ACCESS_COMMIT}"
+          git -C product rev-parse HEAD:prd-api/src/PrdAgent.Api/Services/QuickCreationBrowserPlayback.cs
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=12 --no-install-recommends -y install fonts-noto-cjk
+          python3 -m pip install --no-deps --only-binary=:all: --disable-pip-version-check imageio-ffmpeg==0.6.0
+          python3 -c 'import imageio_ffmpeg as f; print("FFMPEG="+f.get_ffmpeg_exe())' >> "$GITHUB_ENV"
+      - name: Exercise the CDS homepage with the existing preview account
+        if: inputs.access_target != 'production'
+        env:
+          E2E_USER: ${{ secrets.E2E_USER }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+        run: node e2e/mobile-access.mjs

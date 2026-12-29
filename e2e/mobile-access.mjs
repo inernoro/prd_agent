@@ -85,7 +85,7 @@ async function source(browser){
   }
   throw Error('No usable native 1080x1920 portrait footage');
 }
-const strict=false;
+const strict=true;
 const mode=process.env.MAP_THEME==='chromium'?'dark':'light';
 const runID='a'.repeat(32);
 const title='河岸 · 瀑布与山林里的彩虹，一场夏日的旅行';
@@ -155,16 +155,42 @@ function geometry(){
 const rect=async l=>l.evaluate(e=>{const b=e.getBoundingClientRect();return [Math.round(b.width),Math.round(b.height),b.left>=-1&&b.top>=-1&&b.right<=innerWidth+1&&b.bottom<=innerHeight+1,e.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)),e.scrollHeight-e.clientHeight,e.scrollWidth-e.clientWidth]});
 const failures=[];
 function expect(ok,key){if(!ok)failures.push(key)}
-const tap=async l=>l.tap({timeout:4900});
 async function exercise(p,route,owner,label,sizes,html){
+  const pc=label==='desktop';
+  const tap=async l=>pc?l.click({timeout:5900}):l.tap({timeout:5900});
   await sample(p,html,owner);
   await p.setViewportSize(sizes[0]);
   await view(p,route);
   const card=p.locator('[data-video-card="'+runID+'"]').first();
   await card.waitFor();await card.scrollIntoViewIfNeeded();await pause(p,480);
   const modal=p.locator('[data-video-preview]'),iframe=modal.locator('iframe'),close=btn(modal,'关闭预览');
-  const frame=iframe.contentFrame(),audio=frame.locator('audio'),canvas=frame.locator('canvas');
-  await tap(card);await iframe.waitFor({timeout:25500});await frame.locator('#play-film').waitFor();
+  await tap(card);await iframe.waitFor({timeout:25500});
+  const frame=await (await iframe.elementHandle()).contentFrame();
+  await frame.locator('#play-film').waitFor();
+  const audio=await frame.locator('audio').elementHandle(),canvas=frame.locator('canvas');
+  const cdp=pc?null:await p.context().newCDPSession(p);
+  const setInsets=async(left,right,bottom,top=0)=>{
+    await cdp.send('Emulation.setSafeAreaInsetsOverride',{insets:{left,right,bottom,top}});
+    await pause(p,310);
+  };
+  const boundary=async(name)=>{
+    const metrics=await modal.evaluate(e=>{
+      const probe=document.createElement('i');
+      probe.style.cssText='display:block;position:fixed;pointer-events:none;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+      e.appendChild(probe);
+      const cs=getComputedStyle(probe);
+      const bounds=['Left','Right','Top','Bottom'].map(x=>parseFloat(cs['padding'+x]));
+      probe.remove();
+      const r=e.getBoundingClientRect(),button=e.querySelector('header button').getBoundingClientRect();
+      const gap=[r.left,innerWidth-r.right,r.top,innerHeight-r.bottom].map((n,i)=>Math.round(n-bounds[i]));
+      const widget=document.querySelector('body > #cds-widget[data-cds-widget-root]');
+      const s=widget?getComputedStyle(widget):null;
+      return {bounds,gap,right:Math.round(innerWidth-button.right-bounds[1]),widget:s?[s.opacity,s.visibility,s.pointerEvents,s.display]:null};
+    });
+    stage('safe-area',[name,metrics]);
+    expect(metrics.gap.every(x=>x>=0)&&metrics.right>=0&&metrics.bounds[0]+metrics.bounds[1]>=46,name+'-insets');
+    if(metrics.widget)expect(metrics.widget[0]==='0'&&metrics.widget[1]==='hidden'&&metrics.widget[2]==='none'&&metrics.widget[3]==='block',name+'-widget');
+  };
   const inspect=async name=>{
     const data=await canvas.evaluate(geometry),pane=await rect(modal),port=await rect(iframe),exit=await rect(close);
     stage('screen',{name,pane,port,exit:exit.slice(0,4)});
@@ -172,8 +198,13 @@ async function exercise(p,route,owner,label,sizes,html){
     stage('controls',[name,data.dims,data.wrapped,data.edges,data.seconds,data.caption,data.progress]);
     expect(!data.problem&&data.draws>=2&&data.native[0]===1080&&data.native[1]===1920&&data.canvas[0]===1080&&data.canvas[1]===1920,name+'-source');
     expect(data.outside.every(x=>x>=-1)&&Math.abs(data.render[0]/data.render[1]-9/16)<.008,name+'-clip');
-    expect(data.overflow.every(x=>x<=1)&&pane[2]&&pane[4]<=1&&pane[5]<=1&&port[2]&&exit[0]>=44&&exit[1]>=44&&exit[2]&&exit[3],name+'-viewport');
-    expect(data.edges.length===0&&data.wrapped.length===0&&data.seconds[1]<=23&&data.dims.every(([w,h])=>w>=44&&h>=44),name+'-controls');
+    expect(data.overflow.every(x=>x<=1)&&pane[2]&&pane[4]<=1&&pane[5]<=1&&port[2]&&exit[0]>=(pc?36:44)&&exit[1]>=(pc?36:44)&&exit[2]&&exit[3],name+'-viewport');
+    expect(data.edges.length===0&&data.wrapped.length===0&&data.seconds[1]<=23&&data.dims.every(([w,h])=>w>=(pc?32:44)&&h>=44)&&data.progress>=(pc?16:44),name+'-controls');
+    expect(Math.abs(data.outside[0]-data.outside[2])<=2&&Math.abs(data.outside[1]-data.outside[3])<=2,name+'-axis');
+    if(owner) {
+      const record=await rect(modal.getByRole('link',{name:'打开创作记录'}));
+      expect(record[1]>=44&&record[2]&&record[3],name+'-author-link');
+    }
     expect(data.caption.every(x=>x>=0)&&data.caption[0]>0,name+'-caption');
     return data;
   };
@@ -187,6 +218,21 @@ async function exercise(p,route,owner,label,sizes,html){
   for(const size of sizes){
     await p.setViewportSize(size);await pause(p,610);
     sizesRead=await inspect(label+'-'+size.width);
+    if(!pc&&size.width>size.height){
+      await setInsets(size.width===667?47:0, size.width===667?47:59,21);
+      await boundary(label+'-'+size.width);
+      await inspect(label+'-'+size.width+'-insets');
+      const subtitle=frame.locator('#caption-toggle'),mute=frame.locator('#mute-toggle'),full=frame.locator('#fullscreen-toggle');
+      const off=async()=>{await tap(subtitle);await pause(p,230);const hidden=await frame.locator('figcaption span').isHidden();await tap(subtitle);await pause(p,340);return hidden&&await frame.locator('figcaption span').isVisible()};
+      const cap=await off();await tap(mute);const quiet=await audio.evaluate(a=>a.muted);await tap(mute);
+      await tap(full);await pause(p,450);const active=await full.evaluate(e=>!!e.ownerDocument.fullscreenElement);
+      if(active){await tap(full);await pause(p,580)}
+      const returned=await full.evaluate(e=>!e.ownerDocument.fullscreenElement);
+      const still=await audio.evaluate((a,t)=>a.paused&&Math.abs(a.currentTime-t)<.06,time);
+      stage('rotate',[label,size.width,cap,quiet,active,returned,still]);
+      expect(cap&&quiet&&active&&returned&&still,label+'-'+size.width+'-turn');
+      await setInsets(0,0,0);
+    }
   }
   await p.setViewportSize(sizes[0]);await pause(p,540);
   const action=async(key,fn)=>{try{const ok=await fn();expect(ok,label+'-'+key);return !!ok}catch(e){failures.push(label+'-'+key);return false}};
@@ -199,11 +245,22 @@ async function exercise(p,route,owner,label,sizes,html){
   controls.mute=await action('mute',async()=>{
     const b=frame.locator('#mute-toggle');await tap(b);const m=await audio.evaluate(a=>a.muted);await tap(b);return m&&await audio.evaluate(a=>!a.muted);
   });
+  // Establish the first scene by touching the seek bar. Wall time in CI is not a scene index.
+  const cueFirst=async()=>{
+    const r=frame.locator('.controls input'),b=await r.boundingBox();
+    await r[pc?'click':'tap']({position:{x:Math.floor(b.width*.12),y:Math.floor(b.height/2)},timeout:4800});
+    await pause(p,540);
+    return audio.evaluate(a=>a.currentTime>0&&a.currentTime<4.6&&a.paused);
+  };
+  const stamp=async n=>stage('time',[label,n,...await audio.evaluate(a=>[+a.currentTime.toFixed(3),a.paused,a.ended,window.framesPresented])]);
+  await stamp('paused');controls.first=await action('first',cueFirst);await stamp('first');
   controls.next=await action('next',async()=>{await tap(frame.locator('#next-scene'));await pause(p,430);return await audio.evaluate(a=>a.currentTime>=4.8&&a.currentTime<5.0&&a.paused)});
+  await stamp('next');
   controls.prev=await action('previous',async()=>{await tap(frame.locator('#previous-scene'));await pause(p,430);return await audio.evaluate(a=>a.currentTime<.1&&a.paused)});
+  await stamp('prev');
   controls.seek=await action('seek',async()=>{
     const range=frame.locator('.controls input');const b=await range.boundingBox();
-    await range.tap({position:{x:Math.floor(b.width*.67),y:Math.floor(b.height/2)},timeout:3400});await pause(p,560);
+    await range[pc?'click':'tap']({position:{x:Math.floor(b.width*.67),y:Math.floor(b.height/2)},timeout:3400});await pause(p,560);
     return await audio.evaluate(a=>a.currentTime>7&&a.currentTime<11&&a.paused);
   });
   if(await frame.locator('#fullscreen-toggle').isVisible()){
@@ -214,14 +271,32 @@ async function exercise(p,route,owner,label,sizes,html){
       return on&&await full.evaluate(e=>!e.ownerDocument.fullscreenElement);
     });
   }
+  await stamp('seek');controls.rewind=await action('rewind',cueFirst);
   controls.resume=await action('resume',async()=>{
-    const t=await audio.evaluate(a=>[a.currentTime,window.framesPresented]);await tap(canvas);await pause(p,1050);
+    const t=await audio.evaluate(a=>[a.currentTime,window.framesPresented]);await tap(frame.locator('#playback-toggle'));await pause(p,1050);
     return audio.evaluate((a,x)=>a.currentTime>x[0]+.12&&!a.paused&&window.framesPresented>x[1]&&!a.error,t);
   });
   stage('actions',[label,controls]);
-  if(owner)await tap(close);else await p.goBack({timeout:8000});
+  if(!pc){
+    const landscape=owner?sizeFor(844,390):sizeFor(667,375);
+    function sizeFor(width,height){return {width,height}}
+    const before=await audio.evaluate(a=>[a.currentTime,window.framesPresented]);
+    await p.setViewportSize(landscape);await pause(p,1100);
+    stage('turn-progress',[label,...before,...await audio.evaluate(a=>[a.currentTime,window.framesPresented,a.ended])]);
+    const continued=await audio.evaluate((a,b)=>!a.paused&&a.currentTime>b[0]+.25&&window.framesPresented>b[1]&&!a.error,before);
+    stage('while-playing',[label,continued]);expect(continued,label+'-rotate-during-playback');
+    await p.setViewportSize(sizes[0]);await pause(p,430)
+  }
+  if(cdp)await cdp.detach();
+  if(owner||pc)await tap(close);else await p.goBack({timeout:8000});
   await modal.waitFor({state:'hidden'});await card.waitFor();
-  stage('back',[label,await card.isVisible(),!new URL(p.url()).searchParams.has(owner?'watch':'filmPreview')]);
+  await pause(p,470);
+  if(!pc){
+    const widgetState=await p.evaluate(()=>{const root=document.querySelector('body > #cds-widget[data-cds-widget-root]');return !root||getComputedStyle(root).opacity!=='0'});
+    stage('widget-return',[label,widgetState]);expect(widgetState,label+'-widget-return');
+  }
+  const back=[await card.isVisible(),!new URL(p.url()).searchParams.has(owner?'watch':'filmPreview')];
+  stage('back',[label,...back]);expect(back.every(Boolean),label+'-back');
   await p.unrouteAll({behavior:'wait'});
 }
 
@@ -257,5 +332,10 @@ try{
     try{await exercise(p,route,self,name,sizes,html)}
     catch(e){stage('stop',[name,e.name,e.stack?.split('\n').find(l=>l.includes('mobile-access.mjs'))?.match(/mjs:\d+:\d+/)?.[0]]);failures.push(name+'-operation');await p.unrouteAll({behavior:'wait'});await p.goto(origin+'/');process.exitCode=1;}
   }
+  const desk=await browser.newContext({viewport:{width:1280,height:800},storageState:await ctx.storageState(),colorScheme:mode,locale:'zh-CN'});
+  try{
+    const d=await desk.newPage();d.setDefaultTimeout(12000);
+    await exercise(d,'/showcase?type=video',false,'desktop',[size(1280,800)],html);
+  }catch(e){stage('stop',['desktop',e.name,e.stack?.split('\n').find(l=>l.includes('mobile-access.mjs'))?.match(/mjs:\d+:\d+/)?.[0]]);failures.push('desktop-operation')}finally{await desk.close()}
   stage('defects',failures);if(strict&&failures.length)process.exitCode=1;
 }finally{await browser.close()}
