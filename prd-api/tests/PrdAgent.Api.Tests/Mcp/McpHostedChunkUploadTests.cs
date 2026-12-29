@@ -170,9 +170,28 @@ public class McpHostedChunkUploadTests
         Assert.Equal(id, (await Read(await client.PostAsJsonAsync(Root, change))).GetProperty("uploadId").GetString());
         ticket = await Read(await client.GetAsync(url));
         Assert.Equal(1, Assert.Single(ticket.GetProperty("uploadedChunkIndexes").EnumerateArray()).GetInt32());
-        for (var i = 0; i < count; i++)
+        // 让第 0 片恰好在鉴权读完会话、状态查询开始时落盘，稳定复现续传竞态。
+        Prepare(0);
+        var concurrent = new Mock<IHostedSiteOptimizationService>();
+        concurrent.Setup(s => s.GetUploadStatusAsync(id!, "owner", It.IsAny<CancellationToken>()))
+            .Returns(async (string upload, string owner, CancellationToken ct) =>
+            {
+                await worker.UploadChunkAsync(upload, owner, 0, buffer, ct);
+                return await worker.GetUploadStatusAsync(upload, owner, ct);
+            });
+        await using (var lookup = CreateServer(mongo, sites, concurrent.Object, key))
         {
-            if (i == 1) continue;
+            await lookup.StartAsync();
+            using var reader = lookup.GetTestClient();
+            reader.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Key);
+            var state = await Read(await reader.GetAsync(url));
+            Assert.Equal("uploading", state.GetProperty("status").GetString());
+            Assert.Equal(2, state.GetProperty("uploadedChunks").GetInt32());
+            Assert.Equal(2L * PartSize, state.GetProperty("uploadedBytes").GetInt64());
+            Assert.Equal(new[] { 0, 1 }, state.GetProperty("uploadedChunkIndexes").EnumerateArray().Select(x => x.GetInt32()));
+        }
+        for (var i = 2; i < count; i++)
+        {
             var size = Prepare(i);
             await Read(await Part(client, ticket, i, size == buffer.Length ? buffer : buffer[..size]));
         }

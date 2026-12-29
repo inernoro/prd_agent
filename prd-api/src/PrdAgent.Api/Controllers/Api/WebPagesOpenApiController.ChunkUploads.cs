@@ -163,7 +163,7 @@ public partial class WebPagesOpenApiController
         string? token = null;
         DateTime? expiresAt = null;
         var uploading = state.Status == HostedSiteOptimizationStatuses.Uploading;
-        if (uploading && session.ExpiresAt <= DateTime.UtcNow) return MissingUpload();
+        if (uploading && state.SessionExpiresAt <= DateTime.UtcNow) return MissingUpload();
         if (uploading && includeTicket)
         {
             var apiKey = ApiKeyCredentialHeaders.Read(Request);
@@ -177,8 +177,8 @@ public partial class WebPagesOpenApiController
             storageProvider = session.Mcp!.Provider, sha256 = session.Mcp.Sha256,
             siteId = state.Review?.Site?.Id, deduplicated = reused,
             session.ChunkSize, state.TotalChunks, state.UploadedChunks, state.UploadedBytes, state.TotalBytes,
-            uploadedChunkIndexes = uploading ? session.UploadedChunkIndexes.Order().ToArray() : null,
-            sessionExpiresAt = session.ExpiresAt, uploadToken = token, expiresAt,
+            uploadedChunkIndexes = uploading ? state.UploadedChunkIndexes : null,
+            state.SessionExpiresAt, uploadToken = token, expiresAt,
             uploadUrl = token == null ? null : Request.ResolveAbsoluteUrl(McpHostedSiteUploadTicket.PartPath(session.Id)),
             method = token == null ? null : "POST", contentType = token == null ? null : "application/octet-stream",
             instruction = uploading

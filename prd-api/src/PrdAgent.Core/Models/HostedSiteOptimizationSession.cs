@@ -100,6 +100,11 @@ public class HostedSiteOptimizationUploadStatusResult
     public string SessionId { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
     public string Stage { get; set; } = string.Empty;
+    // 仅供 MCP 续传响应使用，和计数、字节数取自同一份上传状态，不扩展网页轮询响应。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int[] UploadedChunkIndexes { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTime SessionExpiresAt { get; init; }
     public int UploadedChunks { get; set; }
     public int TotalChunks { get; set; }
     public long UploadedBytes { get; set; }

@@ -246,12 +246,14 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             };
         }
 
-        var uploadedBytes = session.UploadedChunkIndexes
+        var indexes = session.UploadedChunkIndexes
             .Distinct()
             .Where(x => x >= 0 && x < session.TotalChunks)
-            .Sum(x => x == session.TotalChunks - 1
-                ? session.SourceFileSize - (long)session.ChunkSize * (session.TotalChunks - 1)
-                : session.ChunkSize);
+            .Order()
+            .ToArray();
+        var uploadedBytes = indexes.Sum(x => x == session.TotalChunks - 1
+            ? session.SourceFileSize - (long)session.ChunkSize * (session.TotalChunks - 1)
+            : session.ChunkSize);
         var status = GetUploadClientStatus(session.Status);
         return new HostedSiteOptimizationUploadStatusResult
         {
@@ -259,7 +261,9 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             Status = status,
             Stage = status == HostedSiteOptimizationStatuses.Analyzing && HostedSiteUploadLimits.IsVideoFile(session.SourceFileName)
                 ? "正在合并视频分片并检查完整性" : StageFor(status),
-            UploadedChunks = session.UploadedChunkIndexes.Distinct().Count(),
+            SessionExpiresAt = session.ExpiresAt,
+            UploadedChunkIndexes = indexes,
+            UploadedChunks = indexes.Length,
             TotalChunks = session.TotalChunks,
             UploadedBytes = uploadedBytes,
             TotalBytes = session.SourceFileSize,
