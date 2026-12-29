@@ -1,11 +1,12 @@
 import path from 'node:path';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { describe, it, expect, vi } from 'vitest';
-import { review, type Adapter } from '../../src/cli/healing-review.js';
+import { replyLines, review, type Adapter } from '../../src/cli/healing-review.js';
 import { publish, type PublishRequest } from '../../src/cli/healing-publish.js';
-import { github, responseFacts } from '../../src/cli/healing-github.js';
-import { changedFiles, confirmProposal, evaluateReport, outsideHandler, runChecks, sandboxArgs, scopes } from '../../src/cli/healing-verification.js';
+import { git, github, responseFacts, withReviewRepository } from '../../src/cli/healing-github.js';
+import { changedFiles, checkCommit, checkout, confirmProposal, evaluateReport, outsideHandler, runChecks, sandboxArgs, scopes } from '../../src/cli/healing-verification.js';
 import { HealingInvestigations } from '../../src/services/healing-investigations.js';
 import { LocalHealingStore } from '../../src/services/healing-store.js';
 import type { HealingLiveIssue } from '../../src/shared/healing.js';
@@ -41,6 +42,70 @@ async function fixture() {
 }
 
 describe('隔离修复凭证', () => {
+  it('逐字节接收 UTF-8 提交内容，拒绝截断和超过上限的响应', async () => {
+    const bytes = Buffer.from('{"commit":"说明"}\n{"number":19}\r\n');
+    async function* input() { for (const byte of bytes) yield Buffer.from([byte]); }
+    const replies = replyLines(input());
+    expect((await replies.next()).value).toBe('{"commit":"说明"}');
+    expect((await replies.next()).value).toBe('{"number":19}\r');
+    expect((await replies.next()).done).toBe(true);
+    async function* partial(size: number) { yield Buffer.alloc(size); yield Buffer.from('x'); }
+    await expect(replyLines(partial(10)).next()).rejects.toThrow('incomplete_reply');
+    await expect(replyLines(partial(4 * 1024 * 1024)).next()).rejects.toThrow('reply_too_large');
+  });
+  it('只导入指定提交的文件内容，验证端独立重建提交且忽略其他工作区和 Git 配置', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'healing-transfer-'));
+    const writer = path.join(root, 'writer'), trusted = path.join(root, 'trusted');
+    try {
+      await mkdir(writer);
+      await mkdir(trusted);
+      const local = (...args: string[]) => execFileSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid',
+        '-c', 'core.hooksPath=/dev/null', ...args], { cwd: writer, encoding: 'utf8',
+        env: { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } });
+      local('init', '-q', '--template=', '-b', 'main');
+      await mkdir(path.dirname(path.join(writer, file)), { recursive: true });
+      await writeFile(path.join(writer, file), 'baseline\n');
+      local('add', file);
+      local('commit', '-qm', 'baseline');
+      const parent = local('rev-parse', 'HEAD').trim();
+      local('clone', '-q', '--no-local', '--bare', '.', path.join(trusted, 'baseline.git'));
+      local('config', 'fixture.marker', 'writer');
+      const content = '新的断言\n';
+      await writeFile(path.join(writer, file), content);
+      local('commit', '-qam', 'reproduction');
+      const head = local('rev-parse', 'HEAD').trim();
+      const transfer = { head, commit: local('cat-file', 'commit', head), files: { [file]: content } };
+      vi.stubEnv('CDS_HEALING_REVIEW_AUDIT_DIR', trusted);
+      vi.stubEnv('CDS_HEALING_REVIEW_IMAGE', 'sha256:' + base + 'a'.repeat(24));
+      vi.stubEnv('GIT_DIR', path.join(writer, '.git'));
+      vi.stubEnv('GIT_CONFIG_COUNT', '1');
+      vi.stubEnv('GIT_CONFIG_KEY_0', 'fixture.inherited');
+      vi.stubEnv('GIT_CONFIG_VALUE_0', 'host');
+      await rm(writer, { recursive: true });
+      await withReviewRepository(branch, parent, async () => {
+        await checkout(branch, parent);
+        expect(await git('rev-parse', '--is-bare-repository')).toBe('true');
+        expect(await git('config', '--list')).not.toContain('fixture.');
+        expect(await git('config', '--get', 'core.hooksPath')).toBe('/dev/null');
+        const run = (data: Partial<typeof transfer>) => checkCommit(branch, parent, head, scope.tests, 'branch_stop_partial', data);
+        await expect(run({ head })).rejects.toThrow('missing_commit_data');
+        await expect(run({ ...transfer, files: { 'cds/other.ts': content } })).rejects.toThrow('outside_review_scope');
+        await expect(run({ ...transfer, files: { [file]: 'different\n' } })).rejects.toThrow('commit_mismatch');
+        await expect(run({ ...transfer, commit: transfer.commit + 'changed' })).rejects.toThrow('commit_mismatch');
+        await checkout(branch, parent);
+        expect(await run(transfer)).toEqual([file]);
+        await checkout(branch, head);
+        expect(await git('cat-file', 'blob', head + ':' + file)).toBe(content);
+      });
+      expect(await readdir(trusted)).toEqual(['baseline.git']);
+      await expect(git('rev-parse', 'HEAD')).rejects.toThrow('missing_review_repository');
+      await expect(withReviewRepository(branch, head, async () => {})).rejects.toThrow();
+      expect(await readdir(trusted)).toEqual(['baseline.git']);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('没有固定的隔离镜像时拒绝复现，不能退回验证宿主执行', async () => {
     vi.stubEnv('CDS_HEALING_REVIEW_IMAGE', '');
     try {
@@ -167,8 +232,8 @@ describe('隔离修复凭证', () => {
     expect(await run()).toEqual({ processed: 1, number: 19, sha: fix });
     expect(request.mock.calls.map(([msg]) => msg.stage)).toEqual(['test', 'fix', 'publish']);
     expect(JSON.stringify(request.mock.calls)).not.toMatch(/private|projectId|branchId|requestId/);
-    expect(verifier.checkCommit.mock.calls).toEqual([[branch, base, red, scope.tests, 'branch_stop_partial'],
-      [branch, red, fix, scope.fixes, 'branch_stop_partial']]);
+    expect(verifier.checkCommit.mock.calls).toEqual([[branch, base, red, scope.tests, 'branch_stop_partial', { head: red }],
+      [branch, red, fix, scope.fixes, 'branch_stop_partial', { head: fix }]]);
     expect(verifier.runChecks.mock.calls).toEqual([[scope.tests, 'baseline'], [[file]], [[file], [diagnostic]]]);
     expect(verifier.readProposal).toHaveBeenCalledWith(19, branch, fix, [lease.attemptId]);
     expect(await status()).toEqual({ stage: 'submitted', pr: { number: 19, sha: fix,

@@ -3,17 +3,16 @@
  * A trusted host attaches a coding agent and a separate publisher over JSON Lines.
  * Neither their credentials nor an execution endpoint belong in the CDS web process.
  */
-import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { openInvestigations, type InvestigationLease } from '../services/healing-investigations.js';
 import { HEARTBEAT_MS } from '../services/healing-queue.js';
 import { publish, type PublishRequest } from './healing-publish.js';
-import { auditDirectory } from './healing-github.js';
-import { checkout, checkCommit, ensure, git, readProposal, runChecks, scopes } from './healing-verification.js';
+import { withReviewRepository } from './healing-github.js';
+import { checkout, checkCommit, type CommitInput, ensure, readProposal, runChecks, scopes } from './healing-verification.js';
 
 type Lease = InvestigationLease;
 type Verified = { lease: Lease; reproduction: string; fix: string; files: string[]; failures: string[] };
-type Response = { head?: string; number?: number };
+type Response = CommitInput & { head?: string; number?: number };
 type Request =
   | { stage: 'test' | 'fix'; base: string; task: Lease['work']; allowed: string[] }
   | PublishRequest;
@@ -52,10 +51,11 @@ export async function review(branch: string, base: string, claim: () => Promise<
       await verifier.checkout(branch, head);
       const commit = async (stage: 'test' | 'fix', allowed: string[]) => {
         await renew();
-        const { head: next } = await request({ stage, base: head, task, allowed: [...allowed] });
-        ensure(next && /^[a-f0-9]{40}$/.test(next), 'missing_commit');
+        const response = await request({ stage, base: head, task, allowed: [...allowed] });
+        const next = response.head;
+        ensure(typeof next === 'string' && /^[a-f0-9]{40}$/.test(next), 'missing_commit');
         await renew();
-        const files = await verifier.checkCommit(branch, head, next, allowed, task.code);
+        const files = await verifier.checkCommit(branch, head, next, allowed, task.code, response);
         head = next;
         return files;
       };
@@ -107,9 +107,29 @@ export async function review(branch: string, base: string, claim: () => Promise<
   }
 }
 
+// Bound a JSON line while reading, including when the writer disconnects without sending its delimiter.
+export async function* replyLines(input: AsyncIterable<Buffer>) {
+  let parts: Buffer[] = [], bytes = 0;
+  for await (const chunk of input) {
+    let start = 0;
+    while (start < chunk.length) {
+      const end = chunk.indexOf(10, start);
+      const part = chunk.subarray(start, end < 0 ? chunk.length : end);
+      bytes += part.length;
+      ensure(bytes <= 4 * 1024 * 1024, 'reply_too_large');
+      parts.push(part);
+      if (end < 0) break;
+      yield Buffer.concat(parts).toString('utf8');
+      parts = [];
+      bytes = 0;
+      start = end + 1;
+    }
+  }
+  ensure(!bytes, 'incomplete_reply');
+}
+
 export function stdio() {
-  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false });
-  const replies = lines[Symbol.asyncIterator]();
+  const replies = replyLines(process.stdin);
   const request: Adapter = async message => {
     process.stdout.write(JSON.stringify(message) + '\n');
     let timer: NodeJS.Timeout;
@@ -117,26 +137,26 @@ export function stdio() {
       const reply = await Promise.race([replies.next(), new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('agent_timeout')), 45 * 60_000);
       })]);
-      ensure(!reply.done && reply.value.length < 256, 'agent_disconnected');
+      ensure(!reply.done, 'agent_disconnected');
       return JSON.parse(reply.value);
     } finally { clearTimeout(timer!); }
   };
-  return { request, close() { lines.close(); } };
+  return { request, close() { process.stdin.destroy(); } };
 }
 
 async function main() {
   ensure(process.env.CDS_HEALING_AGENT !== '0' && process.env.CDS_HEALING !== '0', 'review_disabled');
   const { CDS_HEALING_REVIEW_URI: uri, CDS_HEALING_REVIEW_PROJECT: project, CDS_HEALING_REVIEW_BASE: base } = process.env;
+  const branch = process.env.CDS_HEALING_REVIEW_BRANCH;
   const github = process.argv[3] === '--github';
-  ensure(process.argv[2] === '--stdio' && process.argv.length === (github ? 4 : 3) && uri && project && base,
+  ensure(process.argv[2] === '--stdio' && process.argv.length === (github ? 4 : 3) && uri && project && base && branch,
     'missing_review_configuration');
-  await auditDirectory();
   const desk = openInvestigations(uri, project);
   const channel = stdio();
   try {
     const adapter: Adapter = message => github && message.stage === 'publish'
       ? publish(message, base) : channel.request(message);
-    const result = await review(await git('branch', '--show-current'), base, () => desk.claim(project), adapter);
+    const result = await withReviewRepository(branch, base, () => review(branch, base, () => desk.claim(project), adapter));
     process.stdout.write(JSON.stringify({ stage: 'done', ...result }) + '\n');
   } finally {
     channel.close();

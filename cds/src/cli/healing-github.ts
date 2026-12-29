@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { constants } from 'node:fs';
-import { access, open, realpath } from 'node:fs/promises';
+import { access, mkdtemp, open, realpath, rm, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -104,8 +105,62 @@ export async function auditDirectory() {
   return actual;
 }
 
-const send = (transport: string, argv: string[]) => execute(transport, argv, { timeout: 45_000, maxBuffer: 1_000_000,
-  env: { ...process.env, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' } });
+// Every Git invocation, including archive, ls-remote and push, uses the verifier's disposable bare repo.
+// The trusted mirror contributes objects only. Neither its configuration nor the writer's checkout is used.
+const repositories = new AsyncLocalStorage<{ cwd: string; env: NodeJS.ProcessEnv }>();
+function repository() {
+  const current = repositories.getStore();
+  if (!current) throw new Error('missing_review_repository');
+  return current;
+}
+
+async function invoke(command: string, args: string[], network: boolean) {
+  const { cwd, env } = repository();
+  const credentials = network ? {
+    GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1', GH_TOKEN: process.env.GH_TOKEN,
+    HTTPS_PROXY: process.env.HTTPS_PROXY, HTTP_PROXY: process.env.HTTP_PROXY, NO_PROXY: process.env.NO_PROXY,
+    SSL_CERT_FILE: process.env.SSL_CERT_FILE, GIT_SSL_CAINFO: process.env.SSL_CERT_FILE,
+  } : {};
+  const options = ['--bare', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
+    '-c', 'core.attributesFile=/dev/null', '-c', 'credential.helper='];
+  if (network) options.push('-c', 'credential.helper=!gh auth git-credential');
+  return execute(command, command === 'git' ? [...options, ...args] : args, {
+    cwd, env: { ...env, ...credentials }, timeout: network ? 45_000 : 30_000, maxBuffer: network ? 1_000_000 : 3_000_000,
+  });
+}
+
+export async function git(...args: string[]) {
+  const { stdout } = await invoke('git', args, false);
+  return args[0] === 'cat-file' ? stdout : stdout.trimEnd();
+}
+
+export async function storeObject(type: 'blob' | 'commit', text: string) {
+  const file = path.join(repository().cwd, 'input');
+  await writeFile(file, text, { mode: 0o600 });
+  return git('hash-object', '--no-filters', '-w', '-t', type, file);
+}
+
+export async function withReviewRepository<T>(branch: string, base: string, job: () => Promise<T>): Promise<T> {
+  if (!/^codex\/cds-healing-[a-z0-9][a-z0-9-]{0,69}$/.test(branch) || !sha(base)) throw new Error('invalid_checkout');
+  const dir = await auditDirectory();
+  const objects = path.join(dir, 'baseline.git', 'objects');
+  if (objects.includes(path.delimiter) || await realpath(objects) !== objects) throw new Error('invalid_baseline');
+  const cwd = await mkdtemp(path.join(dir, 'verify-'));
+  const gitDir = path.join(cwd, 'repo.git');
+  const env = { HOME: cwd, PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', GIT_DIR: gitDir,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: objects, GIT_NO_REPLACE_OBJECTS: '1', GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null', GIT_ATTR_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'https' };
+  try {
+    return await repositories.run({ cwd, env }, async () => {
+      await git('init', '--bare', '--template=', '--initial-branch=' + branch);
+      await unlink(path.join(gitDir, 'config'));
+      await git('update-ref', 'HEAD', base);
+      return job();
+    });
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+}
+
+const send = (transport: string, argv: string[]) => invoke(transport, argv, true);
 
 export function github(scope: Scope, invoke: (command: string, args: string[]) => Promise<{ stdout: string }> = send) {
   let attempt = 0;

@@ -1,4 +1,4 @@
-// Trusted verifier in a disposable checkout. Never imported into createServer().
+// Trusted verifier with no access to the writer's checkout. Never imported into createServer().
 import { execFile } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { queryRoute, stopRoute, type InvestigationCode } from '../shared/healing.js';
-import { github, repo } from './healing-github.js';
+import { git, github, repo, storeObject } from './healing-github.js';
 
 const execute = promisify(execFile);
 const test = 'cds/tests/';
@@ -35,18 +35,12 @@ export function ensure(ok: unknown, reason: string): asserts ok {
   if (!ok) throw new Error(reason);
 }
 
-export async function git(...args: string[]) {
-  const result = await execute('git', args, { timeout: 15_000, maxBuffer: 256_000 });
-  return result.stdout.trimEnd();
-}
-
 export async function checkout(branch: string, expected: string) {
   // The first checkout runs before claim(), so missing trust configuration never consumes an attempt.
   ensureTrustedImage(process.env.CDS_HEALING_REVIEW_IMAGE);
   ensure(/^codex\/cds-healing-[a-z0-9][a-z0-9-]{0,69}$/.test(branch) && /^[a-f0-9]{40}$/.test(expected), 'invalid_checkout');
-  ensure(await git('rev-parse', '--show-prefix') === 'cds/' &&
-    await git('branch', '--show-current') === branch && await git('rev-parse', 'HEAD') === expected &&
-    !await git('status', '--porcelain', '--untracked-files=normal'), 'checkout_changed');
+  ensure(await git('symbolic-ref', 'HEAD') === 'refs/heads/' + branch &&
+    await git('rev-parse', 'HEAD') === expected, 'checkout_changed');
 }
 
 export function changedFiles(raw: string, allowed: string[]) {
@@ -70,16 +64,33 @@ export function outsideHandler(text: string, code: InvestigationCode) {
   return text.slice(0, start + signature.length) + text.slice(end);
 }
 
-export async function checkCommit(branch: string, parent: string, head: string, allowed: string[], code: InvestigationCode) {
-  await checkout(branch, head);
+export interface CommitInput { commit?: string; files?: Record<string, string> }
+
+// Rebuild just the allowed UTF-8 blobs. No filesystem paths, Git metadata, archive or pack from the writer.
+export async function checkCommit(branch: string, parent: string, head: string, allowed: string[], code: InvestigationCode,
+  { commit, files: contents }: CommitInput) {
+  await checkout(branch, parent);
+  ensure(/^[a-f0-9]{40}$/.test(head) && typeof commit === 'string' && commit.length <= 65_536 &&
+    contents && typeof contents === 'object' && !Array.isArray(contents), 'missing_commit_data');
+  const entries = Object.entries(contents);
+  ensure(entries.length && entries.every(([name, value]) => allowed.includes(name) &&
+    typeof value === 'string' && !value.includes('\0')), 'outside_review_scope');
+  await git('read-tree', parent);
+  for (const [name, value] of entries) {
+    const blob = await storeObject('blob', value);
+    await git('update-index', '--cacheinfo', '100644', blob, name);
+  }
+  const tree = await git('write-tree');
+  ensure(commit.startsWith('tree ' + tree + '\nparent ' + parent + '\nauthor ') &&
+    await storeObject('commit', commit) === head, 'commit_mismatch');
   ensure(await git('show', '-s', '--format=%P', head) === parent, 'unexpected_commit_parent');
   await git('diff', '--check', parent, head);
   const files = changedFiles(await git('diff', '--raw', '--no-renames', '--no-abbrev', parent, head), allowed);
   if (files.includes(routes[0])) {
-    const outside = async (sha: string) => outsideHandler((await execute('git', ['cat-file', 'blob', sha + ':' + routes[0]],
-      { timeout: 10_000, maxBuffer: 3_000_000 })).stdout, code);
+    const outside = async (sha: string) => outsideHandler(await git('cat-file', 'blob', sha + ':' + routes[0]), code);
     ensure(await outside(parent) === await outside(head), 'outside_review_scope');
   }
+  await git('update-ref', 'HEAD', head, parent);
   return files;
 }
 
@@ -159,9 +170,9 @@ export async function runChecks(files: string[], expected?: string[] | 'baseline
     const archive = path.join(home, 'source.tar');
     const head = await git('rev-parse', 'HEAD');
     ensure(/^[0-9a-f]{40}$/.test(head), 'invalid_checkout');
-    await execute('git', ['-C', '..', 'archive', '--format=tar', '--output=' + archive, head, '--',
+    await git('archive', '--format=tar', '--output=' + archive, head, '--',
       'cds/src', 'cds/tests/helpers', 'cds/web/src/pages/status/healing-live.ts', 'cds/package.json',
-      'cds/web/package.json', 'cds/vitest.config.ts', 'cds/tsconfig.json', ...files], { env, timeout: 30_000 });
+      'cds/web/package.json', 'cds/vitest.config.ts', 'cds/tsconfig.json', ...files);
     const child = execute('docker', args, { env, timeout: 240_000, maxBuffer: 2_000_000 });
     const output = child.then(({ stdout }) => ({ stdout, exit: 0 }), (error: { code?: number; stdout?: string }) => {
       if (error.code === 1 && error.stdout) return { stdout: error.stdout, exit: 1 };
