@@ -5286,7 +5286,7 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
     if candidate_mp4.is_file() and not is_inside_repo(candidate_mp4) and candidate_mp4.stat().st_size <= CDS_VIDEO_CAP:
         try:
             src = read_video_attachment(candidate_mp4)
-            meta = status_obj.get("meta") or _load_meta_for(candidate_mp4)
+            meta = _load_meta_for(candidate_mp4) or status_obj.get("meta")
             _bind_resolved_video(candidate_mp4, meta)
             return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
         except ValueError:

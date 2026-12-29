@@ -729,6 +729,51 @@ class VisualVideoCompactionTests(unittest.TestCase):
                 [],
             )
 
+            # 回归保护（Bugbot）：自动发现 walkthrough.mp4 时优先读取同级最新 .meta.json，避免旧 video-status.json 遮蔽真实降级
+            auto_dir = tdir / "auto_mp4_case"
+            auto_dir.mkdir()
+            auto_manifest = auto_dir / "manifest.json"
+            auto_manifest.write_text("[]", encoding="utf-8")
+            auto_mp4 = auto_dir / "walkthrough.mp4"
+            mp4_bytes = b"\x00\x00\x00\x18ftypmp42" + b"0" * 64
+            auto_mp4.write_bytes(mp4_bytes)
+            (auto_dir / "video-status.json").write_text(
+                json.dumps(
+                    {
+                        "status": "ok",
+                        "videoPath": str(auto_mp4),
+                        "meta": {"sizeBytes": 12345, "freezeDetectorDegraded": False, "degradations": []},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            auto_mp4.with_suffix(".meta.json").write_text(
+                json.dumps(
+                    {
+                        "sizeBytes": len(mp4_bytes),
+                        "freezeDetector": "freezedetect-fallback",
+                        "freezeDetectorDegraded": True,
+                        "degradations": [{"stage": "source-clip", **status}],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            args_auto = SimpleNamespace(
+                video=None,
+                video_note="",
+                video_fallback_note="",
+                no_video=False,
+                local_diagnostic=True,
+            )
+            src_auto, _, _, _ = archive_report.resolve_visual_video_bundle(
+                args_auto, auto_manifest, "local", "html"
+            )
+            self.assertTrue(src_auto.startswith("data:video/mp4;base64,"))
+            auto_degs = archive_report.resolve_visual_degradations(args_auto, auto_manifest)
+            self.assertEqual(len(auto_degs), 1)
+            self.assertTrue(auto_degs[0]["degraded"])
+
             # 回归保护（Bugbot）：--no-auto-compact 未启用静止探测时，后置复核也不调用 detect_freezes
             caps = prepare_video.detect_video_capabilities()
             if caps["available"]:
