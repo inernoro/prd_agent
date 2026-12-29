@@ -1079,6 +1079,159 @@ describe('resource database access', () => {
         return { ...h, entry, env, runtime, attach, sql };
       }
 
+      const upgradeId = 'database.sqlserver-upgrade';
+      const schemaUrl = '/api/branches/main-branch/resources/infra%3Asales/data/sqlserver-schema?profile=preview-api&database=preview_db';
+      const desired = {
+        projectId: args.projectId, branchId: args.branchId, profileId: args.profileId, resourceId: args.resourceId,
+        database: args.database, commitSha: sha, history: ['Initial', 'Next'],
+        tables: { 'dbo.Activity': ['Id'], 'dbo.Extend': ['Id'], 'dbo.Prize': ['Id', 'Title'] },
+        readTables: [...args.readTables, 'dbo.Prize'],
+      };
+      const upgrade = (overrides = {}, headers = project) =>
+        request(server!, 'POST', endpoint, { opId: upgradeId, args: { ...desired, ...overrides } }, headers);
+
+      async function initialized() {
+        const h = await scenario();
+        const init = await submitPreview();
+        expect((await approve(init.body.request.id)).receipt.status).toBe('completed');
+        h.env.DatabaseMigration__Enabled = 'true';
+        await (await h.attach(h.runtime()))!();
+        h.env.DatabaseMigration__Enabled = 'false';
+        const sql = h.create.getMockImplementation()!;
+        const status = { history: ['Initial'], failBackup: false, failCheck: false, failSchema: false };
+        h.create.mockImplementation(input => {
+          if (input.includes('CDS_SCHEMA_OK')) return { exitCode: Number(status.failSchema), stderr: '', stdout: [
+            ...status.history.map(m => 'CDS_M:' + m), 'CDS_C:Activity:Id', 'CDS_C:Extend:Id',
+            'CDS_R:Activity', 'CDS_R:Extend', 'CDS_SCHEMA_OK',
+          ].join('\n') };
+          if (input.includes('CDS_BACKUP_VERIFIED')) return { exitCode: Number(status.failBackup), stdout: 'CDS_BACKUP_VERIFIED', stderr: '' };
+          if (input.includes('CDS_EF_READY') && status.failCheck) return { exitCode: 1, stdout: '', stderr: '' };
+          if (input.includes('CDS_ROTATED')) return { exitCode: 0, stdout: 'CDS_ROTATED', stderr: '' };
+          return sql(input);
+        });
+        h.create.mockClear();
+        return { ...h, status };
+      }
+
+      it('已绑定库增量：只读核验限定项目和库，不返回行、密码、登录 SID 或私有记录', async () => {
+        const h = await initialized();
+        for (const headers of [badProject, { 'x-test-ai-session': '1' }, { 'x-test-viewer': '1' }]) {
+          expect((await request(server!, 'GET', schemaUrl, undefined, headers)).status).toBe(403);
+        }
+        expect((await request(server!, 'GET', schemaUrl.replace('preview_db', 'other'), undefined, project)).status).not.toBe(200);
+        expect(h.create).not.toHaveBeenCalled();
+        const res = await request(server!, 'GET', schemaUrl, undefined, project);
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ database: args.database, history: ['Initial'], readTables: args.readTables,
+          tables: { 'dbo.Activity': ['Id'], 'dbo.Extend': ['Id'] }, status: 'initialized' });
+        expect(JSON.stringify(res.body)).not.toMatch(/nonce|businessSid|password|binding|private-secret|111111111111/i);
+        expect(h.sql()).not.toMatch(/GRANT |BACKUP DATABASE|ALTER LOGIN/);
+        h.status.failSchema = true;
+        const drift = await request(server!, 'GET', schemaUrl, undefined, project);
+        expect(drift.status).toBe(409);
+        expect(drift.body.code).toBe('sqlserver_upgrade_drift');
+      });
+
+      it('已绑定库增量：单次审批，过期旧授权可升级，部署前备份，复核结构后授予读权', async () => {
+        const h = await initialized();
+        vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2 * 86_400_000 });
+        try {
+          expect(previewReadGrants(h.stateService, h.entry, args.resourceId)).toHaveLength(1);
+          const submitted = await upgrade();
+          expect(submitted.body.receipt.status).toBe('pending');
+          expect(submitted.body.request.args.databaseTarget.pending).toEqual(['Next']);
+          h.restore();
+          const done = await approve(submitted.body.request.id, 'session');
+          expect(done.request.approvedScope).toBe('once');
+          expect(done.receipt).toMatchObject({ status: 'completed', verification: { kind: 'sqlserver_upgrade', prepared: true } });
+          expect((await upgrade()).body.receipt.status).toBe('not_accepted');
+          expect(h.sql()).not.toMatch(/CREATE (DATABASE|LOGIN)|GRANT |BACKUP DATABASE/);
+          h.env.DatabaseMigration__Enabled = 'true';
+          const seeded = h.runtime();
+          seeded.env.DatabaseMigration__SeedEnabled = 'true';
+          await expect(h.attach(seeded)).rejects.toThrow();
+          const other = h.runtime();
+          other.commitSha = 'e'.repeat(40);
+          await expect(h.attach(other)).rejects.toThrow();
+          const r = h.runtime();
+          const finish = await h.attach(r);
+          expect(h.sql()).toMatch(/BACKUP DATABASE[\s\S]*COPY_ONLY[\s\S]*RESTORE VERIFYONLY/);
+          expect(r.env.DatabaseMigration__ConnectionString).toContain('Database=preview_db');
+          expect(h.sql()).not.toContain('GRANT SELECT');
+          await expect(h.attach(h.runtime())).rejects.toThrow();
+          await finish!();
+          expect(h.sql()).toContain('GRANT SELECT ON OBJECT::[dbo].[Prize]');
+          expect(previewReadGrants(h.stateService, h.entry, args.resourceId)[0].tables).toEqual(desired.readTables);
+          await expect(h.attach(h.runtime())).rejects.toThrow();
+        } finally { vi.useRealTimers(); }
+      });
+
+      it.each(['启动中断', '结果未确认'])('增量部署%s，轮换临时密码、拒绝重放且保留原读权', async failure => {
+        const h = await initialized();
+        const submitted = await upgrade();
+        expect((await approve(submitted.body.request.id)).receipt.status).toBe('completed');
+        h.env.DatabaseMigration__Enabled = 'true';
+        const finish = await h.attach(h.runtime());
+        expect(h.sql().match(/CDS_ROTATED/g)).toHaveLength(1);
+        if (failure === '启动中断') await finish!.abort!();
+        else {
+          h.status.failCheck = true;
+          await expect(finish!()).rejects.toThrow();
+        }
+        expect(h.sql().match(/CDS_ROTATED/g)).toHaveLength(2);
+        expect(h.sql()).not.toContain('GRANT SELECT');
+        expect(previewReadGrants(h.stateService, h.entry, args.resourceId)[0].tables).toEqual(args.readTables);
+        await expect(h.attach(h.runtime())).rejects.toThrow();
+        const result = await request(server!, 'GET', schemaUrl, undefined, project);
+        expect(result.body.status).toBe('verify');
+        expect(result.body.upgrade.backupId).toMatch(/^[a-f0-9]{32}$/);
+      });
+
+      it('同服务两库独立授权，切换数据库不交付旧库凭据，读权单独到期', async () => {
+        const h = await initialized();
+        h.env.DatabaseMigration__TargetDatabase = 'template_db';
+        h.env.DatabaseMigration__Enabled = 'true';
+        await expect(h.attach(h.runtime())).rejects.toThrow();
+        h.env.DatabaseMigration__Enabled = 'false';
+        const init = await submitPreview({ database: 'template_db', login: 'template_ro', readTables: ['dbo.Template'] });
+        expect((await approve(init.body.request.id)).receipt.status).toBe('completed');
+        h.env.DatabaseMigration__Enabled = 'true';
+        const r = h.runtime();
+        const done = await h.attach(r);
+        expect(r.env.DatabaseMigration__ConnectionString).toContain('Database=template_db');
+        await done!();
+        const grants = () => previewReadGrants(h.stateService, h.entry, args.resourceId);
+        expect(grants().map(g => [g.database, g.tables])).toEqual([
+          [args.database, args.readTables], ['template_db', ['dbo.Template']],
+        ]);
+        vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 8 * 86_400_000 });
+        try { expect(grants()).toEqual([]); } finally { vi.useRealTimers(); }
+      });
+
+      it('已绑定库增量：拒绝额外参数、错误提交、删列、历史漂移、无备份交付和直接运行', async () => {
+        const h = await initialized();
+        expect((await upgrade({}, badProject)).status).toBe(403);
+        expect((await request(server!, 'POST', endpoint.replace('/request', '/run'), { opId: upgradeId, args: desired }, owner)).status).toBe(403);
+        for (const invalid of [{ sql: 'not allowed' }, { commitSha: '0'.repeat(40) }, { history: ['Other'] },
+          { history: ['Initial'] }, { tables: { ...desired.tables, 'dbo.Extend': ['Other'] } },
+          { readTables: ['dbo.Unrelated'] }, { history: ['Initial', "foo'"] }]) {
+          expect((await upgrade(invalid)).body.receipt.status).toBe('not_accepted');
+        }
+        const submitted = await upgrade();
+        h.status.history.push('Drift');
+        expect((await approve(submitted.body.request.id)).receipt.status).not.toBe('completed');
+        h.status.history.pop();
+        const fresh = await upgrade();
+        expect((await approve(fresh.body.request.id)).receipt.status).toBe('completed');
+        h.env.DatabaseMigration__Enabled = 'true';
+        h.status.failBackup = true;
+        const run = h.runtime();
+        await expect(h.attach(run)).rejects.toThrow();
+        expect(run.env).not.toHaveProperty('DatabaseMigration__ConnectionString');
+        expect(h.sql()).not.toMatch(/GRANT SELECT|ALTER LOGIN/);
+        expect(previewReadGrants(h.stateService, h.entry, args.resourceId)[0].tables).toEqual(args.readTables);
+      });
+
       it.each(['explicit', 'implicit'])('网页查表经项目授权中间件，只放行预览分支的已授权库表并响应撤销（%s）', async source => {
         const h = await scenario();
         h.entry.branch = 'feature/goose-migrations';
