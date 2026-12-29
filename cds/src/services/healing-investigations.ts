@@ -3,7 +3,7 @@ import {
   dayCutoff, investigations, stopRoute, queryRoute, type HealingIssueSummary, type HealingLiveIssue, type HealingSubmission,
   type InvestigationCode, type InvestigationStatus, type ReviewProgress,
 } from '../shared/healing.js';
-import { fingerprint, HealingQueue, type HealingSignal } from './healing-queue.js';
+import { fingerprint, HealingQueue, type HealingLease, type HealingSignal } from './healing-queue.js';
 import { MongoHealingStore, type HealingStore } from './healing-store.js';
 
 const deploy = '分支部署';
@@ -77,10 +77,15 @@ export class HealingInvestigations {
     for (const [key, { signal, branches, occurrences, deployments }] of groups) {
       const previous = await this.store.read(key);
       const at = signal.evidence.at;
-      if (previous && previous.lastSeenAt >= at) continue;
+      if (previous) {
+        // Do not extend terminal retention forever on continued incidents. No further write until expiry.
+        if (previous.state === 'needs-human' || previous.history.at(-1)?.diagnosis?.proposal) continue;
+        const last = previous.evidence.at(-1)?.scope;
+        if (previous.lastSeenAt > at || previous.lastSeenAt === at && (last?.occurrences ?? 0) >= occurrences) continue;
+      }
       // One snapshot per change, not one write per archived event. Stable batch id across restarts.
       signal.evidence.scope = { occurrences, deployments, branches: branches.size };
-      await queue.append({ id: 'day-' + at, events: [signal] });
+      await queue.append({ id: 'day-' + at + '-' + occurrences, events: [signal] });
     }
   }
 
@@ -102,12 +107,22 @@ export class HealingInvestigations {
   async claim(project: string) {
     if (!project || this.project && project !== this.project) return;
     const queue = new HealingQueue(this.store, this.now, project);
-    const lease = await queue.claim('CDS · 隔离调查');
+    const take = () => queue.claim('CDS · 隔离调查');
+    let lease = await take();
+    const cutoff = dayCutoff(this.now());
+    while (lease && lease.task.lastSeenAt < cutoff) {
+      if (!await queue.block(lease)) return;
+      lease = await take();
+    }
     if (!lease) return;
+    return this.handle(queue, lease);
+  }
+
+  private async handle(queue: HealingQueue, lease: HealingLease) {
     const { task } = lease;
     const code = task.code as InvestigationCode;
     const scope = task.evidence.at(-1)?.scope;
-    if (!Object.hasOwn(investigations, code) || !scope || task.lastSeenAt < dayCutoff(this.now()) ||
+    if (!Object.hasOwn(investigations, code) || !scope ||
       task.lastSeenAt > this.now() || ![scope.branches, scope.occurrences, scope.deployments].every(Number.isSafeInteger)
       || scope.branches < 1 || scope.branches > scope.occurrences || scope.deployments < 0 || scope.deployments > scope.occurrences) {
       await queue.block(lease);

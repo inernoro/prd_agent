@@ -133,6 +133,22 @@ describe('自愈调查和实时问题池分开记账', () => {
     expect((await store.list({})).matching).toBe(0);
   });
 
+  it('队首过期只拦截该任务，同一毫秒迟到的另一条证据可以补全范围', async () => {
+    let now = at;
+    const store = new LocalHealingStore(null);
+    const desk = new HealingInvestigations(store, () => now, 'one');
+    await desk.observe([samples[0]], now);
+    now += 86_400_000;
+    const fresh = samples.slice(2).map(row => ({ ...row, lastSeenAt: now, dayActivity: [[now, 1] as [number, number]] }));
+    await desk.observe(fresh.slice(0, 1), now);
+    await desk.observe(fresh, now);
+    await desk.observe(fresh, now);
+    const next = await desk.claim('one');
+    expect(next?.work).toMatchObject({ code: 'cds.operation.busy', occurrences: 3, branches: 3, deployments: 1 });
+    expect(await desk.claim('one')).toBeUndefined();
+    expect((await store.read(next!.id))?.count).toBe(2);
+  });
+
   it('送审意图先落库，发布时进程中断必须先查回执，不能自动推送第二次', async () => {
     let now = Date.now();
     const store = new LocalHealingStore(null);
