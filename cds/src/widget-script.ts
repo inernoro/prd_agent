@@ -1488,6 +1488,12 @@ ${previewSetupScript}
         var rect=visibleObstacle(control);
         if(!rect||rect.right<=px-6||rect.left>=px+w+6||rect.bottom<=py-6||rect.top>=py+h+6)continue;
         seen.add(control);
+        // A list can fill the entire free area with clickable cards. Only
+        // their broad edges can share space, never a field or a dock.
+        rect.cardEdge=control.matches('button,a[href],[role="button"]')&&
+          rect.right-rect.left>=w*3&&rect.bottom-rect.top>=h*2&&
+          (px+w+6<(rect.left+rect.right)/2||px-6>(rect.left+rect.right)/2)&&
+          !control.closest(toolbar);
         return rect;
       }
       return null;
@@ -1532,7 +1538,7 @@ ${previewSetupScript}
       var corners=[[left,bottom-h-8],[right-w,bottom-h-8],[left,top+8],[right-w,top+8]];
       // Always start at the user's anchor. A temporary offset must never
       // become the next anchor, even while the bar unfolds or a drawer slides.
-      var visited=new Set();
+      var visited=new Set(),cardEdge=null;
       for(var i=0;i<12+corners.length;i++){
         var point=i<12?positions[i]:corners[i-12];
         if(!point)continue;
@@ -1543,6 +1549,7 @@ ${previewSetupScript}
           return point[0]+w+6>rect.left&&point[0]<rect.right+6&&point[1]+h+6>rect.top&&point[1]<rect.bottom+6;
         })||localObstacle(point[0],point[1],w,h,seen,cache);
         if(!r){nx=point[0];ny=point[1];break;}
+        if(r.cardEdge&&!cardEdge){cardEdge=point;nx=point[0];ny=point[1];}
         if(r.right+12+w<=right)positions.push([r.right+12,point[1]]);
         if(r.left-12-w>=left)positions.push([r.left-12-w,point[1]]);
         if(r.top-h-8>=top+8)positions.push([point[0],r.top-h-8]);

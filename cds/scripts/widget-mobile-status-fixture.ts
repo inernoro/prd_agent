@@ -296,6 +296,21 @@ try {
     const pager = (await page.locator('main > div').boundingBox())!;
     assert.ok(badge.y + badge.height + 6 <= pager.y, '星球避开底部导航后也不能挡住分页文字');
     await page.getByRole('button', { name: '下一页' }).click();
+    await page.locator('main').evaluate(el => {
+      const list = document.createElement('div');
+      list.style.cssText = 'position:absolute;inset:0 0 45px;overflow:auto';
+      list.innerHTML = '<button style="display:block;width:100%;height:96px">记录</button>'.repeat(8);
+      el.prepend(list);
+      const header = document.createElement('header');
+      header.style.cssText = 'position:fixed;inset:0 0 auto;height:48px';
+      header.innerHTML = '<button>返回</button>';
+      document.body.append(header);
+    });
+    await settle(page);
+    const full = await geometry(page);
+    assert.ok(full.y >= 48 && full.y + full.height + 6 <= pager.y, '整屏是卡片时也要保留导航与分页');
+    await page.getByRole('button', { name: '记录' }).nth(4).click();
+    await page.getByRole('button', { name: '下一页' }).click();
   });
   await check('v13-stacked-docks-and-reduced-motion', async page => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
