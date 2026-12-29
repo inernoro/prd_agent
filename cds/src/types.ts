@@ -1185,8 +1185,8 @@ export interface BranchEntry {
   lastDeployDispatchCommitSha?: string;
   /** Source that created the last deploy dispatch request. */
   lastDeployDispatchSource?: 'webhook' | 'manual' | 'system';
-  /** Whether the last deploy dispatch was accepted by the deploy endpoint. */
-  lastDeployDispatchStatus?: 'dispatching' | 'accepted' | 'failed' | 'interrupted';
+  /** queued 表示自更新暂缓，部署端尚未接收。 */
+  lastDeployDispatchStatus?: 'dispatching' | 'queued' | 'accepted' | 'failed' | 'interrupted';
   /** Failure reason when the deploy dispatch itself failed before deployment started. */
   lastDeployDispatchError?: string;
   /** 自更新入口明确返回 503 后的持久化补发；最多 3 次/30 分钟。 */
@@ -3567,8 +3567,8 @@ export interface GithubWebhookDelivery {
   githubWhitelistCommentPosted?: boolean;
   /** HMAC 验签是否通过。失败的也记录下来,便于排查"GitHub webhook secret 漂移" */
   signatureValid: boolean;
-  /** dispatcher 实际做了啥:branch-created / deploy / skipped / ignored / error */
-  dispatchAction: 'branch-created' | 'deploy' | 'skipped' | 'ignored' | 'error';
+  /** 本次投递的处理结果。queued 仅表示已加入自更新等待队列。 */
+  dispatchAction: 'branch-created' | 'deploy' | 'queued' | 'skipped' | 'ignored' | 'error';
   /** dispatch 决策的简短原因,展示在列表行 */
   dispatchReason?: string;
   /** dispatcher 解析出的 CDS branchId。用于分支详情抽屉按分支过滤 webhook 触发日志。 */
