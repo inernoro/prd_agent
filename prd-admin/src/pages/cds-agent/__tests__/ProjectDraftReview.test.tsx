@@ -7,6 +7,10 @@ import { type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
 import { fail, ok } from '@/types/api';
 
 const inspect = vi.hoisted(() => vi.fn());
+const openDraft = vi.hoisted(() => vi.fn());
+const download = vi.hoisted(() => vi.fn());
+const save = vi.hoisted(() => vi.fn());
+vi.mock('@/components/web-hosting/sourceDownload', () => ({ saveBlobAsFile: save }));
 const recycle = vi.hoisted(() => vi.fn());
 const checkRecovery = vi.hoisted(() => vi.fn());
 const sync = vi.hoisted(() => vi.fn());
@@ -18,7 +22,8 @@ vi.mock('@/services/real/projectLessons', () => ({ getProjectLessons: async () =
 vi.mock('@/stores/authStore', () => ({ useAuthStore: {} }));
 vi.mock('@/services/real/infraAgentSessions', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/real/infraAgentSessions')>(),
-  reviewProjectDraft: inspect, recycleProject: recycle, checkProjectRecovery: checkRecovery,
+  openProjectDraft: openDraft, reviewProjectDraft: inspect, downloadProjectDraft: download,
+  recycleProject: recycle, checkProjectRecovery: checkRecovery,
 }));
 vi.mock('../ProjectStudio', () => ({ ProjectStudio: () => null }));
 vi.mock('@/components/ui/VideoLoader', () => ({ MapSpinner: () => null }));
@@ -47,9 +52,78 @@ beforeEach(() => {
   sync.mockReset();
   projects.mockReset().mockResolvedValue(ok({ items: [] }));
   inspect.mockReset().mockResolvedValue(ok({ item: draft }));
+  openDraft.mockReset().mockImplementation((id: string) => inspect(id));
+  download.mockReset();
+  save.mockReset();
   host = document.createElement('div');
   root = createRoot(host);
 });
+const saved = { ...draft, savedAt: '2026-12-29T03:20:00Z', fromCheckpoint: true, canRecycle: true, canSyncBase: true };
+
+it('打开已保存版本和下载不连接工作区，只有用户要求续改时才恢复实时权限', async () => {
+  openDraft.mockResolvedValueOnce(ok({ item: saved }));
+  const blob = new Blob(['files']);
+  download.mockResolvedValue({ blob, fileName: 'draft.zip' });
+  await render();
+  expect(openDraft).toHaveBeenCalledWith('mine');
+  expect(host.textContent).toContain('已保存到云端');
+  expect(find('回收容器')).toBeUndefined();
+  await click('查看改动');
+  expect(find('同步分支')).toBeUndefined();
+  expect(find('批准并提交')).toBeUndefined();
+  await click('下载改动');
+  expect(download).toHaveBeenCalledWith('mine', draft.revision);
+  expect(save).toHaveBeenCalledWith(blob, 'draft.zip');
+  expect(inspect).not.toHaveBeenCalled();
+  await click('关闭');
+  await click('继续编辑');
+  expect(inspect.mock.calls).toEqual([['mine']]);
+  await click('查看改动');
+  expect(find('批准并提交')).toBeDefined();
+});
+
+it('回收中新设备能核对和下载同一份文件，不能批准、同步或再次回收', async () => {
+  vi.useFakeTimers();
+  openDraft.mockResolvedValueOnce(ok({ item: { ...saved, recovering: true } }));
+  checkRecovery.mockResolvedValueOnce(ok({ item: { revision: draft.revision, previous: 'one', current: 'two' } }));
+  await render();
+  await click('查看改动');
+  expect(find('下载改动')).toBeDefined();
+  expect(host.textContent).not.toMatch(/继续编辑|批准并提交|回收容器|同步分支/);
+  expect(inspect).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(4000));
+  expect(checkRecovery).toHaveBeenCalledTimes(1);
+  expect(inspect.mock.calls).toEqual([['mine']]);
+  expect(recycle).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('容器已更换');
+});
+
+it('保存证据缺失不能升级为可写草稿，重新连接被拒绝时也不能保留旧页面', async () => {
+  openDraft.mockResolvedValueOnce(ok({ item: { ...saved, savedAt: null } }));
+  inspect.mockResolvedValueOnce(ok({ item: { ...saved, workspaceUnavailable: true, warning: '原卷未就绪' } }))
+    .mockResolvedValueOnce(fail('project_draft_forbidden', 'HTTP 403'));
+  await render();
+  expect(host.textContent).not.toMatch(/当前画面|已保存到云端|查看改动|回收容器/);
+  await click('刷新草稿');
+  expect(host.textContent).toContain('原卷未就绪');
+  await click('重新连接');
+  expect(host.textContent).toContain('项目授权已变更');
+  expect(host.textContent).not.toMatch(/当前画面|已保存到云端|查看改动|回收容器|HTTP/);
+});
+
+it('下载期间对话已经换版，迟到的文件不交给浏览器', async () => {
+  openDraft.mockResolvedValueOnce(ok({ item: saved }));
+  let complete!: (value: unknown) => void;
+  download.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+  await render();
+  await click('查看改动');
+  await click('下载改动');
+  expect(find('正在下载')?.disabled).toBe(true);
+  await render(true);
+  await act(async () => complete({ blob: new Blob(['old']), fileName: 'old.zip' }));
+  expect(save).not.toHaveBeenCalled();
+});
+
 it('回收和核验草稿不会批准提交，成功后读取同一对话', async () => {
   inspect.mockResolvedValue(ok({ item: { ...draft, canRecycle: true } }));
   recycle.mockResolvedValue(ok({ item: { revision: draft.revision, previous: 'one', current: 'two' } }));

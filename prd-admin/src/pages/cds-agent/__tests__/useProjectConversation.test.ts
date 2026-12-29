@@ -235,7 +235,8 @@ function typeRequirement(value: string) {
 function openDesk(read: () => unknown) {
   const normal = request.getMockImplementation()!;
   request.mockImplementation(async (url: string, options: { method: string }) =>
-    url === path + '/project-draft' && options.method === 'GET' ? read() : normal(url, options));
+    [path + '/project-draft', path + '/project-draft?preferSaved=true'].includes(url)
+      && options.method === 'GET' ? read() : normal(url, options));
   return act(async () => root.render(createElement(MemoryRouter, {
     initialEntries: ['/cds-agent?sessionId=' + id],
   }, createElement(CreativeProjectPage))));
@@ -245,6 +246,24 @@ const offline = {
   commit: 'a'.repeat(40), approvedPages: [{ path: 'index.html', previewHtml: '<h1>上次提交的课程</h1>' }],
   verifyPreview: true, wakeUrl: 'https://course.preview.example.org/healthz',
 };
+
+it('已保存的页面可读，聚焦输入才连接原工作区，未经连接不会发送或取稿', async () => {
+  const draft = { revision: 'first', branch: initial.gitRef, base: 'base', files: [{ path: 'index.html', previewHtml: '<h1>课程草稿</h1>', diff: '+课程草稿' }] };
+  let first = true;
+  await openDesk(() => ok({ item: first ? { ...draft, fromCheckpoint: true, savedAt: '2026-12-29T03:20:00Z' } : draft }));
+  const reads = () => request.mock.calls.filter(([url]) => url.includes('/project-draft')).map(([url]) => url);
+  expect(reads()).toEqual([path + '/project-draft?preferSaved=true']);
+  expect(host.querySelector('iframe')?.srcdoc).toContain('课程草稿');
+  expect(pageButton('做成视频').disabled).toBe(true);
+  await typeRequirement('只修改标题');
+  expect(pageButton('发送').disabled).toBe(true);
+  first = false;
+  await act(async () => { host.querySelector('textarea')!.dispatchEvent(new Event('focusin', { bubbles: true })); });
+  expect(reads()).toEqual([path + '/project-draft?preferSaved=true', path + '/project-draft']);
+  expect(posts()).toHaveLength(0);
+  expect(host.querySelector('textarea')?.value).toBe('只修改标题');
+  expect(pageButton('发送').disabled).toBe(false);
+});
 
 it('离线仅展示本次返回的已提交页面，用户重连前快捷键、发送与视频取稿都不可用', async () => {
   const draft = { revision: 'first', branch: initial.gitRef, base: 'base', files: [{ path: 'index.html', previewHtml: '<h1>未提交草稿</h1>', diff: '+未提交草稿' }] };

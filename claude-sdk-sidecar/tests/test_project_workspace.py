@@ -69,6 +69,56 @@ print(meta["workspaceAction"], folder)
             await prepare_git_workspace(self.request("a", True))
         self.assertEqual(list(self.volume.iterdir()), [])
 
+    async def test_snapshot_batches_originals_preserving_exact_bytes_and_paths(self):
+        from app import project_drafts as d
+        import difflib
+        root = self.source
+        originals = {f"part {n}.md": f"第一行\r\n{n} 尾行" for n in range(10)}
+        originals["empty.md"] = ""
+        for name, value in originals.items():
+            (root / name).write_bytes(value.encode())
+        subprocess.run(["git", "add", "--", *originals], cwd=root, check=True)
+        commit = self.update_source("another.md", "unchanged")
+        updates = {name: text + "结尾\n" for name, text in originals.items()}
+        updates["new.md"] = "新增"
+        for name, text in updates.items():
+            (root / name).write_bytes(text.encode())
+        expected = []
+        fingerprint = hashlib.sha256(commit.encode())
+        for name, text in sorted(updates.items()):
+            source = "a/" + name if name in originals else "/dev/null"
+            diff = "".join(difflib.unified_diff(originals.get(name, "").splitlines(True),
+                                                 text.splitlines(True), source, "b/" + name))
+            expected.append({"path": name, "text": text, "diff": diff})
+            fingerprint.update(b"\0" + name.encode() + b"\0" + text.encode())
+        with patch.object(asyncio, "create_subprocess_exec", wraps=asyncio.create_subprocess_exec) as git:
+            actual = await d.snapshot(root)
+        self.assertLessEqual(git.await_count, 5)
+        self.assertEqual(actual, {"base": commit, "files": expected, "digest": fingerprint.hexdigest()})
+        self.assertEqual(subprocess.check_output(["git", "diff", "--cached"], cwd=root), b"")
+
+    async def test_snapshot_refuses_oversized_original_before_reading_blobs(self):
+        from app import project_drafts as d
+        self.update_source("large.md", "x" * (d.MAX_BYTES + 1))
+        (self.source / "large.md").write_text("short")
+        with patch.object(asyncio, "create_subprocess_exec", wraps=asyncio.create_subprocess_exec) as git:
+            with self.assertRaises(ValueError):
+                await d.snapshot(self.source)
+        self.assertFalse(any("cat-file" in call.args for call in git.await_args_list))
+
+    async def test_snapshot_rejects_short_or_unexpected_git_batch(self):
+        from app import project_drafts as d
+        from unittest.mock import AsyncMock
+        oid = "a" * 40
+        tree = f"100644 blob {oid}       2\tapp.ts\0"
+        for bad in (b"", f"{oid} blob 2\na\n".encode(), f"{oid} blob 2\nab\nextra".encode()):
+            proc = AsyncMock(returncode=0)
+            proc.communicate.return_value = (bad, b"")
+            with patch.object(d, "run_git", return_value=tree), patch.object(
+                    asyncio, "create_subprocess_exec", return_value=proc):
+                with self.assertRaises(ValueError):
+                    await d._originals(self.source, "b" * 40, ["app.ts"])
+
     async def test_missing_mount_and_symlink_are_rejected(self):
         (self.volume / ("a" * 64)).symlink_to(self.source, target_is_directory=True)
         with self.assertRaisesRegex(RuntimeError, "路径异常"):

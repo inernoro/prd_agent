@@ -85,8 +85,10 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         IConfiguration? configuration = null,
         PrdAgent.Infrastructure.GitHub.GitHubUserConnectionService? gitHubConnections = null,
         ITaskScopedRuntimeGrantIssuer? nativeGrants = null,
-        ISafeOutboundHttpHandlerFactory? previewHandlers = null)
+        ISafeOutboundHttpHandlerFactory? previewHandlers = null,
+        ProjectDraftStorage? projectDraftStorage = null)
     {
+        _draftStorage = projectDraftStorage;
         _previewHandlers = previewHandlers;
         _nativeGrants = nativeGrants;
         _gitHubConnections = gitHubConnections;
@@ -4036,6 +4038,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                     importedAt,
                     ct);
                 if (!projected) return new CdsEventProjectionResult(null, null, EndFollow: true);
+                await CaptureCompletedTurnAsync(session, cdsSourceSessionId, clientMessageId);
                 return new CdsEventProjectionResult(
                     InfraAgentSessionStatuses.Idle,
                     null,

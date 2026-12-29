@@ -223,14 +223,17 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
         </div>}
         <textarea aria-label="修改要求" placeholder={readBlocked ? '暂时无法修改项目' : reference ? '想用这份参考做什么？' : failed ? '核对草稿后，想接着改哪里？' : '想改哪里？'} ref={editor} rows={3}
           className="block w-full resize-none bg-transparent p-1 text-base leading-6 outline-none lg:text-sm" value={input}
-          readOnly={readBlocked || submitting.current} onChange={e => setInput(e.target.value)} onKeyDown={e => {
+          readOnly={readBlocked || submitting.current || !!draft?.recovering}
+          onFocus={() => { if (draft?.fromCheckpoint && !readBlocked && !locked) refresh(); }}
+          onChange={e => setInput(e.target.value)} onKeyDown={e => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void submit(); }
           }} />
         <div className="mt-2 flex items-center justify-between gap-2">
           {executor ? <div className="min-w-0">
             <SegmentPills<ProjectExecutor> ariaLabel="本次由谁修改" options={executors.map(value => ({ value, label: names[value] }))}
               value={executor} onChange={setSelected} />
-          </div> : <span className="text-xs text-token-secondary">{readBlocked ? '已暂停发送' : retryBlocked ? '请先核对草稿和项目授权' : '审批前不会提交'}</span>}
+          </div> : <span className="text-xs text-token-secondary">{readBlocked ? '已暂停发送' : draft?.recovering ? '正在恢复工作区'
+            : draft?.fromCheckpoint ? '输入修改要求时连接工作区' : retryBlocked ? '请先核对草稿和项目授权' : '审批前不会提交'}</span>}
           <Button size="sm" variant="primary" className="min-h-9" disabled={locked || blocked || !input.trim()} onClick={() => void submit()}>发送<ArrowUp size={15} /></Button>
         </div>
       </div>
@@ -261,14 +264,14 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
           sandbox="" referrerPolicy="no-referrer" srcDoc={page.documentHtml} style={{ maxWidth: phone ? 390 : undefined }} />
           : <div className="flex min-h-0 flex-1 flex-col overflow-auto">
             <EmptyState icon={pending || chat.busy ? <MapSpinner size={20} /> : <Layers size={24} />}
-              title={pending ? '正在打开草稿' : readBlocked ? '暂时无法查看当前草稿' : chat.busy ? '正在修改项目' : draft?.commit ? '已提交到预览分支' : draft?.files.length ? '这些改动需要在分支站点查看' : '还没有可预览的页面'}
+              title={pending ? '正在打开草稿' : draft?.fromCheckpoint ? '已保存的改动' : readBlocked ? '暂时无法查看当前草稿' : chat.busy ? '正在修改项目' : draft?.commit ? '已提交到预览分支' : draft?.files.length ? '这些改动需要在分支站点查看' : '还没有可预览的页面'}
               description={readBlocked ? undefined : draft?.commit ? '可打开在线预览。此版本未保存可取稿的页面，下次修改网页并提交后可在这里做视频。'
                 : draft?.files.length ? draft.files.map(f => f.path).join(' · ') : '在对话里说出你的需求，或从「我的作品」选择设计参考。'}
               action={!isDesktop && !readBlocked && <Button onClick={focusChat}>去对话</Button>} />
           </div>}
         {!readBlocked && <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs text-token-secondary">
           {page && (isDesktop || !draft?.commit) && <span className="flex min-w-[3em] flex-1 items-center gap-1 whitespace-nowrap" title={file.path}>
-            {failed && !pending && !chat.busy ? '已保留' : !verified ? '上一版' : draft?.commit ? '已审阅' : '未提交'}<span className="hidden truncate md:inline"> · {file.path.split('/').pop()}</span>
+            {failed && !pending && !chat.busy ? '已保留' : draft?.fromCheckpoint ? '未提交' : !verified ? '上一版' : draft?.commit ? '已审阅' : '未提交'}<span className="hidden truncate md:inline"> · {file.path.split('/').pop()}</span>
           </span>}
           {!checkingDraft && actions}
           {page && <Button size="sm" disabled={posting || !verified || failed} onClick={() => setScript(true)}><Clapperboard size={15} className="hidden sm:block" />做成视频</Button>}

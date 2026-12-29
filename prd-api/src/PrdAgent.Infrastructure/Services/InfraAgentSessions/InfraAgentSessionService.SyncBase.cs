@@ -75,6 +75,12 @@ public partial class InfraAgentSessionService
             initial.Token.ThrowIfCancellationRequested();
             // 已读旧草稿的并发审批即使在租约释放后才抢锁，也必须回到最新版本重新核对。
             release = release.Set(x => x.UpdatedAt, DateTime.UtcNow);
+            // 同步回执可能丢失。先切换基线标识，旧草稿即使上传晚到也不能被当作新基线。
+            var token = Guid.NewGuid().ToString("N");
+            var leased = await _db.InfraAgentSessions.FindOneAndUpdateAsync(state & held,
+                Builders<InfraAgentSession>.Update.Set(x => x.DraftBaseToken, token),
+                new FindOneAndUpdateOptions<InfraAgentSession> { ReturnDocument = ReturnDocument.After }, timeout.Token);
+            if (leased == null) throw SyncBaseFailure(null);
             var raw = await WorkerCall(s, binding with { Commit = before.Base, Digest = before.Digest }, "sync-base", timeout.Token);
             using var response = JsonDocument.Parse(raw);
             var head = GetString(response.RootElement, "base");
@@ -86,7 +92,8 @@ public partial class InfraAgentSessionService
                 || after.Container != before.Container || !after.VolumeMounted || after.PoolBusy is not false
                 || !await _db.InfraAgentSessions.Find(state & held).AnyAsync(timeout.Token))
                 throw SyncBaseFailure(null);
-            return DraftView(s, binding, after, null, null);
+            return await CaptureDraftAsync(leased, binding, after, DraftView(s, binding, after, null, null),
+                timeout.Token, syncing: true);
         }
         finally
         {

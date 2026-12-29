@@ -1490,6 +1490,7 @@ builder.Services.AddScoped<PrdAgent.Core.Interfaces.IInfraConnectionService,
 builder.Services.AddScoped<PrdAgent.Api.Services.CdsReportImportService>();
 builder.Services.AddHttpClient(
     PrdAgent.Infrastructure.Services.InfraConnections.InfraConnectionService.HttpClientName);
+builder.Services.AddSingleton<PrdAgent.Infrastructure.Services.InfraAgentSessions.ProjectDraftStorage>();
 builder.Services.AddHttpClient<PrdAgent.Core.Interfaces.IInfraAgentSessionService,
     PrdAgent.Infrastructure.Services.InfraAgentSessions.InfraAgentSessionService>();
 builder.Services.AddScoped<PrdAgent.Core.Interfaces.IInfraAgentHookProfileService,

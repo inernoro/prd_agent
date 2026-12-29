@@ -329,6 +329,8 @@ public partial class InfraAgentSessionService
                 var draft = await ReadProjectDraft(s, binding, initial.Token);
                 CheckPoolDraft(before, draft.Container, draft.VolumeMounted, draft.PoolBusy, draft.ExecutionStatus,
                     request.Revision, ReviewId(binding, draft), draft.Files.Length, null);
+                // 回收前强制从对象存储读回，不接受浏览器、内存缓存或仅上传成功的回执。
+                await RequireRecoveryCopyAsync(s, binding, draft, initial.Token);
                 initial.Token.ThrowIfCancellationRequested();
                 record = new() { Previous = before, Worker = draft.Container!, Revision = request.Revision,
                     RevisionSessionId = binding.Session };
@@ -402,7 +404,12 @@ public partial class InfraAgentSessionService
             throw DraftConflict("专用编程池正在核对工作区，请稍后再发送。");
         var s = await FindOwnedSessionAsync(session.UserId, session.Id, ct);
         if (s == null || s.ConnectionId != session.ConnectionId || s.CdsSessionId != binding.Session) throw ProjectAccessDenied();
-        await CheckContinuedProjectAsync(s, async () => (await ReadProjectDraft(s, binding, ct)).VolumeMounted);
+        await CheckContinuedProjectAsync(s, async () =>
+        {
+            var current = await ReadProjectDraft(s, binding, ct);
+            return current.VolumeMounted && (current.ExecutionStatus == "failed"
+                || MatchesLastSavedDraft(s, ReviewId(binding, current)));
+        });
         if (s.ProjectRecovery is not { } record) return;
         if (record.Current == null) throw RecycleUnconfirmed();
         var draft = await ReadProjectDraft(s, binding, ct);

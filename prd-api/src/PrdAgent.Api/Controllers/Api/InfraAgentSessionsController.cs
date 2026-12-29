@@ -1218,7 +1218,24 @@ public class InfraAgentSessionsController : ControllerBase
     }
 
     [HttpGet("{id}/project-draft")]
-    public Task<IActionResult> GetProjectDraft(string id, CancellationToken ct) => ReviewProject(id, null, ct);
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<IActionResult> GetProjectDraft(string id, CancellationToken ct, [FromQuery] bool preferSaved = false) =>
+        ReviewProject(id, null, ct, preferSaved);
+
+    [HttpGet("{id}/project-draft/files")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> DownloadProjectDraft(string id, [FromQuery] string revision, CancellationToken ct)
+    {
+        try
+        {
+            var bytes = await _service.DownloadProjectDraftAsync(this.GetRequiredUserId(), id, revision, ct);
+            return File(bytes, "application/zip", $"draft-{revision[..8]}.zip");
+        }
+        catch (InfraAgentSessionException ex)
+        {
+            return StatusCode(ex.HttpStatus, ApiResponse<object>.Fail(ex.ErrorCode, ex.Message));
+        }
+    }
 
     [HttpPost("{id}/project-draft/sync-base")]
     public async Task<IActionResult> SyncProjectBase(string id, [FromBody] ProjectBaseSync request, CancellationToken ct)
@@ -1312,14 +1329,15 @@ public class InfraAgentSessionsController : ControllerBase
         => approval == null ? Task.FromResult<IActionResult>(BadRequest(ApiResponse<object>.Fail(
             "project_approval_missing", "请重新核对草稿后再批准。"))) : ReviewProject(id, approval, ct);
 
-    private async Task<IActionResult> ReviewProject(string id, ProjectApproval? approval, CancellationToken ct)
+    private async Task<IActionResult> ReviewProject(string id, ProjectApproval? approval, CancellationToken ct,
+        bool preferSaved = false)
     {
         try
         {
             var userId = this.GetRequiredUserId();
-            var item = approval == null
-                ? await _service.InspectProjectDraftAsync(userId, id, ct)
-                : await _service.ProjectDraftAsync(userId, id, approval, ct);
+            var item = approval != null ? await _service.ProjectDraftAsync(userId, id, approval, ct)
+                : preferSaved ? await _service.OpenProjectDraftAsync(userId, id, ct)
+                : await _service.InspectProjectDraftAsync(userId, id, ct);
             return Ok(ApiResponse<object>.Ok(new { item }));
         }
         catch (InfraAgentSessionException ex)

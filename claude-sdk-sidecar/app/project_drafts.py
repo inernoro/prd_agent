@@ -121,11 +121,50 @@ def read(root: Path, name: str) -> str:
     return text
 
 
-async def changed(root: Path) -> list[str]:
+async def changed(root: Path, sha: str) -> list[str]:
     # Include new files without staging anything. Only accept paths supported by our editor.
-    tracked = await run_git(["diff", "--no-ext-diff", "--name-only", "-z", "HEAD", "--"], cwd=root)
+    tracked = await run_git(["diff", "--no-ext-diff", "--name-only", "-z", sha, "--"], cwd=root)
     new = await run_git(["ls-files", "--others", "--exclude-standard", "-z"], cwd=root)
     return sorted({name for name in (tracked + new).split("\0") if name})
+
+
+async def _originals(root: Path, sha: str, names: list[str]) -> dict[str, str]:
+    """Read only the validated paths from one immutable tree, in two Git processes."""
+    if not names:
+        return {}
+    tree = await run_git(["ls-tree", "-l", "-z", sha, "--", *names], cwd=root)
+    blobs = []
+    for entry in tree.split("\0"):
+        if not entry:
+            continue
+        meta, name = entry.split("\t", 1)
+        mode, kind, oid, size = meta.split()
+        if name not in names or mode != "100644" or kind != "blob":
+            raise ValueError("不支持修改该文件。")
+        if not size.isdecimal() or int(size) > MAX_BYTES:
+            raise ValueError("无法读取原版本。")
+        blobs.append((name, oid, int(size)))
+    if not blobs:
+        return {}
+
+    # ls-tree bounded each original before reading. Git frames binary data by byte count,
+    # not newlines. A short or reordered response must fail the entire review.
+    proc = await asyncio.create_subprocess_exec(
+        "git", "cat-file", "--batch", cwd=root,
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    raw, _ = await proc.communicate(b"".join(oid.encode() + b"\n" for _, oid, _ in blobs))
+    offset, result = 0, {}
+    for name, oid, size in blobs:
+        header = f"{oid} blob {size}\n".encode()
+        start = offset + len(header)
+        end = start + size
+        if not raw.startswith(header, offset) or raw[end:end + 1] != b"\n":
+            raise ValueError("无法读取原版本。")
+        result[name] = raw[start:end].decode()
+        offset = end + 1
+    if proc.returncode or offset != len(raw):
+        raise ValueError("无法读取原版本。")
+    return result
 
 
 async def snapshot(root: Path) -> dict:
@@ -133,25 +172,21 @@ async def snapshot(root: Path) -> dict:
     files = []
     size = 0
     fingerprint = hashlib.sha256(sha.encode())
-    for name in await changed(root):
+    names = await changed(root, sha)
+    pending = {}
+    for name in names:
         text = read(root, name)
         data = text.encode()
         size += len(data)
-        if len(files) >= 12 or size > MAX_BYTES:
+        if len(pending) >= 12 or size > MAX_BYTES:
             raise ValueError("当前草稿较大，请拆分后再审批。")
         fingerprint.update(b"\0" + name.encode() + b"\0" + data)
-        original = ""
-        exists = await run_git(["ls-tree", "HEAD", "--", name], cwd=root)
-        if exists:
-            if not exists.startswith("100644 blob "):
-                raise ValueError("不支持修改该文件。")
-            p = await asyncio.create_subprocess_exec("git", "show", "HEAD:" + name, cwd=root, stdout=asyncio.subprocess.PIPE)
-            raw, _ = await p.communicate()
-            if p.returncode or len(raw) > MAX_BYTES:
-                raise ValueError("无法读取原版本。")
-            original = raw.decode()
+        pending[name] = text
+    originals = await _originals(root, sha, names)
+    for name, text in pending.items():
+        original = originals.get(name, "")
         diff = "".join(difflib.unified_diff(original.splitlines(True), text.splitlines(True),
-                                             "a/" + name if exists else "/dev/null", "b/" + name))
+                                             "a/" + name if name in originals else "/dev/null", "b/" + name))
         files.append({"path": name, "text": text, "diff": diff})
     return {"base": sha, "files": files, "digest": fingerprint.hexdigest()}
 

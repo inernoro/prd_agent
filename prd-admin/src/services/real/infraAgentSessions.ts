@@ -2,7 +2,7 @@ import { api } from '@/services/api';
 import { readSseStream } from '@/lib/sse';
 import { useAuthStore } from '@/stores/authStore';
 import type { ApiResponse } from '@/types/api';
-import { apiRequest } from './apiClient';
+import { apiDownload, apiRequest } from './apiClient';
 
 export interface InfraAgentSessionView {
   clientApp?: string | null;
@@ -1088,6 +1088,8 @@ export async function testInfraAgentRuntimeProfile(id: string): Promise<ApiRespo
 }
 
 export interface ProjectDraft {
+  fromCheckpoint?: boolean;
+  savedAt?: string | null;
   workspaceUnavailable?: boolean;
   wakeUrl?: string | null;
   verifyPreview?: boolean;
@@ -1143,8 +1145,19 @@ export function syncProjectDraftBase(id: string, revision: string) {
   });
 }
 
+// 打开项目只读已保存的改动。续改、恢复核验和审批仍分别走工作区接口。
+export function openProjectDraft(id: string) {
+  const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
+  return apiRequest<{ item: ProjectDraft | null }>(url + '?preferSaved=true', { method: 'GET' });
+}
+
 export function reviewProjectDraft(id: string, revision?: string) {
   const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
   return apiRequest<{ item: ProjectDraft | null }>(revision ? url + '/approve' : url,
     revision ? { method: 'POST', body: { revision } } : { method: 'GET' });
+}
+
+export function downloadProjectDraft(id: string, revision: string) {
+  const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
+  return apiDownload(url + '/files?revision=' + encodeURIComponent(revision), 'draft.zip');
 }

@@ -27,6 +27,13 @@ public class InfraAgentSession
     public ProjectApprovedPage[]? ProjectApprovedPages { get; set; }
     public InfraProjectRecovery? ProjectRecovery { get; set; }
 
+    // 仅保存已经从对象存储读回、验签的当前草稿指针。密文、恢复凭据不进会话列表。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ProjectDraftCheckpoint? DraftCheckpoint { get; set; }
+    // 分支同步可以在不新增对话轮次的情况下改变草稿。发起同步前先让旧指针失效。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? DraftBaseToken { get; set; }
+
     // 仅旧版专用池重建后的第一条消息需要携带上下文。不会把历史内容存到会话元数据。
     public bool NeedsResumeContext { get; set; }
 
@@ -287,3 +294,6 @@ public static class InfraAgentToolPolicies
 }
 
 public sealed record ProjectApprovedPage(string Path, string PreviewHtml);
+
+public sealed record ProjectDraftCheckpoint(string Key, string Provider, string Epoch, string Revision,
+    string ContentHash, int Bytes, DateTime SavedAt, string? Deployment, DateTime? TurnStartedAt);

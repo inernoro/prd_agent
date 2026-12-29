@@ -219,6 +219,11 @@ public partial class InfraAgentSessionService
         WorkerDraft? draft;
         try { draft = JsonSerializer.Deserialize<WorkerDraft>(raw, ProjectJson); }
         catch (JsonException) { draft = null; }
+        return ValidateDraft(draft);
+    }
+
+    private static WorkerDraft ValidateDraft(WorkerDraft? draft)
+    {
         if (draft?.Files == null || !Regex.IsMatch(draft.Base ?? "", "^[a-f0-9]{40}$")
             || draft.Files.Length > 12 || draft.Files.Any(f => f is null || f.Path is null || !IsReviewableProjectFile(f.Path)
                 || f.Text == null || f.Text.Contains('\0') || string.IsNullOrEmpty(f.Diff))
@@ -290,11 +295,14 @@ public partial class InfraAgentSessionService
     public Task<ProjectDraftView?> InspectProjectDraftAsync(string userId, string id, CancellationToken ct) =>
         ReviewDraftAsync(userId, id, null, allowSnapshot: true, ct);
 
+    public Task<ProjectDraftView?> OpenProjectDraftAsync(string userId, string id, CancellationToken ct) =>
+        ReviewDraftAsync(userId, id, null, allowSnapshot: true, ct, preferSaved: true);
+
     public Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct) =>
         ReviewDraftAsync(userId, id, approval, allowSnapshot: false, ct);
 
     private async Task<ProjectDraftView?> ReviewDraftAsync(string userId, string id, ProjectApproval? approval,
-        bool allowSnapshot, CancellationToken ct)
+        bool allowSnapshot, CancellationToken ct, bool preferSaved = false)
     {
         var s = await FindOwnedSessionAsync(userId, id, ct);
         if (s is null)
@@ -308,6 +316,8 @@ public partial class InfraAgentSessionService
             throw DraftConflict("请等待这一轮修改完成，再核对草稿。");
         var prefix = ProjectConfig(s);
         var origin = SecureOrigin(_configuration![prefix + "PreviewUrl"]);
+        if (allowSnapshot && approval == null && (preferSaved || s.ProjectRecovery is { Current: null })
+            && await SavedViewAsync(s, binding, ct) is { } saved) return saved;
         // 换容器时工作区可能短暂离线。保留核对入口，不依赖尚未就绪的实例返回草稿。
         if (approval == null && s.ProjectRecovery is { Current: null } recovering && ProjectScope.IsProject(s.ConnectionId))
             return new(binding.Branch, "", recovering.Revision, [], null, null, null, CanRecycle: true, Recovering: true);
@@ -316,14 +326,26 @@ public partial class InfraAgentSessionService
         catch (InfraAgentSessionException ex) when (allowSnapshot && approval == null && CanInspectOffline(s)
             && ex.ErrorCode == "project_workspace_unavailable" && !ct.IsCancellationRequested)
         {
+            if (await SavedViewAsync(s, binding, ct) is { } copy)
+                return copy with { WorkspaceUnavailable = true, Warning = "工作区暂时离线，可先查看和下载已保存的改动。" };
             return await InspectOfflineAsync(s, binding, ex.UpstreamStatus, ct);
         }
         var revision = ReviewId(binding, draft);
+        if (s.DraftCheckpoint is { } prior && IsCurrentDraft(s, prior) && revision != prior.Revision)
+        {
+            const string message = "当前工作区与已保存的改动不一致，已暂停修改和提交。请先下载已保存的文件，再核对工作区。";
+            if (allowSnapshot && approval == null && await SavedViewAsync(s, binding, ct) is { } retained)
+                return retained with { WorkspaceUnavailable = true, Warning = message };
+            throw DraftConflict(message);
+        }
         var previewPath = draft.Files.Length == 0 ? s.ProjectPreviewPath : ProjectPagePath(ApprovedPages(s, draft).Select(x => x.Path));
         var preview = ProjectPreview(origin, previewPath);
         ProjectDraftView View(string? commit, string? warning = null) => DraftView(s, binding, draft, commit, preview, warning);
         if (approval == null)
-            return View(draft.Files.Length == 0 && draft.Base == s.ProjectCommit ? draft.Base : null);
+        {
+            var view = View(draft.Files.Length == 0 && draft.Base == s.ProjectCommit ? draft.Base : null);
+            return allowSnapshot ? await CaptureDraftAsync(s, binding, draft, view, ct) : view;
+        }
         if (!CanApproveExecution(draft.ExecutionStatus))
             throw DraftConflict("上一轮修改没有完成。请在原对话继续修改，完成后再查看改动并提交。");
         if (s.ProjectRecovery is { Current: null } || draft.PoolBusy == true)
@@ -347,11 +369,13 @@ public partial class InfraAgentSessionService
             await DocumentOperation(s, "approval/" + revision, now, null, "", "approved");
             var commit = s.ProjectCommit != null && s.ProjectRevision == revision
                 ? s.ProjectCommit : await PublishProject(s, binding, draft, revision, timeout.Token);
-            await _db.InfraAgentSessions.UpdateOneAsync(x => x.Id == id && x.UserId == userId && x.ProjectReviewUntil == until,
+            var previous = await _db.InfraAgentSessions.FindOneAndUpdateAsync(x => x.Id == id && x.UserId == userId && x.ProjectReviewUntil == until,
                 Builders<InfraAgentSession>.Update.Set(x => x.ProjectCommit, commit).Set(x => x.ProjectRevision, revision)
+                    .Unset(x => x.DraftCheckpoint)
                     .Set(x => x.ProjectPreviewPath, previewPath)
                     .Set(x => x.ProjectApprovedPages, ProjectScope.IsProject(s.ConnectionId) ? ApprovedPages(s, draft) : null),
                 cancellationToken: CancellationToken.None);
+            if (previous?.DraftCheckpoint is { } old && _draftStorage != null) await _draftStorage.ReleaseAsync(old);
             try
             {
                 await WorkerCall(s, binding with { Commit = commit, Digest = draft.Digest }, "published", timeout.Token);

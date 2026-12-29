@@ -15,7 +15,8 @@ public sealed record ProjectDraftView(string Branch, string Base, string Revisio
     string? ExecutionStatus = null, string? SdkVersion = null, string? Container = null,
     bool VolumeMounted = false, bool CanRecycle = false, bool Recovering = false, bool CanSyncBase = false,
     ProjectApprovedPage[]? ApprovedPages = null, bool VerifyPreview = false,
-    bool WorkspaceUnavailable = false, string? WakeUrl = null);
+    bool WorkspaceUnavailable = false, string? WakeUrl = null,
+    DateTime? SavedAt = null, bool FromCheckpoint = false);
 
 public interface IInfraAgentSessionService
 {
@@ -26,6 +27,8 @@ public interface IInfraAgentSessionService
     Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct);
     // 仅用于交互查看。提交、取稿等操作必须使用实时核验的 ProjectDraftAsync。
     Task<ProjectDraftView?> InspectProjectDraftAsync(string userId, string id, CancellationToken ct);
+    Task<ProjectDraftView?> OpenProjectDraftAsync(string userId, string id, CancellationToken ct);
+    Task<byte[]> DownloadProjectDraftAsync(string userId, string id, string revision, CancellationToken ct);
 
     Task<List<InfraAgentSessionView>> ListAsync(string userId, int limit, CancellationToken ct);
 

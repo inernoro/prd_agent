@@ -5,7 +5,8 @@ import { Button } from '@/components/design/Button';
 import { ResponsiveDialog as Dialog } from '@/components/ui/ResponsiveDialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { toUserReadableErrorMessage } from '@/lib/userReadableError';
-import { checkProjectRecovery, recycleProject, reviewProjectDraft, syncProjectDraftBase, type ProjectDraft, type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
+import { checkProjectRecovery, downloadProjectDraft, openProjectDraft, recycleProject, reviewProjectDraft, syncProjectDraftBase, type ProjectDraft, type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
+import { saveBlobAsFile } from '@/components/web-hosting/sourceDownload';
 import { canInspectFailedDraft } from './cloudProject';
 
 // 仅展示服务端核准的完整公开入口，不用分支地址拼接，也不主动请求。
@@ -33,6 +34,9 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
   const [recycleError, setRecycleError] = useState('');
   const [waiting, setWaiting] = useState(false);
   const [syncResult, setSyncResult] = useState('');
+  const [downloading, setDownloading] = useState(false);
+  const [fileError, setFileError] = useState('');
+  const editing = useRef('');
   const reviewGeneration = useRef(0);
   const submitting = useRef(false);
   const [operation, setOperation] = useState<'recycle' | 'approve' | 'sync'>();
@@ -44,21 +48,24 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
   const ready = !busy && !!session.cdsSessionId && !session.activeTurnStartedAt && (session.status === 'idle' || inspectFailed);
   // 重连成功与修改成功是两件事。新消息尚未完成时，不能批准失败轮留下的文件。
   const readBlocked = !!draft?.workspaceUnavailable || (!draft && !!error);
-  const readOnly = readBlocked || failed || draft?.executionStatus === 'failed' || draft?.executionStatus === 'running';
+  const savedOnly = !!draft?.fromCheckpoint;
+  const readOnly = savedOnly || readBlocked || failed || draft?.executionStatus === 'failed' || draft?.executionStatus === 'running';
   const version = [session.id, session.cdsSessionId, session.status, session.updatedAt, refresh].join('/');
   const pending = ready && loaded !== version;
   const open = !!examined && ready && !pending && examined === draft?.revision;
-  const canSync = !readBlocked && draft?.canSyncBase === true && !draft.recovering && !draft.commit
+  const canSync = !readBlocked && !savedOnly && draft?.canSyncBase === true && !draft.recovering && !draft.commit
     && draft.executionStatus !== 'running' && !session.isArchived && !session.manualTakeoverEnabled;
   useEffect(() => {
-    onReadBlocked?.(pending || readBlocked ? session.id : null);
-  }, [onReadBlocked, pending, readBlocked, session.id]);
+    onReadBlocked?.(pending || readBlocked || savedOnly ? session.id : null);
+  }, [onReadBlocked, pending, readBlocked, savedOnly, session.id]);
   useEffect(() => {
     reviewGeneration.current++;
+    setFileError('');
     setSyncResult('');
     setExamined('');
     setRecycling('');
     if (!ready) {
+      if (session.activeTurnStartedAt || session.status === 'running') editing.current = session.id;
       setLoaded('');
       setRecycleError('');
       setError('');
@@ -68,11 +75,28 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
     // 未送达的单次授权可能在工作区保留 180 秒。只串行读取草稿，不启动会话或重发消息。
     let timer: number | undefined;
     let checks = 0;
-    const read = () => reviewProjectDraft(session.id).then(result => {
+    const preferSaved = !refresh && !inspectFailed && editing.current !== session.id && session.connectionId.startsWith('project-');
+    const readDraft = preferSaved ? openProjectDraft : reviewProjectDraft;
+    const read = () => readDraft(session.id).then(result => {
       if (ignore) return;
       if (result.success) {
         const item = result.data?.item ?? null;
         setError('');
+        if (item?.fromCheckpoint) {
+          if (!item.savedAt || !item.revision || !item.files?.length || item.commit) {
+            setDraft(null);
+            setError('暂时无法核实已保存的文件，请刷新草稿。');
+            return;
+          }
+          // 云端副本只能查看和下载。恢复期间沿用原核验轮询，不能凭快照发起新的回收。
+          setDraft({
+            fromCheckpoint: true, savedAt: item.savedAt, branch: item.branch, base: item.base,
+            revision: item.revision, files: item.files, warning: item.warning,
+            workspaceUnavailable: item.workspaceUnavailable, recovering: item.recovering,
+            canRecycle: !!item.recovering && item.canRecycle,
+          });
+          return;
+        }
         if (item?.workspaceUnavailable) {
           // 离线只展示本次核准的已提交页面，不沿用草稿、执行权限或自动核对预览的设置。
           setDraft({
@@ -102,10 +126,11 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
       .finally(() => { if (!ignore) setLoaded(version); });
     void read();
     return () => { ignore = true; window.clearTimeout(timer); };
-  }, [session.id, version, ready, inspectFailed]);
+  }, [session.id, session.connectionId, session.activeTurnStartedAt, session.status, version, ready, refresh, inspectFailed]);
 
   // 长时间排队不等于回收失败。恢复页面后也只核对同一份草稿，不重发回收或审批。
-  const recoveryRevision = ready && !pending && !posting && !readOnly && !error && draft?.recovering && draft.canRecycle
+  const recoveryRevision = ready && !pending && !posting && (!readOnly || savedOnly && !failed && !readBlocked)
+    && !error && draft?.recovering && draft.canRecycle
     ? draft.revision : null;
   useEffect(() => {
     if (!recoveryRevision) { setWaiting(false); return; }
@@ -213,6 +238,20 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
     }
   }
 
+  async function downloadFiles() {
+    if (downloading || !open || !draft?.savedAt || posting) return;
+    const generation = reviewGeneration.current;
+    setDownloading(true);
+    setFileError('');
+    try {
+      const { blob, fileName } = await downloadProjectDraft(session.id, draft.revision);
+      if (generation === reviewGeneration.current) saveBlobAsFile(blob, fileName);
+    } catch (err) {
+      if (generation === reviewGeneration.current) setFileError(toUserReadableErrorMessage(err,
+        { fallbackMessage: '暂时未能下载改动', recoveryMessage: '请刷新草稿后重试。' }));
+    } finally { setDownloading(false); }
+  }
+
   async function approve() {
     if (readOnly || !draft || !open || submitting.current || error || draft.commit || draft.recovering) return;
     submitting.current = true;
@@ -237,7 +276,7 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
   const studio = onInsert && !readOnly && session.status === 'idle' && !session.activeTurnStartedAt
     ? <ProjectStudio session={session} draft={ready && !error ? draft : null} onInsert={onInsert} /> : null;
   function render(actions: ReactNode) {
-    const retryBlocked = readBlocked || draft?.executionStatus === 'running' && ready
+    const retryBlocked = savedOnly || readBlocked || draft?.executionStatus === 'running' && ready
       || failed && !!session.cdsSessionId && (!inspectFailed || !!error || (!!draft?.files.length && !draft.executors?.length));
     return children ? children({
       draft: failed && !inspectFailed ? null : draft, actions, pending, retryBlocked, readBlocked,
@@ -247,7 +286,7 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
   }
   if (!ready) return render(studio);
   if (pending) return render(<span role="status" className="inline-flex items-center gap-2 text-xs"><MapSpinner size={14} />正在核对草稿</span>);
-  if (draft?.workspaceUnavailable) return render(
+  if (draft?.workspaceUnavailable && !savedOnly) return render(
     <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
       <span role="status" className="w-full leading-5 text-token-secondary">
         工作区暂时离线，{draft.approvedPages?.length ? '只能查看上次提交的页面。' : '无法核对当前草稿。'}
@@ -278,6 +317,8 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
   if ((error && !open) || !draft || (!draft.files.length && !draft.recovering)) return render(<>{studio}{error && <div className="text-xs" role="alert">{error} {reload}</div>}</>);
   return render(<>
     {studio}
+    {draft.warning && <span role="status" className="w-full text-xs">{draft.warning}</span>}
+    {draft.warning && !savedOnly && reload}
     {syncResult && !open && <span className="w-full text-xs" role="status">{syncResult}</span>}
     {recycleError && !waiting && <span className="w-full text-xs" role="alert">{recycleError}</span>}
     {draft.recovering && waiting && <span className="inline-flex items-center gap-2 text-xs" role="status">
@@ -289,10 +330,10 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
     {!readOnly && draft.canRecycle && !waiting && <Button variant="ghost" size="sm" disabled={posting} onClick={() => setRecycling(draft.revision)}>
       {draft.recovering ? '核对恢复结果' : '回收容器'}
     </Button>}
-    {draft.recovering && (readOnly || !draft.canRecycle) && <><span className="text-xs">正在等待原草稿恢复，已暂停修改与提交</span>{reload}</>}
+    {draft.recovering && !waiting && (readOnly || !draft.canRecycle) && <><span className="text-xs">正在等待原草稿恢复，已暂停修改与提交</span>{reload}</>}
     <Dialog open={!readOnly && !!recycling && recycling === draft.revision} maxWidth={440} onOpenChange={value => { if (!value && !posting) setRecycling(''); }}
       title={draft.recovering ? '核对原草稿' : '回收项目专用容器？'}
-      description={draft.recovering ? '只核对上一次的回收结果，不会再次回收。' : '未提交的改动会保留在项目工作卷上。新容器启动后，将在这条对话核对草稿。期间暂时无法修改或提交。'}
+      description={draft.recovering ? '只核对上一次的回收结果，不会再次回收。' : '先核对云端副本，再更换容器。等待期间可以查看和下载已保存的改动，核对完成后可继续修改。'}
       content={<p role="status" className="flex items-center gap-2 text-sm text-token-secondary">
         {posting ? <><MapSpinner size={16} />正在等待工作区并核对草稿，可能需要几分钟</> : <>{draft.files.length > 0 && draft.files.length + ' 个文件 · '}草稿 {draft.revision.slice(0, 8)}</>}
       </p>}
@@ -300,14 +341,17 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
         <Button disabled={posting} onClick={() => setRecycling('')}>取消</Button>
         <Button variant="primary" disabled={posting} onClick={() => void recycle()}>{draft.recovering ? '确认核对' : '保留草稿并回收'}</Button>
       </div>} />
-    {!draft.recovering && <Button size="sm" variant="secondary" disabled={posting} onClick={() => { setSyncResult(''); setExamined(draft.revision); }}>
+    {(!draft.recovering || savedOnly) && <Button size="sm" variant="secondary" disabled={posting} onClick={() => { setSyncResult(''); setExamined(draft.revision); }}>
       <span>查看改动<span className="sr-only sm:not-sr-only"> · {draft.files.length} 个文件</span></span>
     </Button>}
-    {readOnly && !draft.recovering && <span className="text-xs text-token-secondary">草稿只读，修改成功后可提交</span>}
-    {!readOnly && !children && <span className="text-xs text-token-secondary">草稿已保存，审批前不会提交</span>}
+    {savedOnly && !draft.recovering && <Button size="sm" onClick={() => setRefresh(n => n + 1)}>{draft.workspaceUnavailable ? '重新连接' : '继续编辑'}</Button>}
+    {draft.savedAt && <span className="text-xs text-token-secondary">已保存到云端{savedOnly && ' · 只读'}</span>}
+    {readOnly && !savedOnly && !draft.recovering && <span className="text-xs text-token-secondary">草稿只读，修改成功后可提交</span>}
+    {!readOnly && !children && <span className="text-xs text-token-secondary">审批前不会提交</span>}
     <Dialog open={open} mobileHeight="full" maxWidth={860} onOpenChange={value => { if (!value && !posting) setExamined(''); }}
       title="核对本次改动"
-      description={readOnly ? '这是原工作区保留的改动。请回到对话继续修改，成功后再审批或回收容器。'
+      description={savedOnly ? '仅查看这次保存的文件。下载包含改动后的完整文件，保留项目内路径。'
+        : readOnly ? '这是原工作区保留的改动。请回到对话继续修改，成功后再审批或回收容器。'
         : `${session.connectionId.startsWith('project-') ? '用你的 GitHub 账号' : ''}提交到 ${draft.branch} 后将自动触发分支预览。继续修改会保留草稿。`}
       content={<div className="max-h-[52dvh] space-y-3 overflow-y-auto">
         <div className="flex flex-wrap items-center gap-2 text-xs text-token-secondary">
@@ -327,6 +371,10 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
       </div>}
       actions={<div className="flex w-full flex-wrap items-center justify-end gap-2">
         {error && <p role="alert" className="w-full text-sm">{error}</p>}
+        {fileError && <p role="alert" className="w-full text-sm">{fileError}</p>}
+        {draft.savedAt && !draft.commit && <Button disabled={posting || downloading} onClick={() => void downloadFiles()}>
+          {downloading ? <><MapSpinner size={14} /> 正在下载</> : '下载改动'}
+        </Button>}
         <Button disabled={posting} onClick={() => setExamined('')}>{readOnly ? '关闭' : '继续修改'}</Button>
         {error ? reload : !readOnly && <Button variant="primary" disabled={posting} onClick={() => void approve()}>
           {operation === 'approve' ? <><MapSpinner size={14} /> 正在提交</> : '批准并提交预览'}
