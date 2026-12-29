@@ -23,6 +23,8 @@ ${selector}[aria-busy="true"]::after {
 }
 `;
 const v13IntegrationStyles = `
+/* Neither the shadow host nor its mount may create a flex/grid item on the preview. */
+:host, :host > div { display:contents!important; }
 @media(max-width:640px) {
   .cds:not(.x) .cds-fold::after { content:""; position:absolute; width:44px; height:44px; top:50%; left:50%; translate:-50% -50%; }
   .cds { --edge-bottom:env(safe-area-inset-bottom,0px); bottom:max(16px,calc(var(--edge-bottom) + 8px)); }
@@ -164,7 +166,7 @@ ${dialogSource}
     .cds-ai-badge-stop:hover{background:rgba(248,81,73,0.3);border-color:#f85149;color:#fff}
     .cds-ai-badge-stop:disabled{opacity:0.5;cursor:wait}
     .cds-ai-badge-dot{width:6px;height:6px;border-radius:50%;background:#60a5fa;box-shadow:0 0 6px #60a5fa;animation:cds-blink 1.5s ease-in-out infinite}
-    #cds-widget{display:contents}
+    #cds-widget{display:contents!important}
     @keyframes cds-blink{50%{opacity:.45}}
     #cds-bridge-ops{position:fixed;z-index:99999;min-width:280px;max-width:380px;padding:0;border-radius:10px;background:rgba(22,27,34,0.95);backdrop-filter:blur(12px);border:1px solid rgba(96,165,250,0.3);box-shadow:0 4px 20px rgba(0,0,0,0.4);font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;font-size:12px;color:#e2e8f0;overflow:hidden;transition:opacity 0.3s,transform 0.3s}
     #cds-bridge-ops .ops-header{display:flex;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid rgba(96,165,250,0.15);background:rgba(96,165,250,0.08)}
@@ -1441,8 +1443,48 @@ ${previewSetupScript}
 
   function fitV13Panel(root){
     var panel=root.querySelector('.cds-panel');
+    var bar=root.querySelector('.cds-bar');
+    var fold=root.querySelector('.cds-fold');
     var viewport=window.visualViewport;
-    var dx=0,dy=0;
+    var dx=0,dy=0,dragging=false,returnMotion=null;
+    var nearby=new Set();
+    var resize=new ResizeObserver(scheduleWidgetAvoidance);
+    // Check only what's under a proposed position. Scanning every input and
+    // button on every scroll would force layout across long lists and editors.
+    var action='button,input:not([type="hidden"]),textarea,select,[contenteditable]:not([contenteditable="false"]),[role="button"],[role="textbox"],[role="slider"],audio[controls]';
+    var toolbar='nav,footer,[role="toolbar"],[role="navigation"],[role="contentinfo"]';
+    function controlAt(x,y,cache){
+      if(!document.elementsFromPoint)return null;
+      var hit=document.elementsFromPoint(x,y).find(function(el){
+        return !el.closest('[data-cds-widget-root],#cds-handshake-request,#cds-nav-request');
+      });
+      if(!hit)return null;
+      if(cache.has(hit))return cache.get(hit);
+      var control=hit.closest(action+',a[href]');
+      // A composer can include tools, a field and a hint in separate rows.
+      // Protect the compact group as a whole, even when hitting its padding.
+      for(var node=hit;node&&node!==document.body&&node!==document.documentElement;node=node.parentElement){
+        var box=node.getBoundingClientRect();
+        if(box.height>Math.min(240,window.innerHeight*.48))break;
+        if(node.matches(toolbar)||(box.width>=120&&box.height>=24&&
+          (box.bottom>=window.innerHeight-32||getComputedStyle(node).position==='fixed')&&
+          node.querySelector(action)))control=node;
+      }
+      cache.set(hit,control);
+      return control;
+    }
+    function localObstacle(px,py,w,h,seen,cache){
+      var columns=Math.min(8,Math.max(2,Math.ceil(w/40)));
+      for(var i=0;i<=columns;i++)for(var j=0;j<=2;j++){
+        var control=controlAt(px-4+(w+8)*i/columns,py-4+(h+8)*j/2,cache);
+        if(!control)continue;
+        var rect=visibleObstacle(control);
+        if(!rect||rect.right<=px-6||rect.left>=px+w+6||rect.bottom<=py-6||rect.top>=py+h+6)continue;
+        seen.add(control);
+        return rect;
+      }
+      return null;
+    }
     function avoidAccountControls(bounds,top,bottom){
       // Keep the saved anchor intact when avoiding sign-in and account menus.
       var left=(viewport?.offsetLeft||0)+8,right=left+(viewport?.width||window.innerWidth)-16;
@@ -1461,8 +1503,7 @@ ${previewSetupScript}
       if(window.innerWidth<=640)selector+=',[role="alert"],[role="status"],[aria-live="polite"],[aria-live="assertive"]';
       if(siteLoginEntry)selector+=',button[type="submit"],input[type="submit"]';
       var controls=document.querySelectorAll(selector);
-      if(controls.length){
-        var obstacles=Array.from(controls,function(control){
+      var obstacles=Array.from(controls,function(control){
           if(control.matches('[role="alert"],[role="status"],[aria-live]')){
             var region=visibleObstacle(control);
             if(!region)return null;
@@ -1479,47 +1520,47 @@ ${previewSetupScript}
             return null;
           }
           return visibleObstacle(control);
-        }).filter(Boolean);
-        var positions=[[nx,ny]];
-        // Prefer a small horizontal adjustment beside the user's menu trigger.
-        obstacles.forEach(function(r){
-          if(nx+w<=r.left||nx>=r.right||ny+h<=r.top||ny>=r.bottom)return;
-          if(r.right+12+w<=right)positions.push([r.right+12,ny]);
-          if(r.left-12-w>=left)positions.push([r.left-12-w,ny]);
-          if(r.top-h-8>=top+8)positions.push([nx,r.top-h-8]);
-        });
-        positions.push([left,bottom-h-8],[right-w,bottom-h-8],[left,top+8],[right-w,top+8]);
-        var pos=positions.find(function(point){
-          return obstacles.every(function(r){
-            return point[0]+w+6<=r.left||point[0]>=r.right+6||point[1]+h+6<=r.top||point[1]>=r.bottom+6;
-          });
-        });
-        if(pos){nx=pos[0];ny=pos[1];}
+      }).filter(Boolean);
+      var seen=new Set(),cache=new Map(),positions=[[nx,ny]];
+      var corners=[[left,bottom-h-8],[right-w,bottom-h-8],[left,top+8],[right-w,top+8]];
+      // Always start at the user's anchor. A temporary offset must never
+      // become the next anchor, even while the bar unfolds or a drawer slides.
+      var visited=new Set();
+      for(var i=0;i<12+corners.length;i++){
+        var point=i<12?positions[i]:corners[i-12];
+        if(!point)continue;
+        var key=Math.round(point[0])+','+Math.round(point[1]);
+        if(visited.has(key))continue;
+        visited.add(key);
+        var r=obstacles.find(function(rect){
+          return point[0]+w+6>rect.left&&point[0]<rect.right+6&&point[1]+h+6>rect.top&&point[1]<rect.bottom+6;
+        })||localObstacle(point[0],point[1],w,h,seen,cache);
+        if(!r){nx=point[0];ny=point[1];break;}
+        if(r.right+12+w<=right)positions.push([r.right+12,point[1]]);
+        if(r.left-12-w>=left)positions.push([r.left-12-w,point[1]]);
+        if(r.top-h-8>=top+8)positions.push([point[0],r.top-h-8]);
+        if(r.bottom+8+h<=bottom-8)positions.push([point[0],r.bottom+8]);
       }
+      nearby.forEach(function(el){if(!seen.has(el))resize.unobserve(el);});
+      seen.forEach(function(el){if(!nearby.has(el))resize.observe(el);});
+      nearby=seen;
       var nextX=Math.round(nx-x),nextY=Math.round(ny-y);
       if(nextX===dx&&nextY===dy)return bounds;
+      returnMotion?.cancel();
+      // Animate only the bar on return. Root geometry must be final for the
+      // next hit test, and a newly visible control must be usable immediately.
+      if(!nextX&&!nextY&&!root.classList.contains('open')&&bar.animate&&
+         !window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+        returnMotion=bar.animate([{translate:dx+'px '+dy+'px'},{translate:'0px 0px'}],
+          {duration:180,easing:'cubic-bezier(.2,0,.2,1)'});
+      }
       dx=nextX;dy=nextY;
       root.style.translate=dx||dy?dx+'px '+dy+'px':'';
       return root.getBoundingClientRect();
     }
     function fit(){
+      if(dragging)return;
       var bounds=root.getBoundingClientRect();
-      var previous=parseFloat(root.style.marginBottom)||0;
-      var clearance=0;
-      if(window.innerWidth<=640&&root.dataset.v!=='top'){
-        var naturalBottom=bounds.bottom+previous;
-        // Respect the host's fixed bottom navigation without changing the V13 template or its saved drag position.
-        document.querySelectorAll('nav,[role="navigation"]').forEach(function(nav){
-          if(getComputedStyle(nav).position!=='fixed')return;
-          var rect=visibleObstacle(nav);
-          if(!rect||rect.left>12||rect.right<window.innerWidth-12||rect.bottom<window.innerHeight-2)return;
-          clearance=Math.max(clearance,Math.ceil(naturalBottom-rect.top+8));
-        });
-      }
-      if(clearance!==previous){
-        root.style.marginBottom=clearance?clearance+'px':'';
-        bounds=root.getBoundingClientRect();
-      }
       var top=viewport?.offsetTop||0;
       var bottom=top+(viewport?.height||window.innerHeight);
       bounds=avoidAccountControls(bounds,top,bottom);
@@ -1531,10 +1572,15 @@ ${previewSetupScript}
         var shift=Math.max(left-panelX,Math.min(0,right-panelX-panelWidth));
         panel.style.translate=shift?shift+'px':'';
       }
-      var space=root.dataset.v==='top'?bottom-bounds.bottom:bounds.top-top;
+      var above=bounds.top-top,below=bottom-bounds.bottom;
+      var down=root.dataset.v==='top';
+      // A displaced bar near the opposite edge still needs room to open.
+      var flip=(down?below:above)<200&&(down?above>below:below>above);
+      panel.style.top=flip?(down?'auto':'calc(100% + 10px)'):'';
+      panel.style.bottom=flip?(down?'calc(100% + 10px)':'auto'):'';
+      var space=down!==flip?below:above;
       panel.style.maxHeight=Math.max(0,Math.floor(space-18))+'px';
     }
-    var resize=new ResizeObserver(fit);
     var wasOpen=root.classList.contains('open');
     var move=new MutationObserver(function(){
       var open=root.classList.contains('open');
@@ -1548,6 +1594,24 @@ ${previewSetupScript}
       fit();
     });
     var cleanup=new AbortController();
+    var pointer=null;
+    fold.addEventListener('pointerdown',function(e){
+      pointer={x:e.clientX,y:e.clientY,id:e.pointerId};
+    },{signal:cleanup.signal});
+    fold.addEventListener('pointermove',function(e){
+      if(!pointer||pointer.id!==e.pointerId||dragging||Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)<5)return;
+      dragging=true;
+      returnMotion?.cancel();
+      dx=dy=0;
+      root.style.translate='';
+    },{signal:cleanup.signal});
+    fold.addEventListener('lostpointercapture',function(){
+      pointer=null;dragging=false;scheduleWidgetAvoidance();
+    },{signal:cleanup.signal});
+    // ResizeObserver does not report a transform-only drawer entering the viewport.
+    ['transitionend','transitioncancel','animationend','focusin','focusout','input'].forEach(function(type){
+      document.addEventListener(type,scheduleWidgetAvoidance,{capture:true,signal:cleanup.signal});
+    });
     resize.observe(root);
     root.querySelectorAll(':is(.cds-account-tip,.cds-setup-tip)').forEach(function(tip){resize.observe(tip);});
     move.observe(root,{attributes:true,attributeFilter:['style','data-v','class']});
