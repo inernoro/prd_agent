@@ -83,24 +83,24 @@ const tasks=[
  {categoryKey:'policy',statusKey:'open',content:'团队周报的提交范围需要再次确认'}
 ];
 const cats=[{key:'build',label:'研发与交付'},{key:'policy',label:'流程问题'}],states=[{key:'open',label:'待处理'},{key:'closed',label:'已解决'}];
-const issuePath=/\/api\/report-agent\/teams\/[^/]+\/issues(?:\?|$)/;
+const issuePath=/\/report-agent\/teams\/[^/]+\/issues(?:\?|$)/;
 let record=[],failNext=false;
 async function examples(p){
   await p.route(issuePath,async route=>{
     const req=route.request(),u=new URL(req.url());if(req.method()!=='GET'||u.origin!==origin)return route.continue();
     const q=u.searchParams,team=u.pathname.split('/').at(-2);
-    const items=tasks.map((v,i)=>({...v,userName:i===1?'孟遥':'李青',userId:'member-'+(i===1?1:2),sectionTitle:'本周问题',itemIndex:i,sectionIndex:0,reportId:'demo-'+i,updatedAt:'2026-12-28T08:00:00Z',imageUrls:[]}))
+    stage('sample-issue',true); const items=tasks.map((v,i)=>({...v,userName:i===1?'孟遥':'李青',userId:'member-'+(i===1?1:2),sectionTitle:'本周问题',itemIndex:i,sectionIndex:0,reportId:'demo-'+i,updatedAt:'2026-12-28T08:00:00Z',imageUrls:[]}))
       .filter(v=>(!q.get('categoryKey')||v.categoryKey===q.get('categoryKey'))&&(!q.get('statusKey')||v.statusKey===q.get('statusKey')));
     record.push([!!q.get('categoryKey'),!!q.get('statusKey'),items.length]);
-    if(failNext){failNext=false;return route.fulfill({json:{success:false,error:{code:'SERVICE_UNAVAILABLE',message:'test'}}})}
-    return route.fulfill({json:{success:true,data:{weekYear:Number(q.get('weekYear')),weekNumber:Number(q.get('weekNumber')),team:{id:team,name:'研发'},categories:cats,statuses:states,items,totalCount:items.length,visibilityScope:'full_team'}}});
+    if(failNext){failNext=false;return route.fulfill({json:{success:false,data:null,error:{code:'SERVICE_UNAVAILABLE',message:'test'}}})}
+    return route.fulfill({json:{success:true,error:null,data:{weekYear:Number(q.get('weekYear')),weekNumber:Number(q.get('weekNumber')),team:{id:team,name:'研发'},categories:cats,statuses:states,items,totalCount:items.length,visibilityScope:'full_team'}}});
   });
   const films=['landscape','portrait'].map((aspect,i)=>{const id=(i?'a':'b').repeat(32);return {aspect,id,runId:id,title:(i?'竖屏影片':'横屏影片')+' · 本周项目进展与下周安排，供团队回看',kind:'video',templateId:'sketchnote',templateName:'视觉笔记',ownerName:'设计组与研发团队',mine:false,durationSec:19,updatedAt:'2026-12-27T01:00:00Z',publishStatus:'done'}});
-  await p.route(/\/api\/quick-creation\/(?:assets\?|runs\/(?:a{32}|b{32}))/,async route=>{
+  await p.route(/\/quick-creation\/(?:assets\?|runs\/(?:a{32}|b{32}))/,async route=>{
     const u=new URL(route.request().url());if(u.origin!==origin||route.request().method()!=='GET')return route.continue();
-    if(u.pathname.endsWith('/assets')&&u.searchParams.get('kind')==='video')return route.fulfill({json:{success:true,data:{items:films,total:films.length}}});
+    stage('sample-video',u.pathname.endsWith('/assets')?'list':u.pathname.endsWith('/film-bundle')?'film':'run');if(u.pathname.endsWith('/assets')&&u.searchParams.get('kind')==='video')return route.fulfill({json:{success:true,error:null,data:{items:films,total:films.length}}});
     const app=films.find(e=>u.pathname.includes('/'+e.id));if(!app)return route.continue();
-    if(u.pathname.endsWith('/'+app.id))return route.fulfill({json:{success:true,data:{...app,status:'done',isOwner:false,bundleUrl:u.pathname+'/film-bundle',publish:{status:'none'}}}});
+    if(u.pathname.endsWith('/'+app.id))return route.fulfill({json:{success:true,error:null,data:{...app,status:'done',isOwner:false,bundleUrl:u.pathname+'/film-bundle',publish:{status:'none'}}}});
     if(u.pathname.endsWith('/film-bundle')){
       const source=app.aspect==='portrait'?'e2e/fixtures/media/portrait-motion-baseline.mp4':'cds/web/public/tutorials/starter-lab/media/account-grant-recovery.mp4';
       const clip=readFileSync(source).toString('base64');
