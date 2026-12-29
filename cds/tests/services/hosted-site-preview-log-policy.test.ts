@@ -221,14 +221,16 @@ describe('hosted site preview logging boundary', () => {
     expect(res.sent.join('')).toContain(ticket);
   });
 
-  it.each(['early-failure', 'mutation'] as const)('redacts planning project paths and input from the master %s log', (kind) => {
+  it.each((['early-failure', 'mutation'] as const).flatMap(kind =>
+    ['commands', 'decision-confirmations', 'decision-confirmations/review', 'decision-confirmations/confirm']
+      .map(resource => ({ kind, resource }))))('redacts planning paths and tickets for $resource in the $kind log', ({ kind, resource }) => {
     const canary = 'SyntheticPlanningCanary';
     const output: unknown[] = [];
-    const exposedPath = `/projects/${canary}/planning/commands`;
+    const exposedPath = `/projects/${canary}/planning/${resource}`;
     const req = {
       method: 'POST', originalUrl: `/api${exposedPath}?q=${canary}`, url: exposedPath, path: exposedPath,
       headers: { referer: `https://cds.test/${canary}`, 'x-cds-request-id': canary },
-      body: { title: canary }, query: { q: canary },
+      body: { title: canary, ticket: canary }, query: { q: canary },
     };
     const res = makeResponse();
     res.locals = { cdsSuppressRequestDetails: true };
@@ -237,7 +239,7 @@ describe('hosted site preview logging boundary', () => {
     loadMasterMiddleware(kind, output)(req, res, next);
     expect(next).toHaveBeenCalledOnce();
     res.end(JSON.stringify({ message: canary }));
-    expect(JSON.stringify(output)).toContain('/api/projects/:projectId/planning/commands');
+    expect(JSON.stringify(output)).toContain('/api/projects/:projectId/planning/' + resource);
     expect(JSON.stringify(output)).not.toContain(canary);
     expect(res.sent.join('')).toContain(canary);
   });
