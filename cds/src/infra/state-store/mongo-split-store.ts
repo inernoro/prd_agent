@@ -632,6 +632,7 @@ const ENTITY_SCOPED_KINDS: ReadonlySet<StateDirtyKind> = new Set([
   'deploymentRuns',
   'deploymentVersions',
   'acceptanceTasks',
+  'webhookDeliveries',
 ]);
 
 /**
@@ -669,6 +670,8 @@ function changedRoots(before: GlobalFields, after: GlobalFields): string[] {
   );
 }
 
+type DeliverySnapshot = GithubWebhookDelivery[] | EntitySlice<GithubWebhookDelivery>;
+
 /** 一次待落盘的写入。full 非空 = 全量快照路径，忽略所有切片字段。 */
 interface PendingWrite {
   generation: number;
@@ -679,7 +682,7 @@ interface PendingWrite {
   deploymentRuns?: EntitySlice<RunWithIntent>;
   deploymentVersions?: EntitySlice<DeploymentVersion>;
   selfUpdateHistory?: SelfUpdateRecord[];
-  webhookDeliveries?: GithubWebhookDelivery[];
+  webhookDeliveries?: DeliverySnapshot;
   activityLogs?: Record<string, ProjectActivityLog[]>;
   activity?: EntitySlice<{ projectId: string; log: ProjectActivityLog }>;
   acceptanceTasks?: EntitySlice<StoredAcceptanceTask>;
@@ -1358,7 +1361,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
           pending.selfUpdateHistory = structuredClone(live.selfUpdateHistory || []);
           break;
         case 'webhookDeliveries':
-          pending.webhookDeliveries = structuredClone(live.githubWebhookDeliveries || []);
+          pending.webhookDeliveries = this.snapshotDeliveries(live.githubWebhookDeliveries || [], dirtyIds);
           break;
         case 'activityLogs':
           pending.activityLogs = structuredClone(live.activityLogs || {});
@@ -1598,14 +1601,35 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     });
   }
 
-  private async persistWebhookDeliveries(list: GithubWebhookDelivery[] | undefined, now: string): Promise<void> {
-    const candidates = webhookDeliveryCandidates(list);
+  // An append can also evict older deliveries. Always retain the complete
+  // post-prune ID set for removals, without copying the other payloads.
+  private snapshotDeliveries(list: GithubWebhookDelivery[], dirty: Set<string> | null): DeliverySnapshot {
+    // A prior unacknowledged write may own another delivery. Snapshot the
+    // entire list in that case so a forced flush cannot overwrite its changes.
+    if (!dirty || this.writeInFlight || this.pendingWrite) return structuredClone(list);
+    const ids = new Set<string>();
+    const entities = new Map<string, GithubWebhookDelivery>();
+    for (const row of pruneWebhookDeliveries(list)) {
+      const id = webhookDeliveryDocId(row);
+      // Legacy IDs may collide after normalization. Preserve full list ordering.
+      if (id !== row.id || ids.has(id)) return structuredClone(list);
+      ids.add(id);
+      if (dirty.has(id) || !this.persistedJson.webhookDeliveries.get(id)) {
+        entities.set(id, structuredClone(row));
+      }
+    }
+    return { ids, entities };
+  }
+
+  private async persistWebhookDeliveries(list: DeliverySnapshot | undefined, now: string): Promise<void> {
+    const slice = list && !Array.isArray(list) ? list : undefined;
+    const all = slice ? [] : webhookDeliveryCandidates(Array.isArray(list) ? list : undefined);
     await this.syncCollection({
       label: 'webhookDeliveries',
       collection: this.handle.webhookDeliveriesCollection(),
       cache: this.persistedJson.webhookDeliveries,
-      currentIds: new Set(candidates.map(([id]) => id)),
-      candidates,
+      currentIds: slice?.ids ?? new Set(all.map(([id]) => id)),
+      candidates: slice?.entities ?? all,
       serialize: (id, delivery) => ({
         json: stableJson(delivery),
         replacement: { _id: id, receivedAt: delivery.receivedAt || '', doc: delivery, updatedAt: now },
