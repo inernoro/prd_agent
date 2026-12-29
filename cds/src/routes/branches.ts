@@ -63,7 +63,7 @@ import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactW
 import { ARTIFACT_STALL_FAILURE, ARTIFACT_STALL_STOP_MS, artifactVerificationStalledSince, isArtifactVerifierWait } from '../services/artifact-verification-stall.js';
 import { ciDiagnosisSnapshot, diagnoseCiImage, mapArtifactProducer } from '../services/ci-image-diagnosis.js';
 import { isDamagedCleanupCandidate, runtimeChanging } from '../shared/cleanup-eligibility.js';
-import { StoppedAppCleanupError, ContainerStopUnconfirmedError, resolveEffectiveProfile, resolveDeployReadinessFloorSeconds, applyDeployReadinessFloor } from '../services/container.js';
+import { ContainerLogReadError, StoppedAppCleanupError, ContainerStopUnconfirmedError, resolveEffectiveProfile, resolveDeployReadinessFloorSeconds, applyDeployReadinessFloor } from '../services/container.js';
 import { dockerRuntimeResourceFlags } from '../services/runtime-resource-limits.js';
 import { diskGuard } from '../services/disk-guard.js';
 import { createJanitorObservationRouter } from './janitor-observation.js';
@@ -214,7 +214,8 @@ import { fetchCdsPrebuilt, ownedPrebuiltWebContainer, timePrebuilt, type Prebuil
 import { preparePrebuiltImageClaim, verifyPrebuiltWorkflowRun } from '../services/prebuilt-image-claim.js';
 import { ProxyService } from '../services/proxy.js';
 import { saveBranchStop } from '../services/docker-lifecycle-state.js';
-import { archiveBranchContainerLogs } from '../services/container-log-archiver.js';
+import { BoundedLogTail } from '../services/bounded-log-tail.js';
+import { archiveBranchContainerLogs, archiveLogView } from '../services/container-log-archiver.js';
 import { normalizeLogText, type ServerEventLogSink } from '../services/server-event-log-store.js';
 import {
   BranchOperationSupersededError,
@@ -19462,8 +19463,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   router.post('/branches/:id/container-logs', async (req, res) => {
     const { id } = req.params;
-    // 预览实例守卫（Codex P2，2026-07-15）：不加这条，isRunning/docker inspect 会先被
-    // 拦截 executor 打成 exitCode 1，路由返回误导性的「容器不存在，请重新部署」，
+    // 预览实例守卫（Codex P2，2026-07-15）：不加这条，直接读取 Docker 日志会先被
+    // 拦截执行器当成读取失败，
     // 预览实例的中文拒绝语永远到不了 UI。在入口直接给准确说明。
     if (isPreviewInstance()) {
       res.status(403).json({
@@ -19482,12 +19483,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 复制集成员容器日志（2026-07-25，debt #4 偿还）：memberId 指定时按成员容器取日志，
     // 复用主容器同一条归档/掩码/事件链路（合成 svc 形状即可）。
     let svc = profileId ? entry.services[profileId] : Object.values(entry.services)[0];
+    let viewTarget: object = svc;
     if (memberId && profileId) {
       const member = entry.replicaSets?.[profileId]?.members.find((m) => m.id === memberId);
       if (!member?.containerName) {
         res.status(404).json({ error: `副本 ${memberId} 不存在或尚无容器` });
         return;
       }
+      viewTarget = member;
       svc = {
         profileId: `${profileId}--${memberId}`,
         containerName: member.containerName,
@@ -19500,81 +19503,62 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return;
     }
 
-    try {
-      const running = await containerService.isRunning(svc.containerName);
-      if (!running) {
-        // Container may exist but stopped, or not exist at all – try docker inspect
-        const inspectResult = await shell.exec(
-          `docker inspect --format="{{.State.Status}}" ${svc.containerName}`,
-        );
-        if (inspectResult.exitCode !== 0) {
-          const message = `容器 ${svc.containerName} 不存在，可能已被清理。请重新部署。`;
-          stateService.appendContainerLogArchive(id, {
-            projectId: entry.projectId,
-            profileId: svc.profileId,
-            containerName: svc.containerName,
-            hostPort: svc.hostPort,
-            status: svc.status,
-            source: 'container-logs-api',
-            masked: true,
-            logs: message,
-            message: 'container logs requested after container disappeared',
-          });
-          serverEventLogStore?.record({
-            category: 'container',
-            severity: 'warn',
-            source: 'container-logs-api',
-            action: 'container.logs.missing',
-            message,
-            projectId: entry.projectId,
-            branchId: id,
-            profileId: svc.profileId,
-            containerName: svc.containerName,
-            status: svc.status,
-            error: { message: inspectResult.stderr || inspectResult.stdout || 'docker inspect failed' },
-            details: { hostPort: svc.hostPort, inspectExitCode: inspectResult.exitCode },
-          });
-          stateService.save([{ kind: 'global' }]);
-          res.json({ logs: message });
-          return;
-        }
-      }
-      const logs = await containerService.getLogs(svc.containerName);
-      // F15: mask GITHUB_PAT / DB passwords / Authorization headers etc. that
-      // appear in build logs (e.g. when a Dockerfile RUN step echoes env, or
-      // when the app prints connection strings on boot). Default mask is on;
-      // admin can override with ?unmask=1.
-      const mask = shouldMask(req);
-      const masked = maskSecretsText(logs, { mask });
-      stateService.appendContainerLogArchive(id, {
-        projectId: entry.projectId,
-        profileId: svc.profileId,
-        containerName: svc.containerName,
-        hostPort: svc.hostPort,
-        status: svc.status,
-        source: 'container-logs-api',
-        masked: mask,
-        logs: masked,
-      });
-      serverEventLogStore?.record({
-        category: 'container',
-        severity: 'info',
-        source: 'container-logs-api',
-        action: 'container.logs.read',
-        message: `container logs read via API for ${svc.containerName}`,
-        projectId: entry.projectId,
-        branchId: id,
-        profileId: svc.profileId,
-        containerName: svc.containerName,
-        status: svc.status,
-        logs: normalizeLogText(masked, 500),
-        details: { masked: mask, hostPort: svc.hostPort },
-      });
-      stateService.save([{ kind: 'global' }]);
-      res.json(logPayloadForHumanView(req, { logs: masked }));
-    } catch (err) {
-      res.status(500).json({ error: (err as Error).message });
+    if (isRemoteExecutorOwned(entry.executorId)) {
+      res.status(409).json({ error: '请在服务所属执行器上查看日志。', code: 'runtime.logs_remote' });
+      return;
     }
+    const { containerName, containerId, hostPort, status } = svc;
+    const projectId = entry.projectId;
+    const executorId = entry.executorId;
+    const name = svc.profileId;
+    const current = () => {
+      if (stateService.getBranch(id) !== entry || entry.projectId !== projectId || entry.executorId !== executorId) return false;
+      if (memberId && profileId) {
+        const previous = entry.replicaSets?.[profileId]?.members.find(m => m.id === memberId);
+        return previous === viewTarget && previous?.containerName === containerName;
+      }
+      return entry.services[name] === svc && svc.containerName === containerName && svc.containerId === containerId;
+    };
+    let logs: string;
+    let missing = false;
+    try {
+      // Read the same target once. No preflight inspect that can race replacement.
+      logs = await containerService.getLogs(svc.runtimeKind === 'static' ? containerName : containerId || containerName);
+    } catch (error) {
+      if (!(error instanceof ContainerLogReadError && error.reason === 'missing')) {
+        const message = '暂时无法读取容器日志。请检查执行器状态并稍后重试。';
+        serverEventLogStore?.record({ category: 'container', severity: 'warn', source: 'container-logs-api',
+          action: 'container.logs.unavailable', message, projectId, branchId: id, profileId: name, containerName, status,
+          details: { hostPort, code: 'runtime.logs_unavailable' } });
+        res.status(503).json({ error: message, code: 'runtime.logs_unavailable', retryable: true });
+        return;
+      }
+      missing = true;
+      logs = `容器 ${containerName} 不存在，可能已被清理。请核对分支当前版本。`;
+    }
+    if (!current()) {
+      res.status(409).json({ error: '日志读取期间服务已切换，请刷新后查看。', code: 'runtime.logs_changed', retryable: true });
+      return;
+    }
+    // Unmasking is a response permission, never a storage policy.
+    const masked = maskSecretsText(logs, { mask: true });
+    const tail = new BoundedLogTail();
+    tail.append(masked);
+    const persisted = tail.text();
+    tail.clear();
+    const archived = archiveLogView(stateService, id, viewTarget, containerId, {
+      projectId, profileId: name, containerName, hostPort, status, source: 'container-logs-api', logs: persisted,
+      ...(missing ? { message: 'container logs requested after container disappeared' } : {}),
+    });
+    serverEventLogStore?.record({
+      category: 'container', severity: missing ? 'warn' : 'info', source: 'container-logs-api',
+      action: missing ? 'container.logs.missing' : 'container.logs.read',
+      message: missing ? masked : `container logs read via API for ${containerName}`,
+      projectId, branchId: id, profileId: name, containerName, status,
+      ...(!missing && !archived.reused ? { logs: normalizeLogText(persisted, 500) } : {}),
+      details: { masked: true, hostPort, ...archived },
+    });
+    res.json(logPayloadForHumanView(req, { logs: shouldMask(req) ? masked : logs }));
   });
 
   router.get('/branches/:id/container-log-archives', (req, res) => {
@@ -19612,6 +19596,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
     const svc = entry.services[profileId];
     if (!svc) { res.status(404).json({ error: '未找到服务' }); return; }
+
+    if (isRemoteExecutorOwned(entry.executorId)) {
+      res.status(409).json({ error: '请在服务所属执行器上查看日志。', code: 'runtime.logs_remote' });
+      return;
+    }
 
     initSSE(res);
 

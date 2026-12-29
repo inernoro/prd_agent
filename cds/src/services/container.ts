@@ -718,6 +718,12 @@ export function niceBuildCommands(command: string): string {
   return `NICE=$(command -v nice >/dev/null 2>&1 && echo 'nice -n ${n}'); ${out}`;
 }
 
+export class ContainerLogReadError extends Error {
+  constructor(readonly reason: 'missing' | 'unavailable') {
+    super(reason === 'missing' ? '目标容器不存在。' : '容器日志暂时不可用，请稍后重试。');
+  }
+}
+
 export class ContainerStopUnconfirmedError extends Error {
   constructor(readonly running: boolean | undefined) {
     super('容器停止结果未确认，请查看状态并重试');
@@ -3810,7 +3816,18 @@ export class ContainerService {
   async getLogs(containerName: string, tail = 500): Promise<string> {
     const staticMessage = this.staticWebLogMessage(containerName);
     if (staticMessage !== undefined) return staticMessage;
-    const result = await this.shell.exec(`docker logs --timestamps --tail ${tail} ${containerName}`, { timeout: 7000, executionLane: 'observation' });
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(containerName) || !Number.isSafeInteger(tail) || tail < 0) {
+      throw new ContainerLogReadError('unavailable');
+    }
+    // Docker can read a stopped container's log directly. Inspecting first adds
+    // a shell round trip and lets an observation failure masquerade as removal.
+    const result = await this.shell.exec(`docker logs --timestamps --tail ${tail} ${this.shellQuote(containerName)}`,
+      { timeout: 7000, executionLane: 'observation' });
+    if (result.exitCode !== 0) {
+      const missing = result.exitCode === 1 && !result.stdout.trim() &&
+        result.stderr.trim() === 'Error response from daemon: No such container: ' + containerName;
+      throw new ContainerLogReadError(missing ? 'missing' : 'unavailable');
+    }
     return combinedOutput(result);
   }
 

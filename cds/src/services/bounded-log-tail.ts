@@ -26,8 +26,13 @@ export class BoundedLogTail {
       }
     }
   }
-  text(lines?: number): string {
+  text(lines?: number, completeStart = false): string {
     let text = Buffer.concat(this.chunks, this.bytes).toString('utf8');
+    // A clipped first line may have lost a credential's key. Never persist its value as a standalone line.
+    if (completeStart && this.total > this.bytes) {
+      const firstBreak = text.indexOf('\n');
+      text = firstBreak < 0 ? '' : text.slice(firstBreak + 1);
+    }
     if (lines) {
       const parts = text.split('\n');
       const count = parts[parts.length - 1] === '' ? lines + 1 : lines;
