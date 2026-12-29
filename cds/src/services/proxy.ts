@@ -1,4 +1,4 @@
-import { projectBranchPreviewSlugs } from './preview-entrypoints.js';
+import { PreviewLabelCache, projectBranchPreviewSlugs } from './preview-entrypoints.js';
 import { widgetReadKind } from './widget-read-scope.js';
 import http from 'node:http';
 import { refusePublicApiDocs } from '../forwarder/private-api-docs.js';
@@ -95,6 +95,8 @@ const PROXY_LOG_BUFFER_MAX = 500;
  * based on routing rules (header, domain, pattern matching).
  */
 export class ProxyService {
+  private readonly previewLabels = new PreviewLabelCache();
+
   /** Callback: resolve a branch slug to its upstream URL, or null */
   private resolveUpstream: ((branchId: string, profileId?: string) => string | null) | null = null;
   /** Callback: trigger auto-build for a branch that isn't running yet */
@@ -248,13 +250,14 @@ export class ProxyService {
     const state = this.stateService.getState();
     const projects = this.stateService.getProjects?.() ?? [];
     const projectById = new Map(projects.map((p) => [p.id, p]));
+    const labels = this.previewLabels.reader();
 
     // ① v3 前向匹配
     const previewMatches: BranchEntry[] = [];
     for (const entry of Object.values(state.branches)) {
       if (!entry.branch) continue;
       const project = entry.projectId ? projectById.get(entry.projectId) : undefined;
-      for (const previewSlug of projectBranchPreviewSlugs(entry, project)) {
+      for (const previewSlug of labels(entry, project)) {
         if (previewSlug === slug) {
           previewMatches.push(entry);
           break;
@@ -523,13 +526,14 @@ export class ProxyService {
       // 命名子域兜底:`<previewSlug>-<subdomain>.<root>` 直达声明了该 subdomain 的服务容器。
       // 转发模式(CDS_USE_FORWARDER=1,生产数据面)下 forwarder 已按 host 精确命中,不会走到这里;
       // 本兜底只服务非转发部署 + master 反代路径,避免命名 host 落到 auto-build。
-      const svcTarget = this.resolvePreviewServiceSubdomain(previewSlug);
+      const primary = this.resolveBranchEntry(previewSlug);
+      const svcTarget = primary ? undefined : this.findNamedService(previewSlug);
       if (svcTarget) {
-        // 直接传已解析的 entry(forcedEntry),避免 routeToBranch 二次 resolveBranchEntry 命中错分支。
-        this.routeToBranch(svcTarget.previewSlug, svcTarget.entry.branch, req, res, svcTarget.profileId, svcTarget.entry);
+        // 命名服务沿用按最长前缀选出的同一分支，避免重选同名分支。
+        this.routeToBranch(svcTarget.previewSlug, svcTarget.entry.branch, req, res, svcTarget.entry, svcTarget.profileId);
         return;
       }
-      this.routeToBranch(previewSlug, previewSlug, req, res);
+      this.routeToBranch(previewSlug, previewSlug, req, res, primary);
       return;
     }
 
@@ -587,7 +591,7 @@ export class ProxyService {
     // branchRef may be original name (e.g. "claude/fix-login-password-issue-CQBMO")
     // State keys are always slugified (e.g. "claude-fix-login-password-issue-cqbmo")
     const branchSlug = StateService.slugify(branchRef);
-    this.routeToBranch(branchSlug, branchRef, req, res);
+    this.routeToBranch(branchSlug, branchRef, req, res, this.resolveBranchEntry(branchSlug));
   }
 
   /**
@@ -605,9 +609,14 @@ export class ProxyService {
   ): { entry: BranchEntry; profileId: string; previewSlug: string } | undefined {
     // slug 本身就能解析到分支 → 不是命名子域,交回常规路径。
     if (this.resolveBranchEntry(slug)) return undefined;
+    return this.findNamedService(slug);
+  }
+
+  private findNamedService(slug: string): { entry: BranchEntry; profileId: string; previewSlug: string } | undefined {
     const state = this.stateService.getState();
     const projects = this.stateService.getProjects?.() ?? [];
     const projectById = new Map(projects.map((p) => [p.id, p]));
+    const labels = this.previewLabels.reader();
     // 收集所有候选,取「previewSlug 最长(最具体)」者——slug `abc-demo-llmgw` 可能同时被
     // (previewSlug=`abc`, subdomain=`demo-llmgw`) 和 (previewSlug=`abc-demo`, subdomain=`llmgw`) 命中,
     // 必须按最长 previewSlug 消歧,否则 Object.values 迭代顺序决定胜者→同一 URL 路由不确定(Cursor Bugbot)。
@@ -617,7 +626,7 @@ export class ProxyService {
       if (!entry.branch) continue;
       const project = entry.projectId ? projectById.get(entry.projectId) : undefined;
       let profiles: BuildProfile[] | undefined;
-      for (const ps of projectBranchPreviewSlugs(entry, project)) {
+      for (const ps of labels(entry, project)) {
         if (!ps || !slug.startsWith(`${ps}-`)) continue;
         const sub = slug.slice(ps.length + 1); // 去掉 `<ps>-`
         if (!sub) continue;
@@ -645,15 +654,9 @@ export class ProxyService {
     return best;
   }
 
-  private routeToBranch(branchSlug: string, branchRef: string, req: http.IncomingMessage, res: http.ServerResponse, forcedProfileId?: string, forcedEntry?: BranchEntry): void {
-    // 命名子域命中时，调用方已解析出确切 entry（resolvePreviewServiceSubdomain 按最长 previewSlug 消歧）；
-    // 直接用它，**不再** resolveBranchEntry(slug) 二次解析——多分支共享同一 v3 slug 时二次解析可能命中
-    // 另一个 entry，导致 forcedProfileId 被丢、命名 host 路由到错分支（Cursor Bugbot）。
-    // Use canonical-id fallback so subdomain hits on non-legacy projects
-    // (entries stored as `${projectSlug}-${slug}`) match the bare-slug
-    // request without falling through to auto-build on every reload.
-    const branch = forcedEntry ?? this.resolveBranchEntry(branchSlug);
-
+  private routeToBranch(branchSlug: string, branchRef: string, req: http.IncomingMessage, res: http.ServerResponse, branch: BranchEntry | undefined, forcedProfileId?: string): void {
+    // Routing resolved the primary or named service synchronously. Reuse even
+    // a miss; the auto-build and tombstone decisions below remain authoritative.
     // Loading states — serve friendly waiting page instead of 502/503 so
     // users never see a raw Cloudflare gateway error during build/restart.
     // See `.claude/rules/cds-auto-deploy.md` + doc/design.cds.resilience.md.

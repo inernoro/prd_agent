@@ -1453,3 +1453,85 @@ describe('ProxyService', () => {
     });
   });
 });
+
+describe('预览代理按当前项目选择入口', () => {
+  function fixture(count = 1) {
+    let scans = 0;
+    const project: any = {
+      id: 'p', slug: 'atlas', previewAddresses: {},
+      get identityHistory() { scans += 1; return []; },
+      mirror: { routingIdentity: { historicalSlugs: ['old'] } },
+    };
+    const entries = Array.from({ length: count }, (_, i): any => ({
+      id: 'id' + i, projectId: 'p', branch: 'topic' + i, status: 'running',
+      services: { web: { status: 'running', hostPort: 3000 + i } },
+    }));
+    const branches = Object.fromEntries(entries.map(e => [e.id, e]));
+    const state = {
+      getState: () => ({ branches }), getProjects: () => [project],
+      getEffectiveProfilesForBranch: () => [{ id: 'web', subdomain: 'app' }],
+      findBranchByAlias: () => undefined,
+    };
+    const proxy = new ProxyService(state as any, { previewDomain: 'preview.test' } as any);
+    return { proxy, entries, project, branches, scans: () => scans };
+  }
+
+  it('实际回源时项目历史名称只需计算一轮，不能给每个分支复制项目对象', () => {
+    const { proxy, project, scans } = fixture(145);
+    let copied = 0;
+    Object.defineProperty(project, 'unrelatedSettings', { enumerable: true, get() { copied++; return {}; } });
+    let target = '';
+    proxy.setResolveUpstream(id => { target = id; return 'http://127.0.0.1:1234'; });
+    (proxy as any).proxyRequest = () => {};
+    proxy.handleRequest({
+      method: 'GET', url: '/index.html', headers: { host: 'topic144-old.preview.test' },
+    } as any, {} as any);
+    expect(target).toBe('id144');
+    expect(copied).toBe(0);
+    expect(scans()).toBe(1);
+  });
+
+  it('重用同一分支对象时跟随改名、覆盖地址、历史替换、分支迁移、停用和删除', () => {
+    const { proxy, project, entries, branches } = fixture();
+    const primary = (slug: string) => (proxy as any).resolveBranchEntry(slug);
+    const named = (slug: string) => (proxy as any).resolvePreviewServiceSubdomain(slug);
+    const entry = entries[0];
+    expect(primary('topic0-atlas')).toBe(entry);
+    expect(named('topic0-old-app')?.entry).toBe(entry);
+    project.slug = 'new';
+    project.mirror.routingIdentity.historicalSlugs[0] = 'archive';
+    expect(primary('topic0-old')).toBeUndefined();
+    expect(primary('topic0-atlas')).toBeUndefined();
+    expect(primary('topic0-new')).toBe(entry);
+    expect(primary('topic0-archive')).toBe(entry);
+    project.previewAddresses.topic0 = { branchName: 'fix' };
+    expect(primary('topic0-new')).toBeUndefined();
+    expect(primary('fix-archive')).toBe(entry);
+    project.previewAddresses.topic0.customSubdomain = 'custom';
+    expect(primary('custom')).toBe(entry);
+    expect(primary('fix-archive')).toBeUndefined();
+    delete project.previewAddresses.topic0;
+    expect(primary('topic0-new')).toBe(entry);
+    entry.branch = 'changed';
+    expect(primary('topic0-new')).toBeUndefined();
+    expect(named('changed-new-app')?.entry).toBe(entry);
+    entry.services.web.status = 'stopped';
+    expect(named('changed-new-app')).toBeUndefined();
+    entry.projectId = 'b';
+    expect(primary('changed-new')).toBeUndefined();
+    expect(primary('changed-b')).toBe(entry);
+    delete branches[entry.id];
+    expect(primary('changed-b')).toBeUndefined();
+  });
+
+  it('同名冲突以当前运行状态决定，地址计算结果不能固定路由归属', () => {
+    const { proxy, entries } = fixture(2);
+    const resolve = () => (proxy as any).resolveBranchEntry('topic0-atlas');
+    entries[1].branch = entries[0].branch;
+    entries[1].status = 'stopped';
+    expect(resolve()).toBe(entries[0]);
+    entries[0].status = 'stopped';
+    entries[1].status = 'running';
+    expect(resolve()).toBe(entries[1]);
+  });
+});

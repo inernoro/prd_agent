@@ -15,6 +15,9 @@ export type ThemeTransitionOrigin = {
   clientX?: number;
   clientY?: number;
   currentTarget?: EventTarget | null;
+  /** 日食开关的换色起点。入夜跟随月面接触，天亮跟随星轨收拢。 */
+  revealDelay?: number;
+  signal?: AbortSignal;
 };
 
 type ThemeModeTransitionOptions = {
@@ -25,7 +28,8 @@ type ThemeModeTransitionOptions = {
 };
 
 const SELF_MANAGED_THEME_PATHS = ['/daily-post'];
-let activeTransition: ViewTransitionLike | null = null;
+let activeTransition: { cancel: () => void; dawn: boolean } | null = null;
+let pendingDawn: { mode: MobileThemeMode; pathname: string; cancel: () => void } | null = null;
 
 export function isSelfManagedThemePath(pathname: string): boolean {
   return SELF_MANAGED_THEME_PATHS.some(
@@ -34,14 +38,21 @@ export function isSelfManagedThemePath(pathname: string): boolean {
 }
 
 /**
- * 把全局明暗偏好同步落到 DOM。返回 false 表示当前页面自己持有 data-theme，
+ * 把全局明暗偏好落到 DOM。返回 false 表示当前页面自己持有 data-theme，
  * 壳层和全局切换入口都不应越权覆盖。
  */
 export function applyDocumentThemeMode(mode: MobileThemeMode, pathname: string): boolean {
-  if (typeof document === 'undefined' || isSelfManagedThemePath(pathname)) return false;
+  if (typeof document === 'undefined') return false;
 
   // 'system' 是偏好不是结论——这里统一收敛成 light / dark 再落 DOM。
-  if (resolveThemeMode(mode) === 'light') document.documentElement.setAttribute('data-theme', 'light');
+  const light = resolveThemeMode(mode) === 'light';
+  if (pendingDawn) {
+    // 开关和偏好已经更新。壳层同步同一笔偏好时，保留夜色直到收轨。
+    if (light && pendingDawn.mode === mode && pendingDawn.pathname === pathname) return true;
+    pendingDawn.cancel();
+  }
+  if (isSelfManagedThemePath(pathname)) return false;
+  if (light) document.documentElement.setAttribute('data-theme', 'light');
   else document.documentElement.removeAttribute('data-theme');
   return true;
 }
@@ -78,54 +89,112 @@ function resolveOrigin(origin?: ThemeTransitionOrigin): { x: number; y: number }
  * 不支持 View Transition API 或开启“减少动态效果”时，立即切换且不改变功能语义。
  */
 export function transitionThemeMode({ mode, pathname, origin, commit }: ThemeModeTransitionOptions): void {
-  const apply = () => {
-    // View Transition 的更新回调内必须同步改变 DOM，否则快照仍会捕获旧主题。
-    applyDocumentThemeMode(mode, pathname);
-    commit(mode);
-  };
-
   if (typeof document === 'undefined' || typeof window === 'undefined') {
     commit(mode);
     return;
   }
 
+  const light = resolveThemeMode(mode) === 'light';
+  // 收轨前反向时仍是夜色，不让下一次快照先捕获白天。
+  const backToNight = !light && (pendingDawn !== null || activeTransition?.dawn);
+  pendingDawn?.cancel();
+  activeTransition?.cancel();
+  const apply = () => {
+    applyDocumentThemeMode(mode, pathname);
+    commit(mode);
+  };
   const transitionDocument = document as ViewTransitionDocument;
-  if (!transitionDocument.startViewTransition || prefersReducedMotion()) {
+  if (backToNight || !transitionDocument.startViewTransition || prefersReducedMotion()) {
     apply();
     return;
   }
 
-  activeTransition?.skipTransition?.();
+  const signal = origin?.signal;
+  if (light && origin?.revealDelay && signal && !signal.aborted && !isSelfManagedThemePath(pathname)) {
+    // 空关键帧与星轨共用浏览器时间线。停留时不绘制、不占用页面快照，页面仍可点击。
+    const sourcePath = window.location.pathname;
+    const hold = document.documentElement.animate([], { duration: origin.revealDelay });
+    const cancel = () => {
+      pendingDawn = null;
+      signal.removeEventListener('abort', showDay);
+      hold.onfinish = null;
+      hold.cancel();
+    };
+    // skipTransition 后浏览器仍会调用更新回调。保留这次请求直到真正换色，
+    // 同页跳过时立即完成，新页面接管后迟到的回调不再写入。
+    const showDay = () => {
+      if (pendingDawn?.cancel !== cancel) return;
+      cancel();
+      if (window.location.pathname === sourcePath) applyDocumentThemeMode(mode, pathname);
+    };
+    pendingDawn = { mode, pathname, cancel };
+    signal.addEventListener('abort', showDay, { once: true });
+    hold.onfinish = () => revealTheme(origin, showDay, true);
+    commit(mode);
+    return;
+  }
+  revealTheme(origin, apply, false);
+}
+
+function revealTheme(origin: ThemeTransitionOrigin | undefined, apply: () => void, dawn: boolean) {
   const { x, y } = resolveOrigin(origin);
   const radius = getThemeTransitionRadius(x, y, window.innerWidth, window.innerHeight);
   const root = document.documentElement;
   root.classList.add('theme-transition-snapshotting');
 
   try {
-    const transition = transitionDocument.startViewTransition(apply);
-    activeTransition = transition;
+    // skipTransition 仍可能执行尚未运行的更新回调。只有后一次选择能取代这一笔偏好。
+    let superseded = false;
+    const transition = (document as ViewTransitionDocument).startViewTransition!(() => {
+      if (!superseded) apply();
+    });
+    let reveal: Animation | undefined;
+    const skip = () => transition.skipTransition?.();
+    const current = {
+      dawn,
+      cancel() {
+        superseded = true;
+        skip();
+      },
+    };
+    activeTransition = current;
+    origin?.signal?.addEventListener('abort', skip, { once: true });
 
     void transition.ready
       .then(() => {
+        if (superseded || activeTransition !== current) return;
         root.classList.remove('theme-transition-snapshotting');
-        root.animate(
-          {
-            clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`],
-          },
-          {
-            duration: 520,
-            easing: 'cubic-bezier(.16, 1, .3, 1)',
-            pseudoElement: '::view-transition-new(root)',
-          },
-        );
+        // 以太阳为中心，让半影跟随星轨到达最远角。其他主题入口保留原有圆形水波。
+        const penumbra = radius / 0.72;
+        const wave = origin?.revealDelay && CSS.supports('mask-image', 'radial-gradient(black, transparent)')
+          ? [0, penumbra].map((size) => ({
+              maskImage: 'radial-gradient(closest-side, black 72%, transparent 100%)',
+              maskRepeat: 'no-repeat',
+              maskSize: `${2 * size}px ${2 * size}px`,
+              maskPosition: `${x - size}px ${y - size}px`,
+            }))
+          : { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] };
+        const delay = dawn ? 0 : origin?.revealDelay;
+        reveal = root.animate(wave, {
+          duration: dawn ? 2000 : 520,
+          ...(delay ? { delay, fill: 'backwards' as const } : {}),
+          easing: dawn
+            ? 'cubic-bezier(.38, .06, .48, 1)'
+            : delay ? 'cubic-bezier(.32, .18, .36, 1)' : 'cubic-bezier(.16, 1, .3, 1)',
+          pseudoElement: '::view-transition-new(root)',
+        });
       })
       .catch(() => {
-        root.classList.remove('theme-transition-snapshotting');
+        if (activeTransition === current) root.classList.remove('theme-transition-snapshotting');
       });
 
     void transition.finished.finally(() => {
+      // 连续切换时 skipTransition 不会停止手动创建的扩散动画。
+      origin?.signal?.removeEventListener('abort', skip);
+      reveal?.cancel();
+      if (activeTransition !== current) return;
       root.classList.remove('theme-transition-snapshotting');
-      if (activeTransition === transition) activeTransition = null;
+      activeTransition = null;
     });
   } catch {
     root.classList.remove('theme-transition-snapshotting');
