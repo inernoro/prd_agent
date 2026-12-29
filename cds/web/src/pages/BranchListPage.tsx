@@ -23,7 +23,7 @@ import type { ReleasePreflightResult } from './release-center/types';
 import { projectUnavailable } from '../lib/project-availability.js';
 import { BranchListOverview } from '@/components/branch/BranchListOverview';
 import { Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { CoolPolicyEditorModal } from '@/components/branch/CoolPolicyEditorModal';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import {
   Activity,
@@ -6490,88 +6490,6 @@ interface BranchCardHandlers {
  * 名称固定 <branch>-replicaset-N；操作面收敛为「打开详情 / 预览本组」，
  * 不提供删除/部署等分支级动作（避免误伤真分支）。
  */
-/**
- * 降温条件快捷编辑弹窗（2026-07-26 用户拍板）：调度器降温提示条悬浮出的入口。
- * 改的是 CDS 系统设置里的调度器空闲阈值（全部分支生效）——调度器每 tick 读
- * 配置，保存即刻生效，下一轮降温判定就按新阈值走。
- */
-function CoolPolicyEditorModal({ onClose }: { onClose: () => void }): JSX.Element {
-  const [minutes, setMinutes] = useState('');
-  const [enabled, setEnabled] = useState(true);
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'saving' | 'error'>('loading');
-  const [message, setMessage] = useState('');
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-  useEffect(() => {
-    apiRequest<{ config?: { idleTTLSeconds?: number; enabled?: boolean } | null }>('/api/scheduler/state?view=display')
-      .then((snap) => {
-        setMinutes(String(Math.max(1, Math.round((snap.config?.idleTTLSeconds ?? 900) / 60))));
-        setEnabled(snap.config?.enabled ?? true);
-        setPhase('ready');
-      })
-      .catch((err) => {
-        setMessage(err instanceof ApiError ? err.message : String(err));
-        setPhase('error');
-      });
-  }, []);
-  const save = async (): Promise<void> => {
-    const m = Number(minutes);
-    if (!Number.isInteger(m) || m < 1 || m > 1440) { setMessage('阈值必须是 1-1440 的整数分钟'); return; }
-    setPhase('saving');
-    setMessage('');
-    try {
-      await apiRequest('/api/scheduler/config', { method: 'PUT', body: { enabled, idleTTLSeconds: m * 60 } });
-      setMessage('已保存并即刻生效：下一轮降温判定按新阈值执行');
-      setPhase('ready');
-      window.setTimeout(onClose, 1200);
-    } catch (err) {
-      setMessage(err instanceof ApiError ? err.message : String(err));
-      setPhase('ready');
-    }
-  };
-  return createPortal(
-    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
-      <div className="w-full max-w-sm rounded-xl border border-[hsl(var(--hairline))] bg-background p-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-1 text-sm font-semibold">设置降温条件</div>
-        <p className="mb-3 text-xs text-muted-foreground">
-          CDS 系统设置 · 调度器空闲阈值（对全部分支生效）。保存即刻生效——调度器下一轮判定就按新值执行；被降温的分支访问预览或手动启动即回温。
-        </p>
-        {phase === 'loading' ? <ContentLoading label="读取降温配置" variant="rows" /> : (
-          <>
-            <div className="flex items-center gap-2">
-              <label className="text-xs text-muted-foreground" htmlFor="cool-idle-minutes">空闲超过</label>
-              <input
-                id="cool-idle-minutes"
-                className="h-9 w-24 rounded-md border border-input bg-background px-3 font-mono text-sm outline-none focus:ring-2 focus:ring-ring"
-                value={minutes}
-                inputMode="numeric"
-                onChange={(e) => setMinutes(e.target.value)}
-              />
-              <span className="text-xs text-muted-foreground">分钟自动降温</span>
-            </div>
-            <label className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
-              <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-              启用调度器自动降温（关闭 = 所有分支永不自动降温）
-            </label>
-          </>
-        )}
-        {message ? <div className={`mt-3 text-xs ${message.startsWith('已保存') ? 'text-ok' : 'text-destructive'}`}>{message}</div> : null}
-        <div className="mt-4 flex justify-end gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={onClose}>取消</Button>
-          <Button type="button" size="sm" disabled={phase !== 'ready'} onClick={() => void save()}>
-            {phase === 'saving' ? <Loader2 className="animate-spin" /> : null}
-            保存并生效
-          </Button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
 function ReplicaGroupCard({ branch, groupIndex, group, previewBase, onDetail }: {
   branch: BranchSummary;
   groupIndex: number;
