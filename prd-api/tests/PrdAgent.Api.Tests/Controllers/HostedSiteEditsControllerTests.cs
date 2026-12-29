@@ -447,6 +447,7 @@ public sealed class HostedSiteEditsControllerTests
         Assert.DoesNotContain("不得返回的权威正文", payload.ToString(), StringComparison.Ordinal);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CreateRun_ShouldRejectSerializedRemotePackageOverOneMegabyteBeforeQueueing()
     {
@@ -969,6 +970,7 @@ public sealed class HostedSiteEditsControllerTests
         Assert.Contains("revision-draft", stream, StringComparison.Ordinal);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ListRevisions_ShouldReadMarkdownWrapperBaselineAndExposeRollbackTargetSeparatelyFromParentRevision()
     {

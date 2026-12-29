@@ -13,6 +13,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed partial class GatewayIncidentEpisodeDeliveryTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -49,6 +50,7 @@ public sealed partial class GatewayIncidentEpisodeDeliveryTests
         Assert.Null(error);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DelayedFailureSnapshot_CannotReopenAfterNewerSuccess()
     {
@@ -73,6 +75,7 @@ public sealed partial class GatewayIncidentEpisodeDeliveryTests
         Assert.Equal(2, f.Http.Calls);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task SubscriptionEnabledBeforeReopen_LateBaselineCannotCoverNewEpisode()
     {
@@ -100,6 +103,7 @@ public sealed partial class GatewayIncidentEpisodeDeliveryTests
             && l.CoveredNotificationDeliveryKeys.Contains(id + ":episode:1")).AnyAsync());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ClosedIncidentStillAdvancesSuccessWatermark()
     {
@@ -121,6 +125,7 @@ public sealed partial class GatewayIncidentEpisodeDeliveryTests
         Assert.Equal(2, await f.Db.AdminNotifications.CountDocumentsAsync(n => n.Level == "success"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LegacyZeroEpisodeWithoutNewFields_AdoptsWatermark_AndRemainsHistory()
     {
@@ -159,6 +164,7 @@ public sealed partial class GatewayIncidentEpisodeDeliveryTests
         Assert.False(LlmGatewayIncidentPolicy.BuildSignals(new[] { failure, success }).Single(s => s.IsGatewayEntry).IsFailure);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task EpisodeStartExactlyAtBaselineCutoff_IsNotAssumedHistorical()
     {
