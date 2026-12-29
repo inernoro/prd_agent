@@ -5940,10 +5940,13 @@ export function createServer(deps: ServerDeps): express.Express {
       (res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails,
     );
     const actor = privatePlanningPath ? undefined : suppressRequestDetails ? 'human-admin' : resolveActorFromRequest(req);
+    // Match while Express still exposes the /api-relative path. All other
+    // mutation routes keep their normal audit unconditionally.
+    const webhookDelivery = req.method === 'POST' && req.path === '/github/webhook';
     res.on('finish', () => {
       // Signed CI notifications with no dispatch already feed the webhook
       // counter. Keep individual audits for all failures and possible writes.
-      if (isCountedCiAck(res)) return;
+      if (webhookDelivery && isCountedCiAck(res)) return;
       const status = res.statusCode || 200;
       const severity: ServerEventSeverity = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
       const fullPath = privatePlanningPath ?? redactHostedSitePreviewLog(`/api${req.path}`);
