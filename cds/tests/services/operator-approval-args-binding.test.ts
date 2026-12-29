@@ -324,6 +324,17 @@ describe('OperatorApprovalService — session args binding', () => {
       });
       expect(revoked.status).toBe('pending');
       expect(third.reuseNotice(revoked)).toContain('失效或被撤销');
+
+      // A newer one-off grant must still be cited after newest-first persistence and restore.
+      third.approve({ requestId: revoked.id, scope: 'once', approver: 'admin' });
+      revoked.approvedAt = new Date(Date.now() + 1000).toISOString();
+      const repeated = await third.submitRequest({
+        opId: 'shell.run', args: { command: 'echo stable' }, actor: 'ai', callerKey: 'restart-session',
+      });
+      expect(third.reuseNotice(repeated)).toContain('上次只允许执行一次');
+      const fourth = new OperatorApprovalService();
+      init(fourth);
+      expect(fourth.reuseNotice(fourth.get(repeated.id)!)).toBe(third.reuseNotice(repeated));
       expect(fs.statSync(storagePath).mode & 0o777).toBe(0o600);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

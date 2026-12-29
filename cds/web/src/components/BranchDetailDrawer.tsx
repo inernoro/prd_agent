@@ -7027,9 +7027,21 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
     ? `/api/branches/${encodeURIComponent(resource.branchId)}/resources/${encodeURIComponent(resource.id)}/data/mongo`
     : '';
 
-  useEffect(() => {
-    selectedDatabaseRef.current = selectedDatabase;
-  }, [selectedDatabase]);
+  const currentRead = useRef(0);
+  const currentCollections = useRef(0);
+  const editedCommand = useRef(false);
+  const selectDatabase = useCallback((database: string) => {
+    if (database === selectedDatabaseRef.current) return;
+    selectedDatabaseRef.current = database;
+    ++currentCollections.current;
+    ++currentRead.current;
+    editedCommand.current = false;
+    setSelectedDatabase(database);
+    setSelectedCollection('');
+    setCollectionsState({ status: database ? 'loading' : 'idle', collections: [], database });
+    setCommand('');
+    setCommandState({ status: 'idle', documents: [] });
+  }, []);
 
   const loadDatabases = useCallback(async () => {
     if (!basePath) return;
@@ -7039,22 +7051,13 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
       const databases = res.databases || [];
       const currentDatabase = chooseMongoDatabase(databases, res.currentDatabase, selectedDatabaseRef.current);
       setDatabasesState({ status: 'ok', databases, currentDatabase, configuredDatabase: res.configuredDatabase });
-      setSelectedDatabase((current) => {
-        const nextDatabase = chooseMongoDatabase(databases, res.currentDatabase, current);
-        if (nextDatabase !== current) {
-          setSelectedCollection('');
-          setCollectionsState({ status: 'idle', collections: [], database: nextDatabase });
-          setCommandState({ status: 'idle', documents: [] });
-        }
-        return nextDatabase;
-      });
+      selectDatabase(currentDatabase);
     } catch (err) {
       const f = databaseFailure(err, 'mongo');
       setDatabasesState({ status: 'error', databases: [], message: `${f.summary} ${f.recovery}`.trim() });
     }
-  }, [basePath]);
+  }, [basePath, selectDatabase]);
 
-  const currentRead = useRef(0);
   const readPage = useCallback(async (database: string, collection: string, query?: string, offset = 0) => {
     if (!basePath || !database || (!collection && !query)) return;
     const version = ++currentRead.current;
@@ -7079,22 +7082,25 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
 
   const loadCollections = useCallback(async (database: string, preferredCollection?: string) => {
     if (!basePath || !database) return;
-    const version = ++currentRead.current;
-    setCollectionsState((current) => ({ ...current, status: 'loading', message: undefined }));
+    // Refresh the tree independently. A newer page selection wins without cancelling the tree update.
+    const version = ++currentCollections.current;
+    const pageVersion = ++currentRead.current;
+    setCollectionsState(current => ({ ...current, status: 'loading', message: undefined }));
     setCommandState({ status: 'idle', documents: [] });
     try {
       const res = await apiRequest<{ database?: string; collections: MongoCollectionSummary[] }>(`${basePath}/collections?database=${encodeURIComponent(database)}`);
-      if (version !== currentRead.current) return;
+      if (version !== currentCollections.current) return;
       const collections = res.collections || [];
+      setCollectionsState({ status: 'ok', collections, database });
+      if (pageVersion !== currentRead.current) return;
       const nextCollection = preferredCollection && collections.some((item) => item.name === preferredCollection)
         ? preferredCollection
         : collections[0]?.name || '';
-      setCollectionsState({ status: 'ok', collections, database: res.database });
       setSelectedCollection(nextCollection);
-      setCommand(defaultMongoCommand(nextCollection));
+      if (!editedCommand.current) setCommand(defaultMongoCommand(nextCollection));
       if (nextCollection) void readPage(database, nextCollection);
     } catch (err) {
-      if (version !== currentRead.current) return;
+      if (version !== currentCollections.current) return;
       setCollectionsState({ status: 'error', collections: [], message: databaseFailure(err, 'mongo').summary });
     }
   }, [basePath, readPage]);
@@ -7132,11 +7138,12 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
       setWriteState({ status: 'error', message: 'JSON 解析失败：请检查 document / filter / update 是否为合法 JSON' });
       return;
     }
+    const treeVersion = currentCollections.current;
     setWriteState({ status: 'loading' });
     try {
       const res = await apiRequest<{ action: string; result: unknown }>(`${basePath}/write`, { method: 'POST', body });
       setWriteState({ status: 'ok', result: res.result });
-      void loadCollections(selectedDatabase, coll);
+      if (treeVersion === currentCollections.current) void loadCollections(selectedDatabase, coll);
     } catch (err) {
       setWriteState({ status: 'error', failure: databaseFailure(err, 'mongo') });
     }
@@ -7214,13 +7221,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                         <button
                           type="button"
                           className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-xs transition-colors ${activeDatabase ? 'bg-primary/10 text-foreground' : 'text-muted-foreground hover:bg-background/70 hover:text-foreground'}`}
-                          onClick={() => {
-                            if (db.name === selectedDatabase) return;
-                            ++currentRead.current;
-                            setSelectedCollection('');
-                            setSelectedDatabase(db.name);
-                            setCommandState({ status: 'idle', documents: [] });
-                          }}
+                          onClick={() => selectDatabase(db.name)}
                         >
                           <span className="text-muted-foreground">{activeDatabase ? '▾' : '▸'}</span>
                           <Database className="h-3.5 w-3.5 shrink-0 text-ok" />
@@ -7241,6 +7242,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                                   className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-xs transition-colors ${activeCollection ? 'bg-primary/15 text-foreground ring-1 ring-primary/30' : 'text-muted-foreground hover:bg-background/70 hover:text-foreground'}`}
                                   onClick={() => {
                                     setSelectedCollection(collection.name);
+                                    editedCommand.current = false;
                                     setCommand(defaultMongoCommand(collection.name));
                                     void readPage(db.name, collection.name);
                                   }}
@@ -7297,7 +7299,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                 <CodeEditor
                   label="命令"
                   value={command}
-                  onChange={setCommand}
+                  onChange={value => { editedCommand.current = true; setCommand(value); }}
                   language="mongo"
                   minHeight={120}
                   placeholder="db.getCollection('users').find({}).limit(50);"

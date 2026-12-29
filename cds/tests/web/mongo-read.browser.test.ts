@@ -45,8 +45,12 @@ it('MongoDB 工作台按需读实例内存，集合和已执行的 find 都能�
       page.setDefaultTimeout(7000);
       const errors: string[] = [], queries: { command: string; offset: number }[] = [];
       let samples = 0;
+      const exerciseReload = width === 1440 && theme === 'light';
+      let written = false;
+      let completeTree!: () => void;
+      const treeGate = new Promise<void>(resolve => { completeTree = resolve; });
       page.on('pageerror', error => errors.push(error.message));
-      await page.route('**/*', route => {
+      await page.route('**/*', async route => {
         const req = route.request();
         const url = new URL(req.url());
         if (req.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body:
@@ -54,8 +58,19 @@ it('MongoDB 工作台按需读实例内存，集合和已执行的 find 都能�
           <body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>` });
         if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text });
         const action = url.pathname.split('/data/mongo/')[1];
-        if (action === 'databases') return route.fulfill({ json: { databases: [{ name: 'demo' }], currentDatabase: 'demo' } });
-        if (action === 'collections') return route.fulfill({ json: { collections: [{ name: 'orders' }] } });
+        if (action === 'databases') return route.fulfill({ json: {
+          databases: exerciseReload ? [{ name: 'demo' }, { name: 'archive' }] : [{ name: 'demo' }], currentDatabase: 'demo' } });
+        if (action === 'collections') {
+          if (url.searchParams.get('database') === 'archive') {
+            await treeGate;
+            return route.fulfill({ json: { collections: [{ name: 'history' }, { name: 'inventory' }] } });
+          }
+          return route.fulfill({ json: { collections: written ? [{ name: 'orders' }, { name: 'new_items' }] : [{ name: 'orders' }] } });
+        }
+        if (exerciseReload && action === 'write') {
+          written = true;
+          return route.fulfill({ json: { action: 'insertOne', result: { acknowledged: true } } });
+        }
         if (action === 'memory') {
           samples++;
           if (samples > 1) return route.fulfill({ status: 403, json: { error: 'denied' } });
@@ -64,6 +79,9 @@ it('MongoDB 工作台按需读实例内存，集合和已执行的 find 都能�
         }
         if (action === 'command' || action === 'documents') {
           if (action === 'command') queries.push(req.postDataJSON());
+          if (action === 'command' && req.postDataJSON().database === 'archive') {
+            return route.fulfill({ json: { collection: 'inventory', documents: [{ item: '查询结果已保留' }] } });
+          }
           const offset = action === 'documents' ? Number(url.searchParams.get('offset')) : req.postDataJSON().offset;
           return route.fulfill({ json: { collection: 'orders', offset, limit: 50, nextOffset: offset ? null : 50,
             documents: Array.from({ length: offset ? 2 : 50 }, (_, i) => ({ order: '订单 ' + (offset + i + 1), channel: '预览' })) } });
@@ -111,13 +129,39 @@ it('MongoDB 工作台按需读实例内存，集合和已执行的 find 都能�
         await panel.getByRole('alert').waitFor();
         expect(await panel.innerText()).not.toContain('185 MiB');
         expect(await page.getByRole('dialog').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        if (exerciseReload) {
+          const editor = page.locator('textarea').first();
+          const draft = 'db.orders.find({paid: true}).limit(20)';
+          await editor.fill(draft);
+          const form = page.locator('details').filter({ hasText: '结构化写入（insertOne' });
+          await form.locator('summary').click();
+          await form.locator('select').selectOption('insertOne');
+          await form.locator('textarea').fill('{"item":"fixture"}');
+          await form.getByPlaceholder(/输入资源名确认/).fill('demo-mongo');
+          await activate('执行写入');
+          await button('new_items').waitFor();
+          expect(await editor.inputValue()).toBe(draft);
+          await form.locator('summary').click();
+
+          // A new query may finish before the tree. Neither response should cancel the other.
+          await page.getByRole('button', { name: /archive/ }).click();
+          await page.getByText('读取 collection...', { exact: true }).waitFor();
+          expect(await button('orders').count()).toBe(0);
+          await editor.fill('db.inventory.find({}).limit(1)');
+          await activate('执行');
+          await page.getByText('查询结果已保留').waitFor();
+          completeTree();
+          await button('inventory').waitFor();
+          expect(await page.getByText('查询结果已保留').isVisible()).toBe(true);
+          expect(await editor.inputValue()).toBe('db.inventory.find({}).limit(1)');
+        }
         await activate('关闭工作台');
         await button('操作面板').waitFor();
         expect(errors).toEqual([]);
       } catch (error) {
         if (errors.length) throw new Error(errors.join(', '));
         throw error;
-      } finally { await page.close(); }
+      } finally { completeTree(); await page.close(); }
     }
   } finally { await browser.close(); }
 }, 120_000);

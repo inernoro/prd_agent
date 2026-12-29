@@ -351,8 +351,12 @@ export class OperatorApprovalService {
     if (matches.some(s => s.argsHash !== hash && s.expiresAt > Date.now())) {
       return req.opId === 'shell.run' ? '已有授权的命令或参数与本次不同。' : '本次目标或参数与已有授权不同。';
     }
-    const previous = [...this.requests.values()].reverse().find(r => r.approvedScope && r.opId === req.opId &&
-      r.callerKey === req.callerKey && argsHashFor(r.args) === hash);
+    // The persisted list is newest-first, while live requests append in submission order.
+    // Choose by decision time, including when approvals arrived out of submission order.
+    const previous = [...this.requests.values()]
+      .filter(r => r.approvedScope && r.opId === req.opId && r.callerKey === req.callerKey && argsHashFor(r.args) === hash)
+      .sort((a, b) => (b.approvedAt ?? b.requestedAt).localeCompare(a.approvedAt ?? a.requestedAt)
+        || b.requestedAt.localeCompare(a.requestedAt) || b.id.localeCompare(a.id))[0];
     if (previous?.approvedScope === 'once') return '上次只允许执行一次。';
     if (previous?.approvedScope === 'session') return '此前匹配的授权已失效或被撤销。';
     return '当前发起凭据没有匹配的有效授权。';
