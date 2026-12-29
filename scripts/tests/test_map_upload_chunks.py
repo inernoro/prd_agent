@@ -66,6 +66,18 @@ class UploadTests(unittest.TestCase):
         self.assertTrue(self.calls[-1][0].endswith("?index=2"))
         self.assertEqual(self.calls[-1][2:], ("Bearer sk-mcp-upload-synthetic", "application/octet-stream"))
 
+    def test_keep_instance_prefix_when_loopback_returns_origin_relative_route(self):
+        part = "/api/open/web-pages/chunk-uploads/" + self.task + "/part"
+        origin = self.host.removesuffix("/prefix")
+        self.send(uploadUrl=origin + part)
+        self.assertEqual([p[0] for p in self.calls],
+                         ["/prefix" + part + "?index=0", "/prefix" + part + "?index=2"])
+        for bad in (origin + "/other" + part, origin + part.replace(self.task, "b" * 32),
+                    origin + part + "?index=0", "https://example.org" + part):
+            with self.assertRaises(upload.UploadError):
+                self.send(uploadUrl=bad)
+        self.assertEqual(len(self.calls), 2)
+
     def test_no_credentials_or_file_leave_instance_on_mismatch(self):
         for invalid in ({"uploadUrl": "https://example.org/part"}, {"sha256": "0" * 64},
                         {"uploadToken": "sk-ak-synthetic"}, {"status": "saved"},

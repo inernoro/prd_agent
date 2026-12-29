@@ -40,8 +40,12 @@ def checked_url(instance, task, data):
             or not (url.scheme == "https" or (local and url.scheme == "http"))
             or not re.fullmatch(r"[a-f0-9]{32}", task)):
         raise UploadError("请提供原 MAP 实例的 HTTPS 地址和有效的上传标识。")
-    expected = instance.rstrip("/") + "/api/open/web-pages/chunk-uploads/" + task + "/part"
-    if data.get("uploadUrl") != expected or data.get("uploadId") != task:
+    part = "/api/open/web-pages/chunk-uploads/" + task + "/part"
+    expected = instance.rstrip("/") + part
+    # MCP loopback can omit the deployment prefix. Always send to the configured
+    # instance, accepting only this exact task route on the same origin.
+    origin_route = urllib.parse.urlunsplit((url.scheme, url.netloc, part, "", ""))
+    if data.get("uploadUrl") not in (expected, origin_route) or data.get("uploadId") != task:
         raise UploadError("分片地址或任务不匹配，未发送文件。")
     if not re.fullmatch(r"sk-mcp-upload-[A-Za-z0-9_-]+", data.get("uploadToken") or ""):
         raise UploadError("只接受短期分片凭证。")
