@@ -1,5 +1,5 @@
 import type { DeploymentFailure, DeploymentRun } from '../types.js';
-import { deploymentReason } from '../shared/healing.js';
+import { deploymentReason, investigations } from '../shared/healing.js';
 
 // Only declaration errors are deterministic. Lack of a daemon, receipt or image
 // identity is not evidence of an invalid mount declaration.
@@ -49,10 +49,32 @@ function parseStorageFailure(message: string, phase: string, serviceId?: string)
   if (match) return storageDeclarationFailure(match[2], phase, serviceId || (match[1] === 'plan' ? undefined : match[1]));
 }
 
+// Only a CDS terminal message in its own phase is evidence. An earlier error or app log cannot override it.
+function terminalFailure(message: string, phase: string, serviceId?: string): DeploymentFailure | undefined {
+  if (phase !== 'deploy' && phase !== 'deploy-profile') return;
+  if (message === '旧服务网络关系无法确认，保持旧入口') {
+    const code = 'runtime.network.unconfirmed';
+    return { code, owner: 'cds', retryable: false, phase, serviceId, summary: message,
+      evidenceRefs: [], suggestedAction: investigations[code].nextStep };
+  }
+}
+
+function legacyTerminal(run: DeploymentRun) {
+  const original = run.failure;
+  if (run.status === 'failed' && original?.code === 'deploy.unknown')
+    return terminalFailure(original.summary, original.phase || run.phase, original.serviceId || run.profileId);
+}
+
+export function diagnosticCodeForRun(run: DeploymentRun) {
+  return legacyTerminal(run)?.code ?? deploymentDiagnosticCode(run.failure?.code);
+}
+
 /** Reinterpret old terminal summaries on read. Never modify the stored run or its evidence. */
 export function deploymentRunForDisplay(run: DeploymentRun): DeploymentRun {
   if (run.status !== 'failed' || !run.failure) return run;
   const original = run.failure;
+  const terminal = legacyTerminal(run);
+  if (terminal) return { ...run, failure: { ...terminal, evidenceRefs: original.evidenceRefs } };
   const failure = original.code === 'deploy.unknown'
     ? parseStorageFailure(original.summary, original.phase || run.phase, run.profileId) : original;
   if (!failure || !storageDeclarationReason(failure.code)) return run;
@@ -167,6 +189,8 @@ export function classifyDeploymentFailure(input: {
   serviceId?: string;
   evidenceRefs?: string[];
 }): DeploymentFailure {
+  const terminal = terminalFailure(input.message, input.phase, input.serviceId);
+  if (terminal) return { ...terminal, evidenceRefs: collectEvidenceRefs(input.run, input.evidenceRefs) };
   const storage = parseStorageFailure(input.message, input.phase, input.serviceId);
   if (storage) return { ...storage, evidenceRefs: collectEvidenceRefs(input.run, input.evidenceRefs) };
   const eventText = (input.run?.events || [])

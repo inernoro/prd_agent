@@ -22,8 +22,6 @@ const deploymentReasons = new Map([
     nextStep: '对照目标提交、镜像构建输入和执行器架构，核验镜像标签与发布结果。',
   }],
 ]);
-export const deploymentReason = (code: string) => deploymentReasons.get(code);
-
 export const stopRoute = '/branches/:id/stop';
 export const queryRoute = '/branches/:id/resources/:resourceId/data/mongo/command';
 /** Fixed instructions only. Neither request text nor a deployment log is a work order. */
@@ -44,6 +42,8 @@ export const investigations = {
     nextStep: '对照同项目受影响的查询和部署，核对拒绝阶段。不要重放命令、调整资源策略或提高并发。',
   },
 } as const;
+export const deploymentReason = (code: string) => code === 'runtime.network.unconfirmed'
+  ? investigations[code] : deploymentReasons.get(code);
 export type InvestigationCode = keyof typeof investigations;
 export type ReviewProgress = 'diagnosing' | 'reproduced' | 'verifying' | 'verified' | 'submitting';
 export interface HealingSubmission {

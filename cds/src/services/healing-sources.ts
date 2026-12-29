@@ -1,6 +1,6 @@
 import type { DeploymentRun, ScheduledJobRun } from '../types.js';
 import type { ApiIncidentObserver } from './api-incidents.js';
-import { deploymentDiagnosticCode } from './deployment-failure-classifier.js';
+import { diagnosticCodeForRun } from './deployment-failure-classifier.js';
 import type { HealingService } from './healing.js';
 import type { HealingSignal } from './healing-queue.js';
 import type { StateService } from './state.js';
@@ -15,7 +15,7 @@ export function jobSignal(run: ScheduledJobRun, at: number): HealingSignal {
 }
 
 export function deploymentSignal(run: DeploymentRun, at: number): HealingSignal {
-  const code = deploymentDiagnosticCode(run.failure?.code);
+  const code = diagnosticCodeForRun(run);
   return { source: 'deployment', projectId: run.projectId, branchId: run.branchId,
     operation: '分支部署', code, target: run.failure?.serviceId,
     priority: code === 'cds.state.persist' ? 0 : 2,

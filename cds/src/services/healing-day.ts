@@ -3,7 +3,7 @@ import {
   type HealingCoverage, type HealingEvidence, type HealingIssue, type HealingLiveIssue, type HealingSlot, type HealingTask,
 } from '../shared/healing.js';
 import { incidentFacts, isIncidentRoute } from './api-incidents.js';
-import { deploymentDiagnosticCode } from './deployment-failure-classifier.js';
+import { diagnosticCodeForRun } from './deployment-failure-classifier.js';
 import { deploymentSignal, excludedFromHealing, jobSignal } from './healing-sources.js';
 import { fingerprint, type HealingSignal } from './healing-queue.js';
 import type { RecentIssue } from './healing-store.js';
@@ -79,7 +79,7 @@ export function relatedDeployments(state: Pick<StateService, 'getState'>, task: 
   for (const run of Object.values(state.getState().deploymentRuns ?? {})) {
     if (run.projectId !== task.projectId || run.status !== 'failed' || !run.branchId) continue;
     const time = timestamp(run.finishedAt || run.updatedAt);
-    if (!(time >= start && time <= at) || deploymentDiagnosticCode(run.failure?.code) !== task.code) continue;
+    if (!(time >= start && time <= at) || diagnosticCodeForRun(run) !== task.code) continue;
     branches.add(run.branchId);
     retained.add(run.id);
     occurrences++;
@@ -238,7 +238,7 @@ function trend(bins: HealingSlot[], added: HealingEvidence[], start: number) {
   return result;
 }
 
-// Previous collectors stored the two newly recognized reasons together with
+// Previous collectors stored newly recognized reasons together with
 // unrelated "unknown" failures. Only relabel a complete, unambiguous set of
 // runs. Preserve the durable id, queue state and original agent attempts.
 function correctedDeployments(rows: RecentIssue[], observations: Observation[]) {
