@@ -17,7 +17,7 @@ import { healingSources } from './services/healing-sources.js';
 import { healingDayReader, relatedDeployments, type HealingLogStatus } from './services/healing-day.js';
 import { platformTasks } from './services/platform-tasks.js';
 import { canInspectHealing, createHealingRouter } from './routes/healing.js';
-import { createPerceptionRouter } from './routes/perception.js';
+import { createPerceptionRouter, perceptionGuard } from './routes/perception.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog, registryCredentialLogPath } from './services/hosted-site-preview-log-policy.js';
 import { describeRestartWait, getRestartWait, resolveRestartStatus } from './services/self-restart-wait.js';
 import crypto from 'node:crypto';
@@ -6402,6 +6402,14 @@ export function createServer(deps: ServerDeps): express.Express {
   });
   app.use('/api', createCdsSystemTopologyRouter({ aggregator: topologyAggregator }));
   app.use('/api', createPerceptionRouter(workspaceStateDirectory, authMode !== 'disabled'));
+  const perception = process.env.CDS_PERCEPTION_TARGET && authMode !== 'disabled' ? perceptionGuard({
+    directory: workspaceStateDirectory, target: process.env.CDS_PERCEPTION_TARGET, preview: isPreviewInstance(),
+    notify: () => { cdsEventsBus.publish('notice.created', {}); }, outbound: getNoticeOutbound,
+  }) : undefined;
+  if (perception) {
+    perception.monitor.start();
+    deps.registerResourceShutdown?.(() => perception.monitor.stop());
+  }
   app.use('/api', createHealingRouter(healing, authMode !== 'disabled', (req, candidate) => {
     const project = deps.stateService.getProject(candidate);
     return project && clusterHumanProjectAccess(req, deps.stateService, project.id) ? project.id : undefined;
@@ -7062,6 +7070,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createHostCapacitySamplingRouter(hostCapacitySampling));
   app.use('/api', createNoticesRouter({
     ledger: noticeLedger,
+    privateLedger: req => canInspectHealing(req) ? perception?.ledger : undefined,
     getOutboundStatus: () => {
       try { return getNoticeOutbound() ? { configured: true } : { configured: false, reason: '未连接 MAP，通知仅保存在 CDS' }; }
       catch { return { configured: false, reason: 'MAP 通知配置读取失败，请检查服务端接入配置' }; }

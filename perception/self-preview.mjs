@@ -12,7 +12,7 @@ export function previewPlan(env, root = checkout) {
     throw new Error('An isolated CDS Self JSON preview is required');
   }
   const { origin, branch, revision } = target(env);
-  const controller = { ...env, CDS_REPO_ROOT: root };
+  const controller = { ...env, CDS_REPO_ROOT: root, CDS_PERCEPTION_TARGET: branch + '@' + revision };
   for (const key of Object.keys(controller)) if (key.startsWith('PERCEPTION_')) delete controller[key];
   // Do not pass the controller's user, cookies, project environment or deployment credentials to the observer.
   const observer = {

@@ -26,7 +26,8 @@ export const faultMessage: Record<ObservationFault, string> = {
   stale: '采样时间重复或过期',
   invalid: '采样格式无法核验',
   timeout: 'MAP 读取超时',
-  source: 'MAP 暂无响应',
+  source: 'MAP 响应无法读取',
+  audit: '采样证据写入失败，请检查状态目录',
   queue: '自愈回执待核验',
   manual: '连续复查失败，需要人工接手',
 };

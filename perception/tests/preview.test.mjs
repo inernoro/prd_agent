@@ -29,6 +29,7 @@ test('Self source preview is opt-in and the independent reader receives only its
   assert.equal(reader.env.PERCEPTION_STATE, path.join(root, '.cds', 'perception'));
   assert.equal(controller.env.CDS_REPO_ROOT, root);
   assert.equal(controller.env.PERCEPTION_MAP_SHA, undefined);
+  assert.equal(controller.env.CDS_PERCEPTION_TARGET, env.PERCEPTION_MAP_BRANCH + '@' + env.PERCEPTION_MAP_SHA);
   assert.equal(controller.env.CDS_PREVIEW_PASSWORD, env.CDS_PREVIEW_PASSWORD);
   const managed = { ...env, NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: 'http://gateway.example.org:3128' };
   assert.equal(previewPlan(managed, root)[0].env.HTTPS_PROXY, managed.HTTPS_PROXY);

@@ -21,6 +21,7 @@ export const observationKinds = [
 export type ObservationKind = (typeof observationKinds)[number];
 export const observationFaults = [
   'source',
+  'audit',
   'stale',
   'invalid',
   'incomplete',

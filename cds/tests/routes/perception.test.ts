@@ -3,8 +3,11 @@ import { mkdir, mkdtemp, rm, symlink, unlink, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import express from 'express';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createPerceptionRouter, readPerception } from '../../src/routes/perception.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createNoticesRouter } from '../../src/routes/notices.js';
+import { NoticeLedgerService } from '../../src/services/notice-ledger.js';
+import { canInspectHealing } from '../../src/routes/healing.js';
+import { createPerceptionRouter, perceptionGuard, readPerception } from '../../src/routes/perception.js';
 import { isPerceptionSnapshot, type PerceptionSnapshot } from '../../src/shared/perception.js';
 
 const now = Date.now();
@@ -49,6 +52,159 @@ describe('感知只读摘要', () => {
     await rm(directory, { recursive: true, force: true });
   });
 
+  function guardFixture({ preview = true, sent = true, recipient = 'on-call' } = {}) {
+    let time = now,
+      changes = 0,
+      destination = recipient;
+    const outgoing: string[] = [];
+    const make = () =>
+      perceptionGuard({
+        directory,
+        target: snapshot.branch + '@' + snapshot.revision,
+        preview,
+        now: () => time,
+        outbound: () => ({
+          baseUrl: 'https://map.example.com',
+          token: 'test',
+          source: 'system-alert',
+          targetUserId: destination,
+        }),
+        forward: async (entry, config) => {
+          outgoing.push(entry.title + '@' + config.targetUserId);
+          return { ok: sent };
+        },
+        notify: () => {
+          changes++;
+        },
+      });
+    let guard = make();
+    const turn = async (mode: 'fresh' | 'fault' | 'gap' | 'catalog' | 'other' | 'unknown', step = 5000) => {
+      time += step;
+      const alert = mode === 'catalog';
+      const feed = {
+        ...snapshot,
+        asOf: time,
+        branch: mode === 'other' ? 'prd-agent-wrong' : snapshot.branch,
+        fault: mode === 'fault' ? { code: 'queue', at: time } : null,
+        logs: { ...snapshot.logs, at: time },
+        sweep: {
+          at: time,
+          total: 2,
+          available: mode === 'unknown' || alert ? 1 : 2,
+          unavailable: alert ? 1 : 0,
+          defaultAvailable: true,
+          failures: alert ? 1 : 0,
+          probeEligible: 0,
+          declared: 21600,
+          entries: 6,
+          selectors: 4,
+        },
+        incident: alert
+          ? {
+              firstAt: now,
+              detectedAt: now,
+              lastBadAt: time,
+              alertedAt: now,
+              strikes: 2,
+              firstGoodAt: null,
+              closedAt: null,
+            }
+          : null,
+      };
+      if (mode !== 'gap') await writeFile(file, JSON.stringify(feed));
+      await guard.monitor.runCycle();
+      await guard.monitor.flush();
+    };
+    return {
+      get inbox() {
+        return guard.ledger.list();
+      },
+      get updates() {
+        return changes;
+      },
+      get outgoing() {
+        return outgoing;
+      },
+      retarget: (who: string) => {
+        destination = who;
+      },
+      turn,
+      close: () => guard.monitor.stop(),
+      restart: async () => {
+        await guard.monitor.stop();
+        guard = make();
+      },
+    };
+  }
+
+  it('关掉页面也能发现停采，重启不中断去重，目录风险不随采集续接消除', async () => {
+    const g = guardFixture();
+    try {
+      await g.turn('fresh');
+      await g.turn('catalog');
+      expect(g.inbox).toHaveLength(0);
+      await g.turn('catalog');
+      await vi.waitFor(() => expect(g.updates).toBe(1));
+      await g.turn('gap', 30001);
+      await g.turn('gap');
+      await vi.waitFor(() => expect(g.updates).toBe(2));
+      await g.restart();
+      for (const mode of ['gap', 'fault', 'other', 'gap', 'catalog'] as const) await g.turn(mode);
+      expect(g.inbox.map((n) => n.title)).toEqual(['感知采集中断', '文学对话模型存在不可用项']);
+      for (let i = 0; i < 11; i++) await g.turn('catalog', 60000);
+      await vi.waitFor(() => expect(g.updates).toBe(3));
+      expect(g.inbox.map((n) => n.title)).toEqual(['感知采集已恢复', '感知采集中断', '文学对话模型存在不可用项']);
+      expect(g.outgoing).toEqual([]);
+      expect(g.inbox.every((n) => n.outbound?.status === 'skipped' && n.occurrences === 1)).toBe(true);
+    } finally {
+      await g.close();
+    }
+  });
+
+  it.each([
+    ['收件人相同', true, 'on-call', 'on-call', 2],
+    ['原告警未送达', false, 'on-call', 'on-call', 1],
+    ['故障期间换人', true, 'on-call', 'backup', 1],
+    ['没有明确收件人', true, '', 'on-call', 0],
+  ] as const)('定向外发按同一故障的实际回执配对 %s', async (_name, sent, recipient, next, wanted) => {
+    const g = guardFixture({ preview: false, sent, recipient });
+    try {
+      await g.turn('fault');
+      await g.turn('fault');
+      await g.turn('fault');
+      await vi.waitFor(() => expect(g.updates).toBe(1));
+      expect(g.inbox[0].outbound?.status).toBe(recipient ? (sent ? 'sent' : 'failed') : 'skipped');
+      g.retarget(next);
+      for (let i = 0; i < 10; i++) await g.turn('fresh', 60000);
+      expect(g.inbox).toHaveLength(1);
+      await g.turn('fresh', 60000);
+      await vi.waitFor(() => expect(g.inbox.length).toBe(2));
+      expect(g.outgoing).toEqual(['感知采集中断@on-call', '感知采集已恢复@on-call'].slice(0, wanted));
+    } finally {
+      await g.close();
+    }
+  });
+
+  it('初始无文件有启动宽限，错误绑定与证据缺失不会假恢复', async () => {
+    const g = guardFixture();
+    try {
+      await g.turn('gap');
+      await g.turn('gap');
+      expect(g.inbox).toHaveLength(0);
+      await g.turn('other', 30000);
+      await g.turn('other');
+      await vi.waitFor(() => expect(g.updates).toBe(1));
+      expect(g.inbox[0].title).toBe('感知采集中断');
+      await g.turn('other');
+      await g.turn('catalog');
+      await g.turn('catalog');
+      for (let i = 0; i < 12; i++) await g.turn('unknown', 60000);
+      expect(g.inbox.filter((n) => n.title === '文学对话模型目录已恢复')).toHaveLength(0);
+    } finally {
+      await g.close();
+    }
+  });
+
   it('未启动、刚写入、断流和时钟异常返回不同结果，读取时不修改源时间', async () => {
     expect(await readPerception(directory, now)).toEqual({ status: 'idle' });
     await writeFile(file, JSON.stringify(snapshot));
@@ -86,7 +242,17 @@ describe('感知只读摘要', () => {
       { ticket: { id: 'a'.repeat(64), state: 'diagnosed' } },
       { logs: { ...snapshot.logs, status: 900 } },
       { logs: { ...snapshot.logs, errors: 1 } },
-      { focus: { at: now, total: 2, available: 2, unavailable: 1, probeEligible: 1, defaultAvailable: true, failures: 1 } },
+      {
+        focus: {
+          at: now,
+          total: 2,
+          available: 2,
+          unavailable: 1,
+          probeEligible: 1,
+          defaultAvailable: true,
+          failures: 1,
+        },
+      },
       { events: [{ ...snapshot.events[0], at: Number.MAX_SAFE_INTEGER }] },
     ])
       expect(isPerceptionSnapshot({ ...snapshot, ...changes })).toBe(false);
@@ -100,6 +266,22 @@ describe('感知只读摘要', () => {
       next();
     });
     app.use('/api', createPerceptionRouter(directory, true));
+    const privateNotices = new NoticeLedgerService({ storePath: '' });
+    privateNotices.upsert({
+      id: 'sensitive',
+      source: 'uptime',
+      level: 'warning',
+      title: '感知采集中断',
+      body: 'private',
+    });
+    app.use(
+      '/api',
+      createNoticesRouter({
+        ledger: new NoticeLedgerService({ storePath: '' }),
+        privateLedger: (req) => (canInspectHealing(req) ? privateNotices : undefined),
+        getOutboundStatus: () => ({ configured: false }),
+      }),
+    );
     app.use('/disabled', createPerceptionRouter(directory, false));
     const server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -122,8 +304,19 @@ describe('感知只读摘要', () => {
         const deny = await fetch(api + '/api/perception/live', { headers: { 'x-user': 'owner' } });
         expect(deny.status).toBe(403);
         expect(await deny.json()).toEqual({ status: 'restricted' });
+        expect((await (await fetch(api + '/api/notices')).json()).notices).toEqual([]);
+        expect((await fetch(api + '/api/notices/sensitive/dismiss', { method: 'POST' })).status).toBe(404);
+        await fetch(api + '/api/notices/read-all', { method: 'POST' });
+        expect(privateNotices.list()[0].readAt).toBeUndefined();
       }
       stamp = owner;
+      const inbox = await fetch(api + '/api/notices');
+      expect(inbox.headers.get('cache-control')).toContain('no-store');
+      expect((await inbox.json()).notices[0].title).toBe('感知采集中断');
+      await fetch(api + '/api/notices/read-all', { method: 'POST' });
+      expect(privateNotices.list()[0].readAt).toBeDefined();
+      expect((await fetch(api + '/api/notices/sensitive/dismiss', { method: 'POST' })).status).toBe(200);
+      expect(privateNotices.list()).toEqual([]);
       expect((await fetch(api + '/disabled/perception/live')).status).toBe(403);
       const allowed = await fetch(api + '/api/perception/live?src=another&file=other.json');
       expect(allowed.status).toBe(200);

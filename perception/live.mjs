@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { emptySnapshot } from './analysis.mjs';
-import { mapReader, target } from './map.mjs';
+import { evidenceLog, mapReader, target } from './map.mjs';
 
 async function commit(file, data) {
   const temp = file + '.' + randomUUID();
@@ -42,6 +42,12 @@ async function run() {
 默认将原子摘要和专项监测队列保存在 .cds/perception。独立部署时设置 PERCEPTION_STATE
 指向 CDS 状态目录下的 perception 文件夹。只给感知进程写权限，每个目录只启动一个实例。
 用系统所有者身份访问 /perception。没有新采样超过 30 秒会提示断流，历史回放需要单独选择。
+本机审计见独立状态目录的 observations.ndjson 和 .1，各 8 MiB。按 requestId 查同一请求，
+按 operationId 查重试。仅保留定量结果、格式和指纹，拒绝写入业务正文、凭据、上游任意消息。
+
+常设探针由 CDS 独立读取感知摘要，页面关闭后仍会定向提醒系统所有者。独立部署时在 CDS
+设置 CDS_PERCEPTION_TARGET 为同一分支 ID、@、完整提交拼接的值。外发仅复用已明确指定
+收件人的 MAP 通知配置。预览自动绑定目标，通知只进该预览系统所有者收件箱，禁止外发。
 
 CDS Self 源码预览可保留常规构建，只在目标分支的启动命令末尾以
 node ../perception/self-preview.mjs 替代 node dist/index.js。
@@ -88,7 +94,8 @@ node ../perception/self-preview.mjs 替代 node dist/index.js。
     };
     if (state !== prior) await save();
     const filename = path.join(root, 'healing-' + config.revision + '.json');
-    worker = watcher({ state, reader: mapReader(config), filename, save });
+    const reader = mapReader(config, { audit: evidenceLog(root) });
+    worker = watcher({ state, reader, filename, save });
     let last = state.serial;
     while (!controller.signal.aborted) {
       await worker.tick();
