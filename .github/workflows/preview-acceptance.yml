@@ -61,9 +61,8 @@ jobs:
           test "$(git -C product rev-parse HEAD)" = "${ACCESS_COMMIT}"
           git -C product rev-parse HEAD:prd-api/src/PrdAgent.Api/Services/QuickCreationBrowserPlayback.cs
           sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=12 --no-install-recommends -y install fonts-noto-cjk
-          if ! command -v ffmpeg || ! command -v ffprobe; then
-            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=12 --no-install-recommends -y install ffmpeg
-          fi
+          python3 -m pip install --no-deps --only-binary=:all: --disable-pip-version-check imageio-ffmpeg==0.6.0
+          python3 -c 'import imageio_ffmpeg as f; print("FFMPEG="+f.get_ffmpeg_exe())' >> "$GITHUB_ENV"
       - name: Exercise the CDS homepage with the existing preview account
         if: inputs.access_target != 'production'
         env:

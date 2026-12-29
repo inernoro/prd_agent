@@ -94,7 +94,7 @@ const shellSource=readFileSync('product/'+file,'utf8');
 const shell=shellSource.split('private const string Sandbox = """\n')[1].split('\n        """;')[0].replace(/^        /gm,'')
   .replace('__MAP_FILM_COVER__','hidden').replace('__MAP_CAPTURE_ONLY__','false').replace('__MAP_USE_SELECTED_COVER__','false').replace('__MAP_SUPPRESS_CAPTION_OVERLAY__','false');
 assert.ok(shell.includes('id="playback-toggle"')&&shell.includes('__MAP_FILM_DATA__'));
-const systemSilent=()=>execFileSync('ffmpeg',['-v','error','-nostdin','-f','lavfi','-i','anullsrc=r=44100:cl=mono','-t','14.4','-c:a','aac','-b:a','32k','-movflags','frag_keyframe+empty_moov','-f','mp4','pipe:1'],{env:{PATH:process.env.PATH}}).toString('base64');
+const systemSilent=()=>execFileSync(process.env.FFMPEG,['-v','error','-nostdin','-f','lavfi','-i','anullsrc=r=44100:cl=mono','-t','14.4','-c:a','aac','-b:a','32k','-movflags','frag_keyframe+empty_moov','-f','mp4','pipe:1'],{env:{PATH:process.env.PATH}}).toString('base64');
 function scene(time){
   return Buffer.from(`
   export async function prepare(canvas){
@@ -228,11 +228,23 @@ async function exercise(p,route,owner,label,sizes,html){
 const browser=await chromium.launch({channel:'chrome'});
 try{
   const film=await source(browser);
-  const meta=JSON.parse(execFileSync('ffprobe',['-v','error','-show_entries','stream=codec_type,width,height:stream_side_data=rotation','-of','json','-i','pipe:0'],{input:film.bytes,encoding:'utf8',env:{PATH:process.env.PATH}}));
-  const picture=meta.streams.find(s=>s.codec_type==='video');const rotation=picture.side_data_list?.find(s=>s.rotation)?.rotation||0;
-  stage('encoded',[picture.width,picture.height,rotation]);
-  assert.deepEqual([picture.width,picture.height,rotation],[1080,1920,0]);
-  stage("media-checked",true);
+  // Read the video sample description and its track matrix, separately from HTMLVideoElement.
+  function atoms(buf,offset=8){
+    const list=[];
+    for(let i=offset;i+8<=buf.length;){
+      const n=buf.readUInt32BE(i);if(n<8||i+n>buf.length)break;
+      list.push({name:buf.toString('ascii',i+4,i+8),box:buf.subarray(i,i+n)});i+=n;
+    }return list;
+  }
+  const get=(buf,key,from=8)=>atoms(buf,from).find(o=>o.name===key)?.box;
+  const track=atoms(get(film.bytes,'moov',0)).filter(o=>o.name==='trak')
+    .map(o=>o.box).find(b=>get(get(b,'mdia'),'hdlr').toString('ascii',16,20)==='vide');
+  const header=get(track,'tkhd'),matrix=Array.from({length:9},(_,i)=>header.readInt32BE((header[8]===1?60:48)+i*4));
+  const stsd=get(get(get(get(track,'mdia'),'minf'),'stbl'),'stsd');
+  const entry=atoms(stsd,16).find(e=>['avc1','avc3','hvc1','hev1'].includes(e.name));
+  const width=entry.box.readUInt16BE(32),height=entry.box.readUInt16BE(34);
+  stage('encoded',[entry.name,width,height,matrix]);
+  assert.deepEqual([width,height],[1080,1920]);assert.deepEqual(matrix,[65536,0,0,0,65536,0,0,0,1073741824]);
   const html=makeFilm(film);
   const ctx=await browser.newContext({...devices['iPhone 13'],viewport:{width:390,height:844},colorScheme:mode,isMobile:true,hasTouch:true,deviceScaleFactor:3,locale:'zh-CN'});
   const p=await ctx.newPage();await login(p,mode);await pause(p,1050);await theme(p,mode);p.setDefaultTimeout(11400);
