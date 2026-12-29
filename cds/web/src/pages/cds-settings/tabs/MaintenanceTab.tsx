@@ -473,7 +473,7 @@ async function postSse(
   }
 }
 
-export function MaintenanceTab({ onToast }: { onToast: (message: string) => void }): JSX.Element {
+export function MaintenanceTab({ onToast, onOpenHistory }: { onToast: (message: string) => void; onOpenHistory?: () => void }): JSX.Element {
   const [branchState, setBranchState] = useState<BranchState>({ status: 'loading' });
   // 2026-05-04 重构(用户反馈):删掉 branchQuery + selectedBranch 双 state,
   // 改为单一 selectedBranch state。combobox input value === selectedBranch,
@@ -922,12 +922,13 @@ export function MaintenanceTab({ onToast }: { onToast: (message: string) => void
             onRefresh={() => void cdsEvents.requestRefresh('manual').catch(() => { /* silent */ })}
             onRestart={() => void runSelfUpdate('/api/self-restart', '重启')}
             restarting={runState === 'running'}
+            onOpenHistory={onOpenHistory}
           />
           {branchState.status === 'loading' ? <SettingsMaintenanceControlsSkeleton /> : null}
           {branchState.status === 'error' ? <ErrorBlock message={branchState.message} /> : null}
           {branchState.status === 'ok' ? (
             <div className="grid gap-4">
-              <div className="cds-update-controls rounded-md border border-border bg-card p-3">
+              <div className="cds-update-controls cds-bl-card p-3.5">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <GitBranch className="h-4 w-4 text-muted-foreground" />
@@ -944,7 +945,7 @@ export function MaintenanceTab({ onToast }: { onToast: (message: string) => void
                 </div>
 
                 {branchState.data.detached ? (
-                  <div className="mt-4 flex items-start gap-2 rounded-md border border-warn/40 bg-warn-soft px-3 py-2.5 text-xs leading-5 text-warn ">
+                  <div className="mt-4 flex items-start gap-2 rounded-lg bg-warn-soft px-3 py-2.5 text-xs leading-5 text-warn-ink">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>
                       当前 CDS 运行在游离提交上，不存在名为 HEAD 的目标分支。系统已推荐{' '}
@@ -1186,6 +1187,7 @@ export function MaintenanceTab({ onToast }: { onToast: (message: string) => void
           ) : null}
 
           <DisclosurePanel
+            variant="borderless"
             key={runState === 'idle' ? 'log-idle' : 'log-active'}
             defaultOpen={runState !== 'idle'}
             title={runTitle || '更新日志'}
@@ -1498,11 +1500,13 @@ function SelfUpdateStatusPanel({
   onRefresh,
   onRestart,
   restarting,
+  onOpenHistory,
 }: {
   state: SelfStatusState;
   onRefresh: () => void;
   onRestart: () => void;
   restarting: boolean;
+  onOpenHistory?: () => void;
 }): JSX.Element {
   if (state.status === 'loading') {
     return <SettingsMaintenanceStatusSkeleton />;
@@ -1538,11 +1542,11 @@ function SelfUpdateStatusPanel({
   const trackingBranch = data.currentBranch || data.recommendedBranch || 'main';
   const aheadColor =
     data.fetchOk === true && Number.isFinite(data.remoteAheadCount) && !data.detachedHead && remoteAheadCount === 0
-      ? 'border-ok/30 bg-ok-soft text-ok'
-      : 'border-warn/40 bg-warn-soft text-warn';
+      ? 'bg-ok-soft text-ok-ink'
+      : 'bg-warn-soft text-warn-ink';
 
   return (
-    <div className="rounded-md border border-border bg-card px-4 py-3">
+    <div className="cds-bl-card px-4 py-3.5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="text-sm text-muted-foreground">当前版本</span>
         <CodePill>{headSha || '-'}</CodePill>
@@ -1551,7 +1555,7 @@ function SelfUpdateStatusPanel({
             当前提交时间 {formatRelativeTime(data.headIso)}
           </span>
         ) : null}
-        <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs ${aheadColor}`}>
+        <span className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-xs font-medium ${aheadColor}`}>
           <GitBranch className="h-3.5 w-3.5" />
           {data.fetchOk !== true
             ? data.fetchOk === false ? '更新检查失败 · 远端状态未确认' : '远端更新状态未确认'
@@ -1566,15 +1570,15 @@ function SelfUpdateStatusPanel({
                   : `GitHub 领先 ${remoteAheadCount} 个 commit`}
         </span>
         {localAheadCount > 0 ? (
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-warn/40 bg-warn-soft px-2 py-0.5 text-xs text-warn">
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-warn-soft px-2.5 py-0.5 text-xs font-medium text-warn-ink">
             本地领先 {localAheadCount} 个 commit
           </span>
         ) : null}
 
         {data.lastSelfUpdate ? (
           <span
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs ${selfUpdateStatusClass(data.lastSelfUpdate.status)}`}
-            title="完整历史见下方"
+            className={`inline-flex items-center gap-1.5 rounded-md border-0 px-2.5 py-0.5 text-xs font-medium ${selfUpdateStatusClass(data.lastSelfUpdate.status)}`}
+            title="完整历史见「自更新历史」"
           >
             <RotateCw className="h-3.5 w-3.5" />
             上次更新 · {formatRelativeTime(data.lastSelfUpdate.ts)} · {selfUpdateStatusLabel(data.lastSelfUpdate.status)}
@@ -1583,12 +1587,12 @@ function SelfUpdateStatusPanel({
 
         {data.restartStatus && data.restartStatus !== 'not_required' ? (
           <span
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs ${
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-xs font-medium ${
               data.restartStatus === 'completed'
-                ? 'border-ok/30 bg-ok-soft text-ok'
+                ? 'bg-ok-soft text-ok-ink'
                 : data.restartStatus === 'pending'
-                  ? 'border-warn/40 bg-warn-soft text-warn'
-                  : 'border-bad/40 bg-bad-soft text-bad'
+                  ? 'bg-warn-soft text-warn-ink'
+                  : 'bg-bad-soft text-bad'
             }`}
             title={`PID ${data.runningPid || '-'} · 启动于 ${data.pidStartedAt ? formatAbsoluteTime(data.pidStartedAt) : '-'}`}
           >
@@ -1606,14 +1610,14 @@ function SelfUpdateStatusPanel({
             人只看到 chip 上一句「重启未确认」，于是去手动再重启一次，结果排的是同一道闸。
             2026-09-16 两次自更新都是这样。现在把它摆成一条横幅：在等谁、等了多久、最多等多久。 */}
         {data.restartStatus === 'pending' && data.restartWait ? (
-          <div className="mt-2 flex w-full flex-wrap items-center gap-3 rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-xs text-warn" data-restart-wait-phase={data.restartWait.phase}>
+          <div className="mt-2 flex w-full flex-wrap items-center gap-3 rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn-ink" data-restart-wait-phase={data.restartWait.phase}>
             <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" />
             <span className="min-w-0 flex-1">{data.restartWait.message}</span>
           </div>
         ) : null}
 
         {data.restartStatus === 'incomplete' ? (
-          <div className="mt-2 flex w-full flex-wrap items-center gap-3 rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-xs text-bad">
+          <div className="mt-2 flex w-full flex-wrap items-center gap-3 rounded-lg bg-bad-soft px-3 py-2 text-xs text-bad">
             <span className="min-w-0 flex-1">
               代码与前端产物已切到 {data.headSha || '新版本'}，但进程仍是更新前那个
               （PID {data.runningPid || '-'}，启动于 {data.pidStartedAt ? formatAbsoluteTime(data.pidStartedAt) : '-'}）。
@@ -1628,7 +1632,17 @@ function SelfUpdateStatusPanel({
 
         <div className="ml-auto flex items-center gap-2">
           {selfUpdateHistory.length > 0 ? (
-            <span className="text-xs text-muted-foreground">下方有最近 {Math.min(selfUpdateHistory.length, 20)} 条历史</span>
+            onOpenHistory ? (
+              <button
+                type="button"
+                onClick={onOpenHistory}
+                className="text-xs font-medium text-primary transition-colors hover:underline"
+              >
+                查看自更新历史（{Math.min(selfUpdateHistory.length, 20)}）-&gt;
+              </button>
+            ) : (
+              <span className="text-xs text-muted-foreground">可在「自更新历史」查看最近 {Math.min(selfUpdateHistory.length, 20)} 条记录</span>
+            )
           ) : null}
           <Button type="button" size="sm" variant="outline" onClick={onRefresh}>
             <RefreshCw />
@@ -1638,7 +1652,7 @@ function SelfUpdateStatusPanel({
       </div>
 
       {showHistoryGap ? (
-        <div className="mt-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-xs">
+        <div className="mt-3 rounded-lg bg-destructive/10 px-3 py-2.5 text-xs">
           <div className="flex items-center gap-2 font-medium text-destructive">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span>历史记录可能不完整</span>
@@ -1654,13 +1668,13 @@ function SelfUpdateStatusPanel({
 
       {/* 远端领先时,展开显示前 5 条新 commit subject 让用户秒判断「值不值得更新」 */}
       {data.fetchOk && remoteAheadCount > 0 && remoteAheadSubjects.length > 0 ? (
-        <div className="mt-3 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-2">
+        <div className="mt-3 rounded-lg bg-[hsl(var(--surface-sunken))] px-3.5 py-2.5">
           <div className="text-xs font-medium text-muted-foreground">远端领先的 commit:</div>
-          <ul className="mt-1.5 space-y-1 text-xs">
+          <ul className="mt-1.5 space-y-1.5 text-xs">
             {remoteAheadSubjects.map((c) => (
-              <li key={c.sha} className="flex items-start gap-2">
+              <li key={c.sha} className="flex flex-wrap items-start gap-x-2 gap-y-1 sm:flex-nowrap">
                 <CodePill>{c.sha}</CodePill>
-                <span className="min-w-0 flex-1 truncate" title={c.subject}>{c.subject}</span>
+                <span className="min-w-0 flex-1 line-clamp-2 break-words sm:line-clamp-none sm:truncate" title={c.subject}>{c.subject}</span>
                 <span className="shrink-0 text-muted-foreground">{formatRelativeTime(c.date)}</span>
               </li>
             ))}

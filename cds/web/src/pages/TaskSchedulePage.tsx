@@ -651,6 +651,12 @@ function TaskScheduleWorkspace(): JSX.Element {
               <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '任务中心' }]} />
             </>
           )}
+          mobilePrimary={(
+            <Button size="sm" disabled={!hasSnapshot} onClick={() => newJob()}>
+              <Plus />
+              新建
+            </Button>
+          )}
           right={(
             <>
               <PaletteHint />
@@ -673,21 +679,30 @@ function TaskScheduleWorkspace(): JSX.Element {
       <Workspace fluid className="cds-workspace--fill cds-workspace--bleed">
         <div ref={rootRef} className="flex h-full min-h-0 flex-col">
         {loading && !hasSnapshot ? <TaskScheduleSkeleton section={section} detail={Boolean(selectedId)} /> : <>
-        {section !== 'platform' && <div className="flex items-center gap-3 px-4 pt-3 text-sm">
-          <label htmlFor="schedule-project">所属项目</label>
-          <select id="schedule-project" className={`${compactInputClass} max-w-[65%] sm:max-w-xs`}
-            value={projects.find(p => p.id === projectFilter || p.slug === projectFilter)?.id || ''}
-            onChange={event => {
-              const params = new URLSearchParams(selectionParams);
-              if (event.target.value) params.set('project', event.target.value); else params.delete('project');
-              params.delete('job');
-              setSelectionParams(params);
-            }}>
-            <option value="">全部项目</option>
-            {projects.map(p => <option key={p.id} value={p.id}>{projectName(p.id)}</option>)}
-          </select>
-        </div>}
-        <TaskCenterNavigation section={selectedJob ? 'tasks' : section} badgeFor={sectionBadge} onSelect={setSection} />
+        <TaskCenterNavigation
+          section={selectedJob ? 'tasks' : section}
+          badgeFor={sectionBadge}
+          onSelect={setSection}
+          trailing={section !== 'platform' ? (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground max-sm:w-full">
+              <label htmlFor="schedule-project" className="shrink-0">所属项目</label>
+              <select
+                id="schedule-project"
+                className="cds-bl-fill h-8 min-w-[9.5rem] max-w-[14rem] px-2.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:flex-1 max-sm:max-w-none"
+                value={projects.find(p => p.id === projectFilter || p.slug === projectFilter)?.id || ''}
+                onChange={event => {
+                  const params = new URLSearchParams(selectionParams);
+                  if (event.target.value) params.set('project', event.target.value); else params.delete('project');
+                  params.delete('job');
+                  setSelectionParams(params);
+                }}
+              >
+                <option value="">全部项目</option>
+                {projects.map(p => <option key={p.id} value={p.id}>{projectName(p.id)}</option>)}
+              </select>
+            </div>
+          ) : null}
+        />
         <div className={TASK_SECTIONS_CLASS}>
         {error ? <ErrorBlock message={error} /> : null}
         {loadError ? <div role="alert" className={`mb-3 flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 ${hasSnapshot ? 'border-warn/30 bg-warn-soft text-warn' : 'border-bad/30 bg-bad-soft text-bad'}`}><p className="min-w-0 flex-1 basis-[15rem] text-sm">{hasSnapshot ? '刷新失败：' : '任务读取失败：'}{loadError}；{hasSnapshot ? '最新状态待确认。' : '尚未确认是否存在任务。'}</p><Button className="min-h-11" size="sm" variant="outline" disabled={loading} onClick={() => void load()}>重试读取</Button></div> : null}
