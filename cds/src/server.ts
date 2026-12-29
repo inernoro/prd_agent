@@ -1122,6 +1122,7 @@ function buildApiLabelIndex() {
     'GET /janitor/tasks/images': '预览镜像回收',
     'GET /janitor/tasks/images/state': '查询镜像回收',
     'GET /janitor/tasks/images/owners': '查询镜像归属',
+    'POST /janitor/tasks/images/adopt/preview': '预检镜像归属',
     'POST /janitor/tasks/images/adopt': '登记镜像归属',
     'POST /janitor/tasks/images/reconcile': '执行镜像回收',
     'POST /janitor/tasks/images/cancel': '停止镜像回收',

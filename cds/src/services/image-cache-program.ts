@@ -42,7 +42,7 @@ try:
  if root.stat().st_uid!=os.getuid() or root.stat().st_mode&0o077:raise ValueError('cache-catalog-owner-unconfirmed')
  root_fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
  lock=os.open('images.lock',(os.O_RDONLY if action=='preview' else os.O_RDWR|os.O_CREAT)|os.O_NOFOLLOW,0o600,dir_fd=root_fd)
- if action not in ('preview','reconcile'):lock_catalog()
+ if action not in ('preview','reconcile','adopt'):lock_catalog()
 except FileNotFoundError:
  if action!='preview':raise
  if not root.is_absolute() or root.resolve()!=root:raise ValueError('cache-catalog-alias')
@@ -885,13 +885,47 @@ def pull_budget_report(filesystem_available=None,image_bytes=None):
  return {'pullBudget':budget,'pullReservations':reservations,'recentPullSettlements':list(state.get('settledPulls',{}).values())[-16:][::-1]}
 
 if action not in ['preview','reconcile','adopt']:raise ValueError('cache-action-unsupported')
-if action=='preview' and disk_reserve and local_socket:
+if action=='preview' and disk_reserve and local_socket and 'adoptionIdentities' not in req and 'adoptionSources' not in req:
  # Capacity uses the ledger and statvfs even when full inventory cannot finish.
  pull_snapshot=pull_budget_report(filesystem_available=docker_filesystem_available(local_socket))
 known_batch=req.get('knownBatch') is True and bool(disk_reserve) and action in ('preview','reconcile')
 observed_receipts=state['images'] if action=='reconcile' and not known_batch else {}
 scan_cursor=None;scanned_ids=[]
-if known_batch:
+# Review only the requested image IDs or immutable sources of one project.
+# The latter are read from retained versions, never arbitrary browser input.
+# Neither kind of preview can write receipts or feed a partial list to cleanup.
+adoption_ids=[req.get('identity')] if action=='adopt' else req.get('adoptionIdentities')
+adoption_sources=req.get('adoptionSources')
+adoption_errors={};lookups=[]
+if adoption_ids is not None or adoption_sources is not None:
+ by_source=adoption_sources is not None
+ if by_source and (action!='preview' or adoption_ids is not None):raise ValueError('invalid-adoption-source')
+ targets=adoption_sources if by_source else adoption_ids
+ pattern=r'[a-z0-9][a-z0-9._:/-]{0,438}@sha256:[a-f0-9]{64}' if by_source else 'sha256:[0-9a-f]{64}'
+ if action not in ('preview','adopt') or known_batch or not isinstance(targets,list) or not 1<=len(targets)<=8 or not all(isinstance(v,str) and re.fullmatch(pattern,v) for v in targets) or len(set(targets))!=len(targets):
+  raise ValueError('invalid-adoption-identities')
+ rows=[];seen_ids=set()
+ for target in targets:
+  lookup={'source':target,'reason':'image-inspection-unconfirmed'}
+  if by_source:lookups.append(lookup)
+  else:adoption_errors[target]=lookup
+  if time.monotonic()>=deadline-9:continue
+  try:
+   row=inspect_image(target,2)
+   if row is None:
+    lookup['reason']='image-not-found'
+    continue
+   identity=row['Id']
+   if not re.fullmatch('sha256:[0-9a-f]{64}',identity) or (not by_source and identity!=target):continue
+   if type(row.get('Size'))!=int or row['Size']<0 or not isinstance(row.get('Config'),dict) or not isinstance(row['Config'].get('Labels') or {},dict):continue
+   if not all(isinstance(group,list) and len(group)<=100 and all(isinstance(s,str) and 0<len(s)<=512 for s in group) for group in (row.get('RepoTags') or [],row.get('RepoDigests') or [])):continue
+   if by_source and target not in (row.get('RepoDigests') or []):continue
+   lookup.update(reason='resolved',identity=identity)
+   if identity not in seen_ids:
+    seen_ids.add(identity);rows.append(row)
+  except (OSError,ValueError,KeyError,TypeError):continue
+ if by_source:adoption_ids=[row['Id'] for row in rows]
+elif known_batch:
  # Only already-owned IDs are eligible. Container inventory and registry
  # proof are still required by the same deletion path below.
  ids=sorted(state['images'])
@@ -911,7 +945,7 @@ if known_batch:
 else:rows=images()
 by_ref={reference_key(value):row for row in rows for value in refs(row)}
 refs_now=containers()
-if action=='reconcile':
+if action in ('reconcile','adopt'):
  # A slow inventory must not hold the catalog gate used by deployments. Read
  # every current receipt and pin again after the scan, then recheck each delete.
  lock_catalog()
@@ -931,9 +965,10 @@ def masters_without_pins(rows):
  return {((r.get('Config') or {}).get('Labels') or {}).get('cds.instance') for r in rows}-set(state['masters'])-{None,'',instance}
 foreign_masters=masters_without_pins(refs_now)
 out={'scanStatus':'complete','daemonId':state['daemonId'],'platform':{'os':info.get('OSType'),'architecture':{'x86_64':'amd64','aarch64':'arm64'}.get(info.get('Architecture'),info.get('Architecture'))},'budgetBytes':req.get('budgetBytes',0),'imageBytesEstimate':sum(r['Size'] for r in rows),'protectedBytesEstimate':0,'candidates':[],'held':[],'removed':[],'failed':[],'pending':[],'unknown':[],'measurement':'unique-image-logical-size-is-a-conservative-budget-not-released-bytes'}
-filesystem_available=docker_filesystem_available(local_socket) if disk_reserve else None
-out.update(pull_budget_report(filesystem_available,out['imageBytesEstimate']))
-out['unknown'].extend({'identity':pull['identity'],'reason':pull['reason']} for pull in out['pullReservations'] if not pull['confirmed'])
+if adoption_ids is None:
+ filesystem_available=docker_filesystem_available(local_socket) if disk_reserve else None
+ out.update(pull_budget_report(filesystem_available,out['imageBytesEstimate']))
+ out['unknown'].extend({'identity':pull['identity'],'reason':pull['reason']} for pull in out['pullReservations'] if not pull['confirmed'])
 for row in rows:
  identity=row['Id'];receipt=state['images'].get(identity);reason=None
  keys=list(dict.fromkeys(reference_key(value) for value in refs(row)))
@@ -955,6 +990,18 @@ for row in rows:
   out['held'].append({'identity':identity,'reason':reason,'aliases':row.get('RepoTags') or [],'created':row['Created'],'digests':row.get('RepoDigests') or [],'ownership':ownership,'referenceSources':sources[:100],'referenceSourceCount':len(sources)});out['protectedBytesEstimate']+=row['Size']
   if reason in ['legacy-image-ownership-needs-review','other-master-has-not-published-rollback-pins','image-birth-identity-changed','foreign-alias-needs-review']:out['unknown'].append({'identity':identity,'reason':reason})
  else:out['candidates'].append({'identity':identity,'aliases':row.get('RepoTags') or [],'digests':row.get('RepoDigests') or [],'recoveryDigests':receipt['digests'],'sizeBytesEstimate':row['Size'],'ownership':ownership,'referenceSources':sources[:100],'referenceSourceCount':len(sources)})
+if adoption_ids is not None:
+ def adoption_row(identity):
+  row=by_ref.get(identity)
+  if not row or row['Id']!=identity:return {'identity':identity,'reason':adoption_errors[identity]['reason']}
+  held=next((v for v in out['held'] if v['identity']==identity),None)
+  reason=held['reason'] if held else 'already-registered'
+  if reason=='legacy-image-ownership-needs-review' and not row.get('RepoDigests'):reason='registry-recovery-reference-unconfirmed'
+  return {'identity':identity,'reason':reason,'created':row['Created'],'aliases':row.get('RepoTags') or [],'digests':row.get('RepoDigests') or [],'sizeBytesEstimate':row['Size']}
+ items=[adoption_row(identity) for identity in adoption_ids]
+ if action=='preview':
+  print(json.dumps({'platform':out['platform'],'items':items,'lookups':lookups}));sys.exit(0)
+ if items[0]['reason']!='legacy-image-ownership-needs-review':raise ValueError('adoption-no-longer-eligible')
 point,_=directory(info['DockerRootDir']);before=os.statvfs(point);out['filesystem']={'path':str(point),'availableBefore':before.f_bavail*before.f_frsize}
 maximum=max(0,min(8,int(req.get('maxRemovals',2))))
 ordered=sorted(out['candidates'],key=lambda v:v['identity']);cursor=next((i for i,v in enumerate(ordered) if v['identity']>state.get('scanAfterImage','')),0)
@@ -995,6 +1042,11 @@ def verify_registry(row,digest):
   if media_type in index_types and media_type==root_type and identity==requested_digest and manifest_digest!=requested_digest:return
  raise ValueError('registry-rehydration-identity-unconfirmed')
 
+def assert_unref_for_retirement(identity):
+ current=containers()
+ if any(v['Image']==identity for v in current):raise ValueError('latest-running-or-stopped-reference')
+ if masters_without_pins(current):raise ValueError('other-master-has-not-published-rollback-pins')
+
 if action=='adopt':
  identity=req.get('identity','');row=by_ref.get(identity)
  if not row or row['Id']!=identity:raise ValueError('adoption-image-identity-unconfirmed')
@@ -1005,17 +1057,13 @@ if action=='adopt':
  # Use the current per-ID inspection for platform descriptors not present
  # in the list response, with an exact check against the planned aliases.
  full=json.loads(docker(['image','inspect',identity]))[0]
- if full.get('Id')!=identity or not same_created(full.get('Created'),row['Created']) or set(refs(full))!=set(refs(row)):
+ if full.get('Id')!=identity or full.get('Created')!=row['Created'] or set(refs(full))!=set(refs(row)) or ((full.get('Config') or {}).get('Labels') or {}).get('cds.protected')=='true':
   raise ValueError('adoption-plan-identity-or-alias-changed')
  verify_registry(full,digests[0])
- if identity in state['images']:print(json.dumps({'registered':True,'alreadyRegistered':True}));sys.exit(0)
+ assert_unref_for_retirement(identity)
  state['images'][identity]={'id':identity,'created':row['Created'],'instanceId':instance,'digests':digests,'aliases':row.get('RepoTags') or [],'bornAt':now,'adoptedAt':now,'ownerProject':req['projectId'],'attestedBy':req['attestedBy'],'ownershipEvidence':req['ownershipEvidence'],'dataDisposition':'reproducible-artifact','registryAuditId':req.get('registryAuditId')}
  state['seenForeignIds']=[value for value in state.get('seenForeignIds',[]) if value!=identity]
  save();print(json.dumps({'registered':True,'identity':identity,'deletionAuthorized':False}));sys.exit(0)
-def assert_unref_for_retirement(identity):
- current=containers()
- if any(v['Image']==identity for v in current):raise ValueError('latest-running-or-stopped-reference')
- if masters_without_pins(current):raise ValueError('other-master-has-not-published-rollback-pins')
 
 if action=='reconcile':
  selected=[v for v in ordered if v['identity'] in req.get('targetIdentities',[])][:maximum]
