@@ -80,3 +80,17 @@ it('本机盘点标明全项目范围与缺测，不把未登记容器当成垃�
   expect(marked).toContain('无法证明容器可停');
   expect(render({data:{...data,hostMemory:null},local,hasProject:true})).toContain('尚无近期盘点');
 });
+
+it('R2 请求分来源显示，明确主控范围、重置和上传字节口径，兼容旧主控', () => {
+  expect(render({ data, local, hasProject: true })).not.toContain('R2 请求来源');
+  const r2 = { startedAt: 1_730_000_000_000, rows: [
+    { source: 'audit' as const, method: 'PUT' as const, attempts: 8, inFlight: 1, succeeded: 7, notFound: 0,
+      throttled: 0, otherHttpErrors: 0, transportErrors: 0, acceptedPutBytes: 1_200_000 },
+    { source: 'report' as const, method: 'GET' as const, attempts: 3, inFlight: 0, succeeded: 0, notFound: 2,
+      throttled: 1, otherHttpErrors: 0, transportErrors: 0, acceptedPutBytes: 0 },
+  ] };
+  const html = render({ data: { ...data, r2 }, local, hasProject: true });
+  for (const text of ['全项目', '重启后重新计数', '11 次请求', 'PUT 8 次', '上传 1.20 MB',
+    '404 共 2 次', '异地审计', '验收报告', '限流 1', '进行中 1', '覆盖和重传']) expect(html).toContain(text);
+  expect(render({ data: { ...data, r2: { ...r2, rows: [] } }, local, hasProject: false })).toContain('还没有记录到请求');
+});
