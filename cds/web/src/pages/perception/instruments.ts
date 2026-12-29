@@ -1,8 +1,9 @@
 import type { ReadingFrame, Playback, Replay } from './story';
 import type { Paint } from './ink';
-import type { Drawing } from './network';
+import type { Drawing } from './replayNetwork';
 import { channels, stageTimes, fmt, clamp, time, duration, pad, shortTime, lead } from './story';
-import { curve, path, T, PI } from './ink';
+import { T, PI } from './ink';
+import { pathMeter, channelStrip, activityMeter } from './meters';
 function link(
   P: Paint,
   model: Replay,
@@ -14,7 +15,6 @@ function link(
   h: number,
   fs: number,
 ) {
-  const { cl, ink, active, circ, mark, c, label } = P;
   const stage = state.stage,
     final = state.ran && stage >= 8;
   let one = state.focus >= 0 ? state.focus : Math.floor((ui.wave * 2) % 6);
@@ -28,30 +28,7 @@ function link(
     one = 4;
     two = 5;
   }
-  const a = [x + w * 0.14, y + h * 0.38],
-    q = [x + w * 0.86, y + h * 0.38];
-  const col = cl[one],
-    finish = cl[two],
-    r = Math.min(h * 0.215, w * 0.073);
-  for (let i = -3; i < 4; i++) {
-    const u = [a[0] + w * 0.285, a[1] + i * h * 0.103],
-      v = [q[0] - w * 0.25, q[1] - i * h * 0.068];
-    curve(c, a, q, u, v, i < 0 ? col : finish, 0.43, 0.86);
-    if (!state.inGap)
-      for (let k = 0; k < 4; k++) {
-        const pos = (ui.wave * (0.29 + 0.013 * i) + i * 0.163 + k * 0.25 + 1) % 1;
-        if (pos < 0.08 || pos > 0.93) continue;
-        const pt = path(c, a, q, u, v, pos);
-        circ(pt[0], pt[1], fs * 0.125, pos > 0.53 ? finish : col, 0.9);
-      }
-  }
-  for (let j = 0; j < 2; j++) {
-    const p = j ? q : a,
-      n = j ? two : one;
-    circ(p[0], p[1], r, cl[n], 0.95, 1.7);
-    mark(n, p[0], p[1], r * 0.62, active[n], ui.wave * 0.32);
-    label(channels[n], p[0], y + h * 0.84, fs * 0.93, ink, 600, 'center');
-  }
+  pathMeter(P, channels, one, two, ui.wave, state.inGap, x, y, w, h, fs);
 }
 function memory(P: Paint, model: Replay, state: ReadingFrame, x: number, y: number, w: number, h: number) {
   const { c, cl, mute, line, rect, ink } = P;
@@ -129,45 +106,33 @@ function round(P: Paint, model: Replay, state: ReadingFrame, ui: Playback, x: nu
       col = cl[model.sequence[i]];
     rect(u, y + h * 0.85, sz, 5.3, col, state.intro ? 0.85 : 0.17);
     if (!state.intro)
-      rect(u, y + h * 0.85, sz * clamp((state.t - stageTimes[i + 1]) / (stageTimes[i + 2] - stageTimes[i + 1])), 5.3, col);
+      rect(
+        u,
+        y + h * 0.85,
+        sz * clamp((state.t - stageTimes[i + 1]) / (stageTimes[i + 2] - stageTimes[i + 1])),
+        5.3,
+        col,
+      );
   }
   P.target('定位到另一段回放', x - 4, y + h * 0.69, w + 8, h * 0.38, 'scrub');
 }
 export function instruments(P: Paint, model: Replay, state: ReadingFrame, ui: Playback, draw: Drawing) {
-  const { L, cl, ink, text, mute, hair, line, rect, circ, label, mark, target } = P;
-  const { w, h, pad: m, gw, phone, desk, tabs, tableY, tabsY, tables, foot } = L;
+  const { L, cl, ink, text, mute, hair, line, rect, circ, label, target } = P;
+  const { w, h, pad: m, gw, phone, desk, tableY, tables, foot } = L;
   const { idx, reading, stage, signal, intro, ran, alert, pre, inGap, passage } = state,
     { deployment, samples, totals, cumulative, facts, id } = model;
-  const cells = phone ? 3 : 6,
-    tw = gw / cells,
-    th = phone ? tabs * 0.5 : tabs;
   const n = state.intro ? facts.length : signal;
   const counts = cumulative[n],
     tone = draw.activeIndex;
-  line(m, tabsY, w - m, tabsY, ink, 0.94, 1.18);
-  for (let i = 0; i < 6; i++) {
-    const x = m + (i % cells) * tw,
-      y = tabsY + Math.floor(i / cells) * th;
-    const sel = i === tone,
-      hover = ui.hot === i;
-    const tx = phone ? 23 : desk ? 17.4 : 19.6;
-    const shade = inGap ? mute : cl[i];
-    if (sel || hover) {
-      rect(x, y, tw, th, shade, sel ? 0.088 : 0.042);
-      rect(x, y - 1, tw, 3, shade, 0.96);
-    }
-    if (i % cells !== 0) line(x, y + 5, x, y + th - 5, hair, 0.8, 0.94);
-    const L1 = (tw - tx * 5.5) * 0.5;
-    mark(i, x + L1 + tx * 0.55, y + 0.426 * th, tx * 0.52, shade, sel ? ui.wave * 0.55 : 0);
-    label(channels[i], x + L1 + tx * 1.48, y + 0.425 * th, tx, sel ? text[i] : ink, sel ? 720 : 575);
-    const width = (tw * 0.84) / 6;
-    for (let j = 0; j < 6; j++) {
-      const f = intro ? 1 : clamp((6 * counts[i]) / totals[i] - j);
-      rect(x + tw * 0.08 + width * j, y + th * 0.812, width - 3, 3.25, shade, 0.16);
-      rect(x + tw * 0.08 + width * j, y + th * 0.812, (width - 3) * f, 3.25, shade, 0.96);
-    }
-    target('查看' + channels[i], x, y, tw, th, 'tab', i);
-  }
+  channelStrip(
+    P,
+    channels,
+    counts.map((count, i) => (intro ? 1 : count / totals[i])),
+    tone,
+    ui.hot,
+    ui.wave,
+    inGap,
+  );
   const columns = phone ? 2 : 3;
   const rw = gw / columns,
     rh = tables / (phone ? 3 : 2);
@@ -209,28 +174,23 @@ export function instruments(P: Paint, model: Replay, state: ReadingFrame, ui: Pl
         if (!j) rect(x - 2, ypos - lh * 0.5, inner + 4, lh, cl[f.ch], 0.089);
         label(time(f.at), x, ypos, fs * 0.856, j ? mute : color, 500, 'left', true);
         label(f.key, x + inner * 0.313, ypos, fs * 0.873, ink, j ? 480 : 700, 'left', true, 1, inner * 0.419);
-        label(f.value, x + inner - 1, ypos, fs * 0.829, j ? mute : color, j ? 500 : 675, 'right', true, 1, inner * 0.255);
+        label(
+          f.value,
+          x + inner - 1,
+          ypos,
+          fs * 0.829,
+          j ? mute : color,
+          j ? 500 : 675,
+          'right',
+          true,
+          1,
+          inner * 0.255,
+        );
         target('查看第 ' + (f.index + 1) + ' 个信号', x, ypos - lh * 0.5, inner, lh, 'fact', f.index);
       }
       if (!n) label('等待第一条信号', x, y + height * 0.4, fs, mute);
     } else if (i === 1) {
-      for (let j = 0; j < 6; j++) {
-        const height1 = height / 6,
-          yy2 = y + (j + 0.415) * height1;
-        const barX = x + inner * 0.275,
-          barW = inner * 0.565;
-        label(channels[j], x, yy2, fs * 0.804, j === tone ? ink : mute, j === tone ? 650 : 500);
-        let value = counts[j] / Math.max(...totals);
-        const denom = 34;
-        for (let k = 0; k < denom; k++) {
-          const start = barX + (k * barW) / denom;
-          rect(start, yy2 - height1 * 0.284, barW / denom - 1.03, height1 * 0.557, cl[j], 0.102);
-          const grow = clamp(value * denom - k);
-          if (grow)
-            rect(start, yy2 - height1 * 0.284, Math.max(0.84, (barW / denom - 1.03) * grow), height1 * 0.557, cl[j], 0.87);
-        }
-        label(String(counts[j]).padStart(2, '0'), x + inner, yy2, fs * 0.83, ink, 600, 'right', true);
-      }
+      activityMeter(P, channels, counts, Math.max(...totals), tone, x, y, inner, height, fs);
     } else if (i === 2) link(P, model, state, ui, x, y, inner, height, fs);
     else if (i === 3) {
       const items = intro

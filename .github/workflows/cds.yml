@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - 'cds/**'
+      - 'perception/**'
       - 'cds-instances.json'
       - 'scripts/mongodb-indexes.js'
       - '.github/workflows/cds.yml'
@@ -53,6 +54,7 @@ jobs:
           filters: |
             cds:
               - 'cds/**'
+              - 'perception/**'
               - 'cds-instances.json'
               - 'scripts/mongodb-indexes.js'
               - '.github/workflows/cds.yml'
@@ -181,6 +183,9 @@ jobs:
 
       - name: Type check
         run: pnpm build
+
+      - name: Test the independent perception process against the CDS build
+        run: node --test ../perception/tests/*.test.mjs
 
       - name: CDS UI regression audit
         run: pnpm run audit:ui

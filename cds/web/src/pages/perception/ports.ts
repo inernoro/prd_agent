@@ -1,5 +1,5 @@
 import { fmt, slot, time, services, slugs, seconds, type Signal, type ReadingFrame } from './story';
-import type { Network } from './geometry';
+import type { Network } from './replayNetwork';
 
 // Both the canvas and the evidence inspector point to the very same recorded field.
 // The network overview can contain historical observations. An individual sample cannot.

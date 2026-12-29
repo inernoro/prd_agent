@@ -1,9 +1,6 @@
-import { channels, clamp, mix, type ReadingFrame, type Playback } from './story';
-import { roots, src, rear, camera, projection, type Network } from './geometry';
-import { ports as readPorts } from './ports';
-import { curve, path, type Paint } from './ink';
+import { roots, src, projection, type FieldPoint, type FieldGraph, type Camera } from './geometry';
+import { clamp, mix, curve, path, type Paint } from './ink';
 type Rect = [number, number, number, number];
-export type Drawing = ReturnType<typeof network>;
 const within = (p: number[], w: number, h: number, pad = 0) =>
   p[0] >= -pad && p[0] <= w + pad && p[1] >= -pad && p[1] <= h + pad;
 const overlaps = ([x, y, w, h]: Rect, [u, v, a, b]: Rect) =>
@@ -27,47 +24,59 @@ function moving(
   circ(pt[0], pt[1], r, col, alpha);
   if (r > 2) circ(pt[0], pt[1], r + 2, col, alpha * 0.19);
 }
-export function network(P: Paint, model: Network, state: ReadingFrame, ui: Playback) {
+
+type Port = { label: string; on: boolean };
+type FieldState<T extends Port> = {
+  ports: T[][];
+  channels: string[];
+  rear: string[];
+  cam: Camera;
+  idx: number;
+  signal: number;
+  inGap: boolean;
+  wide: boolean;
+  isWide: boolean;
+  pulseTime: number;
+  traced: boolean[];
+  strength: number[];
+  activeIndex: number;
+  reduce: boolean;
+  // 对未接入的数据源保留灰色端口。只有本轮有新证据的关系可以发出实时脉冲。
+  fresh?: ReadonlySet<number>;
+};
+export function drawNetwork<T extends Port>(
+  P: Paint,
+  model: { graph: FieldGraph; facts: FieldPoint[] },
+  state: FieldState<T>,
+) {
   const { c, L, cl, active, label, mark, circ, rect, halo, line, ink, bg, mute, text, measure, target, dark } = P;
   const { gw: w, gh: h, top, pad, phone, desk } = L;
-  const { t, reading, idx, signal, inGap, wide, focus, intro } = state;
-  const { graph, facts, samples } = model;
-  const cam = camera(model, state, ui.pin, ui.zoom, ui.shift, ui.reduce);
+  const {
+    cam,
+    ports,
+    channels,
+    rear,
+    idx,
+    signal,
+    inGap,
+    wide,
+    isWide,
+    pulseTime,
+    traced,
+    strength,
+    activeIndex,
+    reduce,
+    fresh,
+  } = state;
+  const { graph, facts } = model;
   const { project, base } = projection(cam, w, h);
   const pp = (a: number[]) => project(a[0], a[1], a[2]),
     hubs = roots.map(pp),
     inputs = src.map(pp);
-  const ports = readPorts(model, state),
-    tips = graph.tips.map((g) => g.map(pp));
-  const isWide = wide && ui.pin === null;
-  const pulseTime = ui.reduce ? 0 : t;
+  const tips = graph.tips.map((g) => g.map(pp));
   const gap = inGap ? 1 : 0;
-  const traced = channels.map(
-    (_, ch) =>
-      wide ||
-      !!(
-        !gap &&
-        (ch === 0
-          ? state.now >= model.deployment.since
-          : ch === 1
-            ? reading?.free != null
-            : ch === 2
-              ? !!reading?.mask || ports[2].some((p) => p.on)
-              : ch === 3 || ch === 4
-                ? state.checked
-                : state.error || state.ran || (model.deployment.mode === 'resume' && state.now >= model.deployment.closed))
-      ),
-  );
-  const activeIndex = ui.pin ?? (wide ? Math.floor((t + (intro ? 0 : 1)) * (intro ? 2 : 1.45)) % 6 : focus);
-  const power = (ch: number) => {
-    if (ui.pin !== null) return +(ch === ui.pin);
-    const a = isWide
-      ? 1 - Math.min(1, Math.abs(((pulseTime * (intro ? 2 : 1.45) + (intro ? 0 : 1) + 6 - ch) % 6) - 0.5) * 0.94)
-      : 0;
-    return wide ? Math.max(0, a) : +(focus === ch) * 0.98;
-  };
-  const strength = channels.map((_, ch) => power(ch));
   const tone = inGap ? mute : cl[activeIndex];
+  const flowing = (ch: number) => !fresh || fresh.has(ch);
   const z = desk ? 0.88 : phone ? 1.04 : 1;
   c.save();
   c.translate(pad, top);
@@ -77,7 +86,7 @@ export function network(P: Paint, model: Network, state: ReadingFrame, ui: Playb
   c.lineCap = 'round';
   // The faint scan plane tracks the real replay head. It stops during retention gaps.
   const scan = ((pulseTime / 4.7 + 0.16) % 1) * h;
-  if (!ui.reduce && !inGap) {
+  if (!reduce && !inGap) {
     let g = c.createLinearGradient(0, scan - h * 0.17, 0, scan);
     g.addColorStop(0, tone + '00');
     g.addColorStop(1, tone);
@@ -93,7 +102,7 @@ export function network(P: Paint, model: Network, state: ReadingFrame, ui: Playb
   for (let j = 0; j < 6; j++) {
     let [x, y] = hubs[j],
       k = strength[j],
-      color = inGap ? mute : cl[j];
+      color = inGap || (fresh && !traced[j]) ? mute : cl[j];
     if (!within(hubs[j], w, h, 230)) continue;
     const sz = clamp(base, 0.84, 1.16) * Math.sqrt(cam.scale);
     halo(x, y, (94 + 67 * k) * sz, color, (0.043 + 0.119 * k) * (dark ? 1.15 : 1));
@@ -117,7 +126,7 @@ export function network(P: Paint, model: Network, state: ReadingFrame, ui: Playb
       circ(X, Y + (f ? -1 : 1) * 7 * z, 1.42 * z, ink, 0.84);
       circ(X, Y + (f ? -1 : 1) * 14 * z, 1.12 * z, col, 0.7);
     }
-    if (live) {
+    if (live && flowing(ch)) {
       const q = (i * 0.535 + pulseTime * (0.11 + (i % 3) * 0.053)) % 1;
       const X = mix(x, u, q),
         Y = mix(y, v, q);
@@ -135,11 +144,12 @@ export function network(P: Paint, model: Network, state: ReadingFrame, ui: Playb
       u = pp(edge.a1),
       v = pp(edge.b1);
     const k = ch < 0 ? 0 : Math.max(strength[ch], (strength[peer] || 0) * 0.91);
-    const on = kind === 2 || kind === 4 ? ports[ch][edge.idx].on : kind === 3 ? isWide || edge.idx <= idx : true;
+    const present = kind === 2 || kind === 4 ? ports[ch][edge.idx].on : kind === 3 ? isWide || edge.idx <= idx : true;
+    const on = present && (!fresh || ch < 0 || (traced[ch] && (peer < 0 || traced[peer])));
     let color =
       ch < 0
         ? medium
-        : !traced[ch] && !traced[peer]
+        : (fresh && !on) || (!traced[ch] && !traced[peer])
           ? mute
           : k > 0.3
             ? strength[ch] > 0.3
@@ -155,6 +165,7 @@ export function network(P: Paint, model: Network, state: ReadingFrame, ui: Playb
     if (!on && isTip) c.setLineDash([3, 4]);
     curve(c, a, b1, u, v, color, opacity, weight);
     if (!on && isTip) c.setLineDash([]);
+    if (!flowing(ch) && !flowing(peer)) continue;
     if (k > 0.31 && on && live && (traced[ch] || traced[peer])) {
       if (isTip || j % 4 === 1) curve(c, a, b1, u, v, color, 0.07 * k, isTip ? 5 : 3.1);
       if (isTip || j % 2 === 1) paths.push([a, b1, u, v, color, j, k, isTip]);
@@ -169,18 +180,22 @@ export function network(P: Paint, model: Network, state: ReadingFrame, ui: Playb
       p = pp(q.loc),
       seen = j < available,
       powered = strength[ch];
-    const near = seen && !wide && (j >= signal - 16 || (idx >= 0 && f.row === idx));
+    const near =
+      seen &&
+      !wide &&
+      (fresh ? flowing(ch) && f.row >= 0 && f.row === idx : j >= signal - 16 || (idx >= 0 && f.row === idx));
     const on = powered * (seen ? 1 : 0.3);
     const k = on;
-    const col = inGap
-      ? medium
-      : !seen
-        ? weight < 0.11
-          ? cl[ch]
-          : medium
-        : weight < 0.34 || near || k > 0.25
-          ? cl[ch]
-          : medium;
+    const col =
+      inGap || (fresh && !traced[ch])
+        ? medium
+        : !seen
+          ? weight < 0.11
+            ? cl[ch]
+            : medium
+          : weight < 0.34 || near || k > 0.25
+            ? cl[ch]
+            : medium;
     const a = seen ? 0.244 + weight * 0.305 + k * 0.228 : 0.163 + weight * 0.192;
     if (q.connect || near || q.via) {
       let b = pp(q.source);
@@ -196,7 +211,21 @@ export function network(P: Paint, model: Network, state: ReadingFrame, ui: Playb
         c.moveTo(b[0], b[1]);
         c.quadraticCurveTo(mx, my, p[0], p[1]);
         c.stroke();
-        if (seen && live && ((q.phase < 0.44 && k > 0.2) || near || j % 39 === 3)) {
+        if (fresh && traced[ch]) {
+          // 窗口、字段和采样沿同一条曲线对齐，只有真实读数进入命中检测。
+          const at = q.color * 0.76 + 0.12,
+            u = 1 - at;
+          const tickX = u * u * b[0] + 2 * at * u * mx + at * at * p[0],
+            tickY = u * u * b[1] + 2 * at * u * my + at * at * p[1];
+          circ(tickX, tickY, (0.69 + q.weight * 1.06) * prominence, q.color > 0.64 ? ink : cl[ch], 0.43 + on * 0.26);
+          if (f.svc >= 0) {
+            const end = tips[ch][f.svc];
+            line(p[0], p[1], end[0], end[1], col, op * 0.58, 0.66);
+          }
+          const center = pp(q.anchor);
+          if (f.row < 0 || q.color < 0.34) line(center[0], center[1], p[0], p[1], medium, op * 0.58, 0.64);
+        }
+        if (seen && live && flowing(ch) && ((q.phase < 0.44 && k > 0.2) || near || j % 39 === 3)) {
           const tt = (pulseTime * q.rate * (on ? 1 : 0.62) + q.phase) % 1;
           const dx = (1 - tt) ** 2 * b[0] + 2 * tt * (1 - tt) * mx + tt ** 2 * p[0];
           const dy = (1 - tt) ** 2 * b[1] + 2 * tt * (1 - tt) * my + tt ** 2 * p[1];
@@ -210,15 +239,16 @@ export function network(P: Paint, model: Network, state: ReadingFrame, ui: Playb
     }
     if (!within(p, w, h, 12)) continue;
     let size = q.size * (1 + (p[2] - 1) * 1.9) * prominence;
+    if (fresh) size *= 1.24;
     if (q.color > 0.955 && near) size += 2;
     loc.push([p[0], p[1], size, col, a, seen, near, j]);
   }
-  for (let i = 0; i < samples.length; i++) {
+  for (let i = 0; i < graph.anchors.length; i++) {
     const a = pp(graph.anchors[i]);
     if (!within(a, w, h, 8)) continue;
     const known = i <= idx || wide;
     circ(a[0], a[1], (1.03 + 0.76 * (i % 3)) * prominence, known ? cl[3] : ink, known ? 0.42 : 0.16);
-    if (i === idx && !wide && live) {
+    if (i === idx && !wide && live && !fresh) {
       for (let j = 0; j < 5; j++) line(a[0], a[1], hubs[j][0], hubs[j][1], cl[j], 0.43, 1.04);
       circ(a[0], a[1], 6, bg, 0.96);
       circ(a[0], a[1], 4.7, ink, 0.94);
@@ -268,7 +298,7 @@ export function network(P: Paint, model: Network, state: ReadingFrame, ui: Playb
     if (!within(hubs[ch], w, h, 13)) continue;
     const v = strength[ch],
       known = traced[ch];
-    const main = ch === id && !inGap;
+    const main = ch === id && !inGap && (!fresh || known);
     const rr = (11.7 + v * 7.1) * namez * clamp(Math.sqrt(cam.scale), 0.95, 1.18);
     const tw = (main ? 24 : 16.6) * namez,
       th = tw * 1.7,
@@ -348,7 +378,11 @@ export function network(P: Paint, model: Network, state: ReadingFrame, ui: Playb
         )
           return false;
         return (
-          lx >= 6 && lx + width <= w - 4 && box[1] >= 3 && box[1] + box[3] <= h && !occupied.some((ob) => overlaps(box, ob))
+          lx >= 6 &&
+          lx + width <= w - 4 &&
+          box[1] >= 3 &&
+          box[1] + box[3] <= h &&
+          !occupied.some((ob) => overlaps(box, ob))
         );
       });
       if (!ok) continue;
@@ -369,30 +403,34 @@ export function network(P: Paint, model: Network, state: ReadingFrame, ui: Playb
       );
     }
   }
+  const labelled = new Set<string>();
   // A few sample labels travel with the same evidence points as the glow.
   for (let i = 0; i < loc.length; i++) {
     const [x, y, , , , seen, near, j] = loc[i];
     const f = facts[j];
-    if ((j % 43 !== 7 && !(near && f.ch === id)) || (!seen && j % 2)) continue;
+    if (fresh ? labelled.has(f.key) || !traced[f.ch] : (j % 43 !== 7 && !(near && f.ch === id)) || (!seen && j % 2))
+      continue;
     const h1 = typeSize * 0.85,
       w1 = measure(f.key, h1, 500, true) + 7;
     const area: Rect = [x + 5, y - h1 * 0.63, w1, h1 * 1.3];
     if (area[0] + w1 > w - 6 || area[1] < 7 || area[1] + area[3] > h - 10 || occupied.some((a) => overlaps(area, a)))
       continue;
     occupied.push(area);
+    if (fresh) labelled.add(f.key);
     rect(...area, bg, 0.84);
     label(f.key, x + 8, y, h1, seen && near ? text[f.ch] : ink, 550, 'left', true, seen ? 0.75 : 0.45);
   }
   for (let j = 0; j < inputs.length; j++) {
     const [x, y] = inputs[j];
     if (!within([x, y], w, h, -5)) continue;
+    const sourceColor = rear[j] === 'VOC' ? mute : ink;
     const size = (j === 0 ? 6.5 : j === 4 ? 3.5 : 4.8) * z;
     circ(x, y, size + 2, bg, 0.95);
-    circ(x, y, size, ink, 0.96);
+    circ(x, y, size, sourceColor, 0.96);
     if (j < 3) circ(x, y, size * 0.34, bg, 0.96);
     const ty = y + (j === 0 ? -21 : 20) * z;
     if (j !== 1 && !occupied.some((a) => overlaps(a, [x - 28, ty - 8, 58, 18])))
-      label(rear[j], x, ty, 13 * z, ink, 710, 'center', true);
+      label(rear[j], x, ty, 13 * z, sourceColor, 710, 'center', true);
   }
   for (const { x, y, rr, ch, v, main, known, pos, tw } of glyphs.sort((a, b) => Number(a.main) - Number(b.main))) {
     const color = inGap || !known ? mute : cl[ch],
@@ -401,7 +439,7 @@ export function network(P: Paint, model: Network, state: ReadingFrame, ui: Playb
     const alpha = known ? 0.88 : 0.5;
     if (known && (main || v > 0.2)) {
       halo(x, y, rr * 3.4, color, 0.29);
-      circ(x, y, rr * (1.35 + f * 1.2), color, (1 - f) * 0.52, 1.15);
+      if (flowing(ch)) circ(x, y, rr * (1.35 + f * 1.2), color, (1 - f) * 0.52, 1.15);
       circ(x, y, rr * 1.4, color, 0.54, 1.12);
       circ(x, y, rr * 1.2, color, 0.18);
     } else circ(x, y, rr * 1.56, color, 0.3, 0.89);
