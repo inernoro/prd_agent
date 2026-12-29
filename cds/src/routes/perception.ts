@@ -100,10 +100,18 @@ export function perceptionGuard(options: GuardOptions) {
       const result = await readPerception(directory, at);
       const data = result.status === 'live' ? result.data : null;
       const bound = data && data.branch + '@' + data.revision === target;
-      const complete = bound && !data.fault && data.sweep && data.logs && at - data.logs.at <= 30_000;
+      const hasRecentLogs = bound && data.sweep && data.logs && at - data.logs.at <= 30_000;
+      const complete = hasRecentLogs && !data.fault;
+      // 中心每 5 秒读一次本地摘要，可能反复读到同一次 503。按采集进程首次失败时间给它重试窗口。
+      // 期间仍保存原始故障，缺证既不判正常，也不能用于恢复计时。
+      const retrying =
+        hasRecentLogs &&
+        (data.fault?.code === 'source' || data.fault?.code === 'timeout') &&
+        data.fault.at <= at + 8_000 &&
+        at - data.fault.at < 30_000;
       const warming = at - started < 30_000 && (result.status === 'idle' || (bound && !data.fault && !data.sweep));
       const ms = Math.max(0, now() - at);
-      if (warming || (!complete && profileId !== targets[0].id)) return { ms, up: false, noData: true };
+      if (warming || retrying || (!complete && profileId !== targets[0].id)) return { ms, up: false, noData: true };
       if (!complete || !data) return { ms, up: false, err: '未取得匹配且持续更新的采集摘要' };
       if (profileId === targets[0].id) return { ms, up: true };
       if (data.incident?.alertedAt && !data.incident.closedAt)

@@ -81,9 +81,10 @@ describe('感知只读摘要', () => {
       });
     let guard = make();
     const turn = async (
-      mode: 'fresh' | 'fault' | 'gap' | 'catalog' | 'other' | 'unknown' | 'proven',
+      mode: 'fresh' | 'fault' | 'source' | 'timeout' | 'gap' | 'catalog' | 'other' | 'unknown' | 'proven',
       step = 5000,
       sweep: SweepChanges = {},
+      faultAt?: number,
     ) => {
       time += step;
       const alert = mode === 'catalog';
@@ -91,7 +92,12 @@ describe('感知只读摘要', () => {
         ...snapshot,
         asOf: time,
         branch: mode === 'other' ? 'prd-agent-wrong' : snapshot.branch,
-        fault: mode === 'fault' ? { code: 'queue', at: time } : null,
+        fault:
+          mode === 'fault'
+            ? { code: 'queue', at: time }
+            : mode === 'source' || mode === 'timeout'
+              ? { code: mode, at: faultAt ?? time }
+              : null,
         logs: { ...snapshot.logs, at: time },
         sweep: {
           at: time,
@@ -186,6 +192,52 @@ describe('感知只读摘要', () => {
       },
     };
   }
+
+  it.each(['source', 'timeout'] as const)(
+    '复查短时 %s 只标记证据不足，同一份失败重复读取不触发中断和复联',
+    async (mode) => {
+      const g = guardFixture({ preview: false });
+      try {
+        await g.turn('catalog');
+        await g.turn('catalog');
+        await vi.waitFor(() => expect(g.updates).toBe(1));
+        await g.turn(mode);
+        await g.turn('gap');
+        await g.restart();
+        await g.turn('gap');
+        await g.turn('catalog', 2492);
+        for (let i = 0; i < 11; i++) await g.turn('catalog', 60_000);
+        expect(g.outgoing).toEqual(['文学对话模型存在不可用项@on-call']);
+        expect(g.inbox).toHaveLength(1);
+      } finally {
+        await g.close();
+      }
+    },
+  );
+
+  it('上游持续失败超过三十秒，即便日志心跳仍在更新也告警，短暂失败会重置恢复计时', async () => {
+    const g = guardFixture({ preview: false });
+    try {
+      await g.turn('fresh');
+      await g.turn('source');
+      const first = now + 10_000;
+      await g.turn('source', 29_999, {}, first);
+      await g.turn('source', 1, {}, first);
+      expect(g.inbox).toHaveLength(0);
+      await g.turn('source', 5000, {}, first);
+      await vi.waitFor(() => expect(g.updates).toBe(1));
+      for (let i = 0; i < 9; i++) await g.turn('fresh', 60_000);
+      await g.turn('source');
+      await g.turn('gap');
+      for (let i = 0; i < 10; i++) await g.turn('fresh', 60_000);
+      expect(g.inbox).toHaveLength(1);
+      await g.turn('fresh', 60_000);
+      await vi.waitFor(() => expect(g.updates).toBe(2));
+      expect(g.outgoing).toEqual(['感知采集中断@on-call', '感知采集已恢复@on-call']);
+    } finally {
+      await g.close();
+    }
+  });
 
   it('关掉页面也能发现停采，重启不中断去重，目录风险不随采集续接消除', async () => {
     const g = guardFixture();
