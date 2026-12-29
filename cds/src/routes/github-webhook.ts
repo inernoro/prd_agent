@@ -1,5 +1,5 @@
 import { createWebhookBranchCleanup } from '../services/webhook-branch-cleanup.js';
-import { SelfUpdateDeferredError } from '../services/webhook-maintenance-retry.js';
+import { notifyDispatch, SelfUpdateDeferredError } from '../services/webhook-maintenance-retry.js';
 /**
  * GitHub webhook receiver + GitHub App integration endpoints.
  *
@@ -30,7 +30,7 @@ import { SelfUpdateDeferredError } from '../services/webhook-maintenance-retry.j
  *     Remove the link.
  */
 
-import { Router, type Request } from 'express';
+import { Router, type Request, type Response as ExpressResponse } from 'express';
 import { randomUUID } from 'node:crypto';
 import {
   WEBHOOK_SUPPORTED_EVENTS,
@@ -129,6 +129,13 @@ type RawBodyRequest = Request & { rawBody?: Buffer };
 // 路由只引用，避免「清单一份、dispatcher 一份」各自漂移。
 const SUPPORTED_EVENTS = WEBHOOK_SUPPORTED_EVENTS;
 
+// Only this router can attest to a signed no-op. Request headers, activity
+// suppression and the more general HTTP-log filter are not audit permissions.
+const countedCiAcks = new WeakSet<ExpressResponse>();
+export function isCountedCiAck(res: ExpressResponse): boolean {
+  return res.statusCode === 200 && countedCiAcks.has(res);
+}
+
 /**
  * Deploy dispatch dedup window. When a GitHub App is subscribed to
  * many events (or GitHub retries a delivery because we returned a
@@ -142,9 +149,19 @@ const SUPPORTED_EVENTS = WEBHOOK_SUPPORTED_EVENTS;
 const DEPLOY_DEDUP_WINDOW_MS = 30_000;
 const recentDeployDispatches = new Map<string, number>();
 
-function shouldSkipDuplicateDispatch(branchId: string, commitSha: string): boolean {
+function shouldSkipDuplicateDispatch(state: StateService, branchId: string, commitSha: string, eventName: string): boolean {
   const key = `${branchId}:${commitSha}`;
   const now = Date.now();
+  // 重启会清空内存表。保留原有短窗口，之后仅拦截在途任务和运行版本的重复推送。
+  // 用户在 GitHub 主动重跑已结束的检查仍可发起新部署。
+  const branch = state.getBranch(branchId);
+  if (branch?.lastDeployDispatchStatus === 'accepted' && branch.lastDeployDispatchCommitSha === commitSha) {
+    if (now - Date.parse(branch.lastDeployDispatchAt ?? '') < DEPLOY_DEDUP_WINDOW_MS) return true;
+    const run = branch.lastDeploymentRunId && state.getDeploymentRun(branch.lastDeploymentRunId);
+    if (run && !run.profileId && run.projectId === branch.projectId && run.branchId === branchId
+      && run.commitSha === commitSha && run.status !== 'failed' && run.status !== 'cancelled'
+      && (run.status !== 'running' || (eventName === 'push' && branch.status === 'running' && branch.githubCommitSha === commitSha))) return true;
+  }
   // Tidy stale entries so the map doesn't grow unbounded on a chatty
   // install (one entry per push over the service's lifetime).
   for (const [k, ts] of recentDeployDispatches) {
@@ -410,6 +427,11 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
       // 服务器事件 + 离机审计 + HTTP 日志，8678 条/12h 占 master 一成时间）。
       outcome.cheapAck = true;
       noiseCounter.note(eventName, undefined, Date.now() - startedAt);
+      // Inside the verified, unsupported-event return only. If any of these
+      // events acquires a handler it automatically gets ordinary audit again.
+      if (eventName === 'workflow_job' || eventName === 'check_suite' || eventName === 'status') {
+        countedCiAcks.add(res);
+      }
       res.locals.cdsSkipHttpLog = true;
       res.setHeader('X-CDS-Suppress-Activity', '1');
       res.json({
@@ -605,17 +627,35 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
     // posts directly from runSlashCommand), so explicit redeploys are
     // unaffected.
     let deployDedupSkipped = false;
+    let deployQueued = false;
     // 一仓多项目分发（2026-09-01）：同一个仓库下每个被波及的项目都会各自产生一条
     // deployRequest。派发逻辑因此抽成一个函数、对主结果与 fanout 一视同仁 —— 少了
     // 这一层循环，第二个项目就会「分支建好了、却没人替它部署」，那是比收不到事件
     // 更难发现的一种半接线（predicate-and-wiring-discipline 形状 2）。
     let fanoutDeployDispatched = 0;
     let fanoutDeployFailed = 0;
+    let fanoutDeployQueued = 0;
     const runDeployDispatch = async (
       request: { branchId: string; commitSha: string },
       isPrimary: boolean,
     ): Promise<void> => {
-      if (shouldSkipDuplicateDispatch(request.branchId, request.commitSha)) {
+      const reportQueued = () => {
+        if (!isPrimary) { fanoutDeployQueued += 1; return; }
+        deployQueued = true;
+        outcome.deployDispatched = false;
+        if (failedResults.length === 0) {
+          outcome.dispatchAction = 'queued';
+          outcome.dispatchReason = 'CDS 自更新中，部署已排队，结束后自动补发（最多 3 次/30 分钟）';
+        }
+      };
+      const existing = stateService.getBranch(request.branchId);
+      if (existing?.maintenanceDeferredDeploy?.commitSha === request.commitSha
+        && existing.lastDeployDispatchCommitSha === request.commitSha) {
+        if (isPrimary) deployDedupSkipped = outcome.deployDedupSkipped = true;
+        reportQueued();
+        return;
+      }
+      if (shouldSkipDuplicateDispatch(stateService, request.branchId, request.commitSha, eventName)) {
         // outcome.* 描述的是**主结果**这一条链路；fanout 的成败另计，绝不覆盖它，
         // 否则第二个项目的一次去重会把主项目的投递记录写成「跳过」。
         if (isPrimary) {
@@ -625,7 +665,7 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
         }
         // eslint-disable-next-line no-console
         console.log(
-          `[webhook] skip duplicate deploy dispatch branch=${request.branchId} sha=${request.commitSha.slice(0, 7)} (within ${DEPLOY_DEDUP_WINDOW_MS}ms)`,
+          `[webhook] skip duplicate deploy dispatch branch=${request.branchId} sha=${request.commitSha.slice(0, 7)}`,
         );
       } else {
         // Use the injected dispatcher for tests; default to a localhost HTTP
@@ -640,11 +680,11 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
         } catch (err) {
           if (err instanceof SelfUpdateDeferredError) {
             const branch = stateService.getBranch(request.branchId);
-            if (branch && branch.lastDeployDispatchCommitSha === request.commitSha) {
+            if (branch && branch.lastDeployDispatchCommitSha === request.commitSha && branch.lastDeployDispatchStatus === 'dispatching') {
               const pending = { commitSha: request.commitSha, createdAt: new Date().toISOString(), attempts: 0 };
               branch.maintenanceDeferredDeploy = pending;
-              branch.lastDeployDispatchStatus = 'failed';
-              branch.lastDeployDispatchError = 'CDS 自更新中，部署已排队等待有界补发';
+              branch.lastDeployDispatchStatus = 'queued';
+              branch.lastDeployDispatchError = undefined;
               try {
                 stateService.save([{ kind: 'branches', id: request.branchId }]);
                 await stateService.flush(branch.projectId);
@@ -652,15 +692,21 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
                 const reason = '自更新补发队列保存失败，请在更新结束后手动重试部署';
                 if (branch.maintenanceDeferredDeploy === pending) {
                   branch.maintenanceDeferredDeploy = undefined;
+                  branch.lastDeployDispatchStatus = 'failed';
                   branch.lastDeployDispatchError = reason;
                   try { stateService.save([{ kind: 'branches', id: request.branchId }]); } catch { /* 保留内存诊断，不把异步异常抛出 Express。 */ }
+                  notifyDispatch(branch);
                 }
                 if (isPrimary) { outcome.deployDispatched = false; outcome.dispatchAction = 'error'; outcome.deployDispatchError = reason; outcome.dispatchReason = reason; }
                 else fanoutDeployFailed += 1;
                 return;
               }
+              if (branch.maintenanceDeferredDeploy === pending) notifyDispatch(branch);
+              reportQueued();
+            } else if (isPrimary && failedResults.length === 0) {
+              outcome.dispatchAction = 'skipped';
+              outcome.dispatchReason = '原部署请求已被取代';
             }
-            if (isPrimary) { outcome.deployDispatched = false; outcome.dispatchAction = 'skipped'; outcome.dispatchReason = 'CDS 自更新中，部署已排队，结束后自动补发（最多 3 次/30 分钟）'; }
             return;
           }
           const message = (err as Error).message;
@@ -673,7 +719,7 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
           } else {
             fanoutDeployFailed += 1;
           }
-          markWebhookDeployDispatchFailed(stateService, request.branchId, message);
+          markWebhookDeployDispatchFailed(stateService, request.branchId, request.commitSha, message);
           // 把派发失败写成 GitHub 上的红灯（fire-and-forget，绝不阻塞 webhook
           // 10s 响应窗口）。没有这一步，push 后 PR Checks 面板上什么都不出现。
           if (checkRunRunner) {
@@ -845,7 +891,9 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
         // 没炸的那些项目已经处理完了，别让调用方以为整条投递都没生效
         handled: [result, ...(result.fanout || [])].length - failedResults.length,
         deployDispatched: Boolean(outcome.deployDispatched),
+        deployQueued: deployQueued || undefined,
         fanoutDeployDispatched: fanoutDeployDispatched || undefined,
+        fanoutDeployQueued: fanoutDeployQueued || undefined,
         fanoutDeployFailed: fanoutDeployFailed || undefined,
       });
       return;
@@ -859,6 +907,7 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
       message: result.message,
       branchId: result.branchId,
       deployDispatched: Boolean(outcome.deployDispatched),
+      deployQueued: deployQueued || undefined,
       deployDispatchError: outcome.deployDispatchError,
       deployDedupSkipped: deployDedupSkipped || undefined,
       stopDispatched: Boolean(result.stopRequest),
@@ -867,6 +916,7 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
       // 单项目仓库的响应体与启用前逐字节一致。
       fanoutProjects: result.fanout?.length || undefined,
       fanoutDeployDispatched: fanoutDeployDispatched || undefined,
+      fanoutDeployQueued: fanoutDeployQueued || undefined,
       fanoutDeployFailed: fanoutDeployFailed || undefined,
       fanoutActions: result.fanout?.length ? result.fanout.map((item) => item.action) : undefined,
     });
@@ -1270,7 +1320,8 @@ function markWebhookDeployDispatch(
   message?: string,
 ): void {
   const branch = stateService.getBranch(branchId);
-  if (!branch) return;
+  if (!branch || (status !== 'dispatching' && (branch.lastDeployDispatchCommitSha !== commitSha
+    || branch.lastDeployDispatchStatus !== 'dispatching'))) return;
   const ts = new Date().toISOString();
   // 2026-06-23：一次「全新」的 webhook 派发（dispatching）重置重试预算——
   // 钉首次派发时间（age 锚点）+ 归零重试计数，让新 commit 拿到干净的 N 次额度。
@@ -1308,9 +1359,9 @@ function markWebhookDeployDispatch(
   stateService.save([{ kind: 'branches', id: branchId }, { kind: 'global' }]);
 }
 
-function markWebhookDeployDispatchFailed(stateService: StateService, branchId: string, message: string): void {
+function markWebhookDeployDispatchFailed(stateService: StateService, branchId: string, commitSha: string, message: string): void {
   const branch = stateService.getBranch(branchId);
-  if (!branch) return;
+  if (!branch || branch.lastDeployDispatchCommitSha !== commitSha || branch.lastDeployDispatchStatus !== 'dispatching') return;
   const ts = new Date().toISOString();
   branch.status = 'error';
   branch.errorMessage = `Webhook 部署未启动: ${message}`;

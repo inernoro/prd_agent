@@ -765,6 +765,36 @@ try {
     await update({ githubCommitSha: null, targetCommitSha: null, ciTargetSha: null, ciImageStatus: null, ciRunTiming: null, previewDeployment: null });
     await expectStatusOnly(page);
   }, false, 390, [], 4);
+  await check('v13-maintenance-queue-resumes', async page => {
+    const target = 'b'.repeat(40);
+    const widget = page.locator('#cds-v13-widget');
+    const badge = widget.locator('.cds-status');
+    await page.evaluate(commitSha => window.widgetFixture.updateDelivery({
+      githubCommitSha: commitSha, targetCommitSha: commitSha, ciTargetSha: commitSha, ciImageStatus: 'ready',
+      lastDeployDispatchCommitSha: commitSha, lastDeployDispatchStatus: 'queued',
+    }), target);
+    await badge.filter({ hasText: '部署排队中' }).waitFor({ state: 'attached', timeout: 5000 });
+    await widget.locator('.cds-open').click();
+    await widget.locator('.cds-sub').filter({ hasText: 'CDS 自更新中' }).waitFor();
+    await widget.locator('.cds-seg [data-all="1"]').click();
+    assert.match(await widget.locator('.cds-sub').innerText(), /自动继续/);
+    assert.equal(await widget.locator('[data-act="redeploy"]').isDisabled(), true);
+    await widget.locator('.cds-seg [data-all=""]').click();
+    assert.match(await widget.locator('.cds-msg').innerText(), /无需重复部署/);
+    assert.equal(await widget.getByText('部署失败', { exact: true }).count(), 0);
+    await settleEntry(page);
+    await page.screenshot({ path: path.join(output, 'queue.png') });
+    await page.evaluate(commitSha => window.widgetFixture.updateDelivery({ lastDeployDispatchStatus: 'accepted',
+      previewDeployment: { id: 'fixture-run', commitSha, status: 'starting' } }), target);
+    await badge.filter({ hasText: '部署中' }).waitFor({ state: 'attached', timeout: 5000 });
+    await page.evaluate(commitSha => {
+      window.widgetFixture.runningSha = commitSha;
+      window.widgetFixture.updateDelivery({ previewDeployment: { id: 'fixture-run', commitSha, status: 'running' } });
+    }, target);
+    await widget.locator('.cds-status').filter({ hasText: '新版本已上线' }).waitFor({ state: 'attached', timeout: 5000 });
+    assert.equal(await widget.locator('[data-act="redeploy"]').isEnabled(), true);
+    assert.equal(await page.evaluate(() => window.widgetFixture.calls.some(url => url.endsWith('/deploy'))), false);
+  }, false, 390);
   await check('v13-missed-deployment-completion', async page => {
     const target = 'b'.repeat(40);
     await page.evaluate(target => {

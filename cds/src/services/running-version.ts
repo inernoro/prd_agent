@@ -1,4 +1,5 @@
 import { previewRuntime } from './preview-healing.js';
+import { maintenanceDispatchView } from './webhook-maintenance-retry.js';
 import { execFile } from 'node:child_process';
 import type { BranchEntry, DeploymentRun, DeploymentVersion } from '../types.js';
 
@@ -76,7 +77,8 @@ export function branchDeliveryFacts(branch: BranchEntry, stateService: Pick<impo
   }
   const runtime = previewRuntime(branch, !!stateService.getProject?.(branch.projectId || 'default')?.paused);
   return { ...(runtime && { previewRuntime: runtime }), lastDeploymentCiFailure, previewDeployment, verifiedServingManifest,
-    ...branchVersionFacts(branch, version) };
+    ...branchVersionFacts(branch, version), lastDeployDispatchStatus: branch.lastDeployDispatchStatus,
+    ...maintenanceDispatchView(branch, run) };
 }
 
 /** A successful incremental deployment can reuse unchanged images. Verify the

@@ -1278,6 +1278,9 @@ ${previewSetupScript}
   function getPreviewDelivery(facts,runningSha,runtimeStatus){
     var runTarget=facts.previewDeployment?.commitSha;
     var target=runTarget&&runTarget===facts.githubCommitSha?runTarget:facts.targetCommitSha||facts.ciTargetSha||facts.githubCommitSha;
+    var queued=facts.lastDeployDispatchStatus==='queued'&&facts.lastDeployDispatchCommitSha
+      &&facts.lastDeployDispatchCommitSha===(facts.githubCommitSha||target);
+    if(queued)target=facts.lastDeployDispatchCommitSha;
     var runtime=facts.previewRuntime;
     // A stopped runtime cannot be inferred from a missing commit, and a
     // successful build is never proof that a service is still available.
@@ -1286,7 +1289,7 @@ ${previewSetupScript}
     if(!runtime&&runtimeStatus==='idle'&&facts.lastStopSource)runtime='stopped';
     if(!runtime&&runtimeStatus==='error'&&run?.status==='running')runtime='down';
     var deployment=target&&run?.commitSha===target?run.status:'';
-    var active=['pending','queued','preparing','building','starting','verifying'].includes(deployment);
+    var active=queued||['pending','queued','preparing','building','starting','verifying'].includes(deployment);
     // A missing runtime observation cannot invalidate an explicit result for
     // this target. It must still block any inference of successful delivery.
     if(runtime==='unknown'&&(active||deployment==='failed'||deployment==='cancelled'))runtime='';
@@ -1319,6 +1322,7 @@ ${previewSetupScript}
     function stage(phase,label,chip,tone,message){return {phase:phase,label:label,chip:chip,tone:tone,target:target,message:message||'',ciLink:ciLink};}
 
     if(runtimeStatus==='restarting')return stage('restarting','正在重启预览','正在重启','active');
+    if(queued)return stage('await_deploy','CDS 自更新中，结束后自动继续','部署排队中','active','无需重复部署。');
     if(ci==='failed'&&!deploymentStartedAfterCiFailure){
       var failureLabel=diagnosis&&diagnosis.title;
       if(!failureLabel){
@@ -1811,7 +1815,8 @@ ${previewSetupScript}
       v13Root.querySelector('.cds-bar').before(feedbackBox);
       previewSetup=installPreviewSetup(v13Root,function(){return loginDiscovery?.status;});
       v13Layout=fitV13Panel(v13Root);
-      v13Root.querySelector('.cds-seg').addEventListener('click',setV13Links);
+      // V13 切换范围会重绘阶段说明，按当前事实恢复等待文案和链接。
+      v13Root.querySelector('.cds-seg').addEventListener('click',render);
       var log=v13Root.querySelector('.cds-log');
       var logDetails=log.closest('details');
       var logSource=document.createElement('select');
@@ -1885,7 +1890,7 @@ ${previewSetupScript}
     var neutral=delivery.phase==='status';
     var visible=neutral?delivery:showV13Delivery({phase:delivery.phase,target:delivery.target,tone:delivery.tone,
       running:runningSha||delivery.servingVersion,servingVersion:delivery.servingVersion,
-      label:delivery.label,ciLink:delivery.ciLink,message:delivery.servingVersion&&runningSha
+      label:delivery.label,chip:delivery.chip,ciLink:delivery.ciLink,message:delivery.servingVersion&&runningSha
         ?'部署清单已核实，复用镜像 '+shortSha(runningSha)+'。'
         :delivery.message||(facts.githubCommitSha===delivery.target?facts.subject:'')||'',
       runId:facts.previewDeployment?.commitSha===delivery.target?facts.previewDeployment.id:'',
@@ -1915,7 +1920,7 @@ ${previewSetupScript}
     var loginReady=!stale&&entry&&(!initialBranchPending||
       (!branchStreamInterrupted&&entry===siteLoginEntry&&(portalLogin?.linked||bindingCheckPath(entry))));
     var payload={project:stale?'':projectId,branch:deliveryFacts.branch||BRANCH_NAME,stage:stage,since:visible.since||timing.since,
-      statusLabel:neutral||runtime||failedPhase?visible.label:undefined,statusHint:neutral?visible.message:undefined,
+      statusLabel:phase==='await_deploy'?visible.chip:neutral||runtime||failedPhase?visible.label:undefined,statusHint:neutral?visible.message:undefined,
       target:{sha:visible.target.slice(0,length),msg:details},
       running:{sha:(visible.servingVersion||visible.running)?.slice(0,length)||'待确认',revision:visible.running},
       ciUrl:ciUrl,links:{monitor:'',report:''},log:[timing.summary,v13Log].filter(Boolean).join('\\n\\n'),
@@ -1951,8 +1956,6 @@ ${previewSetupScript}
       v13Root.querySelector('.cds-status').textContent='版本待确认';
       v13Root.querySelector('.cds-sub').textContent='部署已结束，尚未核实全部服务的运行版本。';
     }else if(phase==='await_deploy'){
-      v13Root.querySelector('.cds-head').textContent='等待部署';
-      v13Root.querySelector('.cds-status').textContent='等待部署';
       v13Root.querySelector('.cds-sub').textContent=visible.label;
     }else if(phase==='pushed'||phase==='local_building'||phase==='restarting'){
       var title=phase==='pushed'?'已收到新提交':visible.label;
@@ -1996,7 +1999,10 @@ ${previewSetupScript}
     if(stale){
       v13Root.querySelectorAll('.cds-monitor,.cds-report').forEach(function(link){link.removeAttribute('href');});
     }else setV13Links();
-    v13Root.querySelectorAll('[data-act]').forEach(function(button){button.disabled=branchConnectionState!=='connected'||Boolean(runtime)||HOSTED_CDS||deploying||v13RollbackPending;});
+    v13Root.querySelectorAll('[data-act]').forEach(function(button){
+      button.disabled=branchConnectionState!=='connected'||Boolean(runtime)||HOSTED_CDS||deploying||v13RollbackPending
+        ||(button.dataset.act==='redeploy'&&facts.lastDeployDispatchStatus==='queued'&&facts.lastDeployDispatchCommitSha===facts.githubCommitSha);
+    });
     var displayedPhase=stale?'disconnected':phase;
     if(v13Host.getAttribute('data-cds-stage')!==displayedPhase){
       v13Host.setAttribute('data-cds-stage',displayedPhase);

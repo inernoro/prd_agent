@@ -178,7 +178,7 @@ import { createLegacyCleanupRouter } from './routes/legacy-cleanup.js';
 import { createStorageModeRouter, type StorageModeContext } from './routes/storage-mode.js';
 import { createCommentTemplateRouter } from './routes/comment-template.js';
 import { createGithubOAuthRouter } from './routes/github-oauth.js';
-import { createGithubWebhookRouter, getWebhookNoiseStats } from './routes/github-webhook.js';
+import { createGithubWebhookRouter, getWebhookNoiseStats, isCountedCiAck } from './routes/github-webhook.js';
 import { buildGateStatus } from './services/build-gate.js';
 import { getEventLoopLag } from './services/event-loop-lag.js';
 import { getWorkloadCgroupStatus } from './services/workload-cgroup.js';
@@ -801,6 +801,9 @@ function normalizedPrivateWorkspacePath(value: unknown) {
   const path = String(value ?? '').split('?')[0].replace(/^\/_cds\/api\//i, '/api/');
   if (/^\/api\/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-read\/?$/i.test(path)) {
     return '/api/branches/:id/resources/:resourceId/data/sqlserver-read';
+  }
+  if (/^\/api\/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-schema\/?$/i.test(path)) {
+    return '/api/branches/:id/resources/:resourceId/data/sqlserver-schema';
   }
   if (isImprovementPath(path)) return '/api/improvements';
   const environment = /^\/api\/env(?:\/(?:[^/]+))?\/?$/i.test(path) ? '/api/env' : undefined;
@@ -1997,6 +2000,7 @@ function buildApiLabelIndex() {
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/database-passes$/, '列出分支数据库通行证'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/database-passes$/, '申请分支数据库通行证'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-read$/, '只读查表'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-schema$/, '核验预览库结构与迁移历史'],
     [/^GET \/bug-reports\/[^/]+\/attachments\/[^/]+$/, '查看缺陷截图'],
     [/^GET \/projects\/[^/]+\/activity\/[^/]+$/, '查看项目运行与验收'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/database-passes\/[^/]+\/activate$/, '激活分支数据库通行证'],
@@ -5957,7 +5961,13 @@ export function createServer(deps: ServerDeps): express.Express {
       (res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails,
     );
     const actor = privatePlanningPath ? undefined : suppressRequestDetails ? 'human-admin' : resolveActorFromRequest(req);
+    // Match while Express still exposes the /api-relative path. All other
+    // mutation routes keep their normal audit unconditionally.
+    const webhookDelivery = req.method === 'POST' && req.path === '/github/webhook';
     res.on('finish', () => {
+      // Signed CI notifications with no dispatch already feed the webhook
+      // counter. Keep individual audits for all failures and possible writes.
+      if (webhookDelivery && isCountedCiAck(res)) return;
       const status = res.statusCode || 200;
       const severity: ServerEventSeverity = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
       const fullPath = privatePlanningPath ?? redactHostedSitePreviewLog(`/api${req.path}`);
