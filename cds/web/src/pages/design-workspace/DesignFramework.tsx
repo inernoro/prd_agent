@@ -1,6 +1,6 @@
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { marked } from 'marked';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   Activity,
   AlertOctagon,
@@ -78,6 +78,7 @@ import {
 import { Link, useSearchParams } from 'react-router-dom';
 import { useCardGroupOrigin, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
 import { CdsGem } from '@/components/brand/CdsGem';
+import { AnchoredPopover } from '@/components/ui/anchored-popover';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { apiRequest } from '@/lib/api';
 import { applyThemeMode } from '@/lib/theme';
@@ -7070,8 +7071,10 @@ export function DesignFrameworkView({
   const navigate = useNavigate();
   const [copied, setCopied] = useState(false);
   const [showCli, setShowCli] = useState(false);
-  const [moreToolsOpen, setMoreToolsOpen] = useState(false);
-  const moreToolsRef = useRef<HTMLDivElement>(null);
+  const [toolsFocus, setToolsFocus] = useState<'first' | 'last' | false>(false);
+  const moreToolsOpen = Boolean(toolsFocus);
+  const toolsButton = useRef<HTMLButtonElement>(null);
+  const toolsMenuId = useId();
   const [metaGovOpen, setMetaGovOpen] = useState(false);
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [selectedCustomNo, setSelectedCustomNo] = useState<string | null>(null);
@@ -7116,27 +7119,9 @@ export function DesignFrameworkView({
   useEffect(() => {
     setSelectedCustomNo(null);
     setLocalCustom({});
-    setMoreToolsOpen(false);
+    setToolsFocus(false);
     setPropFrom(designs[0]?.id ? `${designs[0].id}` : `${framework.id} 关联模块`);
   }, [framework.id, revision?.version, designs]);
-
-  useEffect(() => {
-    if (!moreToolsOpen) return;
-    const onPointerDown = (ev: MouseEvent) => {
-      if (moreToolsRef.current && !moreToolsRef.current.contains(ev.target as Node)) {
-        setMoreToolsOpen(false);
-      }
-    };
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') setMoreToolsOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [moreToolsOpen]);
 
   const allFrameworks = useMemo<Framework[]>(() => {
     const map = new Map<string, Framework>();
@@ -7461,92 +7446,108 @@ export function DesignFrameworkView({
 
           <ConstraintTriggerButton activeTier={effectiveTier} testId="detail-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
 
-          <div ref={moreToolsRef} className="fw2-more-menu" data-open={moreToolsOpen || undefined}>
+          <div className="fw2-more-menu" data-open={moreToolsOpen || undefined}>
             <button
               type="button"
+              ref={toolsButton}
               className="ep-button fw2-more-trigger"
               aria-haspopup="menu"
               aria-expanded={moreToolsOpen}
-              onClick={() => setMoreToolsOpen(open => !open)}
+              aria-controls={moreToolsOpen ? toolsMenuId : undefined}
+              onClick={() => setToolsFocus(edge => edge ? false : 'first')}
+              onKeyDown={event => {
+                if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+                event.preventDefault();
+                setToolsFocus(event.key === 'ArrowDown' ? 'first' : 'last');
+              }}
             >
               <MoreHorizontal size={14} />
               更多工具
               <ChevronDown size={13} />
             </button>
-            {moreToolsOpen && (
-              <div className="fw2-more-popover" role="menu">
-                {isLatestRevision ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="fw2-more-item"
-                    data-testid="detail-open-custom-board"
-                    onClick={() => {
-                      setMoreToolsOpen(false);
-                      setCustomModalOpen(true);
-                    }}
-                  >
-                    <Plus size={14} />
-                    <span>自定义扩展板</span>
-                  </button>
-                ) : params.has('version') ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="fw2-more-item"
-                    data-testid="detail-switch-latest-custom-board"
-                    onClick={() => {
-                      setMoreToolsOpen(false);
-                      switchToLatestRevision();
-                    }}
-                  >
-                    <RefreshCw size={14} />
-                    <span>切换到最新 v{latest.version} 后编辑扩展板</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="fw2-more-item"
-                    disabled
-                    title="当前查看历史快照，请切换到最新版本后编辑扩展板"
-                  >
-                    <Lock size={14} />
-                    <span>历史版本只读（最新 v{latest.version}）</span>
-                  </button>
-                )}
-
+            <AnchoredPopover
+              id={toolsMenuId}
+              role="menu"
+              aria-label="更多工具"
+              className="fw2-more-popover"
+              open={moreToolsOpen}
+              anchorRef={toolsButton}
+              align="end"
+              widthRem={15}
+              autoFocus={toolsFocus}
+              onDismiss={() => setToolsFocus(false)}
+            >
+              {isLatestRevision ? (
                 <button
                   type="button"
                   role="menuitem"
                   className="fw2-more-item"
-                  aria-expanded={showCli}
+                  data-testid="detail-open-custom-board"
                   onClick={() => {
-                    setMoreToolsOpen(false);
-                    setShowCli(v => !v);
+                    setToolsFocus(false);
+                    setCustomModalOpen(true);
                   }}
                 >
-                  <Terminal size={14} />
-                  <span>{showCli ? '收起脚手架命令' : '生成脚手架 / MCP 配置'}</span>
+                  <Plus size={14} />
+                  <span>自定义扩展板</span>
                 </button>
+              ) : params.has('version') ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="fw2-more-item"
+                  data-testid="detail-switch-latest-custom-board"
+                  onClick={() => {
+                    setToolsFocus(false);
+                    switchToLatestRevision();
+                  }}
+                >
+                  <RefreshCw size={14} />
+                  <span>切换到最新 v{latest.version} 后编辑扩展板</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="fw2-more-item"
+                  disabled
+                  title="当前查看历史快照，请切换到最新版本后编辑扩展板"
+                >
+                  <Lock size={14} />
+                  <span>历史版本只读（最新 v{latest.version}）</span>
+                </button>
+              )}
 
-                {canMoveFramework && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="fw2-more-item"
-                    data-testid="detail-move-framework-project"
-                    onClick={() => {
-                      setMoreToolsOpen(false);
-                      void openMoveDialog();
-                    }}
-                  >
-                    <Building2 size={14} />
-                    <span>迁移归属项目</span>
-                  </button>
-                )}
-              </div>
-            )}
+              <button
+                type="button"
+                role="menuitem"
+                className="fw2-more-item"
+                aria-expanded={showCli}
+                onClick={() => {
+                  setToolsFocus(false);
+                  setShowCli(v => !v);
+                }}
+              >
+                <Terminal size={14} />
+                <span>{showCli ? '收起脚手架命令' : '生成脚手架 / MCP 配置'}</span>
+              </button>
+
+              {canMoveFramework && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="fw2-more-item"
+                  data-testid="detail-move-framework-project"
+                  onClick={() => {
+                    setToolsFocus(false);
+                    void openMoveDialog();
+                  }}
+                >
+                  <Building2 size={14} />
+                  <span>迁移归属项目</span>
+                </button>
+              )}
+            </AnchoredPopover>
           </div>
 
           <button type="button" className={pendingVersion ? 'ep-button' : 'ep-button ep-button--primary'} data-testid="detail-open-canvas" onClick={openCanvas}>
