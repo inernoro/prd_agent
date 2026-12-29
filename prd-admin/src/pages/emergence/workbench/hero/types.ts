@@ -9,8 +9,10 @@ export interface Layout {
   field: number;
   /** 文字和卡片所在的地方，主视觉在这里淡出，不压字 */
   quiet: [Rect, Rect];
-  /** 输入框右缘中点：句子和打出来的字从这里出发 */
+  /** 桌面取输入框右侧，手机从输入框右上角绕开标题。 */
   source: { x: number; y: number };
+  focused?: boolean;
+  growing?: boolean;
   phone: boolean;
   /** 只画核本身，烤小版本用 */
   icon: boolean;
