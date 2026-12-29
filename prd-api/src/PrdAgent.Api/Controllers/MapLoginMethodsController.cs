@@ -6,7 +6,6 @@ using Fido2NetLib.Objects;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.IdentityModel.Tokens;
 using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Models.Responses;
@@ -44,18 +43,19 @@ public sealed class MapLoginMethodsController(
         if (!settings.Matches(Request) || !FederatedConsoleSessionPolicy.CanUseMap(HttpContext)
             || !MapLoginSettings.Eligible(await users.GetByIdAsync(this.GetRequiredUserId())))
             return Ok(ApiResponse<object>.Ok(new { available = false }));
+        var googleEnabled = await google.IsAvailableAsync(ct);
         // A live CDS session can navigate to independent MAP verification, but can't enumerate or edit credentials.
         if (!Independent) return Ok(ApiResponse<object>.Ok(new
         {
-            available = settings.GoogleEnabled || settings.PasskeyEnabled,
-            settings.GoogleEnabled, settings.PasskeyEnabled, verified = false, items = Array.Empty<object>()
+            available = googleEnabled || settings.PasskeyEnabled,
+            googleEnabled, settings.PasskeyEnabled, verified = false, items = Array.Empty<object>()
         }));
         var id = this.GetRequiredUserId();
         var bindings = await store.ListAsync(id, ct);
         return Ok(ApiResponse<object>.Ok(new
         {
-            available = settings.GoogleEnabled || settings.PasskeyEnabled || bindings.Count > 0,
-            settings.GoogleEnabled, settings.PasskeyEnabled, verified = proof.Verified(Request, id, Session),
+            available = googleEnabled || settings.PasskeyEnabled || bindings.Count > 0,
+            googleEnabled, settings.PasskeyEnabled, verified = proof.Verified(Request, id, Session),
             items = bindings.Select(b => new { b.BindingId, b.Provider, b.MaskedEmail, b.CreatedAt, b.LastUsedAt })
         }));
     }
@@ -224,6 +224,7 @@ public sealed class MapLoginMethodsController(
     private static bool IsInvalidWebAuthn(Exception e) =>
         e is Fido2VerificationException or JsonException or FormatException or ArgumentException or CryptographicException;
 
+    private const string GoogleNavigate = "__Host-map-google-navigate";
     private const string GoogleFlow = "__Host-map-google-flow";
     private const string GoogleReady = "__Host-map-google-ready";
     private const string SettingsPage = "/settings?tab=account";
@@ -248,14 +249,28 @@ public sealed class MapLoginMethodsController(
 
     private async Task<IActionResult> BeginGoogleAsync(string back, string? account)
     {
-        if (!settings.GoogleEnabled || !settings.IsSameOrigin(Request)) return NotFound();
+        if (!settings.IsSameOrigin(Request) || !await google.IsAvailableAsync(HttpContext.RequestAborted)) return NotFound();
         var state = LoginChallenges.RandomId();
         var flow = new GoogleLoginFlow(LoginChallenges.RandomId(), LoginChallenges.RandomId(), back,
             account, account is null ? null : Session);
         var id = await challenges.IssueAsync("google:" + state, flow);
         Response.Cookies.Delete(GoogleReady, FlowCookie());
         Response.Cookies.Append(GoogleFlow, id, FlowCookie());
-        return Ok(ApiResponse<object>.Ok(new { url = google.AuthorizationUrl(state, flow) }));
+        var navigation = await challenges.IssueAsync("google-navigate", google.AuthorizationUrl(state, flow));
+        Response.Cookies.Append(GoogleNavigate, navigation, FlowCookie());
+        return Ok(ApiResponse<object>.Ok(new { url = MapLoginSettings.Path + "/google/authorize" }));
+    }
+
+    // A same-origin navigation keeps the issuer and all outbound parameters under server control.
+    [AllowAnonymous, HttpGet("google/authorize")]
+    public async Task<IActionResult> GoogleAuthorize()
+    {
+        if (!settings.GoogleEnabled || !settings.Matches(Request)) return NotFound();
+        Response.Headers["Referrer-Policy"] = "no-referrer";
+        Response.Headers.CacheControl = "no-store";
+        Response.Cookies.Delete(GoogleNavigate, FlowCookie());
+        var url = await challenges.ConsumeAsync<string>("google-navigate", Request.Cookies[GoogleNavigate]);
+        return url is null ? LocalRedirect("/login?googleLogin=expired") : Redirect(url);
     }
 
     [AllowAnonymous, HttpGet("google/callback")]
@@ -272,7 +287,8 @@ public sealed class MapLoginMethodsController(
                 { ["googleLogin"] = result, ["returnUrl"] = flow.ReturnUrl })
             : QueryHelpers.AddQueryString(SettingsPage, "googleBind", result));
         if (error == "access_denied") return Back("cancelled");
-        if (error is not null || code is not { Length: > 0 and <= 4096 }) return Back("denied");
+        if (error == "unavailable") return Back("unavailable");
+        if (error is not null || code is not { Length: 43 }) return Back("denied");
         try
         {
             var identity = await google.RedeemAsync(code, flow, ct);
@@ -285,7 +301,6 @@ public sealed class MapLoginMethodsController(
             Response.Cookies.Append(GoogleReady, id, FlowCookie());
             return Back("complete");
         }
-        catch (SecurityTokenException) { return Back("denied"); }
         catch (Exception e) when (e is HttpRequestException or JsonException or InvalidOperationException
             || e is OperationCanceledException && !ct.IsCancellationRequested)
         {
@@ -313,7 +328,7 @@ public sealed class MapLoginMethodsController(
         return await BindAsync(new MapLoginBinding
         {
             Id = settings.BindingKey(MapLoginSettings.Google, grant.Identity.Subject), Provider = MapLoginSettings.Google,
-            Origin = settings.Origin!, UserId = user.UserId, MaskedEmail = grant.Identity.MaskedEmail
+            Origin = settings.GoogleScope!, UserId = user.UserId, MaskedEmail = grant.Identity.MaskedEmail
         }, ct);
     }
 

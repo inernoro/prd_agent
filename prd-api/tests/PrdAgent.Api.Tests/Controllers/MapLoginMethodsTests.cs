@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Formats.Cbor;
-using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
@@ -13,7 +12,6 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.IdentityModel.Tokens;
 using Moq;
 using PrdAgent.Api.Controllers;
 using PrdAgent.Api.Models.Responses;
@@ -25,10 +23,10 @@ using Xunit;
 
 namespace PrdAgent.Api.Tests.Controllers;
 
-public sealed class MapLoginMethodsTests : IDisposable
+public sealed class MapLoginMethodsTests
 {
     private const string Origin = "https://map.test";
-    private const string Audience = "test.apps.googleusercontent.com";
+    private const string Site = "cds-site:project:map";
     private const string Account = "map-user";
     private readonly User _user = new() { UserId = Account, Username = "map-member", Email = "match@example.net" };
     private readonly Mock<IUserService> _users = new();
@@ -36,24 +34,25 @@ public sealed class MapLoginMethodsTests : IDisposable
     private readonly Mock<IMapLoginStore> _store = new();
     private readonly ConcurrentDictionary<string, MapLoginBinding> _bindings = new();
     private readonly Dictionary<string, string> _cookies = new();
-    private readonly RSA _key = RSA.Create(2048);
     private readonly MapLoginMethodsController _controller;
     private readonly GoogleLoginClient _google;
     private readonly MapLoginProof _proof;
     private readonly LoginChallenges _challenges;
     private readonly List<ApiRequestLog> _audit = [];
     private string _nonce = "";
+    private string _challenge = "";
+    private bool _wrongNonce;
+    private bool _unavailable;
     private string _subject = "google-user";
     private bool _reject;
     private static readonly CancellationToken Ct = default;
-
-    public void Dispose() => _key.Dispose();
 
     public MapLoginMethodsTests()
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["MapLogin:Origin"] = Origin, ["MapLogin:Google:ClientId"] = Audience, ["MapLogin:Google:ClientSecret"] = "test-only"
+            ["CdsSso:Enabled"] = "true", ["CdsSso:Issuer"] = "https://cds.test/api/oidc",
+            ["CdsSso:ClientId"] = Site, ["CdsSso:RedirectUri"] = Origin + CdsSsoSettings.CallbackPath
         }).Build();
         var settings = new MapLoginSettings(config, CdsSsoSettings.Read(config));
         var protection = new EphemeralDataProtectionProvider();
@@ -84,45 +83,46 @@ public sealed class MapLoginMethodsTests : IDisposable
         factory.Setup(f => f.CreateClient(nameof(GoogleLoginClient))).Returns(() => new HttpClient(
             new GoogleLoginAuditHandler(writer.Object, new HttpContextAccessor(), settings, config)
             {
-                InnerHandler = new GoogleServer(this)
+                InnerHandler = new IdentityCenter(this)
             }));
-        _google = new GoogleLoginClient(settings, factory.Object);
+        _google = new GoogleLoginClient(settings, factory.Object, NullLogger<GoogleLoginClient>.Instance);
         _controller = new MapLoginMethodsController(settings, _proof, _challenges, _store.Object, _google,
             _users.Object, _sessions.Object, Mock.Of<IJwtService>(), config, NullLogger<MapLoginMethodsController>.Instance);
         Browser();
     }
 
-    private RsaSecurityKey SigningKey => new(_key) { KeyId = "local-test" };
-
-    private string SignedToken(string audience, string nonce) => new JwtSecurityTokenHandler().WriteToken(
-        new JwtSecurityToken(GoogleLoginClient.Issuer, audience,
-            [new Claim("sub", _subject), new Claim("nonce", nonce), new Claim("email", _user.Email!), new Claim("email_verified", "true")],
-            DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.AddMinutes(5),
-            new SigningCredentials(SigningKey, SecurityAlgorithms.RsaSha256)));
-
-    private sealed class GoogleServer(MapLoginMethodsTests owner) : HttpMessageHandler
+    private sealed class IdentityCenter(MapLoginMethodsTests owner) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
-            var key = owner._key.ExportParameters(false);
-            var response = req.RequestUri!.AbsoluteUri switch
+            var uri = req.RequestUri!;
+            Assert.Equal("https://cds.test", uri.GetLeftPart(UriPartial.Authority));
+            if (uri.AbsolutePath == "/api/hosted-sso/google/ready")
             {
-                "https://www.googleapis.com/oauth2/v3/certs" => new HttpResponseMessage(HttpStatusCode.OK)
+                Assert.Equal(HttpMethod.Get, req.Method);
+                var query = QueryHelpers.ParseQuery(uri.Query);
+                Assert.Equal(Site, query["client_id"]);
+                Assert.Equal(Origin + MapLoginSettings.GoogleCallback, query["redirect_uri"]);
+                return new HttpResponseMessage(owner._unavailable ? HttpStatusCode.NotFound : HttpStatusCode.OK)
+                    { Content = JsonContent.Create(new { enabled = !owner._unavailable }) };
+            }
+            Assert.Equal("/api/hosted-sso/google/exchange", uri.AbsolutePath);
+            Assert.Equal(HttpMethod.Post, req.Method);
+            var body = await req.Content!.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+            Assert.Equal(Site, body.GetProperty("client_id").GetString());
+            Assert.Equal(Origin + MapLoginSettings.GoogleCallback, body.GetProperty("redirect_uri").GetString());
+            Assert.False(body.TryGetProperty("client_secret", out _));
+            Assert.Equal(owner._challenge, Encode(SHA256.HashData(Encoding.ASCII.GetBytes(body.GetProperty("code_verifier").GetString()!))));
+            if (owner._reject) return new HttpResponseMessage(HttpStatusCode.BadRequest)
+                { Content = JsonContent.Create(new { error = "invalid_grant", error_description = "private@example.net" }) };
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new
                 {
-                    Content = JsonContent.Create(new { keys = new[] { new { kty = "RSA", kid = "local-test", alg = "RS256",
-                        n = Encode(key.Modulus!), e = Encode(key.Exponent!) } } })
-                },
-                "https://oauth2.googleapis.com/token" when owner._reject => new HttpResponseMessage(HttpStatusCode.BadRequest)
-                {
-                    Content = JsonContent.Create(new { error = "invalid_grant", error_description = "private@example.net" })
-                },
-                "https://oauth2.googleapis.com/token" => new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = JsonContent.Create(new { id_token = owner.SignedToken(Audience, owner._nonce), access_token = "private-value" })
-                },
-                _ => throw new InvalidOperationException("Unexpected provider endpoint")
+                    sub = Encode(SHA256.HashData(Encoding.UTF8.GetBytes(owner._subject))),
+                    nonce = owner._wrongNonce ? "wrong" : owner._nonce, maskedEmail = "m***@example.net"
+                })
             };
-            return Task.FromResult(response);
         }
     }
 
@@ -160,13 +160,18 @@ public sealed class MapLoginMethodsTests : IDisposable
     private async Task<string> Google(bool bind)
     {
         var start = bind ? await _controller.StartGoogleBinding() : await _controller.StartGoogle(new("/settings"));
-        var url = new Uri(Data(start).GetProperty("url").GetString()!);
+        Assert.Equal(MapLoginSettings.Path + "/google/authorize", Data(start).GetProperty("url").GetString());
+        Browser();
+        var url = new Uri(Assert.IsType<RedirectResult>(await _controller.GoogleAuthorize()).Url);
+        Assert.Equal("https://cds.test/api/hosted-sso/google/authorize", url.GetLeftPart(UriPartial.Path));
         var query = QueryHelpers.ParseQuery(url.Query);
         Assert.Equal("S256", query["code_challenge_method"]);
         Assert.Equal(Origin + MapLoginSettings.GoogleCallback, query["redirect_uri"]);
+        Assert.Equal(Site, query["client_id"]);
+        _challenge = query["code_challenge"].ToString();
         _nonce = query["nonce"].ToString();
         Browser();
-        var redirect = Assert.IsType<LocalRedirectResult>(await _controller.GoogleCallback(query["state"], "test-code", null, Ct));
+        var redirect = Assert.IsType<LocalRedirectResult>(await _controller.GoogleCallback(query["state"], LoginChallenges.RandomId(), null, Ct));
         Browser(bind ? "verified" : null);
         return redirect.Url;
     }
@@ -193,7 +198,7 @@ public sealed class MapLoginMethodsTests : IDisposable
         _users.Verify(s => s.RegisterAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
             It.IsAny<UserRole>(), It.IsAny<string?>()), Times.Never);
         Assert.Contains(_audit, log => log.AppId == "google-sso" && log.Status == "completed");
-        Assert.DoesNotContain("private-value", JsonSerializer.Serialize(_audit));
+        Assert.DoesNotContain(_nonce, JsonSerializer.Serialize(_audit));
         Assert.DoesNotContain(_user.Email!, JsonSerializer.Serialize(_audit));
     }
 
@@ -230,15 +235,16 @@ public sealed class MapLoginMethodsTests : IDisposable
     }
 
     [Fact]
-    public async Task GoogleRefusesIncorrectNonceAudienceAndStateAndAuditsProviderRejection()
+    public async Task GoogleRefusesIncorrectNonceAndStateAndAuditsCenterRejection()
     {
-        Assert.Null(_google.Validate(SignedToken(Audience, "actual"), [SigningKey], "other"));
-        Assert.Throws<SecurityTokenInvalidAudienceException>(() => _google.Validate(SignedToken("wrong", "actual"), [SigningKey], "actual"));
         await _controller.StartGoogle(new("/"));
         Browser();
         var stale = Assert.IsType<LocalRedirectResult>(await _controller.GoogleCallback(LoginChallenges.RandomId(), "code", null, Ct));
         Assert.Contains("expired", stale.Url);
-        Assert.Empty(_audit);
+        Assert.Single(_audit); // readiness only, no ticket exchange
+        _wrongNonce = true;
+        Assert.Contains("denied", await Google(false));
+        _audit.Clear();
         _reject = true;
         Assert.Contains("denied", await Google(false));
         Assert.Equal("invalid_grant", Assert.Single(_audit).ErrorCode);
@@ -298,11 +304,50 @@ public sealed class MapLoginMethodsTests : IDisposable
         }).Build();
         var settings = new MapLoginSettings(config, CdsSsoSettings.Read(config));
         Assert.Equal(Origin, settings.Origin);
-        Assert.False(settings.GoogleEnabled);
+        Assert.True(settings.GoogleEnabled);
         Assert.True(settings.IsSameOrigin(_controller.Request));
         _controller.HttpContext.Connection.RemoteIpAddress = IPAddress.Loopback;
         _controller.Request.Headers[CdsSsoSettings.ForwardedHostHeader] = "other.test";
         Assert.False(settings.Matches(_controller.Request));
+    }
+
+    [Fact]
+    public async Task MissingCenterDoesNotOfferGoogleOrBlockPasskeys()
+    {
+        _unavailable = true;
+        VerifyMap();
+        var data = Data(await _controller.Methods(Ct));
+        Assert.False(data.GetProperty("googleEnabled").GetBoolean());
+        Assert.True(data.GetProperty("passkeyEnabled").GetBoolean());
+        Assert.IsType<NotFoundResult>(await _controller.StartGoogle(new("/")));
+        Assert.Single(_audit);
+    }
+
+    [Fact]
+    public void OnlyGoogleBindingsAreSharedAcrossRegisteredPreviewsOfOneProjectAndDatabase()
+    {
+        static MapLoginSettings Settings(string branch, string project = "map", string database = "preview", bool gateway = true)
+        {
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["CdsSso:Enabled"] = "true", ["CdsSso:Issuer"] = "https://cds.test/api/oidc",
+                ["CdsSso:ClientId"] = branch == "prod" ? Site : "cds-site:" + branch,
+                ["CdsSso:RedirectUri"] = "https://" + branch + ".test" + CdsSsoSettings.CallbackPath,
+                ["CDS_PROJECT_ID"] = project, ["MongoDB:DatabaseName"] = database,
+                ["CDS_PREVIEW_SSO_TRUST_GATEWAY"] = gateway ? "1" : "0"
+            }).Build();
+            return new MapLoginSettings(config, CdsSsoSettings.Read(config));
+        }
+        var a = Settings("a");
+        var b = Settings("b");
+        Assert.True(a.GoogleEnabled && b.GoogleEnabled);
+        Assert.False(Settings("b", gateway: false).GoogleEnabled);
+        var key = a.BindingKey("google", "subject");
+        Assert.Equal(key, b.BindingKey("google", "subject"));
+        Assert.NotEqual(key, Settings("b", project: "other").BindingKey("google", "subject"));
+        Assert.NotEqual(key, Settings("b", database: "other").BindingKey("google", "subject"));
+        Assert.NotEqual(key, Settings("prod").BindingKey("google", "subject"));
+        Assert.NotEqual(a.BindingKey("passkey", "credential"), b.BindingKey("passkey", "credential"));
     }
 
     [Fact]

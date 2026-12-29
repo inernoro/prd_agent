@@ -16,6 +16,7 @@ export const api = {
     miduoPlanetLogin: () => '/api/v1/auth/miduo-planet/login',
     loginMethods: () => '/api/v1/auth/methods',
     removeLoginMethod: (id: string) => `/api/v1/auth/methods/${encodeURIComponent(id)}`,
+    googleAuthorize: () => '/api/v1/auth/methods/google/authorize',
     googleStart: () => '/api/v1/auth/methods/google/start',
     googleLogin: () => '/api/v1/auth/methods/google/login',
     googleBindStart: () => '/api/v1/auth/methods/google/bind/start',

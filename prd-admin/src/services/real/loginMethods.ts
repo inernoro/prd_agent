@@ -39,10 +39,9 @@ export async function beginGoogle(returnUrl?: string) {
     method: 'POST', auth: bind, body: bind ? {} : { returnUrl },
   });
   if (!result.success) return result;
-  const url = new URL(result.data.url);
-  if (url.origin !== 'https://accounts.google.com' || url.pathname !== '/o/oauth2/v2/auth')
+  if (result.data.url !== api.auth.googleAuthorize())
     return fail('GOOGLE_UNAVAILABLE', '暂时无法连接 Google，请稍后重试。');
-  window.location.assign(url.href);
+  window.location.assign(api.auth.googleAuthorize());
   return result;
 }
 

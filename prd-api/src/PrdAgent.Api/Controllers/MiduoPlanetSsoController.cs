@@ -85,7 +85,8 @@ public class MiduoPlanetSsoController : ControllerBase
         {
             Items = items,
             PasskeyEnabled = methodsAvailable && login!.PasskeyEnabled,
-            GoogleEnabled = methodsAvailable && login!.GoogleEnabled,
+            GoogleEnabled = methodsAvailable && HttpContext.RequestServices?.GetService<GoogleLoginClient>() is { } google
+                && await google.IsAvailableAsync(HttpContext.RequestAborted),
             CdsEnabled = cdsEnabled,
             CdsPreviewBindingCheck = cdsEnabled && cds.PreviewBindingScope is not null,
             CdsProjectStatusUrl = cdsEnabled && cds.IsProjectClient ? cds.ProjectCheckUrl("ready") : null,

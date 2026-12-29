@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Router, urlencoded, type Request, type RequestHandler, type Response } from 'express';
 import { buildAccountSessionCookies, GH_SESSION_COOKIE, sessionCookieName } from './auth.js';
+import { createHostedGoogleRouter } from './hosted-google.js';
 import { isRecentAuthentication, readAuthCookie, trustedAuthOrigin } from './passkeys.js';
 import { PROJECT_SITE_PREFIX, isApplicationPath, preferenceKey, siteReturnPath, type HostedSso, type Site } from '../services/hosted-sso.js';
 import type { AuthService } from '../services/auth-service.js';
@@ -178,6 +179,10 @@ export function createHostedSsoRouter(deps: {
     res.locals.cdsSuppressRequestBodyLog = true;
     next();
   });
+
+  if (oidcStore) router.use('/hosted-sso/google', createHostedGoogleRouter({
+    sso, store: oidcStore, primaryHost, backChannel: isPanelBackChannel, clientPrefix: CLIENT_PREFIX,
+  }));
 
   // Only the preview proxy supplies this source host. These public responses
   // never carry a browser session or a CDS identity.

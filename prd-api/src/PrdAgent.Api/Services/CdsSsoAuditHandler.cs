@@ -15,7 +15,7 @@ public sealed class CdsSsoAuditHandler(
 
 public sealed class GoogleLoginAuditHandler(
     IMiduoPlanetSsoAuditWriter auditWriter, IHttpContextAccessor contexts, MapLoginSettings settings, IConfiguration config)
-    : OidcAuditHandler(auditWriter, contexts, config, "google", settings.ClientId, GoogleLoginClient.Issuer, settings.Origin);
+    : OidcAuditHandler(auditWriter, contexts, config, "google", settings.ClientId, settings.Issuer?.AbsoluteUri, settings.Origin);
 
 public abstract class OidcAuditHandler(IMiduoPlanetSsoAuditWriter auditWriter, IHttpContextAccessor contexts,
     IConfiguration config, string provider, string? clientId, string? issuer, string? callbackOrigin)
@@ -28,7 +28,7 @@ public abstract class OidcAuditHandler(IMiduoPlanetSsoAuditWriter auditWriter, I
     private static readonly string[] ProtocolFields =
     [
         "issuer", "authorization_endpoint", "token_endpoint", "userinfo_endpoint", "jwks_uri", "keys",
-        "access_token", "id_token", "expires_in", "token_type", "scope", "sub", "preferred_username", "error", "error_description"
+        "access_token", "id_token", "expires_in", "token_type", "scope", "sub", "nonce", "enabled", "preferred_username", "error", "error_description"
     ];
     private static readonly HashSet<string> ErrorCodes = new(StringComparer.Ordinal)
     {

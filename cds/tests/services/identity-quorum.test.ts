@@ -201,6 +201,12 @@ describe('identity-only authority', () => {
     }
     expect(identityEndpoint('GET', '/api/oidc/.well-known/openid-configuration')).toBe(true);
     expect(identityEndpoint('POST', '/api/oidc/token')).toBe(true);
+    for (const action of ['ready', 'authorize', 'callback']) {
+      expect(identityEndpoint('GET', '/api/hosted-sso/google/' + action)).toBe(true);
+      expect(identityEndpoint('POST', '/api/hosted-sso/google/' + action)).toBe(false);
+    }
+    expect(identityEndpoint('POST', '/api/hosted-sso/google/exchange')).toBe(true);
+    expect(identityEndpoint('GET', '/api/hosted-sso/google/exchange')).toBe(false);
     expect(identityEndpoint('GET', '/api/credentials/self-check')).toBe(true);
     expect(identityEndpoint('GET', '/api/cluster/identity/status')).toBe(true);
     expect(identityEndpoint('POST', '/api/cluster/identity/status')).toBe(false);

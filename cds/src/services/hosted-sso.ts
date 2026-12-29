@@ -285,6 +285,18 @@ export class HostedSso {
       deniedUserIds: config.deniedUserIds, application: app };
   }
 
+  /** Only MAP's registered API may receive identity tickets, including after a route change. */
+  googleSite(id: string, callback: string): Site | undefined {
+    const site = this.site(id);
+    if (!site || site.application.loginPath !== previewLogin.start || site.application.callbackPath !== previewLogin.callback) return;
+    if (site.scope === 'project') return site;
+    const branch = this.state.getBranch(id);
+    const policy = this.state.getProject(site.projectId)?.hostedSso;
+    if (!branch || branch.archive || branch.mirror || !policy || !standardPreview(policy)) return;
+    const routes = this.bestRoutes(site.origin.host, callback);
+    if (routes.length && routes.every(route => route.branchId === id && route.profileId === policy.apiProfileId)) return site;
+  }
+
   private bestRoutes(host: string, path: string) {
     const matches = this.routes(host).filter(route => route.host.toLowerCase() === host && route.weight > 0
       && pathPrefixMatches(route.pathPrefix, path));

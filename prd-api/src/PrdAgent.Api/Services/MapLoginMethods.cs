@@ -17,9 +17,14 @@ public sealed class MapLoginSettings(IConfiguration config, CdsSsoSettings cds)
     public const string GoogleCallback = Path + "/google/callback";
     public const string Google = "google";
     public const string Passkey = "passkey";
-    public string? ClientId { get; } = config["MapLogin:Google:ClientId"]?.Trim();
-    internal string? ClientSecret { get; } = config["MapLogin:Google:ClientSecret"]?.Trim();
-    public bool GoogleEnabled => ClientId is { Length: > 0 } && !string.IsNullOrEmpty(ClientSecret);
+    public string ClientId => cds.ClientId;
+    internal Uri? Issuer => cds.Issuer;
+    public bool GoogleEnabled => Issuer is not null && Origin is not null && GoogleScope is not null
+        && cds.RedirectUri?.GetLeftPart(UriPartial.Authority) == Origin;
+    // Only Google account links are portable within a trusted preview project and database.
+    // Passkeys, browser flows and production credentials stay scoped to their own sites.
+    internal string? GoogleScope => cds.IsProjectClient ? cds.Scope : cds.PreviewBindingScope;
+    internal string? ScopeFor(string provider) => provider == Google ? GoogleScope : Origin;
     public string? Origin { get; } = ReadOrigin(config["MapLogin:Origin"])
         ?? ReadOrigin(cds.RedirectUri?.GetLeftPart(UriPartial.Authority));
     public bool PasskeyEnabled { get; } = config.GetValue("MapLogin:PasskeyEnabled", true);
@@ -42,7 +47,7 @@ public sealed class MapLoginSettings(IConfiguration config, CdsSsoSettings cds)
         user is { Status: UserStatus.Active, UserType: UserType.Human, MustResetPassword: false, UserId.Length: > 0 }
             && user.UserId != AdminPermissionCatalog.RootUserId;
 
-    internal string BindingKey(string provider, string subject) => Digest($"{Origin}\n{provider}\n{subject}");
+    internal string BindingKey(string provider, string subject) => Digest($"{ScopeFor(provider)}\n{provider}\n{subject}");
     internal static string Digest(string input) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
 }
 
@@ -118,13 +123,24 @@ public sealed class MapLoginStore(MongoDbContext db, MapLoginSettings settings) 
 {
     private readonly IMongoCollection<MapLoginBinding> _bindings = db.MapLoginBindings;
 
+    private FilterDefinition<MapLoginBinding> Owned(string userId)
+    {
+        var origin = settings.Origin;
+        var google = settings.GoogleScope;
+        return Builders<MapLoginBinding>.Filter.Where(b => b.UserId == userId &&
+            ((b.Provider == MapLoginSettings.Passkey && b.Origin == origin)
+             || (google != null && b.Provider == MapLoginSettings.Google && b.Origin == google)));
+    }
+
     public Task<List<MapLoginBinding>> ListAsync(string userId, CancellationToken ct) =>
-        _bindings.Find(b => b.Origin == settings.Origin && b.UserId == userId).SortBy(b => b.CreatedAt).ToListAsync(ct);
+        _bindings.Find(Owned(userId)).SortBy(b => b.CreatedAt).ToListAsync(ct);
 
     public async Task<MapLoginBinding?> FindAsync(string provider, string subject, CancellationToken ct)
     {
         var key = settings.BindingKey(provider, subject);
-        return await _bindings.Find(b => b.Id == key && b.Origin == settings.Origin && b.Provider == provider).FirstOrDefaultAsync(ct);
+        var scope = settings.ScopeFor(provider);
+        if (scope is null) return null;
+        return await _bindings.Find(b => b.Id == key && b.Origin == scope && b.Provider == provider).FirstOrDefaultAsync(ct);
     }
 
     public async Task<bool> AddAsync(MapLoginBinding binding, CancellationToken ct)
@@ -134,12 +150,12 @@ public sealed class MapLoginStore(MongoDbContext db, MapLoginSettings settings) 
     }
 
     public async Task<bool> RemoveAsync(string userId, string bindingId, CancellationToken ct) =>
-        (await _bindings.DeleteOneAsync(b => b.BindingId == bindingId && b.Origin == settings.Origin && b.UserId == userId, ct)).DeletedCount == 1;
+        (await _bindings.DeleteOneAsync(Owned(userId) & Builders<MapLoginBinding>.Filter.Eq(b => b.BindingId, bindingId), ct)).DeletedCount == 1;
 
     // A removed or replaced credential, or another successful assertion advancing the counter, invalidates this attempt.
     public async Task<bool> UseAsync(MapLoginBinding binding, long counter, CancellationToken ct) =>
         (await _bindings.UpdateOneAsync(b => b.Id == binding.Id && b.BindingId == binding.BindingId
-                && b.Origin == settings.Origin && b.UserId == binding.UserId && b.SignatureCounter == binding.SignatureCounter,
+                && b.Provider == binding.Provider && b.Origin == settings.ScopeFor(binding.Provider) && b.UserId == binding.UserId && b.SignatureCounter == binding.SignatureCounter,
             Builders<MapLoginBinding>.Update.Set(b => b.SignatureCounter, counter).Set(b => b.LastUsedAt, DateTime.UtcNow),
             cancellationToken: ct)).MatchedCount == 1;
 }

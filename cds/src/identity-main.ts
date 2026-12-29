@@ -25,9 +25,10 @@ import { StateService } from './services/state.js';
 const DISCOVERY = '/api/cluster/identity/status';
 const GET = new Set([DISCOVERY, '/api/credentials/self-check', '/login', '/login.html', '/api/auth/public-status', '/api/auth/bootstrap-status',
   '/api/auth/sign-in-notice', '/api/auth/status', '/api/me', '/api/cluster/identity/login', '/api/hosted-sso/panel/status',
-  '/api/hosted-sso/panel/session', '/api/hosted-sso/panel/start']);
+  '/api/hosted-sso/panel/session', '/api/hosted-sso/panel/start',
+  '/api/hosted-sso/google/ready', '/api/hosted-sso/google/authorize', '/api/hosted-sso/google/callback']);
 const POST = new Set(['/api/auth/login', '/api/auth/logout', '/api/cluster/identity/resolve',
-  '/api/cluster/identity/exchange', '/api/hosted-sso/panel/check']);
+  '/api/cluster/identity/exchange', '/api/hosted-sso/panel/check', '/api/hosted-sso/google/exchange']);
 
 // The same dashboard uses /_cds/api when it is served at a real hostname.
 // Normalize *before* the exact path, origin and browser checks like createServer.
