@@ -528,6 +528,17 @@ export class StateService {
       .toLowerCase();
   }
 
+  /**
+   * These startup migrations only update configuration (including log archives),
+   * project metadata and branches. Include all three: split snapshots are taken
+   * at flush, after load has also removed stale queues and normalized defaults.
+   * Deployment records, approvals, activity and delivery history are read-only
+   * here. A migration that edits them must supply its own complete scope.
+   */
+  private saveStartupConfiguration(): void {
+    this.save([{ kind: 'projects' }, { kind: 'branches' }, ...HINT_GLOBAL]);
+  }
+
   load(): void {
     // P3: delegate to the backing store. JsonStateBackingStore preserves
     // the legacy file-I/O + .bak.* recovery semantics; Mongo/DualWrite
@@ -606,7 +617,7 @@ export class StateService {
           identityBaselineAdded = true;
         }
       }
-      if (identityBaselineAdded) this.save();
+      if (identityBaselineAdded) this.saveStartupConfiguration();
       this.migrateProjectSlugs();
       // PR_A: 把旧的 4 个全局字段 seed 到所有项目（首次启动只跑一遍，
       // 已经有项目级值的字段会被跳过）。详见方法顶部注释。
@@ -753,7 +764,7 @@ export class StateService {
       profile.retiredCatalogCacheMounts = mergeRetiredCatalogCaches(profile.retiredCatalogCacheMounts || [], result.retired);
       changed = true;
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -806,7 +817,7 @@ export class StateService {
       }
       changed = true;
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -842,7 +853,7 @@ export class StateService {
         changed = true;
       }
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -879,7 +890,7 @@ export class StateService {
       createdAt: now,
       updatedAt: now,
     });
-    this.save();
+    this.saveStartupConfiguration();
   }
 
   private dropEmptyLegacyDefaultProject(): void {
@@ -897,7 +908,7 @@ export class StateService {
       changed = true;
     }
     if (changed) {
-      this.save();
+      this.saveStartupConfiguration();
     }
   }
 
@@ -935,7 +946,7 @@ export class StateService {
         changed = true;
       }
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -1010,7 +1021,7 @@ export class StateService {
       if (ensureProjectId(rule)) changed = true;
     }
 
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -1035,7 +1046,7 @@ export class StateService {
       project.dockerNetwork = `cds-proj-${project.id}`;
       changed = true;
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -1086,7 +1097,7 @@ export class StateService {
         changed = true;
       }
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /** Listeners notified after every save() */
@@ -5168,7 +5179,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       const compacted = this.compactEnvChangeLog('_global', globalLog);
       if (compacted !== globalLog) { this.state.globalEnvironmentChangeLog = compacted; changed = true; }
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   recordEnvironmentAuditEffect(run: DeploymentRun): void {
