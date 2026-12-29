@@ -404,7 +404,7 @@ export function EmergenceWorkbench() {
   const [highlight, mark] = useState<string>();
   const [trip, setTrip] = useState<Passage>();
   const finishTrip = useCallback(() => { setTrip(undefined); mark(undefined); }, []);
-  const stops = useMemo(() => mode === 'home' ? stopsOf(userId) : [], [userId, mode]);
+  const stops = useMemo(() => mode === 'home' && history ? stopsOf(userId) : [], [userId, mode, history]);
   const orbit = mode === 'home' && !arriving && !historyError && past.length > 0;
   const markCard = (el: EventTarget | null) => mark(el instanceof Element ? el.closest<HTMLElement>('[data-session]')?.dataset.session : undefined);
   const atNode = run?.kind === 'explore' ? run.nodeId : selected;
@@ -430,6 +430,8 @@ export function EmergenceWorkbench() {
     if (!sure || !await remove(item.id)) return false;
     forgetStop(userId, item.id);
     mark(undefined);
+    // 第一页删空时仍可能有更早的记录，把后续星球补回近轨。
+    void loadHistory();
     return true;
   };
   const growing = growingRun(session), probing = probingRun(session);

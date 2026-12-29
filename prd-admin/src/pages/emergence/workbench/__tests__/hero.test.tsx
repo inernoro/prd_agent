@@ -10,13 +10,13 @@ import { GatherStage } from '../GatherStage';
 import { heroLayout, type Flight } from '../hero/Hero';
 import { SYSTEM_LINES } from '../hero/lines';
 import { useWorkbench } from '../store';
-import { forgetStop, lastStop, saveStop, stopsOf } from '../HomeIdeas';
+import { forgetStop, lastStop, saveStop, stopsOf, useLastStop } from '../HomeIdeas';
 import { placeWorlds, skyOf } from '../hero/starfield';
 import { atlasOf, orbitOf } from '../hero/constellations';
 import { topicsOf } from '../hero/topics';
 
-const api = vi.hoisted(() => ({ trees: vi.fn(), material: vi.fn() }));
-vi.mock('@/services', async (load) => ({ ...await load<object>(), listEmergenceTrees: api.trees, readEmergenceMaterial: api.material }));
+const api = vi.hoisted(() => ({ trees: vi.fn(), material: vi.fn(), detail: vi.fn() }));
+vi.mock('@/services', async (load) => ({ ...await load<object>(), listEmergenceTrees: api.trees, readEmergenceMaterial: api.material, getEmergenceTree: api.detail }));
 vi.mock('@/hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ isMobile: false }), useIsMobile: () => false }));
 const scene = vi.hoisted(() => ({ create: vi.fn(), webgl: true }));
 vi.mock('../hero/scene', () => ({ createScene: scene.create }));
@@ -133,6 +133,21 @@ it('上次探索不在最近列表时，不能跳到更早的树，补读后恢�
   expect(lastStop('reader', recent)).toBeUndefined();
   expect(lastStop('reader', recent, recent[0])).toBeUndefined();
   expect(lastStop('reader', recent, { id: 'far', title: '旧想法', directions: 9 })).toEqual({ ...last, title: '旧想法' });
+});
+
+it('最近一页删空后仍能按原树取回停留位置，未读完时不提前查询', async () => {
+  saveStop('reader', { tree: 'far', node: 'target', depth: 3 });
+  api.detail.mockClear().mockResolvedValue({ success: true, data: { tree: { id: 'far', title: '旧想法' }, nodes: [{ id: 'target' }] } });
+  function Probe({ loaded }: { loaded: boolean }) {
+    const stop = useLastStop('reader', loaded ? [] : undefined);
+    return <span>{stop?.title}{stop?.node}</span>;
+  }
+  await act(async () => root.render(<Probe loaded={false} />));
+  expect(api.detail).not.toHaveBeenCalled();
+  await act(async () => root.render(<Probe loaded />));
+  expect(api.detail).toHaveBeenCalledTimes(1);
+  expect(api.detail).toHaveBeenCalledWith('far');
+  expect(host.textContent).toBe('旧想法target');
 });
 
 it('每棵树分别记住方向和取景，重选不会抹掉镜头，删除后仍能回到另一棵', () => {

@@ -65,7 +65,8 @@ export function lastStop(user: string | undefined, history: ResumeTree[], older?
 /** 最近更新的几棵树不一定是刚才浏览的树。仅补读上次那棵，不用另一棵代替。 */
 export function useLastStop(user: string | undefined, history?: EmergenceTreeSummary[]) {
   const [extra, setExtra] = useState<{ user: string; item: ResumeTree }>();
-  const id = history?.length && user ? stopsOf(user)[0]?.tree : undefined;
+  // [] 只说明当前页已空，不能用它断定账号没有较早的树。
+  const id = history && user ? stopsOf(user)[0]?.tree : undefined;
   const missing = id && !history?.some(row => row.id === id) ? id : undefined;
   useEffect(() => {
     setExtra(undefined);
