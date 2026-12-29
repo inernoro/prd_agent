@@ -4,7 +4,7 @@ import { MotionLink as Link, useLastReturnedSurfaceCard } from '@/components/lay
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
-import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
+import type { DesignComment, DesignEntry, DesignModuleRef, DesignRequirement, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFrameworkCards';
 import { LibraryCoverImage } from './LibraryCoverImage';
 import { DesignFrameworkHub } from './DesignPanels';
@@ -1686,7 +1686,7 @@ function DesignBoardCard({
 
 const frameworkDrawer = cardSnapshot<string>();
 
-export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, viewedBoards, dismissedStatusMap, onMarkAllChangesRead, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onMergeBoard, onDeleteBoard, onOpenTutorial, allProjectsMode = false, entryProjectByRef, entryProjectMap, projectNamesById }: {
+export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, viewedBoards, dismissedStatusMap, onMarkAllChangesRead, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onMergeBoard, onDeleteBoard, onOpenTutorial, allProjectsMode = false, entryProjectByRef, briefProjectByRef, entryProjectMap, projectNamesById }: {
   workspace: DesignWorkspace;
   boards?: DesignBoardEntry[];
   kindFilter?: LibraryKindFilter;
@@ -1706,6 +1706,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   onOpenTutorial?: () => void;
   allProjectsMode?: boolean;
   entryProjectByRef?: WeakMap<DesignEntry, { id: string; name: string }>;
+  briefProjectByRef?: WeakMap<DesignRequirement, { id: string; name: string }>;
   entryProjectMap?: Readonly<Record<string, { id: string; name: string }>>;
   projectNamesById?: Readonly<Record<string, string>>;
 }) {
@@ -2482,24 +2483,34 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       />
     );
   };
-  const renderBriefCard = (brief: typeof requirements[number]) => (
-    <SurfaceCard asChild key={brief.designKey} surfaceId={`brief:${brief.designKey}`}>
-      <Link
-        className="dw-design-card dw-brief-card"
-        to={'/design?' + new URLSearchParams({ project: projectId, brief: brief.designKey })}
-      >
-        <span className="dw-thumb">
-          {isNewDesignRequirement(brief, viewer) && <small className="dw-card-new">新需求</small>}
-          <Folder size={24} aria-hidden />
-        </span>
-        <footer>
-          <div className="dw-card-heading"><strong className="dw-card-title">{brief.title}</strong></div>
-          <div className="dw-card-meta"><span className="db-card-meta-lead"><span className="dw-status">待出稿</span></span><time className="db-card-time" dateTime={brief.sharedAt}>{designUpdatedTimeLabel(brief.sharedAt)}</time></div>
-          <div className="dw-card-provenance"><small className="dw-card-framework">{brief.assignee?.label ?? '等设计方认领'}</small></div>
-        </footer>
-      </Link>
-    </SurfaceCard>
-  );
+  const renderBriefCard = (brief: typeof requirements[number]) => {
+    const briefOwner = briefProjectByRef?.get(brief);
+    const briefProjectId = briefOwner?.id || projectId;
+    return (
+      <SurfaceCard asChild key={`${briefProjectId}:${brief.designKey}`} surfaceId={`brief:${brief.designKey}`}>
+        <Link
+          className="dw-design-card dw-brief-card"
+          to={'/design?' + new URLSearchParams({ project: briefProjectId, brief: brief.designKey })}
+        >
+          <span className="dw-thumb">
+            {isNewDesignRequirement(brief, viewer) && <small className="dw-card-new">新需求</small>}
+            <Folder size={24} aria-hidden />
+          </span>
+          <footer>
+            <div className="dw-card-heading"><strong className="dw-card-title">{brief.title}</strong></div>
+            <div className="dw-card-meta">
+              <span className="db-card-meta-lead">
+                {allProjectsMode && briefOwner?.name ? <span className="db-project-chip">{briefOwner.name}</span> : null}
+                <span className="dw-status">待出稿</span>
+              </span>
+              <time className="db-card-time" dateTime={brief.sharedAt}>{designUpdatedTimeLabel(brief.sharedAt)}</time>
+            </div>
+            <div className="dw-card-provenance"><small className="dw-card-framework">{brief.assignee?.label ?? '等设计方认领'}</small></div>
+          </footer>
+        </Link>
+      </SurfaceCard>
+    );
+  };
   const cardGrid = (rows: DesignEntry[]) => <div className={layout}>{rows.map(renderCard)}</div>;
   const focusLabels: Record<'mine' | 'changes' | 'today', string> = {
     mine: '谁找我 · 待处理',
@@ -3308,7 +3319,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           </section>}
           {attentionOnly && !pendingTotal && <p className="dw-placeholder">当前范围没有等你处理的事项。</p>}
           {teamOnly && (teamBriefs.length
-            ? <DesignRequirementList workspace={workspace} viewer={viewer} requirements={teamBriefs} />
+            ? <DesignRequirementList workspace={workspace} viewer={viewer} requirements={teamBriefs} briefProjectByRef={briefProjectByRef} />
             : <p className="dw-placeholder">当前范围没有待认领的需求。</p>)}
 
           {/* 分支 A（全局默认）：非文件夹 · 全部最新更新时间结构流（一次性看全部，按真实最新更新时间倒序与时间轴分段，绝不把最近更新藏进文件夹） */}
@@ -3374,7 +3385,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           {isInsideNamedFolder && !attentionOnly && !teamOnly && (
             <>
               {module?.note && <p className="dw-muted">{module.note}</p>}
-              {folderBriefs.length > 0 && <DesignRequirementList workspace={workspace} viewer={viewer} requirements={folderBriefs} />}
+              {folderBriefs.length > 0 && <DesignRequirementList workspace={workspace} viewer={viewer} requirements={folderBriefs} briefProjectByRef={briefProjectByRef} />}
               {!selected.length && !filteredTabBoards.length && !folderBriefs.length && (
                 <p className="dw-placeholder">{hasAnyBoards ? '这个文件夹还没有匹配的设计稿或草稿。' : '这个范围没有匹配的稿件。'}</p>
               )}

@@ -4,6 +4,7 @@ import {
   adoptedFrameworkVersion,
   type DesignEntry,
   type DesignFramework,
+  type DesignRequirement,
   type DesignSystem,
   type DesignViewerState,
   type DesignWorkspace,
@@ -25,6 +26,9 @@ export interface AllProjectsDesignState {
   workspace?: DesignWorkspace;
   /** 以 DesignEntry 对象引用为键，彻底避免跨项目同名 ID 碰撞 */
   entryProjectByRef: WeakMap<DesignEntry, { id: string; name: string }>;
+  /** 以 DesignRequirement 对象引用为键，确保全项目聚合需求直达真实所属项目 */
+  briefProjectByRef: WeakMap<DesignRequirement, { id: string; name: string }>;
+  loadedProjectIds: string[];
   entryProjectMap: Record<string, { id: string; name: string }>;
   frameworkProjectMap: Record<string, string>;
   projectNamesById: Record<string, string>;
@@ -39,6 +43,8 @@ export function useAllProjectsDesign(
     loading: enabled && options.length > 0,
     failedProjects: [],
     entryProjectByRef: new WeakMap(),
+    briefProjectByRef: new WeakMap(),
+    loadedProjectIds: [],
     entryProjectMap: {},
     frameworkProjectMap: {},
     projectNamesById: {},
@@ -51,6 +57,8 @@ export function useAllProjectsDesign(
         loading: false,
         failedProjects: [],
         entryProjectByRef: new WeakMap(),
+        briefProjectByRef: new WeakMap(),
+        loadedProjectIds: [],
         entryProjectMap: {},
         frameworkProjectMap: {},
         projectNamesById: {},
@@ -103,6 +111,8 @@ export function useAllProjectsDesign(
           error: firstError ?? '暂时无法读取设计工作区，请稍后重试',
           failedProjects,
           entryProjectByRef: new WeakMap(),
+          briefProjectByRef: new WeakMap(),
+          loadedProjectIds: [],
           entryProjectMap: {},
           frameworkProjectMap: {},
           projectNamesById,
@@ -115,6 +125,7 @@ export function useAllProjectsDesign(
         loaded[0]!.workspace;
 
       const entryProjectByRef = new WeakMap<DesignEntry, { id: string; name: string }>();
+      const briefProjectByRef = new WeakMap<DesignRequirement, { id: string; name: string }>();
       const entryProjectMap: Record<string, { id: string; name: string }> = {};
       const frameworkProjectMap: Record<string, string> = {};
       const designs: DesignEntry[] = [];
@@ -179,6 +190,7 @@ export function useAllProjectsDesign(
           }
         }
         for (const req of workspace.requirements ?? []) {
+          briefProjectByRef.set(req, { id: project.id, name: label });
           requirements.push(req);
         }
         for (const way of workspace.ways ?? []) {
@@ -240,6 +252,8 @@ export function useAllProjectsDesign(
         failedProjects,
         workspace: mergedWorkspace,
         entryProjectByRef,
+        briefProjectByRef,
+        loadedProjectIds: loaded.map(item => item.project.id),
         entryProjectMap,
         frameworkProjectMap,
         projectNamesById,

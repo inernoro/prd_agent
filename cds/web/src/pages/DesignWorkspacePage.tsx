@@ -1674,6 +1674,18 @@ export function DesignWorkspacePage() {
   const viewedBrief = requirement?.designKey;
   const viewedBriefAt = requirement?.sharedAt;
   const viewingLibrary = !requirementKey && !draftId && !boardId && !activeBoard && !framework && !frameworkList && !waysLibrary;
+  const allProjectsVisitedKey = allProjectsMode && viewingLibrary && serverReading && allProjectsDesign.loadedProjectIds.length > 0
+    ? allProjectsDesign.loadedProjectIds.join(',') : '';
+  useEffect(() => {
+    if (!allProjectsVisitedKey) return;
+    const controller = new AbortController();
+    for (const targetProject of allProjectsVisitedKey.split(',')) {
+      if (!targetProject) continue;
+      void apiRequest<{ projectId: string; viewer: DesignViewerState }>(designPath(targetProject) + '/viewed',
+        { method: 'POST', body: { kind: 'library' }, signal: controller.signal }).catch(() => {});
+    }
+    return () => controller.abort();
+  }, [allProjectsVisitedKey]);
   useEffect(() => {
     if (!readKey) return;
     const mark = viewedDesign && viewedVersion ? { kind: 'design', designId: viewedDesign, version: viewedVersion,
@@ -2887,6 +2899,7 @@ export function DesignWorkspacePage() {
         <DesignLibrary workspace={workspace} boards={boards} kindFilter={kindFilter} query={query} onChange={changeLibrary} mode={mode}
           allProjectsMode={allProjectsMode}
           entryProjectByRef={allProjectsMode ? allProjectsDesign.entryProjectByRef : undefined}
+          briefProjectByRef={allProjectsMode ? allProjectsDesign.briefProjectByRef : undefined}
           entryProjectMap={allProjectsMode ? allProjectsDesign.entryProjectMap : undefined}
           projectNamesById={allProjectsMode ? allProjectsDesign.projectNamesById : undefined}
           viewer={viewer} viewedBoards={viewedBoards} dismissedStatusMap={dismissedStatusMap} onMarkAllChangesRead={markAllChangesRead} frameworkList={frameworkList} onFramework={selectFramework}
