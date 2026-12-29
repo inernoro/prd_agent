@@ -75,3 +75,22 @@ test('P0 页面手机卡片化与文案方向去桌面化守卫', () => {
   const genDetail = read('src/components/GenerationDetailsDrawer.tsx');
   assert.ok(genDetail.includes('className="lg-trace-link"'), '请求详情关联调用链应使用统一语义链接样式');
 });
+
+test('全站矢量等宽字体与成员/预算/审计三页 A3 升级契约', () => {
+  const mainTsx = read('src/main.tsx');
+  assert.ok(mainTsx.includes('@fontsource-variable/jetbrains-mono'), '应自托管引入 JetBrains Mono 消除 Windows 像素字');
+  const themeCss = read('src/theme.css');
+  assert.match(themeCss, /--font-mono:\s*'JetBrains Mono Variable'/, '--font-mono 首位必须使用 JetBrains Mono Variable，禁止把 ui-monospace 放首位');
+
+  const orgPage = read('src/pages/OrganizationPage.tsx');
+  assert.ok(orgPage.includes('org-kind-seg'), '成员页应支持真人成员与平台自动化账号分流');
+  assert.ok(orgPage.includes('describeMemberAuthSource'), '成员页应展示清晰的登录授权方式');
+
+  const usagePage = read('src/pages/UsagePage.tsx');
+  assert.ok(usagePage.includes('data-a3="usage-kpis"'), '预算与用量页应采用 4 栏 A3 竖细线 KPI 带');
+
+  const auditsPage = read('src/pages/AuditsPage.tsx');
+  assert.ok(auditsPage.includes('audits-scope-seg'), '操作审计页应支持配置变更与系统巡检分流');
+  assert.ok(auditsPage.includes('<AuditDetailDrawer'), '操作审计页应使用右侧 A3 详情抽屉替代行内原始 JSON');
+  assert.ok(auditsPage.includes('lg-audit-cell-btn'), '操作审计页各字段应支持直接点击筛选');
+});
