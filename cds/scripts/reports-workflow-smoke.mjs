@@ -111,6 +111,16 @@ async function fixture({ width = 1440, theme = 'light', count = 2, reviews = 2, 
 async function settled(page) {
   await page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
 }
+async function dismissReportMenu(page) {
+  // 等菜单接管键盘及指针事件后再按 Esc，避免在浮层注册完成前发键。
+  await page.waitForFunction(() => {
+    const menu = document.activeElement?.closest('[role="menu"]');
+    return menu && getComputedStyle(document.body).pointerEvents === 'none' && getComputedStyle(menu).pointerEvents === 'auto';
+  });
+  await settled(page);
+  await page.keyboard.press('Escape');
+  await page.getByRole('menu').waitFor({ state: 'hidden' });
+}
 async function shot(page, name) { await settled(page); await page.screenshot({ path: path.join(out, name + '.png') }); }
 async function check(name, run) {
   if (process.env.CDS_REPORTS_CASE && !process.env.CDS_REPORTS_CASE.split('|').some(filter => name.includes(filter))) return;
@@ -457,14 +467,8 @@ try {
         }
         await record.getByRole('button', { name: '打开报告操作菜单' }).click();
         await page.getByRole('menu').waitFor();
-        // 等菜单接管键盘及指针事件后再按 Esc，避免在浮层注册完成前发键。
-        await page.waitForFunction(() => {
-          const menu = document.activeElement?.closest('[role="menu"]');
-          return menu && getComputedStyle(document.body).pointerEvents === 'none' && getComputedStyle(menu).pointerEvents === 'auto';
-        });
-        await settled(page);
         assert.equal(await page.locator('iframe:visible').count(), 0, 'More does not accidentally open the report');
-        await page.keyboard.press('Escape'); await page.getByRole('menu').waitFor({ state: 'hidden' });
+        await dismissReportMenu(page);
         metrics.push({ case: `mobile-ledger-long-${width}-${theme}`, titleBox, branchBox, pointerClicksToRead: 1, wheelGestures: 0, actualScrollBefore: before, actualScrollAfter: after, keyboardOpen: ['Enter', 'Space'], moreDoesNotOpenReader: true });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       } finally { await context.close(); }
@@ -579,7 +583,7 @@ try {
       await row(page).waitFor(); await row(page).getByRole('button', { name: '打开报告操作菜单' }).click();
       const menu = page.getByRole('menu');
       assert.equal(await menu.getByRole('menuitem', { name: '未归类', exact: true }).isEnabled(), false, 'unconfirmed directory cannot mutate');
-      await page.keyboard.press('Escape'); await shot(page, 'reports-folder-error');
+      await dismissReportMenu(page); await shot(page, 'reports-folder-error');
       state.failFolders = false; await page.getByRole('button', { name: '重试读取目录' }).click();
       await page.getByText('目录信息未确认', { exact: false }).waitFor({ state: 'hidden' });
       await row(page).waitFor();
