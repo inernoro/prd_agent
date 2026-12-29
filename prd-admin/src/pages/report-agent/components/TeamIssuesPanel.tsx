@@ -24,34 +24,31 @@ export function TeamIssuesPanel({ teamId, weekYear, weekNumber }: TeamIssuesPane
   const [categoryKey, setCategoryKey] = useState<string>('');
   const [statusKey, setStatusKey] = useState<string>('');
   const [data, setData] = useState<TeamIssuesViewData | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  // 切换团队/周时清空筛选,避免旧 categoryKey 在新团队的选项里失效
-  useEffect(() => {
-    setCategoryKey('');
-    setStatusKey('');
-  }, [teamId, weekYear, weekNumber]);
+  // 父级按团队和周次挂载面板，首次请求不带上一个范围的筛选。
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!teamId) return;
     let cancelled = false;
-    (async () => {
-      setLoading(true);
-      const res = await getTeamIssuesView({
-        teamId,
-        weekYear,
-        weekNumber,
-        categoryKey: categoryKey || undefined,
-        statusKey: statusKey || undefined,
-      });
-      if (!cancelled) {
-        if (res.success && res.data) setData(res.data);
-        else setData(null);
-        setLoading(false);
-      }
-    })();
+    setLoading(true);
+    setFailed(false);
+    void getTeamIssuesView({
+      teamId, weekYear, weekNumber,
+      categoryKey: categoryKey || undefined,
+      statusKey: statusKey || undefined,
+    }).then(res => {
+      if (cancelled) return;
+      if (res.success && res.data) setData(res.data);
+      else setFailed(true);
+    }).catch(() => {
+      if (!cancelled) setFailed(true);
+    }).finally(() => {
+      if (!cancelled) setLoading(false);
+    });
     return () => { cancelled = true; };
-  }, [teamId, weekYear, weekNumber, categoryKey, statusKey]);
+  }, [teamId, weekYear, weekNumber, categoryKey, statusKey, attempt]);
 
   const groupedByUser = useMemo(() => {
     const items = data?.items ?? [];
@@ -86,13 +83,20 @@ export function TeamIssuesPanel({ teamId, weekYear, weekNumber }: TeamIssuesPane
           isLight={isLight}
         />
         <div className="ml-auto text-[11px] font-mono max-md:hidden" style={{ color: 'var(--text-muted)' }}>
-          {data?.totalCount ?? 0} 条
+          {!loading && !failed && `${data?.totalCount ?? 0} 条`}
         </div>
       </div>
 
       {loading && <MapSectionLoader text="正在加载团队问题…" />}
 
-      {!loading && items.length === 0 && (
+      {failed && (
+        <div role="status" className="flex flex-wrap items-center gap-x-3 text-sm text-token-secondary">
+          这周的问题没有加载成功
+          <button type="button" className="min-h-11 font-semibold text-token-primary"
+            onClick={() => setAttempt(n => n + 1)}>重新加载问题</button>
+        </div>
+      )}
+      {!loading && !failed && items.length === 0 && (
         <div className="flex flex-col items-center gap-3 py-10 text-center">
           <Filter className="max-md:hidden" size={28} style={{ color: 'var(--text-muted)', opacity: 0.4 }} />
           <div className="text-[13px] max-md:text-base max-md:font-semibold max-md:text-[var(--text-primary)]!" style={{ color: 'var(--text-muted)' }}>
@@ -103,7 +107,7 @@ export function TeamIssuesPanel({ teamId, weekYear, weekNumber }: TeamIssuesPane
         </div>
       )}
 
-      {!loading && groupedByUser.length > 0 && (
+      {!loading && !failed && groupedByUser.length > 0 && (
         <div className="flex flex-col gap-4">
           {groupedByUser.map((grp) => (
             <div
@@ -117,14 +121,14 @@ export function TeamIssuesPanel({ teamId, weekYear, weekNumber }: TeamIssuesPane
             >
               <div className="px-5 py-3 max-md:px-0 max-md:border-0! flex items-center justify-between" style={{ borderBottom: '1px solid var(--hairline)' }}>
                 <div
-                  className="text-[15px] font-semibold"
+                  className="min-w-0 text-[15px] font-semibold max-md:text-base max-md:[overflow-wrap:anywhere]"
                   style={{
                     color: 'var(--text-primary)',
                   }}
                 >
                   {grp.userName || grp.userId}
                 </div>
-                <div className="text-[11px] font-mono" style={{ color: 'var(--text-muted)' }}>
+                <div className="shrink-0 text-[11px] font-mono max-md:font-sans max-md:text-[13px]" style={{ color: 'var(--text-muted)' }}>
                   {grp.items.length} 条
                 </div>
               </div>
@@ -135,7 +139,7 @@ export function TeamIssuesPanel({ teamId, weekYear, weekNumber }: TeamIssuesPane
                   return (
                     <div
                       key={`${it.reportId}-${it.sectionIndex}-${it.itemIndex}-${i}`}
-                      className="rounded-lg p-3 max-md:border-0! max-md:bg-transparent! max-md:px-0"
+                      className="min-w-0 rounded-lg p-3 max-md:[overflow-wrap:anywhere] max-md:border-0! max-md:bg-transparent! max-md:px-0"
                       style={{
                         background: isLight ? 'var(--bg-base)' : 'var(--bg-secondary)',
                         border: '1px solid var(--hairline)',

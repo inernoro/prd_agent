@@ -380,12 +380,16 @@ export function TeamDashboard() {
     }
   }, [closeMemberDrawer, teamsLoaded, selectedTeam, hasScopedTeams, scopedTeams, selectedTeamId, setSelectedTeamId]);
 
+  // 手机切换团队时保留“问题”视图。单纯跨越桌面断点不应打断浏览。
+  const lastTeam = useRef({ teamScope, selectedTeamId });
   useEffect(() => {
-    setViewMode('report_list');
+    if (lastTeam.current.teamScope === teamScope && lastTeam.current.selectedTeamId === selectedTeamId) return;
+    lastTeam.current = { teamScope, selectedTeamId };
+    setViewMode(current => mobile && current === 'issues' ? current : 'report_list');
     closeMemberDrawer(true);
     setMemberFormOpen(false);
     setPendingRemoveUserId(null);
-  }, [closeMemberDrawer, teamScope, selectedTeamId]);
+  }, [closeMemberDrawer, teamScope, selectedTeamId, mobile]);
 
   useEffect(() => {
     void loadReportsView();
@@ -1072,7 +1076,8 @@ export function TeamDashboard() {
             style={{ overscrollBehavior: 'contain' }}
           >
             {viewMode === 'issues' ? (
-              <TeamIssuesPanel teamId={selectedTeamId} weekYear={weekYear} weekNumber={weekNumber} />
+              <TeamIssuesPanel key={`${selectedTeamId}:${weekYear}:${weekNumber}`}
+                teamId={selectedTeamId} weekYear={weekYear} weekNumber={weekNumber} />
             ) : reportsLoading ? (
               <div className="text-[12px] text-center py-10" style={{ color: 'var(--text-muted)' }}>加载中...</div>
             ) : (

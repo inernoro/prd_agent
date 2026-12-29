@@ -9,6 +9,7 @@ import { MapSpinner } from '@/components/ui/VideoLoader';
 import { getQuickCreationRun, listQuickCreationAssets } from '@/services/real/quickCreation';
 import { formatClock } from '@/pages/quick-creation-agent/format';
 import type { AssetScope, QcAsset, QcRun } from '@/pages/quick-creation-agent/types';
+import './video-preview.css';
 
 const FilmPlayer = lazy(() => import('@/pages/quick-creation-agent/BrowserExport')
   .then(module => ({ default: module.BrowserFilmPlayer })));
@@ -34,12 +35,12 @@ export function VideoPreview({ runId, onClose }: { runId: string; onClose: () =>
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[100] bg-[var(--modal-overlay)]" />
-        <Dialog.Content aria-describedby={undefined} data-video-preview style={{ maxHeight: 'calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom))' }} className="fixed left-1/2 top-1/2 z-[101] flex overflow-y-auto overscroll-contain w-[min(960px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-3xl border border-token-subtle bg-[var(--bg-secondary)] text-token-primary shadow-2xl">
-          <div className="flex items-center justify-between gap-3 border-b border-token-subtle p-4">
+        <Dialog.Content aria-describedby={undefined} data-video-preview style={{ maxHeight: 'calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom))' }} className="fixed left-1/2 top-1/2 z-[101] flex overflow-y-auto overscroll-contain w-[min(960px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-3xl border border-token-subtle bg-[var(--bg-secondary)] text-token-primary shadow-2xl max-md:rounded-2xl max-md:border-0">
+          <div className="flex items-center justify-between gap-3 border-b border-token-subtle p-4 max-md:h-12 max-md:shrink-0 max-md:border-0 max-md:py-0 max-md:pr-1">
             <Dialog.Title className="m-0 min-w-0 truncate text-base font-semibold">{run?.title ?? '视频预览'}</Dialog.Title>
-            <Dialog.Close aria-label="关闭预览" className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg hover-bg-soft"><X size={18} /></Dialog.Close>
+            <Dialog.Close aria-label="关闭预览" className="inline-flex size-9 max-md:size-11 shrink-0 items-center justify-center rounded-lg hover-bg-soft"><X size={18} /></Dialog.Close>
           </div>
-          <div className="min-h-36 shrink-0">
+          <div className="shrink-0 md:min-h-36">
             {error ? (
               <div role="status" className="flex flex-wrap items-center gap-3 p-5 text-sm text-token-secondary">
                 {error}<Button size="sm" variant="secondary" onClick={() => setAttempt(value => value + 1)}>重新打开</Button>
@@ -47,13 +48,13 @@ export function VideoPreview({ runId, onClose }: { runId: string; onClose: () =>
             ) : !run ? (
               <p role="status" className="flex items-center gap-2 p-5 text-sm text-token-secondary"><MapSpinner size={16} />正在打开视频</p>
             ) : run.bundleUrl ? (
-              <div className="min-h-0" style={{ height: 'min(67dvh, 590px, max(144px, calc(100dvh - 152px)))' }}>
+              <div className="video-preview-frame min-h-0" data-aspect={run.aspect} data-owner={run.isOwner}>
                 <Suspense fallback={<p role="status" className="flex items-center gap-2 p-5 text-sm"><MapSpinner size={16} />正在打开播放器</p>}>
                   <FilmPlayer run={run} />
                 </Suspense>
               </div>
             ) : (
-              <p className="p-5 text-sm"><Link className="underline" to={run.isOwner
+              <p className="p-5 text-sm"><Link className="underline max-md:inline-flex max-md:min-h-11 max-md:items-center" to={run.isOwner
                 ? `/quick-creation-agent?run=${encodeURIComponent(run.id)}&from=videos`
                 : run.publish.siteId ? `/web-pages?focusSite=${encodeURIComponent(run.publish.siteId)}` : '/videos'}>
                 {run.isOwner ? '打开作品播放' : run.publish.siteId ? '打开发布页播放' : '回到视频库'}
@@ -61,8 +62,8 @@ export function VideoPreview({ runId, onClose }: { runId: string; onClose: () =>
             )}
           </div>
           {run?.bundleUrl && run.isOwner && (
-            <div className="px-4 pb-4">
-              <Link className="inline-flex min-h-9 items-center gap-1.5 text-sm text-token-secondary hover:text-token-primary" to={`/quick-creation-agent?run=${encodeURIComponent(run.id)}&from=videos`}>
+            <div className="px-4 pb-4 max-md:pb-2">
+              <Link className="inline-flex min-h-9 max-md:min-h-11 max-md:font-medium items-center gap-1.5 text-sm text-token-secondary hover:text-token-primary" to={`/quick-creation-agent?run=${encodeURIComponent(run.id)}&from=videos`}>
                 打开创作记录<ArrowRight size={15} aria-hidden />
               </Link>
             </div>
@@ -138,9 +139,9 @@ export function VideoShelf({ scope, compact = false, search = '', onWatch, onSho
             <li key={asset.id} className="min-w-0">
               <button type="button" aria-label={`预览 ${asset.title}`} data-video-card={asset.runId}
                 onClick={() => onWatch ? onWatch(asset.runId) : setSelected(asset.runId)}
-                className={`group block w-full overflow-hidden rounded-xl border border-token-subtle bg-[var(--bg-secondary)] text-left transition-colors hover:bg-[var(--bg-tertiary)] ${asset.aspect === 'portrait' ? 'mx-auto max-w-40' : ''}`}>
+                className={`group block w-full overflow-hidden rounded-xl border border-token-subtle bg-[var(--bg-secondary)] text-left transition-colors hover:bg-[var(--bg-tertiary)] max-md:rounded-none max-md:border-0 max-md:bg-transparent ${asset.aspect === 'portrait' ? 'mx-auto max-w-40' : ''}`}>
                 <span data-card-aspect={asset.aspect === 'portrait' ? 'portrait' : 'landscape'}
-                  className={`relative block overflow-hidden bg-[var(--media-card-base)] ${asset.aspect === 'portrait' ? 'aspect-[9/16]' : 'aspect-video'}`}>
+                  className={`relative block overflow-hidden bg-[var(--media-card-base)] max-md:rounded-xl ${asset.aspect === 'portrait' ? 'aspect-[9/16]' : 'aspect-video'}`}>
                   <img src={asset.posterUrl || '/video-library-hero.webp'} alt="" loading="lazy" decoding="async"
                     className={`h-full w-full transition-transform duration-300 ${asset.aspect === 'portrait' ? 'object-contain' : 'object-cover group-hover:scale-105'}`} />
                   {asset.aspect === 'portrait' && <span className="absolute right-2 top-2 rounded-md bg-black/70 px-1.5 py-0.5 text-xs text-white">竖屏</span>}
@@ -150,8 +151,8 @@ export function VideoShelf({ scope, compact = false, search = '', onWatch, onSho
                     <span className="absolute bottom-2 right-2 rounded-md bg-black/70 px-1.5 py-0.5 text-xs tabular-nums text-white">{formatClock(asset.durationSec)}</span>
                   )}
                 </span>
-                <span className="block truncate px-3 pt-2.5 text-sm font-semibold">{asset.title}</span>
-                <span className="flex items-center gap-1.5 px-3 pb-3 pt-1 text-xs text-token-muted">
+                <span className="block truncate px-3 pt-2.5 text-sm font-semibold max-md:line-clamp-2 max-md:whitespace-normal max-md:px-0 max-md:text-[15px] max-md:[overflow-wrap:anywhere]">{asset.title}</span>
+                <span className="flex items-center gap-1.5 px-3 pb-3 pt-1 text-xs text-token-muted max-md:px-0 max-md:pb-1 max-md:text-[13px] max-md:text-token-secondary">
                   <Film size={12} className="shrink-0" aria-hidden />
                   <span className="min-w-0 flex-1 truncate">{asset.mine && !showcase ? asset.templateName : asset.ownerName}</span>
                   <RelativeTime value={asset.homeAt ?? asset.updatedAt} refreshIntervalMs={0} />

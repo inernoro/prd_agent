@@ -1,0 +1,21 @@
+.video-preview-frame {
+  height: min(67dvh, 590px, max(144px, calc(100dvh - 152px)));
+}
+
+@media (max-width: 767px) {
+  /* 播放器按片幅决定高度。扣除上下留白、标题、作者入口和安全区，避免竖片需要滚动。 */
+  .video-preview-frame {
+    --frame-space: calc(100dvh - 24px - 48px - var(--owner-space, 0px) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    height: auto;
+    margin-inline: auto;
+    max-width: calc(var(--frame-space) * 16 / 9);
+  }
+
+  .video-preview-frame[data-owner="true"] {
+    --owner-space: 52px;
+  }
+
+  .video-preview-frame[data-aspect="portrait"] {
+    max-width: calc(var(--frame-space) * 9 / 16);
+  }
+}

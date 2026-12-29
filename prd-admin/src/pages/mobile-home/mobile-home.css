@@ -136,10 +136,10 @@
     z-index: 1800;
     pointer-events: none;
   }
-  body:has(.mobile-dock):not(:has(> .mh-sheet, [data-mobile-work])) > #cds-widget[data-cds-widget-root] > #cds-v13-widget {
+  body:has(.mobile-dock):not(:has(> .mh-sheet, [data-mobile-work], [data-video-preview])) > #cds-widget[data-cds-widget-root] > #cds-v13-widget {
     pointer-events: auto;
   }
-  body:has(> .mh-sheet, [data-mobile-work]) > #cds-widget[data-cds-widget-root] {
+  body:has(> .mh-sheet, [data-mobile-work], [data-video-preview]) > #cds-widget[data-cds-widget-root] {
     /* 要有实际盒子才能遮住 Shadow DOM 内自设 visibility: visible 的展开面板。 */
     display: block !important;
     opacity: 0 !important;
