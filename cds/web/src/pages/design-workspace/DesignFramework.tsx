@@ -541,15 +541,20 @@ function frameworkBrandStyle(profile: DesignFrameworkProfile): CSSProperties {
   const p2 = brandPrimary[2]?.lightHex || profile.livePreview.accentHex || p0;
   const p3 = brandPrimary[3]?.lightHex || brandPrimary[0]?.softLightHex;
   const stageNeutral = profile.palettes.neutral.filter(sw => !/^--(?:primary-foreground|status-ink)$/i.test(sw.cssVar));
-  const pickNeutral = (pattern: RegExp, fallbackIdx: number) =>
-    stageNeutral.find(sw => pattern.test(sw.cssVar))?.lightHex ?? stageNeutral[fallbackIdx]?.lightHex;
-  const n0 = pickNeutral(/^--(?:surface-base|bg-base|background)$/i, 0);
-  const n1 = pickNeutral(/^--(?:surface-raised|bg-card|card)$/i, 1);
-  const n2 = pickNeutral(/^--(?:hairline|border-faint|border)$/i, 2);
-  const n3 = pickNeutral(/^--(?:hairline-strong|border-subtle|surface-sunken)$/i, 3);
-  const n4 = pickNeutral(/^--(?:foreground|text-primary)$/i, 4);
-  const n5 = pickNeutral(/^--(?:text-secondary|muted-foreground)$/i, 5);
-  const n6 = pickNeutral(/^--(?:muted-foreground|text-muted)$/i, 6);
+  const pickNeutral = (patterns: readonly RegExp[], fallbackIdx: number) => {
+    for (const pattern of patterns) {
+      const hit = stageNeutral.find(sw => pattern.test(sw.cssVar));
+      if (hit) return hit.lightHex;
+    }
+    return stageNeutral[fallbackIdx]?.lightHex;
+  };
+  const n0 = pickNeutral([/^--(?:surface-base|bg-base|background)$/i], 0);
+  const n1 = pickNeutral([/^--(?:surface-raised|bg-card|card)$/i], 1);
+  const n2 = pickNeutral([/^--(?:hairline|border-faint|border)$/i], 2);
+  const n3 = pickNeutral([/^--(?:hairline-strong|border-subtle|surface-sunken)$/i], 3);
+  const n4 = pickNeutral([/^--(?:foreground|text-primary)$/i], 4);
+  const n5 = pickNeutral([/^--(?:dw-muted|text-secondary)$/i, /^--muted-foreground$/i], 5);
+  const n6 = pickNeutral([/^--(?:foreground-muted|text-muted)$/i, /^--muted-foreground$/i], 6);
   const sOk = profile.palettes.semantic.find(sw => /^--(?:ok|success)/i.test(sw.cssVar))?.lightHex ?? profile.palettes.semantic[0]?.lightHex;
   const sWarn = profile.palettes.semantic.find(sw => /^--(?:warn|warning)/i.test(sw.cssVar))?.lightHex ?? profile.palettes.semantic[1]?.lightHex;
   const sDanger = profile.palettes.semantic.find(sw => /^--(?:bad|danger|destructive|error)/i.test(sw.cssVar))?.lightHex ?? profile.palettes.semantic[2]?.lightHex;
