@@ -19,7 +19,7 @@ namespace PrdAgent.Infrastructure.Services;
 /// </summary>
 public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizationService
 {
-    private const int UploadChunkSize = 2 * 1024 * 1024;
+    private const int UploadChunkSize = HostedSiteUploadLimits.ChunkSize;
     private const int MaxArchiveEntries = 20_000;
     private const long MaxUncompressedBytes = HostedSiteUploadLimits.MaxPackageBytes;
     private const long MaxOptimizationBytes = 200L * 1024 * 1024;
@@ -100,6 +100,8 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
         var now = DateTime.UtcNow;
         return new HostedSiteOptimizationSession
         {
+            Id = request.Mcp?.UploadId ?? Guid.NewGuid().ToString("N"),
+            Mcp = request.Mcp,
             TemporaryStorageId = Guid.NewGuid().ToString("N"),
             OwnerUserId = userId,
             TargetSiteId = string.IsNullOrWhiteSpace(request.TargetSiteId) ? null : request.TargetSiteId.Trim(),
@@ -191,7 +193,8 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
                  && x.OwnerUserId == userId
                  && x.Status == HostedSiteOptimizationStatuses.Uploading,
             Builders<HostedSiteOptimizationSession>.Update
-                .Set(x => x.Status, HostedSiteUploadLimits.IsVideoFile(session.SourceFileName)
+                .Set(x => x.Status, session.Mcp != null ? HostedSiteOptimizationStatuses.McpQueued
+                    : HostedSiteUploadLimits.IsVideoFile(session.SourceFileName)
                     ? HostedSiteOptimizationStatuses.VideoQueued : HostedSiteOptimizationStatuses.ZipEntryQueued)
                 .Set(x => x.UpdatedAt, DateTime.UtcNow)
                 .Set(x => x.ExpiresAt, DateTime.UtcNow.Add(SessionLifetime)),
@@ -243,20 +246,24 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             };
         }
 
-        var uploadedBytes = session.UploadedChunkIndexes
+        var indexes = session.UploadedChunkIndexes
             .Distinct()
             .Where(x => x >= 0 && x < session.TotalChunks)
-            .Sum(x => x == session.TotalChunks - 1
-                ? session.SourceFileSize - (long)session.ChunkSize * (session.TotalChunks - 1)
-                : session.ChunkSize);
+            .Order()
+            .ToArray();
+        var uploadedBytes = indexes.Sum(x => x == session.TotalChunks - 1
+            ? session.SourceFileSize - (long)session.ChunkSize * (session.TotalChunks - 1)
+            : session.ChunkSize);
         var status = GetUploadClientStatus(session.Status);
         return new HostedSiteOptimizationUploadStatusResult
         {
             SessionId = session.Id,
             Status = status,
-            Stage = session.Status == HostedSiteOptimizationStatuses.VideoAnalyzing
+            Stage = status == HostedSiteOptimizationStatuses.Analyzing && HostedSiteUploadLimits.IsVideoFile(session.SourceFileName)
                 ? "正在合并视频分片并检查完整性" : StageFor(status),
-            UploadedChunks = session.UploadedChunkIndexes.Distinct().Count(),
+            SessionExpiresAt = session.ExpiresAt,
+            UploadedChunkIndexes = indexes,
+            UploadedChunks = indexes.Length,
             TotalChunks = session.TotalChunks,
             UploadedBytes = uploadedBytes,
             TotalBytes = session.SourceFileSize,
@@ -280,7 +287,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
         {
             await using var sourceStream = await DownloadChunksAsync(session);
             var analysis = BuildOptimizedPackage(sourceStream,
-                preserveOriginal: HostedSiteUploadLimits.IsVideoFile(session.SourceFileName)
+                preserveOriginal: session.Mcp != null || HostedSiteUploadLimits.IsVideoFile(session.SourceFileName)
                                   || session.EntryFile != null || session.EntryIndex != null).Analysis;
             if (analysis.Blocked)
                 throw new InvalidOperationException(analysis.Error ?? "ZIP 文件无法通过安全检查，请重新导出后再试");
@@ -414,12 +421,15 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             ct: CancellationToken.None,
             reuploadRef: session.Id,
             zipEntryFile: session.EntryFile,
-            zipEntryIndex: session.EntryIndex);
+            zipEntryIndex: session.EntryIndex,
+            expectedVersion: session.Mcp?.TargetVersion);
         return await ApplyReuploadMetadataAsync(session, saved);
     }
 
     private async Task<HostedSite> ApplyReuploadMetadataAsync(HostedSiteOptimizationSession session, HostedSite saved)
     {
+        // MCP 在原站只换文件，保留站点标题、标签、目录和原有分享设置。
+        if (session.Mcp != null) return saved;
         // 单视频换文件只提交目标站点。默认空标签列表不能清空旧标签，恢复保存结果时也一样。
         if (HostedSiteUploadLimits.IsVideoFile(session.SourceFileName)
             && session.Title == null && session.Description == null && session.Folder == null && session.Tags.Count == 0)
@@ -826,10 +836,23 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
         }
     }
 
+    // 预览与正式可能共库。普通网页会话沿用原行为，MCP 分片只能由同部署、同存储接手。
+    // 仅过期清理允许同分支的新版本回收前一个版本遗留的临时对象。
+    private FilterDefinition<HostedSiteOptimizationSession> CurrentStorage(bool cleanup = false)
+    {
+        var f = Builders<HostedSiteOptimizationSession>.Filter;
+        var provider = (_storage as IAssetStorageRuntimeInfo)?.ProviderName ?? AssetStorageProviderResolver.Local;
+        var deployment = cleanup
+            ? f.Eq(x => x.Mcp!.DurableScope, DeploymentScope.CurrentDurable)
+            : f.Eq(x => x.Mcp!.DeploymentSlug, DeploymentScope.Current);
+        return f.Eq(x => x.Mcp, null) | (deployment & f.Eq(x => x.Mcp!.Provider, provider));
+    }
+
     public async Task CancelAsync(string sessionId, string userId, CancellationToken ct = default)
     {
         var session = await _db.HostedSiteOptimizationSessions
-            .Find(x => x.Id == sessionId && x.OwnerUserId == userId)
+            .Find(CurrentStorage() & Builders<HostedSiteOptimizationSession>.Filter
+                .Where(x => x.Id == sessionId && x.OwnerUserId == userId))
             .FirstOrDefaultAsync(ct);
         if (session == null) return;
         if (GetUploadClientStatus(session.Status) is HostedSiteOptimizationStatuses.Analyzing
@@ -849,6 +872,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
                         HostedSiteOptimizationStatuses.Analyzing,
                         HostedSiteOptimizationStatuses.ZipEntryAnalyzing,
                         HostedSiteOptimizationStatuses.VideoAnalyzing,
+                        HostedSiteOptimizationStatuses.McpAnalyzing,
                         HostedSiteOptimizationStatuses.Previewing,
                         HostedSiteOptimizationStatuses.Saving,
                     })),
@@ -870,18 +894,20 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
     {
         var now = DateTime.UtcNow;
         var queued = await _db.HostedSiteOptimizationSessions
-            .Find(x => x.Status == HostedSiteOptimizationStatuses.Queued
+            .Find(CurrentStorage() & Builders<HostedSiteOptimizationSession>.Filter.Where(x => x.Status == HostedSiteOptimizationStatuses.Queued
                        || x.Status == HostedSiteOptimizationStatuses.ZipEntryQueued
-                       || x.Status == HostedSiteOptimizationStatuses.VideoQueued)
+                       || x.Status == HostedSiteOptimizationStatuses.VideoQueued
+                       || x.Status == HostedSiteOptimizationStatuses.McpQueued))
             .SortBy(x => x.UpdatedAt)
             .Limit(QueueBacklogThreshold + 1)
             .ToListAsync(ct);
         var holders = await _db.HostedSiteOptimizationSessions
-            .Find(x => x.Status == HostedSiteOptimizationStatuses.Analyzing
+            .Find(CurrentStorage() & Builders<HostedSiteOptimizationSession>.Filter.Where(x => x.Status == HostedSiteOptimizationStatuses.Analyzing
                        || x.Status == HostedSiteOptimizationStatuses.ZipEntryAnalyzing
                        || x.Status == HostedSiteOptimizationStatuses.VideoAnalyzing
+                       || x.Status == HostedSiteOptimizationStatuses.McpAnalyzing
                        || x.Status == HostedSiteOptimizationStatuses.Previewing
-                       || x.Status == HostedSiteOptimizationStatuses.Saving)
+                       || x.Status == HostedSiteOptimizationStatuses.Saving))
             .SortBy(x => x.UpdatedAt)
             .Limit(100)
             .ToListAsync(ct);
@@ -913,7 +939,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
     {
         var cleanupNow = DateTime.UtcNow;
         var expired = await _db.HostedSiteOptimizationSessions
-            .Find(x => x.ExpiresAt <= cleanupNow)
+            .Find(CurrentStorage(cleanup: true) & Builders<HostedSiteOptimizationSession>.Filter.Lte(x => x.ExpiresAt, cleanupNow))
             .Limit(20)
             .ToListAsync(ct);
         var cleanedCount = 0;
@@ -967,7 +993,8 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
         string userId,
         CancellationToken ct)
         => await _db.HostedSiteOptimizationSessions
-               .Find(x => x.Id == sessionId && x.OwnerUserId == userId)
+               .Find(CurrentStorage() & Builders<HostedSiteOptimizationSession>.Filter
+                   .Where(x => x.Id == sessionId && x.OwnerUserId == userId))
                .FirstOrDefaultAsync(ct)
            ?? throw new KeyNotFoundException("优化任务不存在或已经过期");
 
@@ -1425,6 +1452,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
 
     private async Task CopyChunksAsync(HostedSiteOptimizationSession session, Stream destination)
     {
+        using var digest = session.Mcp == null ? null : IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         long copied = 0;
         for (var index = 0; index < session.TotalChunks; index++)
         {
@@ -1432,11 +1460,15 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
                         ?? throw new InvalidOperationException("临时上传分片已经过期，请重新选择文件");
             if (chunk.LongLength != Math.Min(session.ChunkSize, session.SourceFileSize - copied))
                 throw new InvalidOperationException("上传文件校验失败，请重新选择文件");
+            digest?.AppendData(chunk);
             await destination.WriteAsync(chunk);
             copied += chunk.LongLength;
         }
         if (copied != session.SourceFileSize)
             throw new InvalidOperationException("上传文件校验失败，请重新选择文件");
+        if (digest != null && !Convert.ToHexString(digest.GetHashAndReset())
+                .Equals(session.Mcp!.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("文件内容与开始上传时不一致，请核对原文件后重新发起上传");
     }
 
     private async Task<bool> CleanupSessionFilesAsync(HostedSiteOptimizationSession session)
@@ -1492,6 +1524,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
                             HostedSiteOptimizationStatuses.Analyzing,
                             HostedSiteOptimizationStatuses.ZipEntryAnalyzing,
                             HostedSiteOptimizationStatuses.VideoAnalyzing,
+                            HostedSiteOptimizationStatuses.McpAnalyzing,
                             HostedSiteOptimizationStatuses.Previewing,
                             HostedSiteOptimizationStatuses.Saving,
                         })),
@@ -1508,6 +1541,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
     {
         await _db.HostedSiteOptimizationSessions.UpdateManyAsync(
             Builders<HostedSiteOptimizationSession>.Filter.And(
+                CurrentStorage(),
                 Builders<HostedSiteOptimizationSession>.Filter.Eq(
                     x => x.Status, HostedSiteOptimizationStatuses.Saving),
                 Builders<HostedSiteOptimizationSession>.Filter.Ne(x => x.LeaseOwner, null),
@@ -1527,10 +1561,10 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
         var filter = Builders<HostedSiteOptimizationSession>.Filter;
         var claimable = filter.In(x => x.Status,
                 new[] { HostedSiteOptimizationStatuses.Queued, HostedSiteOptimizationStatuses.ZipEntryQueued,
-                    HostedSiteOptimizationStatuses.VideoQueued })
+                    HostedSiteOptimizationStatuses.VideoQueued, HostedSiteOptimizationStatuses.McpQueued })
             | (filter.In(x => x.Status,
                    new[] { HostedSiteOptimizationStatuses.Analyzing, HostedSiteOptimizationStatuses.ZipEntryAnalyzing,
-                       HostedSiteOptimizationStatuses.VideoAnalyzing })
+                       HostedSiteOptimizationStatuses.VideoAnalyzing, HostedSiteOptimizationStatuses.McpAnalyzing })
                & (filter.Eq(x => x.LeaseExpiresAt, null) | filter.Lt(x => x.LeaseExpiresAt, now)));
         // Choose the analysis state in the same write that takes the lease, so older workers can still
         // recognize and recover their own jobs without being able to claim jobs with newer semantics.
@@ -1544,9 +1578,10 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
                 }),
                 analyzing, fallback,
             });
-        var nextStatus = ClaimStatus(HostedSiteOptimizationStatuses.VideoQueued, HostedSiteOptimizationStatuses.VideoAnalyzing,
-            ClaimStatus(HostedSiteOptimizationStatuses.ZipEntryQueued, HostedSiteOptimizationStatuses.ZipEntryAnalyzing,
-                HostedSiteOptimizationStatuses.Analyzing));
+        var nextStatus = ClaimStatus(HostedSiteOptimizationStatuses.McpQueued, HostedSiteOptimizationStatuses.McpAnalyzing,
+            ClaimStatus(HostedSiteOptimizationStatuses.VideoQueued, HostedSiteOptimizationStatuses.VideoAnalyzing,
+                ClaimStatus(HostedSiteOptimizationStatuses.ZipEntryQueued, HostedSiteOptimizationStatuses.ZipEntryAnalyzing,
+                    HostedSiteOptimizationStatuses.Analyzing)));
         var updates = new BsonDocument
         {
             { nameof(HostedSiteOptimizationSession.Status), nextStatus },
@@ -1557,7 +1592,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             { nameof(HostedSiteOptimizationSession.ExpiresAt), now.Add(SessionLifetime) },
         };
         return _db.HostedSiteOptimizationSessions.FindOneAndUpdateAsync(
-            claimable,
+            claimable & CurrentStorage(),
             Builders<HostedSiteOptimizationSession>.Update.Pipeline(new BsonDocument[] { new("$set", updates) }),
             new FindOneAndUpdateOptions<HostedSiteOptimizationSession>
             {
@@ -1570,8 +1605,10 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
     private static string GetUploadClientStatus(string status) => status switch
     {
         HostedSiteOptimizationStatuses.ZipEntryQueued or HostedSiteOptimizationStatuses.VideoQueued
+            or HostedSiteOptimizationStatuses.McpQueued
             => HostedSiteOptimizationStatuses.Queued,
         HostedSiteOptimizationStatuses.ZipEntryAnalyzing or HostedSiteOptimizationStatuses.VideoAnalyzing
+            or HostedSiteOptimizationStatuses.McpAnalyzing
             => HostedSiteOptimizationStatuses.Analyzing,
         _ => status,
     };
