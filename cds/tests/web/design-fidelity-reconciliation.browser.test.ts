@@ -1107,4 +1107,187 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
       await browser.close();
     }
   }, 30_000);
+
+  it('fidelity.mjs --live-url 检出反向冗余控件（多余筛选药丸与吸底厚操作条）及表格单元格硬裁切', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cds-fidelity-extra-chrome-'));
+    tmpDirs.push(dir);
+    await fs.mkdir(path.join(dir, 'dist'), { recursive: true });
+    await fs.mkdir(path.join(dir, 'checks'), { recursive: true });
+
+    const cleanProtoHtml = `<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head><meta charset="utf-8" /><style>
+  body { margin: 0; background: #f8fafc; color: #0f172a; font-family: sans-serif; }
+  main { padding: 24px; max-width: 1100px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  button.primary { background: #7c3aed; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+  .tabs div { background: #e2e8f0; border-radius: 999px; padding: 6px 12px; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { text-align: left; padding: 10px 12px; }
+</style></head>
+<body>
+  <main>
+    <header>
+      <h1>常用模型单价</h1>
+      <button type="button" class="primary">按参考价一键填好</button>
+    </header>
+    <div class="tabs">
+      <div>全部</div>
+      <div>文本</div>
+    </div>
+    <table>
+      <thead><tr><th>模型名称</th><th>近 30 天调用</th><th>操作</th></tr></thead>
+      <tbody><tr><td>doubao-tts-1.0</td><td>1.1k 次</td><td><a href="#edit">去模型页</a></td></tr></tbody>
+    </table>
+  </main>
+</body>
+</html>`;
+
+    // 洁净且补全 ARIA + 首屏下方含正常 top-sticky 分节条的候选页：不得因把 div 页签改为 button[role="tab"] 或首屏外 sticky 工具栏被误报
+    const accessibleCleanLiveHtml = `<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head><meta charset="utf-8" /><style>
+  body { margin: 0; background: #f8fafc; color: #0f172a; font-family: sans-serif; }
+  main { padding: 24px; max-width: 1100px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  button.primary { background: #7c3aed; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+  .tabs button { background: #e2e8f0; border: 0; border-radius: 999px; padding: 6px 12px; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { text-align: left; padding: 10px 12px; }
+  .below-fold-sticky { margin-top: 1100px; position: sticky; top: 0; height: 56px; background: #ffffff; display: flex; align-items: center; gap: 12px; padding: 0 16px; }
+  .below-fold-sticky button { background: #e2e8f0; border: 0; border-radius: 6px; padding: 6px 12px; }
+</style></head>
+<body>
+  <main>
+    <header>
+      <h1>常用模型单价</h1>
+      <button type="button" class="primary">按参考价一键填好</button>
+    </header>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" aria-pressed="true">全部</button>
+      <button type="button" role="tab" aria-pressed="false">文本</button>
+    </div>
+    <table>
+      <thead><tr><th>模型名称</th><th>近 30 天调用</th><th>操作</th></tr></thead>
+      <tbody><tr><td>doubao-tts-1.0</td><td>1.1k 次</td><td><a href="#edit">去模型页</a></td></tr></tbody>
+    </table>
+    <section class="below-fold-sticky"><button type="button">分节筛选</button></section>
+  </main>
+</body>
+</html>`;
+
+    // 劣化实现页：额外堆出 7 个冗余筛选控件 + 透明 fixed <nav> 外壳包裹底色内条 + 位于第 180+ 单元格后由 td 内 div 承担的 3 处无 ellipsis 硬裁切
+    const fillerDivs = '<div class="pad-node"></div>'.repeat(350);
+    const fillerRows = '<tr><td>ok</td><td>1</td><td><a href="#ok">ok</a></td></tr>'.repeat(60);
+    const bloatedLiveHtml = `<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head><meta charset="utf-8" /><style>
+  body { margin: 0; background: #f8fafc; color: #0f172a; font-family: sans-serif; padding-bottom: 84px; }
+  main { padding: 24px; max-width: 1100px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  button.primary { background: #7c3aed; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; }
+  .extra-filters { display: flex; gap: 8px; margin-bottom: 12px; }
+  .extra-filters button { background: #e2e8f0; border: 0; border-radius: 999px; padding: 6px 12px; }
+  table { width: 320px; border-collapse: collapse; table-layout: fixed; }
+  th, td { text-align: left; padding: 6px; width: 64px; }
+  .cell-clip { width: 52px; white-space: nowrap; overflow: hidden; }
+  .pad-node { display: none; }
+  nav.heavy-bottom-wrap { position: fixed; left: 0; right: 0; bottom: 0; height: 64px; background: transparent; display: flex; }
+  nav.heavy-bottom-wrap > .bar-inner { width: 100%; height: 100%; background: #ffffff; border-top: 1px solid #cbd5e1; display: flex; align-items: center; justify-content: flex-end; padding: 0 24px; gap: 12px; }
+</style></head>
+<body>
+  <main>
+    <header>
+      <h1>常用模型单价</h1>
+      <button type="button" class="primary">按参考价一键填好</button>
+    </header>
+    <div class="extra-filters">
+      <button type="button" aria-pressed="true">全部</button>
+      <button type="button" aria-pressed="false">文本</button>
+      <button type="button" aria-pressed="false">仅语音</button>
+      <button type="button" aria-pressed="false">仅图像</button>
+      <button type="button" aria-pressed="false">高耗费</button>
+      <button type="button" aria-pressed="false">仅禁用</button>
+      <button type="button" aria-pressed="false">最近报错</button>
+      <select aria-label="额外排序"><option>默认排序</option></select>
+    </div>
+    ${fillerDivs}
+    <table>
+      <thead><tr><th>名称</th><th>调用</th><th>操作</th></tr></thead>
+      <tbody>
+        ${fillerRows}
+        <tr>
+          <td><div class="cell-clip">doubao-tts-1.0-very-long-identifier</div></td>
+          <td><div class="cell-clip">1123456 次调用超长无省略</div></td>
+          <td><div class="cell-clip"><a href="#edit">打开模型配置详情页入口</a></div></td>
+        </tr>
+      </tbody>
+    </table>
+    <nav class="heavy-bottom-wrap">
+      <div class="bar-inner">
+        <button type="button" class="primary">批量导出全部数据</button>
+      </div>
+    </nav>
+  </main>
+</body>
+</html>`;
+
+    await fs.writeFile(path.join(dir, 'dist', 'index.html'), cleanProtoHtml, 'utf8');
+    await fs.writeFile(path.join(dir, 'design.json'), JSON.stringify({
+      project: 'prd-agent',
+      title: '反向冗余与表格硬裁切探针回归',
+      prototype: 'dist/index.html',
+      screens: [
+        { id: 'clean-page', name: '洁净对照页', route: '#/', viewport: 'desktop', themes: ['light'], impl: '/clean' },
+        { id: 'bloated-page', name: '冗余裁切劣化页', route: '#/', viewport: 'desktop', themes: ['light'], impl: '/bloated' },
+      ],
+    }), 'utf8');
+
+    const server = http.createServer((req, res) => {
+      const p = (req.url ?? '/').split('?')[0];
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(p === '/bloated' ? bloatedLiveHtml : accessibleCleanLiveHtml);
+    });
+    await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      const repoRoot = path.resolve(process.cwd(), '..');
+      const fidelityScript = path.join(repoRoot, '.claude', 'skills', 'cds', 'scripts', 'design', 'fidelity.mjs');
+
+      // 1. 洁净真页面：零误报通过，V-03 明确通过
+      const { stdout: cleanOut } = await execFileAsync(
+        process.execPath,
+        [fidelityScript, '--dir', dir, '--live-url', `http://127.0.0.1:${port}`, '--screens', 'clean-page', '--checkout', repoRoot],
+        { encoding: 'utf8' },
+      );
+      const cleanSummary = JSON.parse(cleanOut.trim().split('\n').pop()!);
+      expect(cleanSummary.fidelity).toBe('passed');
+      const cleanReport = JSON.parse(await fs.readFile(path.join(dir, 'checks', 'real-page-fidelity.json'), 'utf8'));
+      expect(cleanReport.screenReports[0].visualChecks['V-03'].status).toBe('passed');
+
+      // 2. 冗余控件 + 吸底条 + 表格硬裁切页面：必须被阻断并命中全部 3 个探针 ID，同时 V-03 判 failed
+      let bloatedFailed = false;
+      try {
+        await execFileAsync(
+          process.execPath,
+          [fidelityScript, '--dir', dir, '--live-url', `http://127.0.0.1:${port}`, '--screens', 'bloated-page', '--checkout', repoRoot],
+          { encoding: 'utf8' },
+        );
+      } catch (err: unknown) {
+        bloatedFailed = (err as { code?: number })?.code === 1;
+      }
+      expect(bloatedFailed).toBe(true);
+      const bloatedReport = JSON.parse(await fs.readFile(path.join(dir, 'checks', 'real-page-fidelity.json'), 'utf8'));
+      const driftIds = bloatedReport.screenReports[0].unexplainedDrifts.map((d: { id: string }) => d.id);
+      expect(driftIds).toContain('layout-extra-bottom-bar');
+      expect(driftIds).toContain('layout-extra-controls');
+      expect(driftIds).toContain('layout-table-cell-clip');
+      expect(bloatedReport.screenReports[0].visualChecks['V-03'].status).toBe('failed');
+    } finally {
+      server.close();
+    }
+  }, 30_000);
 });

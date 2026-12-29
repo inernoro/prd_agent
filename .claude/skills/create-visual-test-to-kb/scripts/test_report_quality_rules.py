@@ -955,6 +955,131 @@ class SkillVersionBindingAndCohortAuditTests(unittest.TestCase):
                 mod.check_skill_version_ssot(require_bump_against="origin/base")
             self.assertIn("必须递增版本号", str(ctx.exception))
 
+    def test_v170_compact_hero_title_mask_and_segmented_scrubber_contract(self):
+        """v1.7.0 契约：紧凑首屏、宿主壳标题遮掩开关、详情收起弹层、短视频分段进度条与闲置快进徽标。"""
+        import json
+        import tempfile
+        from types import SimpleNamespace
+
+        raw_md = (
+            "> Verdict: PASS\n\n"
+            "## 验收结论\n\n全部步骤与分段跳点核验通过。\n\n"
+            "## 步骤 1：进入目标页面\n\n{{IMG:01-entry}}\n\n"
+            "## 步骤 2：核验结果状态\n\n{{IMG:02-result}}\n\n"
+            "## 验收用例\n\n| 用例 | 结果 | 证据 |\n| --- | --- | --- |\n"
+            "| 进入页面 | pass | [图01](#fig-01-entry) |\n"
+            "| 核验结果 | pass | [图02](#fig-02-result) |\n\n"
+            "## 缺陷清单\n\n无阻断缺陷。\n"
+        )
+        manifest = [
+            {"name": "01-entry", "caption": "进入目标页面并核验主舞台首屏展示"},
+            {"name": "02-result", "caption": "核验结果状态与分段进度条联动"},
+        ]
+        img_md = {
+            "01-entry": "![进入目标页面并核验主舞台首屏展示](https://cdn.example.test/01-entry.png)",
+            "02-result": "![核验结果状态与分段进度条联动](https://cdn.example.test/02-result.png)",
+        }
+        md = archive_report.assemble(
+            "功能验收 · 首屏与分段进度条契约 · 2026-12-28",
+            raw_md,
+            "",
+            "",
+            img_md=img_md,
+            manifest_names=["01-entry", "02-result"],
+        )
+        figure_srcs = {
+            "fig-01-entry": "https://cdn.example.test/01-entry.png",
+            "fig-02-result": "https://cdn.example.test/02-result.png",
+        }
+        chapters = [
+            {"name": "01-entry", "label": "进入目标页面", "timeSec": 0.0},
+            {"name": "02-result", "label": "核验结果状态", "timeSec": 6.5},
+        ]
+        speed_segments = [
+            {"startSec": 1.2, "endSec": 1.7, "rate": 6.0, "label": "闲置快进 6x"},
+            {"startSec": 7.0, "endSec": 7.45, "rate": 10.0, "label": "闲置快进 10x"},
+        ]
+        html = archive_report.build_interactive_html(
+            "功能验收 · 首屏与分段进度条契约 · 2026-12-28",
+            "pass",
+            md,
+            manifest,
+            figure_srcs=figure_srcs,
+            video_src="data:video/mp4;base64,AAAA",
+            video_chapters=chapters,
+            video_speed_segments=speed_segments,
+        )
+        cur_ver = archive_report.get_skill_version()
+        # 1) 紧凑首屏 + 详情弹层 + 标题遮掩机制（DOM 中保留 <h1> 标题且双份版本标识守恒）
+        self.assertIn('data-title-toggle', html)
+        self.assertIn('data-hero-more', html)
+        self.assertIn('window.self!==window.top', html)
+        self.assertIn('data-title-masked', html)
+        self.assertIn('<h1 class="title">功能验收 · 首屏与分段进度条契约 · 2026-12-28</h1>', html)
+        self.assertEqual(html.count('class="edition-version">v0.9</small>'), 2)
+        self.assertEqual(html.count(f'class="skill-version" data-skill-version="{cur_ver}"'), 2)
+        # 2) 短视频分段进度条 + 悬停缩略图提示 + 闲置快进区条纹 + 实时快进徽标
+        self.assertIn('data-vw-scrubber', html)
+        self.assertIn('class="vw-chapter vw-seg is-active"', html)
+        self.assertIn('class="vw-seg-fast"', html)
+        self.assertIn('data-vw-seg-tooltip', html)
+        self.assertIn('data-vw-accel-badge', html)
+        self.assertIn('data-vw-fast-pill', html)
+        self.assertIn('data-vw-play-toggle', html)
+        self.assertIn('class="vw-video-hit is-paused"', html)
+        self.assertIn('闲置加速 2 段', html)
+        # 3) 通过全部 VR-01..VR-10 阻断门禁，零 error
+        audit = qr.audit_report_html(html, verdict="pass", metadata={"branch": "main"})
+        self.assertTrue(audit["ok"], f"expected zero VR errors, got: {audit['errors']}")
+        # 4) resolve_visual_speed_segments 自动读取 meta.json 并传递 burnedAccelBadge
+        with tempfile.TemporaryDirectory() as tmp:
+            vpath = Path(tmp) / "demo.mp4"
+            vpath.with_suffix(".meta.json").write_text(
+                json.dumps({"burnedAccelBadge": True, "speedSegments": speed_segments}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            resolved = archive_report.resolve_visual_speed_segments(
+                SimpleNamespace(video=vpath, no_video=False),
+                Path(tmp) / "manifest.json",
+            )
+            self.assertEqual(len(resolved), 2)
+            self.assertTrue(all(item.get("burnedIn") is True for item in resolved))
+
+    def test_v170_dense_scrubber_switches_to_full_width_bar_with_steps_menu(self):
+        """超过 6 步时进度条自动切入紧凑全宽模式（不横向溢出），提供上/下一步按钮与全部步骤弹层。"""
+        manifest = [{"name": f"{i:02d}-step", "caption": f"步骤 {i} 核验页面状态正常"} for i in range(1, 13)]
+        img_md = {m["name"]: f"![{m['caption']}](https://cdn.example.test/{m['name']}.png)" for m in manifest}
+        figure_srcs = {f"fig-{m['name']}": f"https://cdn.example.test/{m['name']}.png" for m in manifest}
+        chapters = [{"name": m["name"], "label": f"执行第 {i} 项交互核验", "timeSec": float((i - 1) * 3)} for i, m in enumerate(manifest, 1)]
+        steps_md = "\n\n".join(f"## 步骤 {i}：核验 {i}\n\n{{{{IMG:{m['name']}}}}}" for i, m in enumerate(manifest, 1))
+        cases_md = "\n".join(f"| 用例 {i} | pass | [图{i:02d}](#fig-{m['name']}) |" for i, m in enumerate(manifest, 1))
+        raw_md = f"> Verdict: PASS\n\n## 验收结论\n\n12 个关键步骤全部通过。\n\n## 验收用例\n\n| 用例 | 结果 | 证据 |\n| --- | --- | --- |\n{cases_md}\n\n{steps_md}\n\n## 缺陷清单\n\n无。\n"
+        md = archive_report.assemble(
+            "功能验收 · 多步骤分段进度条契约 · 2026-12-28",
+            raw_md,
+            "",
+            "",
+            img_md=img_md,
+            manifest_names=[m["name"] for m in manifest],
+        )
+        html = archive_report.build_interactive_html(
+            "功能验收 · 多步骤分段进度条契约 · 2026-12-28",
+            "pass",
+            md,
+            manifest,
+            figure_srcs=figure_srcs,
+            video_src="data:video/mp4;base64,AAAA",
+            video_chapters=chapters,
+        )
+        self.assertIn('class="vw-scrubber is-dense"', html)
+        self.assertIn('data-vw-seg-prev', html)
+        self.assertIn('data-vw-seg-next', html)
+        self.assertIn('data-vw-steps-menu', html)
+        self.assertIn('全部 12 步', html)
+        self.assertEqual(html.count('data-vw-step-pick='), 12)
+        audit = qr.audit_report_html(html, verdict="pass", metadata={"branch": "main"})
+        self.assertTrue(audit["ok"], f"expected zero VR errors on dense scrubber, got: {audit['errors']}")
+
 
 if __name__ == "__main__":
     unittest.main()
