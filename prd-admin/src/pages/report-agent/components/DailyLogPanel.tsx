@@ -1534,20 +1534,20 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                 )}
                 </div>
                 <div className="h-4 w-px max-md:hidden" style={{ background: 'var(--border-primary)' }} />
-                <div className={isMobile && quickInput.trim() && !showTagManager ? 'hidden' : 'flex items-center'}>
-                <button
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150 whitespace-nowrap max-md:border-0! max-md:min-h-11 max-md:text-[13px]"
-                  style={{
-                    background: showTagManager ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
-                    color: showTagManager ? 'var(--accent-fg-success)' : 'var(--text-muted)',
-                    border: `1px solid ${showTagManager ? 'rgba(16, 185, 129, 0.35)' : 'rgba(148, 163, 184, 0.14)'}`,
-                  }}
-                  onClick={() => setShowTagManager((v) => !v)}
-                  aria-haspopup={isMobile ? 'dialog' : undefined} aria-expanded={isMobile ? showTagManager : undefined}
-                  title={isMobile ? undefined : showTagManager ? '退出编辑并保存' : '进入编辑模式：拖动排序、勾默认、删除自定义标签'}
-                >
-                  {showTagManager && !isMobile ? '保存' : '管理标签'}
-                </button>
+                <div className="flex items-center">
+                  <button
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150 whitespace-nowrap max-md:border-0! max-md:min-h-11 max-md:text-[13px]"
+                    style={{
+                      background: showTagManager ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
+                      color: showTagManager ? 'var(--accent-fg-success)' : 'var(--text-muted)',
+                      border: `1px solid ${showTagManager ? 'rgba(16, 185, 129, 0.35)' : 'rgba(148, 163, 184, 0.14)'}`,
+                    }}
+                    onClick={() => setShowTagManager((v) => !v)}
+                    aria-haspopup={isMobile ? 'dialog' : undefined} aria-expanded={isMobile ? showTagManager : undefined}
+                    title={isMobile ? undefined : showTagManager ? '退出编辑并保存' : '进入编辑模式：拖动排序、勾默认、删除自定义标签'}
+                  >
+                    {showTagManager && !isMobile ? '保存' : '管理标签'}
+                  </button>
                 </div>
               </div>
               {!isMobile && <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
@@ -1576,7 +1576,7 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                   })}
                 </div>
               )}
-                            {isMobile && (
+              {isMobile && (
                 <MobileBottomSheet title="管理标签" open={showTagManager}
                   note="勾选的标签会在下次记录时自动选中。"
                   onClose={() => { setShowTagManager(false); if (editingTagSource === 'manage') handleCancelInlineEditTag(); }}>

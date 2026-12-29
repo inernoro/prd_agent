@@ -85,14 +85,14 @@ export default function ReportAgentPage() {
   // 这样能精确区分「外部进入」与「内部跳转/back」，避免 location.key 每次 navigate 变化导致的误触发。
   const [defaultTabPref, setDefaultTabPref] = useState<DefaultTabKey | null | undefined>(undefined);
   useEffect(() => {
-    void (async () => {
-      const res = await getMyDefaultTab();
-      if (res.success && res.data) {
-        setDefaultTabPref(res.data.tab ?? null);
-      } else {
-        setDefaultTabPref(null);
-      }
-    })();
+    let active = true;
+    void getMyDefaultTab().then(res => {
+      const initial = res.success ? res.data?.tab ?? null : null;
+      if (active) setDefaultTabPref(prev => prev === undefined ? initial : prev);
+    }).catch(() => {
+      if (active) setDefaultTabPref(prev => prev ?? null);
+    });
+    return () => { active = false; };
   }, []);
   useEffect(() => {
     // 通知的明确目标优先于用户的通用落地偏好，已有报告编辑器由 report query 恢复。

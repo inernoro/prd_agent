@@ -211,33 +211,37 @@ const DEFAULT_TAB_OPTIONS: DefaultTabOption[] = [
 
 function DefaultTabSettingPanel({ defaultTab, onDefaultTabChange }: Preference) {
   const mobile = useIsMobile();
-  // 未设置偏好时显示为「团队」(规则 #2 默认值)
-  const [current, setCurrent] = useState<DefaultTabKey>('team');
-  const [loaded, setLoaded] = useState(false);
+  const [selection, setSelection] = useState<DefaultTabKey>('team');
+  const [desktopLoaded, setDesktopLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
+  // 手机列表与详情共用父页已加载的偏好。保存后不再发起可能覆盖新选择的读取。
+  const current = mobile && !saving ? defaultTab : selection;
+  const loaded = mobile ? defaultTab !== undefined : desktopLoaded;
 
   useEffect(() => {
+    if (mobile) return;
+    let active = true;
     void (async () => {
       const res = await getMyDefaultTab();
-      if (res.success && res.data) {
-        setCurrent(res.data.tab ?? (mobile ? defaultTab ?? 'team' : 'team'));
-      }
-      setLoaded(true);
+      if (!active) return;
+      if (res.success && res.data) setSelection(res.data.tab ?? 'team');
+      setDesktopLoaded(true);
     })();
-  }, [defaultTab, mobile]);
+    return () => { active = false; };
+  }, [mobile]);
 
   const handleSelect = async (next: DefaultTabKey) => {
-    if (saving || next === current) return;
+    if (saving || !current || next === current) return;
     const prev = current;
-    setCurrent(next);
+    setSelection(next);
     setSaving(true);
     const res = await updateMyDefaultTab({ tab: next });
     setSaving(false);
     if (res.success) {
-      if (mobile) onDefaultTabChange?.(next);
+      onDefaultTabChange?.(next);
       toast.success(mobile ? '已保存默认栏目' : '已保存默认登录页面');
     } else {
-      setCurrent(prev);
+      setSelection(prev);
       toast.error(res.error?.message || '保存失败');
     }
   };
