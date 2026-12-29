@@ -467,7 +467,7 @@ type LoadState =
       /** 构建配置这一轮真的取到了。取失败时 buildProfiles 是空数组，不能拿它去认「僵尸服务」。 */
       buildProfilesLoaded: boolean;
       infraServices: InfraServiceSummary[];
-      infraRequest?: { version: number; url: string };
+      infraRequest?: { version: number; url: string; live: boolean };
       capacity?: BranchesResponse['capacity'];
       projectWarning?: string;
       // Codex review(PR #590):banner 条件需要 infra service dockerImage,而非 branch.services 的 key。
@@ -2325,7 +2325,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           ...applied.state,
           project,
           previewMode, config,
-          infraRequest: { version, url: infraUrl },
+          infraRequest: { version, url: infraUrl, live: forceLive },
           capacity: branchesRes.capacity,
           projectWarning: applied.state.projectWarning || projectWarning,
         };
@@ -2374,7 +2374,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         return { ...previous, infraServices, hasSchemafulInfra };
       });
     }).catch(() => {
-      if (!signal.aborted && version === refreshVersion.current && new URLSearchParams(infraUrl.split('?')[1]).get('live') === 'true') {
+      if (!signal.aborted && version === refreshVersion.current && request.live) {
         setToast('基础设施刷新失败，已保留上次状态。请稍后重试。');
       }
     });
