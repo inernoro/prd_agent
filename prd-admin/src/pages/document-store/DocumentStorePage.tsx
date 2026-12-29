@@ -2601,6 +2601,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           immersiveOnMobile
           sidebarHeader={isMobile ? undefined : storeHeader}
           unifiedHeader={isMobile ? undefined : {
+            dockedAsk: dockAsk,
             meta: currentEntry && (
               <>
                 <span className="shrink-0">{entrySourceLabel(currentEntry)}</span>
