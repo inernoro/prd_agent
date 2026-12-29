@@ -1889,6 +1889,14 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await dialog.locator('p').filter({ hasText: longName }).isVisible()).toBe(true);
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
       expect(await button('查看讨论原话').evaluate(el => el === document.activeElement)).toBe(true);
+      await dialog.locator('select').evaluate(el => {
+        // 模拟全局自绘箭头，只给当前文字多留半个字，防止重复扣除箭头宽度。
+        const style = getComputedStyle(el);
+        const ctx = document.createElement('canvas').getContext('2d')!;
+        ctx.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+        Object.assign(el.style, { appearance: 'none', paddingRight: '2em', boxSizing: 'content-box',
+          width: Math.ceil(ctx.measureText('原话 · 手机浅色').width + parseFloat(style.fontSize) / 2) + 'px' });
+      });
       await dialog.locator('select').selectOption('short/phone-light');
       expect(await dialog.locator('select option:checked').innerText()).toBe('原话 · 手机浅色');
       expect(await dialog.locator('p[aria-live]').count()).toBe(0);

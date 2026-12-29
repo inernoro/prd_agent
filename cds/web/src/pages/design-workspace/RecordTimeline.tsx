@@ -166,11 +166,13 @@ function ShotPicker({ value, change, labels }: {
     const context = document.createElement('canvas').getContext('2d');
     if (!context) return;
     const measure = () => {
+      if (!field.clientWidth) return;
       const style = getComputedStyle(field);
       context.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
       const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
-      // 原生选择框的箭头占用约一个字宽，scrollWidth 不包含截断的选项。
-      setClipped(context.measureText(text).width + padding + parseFloat(style.fontSize) * 1.5 > field.clientWidth);
+      // 自绘箭头已包含在右侧内边距内，只有系统原生箭头需另留宽度。
+      const arrow = style.appearance === 'none' ? 0 : parseFloat(style.fontSize) * 1.5;
+      setClipped(context.measureText(text).width + padding + arrow > field.clientWidth);
     };
     measure();
     const observer = new ResizeObserver(measure);
