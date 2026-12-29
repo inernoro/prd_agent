@@ -120,8 +120,7 @@ public sealed class AgentApiKeyUsageFilter : IAsyncActionFilter, IOrderedFilter
             // 但算读）在两条路上必须给出同一个答案，否则「同一件事，走网关扣额度、直连不扣」。
             toolName = tool.Name;
             capability = McpCapabilityCatalog.ByScope(tool.RequiredScope)?.Key;
-            // 上传指引是 GET，真正的 multipart POST 需独立计入写入额度。
-            isWrite = McpUsageService.IsWriteTool(tool) || (HttpMethods.IsPost(method) && tool.Method == "GET");
+            isWrite = CountsAsWrite(tool, method, routeTemplate, path);
             imageCount = McpUsageService.IsImageTool(tool) ? ReadImageCount(context) : 0;
         }
         else
@@ -185,7 +184,8 @@ public sealed class AgentApiKeyUsageFilter : IAsyncActionFilter, IOrderedFilter
         if (unqueued > 0)
             await _usage.ReleaseAsync(keyId, verdict.ReservedKind!, unqueued, verdict.ReservedDay, CancellationToken.None);
 
-        var isHostedFileDelivery = HttpMethods.IsPost(method) && toolName is "map_web_publish_page" or "map_web_update_page";
+        var isHostedFileDelivery = HttpMethods.IsPost(method) && isWrite &&
+            toolName is "map_web_publish_page" or "map_web_update_page" or "map_web_start_upload" or "map_web_complete_upload";
         var webResponse = (isHostedFileDelivery || (!ok && capability == "web")) && executed.Result is ObjectResult { Value: not null } body
             ? System.Text.Json.JsonSerializer.Serialize(body.Value, ResponseJson) : null;
         var deduplicated = ok && McpArtifactExtractor.IsDeduplicated(webResponse);
@@ -211,6 +211,17 @@ public sealed class AgentApiKeyUsageFilter : IAsyncActionFilter, IOrderedFilter
         // 以 MVC 结果的显式状态为准。直接写响应的模型接口返回 EmptyResult，须读取已写入的 HTTP 状态。
         => (result as IStatusCodeActionResult)?.StatusCode
             ?? (threw ? StatusCodes.Status500InternalServerError : responseStatus);
+
+    // 分片只是已计费任务的传输，不独立发布。每片仍走鉴权、频率限制和审计。
+    internal static bool CountsAsWrite(McpToolDef tool, string method, string? routeTemplate, string path)
+    {
+        if (tool.Name == "map_web_start_upload" && (routeTemplate != null
+                ? McpBuiltinTools.RouteTemplatesEqual(McpBuiltinTools.HostedPartRoute, routeTemplate)
+                : McpBuiltinTools.PathTemplateMatches(McpBuiltinTools.HostedPartRoute, path)))
+            return false;
+        // 上传指引是 GET，真正的 multipart POST 需独立计入写入额度。
+        return McpUsageService.IsWriteTool(tool) || (HttpMethods.IsPost(method) && tool.Method == "GET");
+    }
 
     /// <summary>
     /// 标了 [AllowAnonymous] 的端点上，带着密钥的调用方也拿不到身份。

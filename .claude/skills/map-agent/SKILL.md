@@ -2,7 +2,7 @@
 name: map-agent
 description: 当用户提供 MAP 接入口令或要求操作 MAP 平台时使用。用一条 MAP 口令配置和自检 MCP，按账号授权管理缺陷、任务、知识库、技能市场、创作、模型调用和网页托管。支持每日缺陷修复和分享协作。
 metadata:
-  version: "2.2.0"
+  version: "2.3.0"
 ---
 
 # MAP 技能
@@ -60,7 +60,7 @@ WorkBuddy 更新时在接入台查看当前版本，对照 WorkBuddy 已安装�
 - 任务管理：查询本人任务与进度，有管理权限时按指令处理其他任务。
 - 语音创作：用户未指定音色时可直接调用 `map_speech_generate`（仅传 `text` 与 `clientRequestId` 即使用环境默认音色）；用户点名音色（如「湾湾小何」「渊博小叔」）时，可直接传 `voiceId`（支持跨能力按音色 ID 或名称精确匹配），或先用 `map_speech_capabilities`（支持可选参数 `voice` 和 `quickCreationOnly=true`）查询完整音色目录、试听、风格和剩余额度。找不到或不可用时说明原因，绝不替换为无关声音。提交后用 `map_speech_get_run` 轮询直到 `finished=true`，将音频链接交给用户或携带当前 Bearer 凭据直接下载 `audioUrl` 到本地。
 - 模型调用：先用 `map_open_api_models` 和 `map_open_api_usage` 检查可用模型、绑定和限额。
-- 文件上传：知识库图片、技能 ZIP、缺陷附件和网站均先取对应上传指引。仅向同一实例返回的上传路径发送指定 multipart 字段，在 Bearer 头中使用短时 uploadToken。禁止转发给其他域，完成后读回。
+- 文件上传：知识库图片、技能 ZIP、缺陷附件和网站均先取对应上传指引。仅向同一实例返回的路径按指定格式发送文件，在 Bearer 头中使用短时 uploadToken。禁止转发给其他域，完成后读回。
 
 - 知识库：先列库与条目再读正文；更新前读回版本令牌，传回 `expectedUpdatedAt`，冲突后重读而不是覆盖别人修改。
 - 视觉创作：先确认模型能力；生图取得 `runId` 后按工具说明查询进度，直到明确成功或失败。
@@ -78,8 +78,12 @@ WorkBuddy 更新时在接入台查看当前版本，对照 WorkBuddy 已安装�
 
 每次网页写入生成一个新的 `clientRequestId`，同一次操作重试用相同值。MCP 写入工具声明该参数时传在工具参数里，multipart 上传则传在表单里。
 
-1. 更新原站前，用 `map_web_get_page_settings` 读回当前状态和 `externalAccess`，确认操作目标。私有站点也可能已有公开分享。
-2. 用 `map_web_get_upload_info` 取上传地址、限制及短时 `uploadToken`。更新原站时传原 `siteId`。把原文件作为 multipart 的 `file` 字段发送，在 `Authorization: Bearer` 请求头中传上传凭证。用 `map_web_get_upload_progress` 查询进度。
+1. 只有分享链接时，用 `map_web_list_shares` 对照 `shareUrl` 找到原 `siteIds`，检查撤销、到期、合集及固定版本状态。固定版本分享不会自动跟随新版，不得擅自改指向。更新原站前，用 `map_web_get_page_settings` 读回当前状态和 `externalAccess`，确认操作目标。私有站点也可能已有公开分享。
+2. 用 `map_web_get_upload_info` 取当前限制，更新原站传原 `siteId`。先查用户已有站点和该次操作记录，已成功则直接核验。小文件用 multipart 的 `file` 字段直传，带短期 Bearer 凭证，用 `map_web_get_upload_progress` 查进度。超过直传上限的视频或 ZIP 按以下步骤分片，不能重新建一个站点代替原址更新。
+   - 核对实时工具清单有 `map_web_start_upload` 和 `map_web_complete_upload`。用 `python3 scripts/upload_chunks.py 文件 --prepare` 在本地计算 `fileName`、`fileSize`、`sha256`。传这三项和本次 `clientRequestId` 调 `map_web_start_upload`，换版必须同时传原 `siteId`。响应丢失复用原参数，保存返回的 `uploadId`。若已 saved 则直接核验。
+   - 调 `map_web_get_upload_info(uploadId)`。仅在 uploading 时发送分片。用安全管道将本次响应的 JSON 送入 `python3 scripts/upload_chunks.py 文件 --instance 实例基址 --upload-id 任务ID --site-id 原站ID` 的标准输入。只有明确新建时才将 `--site-id 原站ID` 换成 `--new`。不得把凭证写进命令行、文件、日志或回复。
+   - 也可按 `chunkSize` 从 0 编号，跳过 `uploadedChunkIndexes`，将原始字节以 `application/octet-stream` 按实际长度 POST 至同实例的 `uploadUrl?index=序号`，用短期 Bearer 凭证。限频按提示退避。断线或凭证过期（脚本退出码 3）重新查询同一任务并补缺片，不重开任务。
+   - 收齐后以独立的 `clientRequestId` 和原 `uploadId` 调 `map_web_complete_upload`，再用 `map_web_get_upload_info(uploadId)` 查到 saved 或 failed。排队和校验中不重复上传。失败先核对原因及原站版本，不自动覆盖新改动。
 3. 上传或更新后用同一个 `siteId` 调 `map_web_get_page` 核对文件、入口和版本。更新原站后重新打开原分享链接执行下方浏览器检查。
 4. 按具体目标选工具。`map_web_get_organization` 查看文件夹和标签，`map_web_update_page` 修改元数据，`map_web_set_comments_enabled` 管理评论。只有明确要求删除已核对的目标站点时才可用 `map_web_delete_page`，执行后回读状态。
 5. 用 `map_web_set_visibility` 按用户要求设置站点公开或私有。若 MAP 返回引用了其他私有资料，依据响应处理来源授权及对应资料指纹。

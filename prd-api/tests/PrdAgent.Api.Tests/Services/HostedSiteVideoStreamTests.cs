@@ -223,7 +223,7 @@ public class HostedSiteBinaryStreamTests
         }
         if (replace)
             sites.Setup(s => s.ReuploadAsync("site", "owner", It.IsAny<Stream>(), Path.ChangeExtension(name, ".zip"),
-                    wrapper, default, null, null, null, null))
+                    wrapper, default, null, null, null, null, null))
                 .Returns(new InvocationFunc(call => Inspect((Stream)call.Arguments[2])));
         else
             sites.Setup(s => s.CreateFromZipAsync("owner", It.IsAny<Stream>(), "demo", null, null, It.IsAny<List<string>>(),
