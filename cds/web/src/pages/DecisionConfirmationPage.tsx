@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { ArrowRight, Check, CircleCheck, Clock3, LoaderCircle, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DecisionConfirmationSkeleton } from '@/components/skeletons/PageSkeletons';
 import { ApiError } from '@/lib/api';
 import { clearDecisionLink, readDecisionLink } from '@/lib/decisionConfirmation';
 import type { DecisionConfirmationReview, DecisionConfirmationStatus } from '../../../src/shared/engineering-planning';
@@ -75,6 +76,7 @@ function Confirmation({ handle }: { handle: string | null }) {
     finally { setBusy(false); }
   }
 
+  if (link && !error && !review) return <DecisionConfirmationSkeleton />;
   const draft = review?.draft;
   const amendment = review?.change?.change === 'amended';
   return <main className="h-dvh overflow-y-auto bg-background text-foreground">
@@ -84,13 +86,11 @@ function Confirmation({ handle }: { handle: string | null }) {
           <ShieldCheck className="size-5 shrink-0 text-primary" aria-hidden />
           <span>CDS{link && ' · ' + link.projectId}</span>
         </div>
-        {!link || error ? <div role="alert" className="space-y-3">
+        {!link || error || !review || !draft ? <div role="alert" className="space-y-3">
           <h1 className="text-xl font-semibold">决策确认</h1>
           <p className="text-sm leading-6">{error || '请从 Agent 对话中打开最新的完整链接。'}</p>
           {link && <Button asChild variant="outline"><a href={'/engineering-planning?project=' + encodeURIComponent(link.projectId)}>查看决策记录</a></Button>}
-        </div> : !review || !draft ? <p role="status" className="flex items-center gap-2">
-          <LoaderCircle className="size-5 animate-spin" aria-hidden /> 正在核对决定和登录账号…
-        </p> : saved ? <div role="status" className="space-y-4">
+        </div> : saved ? <div role="status" className="space-y-4">
           <h1 className="flex items-center gap-2 text-xl font-semibold"><CircleCheck className="size-6 text-primary" aria-hidden />
             {amendment ? '修订已记录' : '决定已确认'}</h1>
           <p className="leading-7">{draft.title}</p>

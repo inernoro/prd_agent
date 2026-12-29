@@ -28,6 +28,8 @@ it('成员跨登录核对后才能确认，票据不进入跳转链接、查询�
     page.setDefaultTimeout(6000);
     const requests: string[] = [];
     const confirmations: unknown[] = [];
+    let releaseReview!: () => void;
+    const reviewReady = new Promise<void>(resolve => { releaseReview = resolve; });
     const token = 't'.repeat(43);
     const view = { projectId: 'team', proposalId: 'PRO-team', expectedVersion: 1, requestId: 'fixture',
       expiresAt: new Date(Date.now() + 900_000).toISOString() };
@@ -48,6 +50,7 @@ it('成员跨登录核对后才能确认，票据不进入跳转链接、查询�
       if (p === '/api/auth/sign-in-notice') return route.fulfill({ json: { notice: null } });
       if (p === '/api/projects/team/planning/decision-confirmations/review') {
         if (confirmations.length) return route.fulfill({ status: 409, json: { error: 'already_confirmed' } });
+        await reviewReady;
         return route.fulfill({ json: { ...view, status: 'pending', member: { id: 'alice', label: '项目成员' },
           draft: { title: '导出后再通知', rationale: '不用守着页面等' }, source: { ref: '会议记录' } } });
       }
@@ -65,6 +68,9 @@ it('成员跨登录核对后才能确认，票据不进入跳转链接、查询�
     expect(page.url()).not.toContain(token);
     await page.goto(base + href.searchParams.get('redirect'));
     const submit = page.getByRole('button', { name: '确认并记录' });
+    await page.getByRole('status', { name: '正在核对决定和登录账号' }).waitFor();
+    expect(await submit.count()).toBe(0);
+    releaseReview();
     await submit.waitFor();
     expect(await page.locator('body').innerText()).toContain('不用守着页面等');
     expect(confirmations).toHaveLength(0);
