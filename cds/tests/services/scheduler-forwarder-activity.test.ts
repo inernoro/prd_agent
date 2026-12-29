@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import { SchedulerService } from '../../src/services/scheduler.js';
 import { transpile } from 'typescript';
 import { activeBranchServices } from '../../src/services/branch-extra-services.js';
 import { isAutoWakeEligible } from '../../src/services/branch-wake-eligibility.js';
+import { settleMemberAfterStop } from '../../src/services/replica-stop.js';
 import { StateService } from '../../src/services/state.js';
 import { probeRequestHeaders, PROBE_MARKER_HEADER, isTrustedProbeFingerprint } from '../../src/services/probe-marker.js';
 import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backing-store.js';
@@ -302,7 +303,8 @@ describe('forwarder活动收据的有限资格与恢复', () => {
     expect(f.scheduler.getSnapshot().previewActivity?.status).toBe('unknown');
   });
 
-  it.each(['unknown', 'victim-conflict', 'free-room', 'dynamic-full', 'forecast-wait'] as const)('实际预览唤醒在%s时遵守容量资格且保留原重试状态', async mode => {
+  it.each(['unknown', 'victim-conflict', 'free-room', 'dynamic-full', 'forecast-wait',
+    'ready', 'paused', 'revert-failed', 'exception', 'superseded'] as const)('实际预览唤醒在%s时遵守容量资格且保留原重试状态', async mode => {
     const f = fixture(); let released = 0, restarts = 0; const completed: string[] = [], checkedMemory: number[] = [];
     f.state.addBranch({ id: 'cold', projectId: 'default', branch: 'codex/cold', status: 'idle', heatState: 'cold',
       lastStopSource: 'scheduler', worktreePath: '/unused', createdAt: new Date(f.now()).toISOString(),
@@ -311,7 +313,8 @@ describe('forwarder活动收据的有限资格与恢复', () => {
       if (mode !== 'victim-conflict') throw new Error('活动未确认');
       return new PreviewActivityCollector(f.now).snapshot();
     }, isTrustedProbeFingerprint, f.now());
-    if (mode === 'free-room' || mode === 'dynamic-full' || mode === 'forecast-wait') {
+    const fullStart = !['unknown', 'victim-conflict', 'dynamic-full', 'forecast-wait'].includes(mode);
+    if (mode !== 'unknown' && mode !== 'victim-conflict') {
       f.scheduler.setMemoryCapacityProvider(async () => ({ scope: 'host', totalMB: 8192, limitMB: 6963.2,
         usedMB: mode === 'dynamic-full' ? 6963.2 : 2000 }));
     }
@@ -320,18 +323,78 @@ describe('forwarder活动收据的有限资格与恢复', () => {
     const start = index.indexOf('proxyService.setOnReviveCooled(async');
     const end = index.indexOf('\n  });\n}', start); expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
     let revive!: (slug: string) => Promise<void>;
+    let paused = false;
+    const stop = vi.fn(async () => {});
+    const save = vi.spyOn(f.state, 'save');
+    const duration = vi.spyOn(f.state, 'recordDeployDuration');
+    vi.spyOn(f.state, 'getProjects').mockImplementation(() => [{ id: 'default', paused } as never]);
     new Function('proxyService', 'stateService', 'isAutoWakeEligible', 'activeBranchServices', 'autoWakeAdmission', 'beginBackgroundBranchOperation',
-      'completeBackgroundBranchOperation', 'schedulerService', 'containerService', 'deploymentPhaseBudget', transpile(index.slice(start, end + 6)))(
+      'completeBackgroundBranchOperation', 'schedulerService', 'containerService', 'deploymentPhaseBudget', 'settleMemberAfterStop',
+      'activeServerEventLogStore', transpile(index.slice(start, end + 6)))(
       { setOnReviveCooled: (fn: typeof revive) => { revive = fn; } }, f.state, isAutoWakeEligible, activeBranchServices,
       { tryAcquire: () => () => { released++; }, hasHeadroom: () => true }, () => ({ assertCurrent: () => {} }),
       (_lease: unknown, status: string) => { completed.push(status); }, f.scheduler,
-      { restartServiceInPlace: async () => { restarts++; return false; } },
-      { hasStartupMemoryHeadroom: (memoryMB: number) => { checkedMemory.push(memoryMB); return mode !== 'forecast-wait'; } });
-    await revive('cold');
-    expect(restarts).toBe(mode === 'free-room' ? 1 : 0);
-    expect(checkedMemory).toEqual(mode === 'free-room' || mode === 'forecast-wait' ? [512] : []);
+      {
+        restartServiceInPlace: async () => {
+          restarts++;
+          if (mode === 'exception') throw new Error('injected restart failure');
+          if (mode === 'superseded') throw Object.assign(new Error('superseded'), { name: 'BranchOperationSupersededError' });
+          return mode !== 'free-room';
+        },
+        waitForReadiness: async () => {
+          paused = mode === 'paused' || mode === 'revert-failed';
+          return true;
+        },
+        stopRuntimeGroup: stop,
+        isRunning: async () => mode === 'revert-failed',
+      },
+      { hasStartupMemoryHeadroom: (memoryMB: number) => { checkedMemory.push(memoryMB); return mode !== 'forecast-wait'; } },
+      settleMemberAfterStop, null);
+    if (mode === 'exception') await expect(revive('cold')).rejects.toThrow('injected restart failure');
+    else await revive('cold');
+    expect(restarts).toBe(fullStart ? 1 : 0);
+    expect(checkedMemory).toEqual(fullStart || mode === 'forecast-wait' ? [512] : []);
     expect(released).toBe(1);
-    if (mode !== 'free-room') {
+    // 任一次未指定保存范围的调用都会让同一批写入复制全站。
+    const branchHint = { kind: 'branches', id: 'cold' };
+    const calls = save.mock.calls.map(([hints]) => hints);
+    expect(calls[0]).toEqual([branchHint]);
+    if (mode === 'victim-conflict') {
+      // 调度器只把选中的 file 标为 cooling，再恢复 hot。
+      const victim = [{ kind: 'branches', id: 'file' }];
+      expect(calls).toEqual([[branchHint], victim, victim, [branchHint]]);
+    } else {
+      for (const hints of calls) {
+        if (mode === 'ready') {
+          expect([[branchHint], [{ kind: 'global' }], [branchHint, { kind: 'activityLogs' }]]).toContainEqual(hints);
+        } else {
+          expect(hints).toEqual([branchHint]);
+        }
+      }
+    }
+    expect(duration).toHaveBeenCalledTimes(mode === 'ready' ? 1 : 0);
+    // 同毫秒内完成的唤醒按原规则不写 0 ms 的耗时样本。
+    if (duration.mock.calls[0]?.[2] > 0) expect(calls).toContainEqual([{ kind: 'global' }]);
+    const cold = f.state.getBranch('cold')!;
+    if (mode === 'superseded') {
+      expect(completed).toEqual(['cancelled']);
+      expect(calls).toHaveLength(1);
+      return;
+    }
+    expect(calls.at(-1)).toEqual(mode === 'ready' ? [branchHint, { kind: 'activityLogs' }] : [branchHint]);
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    expect(stop).toHaveBeenCalledTimes(paused ? 1 : 0);
+    if (mode === 'ready') {
+      expect(completed).toEqual(['completed']);
+      expect(cold).toMatchObject({ status: 'running', heatState: 'hot', services: { api: { status: 'running' } } });
+      expect(f.state.getActivityLogs('default')[0]).toMatchObject({ type: 'restart', actor: 'scheduler', branchId: 'cold' });
+    } else if (paused) {
+      expect(completed).toEqual([mode === 'paused' ? 'cancelled' : 'failed']);
+      expect(cold).toMatchObject({ status: mode === 'paused' ? 'idle' : 'error', lastStopSource: 'system' });
+    } else if (fullStart) {
+      expect(completed).toEqual(['failed']);
+      expect(cold).toMatchObject({ status: 'error', services: { api: { status: 'error' } } });
+    } else {
       expect(f.state.getBranch('cold')).toMatchObject({ status: 'idle', heatState: 'cold', services: { api: { status: 'stopped' } } });
       expect(completed).toEqual(['cancelled']); expect(f.cooled).toEqual([]);
       expect(f.state.getBranch('cold')!.lastDeployStartedAt).toBeUndefined();

@@ -231,7 +231,9 @@ describe('【关键】项目暂停时，访问预览域名不许把它拉起来'
     const at = src.indexOf('proxyService.setOnReviveCooled');
     const body = src.slice(at, src.indexOf('\n  });', at));
     const revertAt = body.indexOf('if (isProjectPaused())');
-    const saveAt = body.indexOf('stateService.save();', revertAt);
+    const saveAt = body.indexOf("stateService.save([{ kind: 'branches', id: branch.id }]);", revertAt);
+    expect(revertAt).toBeGreaterThan(0);
+    expect(saveAt).toBeGreaterThan(revertAt);
     const revert = body.slice(revertAt, saveAt);
     // 循环内至少两道（stop 之前、复核之后），加上落盘前那一道。
     const checks = [...revert.matchAll(/lease\?\.assertCurrent\(/g)].length;
