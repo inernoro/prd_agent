@@ -48,14 +48,12 @@ def backup_mount_references():
  check()
  if attempt:mount_inventory['recovered']+=1
  return result
-if req['action']=='source':
- def query(args):
-  p=subprocess.run(['docker',*args],capture_output=True,text=True,timeout=8)
-  if p.returncode:raise ValueError('backup-source-query-unconfirmed')
-  return json.loads(p.stdout)
- rows=query(['inspect',req['containerName']])
- if not isinstance(rows,list) or len(rows)!=1 or (rows[0].get('Name','').removeprefix('/')!=req['containerName'].removeprefix('/') and rows[0].get('Id')!=req['containerName']):raise ValueError('backup-source-identity-unconfirmed')
- value=rows[0];mounts=value.get('Mounts')
+def query(args):
+ p=subprocess.run(['docker',*args],capture_output=True,text=True,timeout=8)
+ if p.returncode:raise ValueError('backup-source-query-unconfirmed')
+ return json.loads(p.stdout)
+def source_id(value,daemon):
+ mounts=value.get('Mounts')
  # Docker 20 omits --tmpfs entries from Mounts on some hosts. A container ID
  # survives restart while its tmpfs does not, so it cannot prove this lineage.
  if value.get('HostConfig',{}).get('Tmpfs'):raise ValueError('backup-source-volatile-mount-lineage-unconfirmed')
@@ -71,20 +69,43 @@ if req['action']=='source':
    data.append([mount['Type'],mount.get('Destination'),birth])
   elif mount.get('Type')=='tmpfs':raise ValueError('backup-source-volatile-mount-lineage-unconfirmed')
   else:raise ValueError('backup-source-driver-unconfirmed')
+ source={'daemon':daemon,'data':sorted(data),'layer':value['Id'] if not data else None}
+ return hashlib.sha256(json.dumps(source,sort_keys=True).encode()).hexdigest()
+if action=='source':
+ rows=query(['inspect',req['containerName']])
+ if not isinstance(rows,list) or len(rows)!=1 or (rows[0].get('Name','').removeprefix('/')!=req['containerName'].removeprefix('/') and rows[0].get('Id')!=req['containerName']):raise ValueError('backup-source-identity-unconfirmed')
  info=query(['info','--format','{{json .}}'])
- source={'daemon':info['ID'],'data':sorted(data),'layer':value['Id'] if not data else None}
- print(json.dumps({'sourceFingerprint':hashlib.sha256(json.dumps(source,sort_keys=True).encode()).hexdigest()}));sys.exit(0)
+ print(json.dumps({'sourceFingerprint':source_id(rows[0],info['ID'])}));sys.exit(0)
+if action=='cadence':
+ # One read-only Docker sample, before taking the catalog lock. Do not read
+ # container environment, commands, credentials or file contents.
+ wanted=req['targets']
+ if not 0<len(wanted)<=128:raise ValueError('backup-target-count-unconfirmed')
+ names=[t['containerName'] for t in wanted]
+ if len(set(names))!=len(names) or any(not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*',n) for n in names):raise ValueError('backup-source-name-unconfirmed')
+ fmt='{"Id":{{json .Id}},"Name":{{json .Name}},"Mounts":{{json .Mounts}},"HostConfig":{"Tmpfs":{{json .HostConfig.Tmpfs}}},"Running":{{json .State.Running}}}'
+ daemon=query(['info','--format','{{json .ID}}'])
+ if not daemon:raise ValueError('backup-daemon-unconfirmed')
+ inspected=subprocess.run(['docker','inspect','--type','container','--format',fmt,'--',*names],capture_output=True,text=True,timeout=8)
+ rows=[json.loads(line) for line in inspected.stdout.splitlines() if line.strip()]
+ sources={}
+ if inspected.returncode or len(rows)!=len(wanted):raise ValueError('backup-inventory-unconfirmed')
+ for row in rows:
+  check()
+  name=row['Name'].removeprefix('/')
+  if name not in names or name in sources or row.get('Running') is not True or not row.get('Id'):raise ValueError('backup-source-identity-unconfirmed')
+  sources[name]=source_id(row,daemon)
 try:directory(req['directories'][0])
 except FileNotFoundError:
  if req['action'] not in ['preview','reconcile']:raise
  print(json.dumps({'scanStatus':'complete','directoryMissing':True,'counts':{}}));sys.exit(0)
-try:root,root_identity=directory(req['catalog'],req['action']!='preview')
+try:root,root_identity=directory(req['catalog'],action not in ('preview','cadence'))
 except FileNotFoundError:
  print(json.dumps({'scanStatus':'partial','unknown':[{'path':req['directories'][0],'reason':'retention-catalog-not-initialized'}],'counts':{'unknown':1},'usageBytes':None}));sys.exit(0)
 if root.stat().st_uid!=os.getuid() or root.stat().st_mode&0o077:raise ValueError('catalog-ownership-unconfirmed')
 root_fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
 if (os.fstat(root_fd).st_dev,os.fstat(root_fd).st_ino)!=root_identity:raise ValueError('catalog-directory-replaced')
-lock=os.open('lock',(os.O_RDONLY if req['action']=='preview' else os.O_CREAT|os.O_RDWR)|os.O_NOFOLLOW,0o600,dir_fd=root_fd)
+lock=os.open('lock',(os.O_RDONLY if action in ('preview','cadence') else os.O_CREAT|os.O_RDWR)|os.O_NOFOLLOW,0o600,dir_fd=root_fd)
 mount_references=[];mount_query_error=False
 if retention_scan:
  # The initial Docker inventory only classifies candidates. A fresh inventory
@@ -102,7 +123,7 @@ def acquire_catalog(seconds,cancellable=True):
    time.sleep(.1)
 # Background inventory yields. Foreground backup/restore steps can wait for a
 # bounded metadata operation instead of treating incidental contention as loss.
-acquire_catalog(0 if retention_scan else 60 if lease_request else 15)
+acquire_catalog(0 if retention_scan or action=='cadence' else 60 if lease_request else 15)
 db=root/'backups.json';state={'schema':1,'files':{},'leases':{}}
 if db.exists():
  if db.is_symlink():raise ValueError('catalog-alias')
@@ -125,6 +146,30 @@ if planning:
  # generation and defers all catalog edits until after the equality check.
  generation=pinned_catalog()
  fcntl.flock(lock,fcntl.LOCK_UN)
+if action=='cadence':
+ # Check only immutable claims from successful exports. Manual files and
+ # incomplete recovery points never postpone the startup export.
+ checked=set()
+ for target in wanted:
+  check()
+  p=str(pathlib.Path(req['directories'][0])/target['fileName'])
+  if pathlib.Path(p).name!=target['fileName'] or p in checked:raise ValueError('backup-file-unconfirmed')
+  owner=json.dumps([target['projectId'],target['id']],separators=(',',':'))
+  if owner in state.get('leases',{}):raise ValueError('backup-maintenance-unconfirmed')
+  row=state['files'].get(p) or {}
+  if (row.get('path')!=p or row.get('origin')!='automatic' or row.get('instanceId')!=req['instanceId'] or
+      row.get('projectId')!=target['projectId'] or row.get('serviceId')!=target['id'] or
+      row.get('recoveryVerified') is not True or row.get('sha256')!=target['sha256']):
+   raise ValueError('backup-catalog-unconfirmed')
+  current=sources[target['containerName']]
+  if target.get('stateDatabase'):
+   current=hashlib.sha256(json.dumps([current,'control-plane-mongo',target['stateDatabase']],ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+  if not current or current!=row.get('sourceFingerprint'):raise ValueError('backup-source-changed')
+  q=proof(p)
+  if q['signature']!=row['signature'] or q['signature'][2]!=target['bytes']:raise ValueError('backup-file-changed')
+  checked.add(p)
+ if directory(root)[1]!=root_identity:raise ValueError('catalog-directory-replaced')
+ print(json.dumps({'confirmed':len(checked)}));sys.exit(0)
 def save():
  if action=='preview':raise ValueError('preview-write-refused')
  if planning:return

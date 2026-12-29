@@ -108,7 +108,7 @@ export class BackupRetentionService {
     try { result = await this.options.shell.exec(`python3 -c ${shellQuoteArg(loader)}`, {
       stdin: JSON.stringify({ ...input, automaticPolicy: { keepCount: DEFAULT_KEEP_COUNT, keepDays: DEFAULT_KEEP_DAYS }, catalog: path.join(directory, '.cds-retention'), directories: [directory], instanceId: this.options.instanceId }),
       timeout: action === 'register' ? 905_000 : action === 'reconcile' ? 305_000 : leaseRequest ? 80_000 : 30_000,
-      executionLane: action === 'preview' ? 'observation' : 'operation',
+      executionLane: action === 'preview' || action === 'cadence' ? 'observation' : 'operation',
     }); } catch (error) {
       const known = error instanceof OperationExecutionError &&
         ['capacity', 'deadline', 'cancelled', 'unavailable', 'closed', 'callback', 'cleanup'].includes(error.code) ? {
@@ -136,6 +136,14 @@ export class BackupRetentionService {
         (input.requireCurrent === true && value.continued !== true))) throw new Error();
       return value;
     } catch { throw new BackupRetentionOperationError({ action, failureKind: 'invalid-result', exitCode: 0 }); }
+  }
+  /** Never create a catalog, hold a lease or read archive contents to decide the first timer. */
+  async confirmAutomaticCopies(directory: string, targets: Array<{
+    projectId: string; id: string; fileName: string; bytes: number; sha256: string; containerName: string; stateDatabase?: string;
+  }>): Promise<boolean> {
+    if (!targets.length || targets.length > 128) return false;
+    const reply = await this.run(directory, { action: 'cadence', targets });
+    return reply.confirmed === targets.length;
   }
   async captureSource(projectId: string, serviceId: string): Promise<string | undefined> {
     const service = this.options.state.getInfraServiceForProjectAndId(projectId, serviceId);
