@@ -19519,25 +19519,55 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
       return entry.services[name] === svc && svc.containerName === containerName && svc.containerId === containerId;
     };
+    const requestId = (req as Request & { cdsRequestId?: string }).cdsRequestId || randomUUID();
+    const started = Date.now();
+    const unavailable = '暂时无法读取容器日志。请检查执行器状态并稍后重试。';
+    const auditFailure = async (error: ContainerLogReadError) => {
+      if (!serverEventLogStore) return;
+      const gone = error.reason === 'missing';
+      const record: Parameters<ServerEventLogSink['record']>[0] = {
+        category: 'container', severity: 'warn', source: 'container-logs-api',
+        action: gone ? 'container.logs.missing' : 'container.logs.unavailable',
+        message: gone ? '目标容器不存在，请核对分支当前版本。' : unavailable,
+        projectId, branchId: id, profileId: name, containerName, status, requestId,
+        details: { hostPort, code: gone ? 'runtime.logs_missing' : 'runtime.logs_unavailable',
+          observation: error.observation ?? { received: false, stage: 'unconfirmed', exitCode: null } },
+      };
+      if (!serverEventLogStore.recordImmediate) { serverEventLogStore.record(record); return; }
+      // Start the durable write before replying. A slow audit must not hold the
+      // service open indefinitely or make us submit a second copy on timeout.
+      let timer: NodeJS.Timeout | undefined;
+      const write = serverEventLogStore.recordImmediate(record).catch(() => {
+        serverEventLogStore.record(record);
+      });
+      try {
+        await Promise.race([write, new Promise<void>(resolve => {
+          timer = setTimeout(resolve, 350);
+          timer.unref?.();
+        })]);
+      } finally { if (timer) clearTimeout(timer); }
+    };
     let logs: string;
     let missing = false;
     try {
-      // Read the same target once. No preflight inspect that can race replacement.
-      logs = await containerService.getLogs(svc.runtimeKind === 'static' ? containerName : containerId || containerName);
+      logs = await containerService.getLogs(svc.runtimeKind === 'static' ? containerName : containerId || containerName, 500, auditFailure);
     } catch (error) {
-      if (!(error instanceof ContainerLogReadError && error.reason === 'missing')) {
-        const message = '暂时无法读取容器日志。请检查执行器状态并稍后重试。';
-        serverEventLogStore?.record({ category: 'container', severity: 'warn', source: 'container-logs-api',
-          action: 'container.logs.unavailable', message, projectId, branchId: id, profileId: name, containerName, status,
-          details: { hostPort, code: 'runtime.logs_unavailable' } });
-        res.status(503).json({ error: message, code: 'runtime.logs_unavailable', retryable: true });
+      const failure = error instanceof ContainerLogReadError ? error : new ContainerLogReadError('unavailable');
+      if (!failure.observation) await auditFailure(failure);
+      if (failure.reason !== 'missing') {
+        res.status(503).json({ error: unavailable, code: 'runtime.logs_unavailable', retryable: true, requestId });
         return;
       }
       missing = true;
       logs = `容器 ${containerName} 不存在，可能已被清理。请核对分支当前版本。`;
     }
     if (!current()) {
-      res.status(409).json({ error: '日志读取期间服务已切换，请刷新后查看。', code: 'runtime.logs_changed', retryable: true });
+      if (!missing) serverEventLogStore?.record({
+        category: 'container', severity: 'warn', source: 'container-logs-api', action: 'container.logs.changed',
+        message: '读取期间服务已切换，返回内容已丢弃。', projectId, branchId: id, profileId: name, containerName, requestId,
+        details: { bytes: Buffer.byteLength(logs), elapsedMs: Date.now() - started, omitted: 'target-changed' },
+      });
+      res.status(409).json({ error: '日志读取期间服务已切换，请刷新后查看。', code: 'runtime.logs_changed', retryable: true, requestId });
       return;
     }
     // Unmasking is a response permission, never a storage policy.
@@ -19550,13 +19580,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
       projectId, profileId: name, containerName, hostPort, status, source: 'container-logs-api', logs: persisted,
       ...(missing ? { message: 'container logs requested after container disappeared' } : {}),
     });
-    serverEventLogStore?.record({
-      category: 'container', severity: missing ? 'warn' : 'info', source: 'container-logs-api',
-      action: missing ? 'container.logs.missing' : 'container.logs.read',
-      message: missing ? masked : `container logs read via API for ${containerName}`,
-      projectId, branchId: id, profileId: name, containerName, status,
-      ...(!missing && !archived.reused ? { logs: normalizeLogText(persisted, 500) } : {}),
-      details: { masked: true, hostPort, ...archived },
+    if (!missing) serverEventLogStore?.record({
+      category: 'container', severity: 'info', source: 'container-logs-api', action: 'container.logs.read',
+      message: `container logs read via API for ${containerName}`,
+      projectId, branchId: id, profileId: name, containerName, status, requestId,
+      ...(!archived.reused ? { logs: normalizeLogText(persisted, 500) } : {}),
+      details: { masked: true, hostPort, ...archived, bytes: Buffer.byteLength(logs), elapsedMs: Date.now() - started },
     });
     res.json(logPayloadForHumanView(req, { logs: shouldMask(req) ? masked : logs }));
   });

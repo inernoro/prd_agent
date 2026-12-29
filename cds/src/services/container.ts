@@ -16,6 +16,7 @@ import { deploymentPhaseBudget, type DeploymentPhaseOwner, type SourceStartAdmis
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type { ContainerLogStreamHub, ContainerLogStreamEnd } from './container-log-stream-hub.js';
+import { ObservationExecutionError } from './isolated-shell-executor.js';
 import type { ObservationStreamExecutor } from './observation-stream-executor.js';
 import { shellQuoteArg } from './secure-database-cli.js';
 import { worktreePathActivity } from './worktree-path-activity.js';
@@ -718,8 +719,45 @@ export function niceBuildCommands(command: string): string {
   return `NICE=$(command -v nice >/dev/null 2>&1 && echo 'nice -n ${n}'); ${out}`;
 }
 
+const LOG_OBSERVATION_TIMEOUT_MS = 7000;
+const LOG_DIAGNOSTIC_LIMIT = 4096;
+
+// Docker stderr may contain the application's own output and credentials.
+// Keep only known diagnostic phrases, never arbitrary substrings or exception text.
+function logFailureEvidence(started: number, result?: ExecResult, cause?: unknown) {
+  const common = {
+    operation: 'docker.logs', attempt: 1, timeoutMs: LOG_OBSERVATION_TIMEOUT_MS,
+    startedAt: new Date(started).toISOString(), elapsedMs: Math.max(0, Date.now() - started),
+  };
+  if (!result) {
+    const error = cause instanceof ObservationExecutionError ? cause : undefined;
+    const timing = error?.timing;
+    const stage = timing?.phase === 'queued' || timing?.phase === 'running' ? timing.phase : 'execution';
+    const signature = error && ['capacity', 'deadline', 'cancelled', 'unavailable', 'cleanup', 'closed', 'callback'].includes(error.code)
+      ? error.code : 'transport_unconfirmed';
+    return { ...common, received: false, stage, signature, exitCode: null,
+      ...(timing && Number.isSafeInteger(timing.queuedMs) && Number.isSafeInteger(timing.runningMs)
+        ? { queuedMs: timing.queuedMs, runningMs: timing.runningMs } : {}) };
+  }
+  const stderr = typeof result.stderr === 'string' ? result.stderr : '';
+  const stdout = typeof result.stdout === 'string' ? result.stdout : '';
+  const prefix = Buffer.from(stderr.slice(0, LOG_DIAGNOSTIC_LIMIT)).subarray(0, LOG_DIAGNOSTIC_LIMIT).toString('utf8').toLowerCase();
+  const match = [
+    ['permission denied', 'permission_denied'], ['access denied', 'permission_denied'],
+    ['cannot connect to the docker daemon', 'daemon_unreachable'], ['connection refused', 'daemon_unreachable'],
+    ['timed out', 'timeout'], ['deadline exceeded', 'timeout'], ['i/o timeout', 'timeout'],
+    ['no such container', 'container_not_found'], ['logging driver does not support reading', 'unsupported_driver'],
+    ['no space left on device', 'storage_full'], ['too many open files', 'descriptor_limit'],
+  ].find(([phrase]) => prefix.includes(phrase));
+  const stderrBytes = Buffer.byteLength(stderr);
+  return { ...common, received: true, stage: 'command', exitCode: Number.isSafeInteger(result.exitCode) ? result.exitCode : null,
+    stderrBytes, stdoutBytes: Buffer.byteLength(stdout), sampleLimit: LOG_DIAGNOSTIC_LIMIT,
+    truncated: stderrBytes > LOG_DIAGNOSTIC_LIMIT, omitted: 'untrusted-command-output',
+    signature: match?.[1] ?? (stderrBytes ? 'unclassified' : 'empty_stderr'), diagnostic: match?.[0] };
+}
+
 export class ContainerLogReadError extends Error {
-  constructor(readonly reason: 'missing' | 'unavailable') {
+  constructor(readonly reason: 'missing' | 'unavailable', readonly observation?: ReturnType<typeof logFailureEvidence>) {
     super(reason === 'missing' ? '目标容器不存在。' : '容器日志暂时不可用，请稍后重试。');
   }
 }
@@ -3813,7 +3851,7 @@ export class ContainerService {
     return undefined;
   }
 
-  async getLogs(containerName: string, tail = 500): Promise<string> {
+  async getLogs(containerName: string, tail = 500, onFailure?: (error: ContainerLogReadError) => Promise<void>): Promise<string> {
     const staticMessage = this.staticWebLogMessage(containerName);
     if (staticMessage !== undefined) return staticMessage;
     // Keep the same simple Docker argument used by startup diagnostics. Validate
@@ -3824,13 +3862,24 @@ export class ContainerService {
     }
     // Docker can read a stopped container's log directly. Inspecting first adds
     // a shell round trip and lets an observation failure masquerade as removal.
-    const result = await this.shell.exec(`docker logs --timestamps --tail ${tail} ${containerName}`,
-      { timeout: 7000, executionLane: 'observation' });
-    if (result.exitCode !== 0) {
-      const missing = result.exitCode === 1 && !result.stdout.trim() &&
-        result.stderr.trim() === 'Error response from daemon: No such container: ' + containerName;
-      throw new ContainerLogReadError(missing ? 'missing' : 'unavailable');
-    }
+    const started = Date.now();
+    const fail = async (result?: ExecResult, cause?: unknown): Promise<never> => {
+      const observation = logFailureEvidence(started, result, cause);
+      const missing = result?.exitCode === 1 && typeof result.stdout === 'string' && !result.stdout.trim() &&
+        typeof result.stderr === 'string' && result.stderr.trim() === 'Error response from daemon: No such container: ' + containerName;
+      const error = new ContainerLogReadError(missing ? 'missing' : 'unavailable', observation);
+      if (onFailure) await onFailure(error);
+      else this.serverEventLogStore?.record({ category: 'container', severity: 'warn', source: 'container-logs',
+        action: missing ? 'container.logs.missing' : 'container.logs.unavailable', message: error.message,
+        containerName, details: { observation, tail } });
+      throw error;
+    };
+    let result: ExecResult;
+    try {
+      result = await this.shell.exec(`docker logs --timestamps --tail ${tail} ${containerName}`,
+        { timeout: LOG_OBSERVATION_TIMEOUT_MS, executionLane: 'observation' });
+    } catch (error) { return fail(undefined, error); }
+    if (result.exitCode !== 0) return fail(result);
     return combinedOutput(result);
   }
 

@@ -2842,6 +2842,82 @@ describe('Branch Routes', () => {
       expect(JSON.stringify(archive())).not.toContain(secret);
       expect(JSON.stringify(events.mock.calls)).not.toContain(secret);
     });
+    it('按读取逐次查回脱敏失败证据，持久层区分命令失败和未收到响应', async () => {
+      seed();
+      const file = path.join(tmpDir, 'observations.ndjson');
+      serverEventLogStore.recordImmediate = async record => {
+        await fs.promises.appendFile(file, JSON.stringify(record) + '\n');
+      };
+      serverEventLogStore.findRecent = async filter => (await fs.promises.readFile(file, 'utf8'))
+        .trim().split('\n').map(row => JSON.parse(row)).filter(e => e.requestId === filter?.requestId);
+      const secret = 'fixture-private-never-persist';
+      for (const [message, signature] of [
+        ['permission denied while trying to connect', 'permission_denied'],
+        ['Cannot connect to the Docker daemon', 'daemon_unreachable'],
+        ['daemon timed out', 'timeout'],
+        ['Error response from daemon: No such container: wrong', 'container_not_found'],
+        ['logging driver does not support reading', 'unsupported_driver'],
+        ['unfamiliar message', 'unclassified'],
+      ]) {
+        const stderr = message + ' password=' + secret + '\n' + 'y'.repeat(50_000);
+        mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: secret, stderr, exitCode: 17 }));
+        const r = await read();
+        expect(r.status).toBe(503);
+        const body = r.body as { requestId: string };
+        expect(body.requestId).toBeTruthy();
+        const saved = await serverEventLogStore.findRecent!({ requestId: body.requestId });
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({
+          action: 'container.logs.unavailable', category: 'container', branchId: 'log-watch', profileId: 'api',
+          projectId: 'default', requestId: body.requestId,
+          details: { code: 'runtime.logs_unavailable', observation: {
+            received: true, operation: 'docker.logs', timeoutMs: 7000, exitCode: 17, stage: 'command',
+            stderrBytes: Buffer.byteLength(stderr), stdoutBytes: secret.length, signature,
+            truncated: true, sampleLimit: 4096, omitted: 'untrusted-command-output',
+          } },
+        });
+        expect(JSON.stringify(saved).length).toBeLessThan(1800);
+        expect(JSON.stringify([r.body, saved])).not.toContain(secret);
+      }
+      const timeout = new ObservationExecutionError('deadline');
+      timeout.timing = { phase: 'queued', timeoutMs: 7000, queuedMs: 7000, runningMs: 0 };
+      mock.addResponsePatternFirst(/docker logs/, () => { throw timeout; });
+      const result = await read();
+      const [row] = await serverEventLogStore.findRecent!({ requestId: (result.body as any).requestId });
+      expect(row.details?.observation).toMatchObject({
+        received: false, exitCode: null, stage: 'queued', signature: 'deadline', queuedMs: 7000, runningMs: 0,
+      });
+      expect(row.details?.observation).not.toHaveProperty('stderrBytes');
+      expect(archive()).toHaveLength(0);
+    });
+    it('故障证据写入阻塞时有界返回，不重复插入，另一个服务仍可读', async () => {
+      seed();
+      let release!: () => void;
+      const delayed = vi.fn(() => new Promise<void>(resolve => { release = resolve; }));
+      serverEventLogStore.recordImmediate = delayed;
+      mock.addResponsePatternFirst(/docker logs .* (log-api|log-web)/, ([, target]) => target === 'log-api'
+        ? { stdout: '', stderr: 'permission denied', exitCode: 1 } : { stdout: 'healthy', stderr: '', exitCode: 0 });
+      const fallback = vi.spyOn(serverEventLogStore, 'record');
+      const [a, b] = await Promise.all([read(), read('web')]);
+      expect(a.status).toBe(503);
+      expect((b.body as any).logs).toBe('healthy');
+      expect(delayed).toHaveBeenCalledTimes(1);
+      expect(fallback.mock.calls.some(([event]) => event.action === 'container.logs.unavailable')).toBe(false);
+      release();
+    }, 3000);
+    it('故障证据立即写入失败后转入原持久队列，回执省略任意异常文本', async () => {
+      seed();
+      serverEventLogStore.recordImmediate = async () => { throw Error('not recorded yet'); };
+      mock.addResponsePatternFirst(/docker logs/, () => { throw Error('PRIVATE_CAUSE'); });
+      const r = await read();
+      expect(r.status).toBe(503);
+      const rows = operationEvents.filter(e => e.action === 'container.logs.unavailable');
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ requestId: (r.body as any).requestId, details: {
+        observation: { received: false, exitCode: null, stage: 'execution', signature: 'transport_unconfirmed' },
+      } });
+      expect(JSON.stringify([r, rows])).not.toContain('PRIVATE_CAUSE');
+    });
     it.each(['permission denied', 'daemon timed out', 'Error response from daemon: No such container: wrong'])('执行器异常 %s 不得冒充清理或日志正文', async stderr => {
       seed();
       mock.addResponsePatternFirst(/docker (logs|inspect)/, () => ({ stdout: '', stderr: stderr + '\nPRIVATE_TEST', exitCode: 1 }));
