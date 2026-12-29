@@ -39,6 +39,7 @@ public sealed class AdminPushNotificationServiceTests
             new AdminNotification { Source = "llm-gateway-quota", Level = "error" }));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task GatewayRejectedRequests_ReachPhoneQueue_WithoutBurstOrIndependentLoss()
     {
@@ -81,6 +82,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Equal(2, await testDb.Context.AdminNotifications.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task GatewayFailureAfterRecovery_CreatesFreshEpisode_WithoutReplayingOldDelivery()
     {
@@ -135,6 +137,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Equal(2, http.Requests.Count);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task HandledGatewayFailure_IsNotReopenedByUnchangedHistoricalLog()
     {
@@ -157,6 +160,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Equal(0, await db.Context.AdminNotifications.CountDocumentsAsync(n => n.Status == "open"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task Burst136_AggregatesAtChannel_AndRetainsEveryIndependentRecord()
     {
@@ -182,6 +186,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Single(http.Requests); // 换进程、跨窗口也不能把合并项拆开发完。
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task SequentialFlood_UsesRecipientBudget_AcrossTopics_WithoutLosingIndependentError()
     {
@@ -219,6 +224,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Equal(2, http.Requests.Count);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task UnconfirmedSend_IsRecorded_AndNotBlindlyReplayedAfterRestart()
     {
@@ -242,6 +248,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Equal("unconfirmed", receipt.DeliveryState);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ManualChannelTest_CannotBypassRecipientBudget()
     {
@@ -258,6 +265,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Equal(2, http.Requests.Count); // 不影响其他收件人。
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DeliveredRows_DoNotHideOlderIndependentPendingMessage()
     {
@@ -281,6 +289,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.True(await testDb.Context.AdminPushDeliveryLogs.Find(l => l.NotificationId == "older-pending" && l.Success).AnyAsync());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DefaultAggregationWindow_WaitsBeforeSending_ThenMergesBurst()
     {
@@ -300,6 +309,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Single(http.Requests);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task NewUrgentFault_BypassesExhaustedNormalBudget_ButSameSourceIndependentKeysAreBounded()
     {
@@ -327,6 +337,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Equal(4, http.Requests.Count); // 随机通知编号、服务重建不能让同根因重新插队。
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -354,6 +365,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Equal(60, receipts.SelectMany(r => r.CoveredNotificationIds).Distinct().Count());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task KeylessWorkflowFaults_RemainIndependent_AfterNormalBudgetIsExhausted()
     {
@@ -378,6 +390,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Equal(4, http.Requests.Count); // 重启派发器不重复投递同一持久化通知。
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task OrdinaryBacklogBeyondPage_CannotHideImmediateUrgentFault()
     {
@@ -400,6 +413,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Contains("urgent-new", receipt.CoveredNotificationIds);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task InvalidChannel_IsRecordedAsDefiniteFailure_WithoutHttpSend()
     {
@@ -447,6 +461,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DispatchPendingAsync_DeliversOpenNotificationOnce()
     {
@@ -493,6 +508,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DispatchPendingAsync_RetriesAfterOldFailedDelivery()
     {
@@ -550,6 +566,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task SendTestAsync_BarkQueryUsesPlainPlaceholderValues()
     {
@@ -585,6 +602,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DispatchPendingAsync_BarkUsesNotificationImageAttachment()
     {
@@ -639,6 +657,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DispatchPendingAsync_BarkExpandsRelativeActionUrlToPublicUrl()
     {
@@ -685,6 +704,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DispatchPendingAsync_BarkDerivesPreviewActionUrlFromBranchEnvironment()
     {
@@ -740,6 +760,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DispatchPendingAsync_BarkDoesNotDeriveMainPreviewUrlWithoutPreviewEnvironment()
     {
@@ -787,6 +808,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DispatchPendingAsync_DoesNotPushDefectReminderNotifications()
     {
@@ -848,6 +870,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DispatchPendingAsync_DoesNotRouteGenericFeedbackSourceToUserVoice()
     {
@@ -891,6 +914,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task UpsertSubscriptionAsync_SkipsExistingBacklogWhenEnablingTopic()
     {
@@ -951,6 +975,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DispatchPendingAsync_RoutesUserVoiceAndApiAlertsToDedicatedTopics()
     {
@@ -1022,6 +1047,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task EventService_CreatesInfrastructureEventsForDedicatedPushTopics()
     {
@@ -1157,6 +1183,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task EventService_RejectsUnavailableTargetUserBeforePersisting()
     {
@@ -1189,6 +1216,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task NotificationsController_HandleAll_ShouldOnlyHandleCurrentUserVisibleNotifications()
     {
@@ -1238,6 +1266,7 @@ public sealed class AdminPushNotificationServiceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task NotificationsController_StableSmoke_ShouldResolveConfiguredTargetUsername()
     {
@@ -1308,6 +1337,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Null(notification.IncidentId);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -1350,6 +1380,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Null(after.IncidentId);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("null")]
     [InlineData("missing")]
@@ -1369,6 +1400,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.All(items, x => Assert.Equal("personal", x.GetProperty("section").GetString()));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -1387,6 +1419,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Equal(adminRole && adminPermission, items.Any(x => x.GetProperty("id").GetString() == "quota"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1405,6 +1438,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Equal(QuotaRawMessage, quota.Message);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("null", false)]
     [InlineData("missing", false)]
@@ -1459,6 +1493,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.DoesNotContain("fix/quota-alert", presentation.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("llm-quota-exceeded")]
     [InlineData("llm-quota-exceeded:v2:0123456789abcdef")]
@@ -1487,6 +1522,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Equal("AI 服务额度不足", stored.Title);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("data-transfer", "null")]
     [InlineData("data-transfer", "missing")]
@@ -1518,6 +1554,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Equal("open", stored.Status);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("data-transfer", false)]
     [InlineData("data-transfer", true)]
@@ -1712,6 +1749,7 @@ public sealed class AdminPushNotificationServiceTests
         public Task<bool> CanReceiveAdminAsync(string userId, CancellationToken ct) => Task.FromResult(true);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExternalGatewayDelivery_RequiresGatewayPermission_BeyondGeneralOperationalPermission()
     {
@@ -1730,6 +1768,7 @@ public sealed class AdminPushNotificationServiceTests
         Assert.Equal(0, await db.Context.AdminPushDeliveryLogs.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("llm-gateway-quota")]
     [InlineData("platform-key-integrity")]

@@ -11,6 +11,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class VideoClipImportTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "FFmpeg")]
     [Fact]
     public async Task RemainingOutputBudget_StopsRealEncodingAndRemovesCopiedInput()
     {
@@ -30,6 +31,7 @@ public sealed class VideoClipImportTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "FFmpeg")]
     [Fact]
     public async Task RequestCancellation_StopsMediaChildProcessWithoutWaitingForTimeout()
     {
@@ -43,6 +45,7 @@ public sealed class VideoClipImportTests
         elapsed.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "FFmpeg")]
     [Fact]
     public async Task ImportedThreeClips_ShouldRemainDecodableAndKeepFractionalTimelineWithoutModelJobs()
     {
@@ -103,6 +106,7 @@ public sealed class VideoClipImportTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "FFmpeg")]
     [Fact]
     public async Task AudioOnlyContainer_ShouldNotCreateAPlayableVideoScene()
     {

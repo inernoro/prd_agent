@@ -62,6 +62,7 @@ public class ReaderCheckTests
         Assert.Null(TaskAdmissionPolicies.Find("PrdAgent.Api.Controllers.Api." + controller, "SaveReaderCheck"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task SavedQuestionsAreIsolatedAndTrialReadsOneSourceOnly()
     {

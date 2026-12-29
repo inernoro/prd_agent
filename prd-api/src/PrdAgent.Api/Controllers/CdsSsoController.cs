@@ -81,12 +81,12 @@ public sealed partial class CdsSsoController(
 
     [AllowAnonymous]
     [HttpGet("status/start")]
-    public IActionResult StartProjectCheck(string? returnUrl)
+    public IActionResult StartProjectCheck(string? returnUrl, bool autoLogin = false)
     {
         if (!settings.IsProjectClient || !settings.IsForRequest(Request)) return NotFound();
         Response.Headers.CacheControl = "no-store";
         Response.Headers["Referrer-Policy"] = "no-referrer";
-        var check = new ProjectCheck(RandomProof(), SafeReturnUrl(returnUrl));
+        var check = new ProjectCheck(RandomProof(), SafeReturnUrl(returnUrl), autoLogin);
         Response.Cookies.Append(ProjectCheckCookie, _flowProtector.Protect(JsonSerializer.Serialize(check), FlowLifetime), Cookie(FlowLifetime));
         return Redirect(QueryHelpers.AddQueryString(settings.ProjectCheckUrl("session"), "state", check.State));
     }
@@ -108,13 +108,17 @@ public sealed partial class CdsSsoController(
         if (check is null || !string.Equals(check.State, state, StringComparison.Ordinal))
             return LocalRedirect("/login?cdsChecked=1");
         Response.Cookies.Delete(ProjectCheckCookie, Cookie());
+        // Readiness only starts the usual OIDC flow. The callback must still verify the live binding.
+        if (check.AutoLogin && ready == "1")
+            return LocalRedirect(QueryHelpers.AddQueryString(CdsSsoSettings.AuthPath + "/start",
+                new Dictionary<string, string?> { ["returnUrl"] = check.ReturnUrl, ["useCurrentAccount"] = "true" }));
         if (ready == "1") Response.Cookies.Append(CdsSsoSettings.ReadyCookie, "1", Cookie(TimeSpan.FromSeconds(30)));
         else Response.Cookies.Delete(CdsSsoSettings.ReadyCookie, Cookie());
         return LocalRedirect(QueryHelpers.AddQueryString("/login",
             new Dictionary<string, string?> { ["returnUrl"] = check.ReturnUrl, ["cdsChecked"] = "1" }));
     }
 
-    private sealed record ProjectCheck(string State, string ReturnUrl);
+    private sealed record ProjectCheck(string State, string ReturnUrl, bool AutoLogin = false);
 
     public sealed record BindingCheckRequest(string? Ticket);
 

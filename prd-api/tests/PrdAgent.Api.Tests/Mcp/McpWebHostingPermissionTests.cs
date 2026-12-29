@@ -143,6 +143,7 @@ public sealed class McpWebHostingPermissionTests
         sites.VerifyAll();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("missing", false, false, "share", false, true)]
     [InlineData("null", false, false, "share", false, true)]

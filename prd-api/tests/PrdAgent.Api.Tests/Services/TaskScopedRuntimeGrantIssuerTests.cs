@@ -17,6 +17,7 @@ using Xunit;
 namespace PrdAgent.Api.Tests.Services;
 
 /// <summary>只用独立 loopback Mongo 与真实任务核验服务；不会发送模型或 sidecar 请求。</summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class TaskScopedRuntimeGrantIssuerTests : IAsyncLifetime
 {
     private const string Caller = AppCallerRegistry.ChatAgent.Conversation;

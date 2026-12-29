@@ -8,6 +8,7 @@ using Xunit;
 
 namespace PrdAgent.Api.Tests.Services;
 
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class GatewayIncidentFactsPersistenceTests
 {
     [Fact]
