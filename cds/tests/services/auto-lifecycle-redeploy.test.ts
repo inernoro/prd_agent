@@ -100,6 +100,20 @@ describe('AutoLifecycleService.tick — auto-publish 真实重部署', () => {
     expect(h.branch.lastPublishAt).toBeDefined();
     expect(h.branch.lastPublishReason).toContain('自动切到发布版');
     expect(h.branch.lastPublishReason).toContain('web=prod');
+    const changed = { kind: 'branches', id: 'b1' };
+    expect(h.stateService.save.mock.calls).toEqual([[[changed]], [[changed, { kind: 'activityLogs' }]]]);
+    expect(h.stateService.appendActivityLog.mock.invocationCallOrder[0])
+      .toBeLessThan(h.stateService.save.mock.invocationCallOrder[1]);
+  });
+
+  it('补齐时间只保存需要补齐的分支，保留其他分支原有计时', async () => {
+    const h = makeHarness(branch({ lastReadyAt: undefined }));
+    const current = branch({ id: 'b2', lastReadyAt: new Date(NOW_MS - 1000).toISOString() });
+    h.stateService.getAllBranches = () => [current, h.branch];
+    await h.service.tick();
+    expect(h.stateService.save.mock.calls).toEqual([[[{ kind: 'branches', id: 'b1' }]]]);
+    expect(current.lastReadyAt).toBe(new Date(NOW_MS - 1000).toISOString());
+    expect(h.redeployBranch).not.toHaveBeenCalled();
   });
 
   it('lastDeployAt == lastReadyAt（同毫秒）不判陈旧，计时正常累积 → redeploy 触发', async () => {
@@ -177,6 +191,8 @@ describe('AutoLifecycleService.tick — auto-publish 真实重部署', () => {
     expect(h.branch.profileOverrides?.web?.activeDeployMode).toBeUndefined();
     expect(h.redeployBranch).not.toHaveBeenCalled();
     expect(lease.complete).toHaveBeenCalledWith('cancelled');
+    const changed = { kind: 'branches', id: 'b1' };
+    expect(h.stateService.save.mock.calls).toEqual([[[changed]], [[changed]]]);
   });
 });
 

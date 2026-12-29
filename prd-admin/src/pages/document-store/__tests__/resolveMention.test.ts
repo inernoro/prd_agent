@@ -43,7 +43,7 @@ describe('resolveMention', () => {
     expect(resolveMention('普通的一句话', items)).toBeNull();
   });
 
-  it('只 @ 没写指令时 rest 为空，交给调用方提示补一句', () => {
+  it('只 @ 没写指令时 rest 为空，保留技能本身', () => {
     expect(resolveMention('@视觉创作', items)?.rest).toBe('');
   });
 });

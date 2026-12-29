@@ -15,6 +15,7 @@ import { createOperatorConsoleRouter, isOperatorSubmission } from '../../src/rou
 import { StateService } from '../../src/services/state.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import { operatorOpRegistry } from '../../src/services/operator-console.js';
+import * as publishedIndex from '../../src/services/mongo-index-approval.js';
 import { operatorApprovalService, OperatorQueueFull } from '../../src/services/operator-approval.js';
 import { installClusterIdentity } from '../../src/services/cluster-identity-context.js';
 
@@ -101,6 +102,38 @@ describe('operator-console 人类鉴权门', () => {
   const MEMBER = { 'x-test-member': '1' };
   const AGENT = { 'x-test-caller': 'first-agent' };
   const base = '/api/cds-system/operator';
+  it('发布清单单项只接受系统级提议，禁止直接执行，只有人类所有者可逐笔批准', async () => {
+    const opId = 'maintenance.build-index';
+    const args = {projectId:'prd-agent',branchId:'prd-agent-main',indexId:'logs.lookup'};
+    const body = {opId,args};
+    const caps = async (headers:Record<string,string>) =>
+      (await request(server,'GET',base+'/capabilities',undefined,headers)).body.ops.find((o:any)=>o.id===opId);
+    expect(await caps(AGENT)).toMatchObject({requestable:true,requiredArgs:['projectId','branchId','indexId']});
+    expect(await caps(MEMBER)).toMatchObject({requestable:false});
+    for (const caller of [MEMBER,{'x-test-peer':'other'}]) {
+      expect((await request(server,'POST',base+'/request',body,caller)).status).toBe(403);
+    }
+    expect((await request(server,'POST',base+'/run',body,OWNER)).status).toBe(403);
+    const prepare = vi.spyOn(publishedIndex, 'prepareIndexRequest').mockResolvedValue({
+      ...args, revision:'r', dbName:'demo', profileId:'api', docCount:10, catalogSha:'v1', definition:'{}', impact:'small' });
+    const run = vi.spyOn(operatorOpRegistry.get(opId)!, 'run').mockResolvedValue({summary:'done'});
+    try {
+      const send = () => request(server,'POST',base+'/request',body,AGENT);
+      const submitted = await send();
+      expect(submitted.status).toBe(202);
+      const id = submitted.body.receipt.id;
+      const route = base+'/requests/'+id+'/approve';
+      expect((await request(server,'POST',route,{},AGENT)).status).toBe(403);
+      expect(run).not.toHaveBeenCalled();
+      expect((await request(server,'POST',route,{scope:'session'},OWNER)).status).toBe(200);
+      expect(operatorApprovalService.get(id)?.approvedScope).toBe('once');
+      expect(run).toHaveBeenCalledWith(expect.objectContaining({actor:'owner'}),expect.objectContaining({revision:'r'}));
+      expect((await request(server,'POST',route,{},OWNER)).status).toBe(404);
+      expect((await send()).status).toBe(202);
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally { prepare.mockRestore(); run.mockRestore(); }
+  });
+
   describe('发布日志恢复的逐笔授权和原文保护', () => {
     const opId = 'release.restore-logs';
     const at = '2026-12-18T10:00:00.000Z';
@@ -292,14 +325,14 @@ describe('operator-console 人类鉴权门', () => {
     expect(res.body.error).toBe('human_owner_required');
   });
 
-  it('系统所有者调用 GET /operator/ops → 放行(200)', async () => {
+  it('系统管理员调用 GET /operator/ops → 放行(200)', async () => {
     const res = await request(server, 'GET', '/api/cds-system/operator/ops', undefined, OWNER);
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
     expect(Array.isArray(res.body.ops)).toBe(true);
   });
 
-  it('系统所有者调用 approve(请求不存在)→ 过了鉴权门,落到 404 而非 403', async () => {
+  it('系统管理员调用 approve(请求不存在)→ 过了鉴权门,落到 404 而非 403', async () => {
     const res = await request(server, 'POST', '/api/cds-system/operator/requests/nope/approve', {}, OWNER);
     expect(res.status).toBe(404);
   });
@@ -444,8 +477,13 @@ describe('operator-console 人类鉴权门', () => {
     expect(shell.commands).toHaveLength(0);
   });
 
-  it.each([0, 7])('按实际退出码 %i 回报命令成败，精确授权不跨凭据、不跨参数', async exitCode => {
-    shell.addResponse('private-command', { stdout: 'private-output', stderr: 'private-error', exitCode });
+  it.each([
+    { exitCode: 0, stderr: '', check: false },
+    { exitCode: 0, stderr: 'private-error', check: true },
+    { exitCode: 7, stderr: '', check: false },
+    { exitCode: 7, stderr: 'private-error', check: true },
+  ])('退出码 $exitCode，标准错误标记 $check，精确授权不跨凭据、不跨参数', async ({ exitCode, stderr, check }) => {
+    shell.addResponse('private-command', { stdout: 'private-output', stderr, exitCode });
     const body = { opId: 'shell.run', args: { command: 'private-command' } };
     const created = await request(server, 'POST', base + '/request', body, AGENT);
     const path = base + '/requests/' + created.body.request.id;
@@ -453,9 +491,11 @@ describe('operator-console 人类鉴权门', () => {
     expect(approved.body.receipt).toMatchObject({ status: 'approved', nextAction: 'poll', retryable: false });
     const done = await request(server, 'GET', path, undefined, AGENT);
     expect(done.body.request.result.details.exitCode).toBe(exitCode);
-    expect(done.body.receipt.verification).toEqual({ kind: 'process_exit', exitCode });
+    expect(done.body.receipt.verification).toEqual({
+      kind: 'process_exit', exitCode, ...(check ? { stderrPresent: true } : {}),
+    });
     expect(done.body.receipt).toMatchObject(exitCode === 0
-      ? { status: 'completed', code: 'completed', nextAction: 'done' }
+      ? { status: 'completed', code: 'completed', nextAction: check ? 'verify_result' : 'done', retryable: false }
       : { status: 'failed', code: 'shell_exit_nonzero', nextAction: 'verify_result', retryable: false });
     expect(JSON.stringify(done.body.receipt)).not.toContain('private-');
     const fake = { 'x-test-caller': 'another', authorization: 'Bearer first-agent' };
@@ -465,6 +505,9 @@ describe('operator-console 人类鉴权门', () => {
     const reused = await request(server, 'POST', base + '/request', body, AGENT);
     expect(reused.body.request.approvedScope).toBe('session');
     expect(reused.body.receipt.status).toBe(exitCode === 0 ? 'completed' : 'failed');
+    expect(reused.body.receipt.nextAction).toBe(done.body.receipt.nextAction);
+    expect(reused.body.receipt.verification).toEqual(done.body.receipt.verification);
+    expect(JSON.stringify(reused.body.receipt)).not.toContain('private-');
     expect(reused.body.ok).toBe(exitCode === 0);
     expect(shell.commands).toEqual(['private-command', 'private-command']);
   });

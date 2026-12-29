@@ -19,7 +19,7 @@ const providers = [['github', 'GitHub'], ['google', 'Google']] as const;
 const inputClass = 'min-h-[3.25rem] w-full rounded-md border border-input bg-background px-3 py-2 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-h-0 lg:text-sm';
 
 export function accountRoleLabel(user: CdsPublicUser): string {
-  return user.isSystemOwner ? '系统所有者' : user.role === 'admin' ? '管理员' : '成员';
+  return user.isSystemOwner || user.role === 'owner' || user.role === 'admin' ? '管理员' : '成员';
 }
 
 export function LoginMethodsTab({ loginMethods, accountProviders, canListAccounts }: {

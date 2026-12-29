@@ -34,7 +34,7 @@ describe('describeAgentKey', () => {
     const d = describeAgentKey({ access: project(), expiry: 'never' }, 5, NOW);
     expect(d.scope).toBe('只能访问 Alpha');
     expect(d.can).toContain('修改构建配置与项目环境变量');
-    expect(d.cannot).toEqual(expect.arrayContaining(['不能访问其他项目', '不能签发或吊销 Key', '写数据库时，每次都要等系统所有者批准']));
+    expect(d.cannot).toEqual(expect.arrayContaining(['不能访问其他项目', '不能签发或吊销 Key', '写数据库时，每次都要等系统管理员批准']));
     expect(d.expiry).toBe('永久有效，直到被吊销');
     expect(d.risk.level).toBe('mid');
   });

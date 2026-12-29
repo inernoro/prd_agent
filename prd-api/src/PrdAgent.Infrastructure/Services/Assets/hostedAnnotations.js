@@ -42,7 +42,7 @@
     }
     restore();
   }
-  var context = null, host = null, shadow = null, flowLayer = null, hover = null, frame = 0;
+  var context = null, host = null, shadow = null, flowLayer = null, hover = null, reticle = null, frame = 0;
   var currentHover = null, pending = null, lastLocations = '', activeId = null;
   var records = new Map(), structureDirty = true, geometryDirty = true, hoverDirty = true, threadsKey = '';
   var viewportAnchors = false, wheelAck = 0;
@@ -53,6 +53,22 @@
   var paragraphIndices = new Map(), readingLast, paragraphsLast = '', markerStateDirty = true;
   var headerTints = [], headerTintsLast = '';
   var selectionFrame = 0, selectionLast = '';
+  // 提问栏收起会让正文重新排版。只测量刚选中的 DOM Range，不能按相同文本另找一处。
+  var editSerial = 0, editTarget = null, editPosition = '';
+  function rememberTarget(range) {
+    editTarget = { id: ++editSerial, range: range.cloneRange(), text: range.toString() };
+    editPosition = '';
+    return editSerial;
+  }
+  function publishEditPosition() {
+    if (!editTarget || context.editId !== editTarget.id) return;
+    var r = editTarget.range;
+    var rect = r.commonAncestorContainer.isConnected && !r.collapsed && r.toString() === editTarget.text
+      ? previewRect(r.getBoundingClientRect()) : null;
+    var position = { editId: editTarget.id, rect: rect, width: innerWidth, height: innerHeight };
+    var key = JSON.stringify(position);
+    if (key !== editPosition) { editPosition = key; post('map-annotation-edit-position', position); }
+  }
   var excluded = 'script,style,noscript,input,textarea,select,option,[contenteditable="true"]';
   function post(type, extra) {
     if (!context) return;
@@ -103,6 +119,31 @@
     anchor.prefix = before.toString().slice(-100); anchor.suffix = after.toString().slice(0, 100);
     return anchor;
   }
+  // 与 SiteTextChanges.Read 的片段顺序一致。选项和可编辑控件的文字也占序号，
+  // 但不能作为改写目标。保留已有版本的片段下标，外层仍核对原文、总数和版本。
+  var skippedFragments = 'script,style,template,noscript,textarea,title,iframe,xmp,noembed,noframes,plaintext,svg,math,[data-map-annotation-layer]';
+  function editOccurrence(range, text) {
+    var value = text.trim();
+    if (!value || !range || !document.body || value.length > 8000) return;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    var node, index = -1, total = 0;
+    while ((node = walker.nextNode())) {
+      var from = node.data.indexOf(value);
+      if (from < 0 || !node.parentElement || node.parentElement.closest(skippedFragments) || node.data.trim().length > 8000) continue;
+      while (from >= 0) {
+        // 跨标签划词可能与节点后面另一个完整短语相同。起点和终点都在选区里才能命中。
+        if (index < 0 && range.comparePoint(node, from) === 0 && range.comparePoint(node, from + value.length) === 0
+          && !node.parentElement.closest(excluded)) index = total;
+        total++;
+        from = node.data.indexOf(value, from + 1);
+      }
+    }
+    return index >= 0 ? { index: index, total: total } : undefined;
+  }
+  function editBlock(target) {
+    if (!selectable(target) || !context.pickingText) return target;
+    return target.closest('p,li,h1,h2,h3,h4,h5,h6,td,th,pre,blockquote,figcaption') || target;
+  }
   function clearSelectionCandidate() {
     if (!selectionLast) return;
     selectionLast = '';
@@ -114,15 +155,20 @@
     if (!context?.suggestSelection || context.enabled || context.pending || !selection || selection.isCollapsed || selection.rangeCount !== 1)
       return clearSelectionCandidate();
     var range = selection.getRangeAt(0), value = range.toString();
-    if (value.trim().length < 2 || value.length > 1000) return clearSelectionCandidate();
+    if (value.trim().length < (context.canRewrite ? 1 : 2) || value.length > 1000) return clearSelectionCandidate();
     var common = range.commonAncestorContainer;
     var paragraph = (common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement)?.closest('p');
     if (!selectable(paragraph)) return clearSelectionCandidate();
     var rect = range.getBoundingClientRect();
     if (!rect.width || !rect.height || rect.bottom < 0 || rect.top > innerHeight) return clearSelectionCandidate();
     var candidate = { anchor: selectedTextAnchor(paragraph, range), rect: previewRect(rect) };
+    if (context.canRewrite) candidate.occurrence = editOccurrence(range, value);
     var key = JSON.stringify(candidate);
-    if (key !== selectionLast) { selectionLast = key; post('map-annotation-selection', candidate); }
+    if (key !== selectionLast) {
+      selectionLast = key;
+      if (candidate.occurrence) candidate.editId = rememberTarget(range);
+      post('map-annotation-selection', candidate);
+    }
   }
   function textRange(el, anchor) {
     var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: function (node) {
@@ -178,6 +224,9 @@
     style.textContent = ':host{all:initial}*{box-sizing:border-box}'
       + '.outline,.highlight{z-index:0;position:absolute;pointer-events:none;border-radius:3px}'
       + '.outline{border:1px solid #ad6a2359}'
+      + '.rewrite-reticle{pointer-events:none;position:fixed;z-index:9;width:17px;height:17px;border:2px solid #a15b08;border-radius:50%;background:#ffefc9bb;box-shadow:0 0 0 1px white}'
+      + '.rewrite-reticle:before,.rewrite-reticle:after{content:"";position:absolute;top:6px;left:-4px;width:21px;height:1px;background:#713700}'
+      + '.rewrite-reticle:after{transform:rotate(90deg)}'
       + '.highlight{background:#efb24b30;border-bottom:1px solid #b6690b}'
       + '.outline.active,.highlight.active{border:1px solid #a15b08;background:#efb24b4d}'
       + '.pin{z-index:2;position:absolute;pointer-events:auto;width:25px;height:25px;border-radius:50%;border:2px solid #fff;background:#f3d08a;color:#392509;font:650 12px/1 system-ui;box-shadow:0 1px 4px #0002;cursor:pointer}'
@@ -204,6 +253,7 @@
     flowLayer = document.createElement('div');
     flowLayer.style.cssText = 'position:absolute;inset:0;pointer-events:none;';
     shadow.appendChild(flowLayer); document.body.appendChild(host);
+    reticle = document.createElement('div'); reticle.className = 'rewrite-reticle'; reticle.hidden = true; shadow.appendChild(reticle);
     hover = document.createElement('div'); hover.className = 'outline hover'; hover.hidden = true; flowLayer.appendChild(hover);
   }
   function mountMark(mark, viewportPositioned) {
@@ -518,6 +568,7 @@
     host.setAttribute('data-display-mode', context.displayMode || 'bubble');
     host.toggleAttribute('data-dual-column', !!context.dualColumn);
     if (structureDirty) { reconcile(); geometryDirty = true; }
+    publishEditPosition();
     // Read all geometry before writing. On ordinary document scroll the absolute layer
     // moves with the page natively; no DOM lookup, layout read or marker update is needed.
     var origin = host.getBoundingClientRect(), topInset = readTopInset(), updates = [], missing = [], pinCounts = new Map(), occupiedPins = [];
@@ -565,7 +616,7 @@
     }
     if (hoverDirty && context.enabled && pointer) {
       var target = document.elementFromPoint ? document.elementFromPoint(pointer.x, pointer.y) : currentHover;
-      currentHover = selectable(target) ? target : null;
+      currentHover = selectable(target) ? editBlock(target) : null;
     }
     var hoverRect = currentHover && context.enabled && currentHover.isConnected ? currentHover.getBoundingClientRect() : null;
     var hoverViewportPositioned = !!hoverRect && viewportPositioned(currentHover);
@@ -625,6 +676,8 @@
       var serialized = JSON.stringify(missing.sort());
       if (serialized !== lastLocations) { lastLocations = serialized; post('map-annotation-locations', { missingIds: missing }); }
     }
+    reticle.hidden = !(context.pickingText && hoverRect && pointer);
+    if (!reticle.hidden) { reticle.style.left = pointer.x + 12 + 'px'; reticle.style.top = pointer.y + 12 + 'px'; }
     hover.hidden = !hoverRect; if (hoverRect) { mountMark(hover, hoverViewportPositioned); place(hover, hoverRect, origin); }
     if (context.dualColumn) publishHeaderTints();
     publishReadingPosition(topInset);
@@ -661,6 +714,8 @@
       if (!context || context.siteUrl !== data.siteUrl || context.contentVersion !== data.contentVersion || context.dualColumn !== data.dualColumn || nextKey !== threadsKey) structureDirty = true;
       if (typeof data.previewsHidden === 'boolean') { previewsHidden = data.previewsHidden; revealedPreviews = new Set(Array.isArray(data.revealedPreviewIds) ? data.revealedPreviewIds.slice(0, 500) : []); }
       if (Array.isArray(data.dismissedPreviewIds)) dismissedPreviews = new Set(data.dismissedPreviewIds.slice(0, 500).filter(function (id) { return typeof id === 'string'; }));
+      if (editTarget && (context?.nonce !== data.nonce || context.contentVersion !== data.contentVersion
+        || (editTarget.id === context.editId && context.editId !== data.editId))) editTarget = null;
       var pendingChanged = !!context?.pending !== !!data.pending;
       threadsKey = nextKey; context = data; activeId = data.activeId || null; if (!data.pending) pending = null;
       markerStateDirty = true;
@@ -709,6 +764,10 @@
     if (!context || !context.enabled) return;
     pointer = { x: event.clientX, y: event.clientY }; currentHover = selectable(event.target) ? event.target : null; hoverDirty = true; schedule(false);
   }, true);
+  document.addEventListener('pointerleave', function () {
+    if (!context?.pickingText) return;
+    pointer = null; currentHover = null; schedule(false);
+  });
   document.addEventListener('click', function (event) {
     if (!context || !selectable(event.target) || event.composedPath().indexOf(host) >= 0) return;
     if (!context.enabled) {
@@ -736,10 +795,31 @@
       el = common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement;
       if (!selectable(el) || range.toString().length > 1000) return;
       anchor = selectedTextAnchor(el, range);
+    } else if (context.pickingText) {
+      el = editBlock(el);
+      range = document.createRange();
+      range.selectNodeContents(el);
+      // 点到带内联标签的段落时只选实际命中的文字节点，绝不跨标签替换、破坏链接。
+      if (el.childElementCount) {
+        var hit = document.caretPositionFromPoint?.(event.clientX, event.clientY)?.offsetNode
+          || document.caretRangeFromPoint?.(event.clientX, event.clientY)?.startContainer;
+        if (hit?.nodeType === Node.TEXT_NODE && event.target.contains(hit)) range.selectNodeContents(hit);
+        else if (!event.target.childElementCount) range.selectNodeContents(event.target);
+      }
+      anchor = selectedTextAnchor(el, range);
     } else anchor = baseAnchor(el);
-    pending = anchor; context.enabled = false; currentHover = null;
+    // 改写选区由阅读器高亮，不借用批注草稿，否则取消后一段正文仍有蓝色下划线。
+    if (!context.pickingText) pending = anchor;
+    context.enabled = false; currentHover = null;
     // 仅回传本次选择在预览中的位置。保存仍由外层按正文版本和原文校验。
-    post('map-annotation-selected', { anchor: anchor, rect: previewRect((range || el).getBoundingClientRect()) });
+    var result = { anchor: anchor, rect: previewRect((range || el).getBoundingClientRect()) };
+    if (context.pickingText) {
+      result.occurrence = editOccurrence(range, anchor.text);
+      if (result.occurrence) result.editId = rememberTarget(range);
+      result.editText = result.occurrence ? anchor.text.slice(0, 8001) : '';
+      anchor.text = anchor.text.slice(0, 1000);
+    }
+    post('map-annotation-selected', result);
     schedule();
   }, true);
   document.addEventListener('keydown', function (event) {

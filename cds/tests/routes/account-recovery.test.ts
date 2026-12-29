@@ -194,14 +194,14 @@ describe('account recovery via the CDS server', () => {
     expect((await inbox(memberCookie)).status).toBe(403);
   });
 
-  it('scopes administrators to ordinary accounts and separates verification from approval', async () => {
+  it('shares recovery review with administrators but requires two different reviewers and prevents self-recovery', async () => {
     expect((await submit(member.username!)).status).toBe(202);
     const [first] = await waitForInbox(ownerCookie, 1);
     expect((await submit(admin.username!)).status).toBe(202);
     const ownerRequests = await waitForInbox(ownerCookie, 2);
     const privileged = ownerRequests.find(request => request.id !== first.id);
     expect(Boolean(privileged)).toBe(true);
-    expect((await waitForInbox(adminCookie, 1)).map(request => request.id)).toEqual([first.id]);
+    expect((await waitForInbox(adminCookie, 2)).map(request => request.id).sort()).toEqual([first.id, privileged!.id].sort());
     expect([403, 404]).toContain((await verify(privileged!.id, adminCookie)).status);
     expect([401, 403]).toContain((await approve(first.id, member.username!)).status);
     expect([400, 409]).toContain((await approve(first.id, member.username!, ownerCookie)).status);
@@ -215,10 +215,10 @@ describe('account recovery via the CDS server', () => {
     const verified = await verify(first.id, ownerCookie);
     expect(verified.status).toBe(200);
     expect(verified.json().request.status).toBe('verified');
-    expect((await approve(first.id, member.username!, adminCookie)).status).toBe(403);
     const selfApproved = await approve(first.id, member.username!, ownerCookie);
     expect([403, 409]).toContain(selfApproved.status);
     expect(Object.keys(selfApproved.json()).includes('invitation')).toBe(false);
+    expect((await approve(first.id, member.username!, adminCookie)).status).toBe(200);
     expect((await me(memberCookie)).status).toBe(200);
   });
 

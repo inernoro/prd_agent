@@ -50,7 +50,7 @@ export const SOURCE_TYPES = [
   {
     key: 'changelog-current-week' as const,
     label: '本周 changelog',
-    description: '读取 changelogs/ 的本周碎片(推荐)',
+    description: '读取本周一至今天的待发版改动',
   },
   {
     key: 'github-commits' as const,

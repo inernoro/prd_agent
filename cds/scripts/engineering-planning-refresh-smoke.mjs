@@ -67,8 +67,8 @@ export async function verifyEngineeringPlanningRefresh(browser, base, out) {
   try {
     await page.goto(base + '/project-list');
     await page.getByRole('link', { name: '工程规划', exact: true }).click();
-    await page.getByRole('region', { name: '工程规划时间线', exact: true }).waitFor();
-    await page.getByRole('button', { name: /^债务分支/ }).click();
+    await page.getByRole('region', { name: '决策回顾', exact: true }).waitFor();
+    await page.getByRole('button', { name: '工程债务', exact: true }).click();
     await page.getByRole('button', { name: title, exact: true }).click();
     const drawer = page.getByRole('dialog', { name: title, exact: true });
     const action = name => drawer.getByRole('button', { name, exact: true });

@@ -1,5 +1,6 @@
 import express, { type Request, type Response, type Router } from 'express';
 import { SpeedInputError, type SpeedService } from '../services/speed.js';
+import type { MemoryPeriod, readMemoryProgress } from '../services/memory-progress.js';
 import type { SpeedProject } from '../shared/speed.js';
 
 export interface SpeedAccess { read: SpeedProject | null; write: boolean }
@@ -12,6 +13,7 @@ export function createSpeedRouter(deps: {
   /** 全局标准影响所有项目，只有系统所有者能改。 */
   canEditStandards: (req: Request) => boolean;
   host: (req: Request) => string;
+  memory?: (projects: string[], includeHost: boolean, global: boolean, period: MemoryPeriod | 'now') => ReturnType<typeof readMemoryProgress>;
 }): Router {
   const router = express.Router();
   const handle = (run: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
@@ -36,8 +38,19 @@ export function createSpeedRouter(deps: {
     if (only && !picked.length) throw new SpeedInputError(404, 'not_found', '没有可访问的项目');
     res.json(await deps.service.overview(picked, deps.canEditStandards(req)));
   }));
+  router.get('/speed/memory', handle(async (req, res) => {
+    const { project, period = '1h' } = req.query;
+    if ((project !== undefined && (typeof project !== 'string' || !project))
+        || (period !== 'now' && period !== '1h' && period !== '24h' && period !== '7d')) {
+      throw new SpeedInputError(400, 'invalid_range', '请指定一个项目和有效时段');
+    }
+    const ids = deps.projects(req).filter(p => project === undefined || p.id === project).map(p => p.id);
+    if (!ids.length) throw new SpeedInputError(404, 'not_found', '没有可访问的项目');
+    if (!deps.memory) throw new SpeedInputError(503, 'unavailable', '内存采样尚未启用');
+    res.json(await deps.memory(ids, deps.canEditStandards(req), project === undefined, period));
+  }));
   router.put('/speed/standards', express.json({ limit: '2kb' }), handle(async (req, res) => {
-    if (!deps.canEditStandards(req)) throw new SpeedInputError(403, 'forbidden', '标准对所有项目生效，只有系统所有者能改');
+    if (!deps.canEditStandards(req)) throw new SpeedInputError(403, 'forbidden', '标准对所有项目生效，只有系统管理员能改');
     res.json({ standards: await deps.service.setStandards(req.body) });
   }));
   router.get('/projects/:projectId/speed/endpoint', handle(async (req, res) => {

@@ -9,11 +9,12 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using PrdAgent.Infrastructure.Security;
 
 namespace PrdAgent.Infrastructure.Services.Changelog;
 
 /// <summary>
-/// 单条更新记录（从 changelogs 碎片或 CHANGELOG.md 表格行解析）
+/// 单条更新记录（从 Git 提交标题或历史表格解析）
 /// 对应表格行格式：| type | module | description |
 /// </summary>
 public sealed class ChangelogEntry
@@ -21,10 +22,11 @@ public sealed class ChangelogEntry
     public string Type { get; set; } = string.Empty; // feat / fix / refactor / perf / docs ...
     public string Module { get; set; } = string.Empty; // prd-api / prd-admin / prd-video / cds / doc ...
     public string Description { get; set; } = string.Empty;
+    public string? CommitSha { get; set; }
 }
 
 /// <summary>
-/// 一个 changelog 碎片文件（一次 PR 的所有变更）
+/// 保留旧接口的数据分组，FileName 为稳定的日期组标识。
 /// </summary>
 public sealed class ChangelogFragment
 {
@@ -41,9 +43,7 @@ public sealed class ChangelogDay
     public DateOnly Date { get; set; }
     public List<ChangelogEntry> Entries { get; set; } = new();
     /// <summary>
-    /// 该日期对应的最新 GitHub commit 时间（秒级精度，UTC）。
-    /// 通过 GitHub Commits API 获取 CHANGELOG.md 的提交历史后，按日期取该日最后一次提交。
-    /// 仅 GitHub 源可用；本地源无法获取 commit 时间时为 null。
+    /// 仅有明确提交证据时填 UTC 时间，不用相邻归档日期推断。
     /// </summary>
     public DateTime? CommitTimeUtc { get; set; }
 }
@@ -72,7 +72,7 @@ public interface IChangelogView
 }
 
 /// <summary>
-/// "待发布" 视图（基于 changelogs 碎片）
+/// "待发布" 视图（基于未打版本标签的变更）
 /// </summary>
 public sealed class CurrentWeekView : IChangelogView
 {
@@ -164,15 +164,15 @@ public sealed class GitHubPendingReviewView : IChangelogView
 }
 
 /// <summary>
-/// 从仓库的 changelogs/ 目录和 CHANGELOG.md 文件读取并解析更新记录。
+/// 从 Git 历史、版本标签与 CHANGELOG.md 读取更新记录。
 ///
 /// 数据源策略（按优先级）：
 /// 1. 本地文件（仓库内）：dev 模式快速命中，5 分钟缓存
-/// 2. GitHub Contents API + raw.githubusercontent.com：生产 Docker 模式，默认 5 分钟缓存
+/// 2. GitHub Compare API + 固定提交的版本说明：生产 Docker 模式，默认 5 分钟缓存
 ///
 /// 本地查找顺序：
 /// - 配置项 Changelog:RootPath（绝对路径）
-/// - 从 ContentRootPath 向上递归查找包含 changelogs/ 目录的祖先目录（最多 8 层）
+/// - 从 ContentRootPath 向上递归查找包含 CHANGELOG.md 的祖先目录（最多 8 层）
 /// - 从 AppContext.BaseDirectory 向上递归查找
 ///
 /// GitHub 配置（appsettings 或环境变量）：
@@ -182,6 +182,7 @@ public sealed class GitHubPendingReviewView : IChangelogView
 /// - Changelog:GitHubApiBase = "https://api.github.com"
 /// - Changelog:GitHubRawBase = "https://raw.githubusercontent.com"
 /// - Changelog:GitHubToken   = ""          （可选，提升速率限制）
+/// - Changelog:PreviewGitHubToken = ""    （本仓库 CDS 预览专用，默认公开只读）
 /// - Changelog:CacheTtlMinutes = 5         （GitHub 路径的缓存 TTL）
 /// - Changelog:CacheTtlHours = 24          （兼容旧配置；仅显式配置时生效）
 /// </summary>
@@ -202,7 +203,7 @@ public interface IChangelogReader
     int GetRefreshIntervalHours();
 }
 
-public sealed class ChangelogReader : IChangelogReader
+public sealed partial class ChangelogReader : IChangelogReader
 {
     private readonly IMemoryCache _cache;
     private readonly IConfiguration _config;
@@ -228,10 +229,6 @@ public sealed class ChangelogReader : IChangelogReader
         PropertyNameCaseInsensitive = true,
     };
 
-    // 「待发布」碎片走 GitHub raw 逐文件拉取，碎片数可能达数百个。限并发避免上百个
-    // 并发连接打爆连接池 / 触发限速导致冷缓存首屏长时间转圈（卡顿排查 2026-06-03）。
-    private const int MaxGitHubFetchConcurrency = 8;
-
     // serve-stale-while-revalidate（业界通行做法，见 web.dev / RFC 5861 / .NET HybridCache 防击穿）：
     //  - 新鲜期（GetFreshWindow，默认 5 分钟）内：直接返回缓存，不刷新
     //  - 新鲜期过后、保留期（StaleKeepWindow，24 小时）内：先返回旧值、再后台静默刷新（用户不等待）
@@ -244,13 +241,9 @@ public sealed class ChangelogReader : IChangelogReader
     // 标记某个 cacheKey 是否已有后台刷新在跑，避免重复刷新
     private readonly ConcurrentDictionary<string, byte> _refreshing = new();
 
-    // 文件名格式：YYYY-MM-DD_<short>.md
-    private static readonly Regex FragmentFileNameRegex =
-        new(@"^(\d{4})-(\d{2})-(\d{2})_.+\.md$", RegexOptions.Compiled);
-
-    // 表格行：| type | module | description |（首尾空白容忍）
+    // 历史 Markdown 允许省略行末竖线。描述本身可以含有竖线。
     private static readonly Regex TableRowRegex =
-        new(@"^\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*(.+?)\s*\|\s*$", RegexOptions.Compiled);
+        new(@"^\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*(.+?)\s*\|?\s*$", RegexOptions.Compiled);
 
     // 版本头：## [未发布]  或  ## [1.7.0] - 2026-03-20
     private static readonly Regex ReleaseHeaderRegex =
@@ -290,12 +283,22 @@ public sealed class ChangelogReader : IChangelogReader
 
     // ── 公共 API（终身存储优先：加载只读存量，刷新交给后台 Worker） ─────
 
+    private string HistoryCacheKey(string key)
+    {
+        // Previews can share the same Mongo database. A cold load or an
+        // upstream failure must never return another branch's last good view.
+        // Preserve the original project main keys for existing installations.
+        var identity = $"{GetGitHubOwner()}/{GetGitHubRepo()}\n{GetGitHubBranch()}";
+        return identity == "inernoro/prd_agent\nmain" ? key :
+            $"{key}:{IChangelogSnapshotStore.ComputeHash(identity)}";
+    }
+
     public Task<CurrentWeekView> GetCurrentWeekAsync(bool force = false) =>
-        GetStoredAsync(ViewTypeCurrentWeek, CacheKeyCurrentWeek, force, FetchCurrentWeekAsync);
+        GetStoredAsync(ViewTypeCurrentWeek, HistoryCacheKey(CacheKeyCurrentWeek), force, FetchCurrentWeekAsync);
 
     public Task<ReleasesView> GetReleasesAsync(int limit, bool force = false)
     {
-        var cacheKey = $"{CacheKeyReleases}:{limit}";
+        var cacheKey = HistoryCacheKey($"{CacheKeyReleases}:{limit}");
         return GetStoredAsync(ViewTypeReleases, cacheKey, force, () => FetchReleasesAsync(limit));
     }
 
@@ -515,56 +518,6 @@ public sealed class ChangelogReader : IChangelogReader
 
     // ── 真实拉取（本地优先 → GitHub 兜底），供 SWR 包装调用 ─────────────
 
-    private async Task<CurrentWeekView> FetchCurrentWeekAsync()
-    {
-        // 本地优先：只要有 changelogs/ 目录就用本地（即使本周空），不向 GitHub 兜底
-        var localView = BuildCurrentWeekViewFromLocal();
-        if (localView.DataSourceAvailable) return localView;
-
-        // GitHub 兜底（生产 Docker 等无本地源场景）
-        try
-        {
-            var githubView = await BuildCurrentWeekViewFromGitHubAsync().ConfigureAwait(false);
-            if (githubView.DataSourceAvailable) return githubView;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "[Changelog] GitHub 拉取本周更新失败");
-        }
-
-        return new CurrentWeekView
-        {
-            WeekStart = ComputeWeekStart(),
-            WeekEnd = ComputeWeekStart().AddDays(6),
-            DataSourceAvailable = false,
-            Source = "none",
-            FetchedAt = DateTime.UtcNow,
-        };
-    }
-
-    private async Task<ReleasesView> FetchReleasesAsync(int limit)
-    {
-        var localView = BuildReleasesViewFromLocal(limit);
-        if (localView.DataSourceAvailable) return localView;
-
-        try
-        {
-            var githubView = await BuildReleasesViewFromGitHubAsync(limit).ConfigureAwait(false);
-            if (githubView.DataSourceAvailable) return githubView;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "[Changelog] GitHub 拉取历史发布失败");
-        }
-
-        return new ReleasesView
-        {
-            DataSourceAvailable = false,
-            Source = "none",
-            FetchedAt = DateTime.UtcNow,
-        };
-    }
-
     private async Task<GitHubLogsView> FetchGitHubLogsAsync(int limit)
     {
         var localView = await BuildGitHubLogsViewFromLocalAsync(limit).ConfigureAwait(false);
@@ -627,29 +580,29 @@ public sealed class ChangelogReader : IChangelogReader
     // ── 本地文件源 ────────────────────────────────────────────────────
 
     /// <summary>
-    /// 找到包含 changelogs/ 子目录的根目录。返回 null 表示找不到。
+    /// 找到包含 CHANGELOG.md 的根目录。返回 null 表示找不到。
     /// </summary>
     private string? ResolveLocalRoot()
     {
         // 1. 显式配置
         var configured = _config["Changelog:RootPath"];
-        if (!string.IsNullOrWhiteSpace(configured) && Directory.Exists(Path.Combine(configured, "changelogs")))
+        if (!string.IsNullOrWhiteSpace(configured))
         {
-            return configured;
+            return File.Exists(Path.Combine(configured, "CHANGELOG.md")) ? configured : null;
         }
 
         // 2. 从 ContentRootPath 向上找
-        var fromContent = WalkUpForChangelogs(_env.ContentRootPath);
+        var fromContent = WalkUpForChangelog(_env.ContentRootPath);
         if (fromContent != null) return fromContent;
 
         // 3. 从 AppContext.BaseDirectory 向上找
-        var fromBase = WalkUpForChangelogs(AppContext.BaseDirectory);
+        var fromBase = WalkUpForChangelog(AppContext.BaseDirectory);
         if (fromBase != null) return fromBase;
 
         return null;
     }
 
-    private static string? WalkUpForChangelogs(string? start)
+    private static string? WalkUpForChangelog(string? start)
     {
         if (string.IsNullOrWhiteSpace(start)) return null;
         try
@@ -657,7 +610,7 @@ public sealed class ChangelogReader : IChangelogReader
             var dir = new DirectoryInfo(start);
             for (var i = 0; i < 8 && dir != null; i++, dir = dir.Parent)
             {
-                if (Directory.Exists(Path.Combine(dir.FullName, "changelogs")))
+                if (File.Exists(Path.Combine(dir.FullName, "CHANGELOG.md")))
                 {
                     return dir.FullName;
                 }
@@ -668,97 +621,6 @@ public sealed class ChangelogReader : IChangelogReader
             // 忽略权限/路径异常
         }
         return null;
-    }
-
-    private CurrentWeekView BuildCurrentWeekViewFromLocal()
-    {
-        var dateRange = ComputeUnreleasedDateRange(null);
-        var view = new CurrentWeekView
-        {
-            WeekStart = dateRange.start,
-            WeekEnd = dateRange.end,
-            Source = "local",
-            FetchedAt = DateTime.UtcNow,
-        };
-
-        var root = ResolveLocalRoot();
-        if (root == null)
-        {
-            view.DataSourceAvailable = false;
-            return view;
-        }
-
-        view.DataSourceAvailable = true;
-
-        var changelogsDir = Path.Combine(root, "changelogs");
-        try
-        {
-            var files = Directory.GetFiles(changelogsDir, "*.md", SearchOption.TopDirectoryOnly);
-            foreach (var file in files)
-            {
-                var fileName = Path.GetFileName(file);
-                var date = ParseFragmentDate(fileName);
-                if (date == null) continue;
-
-                string content;
-                try { content = File.ReadAllText(file); }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "[Changelog] 读取碎片文件失败 {File}", fileName);
-                    continue;
-                }
-
-                var entries = ParseTableRows(content);
-                if (entries.Count == 0) continue;
-
-                AddCurrentWeekEntries(view, fileName, date.Value, entries);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "[Changelog] 扫描 changelogs/ 目录失败");
-        }
-
-        view.Fragments = SortFragments(view.Fragments);
-        ApplyUnreleasedDateRange(view);
-        return view;
-    }
-
-    private ReleasesView BuildReleasesViewFromLocal(int limit)
-    {
-        var view = new ReleasesView
-        {
-            Source = "local",
-            FetchedAt = DateTime.UtcNow,
-        };
-
-        var root = ResolveLocalRoot();
-        if (root == null)
-        {
-            view.DataSourceAvailable = false;
-            return view;
-        }
-
-        var changelogPath = Path.Combine(root, "CHANGELOG.md");
-        if (!File.Exists(changelogPath))
-        {
-            view.DataSourceAvailable = false;
-            return view;
-        }
-
-        view.DataSourceAvailable = true;
-
-        string changelogText;
-        try { changelogText = File.ReadAllText(changelogPath); }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "[Changelog] 读取 CHANGELOG.md 失败");
-            view.DataSourceAvailable = false;
-            return view;
-        }
-
-        view.Releases = ParseChangelogMarkdown(changelogText, limit);
-        return view;
     }
 
     private async Task<GitHubLogsView> BuildGitHubLogsViewFromLocalAsync(int limit)
@@ -878,12 +740,27 @@ public sealed class ChangelogReader : IChangelogReader
 
     // ── GitHub 源 ─────────────────────────────────────────────────────
 
-    private string GetGitHubOwner() => _config["Changelog:GitHubOwner"] ?? "inernoro";
-    private string GetGitHubRepo() => _config["Changelog:GitHubRepo"] ?? "prd_agent";
+    private const string PublicOwner = "inernoro";
+    private const string PublicRepo = "prd_agent";
+    private const string GitHubApi = "https://api.github.com";
+    private const string GitHubRaw = "https://raw.githubusercontent.com";
+    private string GetGitHubOwner() => _config["Changelog:GitHubOwner"] ?? PublicOwner;
+    private string GetGitHubRepo() => _config["Changelog:GitHubRepo"] ?? PublicRepo;
     private string GetGitHubBranch() => _config["Changelog:GitHubBranch"] ?? "main";
-    private string GetGitHubApiBase() => (_config["Changelog:GitHubApiBase"] ?? "https://api.github.com").TrimEnd('/');
-    private string GetGitHubRawBase() => (_config["Changelog:GitHubRawBase"] ?? "https://raw.githubusercontent.com").TrimEnd('/');
-    private string? GetGitHubToken() => _config["Changelog:GitHubToken"];
+    private string GetGitHubApiBase() => (_config["Changelog:GitHubApiBase"] ?? GitHubApi).TrimEnd('/');
+    private string GetGitHubRawBase() => (_config["Changelog:GitHubRawBase"] ?? GitHubRaw).TrimEnd('/');
+
+    private string? GetGitHubToken()
+    {
+        // CDS 曾把项目通用凭据注入更新中心。公开仓库预览只使用专用只读凭据，
+        // 未配置时从首次请求就公开读取。认证失败后不切换身份重试。
+        var publicPreview = DeploymentAuthority.IsCdsBranchPreview(_config)
+            && GetGitHubOwner().Equals(PublicOwner, StringComparison.OrdinalIgnoreCase)
+            && GetGitHubRepo().Equals(PublicRepo, StringComparison.OrdinalIgnoreCase)
+            && GetGitHubApiBase().Equals(GitHubApi, StringComparison.OrdinalIgnoreCase)
+            && GetGitHubRawBase().Equals(GitHubRaw, StringComparison.OrdinalIgnoreCase);
+        return _config[publicPreview ? "Changelog:PreviewGitHubToken" : "Changelog:GitHubToken"];
+    }
 
     /// <summary>
     /// 缓存「新鲜期」：此窗口内直接返回缓存、不触发刷新。可由 Changelog:CacheTtlMinutes /
@@ -938,40 +815,6 @@ public sealed class ChangelogReader : IChangelogReader
             req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {token}");
         }
         return req;
-    }
-
-    /// <summary>
-    /// 用 raw URL 拉单个文本文件（不消耗 GitHub API 配额）
-    /// </summary>
-    private async Task<string?> FetchRawFileAsync(HttpClient client, string repoPath)
-    {
-        var owner = GetGitHubOwner();
-        var repo = GetGitHubRepo();
-        var branch = GetGitHubBranch();
-        var rawBase = GetGitHubRawBase();
-        var url = $"{rawBase}/{owner}/{repo}/{branch}/{repoPath}";
-        try
-        {
-            using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            // raw.githubusercontent.com 也支持私有仓 token
-            var token = GetGitHubToken();
-            if (!string.IsNullOrWhiteSpace(token))
-            {
-                req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {token}");
-            }
-            using var resp = await client.SendAsync(req).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
-            {
-                _logger.LogWarning("[Changelog] GitHub raw 拉取失败 {Url} status={Status}", url, (int)resp.StatusCode);
-                return null;
-            }
-            return await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "[Changelog] GitHub raw 拉取异常 {Url}", url);
-            return null;
-        }
     }
 
     private async Task<List<GitHubLogEntry>?> TryReadGitLogsAsync(string root, string? branch, int limit)
@@ -1071,220 +914,6 @@ public sealed class ChangelogReader : IChangelogReader
             _logger.LogWarning(ex, "[Changelog] 读取本地 git log 异常 branch={Branch}", branch ?? "HEAD");
             return null;
         }
-    }
-
-    /// <summary>
-    /// GitHub Contents API：列出 changelogs/ 目录，返回所有文件名。
-    /// 1 次 API 请求即可获得整个目录列表。
-    /// </summary>
-    /// <summary>
-    /// 列出 changelogs/ 目录下的 .md 文件名。
-    /// 返回 null 表示「拉取失败」（API 错误/限速/异常）—— 调用方据此保留旧存量、不误判为空；
-    /// 返回空列表表示「目录确实没有碎片」（碎片已被 assemble-changelog 合并进 CHANGELOG）。
-    /// </summary>
-    private async Task<List<string>?> ListChangelogFragmentsFromGitHubAsync(HttpClient client)
-    {
-        var owner = GetGitHubOwner();
-        var repo = GetGitHubRepo();
-        var branch = GetGitHubBranch();
-        var apiBase = GetGitHubApiBase();
-        var url = $"{apiBase}/repos/{owner}/{repo}/contents/changelogs?ref={branch}";
-
-        try
-        {
-            using var req = CreateGitHubApiRequest(HttpMethod.Get, url);
-            using var resp = await client.SendAsync(req).ConfigureAwait(false);
-            var rateRemaining = resp.Headers.TryGetValues("X-RateLimit-Remaining", out var rl)
-                ? rl.FirstOrDefault() : null;
-            if (!resp.IsSuccessStatusCode)
-            {
-                // 403 + remaining=0 即匿名限速打爆（未配 Changelog:GitHubToken）。明确暴露，便于检测。
-                _logger.LogWarning(
-                    "[Changelog] GitHub Contents API 失败 {Url} status={Status} rateRemaining={RateRemaining}",
-                    url, (int)resp.StatusCode, rateRemaining ?? "n/a");
-                return null; // 拉取失败：调用方保留旧存量，不当作「空」
-            }
-            if (rateRemaining != null)
-            {
-                _logger.LogInformation("[Changelog] GitHub Contents API 配额剩余 rateRemaining={RateRemaining}", rateRemaining);
-            }
-
-            var json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Array)
-            {
-                return null; // 非预期响应：当作失败，保留旧存量
-            }
-
-            var names = new List<string>();
-            foreach (var item in doc.RootElement.EnumerateArray())
-            {
-                if (item.TryGetProperty("type", out var typeProp) &&
-                    typeProp.GetString() == "file" &&
-                    item.TryGetProperty("name", out var nameProp))
-                {
-                    var name = nameProp.GetString();
-                    if (!string.IsNullOrEmpty(name) && name.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
-                    {
-                        names.Add(name);
-                    }
-                }
-            }
-            return names;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "[Changelog] GitHub Contents API 异常 {Url}", url);
-            return null; // 异常：当作失败，保留旧存量
-        }
-    }
-
-    private async Task<CurrentWeekView> BuildCurrentWeekViewFromGitHubAsync()
-    {
-        var dateRange = ComputeUnreleasedDateRange(null);
-        var view = new CurrentWeekView
-        {
-            WeekStart = dateRange.start,
-            WeekEnd = dateRange.end,
-            Source = "github",
-            FetchedAt = DateTime.UtcNow,
-        };
-
-        var client = CreateGitHubClient();
-
-        var allNames = await ListChangelogFragmentsFromGitHubAsync(client).ConfigureAwait(false);
-        if (allNames == null)
-        {
-            // 拉取失败（API 错误/限速）：标记不可用，保留旧存量、不误清空
-            view.DataSourceAvailable = false;
-            return view;
-        }
-
-        // 成功（即使目录为空）：数据源可用。空目录 = 碎片都已合并进 CHANGELOG，
-        // 待发布列表应清空——返回「可用的空视图」，让其落库 + 推送「已清空」给客户端，
-        // 否则生产实例会一直 hydrate 旧的非空快照，页面永远显示已发布内容（Codex P2）。
-        view.DataSourceAvailable = true;
-
-        var filtered = new List<(string name, DateOnly date)>();
-        foreach (var name in allNames)
-        {
-            var date = ParseFragmentDate(name);
-            if (date == null) continue;
-            filtered.Add((name, date.Value));
-        }
-
-        // 「待发布」展示所有未合并进 CHANGELOG.md 的碎片，数量可能达数百个（已发布 0 / 待发布 768
-        // 即没人跑 assemble-changelog 合并）。每个碎片走一次 raw 拉取，必须限并发（见 MaxGitHubFetchConcurrency），
-        // 否则上百个并发连接会打爆连接池 / 触发限速，冷缓存首屏长时间转圈。
-        var sw = Stopwatch.StartNew();
-        var gate = new SemaphoreSlim(MaxGitHubFetchConcurrency, MaxGitHubFetchConcurrency);
-        var failures = 0;
-        var tasks = filtered.Select(async f =>
-        {
-            await gate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                var content = await FetchRawFileAsync(client, $"changelogs/{f.name}").ConfigureAwait(false);
-                if (string.IsNullOrEmpty(content))
-                {
-                    Interlocked.Increment(ref failures);
-                    return null;
-                }
-                var entries = ParseTableRows(content);
-                if (entries.Count == 0) return null;
-                return new ChangelogFragment
-                {
-                    FileName = f.name,
-                    Date = f.date,
-                    Entries = entries,
-                };
-            }
-            finally
-            {
-                gate.Release();
-            }
-        }).ToList();
-
-        var results = await Task.WhenAll(tasks).ConfigureAwait(false);
-        foreach (var fragment in results)
-        {
-            if (fragment != null) AddCurrentWeekEntries(view, fragment.FileName, fragment.Date, fragment.Entries);
-        }
-        sw.Stop();
-        // 成功路径计时日志：以前只在失败时记日志，「慢但成功」零痕迹无法检测。此行让卡顿可见。
-        _logger.LogInformation(
-            "[Changelog] GitHub 待发布拉取完成 files={Files} failures={Failures} concurrency={Concurrency} elapsed={Elapsed}ms",
-            filtered.Count, failures, MaxGitHubFetchConcurrency, sw.ElapsedMilliseconds);
-
-        // 任一碎片 raw 拉取失败（全失败致空，或部分失败致列表不完整）都不落库：
-        // 否则会用「不完整/假空的待发布列表」覆盖上一份完整快照并推给客户端，丢掉失败的碎片、
-        // 在不完整↔完整之间抖动（Bugbot/Codex Medium）。保留旧存量（完整、仅稍旧），等下个
-        // Worker 周期重试，直到一次完全成功才更新。failures==0 才是可信结果（含真清空），照常落库。
-        // 注意：本地源路径读文件无 per-file 网络失败，不受此影响；这里只针对无本地源的 GitHub fallback。
-        if (failures > 0)
-        {
-            _logger.LogWarning(
-                "[Changelog] GitHub 待发布存在碎片拉取失败 files={Files} failures={Failures} parsed={Parsed}，保留旧存量、本周期不落库",
-                filtered.Count, failures, view.Fragments.Count);
-            view.DataSourceAvailable = false;
-            return view;
-        }
-
-        view.Fragments = SortFragments(view.Fragments);
-        ApplyUnreleasedDateRange(view);
-        return view;
-    }
-
-    private async Task<ReleasesView> BuildReleasesViewFromGitHubAsync(int limit)
-    {
-        var view = new ReleasesView
-        {
-            Source = "github",
-            FetchedAt = DateTime.UtcNow,
-        };
-
-        var client = CreateGitHubClient();
-        var content = await FetchRawFileAsync(client, "CHANGELOG.md").ConfigureAwait(false);
-        if (content == null)
-        {
-            view.DataSourceAvailable = false;
-            return view;
-        }
-
-        view.DataSourceAvailable = true;
-        view.Releases = ParseChangelogMarkdown(content, limit);
-
-        // 额外抓一次 CHANGELOG.md 的 commit 历史，为每个日期段落附上秒级提交时间。
-        // CHANGELOG 的 ### YYYY-MM-DD 日期绝大多数不会和 commit 日期严格相等
-        //（比如碎片合并是几天后才发生），所以用"首个 commit.cnDate >= 日期段"
-        // 的近似匹配，认为那次 commit 就是把这些条目写进 CHANGELOG 的时刻。
-        try
-        {
-            var commits = await FetchChangelogCommitTimesAsync(client).ConfigureAwait(false);
-            if (commits.Count > 0)
-            {
-                // 升序：commitTime 越早的越前
-                commits.Sort((a, b) => a.CommitTimeUtc.CompareTo(b.CommitTimeUtc));
-                foreach (var release in view.Releases)
-                foreach (var day in release.Days)
-                {
-                    foreach (var c in commits)
-                    {
-                        if (c.CnDate >= day.Date)
-                        {
-                            day.CommitTimeUtc = c.CommitTimeUtc;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "[Changelog] 拉取 CHANGELOG.md commit 历史失败（降级为纯日期展示）");
-        }
-
-        return view;
     }
 
     private async Task<GitHubLogsView> BuildGitHubLogsViewFromGitHubAsync(int limit)
@@ -1596,64 +1225,7 @@ public sealed class ChangelogReader : IChangelogReader
         };
     }
 
-    /// <summary>commit 条目：UTC 时间 + 按 CN(UTC+8) 换算出的日期（用于匹配 CHANGELOG ### 日期段）</summary>
-    private sealed record ChangelogCommit(DateOnly CnDate, DateTime CommitTimeUtc);
-
-    /// <summary>
-    /// 拉取 CHANGELOG.md 文件的 commit 历史。返回列表（caller 负责排序），
-    /// 每条含 UTC 原始提交时间 + 按 CN(UTC+8) 时区换算的日期。
-    /// 单次 API 调用（per_page=100），覆盖最近 ~100 个 PR 足够绝大多数场景。
-    /// </summary>
-    private async Task<List<ChangelogCommit>> FetchChangelogCommitTimesAsync(HttpClient client)
-    {
-        var result = new List<ChangelogCommit>();
-        var owner = GetGitHubOwner();
-        var repo = GetGitHubRepo();
-        var branch = GetGitHubBranch();
-        var apiBase = GetGitHubApiBase();
-        var url = $"{apiBase}/repos/{owner}/{repo}/commits?path=CHANGELOG.md&sha={branch}&per_page=100";
-
-        using var req = CreateGitHubApiRequest(HttpMethod.Get, url);
-        using var resp = await client.SendAsync(req).ConfigureAwait(false);
-        if (!resp.IsSuccessStatusCode)
-        {
-            _logger.LogWarning("[Changelog] GitHub Commits API 失败 {Url} status={Status}", url, (int)resp.StatusCode);
-            return result;
-        }
-
-        var json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
-        using var doc = JsonDocument.Parse(json);
-        if (doc.RootElement.ValueKind != JsonValueKind.Array) return result;
-
-        var cnOffset = TimeSpan.FromHours(8);
-        foreach (var item in doc.RootElement.EnumerateArray())
-        {
-            if (!item.TryGetProperty("commit", out var commitEl)) continue;
-            if (!commitEl.TryGetProperty("committer", out var committerEl)) continue;
-            if (!committerEl.TryGetProperty("date", out var dateEl)) continue;
-            var iso = dateEl.GetString();
-            if (string.IsNullOrWhiteSpace(iso)) continue;
-            if (!DateTime.TryParse(
-                    iso, CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                    out var commitTimeUtc))
-                continue;
-            var cnDate = DateOnly.FromDateTime(commitTimeUtc + cnOffset);
-            result.Add(new ChangelogCommit(cnDate, commitTimeUtc));
-        }
-        return result;
-    }
-
     // ── 解析逻辑（local 与 github 共用） ──────────────────────────────
-
-    private static DateOnly ComputeWeekStart()
-    {
-        var now = GetChinaNow();
-        // 周一为周首（中国习惯）：Sunday=0, Monday=1, ..., Saturday=6
-        var dayOfWeek = (int)now.DayOfWeek;
-        var daysSinceMonday = (dayOfWeek + 6) % 7;
-        return DateOnly.FromDateTime(now.AddDays(-daysSinceMonday));
-    }
 
     private static DateTime GetChinaNow()
     {
@@ -1688,78 +1260,8 @@ public sealed class ChangelogReader : IChangelogReader
         view.WeekEnd = range.end;
     }
 
-    private static void AddCurrentWeekEntries(
-        CurrentWeekView view,
-        string fileName,
-        DateOnly date,
-        IEnumerable<ChangelogEntry> entries)
-    {
-        var seen = new HashSet<string>(
-            view.Fragments
-                .Where(f => f.Date == date)
-                .SelectMany(f => f.Entries)
-                .Select(BuildEntryKey),
-            StringComparer.Ordinal);
-
-        var additions = new List<ChangelogEntry>();
-        foreach (var entry in entries)
-        {
-            var key = BuildEntryKey(entry);
-            if (seen.Add(key))
-            {
-                additions.Add(new ChangelogEntry
-                {
-                    Type = entry.Type,
-                    Module = entry.Module,
-                    Description = entry.Description,
-                });
-            }
-        }
-
-        if (additions.Count == 0) return;
-
-        var target = view.Fragments.FirstOrDefault(f => f.FileName == fileName && f.Date == date);
-        if (target == null)
-        {
-            target = new ChangelogFragment
-            {
-                FileName = fileName,
-                Date = date,
-                Entries = new List<ChangelogEntry>(),
-            };
-            view.Fragments.Add(target);
-        }
-
-        target.Entries.AddRange(additions);
-    }
-
     private static string BuildEntryKey(ChangelogEntry entry) =>
         $"{entry.Type.Trim().ToLowerInvariant()}\u001f{entry.Module.Trim().ToLowerInvariant()}\u001f{entry.Description.Trim()}";
-
-    private static DateOnly? ParseFragmentDate(string fileName)
-    {
-        var match = FragmentFileNameRegex.Match(fileName);
-        if (!match.Success) return null;
-        try
-        {
-            var year = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
-            var month = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
-            var day = int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture);
-            return new DateOnly(year, month, day);
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static List<ChangelogFragment> SortFragments(List<ChangelogFragment> fragments)
-    {
-        return fragments
-            .OrderByDescending(f => f.Date)
-            .ThenByDescending(f => f.FileName, StringComparer.Ordinal)
-            .ToList();
-    }
 
     private static List<ChangelogRelease> ParseChangelogMarkdown(string changelogText, int limit)
     {
@@ -1865,17 +1367,6 @@ public sealed class ChangelogReader : IChangelogReader
         }
 
         return releases;
-    }
-
-    private static List<ChangelogEntry> ParseTableRows(string content)
-    {
-        var result = new List<ChangelogEntry>();
-        foreach (var rawLine in content.Split('\n'))
-        {
-            var entry = ParseTableRow(rawLine);
-            if (entry != null) result.Add(entry);
-        }
-        return result;
     }
 
     /// <summary>

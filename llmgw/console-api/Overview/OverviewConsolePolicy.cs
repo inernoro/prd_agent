@@ -80,6 +80,23 @@ public sealed record OverviewHealthDto(
     string Version,
     IReadOnlyList<OverviewUpstreamHealthDto> Upstreams);
 
+public sealed record OverviewAnomalyBannerDto(
+    string ClusterKey,
+    string CallerCode,
+    string CallerDisplayName,
+    string CauseCode,
+    string ShortLabel,
+    string OwnerLabel,
+    string OwnerTone,
+    int FailureCount,
+    int WindowMinutes,
+    double FailureRatePercent,
+    string Headline,
+    string Detail,
+    string LogsHref,
+    string? ActionLabel,
+    string? ActionTo);
+
 public sealed record OverviewConsoleResponseDto(
     string Range,
     string TenantName,
@@ -93,7 +110,8 @@ public sealed record OverviewConsoleResponseDto(
     IReadOnlyList<OverviewRecentDto> Recent,
     OverviewDistributionDto Distribution,
     OverviewTrustDto Trust,
-    OverviewHealthDto Health);
+    OverviewHealthDto Health,
+    OverviewAnomalyBannerDto? AnomalyBanner = null);
 
 /// <summary>
 /// 控制台 A3 概览页的纯计算与聚合判据（B8）。

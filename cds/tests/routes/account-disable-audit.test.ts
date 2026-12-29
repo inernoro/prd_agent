@@ -243,7 +243,7 @@ describe('account disable and team audit through CDS', () => {
     expect(await audit(ownerCookie, { action: 'disable-user', targetId: target.id, status: 'completed' })).toEqual([]);
   });
 
-  it('lists only audited ordinary members whose full project scope the administrator holds and preserves personal audit', async () => {
+  it('keeps administrator audit site-wide when explicit project grants narrow and preserves member privacy', async () => {
     const adminA = await createUser('fixture-team-admin-a', 'admin');
     const adminB = await createUser('fixture-team-admin-b', 'admin');
     const managed = await createUser('fixture-managed-member', 'member');
@@ -272,9 +272,9 @@ describe('account disable and team audit through CDS', () => {
 
     const adminCookie = await signIn(adminA.username);
     const records = await audit(adminCookie, query);
-    expect(records.map(record => record.id).sort()).toEqual([audited.get(managed.id), audited.get(adminA.id)].sort());
+    expect(records.map(record => record.id).sort()).toEqual([...audited.values()].sort());
     for (const account of [unrelated, shared, adminB]) {
-      expect(await audit(adminCookie, { ...query, targetId: account.id })).toEqual([]);
+      expect(await audit(adminCookie, { ...query, targetId: account.id })).toMatchObject([{ id: audited.get(account.id) }]);
     }
     const memberCookie = await signIn(managed.username);
     expect((await audit(memberCookie, query)).map(record => record.id)).toEqual([audited.get(managed.id)]);
@@ -288,7 +288,7 @@ describe('account disable and team audit through CDS', () => {
     expect(await audit(adminCookie, { receiptId: ownReceipt })).toEqual([
       expect.objectContaining({ id: ownReceipt, targetId: managed.id }),
     ]);
-    expect(await audit(adminCookie, { receiptId: otherReceipt })).toEqual([]);
+    expect(await audit(adminCookie, { receiptId: otherReceipt })).toMatchObject([{ id: otherReceipt, targetId: unrelated.id }]);
 
     const sessions = await call<{ revocations: Array<{ receiptId?: string }> }>('GET', '/api/auth/my-sessions', memberCookie);
     expect(sessions.status).toBe(200);
@@ -306,7 +306,7 @@ describe('account disable and team audit through CDS', () => {
     expect((await call('GET', `${auditPath}?${repeated}`, ownerCookie)).status).toBe(400);
   });
 
-  it('allows an administrator to grant their projects and enable their ordinary member while preserving the scope of other accounts', async () => {
+  it('allows system administrators to manage all projects and accounts without expanding device grants', async () => {
     const admin = await createUser('fixture-grant-admin', 'admin');
     const peer = await createUser('fixture-grant-peer', 'admin');
     const outside = await createUser('fixture-restore-outside', 'member');
@@ -317,22 +317,26 @@ describe('account disable and team audit through CDS', () => {
 
     const adminCookie = await signIn(admin.username);
     const member = await createUser('fixture-restore-managed', 'member', adminCookie);
-    expect((await call('PUT', projectsPath(member), adminCookie, { projectIds: [projectA], includeFutureProjects: true })).status).toBe(403);
+    expect(await call('GET', projectsPath(admin), adminCookie)).toMatchObject({
+      status: 200, body: { allProjects: true, canGrantFutureProjects: true, projects: expect.arrayContaining([
+        expect.objectContaining({ id: projectA, authorized: true, assigned: true }),
+        expect.objectContaining({ id: projectB, authorized: true, assigned: false }),
+      ]) },
+    });
     const automatic = await createUser('fixture-auto', 'member');
-    expect((await call('PUT', projectsPath(automatic), ownerCookie, { projectIds: [projectA], includeFutureProjects: true })).status).toBe(200);
-    expect((await call('GET', projectsPath(automatic), adminCookie)).status).toBe(404);
-    const assigned = await call('PUT', projectsPath(member), adminCookie, { projectIds: [projectA] });
-    expect(assigned).toMatchObject({ status: 200, body: { projects: [{ id: projectA, authorized: true }] } });
-    expect(await call('GET', projectsPath(member), adminCookie))
-      .toMatchObject({ status: 200, body: { projects: [{ id: projectA, authorized: true }] } });
-    expect((await call('PUT', projectsPath(member), adminCookie, { projectIds: [projectA, projectB] })).status).toBe(403);
-    expect((await call('PUT', projectsPath(peer), adminCookie, { projectIds: [] })).status).toBe(404);
-    expect((await call('PUT', projectsPath(outside), adminCookie, { projectIds: [projectA] })).status).toBe(404);
+    expect((await call('PUT', projectsPath(automatic), adminCookie, { projectIds: [projectA], includeFutureProjects: true })).status).toBe(200);
+    expect(await call('GET', projectsPath(automatic), adminCookie)).toMatchObject({
+      status: 200, body: { includeFutureProjects: true, allProjects: false },
+    });
+    expect((await call('PUT', projectsPath(member), adminCookie, { projectIds: [projectA, projectB] })).status).toBe(200);
+    expect((await call('PUT', projectsPath(member), adminCookie, { projectIds: [projectA] })).status).toBe(200);
+    expect((await call('GET', projectsPath(peer), adminCookie)).status).toBe(200);
+    expect((await call('PUT', projectsPath(outside), adminCookie, { projectIds: [projectB] })).status).toBe(200);
 
     for (const [target, projectId] of [[member, projectA], [peer, projectA], [outside, projectB]] as const) {
-      const grants = await call<{ projects: { id: string; authorized: boolean }[] }>('GET', projectsPath(target), ownerCookie);
+      const grants = await call<{ projects: { id: string; assigned: boolean }[] }>('GET', projectsPath(target), ownerCookie);
       expect(grants.status).toBe(200);
-      expect(grants.body.projects.filter(item => item.authorized).map(item => item.id)).toEqual([projectId]);
+      expect(grants.body.projects.filter(item => item.assigned).map(item => item.id)).toEqual([projectId]);
     }
     expect(await submit('disable-user', member, adminCookie)).toMatchObject({ status: 'completed', affectedSessions: 0 });
     expect(await submit('disable-user', outside)).toMatchObject({ status: 'completed', affectedSessions: 0 });
@@ -340,9 +344,9 @@ describe('account disable and team audit through CDS', () => {
     expect(await call('PATCH', `/api/auth/users/${member.id}`, adminCookie, { status: 'active' }))
       .toMatchObject({ status: 200, body: { user: { id: member.id, status: 'active' } } });
     expect((await login(member.username)).status).toBe(200);
-    for (const target of [outside, peer]) {
-      expect((await call('PATCH', `/api/auth/users/${target.id}`, adminCookie, { status: 'active' })).status).toBe(403);
-    }
-    expect((await login(outside.username)).status).toBe(401);
+    expect((await call('PATCH', '/api/auth/users/' + outside.id, adminCookie, { status: 'active' })).status).toBe(200);
+    expect((await login(outside.username)).status).toBe(200);
+    const memberCookie = await signIn(member.username);
+    expect((await call('PUT', projectsPath(outside), memberCookie, { projectIds: [projectA] })).status).toBe(403);
   });
 });

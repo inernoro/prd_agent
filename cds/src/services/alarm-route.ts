@@ -157,6 +157,7 @@ export function alarmTransportFingerprint(c: Pick<AlarmChannelConfig, 'kind' | '
 
 /** 一条要发出去的事。已经过分类，协议层只认它，不认 uptime 的原始事件。 */
 export interface AlarmEvent {
+  storage?: import('./state-capacity.js').CapacityAlert['storage'];
   incidentId?: string;
   notificationFacts?: NotificationFacts;
   reportId?: string;
@@ -264,6 +265,14 @@ export function renderPhoneMessage(event: AlarmEvent, url?: string, consoleUrl?:
 }
 
 function renderAlarmContent(event: AlarmEvent, opts: { boardUrl?: string }): AlarmMessage {
+  // Only the internal capacity monitor supplies this structured status.
+  // Its text is generated from numeric samples and fixed remediation advice.
+  if (event.storage) {
+    const name = { warning: '容量预警', critical: '存储异常', unknown: '采样中断', ok: '存储恢复' }[event.storage];
+    return { title: `CDS · ${name}`, body: event.targetName + ' · ' + event.message,
+      notificationOrigin: { environment: event.notificationFacts?.environment || 'unknown', system: 'cds' },
+      level: event.storage === 'critical' ? 'critical' : event.storage === 'ok' ? 'passive' : 'active' };
+  }
   const notification = alarmNotification(event);
   return { title: notification.title, body: notification.body, notificationOrigin: { environment: notification.facts.environment, system: notification.id === 'MON-02' ? 'cds' : notification.facts.system },
     level: event.kind.endsWith('-recovered') ? 'passive' : 'active',

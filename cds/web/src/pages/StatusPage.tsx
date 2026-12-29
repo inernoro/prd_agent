@@ -31,6 +31,7 @@ import { MonitorDrawers } from './status/MonitorDrawers';
 import { readStatusLocation, type StatusHomeView } from '@/lib/statusHome';
 import { useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
 import { MonitorViewNav } from '@/components/layout/MonitorViewNav';
+import { HealingPage } from './status/HealingPage';
 import './status/status-home.css';
 import './status/monitor-fonts.css';
 import './status/monitor-design-fonts.css';
@@ -113,6 +114,11 @@ function describeProbeResult(target: UptimeTargetSummary, sample: UptimeSample, 
 }
 
 export function StatusPage(): JSX.Element {
+  const [params] = useSearchParams();
+  return params.get('view') === 'healing' ? <HealingPage /> : <MonitoringPage />;
+}
+
+function MonitoringPage(): JSX.Element {
   const canManageNotifications = useCanManageConsole();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = readStatusLocation(searchParams);
@@ -409,7 +415,6 @@ export function StatusPage(): JSX.Element {
                 <option value="all">本 CDS · 全部环境</option>
                 {environmentOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </select>
-              <PaletteHint />
               <Button variant="outline" size="sm" onClick={() => void load()} disabled={refreshing}>
                 <RefreshCw className={refreshing ? 'animate-spin' : undefined} />
                 {refreshing ? '刷新中' : '刷新'}

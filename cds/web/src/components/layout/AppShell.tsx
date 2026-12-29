@@ -1,4 +1,5 @@
 import { ConsoleAuthContext, type ShellAuthStatus, type ShellUser } from '@/lib/consoleAuthContext';
+import { setHealingEndpoint } from '@/lib/healing-observations';
 export { ConsoleAuthContext } from '@/lib/consoleAuthContext';
 export type { ShellAuthStatus } from '@/lib/consoleAuthContext';
 import { AnchoredPopover, useAnchoredPosition } from '@/components/ui/anchored-popover';
@@ -143,7 +144,7 @@ export function canShowProjectActions(status: ShellAuthStatus | null): boolean {
   return canManageSystemSettings(status) || status?.mode === 'sso';
 }
 
-export const MEMBER_PREVIEW_MODE_NOTICE = '当前预览模式暂不支持普通账号，请联系系统所有者切换为多域名预览。';
+export const MEMBER_PREVIEW_MODE_NOTICE = '当前预览模式暂不支持普通账号，请联系系统管理员切换为多域名预览。';
 
 /** Simple/port previews require owner routing writes; members retain multi-domain previews. */
 export function canUseConsolePreview(mode: 'simple' | 'port' | 'multi' | undefined, canManageConsole: boolean): boolean {
@@ -174,10 +175,11 @@ export function OwnerConsoleRoute(): JSX.Element {
   return (
     <AppShell topbar={<TopBar left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '访问范围' }]} />} />}>
       <Workspace>
-        <section className="cds-surface-raised cds-hairline mt-6 space-y-4 rounded-lg p-6" role="alert">
-          <h1 className="text-lg font-semibold">{status ? '此页面仅系统所有者可用' : '登录状态暂时无法确认'}</h1>
+        <section className="cds-surface-raised cds-hairline mt-6 space-y-4 rounded-lg p-6" role="alert"
+          data-access-boundary={status ? 'system-admin' : 'session-unavailable'}>
+          <h1 className="text-lg font-semibold">{status ? '此页面仅系统管理员可用' : '登录状态暂时无法确认'}</h1>
           <p className="text-sm text-muted-foreground">{status
-            ? '项目设置、服务拓扑和系统运维由系统所有者管理。你仍可在获授权项目中操作分支、查看预览和部署历史。'
+            ? '项目设置、服务拓扑和系统运维由系统管理员管理。你仍可在获授权项目中操作分支、查看预览和部署历史。'
             : '未加载管理页面。请重新检查登录状态后再试。'}</p>
           <div className="flex flex-wrap gap-4 text-sm">
             <Link to="/project-list" className="text-primary underline">返回项目列表</Link>
@@ -465,11 +467,13 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
       .then((data) => {
         if (cancelled) return;
         if (data?.user || data?.enabled === false) rememberProjectActionsContour(canShowProjectActions(data));
+        setHealingEndpoint(data?.healingObservations ? apiUrl('/api/healing/observations') : null);
         setAuthStatus(data);
         setAuthPending(false);
       })
       .catch(() => {
         if (cancelled) return;
+        setHealingEndpoint(null);
         setAuthStatus(null);
         setAuthPending(false);
       })
@@ -846,14 +850,6 @@ function RailNav({
             <span className="cds-rail-full">个人操作痕迹</span>
             <span className="cds-rail-short">痕迹</span>
           </Link>
-          {status?.user?.role === 'admin' ? (
-            <Link to="/cds-settings#users" className="cds-rail-item"
-              aria-label="账号与登录" title="管理个人账号和登录方式" onClick={onNavigate}>
-              <SlidersHorizontal />
-              <span className="cds-rail-full">账号与登录</span>
-              <span className="cds-rail-short">账号</span>
-            </Link>
-          ) : null}
           </>
         ) : null}
       </div>

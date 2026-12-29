@@ -1,3 +1,4 @@
+import { Tooltip } from '@/components/ui/Tooltip';
 import { useState } from 'react';
 import { MessageCircleQuestion } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -37,21 +38,30 @@ export function AskHeaderButton({ on, active, canEnable, disabled, onOpen, onEna
   const [enabling, setEnabling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const title = on ? (active ? '收起提问' : '向这个网页提问')
-    : canEnable ? '提问未开启，点一下开启' : '作者未开启提问';
+    : disabled ? '查看历史版本时无法提问'
+    : canEnable ? '需要作者手动开启。点击这里即可开启提问。' : '需要作者手动开启提问。';
   return <span className="review-ask-wrap">
+    <Tooltip content={error ?? title} align="end">
     <button type="button" role={menu ? 'menuitem' : undefined} data-menu-keep-open={menu ? '' : undefined}
       className="share-topbar-btn review-ask-trigger" data-off={on ? undefined : ''}
-      aria-pressed={on ? active : undefined} aria-label={on ? '提问' : canEnable ? '开启提问' : '提问未开启'} title={error ?? title}
-      disabled={disabled || enabling || (!on && !canEnable)}
+      aria-pressed={on ? active : undefined} aria-label={on ? '提问' : canEnable ? '开启提问' : '提问未开启'}
+      aria-disabled={!on && !canEnable || undefined} disabled={disabled || enabling}
       onClick={async () => {
         if (on) { onOpen(); return; }
+        if (!canEnable) return;
         setEnabling(true); setError(null);
-        const failure = await onEnable();
-        setEnabling(false);
-        if (failure) setError(failure); else onOpen();
+        try {
+          const failure = await onEnable();
+          if (failure) setError(failure); else onOpen();
+        } catch {
+          setError('开启提问失败，请稍后重试。');
+        } finally {
+          setEnabling(false);
+        }
       }}>
       {enabling ? <MapSpinner size={15} /> : <MessageCircleQuestion size={16} />}<span>{menu ? '开启提问' : '提问'}</span>
     </button>
+    </Tooltip>
     {error && <span className="review-ask-error" role="alert">{error}</span>}
   </span>;
 }

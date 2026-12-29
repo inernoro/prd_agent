@@ -69,6 +69,24 @@ export type OverviewHealthSummary = {
   upstreams: OverviewUpstreamHealth[];
 };
 
+export type OverviewAnomalyBanner = {
+  clusterKey: string;
+  callerCode: string;
+  callerDisplayName: string;
+  causeCode: string;
+  shortLabel: string;
+  ownerLabel: string;
+  ownerTone: 'err' | 'warn' | 'neutral' | string;
+  failureCount: number;
+  windowMinutes: number;
+  failureRatePercent: number;
+  headline: string;
+  detail: string;
+  logsHref: string;
+  actionLabel?: string | null;
+  actionTo?: string | null;
+};
+
 export type OverviewConsoleResponse = {
   range: OverviewConsoleRange;
   tenantName: string;
@@ -83,4 +101,5 @@ export type OverviewConsoleResponse = {
   distribution: OverviewDistribution;
   trust: OverviewTrustSummary;
   health: OverviewHealthSummary;
+  anomalyBanner?: OverviewAnomalyBanner | null;
 };

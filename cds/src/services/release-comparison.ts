@@ -1,3 +1,4 @@
+import { ExpiringReadCache } from './expiring-read-cache.js';
 import { createReleaseGitRunner, type ReleaseGitRunner } from './release-git-reader.js';
 import type { IShellExecutor } from '../types.js';
 
@@ -17,7 +18,7 @@ export interface ReleaseComparison {
 }
 const SHA = /^[a-f0-9]{40}$/i;
 export class ReleaseComparisonReader {
-  private cache = new Map<string, { at: number; result: ReleaseComparison }>();
+  private readonly cache = new ExpiringReadCache<ReleaseComparison>(60_000, 64);
   private run: ReleaseGitRunner;
   constructor(private root: (projectId: string) => string | undefined, shell?: IShellExecutor, runner?: ReleaseGitRunner) {
     this.run = runner || createReleaseGitRunner(shell);
@@ -25,7 +26,7 @@ export class ReleaseComparisonReader {
   async read(projectId: string, mainSha: string, productionSha: string): Promise<ReleaseComparison> {
     const key = JSON.stringify([projectId, mainSha, productionSha]);
     const cached = this.cache.get(key);
-    if (cached && Date.now() - cached.at < 60_000) return cached.result;
+    if (cached) return cached;
     const result: ReleaseComparison = { mainSha, productionSha, comparedAt: new Date().toISOString(), files: [], conflictStatus: 'not-checked' };
     const root = this.root(projectId);
     if (!root || !SHA.test(mainSha) || !SHA.test(productionSha)) return { ...result, reason: '缺少完整版本或本地仓库，无法比较' };
@@ -46,8 +47,7 @@ export class ReleaseComparisonReader {
     } catch {
       result.reason = '本地 Git 比较未完成，请刷新仓库后重试；未判定为无差异';
     }
-    if (this.cache.size >= 64) this.cache.delete(this.cache.keys().next().value!);
-    this.cache.set(key, {at: Date.now(), result});
+    this.cache.set(key, result);
     return result;
   }
 }

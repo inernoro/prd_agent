@@ -53,7 +53,7 @@ describe('首屏并行预取', () => {
       const links = hints('/branches/' + id, 'cds.example.org', flags);
       expect(links.slice(2)).toEqual([
         '/api/projects/' + id + '?view=branch-list&projection=header',
-        '/api/branches?project=' + id + '&view=cards&live=false&fresh=0',
+        '/api/branches?project=' + id + '&view=cards&live=false&fresh=0&archives=rows',
       ].map(path => ({ rel: 'preload', as: 'fetch', crossOrigin: 'use-credentials', href: apiUrl(path) })));
     }
     expect(hints('/branches/' + id, 'cds.example.org', { navigator: { connection: { saveData: true } } })).toHaveLength(2);

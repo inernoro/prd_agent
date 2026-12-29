@@ -1,7 +1,7 @@
 // OpenRouter 风格日志视图的自包含工具/注册表（移植自 prd-admin llmLogsView.helpers + protocolRegistry）。
 // 注册表模式：列定义/时间段/指标/协议色集中一处，禁组件内 switch 硬编码。
 
-import type { LlmLogListItem, RequestSpend } from './types';
+import type { LlmLogListItem, RequestSpend, RouterTrace } from './types';
 
 export const DASH = '—';
 
@@ -191,6 +191,22 @@ export function shortModelName(raw?: string | null): string {
   return raw.slice(slash + 1);
 }
 
+/** 日志的型号来自这次解析的上游，公开标识只用于回查路由，不从业务名猜测型号。 */
+export function upstreamModelName(item: Pick<LlmLogListItem, 'model' | 'provider'> & { routerTrace?: RouterTrace | null }): string {
+  if (item.provider === 'gateway-auth') return '';
+  const actual = item.routerTrace?.actualModel?.trim() || item.model?.trim();
+  return actual && actual !== DASH ? actual : '';
+}
+
+/** 从日志出发必须保留型号的来源，避免配置中同名的公开路由遮住实际型号。 */
+export function requestModelQuery(model: string, item?: Pick<LlmLogListItem, 'logicalModelId' | 'platformId' | 'offeringId'>) {
+  const query = new URLSearchParams({ model, modelSource: 'request' });
+  if (item?.logicalModelId) query.set('logicalModelId', item.logicalModelId);
+  if (item?.logicalModelId && item.offeringId) query.set('requestOfferingId', item.offeringId);
+  if (item?.platformId) query.set('platformId', item.platformId);
+  return query;
+}
+
 /**
  * App 列/抽屉里显示的 App 名。
  *
@@ -249,7 +265,7 @@ export const GENERATIONS_COLUMNS: ColumnDef[] = [
   { key: 'speed', label: '速度 / 耗时', width: 'minmax(88px, 0.88fr)' },
   { key: 'finish', label: '结束原因', width: 'minmax(88px, 0.88fr)', defaultVisible: false },
   { key: 'user', label: '客户端用户', width: 'minmax(120px, 1.2fr)', defaultVisible: false },
-  { key: 'status', label: '状态', width: '66px', align: 'center', required: true },
+  { key: 'status', label: '状态', width: 'minmax(136px, 1.36fr)', align: 'left', required: true },
 ];
 
 export const UPSTREAM_COLUMNS: ColumnDef[] = [

@@ -29,6 +29,7 @@ const points=Array.from({length:60},(_,i)=>({at:now-(60-i)*60000,count:2,
   peak:Math.round(96+Math.sin(i*.36)*23+Math.cos(i*.7)*5-(i>42?30:0)),
   ...(i>8?{cpuPressure:10+5*Math.sin(i/5),ioPressure:i%9,memoryPressure:i%7,
     diskFree:103872-153*i,freeRam:17360+Math.cos(i/3)*2300,rxRate:55120+i%5*93200,txRate:551585+62532*Math.sin(i/4),
+    buffers:96,backupTransfers:2,
     processCpu:72+Math.cos(i/3)*25,rss:420+2*i,heap:270+i%7*12,serverErrors:i%10===9?2:0,requestRate:42+i%4*5,streams:23+i%5,requests:i%7,
     diskUsed:76+i*.05,readRate:21333+i%4*10022,writeRate:103833+i%8*10033,aborts:i%14===3?2:0}:{}),
   cpu:62,memory:70+i/10,lag:90+i,queued:i%9}));
@@ -74,6 +75,12 @@ try {
   const snapshot=dialog.locator('[data-ops-current]');
   await snapshot.waitFor();
   assert.match(await snapshot.innerText(),/125%/);
+  const assertBudget=async panel=>{
+    const budget=panel.getByText(/按内存准入.*64\.5.*79\.1 GiB/);
+    await budget.waitFor();
+    assert.equal(await budget.count(),1);
+  };
+  await assertBudget(dialog);
   const queue=snapshot.getByRole('button',{name:/构建队列/});
   await queue.click();
   assert.equal(await queue.getAttribute('aria-pressed'),'true');
@@ -84,6 +91,7 @@ try {
   assert(!requests.includes('ops-visits'));
   release();
   await dialog.locator('.ops-lane button').first().waitFor();
+  await assertBudget(dialog);
   assert.match(await dialog.locator('.ops-plot-card h3').innerText(),/构建队列/);
   await snapshot.getByRole('button',{name:/主机负载比/}).click();
   const snap=async(name,theme='light')=>{
@@ -116,7 +124,13 @@ try {
   assert.equal(await board.locator('.ops-trace i').count(),12);
   await click('button','返回实时');
   await click('button','展开全部指标');
-  assert.equal(await board.locator('.ops-signal').count(),19);
+  const keys=await board.locator('.ops-signal').evaluateAll(els=>els.map(e=>e.dataset.signal));
+  assert.deepEqual(keys.sort(),[
+    'cpuPressure','ioPressure','memoryPressure','freeRam','swapUsed','diskFree','rxRate','txRate','diskUsed','readRate','writeRate',
+    'processCpu','rss','heap','buffers','backupTransfers','requestRate','serverErrors','streams','requests','aborts',
+  ].sort());
+  assert.match(await board.locator('[data-signal=buffers] b').innerText(),/96 MiB/);
+  assert.match(await board.locator('[data-signal=backupTransfers] b').innerText(),/2 个/);
   assert.match(await board.locator('[data-signal=swapUsed]').innerText(),/暂无样本/);
   await snap('signals-dark','dark');
   await click('button','收起指标');
@@ -149,6 +163,7 @@ try {
   const panel=degraded.getByRole('dialog',{name:'运维面板'});
   await panel.getByText('历史与操作未能加载，请刷新浏览器重试。').waitFor();
   assert.match(await panel.locator('[data-ops-current]').innerText(),/125%/);
+  await assertBudget(panel);
   await panel.getByRole('button',{name:'关闭',exact:true}).click();
   await panel.waitFor({state:'hidden'});
   console.log('PASS pending and failed history chunk, slow history isolation, event markers, lazy version comparison, light/dark, mobile, nodes, close');

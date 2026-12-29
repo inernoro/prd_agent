@@ -149,6 +149,7 @@ jobs:
             cds:
               - 'cds/**'
               - 'cds-instances.json'
+              - 'scripts/mongodb-indexes.js'
               - 'scripts/ci/normalize-ubuntu-apt-sources.py'
               - '.github/workflows/ci.yml'
               # 下面两份是 cds/tests 里守卫的被守文件：全量用例只在这个 job 跑，
@@ -248,8 +249,12 @@ jobs:
               - 'scripts/gw-smoke.py'
               - 'scripts/host-capacity.py'
               - 'scripts/capacity-behavior-proof.py'
-              # changelog 碎片合并的被测文件：不登记的话，只改合并逻辑的 PR
-              # 完全跳过这道闸，而它要防的重复日期段恰恰是在那里长出来的（形状 7）。
+              # 版本范围与历史归档都在隔离的 Git 仓库演练。
+              - 'CHANGELOG.md'
+              - 'quick.sh'
+              - 'scripts/release-prepare.sh'
+              - 'scripts/lib/changelog_history.py'
+              - 'scripts/validate-changelog-fragments.sh'
               - 'scripts/assemble-changelog.sh'
               - 'scripts/lib/changelog_merge.py'
               - 'scripts/tests/test_*.py'
@@ -378,6 +383,7 @@ jobs:
         run: |
           python3 scripts/tests/test_root_layout_contract.py
           python3 scripts/tests/test_root_document_locations.py
+          bash scripts/validate-changelog-fragments.sh
 
       # 监控自发现的跨语言契约。挂在这个 job 是因为它无 needs、无 if，每次 CI 都跑——
       # 挂到带 path filter 的 job 上，只改自检端点的 PR 就会绕过守卫
@@ -712,6 +718,14 @@ jobs:
           dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
             --filter 'FullyQualifiedName~GatewayRuntimeGovernanceTests.Initializer_RestartKeepsExpiredExecutionBodiesAndTemporaryStateTtl|FullyQualifiedName~GatewayRuntimeGovernanceTests.ArchivedDetailFailuresReturnRecoverableError'
 
+      - name: Verify speech model identity and billing in isolated MongoDB
+        env:
+          LLMGW_TRACE_TEST_MONGO: ${{ env.MONGODB_TEST_CONNECTION }}
+        run: |
+          dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
+            --filter 'FullyQualifiedName=PrdAgent.Api.Tests.Gateway.LogModelIdentityTests.Mongo_PreservesReceiptsAndGroupsOnlyTheMatchingSpeechVersion' \
+            --logger 'console;verbosity=detailed' -- RunConfiguration.TreatNoTestsAsError=true
+
       - name: Verify Emergence launch replay in isolated MongoDB
         run: |
           dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
@@ -991,7 +1005,8 @@ jobs:
         shard: [1, 2, 3, 4, 5]
     # Playwright 1.59 的系统依赖尚不支持 ubuntu-latest 正在迁移的 Ubuntu 26。
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    # 浏览器重分片可能在用例完成、上传证据时达到 6 分钟。为收尾留出余量，不重跑整个分片。
+    timeout-minutes: 8
     defaults:
       run:
         working-directory: cds
@@ -1002,6 +1017,8 @@ jobs:
         with:
           # 停止演练回归读取固定历史基线，浅克隆没有该提交。
           fetch-depth: 0
+          # 同预构建门禁。保留全部历史，按需取基线文件，避免五次下载无关的历史文件。
+          filter: blob:none
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4

@@ -62,7 +62,7 @@
         var branch = /^\/branches\/([a-f0-9]{12}|default|[a-z0-9]+(?:-[a-z0-9]+)+)\/?$/.exec(location.pathname);
         if (!saveData && branch && branch[1].length <= 50 && branch[1] !== 'access-requests') {
           endpoints.push('/api/projects/' + branch[1] + '?view=branch-list&projection=header',
-            '/api/branches?project=' + branch[1] + '&view=cards&live=false&fresh=0');
+            '/api/branches?project=' + branch[1] + '&view=cards&live=false&fresh=0&archives=rows');
         }
         endpoints.forEach(function (endpoint) {
           var hint = document.createElement('link');

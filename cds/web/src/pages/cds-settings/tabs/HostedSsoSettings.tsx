@@ -49,7 +49,7 @@ export function HostedSsoSettings(): JSX.Element {
       setCatalog(await apiRequest<Catalog>(endpoint));
     } catch (error) {
       setMessage(error instanceof ApiError && (error.status === 401 || error.status === 403)
-        ? '请使用 CDS 系统所有者账号登录后确认项目接入。' : '无法读取托管站点，请稍后重试。');
+        ? '请使用 CDS 系统管理员账号登录后确认项目接入。' : '无法读取托管站点，请稍后重试。');
     } finally {
       setLoading(false);
     }
@@ -67,13 +67,13 @@ export function HostedSsoSettings(): JSX.Element {
   return <section className="space-y-4 rounded-md border border-border bg-card p-4" aria-label="CDS 托管站点登录">
     <div className="space-y-1">
       <h2 className="font-medium">CDS 托管站点登录</h2>
-      <p className="text-sm text-muted-foreground">系统所有者可为项目预览和正式入口分别启用 CDS 登录。正式入口需由个人系统所有者重新登录后授权。</p>
+      <p className="text-sm text-muted-foreground">系统管理员可为项目预览和正式入口分别启用 CDS 登录。正式入口需由个人系统管理员重新登录后授权。</p>
     </div>
     {message ? <p role="status" className="text-sm text-muted-foreground">{message}</p> : null}
     {loading ? <ContentLoading label="读取托管站点" variant="rows" /> : null}
     {!catalog && !loading ? <Button variant="outline" type="button" onClick={() => { setMessage(''); void load(); }}>重试读取</Button> : null}
     {catalog ? <>
-      {projectId && !project ? <p role="status">当前账号没有可配置的对应项目，请核对项目或联系系统所有者。</p> : null}
+      {projectId && !project ? <p role="status">当前账号没有可配置的对应项目，请核对项目或联系系统管理员。</p> : null}
       <label className="block text-sm" id="cds-setup-project">
         项目
         <select className="mt-1 block min-h-11 w-full rounded-md border border-border bg-background px-2"
@@ -116,7 +116,7 @@ function ProjectPolicyForm({ project, issuer, onSaved }: { project: ProjectOptio
       await onSaved();
     } catch (error) {
       setMessage(error instanceof ApiError && (error.status === 401 || error.status === 403)
-        ? '请重新登录 CDS 系统所有者账号后再批准。'
+        ? '请重新登录 CDS 系统管理员账号后再批准。'
         : '无法保存。请核对登录服务和站内路径，然后重试。');
     } finally {
       setBusy(false);
@@ -171,10 +171,10 @@ function SitePolicyForm({ site, users, issuer, onSaved }: { site: SiteOption; us
     } catch (error) {
       const forbidden = error instanceof ApiError && error.status === 403;
       if (site.scope === 'project') {
-        setMessage(forbidden ? '请重新登录个人系统所有者账号，再保存项目登录授权。'
+        setMessage(forbidden ? '请重新登录个人系统管理员账号，再保存项目登录授权。'
           : '无法保存。请核对项目正式发布目标的 HTTPS 入口和登录回调路径。');
       } else {
-        setMessage(forbidden ? '请使用 CDS 系统所有者账号，并在用户菜单重新验证通行密钥后再保存分支站点。'
+        setMessage(forbidden ? '请使用 CDS 系统管理员账号，并在用户菜单重新验证通行密钥后再保存分支站点。'
           : '无法保存。请核对同域托管入口及项目实现的登录和回调路径。');
       }
     } finally {

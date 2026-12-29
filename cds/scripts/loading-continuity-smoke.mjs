@@ -66,6 +66,11 @@ try {
       }
       if (!p.startsWith('/api/auth/')) { requests.push(p); await data.promise; }
       let payload = resolveFixture(p) ?? {};
+      // Older controllers can return HTTP 200 with no memory contract. Exercise the
+      // degraded path explicitly instead of racing the assertion with React's render.
+      if (p === '/api/speed/memory') payload = requestUrl.searchParams.get('period') === '1h'
+        ? { now:50, projects:1, current:{ waiting:1, unknown:0, measured:0, sampledAt:null, running:null,
+          longestMs:7000, serviceMiB:null, minDeficitMiB:123 }, timeline:null } : {};
       if (p === `/api/projects/${FIXTURE_PROJECT_ID}/planning` && requestUrl.searchParams.get('timeline') === '1') {
         payload = { ...payload, timeline: { debts: [], debtEvents: [] } };
       }
@@ -154,6 +159,15 @@ try {
         // 旧地址转到 /perf，并读取接口快慢。
         assert(new URL(page.url()).pathname === '/perf', 'improvements must redirect to /perf');
         assert(requests.includes('/api/speed'), 'improvements must read the speed overview');
+        await page.getByText('内存数据暂时不可用', {exact:true}).waitFor();
+        await page.getByText('这台 CDS 还没开始记录', {exact:true}).waitFor();
+        assert(await page.getByRole('combobox',{name:'系统',exact:true}).isEnabled(), 'project switching must remain available');
+        const panel = page.getByRole('region',{name:'内存与启动'});
+        await panel.getByRole('button',{name:/看趋势/}).click();
+        await panel.getByText('内存历史暂时不可用。',{exact:true}).waitFor();
+        assert((await panel.innerText()).includes('123 MiB'), 'a null timeline must preserve the current deficit');
+        assert(requests.includes('/api/client-events'), 'invalid readings must leave a client event');
+        await panel.getByRole('button',{name:/收起/}).click();
       }
       if (!before && scene.kind === 'personal-settings') {
         await page.getByRole('heading', { name: '个人设置', exact: true }).waitFor();
@@ -168,14 +182,17 @@ try {
         await page.getByRole('heading', { name: '没有发布环境', exact: true }).waitFor();
       }
       if (!before && scene.kind === 'engineering-planning') {
-        await page.getByRole('region', { name: '工程规划时间线', exact: true }).waitFor();
-        const views = page.getByRole('navigation', { name: '决策视图', exact: true });
-        const timeline = views.getByRole('button', { name: '时间线', exact: true });
-        assert.equal(await timeline.getAttribute('aria-pressed'), 'true');
-        assert.equal(await views.getByRole('button').first().textContent(), await timeline.textContent());
-        await views.getByRole('button', { name: /^推进/ }).click();
+        const history = page.getByRole('region', { name: '决策回顾', exact: true });
+        await history.getByText('还没有确认过的决定。', { exact: true }).waitFor();
+        const levels = page.getByRole('navigation', { name: '工程规划分区', exact: true });
+        assert.equal(await levels.getByRole('button').first().textContent(), '决策记录');
+        assert.equal(await levels.getByRole('button', { name: '决策记录' }).getAttribute('aria-current'), 'true');
+        await levels.getByRole('button', { name: '落地计划', exact: true }).click();
         await page.getByRole('heading', { name: '待你确认', exact: true }).waitFor();
-        await page.getByRole('button', { name: /债务分支\s*未还 0 笔/ }).waitFor();
+        const views = page.getByRole('navigation', { name: '计划视图', exact: true });
+        await views.getByRole('button', { name: '进度时间线', exact: true }).click();
+        await page.getByRole('region', { name: '工程规划时间线', exact: true }).waitFor();
+        await levels.getByRole('button', { name: '工程债务', exact: true }).waitFor();
         result.debtMutationRefresh = await verifyEngineeringPlanningRefresh(browser, base, out);
         result.debtDetail = await verifyEngineeringPlanningDetail(browser, base, out);
         result.independentPlanApproval = await verifyEngineeringPlanningApproval(browser, base);

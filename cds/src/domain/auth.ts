@@ -1,3 +1,7 @@
+import { isSystemAdministrator } from '../services/human-auth.js';
+
+export { isSystemAdministrator };
+
 /**
  * Authentication domain types for the CDS v4 multi-project refactor.
  *
@@ -84,6 +88,7 @@ export interface CdsUser {
    * workspace and the legacy project is transferred to them.
    */
   isSystemOwner: boolean;
+  /** Revocable grant of the same site-wide rights. Never copy it into the stored bootstrap flag. */
   isAdministrator?: boolean;
   createdByAccountId?: string;
   /** Changes atomically with operations that revoke existing login sessions. */
@@ -215,6 +220,7 @@ export interface PublicCdsUser {
   email: string | null;
   avatarUrl: string | null;
   authProvider: CdsAuthProvider;
+  /** Effective site-wide access for existing clients. Role retains the account's stored origin. */
   isSystemOwner: boolean;
   role?: CdsAccountRole;
   externalLoginAllowed?: boolean;
@@ -224,6 +230,11 @@ export interface PublicCdsUser {
   status: CdsUser['status'];
   lastLoginAt: string | null;
   createdAt: string;
+}
+
+// Bootstrap accounts remain protected targets. A regular administrator's grant can be revoked.
+export function canManageAccount(actor: CdsUser, target: CdsUser): boolean {
+  return isSystemAdministrator(actor) && actor.id !== target.id && !target.isSystemOwner;
 }
 
 /** Project a CdsUser to its client-safe shape (drops passwordHash/Salt). */
@@ -236,7 +247,7 @@ export function toPublicUser(user: CdsUser): PublicCdsUser {
     email: user.email,
     avatarUrl: user.avatarUrl,
     authProvider: user.authProvider ?? 'github',
-    isSystemOwner: user.isSystemOwner,
+    isSystemOwner: isSystemAdministrator(user),
     role: accountRole(user),
     externalLoginAllowed: user.externalLoginAllowed === true,
     hasPassword: Boolean(user.passwordHash && user.passwordSalt),

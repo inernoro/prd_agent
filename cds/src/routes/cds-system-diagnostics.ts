@@ -18,7 +18,7 @@ import os from 'node:os';
 import { Router, type Request, type Response } from 'express';
 
 import { getOperationHotspots } from '../services/operation-hotspots.js';
-import { getServiceHotspots, getLatestResourceUsage } from '../services/resource-usage-sampler.js';
+import { getServiceHotspots, getLatestResourceUsage, getInfrastructureMemory, requestHostMemoryInventory } from '../services/resource-usage-sampler.js';
 import { getEventLoopLag } from '../services/event-loop-lag.js';
 import { getMainThreadDiagnostics } from '../services/main-thread-diagnostics.js';
 import {
@@ -143,6 +143,8 @@ export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive,
       },
       builds,
       services: project ? getServiceHotspots(project) : null,
+      infrastructure: project ? getInfrastructureMemory(project) : null,
+      hostMemory: requestHostMemoryInventory(now),
     });
   });
 

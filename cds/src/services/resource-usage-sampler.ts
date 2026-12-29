@@ -1,6 +1,8 @@
-import { deploymentHostMemoryBudgetMB, deploymentHostPidBudget, setDeploymentPhaseHostUsage } from './deployment-phase-budget.js';
+import { memoryClaims, summarizeHostMemory, type OwnershipHint } from './host-memory-inventory.js';
+import { deploymentPreviewMemoryCapacity, deploymentHostMemoryBudgetMB, deploymentHostPidBudget, setDeploymentPhaseHostUsage } from './deployment-phase-budget.js';
 import type { StateService } from './state.js';
-import type { BranchEntry } from '../types.js';
+import os from 'node:os';
+import type { BranchEntry, InfraService } from '../types.js';
 import { summarizeBuildActivity, type BuildActivitySummary } from './build-activity-tracker.js';
 import { recordContainerSample } from './container-metrics-history.js';
 import { serviceRuntimeRefs, servingRuntime } from './service-runtime.js';
@@ -26,6 +28,8 @@ export interface ProjectResourceUsage {
   cpuPercent: number;
   /** 该项目所有运行容器内存占用之和（MB）。 */
   memUsedMB: number;
+  /** 分支内存合计实际覆盖的容器数。 */
+  measuredMemoryContainers?: number;
   /** 正在运行的容器数。 */
   runningContainers: number;
   /** 近 1 小时构建次数（抖动型 CPU 杀手的核心信号）。 */
@@ -39,6 +43,8 @@ export interface ProjectResourceUsage {
 export interface ResourceUsageSnapshot {
   sampledAt: number;
   intervalMs: number;
+  /** Private freshness evidence used by the controller's self-monitor, never a project total. */
+  lastIncompleteAt?: number;
   projects: ProjectResourceUsage[];
   totals: { cpuPercent: number; memUsedMB: number; runningContainers: number };
 }
@@ -65,6 +71,7 @@ interface StatsProvider {
   getServiceStats(names: string[]): Promise<Map<string, ContainerStatLite>>;
   getRunningContainerNames?(): Promise<Set<string>>;
   getRunningContainerNamesSnapshot?(): Promise<Set<string> | null>;
+  getRunningOwnershipHints?(): Promise<Map<string, OwnershipHint> | null>;
 }
 
 const DEFAULT_INTERVAL_MS = Math.max(
@@ -73,11 +80,27 @@ const DEFAULT_INTERVAL_MS = Math.max(
 );
 
 let latest: ResourceUsageSnapshot | null = null;
+let inventoryUntil = 0;
+let samplingIncomplete = false;
+let inventory: ReturnType<typeof summarizeHostMemory> | null = null;
+
+/** Owner-only. Reuse the next scheduled sample, never run Docker on an HTTP request. */
+export function requestHostMemoryInventory(now = Date.now()) {
+  const interval = latest?.intervalMs ?? DEFAULT_INTERVAL_MS;
+  inventoryUntil = now + Math.max(90_000, interval * 2);
+  if (!inventory || now < inventory.sampledAt || now - inventory.sampledAt > 2 * inventory.intervalMs) return null;
+  return inventory;
+}
 // A single frame, not another metrics history. Names stay private for stop invalidation.
 type ServiceSample = { branch: string; service: string; cpuPercent: number; memUsedMB: number };
 type ServiceFrame = Map<string, Map<string, ServiceSample & { branchId:string }>>;
 const HOTSPOTS_PER_METRIC = 5;
 let serviceFrame: ServiceFrame = new Map();
+type InfraRef = { projectId: string; label: string; system: boolean };
+type InfraMemory = InfraRef & { memMiB: number; cpuPercent: number };
+let infraFrame = new Map<string, InfraMemory>();
+let infraHostMiB: number | null = null;
+let missingInfra = new Map<string, InfraRef>();
 let observedRunningNames: ReadonlySet<string> | null = null;
 // 分支额度只信任已知分支身份；完整宿主盘点仍供真实内存与驻留查询使用。
 let observedBranchRunningNames = new Set<string>();
@@ -86,8 +109,11 @@ export function getObservedRunningContainerNames(): ReadonlySet<string> | null {
 
 /** 只由真实停止确认调用；未知或失败停止必须保留盘点。 */
 export function forgetConfirmedStoppedContainers(names: readonly string[]): void {
+  if (names.length) inventory = null;
   for (const name of names) {
     observedBranchRunningNames.delete(name);
+    infraFrame.delete(name);
+    missingInfra.delete(name);
     for (const project of serviceFrame.values()) if (project.delete(name)) break;
   }
   if (observedRunningNames) observedRunningNames = new Set([...observedRunningNames].filter(name => !names.includes(name)));
@@ -119,7 +145,13 @@ export function getLatestResourceUsage(): ResourceUsageSnapshot | null {
 /** 测试隔离用。 */
 export function __setLatestResourceUsageForTests(snapshot: ResourceUsageSnapshot | null): void {
   latest = snapshot;
+  inventoryUntil = 0;
+  samplingIncomplete = false;
+  inventory = null;
   serviceFrame.clear();
+  infraFrame.clear();
+  missingInfra.clear();
+  infraHostMiB = null;
   if (!snapshot) { observedRunningNames = null; observedBranchRunningNames = new Set(); }
 }
 
@@ -136,6 +168,49 @@ export function getServiceHotspots(projectId: string): {
   const services = [...project.values()].sort(byCpu).map(({ branch, service, cpuPercent, memUsedMB }) =>
     ({ branch, service, cpuPercent: round1(cpuPercent), memUsedMB: Math.round(memUsedMB) }));
   return { sampledAt, intervalMs, services };
+}
+
+// Keep infrastructure out of branch quotas, service totals and project history.
+// A registry row alone is not proof of a running container or exclusive ownership.
+function infrastructureRefs(services: InfraService[], inventory: ReadonlySet<string> | null | undefined) {
+  const refs = new Map<string, InfraRef>();
+  if (!inventory) return refs;
+  const seen = new Set<string>();
+  // exec_cds.sh init owns this fixed name without an infrastructure registry entry.
+  // Never use an arbitrary environment value as a container name or a user label.
+  const primary = 'cds-state-mongo';
+  const initialized = process.env.CDS_MONGO_CONTAINER === primary;
+  for (const s of services) {
+    const name = s.containerName;
+    if (!inventory.has(name) || observedBranchRunningNames.has(name)) continue;
+    if (seen.has(name)) { refs.delete(name); continue; }
+    seen.add(name);
+    if (s.status !== 'running') continue;
+    if (s.scope === 'system' && s.projectId === '__system__' && s.id === primary
+        && name === (initialized ? primary : 'cds-infra-cds-state-mongo')) {
+      refs.set(name, { projectId: s.projectId, label: 'CDS 状态库', system: true });
+    } else if (s.scope === 'project' && s.projectId && s.projectId !== '__system__' && s.id !== 'cds-state-mongo'
+        && /^cds-infra-[a-zA-Z0-9_.-]{1,118}$/.test(name)
+        && name !== 'cds-infra-cds-state-mongo' && safeSampleLabel(s.id) && name.endsWith('-' + s.id)) {
+      refs.set(name, { projectId: s.projectId, label: s.id, system: false });
+    }
+  }
+  if (initialized && inventory.has(primary) && !seen.has(primary) && !observedBranchRunningNames.has(primary)) {
+    refs.set(primary, { projectId: '__system__', label: 'CDS 状态库', system: true });
+  }
+  return refs;
+}
+
+/** Project resource identifiers and the one fixed system database only. No raw container names. */
+export function getInfrastructureMemory(projectId: string) {
+  if (!latest || !projectId || projectId === '__system__') return null;
+  const age = Date.now() - latest.sampledAt;
+  if (age < 0 || age >= 2 * latest.intervalMs) return null;
+  const rows = [...infraFrame.values()].filter(row => row.projectId === projectId || row.system)
+    .sort((a,b) => b.memMiB - a.memMiB)
+    .map(({ label, system, memMiB, cpuPercent }) => ({ label, system, memMiB, cpuPercent }));
+  const degraded = [...missingInfra.values()].some(row => row.projectId === projectId || row.system);
+  return rows.length || degraded ? { sampledAt: latest.sampledAt, hostMiB: infraHostMiB, rows, degraded } : null;
 }
 
 const byCpu = (a: ServiceSample, b: ServiceSample) => b.cpuPercent - a.cpuPercent || b.memUsedMB - a.memUsedMB;
@@ -261,7 +336,10 @@ export function computeResourceSnapshot(
         entry.runningContainers++;
         if (stat) {
           entry.cpuPercent += stat.cpuPercent;
-          entry.memUsedMB += stat.memUsedBytes / (1024 * 1024);
+          if (Number.isFinite(stat.memUsedBytes) && stat.memUsedBytes > 0) {
+            entry.memUsedMB += stat.memUsedBytes / (1024 * 1024);
+            entry.measuredMemoryContainers = (entry.measuredMemoryContainers ?? 0) + 1;
+          }
         }
       }
     }
@@ -325,7 +403,12 @@ export class ResourceUsageSampler {
     this.running = true;
     try {
       const branches = this.stateService.getAllBranches();
-      const actualRunningNames = this.containerService.getRunningContainerNamesSnapshot
+      // Replace the ordinary names-only scan during an owner request. If the
+      // daemon lacks the formatted view, preserve the original budget observation.
+      const ownershipRequested = Date.now() < inventoryUntil && !!this.containerService.getRunningOwnershipHints;
+      const ownership = ownershipRequested
+        ? await this.containerService.getRunningOwnershipHints?.().catch(() => null) : null;
+      const actualRunningNames = ownership ? new Set(ownership.keys()) : this.containerService.getRunningContainerNamesSnapshot
         ? await this.containerService.getRunningContainerNamesSnapshot() : await this.containerService.getRunningContainerNames?.();
       if (actualRunningNames === null) throw new Error('实际容器盘点未确认，保留已有资源占用');
       if (actualRunningNames) {
@@ -349,10 +432,46 @@ export class ResourceUsageSampler {
           }
         }
       }
-      const sampleNames = (deploymentHostMemoryBudgetMB() !== null || deploymentHostPidBudget() !== null) && actualRunningNames ? actualRunningNames : runningNames;
-      const statsByContainer = sampleNames.size
-        ? await this.containerService.getServiceStats([...sampleNames])
-        : new Map<string, ContainerStatLite>();
+      const registered = this.stateService.getInfraServices?.() ?? [];
+      const refs = infrastructureRefs(registered, actualRunningNames);
+      const audit = actualRunningNames && Date.now() < inventoryUntil
+        ? memoryClaims(branches, registered, actualRunningNames) : null;
+      const daemonBudget = deploymentHostMemoryBudgetMB();
+      const sampleNames = (daemonBudget !== null || deploymentHostPidBudget() !== null) && actualRunningNames
+        ? actualRunningNames : new Set([...runningNames, ...refs.keys()]);
+      // Never expand the background history. The owner sees aggregates only, even for unregistered names.
+      const inventoryOnly = new Set<string>();
+      if (audit && actualRunningNames && sampleNames !== actualRunningNames) {
+        for (const name of actualRunningNames) {
+          if (!sampleNames.has(name) && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(name)) {
+            inventoryOnly.add(name);
+            sampleNames.add(name);
+            if (inventoryOnly.size >= 64) break;
+          }
+        }
+      }
+      // A disappearing infra target can make Docker discard the entire response.
+      // Recover the original branch-only sample once. Never submit a partial daemon budget.
+      const mixed = sampleNames !== actualRunningNames && refs.size > 0 && runningNames.size > 0;
+      const baseline = inventoryOnly.size ? [...sampleNames].filter(name => !inventoryOnly.has(name)) : [];
+      let fallback = false;
+      let baselineFallback = false;
+      let statsByContainer = new Map<string, ContainerStatLite>();
+      if (sampleNames.size) {
+        try { statsByContainer = await this.containerService.getServiceStats([...sampleNames]); }
+        catch (error) { if (!mixed && !baseline.length) throw error; }
+        if (baseline.length && !statsByContainer.size) {
+          baselineFallback = true;
+          // A vanishing external container must not blank the registered infrastructure sample.
+          try { statsByContainer = await this.containerService.getServiceStats(baseline); }
+          catch (error) { if (!mixed) throw error; }
+        }
+        if (mixed && !statsByContainer.size) {
+          fallback = true;
+          statsByContainer = await this.containerService.getServiceStats([...runningNames]);
+        }
+      }
+      const capacity = audit && daemonBudget === null ? await deploymentPreviewMemoryCapacity() : null;
       const nowMs = Date.now();
       if (actualRunningNames && sampleNames === actualRunningNames && sampleNames.size === statsByContainer.size) {
         const all = [...statsByContainer.values()];
@@ -365,6 +484,7 @@ export class ResourceUsageSampler {
       // 同一帧同时供两处用：项目汇总（下面）与按容器的历史序列。
       // 这是全宿主唯一的常驻采集点，抽屉不开也在攒，所以「关掉抽屉丢历史」不再成立。
       for (const [containerName, stat] of statsByContainer) {
+        if (inventoryOnly.has(containerName)) continue;
         recordContainerSample(containerName, {
           containerId: stat.id,
           cpuPercent: stat.cpuPercent,
@@ -387,6 +507,46 @@ export class ResourceUsageSampler {
       // A stop can be confirmed while docker stats is in flight. Consult the
       // post-await inventory, not the stale names passed to the provider.
       serviceFrame = collectServiceFrame(branches, statsByContainer, runningNames, actualRunningNames && observedRunningNames);
+      // A stop, project move or registry edit may have landed during docker stats.
+      const current = infrastructureRefs(this.stateService.getInfraServices?.() ?? [], actualRunningNames && observedRunningNames);
+      const infra = new Map<string, InfraMemory>();
+      const missing = new Map<string, InfraRef>();
+      for (const [name, ref] of refs) {
+        const fresh = current.get(name);
+        const stat = statsByContainer.get(name);
+        if (!fresh || ref.projectId !== fresh.projectId || ref.label !== fresh.label || ref.system !== fresh.system) continue;
+        if (!stat || !Number.isFinite(stat.memUsedBytes) || stat.memUsedBytes <= 0
+            || !Number.isFinite(stat.cpuPercent) || stat.cpuPercent < 0) {
+          missing.set(name, ref);
+          continue;
+        }
+        infra.set(name, { ...ref, memMiB: round1(stat.memUsedBytes / 1048576), cpuPercent: round1(stat.cpuPercent) });
+      }
+      const local = actualRunningNames && observedRunningNames;
+      inventory = audit && local && nowMs < inventoryUntil
+        ? summarizeHostMemory(local, audit,
+          memoryClaims(this.stateService.getAllBranches(), this.stateService.getInfraServices?.() ?? [], local),
+          statsByContainer, nowMs, this.intervalMs, capacity?.scope === 'host' ? capacity.usedMB : null, ownership ?? undefined)
+        : null;
+      // An expanded sample can fail or return a subset while all project stats still look healthy.
+      const unsampled = inventory ? inventory.running - inventory.measured : 0;
+      // A names-only fallback preserves the budget but cannot prove label coverage.
+      // Keep it visible to the permanent resource-sample check even after the panel closes.
+      const ownershipFallback = ownershipRequested && !ownership;
+      const incomplete = ownershipFallback || baselineFallback || fallback || missing.size > 0 || unsampled > 0;
+      if (incomplete) {
+        snapshot.lastIncompleteAt = nowMs;
+        if (!samplingIncomplete || (missing.size && !missingInfra.size)) console.warn('[resource-usage] ' + JSON.stringify({
+          code: 'infrastructure_sample_incomplete', branchFallback: fallback, baselineFallback, ownershipFallback, unsampled,
+          missing: missing.size, at: nowMs,
+        }));
+      } else if (latest?.lastIncompleteAt !== undefined) {
+        snapshot.lastIncompleteAt = latest.lastIncompleteAt;
+      }
+      samplingIncomplete = incomplete;
+      missingInfra = missing;
+      infraFrame = infra;
+      infraHostMiB = daemonBudget === null ? os.totalmem() / 1048576 : null;
       latest = snapshot;
       return snapshot;
     } catch (err) {

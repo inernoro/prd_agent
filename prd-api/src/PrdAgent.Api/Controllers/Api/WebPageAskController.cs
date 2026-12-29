@@ -498,7 +498,7 @@ public class WebPageAskController : ControllerBase
 
     private async Task RunAskAsync(HostedSite site, AskStreamRequest? req, string? userId, string? shareToken)
     {
-        var question = (req?.Question ?? string.Empty).Trim();
+        var question = ReadingSkills.Question(req?.Question, req?.ReadingSkill);
         if (question.Length == 0)
         {
             await WriteJsonErrorAsync(400, ErrorCodes.CONTENT_EMPTY, "请输入问题");

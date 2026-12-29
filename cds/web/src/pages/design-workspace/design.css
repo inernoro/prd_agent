@@ -1,4 +1,5 @@
 .dw-workspace, .dw-surface, .dw-stage {
+  color-scheme: light;
   --dw-bg: hsl(var(--background));
   --dw-pane: hsl(var(--card));
   --dw-line: hsl(var(--hairline));
@@ -18,6 +19,7 @@
   --dw-ok: hsl(var(--ok));
 }
 [data-theme=dark] :is(.dw-workspace, .dw-surface, .dw-stage) {
+  color-scheme: dark;
   --dw-feedback-danger-text: color-mix(in srgb, var(--dw-danger) 62%, var(--dw-ink));
 }
 .cds-workspace.ep-workspace.dw-workspace--detail { padding-top: 0; }
@@ -95,6 +97,11 @@
 }
 .dw-workspace select::picker-icon, .dw-stage select::picker-icon, .dw-surface select::picker-icon {
   display: none;
+}
+:is(.dw-workspace, .dw-stage, .dw-surface) select option,
+:is(.dw-workspace, .dw-stage, .dw-surface) select optgroup {
+  background-color: var(--dw-pane);
+  color: var(--dw-ink);
 }
 .dw-select-shell {
   position: relative;
@@ -442,11 +449,11 @@
   font-size: 12px;
   font-weight: 650;
   background: hsl(var(--primary));
-  color: hsl(var(--primary-foreground, 0 0% 100%));
+  color: hsl(var(--primary-foreground));
 }
 .dw-quick-status-strip[data-tone='warn'] .dw-quick-status-pill {
-  background: color-mix(in srgb, var(--dw-danger) 82%, black);
-  color: #fff;
+  background: hsl(var(--destructive));
+  color: hsl(var(--destructive-foreground));
 }
 .dw-quick-status-actions {
   display: inline-flex;

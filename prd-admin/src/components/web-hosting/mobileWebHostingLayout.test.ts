@@ -85,7 +85,7 @@ describe('mobile web hosting layout', () => {
   it('switches the mobile reader between full-width document and discussion panels', () => {
     expect(previewSource).toContain('relative flex-1 min-h-0 flex overflow-hidden');
     expect(previewSource).toContain('<ReviewReaderTabs');
-    expect(previewSource).toContain("aria-hidden={isMobile && rightPanel !== 'none' ? true : undefined}");
+    expect(previewSource).toContain("aria-hidden={isMobile && !textEdit.editing && rightPanel !== 'none' ? true : undefined}");
     expect(previewSource).toContain("width: isMobile ? '100%' : reviewSidebar.width");
     expect(previewSource).toContain('!isMobile && <ReviewSidebarResizeHandle');
     const askStyles = readFileSync(path.resolve(__dirname, '../context-ask/contextAsk.css'), 'utf8');

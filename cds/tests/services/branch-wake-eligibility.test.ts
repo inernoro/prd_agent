@@ -94,6 +94,17 @@ describe('isAutoWakeEligible', () => {
     expect(isAutoWakeEligible(branch({ status: 'running' }))).toBe(false);
   });
 
+  it.each(['embedded', 'master-local'])('本机执行器 %s 可以唤醒计划休眠的预览', (executorId) => {
+    expect(isAutoWakeEligible(branch({ executorId }))).toBe(true);
+    expect(isAutoWakeEligible(branch({ executorId, lastStopSource: 'user' }))).toBe(false);
+    expect(isAutoWakeEligible(branch({ executorId }), { projectPaused: true })).toBe(false);
+  });
+
+  it('保留远端部署归属和镜像分支的保护，即使缺少执行器记录', () => {
+    expect(isAutoWakeEligible(branch({ remoteDeployment: {} as NonNullable<BranchEntry['remoteDeployment']> }))).toBe(false);
+    expect(isAutoWakeEligible(branch({ mirror: {} as NonNullable<BranchEntry['mirror']> }))).toBe(false);
+  });
+
   it('远端执行器持有的分支不拉起：本机 docker restart 是注定失败的空操作', () => {
     expect(isAutoWakeEligible(branch({ executorId: 'exec-1' }))).toBe(false);
   });
@@ -220,7 +231,9 @@ describe('【关键】项目暂停时，访问预览域名不许把它拉起来'
     const at = src.indexOf('proxyService.setOnReviveCooled');
     const body = src.slice(at, src.indexOf('\n  });', at));
     const revertAt = body.indexOf('if (isProjectPaused())');
-    const saveAt = body.indexOf('stateService.save();', revertAt);
+    const saveAt = body.indexOf("stateService.save([{ kind: 'branches', id: branch.id }]);", revertAt);
+    expect(revertAt).toBeGreaterThan(0);
+    expect(saveAt).toBeGreaterThan(revertAt);
     const revert = body.slice(revertAt, saveAt);
     // 循环内至少两道（stop 之前、复核之后），加上落盘前那一道。
     const checks = [...revert.matchAll(/lease\?\.assertCurrent\(/g)].length;

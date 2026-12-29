@@ -1,3 +1,4 @@
+import { retiredExtraIds } from '../services/branch-retirement.js';
 /**
  * Executor local API routes — called by the Scheduler to execute operations.
  * These endpoints are the "hands" that do the actual Docker/Git work.
@@ -17,6 +18,7 @@ import { profileStoragePreflightFailure } from '../services/deployment-storage-b
 import { storageDeclarationReason } from '../services/deployment-failure-classifier.js';
 import { componentInputComparator } from '../services/prebuilt-reuse.js';
 import { BranchOperationCoordinator, BranchOperationSupersededError, type BranchOperationTrigger } from '../services/branch-operation-coordinator.js';
+import { activeBranchServices, confirmRetirementDeployment } from '../services/branch-extra-services.js';
 import { normalizeProjectProfileDependencies } from '../services/project-profile-dependencies.js';
 import { preserveServingRuntime, runtimeRef } from '../services/service-runtime.js';
 import { prepareServiceReplacement, reserveServiceReplacements, replacementLaunchEntry, preserveReplacementNames, commitServiceReplacements } from '../services/service-replacement.js';
@@ -262,6 +264,11 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
         ? ''
         : `-${executorProject?.slug || resolvedProjectId}`;
       profilesData = normalizeProjectProfileDependencies(profilesData, executorProfileSuffix);
+      const retiredIds = new Set(retiredExtraIds(currentEntry));
+      if (currentEntry && retiredIds.size && (profilesData.some(p => retiredIds.has(p.id))
+        || (currentEntry.retirementNeedsDeploy && stateService.getEffectiveProfilesForBranch(currentEntry).some(p => !profilesData.some(row => p.id === row.id))))) {
+        sendEvent('error', { accepted: false, message: '退役服务不可重启，请使用当前完整配置部署' }); return;
+      }
       const actualProjectId = currentEntry?.projectId || resolvedProjectId;
       if (artifactCommitSha && commitSha && (!/^[0-9a-f]{40}$/i.test(commitSha) || artifactCommitSha.toLowerCase() !== commitSha.toLowerCase())) {
         sendEvent('error', { code: 'artifact_target_unresolved', accepted: false, retryable: true, message: '请求目标与产物目标不一致，尚未受理；请使用Master确认的完整目标重试' }); return;
@@ -350,14 +357,14 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
       // 副本仍是上一轮的 running/idle，心跳会把它同步到 master、覆盖 master 派发时钉的 building，UI 在大半个
       // 部署期看不出「构建中」。在拆容器/pull 之前就钉 building，让心跳同步过去的也是 building。
       assertCurrent(); executionStarted = true;
-      for (const service of Object.values(entry.services)) preserveServingRuntime(service);
+      for (const service of Object.values(activeBranchServices(entry))) preserveServingRuntime(service);
       entry.status = 'building';
       stateService.save();
 
       const removeAcceptedOrphans = async () => {
       // 非空图在本执行器完成存储准入后才清孤儿；空清单仍走独立清空路径。
       const payloadProfileIds = new Set(profilesData.map((p) => p.id));
-      for (const [sid, svc] of Object.entries(entry.services)) {
+      for (const [sid, svc] of Object.entries(activeBranchServices(entry))) {
         if (payloadProfileIds.has(sid)) continue;
         assertCurrent();
         try {
@@ -451,7 +458,7 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
 
       const allocated = reserveServiceReplacements({ entry, profileIds: profilesData.map(profile => profile.id), state: stateService,
         portStart: config.portStart, operationId: operationId || undefined });
-      await stateService.flush();
+      await stateService.flush(entry.projectId);
       // Build and run each profile
       // PR #498 round-6 review (Bugbot): env scope must follow the
       // entry's actual projectId (preserved as source of truth), not
@@ -509,7 +516,7 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
               operationId: operationId || undefined, assertCurrent });
             if (target !== svc) {
               svc.pendingRuntime = runtimeRef(target);
-              stateService.save([{ kind: 'branches', id: entry.id }]); await stateService.flush();
+              stateService.save([{ kind: 'branches', id: entry.id }]); await stateService.flush(entry.projectId);
             }
             await containerService.runService(replacementLaunchEntry(entry), profileWithProject, target, (chunk) => {
               sendEvent('log', { profileId: profile.id, chunk });
@@ -527,14 +534,14 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
               readinessFollows: true,
               onRuntimeCreated: target !== svc ? async runtime => {
                 assertCurrent(); svc.pendingRuntime = runtimeRef(runtime);
-                stateService.save([{ kind: 'branches', id: entry.id }]); await stateService.flush(); assertCurrent();
+                stateService.save([{ kind: 'branches', id: entry.id }]); await stateService.flush(entry.projectId); assertCurrent();
               } : undefined,
             });
 
             assertCurrent();
             if (target !== svc) { Object.assign(svc, target); svc.pendingRuntime = undefined; }
             svc.status = 'starting';
-            stateService.save([{ kind: 'branches', id: entry.id }]); await stateService.flush();
+            stateService.save([{ kind: 'branches', id: entry.id }]); await stateService.flush(entry.projectId);
             const signalReady = !profile.startupSignal || await containerService.waitForStartupSignal(svc.containerName, profile.startupSignal);
             const ready = signalReady && await containerService.waitForReadiness(svc.hostPort,
               applyDeployReadinessFloor(profile.readinessProbe, resolveDeployReadinessFloorSeconds(
@@ -573,7 +580,8 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
         onCleanupUnconfirmed: error => sendEvent('step', { step: 'replacement-cleanup', status: 'warning',
           title: '旧容器暂时没有回收：查不到 Docker 状态，已原样保留，不影响本次部署结论，下次部署时再回收', log: error.message }) });
       assertCurrent();
-      const statuses = Object.values(entry.services).map(s => s.status);
+      confirmRetirementDeployment(entry, profilesData);
+      const statuses = Object.values(activeBranchServices(entry)).map(s => s.status);
       // 无服务(期望清单为空 / 已全部收敛拆除) → idle，与 master 端空清单清理一致（Bugbot Medium）：
       // 否则空 services 会落到 'error'，心跳同步把一次成功的「清空」误标为失败。
       // error 优先于 running：running+error 混合落 error，与 master reconcile + 本地 finalize 同口径

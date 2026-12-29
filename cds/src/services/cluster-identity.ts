@@ -1,3 +1,4 @@
+import { isSystemAdministrator } from '../domain/auth.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -92,7 +93,7 @@ export function parseClusterIdentityConfig(value: unknown): ClusterIdentityConfi
 function failure(res: Response, code: string, status = 503): void {
   res.status(status).json({ error: code, message: status === 401
     ? '集群授权未通过，请从主 CDS 登录或检查原有授权。'
-    : '暂时无法确认集群统一授权，请稍后重试或联系系统所有者检查主备连接。' });
+    : '暂时无法确认集群统一授权，请稍后重试或联系系统管理员检查主备连接。' });
 }
 function navigationFailure(req: Request, res: Response, code: string, transient = false): void {
   // Restrict browser recovery to read-only project navigation. API calls and tickets keep their own response.
@@ -210,7 +211,7 @@ export class ClusterIdentityService {
   /** Verify the primary also knows this exact binding before applying any scope. */
   mapContext(raw: ClusterIdentityContext & { projects: Record<string, string>; projectRepositories: Record<string, string | null> }, reconfigure = false): ClusterIdentityContext {
     const c = this.config;
-    const owner = raw?.user?.isSystemOwner === true || raw?.aiSession?.id === 'static';
+    const owner = isSystemAdministrator(raw?.user) || raw?.aiSession?.id === 'static';
     const identityValid = raw && ((raw.user?.status === 'active' && typeof raw.user.id === 'string' && typeof raw.user.isSystemOwner === 'boolean')
       || (typeof raw.aiSession?.id === 'string' && !!raw.aiSession.id));
     const scopeValid = (!raw?.aiSession?.id.startsWith('projkey:') || !!raw.projectKey)
@@ -252,7 +253,7 @@ export class ClusterIdentityService {
       || !clusterMapOrigin(connection.partnerBaseUrl))) {
       throw new ClusterIdentityValidationError('cluster_map_connection_invalid');
     }
-    if (mapConnectionOrigin && (!raw.user?.isSystemOwner || !clusterMapOrigin(mapConnectionOrigin.origin))) {
+    if (mapConnectionOrigin && (!isSystemAdministrator(raw.user) || !clusterMapOrigin(mapConnectionOrigin.origin))) {
       throw new ClusterIdentityValidationError('cluster_map_origin_invalid');
     }
     return { ...raw, unavailableProjects: unavailable.length ? unavailable : undefined,

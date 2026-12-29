@@ -623,7 +623,7 @@ describe('Access Requests (被动授权 · 最短路径)', () => {
     }
   });
 
-  it('启用 SSO 后，disabled 模式的设计审批仍要求已验证的系统所有者', async () => {
+  it('启用 SSO 后，disabled 模式的设计审批仍要求已验证的系统管理员', async () => {
     let ssoEnabled = false;
     const app2 = express();
     app2.use(express.json());

@@ -1,3 +1,4 @@
+import { retirementDigest } from '../../src/services/branch-retirement.js';
 import { describe, it, expect, vi } from 'vitest';
 import { recoverBranchRuntime } from '../../src/services/branch-runtime-recovery.js';
 import { servingRuntime } from '../../src/services/service-runtime.js';
@@ -22,6 +23,21 @@ function fixture() {
 }
 
 describe('当前同批容器恢复', () => {
+  it('恢复仅核对已部署的生效清单，禁止夹带已退役容器或遗漏其他容器', async () => {
+    const {entry, options, container} = fixture();
+    entry.extraProfiles = [{ id:'old' }] as BuildProfile[];
+    entry.retiredExtraCount=1;
+    entry.retiredExtraDigest=retirementDigest(['old']);
+    const old = entry.services.old={...entry.services.api, profileId:'old', containerId:'d'.repeat(64), status:'stopped'};
+    await expect(recoverBranchRuntime({...options,expectedContainers:{...options.expectedContainers,old:old.containerId!}})).rejects.toThrow('范围');
+    entry.services.other={...old,profileId:'other'};
+    await expect(recoverBranchRuntime(options)).rejects.toThrow('范围');
+    delete entry.services.other;
+    expect(container.inspectOwnedRuntime).not.toHaveBeenCalled();
+    await expect(recoverBranchRuntime(options)).resolves.toMatchObject({profiles:['api']});
+    expect(entry.services.old).toBe(old);
+    expect(container.inspectOwnedRuntime).toHaveBeenCalledTimes(1);
+  });
   it('旧日志中的启动信号不能替代当前HTTP就绪失败，保留原入口', async () => {
     const f = fixture(), original = f.entry.services.api; f.options.profiles[0].startupSignal = 'ready';
     f.container.waitForStartupSignal.mockResolvedValue(true); f.container.waitForReadiness.mockResolvedValue(false);

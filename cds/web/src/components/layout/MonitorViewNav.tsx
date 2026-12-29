@@ -1,5 +1,5 @@
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
-import { useContext } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 import { ConsoleAuthContext } from '@/lib/consoleAuthContext';
 import { useLocation } from 'react-router-dom';
 import { readStatusLocation } from '@/lib/statusHome';
@@ -15,10 +15,19 @@ const views = [
 export function MonitorViewNav(): JSX.Element {
   const { status } = useContext(ConsoleAuthContext);
   const { search } = useLocation();
-  const { view } = readStatusLocation(new URLSearchParams(search));
-  const active = view === 'all' ? 'owner' : view === 'detail' ? 'catalog' : view;
+  const params = new URLSearchParams(search);
+  const { view } = readStatusLocation(params);
+  const active = params.get('view') === 'healing' ? 'healing'
+    : view === 'all' ? 'owner' : view === 'detail' ? 'catalog' : view;
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const menu = nav.current;
+    if (menu && menu.scrollWidth > menu.clientWidth) {
+      menu.querySelector('[aria-current=page]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    }
+  }, [active, status?.healingAccess]);
   return (
-    <nav className="monitor-view-nav" aria-label="监控视图">
+    <nav ref={nav} className="monitor-view-nav" aria-label="监控视图">
       {views.map(({ value, label }) => (
         <Link
           key={value}
@@ -28,7 +37,7 @@ export function MonitorViewNav(): JSX.Element {
           {label}
         </Link>
       ))}
-      {status?.improvementAccess && <Link to="/perf">持续优化</Link>}
+      {status?.healingAccess && <Link to="/status?view=healing" aria-current={active === 'healing' ? 'page' : undefined}>自愈中心</Link>}
     </nav>
   );
 }
