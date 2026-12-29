@@ -928,14 +928,17 @@ test('短片在背景播放时仍可输入和打开账号菜单，片尾不打�
   await page.locator('#llmgw-username').fill('demo');
   await page.locator('#llmgw-password').fill('demo');
   const start = await page.evaluateHandle(() => {
-    const state = { started: false, ended: false, duration: 0 };
+    const state = { started: false, ended: false, duration: 0, nativeEnd: false, recovery: '' };
     document.addEventListener('playing', event => {
       if (!(event.target instanceof HTMLVideoElement) || !event.target.matches('.portrait-arrival')) return;
       state.started = true;
       state.duration = event.target.duration;
     }, true);
     document.addEventListener('ended', event => {
-      if (event.target instanceof HTMLVideoElement && event.target.matches('.portrait-arrival')) state.ended = true;
+      if (!(event.target instanceof HTMLVideoElement) || !event.target.matches('.portrait-arrival')) return;
+      state.ended = true;
+      state.nativeEnd = event.isTrusted && event.target.ended;
+      state.recovery = event.target.dataset.playbackRecovery ?? 'unknown';
     }, true);
     return state;
   });
@@ -956,6 +959,8 @@ test('短片在背景播放时仍可输入和打开账号菜单，片尾不打�
   expect(playback.duration).toBeCloseTo(1.6, 1);
   await expect(input).toHaveValue('接入知识库');
   await expect(page.locator('details.lg-user-menu')).toHaveAttribute('open', '');
+  expect(playback.nativeEnd, '入场短片必须由浏览器原生结束').toBe(true);
+  expect(playback.recovery, '入场短片未正常播完，请检查尾段停滞或恢复标记缺失').toBe('none');
 });
 
 for (const width of [390, 1440])
