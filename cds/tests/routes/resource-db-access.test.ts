@@ -1098,7 +1098,8 @@ describe('resource database access', () => {
         await (await h.attach(h.runtime()))!();
         h.env.DatabaseMigration__Enabled = 'false';
         const sql = h.create.getMockImplementation()!;
-        const status = { history: ['Initial'], failBackup: false, failCheck: false, failSchema: false };
+        const status = { history: ['Initial'], failBackup: false, failCheck: false, failSchema: false,
+          rotationFailure: '', rotations: 0 };
         h.create.mockImplementation(input => {
           if (input.includes('CDS_SCHEMA_OK')) return { exitCode: Number(status.failSchema), stderr: '', stdout: [
             ...status.history.map(m => 'CDS_M:' + m), 'CDS_C:Activity:Id', 'CDS_C:Extend:Id',
@@ -1106,7 +1107,12 @@ describe('resource database access', () => {
           ].join('\n') };
           if (input.includes('CDS_BACKUP_VERIFIED')) return { exitCode: Number(status.failBackup), stdout: 'CDS_BACKUP_VERIFIED', stderr: '' };
           if (input.includes('CDS_EF_READY') && status.failCheck) return { exitCode: 1, stdout: '', stderr: '' };
-          if (input.includes('CDS_ROTATED')) return { exitCode: 0, stdout: 'CDS_ROTATED', stderr: '' };
+          if (input.includes('CDS_ROTATED')) {
+            const n = ++status.rotations;
+            if (n === 1 && status.rotationFailure === '目标变化') h.env.DatabaseMigration__Enabled = 'false';
+            const failed = status.rotationFailure === '清理未确认' || (n === 1 && status.rotationFailure === '轮换未确认');
+            return { exitCode: Number(failed), stdout: failed ? '' : 'CDS_ROTATED', stderr: '' };
+          }
           return sql(input);
         });
         h.create.mockClear();
@@ -1188,6 +1194,32 @@ describe('resource database access', () => {
           expect(previewReadGrants(h.stateService, h.entry, args.resourceId)[0].tables).toEqual(desired.readTables);
           await expect(h.attach(h.runtime())).rejects.toThrow();
         } finally { vi.useRealTimers(); }
+      });
+
+      it.each(['目标变化', '轮换未确认', '清理未确认'])('密码交付前%s，再次轮换且不重放原批准', async failure => {
+        const h = await initialized();
+        const submitted = await upgrade();
+        expect((await approve(submitted.body.request.id)).receipt.status).toBe('completed');
+        h.env.DatabaseMigration__Enabled = 'true';
+        h.status.rotationFailure = failure;
+        const runtime = h.runtime();
+        await expect(h.attach(runtime)).rejects.toThrow();
+        expect(runtime.env).not.toHaveProperty('DatabaseMigration__ConnectionString');
+        expect(h.status.rotations).toBe(2);
+        expect(h.sql()).not.toContain('GRANT SELECT');
+        h.env.DatabaseMigration__Enabled = 'true';
+        await expect(h.attach(h.runtime())).rejects.toThrow();
+        expect(h.status.rotations).toBe(2);
+        h.env.DatabaseMigration__Enabled = 'false';
+        const result = await request(server!, 'GET', schemaUrl, undefined, project);
+        if (failure === '清理未确认') {
+          expect(result.body.status).toBe('verify');
+          expect(result.body.upgrade.backupId).toMatch(/^[a-f0-9]{32}$/);
+          expect((await upgrade()).body.receipt.status).toBe('not_accepted');
+        } else {
+          expect(result.body.status).toBe('initialized');
+          expect((await upgrade()).body.receipt.status).toBe('pending');
+        }
       });
 
       it.each(['启动中断', '结果未确认'])('增量部署%s，轮换临时密码、拒绝重放且保留原读权', async failure => {

@@ -463,26 +463,6 @@ async function deliverUpgrade(deps: Dependencies & {
   guard();
   expected = { ...data, upgrade: { ...upgrade, stage: 'running', backupId } };
   writeRecord(state, file, expected, false);
-  const password = credential(state, s.target, randomBytes(32).toString('hex'));
-  try {
-    await backupPreview(shell, s.plan, data.db, backupId, guard);
-    await validate();
-    guard();
-    audit(true, '迁移前备份已校验');
-    await rotateMigrationLogin(shell, s.plan, data.db, password, guard);
-    guard();
-  } catch (error) {
-    const backupFailed = error instanceof DatabaseApprovalError && error.code === 'sqlserver_upgrade_backup';
-    audit(false, backupFailed ? '备份未确认，未交付迁移连接' : '未交付迁移连接，请复核状态');
-    // No runtime received migration credentials. A new approval is required.
-    if (isDeepStrictEqual(readRecord(state, file), expected)) {
-      writeRecord(state, file, { ...data, readExpires: data.readExpires ?? data.expires, expires: 0, upgrade: undefined }, false);
-    }
-    throw error;
-  }
-  runtime.env.DatabaseMigration__ConnectionString = `Server=${runtime.env.DatabaseMigration__Server};Database=${a.database};User ID=${s.plan.migrationLogin};Password=${password};Encrypt=True;TrustServerCertificate=True`;
-  runtime.env.DatabaseMigration__Redis = s.lock;
-  runtime.env.DatabaseMigration__Owner = previewOwner(a);
   // A cancelled deployment still has to retire the issued password. Keep
   // this guard independent of the deployment lease, but bind it to the exact
   // signed attempt. SQL verifies the original container, database and SIDs.
@@ -497,6 +477,32 @@ async function deliverUpgrade(deps: Dependencies & {
       throw new DatabaseApprovalError('sqlserver_upgrade_unknown');
     }
   };
+  const password = credential(state, s.target, randomBytes(32).toString('hex'));
+  let rotationStarted = false;
+  try {
+    await backupPreview(shell, s.plan, data.db, backupId, guard);
+    await validate();
+    guard();
+    audit(true, '迁移前备份已校验');
+    rotationStarted = true;
+    await rotateMigrationLogin(shell, s.plan, data.db, password, guard);
+    guard();
+  } catch (error) {
+    // Even an unacknowledged ALTER LOGIN may have taken effect. If the
+    // second rotation is uncertain, leave the signed attempt and backup ID
+    // in place for verification, blocking both a replay and a new approval.
+    if (rotationStarted) await retire();
+    const backupFailed = error instanceof DatabaseApprovalError && error.code === 'sqlserver_upgrade_backup';
+    audit(false, backupFailed ? '备份未确认，未交付迁移连接' : '未交付迁移连接，请复核状态');
+    // No runtime received migration credentials. A new approval is required.
+    if (isDeepStrictEqual(readRecord(state, file), expected)) {
+      writeRecord(state, file, { ...data, readExpires: data.readExpires ?? data.expires, expires: 0, upgrade: undefined }, false);
+    }
+    throw error;
+  }
+  runtime.env.DatabaseMigration__ConnectionString = `Server=${runtime.env.DatabaseMigration__Server};Database=${a.database};User ID=${s.plan.migrationLogin};Password=${password};Encrypt=True;TrustServerCertificate=True`;
+  runtime.env.DatabaseMigration__Redis = s.lock;
+  runtime.env.DatabaseMigration__Owner = previewOwner(a);
   const abort = async () => {
     await retire();
     audit(false, '服务启动中断，已轮换临时迁移密码，请复核原库');
