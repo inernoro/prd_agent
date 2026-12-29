@@ -8,14 +8,6 @@
 @import './share-topbar.css';
 @import './hosted-review.css';
 
-/* CDS preview compatibility: this used to reserve 52px at the bottom of the sidebar
-   account block, back when the legacy injected branch badge sat fixed in the lower-LEFT corner.
-   cds/src/widget-script.ts `fitV13Panel()` now treats `[data-app-sidebar-account]` as an
-   obstacle and shifts the V13 widget horizontally (`r.right + 12`), so that reserve is not
-   needed and the avatar stays flush with the bottom of the rail.
-   If V13 ever stops avoiding `[data-app-sidebar-account]`, bring the reserve back; the
-   guard in AppShell.cdsCompatibility.test.ts watches that wiring and will go red. */
-
 /* ===== 页面渐晕：视觉创作首页背景里唯一的程序元素（见 components/effects/PageBackdrop.tsx）
    一层、单向、不重复、不动。
    这条约束是量出来的，不是审美偏好——见 tokens.css 里 --vignette-* 上方那段。
@@ -230,16 +222,4 @@
  */
 [data-theme="light"] .surface-tone-dark .backdrop-photo-layer {
   display: block;
-}
-
-/* 全屏后桌面录音播放条从视口左缘开始，首组按键需避开 CDS 浮球。 */
-body:has(> #cds-v13-widget) .doc-reader-fullscreen .recording-playback-dock {
-  padding-inline-start: 112px;
-}
-
-/* CDS 预览浮球默认占左下角。手机分页贴底，避免把主操作放在它下面。 */
-@media (max-width: 767px) {
-  body:has(> #cds-v13-widget) .request-log-pager {
-    padding-inline-start: 60px;
-  }
 }
