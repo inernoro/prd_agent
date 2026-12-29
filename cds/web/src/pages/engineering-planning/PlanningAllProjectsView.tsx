@@ -96,6 +96,23 @@ export function PlanningAllProjectsView({
 
   const failedRows = rows.filter((r) => Boolean(r.error));
   const okRows = rows.filter((r) => !r.error);
+  const activeRows = rows.filter(
+    (r) =>
+      Boolean(r.error) ||
+      r.decisionsCount > 0 ||
+      r.activePlans > 0 ||
+      r.unpaidDebts > 0 ||
+      r.pendingProposals > 0 ||
+      r.stuckPlans > 0,
+  );
+  const emptyRows = okRows.filter(
+    (r) =>
+      r.decisionsCount === 0 &&
+      r.activePlans === 0 &&
+      r.unpaidDebts === 0 &&
+      r.pendingProposals === 0 &&
+      r.stuckPlans === 0,
+  );
   const totalPending = okRows.reduce((s, r) => s + r.pendingProposals, 0);
   const totalPlans = okRows.reduce((s, r) => s + r.activePlans, 0);
   const totalDebts = okRows.reduce((s, r) => s + r.unpaidDebts, 0);
@@ -126,11 +143,11 @@ export function PlanningAllProjectsView({
       ) : null}
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="cds-bl-card p-4">
-          <div className="text-xs text-muted-foreground">全部项目</div>
+          <div className="text-xs text-muted-foreground">已登记规划项目</div>
           <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="text-2xl font-semibold tabular-nums">{okRows.length}</span>
+            <span className="text-2xl font-semibold tabular-nums">{activeRows.length - failedRows.length}</span>
             <span className="text-xs text-muted-foreground">
-              {failedRows.length > 0 ? `已读通（${failedRows.length} 失败）` : `${totalDecisions} 条决策记录`}
+              / {okRows.length} 个已读通{failedRows.length > 0 ? `（${failedRows.length} 失败）` : ` · ${totalDecisions} 条决策`}
             </span>
           </div>
         </div>
@@ -168,86 +185,113 @@ export function PlanningAllProjectsView({
       <section className="cds-bl-card p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold">各项目工程规划动态</h2>
+            <h2 className="text-sm font-semibold">活跃工程规划项目</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
               按待处理优先级排序；点击任一入口即可进入该项目的完整决策、计划与债务视图。
             </p>
           </div>
         </div>
 
-        <div className="cds-bl-compact-list">
-          {rows.map((row) => {
-            const label = row.project.aliasName || row.project.name || row.project.id;
-            return (
-              <div
-                key={row.project.id}
-                className="cds-bl-compact-row flex flex-wrap items-center justify-between gap-3 px-3.5 py-3"
-              >
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
+        {activeRows.length === 0 ? (
+          <div className="rounded-lg bg-[hsl(var(--surface-sunken))] p-5 text-center text-sm text-muted-foreground">
+            当前授权项目尚未登记决策、计划或工程债务；可在下方展开或顶栏切换任意项目开始登记。
+          </div>
+        ) : (
+          <div className="cds-bl-compact-list">
+            {activeRows.map((row) => {
+              const label = row.project.aliasName || row.project.name || row.project.id;
+              return (
+                <div
+                  key={row.project.id}
+                  className="cds-bl-compact-row flex flex-wrap items-center justify-between gap-3 px-3.5 py-3"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        className="text-sm font-semibold text-foreground hover:text-primary"
+                        onClick={() => openProject(row.project.id, 'history')}
+                      >
+                        {label}
+                      </button>
+                      {row.stuckPlans > 0 ? (
+                        <span className="rounded-full bg-[hsl(var(--bad-soft))] px-2 py-0.5 text-[0.72rem] font-medium text-[hsl(var(--bad))]">
+                          卡住 {row.stuckPlans}
+                        </span>
+                      ) : null}
+                      {row.pendingProposals > 0 ? (
+                        <span className="rounded-full bg-[hsl(var(--warn-soft))] px-2 py-0.5 text-[0.72rem] font-medium text-[hsl(var(--warn-ink))]">
+                          待确认 {row.pendingProposals}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                      {row.error ? (
+                        <span>{row.error}</span>
+                      ) : (
+                        <>
+                          <span>决策 {row.decisionsCount}</span>
+                          <span>进行中计划 {row.activePlans}</span>
+                          <span>未偿债务 {row.unpaidDebts}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      className="text-sm font-semibold text-foreground hover:text-primary"
+                      className="ep-button"
                       onClick={() => openProject(row.project.id, 'history')}
                     >
-                      {label}
+                      <BookOpen size={13} aria-hidden="true" />
+                      决策记录
                     </button>
-                    {row.stuckPlans > 0 ? (
-                      <span className="rounded-full bg-[hsl(var(--bad-soft))] px-2 py-0.5 text-[0.72rem] font-medium text-[hsl(var(--bad))]">
-                        卡住 {row.stuckPlans}
-                      </span>
-                    ) : null}
-                    {row.pendingProposals > 0 ? (
-                      <span className="rounded-full bg-[hsl(var(--warn-soft))] px-2 py-0.5 text-[0.72rem] font-medium text-[hsl(var(--warn-ink))]">
-                        待确认 {row.pendingProposals}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                    {row.error ? (
-                      <span>{row.error}</span>
-                    ) : (
-                      <>
-                        <span>决策 {row.decisionsCount}</span>
-                        <span>进行中计划 {row.activePlans}</span>
-                        <span>未偿债务 {row.unpaidDebts}</span>
-                      </>
-                    )}
+                    <button
+                      type="button"
+                      className="ep-button"
+                      onClick={() => openProject(row.project.id, 'plan')}
+                    >
+                      <Target size={13} aria-hidden="true" />
+                      落地计划
+                    </button>
+                    <button
+                      type="button"
+                      className="ep-button"
+                      onClick={() => openProject(row.project.id, 'debts')}
+                    >
+                      <List size={13} aria-hidden="true" />
+                      工程债务
+                      <ArrowRight size={13} aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
-
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    className="ep-button"
-                    onClick={() => openProject(row.project.id, 'history')}
-                  >
-                    <BookOpen size={13} aria-hidden="true" />
-                    决策记录
-                  </button>
-                  <button
-                    type="button"
-                    className="ep-button"
-                    onClick={() => openProject(row.project.id, 'plan')}
-                  >
-                    <Target size={13} aria-hidden="true" />
-                    落地计划
-                  </button>
-                  <button
-                    type="button"
-                    className="ep-button"
-                    onClick={() => openProject(row.project.id, 'debts')}
-                  >
-                    <List size={13} aria-hidden="true" />
-                    工程债务
-                    <ArrowRight size={13} aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </section>
+
+      {emptyRows.length > 0 ? (
+        <details className="cds-bl-card px-5 py-3.5" data-testid="planning-empty-projects-fold">
+          <summary className="flex cursor-pointer select-none list-none items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+            <span>其余 {emptyRows.length} 个项目当前无待处理决策、计划或工程债务</span>
+            <span className="text-[0.72rem] text-primary">展开进入</span>
+          </summary>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {emptyRows.map((row) => (
+              <button
+                key={row.project.id}
+                type="button"
+                className="ep-button"
+                onClick={() => openProject(row.project.id, 'history')}
+              >
+                {row.project.aliasName || row.project.name || row.project.id}
+              </button>
+            ))}
+          </div>
+        </details>
+      ) : null}
     </div>
   );
 }

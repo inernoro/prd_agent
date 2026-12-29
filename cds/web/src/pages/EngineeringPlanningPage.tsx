@@ -306,7 +306,7 @@ export function EngineeringPlanningPage() {
         <h1>工程规划</h1>
         {demo && <span className="ep-caption">只读演示</span>}
         {levels}
-        {allProjectsMode ? <div className="ep-page-actions">
+        {allProjectsMode ? <div className="ep-page-actions ml-auto">
           <button className="ep-button ep-icon-button" type="button" aria-label="刷新全部项目工程规划"
             title="刷新全部项目工程规划" onClick={refresh}><RefreshCw aria-hidden /></button>
         </div> : recap ? allowed && <div className="ep-page-actions">

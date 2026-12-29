@@ -36,7 +36,7 @@ export function CodeReviewsPage(): JSX.Element {
   const source = REVIEW_LIST_SOURCES.includes(params.get('source') as ReviewListSource) ? params.get('source') as ReviewListSource : 'source';
   const status = REVIEW_LIST_STATUSES.includes(params.get('status') as ReviewListStatus) ? params.get('status') as ReviewListStatus : 'all';
   const query = params.get('q') || '', page = positivePage(params.get('page'));
-  const [projects, setProjects] = useState<ReviewProjectOption[]>([]), [capabilities, setCapabilities] = useState<ReviewCapabilities | null>(null);
+  const [projects, setProjects] = useState<ReviewProjectOption[]>([]), [projectsLoading, setProjectsLoading] = useState(true), [capabilities, setCapabilities] = useState<ReviewCapabilities | null>(null);
   const [data, setData] = useState<CodeReviewTaskPage | null>(null), [selected, setSelected] = useState<CodeReviewTask | null>(null);
   const [setupError, setSetupError] = useState(''), [listError, setListError] = useState(''), [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState(''), [pending, setPending] = useState(false), [loading, setLoading] = useState(true);
@@ -47,10 +47,11 @@ export function CodeReviewsPage(): JSX.Element {
   const alive = useRef(true), restored = useRef(''), dataProject = useRef(projectId);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
-    const controller = new AbortController(); setSetupError('');
+    const controller = new AbortController(); setSetupError(''); setProjectsLoading(true);
     void Promise.all([apiRequest<{ projects: ReviewProjectOption[] }>('/api/projects', { signal: controller.signal }), apiRequest<ReviewCapabilities>('/api/code-reviews/capabilities', { signal: controller.signal })])
       .then(([result, caps]) => { if (!controller.signal.aborted) { setProjects(result.projects); setCapabilities(caps); } })
-      .catch(() => { if (!controller.signal.aborted) setSetupError('项目与服务信息暂时无法读取，已有报告仍可查看。'); });
+      .catch(() => { if (!controller.signal.aborted) setSetupError('项目与服务信息暂时无法读取，已有报告仍可查看。'); })
+      .finally(() => { if (!controller.signal.aborted) setProjectsLoading(false); });
     return () => controller.abort();
   }, [refresh]);
   useEffect(() => { setSearch(query); }, [query]);
@@ -141,6 +142,7 @@ export function CodeReviewsPage(): JSX.Element {
           ariaLabel="筛选审查项目"
           value={projectId}
           projects={projects}
+          loading={projectsLoading}
           onChange={(next) => {
             setActionError('');
             setNotice('');

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/api';
 import { writeGlobalProjectScope } from '@/lib/globalProjectScope';
 import { toFleetEnv } from '@/lib/releaseFleet';
+import { releaseActorLabel } from '@/lib/releaseProvenance';
 import { ReleaseCenterSkeleton } from '@/components/skeletons/ReleaseCenterSkeleton';
 import type { CenterResponse, ProjectLite, ReleaseRun } from './types';
 
@@ -38,6 +39,31 @@ function healthLabel(health: string): { text: string; tone: 'ok' | 'bad' | 'warn
   if (health === 'healthy') return { text: '运行正常', tone: 'ok' };
   if (health === 'failed') return { text: '探测异常', tone: 'bad' };
   return { text: '未监测', tone: 'muted' };
+}
+
+function runStatusInfo(status: string): { label: string; className: string } {
+  if (status === 'success' || status === 'succeeded') {
+    return { label: '发布成功', className: 'text-[hsl(var(--ok-ink))] font-medium' };
+  }
+  if (status === 'rollback_failed') {
+    return { label: '回滚失败', className: 'text-[hsl(var(--bad))] font-medium' };
+  }
+  if (status === 'failed') {
+    return { label: '发布失败', className: 'text-[hsl(var(--bad))] font-medium' };
+  }
+  if (status === 'rolled_back') {
+    return { label: '已回滚', className: 'text-[hsl(var(--warn-ink))] font-medium' };
+  }
+  if (status === 'cancelled') {
+    return { label: '已取消', className: 'text-muted-foreground' };
+  }
+  if (status === 'rollback_running') {
+    return { label: '回滚中', className: 'text-[hsl(var(--warn-ink))] font-medium' };
+  }
+  if (status === 'running' || status === 'queued' || status === 'healthchecking') {
+    return { label: '发布中', className: 'text-[hsl(var(--primary))] font-medium' };
+  }
+  return { label: status, className: 'text-muted-foreground' };
 }
 
 /**
@@ -236,22 +262,22 @@ export function ReleaseAllProjectsView({
                   key={`${project.id}:${row.target.id}`}
                   type="button"
                   onClick={() => enterProject(project.id, 'fleet')}
-                  className="cds-bl-compact-row flex w-full flex-wrap items-center justify-between gap-3 px-3 py-2.5 text-left"
+                  className="cds-bl-compact-row flex w-full min-w-0 flex-col gap-2 px-3 py-2.5 text-left sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
                     <span className="cds-bl-pill shrink-0 text-[0.72rem] font-medium">
                       {projectTitle}
                     </span>
-                    <span className="truncate text-sm font-medium text-foreground">
+                    <span className="min-w-0 truncate text-sm font-medium text-foreground">
                       {row.target.name}
                     </span>
                     {fleet.host || row.target.ssh?.healthcheckUrl ? (
-                      <span className="hidden truncate font-mono text-xs text-muted-foreground md:inline">
+                      <span className="hidden min-w-0 truncate font-mono text-xs text-muted-foreground md:inline">
                         {fleet.host || row.target.ssh?.healthcheckUrl}
                       </span>
                     ) : null}
                   </div>
-                  <div className="flex shrink-0 items-center gap-3 text-xs">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs sm:gap-3">
                     <span className="font-mono text-muted-foreground">
                       {row.currentRun?.commitSha
                         ? row.currentRun.commitSha.slice(0, 7)
@@ -273,10 +299,10 @@ export function ReleaseAllProjectsView({
                       ) : null}
                       {health.text}
                     </span>
-                    <span className="hidden text-muted-foreground sm:inline">
+                    <span className="text-muted-foreground">
                       {formatShortTime(row.currentRun?.finishedAt || row.currentRun?.startedAt)}
                     </span>
-                    <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
+                    <ArrowRight className="ml-auto h-3.5 w-3.5 text-muted-foreground sm:ml-0" />
                   </div>
                 </button>
               );
@@ -292,64 +318,56 @@ export function ReleaseAllProjectsView({
             <span className="text-xs text-muted-foreground">按开始时间倒序</span>
           </div>
           <div className="cds-bl-compact-list">
-            {recentRuns.map(({ project, run, targetName }) => (
-              <div
-                key={`${project.id}:${run.releaseId}`}
-                className="cds-bl-compact-row flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <span className="cds-bl-pill shrink-0 font-medium">
-                    {project.name || project.id}
-                  </span>
-                  <span className="truncate font-medium text-foreground">{targetName}</span>
-                  <span className="font-mono text-muted-foreground">
-                    {run.commitSha ? run.commitSha.slice(0, 7) : run.artifact?.branchName || run.branchId || '—'}
-                  </span>
-                  <span className="hidden truncate text-muted-foreground md:inline">
-                    {run.operator ? `· ${run.operator}` : ''}
-                  </span>
+            {recentRuns.map(({ project, run, targetName }) => {
+              const statusMeta = runStatusInfo(run.status);
+              return (
+                <div
+                  key={`${project.id}:${run.releaseId}`}
+                  className="cds-bl-compact-row flex min-w-0 flex-col gap-1.5 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <span className="cds-bl-pill shrink-0 font-medium">
+                      {project.name || project.id}
+                    </span>
+                    <span className="min-w-0 truncate font-medium text-foreground">{targetName}</span>
+                    <span className="hidden shrink-0 font-mono text-muted-foreground sm:inline">
+                      {run.commitSha ? run.commitSha.slice(0, 7) : run.artifact?.branchName || run.branchId || '—'}
+                    </span>
+                    <span className="hidden min-w-0 truncate text-muted-foreground lg:inline">
+                      {run.operator ? `· ${releaseActorLabel(run.operator)}` : ''}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <span className="font-mono text-muted-foreground sm:hidden">
+                      {run.commitSha ? run.commitSha.slice(0, 7) : run.artifact?.branchName || run.branchId || '—'}
+                    </span>
+                    <span className={statusMeta.className}>{statusMeta.label}</span>
+                    <span className="inline-flex items-center gap-1 text-muted-foreground">
+                      <Clock className="h-3 w-3" />
+                      {formatShortTime(run.startedAt)}
+                    </span>
+                    <div className="ml-auto flex items-center gap-1 sm:ml-0">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-xs"
+                        onClick={() => onOpenLogs(run)}
+                      >
+                        日志
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-xs"
+                        onClick={() => enterProject(project.id, 'evidence')}
+                      >
+                        进入
+                      </Button>
+                    </div>
+                  </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span
-                    className={
-                      run.status === 'succeeded'
-                        ? 'text-[hsl(var(--ok-ink))] font-medium'
-                        : run.status === 'failed'
-                          ? 'text-[hsl(var(--bad))] font-medium'
-                          : 'text-muted-foreground'
-                    }
-                  >
-                    {run.status === 'succeeded'
-                      ? '发布成功'
-                      : run.status === 'failed'
-                        ? '发布失败'
-                        : run.status === 'running'
-                          ? '发布中'
-                          : run.status}
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-muted-foreground">
-                    <Clock className="h-3 w-3" />
-                    {formatShortTime(run.startedAt)}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 px-2 text-xs"
-                    onClick={() => onOpenLogs(run)}
-                  >
-                    日志
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 px-2 text-xs"
-                    onClick={() => enterProject(project.id, 'evidence')}
-                  >
-                    进入
-                  </Button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       ) : null}
