@@ -126,7 +126,8 @@ export default function AskThread({
     const observer = new ResizeObserver(() => {
       if (followsBottom.current) followLatest(el, lastQuestion.current);
     });
-    observer.observe(el);
+    // 贴底时会改变 paddingBottom，对齐被上沿截断的提问。监听外框，避免把这次内边距变化再次当成视口改变。
+    observer.observe(el, { box: 'border-box' });
     // 一批文字可能在两个网络分块之间显示，容器高度不变时也要跟随正文增长。
     if (transcript.current) observer.observe(transcript.current);
     return () => observer.disconnect();

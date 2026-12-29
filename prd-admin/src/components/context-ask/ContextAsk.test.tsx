@@ -705,3 +705,33 @@ it('把单选转成多选时，预览保留最后一个默认值，试选不改�
     expect(group.selected).toEqual([0, 1]);
   } finally { dispose(); }
 });
+
+it('回答变长时跟随正文，滚动区自身为对齐文字调整内边距时不再触发尺寸监听', async () => {
+  const { root, el, dispose } = editor();
+  const observed = new Map<Element, { box?: ResizeObserverBoxOptions; notify: () => void }>();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private notify: () => void) {}
+    observe(target: Element, options?: ResizeObserverOptions) {
+      observed.set(target, { box: options?.box, notify: this.notify });
+    }
+    disconnect() {}
+    unobserve(target: Element) { observed.delete(target); }
+  });
+  try {
+    await act(async () => root.render(<ContextAsk title="月报" draft="" onDraft={vi.fn()} placeholder="追问"
+      messages={[{ role: 'user', id: 'first', content: '本月交付' }, { role: 'assistant', id: 'reply', streaming: true, content: '交付 24 项' }]}
+      isBusy onPick={vi.fn()} openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()}
+      phaseMessage="正在回答" elapsedSeconds={2} />));
+    const list = el.querySelector('#ask-msg-reply')!.parentElement!;
+    const view = list.parentElement!;
+    expect(observed.get(view)?.box).toBe('border-box');
+    expect(observed.get(list)?.notify).toBe(observed.get(view)?.notify);
+    Object.defineProperties(view, { clientHeight: { value: 300 }, scrollHeight: { value: 480 } });
+    act(() => observed.get(list)!.notify());
+    expect(view.scrollTop).toBe(480);
+    view.scrollTop = 36;
+    act(() => { view.dispatchEvent(new Event('scroll')); });
+    act(() => observed.get(list)!.notify());
+    expect(view.scrollTop).toBe(36);
+  } finally { dispose(); }
+});
