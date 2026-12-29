@@ -52,7 +52,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
   const [likeCount, setLikeCount] = useState(0);
   const [liking, setLiking] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const reading = useRef<HTMLDivElement>(null);
+  const reading = useRef<HTMLDivElement | null>(null);
   const offsets = useRef<Record<string, number>>({});
   const [selectedTab, setRightTab] = useState('');
   const [wmForkingId, setWmForkingId] = useState<string | null>(null);
