@@ -2174,7 +2174,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     try {
       const check = !fresh && typeof initialSnapshot === 'string' && /^[a-f0-9]{64}$/.test(initialSnapshot);
       const branchesRes = await apiRequest<BranchesResponse | { unchanged: true; cardsSnapshot: string }>(
-        `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false${fresh ? '&fresh=1' : ''}`,
+        `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false${fresh ? '&fresh=1' : ''}&archives=rows`,
         { signal, headers: check ? { 'X-CDS-If-Cards-Snapshot': initialSnapshot } : undefined });
       if (signal?.aborted) return;
       // Never replace newer SSE patches with the initial snapshot. Reconnects,
@@ -2236,7 +2236,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     const snapshot = trackBranchSnapshot(projectId);
     pendingSnapshots.current.add(snapshot);
     try {
-      const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}`;
+      const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}${forceLive ? '' : '&archives=rows'}`;
       const infraUrl = `/api/infra?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}`;
       const profilesUrl = `/api/build-profiles?project=${encodeURIComponent(projectId)}`;
       let cardsSnapshot: string | undefined;

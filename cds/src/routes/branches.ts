@@ -5991,18 +5991,34 @@ export function createBranchRouter(deps: RouterDeps): Router {
     serialized?: string;
     cardsSerialized?: string;
     cardsSnapshot?: string;
+    archiveRowsSerialized?: string;
+    archiveRowsSnapshot?: string;
     timings: Record<string, number>;
   }
-  function branchCards(payload: BranchesListPayload) {
+  function branchCards(payload: BranchesListPayload, archiveRows: boolean) {
     return {
       ...payload,
-      branches: payload.branches.map(branch => ({
-        ...branch,
-        // 连接参数、变量、克隆任务及原始资源只在详情读取，列表和数据库目录只需摘要。
-        resources: branch.resources?.map(({
+      branches: payload.branches.map(branch => {
+        // 分支页的归档行仍可按提交、端口、服务、标签和状态检索，也参与数据库目录。
+        // 仅在权限裁剪之后省去配置、应用资源和容器内部信息。仍有在途服务时保持完整卡片。
+        const row = archiveRows && branch.archive && Object.values(branch.services || {}).every(
+          service => service.status === 'idle' || service.status === 'stopped' || service.status === 'error',
+        );
+        const visible = row ? branch.resources?.filter(resource => resource.source === 'infra') : branch.resources;
+        const resources = visible?.map(({
           id, source, kind, runtime, displayName, serviceName, port, status, access, containerName, isolation, errorMessage,
-        }) => ({ id, source, kind, runtime, displayName, serviceName, port, status, access, containerName, isolation, errorMessage })),
-      })),
+        }) => ({ id, source, kind, runtime, displayName, serviceName, port, status, access, containerName, isolation, errorMessage }));
+        if (!row) return { ...branch, resources };
+        const { worktreePath, profileOverrides, replicaPlans, extraProfiles, services, ...summary } = branch;
+        return {
+          ...summary,
+          extraProfiles: extraProfiles?.map(({ id }) => ({ id })),
+          services: Object.fromEntries(Object.entries(services || {}).map(([key, {
+            profileId, containerName, hostPort, status, errorMessage,
+          }]) => [key, { profileId, containerName, hostPort, status, errorMessage }])),
+          resources,
+        };
+      }),
     };
   }
   const branchesListCache = new Map<string, { at: number; result: BranchesListResult }>();
@@ -6375,10 +6391,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
       .map(([name, duration]) => `${name};dur=${duration}`)
       .join(', '));
     const cards = req.query.view === 'cards';
+    const archiveRows = cards && !!projectFilter && !branchFilter && !live && req.query.archives === 'rows';
     const skillMaintenance = !req.query.view && legacySkillPreflight(req);
     // Decorate only the already scoped result. Never put client-specific data
     // in the shared branch cache or the pre-serialized browser response.
-    const forView = (page: BranchesListPayload) => cards ? branchCards(page)
+    const forView = (page: BranchesListPayload) => cards ? branchCards(page, archiveRows)
       : skillMaintenance ? { ...page, branches: page.branches.map(b => ({ ...b, skillMaintenance })) } : page;
     const { payload } = result;
     if (isScopedHuman(req) || projectKey) {
@@ -6404,14 +6421,15 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (isWidgetRequest || skillMaintenance) {
       timeMainThreadSection('api.branches.widget-serialize', () => res.json(forView(payload)));
     } else {
-      const key = cards ? 'cardsSerialized' : 'serialized';
+      const key = archiveRows ? 'archiveRowsSerialized' : cards ? 'cardsSerialized' : 'serialized';
       const encoded = result[key] ??= timeMainThreadSection('api.branches.serialize',
         () => JSON.stringify(forView(payload)), out => out.length);
       // A slow browser can finish mounting after the short cache has expired.
       // Compare exact response bytes *after* the normal read and permission checks.
       // This does not extend the TTL, cache a response in the browser or skip a live read.
       if (cards && projectFilter && !branchFilter && !live && req.query.fresh !== '1') {
-        const cardsSnapshot = result.cardsSnapshot ??= createHash('sha256')
+        const snapshotKey = archiveRows ? 'archiveRowsSnapshot' : 'cardsSnapshot';
+        const cardsSnapshot = result[snapshotKey] ??= createHash('sha256')
           .update(JSON.stringify([projectFilter, endpoints.consoleOrigin])).update(encoded).digest('hex');
         res.setHeader('Cache-Control', 'private, no-store');
         res.setHeader('X-CDS-Cards-Snapshot', cardsSnapshot);
