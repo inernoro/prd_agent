@@ -40,6 +40,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Read the exact branch video player template
+        uses: actions/checkout@v4
+        with:
+          path: product
+          ref: ${{ inputs.access_commit }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: prd-api/src/PrdAgent.Api/Services/QuickCreationBrowserPlayback.cs
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
           version: 9
@@ -50,6 +58,13 @@ jobs:
         run: |
           pnpm -C e2e install --frozen-lockfile --ignore-scripts
           command -v google-chrome
-          command -v ffmpeg || true
-      - name: Verify native portrait media in memory before using a preview account
+          test "$(git -C product rev-parse HEAD)" = "${ACCESS_COMMIT}"
+          git -C product rev-parse HEAD:prd-api/src/PrdAgent.Api/Services/QuickCreationBrowserPlayback.cs
+          sudo apt-get -o Acquire::Retries=2 -qq update
+          sudo apt-get -o Acquire::Retries=2 --no-install-recommends -y install ffmpeg fonts-noto-cjk
+      - name: Exercise the CDS homepage with the existing preview account
+        if: inputs.access_target != 'production'
+        env:
+          E2E_USER: ${{ secrets.E2E_USER }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
         run: node e2e/mobile-access.mjs
