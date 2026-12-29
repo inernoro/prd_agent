@@ -1,23 +1,40 @@
 import assert from 'node:assert/strict';
 import { chromium, devices } from '@playwright/test';
 const { ACCESS_TARGET:target, ACCESS_COMMIT:commit } = process.env;
-assert.equal(target,'production');
-const origin='https://map.ebcone.net';
-const mark=n=>console.log('STEP',n);
-async function login(page){
-  page.setDefaultTimeout(15000);
-  const v=await (await page.request.get(origin+'/api/version',{maxRedirects:0})).json();
-  assert.ok(v.actualCommit===commit);
-  const html=await page.request.get(origin+'/',{maxRedirects:0});
-  assert.ok(html.status()===200&&(await html.text()).includes('-'+commit+'.js'));
-  mark('public version '+commit);
-  let s='';for await (const chunk of process.stdin) s+=chunk;
-  const u=s.match(/登录地址:\s*(https:\/\/\S+)/)?.[1];
-  assert.ok(u&&new URL(u).origin===origin);
-  await page.goto(u,{waitUntil:'domcontentloaded',timeout:30000}).catch(()=>{throw Error('sign-in unavailable')});
-  await page.locator('.mobile-home').first().waitFor({timeout:26000});
-  assert.ok(new URL(page.url()).origin===origin);mark('signed in');
+assert.equal(target, 'preview');
+const origin='https://mobile-report-works-access-codex-prd-agent.miduo.org';
+assert.match(commit,/^[a-f0-9]{40}$/);
+const results = { target, origin, commit, cases:[], measurements:[] };
+const mark = name => { results.cases.push(name); console.log(name); };
+async function login(page, engine) {
+  page.setDefaultTimeout(21000);
+  const html = await page.request.get(origin+'/',{maxRedirects:0});
+  assert.equal(html.status(),200);
+  const entry = (await html.text()).match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1];
+  assert.ok(entry);
+  {
+    assert.equal(entry,process.env.ACCESS_ENTRY);
+    assert.equal(html.headers()['x-cds-branch'], 'prd-agent-codex-mobile-report-works-access');
+  }
+  results.entry=entry;
+  {    await page.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:30000});mark(engine+' preview loaded');
+    const user = page.locator('input[autocomplete="username"]').first();
+    const form = page.getByRole('button',{name:'登录 / 注册',exact:true});
+    await user.or(form).first().waitFor();
+    if (!await user.isVisible()) await form.click();
+    assert.equal(new URL(page.url()).origin,origin);
+    await user.fill(process.env.E2E_USER);
+    await page.locator('input[autocomplete="current-password"]').first().fill(process.env.E2E_PASSWORD);
+    const [resp] = await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/auth/login' && r.request().method()==='POST'),page.getByRole('button',{name:'开始身份确认',exact:true}).click({noWaitAfter:true,timeout:12500})]);
+    assert.equal(resp.status(),200);
+    mark(engine+' login responded');
+  }
+  await page.locator('.mobile-home .mh-grid').first().waitFor({timeout:28000});
+  assert.equal(new URL(page.url()).origin,origin);
+  assert.ok(await page.locator('script[src="'+entry+'"]').count());
+  mark(engine+' verified frontend '+commit);
 }
+
 const pause=(p,n=650)=>p.waitForTimeout(n);
 const works=p=>p.locator('.mobile-home .person-line');
 const nav=p=>p.getByRole('navigation',{name:'主导航'});
@@ -79,21 +96,27 @@ async function workInfo(p,open){
   const family=records.map(u=>new URL(u));
   stage('stored-kind',{knownBucket:family.every(u=>u.hostname==='md-private-1251304948.cos.ap-guangzhou.myqcloud.com'),paths:groupBy(family.map(u=>u.pathname.match(/^\/data\/(visual-agent|literary-agent|imagegen|uploads|assets)\/(img|bin)\/[a-z2-7]{26}\.(png|jpeg|jpg|webp)$/)?.slice(1,3).join('/')||'other')),publicBase:[cdn,legacy].map(v=>v?classify(v):'absent'),createdMonth:(s.createdAt||'').match(/^\d{4}-\d{2}/)?.[0]});
 
-  const output=[];
-  for(const raw of [...new Set(records)]){
-    const u=new URL(raw);
-    if(u.protocol!=='https:'||!u.hostname.endsWith('.myqcloud.com')||u.search||u.username||u.password||u.port||!u.pathname.startsWith('/data/'))continue;
-    try{
-      const r=await fetch(u,{headers:{Range:'bytes=0-1023'},redirect:'manual',credentials:'omit',signal:AbortSignal.timeout(9600)});
-      const mime=r.headers.get('content-type')?.split(';')?.[0]??'';
-      const bytes=await r.body?.getReader().read();
-      const start=Buffer.from(bytes?.value||[]).subarray(0,1024);
-      const reason=start.toString().match(/<Code>(NoSuchKey|AccessDenied|NoSuchBucket|RequestTimeTooSkewed|InvalidObjectState|NoSuchObject|InvalidBucketName|SlowDown|InvalidRequest|Forbidden|MissingSecurityHeader|SignatureDoesNotMatch|RequestExpired)<\/Code>/)?.[1];
-      const shape=start.subarray(1,4).toString()==='PNG'?'PNG':start[0]===255&&start[1]===216?'JPEG':reason||'other';
-      output.push([r.status,/^(application\/xml|text\/(plain|xml|html)|image\/(jpeg|png|webp)|application\/octet-stream)$/.test(mime)?mime:'other',shape,Boolean(r.headers.get('x-cos-request-id'))].join('/'));
-    }catch{output.push('no response')}
+
+  stage('owner-marker',alias(s.ownerUserId));
+  if(family.every(u=>u.hostname==='md-private-1251304948.cos.ap-guangzhou.myqcloud.com'&&/^\/data\/visual-agent\/img\/[a-z2-7]{26}\.(png|jpg|jpeg|webp)$/.test(u.pathname)&&!u.search&&u.protocol==='https:')){
+    for(const [name,address] of [['current',cdn],['legacy',legacy]]){
+      if(!address)continue;
+      const base=new URL(address);
+      if(base.protocol!=='https:'||base.username||base.password||base.port||base.search||base.hash||!/(?:^|\.)((?:ebcone\.net)|(?:miduo\.org))$/.test(base.hostname))continue;
+      const codes=[];
+      for(const src of family){
+        const trusted=address.replace(/\/+$/,'')+src.pathname;
+        try{
+          const q=await fetch(trusted,{headers:{Range:'bytes=0-1023'},redirect:'manual',credentials:'omit',signal:AbortSignal.timeout(6200)});
+          const chunk=Buffer.from((await q.body?.getReader().read())?.value||[]).subarray(0,1024);
+          const xml=chunk.toString().match(/<Code>(NoSuchKey|NoSuchBucket|AccessDenied|InvalidObjectState|NoSuchObject|Forbidden|RequestExpired)<\/Code>/)?.[1];
+          const shape=chunk.subarray(1,4).toString()==='PNG'?'PNG':chunk[0]===255&&chunk[1]===216?'JPEG':xml||'unknown';
+          codes.push([q.status,shape].join('/'));if(q.status===403||q.status===401)break;
+        } catch{codes.push("unreachable")}
+      }
+      stage('site-storage',[name,groupBy(codes)]);
+    }
   }
-  stage('storage-response',{checked:output.length,totals:groupBy(output)});
 
   await pause(p,4300);
   const work=modal(p),controls=p.getByRole('button',{name:/^(图片未加载，点此重试|重新加载图片)$/}).first();
@@ -103,41 +126,28 @@ async function workInfo(p,open){
   };await summary('work-image');
   if(await controls.isVisible()){await controls.tap();await pause(p,5400);await summary('second-try')}
 }
+async function shelves(p){
+  for(const [route,scopes] of [['/showcase?type=video',['showcase']],['/videos',['mine','team']]]){
+    const receipts=[];
+    const onresponse=async r=>{if(/quick-creation\/assets$/.test(pathname(r))) {const u=new URL(r.url());const scope=scopes.find(v=>v===u.searchParams.get('scope'));if(scope){const j=await r.json().catch(()=>({}));receipts.push([scope,r.status(),!!j.success,j.data?.items?.length??-1])}}};
+    p.on('response',onresponse);
+    await view(p,route);if(scopes.length===1&&!(await p.locator('[data-video-shelf]').count())){const elt=p.locator('[data-tour-id=showcase-tabs]').getByText('视频',{exact:true});if(await elt.isVisible())await elt.tap()}
+    await p.locator('[data-video-shelf]').first().waitFor({timeout:6800}).catch(()=>{});await pause(p,2500);
+    for(const scope of scopes){const shelf=p.locator('[data-video-shelf="'+scope+'"]'), cards=shelf.locator('[data-video-card]');
+      stage('videos',[scope,await shelf.count(),await cards.count(),receipts.filter(x=>x[0]===scope),await p.locator('body').evaluate(e=>e.scrollWidth<=innerWidth+1)]);
+      if(await cards.count()){await cards.first().scrollIntoViewIfNeeded();await cards.first().tap();
+        const player=p.locator('[data-video-preview]');await player.waitFor();await pause(p,1350);
+        const iframe=player.locator('iframe');await iframe.or(player.locator('[role=status] button, a').first()).first().waitFor({timeout:20000}).catch(()=>{});await pause(p,1100);
+        stage('player',[scope,await bounds(player),await bounds(btn(player,'关闭预览')),await player.locator('[role=status]').count(),await player.locator('a').count(),await iframe.count()]);
+        if(await iframe.count()){
+          const app=iframe.contentFrame();stage('play-controls',[await bounds(iframe),await app.locator('button,[role=button]').evaluateAll(xs=>xs.map(el=>(el.getAttribute('aria-label')||el.title||el.innerText||'').match(/播放|暂停|重播|静音|全屏|快进|返回|上一|下一|设置|声音|倍速|开始/)?.[0]||'other').slice(0,12)),await app.locator('video,audio').count()]);}
+        await btn(player,'关闭预览').tap();await player.waitFor({state:'hidden'});await pause(p,500)
+      }
+    }p.off('response',onresponse);
+  }
+}
 
 let cdn,legacy;
-
-async function match(p,key){
-  const seen=new Set();let item=null,total;
-  const list=async r=>{
-    if(!/\/submissions\/public\/?$/.test(pathname(r))||r.status()!==200)return;
-    const data=await r.json().catch(()=>null);
-    if(!data?.success)return;
-    total=data.data.total;
-    for(const entry of data.data.items){
-      seen.add(entry.id);
-      if(alias(entry.id)===key)item=entry;
-    }
-  };
-  p.on('response',list);await view(p,'/showcase');
-  const cards=p.locator('button.work-card-open');await cards.first().waitFor({timeout:17000});await pause(p,1700);
-  let missing=0;
-  for(let i=0;i<15&&!item&&seen.size<(total??1);i++){
-    const count=seen.size;
-    const edge=p.locator('[data-tour-id=showcase-gallery] > .h-1').first();
-    if(!await edge.count())break;
-    await edge.scrollIntoViewIfNeeded();
-    for(let n=0;n<12&&seen.size===count;n++)await pause(p,270);
-    await pause(p,340);
-    if(seen.size===count&&++missing>1)break;
-  }
-  p.off('response',list);
-  stage('matching-work',{checked:seen.size,total,matched:!!item});
-  if(!item)return;
-  const card=btn(p,'打开「'+item.title+'」');
-  if(await p.getByRole('button',{name:'打开「'+item.title+'」',exact:true}).count()!==1){stage('ambiguous',true);return}
-  await card.scrollIntoViewIfNeeded();await pause(p,680);
-  await workInfo(p,()=>card.tap());
-}
 
 const browser=await chromium.launch();
 try{
@@ -157,6 +167,8 @@ try{
  await job('login',async()=>{await login(p,'chromium');await pause(p,1400)});
  p.setDefaultTimeout(9000);
  if(!process.exitCode){
-   await job('public-work',()=>match(p,'6ebb75b411aa4139'));
+   await job('original',async()=>{const row=works(p).nth(2);await row.scrollIntoViewIfNeeded();await workInfo(p,()=>row.tap())});
+
+
  }
 }finally{await browser.close()}
