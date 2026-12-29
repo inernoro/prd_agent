@@ -19,7 +19,14 @@ const date = (at: string) => Number.isFinite(Date.parse(at)) ? stamp.format(new 
 const plain = (text: string) => text.replace(/^[ \t]*#{1,6}\s+/gm, '')
   .replace(/\[([^\]\n]+)\]\([^\n)]+\)/g, '$1').replace(/[\x60]+([^\x60\n]+)[\x60]+/g, '$1')
   .replace(/(\*\*|__)([^\n]+?)\1/g, '$2');
-const brief = (text: string) => plain(text.trim().split('\n')[0]).slice(0, 100);
+function brief(text: string) {
+  const chars = Array.from(plain(text.trim().split('\n')[0]));
+  if (chars.length <= 100) return chars.join('');
+  const head = chars.slice(0, 100).join('');
+  // 优先保留完整短句，找不到自然断点时仍明确标出省略。
+  const boundary = head.search(/[。！？；，、\s][^。！？；，、\s]*$/u);
+  return (boundary >= 50 ? head.slice(0, boundary) : head).trimEnd() + '…';
+}
 const pageSize = 20;
 const pageOf = (index: number) => Math.floor(Math.max(0, index) / pageSize);
 const roleName = (who: string) => who === '实现' ? '实现人员' : who === '实现或负责人' ? '实现人员或负责人' : who;
@@ -144,6 +151,61 @@ function CoeditDetail({ note, project, open }: { note: CoeditNote; project: stri
       {note.pictures.length < message.attachmentIds.length && <p>部分附图暂不可用，请查看原讨论。</p>}
     </details>}
     {open && <button className="rt-report" onClick={() => open('f:' + note.thread, note.raisedIn)}>打开原讨论<ChevronRight /></button>}
+  </div>;
+}
+
+function ShotPicker({ value, change, labels }: {
+  value: string; change: (key: string) => void; labels: { key: string; name: string; theme: string }[];
+}) {
+  const select = useRef<HTMLSelectElement>(null);
+  const [clipped, setClipped] = useState(false);
+  const selected = labels.find(option => option.key === value)!;
+  const text = selected.name + ' · ' + selected.theme;
+  useLayoutEffect(() => {
+    const field = select.current!;
+    const context = document.createElement('canvas').getContext('2d');
+    if (!context) return;
+    const measure = () => {
+      if (!field.clientWidth) return;
+      const style = getComputedStyle(field);
+      context.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+      const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      // 自绘箭头已包含在右侧内边距内，只有系统原生箭头需另留宽度。
+      const arrow = style.appearance === 'none' ? 0 : parseFloat(style.fontSize) * 1.5;
+      setClipped(context.measureText(text).width + padding + arrow > field.clientWidth);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(field);
+    document.fonts.addEventListener('loadingdone', measure);
+    return () => { observer.disconnect(); document.fonts.removeEventListener('loadingdone', measure); };
+  }, [text]);
+  return <>
+    <select ref={select} aria-label="画面和主题" value={value} onChange={e => change(e.target.value)}>
+      {labels.map(({ key, name, theme }) => <option key={key} value={key}>
+        {clipped ? theme + ' · ' + name : name + ' · ' + theme}
+      </option>)}
+    </select>
+    {clipped && <p aria-live="polite">{selected.name}</p>}
+  </>;
+}
+
+function TopicLines({ lines, render }: { lines: Line[]; render: (line: Line) => ReactNode }) {
+  const [page, setPage] = useState(0);
+  const size = 10;
+  const start = Math.min(page * size, Math.floor(Math.max(0, lines.length - 1) / size) * size);
+  const group = useRef<HTMLDivElement>(null);
+  const turn = (delta: number) => {
+    setPage(start / size + delta);
+    requestAnimationFrame(() => group.current?.querySelector<HTMLButtonElement>('[data-row]')?.focus());
+  };
+  return <div className="rt-reveal" ref={group}>
+    {lines.length > size && <div className="rt-pager">
+      <button disabled={!start} onClick={() => turn(-1)}>较新回复</button>
+      <small aria-live="polite">{start + 1}–{Math.min(start + size, lines.length)} / {lines.length}</small>
+      <button disabled={start + size >= lines.length} onClick={() => turn(1)}>较早回复</button>
+    </div>}
+    {lines.slice(start, start + size).map(render)}
   </div>;
 }
 
@@ -490,7 +552,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
   const reviewNote = previousRule && source(previousRule).cited;
   const label = (key: string) => {
     const [id, slot] = key.split('/');
-    return (proofVersion.screens.find(screen => screen.id === id)?.name ?? id) + ' · ' + (slotNames[slot] ?? slot);
+    return { key, name: proofVersion.screens.find(screen => screen.id === id)?.name ?? id, theme: slotNames[slot] ?? slot };
   };
   const tools = <>
     <button data-search aria-label="搜索原话" title="搜索原话" onClick={() => setPanel('搜索原话')}><Search /></button>
@@ -622,7 +684,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
               ? '提议与回复 · ' + row.lines.length + ' 条' : row.lines.length + ' 条记录'}<ChevronDown /></button>
             {cross || supplement ? <button onClick={() => show(line)}>查看{supplement ? '补充' : line.action}原文<ChevronRight /></button>
               : <button onClick={() => show(source(row))}>查看原话<ChevronRight /></button>}</div>
-          {open && <div className="rt-reveal">{row.lines.map(lineButton)}</div>}</article>;
+          {open && <TopicLines lines={row.lines} render={lineButton} />}</article>;
       })}
       {!expanded && rows.some(row => !visible(row)) && <button className="rt-report" onClick={() => change()}>查看全部讨论和回复<ChevronRight /></button>}
       {pager}
@@ -739,8 +801,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
         <button className="rt-run" key={row.id} onClick={() => openRun(row, 'CDS 判定依据')}>{date(row.createdAt)}
           <small>{row.id} · {row.commit.slice(0, 10)}</small><b>{roundFacts(version, row).result} · {row.signed ? '已签收' : '未签收'}</b></button>)}</>}
       {panel === '同轮图证' && <><p>{run ? 'V' + run.version + ' · ' + run.id + ' · 构建 ' + run.commit : '本版还没有验收运行。'}</p>
-        {pair ? <><select aria-label="画面和主题" value={pair[0]} onChange={e => setProofKey(e.target.value)}>
-          {shots.map(([key]) => <option key={key} value={key}>{label(key)}</option>)}</select>
+        {pair ? <><ShotPicker value={pair[0]} change={setProofKey} labels={shots.map(([key]) => label(key))} />
           <h3>{selectedReview ? selectedReview.matched ? '这组图证复验一致' : '这组图证重拍不符' : '这组图证还没有复验结论'}</h3>
           {selectedReview?.matched === false && <div className="rt-warning">下方是同一轮的参考图和页面实拍，缺少独立复验时的重拍图。仅凭这两张图无法判断重拍时哪一处发生了变化。</div>}
           <p>{pair[1].dataset && '数据集 ' + pair[1].dataset}</p>
