@@ -157,6 +157,7 @@ jobs:
               - 'cds/tests/web/design-v2-workspace.test.ts'
             cds:
               - 'cds/**'
+              - 'perception/**'
               - 'cds-instances.json'
               - 'scripts/mongodb-indexes.js'
               - 'scripts/ci/normalize-ubuntu-apt-sources.py'
@@ -1077,9 +1078,11 @@ jobs:
       - name: Install Chromium for CDS browser tests
         run: pnpm exec playwright install chromium
 
-      - name: Type check
+      - name: Build and test the independent perception process
         if: matrix.shard == 1
-        run: pnpm exec tsc --noEmit
+        run: |
+          pnpm build
+          node --test ../perception/tests/*.test.mjs
 
       - name: Start isolated loopback OpenSSH for release lifecycle tests
         timeout-minutes: 3
@@ -1165,8 +1168,11 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm run install:web
       - name: Compile and run repository and release contract tests
         run: |
-          pnpm exec tsc --noEmit
+          pnpm build
+          node --test ../perception/tests/*.test.mjs
           pnpm exec vitest run tests/lint \
+            tests/routes/perception.test.ts tests/routes/notices-scope.test.ts \
+            tests/web/perception.test.ts tests/web/perception-live.test.ts \
             tests/services/release-run-lifecycle.test.ts tests/services/release-governance.test.ts \
             tests/routes/release-governance.test.ts \
             tests/routes/acceptance-task-reports.test.ts tests/services/acceptance-design-task.test.ts \

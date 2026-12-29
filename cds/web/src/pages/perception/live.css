@@ -1,0 +1,160 @@
+/* 网页控件随 CDS 的主题和界面尺度变化，图谱用色只在 .ps-field 内生效。 */
+.ps-board,.ps-receipt,.ps-empty {
+  --inset:var(--cds-main-px,1.125rem);
+  color:hsl(var(--foreground)); background:hsl(var(--surface-base)); font-variant-numeric:tabular-nums;
+  font-size:.875rem;
+}
+.ps-board {
+  isolation:isolate; position:relative; display:flex; flex:1; min-width:0; min-height:0; flex-direction:column;
+  overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;
+}
+.ps-board:fullscreen { width:100%; height:100%; }
+.ps-row { display:flex; align-items:center; justify-content:space-between; gap:.625rem; }
+
+.ps-board { background:var(--signal-bg); container-type:inline-size; }
+.ps-meta { flex:none; padding:var(--cds-main-pt,.75rem) var(--inset) .375rem; }
+.ps-brand,.ps-run,.ps-tools,.ps-target,.ps-claim { display:flex; align-items:center; gap:.625rem; white-space:nowrap; }
+.ps-glyph { width:2rem; height:2rem; color:var(--signal-ink); }
+.ps-brand strong { font-size:1.125rem; font-weight:570; margin:0 .875rem 0 .375rem; letter-spacing:-.03em; }
+.ps-brand h1,.ps-receipt h1,.ps-empty h1 { margin:0; font-size:1.625rem; font-weight:680; line-height:1.25; letter-spacing:-.025em; text-wrap:balance; }
+.ps-run,.ps-state { white-space:nowrap; color:var(--state-ink); background:var(--state-soft); }
+.ps-run { --state-ink:hsl(var(--ok-ink)); --state-soft:hsl(var(--ok-soft)); gap:.375rem; margin-inline-end:.25rem; }
+.ps-run i { background:currentColor; height:.4rem; width:.4rem; border-radius:50%; }
+.ps-board[data-quiet='true'] .ps-run { --state-ink:hsl(var(--warn-ink)); --state-soft:hsl(var(--warn-soft)); }
+.ps-slash,.ps-version,.ps-clock small,.ps-guard,.ps-claim small { color:hsl(var(--muted-foreground)); }
+.ps-clock { display:grid; line-height:1.15; margin-inline-end:.5rem; }
+.ps-clock time { font-weight:650; font-size:1rem; }
+.ps-clock small { font-size:.75rem; text-align:center; }
+.ps-clock time,.ps-log time,.ps-inspect time,.ps-receipt time,.ps-board code,.ps-receipt code { font-family:var(--cds-font-mono); }
+.ps-zone,.ps-version,.ps-guard,.ps-claim small { font-size:.8125rem; }
+.ps-icon { flex-shrink:0; }
+.ps-tools :is(button,a) { border-radius:.5rem; }
+.ps-tools .ps-icon { width:2rem; padding-inline:0; }
+.ps-head { flex:none; display:flex; align-items:center; justify-content:space-between; padding:.25rem var(--inset) .5rem; gap:1rem; --state-ink:hsl(var(--group-blue)); --state-soft:hsl(var(--info-soft)); }
+.ps-head[data-tone='risk'] { --state-ink:hsl(var(--bad)); --state-soft:hsl(var(--bad-soft)); }
+.ps-head[data-tone='warm'] { --state-ink:hsl(var(--warn-ink)); --state-soft:hsl(var(--warn-soft)); }
+.ps-head[data-tone='ok'] { --state-ink:hsl(var(--ok-ink)); --state-soft:hsl(var(--ok-soft)); }
+.ps-head[data-tone='muted'] { --state-ink:hsl(var(--foreground-muted)); --state-soft:hsl(var(--surface-sunken)); }
+.ps-state { font-size:.8125rem; padding:.1875rem .5625rem; }
+.ps-claim strong { font-weight:640; }
+.ps-receipt p,.ps-empty p { color:hsl(var(--muted-foreground)); font-size:.875rem; line-height:1.6; margin-top:.5rem; }
+
+.ps-field { position:relative; isolation:isolate; flex:1 0 31.25rem; min-height:500px; overflow:hidden; }
+.ps-field canvas { position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; user-select:none; }
+.ps-keys { position:absolute; inset:0; pointer-events:none; }
+.ps-node { position:absolute; display:block; cursor:pointer; pointer-events:auto; background:transparent; border:0; padding:0; }
+.ps-node:is(:hover,:focus-visible) { background:color-mix(in srgb,var(--signal-ink) 4%,transparent); }
+.ps-node:focus-visible,.ps-field canvas:focus-visible { outline:2px solid hsl(var(--primary)); outline-offset:-2px; }
+.ps-tooltip { position:absolute; pointer-events:none; font:500 .8125rem/1.5 var(--cds-font-mono); color:hsl(var(--foreground)); background:hsl(var(--surface-raised)); box-shadow:var(--shadow-card); padding:.375rem .625rem; border-radius:.5rem; max-width:min(28rem,95%); }
+.ps-inspect {
+  position:absolute; left:var(--inset); top:clamp(6.5rem,19%,9rem);
+  width:min(30%,23rem); max-height:calc(58% - 7rem); overflow:auto; overscroll-behavior:contain;
+  padding:.75rem 1rem 1rem; animation:ps-arrive .18s ease-out; box-shadow:var(--shadow-card);
+}
+.ps-inspect h2,.ps-receipt h2 { font-size:1rem; font-weight:640; line-height:1.45; }
+.ps-reading { margin:.5rem 0; }
+.ps-inspect p { color:hsl(var(--foreground-muted)); line-height:1.65; margin:.5rem 0 1rem; }
+.ps-inspect time { color:hsl(var(--muted-foreground)); font-size:.8125rem; }
+.ps-inspect code { display:block; padding:.625rem .75rem; border-radius:.5rem; margin-top:.75rem;
+  font-size:.8125rem; background:hsl(var(--surface-sunken)); color:hsl(var(--foreground-muted)); overflow-wrap:anywhere; }
+
+.ps-log { display:grid; gap:.375rem; line-height:1.5; }
+.ps-log li { display:grid; grid-template-columns:auto .375rem minmax(0,1fr); align-items:center; gap:.625rem; }
+.ps-log i { display:block; width:.375rem; height:.375rem; border-radius:50%; background:hsl(var(--info)); }
+.ps-log li[data-event='warning'] i,.ps-log li[data-event='interrupted'] i { background:hsl(var(--bad)); }
+.ps-log li:is([data-event='risk'],[data-event='sweep'],[data-event='focus']) i { background:hsl(var(--warn)); }
+.ps-log li:is([data-event='verified'],[data-event='guard'],[data-event='restored'],[data-event='resumed']) i { background:hsl(var(--ok)); }
+.ps-log time { color:hsl(var(--muted-foreground)); font-size:.8125rem; }
+.ps-logDrawer {
+  position:fixed; inset:0 0 0 auto; margin:0; height:100%; max-height:100%; min-height:0;
+  width:min(33rem,100%); max-width:100%; overflow:hidden; overscroll-behavior:contain;
+  color:hsl(var(--foreground)); background:hsl(var(--surface-base)); border:0; padding:1.5rem;
+  box-shadow:var(--shadow-card); font-size:.875rem;
+}
+.ps-logDrawer[open] { display:flex; flex-direction:column; }
+.ps-logDrawer::backdrop { background:hsl(0 0% 0% / .45); }
+.ps-drawerTitle h2 { font-size:1.125rem; font-weight:600; letter-spacing:-.025em; }
+.ps-provenance { display:grid; gap:.375rem; font-size:.8125rem; color:hsl(var(--muted-foreground)); margin:.75rem 0 1.125rem; }
+.ps-provenance code { overflow-wrap:anywhere; }
+.ps-logDrawer .ps-log { display:flex; flex-direction:column; min-height:0; overflow:auto; overscroll-behavior:contain; gap:.1875rem; }
+.ps-logDrawer .ps-log li { flex-shrink:0; overflow-wrap:anywhere; }
+.ps-empty {
+  display:flex; flex:1; flex-direction:column; align-items:center; justify-content:center;
+  padding:2.5rem 1rem; text-align:center; gap:1rem;
+}
+.ps-empty>svg { color:hsl(var(--muted-foreground)); }
+.ps-empty p { margin-top:0; }
+.ps-connect { max-width:34rem; }
+.ps-connect summary { color:hsl(var(--primary-ink)); cursor:pointer; }
+.ps-connect p { margin-top:.625rem; text-align:left; overflow-wrap:anywhere; }
+.ps-connect code { color:hsl(var(--foreground)); }
+.ps-receipt { width:min(100%,62rem); min-height:0; margin:0 auto; padding:var(--cds-main-pt,.75rem) var(--inset) 2.5rem; overflow:auto; }
+.ps-receiptTools { margin-bottom:1.75rem; }
+.ps-source,.ps-receiptFoot { color:hsl(var(--muted-foreground)); font-size:.875rem; }
+.ps-receipt h1 { margin-top:.5rem; }
+.ps-receipt .ps-modelCode { color:hsl(var(--foreground)); font-weight:600; overflow-wrap:anywhere; }
+.ps-receipt ol { margin:1.5rem 0; display:grid; gap:1.5rem; background:hsl(var(--surface-raised)); border-radius:.875rem; padding:1.5rem; }
+.ps-receipt li { display:grid; grid-template-columns:1.5rem 8ch minmax(0,1fr); align-items:start; gap:1rem; }
+.ps-receipt li time { color:hsl(var(--muted-foreground)); padding-top:.125rem; font-size:.875rem; }
+.ps-receipt li p { margin-top:.25rem; }
+.ps-handoff { margin-top:.625rem; }
+.ps-handoff p { overflow-wrap:anywhere; white-space:pre-line; user-select:text; }
+.ps-receipt li i { border-radius:50%; height:1.5rem; width:1.5rem; display:grid; place-items:center; color:hsl(var(--muted-foreground)); background:hsl(var(--surface-sunken)); }
+.ps-receipt li[data-done='true'] i { color:hsl(var(--ok-ink)); background:hsl(var(--ok-soft)); }
+.ps-receipt[data-quiet='true'] li i { color:hsl(var(--muted-foreground)); background:hsl(var(--surface-sunken)); }
+@keyframes ps-arrive { from { opacity:0; } to { opacity:1; } }
+
+
+@container (max-width:72rem) {
+  .ps-claim small,.ps-brand strong { display:none; }
+  .ps-inspect { width:min(36%,22rem); }
+}
+@container (max-width:59rem) {
+  .ps-guard,.ps-clock { display:none; }
+  .ps-inspect { width:19rem; }
+}
+@container (max-width:45rem) {
+  .ps-meta,.ps-head { gap:.375rem; padding-block:.375rem; }
+  .ps-brand,.ps-tools,.ps-target,.ps-claim { gap:.375rem; }
+  .ps-brand h1 { font-size:1.25rem; }
+  .ps-glyph { width:1.5rem; height:1.5rem; }
+  .ps-version { display:none; }
+  .ps-head { flex-wrap:wrap; }
+  .ps-records span,.ps-receiptLink svg { display:none; }
+  .ps-records { padding:0; width:44px; }
+  .ps-records svg { width:25px; height:25px; }
+  .ps-receiptLink { padding-inline:.625rem; }
+  .ps-field { min-height:580px; }
+  .ps-inspect { top:.5rem; width:auto; right:var(--inset); max-height:42%; }
+}
+@container (max-width:31rem) {
+  .ps-head { display:grid; }
+  .ps-claim { flex-wrap:wrap; }
+  .ps-receiptLink span { display:none; }
+  .ps-receiptLink::before { content:'回执'; }
+  .ps-glyph { display:none; }
+  .ps-inspect { padding:.5rem .75rem; }
+  .ps-inspect p { margin-bottom:.375rem; }
+}
+@container (max-width:21rem) {
+  .ps-tools,.ps-brand { gap:.1875rem; }
+  .ps-brand h1 { font-size:1.0625rem; }
+  .ps-meta { padding-inline:.375rem; }
+}
+@media (max-width:767px) {
+  .ps-handoff button,.ps-tabs a,.ps-empty a,.ps-empty button,.ps-connect summary,.ps-records,.ps-receiptLink,.ps-back,.ps-icon { min-height:max(2.5rem,44px); }
+  .ps-icon { min-width:max(2.5rem,44px); }
+  .ps-icon svg { width:25px; height:25px; }
+  .ps-connect summary { line-height:44px; }
+}
+@media (max-width:730px) {
+  .ps-log li { gap:.375rem; }
+  .ps-logDrawer { padding:1rem; }
+  .ps-receipt li { column-gap:.625rem; row-gap:.25rem; grid-template-columns:1.5rem 1fr; }
+  .ps-receipt li>div { grid-column:2; }
+  .ps-receipt ol { padding:1rem; }
+  .ps-receiptFoot { flex-wrap:wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ps-inspect { animation:none; }
+}

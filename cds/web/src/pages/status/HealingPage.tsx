@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 import { AppShell, ConsoleAuthContext, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
 import { MonitorViewNav } from '@/components/layout/MonitorViewNav';
@@ -311,6 +311,8 @@ function LiveBoard({ onPool }: { onPool: (projectId?: string) => void }) {
   </>;
 }
 
+const PerceptionReceipt = lazy(() => import('../perception/LivePerception').then(m => ({ default:m.HealingReceipt })));
+
 function HealingAccess() {
   const [params, setParams] = useSearchParams();
   const navigate = (pool: boolean, projectId?: string) => {
@@ -324,6 +326,9 @@ function HealingAccess() {
   if (!status) return <div className="heal-empty" role="alert">无法确认登录状态。<Button onClick={retry}>重新确认</Button></div>;
   if (!status.healingAccess) return <p role="alert">本实例尚未开放自愈中心，或当前账号没有系统所有者权限。</p>;
   const identity = consoleAccountIdentity(status);
+  if (params.get('panel') === 'perception') return <Suspense fallback={<Loading />}>
+    <PerceptionReceipt key={identity} issue={params.get('issue')} />
+  </Suspense>;
   const project = params.get('poolProject') || undefined;
   return params.get('panel') === 'pool'
     ? <HealingBoard key={identity + '/' + project} projectId={project} onLive={() => navigate(false)} />
