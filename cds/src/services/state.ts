@@ -5963,7 +5963,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     list.push(delivery);
     this.state.githubWebhookDeliveries = pruneWebhookDeliveries(list);
     try {
-      this.save([{ kind: 'webhookDeliveries' }]);
+      this.save([{ kind: 'webhookDeliveries', id: delivery.id }]);
     } catch (err) {
       // 写盘失败不影响 webhook 主链路 - 顶多丢这条日志
       console.warn('[state] recordGithubWebhookDelivery save failed:', (err as Error).message);
