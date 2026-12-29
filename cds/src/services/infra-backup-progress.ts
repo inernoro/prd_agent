@@ -2,6 +2,8 @@ import { lstat } from 'node:fs/promises';
 
 /** Scheduled MySQL dump only. Never include paths, credentials, SQL or worker output. */
 export interface ExportProgress {
+  memoryStatus?: 'disabled' | 'sampled' | 'partial' | 'unavailable';
+  memory?: import('./infra-backup-memory.js').MysqlExportMemory;
   elapsedMs?: number;
   observedBytes?: number;
   lastGrowthMs?: number;

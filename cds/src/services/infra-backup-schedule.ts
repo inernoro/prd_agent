@@ -16,6 +16,7 @@
  */
 
 import { detectInfraKind, type InfraKindHints } from './infra-exposure-audit.js';
+import { monitorMysqlDump } from './infra-backup-memory.js';
 import { maskSecrets } from './secret-masker.js';
 import { resolveEnvTemplates } from './compose-parser.js';
 
@@ -1057,21 +1058,23 @@ const MYSQL_CREDENTIAL_LINES: readonly string[] = [
   'fi',
 ];
 
-export function buildMysqlDumpScript(): string {
-  return [
+export function buildMysqlDumpScript(options: { measureMemory?: boolean } = {}): string {
+  const run = options.measureMemory ? 'cds_mysql_run ' : '';
+  const script = [
     ...MYSQL_CREDENTIAL_LINES,
     // 仅周期 MySQL 用 gzip 级别 3 以减少串行压缩的 CPU 时间，仍使用同一种归档格式及写入上限。
     // fd3 = 真正的 stdout（宿主那个文件）；fd4 = 回传两端退出码的通道。
     'exec 3>&1',
     // $CDS_MYSQL_SCOPE 故意不加引号：它是「--all-databases」或「--databases x」两个词。
-    'codes=$( { { mysqldump -u"$CDS_MYSQL_USER" $CDS_MYSQL_SCOPE --single-transaction --quick --routines --events; echo "dump=$?" >&4; }'
-      + ' | { gzip -3 -n -c >&3; echo "gzip=$?" >&4; }; } 4>&1 )',
+    `codes=$( { { ${run}mysqldump -u"$CDS_MYSQL_USER" $CDS_MYSQL_SCOPE --single-transaction --quick --routines --events; echo "dump=$?" >&4; }`
+      + ` | { ${run}gzip -3 -n -c >&3; echo "gzip=$?" >&4; }; } 4>&1 )`,
     // 读不到退出码按失败处理：宁可重跑一轮，也不要认一份来路不明的产物。
     `d=$(printf '%s\\n' "$codes" | sed -n 's/^dump=//p')`,
     `g=$(printf '%s\\n' "$codes" | sed -n 's/^gzip=//p')`,
     '[ "${d:-1}" = 0 ] || exit "${d:-1}"',
     '[ "${g:-1}" = 0 ] || exit "${g:-1}"',
   ].join('\n');
+  return options.measureMemory ? monitorMysqlDump(script) : script;
 }
 
 /**

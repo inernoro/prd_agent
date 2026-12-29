@@ -107,6 +107,7 @@ import { AutoLifecycleService } from './services/auto-lifecycle.js';
 import { InfraFlapWatchdog } from './services/infra-flap-watchdog.js';
 import { InfraLifecycleWatcher } from './services/infra-lifecycle-watcher.js';
 import { BackupRetentionOperationError } from './services/backup-retention.js';
+import { mysqlMemoryObservation } from './services/infra-backup-memory.js';
 import { runMysqlExport, type ExportProgress } from './services/infra-backup-progress.js';
 import { scheduleInfraBackups, startupInspector, StartupAuditUnavailable, verifyBackupResume, type BackupResume } from './services/infra-backup-resume.js';
 import { runBackupTargetWithLease } from './services/infra-backup-target.js';
@@ -912,6 +913,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
         let maintenanceJobId: string | null = null;
         let maintenanceCompleted = false;
         let exportProgress: ExportProgress | undefined;
+        const measureMysqlMemory = t.kind === 'mysql' && process.env.CDS_MYSQL_BACKUP_MEMORY !== '0';
         await runBackupTargetWithLease({ retention: backupRetentionService, directory: dir, projectId: t.projectId, serviceId: t.id, outcomes,
         onUnconfirmed: error => store?.record({
           category: 'system', severity: 'warn', source: 'infra-backup', action: 'infra.backup.target-unconfirmed',
@@ -976,11 +978,13 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
             // 密码在容器内展开；用 MYSQL_PWD 而不是 -p，避免它出现在容器自己的
             // 进程列表里。--single-transaction 保证 InnoDB 一致性快照。
             //
-            // 容器里**不摆管道**。`mysqldump | gzip` 的退出码默认是 gzip 的：
+            // `mysqldump | gzip` 的退出码默认是 gzip 的。
             // 判据与脚本都在 buildMysqlDumpScript()：容器内流式压缩、零中转文件，
             // 同时用 fd 腾挪保住 mysqldump 自己的退出码（管道默认只给最后一环的，
             // 而 dash 没有 pipefail）。三次踩坑的经过写在那个函数的注释里。
-            cmd = `docker exec ${shq(t.containerName)} sh -c ${shq(buildMysqlDumpScript())} > ${shq(out)}`;
+            // Only scheduled exports are observed. Disable sampling without changing backup/restore scope.
+            const script = measureMysqlMemory ? buildMysqlDumpScript({ measureMemory: true }) : buildMysqlDumpScript();
+            cmd = `docker exec ${shq(t.containerName)} sh -c ${shq(script)} > ${shq(out)}`;
           } else if (t.kind === 'postgres') {
             // postgres 此前完全不在备份范围里——不是失败，是压根没被当成目标（判据只认
             // mongo/redis/mysql）。它一直被记进覆盖缺口让整轮健康红着，但红着不等于有备份。
@@ -1071,6 +1075,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
             ? await runMysqlExport(out, INFRA_BACKUP_TIMEOUT_MS,
               options => shell.exec(capped.command, { ...options, stdin: commandStdin }), exportProgress)
             : await shell.exec(capped.command, { timeout: INFRA_BACKUP_TIMEOUT_MS, stdin: commandStdin });
+          if (exportProgress) Object.assign(exportProgress, mysqlMemoryObservation(measureMysqlMemory, r.stderr || ''));
           if (r.exitCode !== 0) {
             if (stateMongoDatabase) throw new Error('状态库备份导出失败，请检查控制面 MongoDB 的连接、权限及可用空间。');
             const capGiB = (capped.capBytes / 1024 / 1024 / 1024).toFixed(1);
@@ -1193,6 +1198,15 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
         ? `启动时保留 ${resumed.retained.length} 份已核对的副本，只重做缺口目标。${summarizeBackupRound(outcomes, plan.skipped.length)}`
         : summarizeBackupRound(outcomes, plan.skipped.length);
       const failed = outcomes.filter((o) => !o.ok);
+      const memoryGaps = outcomes.filter(o => o.exportProgress?.memoryStatus === 'partial'
+        || o.exportProgress?.memoryStatus === 'unavailable').length;
+      if (memoryGaps) {
+        const message = `${memoryGaps} 个 MySQL 导出进程的内存采样不完整，缺失值不能按 0 计算。备份结果另行核验。`;
+        try {
+          store?.record({ category: 'system', severity: 'warn', source: 'infra-backup',
+            action: 'infra.backup.memory.incomplete', message, details: { roundId, memoryGaps } });
+        } catch { console.warn('[infra-backup]', message); }
+      }
       const coverageComplete = isBackupRoundHealthy(plan, [...(resumed?.retained || []), ...outcomes]);
       platformTasks.report('infra-backup', coverageComplete ? 'success' : 'attention', summary);
       // 缺口有两种来源，落盘时必须合起来：计划阶段就知道备不了的（按服务类型判），
