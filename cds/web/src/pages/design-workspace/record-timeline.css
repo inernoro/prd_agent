@@ -69,6 +69,7 @@
 .rt .rt-lanes .rt-row span:nth-child(2){width:100%}
 .rt input{width:100%;border:1px solid var(--line);padding:10px;border-radius:7px;background:var(--tint);margin-bottom:14px}
 .rt .rt-mobile{display:none}
+@media(min-width:736px){.rt article>small>.rt-mobile{display:none}}
 @media(max-width:1150px){.rt{--left:70px;--pad:28px;--map:196px;--gap:32px}.rt .rt-next{gap:11px;font-size:13px}.rt h1{font-size:25px}}
 @media(max-width:63.75rem){.rt{--map:0px;--gap:0px;--width:min(840px,95%)}.rt .rt-desktop,.rt aside{display:none}.rt .rt-mobile{display:inline-flex}}
 @media(max-width:735px){
@@ -281,7 +282,7 @@
 .rt .rt-pager { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; justify-content: space-between; }
 .rt .rt-pager button { min-height: 36px; padding: 0 8px; border-radius: 6px; font-size: 13px; color: var(--accent); }
 .rt nav.rt-pager button { width: auto; min-height: 40px; }
-.rt .rt-pager button:disabled { color: var(--soft); opacity: .6; cursor: default; }
+.rt .rt-pager button:disabled { color: var(--soft); opacity: 1; cursor: default; }
 .rt .rt-pager small { font-variant-numeric: tabular-nums; }
 .rt aside .rt-open-map { color: var(--accent); justify-content: space-between; }
 .rt .rt-next b, .rt .rt-next b span { white-space: nowrap; }
