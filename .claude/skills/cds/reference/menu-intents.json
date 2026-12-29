@@ -35,7 +35,8 @@
    { "say": ["审查这次改动", "上传审查报告"], "mission": "code-review" }
   ] },
   { "menu": "工程规划", "say": "规划", "intents": [
-   { "say": ["记下这个决策", "记一笔债", "排进落地计划", "看卡在哪"], "mission": "engineering-planning" }
+   { "say": ["记下这个决策", "记一笔债", "排进落地计划", "看卡在哪"], "mission": "engineering-planning" },
+   { "say": ["确认这条决策", "重新发起决策确认"], "doc": { "file": "SKILL.md", "section": "在对话中确认决策" } }
   ] },
   { "menu": "设计", "say": "设计", "intents": [
    { "say": ["设计一个 xx 的 Demo", "做一个 xx 的原型", "探索 xx 的前端方案", "画一下 xx", "在个人画板上画 xx", "用 cds-demo 画 xx"], "doc": { "file": "reference/design-loop.md", "section": "零、Demo 与前端探索（免申权直落个人自由画板）" } },
