@@ -1,4 +1,5 @@
-import { useCallback, useContext, useEffect, useRef } from 'react';
+import { coolingConditions, coolingRule, coolingSeconds, memoryScheduling } from '@/lib/schedulerPolicy';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Flame, HardDrive, Snowflake, Trash2 } from 'lucide-react';
 
 import { useSettingsSessionState } from '../useSettingsSessionState';
@@ -44,6 +45,10 @@ interface JanitorConfig {
 }
 
 interface JanitorSnapshot {
+  lastFullSweep?: { at: string; imageRetention?: {
+    scanStatus?: 'complete' | 'partial'; unknown?: number;
+    removed: number; failed: number; held: number; deferred: number;
+  } | null } | null;
   enabled?: boolean;
   reclaimLock?: { holder: string | null; since: number | null };
   config?: JanitorConfig | null;
@@ -56,14 +61,6 @@ interface JanitorSnapshot {
   } } } | null;
 }
 
-const DEFAULT_SCHEDULER_CONFIG: SchedulerConfig = {
-  enabled: false,
-  maxHotBranches: 3,
-  idleTTLSeconds: 900,
-  tickIntervalSeconds: 60,
-  pinnedBranches: [],
-};
-
 const DEFAULT_JANITOR_CONFIG: JanitorConfig = {
   enabled: true,
   worktreeTTLDays: 7,
@@ -74,23 +71,23 @@ const DEFAULT_JANITOR_CONFIG: JanitorConfig = {
 const inputClass =
   'min-h-[3.25rem] w-32 rounded-md border border-input bg-background px-3 font-mono text-sm outline-none focus:ring-2 focus:ring-ring';
 
-type SchedulerDraft = { enabled: boolean; minutes: string; maxHot: string | null };
+type SchedulerDraft = { enabled: boolean; minutes: string; exactSeconds?: number; maxHot: string | null };
 type JanitorDraft = { enabled: boolean; days: string };
-type PolicyState<S, D> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ok'; scope: object | null; snapshot: S; saved: D; draft: D; readError: string; saveError: string; unknown: boolean; unconfirmed?: D };
+type PolicyState<S, D> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ok'; scope: object | null; snapshot: S; saved: D; draft: D; readError: string; saveError: string; unknown: boolean; unconfirmed?: { submitted: D; body: object } };
 const equalDraft = <D,>(left: D, right: D) => JSON.stringify(left) === JSON.stringify(right);
 function schedulerDraft(snapshot: SchedulerSnapshot): SchedulerDraft {
-  const config = snapshot.config ?? DEFAULT_SCHEDULER_CONFIG;
-  return { enabled: snapshot.enabled ?? config.enabled, minutes: String(Math.round(config.idleTTLSeconds / 60)),
-    maxHot: snapshot.memoryCapacity === undefined ? String(config.maxHotBranches) : null };
+  // The disconnected state has no editable controls. Do not invent defaults.
+  if (snapshot?.config === null) return { enabled:false, minutes:'', maxHot:null };
+  const rule = coolingRule(snapshot);
+  if (!Array.isArray(snapshot.config?.pinnedBranches)) throw new Error('未读到完整的分支保护配置，请重新读取。');
+  return { ...rule, maxHot: memoryScheduling(snapshot) ? null : String(snapshot.config.maxHotBranches ?? '') };
 }
 function janitorDraft(snapshot: JanitorSnapshot): JanitorDraft {
   const config = snapshot.config ?? DEFAULT_JANITOR_CONFIG;
   return { enabled: snapshot.enabled ?? config.enabled, days: String(config.worktreeTTLDays) };
 }
 function schedulerBody(draft: SchedulerDraft) {
-  const minutes = Number(draft.minutes);
-  if (!draft.minutes.trim() || !Number.isInteger(minutes) || minutes < 1 || minutes > 1440) throw new Error('空闲超时必须为 1–1440 分钟的整数');
-  const settings = { enabled: draft.enabled, idleTTLSeconds: minutes * 60 };
+  const settings = { enabled: draft.enabled, idleTTLSeconds: coolingSeconds(draft.minutes, draft.exactSeconds) };
   if (draft.maxHot === null) return settings;
   const maxHot = Number(draft.maxHot);
   if (!draft.maxHot.trim() || !Number.isInteger(maxHot) || maxHot < 1 || maxHot > 25) throw new Error('最大热分支数必须为 1–25 的整数');
@@ -118,15 +115,31 @@ function useRuntimePolicy<S extends { config?: object | null }, D extends object
       const snapshot = await apiRequest<S>(readPath, { signal });
       if (signal.aborted) return;
       const saved = normalize(snapshot);
-      setState(current => current.status === 'ok' && current.scope === scope && preserve
-        ? { ...current, snapshot, saved, draft: equalDraft(current.draft, current.saved) ? saved : current.draft, readError: '', saveError: current.unknown && !equalDraft(saved, current.unconfirmed) ? current.saveError : '', unknown: current.unknown && !equalDraft(saved, current.unconfirmed) }
-        : { status: 'ok', scope, snapshot, saved, draft: saved, readError: '', saveError: '', unknown: false });
+      setState(current => {
+        if (current.status !== 'ok' || current.scope !== scope || !preserve) {
+          return { status: 'ok', scope, snapshot, saved, draft: saved, readError: '', saveError: '', unknown: false };
+        }
+        // Compare the actual payload. The editor may also keep a seconds
+        // value for an earlier setting that no longer applies to this edit.
+        const pending = current.unconfirmed;
+        let matched = false;
+        if (current.unknown && pending && snapshot.config) {
+          try { matched = equalDraft(serialize(saved), pending.body); }
+          catch { /* A partial or invalid read cannot confirm a write. */ }
+        }
+        const unknown = current.unknown && !matched;
+        const unchanged = current.unknown && pending
+          ? matched && equalDraft(current.draft, pending.submitted)
+          : equalDraft(current.draft, current.saved);
+        return { ...current, snapshot, saved, draft: unchanged ? saved : current.draft, readError: '',
+          saveError: unknown ? current.saveError : '', unknown, unconfirmed: unknown ? pending : undefined };
+      });
     } catch (err) {
       if (signal.aborted) return;
       const message = err instanceof Error ? err.message : String(err);
       setState(current => current.status === 'ok' && current.scope === scope && preserve ? { ...current, readError: message } : { status: 'error', message });
     }
-  }, [beginRead, normalize, readPath, scope]);
+  }, [beginRead, normalize, readPath, scope, serialize]);
   useEffect(() => { void load(true); }, [load]);
   const update = (patch: Partial<D>) => setState(current => current.status === 'ok' && current.scope === scope ? { ...current, draft: { ...current.draft, ...patch }, saveError: current.unknown ? current.saveError : '' } : current);
   async function save(): Promise<void> {
@@ -141,11 +154,12 @@ function useRuntimePolicy<S extends { config?: object | null }, D extends object
       if (!snapshot.config) throw new Error('服务没有返回保存后的配置');
       if (alive.current && currentScope.current === requestScope) beginRead.cancel();
       const saved = normalize(snapshot);
-      setState(current => current.status === 'ok' && current.scope === requestScope ? { ...current, snapshot, saved, draft: equalDraft(current.draft, submitted) ? saved : current.draft, readError: '', saveError: '', unknown: false } : current);
+      if (!equalDraft(serialize(saved), body)) throw new Error('回执与本次修改不一致');
+      setState(current => current.status === 'ok' && current.scope === requestScope ? { ...current, snapshot, saved, draft: equalDraft(current.draft, submitted) ? saved : current.draft, readError: '', saveError: '', unknown: false, unconfirmed: undefined } : current);
       if (alive.current && currentScope.current === requestScope) onToast(`${name}已保存并立即生效`);
     } catch (err) {
       const unknown = !(err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408);
-      setState(current => current.status === 'ok' && current.scope === requestScope ? { ...current, unknown, unconfirmed: unknown ? submitted : undefined, saveError: `${unknown ? '保存结果未确认，请重新读取核对，勿重复提交' : '保存被拒绝'}：${err instanceof Error ? err.message : String(err)}。当前草稿已保留。` } : current);
+      setState(current => current.status === 'ok' && current.scope === requestScope ? { ...current, unknown, unconfirmed: unknown ? { submitted, body } : undefined, saveError: `${unknown ? '保存结果未确认，请重新读取核对，勿重复提交' : '保存被拒绝'}：${err instanceof Error ? err.message : String(err)}。当前草稿已保留。` } : current);
     } finally { setBusy(false); }
   }
   useEffect(() => {
@@ -161,8 +175,14 @@ export function SchedulerTab({ onToast }: { onToast: (message: string) => void }
   const scheduler = useRuntimePolicy('自动冷却规则', '/api/scheduler/state?view=display', '/api/scheduler/config', schedulerDraft, schedulerBody, onToast);
   const janitor = useRuntimePolicy('过期删除规则', '/api/janitor/state', '/api/janitor/config', janitorDraft, janitorBody, onToast);
   const s = scheduler.ready, j = janitor.ready;
+  const { status, pending } = useContext(ConsoleAuthContext);
+  const user = status?.user;
+  const scope = JSON.stringify([pending, status?.mode, user?.id ?? user?.username ?? user?.githubLogin,
+    user?.authProvider, user?.role, user?.isSystemOwner]);
+  const last = j?.snapshot.lastFullSweep;
+  const images = last?.imageRetention;
   const memory = s?.snapshot.memoryCapacity;
-  const dynamic = memory !== undefined;
+  const dynamic = memoryScheduling(s?.snapshot);
   const cold = s?.snapshot.cold;
   const removal = j?.snapshot.dryRun?.wouldRemove, skipped = j?.snapshot.dryRun?.wouldSkip;
   const validJanitorDays = Boolean(j?.draft.days.trim()) && Number.isInteger(Number(j?.draft.days)) && Number(j?.draft.days) >= 1 && Number(j?.draft.days) <= 7;
@@ -175,15 +195,15 @@ export function SchedulerTab({ onToast }: { onToast: (message: string) => void }
       <ReclaimExecutionStatus snapshot={j?.snapshot} readError={j?.readError} />
 
     </Section>
-    <Section title="自动冷却" description={dynamic ? '内存不足时，新启动等待资源释放。自动冷却只处理已超过空闲时长且未受保护的预览。' : '空闲超过时长或热分支达到上限时，冷却最久未访问的非固定分支。'} actions={<Button className="min-h-[3.25rem] text-base lg:min-h-0 lg:text-xs" type="button" variant="outline" size="sm" disabled={scheduler.busy} onClick={() => void scheduler.load(true)}>重新读取冷却规则</Button>}>
+    <Section title="自动冷却" description={s?.snapshot.config ? coolingConditions(dynamic) + '唤醒成功后重新计算空闲时间。' : '休眠保留分支，过期删除另有规则。'} actions={<Button className="min-h-[3.25rem] text-base lg:min-h-0 lg:text-xs" type="button" variant="outline" size="sm" disabled={scheduler.busy} onClick={() => void scheduler.load(true)}>重新读取冷却规则</Button>}>
       {scheduler.state.status === 'loading' ? <LoadingBlock label="读取冷却规则" /> : scheduler.state.status === 'error' ? <ErrorBlock message={scheduler.state.message} /> : !s ? <LoadingBlock label="读取当前会话冷却规则" /> : !s.snapshot.config ? <p className="text-sm text-muted-foreground">调度服务未启动，当前没有可编辑配置。请确认服务运行后重新读取。</p> : <div className="space-y-4">
         <p role="status" className="text-sm text-muted-foreground">{s.unknown ? '保存结果未确认' : `已确认状态：${s.saved.enabled ? '已启用' : '已停用'}`}{scheduler.dirty && !s.unknown ? ' · 草稿未保存' : ''}</p>
         <fieldset disabled={scheduler.busy} className="space-y-4"><label className="flex min-h-[3.25rem] items-center gap-2 text-sm"><input type="checkbox" checked={s.draft.enabled} onChange={event => scheduler.update({ enabled: event.target.checked })} className="h-4 w-4 accent-primary" />允许自动冷却（保存后生效）</label>
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="grid gap-2 text-sm">空闲自动下线时长（分钟）<input aria-label="空闲自动下线时长（分钟）" type="number" min={1} max={1440} className={inputClass} value={s.draft.minutes} onChange={event => scheduler.update({ minutes: event.target.value })} /><span className="text-xs text-muted-foreground">已确认值 {s.saved.minutes} 分钟，允许 1–1440 分钟。</span></label>
+            <label className="grid gap-2 text-sm">常规空闲门槛（分钟）<input aria-label="常规空闲门槛（分钟）" type="number" step="any" min={1} max={1440} className={inputClass} value={s.draft.minutes} onChange={event => scheduler.update({ minutes: event.target.value })} /><span className="text-xs text-muted-foreground">{s.saved.exactSeconds === undefined ? `已确认值 ${s.saved.minutes} 分钟，允许 1–1440 分钟。` : `当前 ${s.saved.exactSeconds} 秒，保持原值或改为整分钟。`}</span></label>
             {dynamic ? <div className="space-y-2 text-sm">
               <p>动态内存上限</p>
-              <p className="text-muted-foreground">{memory
+              <p className="text-muted-foreground">{memory && Number.isFinite(memory.totalMB) && memory.totalMB > 0 && Number.isFinite(memory.limitMB) && memory.limitMB > 0 && Number.isFinite(memory.usedMB) && memory.usedMB >= 0
                 ? `${memory.scope === 'host' ? '宿主' : 'Docker'}已用 ${(memory.usedMB / 1024).toFixed(1)} GiB，运行上限 ${(memory.limitMB / 1024).toFixed(1)} GiB（总额度的 ${Math.round(memory.limitMB / memory.totalMB * 100)}%）。`
                 : '内存读数待确认，新启动暂缓。'}</p>
             </div> : <label className="grid gap-2 text-sm">最大热分支数<input aria-label="最大热分支数" type="number" min={1} max={25} className={inputClass} value={s.draft.maxHot ?? ''} onChange={event => scheduler.update({ maxHot: event.target.value })} /><span className="text-xs text-muted-foreground">已确认值 {s.saved.maxHot}，允许 1–25。</span></label>}
@@ -215,8 +235,14 @@ export function SchedulerTab({ onToast }: { onToast: (message: string) => void }
       </p>
       <SourceRetentionPreview />
       <BackupRetentionPanel />
-      <AcceptanceRetentionPanel />
-      <ImageCachePanel />
+      <AcceptanceRetentionPanel key={'resources-' + scope} />
+      {last && images && <p className="text-sm text-text-secondary">
+        上次定时镜像检查 · <time dateTime={last.at}>{new Date(last.at).toLocaleString()}</time> ·
+        {images.scanStatus === 'complete' ? ' 完整' : images.scanStatus === 'partial' ? ' 部分结果' : ' 范围未确认'}
+        {' · '}已移除 {images.removed}，保留 {images.held}，延期 {images.deferred}，失败 {images.failed}，
+        未确认 {images.unknown ?? '未知'}。数量不代表释放空间。
+      </p>}
+      <ImageCachePanel key={'images-' + scope} />
     </Section>
   </div>;
 }
@@ -242,17 +268,27 @@ function ReclaimExecutionStatus({ snapshot, readError }: { snapshot?: JanitorSna
 
 
 function HeatPoolGovernance({ snapshot }: { snapshot?: SchedulerSnapshot }): JSX.Element {
+  const [expanded, setExpanded] = useState(false);
   const pressure = snapshot?.resourcePressure;
+  const counts = { resident: 0, reserved: 0, unknown: 0, nonresident: 0 };
+  for (const { state } of snapshot?.occupancy ?? []) {
+    if (state === 'resident' || state === 'reserved' || state === 'nonresident') counts[state]++;
+    else counts.unknown++;
+  }
   const occupancyLabels: Record<string, string> = { resident: '已占用', reserved: '预约中', unknown: '待核实', nonresident: '未占用' };
   const labels: Record<string, string> = { user: '手动固定', debug: '调试标记', 'config-pinned': '配置固定', 'default-branch': '默认分支', 'trunk-branch': '主分支', 'release-batch-input': '发布与恢复保护' };
   return <div className="mt-4 space-y-3 text-sm">
     <p className="text-muted-foreground">资源状态：{pressure === 'ample' ? '充裕' : pressure === 'pressure' ? '存在压力' : '待确认'}。</p>
-    <div className="space-y-2"><h3 className="font-medium">热池占用与保护</h3>
+    {snapshot?.occupancy && <p>已占用 {counts.resident} · 预约中 {counts.reserved} · 待核实 {counts.unknown} · 未占用 {counts.nonresident}</p>}
+    <details className="space-y-2" onToggle={e => setExpanded(e.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">热池占用与保护明细</summary>
+      {expanded && <div className="space-y-2 break-all">
       {snapshot?.occupancy ? <div className="flex flex-wrap gap-2">{snapshot.occupancy.map(row => <span key={row.slug} className="rounded border border-border px-2 py-1">{row.slug} · {occupancyLabels[row.state] ?? '待核实'} · {row.reason}</span>)}</div> : <p className="text-muted-foreground">占用尚未确认。</p>}
       {snapshot?.protections ? <ul className="space-y-2">{snapshot.protections.map((row, index) => <li key={`${row.slug}-${row.source}-${index}`} className="rounded border border-border p-3">
         <strong>{row.slug}</strong> · {labels[row.source] ?? row.source} · {row.active ? '保护中' : '临时保护已到期'}
         {row.pin ? <div className="mt-1 break-words text-muted-foreground">{row.pin.actor} · {row.pin.reason} · {row.reviewRequired ? '期限及依据待核对' : row.pin.expiresAt ? `到期 ${row.pin.expiresAt}` : '永久固定'}{row.pin.authorizationRef ? ` · 授权 ${row.pin.authorizationRef}` : ''}</div> : row.reviewRequired ? <div className="mt-1 text-muted-foreground">历史记录，期限及依据待核对，继续保留保护。</div> : null}
       </li>)}</ul> : <p className="text-muted-foreground">保护记录尚未确认。</p>}
-    </div>
+      </div>}
+    </details>
   </div>;
 }

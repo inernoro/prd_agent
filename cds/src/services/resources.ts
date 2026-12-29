@@ -1,3 +1,4 @@
+import { isSqlServerResource } from '../shared/sqlserver-resource.js';
 import type { BranchEntry, BuildProfile, InfraService, ResourceCloneTask, ResourceExternalAccessPolicy, ServiceState } from '../types.js';
 import { branchDbCredentialsBelongTo, type BranchDbRuntime } from './branch-db-identity.js';
 
@@ -151,6 +152,7 @@ export function inferAppRuntime(profile?: BuildProfile, service?: ServiceState):
 
 export function inferInfraRuntime(service: InfraService): { runtime: string; kind: UnifiedResourceKind; envKeys: string[] } {
   const raw = text([service.id, service.name, service.dockerImage, service.basePresetId]);
+  if (isSqlServerResource(service)) return { runtime: 'SQL Server', kind: 'database', envKeys: ['MSSQL_HOST', 'MSSQL_PORT', 'MSSQL_DATABASE', 'DATABASE_URL'] };
   if (/mysql|mariadb/.test(raw)) return { runtime: 'MySQL', kind: 'database', envKeys: ['MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_DATABASE', 'DATABASE_URL'] };
   if (/postgres|postgresql|postgis|pgvector/.test(raw)) return { runtime: 'PostgreSQL', kind: 'database', envKeys: ['POSTGRES_HOST', 'POSTGRES_PORT', 'POSTGRES_DB', 'DATABASE_URL'] };
   if (/mongo/.test(raw)) return { runtime: 'MongoDB', kind: 'database', envKeys: ['MONGODB_HOST', 'MONGODB_PORT', 'MONGODB_URL'] };
@@ -227,14 +229,14 @@ function appCapabilities(): UnifiedResourceCapabilitySet {
   };
 }
 
-function infraCapabilities(kind: UnifiedResourceKind): UnifiedResourceCapabilitySet {
-  const stateful = kind === 'database' || kind === 'cache' || kind === 'queue' || kind === 'storage';
+function infraCapabilities(kind: UnifiedResourceKind, runtime: string): UnifiedResourceCapabilitySet {
+  const stateful = runtime !== 'SQL Server' && (kind === 'database' || kind === 'cache' || kind === 'queue' || kind === 'storage');
   return {
     control: true,
     connection: true,
     data: kind === 'database' || kind === 'cache',
     backups: stateful,
-    clone: kind === 'database',
+    clone: stateful && kind === 'database',
     externalAccess: true,
     variables: true,
     metrics: true,
@@ -354,7 +356,7 @@ export function buildUnifiedBranchResources(input: BuildUnifiedResourcesInput): 
       dependsOn: [],
       consumers: consumerNamesByInfraId.get(service.id) || [],
       isolation: 'project-shared' as const,
-      capabilities: infraCapabilities(inferred.kind),
+      capabilities: infraCapabilities(inferred.kind, inferred.runtime),
       cloneTasks: cloneTasksByResourceId.get(resourceId) || [],
       containerName: service.containerName,
       errorMessage: service.errorMessage,

@@ -36,6 +36,37 @@ async function exercise(options, touch) {
   await page.route(url, (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: fixture }));
   await page.goto(url);
   await page.evaluate((selector) => {
+    function sampleTrail(canvas) {
+      let coolTrailPixels = 0;
+      let violetTrailPixels = 0;
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const r = pixels[i];
+        const g = pixels[i + 1];
+        const b = pixels[i + 2];
+        const a = pixels[i + 3];
+        if (a <= 60) continue;
+        // Cool cyan/indigo tail stop (#38bdf8 / #6366f1)
+        if (b - r > 35 && g > 85) coolTrailPixels++;
+        // Violet/rose head stop (#a855f7 / #f472b6)
+        if (r > 135 && b > 150 && r + b - 2 * g > 70) violetTrailPixels++;
+      }
+      const tracePixels = coolTrailPixels + violetTrailPixels;
+      return { tracePixels, coolTrailPixels, violetTrailPixels };
+    }
+
+    // 移动轨迹会自然消退。取第六次真实鼠标移动后的同一帧，避免把减速、
+    // 到位停顿和驱动延迟都计入轨迹寿命。点击圈则仍由真实按下事件取样。
+    let moved = 0;
+    let inMotion;
+    window.addEventListener('pointermove', (event) => {
+      if (!event.isTrusted || event.pointerType !== 'mouse' || ++moved !== 6) return;
+      requestAnimationFrame(() => {
+        const canvas = document.querySelector(selector);
+        if (canvas && !window.press) inMotion = sampleTrail(canvas);
+      });
+    });
+
     function sample() {
       const canvas = document.querySelector(selector);
       const { x, y, type, trusted } = window.press;
@@ -45,8 +76,6 @@ async function exercise(options, touch) {
       const centerY = Math.round(y * dpr);
       const { data } = canvas.getContext('2d').getImageData(centerX - radius, centerY - radius, radius * 2, radius * 2);
       let ringPixels = 0;
-      let coolTrailPixels = 0;
-      let violetTrailPixels = 0;
       let sumX = 0;
       let sumY = 0;
       for (let i = 0; i < data.length; i += 4) {
@@ -61,19 +90,9 @@ async function exercise(options, touch) {
         sumX += (i / 4) % (radius * 2) - radius;
         sumY += Math.floor(i / 4 / (radius * 2)) - radius;
       }
-      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-      for (let i = 0; i < pixels.length; i += 4) {
-        const r = pixels[i];
-        const g = pixels[i + 1];
-        const b = pixels[i + 2];
-        const a = pixels[i + 3];
-        if (a <= 60) continue;
-        // Cool cyan/indigo tail stop (#38bdf8 / #6366f1)
-        if (b - r > 35 && g > 85) coolTrailPixels++;
-        // Violet/rose head stop (#a855f7 / #f472b6)
-        if (r > 135 && b > 150 && r + b - 2 * g > 70) violetTrailPixels++;
-      }
-      const tracePixels = coolTrailPixels + violetTrailPixels;
+      const { tracePixels, coolTrailPixels, violetTrailPixels } = type === 'touch'
+        ? sampleTrail(canvas)
+        : inMotion ?? { tracePixels: 0, coolTrailPixels: 0, violetTrailPixels: 0 };
       window.recordingSample = {
         type, trusted, ringPixels, tracePixels, coolTrailPixels, violetTrailPixels, x, y,
         ringOffset: Math.hypot(sumX, sumY) / Math.max(1, ringPixels) / dpr,

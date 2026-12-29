@@ -2450,6 +2450,83 @@ describe('MongoSplitStateBackingStore', () => {
     return { handle, state, store, write, project: state.getProject('p')! };
   }
 
+  it('签发及撤销项目凭据只保存所属项目，合并使用时间也保留撤销记录', async () => {
+    const { handle, state, store, write } = await keyStampFixture();
+    const entry = { id: 'local', label: 'test', scope: 'rw', hash: 'fixture', createdAt: new Date().toISOString() } as const;
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      state.addAgentKey('p', { ...entry });
+      await state.flush();
+      const issued = await coldState(handle);
+      expect(issued.projects!.find(p => p.id === 'p')!.agentKeys!.find(k => k.id === entry.id)).toEqual(entry);
+      state.touchAgentKeyLastUsed('p', entry.id);
+      expect(state.revokeAgentKey('p', entry.id)).toBe(true);
+      await state.flush();
+      const cold = await coldState(handle);
+      const project = cold.projects!.find(p => p.id === 'p')!;
+      const key = project.agentKeys!.find(k => k.id === entry.id)!;
+      expect(key.lastUsedAt).toBeTruthy();
+      expect(key.revokedAt).toBeTruthy();
+      expect(project).toEqual(state.getProject('p'));
+      expect(write).not.toHaveBeenCalled();
+      expect(handle.deploymentRuns.bulkWrites).toHaveLength(0);
+      expect(clone.mock.calls.some(([value]) => value === state.getState())).toBe(false);
+    } finally { clone.mockRestore(); await store.close(); }
+  });
+
+  it('接入授权、签发留痕、续期及撤销按归属保存，重开后仍可验证', async () => {
+    const { handle, state, store } = await hotMutatorFixture();
+    const createdAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 60000).toISOString();
+    const renewed = new Date(Date.now() + 180000).toISOString();
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      state.addIdentityConnection({ id: 'c', agentName: 'test', repository: 'org/test', pollTokenHash: 'fixture',
+        createdAt, expiresAt, status: 'pending' });
+      await state.flush();
+      expect((await coldState(handle)).identityConnections?.find(c => c.id === 'c')?.status).toBe('pending');
+      state.addPrincipal({ id: 'u', kind: 'human', name: 'fixture', status: 'active', createdAt });
+      state.addUserCredential({ id: 'user', principalId: 'u', hash: 'fixture', createdAt, expiresAt });
+      state.addProjectGrant({ id: 'grant', principalId: 'u', projectId: 'p', origin: 'approved', grantedAt: createdAt });
+      state.addAgentKey('p', { id: 'local', label: 'test', scope: 'rw', hash: 'fixture', createdAt });
+      state.addGlobalAgentKey({ id: 'system', label: 'test', scope: 'rw', hash: 'fixture', createdAt });
+      state.updateIdentityConnection('c', { status: 'approved' });
+      await state.flush();
+      const approved = await coldState(handle);
+      expect(approved.identityConnections?.find(c => c.id === 'c')?.status).toBe('approved');
+      expect(approved.projects!.find(p => p.id === 'p')!.agentKeys?.some(k => k.id === 'local')).toBe(true);
+      expect(approved.projectGrants?.find(g => g.id === 'grant')?.principalId).toBe('u');
+      expect(approved.userCredentials?.find(k => k.id === 'user')?.expiresAt).toBe(expiresAt);
+      expect(approved.globalAgentKeys?.some(k => k.id === 'system')).toBe(true);
+      state.touchUserCredential('user', renewed);
+      state.touchPrincipalSeen('u');
+      state.recordUserCredentialIssue('user');
+      state.updateIdentityConnection('c', { status: 'delivered' });
+      await state.flush();
+      const user = (await coldState(handle)).userCredentials?.find(k => k.id === 'user');
+      expect(user).toMatchObject({ issuedCount: 1, expiresAt: renewed });
+      expect(user?.lastIssuedAt).toBeTruthy();
+      expect(user?.lastUsedAt).toBeTruthy();
+      expect(state.setPrincipalStatus('u', 'disabled', 'owner')).toBe(true);
+      expect(state.revokeUserCredential('user', 'owner')).toBe(true);
+      expect(state.revokeProjectGrant('grant', 'owner')).toBe(true);
+      expect(state.revokeAgentKey('p', 'local')).toBe(true);
+      expect(state.revokeGlobalAgentKey('system')).toBe(true);
+      await state.flush();
+      const cold = await coldState(handle);
+      expect(cold.identityConnections?.find(c => c.id === 'c')?.status).toBe('delivered');
+      const principal = cold.principals?.find(p => p.id === 'u');
+      expect(principal).toMatchObject({ status: 'disabled', disabledBy: 'owner' });
+      expect(principal?.lastSeenAt).toBeTruthy();
+      expect(cold.globalAgentKeys?.find(k => k.id === 'system')?.revokedAt).toBeTruthy();
+      expect(cold.userCredentials?.find(k => k.id === 'user')?.revokedBy).toBe('owner');
+      expect(cold.projectGrants?.find(g => g.id === 'grant')?.revokedBy).toBe('owner');
+      expect(cold.projects!.find(p => p.id === 'p')!.agentKeys?.find(k => k.id === 'local')?.revokedAt).toBeTruthy();
+      expect(handle.deploymentRuns.bulkWrites).toHaveLength(0);
+      expect(clone.mock.calls.some(([value]) => value === state.getState())).toBe(false);
+    } finally { clone.mockRestore(); await store.close(); }
+  });
+
   it('keeps an acknowledged key use through full checkpoints without a second project write', async () => {
     const { handle, state, store, project, write } = await keyStampFixture();
     for (let i = 0; i < 3; i++) {
@@ -3278,4 +3355,45 @@ describe('启动配置迁移的保存边界', () => {
     expect(after.containerLogArchives).toEqual({ b: [archived('b')] });
     await migrate(handle, false, seed.activityLogs!.p);
   });
+});
+
+it('清理待办登记和结清只更新全局文档，重启保留容器、网络、工作树和派生库的准确状态', async () => {
+  const handle = new FakeSplitHandle(), backing = new MongoSplitStateBackingStore(handle);
+  await backing.init();
+  const state = new StateService('/unused/state.json', undefined, backing);
+  state.load();
+  const at = '2026-07-21T00:00:00.000Z';
+  state.addProject({ id: 'repo', name: 'Repo', slug: 'repo', kind: 'git', createdAt: at, updatedAt: at });
+  state.save(); await state.flush();
+  const owner = { projectId: 'repo', requestedAt: at };
+  const snapshot = {
+    id: 'replica', profileId: 'api', memberId: '1', engine: 'mongo' as const,
+    sourceDb: 'base', dbName: 'copy', infraContainer: 'store', clonedAt: at,
+  };
+  const saves = vi.spyOn(backing, 'save');
+  try {
+    state.addContainerTeardownTombstones([{ ...owner, containerName: 'old', removeVolumes: true }]);
+    state.addNetworkTeardowns([{ projectId: 'repo', name: 'net' }]);
+    state.addDeletedProjectWorktreeBucket('repo');
+    state.addPendingReplicaDbDrop({ ...owner, snapshot });
+    await state.flush();
+    const pending = await coldState(handle);
+    expect(pending.pendingContainerTeardowns).toEqual([{ ...owner, containerName: 'old', removeVolumes: true }]);
+    expect(pending.pendingNetworkTeardowns).toEqual([{ projectId: 'repo', name: 'net' }]);
+    expect(pending.deletedProjectWorktreeBuckets?.[0].projectId).toBe('repo');
+    expect(pending.pendingReplicaDbDrops).toEqual([{ ...owner, snapshot }]);
+
+    state.removeContainerTeardownTombstone('old');
+    state.removeNetworkTeardown('net', 'repo');
+    state.removeDeletedProjectWorktreeBucket('repo');
+    state.removePendingReplicaDbDrop('copy', 'store');
+    await state.flush();
+    const cleared = await coldState(handle);
+    expect(cleared.pendingContainerTeardowns ?? []).toEqual([]);
+    expect(cleared.pendingNetworkTeardowns ?? []).toEqual([]);
+    expect(cleared.deletedProjectWorktreeBuckets ?? []).toEqual([]);
+    expect(cleared.pendingReplicaDbDrops ?? []).toEqual([]);
+    expect(cleared.projects?.map(p => p.id)).toContain('repo');
+    expect(saves.mock.calls.map(([, hints]) => hints)).toEqual(Array.from({ length: 8 }, () => [{ kind: 'global' }]));
+  } finally { saves.mockRestore(); await backing.close(); }
 });

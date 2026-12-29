@@ -9158,6 +9158,85 @@ describe('Branch Routes', () => {
         : { status: 'error', errorMessage: '测试准备源码失败' });
     });
 
+    describe('环境变量保存范围', () => {
+      it.each(['default', 'scoped-preview', '_global'] as const)('%s 单项、替换和删除只写配置与所属审计，重开后一致', async scope => {
+        const { MongoSplitStateBackingStore } = await import('../../src/infra/state-store/mongo-split-store.js');
+        const { FakeSplitHandle } = await import('../helpers/split-mongo.js');
+        const handle = new FakeSplitHandle();
+        const backing = new MongoSplitStateBackingStore(handle);
+        await backing.init();
+        const original = stateService.getBackingStore();
+        stateService.setBackingStore(backing);
+        try {
+          stateService.addBranch({ id: 'scoped-preview', projectId: 'default', branch: 'feature/env',
+            worktreePath: path.join(tmpDir, 'worktrees', 'env'), status: 'idle', createdAt: new Date().toISOString(), services: {} });
+          stateService.setCustomEnv({ UNRELATED: 'untouched' }, scope === '_global' ? 'default' : '_global');
+          stateService.save(); await stateService.flush();
+          const writes = vi.spyOn(backing, 'save');
+          const expected = scope === 'default' ? ['projects:default']
+            : scope === '_global' ? ['global'] : ['global', 'projects:default'];
+          const verify = async (method: string, key: string, body: unknown, env: Record<string, string>, op: string) => {
+            writes.mockClear();
+            expect((await request(server, method, '/api/env' + key + '?scope=' + scope, body)).status).toBe(200);
+            await stateService.flush();
+            expect(writes.mock.calls).toHaveLength(1);
+            expect(writes.mock.calls[0][1]?.map(h => h.kind + (h.id ? ':' + h.id : '')).sort()).toEqual(expected);
+            const next = new MongoSplitStateBackingStore(handle);
+            await next.init();
+            try {
+              const data = next.load()!;
+              const project = data.projects!.find(x => x.id === 'default')!;
+              const current = scope === 'default' ? project.customEnv : data.customEnv![scope];
+              expect(current).toEqual(env);
+              if (scope === 'default') expect(project.defaultEnv).toEqual(env);
+              expect(scope === '_global' ? project.customEnv : data.customEnv!._global).toEqual({ UNRELATED: 'untouched' });
+              const logs = scope === '_global' ? data.globalEnvironmentChangeLog : project.envChangeLog;
+              const entry = logs?.find(row => row.op === op && row.keys.includes(key.slice(1) || 'SECOND'));
+              expect(entry).toBeDefined();
+              expect(entry?.facts?.[0]?.scope).toBe(scope === 'default' ? 'project' : scope === '_global' ? 'global' : 'branch');
+              expect(JSON.stringify(logs)).not.toContain('fixture-only-content');
+            } finally { await next.close(); }
+          };
+          await verify('PUT', '/FIRST', { value: 'fixture-only-content' }, { FIRST: 'fixture-only-content' }, 'set');
+          await verify('PUT', '', { SECOND: 'other' }, { SECOND: 'other' }, 'bulk-replace');
+          await verify('DELETE', '/SECOND', undefined, {}, 'delete');
+        } finally {
+          stateService.setBackingStore(original);
+          await backing.close();
+        }
+      });
+
+      it('旧项目删除全局兼容桶中的键也保留项目模板和审计的修改', async () => {
+        const project = stateService.getProject('default')!;
+        delete project.customEnv;
+        project.defaultEnv = { LEGACY: 'old' };
+        stateService.getState().customEnv!.default = { LEGACY: 'old' };
+        const saves = vi.spyOn(stateService, 'save');
+        try {
+          expect((await request(server, 'DELETE', '/api/env/LEGACY?scope=default')).status).toBe(200);
+          expect(saves).toHaveBeenCalledTimes(1);
+          expect(saves.mock.calls[0][0]).toEqual(expect.arrayContaining([
+            { kind: 'projects', id: 'default' }, { kind: 'global' },
+          ]));
+          expect(stateService.getCustomEnvScope('default')).toEqual({});
+          expect(project.defaultEnv).toEqual({});
+          expect(project.envChangeLog?.some(row => row.op === 'delete' && row.keys.includes('LEGACY'))).toBe(true);
+        } finally { saves.mockRestore(); }
+      });
+
+      it('没有可记的键时仍保存空的项目配置和模板', async () => {
+        const project = stateService.getProject('default')!;
+        project.customEnv = {};
+        project.defaultEnv = { OLD: 'old' };
+        const saves = vi.spyOn(stateService, 'save');
+        try {
+          expect((await request(server, 'PUT', '/api/env?scope=default', {})).status).toBe(200);
+          expect(saves.mock.calls).toEqual([[[{ kind: 'projects', id: 'default' }]]]);
+          expect(project.defaultEnv).toEqual({});
+        } finally { saves.mockRestore(); }
+      });
+    });
+
     it('迁移环境变量时先确认目标，拒写保留全局原件，再次提交成功后才能删除', async () => {
       const { MongoSplitStateBackingStore } = await import('../../src/infra/state-store/mongo-split-store.js');
       const { FakeSplitHandle } = await import('../helpers/split-mongo.js');
@@ -10076,7 +10155,12 @@ describe('Branch Routes', () => {
       branch.errorMessage = 'build failed';
       stateService.save();
 
+      const saves = vi.spyOn(stateService, 'save');
       const res = await request(server, 'POST', '/api/branches/feature-test/reset');
+      const scopes = saves.mock.calls.map(([hints]) => hints);
+      saves.mockRestore();
+      expect(scopes).toContainEqual([{ kind: 'branches', id: 'feature-test' }]);
+      expect(scopes.every(hints => !!hints?.length)).toBe(true);
       expect(res.status).toBe(200);
       expect((res.body as any).operationId).toMatch(/^op_/);
 

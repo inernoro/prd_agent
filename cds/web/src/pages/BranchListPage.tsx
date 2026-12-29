@@ -23,7 +23,7 @@ import type { ReleasePreflightResult } from './release-center/types';
 import { projectUnavailable } from '../lib/project-availability.js';
 import { BranchListOverview } from '@/components/branch/BranchListOverview';
 import { Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { CoolPolicyEditorModal } from '@/components/branch/CoolPolicyEditorModal';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import {
   Activity,
@@ -4985,7 +4985,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         />
       }
     >
-      <Workspace fluid>
+      <Workspace fluid className="cds-borderless-main">
         {/* Hero: search-or-paste branch with autocomplete dropdown — replaces
             the old left "tracked / remote" two-list panel which the user
             said wasn't useful. Daily flow: focus the input, see all branches,
@@ -5223,7 +5223,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
               <div className={masterRailOpen ? 'mb-4 flex min-h-8 flex-wrap items-center justify-between gap-1.5' : 'mb-4 flex h-8 items-center justify-between gap-2'} data-testid="branch-quick-filter-bar" data-keep-drawer-open>
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
                   {!masterRailOpen ? (
-                    <div className="relative flex h-8 min-w-0 max-w-[15.5rem] flex-1 items-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2.5 focus-within:border-primary sm:max-w-[17.5rem]">
+                    <div className="relative flex h-8 min-w-0 max-w-[15.5rem] flex-1 items-center rounded-md border border-transparent bg-[hsl(var(--surface-sunken))] px-2.5 transition-colors focus-within:border-primary/50 focus-within:bg-[hsl(var(--surface-raised))] sm:max-w-[17.5rem]">
                       <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
                       <input
                         type="search"
@@ -5235,7 +5235,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                             setGridFilterQuery('');
                           }
                         }}
-                        placeholder="过滤：名称 / 作者 / SHA / :端口 / #PR…"
+                        placeholder="过滤名称 / 作者 / SHA / #PR"
                         aria-label="即时过滤当前分支列表"
                         className="h-full w-full min-w-0 bg-transparent text-xs font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
                       />
@@ -5254,7 +5254,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   ) : null}
 
                   <div
-                    className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 p-0.5 text-xs"
+                    className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-md border-0 bg-[hsl(var(--surface-sunken))] p-0.5 text-xs"
                     role="group"
                     aria-label="分支展示密度"
                     data-testid="branch-density-switcher"
@@ -5304,13 +5304,14 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                       }}
                       className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
                         batchSelectMode || selectedBranchIds.length > 0
-                          ? 'border-primary/50 bg-primary/10 font-semibold text-primary'
-                          : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] text-muted-foreground hover:text-foreground'
+                          ? 'border-primary/45 bg-primary/10 font-semibold text-primary'
+                          : 'border-transparent bg-[hsl(var(--surface-sunken))] text-muted-foreground hover:bg-[hsl(var(--accent))]/75 hover:text-foreground'
                       }`}
                       title="开启批量勾选：可一键批量停止闲置分支腾容量或批量重部署"
                     >
                       <CheckSquare className="h-3.5 w-3.5 shrink-0" />
-                      <span className={masterRailOpen ? 'hidden 2xl:inline' : 'hidden lg:inline'}>批量选择</span>
+                      <span className={masterRailOpen ? 'hidden' : 'sm:hidden'}>批量</span>
+                      <span className={masterRailOpen ? 'hidden 2xl:inline' : 'hidden sm:inline'}>批量选择</span>
                       {selectedBranchIds.length > 0 ? (
                         <span className="font-mono font-semibold tabular-nums">({selectedBranchIds.length})</span>
                       ) : null}
@@ -6490,88 +6491,6 @@ interface BranchCardHandlers {
  * 名称固定 <branch>-replicaset-N；操作面收敛为「打开详情 / 预览本组」，
  * 不提供删除/部署等分支级动作（避免误伤真分支）。
  */
-/**
- * 降温条件快捷编辑弹窗（2026-07-26 用户拍板）：调度器降温提示条悬浮出的入口。
- * 改的是 CDS 系统设置里的调度器空闲阈值（全部分支生效）——调度器每 tick 读
- * 配置，保存即刻生效，下一轮降温判定就按新阈值走。
- */
-function CoolPolicyEditorModal({ onClose }: { onClose: () => void }): JSX.Element {
-  const [minutes, setMinutes] = useState('');
-  const [enabled, setEnabled] = useState(true);
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'saving' | 'error'>('loading');
-  const [message, setMessage] = useState('');
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-  useEffect(() => {
-    apiRequest<{ config?: { idleTTLSeconds?: number; enabled?: boolean } | null }>('/api/scheduler/state?view=display')
-      .then((snap) => {
-        setMinutes(String(Math.max(1, Math.round((snap.config?.idleTTLSeconds ?? 900) / 60))));
-        setEnabled(snap.config?.enabled ?? true);
-        setPhase('ready');
-      })
-      .catch((err) => {
-        setMessage(err instanceof ApiError ? err.message : String(err));
-        setPhase('error');
-      });
-  }, []);
-  const save = async (): Promise<void> => {
-    const m = Number(minutes);
-    if (!Number.isInteger(m) || m < 1 || m > 1440) { setMessage('阈值必须是 1-1440 的整数分钟'); return; }
-    setPhase('saving');
-    setMessage('');
-    try {
-      await apiRequest('/api/scheduler/config', { method: 'PUT', body: { enabled, idleTTLSeconds: m * 60 } });
-      setMessage('已保存并即刻生效：下一轮降温判定按新阈值执行');
-      setPhase('ready');
-      window.setTimeout(onClose, 1200);
-    } catch (err) {
-      setMessage(err instanceof ApiError ? err.message : String(err));
-      setPhase('ready');
-    }
-  };
-  return createPortal(
-    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
-      <div className="w-full max-w-sm rounded-xl border border-[hsl(var(--hairline))] bg-background p-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-1 text-sm font-semibold">设置降温条件</div>
-        <p className="mb-3 text-xs text-muted-foreground">
-          CDS 系统设置 · 调度器空闲阈值（对全部分支生效）。保存即刻生效——调度器下一轮判定就按新值执行；被降温的分支访问预览或手动启动即回温。
-        </p>
-        {phase === 'loading' ? <ContentLoading label="读取降温配置" variant="rows" /> : (
-          <>
-            <div className="flex items-center gap-2">
-              <label className="text-xs text-muted-foreground" htmlFor="cool-idle-minutes">空闲超过</label>
-              <input
-                id="cool-idle-minutes"
-                className="h-9 w-24 rounded-md border border-input bg-background px-3 font-mono text-sm outline-none focus:ring-2 focus:ring-ring"
-                value={minutes}
-                inputMode="numeric"
-                onChange={(e) => setMinutes(e.target.value)}
-              />
-              <span className="text-xs text-muted-foreground">分钟自动降温</span>
-            </div>
-            <label className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
-              <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-              启用调度器自动降温（关闭 = 所有分支永不自动降温）
-            </label>
-          </>
-        )}
-        {message ? <div className={`mt-3 text-xs ${message.startsWith('已保存') ? 'text-ok' : 'text-destructive'}`}>{message}</div> : null}
-        <div className="mt-4 flex justify-end gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={onClose}>取消</Button>
-          <Button type="button" size="sm" disabled={phase !== 'ready'} onClick={() => void save()}>
-            {phase === 'saving' ? <Loader2 className="animate-spin" /> : null}
-            保存并生效
-          </Button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
 function ReplicaGroupCard({ branch, groupIndex, group, previewBase, onDetail }: {
   branch: BranchSummary;
   groupIndex: number;
@@ -7672,19 +7591,17 @@ const BranchCard = memo(function BranchCard({
               const chipRebuilding = Boolean(buildPhase) && ['building', 'starting', 'restarting'].includes(resource.status);
               const showPort = chipDisplay.port && typeof resource.port === 'number';
               const chipToneClass = chipStatus === 'running'
-                ? 'border-ok/25 bg-ok-soft text-foreground/85 hover:border-ok/40 hover:bg-ok-soft hover:text-foreground'
+                ? 'border-transparent bg-ok-soft text-foreground/85 hover:bg-ok-soft hover:text-foreground'
                 : chipStatus === 'error'
-                  ? 'border-destructive/30 bg-destructive/10 text-foreground/85 hover:border-destructive/45 hover:bg-destructive/15 hover:text-foreground'
+                  ? 'border-transparent bg-destructive/10 text-foreground/85 hover:bg-destructive/15 hover:text-foreground'
                   : isInterim
-                    ? 'border-info/30 bg-info-soft text-foreground/85 hover:border-info/45 hover:bg-info-soft hover:text-foreground'
-                    : 'border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))]/75 text-foreground/75 hover:border-primary/30 hover:bg-[hsl(var(--surface-raised))]/90 hover:text-foreground';
+                    ? 'border-transparent bg-info-soft text-foreground/85 hover:bg-info-soft hover:text-foreground'
+                    : 'border-transparent bg-[hsl(var(--surface-sunken))] text-foreground/75 hover:bg-[hsl(var(--accent))]/80 hover:text-foreground';
               return (
                 <button
                   key={resource.id}
                   type="button"
-                  className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.035)] transition-[background-color,border-color,color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 ${chipToneClass} ${
-                    resource.access === 'external' ? 'ring-1 ring-[hsl(var(--hairline))]' : ''
-                  }${finishAnimating ? ' cds-finish-chip' : ''}${chipRebuilding ? ' opacity-55' : ''}`}
+                  className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-[background-color,border-color,color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 ${chipToneClass}${finishAnimating ? ' cds-finish-chip' : ''}${chipRebuilding ? ' opacity-55' : ''}`}
                   style={finishAnimating ? { animationDelay: `${700 + chipIndex * 40}ms` } : undefined}
                   title={`${resource.displayName}\n${resource.serviceName}${resource.containerName ? ` · ${resource.containerName}` : ''}${typeof resource.port === 'number' ? `\n端口 :${resource.port}` : ''}\n点击打开资源面板`}
                   aria-label={`打开 ${resource.displayName} 资源面板`}
@@ -7734,7 +7651,7 @@ const BranchCard = memo(function BranchCard({
               >
                 <button
                   type="button"
-                  className="inline-flex h-6 shrink-0 items-center rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))]/75 px-2 text-xs text-muted-foreground transition-colors hover:border-primary/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                  className="inline-flex h-6 shrink-0 items-center rounded-md border border-transparent bg-[hsl(var(--surface-sunken))] px-2 text-xs text-muted-foreground transition-colors hover:bg-[hsl(var(--accent))]/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
                   title={`还有 ${foldedAppCount} 个服务端口${infraResources.length > 0 ? `、${infraResources.length} 项项目共享设施` : ''}，点击或悬浮展开`}
                   aria-haspopup="menu"
                   aria-expanded={portsPopoverOpen}
@@ -8014,7 +7931,7 @@ const BranchCard = memo(function BranchCard({
 
       {handlers.canManageConsole && coolEditOpen ? <CoolPolicyEditorModal onClose={() => setCoolEditOpen(false)} /> : null}
       <footer
-        className={`relative mt-auto flex h-[3.5rem] shrink-0 items-center gap-2.5 border-t border-transparent px-5 ${buildPhase ? 'bg-[hsl(var(--surface-sunken))]' : 'bg-[hsl(var(--surface-sunken))]/32'}`}
+        className={`relative mt-auto flex h-[3.5rem] shrink-0 items-center gap-2.5 border-t-0 px-5 ${buildPhase ? 'bg-[hsl(var(--surface-sunken))]' : 'bg-[hsl(var(--surface-sunken))]/28'}`}
         onClick={(event) => {
           const target = event.target as HTMLElement;
           if (target.closest('button,a,input,textarea,select,[role="menuitem"]')) {
@@ -8022,11 +7939,7 @@ const BranchCard = memo(function BranchCard({
           }
         }}
       >
-        {!phaseBarSource ? (
-          <span aria-hidden className="pointer-events-none absolute inset-x-4 top-0 h-px bg-[hsl(var(--hairline)_/_0.68)]" />
-        ) : null}
-        {/* 阶段条：页脚顶边一条细线。构建中 / 刚失败 / 刚完成三种时刻才有，平时不画
-            （一条不表示任何进度的线只是噪音）。样式与读法见 index.css 的 .cds-phase-bar。 */}
+        {/* 阶段条：页脚顶边一条细线。构建中 / 刚失败 / 刚完成三种时刻才有，平时不画（Wave 5 去卡底横切线）。 */}
         {phaseBarSource ? (
           <div
             className={`cds-phase-bar${buildClock?.overdue ? ' cds-phase-bar--overdue' : ''}${failedPhase ? ' cds-phase-bar--failed' : ''}${finishing ? (finishAnimating ? ' cds-phase-bar--finish' : ' cds-phase-bar--done') : ''}`}

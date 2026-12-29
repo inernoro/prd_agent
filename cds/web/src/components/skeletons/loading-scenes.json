@@ -112,6 +112,13 @@
     "workspace": "fluid"
   },
   {
+    "route": "/perception",
+    "name": "感知",
+    "page": "pages/PerceptionPage.tsx",
+    "kind": "perception",
+    "workspace": "bleed"
+  },
+  {
     "route": "/status",
     "name": "监控中心",
     "page": "pages/StatusPage.tsx",
@@ -181,6 +188,14 @@
     "name": "设备接入",
     "page": "pages/DeviceConnectPage.tsx",
     "kind": "auth",
+    "workspace": "standalone",
+    "scope": "standalone"
+  },
+  {
+    "route": "/confirm-decision",
+    "name": "决策确认",
+    "page": "pages/DecisionConfirmationPage.tsx",
+    "kind": "decision-confirmation",
     "workspace": "standalone",
     "scope": "standalone"
   },

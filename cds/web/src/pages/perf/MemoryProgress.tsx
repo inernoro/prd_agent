@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiUrl } from '@/lib/api';
 import { ChevronDown, MemoryStick } from 'lucide-react';
-import { hasMemoryHistory, hasMemorySnapshot, type MemoryReport, type MemoryPeriod } from '../../../../src/shared/memory-progress';
+import { validSleepEstimate, hasMemoryHistory, hasMemorySnapshot, type MemoryReport, type MemoryPeriod } from '../../../../src/shared/memory-progress';
 import { usePlanningRead } from '../engineering-planning/planning-ui';
 import './memory-progress.css';
 
@@ -18,7 +18,8 @@ export function MemoryProgress({project,reload,range,select}:{
   const {data:raw, error, loading} = usePlanningRead<MemoryReport>('/api/speed/memory?' + query,reload);
   const data = hasMemorySnapshot(raw) ? raw : null;
   const malformedHistory = !!data && !!period && data.timeline !== null && !hasMemoryHistory(data.timeline);
-  const broken = loading || error ? null : !data ? 'invalid-snapshot' : malformedHistory ? 'invalid-history' : null;
+  const badSleep = data?.current.sleep !== undefined && !validSleepEstimate(data.current.sleep);
+  const broken = loading || error ? null : !data ? 'invalid-snapshot' : malformedHistory ? 'invalid-history' : badSleep ? 'invalid-sleep' : null;
   useEffect(() => {
     if (!broken) return;
     // A proxy can return HTTP 200 with a different shape. No browser URL, project, or payload.
@@ -50,6 +51,39 @@ export function MemoryProgress({project,reload,range,select}:{
   </section>;
 }
 
+function span(seconds:number) {
+  if (seconds % 3600 === 0) return (seconds / 3600) + ' 小时';
+  if (seconds % 60 === 0) return (seconds / 60) + ' 分钟';
+  return seconds + ' 秒';
+}
+
+function SleepPanel({estimate}:{estimate:NonNullable<MemoryReport['current']['sleep']>}) {
+  const [normal] = estimate.tiers;
+  const note = estimate.status === 'enabled'
+    ? '内存紧张时每 ' + span(estimate.tickSeconds) + ' 评估一次，每次最多休眠一条未保护的预览。'
+    : estimate.status === 'disabled' ? '调度器已停用。' : '访问或运行记录待确认，暂时无法估算。';
+  return <section className="sp-memory-sleep" aria-label="预览休眠">
+    <div className="sp-memory-key">
+      <b>预览休眠</b>
+      <span>常规空闲门槛 {span(normal.idleSeconds)}</span>
+      <small>预算充足时可继续运行</small>
+    </div>
+    <small>{note}</small>
+    {estimate.status === 'enabled' && <>
+      <table aria-label="当前休眠候选占用">
+        <thead><tr><th>触发条件</th><th>至少空闲</th><th>候选分支</th><th>当前占用</th></tr></thead>
+        <tbody>{estimate.tiers.map(t => <tr key={t.waitSeconds}>
+          <td>{t.waitSeconds === 0 ? '内存紧张' : '连续等 ' + span(t.waitSeconds)}</td>
+          <td>{span(t.idleSeconds)}</td>
+          <td>{t.candidates} 条</td>
+          <td>{t.observedMiB !== null ? ram(t.observedMiB) : t.candidates ? '已测 ' + t.measured + '/' + t.candidates : '—'}</td>
+        </tr>)}</tbody>
+      </table>
+      <small>{estimate.tiers.length > 1 && '同一启动请求持续等内存时才放宽门槛。'}只估算运行正常、近期无操作的预览。各行可能重复，实际释放量以休眠后读数为准。</small>
+    </>}
+  </section>;
+}
+
 export function MemoryDetails({report}:{report:MemoryReport}) {
   const {current:c,timeline:t} = report;
   const [at,setAt] = useState<number>();
@@ -74,6 +108,9 @@ export function MemoryDetails({report}:{report:MemoryReport}) {
     <small>{c.sampledAt != null
       ? time(c.sampledAt)+' 采到 '+c.measured+' / '+c.running+' 个分支容器的内存。'
       : '暂无近期运行容器读数。'}分支合计不含共享数据库和主控。</small>
+    {c.sleep !== undefined && (validSleepEstimate(c.sleep)
+      ? <SleepPanel estimate={c.sleep} />
+      : <small role="status">休眠估算暂时不可用。</small>)}
     {pair && <div className="sp-memory-pair">
       <b>{time(pair.at)} 最近一次内存休眠</b>
       <small>两分钟内相邻采样，其他任务也会影响结果。</small>

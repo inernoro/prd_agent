@@ -2,7 +2,7 @@ import { DtsSkeleton } from './DtsSkeleton';
 import { CodeReviewsSkeleton } from './CodeReviewsSkeleton';
 import { useState } from 'react';
 import { readProjectInventoryPreferences } from '@/lib/projectInventoryPreferences';
-import { FolderGit2, KeyRound, LayoutGrid, List, Plus, Search } from 'lucide-react';
+import { FolderGit2, KeyRound, LayoutGrid, List, LoaderCircle, Plus, Search } from 'lucide-react';
 import { PROJECT_STATUS_FILTERS, ProjectInventoryLayout } from '@/components/project/ProjectInventoryHeader';
 import { Button } from '@/components/ui/button';
 import { AuthPageSkeleton } from './AuthPageSkeleton';
@@ -251,6 +251,17 @@ export function ConsoleGenericSkeleton(): JSX.Element {
   );
 }
 
+export function DecisionConfirmationSkeleton() {
+  const label = '正在核对决定和登录账号';
+  return <main className="grid min-h-dvh place-items-center bg-background px-4 py-8 text-foreground" aria-busy="true">
+    <div className="cds-auth-card w-full max-w-xl">
+      <p role="status" aria-label={label} className="flex items-center gap-2 text-sm">
+        <LoaderCircle className="size-5 animate-spin motion-reduce:animate-none" aria-hidden />{label}…
+      </p>
+    </div>
+  </main>;
+}
+
 /** 路由 → 骨架形状。控制台外壳在 chunk 未到时按它画，和页面自己等数据时画的是同一副。 */
 export function pageSkeletonForPath(pathname: string, capabilities: { canManageProjects?: boolean; canManageSettings?: boolean; monitoringHome?: boolean; search?: string; hash?: string } = {}): JSX.Element {
   const scene = loadingSceneForPath(pathname);
@@ -270,6 +281,7 @@ export function pageSkeletonForPath(pathname: string, capabilities: { canManageP
   }
   switch (scene?.kind) {
     case 'auth': return <AuthPageSkeleton />;
+    case 'decision-confirmation': return <DecisionConfirmationSkeleton />;
     case 'activation': return <div className="grid min-h-dvh place-items-center bg-background px-4">
       <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 sm:p-9">
         <LoadingBlock label="正在核对邀请" />
@@ -287,6 +299,18 @@ export function pageSkeletonForPath(pathname: string, capabilities: { canManageP
       const hasScope = Boolean((params.get('project') && params.get('target')) || params.get('request') || pathname.split('/')[3]);
       return <ReleaseApprovalSkeleton hasScope={hasScope} />;
     }
+    case 'perception': return (
+      <div className="flex min-h-0 flex-1 flex-col gap-4 p-5" role="status" aria-label="正在载入感知网络">
+        <span className="cds-loading-skeleton-line h-8 w-40" />
+        <div className="cds-loading-skeleton-panel min-h-0 flex-1" />
+        <div className="grid grid-cols-3 gap-4 sm:grid-cols-6">
+          {Array.from({ length: 6 }, (_, i) => <span key={i} className="cds-loading-skeleton-line h-6" />)}
+        </div>
+        <div className="grid h-[24%] grid-cols-2 gap-3 sm:grid-cols-3">
+          {Array.from({ length: 6 }, (_, i) => <div key={i} className="cds-loading-skeleton-panel" />)}
+        </div>
+      </div>
+    );
     case 'monitor': return scene.route === '/status' && readStatusLocation(new URLSearchParams(capabilities.search)).view === 'home' ? <MonitorHomeSkeleton /> : <MonitorCenterSkeleton />;
     case 'project-monitor': return <ProjectStatusSkeleton />;
     case 'branch-detail': {

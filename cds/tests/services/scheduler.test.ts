@@ -113,6 +113,45 @@ describe('SchedulerService', () => {
       });
     });
 
+    it('休眠估算使用同一套压力门槛，排除保护、近期操作及其他项目，不推动调度', async () => {
+      const a = preview('a', 25);
+      const b = preview('b', 15);
+      preview('c', 4.5);
+      preview('d', 2.5);
+      preview('active', 30, { lastReadyAt:earlier(1) });
+      preview('pin', 26, { pinnedByUser:true });
+      preview('hidden', 48, { projectId:'other' });
+      preview('recent', 1);
+      let reads = 0;
+      scheduler.setPreviewActivitySource(async () => {
+        reads++;
+        return {version:1, startedAt:clock.now()-30_000, generatedAt:clock.now(), branches:[]};
+      }, () => false, clock.now()-15_000);
+      const measure = vi.fn((value: BranchEntry) => value.id === 'c' ? null : 20);
+      const estimate = () => scheduler.sleepEstimate(new Set([projectId]),measure)!;
+      expect(estimate().status).toBe('unknown');
+      expect(measure).not.toHaveBeenCalled();
+      await scheduler.readPreviewActivityStatus();
+      const report = estimate();
+      expect(report.status).toBe('enabled');
+      expect(report.tiers.map(t=>[t.waitSeconds,t.idleSeconds,t.candidates,t.measured,t.observedMiB])).toEqual([
+        [0,86400,1,1,20],[120,43200,2,2,40],[300,14400,3,2,null],[600,7200,4,3,null],
+      ]);
+      expect(measure.mock.calls.map(([item])=>item.id).sort()).toEqual(['a','b','c','d']);
+      expect(JSON.stringify(report)).not.toMatch(/memory-test|hidden|projectId|branchId/);
+      expect(scheduler.getSnapshot().lastCooling).toBeUndefined();
+      scheduler.touch(a.id);
+      scheduler.pin(b.id);
+      scheduler.setIdleTTLSeconds(3 * 3600);
+      expect(estimate().tiers.map(t=>[t.waitSeconds,t.candidates])).toEqual([[0,1],[600,2]]);
+      clock.advance(121_000);
+      expect(estimate().tiers.every(t=>t.candidates === null && t.observedMiB === null)).toBe(true);
+      scheduler.setEnabled(false);
+      expect(estimate().status).toBe('disabled');
+      expect(reads).toBe(1);
+      expect(cooled).toEqual([]);
+    });
+
     it('只按持续内存阻塞逐级降温，常规 24 小时优先、每次一个、恢复即停', async () => {
       preview('normal',26);
       preview('twelve',12.9);

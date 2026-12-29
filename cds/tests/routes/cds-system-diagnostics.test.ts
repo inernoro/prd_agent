@@ -268,6 +268,11 @@ describe('正式浏览器样本收据', () => {
     recordMainThreadSection('api.branches.compute', 42);
     recordMainThreadSection('private-branch', 66);
     recordMainThreadSection('state.snapshot.global.runs', 37);
+    recordMainThreadSection('state.snapshot.slice.projects', 23);
+    recordMainThreadSection('state.snapshot.slice.private-branch', 66);
+    recordMainThreadSection('state.history.envChangeLog', 18);
+    recordMainThreadSection('state.history.private-branch', 37);
+    recordMainThreadSection('state.history.private', 15);
     await mongoReadMeter.read('cds_design_workspace_commits', { toArray: async () => [{ note: 'private-branch' }] });
     const res = await call(server, 'GET', url + '?project=proj_1', owner);
     expect(res.body).toHaveProperty('hostMemory');
@@ -279,6 +284,11 @@ describe('正式浏览器样本收据', () => {
     expect([...data.thread.current.rows, ...data.thread.previous?.rows ?? []]).toContainEqual(expect.objectContaining({name:'计算分支列表'}));
     expect([...data.thread.current.rows, ...data.thread.previous?.rows ?? []]).toContainEqual(
       expect.objectContaining({name:'快照细分 · 发布与任务记录'}));
+    const displayed = [...data.thread.current.rows, ...data.thread.previous?.rows ?? []];
+    for (const name of ['增量快照 · 项目', '历史编码 · 项目环境变更', '历史编码 · 受限记录']) {
+      expect(displayed).toContainEqual(expect.objectContaining({ name }));
+    }
+    expect(res.body.r2).toMatchObject({ startedAt: expect.any(Number), rows: expect.any(Array) });
     expect(res.body.database).toMatchObject({ current: expect.any(Object), startup: expect.any(Object) });
     expect(res.body.libraryCheckpoints).toMatchObject({ restored: expect.any(Number), written: expect.any(Number) });
     expect(Object.values(res.body.libraryCheckpoints).every(Number.isSafeInteger)).toBe(true);

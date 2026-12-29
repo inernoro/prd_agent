@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.44"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.46"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -4675,6 +4675,65 @@ def _repayment_screenshot(stage: str, source: str, rectangle: str) -> dict:
             "mark": dict(zip(("x", "y", "width", "height"), position))}
 
 
+def _decision_confirmation(args: argparse.Namespace, project: str, request: Callable[..., dict[str, Any]]) -> None:
+    """Issue at most once. Resuming or waiting never repeats the write or needs the ticket."""
+    route = "/decision-confirmations"
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", args.id) or args.if_version < 1 or not 1 <= args.timeout <= 900:
+        die("请核对提案编号、版本和等待秒数（1 至 900）")
+    target = {"proposalId": args.id, "expectedVersion": args.if_version}
+    request_id = getattr(args, "request_id", None)
+
+    def checked(data: dict[str, Any]) -> dict[str, Any]:
+        rid = data.get("requestId")
+        if (data.get("projectId") != project or data.get("proposalId") != args.id
+                or type(data.get("expectedVersion")) is not int or data["expectedVersion"] != args.if_version
+                or not isinstance(rid, str) or not re.fullmatch(r"[a-f0-9-]{36}", rid)
+                or (request_id is not None and rid != request_id)
+                or not isinstance(data.get("expiresAt"), str) or not data["expiresAt"]):
+            die("确认回执与项目、提案、版本或请求编号不符，请核对原请求")
+        return {"projectId": project, **target, "requestId": rid, "expiresAt": data["expiresAt"], "status": data.get("status")}
+
+    if args.planning_action == "request-confirmation":
+        host = urllib.parse.urlsplit(_cds_base())
+        if host.scheme != "https" and host.hostname not in ("localhost", "127.0.0.1", "::1"):
+            die("请使用 HTTPS 的 CDS 主站发起决策确认")
+        data = request("POST", route, target)
+        receipt = checked(data)
+        request_id = receipt["requestId"]
+        ticket = data.get("ticket")
+        if (receipt["status"] != "pending" or not isinstance(ticket, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", ticket)
+                or not isinstance(data.get("title"), str) or not data["title"].strip()):
+            die("CDS 未返回有效的待确认链接，请先核对提案")
+        fragment = urllib.parse.urlencode({"project": project, "proposal": args.id, "ticket": ticket})
+        link = {**receipt, "title": data["title"], "rationale": data.get("rationale"),
+                "confirmationUrl": _cds_base() + "/confirm-decision#" + fragment}
+        if args.no_wait:
+            ok(link)
+        # Show the link before blocking. Keep stdout a single, final JSON receipt.
+        print(json.dumps(link, ensure_ascii=False), file=sys.stderr, flush=True)
+    if not request_id or not re.fullmatch(r"[a-f0-9-]{36}", request_id):
+        die("请使用原确认请求编号继续等待")
+    path = route + "/" + args.id + "?" + urllib.parse.urlencode({"requestId": request_id})
+    deadline = time.monotonic() + args.timeout
+    while True:
+        data = request("GET", path)
+        receipt = checked(data)
+        state = receipt["status"]
+        if state == "confirmed":
+            decision_id = data.get("decisionId")
+            if not isinstance(decision_id, str) or not decision_id.strip():
+                die("未收到正式决策编号，请用原请求核对")
+            ok({**receipt, "decisionId": decision_id}, note="成员已确认，已核对决策编号")
+        if state in ("expired", "rejected", "withdrawn", "changed", "handled"):
+            die("此次链接未完成确认，请根据状态核对提案", code=2, extra={"confirmation": receipt})
+        if state != "pending":
+            die("无法核对决策确认状态，请检查原请求")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            die("成员尚未确认，请用原请求编号继续等待，不要重新发起", code=3, extra={"confirmation": receipt})
+        time.sleep(min(3, remaining))
+
+
 def cmd_planning(args: argparse.Namespace) -> None:
     bound = os.environ.get("CDS_PROJECT_ID", "").strip()
     project = (args.project or bound).strip()
@@ -4716,6 +4775,8 @@ def cmd_planning(args: argparse.Namespace) -> None:
             if status == 0:
                 die("CDS 未返回可确认的结果，请检查连接后用原请求编号和内容重试" + retry_note if body
                     else "工程规划读取失败，请检查连接后重试", extra=retry)
+            if status == 409 and isinstance(result, dict) and result.get("error") == "replaced":
+                die("确认链接已被替换，请跟进最新请求", code=2, extra={"errorCode": "replaced"})
             if status == 409 and isinstance(result, dict) and result.get("error") == "possible_duplicate":
                 candidates = _planning_duplicate_candidates(result.get("candidates"))
                 die("请通过 debt duplicates 核对疑似重复，确认是两个问题时填写区别", code=2,
@@ -4767,6 +4828,9 @@ def cmd_planning(args: argparse.Namespace) -> None:
         ok(receipt)
 
     action = args.planning_action
+    if args.cmd == "decision" and action in ("request-confirmation", "wait-confirmation"):
+        _decision_confirmation(args, project, request)
+        return
     if args.cmd == "change":
         filters = {"archive": "1"} if args.archive else {}
         if args.branch:
@@ -5076,13 +5140,22 @@ def _register_planning_parser(sub: Any) -> None:
     decision = sub.add_parser("decision", help="在对话中记录和查询项目决策，成员可亲自确认").add_subparsers(dest="planning_action", required=True)
     pulls = sub.add_parser("pr", help="查询与工程规划关联的拉取请求").add_subparsers(dest="planning_action", required=True)
     subject_kinds = ("feature", "config", "preview", "module")
-    for routes, actions in ((proposal, ("create", "list", "withdraw")), (decision, ("search", "show", "record", "confirm")),
+    for routes, actions in ((proposal, ("create", "list", "withdraw")),
+                            (decision, ("search", "show", "record", "confirm", "request-confirmation", "wait-confirmation")),
                             (pulls, ("list", "show"))):
         for action in actions:
             parser = routes.add_parser(action)
             parser.set_defaults(func=cmd_planning)
             parser.add_argument("--project", help="CDS 项目 ID，默认当前仓库绑定项目")
-            if action in ("withdraw", "confirm"):
+            if action in ("request-confirmation", "wait-confirmation"):
+                parser.add_argument("id", help="待确认的决策提案编号")
+                parser.add_argument("--if-version", required=True, type=int, help="已核对的提案版本")
+                parser.add_argument("--timeout", type=int, default=900, help="限时等待成员确认（1 至 900 秒）")
+                if action == "request-confirmation":
+                    parser.add_argument("--no-wait", action="store_true", help="立即返回链接，交给成员后用 wait-confirmation 继续等待")
+                else:
+                    parser.add_argument("--request-id", required=True, help="发起时返回的 requestId，不需要链接或票据")
+            elif action in ("withdraw", "confirm"):
                 parser.add_argument("id", help="决策提案编号")
                 parser.add_argument("--if-version", required=True, type=int, help="从 proposal list 核对的提案版本")
                 parser.add_argument("--request-id")

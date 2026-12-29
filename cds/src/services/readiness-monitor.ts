@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { performance as runtime } from 'node:perf_hooks';
 import type { Socket } from 'node:net';
 import type { ExecResult, IShellExecutor } from '../types.js';
 import { ObservationExecutionError, OperationSlotsBusyError } from './isolated-shell-executor.js';
@@ -30,14 +31,18 @@ export const expectedSpaPaths = ['/project-list', '/branch-list', '/cds-settings
 // Each value is elapsed time from the same client start, never a wall clock.
 // Missing phases are unobserved, not a verdict on a particular service.
 const marks = ['assignedMs', 'connectedMs', 'sentMs', 'acceptedMs', 'enteredMs', 'finishedMs'] as const;
-type Stages = Partial<Record<typeof marks[number], number>>;
+// 与单个请求的阶段时间分开。统计覆盖 attach 到收到响应头或出错，包含探测自身。
+// activeMs 是进程事件循环的活跃时长，非 CPU 使用时长。并行探测的窗口会重叠。
+const counters = ['connections', 'requests', 'turns', 'activeMs'] as const;
+const metrics = [...marks, ...counters] as const;
+type Stages = Partial<Record<typeof metrics[number], number>>;
 // A streamed response can deliver headers before the server finishes writing.
 // Link only numeric snapshots while in flight. No request or socket is retained.
 const pendingWrites = new WeakMap<Stages, Set<Stages>>();
 function copyStages(stages?: Stages): { stages?: Stages } {
   if (!stages) return {};
   const copy: Stages = {};
-  for (const key of marks) {
+  for (const key of metrics) {
     const value = stages[key];
     if (value !== undefined && Number.isSafeInteger(value) && value >= 0) copy[key] = value;
   }
@@ -64,6 +69,8 @@ export interface RouteCheck extends RouteTiming {
  * decisions, no remote or local addresses in the resulting diagnostic.
  */
 export class RouteProbeTiming {
+  private connections = 0;
+  private requests = 0;
   private readonly active = new Map<number, {
     port: number;
     path: RouteTiming['path'];
@@ -79,10 +86,12 @@ export class RouteProbeTiming {
   }
 
   accepted(socket: Socket): void {
+    this.connections++;
     this.match(socket)?.mark('acceptedMs');
   }
 
   observe(req: http.IncomingMessage, res: http.ServerResponse): void {
+    this.requests++;
     if (req.method !== 'GET') return;
     const slot = this.match(req.socket);
     if (!slot || req.url !== slot.path) return;
@@ -92,6 +101,10 @@ export class RouteProbeTiming {
 
   attach(req: http.ClientRequest, port: number, path: RouteTiming['path'], elapsed: () => number) {
     const data: Stages = {};
+    const { connections, requests } = this;
+    const usage = runtime.eventLoopUtilization();
+    // 早期 Node 20 尚未提供 uvMetricsInfo。缺失时不报告轮次。
+    const turn = runtime.nodeTiming.uvMetricsInfo?.loopCount;
     const mark = (phase: typeof marks[number]) => {
       data[phase] ??= elapsed();
       if (phase === 'finishedMs') {
@@ -131,6 +144,11 @@ export class RouteProbeTiming {
     req.once('finish', () => mark('sentMs'));
     return (headers = false) => {
       stop();
+      data.connections = this.connections - connections;
+      data.requests = this.requests - requests;
+      data.activeMs = Math.round(runtime.eventLoopUtilization(usage).active);
+      const end = runtime.nodeTiming.uvMetricsInfo?.loopCount;
+      if (turn !== undefined && end !== undefined) data.turns = end - turn;
       if (headers && data.enteredMs !== undefined && data.finishedMs === undefined) {
         pendingWrites.set(data, new Set());
         return { stages: data };
