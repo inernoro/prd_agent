@@ -195,6 +195,40 @@ export function intervalLabel(seconds: number) {
   return seconds + ' 秒';
 }
 
+// 只给当前未结案的原线路生成交接文本。浏览器不接触上游文案、密钥或用户数据。
+export function quotaHandoff(feed: Feed): string | null {
+  const s = feed.data;
+  const row = s.focus;
+  const recovery = row?.recovery;
+  const model = recovery?.modelCode;
+  if (
+    feed.status !== 'live' ||
+    s.fault ||
+    !s.incident?.alertedAt ||
+    s.incident.closedAt ||
+    !s.ticket?.appliedAt ||
+    s.ticket.verifiedAt ||
+    !row?.lastQuotaAt ||
+    !model ||
+    row.unavailable !== 1 ||
+    latest(s)?.unavailable !== 1 ||
+    row.at < s.incident.alertedAt - 1000 ||
+    !['waiting', 'failed', 'fallback'].includes(recovery.phase)
+  )
+    return null;
+  return [
+    'MAP 测试环境 · 文学创作 · ' + model,
+    '北京时间 ' +
+      dayOf(row.lastQuotaAt) +
+      ' ' +
+      timeOf(row.lastQuotaAt) +
+      '，同一线路曾因额度用尽被拒。当前额度尚未核实。',
+    '请在供应商后台核对原线路额度和重置规则，无需传递密钥。',
+    '额度可用后，由获授权的使用者用原模型生成并保存配图标记。感知系统连续两次复核通过后解除预警。',
+    '测试版本 ' + s.revision.slice(0, 8) + ' · 回执 #' + s.ticket.id.slice(0, 12),
+  ].join('\n');
+}
+
 export function guardState(s: Live) {
   const j = s.ticket;
   if (!j) return s.incident?.alertedAt ? '等待自愈中心接手' : '等待可处置的预警';

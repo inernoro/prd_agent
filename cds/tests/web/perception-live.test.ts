@@ -3,6 +3,7 @@ import {
   describe as label,
   guardState,
   intervalLabel,
+  quotaHandoff,
   latest,
   seconds,
   titleFor,
@@ -136,6 +137,35 @@ describe('实时感知的判据', () => {
     expect(titleFor(f).tag).toBe('已恢复');
     expect(guardState(s)).toBe('原模型已恢复');
     expect(describeNodes(s, false).queue.label).toBe('原模型已恢复');
+  });
+  it('核验交接只包含本次可见的原模型、历史时间和动作，证据过期或结案后禁用', () => {
+    const f = feed();
+    const s = f.data;
+    warning(s);
+    expect(quotaHandoff(f)).toBeNull();
+    s.focus!.lastQuotaAt = at - 86_400_000;
+    expect(quotaHandoff(f)).toBeNull();
+    s.focus!.recovery = {
+      phase: 'waiting',
+      modelCode: 'public/model-1',
+      observedAt: at - 15_000,
+      startedAt: null,
+      completedAt: null,
+      markers: 0,
+    };
+    const copy = quotaHandoff(f);
+    expect(copy).toContain('public/model-1');
+    expect(copy).toContain('当前额度尚未核实');
+    expect(copy).toContain('配图标记');
+    expect(copy).toContain('北京时间');
+    expect(copy).not.toContain(s.branch);
+    expect(copy).not.toContain(s.ticket!.id);
+    expect(quotaHandoff({ ...f, status: 'stale' })).toBeNull();
+    s.fault = { code: 'revision', at };
+    expect(quotaHandoff(f)).toBeNull();
+    s.fault = null;
+    s.incident!.closedAt = at;
+    expect(quotaHandoff(f)).toBeNull();
   });
   it('断流、缺失和版本变化都不能显示为实时健康', () => {
     const f = feed();

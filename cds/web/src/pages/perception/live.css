@@ -92,9 +92,11 @@
 .ps-receipt h1 { margin-top:.5rem; }
 .ps-receipt .ps-modelCode { color:hsl(var(--foreground)); font-weight:600; overflow-wrap:anywhere; }
 .ps-receipt ol { margin:1.5rem 0; display:grid; gap:1.5rem; background:hsl(var(--surface-raised)); border-radius:.875rem; padding:1.5rem; }
-.ps-receipt li { display:grid; grid-template-columns:1.5rem auto 1fr; align-items:start; gap:1rem; }
+.ps-receipt li { display:grid; grid-template-columns:1.5rem 8ch minmax(0,1fr); align-items:start; gap:1rem; }
 .ps-receipt li time { color:hsl(var(--muted-foreground)); padding-top:.125rem; font-size:.875rem; }
 .ps-receipt li p { margin-top:.25rem; }
+.ps-handoff { margin-top:.625rem; }
+.ps-handoff p { overflow-wrap:anywhere; white-space:pre-line; user-select:text; }
 .ps-receipt li i { border-radius:50%; height:1.5rem; width:1.5rem; display:grid; place-items:center; color:hsl(var(--muted-foreground)); background:hsl(var(--surface-sunken)); }
 .ps-receipt li[data-done='true'] i { color:hsl(var(--ok-ink)); background:hsl(var(--ok-soft)); }
 .ps-receipt[data-quiet='true'] li i { color:hsl(var(--muted-foreground)); background:hsl(var(--surface-sunken)); }
@@ -138,7 +140,7 @@
   .ps-meta { padding-inline:.375rem; }
 }
 @media (max-width:767px) {
-  .ps-tabs a,.ps-empty a,.ps-empty button,.ps-connect summary,.ps-records,.ps-receiptLink,.ps-back,.ps-icon { min-height:max(2.5rem,44px); }
+  .ps-handoff button,.ps-tabs a,.ps-empty a,.ps-empty button,.ps-connect summary,.ps-records,.ps-receiptLink,.ps-back,.ps-icon { min-height:max(2.5rem,44px); }
   .ps-icon { min-width:max(2.5rem,44px); }
   .ps-icon svg { width:25px; height:25px; }
   .ps-connect summary { line-height:44px; }

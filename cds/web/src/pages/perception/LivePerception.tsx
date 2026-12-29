@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, Check, ScrollText, Expand, Minimize, Radio, RefreshCw, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Check, Copy, ScrollText, Expand, Minimize, Radio, RefreshCw, X } from 'lucide-react';
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
 import { pageSkeletonForPath } from '@/components/skeletons/PageSkeletons';
 import { Button } from '@/components/ui/button';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { LiveNetwork } from './LiveNetwork';
 import {
   dayOf,
   describe,
   guardState,
   intervalLabel,
+  quotaHandoff,
   timeOf,
   titleFor,
   useLive,
@@ -234,6 +236,46 @@ export default function LivePerception() {
   return <ReadSource>{(feed) => <Board feed={feed} />}</ReadSource>;
 }
 
+function CopyHandoff({ text }: { text: string }) {
+  const [state, setState] = useState<'ready' | 'copying' | 'copied' | 'manual'>('ready');
+  useEffect(() => {
+    if (state !== 'copied') return;
+    const timer = window.setTimeout(() => setState('ready'), 2600);
+    return () => window.clearTimeout(timer);
+  }, [state]);
+  async function copy() {
+    setState('copying');
+    try {
+      await copyTextToClipboard(text);
+      setState('copied');
+    } catch {
+      setState('manual');
+    }
+  }
+  return (
+    <div className="ps-handoff">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="cds-bl-fill"
+        disabled={state === 'copying'}
+        onClick={copy}
+      >
+        {state === 'copied' ? <Check aria-hidden /> : <Copy aria-hidden />}
+        <span aria-live="polite">{state === 'copied' ? '已复制核验步骤' : '复制核验步骤'}</span>
+      </Button>
+      {state === 'manual' && (
+        <p role="status">
+          复制受限，请手动选取以下内容。
+          <br />
+          {text}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function HealingReceipt({ issue }: { issue: string | null }) {
   return (
     <ReadSource>
@@ -256,12 +298,13 @@ export function HealingReceipt({ issue }: { issue: string | null }) {
         const latest = s.focus?.recovery;
         const proof = latest && latest.observedAt >= (s.incident?.firstAt ?? Infinity) ? latest : undefined;
         const quotaAt = s.focus?.lastQuotaAt;
+        const handoff = quotaHandoff(feed);
         const saved = !!proof?.markers;
         const failed = proof?.phase === 'failed' || proof?.phase === 'fallback';
         const records = [
           ['关联预警', s.incident?.alertedAt, '两次独立盘查都发现文学对话模型不可用，合并为一次处置。'],
           [
-            '自愈接手',
+            '启动专项复查',
             j.appliedAt,
             (s.sweep ? '常规巡检间隔 ' + intervalLabel(s.sweep.declared) + '。' : '') +
               '已启用 15 秒专项复查，持续异常时调为 30 秒。',
@@ -270,12 +313,13 @@ export function HealingReceipt({ issue }: { issue: string | null }) {
             '原模型处理',
             proof?.startedAt,
             proof?.startedAt
-              ? 'MAP 收到一笔指定原模型的文学创作请求。'
+              ? 'MAP 收到创作请求，按网关回执核对实际命中的线路。'
               : quotaAt
-                ? '请管理员核对供应商额度。额度可用后，用原模型发起一次真实创作。'
+                ? '请管理员核对供应商额度。额度可用后，用原模型生成配图标记。'
                 : s.focus?.probeEligible || (latest && s.focus?.unavailable === 0)
                   ? '等待下一笔指定原模型的文学创作请求。'
                   : '等待网关开放原线路。',
+            handoff,
           ],
           [
             '生成并保存',
@@ -323,13 +367,14 @@ export function HealingReceipt({ issue }: { issue: string | null }) {
                   : '网关只用真实业务请求验证原线路，监测不会消耗模型额度。'}
             </p>
             <ol>
-              {records.map(([title, at, description]) => (
+              {records.map(([title, at, description, steps]) => (
                 <li key={title} data-done={!!at}>
                   <i>{at && <Check size={16} />}</i>
                   <time>{timeOf(at)}</time>
                   <div>
                     <h2>{title}</h2>
                     <p>{description}</p>
+                    {steps && <CopyHandoff key={steps} text={steps} />}
                   </div>
                 </li>
               ))}
