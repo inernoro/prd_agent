@@ -10,6 +10,15 @@ namespace PrdAgent.Api.Services;
 
 public sealed class CdsSsoAuditHandler(
     IMiduoPlanetSsoAuditWriter auditWriter, IHttpContextAccessor contexts, CdsSsoSettings settings, IConfiguration config)
+    : OidcAuditHandler(auditWriter, contexts, config, "cds", settings.ClientId, settings.Issuer?.AbsoluteUri,
+        settings.RedirectUri?.GetLeftPart(UriPartial.Authority));
+
+public sealed class GoogleLoginAuditHandler(
+    IMiduoPlanetSsoAuditWriter auditWriter, IHttpContextAccessor contexts, MapLoginSettings settings, IConfiguration config)
+    : OidcAuditHandler(auditWriter, contexts, config, "google", settings.ClientId, GoogleLoginClient.Issuer, settings.Origin);
+
+public abstract class OidcAuditHandler(IMiduoPlanetSsoAuditWriter auditWriter, IHttpContextAccessor contexts,
+    IConfiguration config, string provider, string? clientId, string? issuer, string? callbackOrigin)
     : DelegatingHandler
 {
     public const int MaxResponseBytes = 64 * 1024;
@@ -39,11 +48,10 @@ public sealed class CdsSsoAuditHandler(
             Id = Guid.NewGuid().ToString("N"), RequestId = requestId, StartedAt = DateTime.UtcNow,
             Method = request.Method.Method, Path = uri.AbsolutePath, Protocol = uri.Scheme,
             AbsoluteUrl = MiduoPlanetSsoAudit.SafeUrl(uri.AbsoluteUri), TargetHost = uri.Host,
-            Direction = "outbound", Status = "running", AppName = "system", AppId = "cds-sso", ClientType = "server",
+            Direction = "outbound", Status = "running", AppName = "system", AppId = provider + "-sso", ClientType = "server",
             RequestBody = JsonSerializer.Serialize(new
             {
-                operation = "cds.oidc", parentRequestId = requestId, clientId = settings.ClientId,
-                issuer = settings.Issuer?.AbsoluteUri, callbackOrigin = settings.RedirectUri?.GetLeftPart(UriPartial.Authority),
+                operation = provider + ".oidc", parentRequestId = requestId, clientId, issuer, callbackOrigin,
                 deployment = config["CDS_BRANCH_ID"], project = config["CDS_PROJECT_ID"], instance = Environment.MachineName,
                 build = BuildCommit,
                 timeoutMs = RequestTimeout.TotalMilliseconds, maxCaptureBytes = MaxResponseBytes,
@@ -84,7 +92,7 @@ public sealed class CdsSsoAuditHandler(
             if (audit.ResponseBodyTruncated)
             {
                 snapshot = DescribeUnparsed(body, error: null);
-                throw new HttpRequestException("CDS OIDC response exceeded its size limit.");
+                throw new HttpRequestException("OIDC response exceeded its size limit.");
             }
 
             if (count == 0 && response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
@@ -156,7 +164,7 @@ public sealed class CdsSsoAuditHandler(
         return new
         {
             format, parseSucceeded = false, lineNumber = error?.LineNumber, bytePosition = error?.BytePositionInLine,
-            bodyFingerprint = string.IsNullOrEmpty(secret) ? null : MiduoPlanetSsoAudit.Fingerprint("cds-oidc-body:" + content, secret),
+            bodyFingerprint = string.IsNullOrEmpty(secret) ? null : MiduoPlanetSsoAudit.Fingerprint(provider + "-oidc-body:" + content, secret),
             fingerprintScope = error is null ? "captured_prefix" : "complete_body",
             omitted = "raw response body"
         };
@@ -166,11 +174,11 @@ public sealed class CdsSsoAuditHandler(
     {
         using var parsed = JsonDocument.Parse(body);
         var payload = parsed.RootElement;
-        if (payload.ValueKind != JsonValueKind.Object) throw new JsonException("Expected a CDS OIDC response object.");
+        if (payload.ValueKind != JsonValueKind.Object) throw new JsonException("Expected an OIDC response object.");
         error = payload.TryGetProperty("error", out var code) && code.ValueKind == JsonValueKind.String
             ? ErrorCodes.Contains(code.GetString()!) ? code.GetString() : "unknown_upstream_error" : null;
 
-        // CDS responses can carry tokens and identity attributes. Keep only the recognized fields' shapes,
+        // OIDC responses can carry tokens and identity attributes. Keep only the recognized fields' shapes,
         // safe protocol values and limits. The response text and unrecognized fields stay outside the audit log.
         var fields = ProtocolFields.ToDictionary(name => name, name => DescribeField(payload, name));
         return new
@@ -194,5 +202,5 @@ public sealed class CdsSsoAuditHandler(
         return new { state, type = "string", length = value.Length };
     }
 
-    private static HttpRequestException AuditUnavailable() => new("CDS OIDC audit persistence was unavailable.");
+    private static HttpRequestException AuditUnavailable() => new("OIDC audit persistence was unavailable.");
 }

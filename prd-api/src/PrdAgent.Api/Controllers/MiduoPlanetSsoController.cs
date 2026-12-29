@@ -79,9 +79,13 @@ public class MiduoPlanetSsoController : ControllerBase
             : new List<SsoLoginOption>();
 
         var cdsEnabled = cds.IsForRequest(Request);
+        var login = HttpContext.RequestServices?.GetService<MapLoginSettings>();
+        var methodsAvailable = login?.Matches(Request) == true;
         return Ok(ApiResponse<SsoOptionsResponse>.Ok(new SsoOptionsResponse
         {
             Items = items,
+            PasskeyEnabled = methodsAvailable && login!.PasskeyEnabled,
+            GoogleEnabled = methodsAvailable && login!.GoogleEnabled,
             CdsEnabled = cdsEnabled,
             CdsPreviewBindingCheck = cdsEnabled && cds.PreviewBindingScope is not null,
             CdsProjectStatusUrl = cdsEnabled && cds.IsProjectClient ? cds.ProjectCheckUrl("ready") : null,
@@ -202,6 +206,8 @@ public class MiduoPlanetSsoController : ControllerBase
         var tokenVersion = await _authSessionService.GetTokenVersionAsync(user.UserId, clientType);
         var (sessionKey, refreshToken) = await _authSessionService.CreateRefreshSessionAsync(user.UserId, clientType);
         var accessToken = _jwtService.GenerateAccessToken(user, clientType, sessionKey, tokenVersion);
+        if (clientType == "admin")
+            HttpContext?.RequestServices?.GetService<MapLoginProof>()?.Record(Request, user, sessionKey);
         if (clientType == "admin"
             && HttpContext?.RequestServices?.GetService<CdsSsoSettings>() is { } cds
             && HttpContext.RequestServices.GetService<IDataProtectionProvider>() is { } bindingProtection)
@@ -712,6 +718,8 @@ public class MiduoPlanetSsoController : ControllerBase
 public class SsoOptionsResponse
 {
     public List<SsoLoginOption> Items { get; set; } = new();
+    public bool PasskeyEnabled { get; set; }
+    public bool GoogleEnabled { get; set; }
     public bool CdsEnabled { get; set; }
     public bool CdsPreviewBindingCheck { get; set; }
     public string? CdsProjectStatusUrl { get; set; }

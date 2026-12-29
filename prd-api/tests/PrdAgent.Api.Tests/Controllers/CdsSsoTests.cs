@@ -74,6 +74,27 @@ public sealed class CdsSsoTests
         return config;
     }
 
+    [Theory]
+    [InlineData(true, "1", true, "/api/v1/auth/cds/start?returnUrl=%2Fsettings&useCurrentAccount=true")]
+    [InlineData(false, "1", true, "/login?returnUrl=%2Fsettings&cdsChecked=1")]
+    [InlineData(true, "0", true, "/login?returnUrl=%2Fsettings&cdsChecked=1")]
+    [InlineData(true, "1", false, "/login?cdsChecked=1")]
+    public void CdsIdentityStartsNormalLoginOnlyForMatchingReadyProjectCheck(
+        bool automatic, string ready, bool valid, string expected)
+    {
+        var config = Preview("one");
+        config["CdsSso:ClientId"] = "cds-site:project:map";
+        var controller = GatewayController(config);
+        var check = Assert.IsType<RedirectResult>(controller.StartProjectCheck("/settings", automatic));
+        var uri = new Uri(check.Url);
+        Assert.Equal("/api/hosted-sso/project-session", uri.AbsolutePath);
+        var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query)["state"].ToString();
+        controller.Request.Headers.Cookie = Assert.Single(controller.Response.Headers.SetCookie)!.Split(';')[0];
+        var result = controller.CompleteProjectCheck(valid ? state : "other", ready);
+        Assert.Equal(expected, Assert.IsType<LocalRedirectResult>(result).Url);
+        Assert.DoesNotContain(controller.Response.Headers.SetCookie, value => value!.StartsWith("__Host-map-cds-ready="));
+    }
+
     [Fact]
     public void GatewayPreviewLifetimeDefaultsToThirtyDaysAndRespectsConfiguredBounds()
     {

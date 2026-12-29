@@ -1,6 +1,6 @@
 import { useEntrySkinStore } from '@/stores/entrySkinStore';
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +12,12 @@ const navigation = vi.hoisted(() => ({ navigate: vi.fn() }));
 vi.mock('react-router-dom', async (original) => ({ ...await original<typeof import('react-router-dom')>(), useNavigate: () => navigation.navigate }));
 const api = vi.hoisted(() => ({ login: vi.fn(), getSsoOptions: vi.fn(), getAdminAuthzMe: vi.fn(), loginWithMiduoPlanetToken: vi.fn(), resetPassword: vi.fn() }));
 vi.mock('@/services', () => api);
+const methods = vi.hoisted(() => ({
+  supportsPasskeys: vi.fn(() => true), loginPasskey: vi.fn(), loginGoogle: vi.fn(), cancelPasskey: vi.fn(),
+}));
+vi.mock('@/services/real/loginMethods', async (original) => ({
+  ...await original<typeof import('@/services/real/loginMethods')>(), ...methods,
+}));
 vi.mock('@/stores/authStore', async () => {
   const { create } = await import('zustand');
   return { useAuthStore: create((set) => ({
@@ -33,7 +39,8 @@ async function fill(input: HTMLInputElement, value: string) {
 }
 beforeEach(() => {
   vi.clearAllMocks();
-  useAuthStore.setState({ isAuthenticated: false });
+  useAuthStore.setState({ isAuthenticated: false, cdsAutoLoginPaused: false });
+  methods.loginPasskey.mockResolvedValue(null);
   sessionStorage.clear();
   useEntrySkinStore.setState({ skin: 'companion' });
   window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
@@ -158,10 +165,13 @@ describe('登录表单与快速入场', () => {
     await mount();
     expect(host.querySelector('a[data-cds-login-entry]')?.getAttribute('data-cds-binding-check')).toBe('/api/v1/auth/cds/binding/status');
     const report = (detail: string) => act(async () => { document.dispatchEvent(new CustomEvent('cds:binding-status', { detail })); });
+    expect(host.querySelector('[data-cds-identity]')).toBeNull();
     await report('unbound');
+    expect(host.querySelector('[data-cds-identity]')).toBeNull();
     expect(host.textContent).toContain('绑定当前账号');
     expect(host.textContent).toContain('切换 CDS 账号');
     await report('linked');
+    expect(host.querySelector('[data-cds-identity="linked"]')).not.toBeNull();
     expect(host.textContent).not.toContain('绑定当前账号');
     expect(host.textContent).not.toContain('切换 CDS 账号');
     expect(navigation.navigate).not.toHaveBeenCalled();
@@ -282,4 +292,74 @@ describe('登录表单与快速入场', () => {
     expect(navigation.navigate).toHaveBeenCalledWith('/', { replace: true });
   });
 
+});
+
+
+describe('已绑定账号的登录方式', () => {
+  const login = { success: true, data: {
+    user: { userId: 'old-account', username: 'member' }, accessToken: 'test', refreshToken: 'test', sessionKey: 'session',
+  } };
+  beforeEach(() => {
+    api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], passkeyEnabled: true, googleEnabled: true } });
+    api.getAdminAuthzMe.mockResolvedValue({ success: true, data: { effectivePermissions: ['admin.access'] } });
+  });
+
+  it('浏览器自动填充与主动选择都走同一权限检查', async () => {
+    await mount('/login?returnUrl=%2Fsettings');
+    expect(host.querySelector('input[autocomplete="username webauthn"]')).not.toBeNull();
+    expect(methods.loginPasskey).toHaveBeenCalledWith(expect.any(AbortSignal));
+    methods.loginPasskey.mockResolvedValueOnce(login);
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === '通行密钥')!.click());
+    expect(methods.cancelPasskey).toHaveBeenCalled();
+    expect(api.getAdminAuthzMe).toHaveBeenCalledTimes(1);
+    expect(navigation.navigate).toHaveBeenCalledWith('/settings', { replace: true });
+  });
+
+  it('通行密钥自动填充成功仍需 MAP 后台准入', async () => {
+    methods.loginPasskey.mockResolvedValueOnce(login);
+    api.getAdminAuthzMe.mockResolvedValueOnce({ success: false, error: { message: '没有后台权限' } });
+    await mount();
+    expect(host.textContent).toContain('没有后台权限');
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(navigation.navigate).not.toHaveBeenCalled();
+  });
+
+  it('Google 回调在 StrictMode 只兑换一次', async () => {
+    methods.loginGoogle.mockResolvedValue(login);
+    await act(async () => root.render(<StrictMode><MemoryRouter initialEntries={['/login?googleLogin=complete']}>
+      <LoginPage />
+    </MemoryRouter></StrictMode>));
+    expect(methods.loginGoogle).toHaveBeenCalledTimes(1);
+    expect(api.getAdminAuthzMe).toHaveBeenCalledTimes(1);
+    expect(navigation.navigate).toHaveBeenCalledWith('/', { replace: true });
+  });
+
+  it('Google 未绑定时保留返回目标，不兑换、不登录', async () => {
+    await mount('/login?googleLogin=unbound&returnUrl=%2Fsettings');
+    expect(host.textContent).toContain('未绑定 MAP');
+    expect(methods.loginGoogle).not.toHaveBeenCalled();
+    expect(api.getAdminAuthzMe).not.toHaveBeenCalled();
+    expect(navigation.navigate).toHaveBeenCalledWith('/login?returnUrl=%2Fsettings', { replace: true });
+  });
+
+  it('管理登录方式的二次验证不使用新登录方式', async () => {
+    useAuthStore.setState({ isAuthenticated: true });
+    await mount('/login?cdsBindingReauth=1');
+    expect(host.textContent).toContain('验证当前 MAP 账号');
+    expect(host.textContent).not.toContain('Google 登录');
+    expect(methods.loginPasskey).not.toHaveBeenCalled();
+  });
+
+  it.each([['/login', false, true], ['/login', true, false], ['/login?cdsChecked=1', false, false],
+    ['/login?cdsSso=cancelled', false, false]] as const)('只在允许自动登录的首次访问标出 CDS 项目入口 %s %s',
+    async (url, paused, show) => {
+      useAuthStore.setState({ cdsAutoLoginPaused: paused });
+      api.getSsoOptions.mockResolvedValue({ success: true, data: {
+        items: [], cdsEnabled: true, cdsProjectStatusUrl: 'https://cds.test/api/hosted-sso/project-ready',
+      } });
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ enabled: true })));
+      await mount(url);
+      expect(Boolean(host.querySelector('[data-cds-identity="project"]'))).toBe(show);
+      expect(navigation.navigate.mock.calls.some(([target]) => target.includes('/auth/cds'))).toBe(false);
+    });
 });
