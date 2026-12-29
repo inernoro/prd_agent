@@ -33,6 +33,85 @@ describe('持久化架构验收', () => {
     id, at: 't', actor: 'test', branchId: 'test', action: 'save', scope: 'project', result: 'ok',
   } as const);
 
+  it('主控全局历史合读不串字段或私有数据，重复值与增量保存不丢', async () => {
+    const { handle, store, state, reopen } = await fixture();
+    const publicKeys = ['globalEnvironmentChangeLog', 'configSnapshots', 'dbLedger', 'destructiveOps',
+      'codeReviewTasks', 'acceptanceReports', 'agentRequestHistory', 'indexApplyAudits', 'mcpMonitorAudits',
+      'resourceCloneTasks', 'infraMaintenanceJobs', 'legacyDataCases'];
+    const values = Object.fromEntries(publicKeys.map((name, i) => [name,
+      i === 1 ? [{ id: name, payload: 'x'.repeat(18 * 256 * 1024) }] : [{ id: name }, { id: name }]]));
+    const privateLists = { pendingImports: [{ id: 'a', composeYaml: 'private-marker' }], peerPairingCodes: [] };
+    Object.assign(state, values, privateLists);
+    store.save(state);
+    await store.flush();
+    const calls: number[] = [];
+    const hidden: number[] = [];
+    let inflight = 0;
+    for (const [collection, histogram] of [[handle.history, calls], [handle.auth, hidden]] as const) {
+      const find = collection.find.bind(collection);
+      vi.spyOn(collection, 'find').mockImplementation((filter?: { _id?: { $in?: string[] } }) => ({
+        toArray: async () => {
+          expect(++inflight).toBe(1);
+          try {
+            const ids = filter?._id?.$in ?? [];
+            expect(ids.every(id => collection.docs.has(id))).toBe(true);
+            histogram.push(ids.length);
+            await Promise.resolve();
+            return await find(filter).toArray();
+          } finally { inflight--; }
+        },
+      }));
+    }
+    const saved = await reopen();
+    for (const [name, rows] of Object.entries({ ...values, ...privateLists })) {
+      expect((saved as any)[name]).toEqual(rows);
+    }
+    expect(Math.max(...calls, ...hidden)).toBeLessThanOrEqual(16);
+    expect(calls.length).toBeLessThanOrEqual(7);
+    expect(hidden.length).toBeLessThanOrEqual(2);
+    expect(JSON.stringify([...handle.history.docs.values()])).not.toContain('private-marker');
+    const updated = [...values.configSnapshots, { id: 'later' }];
+    Object.assign(saved, { configSnapshots: updated });
+    const incremental = new MongoSplitStateBackingStore(handle);
+    await incremental.init();
+    incremental.save(saved);
+    await incremental.flush();
+    const latest = await reopen();
+    for (const [name, rows] of Object.entries({ ...values, ...privateLists, configSnapshots: updated })) {
+      expect((latest as any)[name]).toEqual(rows);
+    }
+  });
+
+  it('主控全局历史同批读取失败不发布残缺快照，下一次独立加载仍能恢复', async () => {
+    const { handle, store, state, reopen } = await fixture();
+    const values = { configSnapshots: [{ id: 'one' }], dbLedger: [{ id: 'two' }] };
+    Object.assign(state, values);
+    store.save(state);
+    await store.flush();
+    const error = new Error('test-history-transport');
+    const read = vi.spyOn(handle.history, 'find').mockImplementationOnce(() => ({
+      toArray: async () => { throw error; },
+    }));
+    const failed = new MongoSplitStateBackingStore(handle);
+    await expect(failed.init()).rejects.toBe(error);
+    expect(failed.load()).toBeNull();
+    read.mockRestore();
+    expect(await reopen()).toMatchObject(values);
+  });
+
+  it('同批的全局字段指针互换或缺页均不能通过校验', async () => {
+    for (const kind of ['swap', 'missing']) {
+      const { handle, store, state, reopen } = await fixture();
+      Object.assign(state, { configSnapshots: [{ id: 'one' }], dbLedger: [{ id: 'two' }] });
+      store.save(state);
+      await store.flush();
+      const refs = (handle.global.docs.get('global')!.state as any).historyV1;
+      if (kind === 'swap') [refs.configSnapshots, refs.dbLedger] = [refs.dbLedger, refs.configSnapshots];
+      else handle.history.docs.delete(refs.configSnapshots);
+      await expect(reopen()).rejects.toThrow(/Incomplete or inconsistent/);
+    }
+  });
+
   it('冷启动把同批项目历史合读，按所有者与字段校验，空页和重复记录不串项目', async () => {
     const handle = new FakeSplitHandle();
     const store = new MongoSplitStateBackingStore(handle);

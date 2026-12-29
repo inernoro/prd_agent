@@ -111,11 +111,11 @@ function readFrom(collection: ISplitMongoCollection<HistoryPart>): ReadParts {
 }
 
 /**
- * Project roots and short histories usually ask for one part at a time.
+ * Independent roots and short histories usually ask for one part at a time.
  * Combine independent requests up to the existing page limit before issuing
  * one query. A transport failure rejects all waiting reads, never an empty map.
  */
-function batchProjectReads(read: ReadParts): ReadParts {
+function batchPartReads(read: ReadParts): ReadParts {
   let open: { keys: string[]; result: Promise<Parts> } | undefined;
   let previous: Promise<unknown> = Promise.resolve();
   return ids => {
@@ -294,7 +294,7 @@ export class StateHistory {
   hideReferences(stored: object) { delete (stored as Stored).historyV1; }
 
   async reopenProjects(projects: Project[], quarantine: (project: Project) => void) {
-    const read = batchProjectReads(readFrom(this.history));
+    const read = batchPartReads(readFrom(this.history));
     for (let i = 0; i < projects.length; i += BATCH) {
       const owners = projects.slice(i, i + BATCH);
       const results = await Promise.allSettled(owners.map(p => this.reopen(p, p.id, read)));
@@ -314,10 +314,10 @@ export class StateHistory {
     if (refs === undefined) return;
     if (!refs || typeof refs !== 'object' || !Object.keys(refs).length) throw invalid();
     const result: Partial<Record<Field, unknown[]>> = {};
-    for (const field of Object.keys(refs) as Field[]) {
+    const fields = Object.keys(refs) as Field[];
+    for (const field of fields) {
       if (!allowed.includes(field)) throw invalid();
-      // Older readers may write back default empty lists alongside a preserved
-      // pointer. Always verify the pointer. Never silently discard nonempty data.
+      // Keep the old empty-default compatibility without hiding conflicting inline data.
       if (field !== 'migrationAuth') {
         const inline = stored[field];
         if (inline !== undefined) {
@@ -327,11 +327,11 @@ export class StateHistory {
           if (!empty) throw invalid();
         }
       }
-      // A shared lookup never crosses into private history. Validate each result
-      // against this owner and field even if another project requested the same id.
-      const read = privateFields.has(field) ? readFrom(this.currentAuth) : readProjectParts ?? readFrom(this.history);
       plan.pages.set(field, []);
-      const rows: unknown[] = [];
+      result[field] = [];
+    }
+    const restoreField = async (field: Field, read: ReadParts) => {
+      const rows = result[field]!;
       let partial = '';
       for await (const page of readPages(read, plan, field, [refs[field]!])) {
         const lines = page.split('\n');
@@ -340,7 +340,21 @@ export class StateHistory {
         for (const line of lines) rows.push(JSON.parse(line));
       }
       if (partial) throw invalid();
-      result[field] = rows;
+    };
+    if (projectId !== undefined) {
+      // Projects share a bounded reader across owners. Keep the order within each project.
+      for (const field of fields) await restoreField(field, readProjectParts ?? readFrom(this.history));
+    } else {
+      // Global lists share many short roots. Group their lookups within one collection,
+      // never across the private boundary. Finish the batch before propagating failure.
+      for (const isPrivate of [false, true]) {
+        const read = batchPartReads(readFrom(isPrivate ? this.currentAuth : this.history));
+        const group = fields.filter(field => privateFields.has(field) === isPrivate);
+        for (let i = 0; i < group.length; i += BATCH) {
+          const loaded = await Promise.allSettled(group.slice(i, i + BATCH).map(field => restoreField(field, read)));
+          for (const item of loaded) if (item.status === 'rejected') throw item.reason;
+        }
+      }
     }
     for (const { index, id, ...credentials } of (result.migrationAuth ?? []) as MigrationAuth[]) {
       const row = (result.dataMigrations as DataMigration[] | undefined)?.[index];
