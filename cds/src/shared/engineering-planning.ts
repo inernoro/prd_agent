@@ -1,5 +1,6 @@
 export const planningPermissions = ['read', 'propose', 'write', 'approve'] as const;
-export const PLANNING_MCP_TOOLS = ['cds_planning_read', 'cds_planning_propose', 'cds_planning_record_debt'] as const;
+export const PLANNING_MCP_TOOLS = ['cds_planning_read', 'cds_planning_propose', 'cds_planning_record_debt',
+  'cds_planning_request_confirmation', 'cds_planning_wait_confirmation'] as const;
 export type PlanningPermission = typeof planningPermissions[number];
 export type PlanningActor = { kind: 'human' | 'agent'; id: string; label: string; permissions: readonly PlanningPermission[];
   projectCollaborator?: true };
@@ -175,6 +176,17 @@ export type DecisionRecap = Pick<PlanningDecision, 'id' | 'title' | 'summary' | 
   & { day: string; dateSource: 'decision' | 'acceptance' | 'entry' };
 export type PlanningDecisionHistory = { projectId: string; decisions: DecisionRecap[] };
 
+export type DecisionConfirmationStatus = {
+  projectId: string; proposalId: string; expectedVersion: number; requestId: string; expiresAt: string;
+} & ({ status: 'confirmed'; decisionId: string }
+  | { status: 'pending' | 'expired' | 'changed' | 'withdrawn' | 'rejected' | 'handled' });
+export type DecisionConfirmationReview = DecisionConfirmationStatus & {
+  member: { id: string; label: string };
+  draft: DecisionDraft;
+  source: PlanningSource;
+  change?: ProposalDecisionChange;
+};
+
 export type PlanningDesignLink = {
   id: string; title: string; version: number; decisionIds: string[]; frozen?: number;
   signed?: { runId: string; pullRequest?: number; commit: string; target?: 'installed' };
@@ -244,7 +256,7 @@ export type PlanningEvent = {
   toDecisionId?: string;
 };
 
-export type PlanningCapabilities = { projectId: string; protocolVersion: 1; permissions: PlanningPermission[] };
+export type PlanningCapabilities = { projectId: string; protocolVersion: 1; permissions: PlanningPermission[]; decisionConfirmation?: true };
 export type PlanningDebtBranch = {
   unpaid: number; repaid: number; extinct: number; other: number; planned: number; highInterest: number; created: number; closed: number;
 };

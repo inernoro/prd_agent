@@ -2410,10 +2410,36 @@ describe('human project grants through the production server', () => {
       source: { type: 'manual', ref: 'fixture-read-role-1' },
     };
     expect((await credentialCall('POST', scope + '/commands', key, command)).status).toBe(403);
+    expect((await credentialCall('POST', scope + '/decision-confirmations', key,
+      { proposalId: 'PRO-example', expectedVersion: 1 })).status).toBe(403);
     expect((await credentialCall('GET', '/api/projects/project-b/planning/debts', key)).status).toBe(403);
     expect((await credentialCall('GET', '/api/projects/project-a/design', key)).status).toBe(403);
     expect((await credentialCall('POST', keys, key, { label: 'Must not mint a wider key' })).status).toBe(403);
     expect((await call('GET', scope + '/debts')).body.items).toEqual([]);
+  });
+
+  it('keeps link issuance and readback on the project credential and confirmation on the member session', async () => {
+    const scope = '/api/projects/project-a/planning';
+    const links = scope + '/decision-confirmations';
+    const issued = await call('POST', '/api/projects/project-a/agent-keys', owner, { label: 'Link proposer', planningAccess: 'propose' });
+    const key = issued.body.plaintext;
+    const proposal = await credentialCall('POST', scope + '/commands', key, { type: 'proposal.submit', kind: 'decision',
+      requestId: 'member-confirms-export', source: { type: 'manual', ref: 'export-result' }, draft: { title: '导出后再通知' } });
+    const proposalId = proposal.body.result.id;
+    const target = { proposalId, expectedVersion: 1 };
+    const link = await credentialCall('POST', links, key, target);
+    expect(link.status).toBe(201);
+    expect((await credentialCall('POST', '/api/projects/project-b/planning/decision-confirmations', key, target)).status).toBe(403);
+    const proof = { proposalId, ticket: link.body.ticket };
+    const review = await call('POST', links + '/review', owner, proof);
+    expect(review.status).toBe(200);
+    const click = { ...proof, memberId: review.body.member.id };
+    expect((await credentialCall('POST', links + '/confirm', key, click)).status).toBe(403);
+    const poll = links + '/' + proposalId + '?requestId=' + link.body.requestId;
+    expect((await credentialCall('GET', poll, key)).body.status).toBe('pending');
+    const confirmed = await call('POST', links + '/confirm', owner, click);
+    expect(confirmed.body).toMatchObject({ status: 'confirmed', decisionId: expect.any(String) });
+    expect((await credentialCall('GET', poll, key)).body).toEqual(confirmed.body);
   });
 
   it('lets a planning proposer open a proposal without recording or confirming debt', async () => {
