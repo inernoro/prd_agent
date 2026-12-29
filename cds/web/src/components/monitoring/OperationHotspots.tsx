@@ -32,7 +32,52 @@ type HostMemory = MemoryTotals & {
   groups: Record<MemoryGroup, MemoryTotals>;
   unmatchedByLabel?: Record<keyof typeof labelNames, MemoryTotals>;
 };
+const sources = { audit: '异地审计', backup: '基础设施备份', report: '验收报告', object: '其他对象', verification: '存储连接测试' };
+type R2Usage = {
+  startedAt: number;
+  rows: Array<{
+    source: keyof typeof sources; method: 'PUT' | 'HEAD' | 'GET' | 'DELETE'; attempts: number; inFlight: number;
+    succeeded: number; notFound: number; throttled: number; otherHttpErrors: number; transportErrors: number;
+    acceptedPutBytes: number;
+  }>;
+};
+
+function r2Size(bytes: number) {
+  if (bytes < 1000) return bytes + ' B';
+  if (bytes < 1e6) return (bytes / 1e3).toFixed(2) + ' KB';
+  if (bytes < 1e9) return (bytes / 1e6).toFixed(2) + ' MB';
+  return (bytes / 1e9).toFixed(2) + ' GB';
+}
+
+function StorageRequests({ data }: { data: R2Usage }) {
+  const rows = [...data.rows].sort((a, b) => b.attempts - a.attempts);
+  const sum = (field: 'attempts' | 'notFound' | 'acceptedPutBytes') => rows.reduce((n, row) => n + row[field], 0);
+  const total = sum('attempts');
+  const puts = rows.reduce((n, row) => n + (row.method === 'PUT' ? row.attempts : 0), 0);
+  return <Block icon={Boxes} title="R2 请求来源">
+    <p className={hint}>全项目 · 本主控自 {new Date(data.startedAt).toLocaleString('zh-CN')} 累计，重启后重新计数。</p>
+    {total === 0 ? <p className={hint}>本进程还没有记录到请求。</p> : <>
+      <p className="my-2 text-sm font-medium break-words">
+        {total.toLocaleString()} 次请求 · PUT {puts.toLocaleString()} 次 · 上传 {r2Size(sum('acceptedPutBytes'))} · 404 共 {sum('notFound')} 次
+      </p>
+      <details>
+        <summary className="cursor-pointer text-sm">
+          最频繁 · {sources[rows[0].source]} {rows[0].method} · {rows[0].attempts.toLocaleString()} 次
+        </summary>
+        <ol className={list}>{rows.map(r => <Row key={r.source + r.method}
+          label={sources[r.source] + ' · ' + r.method} value={r.attempts.toLocaleString() + ' 次'}
+          ratio={r.attempts / total}
+          detail={['成功 ' + r.succeeded, r.method === 'PUT' && r2Size(r.acceptedPutBytes),
+            '404 共 ' + r.notFound, '限流 ' + r.throttled, '其他响应异常 ' + r.otherHttpErrors,
+            '请求未完成 ' + r.transportErrors, '进行中 ' + r.inFlight].filter(Boolean).join(' · ')} />)}</ol>
+      </details>
+    </>}
+    <p className={hint}>仅统计本主控经 R2 客户端发出的请求。上传按 PUT 成功响应的声明长度累计，包含覆盖和重传。实际库存、校验结果和账单需另行核对。</p>
+  </Block>;
+}
+
 interface Hotspots {
+  r2?: R2Usage;
   hostMemory?: HostMemory | null;
   database?: DatabaseReads;
   generatedAt: string;
@@ -260,6 +305,7 @@ export function HotspotReport({ data, local, hasProject }: {
       {hasProject && data?.infrastructure && <InfrastructureMemory frame={data.infrastructure} />}
       {data && <Operations frame={data.thread[key]} />}
       {data?.database && <DatabaseUsage key={key} data={data.database} period={key} />}
+      {data?.r2 && <StorageRequests data={data.r2} />}
       <Block icon={Globe} title="本标签页">
         <p className={hint}>浏览器近 60 秒留存的同源请求，每类取最慢一次。发出前包括排队和建连，等首字节包括网络和服务端处理。</p>
         {!local.length && <p className="py-4 text-sm text-muted-foreground">本标签页近一分钟没有可用的请求样本。浏览器缓冲区已满时，刷新页面后重新操作。</p>}
