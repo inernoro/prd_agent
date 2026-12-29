@@ -112,24 +112,24 @@ export function transitionThemeMode({ mode, pathname, origin, commit }: ThemeMod
   const signal = origin?.signal;
   if (light && origin?.revealDelay && signal && !signal.aborted && !isSelfManagedThemePath(pathname)) {
     // 空关键帧与星轨共用浏览器时间线。停留时不绘制、不占用页面快照，页面仍可点击。
+    const sourcePath = window.location.pathname;
     const hold = document.documentElement.animate([], { duration: origin.revealDelay });
     const cancel = () => {
       pendingDawn = null;
-      signal.removeEventListener('abort', skip);
+      signal.removeEventListener('abort', showDay);
       hold.onfinish = null;
       hold.cancel();
     };
-    const showDay = () => applyDocumentThemeMode(mode, pathname);
-    const skip = () => {
+    // skipTransition 后浏览器仍会调用更新回调。保留这次请求直到真正换色，
+    // 同页跳过时立即完成，新页面接管后迟到的回调不再写入。
+    const showDay = () => {
+      if (pendingDawn?.cancel !== cancel) return;
       cancel();
-      showDay();
+      if (window.location.pathname === sourcePath) applyDocumentThemeMode(mode, pathname);
     };
     pendingDawn = { mode, pathname, cancel };
-    signal.addEventListener('abort', skip, { once: true });
-    hold.onfinish = () => {
-      cancel();
-      revealTheme(origin, showDay, true);
-    };
+    signal.addEventListener('abort', showDay, { once: true });
+    hold.onfinish = () => revealTheme(origin, showDay, true);
     commit(mode);
     return;
   }

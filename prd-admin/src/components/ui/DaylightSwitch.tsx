@@ -50,9 +50,13 @@ function mountEclipse(image: HTMLImageElement, initial: boolean) {
     from = pos;
     destination = Number(dark);
     roll = rollMoon(image, pos, dark, !controller);
-    if (!controller || !image.animate) return;
+    if (!controller) return;
     const box = button.getBoundingClientRect();
-    if (!box.width || !box.height || box.bottom <= 0 || box.top >= window.innerHeight) return;
+    if (!image.animate || !box.width || !box.height || box.bottom <= 0 || box.top >= window.innerHeight) {
+      // 分段按钮还在视口里时，开关可能已滚出屏幕。没有星轨就直接完成换色。
+      controller.abort();
+      return;
+    }
     active = controller;
     const options = { signal: controller.signal };
     function finish() {
@@ -131,9 +135,10 @@ export const DaylightSwitch = forwardRef<DaylightSwitchHandle, Props>(function D
     if (reduced || current.current !== dark) {
       drag.current = undefined;
       // 外部同步或系统自动换色只更新按钮。连续切换时，按最新偏好就近回位。
-      if (reduced || document.hidden || requested.current?.dark !== dark)
+      if (reduced || document.hidden || requested.current?.dark !== dark) {
+        requested.current?.controller?.abort();
         scene.current?.preview(Number(dark));
-      else scene.current?.play(dark, requested.current.controller);
+      } else scene.current?.play(dark, requested.current.controller);
       requested.current = undefined;
       current.current = dark;
     }

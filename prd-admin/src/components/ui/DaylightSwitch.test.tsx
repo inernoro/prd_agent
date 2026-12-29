@@ -324,6 +324,53 @@ it('闪烁时跳过直接显示白天', () => {
   for (const animation of animations) expect(animation.onfinish).toBeNull();
 });
 
+it.each(['开关滚出视口', '月面无法播放'])('%s时分段切换不留下延迟换色', (reason) => {
+  const { start } = setupTransition();
+  const button = render(true);
+  if (reason === '开关滚出视口') {
+    vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, -50, 99, 44));
+  } else {
+    Object.defineProperty(button.querySelector('img')!, 'animate', { value: undefined });
+  }
+  handle.current!.selectMode('light');
+  const [mode, origin] = select.mock.calls[0];
+  transitionThemeMode({ mode, origin, pathname: '/', commit: () => render(false) });
+  expect(document.documentElement.dataset.theme).toBe('light');
+  act(() => root.render(null));
+  expect(animations.some((a) => a.onfinish)).toBe(false);
+  expect(start).not.toHaveBeenCalled();
+});
+
+it('地址已切换但新页面还未挂载时，卸载旧开关不会把新页面提前点亮', () => {
+  setupTransition();
+  render(true).click();
+  const [mode, origin] = select.mock.calls[0];
+  const { pathname, href } = window.location;
+  transitionThemeMode({ mode, origin, pathname, commit: () => render(false) });
+  try {
+    window.history.replaceState(null, '', '/recording/result/example');
+    act(() => root.render(null));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(animations.some((a) => a.target === document.documentElement && a.onfinish)).toBe(false);
+  } finally {
+    window.history.replaceState(null, '', href);
+  }
+});
+
+it('收轨已开始但快照更新尚未执行时，导航后迟到的回调不再换色', async () => {
+  const { start, finished, skipTransition } = setupTransition();
+  start.mockImplementationOnce(() => ({ ready: finished, finished, skipTransition }));
+  render(true).click();
+  const [mode, origin] = select.mock.calls[0];
+  transitionThemeMode({ mode, origin, pathname: '/', commit: () => render(false) });
+  animations.find((a) => a.target === document.documentElement && a.onfinish)!.onfinish!();
+  act(() => root.render(<PageTheme pathname="/recording/result/example" dark />));
+  expect(origin.signal.aborted).toBe(true);
+  start.mock.calls[0][0]();
+  await finished;
+  expect(document.documentElement.dataset.theme).toBeUndefined();
+});
+
 it('离开页面后旧动画不能覆盖独立主题', () => {
   const { start } = setupTransition();
   const controller = new AbortController();
