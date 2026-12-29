@@ -191,6 +191,26 @@ const galaxyRows = Array.from({ length: 124 }, (_, i) => ({
   nodeCount: i % 20, works: [], quote: '', updatedAt: '2026-12-08T02:23:00Z',
 }));
 
+it('原标签页同一方向再次保存后，关掉该标签页仍能接着上次', () => {
+  const stop = { tree: 'old', node: 'here', depth: 2 };
+  sessionStorage.setItem('emergence.stop.legacy', JSON.stringify(stop));
+  saveStop('legacy', stop);
+  sessionStorage.removeItem('emergence.stop.legacy');
+  expect(stopsOf('legacy')).toEqual([stop]);
+});
+
+it('连续刷新最近列表时先发后到的旧列表不会让已删的方向重现', async () => {
+  const reply = (start: number) => ({ success: true, data: { items: galaxyRows.slice(start, start + 6), total: 124 - start } });
+  let finish!: () => void;
+  api.trees.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(reply(1)); }))
+    .mockResolvedValueOnce(reply(2));
+  const earlier = useWorkbench.getState().loadHistory();
+  await useWorkbench.getState().loadHistory();
+  finish();
+  await earlier;
+  expect(useWorkbench.getState().history).toEqual(reply(2).data.items);
+});
+
 it('上百棵树各记各的，重新打开最早一棵也能取回原方向和镜头', () => {
   const frame = { zoom: .8, x: .27, y: -.19 };
   galaxyRows.forEach(({ id }) => saveStop('owner', { tree: id, node: id + '-3', depth: 4, frame }));
@@ -269,18 +289,34 @@ it('首页保留四星，输入区滚轮不切换，拉远后继续读取第二�
     success: true, data: { items: galaxyRows.slice((page - 1) * limit, page * limit), total: galaxyRows.length },
   }));
   await show();
-  const wheel = (to: string, deltaY: number) => act(async () => {
-    home().querySelector(to)!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY }));
+  const wheel = (to: string, deltaY: number, wheelDeltaY?: number) => act(async () => {
+    const event = new WheelEvent('wheel', { bubbles: true, deltaY });
+    if (wheelDeltaY !== undefined) Object.defineProperty(event, 'wheelDeltaY', { value: wheelDeltaY });
+    home().querySelector(to)!.dispatchEvent(event);
   });
   expect(home().querySelectorAll('[data-testid=orbit-tree]')).toHaveLength(4);
-  await wheel('textarea', 100);
-  expect(home().querySelector('.emw-galaxy')).toBeNull();
+  await wheel('textarea', 100, -120);
+  await wheel('.emw-hero', 40, -120);
+  await wheel('.emw-hero', 49, -120);
   await wheel('.emw-hero', 110);
+  expect(home().querySelector('.emw-galaxy')).toBeNull();
+  await wheel('.emw-hero', 100, -120);
   expect(api.trees).toHaveBeenCalledWith(2, 100);
+  await wheel('.emw-galaxy', -90);
   const stars = home().querySelectorAll<HTMLButtonElement>('[data-testid=galaxy-tree]');
   expect(stars).toHaveLength(124);
   await act(async () => stars[117].click());
   expect(open).toHaveBeenCalledWith('galaxy-117', { node: undefined });
+});
+
+it.each([{ ctrlKey: true }, { metaKey: true }, { deltaMode: 1 }])('捏合、组合键和按行滚动能拉远 %o', async options => {
+  reduced = true;
+  api.trees.mockResolvedValue({ success: true, data: { items: galaxyRows.slice(0, 6), total: 6 } });
+  await show();
+  await act(async () => {
+    home().querySelector('.emw-hero')!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 6, ...options }));
+  });
+  expect(home().querySelector('.emw-galaxy')).not.toBeNull();
 });
 
 it('第二页暂时读不到时仍能打开第一页，重试后按树去重', async () => {

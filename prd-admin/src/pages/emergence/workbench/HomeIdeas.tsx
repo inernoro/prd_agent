@@ -45,8 +45,9 @@ export function stopsOf(user?: string): LastStop[] {
 export function saveStop(user: string, stop: LastStop) {
   const list = stopsOf(user), prior = list.find(item => item.tree === stop.tree);
   const next = prior?.node === stop.node && !stop.frame ? prior : stop;
-  if (next === list[0] && next.depth === stop.depth) return;
   try {
+    // 从旧标签页读到的方向即使没有变化，也需要首次写入持久存储。
+    if (next === list[0] && next.depth === stop.depth && localStorage.getItem(storageKey(user))) return;
     localStorage.setItem(storageKey(user), JSON.stringify([{ ...next, depth: stop.depth }, ...list.filter(item => item.tree !== stop.tree)]));
   } catch { /* 禁用存储时仍能从历史打开 */ }
 }

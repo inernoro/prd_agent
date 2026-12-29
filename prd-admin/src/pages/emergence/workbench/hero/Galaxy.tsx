@@ -46,6 +46,19 @@ function backdrop(page: HTMLElement, sky: ReturnType<typeof skyOf>) {
   return image;
 }
 
+// 首页的鼠标滚轮是进出星系的快捷方式。普通像素流可能是两指拖动，
+// 不按累计距离猜设备，只有明确的滚轮刻度或捏合 / 组合键才切换层级。
+function zoomGesture(e: WheelEvent) {
+  if (!e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return false;
+  if (e.ctrlKey || e.metaKey) return true;
+  if (e.deltaX || e.shiftKey) return false;
+  if (e.deltaMode === 1) return true;
+  const ticks = Math.abs((e as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY ?? 0);
+  // Chrome 可能把连续像素流也报成 120。只认常用整格，不能确认设备时保留原手势。
+  const pixels = Math.abs(e.deltaY);
+  return ticks > 0 && ticks % 120 === 0 && ticks !== 3 * pixels && (pixels % 100 === 0 || pixels % 120 === 0);
+}
+
 export function Galaxy(props: Props) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [screen, setScreen] = useState<HTMLElement>();
@@ -79,7 +92,7 @@ export function Galaxy(props: Props) {
     if (!page || props.busy) return;
     let sum = 0, last = 0;
     const wheel = (e: WheelEvent) => {
-      if (e.defaultPrevented || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      if (e.defaultPrevented || !zoomGesture(e)) return;
       const target = e.target;
       if (!(target instanceof Element) || target.closest('textarea,input,[contenteditable=true]')) return;
       if (!screen && (!target.closest('.emw-home') || target.closest('.emw-recent,.emw-compose,.emw-ideas'))) return;
@@ -97,7 +110,7 @@ export function Galaxy(props: Props) {
     return () => page.removeEventListener('wheel', wheel);
   }, [props.busy, screen, far, show]);
   return <>
-    <Button ref={trigger} variant="ghost" size="sm" data-testid="galaxy-open" disabled={props.busy} title="也可以在星球上向下滚动，拉远视角" onClick={show}>
+    <Button ref={trigger} variant="ghost" size="sm" data-testid="galaxy-open" disabled={props.busy} title="在星球上向下滚动鼠标滚轮，或在触控板上捏合" onClick={show}>
       <Telescope size={16} aria-hidden />我的星系
     </Button>
     {screen && createPortal(<StarMap {...props} page={screen} far={far} close={() => zoom(false)} done={() => {
@@ -139,7 +152,7 @@ function StarMap({ page, recent, stops, exclude, still, busy, onPick, far, close
     if (!active) return;
     const el = root.current!;
     const wheel = (e: WheelEvent) => {
-      if (busy || Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.target === input.current) return;
+      if (busy || e.defaultPrevented || !zoomGesture(e) || e.target === input.current) return;
       e.preventDefault();
       if (e.deltaY > 0) back();
     };
