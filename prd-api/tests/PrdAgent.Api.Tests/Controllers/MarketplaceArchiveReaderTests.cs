@@ -202,6 +202,33 @@ public sealed class MarketplaceArchiveReaderTests
         _storage.Verify(x => x.TryDownloadBytesAsync(_item.ZipKey, It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task AuditStalled_StopsWaitingWithoutRepeatingDownloadOrInsert()
+    {
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken auditToken = default;
+        _logs.Setup(x => x.InsertOneAsync(It.IsAny<ApiRequestLog>(), null, It.IsAny<CancellationToken>()))
+            .Returns((ApiRequestLog _, InsertOneOptions? _, CancellationToken ct) =>
+            {
+                auditToken = ct;
+                return held.Task;
+            });
+        var zip = Pack();
+        _storage.Setup(x => x.TryDownloadBytesAsync(_item.ZipKey, It.IsAny<CancellationToken>())).ReturnsAsync(zip);
+        using var reader = Reader();
+        try
+        {
+            Assert.Equal(zip, await reader.ReadAsync(_item, default).WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.True(auditToken.IsCancellationRequested);
+            Assert.False(held.Task.IsCompleted);
+            Assert.True(reader.RecentlyDegraded);
+            Assert.Equal(zip, await reader.ReadAsync(_item, default));
+            _logs.Verify(x => x.InsertOneAsync(It.IsAny<ApiRequestLog>(), null, It.IsAny<CancellationToken>()), Times.Once);
+            _storage.Verify(x => x.TryDownloadBytesAsync(_item.ZipKey, It.IsAny<CancellationToken>()), Times.Once);
+        }
+        finally { held.SetResult(); }
+    }
+
     private sealed class Origin(string response) : HttpMessageHandler
     {
         internal const string Trace = "6187c7f9-b607-4fd1-b039-2dfcebbb2c09";
@@ -245,17 +272,21 @@ public sealed class MarketplaceArchiveReaderTests
             _item.ZipKey = "marketplace-skills/a/private-name.zip";
             _item.ZipUrl = "https://cdn.example.org/" + _item.ZipKey;
             _storage.Setup(x => x.BuildUrlForKey(_item.ZipKey)).Returns("/local/" + _item.ZipKey);
+            // 和阅读入口一致，先从本次独立数据库读取公开发布记录。首连不占用审计写入的 1 秒预算。
+            await db.MarketplaceSkills.InsertOneAsync(_item);
+            var published = await db.MarketplaceSkills.Find(x => x.Id == _item.Id && x.IsPublic).SingleAsync();
+            Assert.False(await collection.Find(x => x.RequestId == "read-" + response).AnyAsync());
             var source = new Origin(response);
             _http.Setup(x => x.CreateClient("SafeOutbound")).Returns(() => new HttpClient(source, false));
             using var reader = new MarketplaceArchiveReader(_storage.Object, _http.Object, _cache.Object,
                 NullLogger<MarketplaceArchiveReader>.Instance, Mock.Of<IHostApplicationLifetime>(), collection,
                 Mock.Of<IHttpContextAccessor>(x => x.HttpContext == context));
             if (response == "zip")
-                Assert.Equal("private-content", ReadingSkills.ReadGuide(await reader.ReadAsync(_item, default)));
+                Assert.Equal("private-content", ReadingSkills.ReadGuide(await reader.ReadAsync(published, default)));
             else if (response == "business")
-                await Assert.ThrowsAsync<InvalidDataException>(() => reader.ReadAsync(_item, default));
+                await Assert.ThrowsAsync<InvalidDataException>(() => reader.ReadAsync(published, default));
             else
-                await Assert.ThrowsAsync<HttpRequestException>(() => reader.ReadAsync(_item, default));
+                await Assert.ThrowsAsync<HttpRequestException>(() => reader.ReadAsync(published, default));
             Assert.Equal(1, source.Requests);
             var row = await collection.Find(x => x.RequestId == "read-" + response).SingleAsync();
             Assert.Equal(expectedStatus, row.StatusCode);
