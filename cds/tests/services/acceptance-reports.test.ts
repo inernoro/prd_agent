@@ -63,6 +63,58 @@ describe('StateService acceptance reports', () => {
     expect(fs.readFileSync(filePath, 'utf8')).toBe(html);
   });
 
+  it('列表标记跟随正文新增、替换和移除视频，不随标题变化', async () => {
+    const { id } = service.createAcceptanceReport({
+      title: '录屏', format: 'html', content: '<video data-acceptance-video src="/demo.mp4"></video>',
+    });
+    const hasVideo = () => service.listAcceptanceReports()[0].hasVideo;
+    expect(hasVideo()).toBe(true);
+    service.updateAcceptanceReport(id, { title: '新标题' });
+    expect(hasVideo()).toBe(true);
+    await service.updateAcceptanceReportAsync(id, { content: '<p>视频 demo.mp4</p>' });
+    expect(hasVideo()).toBe(false);
+    service.updateAcceptanceReport(id, { content: '<VIDEO controls><source src="demo.webm"></VIDEO>' });
+    expect(hasVideo()).toBe(true);
+  });
+
+  it('旧报告的清单始终反映元数据，浏览正文不会更新标记', async () => {
+    const meta = await service.createAcceptanceReportAsync({
+      title: '早期验收', format: 'html', content: '<video src="recording"></video>',
+    });
+    delete meta.hasVideo;
+    expect(service.listAcceptanceReports()[0].hasVideo).toBeUndefined();
+    expect(await service.readAcceptanceReportContentAsync(meta.id)).toBe('<video src="recording"></video>');
+    expect(service.listAcceptanceReports()[0]).not.toHaveProperty('hasVideo');
+    service.save();
+    await service.flush();
+    expect(JSON.parse(fs.readFileSync(stateFile, 'utf8')).acceptanceReports[0]).not.toHaveProperty('hasVideo');
+  });
+
+  it('Markdown 代码示例不显示摄像机，实际嵌入的播放器仍能识别', async () => {
+    const sample = '<video controls><source src="clip.webm"></video>';
+    const report = service.createAcceptanceReport({
+      title: 'Markdown', format: 'md', content: '```html\n' + sample + '\n```\n\n`' + sample + '`',
+    });
+    expect(report.hasVideo).toBe(false);
+    await service.updateAcceptanceReportAsync(report.id, { content: sample });
+    expect(report.hasVideo).toBe(true);
+    await service.updateAcceptanceReportAsync(report.id, { content: '`' + sample + '`' });
+    expect(report.hasVideo).toBe(false);
+    service.updateAcceptanceReport(report.id, { format: 'html' });
+    expect(report.hasVideo).toBe(true);
+    await service.updateAcceptanceReportAsync(report.id, { format: 'md' });
+    expect(report.hasVideo).toBe(false);
+  });
+
+  it('标题、脚本、注释、示例和没有视频源的海报都不算视频', () => {
+    const meta = service.createAcceptanceReport({
+      title: '视频验收.mp4', format: 'html',
+      content: '<script>const demo = \'<video src="x">\'</script><!-- <video src="x"> -->'
+        + '<code>&lt;video src="demo"&gt;</code><video poster="x.jpg" src=" "></video>',
+    });
+    expect(meta.hasVideo).toBe(false);
+  });
+
   it('round-trips content via readAcceptanceReportContent', () => {
     const md = '# Heading\n\nbody text';
     const meta = service.createAcceptanceReport({ title: 'MD report', format: 'md', content: md });
