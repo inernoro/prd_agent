@@ -65,7 +65,7 @@ function requireRegex(key, regex, name) {
 // 所以断言改成盯**行为**：页面拿到 fluid 档、fluid 档真的无上限、且不许有任何
 // 页面级宽度覆盖把它改回去。守的还是同一件事：超宽屏上 auto-fill 网格必须能继续
 // 加列，右侧不许出现大留白。
-requireContains('branchList', '<Workspace fluid>', 'branch list declares the fluid workspace tier');
+requireRegex('branchList', /<Workspace\s+fluid(?=\s+[a-zA-Z]|\s*>)/, 'branch list declares the fluid workspace tier');
 requireContains('branchList', 'className="cds-branch-card-grid"', 'branch list uses adaptive grid class');
 requireNotContains('branchList', 'grid gap-4 sm:grid-cols-2 2xl:grid-cols-3', 'branch list does not use fixed 3-column Tailwind grid');
 requireRegex(
@@ -93,21 +93,15 @@ requireNotContains('branchList', 'title="发布到目标"', 'branch card has no 
 requireNotContains('branchList', 'window.confirm', 'branch card keeps CDS confirm popover instead of native browser confirm');
 
 // Resource chip tone: keep chips subdued but alive. This guards against both
-// over-bright chips and the "looks stopped" dim regression. 2026-06-26: chip tone
-// gained a leading `isInfra ?` subdued branch (基础设施依赖弱化为次要)，所以断言从
-// 「行首 const chipToneClass = chipStatus ===」放宽为「仍按 chipStatus 显式分态映射」，
-// 意图不变（line 80 仍钉运行态色值，防 helper 化 / 过亮 / 看着停了的回归）。
+// over-bright chips and the "looks stopped" dim regression.
 requireContains('branchList', "chipStatus === 'running'", 'resource chips use explicit per-status tone mapping');
-// 2026-08-16 重锚：原来钉死 `border-emerald-500/25 bg-emerald-500/[0.055]`。
-// 硬编码调色板不跟主题走（浅色主题下那个 5.5% 的 emerald 几乎看不见），已收敛成
-// 语义 token。边框透明度仍是 /25，底色换成 bg-ok-soft（双主题各自定义的低饱和底）。
-// 断言改成盯意图：运行态用 ok 语义色 + **soft 底**，不许用实色底（过亮回归），
-// 也不许退回硬编码调色板（不跟主题走）。
-requireRegex(
-  'branchList',
-  /chipStatus === 'running'\s*\?\s*'border-ok\/\d+ bg-ok-soft/,
-  'running resource chip is live but subdued (ok token, soft fill)',
-);
+// 无横线版的运行色由双主题软底承担，悬停也保持软底。校验实际应用到按钮的分支。
+const runningTone = source.branchList.match(/const chipToneClass = chipStatus === 'running'\s*\?\s*'([^']+)'/)?.[1];
+const runningTokens = new Set(runningTone?.split(/\s+/));
+const toneCheck = 'running resource chip is live but subdued (ok token, soft fill)';
+if (['border-transparent', 'bg-ok-soft', 'hover:bg-ok-soft'].every(token => runningTokens.has(token))) pass(toneCheck);
+else fail(toneCheck, 'expected a transparent border and the soft running fill at rest and on hover');
+requireRegex('branchList', /<button\s[^>]*className=\{`[^`]*\$\{chipToneClass\}/, 'resource buttons apply the per-status tone');
 requireNotContains('branchList', "? 'border-ok bg-ok ", 'running resource chip does not use a solid over-bright fill');
 requireNotContains('branchList', 'bg-emerald-500/[0.055]', 'resource chip tone does not regress to hardcoded palette');
 
