@@ -45,6 +45,10 @@ interface JanitorConfig {
 }
 
 interface JanitorSnapshot {
+  lastFullSweep?: { at: string; imageRetention?: {
+    scanStatus?: 'complete' | 'partial'; unknown?: number;
+    removed: number; failed: number; held: number; deferred: number;
+  } | null } | null;
   enabled?: boolean;
   reclaimLock?: { holder: string | null; since: number | null };
   config?: JanitorConfig | null;
@@ -171,6 +175,12 @@ export function SchedulerTab({ onToast }: { onToast: (message: string) => void }
   const scheduler = useRuntimePolicy('自动冷却规则', '/api/scheduler/state?view=display', '/api/scheduler/config', schedulerDraft, schedulerBody, onToast);
   const janitor = useRuntimePolicy('过期删除规则', '/api/janitor/state', '/api/janitor/config', janitorDraft, janitorBody, onToast);
   const s = scheduler.ready, j = janitor.ready;
+  const { status, pending } = useContext(ConsoleAuthContext);
+  const user = status?.user;
+  const scope = JSON.stringify([pending, status?.mode, user?.id ?? user?.username ?? user?.githubLogin,
+    user?.authProvider, user?.role, user?.isSystemOwner]);
+  const last = j?.snapshot.lastFullSweep;
+  const images = last?.imageRetention;
   const memory = s?.snapshot.memoryCapacity;
   const dynamic = memoryScheduling(s?.snapshot);
   const cold = s?.snapshot.cold;
@@ -225,8 +235,14 @@ export function SchedulerTab({ onToast }: { onToast: (message: string) => void }
       </p>
       <SourceRetentionPreview />
       <BackupRetentionPanel />
-      <AcceptanceRetentionPanel />
-      <ImageCachePanel />
+      <AcceptanceRetentionPanel key={'resources-' + scope} />
+      {last && images && <p className="text-sm text-text-secondary">
+        上次定时镜像检查 · <time dateTime={last.at}>{new Date(last.at).toLocaleString()}</time> ·
+        {images.scanStatus === 'complete' ? ' 完整' : images.scanStatus === 'partial' ? ' 部分结果' : ' 范围未确认'}
+        {' · '}已移除 {images.removed}，保留 {images.held}，延期 {images.deferred}，失败 {images.failed}，
+        未确认 {images.unknown ?? '未知'}。数量不代表释放空间。
+      </p>}
+      <ImageCachePanel key={'images-' + scope} />
     </Section>
   </div>;
 }
