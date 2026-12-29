@@ -193,8 +193,8 @@ function Home({ userId }: { userId: string }) {
             <div className="mh-row">
               {isDark ? <Moon size={18} /> : <Sun size={18} />}
               <span className="mh-row-title flex-1">外观</span>
-              <DaylightSwitch compact dark={isDark} onSelectMode={(mode, event) =>
-                transitionThemeMode({ mode, pathname: window.location.pathname, origin: event, commit: setThemeMode })} />
+              <DaylightSwitch compact dark={isDark} onSelectMode={(mode, origin) =>
+                transitionThemeMode({ mode, pathname: window.location.pathname, origin, commit: setThemeMode })} />
             </div>
           </div>
         </Section>

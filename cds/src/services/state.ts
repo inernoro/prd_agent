@@ -528,6 +528,17 @@ export class StateService {
       .toLowerCase();
   }
 
+  /**
+   * These startup migrations only update configuration (including log archives),
+   * project metadata and branches. Include all three: split snapshots are taken
+   * at flush, after load has also removed stale queues and normalized defaults.
+   * Deployment records, approvals, activity and delivery history are read-only
+   * here. A migration that edits them must supply its own complete scope.
+   */
+  private saveStartupConfiguration(): void {
+    this.save([{ kind: 'projects' }, { kind: 'branches' }, ...HINT_GLOBAL]);
+  }
+
   load(): void {
     // P3: delegate to the backing store. JsonStateBackingStore preserves
     // the legacy file-I/O + .bak.* recovery semantics; Mongo/DualWrite
@@ -606,7 +617,7 @@ export class StateService {
           identityBaselineAdded = true;
         }
       }
-      if (identityBaselineAdded) this.save();
+      if (identityBaselineAdded) this.saveStartupConfiguration();
       this.migrateProjectSlugs();
       // PR_A: 把旧的 4 个全局字段 seed 到所有项目（首次启动只跑一遍，
       // 已经有项目级值的字段会被跳过）。详见方法顶部注释。
@@ -753,7 +764,7 @@ export class StateService {
       profile.retiredCatalogCacheMounts = mergeRetiredCatalogCaches(profile.retiredCatalogCacheMounts || [], result.retired);
       changed = true;
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -806,7 +817,7 @@ export class StateService {
       }
       changed = true;
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -842,7 +853,7 @@ export class StateService {
         changed = true;
       }
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -879,7 +890,7 @@ export class StateService {
       createdAt: now,
       updatedAt: now,
     });
-    this.save();
+    this.saveStartupConfiguration();
   }
 
   private dropEmptyLegacyDefaultProject(): void {
@@ -897,7 +908,7 @@ export class StateService {
       changed = true;
     }
     if (changed) {
-      this.save();
+      this.saveStartupConfiguration();
     }
   }
 
@@ -935,7 +946,7 @@ export class StateService {
         changed = true;
       }
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -1010,7 +1021,7 @@ export class StateService {
       if (ensureProjectId(rule)) changed = true;
     }
 
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -1035,7 +1046,7 @@ export class StateService {
       project.dockerNetwork = `cds-proj-${project.id}`;
       changed = true;
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /**
@@ -1086,7 +1097,7 @@ export class StateService {
         changed = true;
       }
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   /** Listeners notified after every save() */
@@ -2724,7 +2735,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       list.splice(idx, 1);
     }
     this.state.pendingContainerTeardowns = list;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   getContainerTeardownTombstones(): ContainerTeardownTombstone[] {
@@ -2737,7 +2748,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     for (const item of networks) {
       if (!list.some(n => n.name === item.name && n.projectId === item.projectId)) list.push(item);
     }
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   getNetworkTeardowns(): Array<{ name: string; projectId: string }> {
@@ -2747,7 +2758,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   removeNetworkTeardown(name: string, projectId: string): void {
     this.state.pendingNetworkTeardowns = (this.state.pendingNetworkTeardowns || [])
       .filter(n => n.name !== name || n.projectId !== projectId);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /**
@@ -2771,7 +2782,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       list.splice(idx, 1);
     }
     this.state.deletedProjectWorktreeBuckets = list;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   getDeletedProjectWorktreeBuckets(): DeletedProjectWorktreeTombstone[] {
@@ -2786,7 +2797,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (this.state.deletedProjectWorktreeBuckets.length === 0) {
       delete this.state.deletedProjectWorktreeBuckets;
     }
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /** 共享实例隔离库待清理台账（Codex 第二十五轮 P1）：drop 失败入队，收敛循环重试。 */
@@ -2796,7 +2807,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       list.push(item);
     }
     this.state.pendingReplicaDbDrops = list;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   getPendingReplicaDbDrops(): Array<{ snapshot: ReplicaDbSnapshot; projectId: string; requestedAt: string }> {
@@ -2808,14 +2819,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!list?.length) return;
     this.state.pendingReplicaDbDrops = list.filter((x) => !(x.snapshot.dbName === dbName && x.snapshot.infraContainer === infraContainer));
     if (this.state.pendingReplicaDbDrops.length === 0) delete this.state.pendingReplicaDbDrops;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   removeContainerTeardownTombstone(containerName: string): void {
     const list = this.state.pendingContainerTeardowns;
     if (!list?.length) return;
     this.state.pendingContainerTeardowns = list.filter((t) => t.containerName !== containerName);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /**
@@ -3984,7 +3995,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   addPrincipal(entry: Principal): void {
     if (!this.state.principals) this.state.principals = [];
     this.state.principals.push(entry);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /** 停用一个主体：它名下所有凭证立刻不可用，但记录保留（审计）。 */
@@ -3999,7 +4010,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       delete entry.disabledAt;
       delete entry.disabledBy;
     }
-    this.save();
+    this.save(HINT_GLOBAL);
     return true;
   }
 
@@ -4007,7 +4018,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const entry = (this.state.principals || []).find((p) => p.id === id);
     if (!entry) return;
     entry.lastSeenAt = new Date().toISOString();
-    try { this.save(); } catch { /* best-effort */ }
+    try { this.save(HINT_GLOBAL); } catch { /* best-effort */ }
   }
 
   getUserCredentials(): UserCredential[] {
@@ -4017,7 +4028,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   addUserCredential(entry: UserCredential): void {
     if (!this.state.userCredentials) this.state.userCredentials = [];
     this.state.userCredentials.push(entry);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /**
@@ -4048,7 +4059,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!entry) return;
     entry.lastUsedAt = new Date().toISOString();
     if (newExpiresAt) entry.expiresAt = newExpiresAt;
-    try { this.save(); } catch { /* best-effort */ }
+    try { this.save(HINT_GLOBAL); } catch { /* best-effort */ }
   }
 
   /** 记一次签发（签发留痕：留痕是这套设计唯一的安全收益，看不见就等于没留）。 */
@@ -4057,7 +4068,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!entry) return;
     entry.issuedCount = (entry.issuedCount || 0) + 1;
     entry.lastIssuedAt = new Date().toISOString();
-    try { this.save(); } catch { /* best-effort */ }
+    try { this.save(HINT_GLOBAL); } catch { /* best-effort */ }
   }
 
   revokeUserCredential(id: string, actor?: string): boolean {
@@ -4066,7 +4077,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!entry.revokedAt) {
       entry.revokedAt = new Date().toISOString();
       if (actor) entry.revokedBy = actor;
-      this.save();
+      this.save(HINT_GLOBAL);
     }
     return true;
   }
@@ -4083,7 +4094,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     );
     if (existing) return;
     this.state.projectGrants.push(entry);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   revokeProjectGrant(id: string, actor?: string): boolean {
@@ -4092,7 +4103,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!entry.revokedAt) {
       entry.revokedAt = new Date().toISOString();
       if (actor) entry.revokedBy = actor;
-      this.save();
+      this.save(HINT_GLOBAL);
     }
     return true;
   }
@@ -4124,7 +4135,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!project.agentKeys) project.agentKeys = [];
     project.agentKeys.push(entry);
     project.updatedAt = new Date().toISOString();
-    this.save();
+    this.save([{ kind: 'projects', id: projectId }]);
   }
 
   /** List all AgentKey entries for a project (revoked entries included for audit). */
@@ -4146,7 +4157,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!entry.revokedAt) {
       entry.revokedAt = new Date().toISOString();
       project.updatedAt = new Date().toISOString();
-      this.save();
+      this.save([{ kind: 'projects', id: projectId }]);
     }
     return true;
   }
@@ -4276,14 +4287,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       selfService: Boolean(r.selfService || r.loopback || r.expectedAccountId),
     }));
     this.state.identityConnections = [...history, ...current, item];
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   updateIdentityConnection(id: string, updates: Partial<IdentityConnection>): void {
     const item = this.getIdentityConnections().find(r => r.id === id);
     if (!item) throw new Error('接入申请不存在');
     Object.assign(item, updates);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   addAccessRequest(item: AccessRequest): void {
@@ -4371,7 +4382,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   addGlobalAgentKey(entry: GlobalAgentKey): void {
     if (!this.state.globalAgentKeys) this.state.globalAgentKeys = [];
     this.state.globalAgentKeys.push(entry);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /** List all GlobalAgentKey entries (revoked entries included for audit). */
@@ -4390,7 +4401,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!entry) return false;
     if (!entry.revokedAt) {
       entry.revokedAt = new Date().toISOString();
-      this.save();
+      this.save(HINT_GLOBAL);
     }
     return true;
   }
@@ -5168,7 +5179,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       const compacted = this.compactEnvChangeLog('_global', globalLog);
       if (compacted !== globalLog) { this.state.globalEnvironmentChangeLog = compacted; changed = true; }
     }
-    if (changed) this.save();
+    if (changed) this.saveStartupConfiguration();
   }
 
   recordEnvironmentAuditEffect(run: DeploymentRun): void {

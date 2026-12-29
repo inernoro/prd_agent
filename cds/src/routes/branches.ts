@@ -46,6 +46,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createGzip } from 'node:zlib';
 import { Router, type Request, type Response } from 'express';
 import { StateService } from '../services/state.js';
+import type { StateSaveHint } from '../infra/state-store/backing-store.js';
 import { recordContainerSample, queryContainerSeries } from '../services/container-metrics-history.js';
 import { resolveActorFromRequest } from '../services/actor-resolver.js';
 import { WorktreeService, deploymentNeedsSourceCheckout, hasDeploymentSource, type DeploymentSourceRecoveryPolicy } from '../services/worktree.js';
@@ -20566,7 +20567,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }
       }
       assertBranchOperationCurrent(branchOperationLease, 'reset before state save');
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }]);
       await stateService.flush();
       completeBranchOperation(branchOperationLease, 'completed');
       res.json({ message: '分支状态已重置', operationId: branchOperationLease.operationId });
@@ -21636,7 +21637,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           stateService.addInfraService(service);
         }
 
-        stateService.save();
+        stateService.save([{ kind: 'projects', id: project?.id ?? projectId }, { kind: 'global' }]);
 
         // Report env vars that still have TODO placeholder values so the
         // frontend can open the env editor immediately after quickstart.
@@ -21888,6 +21889,21 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return true;
   }
 
+  // Scope and audit can have different storage owners. Branch variables still
+  // live in global buckets, while the branch audit belongs to its project.
+  function saveEnvironmentChange(req: Request, scope: string, op: 'set' | 'delete' | 'bulk-replace',
+    previous: Record<string, string>, keys?: string[]) {
+    const audit = appendEnvironmentAudit(stateService, req, scope, op, previous, stateService.getCustomEnvScope(scope), keys);
+    const project = scope === '_global' ? undefined : stateService.getProject(scope);
+    const hints: StateSaveHint[] = [];
+    // The inheritance template can change even if there are no auditable keys.
+    if (project) hints.push({ kind: 'projects', id: project.id });
+    // A legacy project without its own bucket can still delete a fallback key.
+    if (!project?.customEnv || project.id !== scope) hints.push({ kind: 'global' });
+    if (audit && !hints.some(h => h.kind === audit.kind && h.id === audit.id)) hints.push(audit);
+    stateService.save(hints);
+  }
+
   router.put('/env', (req, res) => {
     const { scope, fromBody } = resolveScopeAndSource(req);
     if (scope === '_all') {
@@ -21931,8 +21947,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       stateService.setDefaultEnv(scope, env);
       // Phase 9.5 — 审计日志:记录 bulk-replace 操作 + 涉及的 keys
     }
-    appendEnvironmentAudit(stateService, req, scope, 'bulk-replace', previous, env);
-    stateService.save();
+    saveEnvironmentChange(req, scope, 'bulk-replace', previous);
     if (scope === '_global') syncCdsConfig();
     res.json({ message: '环境变量已更新', env, scope });
   });
@@ -21959,8 +21974,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       stateService.setDefaultEnv(scope, current);
       // Phase 9.5 — 审计:single key set
     }
-    appendEnvironmentAudit(stateService, req, scope, 'set', previous, stateService.getCustomEnvScope(scope), [key]);
-    stateService.save();
+    saveEnvironmentChange(req, scope, 'set', previous, [key]);
     if (scope === '_global') syncCdsConfig();
     res.json({ message: `Set ${key}`, scope });
   });
@@ -21986,8 +22000,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
       // Phase 9.5 — 审计:delete
     }
-    appendEnvironmentAudit(stateService, req, scope, 'delete', previous, stateService.getCustomEnvScope(scope), [key]);
-    stateService.save();
+    saveEnvironmentChange(req, scope, 'delete', previous, [key]);
     res.json({ message: `Deleted ${key}`, scope });
   });
 
