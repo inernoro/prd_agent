@@ -3172,3 +3172,110 @@ describe('投递回执按 ID 持久化', () => {
     expect(handle.webhookDeliveries.docs.get('odd-id')?.doc.id).toBe('odd/id');
   });
 });
+
+describe('启动配置迁移的保存边界', () => {
+  const service = (store: MongoSplitStateBackingStore) => new StateService('/unused/state.json', undefined, store);
+  const at = '2026-07-21T00:00:01.000Z';
+  const base = (): CdsState => {
+    const seed = emptyState();
+    seed.projects = ['p', 'q'].map(id => ({
+      id, name: id, slug: 'repo-' + id, kind: 'git', createdAt: at, updatedAt: at,
+    }));
+    seed.branches.b = {
+      id: 'b', branch: 'preview', projectId: 'p', worktreePath: '', status: 'idle', createdAt: at, services: {},
+    };
+    seed.deploymentRuns = { retained: { ...makeRun('retained', 'b'), projectId: 'p' } };
+    seed.githubWebhookDeliveries = [makeDelivery('history', at)];
+    seed.activityLogs = { p: [makeActivityLog('p', 1, at)] };
+    return seed;
+  };
+
+  async function persist(handle: FakeSplitHandle, seed: CdsState) {
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    store.save(seed); await store.flush(); await store.close();
+  }
+
+  // Open a real split-store startup path. Observe the caller and the physical
+  // clone boundary separately, then discard all live references before reading.
+  async function migrate(handle: FakeSplitHandle, changes: boolean, logs = base().activityLogs!.p) {
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    // The fake driver normally returns references. Detach its documents before
+    // migration so a missing write cannot be hidden by a live object alias.
+    for (const collection of Object.values(handle)) {
+      if (collection instanceof FakeSplitCollection) collection.docs = structuredClone(collection.docs);
+    }
+    const state = service(store);
+    const saves = vi.spyOn(store, 'save');
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      state.load();
+      await state.flush();
+      expect(saves.mock.calls.length > 0).toBe(changes);
+      expect(clones.mock.calls.some(([input]) => input === state.getState()
+        || input === state.getState().deploymentRuns?.retained || input === state.getState().githubWebhookDeliveries)).toBe(false);
+      for (const [, hints] of saves.mock.calls) {
+        expect(hints?.length).toBeGreaterThan(0);
+        expect(hints?.every(hint => ['projects', 'branches', 'global'].includes(hint.kind))).toBe(true);
+      }
+    } finally {
+      clones.mockRestore(); saves.mockRestore(); await store.close();
+    }
+    const reopened = new MongoSplitStateBackingStore(handle);
+    await reopened.init();
+    try {
+      const result = reopened.load()!;
+      expect(result.deploymentRuns?.retained).toEqual({ ...makeRun('retained', 'b'), projectId: 'p' });
+      expect(result.githubWebhookDeliveries).toEqual([makeDelivery('history', at)]);
+      expect(result.activityLogs?.p).toEqual(logs);
+      return result;
+    } finally { await reopened.close(); }
+  }
+
+  it('新项目缺少预览偏好，单次迁移不复制无关历史，重启不重复写', async () => {
+    const handle = new FakeSplitHandle();
+    await persist(handle, base());
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = service(store); state.load(); await state.flush(); await store.close();
+    const ready = await coldState(handle);
+    const p = ready.projects!.find(project => project.id === 'p')!;
+    delete p.previewMode;
+    delete p.defaultBranch;
+    ready.defaultBranch = 'b';
+    ready.commentTemplate = { body: 'legacy' };
+    const q = ready.projects!.find(project => project.id === 'q')!;
+    q.commentTemplate = { body: 'own' };
+    const before = q.updatedAt;
+    await persist(handle, ready);
+    const after = await migrate(handle, true);
+    expect(after.projects?.find(x => x.id === 'p')).toMatchObject({
+      previewMode: 'multi', defaultBranch: 'b', commentTemplate: { body: 'legacy' },
+    });
+    const unchanged = after.projects?.find(x => x.id === 'q');
+    expect(unchanged).toMatchObject({ updatedAt: before, commentTemplate: { body: 'own' } });
+    expect(unchanged?.defaultBranch).toBeFalsy();
+    await migrate(handle, false);
+  });
+
+  it('同时保留分支修复、项目历史和全局归档裁剪，已删除的历史不会随重启复活', async () => {
+    const handle = new FakeSplitHandle(), seed = base();
+    const b = seed.branches.b;
+    b.lastStopSource = 'user';
+    b.buildQueue = { queuedAt: at, ahead: 1, active: 1, max: 1, serviceIds: ['api'] };
+    seed.activityLogs!.p[0] = { ...seed.activityLogs!.p[0], type: 'stop', actor: 'system:webhook', branchId: 'b' };
+    const archived = (branchId: string) => ({
+      id: branchId, branchId, profileId: 'api', source: 'manual-stop' as const, capturedAt: '2000-01-01T00:00:00Z',
+      sha256: 'test', byteLength: 2, lineCount: 1, masked: true, logs: 'ok',
+    });
+    seed.containerLogArchives = { orphan: [archived('orphan')], b: [archived('b')] };
+    await persist(handle, seed);
+    const after = await migrate(handle, true, seed.activityLogs!.p);
+    expect(after.branches.b.lastStopSource).toBe('webhook');
+    expect(after.branches.b.buildQueue).toBeUndefined();
+    expect(after.projects?.every(p => p.dockerNetwork === 'cds-proj-' + p.id && p.identityHistory?.length === 1)).toBe(true);
+    expect(after.containerLogArchives).toEqual({ b: [archived('b')] });
+    await migrate(handle, false, seed.activityLogs!.p);
+  });
+});
