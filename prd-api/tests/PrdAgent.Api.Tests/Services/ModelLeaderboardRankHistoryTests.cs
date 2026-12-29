@@ -82,6 +82,7 @@ public class ModelLeaderboardRankHistoryTests
             ModelLeaderboardSyncService.ResolveSnapshotMirrorBaseUrl(custom));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 已有Html抓取时间不阻止官方发布入库_较旧发布不能覆盖新发布()
     {

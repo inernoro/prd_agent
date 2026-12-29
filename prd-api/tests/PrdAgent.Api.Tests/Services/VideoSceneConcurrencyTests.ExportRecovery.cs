@@ -12,6 +12,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public partial class VideoSceneConcurrencyTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -62,6 +63,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.VideoClient.Invocations);
         Assert.Empty(test.AssetStorage.Invocations);
     }
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("cancelled")]
     [InlineData("deleted")]
@@ -103,6 +105,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.AssetStorage.Invocations); Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(null)]
     [InlineData(0.0)]
@@ -137,6 +140,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.AssetStorage.Invocations); Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExportRecovery_ProjectWriteFailureKeepsReceiptPendingAndNextAttemptCompletes()
     {
@@ -180,6 +184,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.AssetStorage.Invocations); Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExportRequestAndClaim_PreserveOriginalRunDeploymentAndDoNotClaimAnotherDeployment()
     {
@@ -200,6 +205,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.VideoClient.Invocations); Assert.Empty(test.AssetStorage.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExportCompletion_RejectsReplacedProcessingAttemptAndKeepsPreviousReceipt()
     {
@@ -222,6 +228,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.AssetStorage.Invocations);Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExportWorker_UsesScopedParentAndDoesNotStartWorkForCancelledRun()
     {
@@ -251,6 +258,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.VideoClient.Invocations);Assert.Empty(test.AssetStorage.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(null)]
     [InlineData("")]

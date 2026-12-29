@@ -19,6 +19,7 @@ using Xunit;
 namespace PrdAgent.Api.Tests.Services;
 
 /// <summary>随机独立库核验真实准入服务和持久任务恢复；从不访问应用库或供应商。</summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class RunTaskProvenanceIntegrationTests : IAsyncLifetime
 {
     private const string Caller = AppCallerRegistry.Admin.WebHosting.GenerateHtml;

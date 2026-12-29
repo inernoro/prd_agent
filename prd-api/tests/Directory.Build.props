@@ -1,0 +1,6 @@
+<Project>
+  <!-- 常规回归不启动外部服务。传入筛选条件时保留调用方点选的测试。 -->
+  <PropertyGroup>
+    <VSTestTestCaseFilter Condition="'$(VSTestTestCaseFilter)' == ''">Category!=Integration&amp;Category!=Manual</VSTestTestCaseFilter>
+  </PropertyGroup>
+</Project>

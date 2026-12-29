@@ -679,7 +679,7 @@ public sealed class CdsSsoTests
     }
 
     [Fact]
-    [Trait("Category", "Integration")]
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     public async Task CurrentCdsSubjectCanChooseMultipleAccountsOnlyWithinItsSite()
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION")))

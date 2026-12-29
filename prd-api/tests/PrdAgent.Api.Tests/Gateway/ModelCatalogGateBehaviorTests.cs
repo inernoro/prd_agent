@@ -25,6 +25,7 @@ namespace PrdAgent.Api.Tests.Gateway;
 ///   名录外无标记 → 拦下，且给的是专属错误码（证明门真的拦，且拦得能被定位）
 ///   同一条补上标记 → 放行（证明拦的依据是标记，不是「名字长得不对」）
 /// </summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class ModelCatalogGateBehaviorTests
 {
     private const string Caller = "catalog-gate-test.chat::chat";

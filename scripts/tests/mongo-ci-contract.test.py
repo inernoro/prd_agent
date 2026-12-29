@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = "scripts/tests/mongo-ci-contract.test.py"
+SERVICE_RUNNER = "scripts/ci/run-service-tests.py"
 WORKFLOW = ".github/workflows/ci.yml"
 MONGO_IMAGE = ("mirror.gcr.io/library/mongo:8.0@sha256:"
                "409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c")
@@ -59,13 +61,17 @@ class MongoCiContractTests(unittest.TestCase):
         self.assertRegex(text, r"(?m)^  DOTNET_VERSION: '8\.0\.x'$")
         mongo = block(block(server, "services", 4), "mongodb", 6)
         self.assertEqual(re.findall(r"(?m)^        image: (.+)$", mongo), [MONGO_IMAGE])
-        for required in ("27017:27017", "db.runCommand({ ping: 1 }).ok",
+        for required in ("27017:27017", "27389:27017", "db.runCommand({ ping: 1 }).ok",
                          "--health-interval 5s", "--health-timeout 5s", "--health-retries 20"):
             self.assertIn(required, mongo)
         self.assertIn("MONGODB_TEST_CONNECTION: mongodb://127.0.0.1:27017", server)
         self.assertIn("dotnet-version: ${{ env.DOTNET_VERSION }}", server)
         self.assertEqual(self.executable_run(server, "Restore dependencies"), "dotnet restore PrdAgent.sln")
         self.assertEqual(self.executable_run(server, "Build"), "dotnet build PrdAgent.sln -c Release --no-restore")
+        self.assertIn("DESIGN_RUN_MONGO_TEST_CONNECTION: mongodb://127.0.0.1:27389", server)
+        self.assertIn("apt-get install -y ffmpeg", self.executable_run(server, "Install video test dependencies"))
+        step = "Run isolated MongoDB and FFmpeg integrations by exact method"
+        self.assertEqual(self.executable_run(server, step), f"python3 ../{SERVICE_RUNNER}")
         tests = self.executable_run(server, "Run tests (exclude integration and manual tests)")
         self.assertEqual(re.findall(r'(?m)^--filter "([^"]+)"', tests),
                          ["Category!=Integration&Category!=Manual"])
@@ -82,6 +88,8 @@ class MongoCiContractTests(unittest.TestCase):
                               (MONGO_IMAGE, MONGO_IMAGE.split("@")[0]),
                               (MONGO_IMAGE, MONGO_IMAGE.split("@")[0] + "@sha256:" + "0" * 64),
                               ("--health-retries 20", "--health-retries 1"),
+                              ("27389:27017", "27388:27017"),
+                              (f"run: python3 ../{SERVICE_RUNNER}", "run: echo skipped"),
                               ("Category!=Integration&Category!=Manual", "FullyQualifiedName~Smoke"),
                               ("run: dotnet restore PrdAgent.sln", "run: echo # dotnet restore PrdAgent.sln"),
                               ("run: dotnet build PrdAgent.sln -c Release --no-restore",
@@ -120,8 +128,15 @@ class MongoCiContractTests(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^    name: (.+)$", server), ["Server Build & Test (execution)"])
         self.assertNotIn(f"run: {command}", server)
         server_filters = block(self.workflow, "server", 12)
-        for path in (WORKFLOW, GUARD):
+        for path in (WORKFLOW, GUARD, SERVICE_RUNNER):
             self.assertIn(f"- '{path}'", server_filters)
+        service_filters = block(self.workflow, "service_tests", 12)
+        for path in (WORKFLOW, GUARD, SERVICE_RUNNER, "prd-api/tests/**"):
+            self.assertIn(f"- '{path}'", service_filters)
+        self.assertIn("server_full: ${{ (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') "
+                      "|| steps.filter.outputs.service_tests == 'true' }}", block(self.workflow, "changes", 2))
+        self.assertIn("needs.changes.outputs.server_full == 'true'", server)
+        self.assertIn("needs.changes.outputs.server_full != 'true'", block(self.workflow, "server-branch-build", 2))
         filters = block(self.workflow, "release_scripts", 12)
         for path in (WORKFLOW, GUARD):
             self.assertIn(f"- '{path}'", filters)
@@ -190,10 +205,10 @@ class MongoCiContractTests(unittest.TestCase):
             ('false', 'false', 'skipped', 'skipped', 'failure', 1),
             ('false', 'false', 'skipped', 'skipped', 'success', 0),
         ]
-        for selected, main, full, branch, layout, expected in cases:
-            with self.subTest(selected=selected, main=main, full=full, branch=branch, layout=layout):
+        for selected, server_full, full, branch, layout, expected in cases:
+            with self.subTest(selected=selected, server_full=server_full, full=full, branch=branch, layout=layout):
                 values = {'needs.changes.result': 'success', 'needs.repository-layout.result': layout,
-                          'needs.changes.outputs.server': selected, 'needs.changes.outputs.main_full': main,
+                          'needs.changes.outputs.server': selected, 'needs.changes.outputs.server_full': server_full,
                           'needs.server-build.result': full, 'needs.server-branch-build.result': branch}
                 rendered = re.sub(r"\$\{\{(.*?)\}\}", lambda m: values[m.group(1).strip()], script)
                 result = subprocess.run(['bash', '-e'], input=rendered, text=True, capture_output=True, timeout=10)
@@ -216,6 +231,31 @@ class MongoCiContractTests(unittest.TestCase):
                                             capture_output=True, check=False, timeout=10)
                     self.assertEqual(actual.returncode, expected, actual.stdout + actual.stderr)
                     self.assertIn("Ran 1 test", actual.stderr)
+
+
+class ServiceRunnerTests(unittest.TestCase):
+    def test_only_exact_methods_opted_into_isolated_services_are_eligible(self):
+        runner = runpy.run_path(str(ROOT / SERVICE_RUNNER))
+        self.assertEqual(runner["exact_filter"](["A.One", "A.Two"]),
+                         "Category=Integration&Category!=Manual&(CIService=MongoDB|CIService=FFmpeg)"
+                         "&(FullyQualifiedName=A.One|FullyQualifiedName=A.Two)")
+        with self.assertRaises(ValueError):
+            runner["exact_filter"]([])
+
+    def test_every_selected_method_and_every_theory_row_must_pass(self):
+        verify = runpy.run_path(str(ROOT / SERVICE_RUNNER))["verify_results"]
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "fixture.trx"
+            data = ('<TestRun xmlns="urn:trx"><UnitTest id="1"><TestMethod className="A" name="One"/>'
+                    '</UnitTest><UnitTestResult testId="1" outcome="Passed"/>'
+                    '<UnitTestResult testId="1" outcome="Passed"/></TestRun>')
+            report.write_text(data)
+            self.assertEqual(verify(report, ["A.One"]), 2)
+            with self.assertRaises(RuntimeError):
+                verify(report, ["A.One", "A.Two"])
+            report.write_text(data.replace("Passed", "NotExecuted", 1))
+            with self.assertRaises(RuntimeError):
+                verify(report, ["A.One"])
 
 
 if __name__ == "__main__":

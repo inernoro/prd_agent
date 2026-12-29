@@ -24,6 +24,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public partial class VideoSceneConcurrencyTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task SubmittedDirectCancellation_MustPreserveReconciliationAfterGenerationLeaseRevocation()
     {
@@ -562,6 +563,7 @@ public partial class VideoSceneConcurrencyTests
         public void Dispose() { _worker.Dispose(); _services.Dispose(); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(VideoGenRunStatus.Rendering)]
     [InlineData(VideoGenRunStatus.Scripting)]
@@ -600,6 +602,7 @@ public partial class VideoSceneConcurrencyTests
         deleted.ShouldNotBeNull(); deleted.Deleted.ShouldBeTrue();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(VideoGenRunStatus.Completed)]
     [InlineData(VideoGenRunStatus.Failed)]
@@ -618,6 +621,7 @@ public partial class VideoSceneConcurrencyTests
         stored.EndedAt.Value.ShouldBe(endedAt, TimeSpan.FromMilliseconds(1));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task UnownedCancellationCannotRevokeAnotherVideosLease()
     {
@@ -631,6 +635,7 @@ public partial class VideoSceneConcurrencyTests
         (await coordinator.ValidateAsync(lease.Proof, false, default)).ShouldBeTrue();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DeleteCompletedRun_ShouldRemoveOwnedArtifactRunExportAndEmptyProject()
     {
@@ -673,6 +678,7 @@ public partial class VideoSceneConcurrencyTests
             AppDomainPaths.TypeVideo), Times.Once);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -724,6 +730,7 @@ public partial class VideoSceneConcurrencyTests
             It.IsAny<string?>()), Times.Never);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentQueueRequests_ShouldOnlyTransitionOnce_AndNeverClearAnExistingClaim()
     {
@@ -754,6 +761,7 @@ public partial class VideoSceneConcurrencyTests
         persisted.Scenes[0].JobId.ShouldBe(claim.ClaimId);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentBatchRequests_ShouldQueueEachEligibleSceneExactlyOnce()
     {
@@ -771,6 +779,7 @@ public partial class VideoSceneConcurrencyTests
         persisted.Scenes.ShouldAllBe(scene => scene.SubmissionStartedAt.HasValue);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExpiredRenderLease_ShouldHaveOnePollingOwner_WithoutSubmittingAnotherJob()
     {
@@ -818,6 +827,7 @@ public partial class VideoSceneConcurrencyTests
         persisted.Scenes[0].RenderLeaseId.ShouldBeNull();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task StalePreSubmitClaim_ShouldBecomeActionableError_InsteadOfAutoResubmitting()
     {
@@ -840,6 +850,7 @@ public partial class VideoSceneConcurrencyTests
         persisted.Scenes[0].ErrorMessage!.ShouldContain("避免重复扣费");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LeaseLostDuringStatusCheck_ShouldStopBeforeDownloadingOrPersistingAVersion()
     {
@@ -882,6 +893,7 @@ public partial class VideoSceneConcurrencyTests
         persisted.Scenes[0].RenderLeaseId.ShouldBe("lease:new-owner");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task WrongOwnerOrApp_ShouldNotQueueOrMutateTheScene()
     {
@@ -900,6 +912,7 @@ public partial class VideoSceneConcurrencyTests
         persisted.Scenes[0].JobId.ShouldBeNull();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task InvalidBatchIndex_ShouldFailBeforeQueuingAnyScene()
     {
@@ -916,6 +929,7 @@ public partial class VideoSceneConcurrencyTests
         persisted.Scenes[1].Status.ShouldBe(SceneItemStatus.Error);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CompletedRunRetry_ShouldAtomicallyReopenEditingAndQueueTheScene()
     {
