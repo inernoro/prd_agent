@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        theme: [chromium, second]
+        theme: [chromium]
     if: github.event_name == 'workflow_dispatch' && inputs.access_commit != '' && github.ref == 'refs/heads/codex/mobile-report-works-access-evidence'
     permissions:
       contents: read

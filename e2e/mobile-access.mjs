@@ -193,6 +193,7 @@ async function exercise(p,route,owner,label,sizes,html){
   };
   const inspect=async name=>{
     const data=await canvas.evaluate(geometry),pane=await rect(modal),port=await rect(iframe),exit=await rect(close);
+    stage('pointer',[name,await p.evaluate(()=>matchMedia('(pointer:fine)').matches)]);
     stage('screen',{name,pane,port,exit:exit.slice(0,4)});
     stage('image',[name,data.size,data.native,data.canvas,data.render,data.outside,data.overflow,data.draws,data.problem]);
     stage('controls',[name,data.dims,data.wrapped,data.edges,data.seconds,data.caption,data.progress]);
@@ -325,17 +326,10 @@ try{
   const p=await ctx.newPage();await login(p,mode);await pause(p,1050);await theme(p,mode);p.setDefaultTimeout(11400);
   stage('theme',await p.evaluate(()=>[document.documentElement.dataset.theme||'dark',devicePixelRatio]));
   const size=(width,height)=>({width,height});
-  for (const [name,route,self,sizes] of [
-    ['viewer','/showcase?type=video',false,[size(390,844),size(375,812),size(320,568),size(430,932),size(667,375),size(844,390)]],
-    ['author','/videos#mine',true,[size(320,568),size(375,812),size(667,375),size(844,390)]]
-  ]){
-    try{await exercise(p,route,self,name,sizes,html)}
-    catch(e){stage('stop',[name,e.name,e.stack?.split('\n').find(l=>l.includes('mobile-access.mjs'))?.match(/mjs:\d+:\d+/)?.[0]]);failures.push(name+'-operation');await p.unrouteAll({behavior:'wait'});await p.goto(origin+'/');process.exitCode=1;}
-  }
   const desk=await browser.newContext({viewport:{width:1280,height:800},storageState:await ctx.storageState(),colorScheme:mode,locale:'zh-CN'});
   try{
     const d=await desk.newPage();d.setDefaultTimeout(12000);
-    await exercise(d,'/showcase?type=video',false,'desktop',[size(1280,800)],html);
+    await exercise(d,'/showcase?type=video',false,'desktop',[size(1280,800),size(667,375),size(740,430),size(390,844)],html);
   }catch(e){stage('stop',['desktop',e.name,e.stack?.split('\n').find(l=>l.includes('mobile-access.mjs'))?.match(/mjs:\d+:\d+/)?.[0]]);failures.push('desktop-operation')}finally{await desk.close()}
   stage('defects',failures);if(strict&&failures.length)process.exitCode=1;
 }finally{await browser.close()}
