@@ -705,6 +705,58 @@ class VisualVideoCompactionTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "freezedetect 回退探测失败"):
                     prepare_video.detect_freezes(fake_src, 0.0, 5.0, sample_fps=25)
 
+            # 回归保护（Bugbot）：当 .webm 转码失败回退嵌入原始 .webm 时，目录里旧的降级 .meta.json 绝不误拦归档
+            raw_webm = tdir / "walkthrough.webm"
+            raw_webm.write_bytes(b"\x1a\x45\xdf\xa3" + b"0" * 64)
+            args_webm_fallback = SimpleNamespace(
+                video=str(raw_webm),
+                video_note="",
+                video_fallback_note="",
+                no_video=False,
+                local_diagnostic=True,
+            )
+            with mock.patch.object(
+                prepare_video,
+                "detect_video_capabilities",
+                return_value={"available": False, "reason": "ffmpeg unavailable"},
+            ):
+                src_webm, _, _, _ = archive_report.resolve_visual_video_bundle(
+                    args_webm_fallback, manifest_file, "local", "html"
+                )
+            self.assertTrue(src_webm.startswith("data:video/webm;base64,"))
+            self.assertEqual(
+                archive_report.resolve_visual_degradations(args_webm_fallback, manifest_file),
+                [],
+            )
+
+            # 回归保护（Bugbot）：--no-auto-compact 未启用静止探测时，后置复核也不调用 detect_freezes
+            caps = prepare_video.detect_video_capabilities()
+            if caps["available"]:
+                short_src = tdir / "short_no_compact.mp4"
+                out_no_compact = tdir / "out_no_compact.mp4"
+                subprocess.run(
+                    [
+                        caps["ffmpeg"], "-y", "-hide_banner", "-loglevel", "error",
+                        "-f", "lavfi", "-i", "testsrc=size=320x200:rate=24",
+                        "-t", "1.2", "-pix_fmt", "yuv420p", str(short_src),
+                    ],
+                    check=True,
+                )
+                with mock.patch.object(
+                    prepare_video,
+                    "detect_freezes",
+                    side_effect=AssertionError("detect_freezes must not run when auto_compact=False"),
+                ):
+                    meta_nc = prepare_video.compact_and_transcode(
+                        [(short_src, 0.0, 1.2)],
+                        out_no_compact,
+                        auto_compact=False,
+                        strip_leading_blank=False,
+                    )
+                self.assertEqual(meta_nc["freezeDetector"], "disabled")
+                self.assertFalse(meta_nc["freezeDetectorDegraded"])
+                self.assertEqual(meta_nc["degradations"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

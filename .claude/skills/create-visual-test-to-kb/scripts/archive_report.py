@@ -5239,6 +5239,10 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
         except Exception as exc:
             return None, None, f"实走录屏转码失败（{str(exc)[:120]}），已自动降级为关键帧截图视图"
 
+    def _bind_resolved_video(vpath, meta_obj):
+        setattr(a, "_resolved_video_path", Path(vpath) if vpath else None)
+        setattr(a, "_resolved_video_meta", meta_obj if isinstance(meta_obj, dict) else None)
+
     explicit_video = getattr(a, "video", None)
     if explicit_video:
         if execution_mode != "cds" and not getattr(a, "local_diagnostic", False):
@@ -5249,14 +5253,18 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
             if mp4_out and mp4_out.is_file() and mp4_out.stat().st_size <= CDS_VIDEO_CAP:
                 try:
                     src = read_video_attachment(mp4_out)
+                    _bind_resolved_video(mp4_out, meta)
                     return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
                 except ValueError:
                     pass
             if vpath.stat().st_size <= CDS_VIDEO_CAP:
+                _bind_resolved_video(vpath, None)
                 return read_video_attachment(vpath), explicit_note or reason, [], ""
+            _bind_resolved_video(None, None)
             return "", "", [], explicit_fallback or reason or "实走录屏体积超过 5 MiB 上限，已自动降级为关键帧截图视图"
         src = read_video_attachment(vpath)
         meta = _load_meta_for(vpath)
+        _bind_resolved_video(vpath, meta)
         return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
 
     if explicit_note:
@@ -5279,6 +5287,7 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
         try:
             src = read_video_attachment(candidate_mp4)
             meta = status_obj.get("meta") or _load_meta_for(candidate_mp4)
+            _bind_resolved_video(candidate_mp4, meta)
             return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
         except ValueError:
             pass
@@ -5289,16 +5298,19 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
         if mp4_out and mp4_out.is_file() and mp4_out.stat().st_size <= CDS_VIDEO_CAP:
             try:
                 src = read_video_attachment(mp4_out)
+                _bind_resolved_video(mp4_out, meta)
                 return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
             except ValueError:
                 pass
         if candidate_webm.stat().st_size <= CDS_VIDEO_CAP:
             try:
                 src = read_video_attachment(candidate_webm)
+                _bind_resolved_video(candidate_webm, None)
                 return src, reason or "原始实走录屏（当前环境未安装转码器，直接内嵌 WebM）", [], ""
             except ValueError:
                 pass
         if reason:
+            _bind_resolved_video(None, None)
             return "", "", [], explicit_fallback or reason
 
     fallback_reason = (
@@ -5306,6 +5318,7 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
         or str(status_obj.get("reason") or "").strip()
         or "当前运行环境未生成实走录屏，已自动降级为关键帧截图视图"
     )
+    _bind_resolved_video(None, None)
     return "", "", [], fallback_reason
 
 
@@ -5358,35 +5371,23 @@ def resolve_visual_speed_segments(a, manifest_path):
 
 
 def resolve_visual_degradations(a, manifest_path):
-    """读取录屏元数据中的结构化探测降级记录，防止主探测器降级被静默吞掉。"""
+    """读取与本次实际嵌入视频绑定的结构化探测降级记录，避免过期残留 .meta.json 误拦原片回退。"""
     if getattr(a, "no_video", False):
         return []
-    candidates = []
-    if getattr(a, "video", None):
-        candidates.append(Path(a.video).with_suffix(".meta.json"))
-    mdir = Path(manifest_path).resolve().parent
-    candidates.append(mdir / "walkthrough.meta.json")
-    metas = []
-    for meta_file in candidates:
-        if meta_file.is_file():
-            try:
-                meta = json.loads(meta_file.read_text(encoding="utf-8"))
-                if isinstance(meta, dict):
-                    metas.append(meta)
-                    break
-            except Exception:
-                pass
-    if not metas:
-        status_file = mdir / "video-status.json"
-        if status_file.is_file():
-            try:
-                st = json.loads(status_file.read_text(encoding="utf-8"))
-                meta = st.get("meta")
-                if isinstance(meta, dict):
-                    metas.append(meta)
-            except Exception:
-                pass
-    for meta in metas:
+
+    def _meta_matches_video(meta, vpath):
+        if not isinstance(meta, dict):
+            return False
+        if vpath is not None and vpath.is_file():
+            recorded_size = meta.get("sizeBytes")
+            if isinstance(recorded_size, (int, float)) and int(recorded_size) > 0:
+                if int(recorded_size) != vpath.stat().st_size:
+                    return False
+        return True
+
+    def _extract_degradations(meta):
+        if not isinstance(meta, dict):
+            return []
         items = meta.get("degradations")
         if isinstance(items, list) and items:
             return [dict(item) for item in items if isinstance(item, dict)]
@@ -5398,6 +5399,42 @@ def resolve_visual_degradations(a, manifest_path):
                     "reason": "录屏元数据标记静止探测器已降级（缺少详细 reason 字段）",
                 }
             ]
+        return []
+
+    # 若已走 resolve_visual_video_bundle，严格只信本次实际嵌入视频绑定的元数据（原片 .webm 回退时为 None）
+    if hasattr(a, "_resolved_video_meta"):
+        bound_meta = getattr(a, "_resolved_video_meta")
+        bound_path = getattr(a, "_resolved_video_path", None)
+        if not _meta_matches_video(bound_meta, bound_path):
+            return []
+        return _extract_degradations(bound_meta)
+
+    # 直接单测或独立调用时，只按目标视频同名 .meta.json 精确匹配（校验体积防止串读旧产物）
+    mdir = Path(manifest_path).resolve().parent
+    explicit_video = getattr(a, "video", None)
+    if explicit_video:
+        vpath = Path(explicit_video)
+        if vpath.suffix.lower() == ".webm":
+            return []
+        meta_file = vpath.with_suffix(".meta.json")
+        if meta_file.is_file():
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                if _meta_matches_video(meta, vpath):
+                    return _extract_degradations(meta)
+            except Exception:
+                pass
+        return []
+
+    candidate_mp4 = mdir / "walkthrough.mp4"
+    meta_file = candidate_mp4.with_suffix(".meta.json")
+    if candidate_mp4.is_file() and meta_file.is_file():
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            if _meta_matches_video(meta, candidate_mp4):
+                return _extract_degradations(meta)
+        except Exception:
+            pass
     return []
 
 

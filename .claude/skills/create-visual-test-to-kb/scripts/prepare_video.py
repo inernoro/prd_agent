@@ -925,6 +925,7 @@ def compact_and_transcode(
     global_segments_for_first_clip: list[dict] = []
     speed_segments: list[dict] = []
     detector_degradations: list[dict] = []
+    used_freeze_detector = False
     cumulative_out_sec = 0.0
 
     unique_inputs: list[Path] = []
@@ -955,6 +956,7 @@ def compact_and_transcode(
 
         clip_segs: list[dict] = []
         if auto_compact and eff_len > max_static:
+            used_freeze_detector = True
             det_status: dict = {}
             freezes = detect_freezes(
                 source,
@@ -1139,31 +1141,34 @@ def compact_and_transcode(
                 break
 
     compact_duration = probe_duration(output, ffprobe_bin=ffprobe_bin)
-    post_det_status: dict = {}
-    post_freezes = detect_freezes(
-        output,
-        0.0,
-        compact_duration,
-        min_freeze=0.5,
-        ffmpeg_bin=ffmpeg_bin,
-        ffprobe_bin=ffprobe_bin,
-        status_out=post_det_status,
-    )
-    if post_det_status.get("degraded"):
-        detector_degradations.append({"stage": "post-transcode", **post_det_status})
-    remapped_preserve = [
-        (
-            mapped(ps),
-            mapped(pe),
+    if used_freeze_detector:
+        post_det_status: dict = {}
+        post_freezes = detect_freezes(
+            output,
+            0.0,
+            compact_duration,
+            min_freeze=0.5,
+            ffmpeg_bin=ffmpeg_bin,
+            ffprobe_bin=ffprobe_bin,
+            status_out=post_det_status,
         )
-        for ps, pe in (preserve_ranges or [])
-    ]
-    non_exempt_static = [
-        round(fe - fs, 3)
-        for fs, fe in post_freezes
-        if not any(max(fs, ps) < min(fe, pe) for ps, pe in remapped_preserve)
-    ]
-    max_static_observed = max(non_exempt_static, default=0.0)
+        if post_det_status.get("degraded"):
+            detector_degradations.append({"stage": "post-transcode", **post_det_status})
+        remapped_preserve = [
+            (
+                mapped(ps),
+                mapped(pe),
+            )
+            for ps, pe in (preserve_ranges or [])
+        ]
+        non_exempt_static = [
+            round(fe - fs, 3)
+            for fs, fe in post_freezes
+            if not any(max(fs, ps) < min(fe, pe) for ps, pe in remapped_preserve)
+        ]
+        max_static_observed = max(non_exempt_static, default=0.0)
+    else:
+        max_static_observed = 0.0
 
     remapped_chapters = []
     for ch in chapters or []:
@@ -1274,7 +1279,11 @@ def compact_and_transcode(
         "burnedAccelBadge": will_burn_accel,
         "maxStaticRunSec": round(max_static_observed, 3),
         "maxStaticBudgetSec": max_static,
-        "freezeDetector": "freezedetect-fallback" if detector_degradations else "pixel-tblend",
+        "freezeDetector": (
+            "disabled"
+            if not used_freeze_detector
+            else ("freezedetect-fallback" if detector_degradations else "pixel-tblend")
+        ),
         "freezeDetectorDegraded": bool(detector_degradations),
         "degradations": detector_degradations,
         "chapters": remapped_chapters,
