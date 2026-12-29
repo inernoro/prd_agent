@@ -47,7 +47,7 @@ import { isAutoWakeEligible } from './services/branch-wake-eligibility.js';
 import { branchUsesPrebuiltMode } from './services/deploy-runtime.js';
 import { runEntrypointSelfCheck, resolveSelfCheckBaseUrl } from './services/entrypoint-reachability.js';
 import { WorktreeService } from './services/worktree.js';
-import { ContainerService, createWakeHttpCheck, resolveEffectiveProfile, computeProfileAliases } from './services/container.js';
+import { ContainerService, type WakeHttpConfirmation, resolveEffectiveProfile, computeProfileAliases } from './services/container.js';
 import { deploymentInputBranch } from './services/deployment-input.js';
 import { branchEntrypointDepsFromState, resolveBranchPublishedEntrypoints } from './services/preview-entrypoints.js';
 import { hostedPreviewEntrypointsEnv } from './services/hosted-sso.js';
@@ -3525,7 +3525,7 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
         if (!autoWakeAdmission.hasHeadroom()) {
           throw new Error('宿主资源不足，已停止继续唤醒；请稍后重新启动分支');
         }
-        const wakeHttp = createWakeHttpCheck(svc, profile);
+        const wakeHttp: WakeHttpConfirmation = { service: svc, profile };
         const ok = await containerService.restartServiceInPlace(svc.containerName, undefined, {
           wakeHttp,
           projectId: branch.projectId,
@@ -3566,7 +3566,7 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
         }
         lease?.assertCurrent(`auto-wake readiness ${svc.profileId}`);
         // HTTP 可能由后来启动的进程响应。原容器或启动代变更时不能放行。
-        const confirmed = !ready || !wakeHttp || await wakeHttp.verify();
+        const confirmed = !ready || !wakeHttp.verify || await wakeHttp.verify();
         lease?.assertCurrent(`auto-wake final readiness ${svc.profileId}`);
         if (!confirmed) {
           svc.status = 'error';
