@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type { EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceProbe, EmergenceRef, EmergenceRun } from '@/services/contracts/emergence';
 import { locateParagraph } from '@/components/emergence/paragraph';
 import { clip, cracksOf, gathered, goalRefs, growingAt, kidsOf, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usageLine, usesAt } from '../model';
-import { BODY, branchTurns, deferFraming, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, readingView, revealPrimary, revealResults, ROW_GAP, tidyOrder, wholeView, type Box } from '../treeLayout';
+import { BODY, branchSeat, branchView, branchTurns, deferFraming, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, readingView, revealPrimary, revealResults, ROW_GAP, tidyOrder, wholeView, type Box } from '../treeLayout';
 import { patternOf } from '../Stars';
+import { branchLight, constellation, shelfOf } from '../treeLayout';
 
 const ref = (materialId: string, paragraph: number, quote = `${materialId} 的第 ${paragraph} 段`): EmergenceRef => ({ materialId, paragraph, materialTitle: `材料${materialId}`, quote, hash: `${materialId}${paragraph}` });
 const node = (id: string, over: Partial<EmergenceNode> = {}): EmergenceNode => ({
@@ -11,6 +12,62 @@ const node = (id: string, over: Partial<EmergenceNode> = {}): EmergenceNode => (
   nodeType: 'capability', valueScore: 3, difficultyScore: 2, status: 'idea', tags: [], createdAt: '', ...over,
 });
 const seed = node('seed', { parentId: undefined, nodeType: 'seed', title: '原点' });
+
+it('只亮起沿途的方向、直属下一层和对应的作品。切换枝条时不会把上条线也照亮', () => {
+  const s = toSession(detail([seed, node('a'), node('b'), node('c', { parentId: 'a' }), node('d', { parentId: 'c' }),
+    node('e', { parentId: 'c' }), node('f', { parentId: 'd' }), node('g', { parentId: 'b' })]));
+  const first = branchLight(s, 'c');
+  expect(first.path).toEqual(['a', 'c']);
+  expect(first.visible).toEqual(new Set([ORIGIN, 'a', 'c', 'd', 'e', ...['a', 'c', 'd', 'e'].map(shelfOf)]));
+  expect(first.route.has('d')).toBe(false);
+  expect(branchLight(s, 'g').path).toEqual(['b', 'g']);
+  expect(branchLight(s, 'missing').path).toEqual([]);
+});
+
+it('全局包含旁支和深层方向，忽略空位。窄窗口和超长的树也能完整取景', () => {
+  const chain = Array.from({length: 32}, (_, i) => node('deep' + i, { parentId: i ? 'deep' + (i - 1) : 'b' }));
+  const s = toSession(detail([seed, node('a'), node('b'), node('c'), node('sibling', {parentId: 'a'}), ...chain]));
+  for (const [w,h] of [[458,332],[1120,720],[800,430]]) {
+    const { points, view } = constellation(s, [], w, h);
+    expect(points.size).toBe(s.directions.length + 1);
+    expect(points.has('slot')).toBe(false);
+    expect(points.has('sibling')).toBe(true);
+    for (const p of points.values()) {
+      const x = p.x * view.zoom + view.x, y = p.y * view.zoom + view.y;
+      expect(x > 0 && x < w && y > 0 && y < h).toBe(true);
+    }
+  }
+});
+
+it('继续探索只预留位置。无论分批到达几条，父节点和已经出现的子方向都不改位置', () => {
+  const branch = { id: 'r', parent: 'b', expected: 3 };
+  const batch = [1,2,3].map(i => node('kid'+i, { parentId: branch.parent, runId: branch.id }));
+  const layout = (count: number, done = false) => {
+    const tree = toSession(detail([seed, node('a'), node('b'), node('c'), ...batch.slice(0,count)]));
+    const boxes = layoutTree({ ...tree, branch: done ? undefined : branch }, undefined, () => 310, 'b');
+    expect(tree.directions).toHaveLength(3 + count);
+    return boxes;
+  };
+  const empty = layout(0);
+  for (const n of [1,2,3]) {
+    const boxes = layout(n);
+    expect(boxes.get('b')).toEqual(empty.get('b'));
+    for (let i = 0; i < n; i++) {
+      expect(boxes.get(batch[i].id)).toEqual(empty.get(branchSeat('r',i)));
+      expect(boxes.has(branchSeat('r',i))).toBe(false);
+    }
+  }
+  const two = layout(2,true);
+  expect(two.has(branchSeat('r',2))).toBe(false);
+  expect(two.get('kid1')!.x + two.get('kid2')!.x).toBe(2 * two.get('b')!.x);
+  const seats = [0,1,2].map(i => ({ ...empty.get(branchSeat('r',i))!, height: 310 }));
+  const room = { width: 1100, height: 850, over: [], below: 92 };
+  const parent = empty.get('b')!;
+  const view = branchView({ x: 0, y: 0, zoom: 1.3 },parent,seats,room);
+  expect(parent.y * view.zoom + view.y).toBeGreaterThanOrEqual(50);
+  expect((seats[0].y + 310) * view.zoom + view.y).toBeLessThan(room.height - room.below);
+  expect((seats[2].x + LANE) * view.zoom + view.x).toBeLessThan(room.width);
+});
 const material = (id: string): EmergenceMaterial => ({ id, kind: 'document', title: `材料${id}`, state: 'ok', paragraphs: 4, readTo: 4, used: [] });
 const detail = (nodes: EmergenceNode[], over: Partial<EmergenceDetail> = {}): EmergenceDetail => ({
   tree: { id: 't', title: '一次涌现', isPublic: false, fedCount: 0, useSystem: false, legacy: false, createdAt: '', updatedAt: '' },
