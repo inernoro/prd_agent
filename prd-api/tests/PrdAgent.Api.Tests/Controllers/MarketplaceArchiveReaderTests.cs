@@ -1,6 +1,9 @@
 using System.IO.Compression;
 using System.Net;
 using System.Text.Json;
+using Amazon.Runtime;
+using Amazon.S3;
+using COSXML.CosException;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -163,6 +166,41 @@ public sealed class MarketplaceArchiveReaderTests
         Assert.DoesNotContain("目标", log.ResponseBody);
         Assert.Equal(1, remote.Requests);
         _storage.Verify(x => x.TryDownloadBytesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(nameof(CosClientException))]
+    [InlineData(nameof(CosServerException))]
+    [InlineData(nameof(AmazonS3Exception))]
+    [InlineData(nameof(AmazonClientException))]
+    [InlineData(nameof(UnauthorizedAccessException))]
+    [InlineData(nameof(TimeoutException))]
+    public async Task SameBucket_ReportsOriginalStorageFailureAndReturnsReadableErrorOnce(string kind)
+    {
+        const string detail = "private-storage-detail";
+        Exception cause = kind switch
+        {
+            nameof(CosClientException) => new CosClientException(1, detail),
+            nameof(CosServerException) => new CosServerException(403, detail),
+            nameof(AmazonS3Exception) => new AmazonS3Exception(detail),
+            nameof(AmazonClientException) => new AmazonClientException(detail),
+            nameof(UnauthorizedAccessException) => new UnauthorizedAccessException(detail),
+            _ => new TimeoutException(detail)
+        };
+        _item.ZipUrl = "https://cdn.example.org/" + _item.ZipKey;
+        _storage.Setup(x => x.BuildUrlForKey(_item.ZipKey)).Returns(_item.ZipUrl);
+        _storage.Setup(x => x.TryDownloadBytesAsync(_item.ZipKey, It.IsAny<CancellationToken>())).ThrowsAsync(cause);
+        using var reader = Reader();
+        var error = await Assert.ThrowsAsync<IOException>(() => reader.ReadAsync(_item, default));
+        Assert.Same(cause, error.InnerException);
+        Assert.DoesNotContain(detail, error.Message);
+        var audit = Assert.Single(_saved);
+        Assert.Equal("storage_failed", audit.ErrorCode);
+        Assert.Contains($"\"errorType\":\"{kind}\"", audit.ResponseBody);
+        Assert.DoesNotContain(detail, audit.ResponseBody);
+        _storage.Verify(x => x.TryDownloadBytesAsync(_item.ZipKey, It.IsAny<CancellationToken>()), Times.Once);
+        _cache.Verify(c => c.SetAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<TimeSpan?>()), Times.Never);
+        _http.VerifyNoOtherCalls();
     }
 
     [Fact]

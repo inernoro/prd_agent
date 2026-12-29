@@ -6,6 +6,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Amazon.Runtime;
+using COSXML.CosException;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Services.AssetStorage;
 
@@ -116,6 +118,10 @@ internal static class MarketplaceSkillArchive
             trace.ErrorType = ex.GetType().Name;
             logger?.LogWarning("技能包读取中断 skill={SkillId} host={Host} phase={Phase} status={Status} headersMs={HeadersMs} elapsedMs={Elapsed} reason={Reason}",
                 item.Id, trace.Host, trace.Stage, trace.Status, trace.HeadersMs, trace.Elapsed, trace.ErrorType);
+            // 保留审计中的原始异常类型。阅读器只需按已有的读包失败路径提示，不能换源重读。
+            if (trace.Stage == "storage" && ex is CosClientException or CosServerException
+                or AmazonServiceException or AmazonClientException or UnauthorizedAccessException or TimeoutException)
+                throw new IOException("Marketplace archive storage read failed.", ex);
             throw;
         }
         finally
