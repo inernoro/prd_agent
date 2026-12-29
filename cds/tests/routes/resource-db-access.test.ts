@@ -1079,13 +1079,15 @@ describe('resource database access', () => {
         return { ...h, entry, env, runtime, attach, sql };
       }
 
-      it('网页查表经项目授权中间件，只放行预览分支的已授权库表并响应撤销', async () => {
+      it.each(['explicit', 'implicit'])('网页查表经项目授权中间件，只放行预览分支的已授权库表并响应撤销（%s）', async source => {
         const h = await scenario();
         h.entry.branch = 'feature/goose-migrations';
-        h.stateService.updateProject(args.projectId, { repoPath: h.tmpDir });
+        const root = source === 'implicit' ? h.config.repoRoot : path.join(h.tmpDir, 'linked-repo');
+        if (source === 'explicit') h.stateService.updateProject(args.projectId, { repoPath: root });
         let remote = 'main';
+        let promoteOnRead = false;
         h.shell.addResponsePattern(/^git ls-remote --symref origin HEAD$/, (_, options) => ({
-          exitCode: options?.cwd === h.tmpDir && remote ? 0 : 1, stderr: '',
+          exitCode: options?.cwd === root && remote ? 0 : 1, stderr: '',
           stdout: remote ? `ref: refs/heads/${remote}\tHEAD\n${sha}\tHEAD\n` : '',
         }));
         const url = '/api/branches/main-branch/resources/infra%3Asales/data/';
@@ -1109,6 +1111,7 @@ describe('resource database access', () => {
         const open = { action: 'open', database: args.database, minutes: 5 };
         expect((await call({ ...open, database: 'Other' })).status).toBe(403);
         h.create.mockImplementation(script => {
+          if (promoteOnRead && script.includes('sp_executesql')) remote = h.entry.branch;
           const value = script.includes('sp_executesql')
             ? { columns: [{ name: 'Id', id: 1 }], rows: [{ 1: '1' }] }
             : { guid, tables: [{ id: 7, schema: 'dbo', name: 'Activity' }] };
@@ -1127,7 +1130,12 @@ describe('resource database access', () => {
         expect((await call(read)).status).toBe(410);
         const next = await call(open);
         expect(next.status).toBe(200);
-        remote = h.entry.branch;
+        promoteOnRead = true;
+        const blocked = await call({ ...read, id: next.body.id });
+        expect(blocked.status).toBe(403);
+        expect(blocked.body).not.toHaveProperty('rows');
+        expect(remote).toBe(h.entry.branch);
+        promoteOnRead = false;
         expect((await call(catalog)).status).toBe(403);
         h.stateService.updateProject(args.projectId, { gitDefaultBranch: 'stale' });
         expect((await call({ ...read, id: next.body.id })).status).toBe(403);

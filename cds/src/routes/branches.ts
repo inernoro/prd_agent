@@ -11540,16 +11540,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (grants && !grants.length) throw new WebReadError(403, '此分支暂无有效的预览库读表授权，请联系项目管理员核对迁移和授权状态。');
       const project = stateService.getProject(projectId);
       const branchName = branch.branch;
-      const repoRoot = project?.repoPath || (project?.legacyFlag ? config.repoRoot : undefined);
+      const repoRoot = stateService.getProjectSourceRoot(projectId, config.repoRoot);
       const gitProject = project?.kind === 'git';
-      if (!admin && gitProject) await verifyWebReadBranch(branchName, repoRoot);
+      const verifyBranch = !admin && gitProject ? () => verifyWebReadBranch(branchName, repoRoot) : undefined;
       const check = () => {
         const current = stateService.getBranch(branch.id);
         const currentProject = stateService.getProject(projectId);
         if (!hasProjectAccess() || !current || current.projectId !== projectId || current.archive || current.deleting || current.mirror
             || current.branch !== branchName
             || (!admin && (isProductionLikeResource(current, resource) || gitProject !== (currentProject?.kind === 'git')
-              || repoRoot !== (currentProject?.repoPath || (currentProject?.legacyFlag ? config.repoRoot : undefined))))
+              || repoRoot !== stateService.getProjectSourceRoot(projectId, config.repoRoot)))
             || isRemoteExecutorOwned(current.executorId) || !isDeepStrictEqual(service, stateService.getInfraServiceForProjectAndId(projectId, service.id))
             || (grants && !isDeepStrictEqual(grants, previewReadGrants(stateService, current, resourceId)))) {
           throw new WebReadError(410, '实例或授权已变化，请重新打开数据库。');
@@ -11557,7 +11557,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
       };
       const containerId = await inspectSqlServerTarget(shell, service, computeCdsInstanceId(config.repoRoot));
       check();
-      const target = { shell, containerId, scope, check, grants };
+      if (verifyBranch) {
+        await verifyBranch();
+        check();
+      }
+      const target = { shell, containerId, scope, check, grants, verifyBranch };
       const result = action === 'catalog' ? await webReads.catalog(target)
         : action === 'open' ? await webReads.open(target, body.database, body.minutes)
         : await webReads.read(target, body.id, body.tableId, body.limit);

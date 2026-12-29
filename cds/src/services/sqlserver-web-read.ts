@@ -11,6 +11,7 @@ export interface WebReadTarget {
   containerId: string;
   scope: string;
   check: () => void;
+  verifyBranch?: () => Promise<void>;
   /** null only for a verified human system administrator. */
   grants: Grant[] | null;
 }
@@ -47,6 +48,12 @@ CDS_READ
 `, 18_000, 'sqlserver_target_unavailable');
   check();
   if (result.exitCode !== 0) throw unavailable();
+  if (target.verifyBranch) {
+    // Git may change while the query is queued or running. A session may in
+    // turn end during this network read, so check its local state last.
+    await target.verifyBranch();
+    check();
+  }
   const chunks = result.stdout.split(/\r?\n/).filter(s => s.startsWith('CDS_READ:')).map(s => s.slice(9));
   if (!chunks.length || chunks.some(chunk => !/^(?:[0-9A-Fa-f]{4}){1,120}$/.test(chunk))) throw unavailable();
   try { return JSON.parse(Buffer.from(chunks.join(''), 'hex').toString('utf16le')); }

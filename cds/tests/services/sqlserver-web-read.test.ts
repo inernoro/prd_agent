@@ -52,6 +52,13 @@ describe('SQL Server 网页只读访问', () => {
     await expect(pending).rejects.toMatchObject({ status: 410 });
   });
 
+  it('返回前等待主干复核时结束访问，仍不交付已读到的结果', async () => {
+    const { reads, target } = fixture();
+    const { id } = await reads.open(target, 'preview', 5);
+    target.verifyBranch = async () => { reads.close(target.scope, id); };
+    await expect(reads.read(target, id, 3, 10)).rejects.toMatchObject({ status: 410 });
+  });
+
   it('仅允许当前分支授权的库和表，授权结束时间可缩短网页访问', async () => {
     const { reads, target, exec } = fixture();
     target.grants = [{ resource: target.containerId, database: 'preview', guid: meta.guid, tables: ['dbo.activity'],
