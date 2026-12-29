@@ -78,10 +78,10 @@ export function ReportMainView() {
     && Number.isInteger(requestedWeek) && requestedWeek >= 1 && requestedWeek <= 53;
   const {
     reports, teams, templates,
-    showReportEditor, setShowReportEditor,
-    setSelectedReportId, loadReports,
+    showReportEditor, selectedReportId,
+    loadReports,
     setActiveTab,
-  } = useReportAgentStore(useShallow((s) => ({ reports: s.reports, teams: s.teams, templates: s.templates, showReportEditor: s.showReportEditor, setShowReportEditor: s.setShowReportEditor, setSelectedReportId: s.setSelectedReportId, loadReports: s.loadReports, setActiveTab: s.setActiveTab })));
+  } = useReportAgentStore(useShallow((s) => ({ reports: s.reports, teams: s.teams, templates: s.templates, showReportEditor: s.showReportEditor, selectedReportId: s.selectedReportId, loadReports: s.loadReports, setActiveTab: s.setActiveTab })));
 
   const isMobile = useIsMobile();
 
@@ -89,7 +89,6 @@ export function ReportMainView() {
   const prevWeek = useMemo(() => getPreviousIsoWeek(now), [now]);
   const [weekFilterMode, setWeekFilterMode] = useState<'all' | 'specific'>(hasRequestedWeek ? 'specific' : 'all');
   const [selectedWeekKey, setSelectedWeekKey] = useState(getWeekKey(hasRequestedWeek ? { weekYear: requestedYear, weekNumber: requestedWeek } : now));
-  const [editingReportId, setEditingReportId] = useState<string | null>(null);
   useEffect(() => {
     if (!hasRequestedWeek) { appliedWeek.current = null; return; }
     const week = getWeekKey({ weekYear: requestedYear, weekNumber: requestedWeek });
@@ -176,22 +175,21 @@ export function ReportMainView() {
   // 浏览器前进与手动打开走同一个入口，始终记录最近一次离开列表的位置。
   const handleEditReport = useCallback((id: string | null) => {
     if (listRef.current) savedScroll.current = listRef.current.scrollTop;
-    setEditingReportId(id);
-    if (id) setSelectedReportId(id);
-    setShowReportEditor(true);
-  }, [setSelectedReportId, setShowReportEditor]);
+    // 同一份状态同时打开编辑器并选中报告，避免恢复旧稿时先写入 report=new。
+    useReportAgentStore.setState({ selectedReportId: id, showReportEditor: true });
+  }, []);
   const handleCreateReport = () => handleEditReport(null);
 
-  // 列表 -> 周报编辑器是全屏切换，必须进浏览器历史：右滑/浏览器返回 = 关编辑器回列表。
-  // 新建（editingReportId 为 null）用哨兵值 'new' 承载。
+  const closeEditor = () => {
+    useReportAgentStore.setState({ showReportEditor: false, selectedReportId: null });
+    void loadReports();
+  };
+
+  // 右滑或浏览器返回先回列表，只有明确新建时才使用 'new'。
   useHistoryBackedView({
     param: 'report',
-    value: showReportEditor ? (editingReportId ?? 'new') : null,
-    onExit: () => {
-      setShowReportEditor(false);
-      setEditingReportId(null);
-      void loadReports();
-    },
+    value: showReportEditor ? (selectedReportId ?? 'new') : null,
+    onExit: closeEditor,
     onRestore: (value) => handleEditReport(value === 'new' ? null : value),
   });
 
@@ -210,14 +208,10 @@ export function ReportMainView() {
   if (showReportEditor) {
     return (
       <ReportEditor
-        reportId={editingReportId}
+        reportId={selectedReportId}
         weekYear={createWeek.weekYear}
         weekNumber={createWeek.weekNumber}
-        onClose={() => {
-          setShowReportEditor(false);
-          setEditingReportId(null);
-          void loadReports();
-        }}
+        onClose={closeEditor}
       />
     );
   }
