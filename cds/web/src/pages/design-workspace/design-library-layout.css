@@ -8,11 +8,12 @@
 .dw-gallery section > h2 { font-size: 14px; margin: 0 0 8px; }
 .dw-row, .dw-tools { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; row-gap: 6px; min-width: 0; }
 .dw-right { margin-left: auto; }
+.cds-main:has(.dw-library-bar) { --cds-main-pt: 0px; }
 .dw-library-bar {
   position: sticky;
   top: 0;
   z-index: 18;
-  margin-block-start: calc(-1 * var(--cds-main-pt, 0px));
+  margin-block-start: 0;
   padding-block: 0.5rem 0.45rem;
   gap: 6px 10px;
   min-height: 2.75rem;

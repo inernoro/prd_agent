@@ -17,9 +17,12 @@ describe('CDS Wave 5 borderless surface, tight canvas edge-fit, and 375px mobile
     expect(indexCss).toContain('.cds-borderless-main');
     expect(indexCss).toMatch(/\.cds-settings-rail\s*\{[\s\S]{0,200}border-right:\s*0/);
 
+    expect(libCss).toContain('.cds-main:has(.dw-library-bar) { --cds-main-pt: 0px; }');
     const barRule = libCss.slice(libCss.indexOf('.dw-library-bar {'), libCss.indexOf('}', libCss.indexOf('.dw-library-bar {')));
     expect(barRule).toContain('top: 0;');
+    expect(barRule).toContain('margin-block-start: 0;');
     expect(barRule).toContain('padding-block: 0.5rem 0.45rem');
+    expect(barRule).not.toContain('calc(-1 * var(--cds-main-pt');
     expect(barRule).not.toContain('calc(var(--cds-main-pt)');
   });
 
