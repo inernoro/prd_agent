@@ -2,7 +2,7 @@ import {
   DAY_TREND_MS, dayCutoff, deploymentReason, HEALING_LIVE_LIMIT, HEALING_SLOT_MS, healingCutoff, TREND_BINS,
   type HealingCoverage, type HealingEvidence, type HealingIssue, type HealingLiveIssue, type HealingSlot, type HealingTask,
 } from '../shared/healing.js';
-import { incidentCode, isIncidentRoute } from './api-incidents.js';
+import { incidentFacts, isIncidentRoute } from './api-incidents.js';
 import { deploymentDiagnosticCode } from './deployment-failure-classifier.js';
 import { deploymentSignal, excludedFromHealing, jobSignal } from './healing-sources.js';
 import { fingerprint, type HealingSignal } from './healing-queue.js';
@@ -42,7 +42,7 @@ function readIncidents(records: ServerEventRecord[], cutoff: number, before: num
   for (const row of records) {
     if (row.source !== 'api-incidents' || !['api.request.failed', 'api.request.repeated'].includes(row.action)) continue;
     const { method, route, status, lastFailureAt, code: rawCode, occurrences } = row.details ?? {};
-    const code = incidentCode(rawCode);
+    const { code, stop } = incidentFacts(method, route, status, rawCode, row.details?.stop);
     if (typeof method !== 'string' || !isIncidentRoute(method, route) || excludedFromHealing(route)
       || typeof status !== 'number' || !Number.isInteger(status)
       || !(status >= 500 && status <= 599 || status === 409 && code)) continue;
@@ -58,7 +58,7 @@ function readIncidents(records: ServerEventRecord[], cutoff: number, before: num
       source: 'http', projectId: row.projectId ?? null, branchId: row.branchId ?? undefined,
       operation: method + ' ' + route, code: code ?? 'http_' + status,
       target: !row.projectId || route.includes(':') ? row.operationId || row._id : undefined,
-      priority: code === 'backup_storage_unwritable' ? 1 : 2, evidence: { at, status, requestId },
+      priority: stop || code === 'backup_storage_unwritable' ? 1 : 2, evidence: { at, status, requestId, ...(stop && { stop }) },
     };
     observations.push({ id: fingerprint(signal), signal, successAt });
   }

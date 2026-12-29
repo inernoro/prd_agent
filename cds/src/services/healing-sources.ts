@@ -31,7 +31,7 @@ export function excludedFromHealing(path: string) {
 // server-resolved IDs and a digest discriminator may cross into the queue.
 export function healingSources(service: HealingService, state: Pick<StateService, 'getBranch' | 'getProject'>, now = Date.now) {
   const http: ApiIncidentObserver = {
-    failure(req, { target, method, route, code, at, requestId, status }) {
+    failure(req, { target, method, route, code, at, requestId, status, stop }) {
       const path = req.originalUrl.split('?', 1)[0].replace(/^\/_cds(?=\/api\/)/, '');
       if (excludedFromHealing(path)) return;
       const match = /^\/api\/(branches|projects)\/([^/]{1,512})(?:\/|$)/.exec(path);
@@ -54,8 +54,8 @@ export function healingSources(service: HealingService, state: Pick<StateService
       return service.capture({
         source: 'http', projectId, branchId, operation: method + ' ' + route,
         code: code ?? 'http_' + status, target: resource ? decodeURIComponent(resource) : undefined,
-        priority: code === 'backup_storage_unwritable' ? 1 : poll ? 3 : 2,
-        noisy: poll && !code, evidence: { at, status, requestId },
+        priority: stop || code === 'backup_storage_unwritable' ? 1 : poll ? 3 : 2,
+        noisy: poll && !code, evidence: { at, status, requestId, ...(stop && { stop }) },
       });
     },
     success(id, at) { service.success(id, at); },
