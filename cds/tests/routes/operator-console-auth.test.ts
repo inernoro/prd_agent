@@ -477,8 +477,13 @@ describe('operator-console 人类鉴权门', () => {
     expect(shell.commands).toHaveLength(0);
   });
 
-  it.each([0, 7])('按实际退出码 %i 回报命令成败，精确授权不跨凭据、不跨参数', async exitCode => {
-    shell.addResponse('private-command', { stdout: 'private-output', stderr: 'private-error', exitCode });
+  it.each([
+    { exitCode: 0, stderr: '', check: false },
+    { exitCode: 0, stderr: 'private-error', check: true },
+    { exitCode: 7, stderr: '', check: false },
+    { exitCode: 7, stderr: 'private-error', check: true },
+  ])('退出码 $exitCode，标准错误标记 $check，精确授权不跨凭据、不跨参数', async ({ exitCode, stderr, check }) => {
+    shell.addResponse('private-command', { stdout: 'private-output', stderr, exitCode });
     const body = { opId: 'shell.run', args: { command: 'private-command' } };
     const created = await request(server, 'POST', base + '/request', body, AGENT);
     const path = base + '/requests/' + created.body.request.id;
@@ -486,9 +491,11 @@ describe('operator-console 人类鉴权门', () => {
     expect(approved.body.receipt).toMatchObject({ status: 'approved', nextAction: 'poll', retryable: false });
     const done = await request(server, 'GET', path, undefined, AGENT);
     expect(done.body.request.result.details.exitCode).toBe(exitCode);
-    expect(done.body.receipt.verification).toEqual({ kind: 'process_exit', exitCode });
+    expect(done.body.receipt.verification).toEqual({
+      kind: 'process_exit', exitCode, ...(check ? { stderrPresent: true } : {}),
+    });
     expect(done.body.receipt).toMatchObject(exitCode === 0
-      ? { status: 'completed', code: 'completed', nextAction: 'done' }
+      ? { status: 'completed', code: 'completed', nextAction: check ? 'verify_result' : 'done', retryable: false }
       : { status: 'failed', code: 'shell_exit_nonzero', nextAction: 'verify_result', retryable: false });
     expect(JSON.stringify(done.body.receipt)).not.toContain('private-');
     const fake = { 'x-test-caller': 'another', authorization: 'Bearer first-agent' };
@@ -498,6 +505,9 @@ describe('operator-console 人类鉴权门', () => {
     const reused = await request(server, 'POST', base + '/request', body, AGENT);
     expect(reused.body.request.approvedScope).toBe('session');
     expect(reused.body.receipt.status).toBe(exitCode === 0 ? 'completed' : 'failed');
+    expect(reused.body.receipt.nextAction).toBe(done.body.receipt.nextAction);
+    expect(reused.body.receipt.verification).toEqual(done.body.receipt.verification);
+    expect(JSON.stringify(reused.body.receipt)).not.toContain('private-');
     expect(reused.body.ok).toBe(exitCode === 0);
     expect(shell.commands).toEqual(['private-command', 'private-command']);
   });

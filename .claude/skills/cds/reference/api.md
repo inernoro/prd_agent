@@ -154,7 +154,7 @@ Agent 用 `decision record --title <结论> --why <原因> --ref <稳定来源>`
 |------|------|----------|
 | GET | `/api/cds-system/operator/capabilities` | `operator capabilities` |
 | POST | `/api/cds-system/operator/request` | `operator request <opId> --args-file <私有参数文件.json> --wait 60`、`db execute`、`db mongo-write` |
-| GET | `/api/cds-system/operator/requests/:id` | `operator status <id>`、`operator wait <id> --timeout 60`。数据库也支持 `db status` 和 `db wait` |
+| GET | `/api/cds-system/operator/requests/:id` | `operator status <id>`、`operator wait <id> --timeout 60`。数据库也支持 `db status` 和 `db wait`。`shell.run` 的 `verification.stderrPresent=true` 仅表明有标准错误输出，按 `verify_result` 回读目标，勿重放 |
 | GET | `/api/cds-system/operator/mine?limit=20` | `operator mine --limit 20`，取本人最近 1 至 100 笔回执 |
 
 按当前凭据的 `ops[].requestable` 和参数清单选择操作。文件只含参数对象，CLI 组装 `{opId,args}`。数据库用目标项目凭据，绑定项目、分支、资源和具体操作。受管 SQL Server 的 `database.sql` 仅允许单次审批建库。`database.sqlserver-preview` 独立审批，适用于下述预览服务。
