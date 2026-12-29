@@ -58,9 +58,10 @@ export function RelatedPreview({ siteId, targetId, source }: Props) {
   const item = result?.item;
   const preview = item?.preview;
   const site = item && preview && { ...preview, title: item.title, shareAccess: preview.useShareAccess && token ? { token, password } : undefined };
-  const { srcDoc, settled, error } = useSitePreviewHtml(site || null, !!site);
-  const message = result?.error || error || (site && settled && !srcDoc && (site.isCodeVideo || !site.siteUrl) ? '无法加载关联内容。' : null);
   const direct = site && resolveSitePreviewSource({ siteUrl: site.siteUrl, pdfAssetUrl: site.pdfAssetUrl }, { nativePdfViewer: supportsNativePdfViewer() });
+  const nativePdf = direct?.usingNativePdfViewer;
+  const { srcDoc, settled, error } = useSitePreviewHtml(nativePdf ? null : site ?? null, !!site);
+  const message = result?.error || error || (site && settled && !srcDoc && (site.isCodeVideo || !direct?.src) ? '无法加载关联内容。' : null);
   return <div className="relative flex h-full min-h-0 flex-1 items-center justify-center overflow-hidden text-sm text-token-primary">
     {message ? <div role="alert" className="p-4 text-center">{message}
       <button type="button" className="ml-2 underline" onClick={() => setAttempt(n => n + 1)}>重新加载</button>
@@ -68,7 +69,8 @@ export function RelatedPreview({ siteId, targetId, source }: Props) {
       : <PublishedPreviewFrame frameKey={site.id} pending={false} title={site.title}
         film={site.isCodeVideo ? site : undefined}
         src={srcDoc ? undefined : direct?.src} srcDoc={srcDoc || undefined}
-        sandbox={srcDoc ? SRCDOC_PREVIEW_SANDBOX : directPreviewSandbox(site.siteUrl)}
+        // 与站内预览一致，只让原生 PDF 阅读器接管 PDF 直链。HTML 包装页仍需隔离。
+        sandbox={nativePdf ? undefined : srcDoc ? SRCDOC_PREVIEW_SANDBOX : directPreviewSandbox(site.siteUrl)}
         className="block h-full w-full border-0" referrerPolicy="no-referrer" allow="fullscreen" allowFullScreen />}
   </div>;
 }

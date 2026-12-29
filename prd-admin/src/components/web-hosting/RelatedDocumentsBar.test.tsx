@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RelatedDocumentsBar from './RelatedDocumentsBar';
-import { RelatedVideoPin } from './RelatedPreview';
+import { RelatedPreview, RelatedVideoPin } from './RelatedPreview';
 import { getCollectionContexts, getCollectionContextDocuments, getCollectionContextLinks, type CollectionContext } from '@/services/real/hostedCollections';
 import { createShareLink, getShareSiteContent, getSiteContent, updateSite } from '@/services/real/webPages';
 import { HOSTED_SITE_PERMISSIONS_CHANGED, getRelatedCandidates, getRelatedDocuments, previewRelatedPermissions, saveRelatedDocuments, syncRelatedPermissions,
@@ -341,6 +341,19 @@ describe('顶部关联文档', () => {
     expect(container.querySelector('iframe')?.getAttribute('allow')).toBe('fullscreen');
     expect(navigate).not.toHaveBeenCalled();
     expect(createShareLink).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('随文 PDF 在原生阅读器下直连，HTML 包装页仍受沙箱保护，支持原生 %s', async native => {
+    vi.stubGlobal('navigator', { pdfViewerEnabled: native });
+    const preview = { id: 'p', relatedFromSiteId: 'a', useShareAccess: true, siteUrl: 'https://assets.example/p/index.html',
+      entryFile: 'index.html', wrappedAssetType: 'pdf', pdfAssetUrl: 'https://assets.example/p/route.pdf' };
+    const pdf = { id: 'p', title: '路线 PDF', isManual: true, preview };
+    vi.mocked(getRelatedDocuments).mockResolvedValue({ success: true, data: { ...data, canManage: false, items: [data.items[0], pdf] }, error: null });
+    await act(async () => root.render(<RelatedPreview siteId="a" targetId="p" source={{ token: 'original' }} />));
+    const frame = container.querySelector('iframe');
+    expect(frame?.getAttribute('src')).toBe(native ? preview.pdfAssetUrl : preview.siteUrl);
+    expect(frame?.hasAttribute('sandbox')).toBe(!native);
+    expect(getShareSiteContent).not.toHaveBeenCalled();
   });
 
   it.each([true, false])('工作台列表和卡片保留来源网页，列表模式 %s', async list => {
