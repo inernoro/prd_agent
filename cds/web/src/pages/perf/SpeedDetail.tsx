@@ -7,7 +7,7 @@ import { apiRequest } from '@/lib/api';
 import { fmtMs, speedKinds, speedKindName, type SpeedDetail } from '../../../../src/shared/speed';
 import { usePlanningRead } from '../engineering-planning/planning-ui';
 import { TimeCurve } from './SpeedChart';
-import { nameOf } from './speed-view';
+import { nameOf, overText } from './speed-view';
 
 /** 点开一个接口：慢了多少、什么时候开始、先改什么、交给谁改。 */
 export function SpeedDetailDialog({ projectId, projectName, endpoint, reload, onClose, onChanged }: {
@@ -44,11 +44,12 @@ export function SpeedDetailDialog({ projectId, projectName, endpoint, reload, on
           <div className="sp-d-now" data-state={item.state}>
             {item.was !== undefined && <><s>{fmtMs(item.was)}</s><span aria-hidden>→</span></>}
             <strong>{item.state === 'few' ? '访问太少' : fmtMs(item.now.p75)}</strong>
+            {item.state === 'slow' && <em>{overText(item.now.p75 / item.std)}</em>}
             <label>{data.canEdit ? <select aria-label="归到哪类标准" value={item.kind} onChange={e => void setKind(e.target.value)}>
               {speedKinds.map(k => <option key={k.kind} value={k.kind}>{k.name}{k.kind === data.autoKind ? '（自动）' : ''}</option>)}</select> : speedKindName(item.kind)}
-              <span>标准 {fmtMs(item.std)}</span></label>
+              {item.state === 'few' && <span>标准 {fmtMs(item.std)}</span>}</label>
           </div>
-          <TimeCurve days={data.days} std={item.std} slow={item.state === 'slow'} />
+          {data.days.filter(d => d.r).length > 1 ? <TimeCurve days={data.days} std={item.std} slow={item.state === 'slow'} /> : item.state !== 'few' && <Gauge now={item.now.p75} std={item.std} />}
           {data.findings.length > 0 && <section className="sp-why"><h3>慢在哪</h3><ol>{data.findings.map(f => <li key={f.fact}><b>{f.fact}</b><span>{f.todo}</span></li>)}</ol></section>}
           {data.branches.length > 1 && <section className="sp-branches"><h3>各分支现在</h3><ul>{data.branches.map(b => <li key={b.branch} data-slow={b.p75 > item.std}>
             <span title={b.branch}>{b.branch}</span><b>{fmtMs(b.p75)}</b><small>{b.n} 次</small></li>)}</ul></section>}
@@ -61,4 +62,14 @@ export function SpeedDetailDialog({ projectId, projectName, endpoint, reload, on
       {item && item.state !== 'slow' && failed && <div className="sp-d-foot"><span role="alert">{failed}</span></div>}
     </DialogContent>
   </Dialog>;
+}
+
+/** 只有一天数据时画不成曲线，先画一把尺：标准以内是一段，超出的是另一段。 */
+function Gauge({ now, std }: { now: number; std: number }) {
+  const max = Math.max(now, std), at = std / max * 100;
+  return <div className="sp-gauge" role="img" aria-label={`现在 ${fmtMs(now)}，标准 ${fmtMs(std)}`}>
+    <span className="sp-gauge-std" data-edge={at > 80 ? 'end' : at < 15 ? 'start' : undefined} style={{ left: `${at}%` }}>标准 {fmtMs(std)}</span>
+    <div><i style={{ width: `${Math.min(now, std) / max * 100}%` }} />{now > std && <b style={{ left: `${at}%` }} />}<u style={{ left: `${at}%` }} /></div>
+    <small>有两天的访问后，这里会变成曲线</small>
+  </div>;
 }
