@@ -5830,6 +5830,92 @@ export function createBranchRouter(deps: RouterDeps): Router {
   //
   // server-authority rule: client disconnect does NOT cancel any backend
   // work; only the listener handle is detached.
+  function canObserveRuntime(req: Request, projectId: string): boolean {
+    const source = (req as { _cdsSourceProject?: { projectId: string | null } })._cdsSourceProject;
+    return (!source || source.projectId === projectId)
+      && !assertProjectAccess(req as Parameters<typeof assertProjectAccess>[0], projectId)
+      && canHumanAccessProject(req, stateService, projectId);
+  }
+
+  // 用户主动刷新才采样。Docker 不可读时没有任何“已停止”的证据，
+  // 不能以空清单覆盖上次观测，更不能据此删除容器。失败仍可用普通读查询。
+  async function observeLocalRuntime(res: Response, branches: BranchEntry[], infra: InfraService[] = []) {
+    const startedAt = Date.now();
+    const current = new Map<ServiceState | InfraService, () => boolean>();
+    const local = new Map<BranchEntry, () => boolean>();
+    for (const branch of branches) {
+      if (branch.executorId || branchOperationCoordinator?.getActiveOperations(branch.id).some(op => !op.cancelled)) continue;
+      const { id, status, projectId, lastDeployAt, lastStoppedAt } = branch;
+      const services = Object.entries(branch.services || {});
+      for (const [, svc] of services) {
+        const { containerName, containerId, status, hostPort, errorMessage } = svc;
+        current.set(svc, () => svc.containerName === containerName && svc.containerId === containerId
+          && svc.status === status && svc.hostPort === hostPort && svc.errorMessage === errorMessage);
+      }
+      local.set(branch, () => stateService.getBranch(id) === branch && branch.projectId === projectId && !branch.executorId
+        && branch.status === status && branch.lastDeployAt === lastDeployAt && branch.lastStoppedAt === lastStoppedAt
+        && !branchOperationCoordinator?.getActiveOperations(id).some(op => !op.cancelled)
+        && services.length === Object.keys(branch.services || {}).length
+        && services.every(([key, svc]) => branch.services[key] === svc && current.get(svc)?.()));
+    }
+    for (const svc of infra) {
+      const { id, status, projectId, containerName, hostPort } = svc;
+      current.set(svc, () => stateService.getInfraServiceForProjectAndId(projectId || 'default', id) === svc
+        && svc.status === status && svc.projectId === projectId
+        && svc.containerName === containerName && svc.hostPort === hostPort);
+    }
+    try {
+      // 没有本机待核实项时，远程分支的访问不依赖本机 Docker 可用。
+      const needLocal = local.size > 0 || infra.some(svc => svc.status === 'running');
+      const docker = needLocal ? await containerService.getRunningContainerNamesSnapshot() : new Set<string>();
+      if (docker) {
+        const runningNames = new Set(docker);
+        if (local.size) {
+          for (const name of containerService.getRunningStaticServiceNames()) runningNames.add(name);
+        }
+        return {
+          runningNames, readMs: Date.now() - startedAt,
+          unchanged: (branch: BranchEntry) => local.get(branch)?.() === true,
+          reconcileInfra: () => {
+            let changed = false;
+            for (const svc of infra) {
+              if (svc.status === 'running' && current.get(svc)?.() && !docker.has(svc.containerName)) {
+                svc.status = 'stopped';
+                changed = true;
+              }
+            }
+            return changed;
+          },
+        };
+      }
+    } catch { /* 执行器异常和非零退出均无法证明服务已停止。 */ }
+    res.status(503).json({
+      error: '未能读取本机 Docker 运行清单，已保留原状态。请确认执行器可用后重试。',
+      code: 'runtime.inventory_unavailable', retryable: true, nextAction: 'retry',
+    });
+  }
+
+  type LiveObservation = NonNullable<Awaited<ReturnType<typeof observeLocalRuntime>>>;
+
+  function reconcileObservedBranch(b: BranchEntry, runningNames: Set<string>, recovered = new Map<ServiceState, string>()): boolean {
+    const { status, lastReadyAt, errorMessage } = b;
+    let changed = false;
+    for (const svc of Object.values(b.services || {})) {
+      if (svc.status === 'running' && !runningNames.has(svc.containerName)) {
+        svc.status = 'stopped';
+        changed = true;
+      } else if (recovered.has(svc)) {
+        svc.status = 'running';
+        svc.errorMessage = undefined;
+        changed = true;
+      } else if (svc.status === 'running' && svc.errorMessage) {
+        changed = true; // reconcileBranchStatus 会清除已恢复服务的旧错误。
+      }
+    }
+    reconcileBranchStatus(b);
+    return changed || status !== b.status || lastReadyAt !== b.lastReadyAt || errorMessage !== b.errorMessage;
+  }
+
   function requestedBranches(id: string | undefined): BranchEntry[] {
     if (!id) return stateService.getAllBranches();
     const branch = stateService.getBranch(id);
@@ -6041,7 +6127,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   async function computeBranchesListPayload(
-    opts: { projectFilter: string | null; branchFilter?: string; live: boolean; requestId?: string },
+    opts: { projectFilter: string | null; branchFilter?: string; live: boolean; requestId?: string; observation?: LiveObservation },
     endpoints: ReturnType<typeof widgetEndpoints>,
   ): Promise<BranchesListResult> {
     const { projectFilter, branchFilter, live, requestId } = opts;
@@ -6095,58 +6181,39 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
     markTiming('activityLogs');
 
-    // Explicit live reconcile only (perf fix, 2026-05-03):
-    // Old code did `containerService.isRunning(svc.containerName)` sequentially
-    // for every (branch × service) tuple — N×M `docker inspect` calls,
-    // ~50–150 ms each. With ~20 branches × 5 services that is 5+ seconds of
-    // wall-clock latency on every page load, which is what users were seeing
-    // as "加载项目与本地分支列表" sitting forever.
-    //
-    // New: one `docker ps --format {{.Names}}` call up front, then per-service
-    // membership check is O(1) against the set. Single docker round-trip
-    // regardless of project size.
-    if (live) {
-      const runningNames = (await containerService.getRunningServiceNames?.()) ?? await containerService.getRunningContainerNames();
+    if (opts.observation) {
+      const { runningNames, unchanged } = opts.observation;
+      const dirty: Array<{ kind: 'branches'; id: string }> = [];
       for (const b of branches) {
+        if (!unchanged(b)) continue;
+        const recovered = new Map<ServiceState, string>();
         for (const [profileId, svc] of Object.entries(b.services)) {
-          if (svc.status === 'running' && !runningNames.has(svc.containerName)) {
-            svc.status = 'stopped';
-            b.services[profileId] = svc;
-          }
-          // 替换旧容器的退出通知可能残留到部署被控制面重启中断之后。
-          // 显式对账可恢复已就绪的新容器；普通读取及真实崩溃均不走此路径。
-          const previousError = svc.errorMessage;
-          if (!b.executorId && svc.status === 'error'
-            && previousError?.includes('kind=cds-pre-run-replace')
-            && runningNames.has(svc.containerName)
-            && !(branchOperationCoordinator?.getActiveOperations(b.id) || []).some((op) => !op.cancelled)) {
-            const baseline = stateService.getEffectiveProfilesForBranch(b).find((p) => p.id === profileId);
-            const probe = baseline ? resolveEffectiveProfile(baseline, b).readinessProbe : undefined;
-            if (probe?.path && probe.noHttp !== true) {
-              const ready = await containerService.waitForReadiness(svc.hostPort,
-                { ...probe, noHttp: false, timeoutSeconds: 3, intervalSeconds: 1 },
-                undefined, undefined, svc.containerName).catch(() => false);
-              // await 期间的新操作/新错误优先，不能用旧探测覆盖其状态。
-              if (ready && b.services[profileId] === svc && svc.status === 'error'
-                && svc.errorMessage === previousError
-                && !(branchOperationCoordinator?.getActiveOperations(b.id) || []).some((op) => !op.cancelled)) {
-                svc.status = 'running';
-                svc.errorMessage = undefined;
-                serverEventLogStore?.record({ category: 'container', severity: 'info',
-                  source: 'api.branches.live', action: 'service.reconcile.replacement-ready',
-                  message: `replacement container passed HTTP readiness: ${svc.containerName}`,
-                  projectId: b.projectId, branchId: b.id, profileId, requestId,
-                  details: { readinessPath: probe.path, reason: 'stale-pre-run-replace-error' } });
-              }
-            }
-          }
+          // 替换旧容器时残留的退出通知需经 HTTP 就绪探测才能修正，真实崩溃不走此路径。
+          if (svc.status !== 'error' || !svc.errorMessage?.includes('kind=cds-pre-run-replace')
+            || !runningNames.has(svc.containerName)) continue;
+          const baseline = stateService.getEffectiveProfilesForBranch(b).find((p) => p.id === profileId);
+          const probe = baseline ? resolveEffectiveProfile(baseline, b).readinessProbe : undefined;
+          if (!probe?.path || probe.noHttp === true) continue;
+          const ready = await containerService.waitForReadiness(svc.hostPort,
+            { ...probe, noHttp: false, timeoutSeconds: 3, intervalSeconds: 1 },
+            undefined, undefined, svc.containerName).catch(() => false);
+          if (!unchanged(b)) break;
+          if (ready) recovered.set(svc, probe.path);
         }
-        // Update overall status
-        reconcileBranchStatus(b);
+        if (!unchanged(b) || !reconcileObservedBranch(b, runningNames, recovered)) continue;
+        dirty.push({ kind: 'branches', id: b.id });
+        for (const [svc, readinessPath] of recovered) {
+          serverEventLogStore?.record({ category: 'container', severity: 'info',
+            source: 'api.branches.live', action: 'service.reconcile.replacement-ready',
+            message: `replacement container passed HTTP readiness: ${svc.containerName}`,
+            projectId: b.projectId, branchId: b.id, profileId: svc.profileId, requestId,
+            details: { readinessPath, reason: 'stale-pre-run-replace-error' } });
+        }
       }
-      stateService.save();
+      if (dirty.length) stateService.save(dirty);
     }
     markTiming(live ? 'liveDockerReconcile' : 'liveSkipped');
+    if (opts.observation) timings.liveDockerReconcile += opts.observation.readMs;
 
     // 估时只依赖项目的两组样本。同一份列表每项目只计算一次，重算列表时读取新样本。
     const estimatesByProject = new Map<string, ReturnType<typeof stateService.getBranchDeployEstimate>>();
@@ -6331,7 +6398,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       tabTitleEnabled: stateService.isTabTitleEnabled(),
     };
     markTiming('view');
-    timings.total = Date.now() - startedAt;
+    timings.total = Date.now() - startedAt + (opts.observation?.readMs || 0);
     const slowThresholdRaw = Number.parseInt(process.env.CDS_BRANCHES_SLOW_MS || '1000', 10);
     const slowThresholdMs = Number.isFinite(slowThresholdRaw) ? Math.max(0, slowThresholdRaw) : 1000;
     if (timings.total >= slowThresholdMs) {
@@ -6372,7 +6439,15 @@ export function createBranchRouter(deps: RouterDeps): Router {
     let result: BranchesListResult;
     // Narrow reads stay outside the project-list cache, including unknown or removed branch IDs.
     if (branchFilter || live || req.query.fresh === '1' || BRANCHES_CACHE_TTL_MS === 0) {
-      result = await computeBranchesListPayload({ projectFilter, branchFilter, live, requestId }, endpoints);
+      let observation: LiveObservation | undefined;
+      if (live) {
+        const scope = requestedBranches(branchFilter).filter(b =>
+          (!projectFilter || (b.projectId || 'default') === projectFilter)
+          && canObserveRuntime(req, b.projectId || 'default'));
+        observation = await observeLocalRuntime(res, scope);
+        if (!observation) return;
+      }
+      result = await computeBranchesListPayload({ projectFilter, branchFilter, live, requestId, observation }, endpoints);
     } else {
       const key = JSON.stringify([projectFilter, endpoints.consoleOrigin]);
       const cached = branchesListCache.get(key);
@@ -6653,15 +6728,22 @@ export function createBranchRouter(deps: RouterDeps): Router {
       projectFilter = sweep.projectFilter ?? null;
     }
     const branches = Object.values(stateService.getState().branches).filter(
-      (b) => !b.archive && (!projectFilter || (b.projectId || 'default') === projectFilter),
+      (b) => !b.archive && (!projectFilter || (b.projectId || 'default') === projectFilter)
+        && canObserveRuntime(req, b.projectId || 'default'),
     );
-    const runningNames = (await containerService.getRunningServiceNames?.()) ?? await containerService.getRunningContainerNames();
+    const observation = await observeLocalRuntime(res, branches);
+    if (!observation) return;
+    const { runningNames } = observation;
     const removed: Array<{ branchId: string; branch: string; profileId: string; containerName: string }> = [];
     const skippedRunning: Array<{ branchId: string; profileId: string; containerName: string }> = [];
     const skippedBusy: Array<{ branchId: string; reason: string }> = [];
     const changedBranchIds = new Set<string>();
 
     for (const branch of branches) {
+      if (!observation.unchanged(branch)) {
+        skippedBusy.push({ branchId: branch.id, reason: branch.executorId ? '远程执行器需在所属节点核实' : '分支正在操作或采样期间已变化' });
+        continue;
+      }
       let branchOperationLease: BranchOperationLease | null = null;
       let branchOperationFinalStatus: 'completed' | 'failed' | 'cancelled' = 'completed';
       let branchChanged = false;
@@ -6729,7 +6811,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
 
     if (removed.length > 0) {
-      stateService.save();
+      stateService.save(Array.from(changedBranchIds, id => ({ kind: 'branches' as const, id })));
       for (const branchId of changedBranchIds) {
         const branch = stateService.getBranch(branchId);
         if (!branch) continue;
@@ -7504,20 +7586,18 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const live = req.query.live === 'true' || req.query.live === '1';
     const infraServices = stateService.getInfraServicesForProject(projectId);
     if (live) {
-      const runningNames = (await containerService.getRunningServiceNames?.()) ?? await containerService.getRunningContainerNames();
-      for (const [profileId, svc] of Object.entries(branch.services || {})) {
-        if (svc.status === 'running' && !runningNames.has(svc.containerName)) {
-          svc.status = 'stopped';
-          branch.services[profileId] = svc;
-        }
+      if (!canObserveRuntime(req, projectId)) {
+        res.status(403).json({ error: 'project_mismatch' });
+        return;
       }
-      for (const svc of infraServices) {
-        if (svc.status === 'running' && !runningNames.has(svc.containerName)) {
-          svc.status = 'stopped';
-        }
-      }
-      reconcileBranchStatus(branch);
-      stateService.save();
+      const observation = await observeLocalRuntime(res, [branch], infraServices);
+      if (!observation) return;
+      const changed = observation.unchanged(branch) && reconcileObservedBranch(branch, observation.runningNames);
+      const infraChanged = observation.reconcileInfra();
+      if (changed || infraChanged) stateService.save([
+        ...(changed ? [{ kind: 'branches' as const, id: branch.id }] : []),
+        ...(infraChanged ? [{ kind: 'global' as const }] : []),
+      ]);
     }
 
     const previewHost = (config.previewDomain || config.rootDomains?.[0] || '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
@@ -22945,24 +23025,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   router.get('/infra', async (req, res) => {
-    // P4 Part 3b: optional ?project=<id> filter.
-    const projectFilter = infraCollaborationProject(req) ?? (typeof req.query.project === 'string' ? req.query.project : null);
-    const live = req.query.live === 'true' || req.query.live === '1';
-    const services = projectFilter
-      ? stateService.getInfraServicesForProject(projectFilter)
-      : stateService.getInfraServices();
-
-    // Reconcile status with Docker
-    if (live) {
-      for (const svc of services) {
-        if (svc.status === 'running') {
-          const running = await containerService.isRunning(svc.containerName);
-          if (!running) {
-            svc.status = 'stopped';
-          }
-        }
-      }
-      stateService.save();
+    const { projectFilter, denied } = branchReadScope(req);
+    if (denied) { res.status(denied.status).json(denied.body); return; }
+    const selected = projectFilter ? stateService.getInfraServicesForProject(projectFilter) : stateService.getInfraServices();
+    const services = selected.filter(svc => canObserveRuntime(req, svc.projectId || 'default'));
+    if (req.query.live === 'true' || req.query.live === '1') {
+      const observation = await observeLocalRuntime(res, [], services);
+      if (!observation) return;
+      if (observation.reconcileInfra()) stateService.save([{ kind: 'global' }]);
     }
 
     res.json({ services: services.map((service) => infraServiceView(service)) });
