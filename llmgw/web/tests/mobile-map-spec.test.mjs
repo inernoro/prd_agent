@@ -110,6 +110,10 @@ test('评审修复回归守卫：移动端快捷新建参数、全耗尽/停用�
   assert.ok(!subrailSrc.includes('activeSlot?.keyFingerprint || keyFingerprint'), '生效口袋缺指纹时不得回落展示平台单密钥指纹');
   const auditsSrc = read('src/pages/AuditsPage.tsx');
   assert.ok(auditsSrc.includes('labelCounts.get(text)'), '审计筛选下拉遇到同名别名编码时应追加原始编码区分');
+  assert.ok(auditsSrc.includes('mergedOptions = value && !options.includes(value)'), '审计筛选下拉应保留不在元数据中的当前激活值');
+  assert.ok(auditsSrc.includes('当前筛选条件下暂无匹配的操作审计记录'), '带筛选条件无结果时应区分空态并提供清除筛选');
+  const modelsSrc = read('src/pages/ModelsPage.tsx');
+  assert.ok(modelsSrc.includes('data-a3="model-mobile-card"') && modelsSrc.includes('onChange={() => togglePick(m.id)}'), '手机端模型卡片应保留复选框以便批量维护');
 
   const { createServer } = await import('vite');
   const router = await import('react-router-dom');

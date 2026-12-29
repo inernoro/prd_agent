@@ -1131,6 +1131,16 @@ export function ModelsPage() {
                       onClick={() => openModel(m.id)}
                     >
                       <div className="lg-mcard-head">
+                        {canWrite ? (
+                          <input
+                            type="checkbox"
+                            className="a3-cb"
+                            aria-label={`选择 ${m.modelName}`}
+                            checked={picked.has(m.id)}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => togglePick(m.id)}
+                          />
+                        ) : null}
                         <div className="lg-mcard-title-col">
                           <span className="lg-mcard-title a3-mono-main">{m.name && m.name !== m.modelName ? m.name : m.modelName}</span>
                           <span className="lg-mcard-sub">

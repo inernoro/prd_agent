@@ -229,8 +229,18 @@ export function AuditsPage() {
         <SectionLoader text="正在加载操作审计…" />
       ) : data.items.length === 0 ? (
         <div className="lg-audits-empty">
-          <span>{includeSystem ? '暂无匹配的操作审计记录' : '当前范围内暂无人工与配置变更'}</span>
-          {!includeSystem ? (
+          <span>
+            {activeFilterCount > 0 || search.trim().length > 0
+              ? '当前筛选条件下暂无匹配的操作审计记录'
+              : includeSystem
+                ? '暂无匹配的操作审计记录'
+                : '当前范围内暂无人工与配置变更'}
+          </span>
+          {activeFilterCount > 0 || search.trim().length > 0 ? (
+            <button type="button" className="a3-link is-accent" onClick={clearAllFilters}>
+              清除筛选条件
+            </button>
+          ) : !includeSystem ? (
             <button type="button" className="a3-link is-accent" onClick={() => { setPage(1); setIncludeSystem(true); }}>
               查看含系统巡检的全部记录
             </button>
@@ -408,11 +418,13 @@ function FilterSelect({
   format?: (v: string) => string;
   onChange: (value: string) => void;
 }) {
+  // 确保 URL 或点表单元格传入的已选值不在元数据列表里时仍可正常回显选中态；
   // 多个不同原始编码映射到同一中文名时（如 logical_model.create 与 logical-model.create），
   // 追加括号原始编码区分，避免下拉中出现同名重复选项导致漏选别名记录。
+  const mergedOptions = value && !options.includes(value) ? [value, ...options] : options;
   const labelCounts = new Map<string, number>();
   if (format) {
-    for (const x of options) {
+    for (const x of mergedOptions) {
       const text = format(x);
       labelCounts.set(text, (labelCounts.get(text) ?? 0) + 1);
     }
@@ -420,7 +432,7 @@ function FilterSelect({
   return (
     <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} style={selectStyle}>
       <option value="">{label}</option>
-      {options.map((x) => {
+      {mergedOptions.map((x) => {
         const text = format ? format(x) : x;
         const display = format && (labelCounts.get(text) ?? 0) > 1 && text !== x ? `${text} (${x})` : text;
         return <option key={x} value={x}>{display}</option>;

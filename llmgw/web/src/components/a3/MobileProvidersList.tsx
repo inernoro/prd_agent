@@ -163,26 +163,26 @@ export function MobileProvidersList({
                   <Zap className="a3-ic-sm" />测试
                 </button>
                 {canWrite ? (
-                  p.authority === 'llm_gateway' ? (
-                    <>
+                  <>
+                    {p.authority === 'llm_gateway' ? (
                       <button type="button" className="a3-btn is-sm" onClick={() => onOpenReplace(p.id)}>
                         <KeyRound className="a3-ic-sm" />{primaryLabel}
                       </button>
-                      <button
-                        type="button"
-                        className="a3-btn is-ghost is-sm"
-                        data-a3="mobile-provider-toggle"
-                        disabled={busyId === p.id}
-                        onClick={() => onToggle(p, !p.enabled)}
-                      >
-                        {p.enabled ? '停用' : '启用'}
+                    ) : (
+                      <button type="button" className="a3-btn is-sm" disabled={busyId === p.id} onClick={() => onClaim(p)}>
+                        <ShieldCheck className="a3-ic-sm" />认领
                       </button>
-                    </>
-                  ) : (
-                    <button type="button" className="a3-btn is-sm" disabled={busyId === p.id} onClick={() => onClaim(p)}>
-                      <ShieldCheck className="a3-ic-sm" />认领
+                    )}
+                    <button
+                      type="button"
+                      className="a3-btn is-ghost is-sm"
+                      data-a3="mobile-provider-toggle"
+                      disabled={busyId === p.id}
+                      onClick={() => onToggle(p, !p.enabled)}
+                    >
+                      {p.enabled ? '停用' : '启用'}
                     </button>
-                  )
+                  </>
                 ) : null}
               </div>
             </article>

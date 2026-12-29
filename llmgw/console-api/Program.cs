@@ -3072,7 +3072,7 @@ app.MapGet("/gw/logs/meta", async (HttpContext http) =>
 // ───────────────────────────── 时间序列（需鉴权，数据库端按 UTC 日分组 + 20 秒租户窗口短缓存）─────────────────────────────
 var logsTimeseriesCache = new System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresAtUtc, TimeseriesData Data)>(StringComparer.Ordinal);
 var logsSummaryCache = new System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresAtUtc, LogsSummaryData Data)>(StringComparer.Ordinal);
-string BuildLogsInsightsCacheKey(HttpContext http, string kind, DateTime fromUtc, DateTime toUtc, string? model, string? status,
+string BuildLogsInsightsCacheKey(HttpContext http, string kind, DateTime fromUtc, DateTime toUtc, string? rawTo, DateTime nowUtc, string? model, string? status,
     string? provider, string? appCallerCode, string? transport, string? requestType, string? sourceSystem,
     string? ingressProtocol, string? modelPolicy, string? releaseCommit, string? sessionId, string? modelPoolId,
     string? serviceKeyId, string? clientCode, string? environment, string? operation, string? view, string? platformId, string? purpose)
@@ -3080,9 +3080,12 @@ string BuildLogsInsightsCacheKey(HttpContext http, string kind, DateTime fromUtc
     var access = TenantAccess.GetRequired(http);
     var isTenantWide = access.Role is LlmGwTenantRoles.Owner or LlmGwTenantRoles.Admin or LlmGwTenantRoles.Billing;
     var scope = isTenantWide ? "*" : $"{access.UserId}:{string.Join(",", access.TeamIds.OrderBy(x => x, StringComparer.Ordinal))}";
-    // 将时间窗对齐到分钟桶，避免前端每刷新一次因秒/毫秒变动穿透缓存。
-    var fromBucket = fromUtc.ToString("yyyyMMddHHmm");
-    var toBucket = toUtc.ToString("yyyyMMddHHmm");
+    // 仅对实时滚动预设窗口（未指定 to，或 to 紧邻当前时间且跨度 >= 30 分钟）按分钟分桶；
+    // 显式历史或短自定义时间窗保留完整 UTC 时间精度，避免同分钟不同秒区间误命中缓存。
+    var isLiveRollingWindow = string.IsNullOrWhiteSpace(rawTo)
+        || (Math.Abs((nowUtc - toUtc).TotalSeconds) <= 90 && (toUtc - fromUtc) >= TimeSpan.FromMinutes(30));
+    var fromBucket = isLiveRollingWindow ? fromUtc.ToString("yyyyMMddHHmm") : fromUtc.ToString("O");
+    var toBucket = isLiveRollingWindow ? toUtc.ToString("yyyyMMddHHmm") : toUtc.ToString("O");
     return $"{kind}|{access.TenantId}|{scope}|{fromBucket}|{toBucket}|{model}|{status}|{provider}|{appCallerCode}|{transport}|{requestType}|{sourceSystem}|{ingressProtocol}|{modelPolicy}|{releaseCommit}|{sessionId}|{modelPoolId}|{serviceKeyId}|{clientCode}|{environment}|{operation}|{view}|{platformId}|{purpose}";
 }
 
@@ -3101,7 +3104,7 @@ app.MapGet("/gw/logs/timeseries", async (
     string? cacheKey = null;
     if (canCache)
     {
-        cacheKey = BuildLogsInsightsCacheKey(http, "ts", fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId, purpose);
+        cacheKey = BuildLogsInsightsCacheKey(http, "ts", fromUtc, toUtc, to, nowUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId, purpose);
         if (logsTimeseriesCache.TryGetValue(cacheKey, out var hit) && hit.ExpiresAtUtc > nowUtc)
         {
             return Json(ApiEnvelope<TimeseriesData>.Ok(hit.Data), jsonOptions);
@@ -3154,7 +3157,7 @@ app.MapGet("/gw/logs/summary", async (
     string? cacheKey = null;
     if (canCache)
     {
-        cacheKey = BuildLogsInsightsCacheKey(http, "sum", fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId, purpose);
+        cacheKey = BuildLogsInsightsCacheKey(http, "sum", fromUtc, toUtc, to, nowUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId, purpose);
         if (logsSummaryCache.TryGetValue(cacheKey, out var hit) && hit.ExpiresAtUtc > nowUtc)
         {
             return Json(ApiEnvelope<LogsSummaryData>.Ok(hit.Data), jsonOptions);
