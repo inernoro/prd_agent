@@ -1,9 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Caching.Memory;
+using MongoDB.Driver;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Services.AssetStorage;
@@ -16,7 +16,8 @@ namespace PrdAgent.Api.Controllers.Api.MarketplaceSkills;
 /// </summary>
 public sealed class MarketplaceArchiveReader(
     IAssetStorage storage, IHttpClientFactory clients, ICacheManager cache,
-    ILogger<MarketplaceArchiveReader> logger, IHostApplicationLifetime lifetime) : IDisposable
+    ILogger<MarketplaceArchiveReader> logger, IHostApplicationLifetime lifetime,
+    IMongoCollection<ApiRequestLog> audits, IHttpContextAccessor contexts) : IDisposable
 {
     private const int SharedLimit = 512 * 1024;
     private static readonly TimeSpan CacheBudget = TimeSpan.FromMilliseconds(400);
@@ -38,17 +39,6 @@ public sealed class MarketplaceArchiveReader(
         return "market-skill:zip:v1:" + Convert.ToHexString(SHA256.HashData(identity));
     }
 
-    private static void CheckArchive(MarketplaceSkill skill, byte[] bytes)
-    {
-        MarketplaceSkillArchive.CheckLength(skill, bytes);
-        var parts = skill.ZipKey.Split('/');
-        if (parts.Length == 4 && parts[2].Length == 64 && parts[2].All(Uri.IsHexDigit)
-            && !Convert.ToHexString(SHA256.HashData(bytes)).Equals(parts[2], StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Marketplace archive digest mismatch");
-        using var zip = new ZipArchive(new MemoryStream(bytes, writable: false), ZipArchiveMode.Read);
-        if (zip.Entries.Count == 0) throw new InvalidDataException("Empty marketplace archive");
-    }
-
     public async Task<byte[]> ReadAsync(MarketplaceSkill skill, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -60,11 +50,13 @@ public sealed class MarketplaceArchiveReader(
         }
 
         // 每次只有一个源请求。关闭一个问答只取消本次等待，不取消另一个读者正在共用的下载。
-        var shared = _pending.GetOrAdd(key, _ => new Lazy<Task<byte[]>>(() => LoadAsync(key, skill)));
+        var requestId = contexts.HttpContext?.Items["RequestId"] as string
+            ?? Activity.Current?.Id ?? contexts.HttpContext?.TraceIdentifier ?? Guid.NewGuid().ToString("N");
+        var shared = _pending.GetOrAdd(key, _ => new Lazy<Task<byte[]>>(() => LoadAsync(key, skill, requestId)));
         return await shared.Value.WaitAsync(ct);
     }
 
-    private async Task<byte[]> LoadAsync(string key, MarketplaceSkill skill)
+    private async Task<byte[]> LoadAsync(string key, MarketplaceSkill skill, string requestId)
     {
         var clock = Stopwatch.StartNew();
         try
@@ -77,7 +69,7 @@ public sealed class MarketplaceArchiveReader(
                     var hit = await cache.GetAsync<byte[]>(key).WaitAsync(CacheBudget);
                     if (hit != null)
                     {
-                        CheckArchive(skill, hit);
+                        MarketplaceSkillArchive.CheckArchive(skill, hit);
                         logger.LogInformation("技能包读取 skill={SkillId} source=redis bytes={Bytes} elapsedMs={Elapsed}",
                             skill.Id, hit.Length, clock.ElapsedMilliseconds);
                         return Remember(key, hit);
@@ -86,8 +78,8 @@ public sealed class MarketplaceArchiveReader(
                 catch (Exception ex) { Report(skill, "cache-read", ex); }
             }
 
-            var bytes = await MarketplaceSkillArchive.ReadAsync(skill, storage, clients, lifetime.ApplicationStopping, logger);
-            CheckArchive(skill, bytes);
+            var bytes = await MarketplaceSkillArchive.ReadAsync(skill, storage, clients, lifetime.ApplicationStopping,
+                requestId, log => PersistAsync(skill, log), logger);
             await StoreAsync(key, skill, bytes);
             logger.LogInformation("技能包读取 skill={SkillId} source=origin bytes={Bytes} elapsedMs={Elapsed}",
                 skill.Id, bytes.Length, clock.ElapsedMilliseconds);
@@ -101,13 +93,29 @@ public sealed class MarketplaceArchiveReader(
         finally { _pending.TryRemove(key, out _); }
     }
 
+    // 独立短预算，不能让读者断开、对象超时或日志库异常抹掉诊断信号，也不能重发下载。
+    private async Task PersistAsync(MarketplaceSkill skill, ApiRequestLog log)
+    {
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            await audits.InsertOneAsync(log, cancellationToken: deadline.Token).WaitAsync(deadline.Token);
+        }
+        catch (Exception ex)
+        {
+            Report(skill, "audit", ex);
+            logger.LogError("技能包响应审计缺失 request={RequestId} audit={AuditId} result={Result}",
+                log.RequestId, log.Id, log.Status);
+        }
+    }
+
     public async Task PrimeAsync(MarketplaceSkill skill, byte[] bytes)
     {
         if (!skill.IsPublic) return;
         try
         {
             var key = ReleaseKey(skill);
-            CheckArchive(skill, bytes);
+            MarketplaceSkillArchive.CheckArchive(skill, bytes);
             await StoreAsync(key, skill, bytes);
         }
         catch (Exception ex) { Report(skill, "publish", ex); }

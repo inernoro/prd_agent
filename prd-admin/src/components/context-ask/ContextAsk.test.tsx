@@ -686,3 +686,22 @@ it('检查项在同一个改写浮层中可试选，点发布才写入，不给�
     expect(streamDirectChat).not.toHaveBeenCalled();
   } finally { dispose(); }
 });
+
+it('把单选转成多选时，预览保留最后一个默认值，试选不改变发布默认值', async () => {
+  const { root, el, button, dispose } = editor();
+  const group = { type: 'radio' as const, first: 0, total: 2, offset: 12, title: '检查项',
+    selected: [0, 1], disabled: [], labels: ['甲', '乙'], renamesFields: false };
+  const apply = vi.fn().mockResolvedValue({ version: 'v2', undo: vi.fn() });
+  try {
+    await act(async () => root.render(<MicroReplace sourceKey="web" web canGenerate startOpen
+      initialHit={{ choice: group, text: '乙' }} load={async () => ({ fragments: [], choices: [group], apply })} />));
+    const boxes = el.querySelectorAll<HTMLInputElement>('.rewrite-choice input[type=checkbox]');
+    expect(Array.from(boxes, (box) => box.checked)).toEqual([false, true]);
+    act(() => boxes[0].click());
+    expect(Array.from(boxes, (box) => box.checked)).toEqual([true, true]);
+    expect(apply).not.toHaveBeenCalled();
+    await act(async () => button('改为多选并发布').click());
+    expect(apply.mock.calls[0][0].choice).toEqual(group);
+    expect(group.selected).toEqual([0, 1]);
+  } finally { dispose(); }
+});

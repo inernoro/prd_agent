@@ -836,7 +836,9 @@ builder.Services.AddSingleton<PrdAgent.Infrastructure.Services.MarketplaceSkills
 var redisConnectionString = builder.Configuration["Redis:ConnectionString"] ?? "localhost:6379";
 var sessionTimeout = builder.Configuration.GetValue<int>("Session:TimeoutMinutes", 30);
 builder.Services.AddSingleton<ICacheManager>(new RedisCacheManager(redisConnectionString, sessionTimeout));
-builder.Services.AddSingleton<PrdAgent.Api.Controllers.Api.MarketplaceSkills.MarketplaceArchiveReader>();
+builder.Services.AddSingleton(sp =>
+    ActivatorUtilities.CreateInstance<PrdAgent.Api.Controllers.Api.MarketplaceSkills.MarketplaceArchiveReader>(
+        sp, sp.GetRequiredService<MongoDbContext>().ApiRequestLogs));
 
 // 注册 Redis ConnectionMultiplexer（用于 ID 生成器等服务）
 builder.Services.AddSingleton<StackExchange.Redis.ConnectionMultiplexer>(sp =>

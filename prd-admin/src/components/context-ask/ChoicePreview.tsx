@@ -5,6 +5,8 @@ import type { SiteChoiceGroup } from '@/services/real/webPages';
 export function ChoicePreview({ group }: { group: SiteChoiceGroup }) {
   const name = useId();
   const single = group.type === 'checkbox';
+  // 多选收为一项时保留首项。原生单选有多个 checked 时，最后一项生效，和发布结果一致。
+  const keep = single ? group.selected[0] : group.selected.at(-1);
   return <fieldset className="rewrite-choice">
     <legend>{group.title}</legend>
     <div className="rewrite-choice-mode">
@@ -14,7 +16,7 @@ export function ChoicePreview({ group }: { group: SiteChoiceGroup }) {
     </div>
     {group.labels.map((label, i) => <label key={i}>
       <input name={name} type={single ? 'radio' : 'checkbox'}
-        defaultChecked={single ? group.selected[0] === i : group.selected.includes(i)}
+        defaultChecked={keep === i}
         disabled={group.disabled.includes(i)} />
       <span>{label}</span>
     </label>)}

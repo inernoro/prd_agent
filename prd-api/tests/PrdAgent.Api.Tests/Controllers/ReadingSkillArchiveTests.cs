@@ -121,7 +121,8 @@ public sealed class ReadingSkillArchiveTests
         factory.Setup(x => x.CreateClient("SafeOutbound")).Returns(() => new HttpClient(handler));
         var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
         storage.Setup(s => s.BuildUrlForKey(item.ZipKey)).Returns("/local-assets/" + item.ZipKey);
-        var zipBytes = await MarketplaceSkillArchive.ReadAsync(item, storage.Object, factory.Object, default);
+        var zipBytes = await MarketplaceSkillArchive.ReadAsync(item, storage.Object, factory.Object, default,
+            "published", _ => Task.CompletedTask);
         Assert.Equal(item.ZipUrl, handler.Requested?.AbsoluteUri);
         Assert.Equal(guide, ReadingSkills.ReadGuide(zipBytes));
     }
@@ -131,10 +132,13 @@ public sealed class ReadingSkillArchiveTests
     {
         var item = new MarketplaceSkill { Id = "b", ZipKey = "marketplace-skills/b/report.zip", ZipUrl = "/asset/report.zip" };
         var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
-        storage.Setup(s => s.TryDownloadBytesAsync(item.ZipKey, It.IsAny<CancellationToken>())).ReturnsAsync(new byte[] { 1 });
+        using var stream = new MemoryStream();
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, true)) zip.CreateEntry("SKILL.md");
+        storage.Setup(s => s.TryDownloadBytesAsync(item.ZipKey, It.IsAny<CancellationToken>())).ReturnsAsync(stream.ToArray());
         var clients = new Mock<IHttpClientFactory>(MockBehavior.Strict);
-        Task<byte[]> Read() => MarketplaceSkillArchive.ReadAsync(item, storage.Object, clients.Object, default);
-        Assert.Single(await Read());
+        Task<byte[]> Read() => MarketplaceSkillArchive.ReadAsync(item, storage.Object, clients.Object, default,
+            "local", _ => Task.CompletedTask);
+        Assert.Equal(stream.ToArray(), await Read());
         item.IsPublic = false;
         await Assert.ThrowsAsync<InvalidDataException>(Read);
         item.IsPublic = true;

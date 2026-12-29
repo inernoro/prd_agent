@@ -52,6 +52,17 @@ public sealed class SiteChoiceTests
     }
 
     [Fact]
+    public void RadioWithConflictingDefaults_KeepsOnlyTheLastWhenPublishedAsCheckboxes()
+    {
+        const string html = "<div><label><input type=radio name=a checked>甲</label><label><input type=radio name=a checked>乙</label></div>";
+        var source = Assert.Single(SiteChoices.Read(html));
+        var updated = SiteTextChanges.Replace(html, Patch(source, "checkbox"));
+        var after = Assert.Single(SiteChoices.Read(updated));
+        Assert.Equal("checkbox", after.Type);
+        Assert.Equal(new[] { 1 }, after.Selected);
+    }
+
+    [Fact]
     public void SameLabelsAndNameCollisions_OnlyModifyExactGroup_NoClientMarkup()
     {
         const string set = "<div><label><input type=checkbox>同</label><label><input type=checkbox>同</label></div>";

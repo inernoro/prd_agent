@@ -214,7 +214,8 @@ public sealed class MixedEntryTaskAdmissionIntegrationTests
         }
         internal MarketplaceSkillsController Marketplace() => Attach(new MarketplaceSkillsController(Business, _gateway, _accessor, _storage.Object,
             new SkillZipMetadataExtractor(), _config, new MarketplaceArchiveReader(_storage.Object, _factory.Object, Mock.Of<ICacheManager>(),
-                NullLogger<MarketplaceArchiveReader>.Instance, Mock.Of<Microsoft.Extensions.Hosting.IHostApplicationLifetime>()),
+                NullLogger<MarketplaceArchiveReader>.Instance, Mock.Of<Microsoft.Extensions.Hosting.IHostApplicationLifetime>(),
+                Business.ApiRequestLogs, new HttpContextAccessor()),
             NullLogger<MarketplaceSkillsController>.Instance, new MemoryCache(new MemoryCacheOptions())), nameof(MarketplaceSkillsController.Upload));
         internal DefectAgentController Defect() => Attach(new DefectAgentController(Business, _gateway, NullLogger<DefectAgentController>.Instance,
             _storage.Object, Mock.Of<ICacheManager>(), null!, Mock.Of<IOpenPlatformService>(), _accessor, Mock.Of<IAgentApiKeyService>(), _config,
