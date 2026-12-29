@@ -1207,6 +1207,8 @@ export interface TopBarProps {
   centerWide?: boolean;
   /** Action buttons or stats, right-aligned. */
   right?: ReactNode;
+  /** Compact primary CTA kept directly visible on narrow/mobile viewports beside the ⋮ action menu. */
+  mobilePrimary?: ReactNode;
   actionsPending?: boolean;
 }
 
@@ -1217,7 +1219,7 @@ export interface TopBarProps {
  *            user can act without the page rendering a separate "hero" card.
  *   right  = action buttons.
  */
-export function TopBar({ left, center, right, centerWide = false, actionsPending = false }: TopBarProps): JSX.Element {
+export function TopBar({ left, center, right, mobilePrimary, centerWide = false, actionsPending = false }: TopBarProps): JSX.Element {
   const { openNav } = useContext(MobileNavContext);
   const [actionsOpen, setActionsOpen] = useState(false);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -1290,6 +1292,7 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
       {/* 全局入口和页面动作共用右侧空间。没有页面动作的顶栏也保持靠右。 */}
       <div className="cds-topbar-trailing ml-auto flex shrink-0 items-center gap-2 md:gap-3">
         {right ? <div className="cds-topbar-actions hidden items-center gap-2 xl:flex">{right}</div> : null}
+        {mobilePrimary ? <div className="cds-topbar-mobile-primary flex items-center xl:hidden">{mobilePrimary}</div> : null}
         {right ? (
           <div className="xl:hidden">
             <button

@@ -14,9 +14,9 @@ import {
 import { countdownTo, formatDuration, scheduleLabel, taskHealthTone } from '@/lib/task-schedule-view';
 import type { ScheduledJob, ScheduledJobRun, TargetType } from '@/types/task-schedule';
 
-export const TASK_CARD = 'cds-surface-raised cds-hairline min-w-0 overflow-hidden rounded-[0.875rem] border';
-export const TASK_LINE = 'border-t border-[hsl(var(--hairline)/0.6)]';
-export const TASK_SELECT = 'h-8 max-w-[12rem] rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 text-[0.75rem]';
+export const TASK_CARD = 'cds-bl-card min-w-0 overflow-hidden';
+export const TASK_LINE = '';
+export const TASK_SELECT = 'cds-bl-fill h-8 max-w-[12rem] px-2.5 text-[0.75rem]';
 const COLUMNS = 'minmax(11rem,1.3fr) 8rem minmax(8rem,1fr) 9.5rem 10rem 7.5rem 11.5rem';
 
 export const ACTION_ICON: Record<TargetType, typeof Globe2> = { http: Globe2, command: Terminal, release: Rocket };
@@ -169,20 +169,24 @@ export function TaskTable(props: TaskTableProps): JSX.Element {
     next: <NextRunCell job={job} now={now} />,
   });
 
+  const activeStatusItems = TASK_STATUSES.map((item) => ({
+    ...item,
+    count: scoped.filter((job) => taskHasStatus(job, item.key, now)).length,
+  })).filter((item) => item.count > 0 || status === item.key);
+
   return (
     <section className={TASK_CARD} aria-label="全部任务">
       <div className="flex flex-wrap items-center gap-2 px-[1.125rem] py-3">
-        <StatusChip active={status === null} label="任务" count={scoped.length} onClick={() => setStatus(null)} testKey="all" />
-        {TASK_STATUSES.map((item) => {
-          const count = scoped.filter((job) => taskHasStatus(job, item.key, now)).length;
-          return count === 0 && status !== item.key ? null : (
-            <StatusChip key={item.key} active={status === item.key} dot={STATUS_DOT[item.key]} label={item.label} count={count}
-              testKey={item.key} onClick={() => setStatus(status === item.key ? null : item.key)} />
-          );
-        })}
+        {activeStatusItems.length > 1 || status !== null ? (
+          <StatusChip active={status === null} label="全部" count={scoped.length} onClick={() => setStatus(null)} testKey="all" />
+        ) : null}
+        {activeStatusItems.map((item) => (
+          <StatusChip key={item.key} active={status === item.key} dot={STATUS_DOT[item.key]} label={item.label} count={item.count}
+            testKey={item.key} onClick={() => setStatus(status === item.key ? null : item.key)} />
+        ))}
         <span className="flex-1" />
         {searchable ? (
-          <label className="flex h-8 w-[14rem] min-w-0 items-center gap-2 rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 text-[0.7812rem] focus-within:border-[hsl(var(--hairline-strong))] max-lg:w-full">
+          <label className="cds-bl-fill flex h-8 w-[14rem] min-w-0 items-center gap-2 px-2.5 text-[0.7812rem] focus-within:ring-1 focus-within:ring-primary/50 max-lg:w-full">
             <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
             <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="名称、项目、地址、命令" aria-label="搜索任务" className="min-w-0 flex-1 bg-transparent outline-none" />
           </label>
@@ -206,38 +210,40 @@ export function TaskTable(props: TaskTableProps): JSX.Element {
         ) : null}
       </div>
       {visible.length === 0 ? (
-        <p className={`${TASK_LINE} px-[1.125rem] py-6 text-xs text-muted-foreground`}>
+        <p className="px-[1.125rem] py-6 text-xs text-muted-foreground">
           没有符合条件的任务
           <button type="button" className="ml-3 text-primary underline" onClick={() => { setQuery(''); setProject(''); setType(''); setStatus(null); }}>清除筛选</button>
         </p>
       ) : wide ? (
-        <>
-          <div className={`${TASK_LINE} grid gap-3 bg-[hsl(var(--surface-sunken))] px-[1.125rem] py-2 text-[0.6875rem] text-muted-foreground`} style={{ gridTemplateColumns: COLUMNS }}>
+        <div className="px-2 pb-2">
+          <div className="grid gap-3 px-2.5 pb-1.5 pt-0.5 text-[0.6875rem] font-medium text-muted-foreground" style={{ gridTemplateColumns: COLUMNS }}>
             <span>任务</span><span>触发</span><span>动作</span><span>最近一次</span><span>近 30 天</span><span>下次执行</span><span className="text-right">操作</span>
           </div>
-          {visible.map((job) => {
-            const cell = cells(job);
-            return (
-              <div
-                key={job.id} data-job-row={job.id} role="button" tabIndex={0} onClick={() => onOpen(job)}
-                onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) onOpen(job); }}
-                className={`${TASK_LINE} grid cursor-pointer items-center gap-3 px-[1.125rem] py-2.5 text-[0.7812rem] transition-colors hover:bg-[hsl(var(--surface-sunken))] ${taskIsBad(job) ? 'bg-bad-soft' : ''}`}
-                style={{ gridTemplateColumns: COLUMNS }}
-              >
-                {name(job)}<span className="truncate text-xs" title={scheduleLabel(job)}>{scheduleLabel(job)}</span>{cell.chain}{cell.last}{cell.trend}{cell.next}{operations(job)}
-              </div>
-            );
-          })}
-        </>
+          <div className="space-y-0.5">
+            {visible.map((job) => {
+              const cell = cells(job);
+              return (
+                <div
+                  key={job.id} data-job-row={job.id} role="button" tabIndex={0} onClick={() => onOpen(job)}
+                  onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) onOpen(job); }}
+                  className={`grid cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2.5 text-[0.7812rem] transition-colors hover:bg-[hsl(var(--surface-sunken))]/75 ${taskIsBad(job) ? 'bg-bad-soft' : ''}`}
+                  style={{ gridTemplateColumns: COLUMNS }}
+                >
+                  {name(job)}<span className="truncate text-xs" title={scheduleLabel(job)}>{scheduleLabel(job)}</span>{cell.chain}{cell.last}{cell.trend}{cell.next}{operations(job)}
+                </div>
+              );
+            })}
+          </div>
+        </div>
       ) : (
-        <div className={`${TASK_LINE} grid gap-3 p-3.5 md:grid-cols-2`}>
+        <div className="grid gap-2.5 px-3 pb-3 md:grid-cols-2">
           {visible.map((job) => {
             const cell = cells(job);
             return (
               <SurfaceCard key={job.id} surfaceId={`job:${job.id}:list`}
                 data-job-row={job.id} tabIndex={0} onClick={() => onOpen(job, true)}
                 onKeyDown={event => { if (event.key === 'Enter' && event.target === event.currentTarget) onOpen(job, true); }}
-                className={`flex min-w-0 cursor-pointer flex-col rounded-[0.625rem] border p-3 ${taskIsBad(job) ? 'border-bad/30 bg-bad-soft' : 'border-[hsl(var(--hairline))]'}`}
+                className={`flex min-w-0 cursor-pointer flex-col rounded-xl p-3.5 transition-colors ${taskIsBad(job) ? 'bg-bad-soft' : 'bg-[hsl(var(--surface-base))] hover:bg-[hsl(var(--surface-sunken))]/60'}`}
               >
                 {name(job)}
                 <dl className="mt-2.5 grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5 text-xs [&_dt]:text-[0.7188rem] [&_dt]:text-muted-foreground">
@@ -247,7 +253,7 @@ export function TaskTable(props: TaskTableProps): JSX.Element {
                   <dt>近 30 天</dt><dd className="min-w-0">{cell.trend}</dd>
                   <dt>下次执行</dt><dd className="min-w-0">{cell.next}</dd>
                 </dl>
-                <div className="mt-auto pt-3 [&_button:not([role=switch])]:h-11">{operations(job)}</div>
+                <div className="mt-auto pt-3 [&_button:not([role=switch])]:h-10">{operations(job)}</div>
               </SurfaceCard>
             );
           })}

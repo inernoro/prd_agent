@@ -2031,7 +2031,7 @@ export function OverviewPanel({
 
   return (
     <div className="flex flex-col gap-3" data-testid="overview-command-deck">
-      <section className="space-y-3 rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] p-4" data-testid="kpi-tiles" aria-label={`${branchName} 当前状态`}>
+      <section className="cds-bl-card space-y-3 p-4" data-testid="kpi-tiles" aria-label={`${branchName} 当前状态`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-[1_1_18rem]" data-testid="kpi-status">
             <p className={`text-[1.3rem] font-semibold leading-7 ${verdictTone === 'ok' ? 'text-ok' : verdictTone === 'bad' ? 'text-bad' : 'text-foreground'}`}><span className={`mr-2 inline-block h-2 w-2 rounded-full ${verdictTone === 'ok' ? 'bg-ok' : verdictTone === 'bad' ? 'bg-bad' : 'bg-muted-foreground'}`} aria-hidden />{verdict}</p>
@@ -2078,7 +2078,7 @@ export function OverviewPanel({
             </div>
           </div>
         </div>
-        <dl className="flex flex-wrap gap-x-6 gap-y-2 border-t border-[hsl(var(--hairline))] pt-3 text-sm">
+        <dl className="flex flex-wrap gap-x-6 gap-y-2 pt-1 text-sm">
           <div className="flex items-baseline gap-2" data-testid="kpi-services"><dt className="text-muted-foreground">服务就绪</dt><dd className="font-mono font-semibold">{okCount} / {services.length}</dd></div>
           <div className="flex items-baseline gap-2" data-testid="kpi-uptime"><dt className="text-muted-foreground">已运行</dt><dd className="font-mono font-semibold">{uptime ?? (transitioning ? '正在部署' : running ? '就绪时刻未记录' : '未运行')}</dd></div>
           <div className="flex items-baseline gap-2" data-testid="kpi-cpu"><dt className="text-muted-foreground">CPU 合计</dt><dd className="font-mono font-semibold">{cpuTileValue}</dd></div>
@@ -2090,7 +2090,7 @@ export function OverviewPanel({
             : 0;
           if (secondaryEntries.length === 0 && pendingSecondaryCount === 0) return null;
           return (
-            <div className="flex flex-wrap items-center gap-2 border-t border-[hsl(var(--hairline))] pt-2.5 text-xs" data-testid="kpi-secondary-entries">
+            <div className="flex flex-wrap items-center gap-2 pt-1 text-xs" data-testid="kpi-secondary-entries">
               <span className="text-muted-foreground">扩展子域直达</span>
               {secondaryEntries.length > 0
                 ? secondaryEntries.map((entry) => (
@@ -2100,10 +2100,10 @@ export function OverviewPanel({
                     target="_blank"
                     rel="noreferrer"
                     title={entry.url}
-                    className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2.5 py-0.5 font-medium transition-colors ${
+                    className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border border-transparent px-2.5 py-0.5 font-medium transition-colors ${
                       entriesReachable
-                        ? 'border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))]/70 text-foreground hover:border-primary/50 hover:text-primary'
-                        : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/40 text-muted-foreground'
+                        ? 'bg-[hsl(var(--surface-sunken))] text-foreground hover:bg-[hsl(var(--accent))]/80 hover:text-primary'
+                        : 'bg-[hsl(var(--surface-sunken))]/50 text-muted-foreground'
                     }`}
                   >
                     <span>{entry.name}</span>
@@ -2111,14 +2111,12 @@ export function OverviewPanel({
                     <ExternalLink className="h-3 w-3 shrink-0" />
                   </a>
                 ))
-                : Array.from({ length: Math.min(3, pendingSecondaryCount) }, (_, idx) => (
-                  <span key={idx} className="cds-loading-skeleton-line inline-flex min-h-7 w-28 rounded-md" aria-hidden />
-                ))}
+                : <span className="text-xs text-muted-foreground">正在读取扩展子域...</span>}
             </div>
           );
         })()}
         {services.length > 0 && (anyRunning || transitioning || badServices.length > 0) ? (
-          <div className="space-y-2 border-t border-[hsl(var(--hairline))] pt-2.5" data-testid="kpi-services-strip">
+          <div className="space-y-2 pt-1.5" data-testid="kpi-services-strip">
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
               <span className="font-medium text-foreground/85">首屏服务矩阵（单点直达容器日志与运行时操控）</span>
               <span className="font-mono text-[0.6875rem]">{services.length} 个服务</span>
@@ -2147,7 +2145,7 @@ export function OverviewPanel({
                     className={`flex min-w-0 items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
                       isErr
                         ? 'border-bad/45 bg-bad-soft'
-                        : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 hover:border-[hsl(var(--hairline-strong))]'
+                        : 'border-transparent bg-[hsl(var(--surface-sunken))]/75 hover:bg-[hsl(var(--surface-sunken))]'
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2">

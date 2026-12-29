@@ -1,12 +1,13 @@
+import type { ReactNode } from 'react';
 import type { TaskSection } from '@/lib/task-center-view';
 
 export const TASK_LAYOUT = {
   root: 'flex flex-col gap-3 xl:min-h-0 xl:flex-1',
   columns: 'grid flex-1 gap-3 xl:min-h-0 xl:grid-rows-[minmax(0,1fr)] xl:grid-cols-[18.75rem_minmax(0,1fr)]',
-  panel: 'flex min-h-0 flex-col overflow-hidden rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]',
-  indexHeader: 'flex shrink-0 items-center gap-2 border-b border-[hsl(var(--hairline))] px-3 py-2.5',
-  timelineHeader: 'items-center justify-between border-b border-[hsl(var(--hairline))] px-4 py-2',
-  runHeader: 'flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-[hsl(var(--hairline))] px-4 py-2.5',
+  panel: 'cds-bl-card flex min-h-0 flex-col overflow-hidden',
+  indexHeader: 'flex shrink-0 items-center gap-2 px-3 py-2.5',
+  timelineHeader: 'items-center justify-between px-4 py-2',
+  runHeader: 'flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-4 py-2.5',
 } as const;
 
 const SECTIONS: ReadonlyArray<{ id: TaskSection; label: string }> = [
@@ -16,12 +17,12 @@ const SECTIONS: ReadonlyArray<{ id: TaskSection; label: string }> = [
   { id: 'platform', label: '平台任务' },
 ];
 
-export const TASK_SECTIONS_CLASS = 'flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-7 pt-5 max-sm:px-4';
+export const TASK_SECTIONS_CLASS = 'flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pb-6 pt-3 max-sm:px-3';
 
-export function TaskCenterNavigation({ section, badgeFor, onSelect }: {
-  section: TaskSection; badgeFor?: (id: TaskSection) => string; onSelect?: (id: TaskSection) => void;
+export function TaskCenterNavigation({ section, badgeFor, onSelect, trailing }: {
+  section: TaskSection; badgeFor?: (id: TaskSection) => string; onSelect?: (id: TaskSection) => void; trailing?: ReactNode;
 }): JSX.Element {
-  return <nav aria-label="任务中心分区" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[hsl(var(--hairline))] px-6 py-2.5 max-sm:px-4">
+  return <nav aria-label="任务中心分区" className="flex shrink-0 flex-wrap items-center gap-1.5 px-5 py-2 max-sm:px-3">
     {SECTIONS.map(item => {
       const badge = badgeFor?.(item.id);
       return <button
@@ -33,13 +34,14 @@ export function TaskCenterNavigation({ section, badgeFor, onSelect }: {
         {!onSelect && item.id === 'tasks' ? <span className="cds-loading-skeleton-line h-2 w-5" /> : null}
       </button>;
     })}
+    {trailing ? <div className="ml-auto flex shrink-0 items-center gap-2 max-sm:w-full">{trailing}</div> : null}
   </nav>;
 }
 
 function SkeletonTable({ rows, chips = 3 }: { rows: number; chips?: number }): JSX.Element {
-  return <div className="cds-surface-raised cds-hairline min-w-0 overflow-hidden rounded-[0.875rem] border">
+  return <div className="cds-bl-card min-w-0 overflow-hidden">
     <div className="flex flex-wrap items-center gap-2 px-[1.125rem] py-3">{Array.from({ length: chips }, (_, index) => <span key={index} className="cds-loading-skeleton-panel h-8 w-20 rounded-lg" />)}</div>
-    {Array.from({ length: rows }, (_, index) => <div key={index} className="flex items-center gap-4 border-t border-[hsl(var(--hairline)/0.6)] px-[1.125rem] py-3">
+    {Array.from({ length: rows }, (_, index) => <div key={index} className="flex items-center gap-4 px-[1.125rem] py-3">
       <span className="min-w-0 flex-1 space-y-2"><span className="cds-loading-skeleton-line block h-3 w-3/5" /><span className="cds-loading-skeleton-line block h-3 w-2/5" /></span>
       <span className="cds-loading-skeleton-panel h-8 w-32 rounded-lg max-sm:w-16" />
     </div>)}
