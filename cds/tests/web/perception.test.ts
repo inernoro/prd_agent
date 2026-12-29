@@ -81,7 +81,12 @@ describe('感知独立入口', () => {
       createElement(MemoryRouter, { initialEntries: ['/perception'] }, createElement(PerceptionPage)),
     );
     expect(pending).toContain('正在载入感知网络');
-    const html = await renderReady('/perception');
+    const live = await renderReady('/perception');
+    expect(live).toContain('aria-label="感知数据来源"');
+    expect(live).toContain('实时感知');
+    expect(live).toContain('部署回放');
+    expect(live).not.toContain('MAP 测试部署信号网络');
+    const html = await renderReady('/perception?view=history');
     expect(html).not.toContain('正在载入感知网络');
     expect(html).toContain('aria-label="MAP 测试部署信号网络"');
     expect(html).not.toMatch(/<iframe|自愈中心|监控总览/);

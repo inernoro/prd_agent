@@ -1,0 +1,327 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { isPerceptionSnapshot } from '../../cds/dist/shared/perception.js';
+import { emptySnapshot, acceptFocus, acceptSweep, interruptChecks, MAX_GAP } from '../analysis.mjs';
+import { mapReader, target, parseLog, parseSweep, parseFocus, ObservationError } from '../map.mjs';
+import { watcher } from '../watch.mjs';
+
+const revision = 'e'.repeat(40);
+const config = { revision, branch: 'prd-agent-feat-sensor', origin: 'https://preview.example.com' };
+const bad = { total: 4, available: 3, unavailable: 1, probeEligible: 0, defaultAvailable: true, failures: 1 };
+const good = { ...bad, available: 4, unavailable: 0, failures: 0 };
+const full = (at) => ({ ...bad, at, declared: 21600, selectors: 5, entries: 16 });
+const logs = (at) => ({
+  at,
+  minutes: 360,
+  polls: 1,
+  lastAt: at,
+  ms: 17,
+  status: 404,
+  requests: 0,
+  exceptions: 0,
+  literary: 0,
+  errors: 0,
+});
+
+test('only an explicitly pinned test deployment may be read, with no body, credentials, redirects or arbitrary URLs', async () => {
+  const env = { PERCEPTION_MAP_SHA: revision, PERCEPTION_MAP_BRANCH: config.branch, PERCEPTION_MAP_ORIGIN: config.origin };
+  assert.deepEqual(target(env), config);
+  for (const value of [
+    'http://preview.example.com',
+    'https://example.com/x',
+    'https://name:pw@example.com',
+    'https://127.0.0.1',
+    'https://example.com:4321',
+  ])
+    assert.throws(() => target({ ...env, PERCEPTION_MAP_ORIGIN: value }));
+  assert.throws(() => target({ ...env, PERCEPTION_MAP_BRANCH: 'prd-agent-main' }));
+  const reader = mapReader(config, {
+    request: async (url, init) => {
+      assert.equal(url, config.origin + '/api/version');
+      assert.equal(init.method, 'GET');
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.body, undefined);
+      return Response.json({ actualCommit: 'b'.repeat(40), expectedCommit: revision, commitMatch: 'mismatch' });
+    },
+  });
+  await assert.rejects(reader.version(), { code: 'revision' });
+});
+
+test('a liveness 404, no traffic, missing heartbeat and a stale summary are different signals', () => {
+  const now = Date.now(),
+    checkedAt = new Date(now).toISOString();
+  const sample = {
+    checkedAt,
+    revision,
+    polls: { windowMinutes: 360, count: 1, lastAt: checkedAt, status: 404, elapsedMs: 17 },
+    requests: 0,
+    exceptions: 0,
+    literary: { count: 0, serverErrors: 0 },
+  };
+  assert.deepEqual(parseLog(sample, revision, now), logs(now));
+  assert.equal(parseLog({ ...sample, polls: { windowMinutes: 360, count: 0 } }, revision, now).lastAt, null);
+  assert.throws(() => parseLog(sample, revision, now + 60_000), { code: 'stale' });
+  assert.throws(() => parseLog({ ...sample, literary: null }, revision, now));
+});
+
+test('untrusted narrative and unrelated failures cannot imply an affected chat model', () => {
+  const now = Date.now();
+  const item = {
+    componentId: 'model-catalog.selector-runtime-contract',
+    status: 'fail',
+    observedUnit: 'count',
+    observedValue: 3,
+    time: new Date(now).toISOString(),
+    targetCount: 5,
+    catalogEntryCount: 16,
+    output: 'never parse this',
+    'cds:monitor': { intervalSeconds: 21600 },
+    literaryChat: good,
+  };
+  const payload = {
+    checks: {
+      'model-catalog:selector-runtime-contract': [item],
+      'deployment:version-match': [
+        {
+          componentId: 'deployment.version-match',
+          status: 'pass',
+          expectedCommit: revision.slice(0, 8),
+          actualCommit: revision.slice(0, 8),
+        },
+      ],
+    },
+  };
+  assert.equal(parseSweep(payload, revision, now).unavailable, 0);
+  item.literaryChat = null;
+  assert.throws(() => parseSweep(payload, revision, now), { code: 'incomplete' });
+  assert.throws(() => parseFocus({ revision, checkedAt: item.time, failures: 0, literaryChat: bad }, revision, now));
+  assert.equal(
+    parseFocus({ revision, checkedAt: item.time.replace('Z', '+00:00'), failures: 1, literaryChat: bad }, revision, now).at,
+    now,
+  );
+});
+
+test('a weak signal, duplicate cache or interrupted proof never creates a warning or a recovery', () => {
+  const now = Date.now();
+  const state = emptySnapshot(config, now);
+  assert.ok(acceptSweep(state, full(now), now));
+  assert.equal(acceptSweep(state, full(now), now + 20_000), false);
+  assert.equal(state.incident.alertedAt, null);
+  interruptChecks(state, 'source', now + 21_000);
+  assert.equal(state.incident, null);
+  acceptSweep(state, full(now + 32_000), now + 33_000);
+  acceptSweep(state, full(now + 34_000 + MAX_GAP), now + 35_000 + MAX_GAP);
+  assert.equal(state.incident.alertedAt, null);
+  acceptSweep(state, { ...full(now + 40_000 + MAX_GAP), ...good }, now + 41_000 + MAX_GAP);
+  assert.equal(state.incident, null);
+  assert.ok(state.events.every((e) => e.kind !== 'restored' && e.kind !== 'warning'));
+});
+
+async function fixture(t) {
+  const root = await mkdtemp(join(tmpdir(), 'perception-test-'));
+  let clock = Date.now(),
+    focus = bad;
+  const now = () => clock;
+  const state = emptySnapshot(config, clock);
+  const reader = {
+    version: async () => clock,
+    ready: async () => ({ at: clock, ok: true }),
+    logs: async () => logs(clock),
+    sweep: async () => full(clock),
+    focus: async () => ({ ...focus, at: clock }),
+  };
+  const create = () =>
+    watcher({
+      state,
+      reader,
+      now,
+      filename: join(root, 'tasks.json'),
+      save: async () => {
+        assert.ok(isPerceptionSnapshot(state), 'all intermediate writes must satisfy the read-only contract');
+      },
+    });
+  let worker = create();
+  t.after(async () => {
+    await worker.close();
+    await rm(root, { force: true, recursive: true });
+  });
+  return {
+    state,
+    reader,
+    setFocus(value) {
+      focus = value;
+    },
+    async restart() {
+      await worker.close();
+      worker = create();
+    },
+    async tick(ms) {
+      clock += ms;
+      await worker.tick();
+      assert.equal(state.fault, null);
+    },
+    detail: () => worker.detail(state.ticket.id),
+    async failTick(ms) {
+      clock += ms;
+      await worker.tick();
+    },
+  };
+}
+
+test('the real queue provides one lease and two fresh checks, resumes after restart and pairs recovery', async (t) => {
+  const f = await fixture(t);
+  const s = f.state;
+  await f.tick(0);
+  assert.equal(s.ticket, null);
+  await f.tick(19_000);
+  assert.equal(s.ticket.state, 'queued');
+  await f.tick(4_000);
+  assert.ok(s.ticket.appliedAt);
+  assert.equal(s.ticket.readings, 1);
+  assert.equal(s.ticket.verifiedAt, null);
+  assert.ok(!acceptFocus(s, { ...good, at: s.focus.at }));
+  await f.tick(16_000);
+  assert.equal(s.ticket.verifiedAt, s.focus.at);
+  assert.equal(s.incident.closedAt, null);
+  const first = await f.detail();
+  assert.equal(first.history[0].status, 'completed');
+  assert.equal(first.lastSuccessAt, s.ticket.verifiedAt);
+  assert.equal(first.count, 1);
+  await f.restart();
+  await f.tick(2_000);
+  assert.equal((await f.detail()).id, first.id);
+  assert.equal((await f.detail()).count, 1);
+  f.setFocus(good);
+  await f.tick(16_000);
+  assert.equal(s.incident.closedAt, null);
+  f.setFocus(bad);
+  await f.tick(16_000);
+  assert.equal(s.incident.firstGoodAt, null);
+  f.setFocus(good);
+  await f.tick(16_000);
+  await f.tick(16_000);
+  assert.ok(s.incident.closedAt);
+  assert.equal(s.events.filter((e) => e.kind === 'warning').length, 1);
+  assert.equal(s.events.filter((e) => e.kind === 'restored').length, 1);
+});
+
+test('a failed independent check is not a completed repair and does not clear a warning', async (t) => {
+  const f = await fixture(t);
+  await f.tick(0);
+  await f.tick(19_000);
+  f.reader.focus = async () => {
+    throw new ObservationError('source');
+  };
+  await f.failTick(4_000);
+  const s = f.state;
+  assert.equal(s.fault.code, 'source');
+  assert.equal(s.ticket.appliedAt, null);
+  assert.equal(s.ticket.verifiedAt, null);
+  assert.equal(s.incident.closedAt, null);
+  assert.equal((await f.detail()).history[0].status, 'failed');
+});
+
+test('a new literary 5xx advances the periodic inspection once, no replay on repeated counts', async (t) => {
+  const f = await fixture(t);
+  let scans = 0;
+  const sweep = f.reader.sweep;
+  f.reader.sweep = async () => {
+    scans++;
+    return { ...(await sweep()), ...good };
+  };
+  await f.tick(0);
+  assert.equal(f.state.next.kind, 'sweep');
+  const logged = f.reader.logs;
+  f.reader.logs = async () => ({ ...(await logged()), errors: 1, literary: 1, requests: 1 });
+  await f.tick(15_000);
+  assert.equal(scans, 2);
+  assert.equal(f.state.events.filter((e) => e.kind === 'expedite').length, 1);
+  await f.tick(15_000);
+  assert.equal(scans, 2);
+  assert.equal(f.state.ticket, null);
+});
+
+test('concurrent ticks share work and an early HTTP error schedules a single inspection after cooldown', async (t) => {
+  const f = await fixture(t);
+  const baseLogs = f.reader.logs;
+  const probe = f.reader.sweep;
+  let sweeps = 0,
+    requests = 0,
+    failed = false;
+  f.reader.logs = async () => {
+    requests++;
+    return { ...(await baseLogs()), status: failed ? 503 : 404 };
+  };
+  f.reader.sweep = async () => {
+    sweeps++;
+    return { ...(await probe()), ...good };
+  };
+  await Promise.all([f.tick(0), f.tick(0)]);
+  assert.equal(requests, 1);
+  failed = true;
+  await f.tick(4_000);
+  assert.equal(sweeps, 1);
+  assert.equal(f.state.next.at, f.state.sweep.at + 12_000);
+  await f.tick(8_000);
+  assert.equal(sweeps, 2);
+  assert.equal(f.state.events.filter((e) => e.kind === 'expedite').length, 1);
+  // Application reachability alone cannot prove a failure of a specific model.
+  assert.equal(f.state.ticket, null);
+  await f.tick(4_000);
+  assert.equal(sweeps, 2);
+});
+
+test('a version change cannot deliver a recovery, and a new incident after recovery obtains a new ticket', async (t) => {
+  const f = await fixture(t);
+  await f.tick(0);
+  await f.tick(19_000);
+  await f.tick(4_000);
+  await f.tick(16_000);
+  const ticket = f.state.ticket.id;
+  f.setFocus(good);
+  await f.tick(16_000);
+  const readVersion = f.reader.version;
+  await f.restart();
+  f.reader.version = async () => {
+    throw new ObservationError('revision');
+  };
+  await f.failTick(16_000);
+  assert.equal(f.state.fault.code, 'revision');
+  assert.equal(f.state.incident.firstGoodAt, null);
+  assert.equal(f.state.incident.closedAt, null);
+  f.reader.version = readVersion;
+  const baseline = f.reader.sweep;
+  f.reader.sweep = async () => ({ ...(await baseline()), ...good });
+  await f.tick(5_000);
+  assert.equal(f.state.incident.closedAt, null);
+  await f.tick(16_000);
+  assert.ok(f.state.incident.closedAt);
+  f.reader.sweep = baseline;
+  await f.tick(91_000);
+  assert.equal(f.state.ticket, null);
+  assert.equal(f.state.incident.strikes, 1);
+  await f.tick(19_000);
+  assert.notEqual(f.state.ticket.id, ticket);
+  assert.equal(f.state.events.filter((e) => e.kind === 'warning').length, 2);
+  assert.equal(f.state.events.filter((e) => e.kind === 'restored').length, 1);
+});
+
+test('the observable log is bounded without losing the original incident and receipt', async (t) => {
+  const f = await fixture(t);
+  await f.tick(0);
+  await f.tick(19_000);
+  await f.tick(4_000);
+  await f.tick(16_000);
+  const ticket = f.state.ticket.id;
+  for (let i = 0; i < 52; i++) await f.tick(4_000);
+  assert.equal(f.state.events.length, 48);
+  assert.equal(f.state.events[0].id, f.state.serial);
+  assert.equal(f.state.ticket.id, ticket);
+  assert.equal(f.state.ticket.attempts, 1);
+  assert.equal((await f.detail()).count, 1);
+  assert.ok(isPerceptionSnapshot(f.state));
+});

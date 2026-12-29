@@ -43,10 +43,12 @@ const gate = () => { let release; const promise = new Promise(r => release = r);
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CDS_CHROMIUM_PATH || undefined });
 const results = [];
 try {
-  for (const scene of scenes.filter(s => s.scope !== 'standalone' && s.route !== '/branch-panel' && (!only || only.includes(s.route)))) {
+  // 实时视图必须等摘要，历史视图在接口被阻塞时仍可操作。
+  const routes = scenes.flatMap(s => s.kind === 'perception' ? [s, { ...s, history: true }] : [s]);
+  for (const scene of routes.filter(s => s.scope !== 'standalone' && s.route !== '/branch-panel' && (!only || only.includes(s.route)))) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 940 } });
     const code = gate(), data = gate(), historyChunk = gate();
-    const localReplay = scene.kind === 'perception';
+    const localReplay = scene.history === true;
     const asset = '**/assets/PerceptionHistory-*.js';
     if (localReplay) {
       await context.route(asset, async route => { await historyChunk.promise; await route.continue(); });
@@ -72,6 +74,7 @@ try {
       }
       if (!p.startsWith('/api/auth/')) { requests.push(p); await data.promise; }
       let payload = resolveFixture(p) ?? {};
+      if (p === '/api/perception/live') payload = { status: 'idle' };
       // Older controllers can return HTTP 200 with no memory contract. Exercise the
       // degraded path explicitly instead of racing the assertion with React's render.
       if (p === '/api/speed/memory') payload = requestUrl.searchParams.get('period') === '1h'
@@ -96,6 +99,7 @@ try {
     const page = await context.newPage(); page.on('pageerror', e => {if(errors.length<10) errors.push(e.message);}); page.on('console', m => { if(errors.length<10 && m.type()==='error' && !m.text().startsWith('Failed to load resource:')) errors.push(m.text().slice(0,2000)); });
     let route = scene.route.replace(':projectId', 'fixture-project').replace(':branchId', 'fixture-branch-alpha');
     if (scene.kind === 'settings') route += '#auth';
+    if (localReplay) route += '?view=history';
     if (route === '/branch-list') route += '?project=fixture-project';
     if (route === '/branch-topology') route += '?project=fixture-project';
     if (route === '/release-center/approval/:authorizationId?') route = '/release-center/approval?project=fixture-project&target=fixture-release-target';
@@ -183,7 +187,7 @@ try {
           // 复杂页面内有固定筛选/说明区；这里只对整页专用轮廓断言无位移。
           if (['settings', 'project-settings', 'personal-settings', 'release-console', 'release-approval', 'project-monitor', 'projects',
             'branches', 'topology', 'release-center', 'agent-table', 'monitor', 'relations', 'rows', 'branch-detail',
-            'code-reviews', 'engineering-planning', 'design', 'dts'].includes(scene.kind)) {
+            'code-reviews', 'engineering-planning', 'design', 'dts', 'perception'].includes(scene.kind)) {
             assert(result.maxGeometryDelta < 1, `${route}: initial skeleton moved ${result.maxGeometryDelta}`);
           }
         }
@@ -191,8 +195,17 @@ try {
       }
       data.release();
       await page.locator(`main .cds-workspace ${selector}`).first().waitFor({ state: 'hidden', timeout: 15000 });
-      if (localReplay) result.codeReplacedSkeleton = true;
-      else result.dataReplacedSkeleton = true;
+      if (localReplay) {
+        result.codeReplacedSkeleton = true;
+        assert(!requests.includes('/api/perception/live'), 'replay must not poll live data');
+      } else {
+        result.dataReplacedSkeleton = true;
+        if (scene.kind === 'perception') {
+          assert(requests.includes('/api/perception/live'), 'live view must read the independent observer');
+          await page.getByRole('heading', { name: '等待感知进程' }).waitFor();
+          assert.equal(await page.getByRole('group', { name: 'MAP 测试部署信号网络' }).count(), 0);
+        }
+      }
       if (!before && scene.route === '/improvements') {
         // 旧地址转到 /perf，并读取接口快慢。
         assert(new URL(page.url()).pathname === '/perf', 'improvements must redirect to /perf');

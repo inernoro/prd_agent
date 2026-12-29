@@ -1,0 +1,116 @@
+#!/usr/bin/env node
+// 独立进程。CDS 可随时重启或关闭，不参与采集时钟、判断或处置。
+import { randomUUID, createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { emptySnapshot } from './analysis.mjs';
+import { mapReader, target } from './map.mjs';
+
+async function commit(file, data) {
+  const temp = file + '.' + randomUUID();
+  try {
+    const out = await open(temp, 'wx', 0o600);
+    try {
+      await out.writeFile(JSON.stringify(data));
+      await out.sync();
+    } finally {
+      await out.close();
+    }
+    await rename(temp, file);
+  } finally {
+    await unlink(temp).catch(() => {});
+  }
+}
+
+async function run() {
+  if (process.argv.length > 2) {
+    if (process.argv.length !== 3 || process.argv[2] !== '--help') throw new Error('unsupported argument');
+    console.log(`MAP 文学创作实时感知
+
+在仓库根目录完成 pnpm -C cds build，然后独立运行 node perception/live.mjs。
+进程只读指定的 MAP 测试分支，不需要 MAP 账号、CDS 密钥或模型凭据。请勿传入这类凭据。
+
+必需的环境变量
+  PERCEPTION_MAP_ORIGIN   CDS 核验的 MAP 测试预览 HTTPS 根地址，末尾不加斜杠
+  PERCEPTION_MAP_BRANCH   同一条 CDS 分支的 ID，不能填主分支
+  PERCEPTION_MAP_SHA      与运行接口、部署记录同时匹配的完整 40 位提交
+
+默认将原子摘要和专项监测队列保存在 .cds/perception。独立部署时设置 PERCEPTION_STATE
+指向 CDS 状态目录下的 perception 文件夹。只给感知进程写权限，每个目录只启动一个实例。
+用系统所有者身份访问 /perception。没有新采样超过 30 秒会提示断流，历史回放需要单独选择。
+
+CDS Self 源码预览可保留常规构建，只在目标分支的启动命令末尾以
+node ../perception/self-preview.mjs 替代 node dist/index.js。
+只对该分支配置以上三项。预览须启用独立登录、CDS_PREVIEW_INSTANCE=1、CDS_STORAGE_MODE=json。
+退出时发送 SIGTERM。回退时恢复原命令并移除这三个分支设置，保留已有回执。`);
+    return;
+  }
+  process.umask(0o077);
+  const config = target(process.env);
+  const [{ isPerceptionSnapshot }, { watcher }] = await Promise.all([
+    import('../cds/dist/shared/perception.js'),
+    import('./watch.mjs'),
+  ]);
+  const directory = process.env.PERCEPTION_STATE || fileURLToPath(new URL('../.cds/perception/', import.meta.url));
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const root = await realpath(directory);
+  // Linux 抽象套接字仅作互斥锁。退出由内核释放，进程崩溃后不遗留占位文件。
+  const lock = createServer((socket) => socket.destroy());
+  const key = createHash('sha256').update(root).digest('hex').slice(0, 32);
+  lock.listen(process.platform === 'linux' ? '\0map-perception-' + key : path.join(root, 'writer.sock'));
+  await once(lock, 'listening');
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+  let worker;
+  try {
+    const file = path.join(root, 'live.json');
+    const previous = await readFile(file, 'utf8').catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    const prior = previous && JSON.parse(previous);
+    if (prior && !isPerceptionSnapshot(prior)) throw new Error('invalid state');
+    const state =
+      prior && prior.branch === config.branch && prior.revision === config.revision
+        ? prior
+        : emptySnapshot(config, Date.now());
+    if (state.asOf > Date.now() + 8_000) throw new Error('clock');
+    const save = async () => {
+      state.asOf = Date.now();
+      if (!isPerceptionSnapshot(state)) throw new Error('invalid snapshot');
+      await commit(file, state);
+    };
+    if (state !== prior) await save();
+    const filename = path.join(root, 'healing-' + config.revision + '.json');
+    worker = watcher({ state, reader: mapReader(config), filename, save });
+    let last = state.serial;
+    while (!controller.signal.aborted) {
+      await worker.tick();
+      for (const e of state.events.filter((e) => e.id > last).reverse()) {
+        console.log(JSON.stringify({ revision: config.revision.slice(0, 8), ...e }));
+      }
+      last = state.serial;
+      await delay(worker.delay(), undefined, { signal: controller.signal }).catch((error) => {
+        if (!controller.signal.aborted) throw error;
+      });
+    }
+  } finally {
+    lock.close();
+    await worker?.close();
+  }
+}
+
+run().catch((error) => {
+  console.error(
+    error.code === 'EADDRINUSE'
+      ? '此工作区已有感知进程。'
+      : '感知进程启动或写入失败，请检查预览版本、运行配置和独立状态目录。',
+  );
+  process.exitCode = 1;
+});
