@@ -30,6 +30,7 @@ done
 | `sdd-init` | `/sdd-init` | 项目初始化，装工作方法骨架 |
 | `skill-validation` | `/validate` | 需求提出时先验一遍质量和价值 |
 | `cds-plan` | `/cds-plan` | 先列执行计划和验收待办，执行时更新进度 |
+| `cds-contrast` | `/cds-contrast` | 界面改版先出 1:1 左旧右新同壳对照草稿（带红绿标与深浅主题开关），拍板再改源码 |
 | `product-document-generator` | 「写产品文档」 | 把想法写成结构化 PRD |
 | `doc-writer` | `/doc` | 套七类文档模板 |
 | `risk-matrix` | `/risk` | 方案评审时评六维度风险 |
@@ -51,9 +52,9 @@ done
 ### 典型工作流
 
 ```
-想法  →  /validate 验需求  →  /doc 起 spec  →  /risk 评风险  →  交给开发
-                                                              ↓
-                            /handoff 交接  ←  /uat 验收清单  ←  开发完成
+想法  →  /validate 验需求  →  /cds-contrast 出 1:1 对照草稿拍板  →  /doc 起 spec  →  /risk 评风险  →  交给开发
+                                                                                                   ↓
+                                   /handoff 交接与框架同步  ←  /uat 验收清单  ←  开发完成并双主题验真
 ```
 
 ### 常见误区
@@ -72,6 +73,7 @@ done
 |---|---|---|
 | `sdd-init` | `/sdd-init` | 项目初始化 |
 | `cds-plan` | `/cds-plan` | 多文件改动前先列步骤和验收标准 |
+| `cds-contrast` | `/cds-contrast` | 改现有界面前先出 1:1 Before/After 对照草稿，拍板后再动源码，落地同步框架 |
 | `human-verify` | `/verify` | 自己改完从四个角度反查 |
 | `code-hygiene` | `/hygiene` | 迁移/重构后清死代码和兼容垫片 |
 | `conflict-resolution` | `/resolve` | 提 PR 前预合并主分支解冲突 |
@@ -88,7 +90,7 @@ done
 ### 典型工作流
 
 ```
-接需求  →  /cds-plan 出方案  →  实现  →  /verify 自查  →  /resolve 预合并  →  提交
+接需求  →  /cds-plan 出方案（界面改版先 /cds-contrast 出对照草稿拍板）  →  实现  →  /verify 自查  →  /resolve 预合并  →  先合主干再上线并同步框架
 ```
 
 ---
@@ -100,6 +102,7 @@ done
 | 技能 | 触发词 | 什么时候用 |
 |---|---|---|
 | `sdd-init` | `/sdd-init` | 项目初始化 |
+| `cds-contrast` | `/cds-contrast` | 做桌面双主题与 375px 窄屏的 1:1 前后对照体检 |
 | `acceptance-test-design` | `/验收设计` | 从行为断言出发设计测试场景 |
 | `acceptance-scenario-orchestrator` | `/验收场景` | 复杂验收目标的范围和证据链编排 |
 | `acceptance-checklist` | `/uat` | 生成真人逐步打勾的清单 |
