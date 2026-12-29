@@ -198,7 +198,7 @@ public sealed class HttpLlmClient : PrdAgent.Core.Interfaces.ILLMClient
                 LLMStreamChunk? chunk;
                 try
                 {
-                    chunk = JsonSerializer.Deserialize<LLMStreamChunk>(data, _jsonOpts);
+                    chunk = GatewayClientStreamProtocol.Decode(data, _jsonOpts);
                 }
                 catch (Exception ex)
                 {
