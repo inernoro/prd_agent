@@ -48,6 +48,7 @@ function LoginEntry(): JSX.Element {
     : <LoginPage />;
 }
 const DeviceConnectPage = lazy(() => import('@/pages/DeviceConnectPage').then((m) => ({ default: m.DeviceConnectPage })));
+const DecisionConfirmationPage = lazy(() => import('@/pages/DecisionConfirmationPage').then(m => ({ default: m.DecisionConfirmationPage })));
 const TicketSsoPage = lazy(() => import('@/pages/LoginPage').then((m) => ({ default: m.TicketSsoPage })));
 const PreviewAccessPage = lazy(() => import('@/pages/PreviewAccessPage').then(m => ({ default: m.PreviewAccessPage })));
 const PreviewPreparingPage = lazy(() => import('@/pages/PreviewPreparingPage').then((m) => ({ default: m.PreviewPreparingPage })));
@@ -304,6 +305,7 @@ export function App(): JSX.Element {
             <Route path="/login" element={<LoginEntry />} />
             <Route path="/activate" element={<AccountActivationPage />} />
             <Route path="/connect-device" element={<DeviceConnectPage />} />
+            <Route path="/confirm-decision" element={<DecisionConfirmationPage />} />
             <Route path="/preview-access" element={<PreviewAccessPage />} />
             <Route path="/auth/sso" element={<TicketSsoPage />} />
             <Route path="/preview-preparing" element={<PreviewPreparingPage />} />
