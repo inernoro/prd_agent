@@ -12,6 +12,8 @@ public class HostedSiteOptimizationSession
     public string TemporaryStorageId { get; set; } = string.Empty;
     public string OwnerUserId { get; set; } = string.Empty;
     public string? TargetSiteId { get; set; }
+    [BsonIgnoreIfNull]
+    public HostedSiteMcpUpload? Mcp { get; set; }
     public string? EntryFile { get; set; }
     public int? EntryIndex { get; set; }
     public string SourceFileName { get; set; } = string.Empty;
@@ -51,6 +53,9 @@ public static class HostedSiteOptimizationStatuses
     // 旧 worker 只会按 ZIP 解析源分片，不能认领原始视频或接管其过期租约。
     public const string VideoQueued = "video-queued";
     public const string VideoAnalyzing = "video-analyzing";
+    // 旧 worker 不检查整文件摘要，不能领取 MCP 的队列或过期租约。
+    public const string McpQueued = "mcp-queued";
+    public const string McpAnalyzing = "mcp-analyzing";
     public const string AwaitingDecision = "awaiting-decision";
     public const string Previewing = "previewing";
     public const string PreviewReady = "preview-ready";
@@ -60,8 +65,15 @@ public static class HostedSiteOptimizationStatuses
     public const string CleanupPending = "cleanup-pending";
 }
 
+public sealed record HostedSiteMcpUpload(
+    string UploadId, string KeyId, string Sha256, DateTime? TargetVersion,
+    string Provider, string? DeploymentSlug, string? DurableScope);
+
 public class CreateHostedSiteOptimizationUploadRequest
 {
+    // 只允许开放接口在鉴权后设置，网页端请求不能指定会话 ID 或其他客户端。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public HostedSiteMcpUpload? Mcp { get; init; }
     public string FileName { get; set; } = string.Empty;
     public long FileSize { get; set; }
     public string? TargetSiteId { get; set; }

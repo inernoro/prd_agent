@@ -889,12 +889,13 @@ public class HostedSiteService : IHostedSiteService
     public Task<HostedSite> ReuploadAsync(
         string siteId, string userId, Stream zipStream, string fileName,
         string? wrappedAssetType = null, CancellationToken ct = default,
-        string? uploadId = null, string? reuploadRef = null, string? zipEntryFile = null, int? zipEntryIndex = null)
+        string? uploadId = null, string? reuploadRef = null, string? zipEntryFile = null, int? zipEntryIndex = null,
+        DateTime? expectedVersion = null)
     {
         if (!string.Equals(Path.GetExtension(fileName), ".zip", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("流式上传仅支持 ZIP 文件");
         return ReuploadCoreAsync(siteId, userId, zipStream, null, fileName,
-            wrappedAssetType, ct, uploadId, reuploadRef, zipEntryFile, zipEntryIndex);
+            wrappedAssetType, ct, uploadId, reuploadRef, zipEntryFile, zipEntryIndex, expectedVersion);
     }
 
     private async Task<HostedSite> ReuploadCoreAsync(
@@ -905,7 +906,8 @@ public class HostedSiteService : IHostedSiteService
         string? uploadId = null,
         string? reuploadRef = null,
         string? zipEntryFile = null,
-        int? zipEntryIndex = null)
+        int? zipEntryIndex = null,
+        DateTime? expectedVersion = null)
     {
         // 角色门控：editor / owner / 站点创建者可重传内容；viewer 与非成员一律拒绝
         var site = await _db.HostedSites.Find(x => x.Id == siteId).FirstOrDefaultAsync(ct);
@@ -916,6 +918,8 @@ public class HostedSiteService : IHostedSiteService
             throw new KeyNotFoundException("站点不存在"); // 不可见/无编辑权一并按不存在处理，不泄露存在性
 
         var acceptedVersion = EffectiveContentVersion(site);
+        if (expectedVersion.HasValue && acceptedVersion != expectedVersion.Value)
+            throw new InvalidOperationException("上传期间原站已更新，请确认当前版本后重新上传");
         // Open API and optimization also call this common path without opening the review UI.
         await HostedSiteRevisionService.CaptureReviewSnapshotAsync(_db, _storage,
             new HostedSiteRevisionService(_db, this, _storage), site, userId, ct);
