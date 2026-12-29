@@ -1111,7 +1111,7 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       if (r.bottom < vh - 28 || r.bottom > vh + 24 || r.top < vh * 0.55 || r.top >= vh) continue;
       const hasInteractive = el.querySelector('button, a[href], input, select') !== null;
       if (!hasInteractive) continue;
-      const hasVisibleBg = hasOpaqueBg(el) || [...el.children].some(child => {
+      const hasVisibleBg = hasOpaqueBg(el) || [...el.querySelectorAll('*')].some(child => {
         if (!isVisible(child) || !hasOpaqueBg(child)) return false;
         const cr = child.getBoundingClientRect();
         return cr.width >= vw * 0.45 && cr.height >= 32;
@@ -1123,13 +1123,17 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
     const heavyBottomBarCount = countedBottomBars.length;
     const isInBottomBar = el => countedBottomBars.some(bar => bar.contains(el));
 
-    // 反向冗余控件检测 1：统计主内容区（排除左侧导航栏、吸底条与 CDS 预览控件）的筛选/切换控件数量，
-    // 采用无障碍中立口径：原型使用 button/a/span/div/li/label 与实现使用 role="tab"/button 计数完全对称
+    // 反向冗余控件检测 1：统计主内容区（排除左侧导航栏、数据行内编辑器、吸底条与 CDS 预览控件）的筛选/切换控件数量，
+    // 采用无障碍中立口径与祖先去重，确保原型使用 button/a/span/div/li/label 与实现使用 role="tab"/button 计数完全对称
     const filterRoot = [...document.querySelectorAll('main')].find(isVisible) ?? document.body;
+    const isInDataRows = el => Boolean(el.closest('table, tbody, tr, [role="grid"], [role="row"]'));
     const seenFilterEls = new Set();
     let mainFilterControlCount = 0;
     const addFilterEl = el => {
-      if (!isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el) || isInBottomBar(el) || seenFilterEls.has(el)) return;
+      if (!isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el) || isInDataRows(el) || isInBottomBar(el) || seenFilterEls.has(el)) return;
+      for (const prev of seenFilterEls) {
+        if (prev.contains(el) || el.contains(prev)) return;
+      }
       seenFilterEls.add(el);
       mainFilterControlCount += 1;
     };
@@ -1140,7 +1144,6 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       const ph = (inp.getAttribute('placeholder') || '') + ' ' + (inp.getAttribute('aria-label') || '');
       if (/搜|筛|过滤|查找|search|filter/i.test(ph)) addFilterEl(inp);
     }
-    const isInDataRows = el => Boolean(el.closest('table, tbody, tr, [role="grid"], [role="row"]'));
     for (const el of filterRoot.querySelectorAll('button, [role="tab"]')) {
       if (!isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el) || isInDataRows(el) || isInBottomBar(el)) continue;
       const r = el.getBoundingClientRect();
@@ -1150,7 +1153,7 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
         addFilterEl(el);
       }
     }
-    // 兼容原型里用 div / li / label / span / a 直接画出的无 button/ARIA 页签与分段项（若内含已计数的原生控件则跳过外层防重）
+    // 兼容原型里用 div / li / label / span / a 直接画出的无 button/ARIA 页签与分段项（祖先去重防止外层与内层标签重复计数）
     for (const el of filterRoot.querySelectorAll('[role="tablist"] > *, [class*="tabs"] > *, [class*="seg"] > *')) {
       if (seenFilterEls.has(el) || !isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el) || isInDataRows(el) || isInBottomBar(el)) continue;
       if (el.querySelector('button, [role="tab"], select, input[type="search"], [role="combobox"]')) continue;
@@ -1161,7 +1164,7 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
     }
 
     // 表格单元格局部硬裁切检测：全量扫描所有可见表格单元格及其内部承担裁切的包裹容器（按单元格去重计数），
-    // 识别无 ellipsis 省略号的硬切文本以及单元格内操作按钮越界
+    // 显式放行 text-overflow: ellipsis 与纯图形头像容器，仅检出无省略号硬裁切文本及越界动作按钮
     let clippedCellCount = 0;
     const clippedCellSamples = [];
     for (const cell of document.querySelectorAll('th, td, [role="columnheader"], [role="cell"]')) {
@@ -1172,9 +1175,10 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
         if (!isVisible(box)) continue;
         const s = getComputedStyle(box);
         if (s.overflowX === 'auto' || s.overflowX === 'scroll') continue;
+        if (s.textOverflow === 'ellipsis') continue;
         const clipBox = s.overflowX === 'hidden' || s.overflowX === 'clip';
         if (!clipBox) continue;
-        if (box.clientWidth > 1 && (box.scrollWidth - box.clientWidth) > 3 && s.textOverflow !== 'ellipsis') {
+        if (box.clientWidth > 1 && (box.scrollWidth - box.clientWidth) > 3 && cleanText(box).length > 0) {
           clipped = true;
           break;
         }
