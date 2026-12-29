@@ -185,6 +185,12 @@ public class GatewayLLMClient : ILLMClient
                 yield return new LLMStreamChunk
                 {
                     Type = "start",
+                    RouteReceipt = _appCallerCode == PrdAgent.Core.Models.AppCallerRegistry.LiteraryAgent.Content.Chat
+                        && chunk.Resolution is { Success: true, HealthStatus: "Unavailable" or "Healthy" } r
+                        && !string.IsNullOrWhiteSpace(r.OfferingId)
+                        ? StreamRouteReceipt.Create(r.LogicalModelPublicId, r.ActualPlatformId, r.ActualModel,
+                            r.HealthStatus == "Unavailable", r.IsFallback)
+                        : null,
                     Model = chunk.Resolution?.ActualModel,
                     Platform = chunk.Resolution?.ActualPlatformName ?? chunk.Resolution?.ActualPlatformId,
                     BillingAlerts = chunk.Resolution?.BillingAlerts ?? [],
