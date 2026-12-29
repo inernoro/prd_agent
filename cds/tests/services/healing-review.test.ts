@@ -1,8 +1,10 @@
 import path from 'node:path';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { describe, it, expect, vi } from 'vitest';
 import { review, type Adapter } from '../../src/cli/healing-review.js';
 import { publish, type PublishRequest } from '../../src/cli/healing-publish.js';
-import { responseFacts } from '../../src/cli/healing-github.js';
+import { github, responseFacts } from '../../src/cli/healing-github.js';
 import { changedFiles, confirmProposal, evaluateReport, outsideHandler, runChecks, sandboxArgs, scopes } from '../../src/cli/healing-verification.js';
 import { HealingInvestigations } from '../../src/services/healing-investigations.js';
 import { LocalHealingStore } from '../../src/services/healing-store.js';
@@ -70,7 +72,7 @@ describe('隔离修复凭证', () => {
       await expect(runChecks([file], 'baseline')).rejects.toThrow('local_review_engine_required');
     } finally { vi.unstubAllEnvs(); }
   });
-  it('回读只保留核对所需事实，错误、原始请求头、标题和正文不能进入审计', () => {
+  it('回读只保留核对所需事实，错误原文、原始请求头、标题和正文不能进入审计', () => {
     const scope = { branch, head: fix, attempts: [] };
     const headers = 'HTTP/2.0 200 OK\r\nX-Github-Request-Id: A12:0123\r\nSet-Cookie: private\r\nContent-Type: application/json\r\n\r\n';
     const { facts } = responseFacts('confirm', headers + JSON.stringify({ ...remote, title: 'private', body: 'private' }), scope);
@@ -79,6 +81,57 @@ describe('隔离修复凭证', () => {
     expect(JSON.stringify(facts)).not.toContain('private');
     expect(responseFacts('confirm', headers + 'private', scope).facts).toMatchObject({ format: 'invalid' });
     expect(responseFacts('confirm', '', scope).facts).toMatchObject({ format: 'empty' });
+  });
+  it('拒绝、限流与业务失败分别记录原因，不能伪装成空 PR 或复制上游原文', () => {
+    for (const [status, message, reason] of [
+      [403, 'Resource not accessible by integration', 'integration_forbidden'],
+      [403, 'API rate limit exceeded for private@example.com', 'rate_limited'],
+      [429, 'private', 'rate_limited'],
+      [404, 'Not Found', 'not_found'],
+      [401, 'Bad credentials', 'bad_credentials'],
+      [200, 'Validation Failed', 'validation_failed'],
+      [502, 'private'.repeat(16000), 'unrecognized'],
+    ] as const) {
+      const response = responseFacts('confirm', 'HTTP/2.0 ' + status + ' response\r\nRetry-After: 90\r\n\r\n' +
+        JSON.stringify({ message, code: 'private', status: String(status), token: 'private' }), { branch, head: fix, attempts: [] });
+      expect(response.data).toBeUndefined();
+      expect(response.facts).toMatchObject({ status, error: { reason, status: String(status), retryAfterSeconds: 90 } });
+      expect(response.facts).not.toHaveProperty('prs');
+      expect(JSON.stringify(response.facts)).not.toContain('private');
+    }
+    for (const [message, state] of [[undefined, 'missing'], [null, 'null'], ['', 'empty'], ['  ', 'blank'],
+      [{ token: 'private' }, 'wrong_type'], ['private', 'omitted']] as const) {
+      const { facts } = responseFacts('create', 'HTTP/1.1 422 Error\r\n\r\n' + JSON.stringify({ message }),
+        { branch, head: fix, attempts: [] });
+      expect(facts).toMatchObject({ error: { message: { state }, rawOmitted: true } });
+      expect(JSON.stringify(facts)).not.toContain('private');
+    }
+  });
+  it('回读落盘的失败证据，限定校验字段、错误数量和原因，不保留命令或原始正文', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'healing-audit-'));
+    vi.stubEnv('CDS_HEALING_REVIEW_AUDIT_DIR', dir);
+    const cause = { resource: 'PullRequest', field: 'head', code: 'invalid', message: 'private' };
+    const body = JSON.stringify({ message: 'Validation Failed', status: '422', code: 'validation_failed',
+      errors: [cause, { code: 'custom', message: 'A pull request already exists for private' },
+        { field: 'private', resource: 'private', code: 'private', message: { token: 'private' } }, ...Array(12).fill('private')] });
+    const stdout = 'HTTP/2.0 422 Unprocessable Entity\r\nSet-Cookie: private\r\nX-GitHub-Request-Id: AAA:123\r\n\r\n' + body;
+    try {
+      const send = vi.fn().mockRejectedValue({ code: 1, stdout, stderr: 'private' });
+      const run = github({ branch, head: fix, attempts: ['trial'] }, send);
+      await expect(run('confirm', 'private')).rejects.toThrow('github_response_unconfirmed');
+      const text = await readFile(path.join(dir, fix + '.jsonl'), 'utf8');
+      expect(text).not.toContain('private');
+      expect(text.length).toBeLessThan(1600);
+      const record = JSON.parse(text);
+      expect(record).toMatchObject({ received: true, code: 1, facts: { status: 422, requestId: 'AAA:123', bytes: Buffer.byteLength(body),
+        error: { code: 'validation_failed', reason: 'validation_failed', total: 15, omitted: 11 } } });
+      expect(record.facts.error.details).toHaveLength(4);
+      expect(record.facts.error.details[0]).toMatchObject({ resource: 'PullRequest', field: 'head', code: 'invalid' });
+      expect(record.facts.error.details[1]).toMatchObject({ code: 'custom', reason: 'already_open' });
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
   it('发布前核对主干和分支，创建丢失回执时只回读，已有同一 PR 时不推送', async () => {
     const request: PublishRequest = { stage: 'publish', base: 'main', repo: 'inernoro/prd_agent', attempts: [],
