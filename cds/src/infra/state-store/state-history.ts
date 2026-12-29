@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { recordMainThreadBreakdown } from '../../services/main-thread-diagnostics.js';
 import { publicDataMigration } from '../../services/secure-database-cli.js';
 import type { CdsState, DataMigration, Project } from '../../types.js';
 import type { ISplitMongoCollection } from './mongo-split-store.js';
@@ -57,7 +58,10 @@ function* detachAuth(rows: DataMigration[], auth: MigrationAuth[]) {
 }
 
 function encode(plan: HistoryPlan, field: Field, rows: Iterable<unknown>, previous?: HistoryPart[], serialized = false) {
-  const parts = privateFields.has(field) ? plan.auth : plan.parts;
+  // field 只来自固定的字段表。私有字段合并计时，不记录内容、长度、所有者或记录数。
+  const started = performance.now();
+  const restricted = privateFields.has(field);
+  const parts = restricted ? plan.auth : plan.parts;
   const pages: HistoryPart[] = [];
   plan.pages.set(field, pages);
   let body = '';
@@ -79,9 +83,11 @@ function encode(plan: HistoryPlan, field: Field, rows: Iterable<unknown>, previo
       if (pos < line.length || body.length === PAGE) flush();
     }
   }
+  const section = 'state.history.' + (restricted ? 'private' : field);
   // A single unfinished ledger page stays in the existing inline window.
   if (serialized && !pages.length) {
     plan.pages.delete(field);
+    recordMainThreadBreakdown(section, performance.now() - started);
     return undefined;
   }
   if (body) flush();
@@ -95,6 +101,7 @@ function encode(plan: HistoryPlan, field: Field, rows: Iterable<unknown>, previo
     }
     ids = next;
   } while (ids.length > 1);
+  recordMainThreadBreakdown(section, performance.now() - started);
   return ids[0];
 }
 
