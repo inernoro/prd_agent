@@ -1,94 +1,22 @@
-/* 山野晨昏 */
+/* 外框、焦点和命中区域始终与开关同大。 */
 .daylight-switch {
   position: relative;
   display: block;
   flex: none;
   padding: 0;
-  cursor: pointer;
-  width: min(100%,192px);
+  width: min(100%, 192px);
   aspect-ratio: 2.25;
-  border: 3px solid #fbf8ed;
+  border: 0;
   border-radius: 999px;
-  overflow: hidden;
-  box-shadow: 0 1px 1px 1px #a2a390,0 4px 4px #5b624623,0 12px 18px -10px #25352252;
+  background: transparent;
+  cursor: pointer;
   touch-action: pan-y;
-  background: #97c5d0;
+  contain: layout;
   isolation: isolate;
-  --v: 0;
-}
-
-.daylight-switch:after {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  box-shadow: inset 0 3px 8px #33433670,inset 0 1px 2px #0014;
-  border-radius: inherit;
-  pointer-events: none;
-}
-
-.daylight-switch svg {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  inset: 0;
-  stroke: none;
-}
-
-.daylight-switch .stars {
-  opacity: var(--v);
-}
-
-.daylight-switch .orb {
-  position: absolute;
-  width: 34%;
-  aspect-ratio: 1;
-  top: 50%;
-  left: calc(5% + var(--v)*56%);
-  transform: translateY(-50%);
-  border-radius: 50%;
-  background: radial-gradient(circle at 38% 28%,#fffce7,#ffdf85 63%,#e39943);
-  box-shadow: 0 1px 3px #914a1d78,0 6px 11px #3d392540, inset 1px 2px 3px #fff9;
-  overflow: hidden;
-}
-
-.daylight-switch .orb:after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  opacity: var(--v);
-  border-radius: inherit;
-  background: radial-gradient(circle at 33% 40%,#c6cfcf 0 8%,transparent 9%),radial-gradient(circle at 60% 71%,#bbc5c8 0 10%,transparent 11%),radial-gradient(circle at 74% 34%,#ccd4d4 0 5%,transparent 6%),radial-gradient(circle at 35% 22%,#fffffa,#dee5df 64%,#9cabbc);
-}
-
-.daylight-switch:not(.drag) .orb {
-  transition: left .48s cubic-bezier(.2,.85,.25,1.08);
-}
-
-.daylight-switch:not(.drag) .orb:after,.daylight-switch:not(.drag) .stars {
-  transition: opacity .35s;
-}
-
-.daylight-switch[aria-checked=true] {
-  border-color: #44534e;
-  box-shadow: inset 0 0 0 1px #9abab561,0 16px 23px -10px #0007;
-}
-
-.daylight-switch .sunrise {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(#85bbcf,#ffe9af 72%);
-  z-index: -2;
-}
-
-
-.daylight-switch[aria-checked=true] {
-  --v: 1;
 }
 
 .daylight-switch.compact {
   width: 99px;
-  border-width: 2px;
-  box-shadow: 0 1px 3px #23352c52;
 }
 
 .daylight-switch:focus-visible {
@@ -96,9 +24,166 @@
   outline-offset: -2px;
 }
 
-@media(prefers-reduced-motion:reduce){
-.daylight-switch .orb,.daylight-switch .orb:after,.daylight-switch .stars {
-  transition: none!important;
+.daylight-switch::before {
+  content: '';
+  position: absolute;
+  right: -9%;
+  width: 62.5%;
+  aspect-ratio: 1;
+  top: 50%;
+  transform: translateY(-50%);
+  background: radial-gradient(circle, #ffdc86a8 20%, #ffdc8600 70%);
+  pointer-events: none;
 }
 
+.daylight-switch[aria-checked='true']::before {
+  background: radial-gradient(circle, #ffe1b845 22%, #ffe1b800 70%);
+}
+
+.daylight-orbit {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--nested-block-bg);
+}
+
+.daylight-orbit img {
+  width: 600%;
+  height: 600%;
+  max-width: none;
+  display: block;
+  visibility: hidden;
+}
+
+.daylight-orbit img[data-loaded] {
+  visibility: visible;
+}
+
+.daylight-orbit:not(:has([data-loaded]))::after {
+  content: '';
+  position: absolute;
+  inset: 8% auto 8% 4%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--accent-primary);
+}
+
+.daylight-switch[aria-checked='true'] .daylight-orbit::after {
+  inset-inline: auto 4%;
+}
+
+/* 所有光线都对齐右侧太阳。星轨越过槽口，页面始终可见、可操作。 */
+.daylight-eclipse {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  isolation: isolate;
+  z-index: 10000;
+}
+.eclipse-shade,
+.eclipse-trails,
+.eclipse-reflection {
+  position: absolute;
+  inset: 0;
+}
+.eclipse-shade {
+  --sky-shade: color-mix(in srgb, rgb(var(--backdrop-scrim)) 84%, var(--semantic-indigo-text));
+  background: radial-gradient(
+    circle at var(--sun-x) var(--sun-y),
+    transparent 0,
+    color-mix(in srgb, var(--sky-shade) 4.5%, transparent) 13%,
+    color-mix(in srgb, var(--sky-shade) 19%, transparent) 54%,
+    color-mix(in srgb, var(--sky-shade) 32%, transparent) 100%
+  );
+}
+.daylight-eclipse img,
+.eclipse-wave {
+  position: absolute;
+  --diameter: 2048px;
+  width: var(--diameter);
+  height: var(--diameter);
+  left: var(--sun-x);
+  top: var(--sun-y);
+  margin: calc(var(--diameter) / -2);
+  max-width: none;
+  opacity: 0;
+}
+.eclipse-wave {
+  --diameter: 960px;
+  --glint: #fff0c7;
+  --amber: #ffae56;
+  --violet: #b59aff;
+  background: radial-gradient(
+    closest-side,
+    transparent 21%,
+    var(--violet) 49%,
+    transparent 67%,
+    var(--amber) 82%,
+    var(--glint) 90%,
+    transparent 100%
+  );
+}
+.daylight-eclipse.dawn .eclipse-wave {
+  --glint: #ffca65;
+  --amber: #ec813e;
+  --violet: #9976ec;
+}
+.eclipse-light,
+.eclipse-dust {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+.eclipse-dust {
+  transform-origin: var(--sun-x) var(--sun-y);
+  background-repeat: no-repeat;
+}
+
+.eclipse-light {
+  --rim: calc(var(--sun-x) + var(--sun-r));
+  background:
+    radial-gradient(ellipse 12vw 1.7px at var(--rim) var(--sun-y), #fffde9, #ffc4786b 36%, transparent),
+    radial-gradient(
+      circle at var(--rim) var(--sun-y),
+      white 0px,
+      #fffbaa 3px,
+      #ffb45499 9px,
+      transparent 36px
+    ),
+    radial-gradient(
+      circle at var(--sun-x) var(--sun-y),
+      transparent calc(var(--sun-r) - 2px),
+      #fffbce var(--sun-r),
+      #ffab3b69 calc(var(--sun-r) + 3px),
+      #ffab3b24 calc(var(--sun-r) * 1.6),
+      transparent calc(var(--sun-r) * 4.5)
+    );
+}
+
+.theme-transition-snapshotting .daylight-switch,
+.theme-transition-snapshotting .daylight-eclipse {
+  view-transition-name: match-element;
+  view-transition-class: map-eclipse;
+}
+
+:root:has(body > .daylight-eclipse)::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-group(*.map-eclipse) {
+  z-index: 1;
+  animation: none;
+}
+
+::view-transition-old(*.map-eclipse) {
+  display: none;
+}
+
+::view-transition-new(*.map-eclipse) {
+  animation: none;
+  mix-blend-mode: normal;
 }
