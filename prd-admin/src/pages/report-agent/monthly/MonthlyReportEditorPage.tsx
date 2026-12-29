@@ -241,7 +241,7 @@ export default function MonthlyReportEditorPage() {
               </span>
             </div>
             <div className="text-[12px] mt-0.5 flex items-center gap-1.5" style={{ color: saveState === 'error' ? 'var(--accent-fg-error)' : 'var(--text-muted)' }}>
-              <span className="min-w-0 truncate">{report.teamName}</span> ·
+              {mobile ? <span className="min-w-0 truncate">{report.teamName}</span> : report.teamName} ·
               {saveState === 'saving' && <MapSpinner size={11} />}
               <span data-testid="monthly-save-state">{saveLabel[saveState]}</span>
             </div>
@@ -269,8 +269,8 @@ export default function MonthlyReportEditorPage() {
               保存
             </Button>
             {isDraft && (
-              <Button variant="primary" size="sm" onClick={handleSubmit} disabled={submitting || (issues.length > 0 && saveState !== 'dirty')} className="max-md:[&_svg:not(.animate-spin)]:hidden" data-testid="monthly-submit">
-                {submitting ? <MapSpinner size={13} /> : <Send size={13} />} 提交
+              <Button variant="primary" size="sm" onClick={handleSubmit} disabled={submitting || (issues.length > 0 && saveState !== 'dirty')} data-testid="monthly-submit">
+                {submitting ? <MapSpinner size={13} /> : !mobile && <Send size={13} />} 提交
               </Button>
             )}
           </div>

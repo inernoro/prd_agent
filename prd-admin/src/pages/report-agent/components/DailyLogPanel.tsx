@@ -1634,10 +1634,10 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
             <MapSectionLoader />
           ) : items.length === 0 && dayCommits.length === 0 ? (
             /* ── Empty State ── */
-            <div className="flex-1 flex items-center justify-center" style={{ minHeight: 300 }}>
-              <div className="flex flex-col items-center gap-5 text-center max-w-sm">
+            <div className="flex-1 flex items-center justify-center max-md:py-6" style={{ minHeight: isMobile ? undefined : 300 }}>
+              <div className="flex flex-col items-center gap-5 text-center max-w-sm max-md:gap-2">
                 <div
-                  className="w-16 h-16 rounded-2xl flex items-center justify-center"
+                  className="w-16 h-16 rounded-2xl flex items-center justify-center max-md:hidden"
                   style={{ background: 'rgba(59, 130, 246, 0.06)', border: '1px solid rgba(59, 130, 246, 0.1)' }}
                 >
                   <Calendar size={28} style={{ color: 'rgba(59, 130, 246, 0.5)' }} />
@@ -1647,10 +1647,10 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                     {isToday ? '今天还没有记录' : `${getDateDisplayLabel(selectedDate)} 暂无记录`}
                   </div>
                   <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                    在上方输入框快速记一笔，或点击下方标签快速开始
+                    {isMobile ? '可从下面的示例开始' : '在上方输入框快速记一笔，或点击下方标签快速开始'}
                   </div>
                 </div>
-                <div className="flex flex-wrap justify-center gap-2">
+                <div className="flex flex-wrap justify-center gap-2 max-md:gap-1">
                   {[
                     { cat: 'development', text: '写了代码' },
                     { cat: 'meeting', text: '开了会' },
@@ -1662,8 +1662,8 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                     return (
                       <button
                         key={cat}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-medium transition-all duration-150 hover:scale-[1.03]"
-                        style={{
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-medium transition-all duration-150 hover:scale-[1.03] max-md:min-h-11 max-md:text-[13px] max-md:px-2"
+                        style={isMobile ? { color: 'var(--text-secondary)' } : {
                           background: CATEGORY_CONFIG[cat]?.bg || 'var(--bg-tertiary)',
                           color: CATEGORY_CONFIG[cat]?.color || 'var(--text-secondary)',
                           border: `1px solid ${(CATEGORY_CONFIG[cat]?.color || '').replace('0.95', '0.2')}`,
@@ -1680,7 +1680,7 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                   })}
                 </div>
                 <div
-                  className="text-[11px] px-4 py-2 rounded-lg flex items-center gap-1.5"
+                  className="text-[11px] px-4 py-2 rounded-lg flex items-center gap-1.5 max-md:bg-transparent! max-md:text-xs"
                   style={{ color: 'var(--text-muted)', background: 'var(--bg-tertiary)' }}
                 >
                   <Lightbulb size={12} />

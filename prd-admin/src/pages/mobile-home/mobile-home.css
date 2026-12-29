@@ -124,6 +124,11 @@
 .mh-shelf > button { flex: 0 0 156px; min-width: 0; text-align: left; }
 .mh-shelf-art { position: relative; display: block; aspect-ratio: 16 / 10; margin-bottom: 8px; overflow: hidden; border-radius: var(--radius-control); background: var(--media-card-base); }
 
+/* Radix 已将预览挂件标为对话框外部内容。手机操作面板打开时，让其高层浮球跟随宿主留在遮罩下。 */
+@media (max-width: 767px) {
+  body:has(> .mh-sheet) > [data-cds-widget-root][aria-hidden="true"] { isolation: isolate; }
+}
+
 .mh-overlay { position: fixed; inset: 0; z-index: 2000; background: var(--modal-overlay); touch-action: none; }
 .mh-sheet {
   position: fixed;

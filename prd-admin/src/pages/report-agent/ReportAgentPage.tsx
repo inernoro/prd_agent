@@ -188,6 +188,8 @@ export default function ReportAgentPage() {
   const [sectionsOpen, setSectionsOpen] = useState(false);
   const title = tabItems.find(item => item.key === currentTab)?.label ?? '周报';
   const editorOpen = currentTab === 'report' && showReportEditor;
+  // 前进、通知或换到另一个栏目时，旧页面打开的菜单不能跟到新页面。
+  useLayoutEffect(() => { setSectionsOpen(false); }, [editorOpen, currentTab, isMobile, location.key]);
   useLayoutEffect(() => {
     if (!isMobile || !setHeader) return;
     setHeader({
@@ -213,11 +215,11 @@ export default function ReportAgentPage() {
   return (
     <div className="h-full min-h-0 min-w-0 flex flex-col md:gap-4">
       {isMobile && setHeader ? (
-        <MobileBottomSheet open={sectionsOpen} onClose={() => setSectionsOpen(false)} title="报告栏目">
+        <MobileBottomSheet open={sectionsOpen && !editorOpen} onClose={() => setSectionsOpen(false)} title="报告栏目">
           <ReportChoiceRows items={tabItems} value={currentTab} onChange={selectTab} />
         </MobileBottomSheet>
       ) : (
-        <TabBar items={tabItems} activeKey={currentTab} onChange={selectTab} actions={usageGuideActions} />
+        <TabBar items={tabItems} activeKey={currentTab} onChange={selectTab} actions={isMobile ? undefined : usageGuideActions} />
       )}
 
       {error && (

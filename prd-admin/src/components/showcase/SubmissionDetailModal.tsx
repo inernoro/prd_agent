@@ -42,11 +42,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState('');
-  useHistoryBackedView({
-    param: 'workPhoto',
-    value: expanded ? '1' : null,
-    onExit: () => setExpanded(''),
-  });
+  const lastPhoto = useRef<{ submission: string; index: number } | null>(null);
   const [selectedAssetIndex, setSelectedAssetIndex] = useState(0);
   const [liked, setLiked] = useState(false);
   const [likeCount, setLikeCount] = useState(0);
@@ -55,6 +51,22 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
   const reading = useRef<HTMLDivElement | null>(null);
   const offsets = useRef<Record<string, number>>({});
   const [selectedTab, setRightTab] = useState('');
+  useHistoryBackedView({
+    param: 'workPhoto',
+    value: expanded ? '1' : null,
+    onExit: () => setExpanded(''),
+    onRestore: value => {
+      // 历史只放开关。仅还原本次查看的同一件作品里真正放大过的图。
+      const photo = lastPhoto.current;
+      if (!isMobile || value !== '1' || !photo || photo.submission !== submissionId) return false;
+      const url = detail?.relatedAssets[photo.index]?.url;
+      if (!url) return false;
+      setMoreOpen(false);
+      setSelectedAssetIndex(photo.index);
+      setRightTab('image');
+      setExpanded(url);
+    },
+  });
   const [wmForkingId, setWmForkingId] = useState<string | null>(null);
   const watermarkForkCtx: MarketplaceCardContext = {
     saving: false,
@@ -69,6 +81,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
     setDetail(null);
     setMoreOpen(false);
     offsets.current = {};
+    lastPhoto.current = null;
     setError('');
     setExpanded('');
     setLoading(true);
@@ -182,7 +195,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
       <div
         className="relative w-full max-w-[1400px] overflow-hidden flex flex-col md:w-[96vw] md:rounded-2xl"
         style={{
-          ...(isMobile ? { background: 'var(--bg-base)', paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' } : glassPanel),
+          ...(isMobile ? { background: 'var(--bg-paper, var(--bg-base))', paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' } : glassPanel),
           height: isMobile ? '100dvh' : 'min(90vh, 820px)',
           maxHeight: isMobile ? undefined : 'calc(100vh - 32px)',
         }}
@@ -390,10 +403,13 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                 </div>}
 
                 <div key={rightTab} ref={attachReading} data-work-content={rightTab}
-                  className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-3 max-md:px-4 max-md:pb-12 max-md:pt-2 [overflow-wrap:anywhere]">
+                  className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-3 max-md:px-4 max-md:pb-12 max-md:pt-2 max-md:[body:has(#cds-v13-widget)_&]:pb-28 [overflow-wrap:anywhere]">
                   {isMobile && rightTab === 'image' && (
                     <MobileWorkImages assets={assets} title={sub?.title || '作品'} index={selectedAssetIndex} promptText={promptText}
-                      onChange={setSelectedAssetIndex} onExpand={setExpanded} />
+                      onChange={setSelectedAssetIndex} onExpand={url => {
+                        lastPhoto.current = { submission: submissionId, index: selectedAssetIndex };
+                        setExpanded(url);
+                      }} />
                   )}
                   {/* ── 正文 Tab（仅文学创作） ── */}
                   {rightTab === 'article' && isLiterary && (

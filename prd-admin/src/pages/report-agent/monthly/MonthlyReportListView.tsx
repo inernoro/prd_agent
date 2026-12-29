@@ -146,10 +146,10 @@ export function MonthlyReportListView() {
                     <CalendarRange size={28} strokeWidth={1.5} className="mb-2 text-token-muted" aria-hidden />
                     <h3 className="text-base font-semibold text-token-primary">{team ? `${ym.month} 月还没有月报` : '还没有加入团队'}</h3>
                     <p className="text-sm text-token-secondary">{team ? '可以直接从本月周报整理工作成果' : '加入团队后即可撰写月报'}</p>
-                    {team && <button type="button" disabled={!canCreate} onClick={handlePrimary}
-                      className="flex min-h-11 items-center gap-1.5 px-3 text-sm font-medium text-token-primary active:opacity-60 disabled:opacity-50">
+                    {team && <Button variant="primary" size="sm" disabled={!canCreate} onClick={handlePrimary}
+                      className="mt-2 min-h-11 gap-1.5 px-4! text-sm shadow-none!">
                       {creating ? <MapSpinner size={16} /> : <Pencil size={15} />} {creating ? '正在创建' : '写月报'}
-                    </button>}
+                    </Button>}
                   </div>
                 )}
                 {history.length > 0 && <><h3 className="mt-4 text-[13px] text-token-muted">其他月报</h3>{history.map(row)}</>}

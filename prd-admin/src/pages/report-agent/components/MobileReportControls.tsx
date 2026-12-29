@@ -20,7 +20,7 @@ export function ReportChoiceRows({ items, value, onChange }: {
             <div className="pt-3 text-xs text-token-muted">{group}</div>
           )}
           <button type="button" aria-pressed={key === value} onClick={() => onChange(key)}
-            className="flex min-h-12 w-full items-center gap-3 py-2 text-left text-[15px] text-token-secondary active:opacity-60 aria-pressed:font-semibold aria-pressed:text-token-primary">
+            className={`flex min-h-12 w-full items-center gap-3 py-2 text-left text-[15px] active:opacity-60 ${key === value ? 'font-semibold text-token-primary' : 'text-token-secondary'}`}>
             {icon}<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{label}</span>
             {key === value && <Check size={17} aria-hidden />}
           </button>

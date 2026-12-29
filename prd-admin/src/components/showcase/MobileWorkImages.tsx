@@ -31,7 +31,7 @@ export function MobileWorkImages({ assets, index, title, promptText, onChange, o
             <button type="button" className="grid size-11 place-items-center disabled:opacity-30" aria-label="下一张"
               disabled={index === assets.length - 1} onClick={() => onChange(index + 1)}><ChevronRight size={20} /></button>
           </div>
-          <div ref={strip} className="flex gap-2 overflow-x-auto overscroll-x-contain no-scrollbar pb-3">
+          <div ref={strip} className="flex gap-2 overflow-x-auto overscroll-x-contain no-scrollbar pb-3 [body:has(#cds-v13-widget)_&]:ml-11">
             {assets.map((asset, i) => (
               <button key={asset.id} type="button" aria-label={`查看第 ${i + 1} 张`} aria-pressed={index === i}
                 className="size-14 shrink-0 overflow-hidden rounded-lg p-0.5 opacity-65 aria-pressed:opacity-100 aria-pressed:inset-ring-2"

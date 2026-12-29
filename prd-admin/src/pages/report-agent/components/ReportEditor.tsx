@@ -1236,7 +1236,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
               <div>
                 <label className="text-[12px] font-medium mb-2 block" style={{ color: 'var(--text-secondary)' }}>所属团队</label>
                 <select aria-label="所属团队"
-                  className="w-full px-3.5 py-2.5 rounded-xl text-[13px] max-md:min-h-11 max-md:text-[15px] max-md:border-0! max-md:appearance-none max-md:bg-token-card!"
+                  className="w-full px-3.5 py-2.5 rounded-xl text-[13px] max-md:min-h-11 max-md:text-[15px] max-md:border-0! max-md:bg-token-card!"
                   style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
                   value={selectedTeamId}
                   onChange={(e) => setSelectedTeamId(e.target.value)}
@@ -1250,7 +1250,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
               <div>
                 <label className="text-[12px] font-medium mb-2 block" style={{ color: 'var(--text-secondary)' }}>周报模板</label>
                 <select aria-label="周报模板"
-                  className="w-full px-3.5 py-2.5 rounded-xl text-[13px] max-md:min-h-11 max-md:text-[15px] max-md:border-0! max-md:appearance-none max-md:bg-token-card!"
+                  className="w-full px-3.5 py-2.5 rounded-xl text-[13px] max-md:min-h-11 max-md:text-[15px] max-md:border-0! max-md:bg-token-card!"
                   style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
                   value={selectedTemplateId}
                   onChange={(e) => setSelectedTemplateId(e.target.value)}
@@ -1386,7 +1386,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
   const progress = totalItems > 0 ? Math.round((filledItems / totalItems) * 100) : 0;
 
   return (
-    // 手机只保留一层纵向滚动，让提示、工具和正文一起移动，表格仅拦截横向滚动。
+    // 手机只保留一层纵向滚动，提示、工具和正文一起移动。
     <div className="flex flex-col gap-2 md:gap-5 h-full min-h-0 max-md:overflow-y-auto max-md:overscroll-y-contain max-md:[&>*]:shrink-0">
       {mobile ? (
         <>
@@ -1401,10 +1401,8 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
             </div>
             {canEdit && <button type="button" className="min-h-11 min-w-11 text-sm text-token-secondary disabled:opacity-50"
               disabled={saving || generating || deleting} onClick={handleSave}>{saving ? '保存中' : '保存'}</button>}
-            {canSubmit && <button type="button" className="grid min-h-11 min-w-11 place-items-center disabled:opacity-50"
-              disabled={saving || generating || deleting} onClick={handleSubmit}>
-              <span className="rounded-xl px-3 py-1.5 text-sm font-medium" style={{ background: 'var(--text-primary)', color: 'var(--bg-base)' }}>提交</span>
-            </button>}
+            {canSubmit && <Button variant="primary" size="sm" className="min-h-11 min-w-11 shrink-0 px-3! text-sm shadow-none!"
+              disabled={saving || generating || deleting} onClick={handleSubmit}>提交</Button>}
             {(canGenerate || canDelete) && <button type="button" className="grid size-11 shrink-0 place-items-center" aria-haspopup="dialog"
               aria-label="周报更多" onClick={() => setActionsOpen(true)}><Ellipsis size={20} /></button>}
           </div>

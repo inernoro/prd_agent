@@ -290,7 +290,7 @@ function SettingSectionCard({ section, onClick }: { section: SectionDef; onClick
     <GlassCard mobileFlush interactive padding="none" onClick={onClick} className="group cursor-pointer">
       <div className="flex items-start gap-3 p-4 max-md:px-0 max-md:py-3 max-md:items-center">
         <div
-          className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 max-md:bg-transparent! max-md:[&_svg]:text-token-secondary!"
+          className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 max-md:bg-transparent! max-md:[&_svg]:text-[color:var(--text-secondary)]!"
           style={{ background: `${section.color}15` }}
         >
           <Icon size={18} style={{ color: section.color }} />
