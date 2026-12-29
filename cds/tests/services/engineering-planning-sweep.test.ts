@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EngineeringPlanningService, FileEngineeringPlanningStore } from '../../src/services/engineering-planning.js';
 import { startPlanningSweep } from '../../src/services/engineering-planning-sweep.js';
+import { scheduleHandoffMonitor } from '../../src/services/readiness-monitor.js';
 import type { PlanningActor, PlanningDebt } from '../../src/shared/engineering-planning.js';
 
 const writer: PlanningActor = { kind: 'human', id: 'planner', label: '项目负责人', permissions: ['read', 'write'] };
@@ -18,6 +19,61 @@ describe('engineering planning scheduled recorded-removal sweep', () => {
     await stop?.();
     stop = undefined;
     vi.useRealTimers();
+  });
+
+  it('接管中等本机检查完成，跨 06:00 保留两次应执行的截止时间，每轮只跑一次', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const sweep = vi.fn(async (_project: string, _through: Date) => {});
+    const projects = vi.fn(() => scheduledProjects);
+    let release!: () => void;
+    stop = startPlanningSweep({ projects, sweep, onError: vi.fn(), deferFirstRun: run => { release = run; } });
+    const pending = scheduleHandoffMonitor(60_000, () => release());
+    await vi.advanceTimersByTimeAsync(200);
+    expect(projects).not.toHaveBeenCalled();
+    pending.ready();
+    expect(sweep).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10);
+    pending.ready();
+    release();
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(sweep.mock.calls.map(([id, through]) => [id, through.toISOString()])).toEqual([
+      ...scheduledProjects.map(id => [id, '2026-11-26T22:00:00.000Z']),
+      ...scheduledProjects.map(id => [id, expectedCutoff]),
+    ]);
+    await stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('没有就绪信号时限时开始，保留单项目失败重试', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse(expectedCutoff));
+    const warn = vi.fn();
+    const sweep = vi.fn(async (_project: string) => {}).mockRejectedValueOnce(new Error('fixture'));
+    stop = startPlanningSweep({ projects: () => scheduledProjects, sweep, onError: warn,
+      deferFirstRun: run => { scheduleHandoffMonitor(60_000, run); },
+    });
+    await vi.advanceTimersByTimeAsync(5_999);
+    expect(sweep).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sweep.mock.calls.map(([id]) => id)).toEqual(scheduledProjects);
+    expect(warn).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(sweep.mock.calls.map(([id]) => id)).toEqual([...scheduledProjects, scheduledProjects[0]]);
+  });
+
+  it('尚未就绪时退出无需等待，迟到的检查和兜底都不能启动巡检', async () => {
+    vi.useFakeTimers();
+    const projects = vi.fn(() => scheduledProjects);
+    let release!: () => void;
+    stop = startPlanningSweep({ projects, sweep: vi.fn(), onError: vi.fn(),
+      deferFirstRun: run => { release = run; },
+    });
+    await stop();
+    release();
+    await vi.advanceTimersByTimeAsync(86_400_000);
+    expect(projects).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('catches up only through the latest 06:00 Shanghai cutoff and stops with the app', async () => {

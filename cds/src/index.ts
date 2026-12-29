@@ -5847,7 +5847,9 @@ const routeProbeTiming = new RouteProbeTiming();
 let healingHealth: SelfCheckDeps['healingHealth'];
 let opsHistoryCheck: SelfCheckDeps['opsHistory'];
 let memoryReportCheck: SelfCheckDeps['memoryReport'];
+let startPlanningCatchUp: (() => void) | undefined;
 const serverDeps: ServerDeps = {
+  deferPlanningSweep: config.mode === 'executor' ? undefined : start => { startPlanningCatchUp = start; },
   registerHealingHealth: read => { healingHealth = { read, config: uptimeConfig }; },
   routeProbeTiming,
   branchLifecycleService,
@@ -6995,12 +6997,20 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
   }
   // 只有继承监听端口的主控需要先消化接管期间的请求。冷启动仍立即探测。
   const monitorQueuedAt = performance.now();
-  const pendingMonitor = listener && uptimeMonitor.config.enabled
-    ? scheduleHandoffMonitor(uptimeMonitor.config.intervalMs, reason => {
-      serverDeps.onLocalDashboardReady = undefined;
+  // 首轮工程巡检会冷读各项目历史。和存活巡检一起让出首轮本机路由检查，
+  // 超时仍启动。关闭存活监控不影响工程巡检的执行。
+  const startBackground = (reason: 'ready' | 'deadline' | 'cold') => {
+    serverDeps.onLocalDashboardReady = undefined;
+    logStartupStage(`planning-start-${reason}`, monitorQueuedAt);
+    startPlanningCatchUp?.();
+    startPlanningCatchUp = undefined;
+    if (reason !== 'cold' && uptimeMonitor.config.enabled) {
       logStartupStage(`uptime-handoff-${reason}`, monitorQueuedAt);
-      uptimeMonitor.start();
-    })
+    }
+    uptimeMonitor.start();
+  };
+  const pendingMonitor = listener
+    ? scheduleHandoffMonitor(uptimeMonitor.config.intervalMs, startBackground)
     : undefined;
   if (pendingMonitor) serverDeps.onLocalDashboardReady = pendingMonitor.ready;
   // 停止新增探测、等在途结果，再确认历史写链；不延长既有关键保存的3秒预算。
@@ -7013,9 +7023,9 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
       })]);
     } finally { if (timer) clearTimeout(timer); }
   });
-  if (!pendingMonitor) uptimeMonitor.start();
+  if (!pendingMonitor) startBackground('cold');
   console.log(
-    pendingMonitor ? '  Uptime: 等待本机深度检查完成后启动首轮巡检（最多 6 秒）' :
+    pendingMonitor && uptimeMonitor.config.enabled ? '  Uptime: 等待本机深度检查完成后启动首轮巡检（最多 6 秒）' :
     uptimeMonitor.config.enabled
       ? `  Uptime: 存活监控已启动（间隔 ${Math.round(uptimeMonitor.config.intervalMs / 1000)}s，状态页 /status）`
       : `  Uptime: 存活监控已按 CDS_UPTIME_ENABLED=0 关闭`,

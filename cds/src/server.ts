@@ -724,6 +724,7 @@ export interface ServerDeps {
   uptimeMonitor?: { getCycleHealth(): UptimeCycleHealth; getSummary?: UptimeMonitorService['getSummary'] } | null;
   routeProbeTiming?: RouteProbeTiming;
   onLocalDashboardReady?: () => void;
+  deferPlanningSweep?: (start: () => void) => void;
   /** 离机审计熔断状态（healthz 暴露） */
   offhostAudit?: { breakerState(): OffHostAuditBreakerState } | null;
 }
@@ -6955,6 +6956,7 @@ export function createServer(deps: ServerDeps): express.Express {
     } catch { res.status(503).json({ message: '暂时无法读取设计评审通知' }); }
   });
   const stopPlanningSweep = startPlanningSweep({
+    deferFirstRun: deps.deferPlanningSweep,
     projects: () => clusterIdentity.getConfig()?.role === 'member' ? []
       : deps.stateService.getProjects().filter(project => !project.mirror).map(project => project.id),
     sweep: async (projectId, through, signal) => {
