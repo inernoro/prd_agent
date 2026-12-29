@@ -772,7 +772,6 @@ public class RequestResponseLoggingMiddleware
         }
     }
 
-
     /// <summary>
     /// 提取请求的元数据（用于预插入和完整插入共享）
     /// </summary>

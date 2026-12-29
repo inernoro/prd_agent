@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Core.Models;
@@ -7,8 +8,36 @@ namespace PrdAgent.Api.Services;
 internal static class ApiLogQueries
 {
     internal static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(5);
-    internal const int MetaSampleSize = 4096;
     private const int MaxRankedIds = 2000;
+
+    // 按数据库对象隔离，同一进程内并发刷新共享一次读取。只缓存筛选值，不缓存用户名或正文。
+    private static readonly ConditionalWeakTable<IMongoDatabase, TeamActivityQueryCache<BsonDocument>> Metadata = new();
+
+    internal static Task<BsonDocument> MetadataAsync(IMongoCollection<ApiRequestLog> logs, CancellationToken ct)
+    {
+        var cache = Metadata.GetValue(logs.Database, _ => new(TimeSpan.FromMinutes(5)));
+        return cache.GetAsync("api", async () =>
+        {
+            // 保留低频应用和客户端，避免最近几千条记录的采样导致历史筛选项消失。
+            var group = new BsonDocument("_id", BsonNull.Value);
+            foreach (var field in new[] { "ClientType", "UserId", "AppName", "Direction", "Status" })
+                group[field] = new BsonDocument("$addToSet", "$" + field);
+            BsonDocument[] stages =
+            [
+                new("$group", group),
+                new("$project", new BsonDocument
+                {
+                    { "_id", 0 }, { "ClientType", 1 }, { "AppName", 1 }, { "Direction", 1 }, { "Status", 1 },
+                    { "UserId", new BsonDocument("$slice", new BsonArray { "$UserId", 200 }) }
+                })
+            ];
+            // 单个调用方取消只结束自己的等待，数据库查询有独立的时间上限，失败不会进入缓存。
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var options = new AggregateOptions { MaxTime = TimeLimit, AllowDiskUse = false };
+            using var cursor = await logs.AggregateAsync<BsonDocument>(stages, options, deadline.Token);
+            return await cursor.FirstOrDefaultAsync(deadline.Token) ?? new BsonDocument();
+        }).WaitAsync(ct);
+    }
 
     // 在 MongoDB 端按 Unicode 码点截取，多取一个用于判断省略号。历史大正文不传给 API。
     internal static BsonDocument ListProjection()

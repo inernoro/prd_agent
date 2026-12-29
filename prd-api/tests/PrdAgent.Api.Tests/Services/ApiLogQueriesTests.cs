@@ -30,6 +30,46 @@ public class ApiLogQueriesTests
     }
 
     [Fact]
+    public async Task ConcurrentMetadataReadersShareOneFullHistoryGroupPerDatabase()
+    {
+        var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);
+        var database = Mock.Of<IMongoDatabase>();
+        logs.SetupGet(x => x.Database).Returns(() => database);
+        var result = new TaskCompletionSource<IAsyncCursor<BsonDocument>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        logs.Setup(x => x.AggregateAsync(It.IsAny<PipelineDefinition<ApiRequestLog, BsonDocument>>(),
+                It.IsAny<AggregateOptions>(), It.IsAny<CancellationToken>()))
+            .Returns((PipelineDefinition<ApiRequestLog, BsonDocument> pipeline, AggregateOptions opts, CancellationToken _) =>
+            {
+                var stages = pipeline.Render(new RenderArgs<ApiRequestLog>(BsonSerializer.LookupSerializer<ApiRequestLog>(),
+                    BsonSerializer.SerializerRegistry)).Documents;
+                var group = stages.First()["$group"].AsBsonDocument;
+                foreach (var field in new[] { "ClientType", "AppName", "Direction", "Status", "UserId" })
+                    Assert.Equal("$" + field, group[field]["$addToSet"].AsString);
+                Assert.Equal(6, group.ElementCount);
+                Assert.Equal(ApiLogQueries.TimeLimit, opts.MaxTime);
+                reads++;
+                return result.Task;
+            });
+
+        using var cancel = new CancellationTokenSource();
+        var first = ApiLogQueries.MetadataAsync(logs.Object, cancel.Token);
+        var second = ApiLogQueries.MetadataAsync(logs.Object, default);
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        result.SetResult(Cursor([new BsonDocument("AppName", new BsonArray { "older", "recent" })]));
+        Assert.Equal(2, (await second)["AppName"].AsBsonArray.Count);
+        Assert.Same(await second, await ApiLogQueries.MetadataAsync(logs.Object, default));
+        Assert.Equal(1, reads);
+
+        database = Mock.Of<IMongoDatabase>();
+        result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        result.SetResult(Cursor<BsonDocument>([]));
+        Assert.Empty(await ApiLogQueries.MetadataAsync(logs.Object, default));
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
     public async Task RunningPollDoesNotCountAllRowsOrReadUnboundedPayloads()
     {
         var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);

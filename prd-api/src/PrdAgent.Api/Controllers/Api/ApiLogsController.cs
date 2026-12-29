@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Attributes;
@@ -91,20 +90,14 @@ public class ApiLogsController : ControllerBase
     [HttpGet("meta")]
     public Task<IActionResult> Meta() => WithQueryBudget(async ct =>
     {
-        // 筛选建议取最近写入的有界样本。明细筛选和分页仍覆盖全部历史记录。
-        var recent = await _db.ApiRequestLogs.Find(Builders<ApiRequestLog>.Filter.Empty,
-                new FindOptions { MaxTime = ApiLogQueries.TimeLimit })
-            .Sort(new BsonDocument("$natural", -1)).Limit(ApiLogQueries.MetaSampleSize)
-            .Project(x => new { x.ClientType, x.UserId, x.AppName, x.Direction, x.Status })
-            .ToListAsync(ct);
-        static string[] Values(IEnumerable<string?> source) => source
-            .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!.Trim())
+        var meta = await ApiLogQueries.MetadataAsync(_db.ApiRequestLogs, ct);
+        string[] Values(string field) => !meta.TryGetValue(field, out var values) ? [] : values.AsBsonArray
+            .Where(x => x.IsString && !string.IsNullOrWhiteSpace(x.AsString)).Select(x => x.AsString.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
 
-        var clientTypes = Values(recent.Select(x => x.ClientType));
+        var clientTypes = Values("ClientType");
         var methods = new[] { "GET", "POST", "PUT", "PATCH", "DELETE" };
-        var rawUserIds = recent.Select(x => x.UserId).Where(x => !string.IsNullOrWhiteSpace(x))
-            .Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Take(200).ToArray();
+        var rawUserIds = Values("UserId");
 
         var dbUsers = await _db.Users.Find(u => rawUserIds.Contains(u.UserId))
             .Project(u => new MetaUser { UserId = u.UserId, Username = u.Username })
@@ -125,18 +118,17 @@ public class ApiLogsController : ControllerBase
             .ToList();
 
         // 获取 appNames 并映射中文显示名
-        var rawAppNames = Values(recent.Select(x => x.AppName));
+        var rawAppNames = Values("AppName");
         var appNames = rawAppNames.Select(name => new
         {
             value = name,
-            displayName = AppDisplayNames.TryGetValue(name!, out var display) ? display : name
+            displayName = AppDisplayNames.TryGetValue(name, out var display) ? display : name
         }).OrderBy(x => x.displayName, StringComparer.OrdinalIgnoreCase).ToArray();
 
-        var directions = Values(recent.Select(x => x.Direction));
-        var statuses = Values(recent.Select(x => x.Status));
+        var directions = Values("Direction");
+        var statuses = Values("Status");
 
-        return Ok(ApiResponse<object>.Ok(new { clientTypes, methods, users, appNames, directions, statuses,
-            sampleSize = recent.Count, sampleLimit = ApiLogQueries.MetaSampleSize }));
+        return Ok(ApiResponse<object>.Ok(new { clientTypes, methods, users, appNames, directions, statuses }));
     });
 
     /// <summary>
