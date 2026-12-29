@@ -1,4 +1,8 @@
 import http from 'node:http';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { GoogleSettings } from '../../src/services/google-settings.js';
 import express from 'express';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import type { Collection } from 'mongodb';
@@ -37,7 +41,17 @@ const routes = sites.map((site, i) => ({ _id: 'api-' + i, host: new URL(site.red
   branchId: branches[i].id, profileId: 'api', pathPrefix: '/api', upstreamPort: 9000, weight: 100 }));
 const records = new Map<string, OidcArtifact>();
 const oidcStore = {
-  insertOne: async (record: OidcArtifact) => { records.set(record._id, record); },
+  findOne: async ({ _id }: { _id: string }) => records.get(_id) ?? null,
+  insertOne: async (record: OidcArtifact) => {
+    if (records.has(record._id)) throw Object.assign(new Error('duplicate'), { code: 11000 });
+    records.set(record._id, record);
+  },
+  updateOne: async (filter: { _id: string; 'googleSettings.version': string }, update: { $set: Partial<OidcArtifact> }) => {
+    const record = records.get(filter._id);
+    if (!record || record.googleSettings?.version !== filter['googleSettings.version']) return { matchedCount: 0 };
+    records.set(filter._id, { ...record, ...update.$set });
+    return { matchedCount: 1 };
+  },
   findOneAndDelete: async ({ _id, expiresAt }: { _id: string; expiresAt: { $gt: Date } }) => {
     const record = records.get(_id);
     if (!record?.expiresAt || record.expiresAt <= expiresAt.$gt) return null;
@@ -61,7 +75,7 @@ function request(path: string, headers: Record<string, string> = {}, body?: obje
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('listener');
   return new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
-    const req = http.request({ hostname: '127.0.0.1', port: address.port, path: root + path, method: body ? 'POST' : 'GET',
+    const req = http.request({ hostname: '127.0.0.1', port: address.port, path: root + path, method: body ? path.startsWith('settings/') ? 'PUT' : 'POST' : 'GET',
       headers: { Host: authority.host, 'Content-Type': 'application/json', ...headers } }, res => {
       const chunks: Buffer[] = [];
       res.on('data', chunk => chunks.push(chunk));
@@ -110,6 +124,7 @@ describe.runIf(Number(process.versions.node.split('.')[0]) >= 22)('CDSIdentity G
   afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); });
   beforeEach(() => {
     records.clear();
+    vi.stubEnv('CDS_SECRET_KEY', 'isolated-test-key');
     project.hostedSso.revision = 'r1';
     project.hostedSso.suspended = false;
     vi.stubEnv('CDS_IDENTITY_GOOGLE_PROJECT_ID', 'map');
@@ -120,6 +135,115 @@ describe.runIf(Number(process.versions.node.split('.')[0]) >= 22)('CDSIdentity G
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network disabled')));
   });
   afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+  const endpoint = 'settings/map/preview';
+  const input = { enabled: true, version: '', clientId: 'test-client.apps.googleusercontent.com', clientSecret: 'private-input-only' };
+  async function login(isSystemOwner: boolean) {
+    const user = await auth.createLocalUser({ username: 'test-' + randomToken().slice(0, 8).toLowerCase().replace(/_/g, 'x'),
+      password: 'isolated-session-password', isSystemOwner });
+    const session = await auth.createSessionForUser(user.id, { userAgent: null, ipAddress: null, passkeyAuthenticated: true });
+    return { Origin: authority.origin, Cookie: '__Host-cds_gh_session=' + session.token };
+  }
+
+  it('requires a recently verified administrator on the control origin for writes', async () => {
+    const member = await login(false);
+    const admin = await login(true);
+    expect((await request(endpoint)).status).toBe(403);
+    expect((await request(endpoint, member)).status).toBe(403);
+    expect((await request(endpoint, member, input)).status).toBe(403);
+    expect((await request(endpoint, { ...admin, Origin: 'https://other.test' }, input)).status).toBe(403);
+    expect((await request('settings/unregistered/production', admin, input)).status).toBe(404);
+    expect((await request('settings/map/both', admin, input)).status).toBe(404);
+    expect((await request(endpoint, admin, { ...input, clientSecret: '' })).status).toBe(400);
+    expect((await request(endpoint, admin, { ...input, callback: production })).status).toBe(400);
+    expect((await request(endpoint, admin, { ...input, clientId: 'not-a-web-client' })).status).toBe(400);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.now() + 3600_000);
+      expect((await request(endpoint, admin, input)).status).toBe(403);
+    } finally { vi.useRealTimers(); }
+    expect(records.size).toBe(0);
+  });
+
+  it('saves from the dashboard without environment credentials, masks readback and applies changes immediately', async () => {
+    vi.stubEnv('CDS_IDENTITY_GOOGLE_PROJECT_ID', '');
+    const admin = await login(true);
+    const read = async () => JSON.parse((await request(endpoint, admin)).body);
+    const ready = async (site: typeof prod) => JSON.parse((await request('ready?' + new URLSearchParams(site))).body).enabled;
+    expect(await read()).toMatchObject({ callback, source: 'none', hasSecret: false, registered: true });
+    const response = await request(endpoint, admin, input);
+    expect(response.status).toBe(200);
+    const saved = JSON.parse(response.body);
+    expect(await read()).toEqual(saved);
+    expect(saved).toMatchObject({ source: 'dashboard', hasSecret: true, clientId: input.clientId, enabled: true });
+    expect(saved).not.toHaveProperty('clientSecret');
+    expect(JSON.stringify([saved, ...records.values()])).not.toContain(input.clientSecret);
+    expect([...records.values()][0].googleSettings?.keyScope).toBe('system');
+    expect(await ready(sites[0])).toBe(true);
+    expect(await ready(sites[1])).toBe(true);
+    expect(await ready(prod)).toBe(false);
+    const flow = await start();
+    expect(flow.url.searchParams.get('client_id')).toBe(input.clientId);
+    expect((await request(endpoint, admin, input)).status).toBe(409);
+    expect((await request(endpoint, admin, { ...input, version: saved.version,
+      clientId: 'other.apps.googleusercontent.com', clientSecret: '' })).status).toBe(400);
+    const paused = await request(endpoint, admin, { ...input, version: saved.version, enabled: false, clientSecret: '' });
+    expect(paused.status).toBe(200);
+    expect(await ready(sites[0])).toBe(false);
+    await request(endpoint, admin, { ...input, version: JSON.parse(paused.body).version, clientSecret: '' });
+    expect(await ready(sites[0])).toBe(true);
+    expect((await request(flow.path, flow.browser)).status).toBe(403);
+    const next = await start();
+    const provider = await google(next.nonce, { aud: input.clientId });
+    const returned = await request(next.path, next.browser);
+    expect(new URL(returned.headers.location!).searchParams.has('code')).toBe(true);
+    expect((provider.mock.calls[0][1].body as URLSearchParams).get('client_secret')).toBe(input.clientSecret);
+  });
+
+  it('does not resurrect old environment credentials when an administrator pauses a configured login', async () => {
+    vi.stubEnv('CDS_IDENTITY_GOOGLE_PREVIEW_CLIENT_ID', input.clientId);
+    const admin = await login(true);
+    const legacy = JSON.parse((await request(endpoint, admin)).body);
+    expect(legacy).toMatchObject({ source: 'environment', enabled: true, hasSecret: true });
+    const flow = await start();
+    await google(flow.nonce, { aud: input.clientId });
+    const res = await request(flow.path, flow.browser);
+    const code = new URL(res.headers.location!).searchParams.get('code');
+    expect(code).toHaveLength(43);
+    const paused = await request(endpoint, admin, { ...input, enabled: false, clientSecret: '' });
+    expect(JSON.parse(paused.body)).toMatchObject({ source: 'dashboard', enabled: false, hasSecret: true });
+    expect(JSON.parse((await request('ready?' + new URLSearchParams(sites[0]))).body).enabled).toBe(false);
+    expect((await request(endpoint, admin, { ...input, version: JSON.parse(paused.body).version })).status).toBe(200);
+    expect((await request('exchange', {}, { ...sites[0], code, code_verifier: flow.verifier })).status).toBe(400);
+  });
+
+  it('keeps dashboard overrides authoritative on key failure and prevents stale concurrent overwrites', async () => {
+    const admin = await login(true);
+    const attempts = await Promise.all([request(endpoint, admin, input), request(endpoint, admin, input)]);
+    expect(attempts.map(r => r.status).sort()).toEqual([200, 409]);
+    vi.stubEnv('CDS_SECRET_KEY', 'different-test-key');
+    expect((await request(endpoint, admin)).status).toBe(503);
+    expect((await request('ready?' + new URLSearchParams(sites[0]))).status).toBe(503);
+    expect((await request(endpoint, admin, input)).status).toBe(503);
+    expect(JSON.parse((await request('ready?' + new URLSearchParams(prod))).body).enabled).toBe(true);
+  });
+
+  it('can restart without a manually configured sealing key, and isolates project and tier', async () => {
+    vi.stubEnv('CDS_SECRET_KEY', '');
+    vi.stubEnv('CDS_IDENTITY_GOOGLE_PROJECT_ID', '');
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), 'google-config-')));
+    try {
+      const settings = new GoogleSettings(oidcStore, authority.origin, directory);
+      const saved = await settings.save('map', 'preview', input);
+      expect([...records.values()][0].googleSettings?.keyScope).toBe('node');
+      const restarted = new GoogleSettings(oidcStore, authority.origin, directory);
+      expect(await restarted.describe('map', 'preview')).toEqual(saved);
+      expect(await restarted.provider('other', 'preview')).toBeUndefined();
+      expect(await restarted.provider('map', 'production')).toBeUndefined();
+      const other = new GoogleSettings(oidcStore, authority.origin, join(directory, 'other'));
+      await expect(other.provider('map', 'preview')).rejects.toThrow();
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
 
   it('uses one fixed Google callback for independently published branches and a separate production client', async () => {
     expect(sites[0].redirect_uri).not.toBe(sites[1].redirect_uri);

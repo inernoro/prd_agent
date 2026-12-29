@@ -285,6 +285,12 @@ export class HostedSso {
       deniedUserIds: config.deniedUserIds, application: app };
   }
 
+  googleRegistration(projectId: string, environment: 'preview' | 'production'): boolean {
+    if (environment === 'preview') return !!standardPreview(this.state.getProject(projectId)?.hostedSso);
+    const site = this.projectSite(PROJECT_SITE_PREFIX + projectId);
+    return site?.application.loginPath === previewLogin.start && site.application.callbackPath === previewLogin.callback;
+  }
+
   /** Only MAP's registered API may receive identity tickets, including after a route change. */
   googleSite(id: string, callback: string): Site | undefined {
     const site = this.site(id);

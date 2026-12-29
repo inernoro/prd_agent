@@ -149,7 +149,7 @@ export async function createIdentityReplica(quorum: IdentityQuorum, options: Rep
   app.get('/api/auth/sign-in-notice', (_req, res) => res.json({ notice: null }));
   app.use('/api', createCredentialSelfCheckRouter({ get stateService() { return current().state; } }));
   app.use('/api', createAuthLocalRouter({ authService: auth, cookieSecure: true, hostSessionCookies: true, bootstrapAllowed: false }));
-  app.use('/api', createHostedSsoRouter({ auth, sso, state: empty, accepting: () => true, oidcStore: store.oidcArtifacts }));
+  app.use('/api', createHostedSsoRouter({ auth, sso, state: empty, repoRoot: options.repoRoot, accepting: () => true, oidcStore: store.oidcArtifacts }));
   app.get(DISCOVERY, clusterAgentDiscovery(cluster, () => current().state));
   app.post('/api/cluster/identity/resolve', clusterIdentityResolver({
     currentState: () => current().state, clusterIdentity: cluster, authService: auth, disabled: false,

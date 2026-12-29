@@ -1808,6 +1808,8 @@ function buildApiLabelIndex() {
     [/^POST \/infra\/(.+)\/query$/, '查询数据库'],
     [/^POST \/identity\/connections\/[^/]+\/self-confirm$/, '确认本人设备'],
     [/^POST \/identity-connections\/[^/]+\/cancel$/, '取消设备接入'],
+    [/^GET \/hosted-sso\/google\/settings\/[^/]+\/[^/]+$/, '读取 Google 登录配置'],
+    [/^PUT \/hosted-sso\/google\/settings\/[^/]+\/[^/]+$/, '保存 Google 登录配置'],
     [/^PUT \/hosted-sso\/sites\/[^/]+$/, '保存站点授权'],
     [/^PUT \/hosted-sso\/projects\/[^/]+$/, '保存项目授权'],
     [/^(GET|POST) \/hosted-sso\/interaction\/[^/]+$/, '验证应用登录'],
@@ -3764,6 +3766,7 @@ export function createServer(deps: ServerDeps): express.Express {
     resolvePanelSso = () => acceptingHostSessions() ? sso : undefined;
     app.use('/api', createHostedSsoRouter({
       sso, auth: authService, state: deps.stateService, accepting: acceptingHostSessions, oidcStore: authStore.oidcArtifacts,
+      repoRoot: deps.config.repoRoot,
       bindingAudit: deps.serverEventLogStore,
       hasSystemSession: req => authEnabled && verifyHumanSessionToken(
         readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)),

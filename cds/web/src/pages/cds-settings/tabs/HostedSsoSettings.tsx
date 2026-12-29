@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { GoogleLoginSettings } from './GoogleLoginSettings';
 import { Button } from '@/components/ui/button';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { ApiError, apiRequest } from '@/lib/api';
@@ -64,7 +65,9 @@ export function HostedSsoSettings(): JSX.Element {
     }
   }, [project?.id]);
 
-  return <section className="space-y-4 rounded-md border border-border bg-card p-4" aria-label="CDS 托管站点登录">
+  return <>
+  {catalog?.issuer && catalog.projects?.length ? <GoogleLoginSettings projects={catalog.projects} /> : null}
+  <section className="space-y-4 rounded-md border border-border bg-card p-4" aria-label="CDS 托管站点登录">
     <div className="space-y-1">
       <h2 className="font-medium">CDS 托管站点登录</h2>
       <p className="text-sm text-muted-foreground">系统管理员可为项目预览和正式入口分别启用 CDS 登录。正式入口需由个人系统管理员重新登录后授权。</p>
@@ -94,7 +97,8 @@ export function HostedSsoSettings(): JSX.Element {
       {site ? <SitePolicyForm key={site.id} site={site} users={catalog.users} issuer={catalog.issuer} onSaved={load} /> : null}
       </> : null}
     </> : null}
-  </section>;
+  </section>
+  </>;
 }
 
 function ProjectPolicyForm({ project, issuer, onSaved }: { project: ProjectOption; issuer: string | null; onSaved: () => Promise<void> }): JSX.Element {
@@ -125,7 +129,7 @@ function ProjectPolicyForm({ project, issuer, onSaved }: { project: ProjectOptio
 
   const input = 'mt-1 block min-h-11 w-full rounded-md border border-border bg-background px-2';
   return <div className="space-y-3 rounded-md border border-border p-3 text-sm">
-    <p className="text-muted-foreground">{active ? '已开启项目预览登录。' : '请核对登录服务已实现下列路径。批准后重新部署该服务，用户可自行绑定账号。'} 仅适用于「{project.name}」的分支预览，每个预览使用自己的回调地址。</p>
+    <p className="text-muted-foreground">{active ? '已开启项目预览登录。' : '请核对登录服务已实现下列路径。批准后重新部署该服务，用户可自行绑定账号。'} 仅适用于「{project.name}」的分支预览，各分支的站内回跳地址由 CDS 管理，Google 回调地址保持固定。</p>
     <label className="block">登录服务
       <select value={profileId} onChange={event => setProfileId(event.target.value)} className={input}>
         <option value="">选择承接 SSO 回调的服务</option>

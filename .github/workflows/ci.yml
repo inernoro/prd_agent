@@ -1157,7 +1157,8 @@ jobs:
           version: ${{ env.PNPM_VERSION }}
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          # 托管登录只在 Node 22 及以上挂载，低版本会跳过身份中心路由。
+          node-version: '22'
           cache: pnpm
           cache-dependency-path: cds/pnpm-lock.yaml
       - name: Install locked dependencies
@@ -1171,6 +1172,13 @@ jobs:
             tests/routes/acceptance-task-reports.test.ts tests/services/acceptance-design-task.test.ts \
             tests/web/acceptance-check-item-words.test.ts \
             tests/services/build-scope-ci-parity.test.ts tests/services/open-design-runtime-supply-chain.test.ts
+      - name: Verify CDSIdentity and credential storage on Linux
+        run: |
+          pnpm exec vitest run tests/routes/hosted-google.test.ts tests/routes/hosted-sso.test.ts \
+            tests/services/hosted-sso.test.ts tests/middleware/browser-origin.test.ts \
+            tests/services/identity-quorum.test.ts tests/services/preview-instance.test.ts \
+            tests/services/registry-credentials.test.ts tests/services/registry-access.test.ts \
+            tests/web/auth-sso-readback.test.ts tests/web/settings-taxonomy-guard.test.ts
       - name: Check framework adoption in desktop and mobile Chrome
         if: needs.changes.outputs.cds_framework == 'true'
         env:

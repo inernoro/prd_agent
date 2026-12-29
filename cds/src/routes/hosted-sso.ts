@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Router, urlencoded, type Request, type RequestHandler, type Response } from 'express';
 import { buildAccountSessionCookies, GH_SESSION_COOKIE, sessionCookieName } from './auth.js';
-import { createHostedGoogleRouter } from './hosted-google.js';
+import { GoogleSettings, GoogleSettingsError } from '../services/google-settings.js';
+import { createHostedGoogleRouter, googleCallback } from './hosted-google.js';
 import { isRecentAuthentication, readAuthCookie, trustedAuthOrigin } from './passkeys.js';
 import { PROJECT_SITE_PREFIX, isApplicationPath, preferenceKey, siteReturnPath, type HostedSso, type Site } from '../services/hosted-sso.js';
 import type { AuthService } from '../services/auth-service.js';
@@ -166,6 +167,7 @@ export function createHostedSsoRouter(deps: {
   accepting: () => boolean;
   hasSystemSession?: (req: Request) => boolean;
   oidcStore?: Collection<OidcArtifact>;
+  repoRoot?: string;
 }): Router {
   const { sso, auth, state } = deps;
   const oidcStore = Number(process.versions.node.split('.')[0]) >= 22 ? deps.oidcStore : undefined;
@@ -180,9 +182,44 @@ export function createHostedSsoRouter(deps: {
     next();
   });
 
-  if (oidcStore) router.use('/hosted-sso/google', createHostedGoogleRouter({
-    sso, store: oidcStore, primaryHost, backChannel: isPanelBackChannel, clientPrefix: CLIENT_PREFIX,
-  }));
+  if (oidcStore) {
+    const settings = new GoogleSettings(oidcStore, sso.authority.origin, deps.repoRoot);
+    router.use('/hosted-sso/google', createHostedGoogleRouter({
+      sso, store: oidcStore, primaryHost, backChannel: isPanelBackChannel, clientPrefix: CLIENT_PREFIX, settings,
+    }));
+
+    // The standalone identity replica accepts only the login endpoints. Settings are managed on the controller.
+    const manage: RequestHandler = (req, res) => { void (async () => {
+      const write = req.method === 'PUT';
+      const verified = primaryHost(req) && (!write || req.get('origin') === sso.authority.origin) ? await validate(req) : null;
+      if (!verified || !isSystemAdministrator(verified.user)) {
+        res.status(403).json({ error: '请使用 CDS 系统管理员账号管理 Google 登录。' }); return;
+      }
+      if (write && !isRecentAuthentication(verified.session, true) &&
+        !(verified.user.authProvider === 'local' && !verified.user.temporaryPassword && isRecentAuthentication(verified.session, false))) {
+        res.status(403).json({ code: 'fresh_owner_login_required', error: '请先用通行密钥验证身份或重新登录管理员账号，再保存 Google 配置。' });
+        return;
+      }
+      const { projectId, environment } = req.params;
+      const project = state.getProject(projectId);
+      if (!supportsHumanProjectGrant(project) || project.id !== projectId || project.mirror
+        || (environment !== 'preview' && environment !== 'production')) {
+        res.status(404).json({ error: '找不到对应的项目或环境，请刷新项目列表。' }); return;
+      }
+      const config = write ? await settings.save(projectId, environment, req.body) : await settings.describe(projectId, environment);
+      if (write) await auth.recordActivity({
+        userId: verified.user.id, userLogin: verified.user.username || verified.user.githubLogin,
+        action: 'hosted-sso.configure-google', targetType: 'project', targetId: projectId,
+        summary: (config.enabled ? '启用' : '暂停') + (environment === 'preview' ? '分支预览' : '正式环境') + ' Google 登录',
+      });
+      res.json({ ...config, callback: googleCallback(sso.authority), registered: sso.googleRegistration(projectId, environment) });
+    })().catch(error => {
+      if (error instanceof GoogleSettingsError) { res.status(error.status).json({ error: error.message }); return; }
+      res.status(503).json({ error: '暂时无法确认配置，请重新读取。若仍失败，请检查认证存储和加密密钥。' });
+    }); };
+    router.get('/hosted-sso/google/settings/:projectId/:environment', manage);
+    router.put('/hosted-sso/google/settings/:projectId/:environment', manage);
+  }
 
   // Only the preview proxy supplies this source host. These public responses
   // never carry a browser session or a CDS identity.
