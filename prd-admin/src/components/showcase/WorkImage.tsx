@@ -14,7 +14,7 @@ export function WorkImage(props: Props) {
   return <Source key={props.src} {...props} />;
 }
 
-function Source({ src, primary, onExpand, promptText, alt, ...props }: Props) {
+function Source({ src, primary, onExpand, promptText, alt, fetchPriority, ...props }: Props) {
   const [state, setState] = useState<'loading' | 'slow' | 'ready' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
   const waiting = !!onExpand && !!src && state === 'loading';
@@ -48,14 +48,16 @@ function Source({ src, primary, onExpand, promptText, alt, ...props }: Props) {
     );
   }
   const onError = () => setState('failed');
-  if (!onExpand) return <img {...props} src={src} alt={alt} data-work-image="original" onError={onError} />;
+  // React 18 透传原生图片优先级时使用小写 HTML 属性名。
+  const priority = { fetchpriority: onExpand ? 'high' : fetchPriority };
+  if (!onExpand) return <img {...props} {...priority} src={src} alt={alt} data-work-image="original" onError={onError} />;
   const ready = state === 'ready';
   return (
     <button type="button" disabled={waiting} aria-busy={!ready}
       aria-label={ready ? '放大查看作品' : waiting ? '正在加载图片' : '重新加载图片'}
       className="relative flex w-full items-center justify-center aria-busy:min-h-[min(38dvh,18rem)]"
       onClick={ready ? () => onExpand(src) : retry}>
-      <img key={attempt} {...props} src={src} alt={alt} data-work-image="original" fetchPriority="high"
+      <img key={attempt} {...props} src={src} alt={alt} data-work-image="original" {...priority}
         onError={onError} onLoad={event => { setState('ready'); props.onLoad?.(event); }} />
       {!ready && <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-xl bg-token-nested text-sm text-token-secondary">
         <LoaderCircle size={20} className="motion-safe:animate-spin" aria-hidden />

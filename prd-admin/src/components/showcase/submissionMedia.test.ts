@@ -69,6 +69,7 @@ it('手机大图慢加载时保留原地址和重试，图片可用后才允许�
       src: '/chosen.png', alt: '作品', primary: true, onExpand: expand,
     })));
     const pending = image();
+    expect(pending.getAttribute('fetchpriority')).toBe('high');
     expect(button().disabled).toBe(true);
     expect(button().textContent).toContain('正在加载图片');
     await act(async () => { vi.advanceTimersByTime(6000); });
