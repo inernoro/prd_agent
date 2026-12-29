@@ -36,14 +36,14 @@ export function DisclosurePanel({
       open={open}
       onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
       className={cn(
-        'overflow-hidden rounded-md border bg-card/70 shadow-sm',
-        tone === 'danger' ? 'border-destructive/25' : 'border-border',
+        'cds-bl-card overflow-hidden',
+        tone === 'danger' ? 'ring-1 ring-destructive/25' : undefined,
         className,
       )}
     >
       <summary
         className={cn(
-          'flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm transition-colors hover:bg-muted/20 [&::-webkit-details-marker]:hidden',
+          'flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm transition-colors hover:bg-[hsl(var(--surface-sunken))]/55 [&::-webkit-details-marker]:hidden',
           summaryClassName,
         )}
       >
@@ -56,7 +56,7 @@ export function DisclosurePanel({
         </span>
         <span className="shrink-0 text-xs text-muted-foreground">{resolvedActionLabel}</span>
       </summary>
-      <div className={cn('border-t border-border px-4 py-4', contentClassName)}>{children}</div>
+      <div className={cn('px-4 pb-4 pt-1', contentClassName)}>{children}</div>
     </details>
   );
 }

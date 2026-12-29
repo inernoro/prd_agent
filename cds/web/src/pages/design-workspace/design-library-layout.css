@@ -13,26 +13,26 @@
   top: calc(-1 * var(--cds-main-pt, 0px));
   z-index: 18;
   margin-block-start: calc(-1 * var(--cds-main-pt, 0px));
-  padding-block: calc(var(--cds-main-pt, 0px) + 0.25rem + 4px) 8px;
+  padding-block: 0.5rem 0.45rem;
   gap: 6px 10px;
-  min-height: calc(var(--cds-main-pt, 0px) + 0.25rem + 44px);
+  min-height: 2.75rem;
   background-color: hsl(var(--surface-base) / 0.94);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   border-bottom: 0;
 }
-.dw-library { padding-top: 10px; }
+.dw-library { padding-top: 6px; }
 .db-library-shell { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; align-items: start; }
 .db-library-shell > .dw-gallery.dw-library { grid-template-rows: none; gap: 14px; }
-.db-library-rail { min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: 18px; padding-top: 10px; }
+.db-library-rail { min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: 16px; padding-top: 6px; }
 .db-rail-item { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 6px; text-align: start; }
 .db-rail-item-name { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .db-rail-sys-group { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .db-rail-submodules { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-inline-start: 14px; }
 .db-rail-subitem { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 6px; text-align: start; }
 @media (min-width: 960px) {
-  .db-library-shell[data-has-rail] { grid-template-columns: 208px minmax(0, 1fr); column-gap: 24px; }
-  .db-library-rail { position: sticky; top: 3.125rem; max-height: calc(100dvh - 7.5rem); overflow-y: auto; padding-inline-end: 4px; border-right: 0; }
+  .db-library-shell[data-has-rail] { grid-template-columns: 204px minmax(0, 1fr); column-gap: 20px; }
+  .db-library-rail { position: sticky; top: 2.75rem; max-height: calc(100dvh - 6.75rem); overflow-y: auto; padding-inline-end: 4px; border-right: 0; }
   .db-rail-mobile-toggle { display: none; }
 }
 @media (max-width: 959px) {
