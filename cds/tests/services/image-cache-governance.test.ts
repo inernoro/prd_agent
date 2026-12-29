@@ -1511,3 +1511,114 @@ it('keeps the final inventory failure separate from the earlier Docker timeout',
     inventoryError: 'docker-query-timeout', catalogError: 'catalog-busy', scanStatus: 'partial',
   });
 });
+
+describe('targeted owner review of historical images', () => {
+  const second = 'sha256:' + '2'.repeat(64);
+  const secondDigest = 'registry.example/second@sha256:' + '3'.repeat(64);
+  const other = 'sha256:' + '4'.repeat(64);
+  function sample() {
+    const f = fixture();
+    f.values.rejectInventoryList = true;
+    f.values.images = [f.image(), { ...f.image(['registry.example/second:tag']), Id: second, RepoDigests: [secondDigest] }];
+    f.save();
+    return f;
+  }
+  it('never writes a catalog or infers capacity from a subset, even if one identity is missing or unconfirmed', () => {
+    const f = sample();
+    f.values.rejectInspect = second;
+    f.save();
+    const result = f.request({ adoptionIdentities: [second, id, other] });
+    expect(result.items.map((row: any) => [row.identity, row.reason])).toEqual([
+      [second, 'image-inspection-unconfirmed'], [id, 'legacy-image-ownership-needs-review'], [other, 'image-not-found'],
+    ]);
+    expect(result).not.toHaveProperty('imageBytesEstimate');
+    expect(result).not.toHaveProperty('candidates');
+    expect(fs.existsSync(path.join(f.root, 'catalog'))).toBe(false);
+    expect(fs.readFileSync(f.calls, 'utf8')).not.toMatch(/"ls"|"pull"|"rm"/);
+    for (const ids of [[], [id, id], ['latest'], [id.slice(0, 18)]]) {
+      expect(() => f.request({ adoptionIdentities: ids })).toThrow(/invalid-adoption-identities/);
+    }
+  }, 15000);
+  it('looks up fixed project sources only, merging duplicate IDs and preserving each lookup result', () => {
+    const f = sample();
+    const alias = 'registry.example/alias@' + id;
+    f.values.images[0].RepoDigests.push(alias); f.save();
+    const missing = 'registry.example/missing@' + other;
+    const batch = f.request({ adoptionSources: [digest, missing, alias] });
+    expect(batch.items).toHaveLength(1);
+    expect(batch.items[0].identity).toEqual(id);
+    expect(batch.lookups).toEqual([
+      { source: digest, reason: 'resolved', identity: id },
+      { source: missing, reason: 'image-not-found' },
+      { source: alias, reason: 'resolved', identity: id },
+    ]);
+    for (const source of ['test:latest', '--format', 'test@' + id + ' ']) {
+      expect(() => f.request({ adoptionSources: [source] })).toThrow(/invalid-adoption-identities/);
+    }
+    expect(fs.existsSync(path.join(f.root, 'catalog'))).toBe(false);
+    expect(fs.readFileSync(f.calls, 'utf8')).not.toMatch(/"ls"|"pull"|"rm"/);
+  }, 15000);
+  it('keeps references, protection and missing registry recovery in the same decision path', () => {
+    const f = sample();
+    f.values.images[1].RepoDigests = [];
+    f.values.containers = [{ Id: 'stopped', Image: id, State: { Running: false } }];
+    f.save();
+    const inspect = (references: string[]) => f.request({ adoptionIdentities: [id, second], references }).items;
+    expect(inspect([]).map((x: any) => x.reason)).toEqual(['running-or-stopped-container-reference', 'registry-recovery-reference-unconfirmed']);
+    f.values.containers = []; f.save();
+    expect(inspect([digest])[0].reason).toBe('current-rollback-or-inflight-reference');
+    f.values.images[0].Config.Labels = { 'cds.protected': 'true' }; f.save();
+    expect(inspect([])[0].reason).toBe('explicit-protection');
+    expect(fs.existsSync(path.join(f.root, 'catalog'))).toBe(false);
+  }, 15000);
+  it('registers only the reviewed stable ID with durable audit, rejecting new aliases and late pins without deleting', async () => {
+    const f = sample();
+    f.request({ action: 'publish', references: [] });
+    const file = path.join(f.root, 'catalog', 'images.json');
+    const read = () => fs.readFileSync(file, 'utf8');
+    const before = read();
+    const pins: string[] = [];
+    const audit: any[] = [];
+    let duringProof: () => void = () => {};
+    const cache = new ImageCacheGovernance({
+      catalog: path.dirname(file), instanceId: 'master-a', budgetBytes: 1024 ** 3,
+      protectedReferences: () => [...pins],
+      audit: { record: vi.fn(), recordImmediate: async (row: any) => { audit.push(row); }, findRecent: async () => audit },
+      shell: { exec: async (command: string, options: any) => {
+        if (command.startsWith('docker manifest inspect ')) {
+          duringProof();
+          return { exitCode: 0, stdout: JSON.stringify({ config: { digest: command.includes(secondDigest) ? second : id } }), stderr: '' };
+        }
+        const payload = JSON.parse(options.stdin);
+        expect(options.executionLane).toBe(payload.action === 'preview' ? 'observation' : 'operation');
+        return { exitCode: 0, stdout: JSON.stringify(f.request(payload)), stderr: '' };
+      } } as IShellExecutor,
+    });
+    const preview = await cache.previewAdoption([id, second]);
+    expect(preview.items.map(x => x.reason)).toEqual(Array(2).fill('legacy-image-ownership-needs-review'));
+    expect(read()).toBe(before);
+    expect(audit).toHaveLength(0);
+    function submit(index: number) {
+      const row = preview.items[index];
+      return cache.adopt({
+        identity: row.identity, aliases: row.aliases!, created: row.created!, digests: row.digests!,
+        projectId: 'example', ownershipEvidence: 'Reproducible synthetic fixture', attestedBy: 'test-owner',
+        dataDisposition: 'reproducible-artifact',
+      });
+    }
+    expect(await submit(0)).toMatchObject({ registered: true, identity: id, deletionAuthorized: false });
+    expect(audit).toHaveLength(1);
+    const stable = read();
+    expect(JSON.parse(stable).images[id]).toMatchObject({ ownerProject: 'example', registryAuditId: audit[0].operationId });
+    f.values.images[1].RepoTags.push('registry.example/second:extra'); f.save();
+    await expect(submit(1)).rejects.toThrow(/变化/);
+    expect(audit).toHaveLength(1);
+    f.values.images[1].RepoTags.pop(); f.save();
+    duringProof = () => { pins.push(second); };
+    await expect(submit(1)).rejects.toThrow(/adoption-no-longer-eligible/);
+    expect(read()).toBe(stable);
+    expect((await cache.previewAdoption([id])).items[0].reason).toBe('already-registered');
+    expect(fs.readFileSync(f.calls, 'utf8')).not.toMatch(/"ls"|"pull"|"rm"/);
+    expect(JSON.parse(fs.readFileSync(path.join(f.root, 'docker.json'), 'utf8')).images).toHaveLength(2);
+  }, 25000);
+});
