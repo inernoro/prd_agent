@@ -937,6 +937,34 @@ describe('V37 锁题后的程序取证', () => {
     await expect(judge(designer)).resolves.toBeDefined();
   }, 30_000);
 
+  it('部分视觉实测保留两张程序图和原值，只允许独立判断，缺测和失败不转为待判', async () => {
+    const actual = '扫描 8 个可见控件，文字裁切 0 处。浮层遮挡和断词待核对。';
+    const capture = vi.fn<DesignAcceptanceCapture>().mockResolvedValue({ ...observed(), checks: { ...checks,
+      'V-03': { status: 'missing', evidence: actual },
+      'V-04': { status: 'missing', evidence: '尚未测量' },
+      'V-05': { status: 'failed', evidence: '扫描后发现 1 处原样 Markdown。' },
+      'V-06': { status: 'missing', evidence: '' },
+      'V-09': { status: 'missing', evidence: '仍有声明画面尚未取得证据。' },
+    } });
+    const fixture = await setup(37, capture, { privatePreview: true, scoped: true, visual: true });
+    const { input, read } = await startRound(fixture);
+    await fixture.command('acceptance.capture', implementer, input);
+    const prefix = 'visual/main/desktop-light/';
+    const itemId = prefix + 'V-03';
+    const results = read().results;
+    expect(results[itemId]).toMatchObject({ status: 'judging', submittedBy: 'cds:program', actual,
+      comparisonReview: { kind: 'visual', capturedBy: implementer.id },
+      evidence: [expect.objectContaining({ kind: 'image', commit }), expect.objectContaining({ kind: 'image', commit })] });
+    expect(results[prefix + 'V-05'].status).toBe('fail');
+    for (const id of ['V-04', 'V-06', 'V-09']) expect(results[prefix + id]?.status ?? 'not-run').toBe('not-run');
+    const judge = (actor: DesignActor) => fixture.command('acceptance.judge', actor, {
+      runId: input.runId, itemId, state: 'failed', actual: '独立核对同轮图片，发现弹层遮住标题。',
+    });
+    await expect(judge(implementer)).rejects.toMatchObject({ status: 403 });
+    await judge(designer);
+    expect(read().results[itemId]).toMatchObject({ status: 'fail', judgedBy: designer.id, assertions: [{ actual, passed: false }] });
+  });
+
   it('重新取证的数据不同后，不能批准等待独立判定的旧双图', async () => {
     const capture = vi.fn<DesignAcceptanceCapture>()
       .mockResolvedValueOnce({ ...observed(), readyMs: 100, pixelDifference: 2, layoutIssues: [] })

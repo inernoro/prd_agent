@@ -1,8 +1,8 @@
 import type { AcceptanceCase, AcceptanceCaseResult, AcceptanceTask, DesignProgramAnswer } from '../acceptance-types.js';
 import { designQuestionArtifactPrefix, uncoveredDesignRisk } from '../shared/design-questions.js';
-import { designComparisonTarget, designSceneCoverage, designVisualCheckStatus, designVisualKey, designVisualRowForSlot, designVisualSlots, designVisualStandard,
+import { concreteVisualEvidence, designComparisonTarget, designSceneCoverage, designVisualCheckStatus, designVisualKey, designVisualRowForSlot, designVisualSlots, designVisualStandard,
   visualSlotTheme, type DesignVisualCheckId } from '../shared/design-visual.js';
-import { designSlots, designSmokeFailures, type DesignRun, type DesignSlot, type DesignSmokeEnvironment,
+import { designDemoImplementationPath, designSlots, designViewports, designSmokeFailures, type DesignRun, type DesignSlot, type DesignSmokeEnvironment,
   type DesignSmokeFailure, type DesignVersion } from '../shared/design-workspace.js';
 
 export function verifiedDesignProgramRow(version: DesignVersion, run: DesignRun, screenId: string, slot: DesignSlot) {
@@ -117,8 +117,25 @@ export function designProgramAnswer(version: DesignVersion, run: DesignRun, task
   } else if (item.wayId === 'visual') {
     const checkId = designVisualStandard.find(([id]) => item.caseId.endsWith('/' + id))?.[0];
     const check = checkId && measured(checkId);
-    if (!check) return;
-    assertions = [check];
+    if (check) assertions = [check];
+    else {
+      // These scans leave a specific question for a reviewer. Never infer success
+      // from a screenshot, or turn an absent capture / pending scene into a vote.
+      if (!checkId || !['V-03', 'V-05', 'V-06', 'V-07', 'V-08', 'V-10'].includes(checkId)) return;
+      const partial = row.checks[checkId];
+      const path = screen.impl ?? designDemoImplementationPath(screen);
+      const { width, height } = designViewports[screen.viewport];
+      if (partial?.status !== 'missing' || partial.useDarkCapture || partial.useSceneCoverage
+        || !concreteVisualEvidence(checkId, partial.evidence) || (checkId === 'V-07' && !/\d/.test(partial.evidence))
+        || !source.by || !source.fixtureDigest || !row.referenceImageId || !row.imageSha256
+        || !path || row.measured?.path !== path || row.measured.width !== width || row.measured.height !== height
+        || row.measured.theme !== visualSlotTheme(slot) || item.slot !== slot
+        || item.caseId !== 'visual/' + designVisualKey(screen.id, slot) + '/' + checkId) return;
+      comparisonReview = { kind: 'visual', capturedBy: source.by };
+      assertions = [{ id: 'observed', actual: partial.evidence }];
+      sceneEvidence.push({ kind: 'image', assertionId: 'observed', caption: '同轮设计图。请核实剩余条件并写明依据。',
+        url: designQuestionArtifactPrefix(task.projectId) + encodeURIComponent(row.referenceImageId), commit: run.commit });
+    }
   } else return;
   return { caseId: item.caseId, sourceId: source.digest, assertions, ...(comparisonReview ? { comparisonReview } : {}),
     ...(result?.versus ? { versus: result.versus } : {}),

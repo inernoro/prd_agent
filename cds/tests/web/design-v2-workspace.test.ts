@@ -919,7 +919,7 @@ describe('V17 交付工作区', () => {
     });
   }, 30_000);
 
-  it('记录页的旧验收提醒只在稿件操作中出现，保留跳转和消除入口', async () => {
+  it('记录页和验收页的旧验收提醒只在稿件操作中出现，保留跳转和消除入口', async () => {
     const draft: DesignEntry = { ...unbound, frozen: 1, runs: [{
       id: 'RUN-previous', version: 1, target: 'installed', commit: 'b'.repeat(40), createdAt: at, verdict: 'failed',
       previewUrl: 'https://preview.fixture.invalid', issues: {},
@@ -939,6 +939,11 @@ describe('V17 交付工作区', () => {
         await strip.getByTestId('quick-status-jump-accept-btn').click();
         await page.waitForURL(url => url.searchParams.get('tab') === 'accept' && url.searchParams.get('version') === '1');
         expect(await page.locator('details[data-design-panel="design-info"][open]').count()).toBe(0);
+        await strip.waitFor({ state: 'attached' });
+        expect(await strip.isVisible()).toBe(false);
+        await page.locator('summary[data-action="design-info"]').click();
+        expect(await strip.getByTestId('dismiss-status-reminder-btn').isVisible()).toBe(true);
+        expect(await strip.getByTestId('quick-status-jump-accept-btn').count()).toBe(0);
       }
       expect(commands).toHaveLength(0);
     });
@@ -1714,7 +1719,7 @@ describe('已发布的演示、评论和交付布局', () => {
     const start = { id: 'first', topic: 'topic-long', kind: '提议' as const, version: 2, round: 'demo',
       author, goal: 'g', milestone: 'm', parents: [], refs: [], lead: '目标', at };
     const facts = [start, ...Array.from({ length: 41 }, (_, i) => ({
-      ...start, kind: '回复' as const, id: 'reply-' + i, lead: '更新到 **版本** ' + (i + 1) + '，核对 `main`',
+      ...start, kind: '回复' as const, id: 'reply-' + i, lead: '更新到 **版本** ' + (i + 1) + '，核对 `main`' + (i === 39 ? '。' + '完整短句，'.repeat(20) : ''),
       at: new Date(Date.parse(at) + (i + 1) * 60_000).toISOString(),
     }))];
     const draft = { ...historyDraft, comments: [], feedback: [],
@@ -1725,6 +1730,18 @@ describe('已发布的演示、评论和交付布局', () => {
     await withDesignBrowser(() => input, async page => {
       await page.goto(browserDesignUrl({ design: draft.id, version: '2', tab: 'log' }));
       await applyFixtureStyles(page, css);
+      await page.locator('[data-expand]').first().click();
+      const thread = page.locator('.rt-reveal');
+      expect(await thread.locator('[data-row]').count()).toBe(10);
+      expect(await thread.innerText()).toContain('1–10 / 42');
+      expect(await thread.innerText()).toContain('完整短句…');
+      for (let i = 0; i < 4; i++) await thread.getByText('较早回复').click();
+      expect(await thread.innerText()).toContain('41–42 / 42');
+      expect(await thread.locator('[data-row]').count()).toBe(2);
+      expect(await thread.getByText('较早回复').isDisabled()).toBe(true);
+      await thread.getByText('较新回复').click();
+      expect(await thread.innerText()).toContain('31–40 / 42');
+      await page.locator('[data-key]').click();
       await page.locator('[data-all]').click();
       const body = page.locator('.rt-scroll');
       expect(await body.locator('.rt-pager small').first().innerText()).toBe('1–20 / 42');
@@ -1839,7 +1856,9 @@ describe('已发布的演示、评论和交付布局', () => {
     const reporter = { id: 'tester', label: '实现智能体', kind: 'impl-agent' as const };
     const feedback = [{ ...currentFeedback, replies: ['上一轮 RUN-101', '返回失去筛选，见 RUN-102。', '下一步保留筛选', '补充 RUN-102'].map(
       (body, i) => ({ author: reporter, body, at: '2026-11-21T00:0' + i + ':00.000Z' })) }];
-    const draft = { ...historyDraft, runs: [run, latest], feedback, recordTopics: [
+    const longName = '长标题保留主题'.repeat(12);
+    const draft = { ...historyDraft, versions: historyDraft.versions.map(v => ({ ...v,
+      screens: [...v.screens, historyScreen('page', longName)] })), runs: [run, latest], feedback, recordTopics: [
       { start: review, latest: review, review, facts: [review], count: 1, next: [] },
     ] };
     const input = { ...historyWorkspace, designs: [draft] };
@@ -1865,6 +1884,9 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
       await button('返回同轮图证').click();
       expect(await dialog.locator('select').inputValue()).toBe('page/phone-light');
+      expect(await dialog.locator('select option:checked').innerText()).toMatch(/^手机浅色/);
+      expect(await dialog.locator('p').filter({ hasText: longName }).isVisible()).toBe(true);
+      expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
       expect(await button('查看讨论原话').evaluate(el => el === document.activeElement)).toBe(true);
       await button('查看其他轮次').click();
       await dialog.locator('.rt-run').filter({ hasText: run.id }).click();

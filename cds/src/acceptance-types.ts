@@ -92,7 +92,7 @@ export interface AcceptanceAttempt extends AcceptanceSubmission {
   judgedByLabel?: string;
   judgedAt?: string;
   judgeNote?: string;
-  comparisonReview?: { capturedBy: string };
+  comparisonReview?: { capturedBy: string; kind?: 'visual' };
 }
 
 export interface AcceptanceCaseResult extends AcceptanceAttempt {
