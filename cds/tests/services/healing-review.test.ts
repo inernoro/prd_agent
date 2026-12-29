@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { review, type Adapter } from '../../src/cli/healing-review.js';
 import { publish, type PublishRequest } from '../../src/cli/healing-publish.js';
 import { responseFacts } from '../../src/cli/healing-github.js';
-import { changedFiles, confirmProposal, evaluateReport, outsideHandler, scopes } from '../../src/cli/healing-verification.js';
+import { changedFiles, confirmProposal, evaluateReport, outsideHandler, runChecks, sandboxArgs, scopes } from '../../src/cli/healing-verification.js';
 import { HealingInvestigations } from '../../src/services/healing-investigations.js';
 import { LocalHealingStore } from '../../src/services/healing-store.js';
 import type { HealingLiveIssue } from '../../src/shared/healing.js';
@@ -39,6 +39,37 @@ async function fixture() {
 }
 
 describe('隔离修复凭证', () => {
+  it('没有固定的隔离镜像时拒绝复现，不能退回验证宿主执行', async () => {
+    vi.stubEnv('CDS_HEALING_REVIEW_IMAGE', '');
+    try {
+      const claim = vi.fn(async () => undefined);
+      await expect(review(branch, base, claim, vi.fn())).rejects.toThrow('untrusted_review_image');
+      expect(claim).not.toHaveBeenCalled();
+      await expect(runChecks([scope.tests[1]], 'baseline')).rejects.toThrow('untrusted_review_image');
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('只传提交快照和固定测试路径，容器没有网络、宿主挂载或继承环境', () => {
+    const image = 'sha256:' + '1'.repeat(64);
+    const args = sandboxArgs(image, [file], '/tmp/job/cid');
+    expect(args).toEqual(expect.arrayContaining(['--network=none', '--pull=never', '--read-only', '--cap-drop=ALL',
+      '--user=1000:1000', '--security-opt=no-new-privileges', '--entrypoint=/usr/bin/env', '--interactive', '--rm']));
+    expect(args.slice(args.indexOf(image), args.indexOf(image) + 2)).toEqual([image, '-i']);
+    expect(args.some(arg => /^(--(mount|volume|privileged|env|pid|ipc|device)(?:=|-|$)|-[ve])/.test(arg))).toBe(false);
+    expect(args.at(-1)).toBe('tests/routes/healing.test.ts');
+    for (const value of ['node:latest', image + ':extra', '--privileged'])
+      expect(() => sandboxArgs(value, [file], 'cid')).toThrow('untrusted_review_image');
+    expect(() => sandboxArgs(image, ['cds/tests/other.test.ts'], 'cid')).toThrow('outside_review_scope');
+    const sandboxed = report('passed');
+    sandboxed.testResults[0].name = '/tmp/' + file;
+    expect(evaluateReport(sandboxed, [file], 0, 'baseline', '/tmp')).toEqual([file + '\n' + diagnostic]);
+  });
+  it('拒绝向远端执行器传送源码，不能退回本机执行', async () => {
+    vi.stubEnv('CDS_HEALING_REVIEW_IMAGE', 'sha256:' + '1'.repeat(64));
+    vi.stubEnv('DOCKER_HOST', 'tcp://example.invalid:2375');
+    try {
+      await expect(runChecks([file], 'baseline')).rejects.toThrow('local_review_engine_required');
+    } finally { vi.unstubAllEnvs(); }
+  });
   it('回读只保留核对所需事实，错误、原始请求头、标题和正文不能进入审计', () => {
     const scope = { branch, head: fix, attempts: [] };
     const headers = 'HTTP/2.0 200 OK\r\nX-Github-Request-Id: A12:0123\r\nSet-Cookie: private\r\nContent-Type: application/json\r\n\r\n';

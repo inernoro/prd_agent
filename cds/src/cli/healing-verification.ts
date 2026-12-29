@@ -1,8 +1,10 @@
 // Trusted verifier in a disposable checkout. Never imported into createServer().
 import { execFile } from 'node:child_process';
+import { createReadStream } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { queryRoute, stopRoute, type InvestigationCode } from '../shared/healing.js';
 import { github, repo } from './healing-github.js';
@@ -39,6 +41,8 @@ export async function git(...args: string[]) {
 }
 
 export async function checkout(branch: string, expected: string) {
+  // The first checkout runs before claim(), so missing trust configuration never consumes an attempt.
+  ensureTrustedImage(process.env.CDS_HEALING_REVIEW_IMAGE);
   ensure(/^codex\/cds-healing-[a-z0-9][a-z0-9-]{0,69}$/.test(branch) && /^[a-f0-9]{40}$/.test(expected), 'invalid_checkout');
   ensure(await git('rev-parse', '--show-prefix') === 'cds/' &&
     await git('branch', '--show-current') === branch && await git('rev-parse', 'HEAD') === expected &&
@@ -87,13 +91,13 @@ interface Report {
   }> }>;
 }
 
-export function evaluateReport(report: Report, files: string[], exit: number, expected?: string[] | 'baseline') {
+export function evaluateReport(report: Report, files: string[], exit: number, expected?: string[] | 'baseline', root = path.resolve('..')) {
   const green = expected !== undefined;
   const remaining = new Set(files);
   const passed = new Set<string>();
   const failed = new Set<string>();
   for (const suite of report.testResults) {
-    const name = path.relative(path.resolve('..'), suite.name);
+    const name = path.relative(root, suite.name);
     ensure(remaining.delete(name) && suite.assertionResults.length, 'unexpected_test_suite');
     for (const item of suite.assertionResults) {
       const key = name + '\n' + item.fullName;
@@ -117,23 +121,62 @@ export function evaluateReport(report: Report, files: string[], exit: number, ex
   return [...failed].sort();
 }
 
-/** Only fixed commands and files selected from the scope above. The coding agent never supplies argv or test results. */
+const suites = new Set(Object.values(scopes).flatMap(scope => scope.tests));
+
+function ensureTrustedImage(image?: string): asserts image is string {
+  ensure(image && /^sha256:[a-f0-9]{64}$/.test(image), 'untrusted_review_image');
+}
+
+// The image contains only the trusted runtime and locked dependencies, built before assigning the task.
+// Send tracked input via stdin, never a bind mount. Scratch files, process IDs and the loopback network
+// are private to the container. Do not inherit Docker CLI proxy settings from the host's home directory.
+export function sandboxArgs(image: string | undefined, files: string[], cid: string) {
+  ensureTrustedImage(image);
+  ensure(files.length && files.every(file => suites.has(file)), 'outside_review_scope');
+  return ['run', '--rm', '--pull=never', '--cidfile', cid, '--interactive', '--init',
+    '--network=none', '--read-only', '--user=1000:1000', '--cap-drop=ALL', '--security-opt=no-new-privileges',
+    '--no-healthcheck', '--log-driver=none', '--pids-limit=128', '--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=256m',
+    '--workdir=/tmp', '--entrypoint=/usr/bin/env', image,
+    '-i', 'HOME=/tmp', 'TMPDIR=/tmp', 'LANG=C.UTF-8', 'CI=1', 'PATH=/usr/local/bin:/usr/bin:/bin',
+    '/bin/sh', '-ceu', [
+      'tar -xf -',
+      'cd cds',
+      'ln -s /opt/cds/node_modules node_modules',
+      'ln -s /opt/cds/web/node_modules web/node_modules',
+      'exec timeout -k 3s 220s node node_modules/vitest/vitest.mjs run "$@" --maxWorkers=1 --minWorkers=1 --no-cache --silent --reporter=json',
+    ].join('\n'), 'healing-check', ...files.map(file => file.slice(4))];
+}
+
+/** No host fallback. Only the container's bounded JSON report and its exit status reach the verifier. */
 export async function runChecks(files: string[], expected?: string[] | 'baseline') {
   const home = await mkdtemp(path.join(tmpdir(), 'healing-check-'));
+  const cid = path.join(home, 'cid');
+  const env = { HOME: home, DOCKER_CONFIG: home, PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8',
+    DOCKER_HOST: process.env.DOCKER_HOST || 'unix:///var/run/docker.sock' };
   try {
-    const report = path.join(home, 'result.json');
-    const opts = { timeout: 240_000, maxBuffer: 2_000_000,
-      env: { HOME: home, TMPDIR: home, PATH: process.env.PATH, LANG: 'C.UTF-8', CI: '1' } };
-    let exit = 0;
+    const args = sandboxArgs(process.env.CDS_HEALING_REVIEW_IMAGE, files, cid);
+    ensure(env.DOCKER_HOST.startsWith('unix:///'), 'local_review_engine_required');
+    const archive = path.join(home, 'source.tar');
+    const head = await git('rev-parse', 'HEAD');
+    ensure(/^[0-9a-f]{40}$/.test(head), 'invalid_checkout');
+    await execute('git', ['-C', '..', 'archive', '--format=tar', '--output=' + archive, head, '--',
+      'cds/src', 'cds/tests/helpers', 'cds/web/src/pages/status/healing-live.ts', 'cds/package.json',
+      'cds/web/package.json', 'cds/vitest.config.ts', 'cds/tsconfig.json', ...files], { env, timeout: 30_000 });
+    const child = execute('docker', args, { env, timeout: 240_000, maxBuffer: 2_000_000 });
+    const output = child.then(({ stdout }) => ({ stdout, exit: 0 }), (error: { code?: number; stdout?: string }) => {
+      if (error.code === 1 && error.stdout) return { stdout: error.stdout, exit: 1 };
+      throw new Error('review_sandbox_failed');
+    });
+    const [result] = await Promise.all([output, pipeline(createReadStream(archive), child.child.stdin!)]);
+    return evaluateReport(JSON.parse(result.stdout), files, result.exit, expected, '/tmp');
+  } finally {
+    // A disconnected Docker client may have left the short-lived container running.
     try {
-      await execute(process.execPath, ['node_modules/vitest/vitest.mjs', 'run',
-        ...files.map(file => file.slice(4)), '--maxWorkers=1', '--minWorkers=1', '--reporter=json', '--outputFile=' + report], opts);
-    } catch (err) {
-      if ((err as { code?: number }).code !== 1) throw err;
-      exit = 1;
-    }
-    return evaluateReport(JSON.parse(await readFile(report, 'utf8')), files, exit, expected);
-  } finally { await rm(home, { recursive: true, force: true }); }
+      const id = (await readFile(cid, 'utf8').catch(() => '')).trim();
+      if (/^[0-9a-f]{64}$/.test(id))
+        await execute('docker', ['rm', '-f', id], { env, timeout: 10_000 }).catch(() => {});
+    } finally { await rm(home, { recursive: true, force: true }); }
+  }
 }
 
 interface Ref { repo: { full_name: string }; ref: string; sha: string }
