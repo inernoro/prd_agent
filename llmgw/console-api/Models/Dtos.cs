@@ -903,6 +903,8 @@ public sealed class OperationAuditsData
 {
     public List<OperationAuditItem> Items { get; set; } = new();
     public long Total { get; set; }
+    public long ConfigTotal { get; set; }
+    public long SystemTotal { get; set; }
     public int Page { get; set; }
     public int PageSize { get; set; }
     public List<string> Actions { get; set; } = new();
