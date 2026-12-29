@@ -342,6 +342,7 @@ jobs:
           pnpm -C e2e exec playwright install --with-deps chromium webkit
           sudo apt-get install -y fonts-noto-cjk
       - name: Exercise the CDS homepage with the existing preview account
+        timeout-minutes: 8
         if: inputs.access_target != 'production'
         env:
           E2E_USER: ${{ secrets.E2E_USER }}

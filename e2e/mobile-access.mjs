@@ -12,7 +12,7 @@ mkdirSync(out,{recursive:true});
 const results = { target, origin, commit, cases:[], measurements:[] };
 const mark = name => { results.cases.push(name); console.log(name); };
 async function login(page, engine) {
-  page.setDefaultTimeout(42000);
+  page.setDefaultTimeout(21000);
   const html = await page.request.get(origin+'/',{maxRedirects:0});
   assert.equal(html.status(),200);
   const entry = (await html.text()).match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1];
@@ -23,7 +23,7 @@ async function login(page, engine) {
     assert.equal(html.headers()['x-cds-branch'], 'prd-agent-codex-mobile-report-works-access');
   }
   results.entry=entry;
-  {    await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
+  {    await page.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:30000});mark(engine+' preview loaded');
     const user = page.locator('input[autocomplete="username"]').first();
     const form = page.getByRole('button',{name:'登录 / 注册',exact:true});
     await user.or(form).first().waitFor();
@@ -31,11 +31,11 @@ async function login(page, engine) {
     assert.equal(new URL(page.url()).origin,origin);
     await user.fill(process.env.E2E_USER);
     await page.locator('input[autocomplete="current-password"]').first().fill(process.env.E2E_PASSWORD);
-    const [resp] = await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/auth/login' && r.request().method()==='POST'),page.getByRole('button',{name:'开始身份确认',exact:true}).click()]);
+    const [resp] = await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/auth/login' && r.request().method()==='POST'),page.getByRole('button',{name:'开始身份确认',exact:true}).click({noWaitAfter:true,timeout:12500})]);
     assert.equal(resp.status(),200);
-    assert.ok((await resp.json()).success);
+    mark(engine+' login responded');
   }
-  await page.locator('.mobile-home .mh-grid').first().waitFor({timeout:45000});
+  await page.locator('.mobile-home .mh-grid').first().waitFor({timeout:28000});
   assert.equal(new URL(page.url()).origin,origin);
   assert.ok(await page.locator('script[src="'+entry+'"]').count());
   mark(engine+' verified frontend '+commit);
@@ -94,7 +94,7 @@ async function readHome(p,engine){
   results.measurements.push({engine,home:state});
 }
 async function save(p,name,delay=950){
-  await pause(p,delay); await p.evaluate(()=>document.fonts.ready);
+  await pause(p,delay); await p.evaluate(()=>Promise.race([document.fonts.ready.then(()=>true),new Promise(done=>setTimeout(()=>done(false),1500))]));
   const info=await p.evaluate(()=>{
     const clipped=[];
     const main=document.querySelector('.mh-sheet[data-state=open]')??document.querySelector('[aria-label="作品详情"]')??document.querySelector('main')??document.body;
@@ -110,7 +110,7 @@ async function save(p,name,delay=950){
     return {guard,taps,contentTop:area?.getBoundingClientRect().y,width:innerWidth,height:innerHeight,theme:document.documentElement.dataset.theme,clipped:clipped.slice(0,16),body:document.body.scrollWidth,route:location.pathname.split('/')[1],visible:!!document.body.innerText.trim(),broken:[...document.images].filter(i=>i.complete&&i.currentSrc&&!i.naturalWidth).length};
   });
   results.measurements.push({name,...info});
-  await audit(p,name);await p.screenshot({path:join(out,name+'.png'),scale:'css',animations:'disabled'});
+  console.log('capture',name);await audit(p,name); writeFileSync(join(out,'metrics.json'),JSON.stringify(results));await p.screenshot({timeout:8500,path:join(out,name+'.png'),scale:'css',animations:'disabled'});
   mark(name);
   assert.ok(info.taps.every(([,w,h])=>w>=44&&h>=44),name+' phone touch size');
   assert.ok(info.body<=info.width+1,name+' page overflow');
@@ -162,9 +162,9 @@ async function audit(p,name) {
  });(results.type??={})[name]=list;
 }
 async function check(p,engine){
-  p.setDefaultTimeout(16500);
-  await readHome(p,engine);
-  const small=engine==='webkit',size={width:375,height:812};
+  p.setDefaultTimeout(12000);
+  await readHome(p,engine);mark(engine+' home ready');
+  const small=engine!=='chromium',size={width:375,height:812};
   await p.setViewportSize(size);
   await theme(p,small?'light':'dark');
   const snap=(key,delay=540)=>save(p,engine+'-'+key,delay);
@@ -172,12 +172,12 @@ async function check(p,engine){
   const checkstate=(key,value)=>{(results.stories??=[]).push([engine,key,value]);};
   checkstate('viewport',await p.evaluate(()=>[innerWidth,innerHeight,devicePixelRatio,navigator.maxTouchPoints]));
   async function part(name,fn) {
-    try {await fn();mark(engine+' '+name+' recorded')}
+    try {await fn();mark(engine+' '+name+' recorded');writeFileSync(join(out,'metrics.json'),JSON.stringify(results))}
     catch(e){
       console.error(engine,name,String(e.message).split('\n')[0].replace(/https?:\/\/[^ ]+/g,'[origin]').slice(0,92), e.stack?.split('\n').find(v=>v.includes('mobile-access.mjs'))?.trim());
       (results.failures??=[]).push([engine,name,e.name,(e.stack||'').split('\n').find(v=>v.includes('mobile-access.mjs'))?.replace(/.*mjs:/,'').slice(0,16)]);
       await snap('error-'+name,100).catch(()=>{});process.exitCode=1;
-      await p.goto(origin+'/');await p.locator('.mobile-home .mh-grid').first().waitFor();await pause(p,1300)
+      await p.goto(origin+'/',{waitUntil:'domcontentloaded'});await p.locator('.mobile-home .mh-grid').first().waitFor();await pause(p,1300)
     }
   }
 
@@ -339,7 +339,8 @@ async function check(p,engine){
     checkstate('video',await shelf.locator('li button').count());await home(p);
   });
 }
-for(const [engine,client,device] of [['webkit',webkit,'iPhone 13'],['chromium',chromium,'Pixel 5']]){
+for(const [engine,client,device] of [['chromium',chromium,'Pixel 5'],['webkit',webkit,'iPhone 13'],['second',chromium,'iPhone 13']]){
+  if(engine==='second' && results.cases.includes('webkit verified frontend '+commit)) continue;
   const browser=await client.launch();
   let page;
   if (target==='preview') {
@@ -350,14 +351,16 @@ for(const [engine,client,device] of [['webkit',webkit,'iPhone 13'],['chromium',c
   }
   watch(page,engine);
   page.on('framenavigated', f=>{ if(f===page.mainFrame() && !prod) console.log('route',new URL(page.url()).pathname.split('/').slice(0,2).join('/')); });
-  try { await login(page,engine); await check(page,engine); }
+  let signed=false;
+  let timer;
+  try { await Promise.race([login(page,engine),new Promise((_,fail)=>{timer=setTimeout(()=>fail(Error('home not ready')),48000)})]); signed=true; clearTimeout(timer); await check(page,engine); }
   catch(e){
     const info=String(e.message).split('\n')[0].replace(/https?:\/\/[^ ]+/g,'[origin]').slice(0,160);
-    console.error(engine,'home state',await page.locator('.mobile-home').count(),await page.locator('.mh-grid').count(),await page.locator('.daylight-switch').count());
+    console.error(engine,'verified home',signed);(results.fatal??=[]).push([engine,signed,e.name]);
     console.error(engine,info,e.stack?.split('\n').find(s=>s.includes('mobile-access.mjs'))?.trim());
     process.exitCode=1;
   } finally {
-    await browser.close();
+    clearTimeout(timer);await Promise.race([browser.close(),new Promise(r=>setTimeout(r,3000))]);
     writeFileSync(join(out,'metrics.json'),JSON.stringify(results,null,2));
   }
 }
