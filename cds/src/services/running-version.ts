@@ -77,7 +77,8 @@ export function branchDeliveryFacts(branch: BranchEntry, stateService: Pick<impo
   }
   const runtime = previewRuntime(branch, !!stateService.getProject?.(branch.projectId || 'default')?.paused);
   return { ...(runtime && { previewRuntime: runtime }), lastDeploymentCiFailure, previewDeployment, verifiedServingManifest,
-    ...branchVersionFacts(branch, version), ...maintenanceDispatchView(branch) };
+    ...branchVersionFacts(branch, version), lastDeployDispatchStatus: branch.lastDeployDispatchStatus,
+    ...maintenanceDispatchView(branch, run) };
 }
 
 /** A successful incremental deployment can reuse unchanged images. Verify the

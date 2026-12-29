@@ -6,13 +6,24 @@ export class SelfUpdateDeferredError extends Error {}
 export const MAINTENANCE_RETRY_MAX_AGE_MS = 30 * 60_000;
 export const MAINTENANCE_RETRY_MAX_ATTEMPTS = 3;
 
+type DeferredDeploy = NonNullable<BranchEntry['maintenanceDeferredDeploy']>;
+
+/** 排空期间旧版本仍会写成功时间，不能拿它抵销后来排队的新提交。 */
+function coveredBySuccess(branch: BranchEntry, pending: DeferredDeploy, latest?: DeploymentRun): boolean {
+  if (!(Date.parse(branch.lastDeployAt ?? '') >= Date.parse(pending.createdAt))) return false;
+  if (!latest || latest.branchId !== branch.id || latest.projectId !== branch.projectId) return true;
+  if (latest.profileId || latest.status === 'failed' || latest.status === 'cancelled') return false;
+  // 后发的整分支操作（包括显式版本回退）优先。旧记录缺少版本证据时沿用防重保护。
+  return !latest.commitSha || latest.commitSha === pending.commitSha
+    || Date.parse(latest.startedAt) >= Date.parse(pending.createdAt);
+}
+
 /** 兼容更新前写成 failed 的队列。只认本分支当前提交的持久化记录，不解析提示文案。 */
-export function maintenanceDispatchView(branch: BranchEntry) {
+export function maintenanceDispatchView(branch: BranchEntry, latest?: DeploymentRun) {
   const pending = branch.maintenanceDeferredDeploy;
   if (!pending && branch.lastDeployDispatchStatus !== 'queued') return {};
   if (pending && pending.commitSha !== branch.lastDeployDispatchCommitSha) return {};
-  const current = pending && pending.commitSha === branch.githubCommitSha
-    && !(Date.parse(branch.lastDeployAt ?? '') >= Date.parse(pending.createdAt));
+  const current = pending && pending.commitSha === branch.githubCommitSha && !coveredBySuccess(branch, pending, latest);
   return { lastDeployDispatchStatus: current ? 'queued' as const : undefined, lastDeployDispatchError: undefined };
 }
 
@@ -46,9 +57,10 @@ type RetryState = {
 const running = new WeakMap<RetryState, Set<string>>();
 
 /** 新的整分支部署记录已经接管同一提交，包括已落盘但未写成功时间的在途任务。 */
-function acceptedRun(state: RetryState, branch: BranchEntry, pending: NonNullable<BranchEntry['maintenanceDeferredDeploy']>) {
-  return state.getDeploymentRuns?.({ projectId: branch.projectId, branchId: branch.id }).find(run =>
+function acceptedRun(runs: DeploymentRun[], branch: BranchEntry, pending: DeferredDeploy) {
+  return runs.find(run =>
     run.branchId === branch.id && run.projectId === branch.projectId && !run.profileId
+    && run.status !== 'failed' && run.status !== 'cancelled'
     && run.commitSha === pending.commitSha && Date.parse(run.startedAt) >= Date.parse(pending.createdAt));
 }
 
@@ -95,8 +107,10 @@ export async function resumeMaintenanceDeploys(state: RetryState, deps: {
       const retireIfCovered = () => {
         const ownsDispatch = branch.lastDeployDispatchCommitSha === pending.commitSha;
         const superseded = !ownsDispatch || branch.githubCommitSha !== pending.commitSha;
-        const run = !superseded && acceptedRun(state, branch, pending);
-        if (!superseded && !run && !(Date.parse(branch.lastDeployAt ?? '') >= Date.parse(pending.createdAt))) return false;
+        const runs = superseded ? [] : state.getDeploymentRuns?.({ projectId: branch.projectId, branchId: branch.id }) ?? [];
+        const run = acceptedRun(runs, branch, pending);
+        const latest = runs.find(item => item.id === branch.lastDeploymentRunId);
+        if (!superseded && !run && !coveredBySuccess(branch, pending, latest)) return false;
         branch.maintenanceDeferredDeploy = undefined;
         if (ownsDispatch) {
           branch.lastDeployDispatchStatus = superseded ? undefined : 'accepted';

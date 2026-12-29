@@ -5,7 +5,6 @@ import { branchEvents, type BranchEventEnvelope } from './branch-events.js';
 import type { ClusterIdentityService } from './cluster-identity.js';
 import type { DeploymentRunService } from './deployment-run.js';
 import { branchDeliveryFacts } from './running-version.js';
-import { maintenanceDispatchView } from './webhook-maintenance-retry.js';
 import type { StateService } from './state.js';
 
 /** A published preview may read its own delivery status. This never installs a user,
@@ -37,13 +36,13 @@ export function serveMemberWidget(req: Request, res: Response, cluster: ClusterI
   if (!branch) { res.sendStatus(403); return true; }
   if (req.path === '/api/branches') {
     const { id, status, githubCommitSha, ciTargetSha, ciImageStatus, ciWorkflowConclusion,
-      lastDeployDispatchStatus, lastDeployDispatchCommitSha, lastDeployDispatchAt } = branch;
-    const { previewRuntime, previewDeployment, verifiedServingManifest, runningCommitSha, targetCommitSha } =
+      lastDeployDispatchCommitSha, lastDeployDispatchAt } = branch;
+    const { previewRuntime, previewDeployment, verifiedServingManifest, runningCommitSha, targetCommitSha, lastDeployDispatchStatus } =
       branchDeliveryFacts(branch, state, runs);
     const failure = previewDeployment?.failure;
     res.json({ ...(alternateConsole && { alternateConsole }), branches: [{
       id, branch: branch.branch, projectId, status, githubCommitSha, ciTargetSha, ciImageStatus, ciWorkflowConclusion,
-      lastDeployDispatchStatus, lastDeployDispatchCommitSha, lastDeployDispatchAt, ...maintenanceDispatchView(branch),
+      lastDeployDispatchStatus, lastDeployDispatchCommitSha, lastDeployDispatchAt,
       runningCommitSha, targetCommitSha, verifiedServingManifest, previewRuntime,
       previewDeployment: previewDeployment && { ...previewDeployment,
         failure: failure && { code: failure.code, owner: failure.owner, retryable: failure.retryable } },

@@ -15,6 +15,14 @@
 
 export type BranchCardPhaseKey = 'queued' | 'ci-waiting' | 'build' | 'start' | 'ready' | 'stopping' | 'restarting' | 'working';
 
+/** 完整分支事件会省略已清空的可选字段。合并前补回清除值，局部 patch 不走这里。 */
+export function dispatchFromSnapshot(branch: {
+  lastDeployDispatchStatus?: string; lastDeployDispatchCommitSha?: string; lastDeployDispatchAt?: string;
+}) {
+  const { lastDeployDispatchStatus, lastDeployDispatchCommitSha, lastDeployDispatchAt } = branch;
+  return { lastDeployDispatchStatus, lastDeployDispatchCommitSha, lastDeployDispatchAt };
+}
+
 export interface BranchCardPhaseStep {
   key: BranchCardPhaseKey;
   label: string;

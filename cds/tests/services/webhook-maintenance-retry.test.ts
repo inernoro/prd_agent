@@ -61,6 +61,19 @@ describe('自更新明确拒绝后的有界补发', () => {
     expect(branch.maintenanceDeferredDeploy).toBeUndefined();
     expect(branch.lastDeployDispatchStatus).toBe('accepted');
   });
+  it.each(['failed', 'cancelled'] as const)('同一提交另有 %s 部署不吞掉尚未领取的请求，已领取则不盲发', async status => {
+    for (const claimed of [false, true]) {
+      const { state, branch, deps } = fixture();
+      branch.maintenanceDeferredDeploy!.claimed = claimed;
+      branch.lastDeploymentRunId = 'separate';
+      const run = { id: 'separate', projectId: 'p', branchId: 'b', commitSha: 'abc', status, startedAt: iso(-1) } as DeploymentRun;
+      const backing = { ...state, getDeploymentRuns: () => [run] };
+      await resumeMaintenanceDeploys(backing, deps);
+      await resumeMaintenanceDeploys(backing, deps);
+      expect(deps.dispatch).toHaveBeenCalledTimes(claimed ? 0 : 1);
+      expect(branch.lastDeployDispatchStatus).toBe(claimed ? 'failed' : 'accepted');
+    }
+  });
   it('其他项目、其他提交、单服务、上次的部署均不能吞掉本次排队', async () => {
     const { branch, state, deps } = fixture();
     const run = { projectId: 'p', branchId: 'b', commitSha: 'abc', startedAt: iso(-1) } as DeploymentRun;
@@ -69,6 +82,25 @@ describe('自更新明确拒绝后的有界补发', () => {
     await resumeMaintenanceDeploys({ ...state, getDeploymentRuns }, deps);
     expect(deps.dispatch).toHaveBeenCalledTimes(1);
     expect(branch.lastDeployDispatchStatus).toBe('accepted');
+  });
+  it.each([
+    ['旧提交在排空期间完成', 'old', -7, undefined, true],
+    ['单服务先完成', 'abc', -1, 'web', true],
+    ['相同版本已经部署完成', 'abc', -7, undefined, false],
+    ['排队后已主动整分支回滚', 'old', -2, undefined, false],
+  ] as const)('%s 时按实际部署记录判断是否继续', async (_name, commitSha, start, profileId, shouldResume) => {
+    const { state, branch, deps } = fixture();
+    branch.lastDeploymentRunId = 'latest';
+    branch.lastDeployAt = iso(-1);
+    const run = { id: 'latest', projectId: 'p', branchId: 'b', commitSha, profileId,
+      startedAt: iso(start), finishedAt: iso(-1), status: 'running', events: [] } as DeploymentRun;
+    const backing = { ...state, getDeploymentRuns: () => [run], getDeploymentVersion: () => undefined };
+    const view = branchDeliveryFacts(branch, backing as any, { get: () => run });
+    expect(view.lastDeployDispatchStatus === 'queued').toBe(shouldResume);
+    await resumeMaintenanceDeploys(backing, deps);
+    await resumeMaintenanceDeploys(backing, deps);
+    expect(deps.dispatch).toHaveBeenCalledTimes(shouldResume ? 1 : 0);
+    expect(branch.maintenanceDeferredDeploy).toBeUndefined();
   });
   it('领取写入期间再次排空，可以安全归还未发出的请求，恢复后只派发一次', async () => {
     const { branch, state, deps } = fixture();
