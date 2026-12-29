@@ -51,6 +51,11 @@ test('P0 页面手机卡片化与文案方向去桌面化守卫', () => {
 
   const platforms = read('src/pages/PlatformsPage.tsx');
   assert.ok(platforms.includes('<MobileProvidersList'), '上游供应方页应挂载 MobileProvidersList');
+  assert.ok(platforms.includes('<ProviderPocketSubrailRows'), '桌面端供应方页应采用横向全宽口袋接力子轨，避免左侧头重脚轻');
+  assert.ok(!platforms.includes('<PocketGroupSummaryBar'), '供应方主行第一列不再堆叠多口袋胶囊塔');
+  const subrail = read('src/components/a3/ProviderPocketSubrail.tsx');
+  assert.ok(subrail.includes('pocket-group-subrail'), '全宽口袋子轨组件缺少标识');
+  assert.ok(subrail.includes('resolvePrimaryPocketSummary'), '当前生效密钥列应优先展示当前顶班口袋密钥');
   const mobileProviders = read('src/components/a3/MobileProvidersList.tsx');
   assert.ok(mobileProviders.includes('providers-mobile-list'), '上游供应方手机列表缺少标识');
   assert.ok(mobileProviders.includes('lg-mpocket-row'), '上游供应方手机卡应按槽位独立全宽展示多口袋');
