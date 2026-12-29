@@ -141,10 +141,10 @@ export default defineConfig({
           while (id.includes('/src/') && !seen.has(id)) {
             seen.add(id);
             const info = graph.getModuleInfo(id);
-            // Rollup 在分块时仍会遍历已裁掉的路由。强制分块可能引用已被移除的共享样式。
-            if (!info || info.isEntry || info.isIncluded === false) return;
+            if (!info || info.isEntry) return;
             if (info.dynamicImporters.length) {
-              if (info.importers.length || !info.dynamicallyImportedIds.length) return;
+              // 独立入口可能已裁掉整个懒加载页面及其样式。不要给被裁掉的页面强制创建孤立分块。
+              if (!info.isIncluded || info.importers.length || !info.dynamicallyImportedIds.length) return;
               return /\/src\/pages\/([\w-]+Page)\.tsx$/.exec(id)?.[1];
             }
             if (info.importers.length !== 1) return;
