@@ -232,6 +232,7 @@ try{
   const picture=meta.streams.find(s=>s.codec_type==='video');const rotation=picture.side_data_list?.find(s=>s.rotation)?.rotation||0;
   stage('encoded',[picture.width,picture.height,rotation]);
   assert.deepEqual([picture.width,picture.height,rotation],[1080,1920,0]);
+  stage("media-checked",true);
   const html=makeFilm(film);
   const ctx=await browser.newContext({...devices['iPhone 13'],viewport:{width:390,height:844},colorScheme:mode,isMobile:true,hasTouch:true,deviceScaleFactor:3,locale:'zh-CN'});
   const p=await ctx.newPage();await login(p,mode);await pause(p,1050);await theme(p,mode);p.setDefaultTimeout(11400);
