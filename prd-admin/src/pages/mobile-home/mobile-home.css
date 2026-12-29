@@ -128,7 +128,8 @@
 @media (max-width: 767px) {
   /* 限定预览挂件的定位区域。即使它在页面切换时量不到底栏，也不能盖住导航。 */
   body:has(.mobile-dock) > #cds-widget[data-cds-widget-root] {
-    display: block;
+    /* 预览站会强制设为 display: contents。没有盒子时底部预留的空间不会生效。 */
+    display: block !important;
     position: fixed;
     inset: 0 0 calc(var(--mobile-tab-height, 70px) + env(safe-area-inset-bottom, 0px));
     contain: layout;
