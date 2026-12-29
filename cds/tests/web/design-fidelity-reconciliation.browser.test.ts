@@ -1122,7 +1122,7 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
   header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
   button.primary { background: #7c3aed; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; }
   .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
-  .tabs button { background: #e2e8f0; border: 0; border-radius: 999px; padding: 6px 12px; }
+  .tabs div { background: #e2e8f0; border-radius: 999px; padding: 6px 12px; }
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   th, td { text-align: left; padding: 10px 12px; }
 </style></head>
@@ -1133,8 +1133,8 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
       <button type="button" class="primary">按参考价一键填好</button>
     </header>
     <div class="tabs">
-      <button type="button">全部</button>
-      <button type="button">文本</button>
+      <div>全部</div>
+      <div>文本</div>
     </div>
     <table>
       <thead><tr><th>模型名称</th><th>近 30 天调用</th><th>操作</th></tr></thead>
@@ -1144,7 +1144,7 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
 </body>
 </html>`;
 
-    // 洁净且补全 ARIA + 首屏下方含正常 top-sticky 分节条的候选页：不得因补 role="tab"/aria-pressed 或首屏外 sticky 工具栏被误报
+    // 洁净且补全 ARIA + 首屏下方含正常 top-sticky 分节条的候选页：不得因把 div 页签改为 button[role="tab"] 或首屏外 sticky 工具栏被误报
     const accessibleCleanLiveHtml = `<!doctype html>
 <html lang="zh-CN" data-theme="light">
 <head><meta charset="utf-8" /><style>
@@ -1178,7 +1178,7 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
 </body>
 </html>`;
 
-    // 劣化实现页：额外堆出 7 个冗余筛选控件 + 位于 >350 个 DOM 节点末尾的厚重吸底操作条 + 位于第 170+ 单元格之后的 3 处无 ellipsis 硬裁切
+    // 劣化实现页：额外堆出 7 个冗余筛选控件 + 透明 fixed <nav> 外壳包裹底色内条 + 位于第 180+ 单元格后由 td 内 div 承担的 3 处无 ellipsis 硬裁切
     const fillerDivs = '<div class="pad-node"></div>'.repeat(350);
     const fillerRows = '<tr><td>ok</td><td>1</td><td><a href="#ok">ok</a></td></tr>'.repeat(60);
     const bloatedLiveHtml = `<!doctype html>
@@ -1191,9 +1191,11 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
   .extra-filters { display: flex; gap: 8px; margin-bottom: 12px; }
   .extra-filters button { background: #e2e8f0; border: 0; border-radius: 999px; padding: 6px 12px; }
   table { width: 320px; border-collapse: collapse; table-layout: fixed; }
-  th, td { text-align: left; padding: 6px; width: 64px; white-space: nowrap; overflow: hidden; }
+  th, td { text-align: left; padding: 6px; width: 64px; }
+  .cell-clip { width: 52px; white-space: nowrap; overflow: hidden; }
   .pad-node { display: none; }
-  .heavy-bottom-bar { position: fixed; left: 0; right: 0; bottom: 0; height: 64px; background: #ffffff; border-top: 1px solid #cbd5e1; display: flex; align-items: center; justify-content: flex-end; padding: 0 24px; gap: 12px; }
+  nav.heavy-bottom-wrap { position: fixed; left: 0; right: 0; bottom: 0; height: 64px; background: transparent; display: flex; }
+  nav.heavy-bottom-wrap > .bar-inner { width: 100%; height: 100%; background: #ffffff; border-top: 1px solid #cbd5e1; display: flex; align-items: center; justify-content: flex-end; padding: 0 24px; gap: 12px; }
 </style></head>
 <body>
   <main>
@@ -1216,12 +1218,18 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
       <thead><tr><th>名称</th><th>调用</th><th>操作</th></tr></thead>
       <tbody>
         ${fillerRows}
-        <tr><td>doubao-tts-1.0-very-long-identifier</td><td>1123456 次调用超长无省略</td><td><a href="#edit">打开模型配置详情页入口</a></td></tr>
+        <tr>
+          <td><div class="cell-clip">doubao-tts-1.0-very-long-identifier</div></td>
+          <td><div class="cell-clip">1123456 次调用超长无省略</div></td>
+          <td><div class="cell-clip"><a href="#edit">打开模型配置详情页入口</a></div></td>
+        </tr>
       </tbody>
     </table>
-    <div class="heavy-bottom-bar">
-      <button type="button" class="primary">批量导出全部数据</button>
-    </div>
+    <nav class="heavy-bottom-wrap">
+      <div class="bar-inner">
+        <button type="button" class="primary">批量导出全部数据</button>
+      </div>
+    </nav>
   </main>
 </body>
 </html>`;

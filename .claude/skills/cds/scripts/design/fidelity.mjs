@@ -443,21 +443,25 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
       });
     }
   }
-  if (typeof srcFp.clippedCellCount === 'number' && typeof candFp.clippedCellCount === 'number'
-    && srcFp.clippedCellCount === 0 && candFp.clippedCellCount >= 1) {
-    const severeClip = candFp.clippedCellCount >= 3;
-    structureScore -= severeClip ? 18 : 10;
-    const sampleText = Array.isArray(candFp.clippedCellSamples) && candFp.clippedCellSamples.length > 0
-      ? `（如：${candFp.clippedCellSamples.slice(0, 3).join('、')}）`
-      : '';
-    rawDrifts.push({
-      id: 'layout-table-cell-clip',
-      dimension: 'layout',
-      severity: severeClip ? 'error' : 'warning',
-      summary: `候选页面检出 ${candFp.clippedCellCount} 处表格单元格内容硬裁切${sampleText}`,
-      expected: '0 处无省略号硬裁切或动作按钮越界单元格',
-      actual: `${candFp.clippedCellCount} 处硬裁切单元格`,
-    });
+  if (typeof srcFp.clippedCellCount === 'number' && typeof candFp.clippedCellCount === 'number') {
+    const addedClips = candFp.clippedCellCount - srcFp.clippedCellCount;
+    if (addedClips >= 1) {
+      const severeClip = addedClips >= 3;
+      structureScore -= severeClip ? 18 : 10;
+      const sampleText = Array.isArray(candFp.clippedCellSamples) && candFp.clippedCellSamples.length > 0
+        ? `（如：${candFp.clippedCellSamples.slice(0, 3).join('、')}）`
+        : '';
+      rawDrifts.push({
+        id: 'layout-table-cell-clip',
+        dimension: 'layout',
+        severity: severeClip ? 'error' : 'warning',
+        summary: `候选页面比源草稿新增 ${addedClips} 处表格单元格内容硬裁切${sampleText}`,
+        expected: srcFp.clippedCellCount === 0
+          ? '0 处无省略号硬裁切或动作按钮越界单元格'
+          : `不超过源草稿的 ${srcFp.clippedCellCount} 处硬裁切单元格`,
+        actual: `${candFp.clippedCellCount} 处硬裁切单元格`,
+      });
+    }
   }
   if (typeof srcFp.chartBarCount === 'number' && srcFp.chartBarCount >= 12 && typeof candFp.chartBarCount === 'number') {
     const barDiffRatio = Math.abs(srcFp.chartBarCount - candFp.chartBarCount) / srcFp.chartBarCount;
@@ -1074,8 +1078,8 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
 
     const horizontalOverflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
 
-    // 反向冗余控件检测 1：统计主内容区（排除左侧导航栏与 CDS 预览控件）的筛选/切换控件数量，
-    // 同时覆盖原生表单控件、ARIA 控件以及无 ARIA 属性的原型顶部工具条按钮，避免给实现补无障碍属性反而被误报
+    // 反向冗余控件检测前置：先用单一判据全量识别当前视口底部的厚重固定/底部吸附操作条
+    // （覆盖 footer/nav/div/section/aside，兼容透明外定位壳 + 有底色内层条，排除首屏外与 top-sticky 元素）
     const sidebarSet = new Set(leftSidebars);
     const insideSidebar = el => {
       for (const sb of sidebarSet) {
@@ -1087,11 +1091,45 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       el.closest('[data-cds-preview-widget], [id*="cds-preview"]')
       || /CDS[，, ]/i.test(el.getAttribute('aria-label') || ''),
     );
+    const hasOpaqueBg = el => {
+      const bg = getComputedStyle(el).backgroundColor;
+      return Boolean(bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent');
+    };
+    const countedBottomBars = [];
+    for (const el of document.querySelectorAll('footer, nav, div, section, aside')) {
+      if (insideSidebar(el) || isCdsFloatingWidget(el)) continue;
+      if (countedBottomBars.some(parent => parent.contains(el))) continue;
+      const s = getComputedStyle(el);
+      if (s.position !== 'fixed' && s.position !== 'sticky') continue;
+      if (!isVisible(el)) continue;
+      if (s.position === 'sticky') {
+        const bottomPx = Number.parseFloat(s.bottom);
+        if (s.bottom === 'auto' || Number.isNaN(bottomPx) || bottomPx > 48) continue;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width < vw * 0.45 || r.height < 36 || r.height > 140) continue;
+      if (r.bottom < vh - 28 || r.bottom > vh + 24 || r.top < vh * 0.55 || r.top >= vh) continue;
+      const hasInteractive = el.querySelector('button, a[href], input, select') !== null;
+      if (!hasInteractive) continue;
+      const hasVisibleBg = hasOpaqueBg(el) || [...el.children].some(child => {
+        if (!isVisible(child) || !hasOpaqueBg(child)) return false;
+        const cr = child.getBoundingClientRect();
+        return cr.width >= vw * 0.45 && cr.height >= 32;
+      });
+      if (hasVisibleBg) {
+        countedBottomBars.push(el);
+      }
+    }
+    const heavyBottomBarCount = countedBottomBars.length;
+    const isInBottomBar = el => countedBottomBars.some(bar => bar.contains(el));
+
+    // 反向冗余控件检测 1：统计主内容区（排除左侧导航栏、吸底条与 CDS 预览控件）的筛选/切换控件数量，
+    // 采用无障碍中立口径：原型使用 button/a/span/div/li/label 与实现使用 role="tab"/button 计数完全对称
     const filterRoot = [...document.querySelectorAll('main')].find(isVisible) ?? document.body;
     const seenFilterEls = new Set();
     let mainFilterControlCount = 0;
     const addFilterEl = el => {
-      if (!isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el) || seenFilterEls.has(el)) return;
+      if (!isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el) || isInBottomBar(el) || seenFilterEls.has(el)) return;
       seenFilterEls.add(el);
       mainFilterControlCount += 1;
     };
@@ -1103,22 +1141,8 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       if (/搜|筛|过滤|查找|search|filter/i.test(ph)) addFilterEl(inp);
     }
     const isInDataRows = el => Boolean(el.closest('table, tbody, tr, [role="grid"], [role="row"]'));
-    const isInBottomBar = el => {
-      let cur = el;
-      while (cur && cur !== document.body) {
-        const cs = getComputedStyle(cur);
-        if ((cs.position === 'fixed' || cs.position === 'sticky') && cur.getBoundingClientRect().top >= vh * 0.55) {
-          return true;
-        }
-        cur = cur.parentElement;
-      }
-      return false;
-    };
-    // 顶部筛选/页签控件不依赖 role="tab" 或 aria-pressed：同一位置无论原型用的是 button 还是无 ARIA 的 tab/seg 子项，
-    // 只要在数据区上方（y <= 280）或明确属于 tablist/toolbar/filter 容器内，都以同等口径计数
-    for (const el of filterRoot.querySelectorAll('button, [role="tab"], [role="tablist"] > a, [role="tablist"] > span, [class*="tabs"] > a, [class*="tabs"] > span, [class*="seg"] > span')) {
-      if (!isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el) || seenFilterEls.has(el)) continue;
-      if (isInDataRows(el) || isInBottomBar(el)) continue;
+    for (const el of filterRoot.querySelectorAll('button, [role="tab"]')) {
+      if (!isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el) || isInDataRows(el) || isInBottomBar(el)) continue;
       const r = el.getBoundingClientRect();
       if (r.width > 260 || r.height > 56) continue;
       const inToolbarOrTabs = Boolean(el.closest('[role="tablist"], [role="toolbar"], [class*="filter"], [class*="toolbar"], [class*="tabs"], [class*="seg"]'));
@@ -1126,57 +1150,44 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
         addFilterEl(el);
       }
     }
-
-    // 反向冗余控件检测 2：全量扫描可见的底部固定/底部吸附厚操作条（排除首屏下方尚未吸附的顶部 sticky 元素，
-    // 且不截断在 DOM 前 320 个节点，避免致密页面漏检 DOM 末尾的吸底操作条）
-    let heavyBottomBarCount = 0;
-    const countedBottomBars = [];
-    for (const el of document.querySelectorAll('footer, div, section, aside')) {
-      if (insideSidebar(el) || isCdsFloatingWidget(el)) continue;
-      if (countedBottomBars.some(parent => parent.contains(el))) continue;
-      const s = getComputedStyle(el);
-      if (s.position !== 'fixed' && s.position !== 'sticky') continue;
-      if (!isVisible(el)) continue;
-      if (s.position === 'sticky') {
-        // 仅统计底部吸附（明确设置了 bottom 偏移），排除文档流下方的 position: sticky; top: 0 分节标题/工具栏
-        const bottomPx = Number.parseFloat(s.bottom);
-        if (s.bottom === 'auto' || Number.isNaN(bottomPx) || bottomPx > 48) continue;
-      }
+    // 兼容原型里用 div / li / label / span / a 直接画出的无 button/ARIA 页签与分段项（若内含已计数的原生控件则跳过外层防重）
+    for (const el of filterRoot.querySelectorAll('[role="tablist"] > *, [class*="tabs"] > *, [class*="seg"] > *')) {
+      if (seenFilterEls.has(el) || !isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el) || isInDataRows(el) || isInBottomBar(el)) continue;
+      if (el.querySelector('button, [role="tab"], select, input[type="search"], [role="combobox"]')) continue;
       const r = el.getBoundingClientRect();
-      if (r.width < vw * 0.45 || r.height < 36 || r.height > 140) continue;
-      // 必须确实处于当前可视视口底部区域（排除首屏之外 r.top >= vh 或 r.bottom > vh + 24 的元素）
-      if (r.bottom < vh - 28 || r.bottom > vh + 24 || r.top < vh * 0.55 || r.top >= vh) continue;
-      const hasInteractive = el.querySelector('button, a[href], input, select') !== null;
-      const hasVisibleBg = s.backgroundColor && s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent';
-      if (hasInteractive && hasVisibleBg) {
-        heavyBottomBarCount += 1;
-        countedBottomBars.push(el);
-      }
+      if (r.width < 16 || r.width > 260 || r.height < 16 || r.height > 56) continue;
+      if (!cleanText(el)) continue;
+      addFilterEl(el);
     }
 
-    // 表格单元格局部硬裁切检测：全量扫描所有可见表格单元格（不截断在前 160 个节点），
+    // 表格单元格局部硬裁切检测：全量扫描所有可见表格单元格及其内部承担裁切的包裹容器（按单元格去重计数），
     // 识别无 ellipsis 省略号的硬切文本以及单元格内操作按钮越界
     let clippedCellCount = 0;
     const clippedCellSamples = [];
     for (const cell of document.querySelectorAll('th, td, [role="columnheader"], [role="cell"]')) {
       if (!isVisible(cell)) continue;
-      const s = getComputedStyle(cell);
-      if (s.overflowX === 'auto' || s.overflowX === 'scroll') continue;
-      const clipBox = s.overflowX === 'hidden' || s.overflowX === 'clip';
-      const cellRect = cell.getBoundingClientRect();
       let clipped = false;
-      if (clipBox && cell.clientWidth > 0 && (cell.scrollWidth - cell.clientWidth) > 3 && s.textOverflow !== 'ellipsis') {
-        clipped = true;
-      }
-      if (!clipped && clipBox) {
-        for (const action of cell.querySelectorAll('button, a[href]')) {
+      const candidates = [cell, ...cell.querySelectorAll('div, span, p, a, button')];
+      for (const box of candidates) {
+        if (!isVisible(box)) continue;
+        const s = getComputedStyle(box);
+        if (s.overflowX === 'auto' || s.overflowX === 'scroll') continue;
+        const clipBox = s.overflowX === 'hidden' || s.overflowX === 'clip';
+        if (!clipBox) continue;
+        if (box.clientWidth > 1 && (box.scrollWidth - box.clientWidth) > 3 && s.textOverflow !== 'ellipsis') {
+          clipped = true;
+          break;
+        }
+        const boxRect = box.getBoundingClientRect();
+        for (const action of box.querySelectorAll('button, a[href]')) {
           if (!isVisible(action)) continue;
           const ar = action.getBoundingClientRect();
-          if (ar.right > cellRect.right + 2 || ar.left < cellRect.left - 2) {
+          if (ar.right > boxRect.right + 2 || ar.left < boxRect.left - 2) {
             clipped = true;
             break;
           }
         }
+        if (clipped) break;
       }
       if (clipped) {
         clippedCellCount += 1;
