@@ -39,6 +39,12 @@ async function run() {
   PERCEPTION_MAP_BRANCH   同一条 CDS 分支的 ID，不能填主分支
   PERCEPTION_MAP_SHA      与运行接口、部署记录同时匹配的完整 40 位提交
 
+原线路业务回执
+  PERCEPTION_MAP_READ_TOKEN   仅在感知进程设置的单用途随机值，32 字节经小写十六进制编码。
+在目标 MAP 测试分支给 MAP_PERCEPTION_READER_SHA256 配置该 64 字符串的 SHA-256 十六进制摘要。
+不配置时只读目录汇总，无法确认业务恢复。不要将值写入命令行、仓库、浏览器或审计文件。
+上次额度拒绝只提示核对额度。原模型实际生成、保存且同一线路两次复核通过后才能关闭预警。
+
 默认将原子摘要和专项监测队列保存在 .cds/perception。独立部署时设置 PERCEPTION_STATE
 指向 CDS 状态目录下的 perception 文件夹。只给感知进程写权限，每个目录只启动一个实例。
 用系统所有者身份访问 /perception。没有新采样超过 30 秒会提示断流，历史回放需要单独选择。
@@ -51,8 +57,8 @@ async function run() {
 
 CDS Self 源码预览可保留常规构建，只在目标分支的启动命令末尾以
 node ../perception/self-preview.mjs 替代 node dist/index.js。
-只对该分支配置以上三项。预览须启用独立登录、CDS_PREVIEW_INSTANCE=1、CDS_STORAGE_MODE=json。
-退出时发送 SIGTERM。回退时恢复原命令并移除这三个分支设置，保留已有回执。`);
+只对该分支配置目标和可选的专用读取凭据。预览须启用独立登录、CDS_PREVIEW_INSTANCE=1、CDS_STORAGE_MODE=json。
+退出时发送 SIGTERM。回退时恢复原命令并移除相关分支设置和 MAP 端摘要，保留已有回执。`);
     return;
   }
   process.umask(0o077);
