@@ -825,6 +825,33 @@ public class GatewayKeyGateContractTests
     [Theory]
     [InlineData("Key limit exceeded (total limit). Does not reset.", true)]
     [InlineData("Access denied", false)]
+    public async Task LiteraryChatStream_PersistsStructuredBillingOnTheRejectedAttempt(string message, bool quota)
+    {
+        var payload = JsonSerializer.Serialize(new { error = new { message, code = 403 } });
+        var handler = new NativeResponsesHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)
+        { Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json") }));
+        var dones = new List<LlmLogDone>();
+        var gateway = NativeResponsesGateway(NativeResponsesResolver(offeringId: "tracked-route"), handler,
+            NativeResponsesLogWriter([], dones).Object);
+        await foreach (var _ in gateway.StreamAsync(new GatewayRequest
+        {
+            AppCallerCode = AppCallerRegistry.LiteraryAgent.Content.Chat,
+            ModelType = "chat",
+            RequestBody = new JsonObject
+            {
+                ["model"] = "auto",
+                ["messages"] = new JsonArray { new JsonObject { ["role"] = "user", ["content"] = "test" } },
+            },
+            Context = new GatewayRequestContext { ModelPolicy = "auto" },
+        })) { }
+        var attempt = dones.Single().ProviderAttempts!.Single(a => a.ReachedProvider == true);
+        attempt.StatusCode.ShouldBe(403);
+        attempt.BillingErrorCode.ShouldBe(quota ? GatewayBillingFailure.QuotaExceeded : null);
+    }
+
+    [Theory]
+    [InlineData("Key limit exceeded (total limit). Does not reset.", true)]
+    [InlineData("Access denied", false)]
     public async Task NativeResponses_QuotaDenialPreservesEvidenceAndUsesRecoverableHealth(string message, bool quota)
     {
         var payload = JsonSerializer.Serialize(new { error = new { message, code = 403 } });
@@ -841,8 +868,9 @@ public class GatewayKeyGateContractTests
                 NativeResponsesRequest(new JsonObject { ["store"] = false, ["input"] = "test" }, "native-403"));
             response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
             (await response.Content.ReadAsStringAsync()).ShouldBe(payload);
-            dones.Single().ProviderAttempts!.Last(x => x.ReachedProvider == true).Error.ShouldBe(
-                quota ? GatewayBillingFailure.QuotaExceeded : "NATIVE_RESPONSES_UPSTREAM_FAILED");
+            var rejected = dones.Single().ProviderAttempts!.Last(x => x.ReachedProvider == true);
+            rejected.Error.ShouldBe(quota ? GatewayBillingFailure.QuotaExceeded : "NATIVE_RESPONSES_UPSTREAM_FAILED");
+            rejected.BillingErrorCode.ShouldBe(quota ? GatewayBillingFailure.QuotaExceeded : null);
             resolver.Verify(x => x.RecordFailureAsync(It.Is<ModelResolutionResult>(r => r.OfferingId == "tracked-route"),
                 It.IsAny<CancellationToken>()), quota ? Times.Once() : Times.Never());
             resolver.Verify(x => x.RecordUnavailableAsync(It.IsAny<ModelResolutionResult>(), It.IsAny<CancellationToken>()),

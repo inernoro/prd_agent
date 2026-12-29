@@ -222,6 +222,7 @@ public class ModelCatalogContractProbeTests
         var catalog = new FakeCatalog(false, healthStatus: "Unavailable");
         var focus = await new ModelCatalogContractProbe(catalog, gateway).CheckLiteraryChatAsync(default);
         var route = Assert.Single(focus.LiteraryRoutes);
+        Assert.True(route.IsDefault);
         Assert.DoesNotContain("provider-primary", System.Text.Json.JsonSerializer.Serialize(focus));
         Assert.Empty(gateway.ResolveCalls);
         var client = new GatewayLLMClient(gateway, AppCallerRegistry.LiteraryAgent.Content.Chat, "chat",

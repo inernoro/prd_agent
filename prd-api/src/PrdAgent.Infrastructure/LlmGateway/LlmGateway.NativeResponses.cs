@@ -223,7 +223,8 @@ public partial class LlmGateway
         {
             if (observer is not null) auditBody = observer.AuditBody;
             var duration = (long)(DateTime.UtcNow - started).TotalMilliseconds;
-            CompleteLastSendAttempt(attempts, outcome.StatusCode, duration, outcome.ErrorCode);
+            CompleteLastSendAttempt(attempts, outcome.StatusCode, duration, outcome.ErrorCode,
+                billing: GatewayBillingFailure.FromCode(outcome.ErrorCode));
             await FinishRawLogAsync(logId, outcome.StatusCode, auditBody, duration, resolved, request, transport,
                 CancellationToken.None, attempts, responseHeaders);
             if (lease is not null) await lease.DisposeAsync();

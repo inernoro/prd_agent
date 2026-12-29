@@ -26,6 +26,7 @@ internal sealed class LiteraryRecovery(TimeProvider clock)
     private Receipt? _receipt;
     private DateTimeOffset _eligibleAt;
     private bool _requireHalfOpen;
+    private bool _isDefault;
     private Attempt? _active;
 
     internal LiteraryModelRoute? Candidate(Receipt? receipt)
@@ -47,12 +48,14 @@ internal sealed class LiteraryRecovery(TimeProvider clock)
                 && snapshot.FailureCount == 1
                 && snapshot.LiteraryRoutes.Where(r => r is { Eligible: true, Health: "Unavailable" }).ToArray() is [var candidate])
             {
-                if (_route != candidate || _receipt?.Phase is "delivered" or "confirmed")
+                if (_route is null || _route.PublicId != candidate.PublicId || _route.Platform != candidate.Platform
+                    || _route.Model != candidate.Model || _receipt?.Phase is "delivered" or "confirmed")
                 {
-                    _route = candidate;
                     _active = null;
                     _receipt = new("waiting", now, ModelCode: DisplayCode(candidate.PublicId));
                 }
+                _route = candidate;
+                _isDefault = candidate.IsDefault;
                 _requireHalfOpen = true;
                 _eligibleAt = now;
             }
@@ -60,6 +63,7 @@ internal sealed class LiteraryRecovery(TimeProvider clock)
             {
                 _eligibleAt = DateTimeOffset.MinValue;
                 _requireHalfOpen = false;
+                _isDefault = false;
             }
 
             if (_route is null || _receipt is null) return null;
@@ -73,6 +77,8 @@ internal sealed class LiteraryRecovery(TimeProvider clock)
             else if (same && _active is null)
             {
                 // 同线路可能先被其他业务恢复。仍需一次新的文学创作交付，不能永远等待下一次熔断。
+                _isDefault = snapshot.LiteraryRoutes.Any(r => r.IsDefault && r.PublicId == _route.PublicId
+                    && r.Platform == _route.Platform && r.Model == _route.Model && r.Health == "Healthy" && !r.Eligible);
                 _eligibleAt = now;
             }
             return _receipt;
@@ -84,7 +90,9 @@ internal sealed class LiteraryRecovery(TimeProvider clock)
         lock (_gate)
         {
             var now = clock.GetUtcNow();
-            if (_route is null || _receipt is null || _active != null || _route.PublicId != publicId
+            // 默认请求不带 modelId。仅当两份目录均指向原线路时采集，最终仍由网关首帧验明实际命中。
+            if (_route is null || _receipt is null || _active != null
+                || (string.IsNullOrWhiteSpace(publicId) ? !_isDefault : _route.PublicId != publicId)
                 || now < _eligibleAt || now - _eligibleAt > TimeSpan.FromSeconds(60)) return null;
             _receipt = new("running", _eligibleAt, now, ModelCode: _receipt.ModelCode);
             _eligibleAt = DateTimeOffset.MinValue;

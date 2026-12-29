@@ -159,7 +159,7 @@ public sealed class ModelCatalogContractProbe
                         && actual.IsRecoveryProbeAvailable == member.IsRecoveryProbeAvailable)
                     {
                         routes.Add(new(publicId, member.ActualPlatformId, member.ActualModelId,
-                            member.HealthStatus, member.IsRecoveryProbeAvailable));
+                            member.HealthStatus, member.IsRecoveryProbeAvailable, pool.IsDefault && runtime.IsDefault));
                     }
 
                     if (!runtimeByPublicId.ContainsKey(publicId))
@@ -240,7 +240,8 @@ public sealed record ModelCatalogContractProbeResult(
     public IReadOnlyList<LiteraryModelRoute> LiteraryRoutes { get; init; } = [];
 }
 
-public sealed record LiteraryModelRoute(string PublicId, string Platform, string Model, string Health, bool Eligible);
+public sealed record LiteraryModelRoute(string PublicId, string Platform, string Model, string Health, bool Eligible,
+    bool IsDefault = false);
 
 public sealed record LiteraryChatAvailability(
     int Total, int Available, int Unavailable, int ProbeEligible, bool? DefaultAvailable);

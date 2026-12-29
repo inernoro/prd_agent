@@ -23,8 +23,8 @@ internal static class LiteraryFailureHistory
     internal static bool IsQuota(int? status, string? diagnostic, string? attemptCode)
     {
         if (status is not (402 or 403 or 429)) return false;
-        if (GatewayBillingFailure.FromCode(attemptCode)?.Code == GatewayBillingFailure.QuotaExceeded)
-            return true;
+        if (GatewayBillingFailure.FromCode(attemptCode) is { } billing)
+            return billing.Code == GatewayBillingFailure.QuotaExceeded;
         // 存量原生日志把结构化终态留在 AnswerText。只识别该契约的 error，不匹配正文。
         if (diagnostic is not { Length: > 0 and <= 65536 }) return false;
         try
@@ -58,13 +58,13 @@ internal static class LiteraryFailureHistory
                     ? x.AnswerText : null,
                 // 旧记录和无需重试的成功记录允许没有尝试数组。服务端先归一为空数组。
                 Attempts = (x.ProviderAttempts ?? new List<LlmProviderAttempt>())
-                    .Select(a => new { a.StatusCode, a.ReachedProvider, a.Error, a.Model, a.PlatformId }),
+                    .Select(a => new { a.StatusCode, a.ReachedProvider, a.BillingErrorCode, a.Model, a.PlatformId }),
             }).FirstOrDefaultAsync(ct);
         if (result == null || result.Status != "failed" || result.IsFallback == true) return null;
         var last = result.Attempts?.LastOrDefault(a => a.ReachedProvider == true);
         if (last == null || last.Model != route.Model || last.PlatformId != route.Platform
             || last.StatusCode != result.StatusCode) return null;
-        return IsQuota(result.StatusCode, result.Diagnostic, last.Error)
+        return IsQuota(result.StatusCode, result.Diagnostic, last.BillingErrorCode)
             ? new DateTimeOffset(DateTime.SpecifyKind(result.StartedAt, DateTimeKind.Utc)) : null;
     }
 }

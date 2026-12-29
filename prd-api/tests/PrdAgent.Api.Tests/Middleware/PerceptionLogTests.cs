@@ -37,6 +37,7 @@ public sealed class PerceptionLogTests
     {
         Assert.True(LiteraryFailureHistory.IsQuota(403, QuotaTerminal, "NATIVE_RESPONSES_UPSTREAM_FAILED"));
         Assert.True(LiteraryFailureHistory.IsQuota(429, null, GatewayBillingFailure.QuotaExceeded));
+        Assert.False(LiteraryFailureHistory.IsQuota(403, QuotaTerminal, GatewayBillingFailure.AccountOverdue));
         Assert.False(LiteraryFailureHistory.IsQuota(200, QuotaTerminal, GatewayBillingFailure.QuotaExceeded));
         Assert.False(LiteraryFailureHistory.IsQuota(403, QuotaTerminal.Replace("Key limit exceeded", "Forbidden"), null));
         Assert.False(LiteraryFailureHistory.IsQuota(403, QuotaTerminal.Replace("_gateway_audit", "body"), null));
@@ -91,6 +92,13 @@ public sealed class PerceptionLogTests
             success.ProviderAttempts = null;
             await logs.InsertOneAsync(success);
             Assert.Null(await Read());
+
+            var stream = Row(0);
+            stream.AnswerText = "";
+            stream.ProviderAttempts![0].Error = "opaque";
+            stream.ProviderAttempts[0].BillingErrorCode = GatewayBillingFailure.QuotaExceeded;
+            await logs.InsertOneAsync(stream);
+            Assert.Equal(now, await Read());
         }
         finally { await client.DropDatabaseAsync(dbName); }
     }
@@ -223,18 +231,54 @@ public sealed class PerceptionLogTests
         Assert.Equal(2, reads);
     }
 
-    private static ModelCatalogContractProbeResult Sample(string health = "Unavailable", string platform = "provider-A")
+    private static ModelCatalogContractProbeResult Sample(string health = "Unavailable", string platform = "provider-A", bool isDefault = false)
     {
         var bad = health == "Unavailable";
         return new(bad ? 1 : 0, 1, 2, "internal", [])
         {
-            LiteraryChat = new(2, bad ? 1 : 2, bad ? 1 : 0, bad ? 1 : 0, true),
-            LiteraryRoutes = [new("public-model", platform, "actual-model", health, bad)],
+            LiteraryChat = new(2, bad ? 1 : 2, bad ? 1 : 0, bad ? 1 : 0, !(bad && isDefault)),
+            LiteraryRoutes = [new("public-model", platform, "actual-model", health, bad, isDefault)],
         };
     }
 
     private static LLMStreamChunk Start(string platform = "provider-A", bool halfOpen = true, bool fallback = false)
         => new() { Type = "start", RouteReceipt = StreamRouteReceipt.Create("public-model", platform, "actual-model", halfOpen, fallback) };
+
+    [Theory]
+    [InlineData("provider-A", false, "confirmed")]
+    [InlineData("provider-B", false, "failed")]
+    [InlineData("provider-A", true, "fallback")]
+    public void DefaultSelectionMustProveItsActualRoute(string platform, bool fallback, string expected)
+    {
+        var tracker = new LiteraryRecovery(new FixedTime());
+        tracker.Observe(Sample());
+        Assert.Null(tracker.Begin(""));
+        tracker.Observe(Sample(isDefault: true));
+        using var attempt = Assert.IsType<LiteraryRecovery.Attempt>(tracker.Begin(""));
+        attempt.Read(Start(platform, fallback: fallback));
+        attempt.Read(new() { Type = "delta", Content = "test" });
+        attempt.Read(new() { Type = "done" });
+        attempt.Saved(1, 0);
+        var receipt = tracker.Observe(Sample("Healthy", isDefault: true));
+        Assert.Equal(expected, receipt?.Phase);
+        Assert.Equal(expected == "confirmed" ? 1 : 0, receipt?.Markers);
+    }
+
+    [Fact]
+    public void DefaultSelectionFollowsCurrentCatalogAfterAnotherWorkloadRestoredTheRoute()
+    {
+        var tracker = new LiteraryRecovery(new FixedTime());
+        tracker.Observe(Sample(isDefault: true));
+        tracker.Observe(Sample("Healthy"));
+        Assert.Null(tracker.Begin(""));
+        tracker.Observe(Sample("Healthy", isDefault: true));
+        using var attempt = Assert.IsType<LiteraryRecovery.Attempt>(tracker.Begin(""));
+        attempt.Read(Start(halfOpen: false));
+        attempt.Read(new() { Type = "delta", Content = "test" });
+        attempt.Read(new() { Type = "done" });
+        attempt.Saved(1, 0);
+        Assert.Equal("confirmed", tracker.Observe(Sample("Healthy", isDefault: true))?.Phase);
+    }
 
     [Fact]
     public void RecoveryRequiresTheSameHalfOpenRouteAndCompletedPersistedWork()
