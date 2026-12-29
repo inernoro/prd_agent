@@ -309,7 +309,8 @@
   /* R-24 / R-32：手机端页面名已归属 48px 顶栏，正文不再视觉重复大标题（保留可访问语义） */
   .a3-head > div > h1,
   .lg-app-caller-header h1,
-  .lg-page-heading h1 {
+  .lg-page-heading h1,
+  .lg-logs-title-line > h1 {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -500,6 +501,14 @@
   }
 
   /* R-36：桌面宽表与手机卡片的统一响应切换 */
+  .lg-app-caller-mobile-facts dd .lg-app-caller-stack,
+  .lg-app-caller-mobile-facts dd select {
+    width: 100%;
+    min-width: 0;
+    max-width: 100% !important;
+    box-sizing: border-box;
+  }
+
   .lg-desktop-only-table {
     display: none !important;
   }

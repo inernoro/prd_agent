@@ -29,6 +29,10 @@ test('MAP 移动端外壳契约：48px 单行顶栏、原位搜索、五槽底�
   const sheet = read('src/components/a3/MobileBottomSheet.tsx');
   assert.ok(sheet.includes('createPortal'), 'MobileBottomSheet 必须通过 createPortal 挂载到 document.body');
   assert.ok(sheet.includes('setPointerCapture'), 'MobileBottomSheet 应支持手柄区下拉手势关闭');
+
+  const mobileCss = read('src/components/a3/mobile-shell.css');
+  assert.ok(mobileCss.includes('.lg-logs-title-line > h1'), '手机端应视觉隐藏请求记录页重复 H1');
+  assert.ok(mobileCss.includes('.lg-app-caller-mobile-facts dd select'), '/app-callers 二列格内联下拉框应限制在格宽内防裁切');
 });
 
 test('P0 页面手机卡片化与文案方向去桌面化守卫', () => {
