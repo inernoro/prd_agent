@@ -322,4 +322,87 @@ public class HuggingFaceLeaderboardFetcherTests
         Assert.Same(fallback.Result, result);
         Assert.Equal(1, fallback.Calls);
     }
+
+    private sealed class ThrowingHandler(Func<Uri, Exception> fail) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            => Task.FromException<HttpResponseMessage>(fail(request.RequestUri!));
+    }
+
+    [Fact]
+    public async Task 出站安全校验拦截DNS污染时保留失败审计并回退备用源()
+    {
+        HuggingFaceLeaderboardFetcher.ResponseEvidence? evidence = null;
+        var fallback = new Fallback();
+        // SafeOutboundHttpHandlerFactory 在 DNS 解析为空或指向保留/内网地址时直接抛裸 InvalidOperationException。
+        var client = new HttpClient(new ThrowingHandler(_ =>
+            new InvalidOperationException("出站请求不允许连接内网或保留地址")));
+
+        var result = await new HuggingFaceLeaderboardFetcher(
+            client,
+            e => { evidence = e; return Task.CompletedTask; },
+            fallback: fallback).FetchAsync("agent", default);
+
+        Assert.Same(fallback.Result, result);
+        Assert.Equal(1, fallback.Calls);
+        Assert.NotNull(evidence);
+        Assert.Null(evidence!.StatusCode);
+        Assert.Equal("failed", evidence.Outcome);
+        Assert.Equal("InvalidOperationException", evidence.ErrorType);
+        var localFailure = JsonNode.Parse(evidence.Summary)!["localFailure"]!.GetValue<string>();
+        Assert.Contains("内网或保留地址", localFailure);
+    }
+
+    [Fact]
+    public async Task 出口拦截返回非Json页面时保留响应审计并回退备用源()
+    {
+        HuggingFaceLeaderboardFetcher.ResponseEvidence? evidence = null;
+        var fallback = new Fallback();
+        var client = new HttpClient(new Handler(_ => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent("<html><body>blocked</body></html>"),
+        }));
+
+        var result = await new HuggingFaceLeaderboardFetcher(
+            client,
+            e => { evidence = e; return Task.CompletedTask; },
+            fallback: fallback).FetchAsync("agent", default);
+
+        Assert.Same(fallback.Result, result);
+        Assert.Equal(1, fallback.Calls);
+        Assert.NotNull(evidence);
+        Assert.Equal(200, evidence!.StatusCode);
+        Assert.Equal("JsonReaderException", evidence.ErrorType);
+    }
+
+    [Theory]
+    [InlineData("partial")]
+    [InlineData("missing_key")]
+    public async Task 官方Json结构或完整性异常即使配置备用源也不得静默回退(string kind)
+    {
+        var fallback = new Fallback();
+        var payload = kind == "partial"
+            ? new JsonObject { ["partial"] = true, ["num_rows_total"] = 5, ["rows"] = new JsonArray() }
+            : new JsonObject { ["unexpected"] = true };
+        var client = new HttpClient(new Handler(_ => Json(payload)));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new HuggingFaceLeaderboardFetcher(client, fallback: fallback).FetchAsync("agent", default));
+        Assert.Equal(0, fallback.Calls);
+    }
+
+    [Fact]
+    public async Task 出站拦截后审计写入失败不得跳过审计异常回退备用源()
+    {
+        var fallback = new Fallback();
+        var client = new HttpClient(new ThrowingHandler(_ =>
+            new InvalidOperationException("出站请求不允许连接内网或保留地址")));
+
+        await Assert.ThrowsAsync<HuggingFaceLeaderboardFetcher.AuditException>(() =>
+            new HuggingFaceLeaderboardFetcher(
+                client,
+                _ => Task.FromException(new TimeoutException("audit db down")),
+                fallback: fallback).FetchAsync("agent", default));
+        Assert.Equal(0, fallback.Calls);
+    }
 }
