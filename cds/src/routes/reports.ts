@@ -34,6 +34,8 @@ import { Router, type Request, type Response, json as expressJson, text as expre
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import type { StateService } from '../services/state.js';
+import type { SelfCheckDoc, SelfCheckItem } from '../services/self-check.js';
+import { SELF_CHECK_PATH } from '../services/self-check-path.js';
 import type { GitHubAppClient } from '../services/github-app-client.js';
 import { resolveActorFromRequest } from '../services/actor-resolver.js';
 import { buildZip } from '../utils/zip.js';
@@ -41,6 +43,8 @@ import { buildPipelineSeries, buildPipelineOverview } from '../services/acceptan
 import { buildReportsOverview, effectiveVerdict } from '../services/acceptance-overview.js';
 import { AcceptanceTaskService } from '../services/acceptance-tasks.js';
 import { assertProjectAccess } from './projects.js';
+import { isHumanSystemOwner } from '../services/human-auth.js';
+import { ReportVideoBackfill, VIDEO_BATCH_LIMIT, videoInventory, type VideoCandidate } from '../services/report-video-backfill.js';
 
 /**
  * Project-scoped agent key (cdsp_) stamped on the request by the auth gate.
@@ -388,6 +392,31 @@ function sendReportContent(res: Response, format: ReportFormat, content: string)
   res.send(content);
 }
 
+/** 只扩充控制面自检的成功响应。原处理器负责鉴权和采样，不能改动缓存或项目巡检。 */
+export function registerReportVideoCheck(app: Router, state: StateService) {
+  app.get(SELF_CHECK_PATH, (req, res, next) => {
+    if (req.query.projectInspection !== undefined) return next();
+    const send = res.json.bind(res);
+    res.json = (doc?: SelfCheckDoc) => {
+      if (res.statusCode !== 200 || doc?.serviceId !== 'cds' || !doc.checks) return send(doc);
+      const now = Date.now();
+      const failed = state.reportVideoDetectionFailedSince(now - 10 * 60_000);
+      const message = failed
+        ? '近十分钟有报告的视频标记识别失败，请检查解析线程并重新统计缺失标记。'
+        : '近十分钟未记录到报告写入时的视频识别失败。';
+      const item: SelfCheckItem = {
+        componentId: 'reports.video-detection', componentType: 'self', time: new Date(now).toISOString(),
+        observedUnit: 'flag', observedValue: failed ? 1 : 0, status: failed ? 'fail' : 'pass',
+        output: message, publicMessage: message,
+        'cds:monitor': { name: 'CDS · 报告视频识别', publicName: '报告视频识别', op: 'eq', value: 0,
+          intervalSeconds: 300, failuresToAlarm: 1, severity: 'P2', environment: 'production' },
+      };
+      return send({ ...doc, status: failed ? 'fail' : doc.status, checks: { ...doc.checks, [item.componentId]: item } });
+    };
+    next();
+  });
+}
+
 export function createReportsRouter(deps: ReportsRouterDeps): Router {
   const router = Router();
   const { stateService } = deps;
@@ -399,6 +428,49 @@ export function createReportsRouter(deps: ReportsRouterDeps): Router {
   const textParser = expressText({ limit: '12mb', type: ['text/*', 'application/markdown'] });
   const rawParser = expressRaw({ limit: '12mb', type: 'multipart/form-data' });
   const assetParser = expressRaw({ limit: `${MAX_ASSET_BYTES}b`, type: Object.keys(UPLOADABLE_IMAGE_TYPES) });
+
+  // 明确验证身份。未启用登录或只取得读取授权，都不能靠没有项目戳获得全站写权限。
+  const backfill = new ReportVideoBackfill(stateService);
+  function canBackfill(req: Request, projectId: unknown) {
+    const key = projectKeyOf(req);
+    return key ? Boolean(key.projectId && projectId === key.projectId) : isHumanSystemOwner(req);
+  }
+  const invalidBatch = { error: 'invalid_batch', message: '批次无效，请重新统计后提交最多五份报告。' };
+  const forbidden = { error: 'forbidden', message: '当前身份无法维护这些报告，请核对项目授权或联系系统所有者。' };
+  const validId = (value: unknown): value is string => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
+  router.get('/reports/video-backfill', (req, res) => {
+    const { projectId = projectKeyOf(req)?.projectId ?? null, after = '', limit = '1' } = req.query;
+    if (!canBackfill(req, projectId)) return res.status(403).json(forbidden);
+    if ((projectId !== null && !validId(projectId)) || (after !== '' && !validId(after))
+        || typeof limit !== 'string' || !/^[1-9]$/.test(limit) || Number(limit) > VIDEO_BATCH_LIMIT) {
+      return res.status(400).json(invalidBatch);
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(videoInventory(stateService, projectId, after, Number(limit)));
+  });
+  router.post('/reports/video-backfill', expressJson({ limit: '4kb' }), async (req, res) => {
+    const { projectId, candidates, apply } = req.body ?? {};
+    if (!canBackfill(req, projectId)) return res.status(403).json(forbidden);
+    if (apply !== true || (projectId !== null && !validId(projectId))
+        || Object.keys(req.body).some(key => !['projectId', 'candidates', 'apply'].includes(key))
+        || !Array.isArray(candidates) || !candidates.length || candidates.length > VIDEO_BATCH_LIMIT
+        || !candidates.every((item: VideoCandidate) => validId(item?.id) && Object.keys(item).length === 2
+          && typeof item.version === 'string' && /^[a-f0-9]{64}$/.test(item.version))
+        || new Set(candidates.map(item => item.id)).size !== candidates.length) {
+      return res.status(400).json(invalidBatch);
+    }
+    const controller = new AbortController();
+    res.once('close', () => controller.abort());
+    try {
+      const results = await backfill.apply(projectId, candidates, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!results) return res.status(409).json({ error: 'busy', message: '已有批次正在处理，请稍后重新统计。' });
+      return res.json({ projectId, results });
+    } catch {
+      if (controller.signal.aborted) return;
+      return res.status(503).json({ error: 'unconfirmed', message: '未能确认保存结果，请先核对持久化状态，再重新统计。' });
+    }
+  });
 
   // POST /api/reports/assets — upload one screenshot before the textual report.
   // Reports keep their 10MB text safety cap, while any number of screenshots can

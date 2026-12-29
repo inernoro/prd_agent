@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.47"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.49"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -4853,7 +4853,7 @@ def _decision_confirmation(args: argparse.Namespace, project: str, request: Call
         # Show the link before blocking. Keep stdout a single, final JSON receipt.
         print(json.dumps(link, ensure_ascii=False), file=sys.stderr, flush=True)
     if not request_id or not re.fullmatch(r"[a-f0-9-]{36}", request_id):
-        die("请使用原确认请求编号继续等待")
+        die("请使用原确认请求编号查询结果")
     path = route + "/" + args.id + "?" + urllib.parse.urlencode({"requestId": request_id})
     deadline = time.monotonic() + args.timeout
     while True:
@@ -4871,7 +4871,7 @@ def _decision_confirmation(args: argparse.Namespace, project: str, request: Call
             die("无法核对决策确认状态，请检查原请求")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            die("成员尚未确认，请用原请求编号继续等待，不要重新发起", code=3, extra={"confirmation": receipt})
+            die("成员尚未确认，本次查询结束。后续请用原请求编号查询，不要重新发起", code=3, extra={"confirmation": receipt})
         time.sleep(min(3, remaining))
 
 
@@ -5293,7 +5293,7 @@ def _register_planning_parser(sub: Any) -> None:
                 parser.add_argument("--if-version", required=True, type=int, help="已核对的提案版本")
                 parser.add_argument("--timeout", type=int, default=900, help="限时等待成员确认（1 至 900 秒）")
                 if action == "request-confirmation":
-                    parser.add_argument("--no-wait", action="store_true", help="立即返回链接，交给成员后用 wait-confirmation 继续等待")
+                    parser.add_argument("--no-wait", action="store_true", help="立即返回链接。Agent 直接回复链接，用户说「可以了」后再用 wait-confirmation 查询原请求")
                 else:
                     parser.add_argument("--request-id", required=True, help="发起时返回的 requestId，不需要链接或票据")
             elif action in ("withdraw", "confirm"):

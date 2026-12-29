@@ -68,14 +68,28 @@
 .emw[data-held] :is(.emw-hero > div:first-child, .emw-recent) { opacity: .3; }
 /* 主视觉：画布铺满整页，画在内容后面。画出第一帧之前、没有 WebGL 时，是核那儿的一张静态图 */
 .emw-hero-fx { position: absolute; z-index: -1; inset: 0; overflow: hidden; pointer-events: none; }
+.emw-hero-fx > svg { position: absolute; inset: 0; pointer-events: none; }
+.emw-hero-fx[data-ready] > svg { display: none; }
 .emw .emw-orbit { position: absolute; left: var(--cx); top: var(--cy); translate: -50% -50%; width: calc(2 * var(--cr)); aspect-ratio: 1; border-radius: 50%; touch-action: pan-y pinch-zoom; }
+/* 星轨上的草稿可点回输入框。没有 WebGL 时，同一按钮接替画布显示原文末段。 */
+.emw .emw-orbit-draft {
+  position: absolute; left: var(--cx); top: calc(var(--cy) + var(--ink-gap));
+  translate: -50% -50%; rotate: -9deg; touch-action: pan-y pinch-zoom;
+  display: block; width: max-content; min-width: 44px; max-width: var(--ink-width);
+  height: max(44px, calc(2 * var(--ink-em))); font-size: var(--ink-em); letter-spacing: .07em;
+  border-radius: var(--radius-control); cursor: text;
+  color: color-mix(in srgb, var(--emw-blast-core) 60%, var(--emw-paper)); text-shadow: 0 2px 8px var(--emw-ink);
+}
+.emw .emw-orbit-draft span { display: flex; justify-content: flex-end; white-space: nowrap; overflow: hidden; }
+.emw .emw-orbit-draft[data-drawn] span { visibility: hidden; }
+.emw .emw-orbit-draft:is(:hover, :focus-visible) { box-shadow: inset 0 -1px color-mix(in srgb, var(--emw-blast-core) 44%, transparent); }
 .emw-hero-fx > img { position: absolute; left: var(--cx); top: var(--cy); width: calc(var(--cr) * 2 * var(--span)); max-width: none; aspect-ratio: 1; translate: -50% -50%; -webkit-mask: radial-gradient(closest-side, black 62%, transparent 100%); mask: radial-gradient(closest-side, black 62%, transparent 100%); }
 .emw-hero-fx > canvas { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity .5s ease-out; } .emw-hero-fx[data-ready] > canvas { opacity: 1; }
 /* 首页往下滑，主视觉和它上面的按钮跟着走，不压在文字上 */
 .emw[data-mode=home] :is(.emw-hero-fx, .emw-motion) { translate: 0 var(--slide, 0px); }
 /* 桌面按钮相对整页定位，随画布平移。手机按钮已跟着首页滚动。 */
 @media (width > 767px) {
-  .emw .emw-orbit { translate: -50% calc(-50% + var(--slide, 0px)); }
+  .emw :is(.emw-orbit, .emw-orbit-draft) { translate: -50% calc(-50% + var(--slide, 0px)); }
 }
 .emw .emw-motion { position: absolute; z-index: 3; right: 22px; top: 62px; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 9px; border-radius: 999px; font-size: 12px; color: var(--text-secondary); background: var(--bg-secondary); box-shadow: inset 0 0 0 1px var(--border-subtle); } .emw .emw-motion:hover { color: var(--text-primary); }
 .emw-hero > div > p { margin: 14px 2px 0; font-size: 13px; color: var(--text-muted); }
@@ -305,14 +319,19 @@
 @keyframes emw-draw { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
 .emw-map .emw-handle { opacity: 0; pointer-events: none; }
 .emw-origin { position: relative; display: flex; flex-direction: column; align-items: center; width: 430px; padding-top: 176px; text-align: center; }
-.emw-origin h2 { position: relative; margin: 0; font-size: 25px; line-height: 1.35; font-weight: 680; letter-spacing: -.035em; }
+.emw-origin h2 { position: relative; margin: 0; font-size: 25px; line-height: 1.35; font-weight: 680; letter-spacing: -.035em; text-wrap: balance; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* 原点前面那个词：目标、想法还是点子。和标题同一行，左边对着标题的第一行 */
 .emw-origin-title { position: relative; display: flex; align-items: flex-start; justify-content: center; gap: 10px; max-width: 100%; }
 .emw .emw-drive { flex: none; margin-top: 5px; padding: 0 10px; min-height: 26px; display: inline-flex; align-items: center; border-radius: 999px; font-size: 13px; font-weight: 620; color: var(--emw-core); background: color-mix(in srgb, var(--emw-core) 12%, transparent); }
 .emw button.emw-drive:hover { background: color-mix(in srgb, var(--emw-core) 20%, transparent); }
 .emw .emw-drive[data-drive=none] { font-weight: 500; color: var(--text-muted); background: var(--bg-secondary); }
-.emw .emw-origin > .emw-origin-back { position: relative; display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; color: var(--text-secondary); text-decoration: underline; text-decoration-color: var(--border-default); text-underline-offset: 4px; }
-.emw .emw-origin > .emw-origin-back:hover { color: var(--emw-core); }
+.emw-origin-links { display: flex; margin-top: 6px; align-items: center; gap: 12px; }
+.emw .emw-origin-links button { display: inline-flex; align-items: center; gap: 5px; padding: 4px; font-size: 13px; color: var(--text-secondary); }
+.emw .emw-origin-links button:is(:hover,[aria-expanded=true]) { color: var(--emw-core); }
+.emw-goals { display: grid; gap: 14px; margin: 0; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.emw-goals dt { color: var(--text-muted); font-size: 13px; margin-bottom: 3px; }
+.emw-goals dd { margin: 0; white-space: pre-wrap; }
+.emw-goals button { display: flex; margin-top: 8px; }
 .emw-origin > p { position: relative; margin: 4px 0 0; font-size: 13px; color: var(--emw-core); }
 .emw-twig { stroke-width: 2; }
 .emw-dashed { stroke: var(--emw-planet-3); stroke-dasharray: 2 8; stroke-linecap: round; animation: none; }
@@ -786,7 +805,8 @@
   .emw[data-mode=gather] .emw-core { top: calc(27% + 34px); transform: translate(-50%, -50%) scale(.9); }
   .emw[data-mode=gather][data-phase=pick] .emw-core { transform: translate(-50%, -50%) scale(.98); }
   .emw[data-mode=gather]:is([data-phase=origin], [data-phase=spread]) .emw-core { top: calc(27% + 14px); transform: translate(-50%, -50%) scale(1.04); }
-  .emw[data-mode=map] .emw-core { left: calc(100% - 45px); top: 81px; transform: translate(-50%, -50%) scale(.34); opacity: 1; }
+  .emw[data-mode=map] .emw-core, .emw[data-mode=gather][data-sprout=live][data-phase] .emw-core { left: calc(100% - 45px); top: 81px; transform: translate(-50%, -50%) scale(.34); }
+  .emw[data-mode=map] .emw-core { opacity: 1; }
   .emw[data-mode=map] .emw-core { translate: 0 var(--slide, 0px); }
   .emw-home { position: relative; padding: 0 16px 18px; }
   .emw-home > [data-testid=new-session] { position: absolute; top: 4px; left: 4px; font-size: 14px; }

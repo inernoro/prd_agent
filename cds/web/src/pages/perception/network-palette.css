@@ -1,4 +1,4 @@
-.perception-screen {
+:is(.perception-screen,.ps-board) {
   --signal-bg: #ffffff;
   --signal-ink: #111317;
   --signal-mute: #5f656b;
@@ -24,7 +24,7 @@
   --signal-active4: #c6410b;
   --signal-active5: #c51092;
 }
-[data-theme='dark'] .perception-screen {
+[data-theme='dark'] :is(.perception-screen,.ps-board) {
   --signal-bg: #101318;
   --signal-ink: #f8f9fc;
   --signal-mute: #a3a9b4;

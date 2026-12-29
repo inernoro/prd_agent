@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Check, Expand, Minimize, Moon, RotateCcw, Sun, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { useTheme } from '@/lib/theme';
 import { SignalPlayer, type Panel, type ControlView } from './player';
 import { dates, modes, time } from './story';
@@ -25,19 +26,29 @@ function PlaybackMenu({ player }: { player: SignalPlayer }) {
   return (
     <>
       <h2 id="perception-panel-title">部署记录</h2>
-      <div className="signal-recordings">
+      <div className="signal-recordings cds-bl-compact-list" role="group" aria-label="切换部署记录">
         {dates.map((at, i) => (
-          <button type="button" key={at} aria-pressed={model.id === i} onClick={() => player.choose(i)}>
+          <Button
+            className="cds-bl-compact-row"
+            variant="ghost"
+            type="button"
+            key={at}
+            aria-pressed={model.id === i}
+            onClick={() => player.choose(i)}
+          >
             <time>{time(at)}</time>
-            {modes[i]}
-          </button>
+            <span>{modes[i]}</span>
+            {model.id === i ? <Check aria-hidden /> : null}
+          </Button>
         ))}
       </div>
       <div className="signal-speeds">
         播放速度
-        <div>
+        <div className="cds-bl-fill" role="group" aria-label="播放速度">
           {[0.5, 1, 2].map((speed) => (
-            <button
+            <Button
+              size="sm"
+              variant="ghost"
               type="button"
               key={speed}
               aria-pressed={ui.speed === speed}
@@ -47,21 +58,28 @@ function PlaybackMenu({ player }: { player: SignalPlayer }) {
               }}
             >
               {speed}×
-            </button>
+            </Button>
           ))}
         </div>
       </div>
       <div className="signal-options">
-        <button
+        <Button
+          size="sm"
+          variant="ghost"
+          className="cds-bl-fill"
           type="button"
           onClick={() => {
             player.close(false);
             player.seek(0, false);
           }}
         >
+          <RotateCcw aria-hidden />
           重新播放
-        </button>
-        <button
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="cds-bl-fill"
           type="button"
           title="切换 CDS 主题"
           onClick={(event) => {
@@ -69,9 +87,13 @@ function PlaybackMenu({ player }: { player: SignalPlayer }) {
             player.close();
           }}
         >
+          {theme === 'light' ? <Moon aria-hidden /> : <Sun aria-hidden />}
           {theme === 'light' ? '深色模式' : '浅色模式'}
-        </button>
-        <button
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="cds-bl-fill"
           type="button"
           aria-pressed={ui.reduce}
           onClick={() => {
@@ -80,17 +102,19 @@ function PlaybackMenu({ player }: { player: SignalPlayer }) {
             else player.close();
           }}
         >
-          减少动效
-        </button>
+          {ui.reduce && <Check aria-hidden />}减少动效
+        </Button>
         {document.fullscreenEnabled && (
-          <button type="button" onClick={fullscreen}>
+          <Button variant="ghost" size="sm" className="cds-bl-fill" type="button" onClick={fullscreen}>
+            {document.fullscreenElement ? <Minimize aria-hidden /> : <Expand aria-hidden />}
             {document.fullscreenElement ? '退出全屏' : '全屏'}
-          </button>
+          </Button>
         )}
       </div>
       {screenError && <p role="alert">浏览器未能切换全屏，可以在当前窗口继续查看。</p>}
       <p>
-        2026 年 12 月 28 日，MAP 测试部署，北京时间。按关键事件变速回放。一次采样会产生多个信号节点，灰色表示当前缺少证据。
+        2026 年 12 月 28 日，MAP
+        测试部署，北京时间。按关键事件变速回放。一次采样会产生多个信号节点，灰色表示当前缺少证据。
       </p>
       <p>点节点查记录，拖动底部波形定位。选择同一触手可切换该组的不同阶段。</p>
       <div className="signal-legend">
@@ -113,14 +137,12 @@ function EvidencePanel({ player, panel }: { player: SignalPlayer; panel: Panel }
     element.showModal();
     return () => element.close();
   }, []);
-  const color = panel.type === 'sample' ? (panel.signal?.ch ?? player.state.accent) : 0;
   return (
     <dialog
       ref={dialog}
       className="perception-dialog"
       data-panel={panel.type}
       aria-labelledby="perception-panel-title"
-      style={{ '--signal-accent': 'var(--signal-text' + color + ')' } as CSSProperties}
       onCancel={(e) => {
         e.preventDefault();
         player.close();
@@ -128,12 +150,20 @@ function EvidencePanel({ player, panel }: { player: SignalPlayer; panel: Panel }
       onClick={(e) => {
         if (e.target !== e.currentTarget) return;
         const box = e.currentTarget.getBoundingClientRect();
-        if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) player.close();
+        if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom)
+          player.close();
       }}
     >
-      <button type="button" className="signal-close" aria-label="关闭" onClick={() => player.close()}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="signal-close"
+        aria-label="关闭"
+        onClick={() => player.close()}
+      >
         <X />
-      </button>
+      </Button>
       {panel.type === 'menu' ? <PlaybackMenu player={player} /> : <ReadingDetails player={player} panel={panel} />}
     </dialog>
   );

@@ -17,6 +17,7 @@ import { healingSources } from './services/healing-sources.js';
 import { healingDayReader, relatedDeployments, type HealingLogStatus } from './services/healing-day.js';
 import { platformTasks } from './services/platform-tasks.js';
 import { canInspectHealing, createHealingRouter } from './routes/healing.js';
+import { createPerceptionRouter, perceptionGuard } from './routes/perception.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog, registryCredentialLogPath } from './services/hosted-site-preview-log-policy.js';
 import { describeRestartWait, getRestartWait, resolveRestartStatus } from './services/self-restart-wait.js';
 import crypto from 'node:crypto';
@@ -72,7 +73,7 @@ import { createMongoIndexRouter } from './routes/mongo-indexes.js';
 import { createDbLedgerRouter } from './routes/db-ledger.js';
 import { createCacheRouter } from './routes/cache.js';
 import { createScheduledJobsRouter } from './routes/scheduled-jobs.js';
-import { createReportsRouter, createPublicReportShareRouter } from './routes/reports.js';
+import { createReportsRouter, createPublicReportShareRouter, registerReportVideoCheck } from './routes/reports.js';
 import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createImprovementAccess, createImprovementsRouter } from './routes/improvements.js';
 import { ImprovementsService, type ImprovementCommit } from './services/improvements.js';
@@ -1122,6 +1123,7 @@ function buildApiLabelIndex() {
     'GET /janitor/tasks/images': '预览镜像回收',
     'GET /janitor/tasks/images/state': '查询镜像回收',
     'GET /janitor/tasks/images/owners': '查询镜像归属',
+    'POST /janitor/tasks/images/adopt/preview': '预检镜像归属',
     'POST /janitor/tasks/images/adopt': '登记镜像归属',
     'POST /janitor/tasks/images/reconcile': '执行镜像回收',
     'POST /janitor/tasks/images/cancel': '停止镜像回收',
@@ -1282,6 +1284,8 @@ function buildApiLabelIndex() {
     'POST /build-profiles/bulk-set-modes': '批量设置部署命令',
     'GET /export-config': '导出配置',
     'GET /reports': '列出验收报告',
+    'GET /reports/video-backfill': '统计视频标记',
+    'POST /reports/video-backfill': '补齐视频标记',
     'GET /reports/overview': '验收主页聚合',
       'GET /reports/pipeline': '验收流水线总览',
     'POST /reports': '创建验收报告',
@@ -1426,6 +1430,7 @@ function buildApiLabelIndex() {
     'POST /client-performance': '页面性能观测',
     'POST /healing/observations': '上报页面异常',
     'GET /healing/live': '查看实时感知',
+    'GET /perception/live': '查看 MAP 感知与自愈回执',
     'GET /healing/issues': '查看自愈问题池',
     'GET /healing/issues/:id': '查看只读诊断记录',
     'POST /cds-system/diagnostics/cpu-profile': '采样主线程CPU',
@@ -6426,6 +6431,15 @@ export function createServer(deps: ServerDeps): express.Express {
     masterPort: deps.config.masterPort,
   });
   app.use('/api', createCdsSystemTopologyRouter({ aggregator: topologyAggregator }));
+  app.use('/api', createPerceptionRouter(workspaceStateDirectory, authMode !== 'disabled'));
+  const perception = process.env.CDS_PERCEPTION_TARGET && authMode !== 'disabled' ? perceptionGuard({
+    directory: workspaceStateDirectory, target: process.env.CDS_PERCEPTION_TARGET, preview: isPreviewInstance(),
+    notify: () => { cdsEventsBus.publish('notice.created', {}); }, outbound: getNoticeOutbound,
+  }) : undefined;
+  if (perception) {
+    perception.monitor.start();
+    deps.registerResourceShutdown?.(() => perception.monitor.stop());
+  }
   app.use('/api', createHealingRouter(healing, authMode !== 'disabled', (req, candidate) => {
     const project = deps.stateService.getProject(candidate);
     return project && clusterHumanProjectAccess(req, deps.stateService, project.id) ? project.id : undefined;
@@ -6545,6 +6559,7 @@ export function createServer(deps: ServerDeps): express.Express {
 
   // CDS 自托管验收报告（HTML / Markdown）。挂在全局认证网关之后，CDS 登录态即可访问。
   // githubApp 用于 E4「验收回写 PR」（check-run / PR 评论）；未配置时回写端点返回 503。
+  registerReportVideoCheck(app, deps.stateService);
   app.use('/api', createReportsRouter({ stateService: deps.stateService, githubApp: githubAppClient }));
   const reviews = new CodeReviewService({
     state: deps.stateService, inputs: createCodeReviewInputs(),
@@ -7086,6 +7101,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createHostCapacitySamplingRouter(hostCapacitySampling));
   app.use('/api', createNoticesRouter({
     ledger: noticeLedger,
+    privateLedger: req => canInspectHealing(req) ? perception?.ledger : undefined,
     getOutboundStatus: () => {
       try { return getNoticeOutbound() ? { configured: true } : { configured: false, reason: '未连接 MAP，通知仅保存在 CDS' }; }
       catch { return { configured: false, reason: 'MAP 通知配置读取失败，请检查服务端接入配置' }; }

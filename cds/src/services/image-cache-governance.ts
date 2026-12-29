@@ -14,6 +14,7 @@ import type { ServerEventLogSink } from './server-event-log-store.js';
 import type { RegistryAuth } from './registry-credentials.js';
 import { resumedReclaimExecution, recordReclaimExecution, type ReclaimExecutionJournal } from './reclaim-execution-journal.js';
 
+export class ImageAdoptionChangedError extends Error {}
 export class ImageCacheBudgetError extends Error {}
 export class ImageCachePullSlotLimitError extends Error {}
 export const IMAGE_CACHE_DISK_RESERVE_BYTES = 50 * 1024 ** 3;
@@ -53,6 +54,8 @@ interface PullBudget {
   filesystemAvailableBytes?: number;
 }
 
+const missingBranchAlias = Symbol('missing-branch-alias');
+
 export class ImageCacheGovernance {
   private execution: { id: string; status: string; startedAt: string; report?: any; error?: string } | null = null;
   private overdue = false;
@@ -63,7 +66,7 @@ export class ImageCacheGovernance {
   constructor(readonly options: { shell: IShellExecutor; catalog: string; instanceId: string; budgetBytes: number; diskReserveBytes?: number; protectedReferences: () => string[]; peakBytes?: number; audit?: ServerEventLogSink | null; journal?: ReclaimExecutionJournal }) { this.execution = resumedReclaimExecution(options.journal); }
   private persist() { recordReclaimExecution(this.options.journal, this.execution); }
   private async registryManifest(reference: string, audit: ReturnType<typeof createExternalResponseAudit>,
-    lookup?: { assertCurrent: () => void; timeout: number }) {
+    lookup?: { assertCurrent: () => void; timeout: number; optionalAlias?: boolean }) {
     audit.assertAvailable();const started = Date.now();let result: Awaited<ReturnType<IShellExecutor['exec']>> | undefined;
     const timeout = lookup?.timeout ?? 8000;
     const method = lookup ? 'docker manifest inspect --verbose' : 'docker manifest inspect';
@@ -71,15 +74,32 @@ export class ImageCacheGovernance {
       executionLane: 'observation', timeout, beforeStart: lookup?.assertCurrent,
     }); } catch { /* No response remains distinct from native CLI diagnostics. */ }
     let parsed: any;try { parsed = result?.exitCode === 0 ? JSON.parse(result.stdout) : undefined; } catch { /* Audit preserves malformed response evidence. */ }
+    // Only this exact native diagnostic has been observed for an absent GHCR tag.
+    // Mixed diagnostics, no response and exit codes from timeouts are inconclusive.
+    const absent = lookup?.optionalAlias && result?.exitCode === 1
+      && !result.stdout.trim() && result.stderr.trim() === 'manifest unknown';
     const target = reference.split('@')[0], slash=target.indexOf('/'), registry=slash<0?'registry-1.docker.io':target.slice(0,slash);
     await audit.record({ peerId: registry, url: lookup ? `oci://${reference}` : `oci://${registry}/${target.slice(slash+1)}@${reference.split('@')[1]}`,
       method, startedAt: new Date(started).toISOString(), durationMs: Date.now()-started, timeoutMs: timeout,
       responseReceived: Boolean(parsed), httpStatus: null, contentType: parsed ? 'application/json' : null, upstreamRequestId: null,
       text: result?.exitCode === 0 ? result.stdout : result?.stderr || '', json: parsed,
-      parseState: parsed ? 'json' : result ? 'native-cli-diagnostic' : 'no-cli-response', localDecision: parsed ? 'success' : 'registry-proof-unconfirmed',
+      parseState: parsed ? 'json' : absent ? 'native-manifest-unknown' : result ? 'native-cli-diagnostic' : 'no-cli-response',
+      localDecision: parsed || absent ? 'success' : 'registry-proof-unconfirmed',
       error: parsed ? undefined : 'Native CLI does not expose HTTP status/headers; no HTTP response fact is inferred.', secrets: [] });
+    if (absent) return missingBranchAlias;
     if (!parsed) throw new Error('registry 返回未确认，相关镜像已保留；可在系统事件查询脱敏响应证据。');
     return parsed;
+  }
+  /** A negative hint for an intermediate GHCR branch alias only. It cannot
+   * prove a deployment image, release a reservation or pin any content. */
+  async optionalAliasMissing(reference: string, projectId: string, assertCurrent: () => void): Promise<boolean> {
+    if (!projectId || !/^ghcr\.io\/[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)+:branch-[a-zA-Z0-9_.-]{1,121}$/.test(reference)) return false;
+    const audit = createExternalResponseAudit(this.options.audit, { projectId, remoteProjectId: 'registry',
+      policy: 'host-image-cache', dryRun: false },
+      { source: 'image-cache-registry-audit', action: 'image-cache.registry.response', message: '核对可选分支镜像标签是否缺失' });
+    assertCurrent();
+    const data = await this.registryManifest(reference, audit, { assertCurrent, timeout: 1500, optionalAlias: true });
+    return data === missingBranchAlias;
   }
   /** An unresolved tag writer keeps its reservation. Only an independently
    * addressable manifest from this same GHCR alias can be checked in parallel.
@@ -112,16 +132,46 @@ export class ImageCacheGovernance {
     }
     return proofs;
   }
+  /** Read only the requested IDs or exact project digests. This is never a capacity or deletion plan. */
+  async previewAdoption(targets: string[], bySource = false) {
+    const result = await this.request('preview', () => ({
+      ...(bySource ? { adoptionSources: targets } : { adoptionIdentities: targets }),
+      references: this.options.protectedReferences(),
+    }));
+    const items: Array<{ identity: string; reason: string; created?: string; aliases?: string[];
+      digests?: string[]; sizeBytesEstimate?: number }> = result?.items;
+    const lookups: Array<{ source: string; reason: string; identity?: string }> = result?.lookups;
+    if (result?.catalogError || !Array.isArray(items) || items.length > targets.length
+      || items.some(row => !row?.reason || !/^sha256:[0-9a-f]{64}$/.test(row.identity))
+      || new Set(items.map(row => row.identity)).size !== items.length
+      || (bySource ? !Array.isArray(lookups) || lookups.length !== targets.length
+        || targets.some((source, i) => lookups[i]?.source !== source || !lookups[i]?.reason)
+        || items.some(row => !lookups.some(item => item.identity === row.identity && row.digests?.includes(item.source)))
+        : targets.some((identity, i) => items[i]?.identity !== identity))) {
+      throw new Error('无法确认容器引用或镜像身份，未更改归属。');
+    }
+    return { platform: result.platform, items, lookups };
+  }
   async adopt(input: { identity: string; created: string; aliases: string[]; digests: string[]; projectId: string; ownershipEvidence: string; attestedBy: string; dataDisposition: 'reproducible-artifact' }) {
-    const preview = await this.inspect();
-    const row = preview.held.find((item: any) => item.identity === input.identity);
-    if (!row || row.reason !== 'legacy-image-ownership-needs-review' || !row.digests.length
-      || row.created !== input.created || JSON.stringify([...row.aliases].sort()) !== JSON.stringify([...input.aliases].sort())
-      || JSON.stringify([...row.digests].sort()) !== JSON.stringify([...input.digests].sort())) throw new Error('预览后的镜像身份或别名已变化，请重新盘点。');
+    const preview = await this.previewAdoption([input.identity]);
+    const row = preview.items[0];
+    // The former full Docker summary contains only whole seconds.
+    const sameCreation = row?.created === input.created || (row?.created
+      && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(input.created)
+      && Math.floor(Date.parse(row.created) / 1000) === Date.parse(input.created) / 1000);
+    if (!row || row.reason !== 'legacy-image-ownership-needs-review' || !row.digests?.length || !row.aliases
+      || !sameCreation || JSON.stringify([...row.aliases].sort()) !== JSON.stringify([...input.aliases].sort())
+      || JSON.stringify([...row.digests].sort()) !== JSON.stringify([...input.digests].sort())) throw new ImageAdoptionChangedError('镜像身份、别名、归属或引用已变化，请重新预检。');
     const audit = createExternalResponseAudit(this.options.audit, { projectId: '__system', remoteProjectId: 'registry', policy: 'host-image-cache-adoption', dryRun: false },
       { source: 'image-cache-registry-audit', action: 'image-cache.registry.response', message: '历史镜像归属与 registry 内容核对' });
     const registryProofs = await this.recoveryProofs(row.digests[0], preview.platform, audit);
-    return this.request('adopt', { ...input, registryProofs, registryAuditId: audit.operationId });
+    const result = await this.request('adopt', () => ({
+      ...input, registryProofs, registryAuditId: audit.operationId, references: this.options.protectedReferences(),
+    }));
+    if (result?.registered !== true || result.identity !== input.identity || result.deletionAuthorized !== false) {
+      throw new Error('镜像归属回执未确认。');
+    }
+    return { ...result, registryAuditId: audit.operationId };
   }
   async request(action: string, input: Record<string, unknown> | ((remainingMs: number) => Record<string, unknown>) = {}, assertCurrent: () => void = () => {}, limitMs = IMAGE_CACHE_REQUEST_TIMEOUT_MS) {
     const loader = `import base64;exec(base64.b64decode("${Buffer.from(IMAGE_CACHE_PROGRAM).toString('base64')}"))`;

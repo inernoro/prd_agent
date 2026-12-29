@@ -43,10 +43,12 @@ const gate = () => { let release; const promise = new Promise(r => release = r);
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CDS_CHROMIUM_PATH || undefined });
 const results = [];
 try {
-  for (const scene of scenes.filter(s => s.scope !== 'standalone' && s.route !== '/branch-panel' && (!only || only.includes(s.route)))) {
+  // 实时视图必须等摘要，历史视图在接口被阻塞时仍可操作。
+  const routes = scenes.flatMap(s => s.kind === 'perception' ? [s, { ...s, history: true }] : [s]);
+  for (const scene of routes.filter(s => s.scope !== 'standalone' && s.route !== '/branch-panel' && (!only || only.includes(s.route)))) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 940 } });
     const code = gate(), data = gate(), historyChunk = gate();
-    const localReplay = scene.kind === 'perception';
+    const localReplay = scene.history === true;
     const asset = '**/assets/PerceptionHistory-*.js';
     if (localReplay) {
       await context.route(asset, async route => { await historyChunk.promise; await route.continue(); });
@@ -72,6 +74,7 @@ try {
       }
       if (!p.startsWith('/api/auth/')) { requests.push(p); await data.promise; }
       let payload = resolveFixture(p) ?? {};
+      if (p === '/api/perception/live') payload = { status: 'idle' };
       // Older controllers can return HTTP 200 with no memory contract. Exercise the
       // degraded path explicitly instead of racing the assertion with React's render.
       if (p === '/api/speed/memory') payload = requestUrl.searchParams.get('period') === '1h'
@@ -96,6 +99,7 @@ try {
     const page = await context.newPage(); page.on('pageerror', e => {if(errors.length<10) errors.push(e.message);}); page.on('console', m => { if(errors.length<10 && m.type()==='error' && !m.text().startsWith('Failed to load resource:')) errors.push(m.text().slice(0,2000)); });
     let route = scene.route.replace(':projectId', 'fixture-project').replace(':branchId', 'fixture-branch-alpha');
     if (scene.kind === 'settings') route += '#auth';
+    if (localReplay) route += '?view=history';
     if (route === '/branch-list') route += '?project=fixture-project';
     if (route === '/branch-topology') route += '?project=fixture-project';
     if (route === '/release-center/approval/:authorizationId?') route = '/release-center/approval?project=fixture-project&target=fixture-release-target';
@@ -164,6 +168,9 @@ try {
         await canvas.press('m');
         const records = page.getByRole('dialog', { name: '部署记录', exact: true });
         await records.waitFor();
+        const speeds = records.getByRole('group', { name: '播放速度', exact: true });
+        assert.equal(await speeds.getByRole('button', { pressed: true }).count(), 1);
+        assert(await speeds.evaluate(el => el.classList.contains('cds-bl-fill')), 'playback should reuse the CDS segmented control');
         await records.getByRole('button', { name: '关闭', exact: true }).click();
         await records.waitFor({ state: 'hidden' });
         result.interactiveBeforeData = true;
@@ -183,7 +190,7 @@ try {
           // 复杂页面内有固定筛选/说明区；这里只对整页专用轮廓断言无位移。
           if (['settings', 'project-settings', 'personal-settings', 'release-console', 'release-approval', 'project-monitor', 'projects',
             'branches', 'topology', 'release-center', 'agent-table', 'monitor', 'relations', 'rows', 'branch-detail',
-            'code-reviews', 'engineering-planning', 'design', 'dts'].includes(scene.kind)) {
+            'code-reviews', 'engineering-planning', 'design', 'dts', 'perception'].includes(scene.kind)) {
             assert(result.maxGeometryDelta < 1, `${route}: initial skeleton moved ${result.maxGeometryDelta}`);
           }
         }
@@ -191,8 +198,27 @@ try {
       }
       data.release();
       await page.locator(`main .cds-workspace ${selector}`).first().waitFor({ state: 'hidden', timeout: 15000 });
-      if (localReplay) result.codeReplacedSkeleton = true;
-      else result.dataReplacedSkeleton = true;
+      if (localReplay) {
+        result.codeReplacedSkeleton = true;
+        assert(!requests.includes('/api/perception/live'), 'replay must not poll live data');
+      } else {
+        result.dataReplacedSkeleton = true;
+        if (scene.kind === 'perception') {
+          assert(requests.includes('/api/perception/live'), 'live view must read the independent observer');
+          await page.getByRole('heading', { name: '等待感知进程', level: 1 }).waitFor();
+          const retry = page.getByRole('button', { name: '重新读取', exact: true });
+          const history = page.getByRole('link', { name: '查看部署回放', exact: true });
+          assert(await retry.evaluate(el => el.classList.contains('bg-primary')), 'retry must be the primary action');
+          assert(await history.evaluate(el => el.classList.contains('cds-bl-fill')), 'history is a secondary action');
+          assert.equal(await page.getByRole('group', { name: 'MAP 测试部署信号网络' }).count(), 0);
+        }
+      }
+      if (scene.kind === 'perception') {
+        const tabs = page.getByRole('navigation', { name: '感知数据来源', exact: true });
+        assert(await tabs.evaluate(el => el.classList.contains('monitor-view-nav')), 'use the shared CDS module navigation');
+        assert.equal(await tabs.getByRole('link').count(), 2);
+        assert.equal(await tabs.locator('[aria-current="page"]').innerText(), localReplay ? '部署回放' : '实时感知');
+      }
       if (!before && scene.route === '/improvements') {
         // 旧地址转到 /perf，并读取接口快慢。
         assert(new URL(page.url()).pathname === '/perf', 'improvements must redirect to /perf');

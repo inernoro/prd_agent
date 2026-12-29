@@ -7,6 +7,7 @@ import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from '@/components/w
 import { HostedCollectionEditor } from '@/components/web-hosting/HostedCollectionManager';
 import HostedShareCollection from '@/components/web-hosting/HostedShareCollection';
 import RelatedDocumentsBar from '@/components/web-hosting/RelatedDocumentsBar';
+import { RelatedPreview } from '@/components/web-hosting/RelatedPreview';
 import SitePreviewModal from '@/components/web-hosting/SitePreviewModal';
 import { useRelatedSiteOpener } from '@/components/web-hosting/useRelatedSiteOpener';
 import type { RelatedDocument } from '@/services/real/relatedDocuments';
@@ -239,7 +240,9 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
     if (isAuthenticated && currentUserId && openedSiteId) void recordSiteView(openedSiteId);
   }, [isAuthenticated, currentUserId, openedSiteId]);
   const [loadError, setError] = useState<{ code: string; message: string } | null>(null);
-  const error = loadError ?? (fullData && requestedRelatedSiteId && !selectedSite ? { code: 'NOT_FOUND', message: '文档不存在或无权访问' } : null);
+  const relatedRoot = fullData?.shareType === 'single' && fullData.sites.length === 1 && !fullData.revisionId && !fixedRevisionId
+    && !fullData.collectionId && !fullData.documentCollectionId && requestedRelatedSiteId && !selectedSite ? fullData.sites[0] : null;
+  const error = loadError ?? (fullData && requestedRelatedSiteId && !selectedSite && !relatedRoot ? { code: 'NOT_FOUND', message: '文档不存在或无权访问' } : null);
   const [loading, setLoading] = useState(true);
   const [needPassword, setNeedPassword] = useState(false);
   const [password, setPassword] = useState(passwordOverride ?? '');
@@ -874,6 +877,15 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
   }
 
   // ── Success: show site(s) ──
+  // 新标签打开关联内容仍以原分享为入口。通过原分享门禁后才取当前关联，且只渲染阅读器。
+  if (relatedRoot && requestedRelatedSiteId && token) {
+    return <div className="flex h-dvh flex-col bg-token-card text-token-primary">
+      <a className="flex h-11 shrink-0 items-center gap-2 px-4 text-sm" href={`/s/wp/${encodeURIComponent(token)}`}>
+        <ArrowLeft size={16} /><span className="truncate">{relatedRoot.title}</span>
+      </a>
+      <RelatedPreview key={requestedRelatedSiteId} siteId={relatedRoot.id} targetId={requestedRelatedSiteId} source={{ token, password: password || undefined }} />
+    </div>;
+  }
   if (!data) return null;
 
   if (data.revisionId && data.previewUrl) return (

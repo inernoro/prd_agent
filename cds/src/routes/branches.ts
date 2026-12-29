@@ -3511,6 +3511,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   if (branchOperationCoordinator) registerArtifactWaitRefresher(branchOperationCoordinator, async targetKeys => {
     const ready = await refreshArtifactWaiters({ coordinator: branchOperationCoordinator, containerService, targetKeys,
+      onReady: dispatchPendingWebhookDeploy,
       getBranch: id => stateService.getBranch(id), inspect: async (pending, input, entry, assertCurrent, fresh, roundPulls) => {
         // 定时巡检可能先于受理落盘看到 pending。提前结案会使受理方误报被取代、丢失运行编号。
         const candidate = deploymentRunService?.getForOperation(pending.operationId, pending.generation);
