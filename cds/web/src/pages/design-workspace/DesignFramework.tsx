@@ -145,18 +145,53 @@ export function GovernanceTierBadge({ tier }: { tier: GovernanceTierId }) {
   );
 }
 
+function useDocumentTheme(): 'light' | 'dark' {
+  const [docTheme, setDocTheme] = useState<'light' | 'dark'>(() =>
+    typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+  );
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const sync = () => {
+      setDocTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+    };
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => obs.disconnect();
+  }, []);
+  return docTheme;
+}
+
 function ConstraintTriggerButton({
   activeTier,
   testId,
+  compact,
   onClick,
 }: {
   activeTier: GovernanceTierId;
   testId: string;
+  compact?: boolean;
   onClick: () => void;
 }) {
   const spec = GOVERNANCE_TIERS.find(t => t.id === activeTier) ?? GOVERNANCE_TIERS[2];
+  if (compact) {
+    return (
+      <button
+        type="button"
+        className="fw2-constraint-btn"
+        data-compact="true"
+        data-tier={spec.id}
+        data-testid={testId}
+        title={`约束机制 · 当前【${spec.name}】`}
+        onClick={onClick}
+      >
+        <span className="fw2-tier-dot" data-tier={spec.id} aria-hidden="true" />
+        <span>约束 · {spec.name}</span>
+      </button>
+    );
+  }
   return (
-    <button type="button" className="fw2-constraint-btn" data-testid={testId} onClick={onClick}>
+    <button type="button" className="fw2-constraint-btn" data-tier={spec.id} data-testid={testId} onClick={onClick}>
       <ShieldCheck size={14} />
       <span>约束机制 · 当前【{spec.name}】</span>
     </button>
@@ -2889,6 +2924,14 @@ function Artboard00Home({
   const [stageTheme, setStageTheme] = useState<'light' | 'dark'>('light');
   const [stageView, setStageView] = useState<'mockup' | 'shots'>('mockup');
   const [selectedShotId, setSelectedShotId] = useState<string>('');
+  const [showSkeletonCode, setShowSkeletonCode] = useState(false);
+  const [showRuleSources, setShowRuleSources] = useState(false);
+  const [showAgentDetail, setShowAgentDetail] = useState(false);
+  useEffect(() => {
+    setShowSkeletonCode(false);
+    setShowRuleSources(false);
+    setShowAgentDetail(false);
+  }, [profile.id, revision?.version]);
   const manifest = profile.agentManifest;
   const charter = charterOf(revision);
   const rawOnly = hasRawMaterialWithoutProfile(revision);
@@ -2912,9 +2955,10 @@ function Artboard00Home({
 
   const selectedAnatomy = profile.shellConventions.find(item => item.pin === activePin);
 
+  const agentExpanded = !rawOnly || Boolean(showAgentFirst) || showAgentDetail;
   const agentContractPanel = (
     <section
-      className="fw2-spec-panel"
+      className={rawOnly && !showAgentFirst ? 'fw2-fold-panel' : 'fw2-spec-panel'}
       aria-label="智能体机器接入契约"
       data-testid="agent-manifest-card"
     >
@@ -2928,113 +2972,154 @@ function Artboard00Home({
             shellMarker: {manifest.shellMarker}
           </span>
         </div>
-        <button type="button" className="ep-button" onClick={copyScaffold}>
-          <Copy size={13} />
-          {copiedCli ? '已复制口令' : '复制 Agent 脚手架'}
-        </button>
+        <div className="fw2-btn-row">
+          <button type="button" className="ep-button" onClick={copyScaffold}>
+            <Copy size={13} />
+            {copiedCli ? '已复制口令' : '复制 Agent 脚手架'}
+          </button>
+          {rawOnly && !showAgentFirst && (
+            <button
+              type="button"
+              className="ep-button"
+              aria-expanded={showAgentDetail}
+              onClick={() => setShowAgentDetail(v => !v)}
+            >
+              {showAgentDetail ? '收起接入字段' : '展开接入字段'}
+              <ChevronDown size={13} style={showAgentDetail ? { transform: 'rotate(180deg)' } : undefined} />
+            </button>
+          )}
+        </div>
       </div>
-      <div className="fw2-clean-table-wrap">
-        <table className="fw2-clean-table">
-          <tbody>
-            <tr>
-              <td className="fw2-kv-key">正式模块</td>
-              <td>
-                <code>{manifest.repoModule}</code> · 壳组件 <code>{manifest.shellComponent}</code>
-              </td>
-            </tr>
-            <tr>
-              <td className="fw2-kv-key">唯一令牌源</td>
-              <td>
-                <code>{manifest.tokensSource}</code>（禁止硬编码私有色值）
-              </td>
-            </tr>
-            <tr>
-              <td className="fw2-kv-key">权威规则源</td>
-              <td>
-                <code>{manifest.rulesSource}</code>
-              </td>
-            </tr>
-            <tr>
-              <td className="fw2-kv-key">门禁硬判据</td>
-              <td>{manifest.hardGates.join('；')}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div className="fw2-agent-cli">
-        <code>{manifest.scaffoldCli}</code>
-      </div>
+      {agentExpanded && (
+        <>
+          <div className="fw2-clean-table-wrap">
+            <table className="fw2-clean-table">
+              <tbody>
+                <tr>
+                  <td className="fw2-kv-key">正式模块</td>
+                  <td>
+                    <code>{manifest.repoModule}</code> · 壳组件 <code>{manifest.shellComponent}</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="fw2-kv-key">唯一令牌源</td>
+                  <td>
+                    <code>{manifest.tokensSource}</code>（禁止硬编码私有色值）
+                  </td>
+                </tr>
+                <tr>
+                  <td className="fw2-kv-key">权威规则源</td>
+                  <td>
+                    <code>{manifest.rulesSource}</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="fw2-kv-key">门禁硬判据</td>
+                  <td>{manifest.hardGates.join('；')}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div className="fw2-agent-cli">
+            <code>{manifest.scaffoldCli}</code>
+          </div>
+        </>
+      )}
     </section>
   );
 
+  const charterProblems = charter?.problems.length ? charter.problems : profile.charterSummary.problems;
+  const charterNonGoals = charter?.nonGoals.length ? charter.nonGoals : profile.charterSummary.nonGoals;
   const charterPanel = (
     <section className="fw2-spec-panel" aria-label="框架初衷与适用范围">
       <div className="fw2-sec-head">
         <h3 className="fw2-sec-title">设计初衷、适用范围与系统边界（Charter）</h3>
         <span className="fw2-chip">维护：{charter?.owner ?? profile.charterSummary.owner}</span>
       </div>
-      <div className="fw2-clean-table-wrap">
-        <table className="fw2-clean-table">
-          <tbody>
-            <tr>
-              <td className="fw2-kv-key">设计初衷</td>
-              <td>{charter?.intent ?? profile.charterSummary.intent}</td>
-            </tr>
-            <tr>
-              <td className="fw2-kv-key">适用范围</td>
-              <td>
-                {charter
-                  ? [charter.scope.system, charter.scope.modules.join('、')].filter(Boolean).join(' · ')
-                  : profile.charterSummary.scopeText}
-                （维护：{charter?.owner ?? profile.charterSummary.owner}）
-                {framework && charter?.example && (
-                  <>
-                    {' · '}
-                    <Link
-                      className="ep-link"
-                      to={`/design?project=${encodeURIComponent(framework.projectId)}&design=${encodeURIComponent(charter.example.designId)}&version=${charter.example.version}`}
-                    >
-                      示意稿 {charter.example.designId} · V{charter.example.version}
-                      <ArrowUpRight size={14} />
-                    </Link>
-                  </>
-                )}
-              </td>
-            </tr>
-            <tr>
-              <td className="fw2-kv-key">解决什么</td>
-              <td>{(charter?.problems.length ? charter.problems : profile.charterSummary.problems).join('；')}</td>
-            </tr>
-            <tr>
-              <td className="fw2-kv-key">不解决什么</td>
-              <td className="dw-muted">{(charter?.nonGoals.length ? charter.nonGoals : profile.charterSummary.nonGoals).join('；')}</td>
-            </tr>
-          </tbody>
-        </table>
+      <div className="fw2-charter-grid-2">
+        <div className="fw2-charter-card">
+          <span className="fw2-charter-k">设计初衷</span>
+          <p>{charter?.intent ?? profile.charterSummary.intent}</p>
+        </div>
+        <div className="fw2-charter-card">
+          <span className="fw2-charter-k">适用范围</span>
+          <p>
+            {charter
+              ? [charter.scope.system, charter.scope.modules.join('、')].filter(Boolean).join(' · ')
+              : profile.charterSummary.scopeText}
+            （维护：{charter?.owner ?? profile.charterSummary.owner}）
+            {framework && charter?.example && (
+              <>
+                {' · '}
+                <Link
+                  className="ep-link"
+                  to={`/design?project=${encodeURIComponent(framework.projectId)}&design=${encodeURIComponent(charter.example.designId)}&version=${charter.example.version}`}
+                >
+                  示意稿 {charter.example.designId} · V{charter.example.version}
+                  <ArrowUpRight size={14} />
+                </Link>
+              </>
+            )}
+          </p>
+        </div>
+        <div className="fw2-charter-card">
+          <span className="fw2-charter-k">解决什么</span>
+          <ul className="fw2-charter-ul">
+            {charterProblems.map(item => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </div>
+        <div className="fw2-charter-card">
+          <span className="fw2-charter-k">不解决什么</span>
+          <ul className="fw2-charter-ul dw-muted">
+            {charterNonGoals.map(item => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </div>
       </div>
 
       {!!charter?.ruleSources?.length && (
-        <div className="fw2-clean-table-wrap" role="region" aria-label="规则来源" tabIndex={0}>
-          <table className="fw2-clean-table">
-            <thead>
-              <tr>
-                <th scope="col">规则来源条款</th>
-                <th scope="col">提炼出处</th>
-                <th scope="col">源码或测试依据</th>
-              </tr>
-            </thead>
-            <tbody>
-              {charter.ruleSources.map(row => (
-                <tr key={row.rule}>
-                  <td className="fw2-kv-key">{row.rule}</td>
-                  <td>{row.from}</td>
-                  <td className="dw-muted">
-                    <code>{row.evidence}</code>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="fw2-fold-bar-wrap">
+          <div className="fw2-fold-bar">
+            <span className="dw-muted">
+              已关联 <strong>{charter.ruleSources.length}</strong> 条规则源码出处与验收依据
+            </span>
+            <button
+              type="button"
+              className="ep-button"
+              aria-expanded={showRuleSources}
+              onClick={() => setShowRuleSources(v => !v)}
+            >
+              {showRuleSources ? '收起规则源码出处' : `查看 ${charter.ruleSources.length} 条规则源码出处`}
+              <ChevronDown size={13} style={showRuleSources ? { transform: 'rotate(180deg)' } : undefined} />
+            </button>
+          </div>
+          {showRuleSources && (
+            <div className="fw2-clean-table-wrap" role="region" aria-label="规则来源" tabIndex={0}>
+              <table className="fw2-clean-table">
+                <thead>
+                  <tr>
+                    <th scope="col">规则来源条款</th>
+                    <th scope="col">提炼出处</th>
+                    <th scope="col">源码或测试依据</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {charter.ruleSources.map(row => (
+                    <tr key={row.rule}>
+                      <td className="fw2-kv-key">{row.rule}</td>
+                      <td>{row.from}</td>
+                      <td className="dw-muted">
+                        <code>{row.evidence}</code>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
@@ -3069,7 +3154,21 @@ function Artboard00Home({
     </section>
   );
 
-  const contractBentoRow = (
+  const contractBentoRow = rawOnly ? (
+    <div className="fw2-home-contract-stack">
+      {showAgentFirst ? (
+        <>
+          {agentContractPanel}
+          {charterPanel}
+        </>
+      ) : (
+        <>
+          {charterPanel}
+          {agentContractPanel}
+        </>
+      )}
+    </div>
+  ) : (
     <div className="fw2-home-contract-grid">
       {agentContractPanel}
       {charterPanel}
@@ -3470,21 +3569,31 @@ function Artboard00Home({
       {rawOnly && typeof revision?.material?.skeleton === 'string' && revision.material.skeleton.trim() && (
         <section className="fw2-spec-panel" aria-label="已登记页面骨架">
           <div className="fw2-sec-head">
-            <h3 className="fw2-sec-title">已登记页面骨架实时沙盒与源码（spec/skeleton.html）</h3>
-            <span className="fw2-chip">{mobile ? '375×812 比例框' : '桌面比例框'}</span>
-          </div>
-          <div className="fw2-skeleton-bento-2">
-            <div className="fw2-skeleton-stage" data-mobile={mobile || undefined}>
-              <iframe
-                className="dw-skeleton-preview"
-                sandbox=""
-                referrerPolicy="no-referrer"
-                title="页面骨架"
-                srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'">${revision.material.skeleton}`}
-              />
+            <h3 className="fw2-sec-title">已登记页面骨架实时沙盒（spec/skeleton.html）</h3>
+            <div className="fw2-btn-row">
+              <span className="fw2-chip">{mobile ? '375×812 比例框' : '全宽桌面预览'}</span>
+              <button
+                type="button"
+                className="ep-button"
+                data-testid="toggle-skeleton-source"
+                aria-expanded={showSkeletonCode}
+                onClick={() => setShowSkeletonCode(v => !v)}
+              >
+                <Code2 size={13} />
+                {showSkeletonCode ? '收起骨架源码' : '查看骨架源码'}
+              </button>
             </div>
-            <pre className="fw2-custom-code-box">{revision.material.skeleton}</pre>
           </div>
+          <div className="fw2-skeleton-stage fw2-skeleton-stage--full" data-mobile={mobile || undefined}>
+            <iframe
+              className="dw-skeleton-preview"
+              sandbox=""
+              referrerPolicy="no-referrer"
+              title="页面骨架"
+              srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'">${revision.material.skeleton}`}
+            />
+          </div>
+          {showSkeletonCode && <pre className="fw2-custom-code-box">{revision.material.skeleton}</pre>}
         </section>
       )}
 
@@ -3551,6 +3660,52 @@ function parseRawRuleCards(markdown: string): { intro: string; cards: ParsedRawR
   return { intro: introChunks.join('').trim(), cards };
 }
 
+type RawRuleCategory = 'all' | 'shell' | 'surface' | 'data';
+
+function classifyRawRule(shortCode: string | undefined, title: string): Exclude<RawRuleCategory, 'all'> {
+  const key = `${shortCode ?? ''} ${title}`.toLowerCase();
+  if (/r-05|r-06|r-13|r-15|无横|表面|工具栏|留白|注意力|控件/.test(key)) return 'surface';
+  if (/r-07|r-08|r-09|r-14|窄屏|对比|面板|数据|监控/.test(key)) return 'data';
+  return 'shell';
+}
+
+function summarizeRawRuleBody(markdown: string): { lead: string; tags: string[]; hasMore: boolean } {
+  const plain = markdown
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const tags: string[] = [];
+  const pushTag = (t: string) => {
+    const clean = t.trim();
+    if (!clean || clean.length > 26 || tags.includes(clean) || tags.length >= 3) return;
+    tags.push(clean);
+  };
+  for (const m of markdown.matchAll(/`([^`]{2,26})`/g)) {
+    pushTag(m[1]);
+  }
+  for (const m of plain.matchAll(/\b(?:\d+(?:\.\d+)?(?:px|rem|%|x|×)|\d+\s*(?:栏|像素|行|层|版))\b/gi)) {
+    pushTag(m[0].replace(/\s+/g, ''));
+  }
+
+  const sentences = plain
+    .split(/(?<=[。！？!?])\s*/)
+    .map(s => s.trim())
+    .filter(Boolean);
+  const firstSentence = sentences[0] ?? plain;
+  const hasMore = plain.length > 95 && (sentences.length > 1 || plain.length > 130);
+  const lead =
+    hasMore && firstSentence.length > 84
+      ? `${firstSentence.slice(0, 82).replace(/[，、；：,:;\s]+$/, '')}…`
+      : firstSentence;
+
+  return { lead, tags, hasMore };
+}
+
 function Artboard01Principles({
   profile,
   revision,
@@ -3563,25 +3718,110 @@ function Artboard01Principles({
   const rawOnly = hasRawMaterialWithoutProfile(revision);
   const rawRules = typeof revision?.material?.rules === 'string' ? revision.material.rules.trim() : '';
   const parsedRawRules = useMemo(() => (rawOnly && rawRules ? parseRawRuleCards(rawRules) : null), [rawOnly, rawRules]);
+  const [ruleCat, setRuleCat] = useState<RawRuleCategory>('all');
+  const [expandAllRules, setExpandAllRules] = useState(false);
+  const [expandedRuleIds, setExpandedRuleIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setRuleCat('all');
+    setExpandAllRules(false);
+    setExpandedRuleIds({});
+  }, [profile.id, revision?.version]);
+
+  const ruleCategoryCounts = useMemo(() => {
+    const counts = { shell: 0, surface: 0, data: 0 };
+    for (const card of parsedRawRules?.cards ?? []) {
+      counts[classifyRawRule(card.shortCode, card.title)] += 1;
+    }
+    return counts;
+  }, [parsedRawRules]);
+
+  const activeCategoryKinds = [ruleCategoryCounts.shell, ruleCategoryCounts.surface, ruleCategoryCounts.data].filter(
+    n => n > 0,
+  ).length;
+
+  const effectiveRuleCat: RawRuleCategory =
+    ruleCat !== 'all' && ruleCategoryCounts[ruleCat] > 0 ? ruleCat : 'all';
+
+  const visibleRawCards = useMemo(() => {
+    const list = parsedRawRules?.cards ?? [];
+    if (effectiveRuleCat === 'all') return list;
+    return list.filter(card => classifyRawRule(card.shortCode, card.title) === effectiveRuleCat);
+  }, [parsedRawRules, effectiveRuleCat]);
+
+  const anyCollapsibleRule = useMemo(
+    () => (parsedRawRules?.cards ?? []).some(card => summarizeRawRuleBody(card.body).hasMore),
+    [parsedRawRules],
+  );
+
+  const toggleRuleCard = (id: string) => {
+    setExpandedRuleIds(prev => ({ ...prev, [id]: !prev[id] }));
+  };
 
   return (
-    <div className="fw2-paper" style={frameworkBrandStyle(profile)} data-fw-screen={standalone ? 'principles' : undefined}>
-      <header className="fw2-sheet-hero">
-        <div className="fw2-sheet-eyebrow-row">
-          <span className="fw2-eyebrow-pill">{profile.eyebrow00}</span>
-          <span className="fw2-chip">{profile.targetEnv}</span>
-        </div>
-        <h2 className="fw2-sheet-title">交互原则与信息架构</h2>
-        <p className="fw2-sheet-lead">{profile.summary00}</p>
-      </header>
+    <div
+      className={rawOnly && standalone ? 'fw2-paper fw2-paper--flat' : 'fw2-paper'}
+      style={frameworkBrandStyle(profile)}
+      data-fw-screen={standalone ? 'principles' : undefined}
+    >
+      {!(rawOnly && standalone) && (
+        <header className="fw2-sheet-hero">
+          <div className="fw2-sheet-eyebrow-row">
+            <span className="fw2-eyebrow-pill">{profile.eyebrow00}</span>
+            <span className="fw2-chip">{profile.targetEnv}</span>
+          </div>
+          <h2 className="fw2-sheet-title">交互原则与信息架构</h2>
+          <p className="fw2-sheet-lead">{profile.summary00}</p>
+        </header>
+      )}
 
       {rawOnly && (
         <section className="fw2-sec" aria-label="已登记框架规则全文">
           <div className="fw2-sec-head">
-            <h3 className="fw2-sec-title">已登记核心规则</h3>
-            {parsedRawRules && parsedRawRules.cards.length > 0 && (
-              <span className="fw2-chip">{parsedRawRules.cards.length} 条已生效</span>
-            )}
+            <div className="fw2-btn-row">
+              <h3 className="fw2-sec-title">已登记核心规则</h3>
+              {parsedRawRules && parsedRawRules.cards.length > 0 && (
+                <span className="fw2-chip">{parsedRawRules.cards.length} 条已生效</span>
+              )}
+            </div>
+            <div className="fw2-btn-row">
+              {activeCategoryKinds >= 2 && (
+                <div className="fw2-seg" role="group" aria-label="按规则领域筛选">
+                  <button type="button" aria-pressed={effectiveRuleCat === 'all'} onClick={() => setRuleCat('all')}>
+                    全部 ({parsedRawRules?.cards.length ?? 0})
+                  </button>
+                  {ruleCategoryCounts.shell > 0 && (
+                    <button type="button" aria-pressed={effectiveRuleCat === 'shell'} onClick={() => setRuleCat('shell')}>
+                      壳体与主题 ({ruleCategoryCounts.shell})
+                    </button>
+                  )}
+                  {ruleCategoryCounts.surface > 0 && (
+                    <button type="button" aria-pressed={effectiveRuleCat === 'surface'} onClick={() => setRuleCat('surface')}>
+                      无横线与注意力 ({ruleCategoryCounts.surface})
+                    </button>
+                  )}
+                  {ruleCategoryCounts.data > 0 && (
+                    <button type="button" aria-pressed={effectiveRuleCat === 'data'} onClick={() => setRuleCat('data')}>
+                      窄屏与数据 ({ruleCategoryCounts.data})
+                    </button>
+                  )}
+                </div>
+              )}
+              {anyCollapsibleRule && (
+                <button
+                  type="button"
+                  className="ep-button"
+                  data-testid="toggle-all-rule-details"
+                  aria-pressed={expandAllRules}
+                  onClick={() => {
+                    setExpandAllRules(v => !v);
+                    setExpandedRuleIds({});
+                  }}
+                >
+                  {expandAllRules ? '收起为精简结论' : '展开全部细则'}
+                </button>
+              )}
+            </div>
           </div>
           {rawRules ? (
             parsedRawRules && parsedRawRules.cards.length > 0 ? (
@@ -3592,19 +3832,50 @@ function Artboard01Principles({
                   </div>
                 )}
                 <div className="fw2-raw-rules-grid">
-                  {parsedRawRules.cards.map(card => (
-                    <article key={card.id} className="fw2-rule-card">
-                      <div className="fw2-rule-card-head">
-                        {card.shortCode && <span className="fw2-rule-code">{card.shortCode}</span>}
-                        <strong>{card.title}</strong>
-                      </div>
-                      {card.body && (
-                        <div className="dw-markdown fw2-rule-card-body">
-                          <ReadableNotes source={card.body} />
+                  {visibleRawCards.map(card => {
+                    const summary = summarizeRawRuleBody(card.body);
+                    const isOpen = !summary.hasMore || expandAllRules || Boolean(expandedRuleIds[card.id]);
+                    return (
+                      <article key={card.id} className="fw2-rule-card" data-expanded={isOpen || undefined}>
+                        <div className="fw2-rule-card-head">
+                          <div className="fw2-rule-card-title-group">
+                            {card.shortCode && <span className="fw2-rule-code">{card.shortCode}</span>}
+                            <strong>{card.title}</strong>
+                          </div>
+                          {summary.hasMore && (
+                            <button
+                              type="button"
+                              className="fw2-rule-toggle"
+                              aria-expanded={isOpen}
+                              onClick={() => toggleRuleCard(card.id)}
+                            >
+                              <span>{isOpen ? '收起' : '细则'}</span>
+                              <ChevronDown size={13} style={isOpen ? { transform: 'rotate(180deg)' } : undefined} />
+                            </button>
+                          )}
                         </div>
-                      )}
-                    </article>
-                  ))}
+                        {card.body &&
+                          (isOpen ? (
+                            <div className="dw-markdown fw2-rule-card-body">
+                              <ReadableNotes source={card.body} />
+                            </div>
+                          ) : (
+                            <div className="fw2-rule-summary">
+                              <p className="fw2-rule-lead">{summary.lead}</p>
+                              {summary.tags.length > 0 && (
+                                <div className="fw2-rule-pills">
+                                  {summary.tags.map(tag => (
+                                    <code key={tag} className="fw2-rule-pill">
+                                      {tag}
+                                    </code>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                      </article>
+                    );
+                  })}
                 </div>
               </div>
             ) : (
@@ -3978,8 +4249,14 @@ function Artboard02DesignSpec({
   revision?: FrameworkRevision;
   standalone?: boolean;
 }) {
-  const [swatchMode, setSwatchMode] = useState<'dual' | 'light' | 'dark'>('light');
+  const docTheme = useDocumentTheme();
+  const [manualSwatchMode, setManualSwatchMode] = useState<'dual' | 'light' | 'dark' | null>(null);
+  const swatchMode = manualSwatchMode ?? docTheme;
   const [copiedToken, setCopiedToken] = useState('');
+  const [showRawTokens, setShowRawTokens] = useState(false);
+  useEffect(() => {
+    setShowRawTokens(false);
+  }, [profile.id, revision?.version]);
   const rawOnly = hasRawMaterialWithoutProfile(revision);
   const hasPalettes =
     profile.palettes.primary.length +
@@ -3988,6 +4265,11 @@ function Artboard02DesignSpec({
       profile.palettes.dedicated.length >
     0;
   const hasTypeScale = profile.typeScale.length > 0;
+  const rawTokens = revision?.material?.tokens;
+  const rawRadiiEntries = useMemo(() => tokenEntries(rawTokens?.radius ?? rawTokens?.radii), [rawTokens]);
+  const rawFontEntries = useMemo(() => tokenEntries(rawTokens?.font), [rawTokens]);
+  const rawSkeletonEntries = useMemo(() => tokenEntries(rawTokens?.skeleton), [rawTokens]);
+  const hasRawMetaColumn = rawOnly && (rawRadiiEntries.length > 0 || rawFontEntries.length > 0 || rawSkeletonEntries.length > 0);
 
   const handleCopy = (cssVar: string) => {
     setCopiedToken(cssVar);
@@ -4002,7 +4284,11 @@ function Artboard02DesignSpec({
   const accentHex = profile.palettes.primary[2]?.lightHex || profile.livePreview.accentHex || 'rgb(201, 119, 41)';
 
   return (
-    <div className="fw2-paper" style={frameworkBrandStyle(profile)} data-fw-screen={standalone ? 'tokens' : undefined}>
+    <div
+      className={rawOnly && standalone ? 'fw2-paper fw2-paper--flat' : 'fw2-paper'}
+      style={frameworkBrandStyle(profile)}
+      data-fw-screen={standalone ? 'tokens' : undefined}
+    >
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
           <span className="fw2-eyebrow-pill">{profile.eyebrow01}</span>
@@ -4017,7 +4303,7 @@ function Artboard02DesignSpec({
                 type="button"
                 data-testid="swatch-mode-light"
                 aria-pressed={swatchMode === 'light'}
-                onClick={() => setSwatchMode('light')}
+                onClick={() => setManualSwatchMode('light')}
               >
                 浅色
               </button>
@@ -4025,11 +4311,11 @@ function Artboard02DesignSpec({
                 type="button"
                 data-testid="swatch-mode-dark"
                 aria-pressed={swatchMode === 'dark'}
-                onClick={() => setSwatchMode('dark')}
+                onClick={() => setManualSwatchMode('dark')}
               >
                 深色
               </button>
-              <button type="button" aria-pressed={swatchMode === 'dual'} onClick={() => setSwatchMode('dual')}>
+              <button type="button" aria-pressed={swatchMode === 'dual'} onClick={() => setManualSwatchMode('dual')}>
                 双色并排
               </button>
             </div>
@@ -4039,19 +4325,19 @@ function Artboard02DesignSpec({
         <p className="fw2-sheet-lead">{profile.summary01}</p>
       </header>
 
-      {(hasPalettes || hasTypeScale || !rawOnly) && (
-      <div className="fw2-spec-columns">
+      {(hasPalettes || hasTypeScale || hasRawMetaColumn || !rawOnly) && (
+      <div className={rawOnly && !hasTypeScale && !hasRawMetaColumn ? 'fw2-spec-single' : 'fw2-spec-columns'}>
         <div className="fw2-spec-col">
           {hasPalettes && (
           <section className="fw2-sec" aria-label="颜色体系">
             <div className="fw2-sec-head">
               <h3 className="fw2-sec-title">颜色</h3>
-              <span className="fw2-sec-sub">点击色块复制根变量</span>
+              <span className="fw2-sec-sub">点击色块复制根变量（自动跟随当前主题）</span>
             </div>
             <SwatchGroup title="主色" items={profile.palettes.primary} mode={swatchMode} onCopy={handleCopy} />
-            <SwatchGroup title="中性色" items={profile.palettes.neutral} mode={swatchMode} onCopy={handleCopy} />
-            <SwatchGroup title="语义色（实色 / 浅底）" items={profile.palettes.semantic} mode={swatchMode} onCopy={handleCopy} />
-            <SwatchGroup title="专用色" items={profile.palettes.dedicated} mode={swatchMode} onCopy={handleCopy} />
+            <SwatchGroup title="表面与中性色" items={profile.palettes.neutral} mode={swatchMode} onCopy={handleCopy} />
+            <SwatchGroup title="语义状态色" items={profile.palettes.semantic} mode={swatchMode} onCopy={handleCopy} />
+            <SwatchGroup title="数据图表与专用色" items={profile.palettes.dedicated} mode={swatchMode} onCopy={handleCopy} />
           </section>
           )}
 
@@ -4147,6 +4433,61 @@ function Artboard02DesignSpec({
             </div>
             {!rawOnly && <p className="fw2-footnote">{profile.typeFootnote}</p>}
           </section>
+          )}
+
+          {hasRawMetaColumn && (
+            <div className="fw2-token-mini-stack">
+              {rawFontEntries.length > 0 && (
+                <section className="fw2-spec-panel" aria-label="字体栈规范">
+                  <h3 className="fw2-sec-title">字体栈</h3>
+                  <div className="fw2-token-mini-grid">
+                    {rawFontEntries.map(([name, val]) => (
+                      <div key={name} className="fw2-token-mini-card">
+                        <span className={name === 'mono' ? 'fw2-mono fw2-token-aa' : 'fw2-token-aa'}>
+                          {name === 'mono' ? '01 / sha' : 'Aa 中英'}
+                        </span>
+                        <strong>{name === 'sans' ? '正文与标题字体' : name === 'mono' ? '等宽标识字体' : name}</strong>
+                        <small className="dw-muted">{String(val)}</small>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {rawRadiiEntries.length > 0 && (
+                <section className="fw2-spec-panel" aria-label="圆角令牌">
+                  <h3 className="fw2-sec-title">圆角规格</h3>
+                  <div className="fw2-radii-row">
+                    {rawRadiiEntries.map(([name, val]) => (
+                      <div key={name} className="fw2-radius-item">
+                        <span
+                          className="fw2-radius-box"
+                          style={{ borderRadius: typeof val === 'number' ? `${(val / 16).toFixed(4)}rem` : String(val) }}
+                        />
+                        <strong style={{ fontSize: '0.7813rem' }}>{String(val)}</strong>
+                        <small className="dw-muted" style={{ fontSize: '0.75rem' }}>
+                          {name === 'control' ? '标准控件' : name}
+                        </small>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {rawSkeletonEntries.length > 0 && (
+                <section className="fw2-spec-panel" aria-label="骨架与尺度约定">
+                  <h3 className="fw2-sec-title">尺度与表面秩序</h3>
+                  <dl className="fw2-token-kv-list">
+                    {rawSkeletonEntries.map(([name, val]) => (
+                      <div key={name} className="fw2-token-kv-row">
+                        <dt>{name}</dt>
+                        <dd>{String(val)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              )}
+            </div>
           )}
 
           {!rawOnly && (
@@ -4261,10 +4602,33 @@ function Artboard02DesignSpec({
       )}
 
       {rawOnly && (
-        <section className="fw2-sec" aria-label="已登记原始设计令牌">
-          <h3 className="fw2-sec-title">已登记原始设计令牌（spec/tokens.json）</h3>
+        <section className="fw2-fold-panel" aria-label="已登记原始设计令牌">
+          <div className="fw2-sec-head">
+            <div className="fw2-btn-row">
+              <h3 className="fw2-sec-title">已登记原始设计令牌（spec/tokens.json）</h3>
+              {revision?.material?.tokens && <span className="fw2-chip">机器可读原文</span>}
+            </div>
+            {revision?.material?.tokens && (
+              <button
+                type="button"
+                className="ep-button"
+                data-testid="toggle-raw-tokens-json"
+                aria-expanded={showRawTokens}
+                onClick={() => setShowRawTokens(v => !v)}
+              >
+                <Code2 size={13} />
+                {showRawTokens ? '收起原始令牌原文' : '展开完整原始令牌 JSON'}
+              </button>
+            )}
+          </div>
           {revision?.material?.tokens ? (
-            <div className="dw-surface">{describeDesignValue(revision.material.tokens)}</div>
+            showRawTokens ? (
+              <div className="dw-surface">{describeDesignValue(revision.material.tokens)}</div>
+            ) : (
+              <p className="dw-muted" style={{ margin: 0, fontSize: '0.7813rem' }}>
+                上方色卡与尺度卡片已从该文件实时解析；如需核对原始 JSON 字段与示意稿清单，点击右侧展开原文。
+              </p>
+            )
           ) : (
             <p className="dw-placeholder">当前框架版本尚未附加设计令牌（spec/tokens.json）。</p>
           )}
@@ -4763,11 +5127,19 @@ function Artboard03Components({
   activeTier?: GovernanceTierId;
   onChangeTier?: (next: GovernanceTierId) => void;
 }) {
+  const docTheme = useDocumentTheme();
   const [cat, setCat] = useState<CompCategoryFilter>('all');
-  const [stageTheme, setStageTheme] = useState<'light' | 'dark'>('light');
+  const [manualStageTheme, setManualStageTheme] = useState<'light' | 'dark' | null>(null);
+  const stageTheme = manualStageTheme ?? docTheme;
   const [looseShowAll14, setLooseShowAll14] = useState(false);
   const rawOnly = hasRawMaterialWithoutProfile(revision);
   const rawComponents = typeof revision?.material?.components === 'string' ? revision.material.components.trim() : '';
+  const isShortRawComponents = rawComponents.length <= 450;
+  const [showRawComponentsDoc, setShowRawComponentsDoc] = useState(false);
+  useEffect(() => {
+    setShowRawComponentsDoc(false);
+  }, [profile.id, revision?.version]);
+  const rawComponentsExpanded = isShortRawComponents || showRawComponentsDoc;
   const specimens = profile.componentSpecimens;
   const basePool =
     activeTier === 'loose' && !looseShowAll14
@@ -4783,17 +5155,21 @@ function Artboard03Components({
         : '基础组件灵感参考（宽松模式不限制新组件）';
 
   return (
-    <div className="fw2-paper" style={frameworkBrandStyle(profile)} data-fw-screen={standalone ? 'components' : undefined}>
+    <div
+      className={rawOnly && standalone ? 'fw2-paper fw2-paper--flat' : 'fw2-paper'}
+      style={frameworkBrandStyle(profile)}
+      data-fw-screen={standalone ? 'components' : undefined}
+    >
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
           <span className="fw2-eyebrow-pill">{profile.eyebrow03 || profile.eyebrow02}</span>
-          {!rawOnly && activeTier !== 'strict' && (
+          {activeTier !== 'strict' && (
           <div className="fw2-btn-row">
             <div className="fw2-seg" role="group" aria-label="组件样张底色">
-              <button type="button" aria-pressed={stageTheme === 'light'} onClick={() => setStageTheme('light')}>
+              <button type="button" aria-pressed={stageTheme === 'light'} onClick={() => setManualStageTheme('light')}>
                 白底实景
               </button>
-              <button type="button" aria-pressed={stageTheme === 'dark'} onClick={() => setStageTheme('dark')}>
+              <button type="button" aria-pressed={stageTheme === 'dark'} onClick={() => setManualStageTheme('dark')}>
                 深底实景
               </button>
             </div>
@@ -4823,7 +5199,7 @@ function Artboard03Components({
             ? '严格模式执行商业售卖级前端 UI 组件库标准：完整列举通用动作、导航外壳、表单录入、数据展示、筛选命令、反馈浮层共 6 大类 36 项活体控件，未列举组件严禁私造。'
             : activeTier === 'standard'
               ? profile.summary03
-              : '宽松模式下仅精选 6 项高频种子控件展示品牌色与质感倾向，业务稿件可自由创造专属新组件形态。'}
+              : '宽松模式下精选 6 项高频活体种子控件展示品牌色与质感倾向，业务稿件可自由创造专属新组件形态。'}
         </p>
       </header>
 
@@ -4841,21 +5217,10 @@ function Artboard03Components({
         />
       )}
 
-      {rawOnly ? (
-        <section className="fw2-sec" aria-label="已登记组件规范全文">
-          <h3 className="fw2-sec-title">已登记组件规范全文</h3>
-          {rawComponents ? (
-            <div className="dw-markdown dw-surface">
-              <ReadableNotes source={rawComponents} />
-            </div>
-          ) : (
-            <p className="dw-placeholder">当前框架版本尚未附加组件规范文档。</p>
-          )}
-        </section>
-      ) : profile.disabledSections?.['03.components'] ? (
+      {profile.disabledSections?.['03.components'] ? (
         <SectionExemptionBanner sectionKey="03.components" label="标准业务组件集" disabledSections={profile.disabledSections} />
-      ) : activeTier === 'strict' ? (
-        <CommercialUiCatalog profile={profile} stageTheme={stageTheme} onChangeStageTheme={setStageTheme} />
+      ) : activeTier === 'strict' && !rawOnly ? (
+        <CommercialUiCatalog profile={profile} stageTheme={stageTheme} onChangeStageTheme={setManualStageTheme} />
       ) : (
         <div className="fw2-comp-grid">
           {visible.map(spec => (
@@ -4864,12 +5229,35 @@ function Artboard03Components({
         </div>
       )}
 
-      {!rawOnly && rawComponents && (
-        <section className="fw2-spec-panel" aria-label="已登记组件规范原文">
-          <h3 className="fw2-sec-title">已登记组件规范原文（spec/components.md）</h3>
-          <div className="dw-markdown">
-            <ReadableNotes source={rawComponents} />
+      {rawComponents && (
+        <section className="fw2-fold-panel" aria-label="已登记组件规范全文">
+          <div className="fw2-sec-head">
+            <div className="fw2-btn-row">
+              <h3 className="fw2-sec-title">已登记组件规范全文（spec/components.md）</h3>
+              <span className="fw2-chip">源码出处与模块差异</span>
+            </div>
+            {!isShortRawComponents && (
+              <button
+                type="button"
+                className="ep-button"
+                data-testid="toggle-raw-components-doc"
+                aria-expanded={rawComponentsExpanded}
+                onClick={() => setShowRawComponentsDoc(v => !v)}
+              >
+                {rawComponentsExpanded ? '收起组件规范全文' : '展开组件来源与差异全文'}
+                <ChevronDown size={13} style={rawComponentsExpanded ? { transform: 'rotate(180deg)' } : undefined} />
+              </button>
+            )}
           </div>
+          {rawComponentsExpanded ? (
+            <div className="dw-markdown">
+              <ReadableNotes source={rawComponents} />
+            </div>
+          ) : (
+            <p className="dw-muted" style={{ margin: 0, fontSize: '0.7813rem' }}>
+              包含正式源码路径、无横线原语清单、示意稿固定链接与监控差异样例，点击右侧按需展开。
+            </p>
+          )}
         </section>
       )}
     </div>
@@ -5073,7 +5461,9 @@ function Artboard04UniversalStates({
   standalone?: boolean;
   activeTier?: GovernanceTierId;
 }) {
-  const [stageTheme, setStageTheme] = useState<'light' | 'dark'>('light');
+  const docTheme = useDocumentTheme();
+  const [manualStageTheme, setManualStageTheme] = useState<'light' | 'dark' | null>(null);
+  const stageTheme = manualStageTheme ?? docTheme;
   const [looseShowAllStates, setLooseShowAllStates] = useState(false);
   const mobile = isMobileFramework(profile);
   const rawOnly = hasRawMaterialWithoutProfile(revision);
@@ -5083,17 +5473,20 @@ function Artboard04UniversalStates({
       : profile.stateSpecimens;
 
   return (
-    <div className="fw2-paper" style={frameworkBrandStyle(profile)} data-fw-screen={standalone ? 'states' : undefined}>
+    <div
+      className={rawOnly && standalone ? 'fw2-paper fw2-paper--flat' : 'fw2-paper'}
+      style={frameworkBrandStyle(profile)}
+      data-fw-screen={standalone ? 'states' : undefined}
+    >
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
           <span className="fw2-eyebrow-pill">{profile.eyebrow04}</span>
-          {!rawOnly && (
           <div className="fw2-btn-row">
             <div className="fw2-seg" role="group" aria-label="状态样张底色">
-              <button type="button" aria-pressed={stageTheme === 'light'} onClick={() => setStageTheme('light')}>
+              <button type="button" aria-pressed={stageTheme === 'light'} onClick={() => setManualStageTheme('light')}>
                 白底实景
               </button>
-              <button type="button" aria-pressed={stageTheme === 'dark'} onClick={() => setStageTheme('dark')}>
+              <button type="button" aria-pressed={stageTheme === 'dark'} onClick={() => setManualStageTheme('dark')}>
                 深底实景
               </button>
             </div>
@@ -5107,21 +5500,18 @@ function Artboard04UniversalStates({
               </span>
             )}
           </div>
-          )}
         </div>
         <h2 className="fw2-sheet-title">
           {profile.displayTitle} · {activeTier === 'loose' && !looseShowAllStates ? '核心反馈四态（宽松精简参考）' : '通用状态'}
         </h2>
-        <p className="fw2-sheet-lead">{profile.summary04}</p>
+        <p className="fw2-sheet-lead">
+          {rawOnly
+            ? '基于当前框架令牌与「01 交互原则与架构」状态契约渲染的交互样张，自动跟随双主题，零裸露错误码。'
+            : profile.summary04}
+        </p>
       </header>
 
-      {rawOnly ? (
-        <section className="fw2-sec" aria-label="通用状态原始材料说明">
-          <p className="dw-placeholder">
-            当前框架版本采用传统原始材料登记（未附带结构化 stateSpecimens 标本），状态与异常处理规则请查阅「01 原则与规则」中的已登记规则原文。
-          </p>
-        </section>
-      ) : profile.disabledSections?.['04.states'] ? (
+      {profile.disabledSections?.['04.states'] ? (
         <SectionExemptionBanner sectionKey="04.states" label="标准十态异常恢复" disabledSections={profile.disabledSections} />
       ) : (
         <div className="fw2-states-grid">
@@ -5699,8 +6089,20 @@ export function DesignFrameworkHub({
   const projectId = params.get('project') || workspace?.projectId || frameworks[0]?.projectId || 'prd-agent';
   const [metaGovOpen, setMetaGovOpen] = useState(false);
   const [tierFilter, setTierFilter] = useState<GovernanceTierId | 'all'>('all');
+  const [showFullSynergy, setShowFullSynergy] = useState(false);
+  const [showAllHubBindings, setShowAllHubBindings] = useState(false);
   const { activeTier, bindings, setActiveTier } = useGovernanceState(workspace, command);
   const filteredBindings = tierFilter === 'all' ? bindings : bindings.filter(b => b.tier === tierFilter);
+  const hubOverrideCount = useMemo(
+    () =>
+      bindings.filter(
+        b => b.tier !== activeTier || b.supplements.length > 0 || b.parallelFrameworks.length > 0 || Boolean(b.refactorScope),
+      ).length,
+    [bindings, activeTier],
+  );
+  const activeTierName = GOVERNANCE_TIERS.find(t => t.id === activeTier)?.name ?? '宽松';
+  const collapseHubBindings =
+    hubOverrideCount === 0 && bindings.length > 0 && tierFilter === 'all' && !showAllHubBindings;
 
   const openCanvas = (fwId: string) => {
     navigate(`/design?project=${encodeURIComponent(projectId)}&framework=${encodeURIComponent(fwId)}&mode=canvas`);
@@ -5835,113 +6237,210 @@ export function DesignFrameworkHub({
           <div className="fw2-sec-heading-stack">
             <h2 className="fw2-sec-title">三大系统如何相得益彰：MAP × CDS × LLMGW 设计基因与边界对照</h2>
             <p className="fw2-sec-sub">
-              拒绝千篇一律套同一张后台模板；三套系统按业务心智差异化分工，同时严守同一套无障碍、脱敏审计与可观测底线。
+              三套系统按业务心智差异化分工，同守双主题无障碍、脱敏审计与零 Emoji 底线。
             </p>
           </div>
+          <button
+            type="button"
+            className="ep-button"
+            data-testid="hub-toggle-synergy-matrix"
+            aria-expanded={showFullSynergy}
+            onClick={() => setShowFullSynergy(v => !v)}
+          >
+            {showFullSynergy ? '收起 9 维对照矩阵' : `展开完整 9 维工程对照矩阵 (${ECOSYSTEM_SYNERGY_ROWS.length})`}
+            <ChevronDown size={13} style={showFullSynergy ? { transform: 'rotate(180deg)' } : undefined} />
+          </button>
         </div>
-        <div className="fw2-table-wrap fw2-table-wrap--borderless">
-          <table className="fw2-table fw2-table--responsive">
-            <thead>
-              <tr>
-                <th scope="col">对比维度</th>
-                <th scope="col">MAP 产品平台（FW-MAP-ADMIN）</th>
-                <th scope="col">CDS 交付平台（FW-CDS-UI）</th>
-                <th scope="col">LLMGW 模型网关（FW-LLMGW）</th>
-                <th scope="col">全仓共用工程不变量</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ECOSYSTEM_SYNERGY_ROWS.map(row => (
-                <tr key={row.dimension}>
-                  <td data-label="对比维度">
-                    <strong>{row.dimension}</strong>
-                  </td>
-                  <td data-label="MAP 产品平台">{row.mapSpec}</td>
-                  <td data-label="CDS 交付平台">{row.cdsSpec}</td>
-                  <td data-label="LLMGW 模型网关">{row.llmgwSpec}</td>
-                  <td data-label="全仓共用不变量" className="dw-muted">{row.sharedInvariant}</td>
+
+        <div className="fw2-sys-trio" data-testid="hub-system-identity-trio">
+          {[
+            {
+              id: 'FW-MAP-ADMIN',
+              tone: 'map',
+              name: 'MAP 产品平台',
+              tagline: '温润一叠纸 · 内容占最大一块',
+              shell: '退后一层无竖线左栏 + 单行无框 PageHeader + 移动端五槽「+」直达',
+              tokens: '靛蓝主动作 / 浅色暖赤陶焦点 · 6 档同心圆角 · 一面最多一圈边',
+            },
+            {
+              id: 'FW-CDS-UI',
+              tone: 'cds',
+              name: 'CDS 交付平台',
+              tagline: '85% 精密工程台 · 2 秒定行动焦点',
+              shell: '全宽 TopBar + 4.5rem 极简左轨 + 同面无横竖线与紧凑边缘留白',
+              tokens: '行动炽橙 + Inter / JetBrains Mono · 浅底无框工具栏与唯一主按钮',
+            },
+            {
+              id: 'FW-LLMGW',
+              tone: 'llmgw',
+              name: 'LLMGW 模型网关',
+              tagline: '高对比遥测中枢 · 毫秒链路深潜',
+              shell: '全宽租户与 RequestID 检索顶栏 + 六组语义侧栏 + 右侧深投影抽屉',
+              tokens: '星云紫强调色 + Plus Jakarta Sans 七档字阶 · 贴边日志表零阴影',
+            },
+          ].map(sys => (
+            <article key={sys.id} className="fw2-sys-card" data-sys={sys.tone}>
+              <div className="fw2-sys-card-head">
+                <strong>{sys.name}</strong>
+                <code>{sys.id}</code>
+              </div>
+              <p className="fw2-sys-tagline">{sys.tagline}</p>
+              <dl className="fw2-sys-dl">
+                <div>
+                  <dt>外壳</dt>
+                  <dd>{sys.shell}</dd>
+                </div>
+                <div>
+                  <dt>基因</dt>
+                  <dd>{sys.tokens}</dd>
+                </div>
+              </dl>
+            </article>
+          ))}
+        </div>
+
+        {showFullSynergy && (
+          <div className="fw2-table-wrap fw2-table-wrap--borderless">
+            <table className="fw2-table fw2-table--responsive">
+              <thead>
+                <tr>
+                  <th scope="col">对比维度</th>
+                  <th scope="col">MAP 产品平台（FW-MAP-ADMIN）</th>
+                  <th scope="col">CDS 交付平台（FW-CDS-UI）</th>
+                  <th scope="col">LLMGW 模型网关（FW-LLMGW）</th>
+                  <th scope="col">全仓共用工程不变量</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {ECOSYSTEM_SYNERGY_ROWS.map(row => (
+                  <tr key={row.dimension}>
+                    <td data-label="对比维度">
+                      <strong>{row.dimension}</strong>
+                    </td>
+                    <td data-label="MAP 产品平台">{row.mapSpec}</td>
+                    <td data-label="CDS 交付平台">{row.cdsSpec}</td>
+                    <td data-label="LLMGW 模型网关">{row.llmgwSpec}</td>
+                    <td data-label="全仓共用不变量" className="dw-muted">{row.sharedInvariant}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
       )}
 
       <section className="fw2-sec" aria-label="模块与稿件框架采用速览">
-        <div className="fw2-sec-head">
-          <h2 className="fw2-sec-title">跨系统模块与稿件外层约束台账 ({filteredBindings.length})</h2>
-          <div className="fw2-seg" role="group" aria-label="按约束等级过滤绑定">
-            <button type="button" aria-pressed={tierFilter === 'all'} onClick={() => setTierFilter('all')}>
-              全部 ({bindings.length})
-            </button>
-            <button type="button" aria-pressed={tierFilter === 'strict'} onClick={() => setTierFilter('strict')}>
-              严格 ({bindings.filter(b => b.tier === 'strict').length})
-            </button>
-            <button type="button" aria-pressed={tierFilter === 'standard'} onClick={() => setTierFilter('standard')}>
-              标准 ({bindings.filter(b => b.tier === 'standard').length})
-            </button>
+        {collapseHubBindings ? (
+          <div className="fw2-fold-bar fw2-fold-bar--surface" data-testid="hub-bindings-collapsed-bar">
+            <div className="fw2-btn-row" style={{ gap: '0.5rem 0.75rem' }}>
+              <h2 className="fw2-sec-title">跨系统模块与稿件外层约束台账 ({bindings.length})</h2>
+              <GovernanceTierBadge tier={activeTier} />
+              <span className="dw-muted">
+                全部 {bindings.length} 项均跟随全局默认【{activeTierName}】约束 · 0 项特殊覆写
+              </span>
+            </div>
             <button
               type="button"
-              data-testid="hub-filter-loose"
-              aria-pressed={tierFilter === 'loose'}
-              onClick={() => setTierFilter('loose')}
+              className="ep-button"
+              data-testid="hub-expand-bindings"
+              onClick={() => setShowAllHubBindings(true)}
             >
-              宽松 ({bindings.filter(b => b.tier === 'loose').length})
+              展开 {bindings.length} 项明细
+              <ChevronDown size={13} />
             </button>
           </div>
-        </div>
-        <div className="fw2-table-wrap fw2-table-wrap--borderless">
-          <table className="fw2-table fw2-table--responsive">
-            <thead>
-              <tr>
-                <th scope="col">所属系统与模块</th>
-                <th scope="col">绑定框架（含并行）</th>
-                <th scope="col">当前约束</th>
-                <th scope="col">门禁状态 · 增补 / 重构说明</th>
-                <th scope="col">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredBindings.map(row => (
-                <tr key={row.id}>
-                  <td data-label="所属系统与模块">
-                    <strong>{row.moduleName}</strong>
-                    <div className="dw-muted">
-                      {row.title} · {row.versionLabel}
-                    </div>
-                  </td>
-                  <td data-label="绑定框架">
-                    <div className="fw2-btn-row">
-                      <code>
-                        {row.primaryFramework} v{row.primaryVersion}
-                      </code>
-                      {row.parallelFrameworks.map(pf => (
-                        <code key={pf}>+ {pf}</code>
-                      ))}
-                    </div>
-                  </td>
-                  <td data-label="当前约束">
-                    <GovernanceTierBadge tier={row.tier} />
-                  </td>
-                  <td data-label="门禁状态">
-                    <div>{row.gateSummary}</div>
-                    {row.refactorScope && <small className="dw-muted">重构说明：{row.refactorScope}</small>}
-                  </td>
-                  <td data-label="操作">
-                    {frameworks.some(f => f.id === row.primaryFramework) ? (
-                      <button type="button" className="ep-button" onClick={() => onSelectFramework(row.primaryFramework, 'adoption')}>
-                        管理绑定
-                      </button>
-                    ) : (
-                      <span className="dw-muted">{row.primaryFramework}</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        ) : (
+          <>
+            <div className="fw2-sec-head">
+              <h2 className="fw2-sec-title">跨系统模块与稿件外层约束台账 ({filteredBindings.length})</h2>
+              <div className="fw2-btn-row">
+                <div className="fw2-seg" role="group" aria-label="按约束等级过滤绑定">
+                  <button type="button" aria-pressed={tierFilter === 'all'} onClick={() => setTierFilter('all')}>
+                    全部 ({bindings.length})
+                  </button>
+                  <button type="button" aria-pressed={tierFilter === 'strict'} onClick={() => setTierFilter('strict')}>
+                    严格 ({bindings.filter(b => b.tier === 'strict').length})
+                  </button>
+                  <button type="button" aria-pressed={tierFilter === 'standard'} onClick={() => setTierFilter('standard')}>
+                    标准 ({bindings.filter(b => b.tier === 'standard').length})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="hub-filter-loose"
+                    aria-pressed={tierFilter === 'loose'}
+                    onClick={() => setTierFilter('loose')}
+                  >
+                    宽松 ({bindings.filter(b => b.tier === 'loose').length})
+                  </button>
+                </div>
+                {hubOverrideCount === 0 && bindings.length > 0 && (
+                  <button
+                    type="button"
+                    className="ep-button"
+                    onClick={() => {
+                      setTierFilter('all');
+                      setShowAllHubBindings(false);
+                    }}
+                  >
+                    收起明细
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="fw2-table-wrap fw2-table-wrap--borderless">
+              <table className="fw2-table fw2-table--responsive">
+                <thead>
+                  <tr>
+                    <th scope="col">所属系统与模块</th>
+                    <th scope="col">绑定框架（含并行）</th>
+                    <th scope="col">当前约束</th>
+                    <th scope="col">门禁状态 · 增补 / 重构说明</th>
+                    <th scope="col">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredBindings.map(row => (
+                    <tr key={row.id}>
+                      <td data-label="所属系统与模块">
+                        <strong>{row.moduleName}</strong>
+                        <div className="dw-muted">
+                          {row.title} · {row.versionLabel}
+                        </div>
+                      </td>
+                      <td data-label="绑定框架">
+                        <div className="fw2-btn-row">
+                          <code>
+                            {row.primaryFramework} v{row.primaryVersion}
+                          </code>
+                          {row.parallelFrameworks.map(pf => (
+                            <code key={pf}>+ {pf}</code>
+                          ))}
+                        </div>
+                      </td>
+                      <td data-label="当前约束">
+                        <GovernanceTierBadge tier={row.tier} />
+                      </td>
+                      <td data-label="门禁状态">
+                        <div>{row.gateSummary}</div>
+                        {row.refactorScope && <small className="dw-muted">重构说明：{row.refactorScope}</small>}
+                      </td>
+                      <td data-label="操作">
+                        {frameworks.some(f => f.id === row.primaryFramework) ? (
+                          <button type="button" className="ep-button" onClick={() => onSelectFramework(row.primaryFramework, 'adoption')}>
+                            管理绑定
+                          </button>
+                        ) : (
+                          <span className="dw-muted">{row.primaryFramework}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </section>
 
       <MetaGovernanceDialog
@@ -6681,6 +7180,37 @@ function GovernanceAndAdoptionView({
 /* ============================================================================
  * 提议与版本演进（?tab=history）
  * ============================================================================ */
+function humanizePublisher(by: string): string {
+  const trimmed = by.trim();
+  if (/^project-key:/i.test(trimmed)) return '项目授权密钥';
+  if (/^basic:admin$/i.test(trimmed)) return '管理员';
+  if (/^basic:/i.test(trimmed)) return trimmed.slice('basic:'.length);
+  if (trimmed === 'steward') return '框架维护者';
+  return trimmed || '系统';
+}
+
+function summarizeVersionNote(rawNote: string): { headline: string; tags: string[]; hasMore: boolean } {
+  const clean = rawNote.replace(/\s+/g, ' ').trim();
+  const tags: string[] = [];
+  const pushTag = (t: string) => {
+    if (!t || tags.includes(t) || tags.length >= 4) return;
+    tags.push(t);
+  };
+  for (const m of clean.matchAll(/R-\d{1,3}/g)) {
+    pushTag(m[0]);
+  }
+  if (/无横线|去横线/.test(clean)) pushTag('无横线');
+  if (/375px|窄屏|mobilePrimary/i.test(clean)) pushTag('窄屏可达');
+  if (/16:10|实拍/.test(clean)) pushTag('16:10 实拍');
+  if (/画板|沙盒/.test(clean)) pushTag('多画板');
+
+  const firstClause = clean.split(/[；;。]/)[0]?.trim() || clean;
+  const hasMore = clean.length > 82 && clean !== firstClause;
+  const headline =
+    firstClause.length > 74 ? `${firstClause.slice(0, 72).replace(/[（(，、:\s]+$/, '')}…` : firstClause;
+  return { headline, tags, hasMore };
+}
+
 function ProposalsAndHistoryView({
   framework,
   proposals,
@@ -6694,82 +7224,94 @@ function ProposalsAndHistoryView({
 }) {
   const activeAdopted = adoptedFrameworkVersion(framework);
   const latestVersion = framework.versions.at(-1)?.version;
+  const [expandedVers, setExpandedVers] = useState<Record<number, boolean>>({});
+  useEffect(() => {
+    setExpandedVers({});
+  }, [framework.id]);
 
   return (
     <div className="fw2-root" data-fw-screen="history">
       <section className="fw2-sec" aria-label="补充框架提议队列">
-        <div className="fw2-sec-head">
-          <div className="fw2-sec-heading-stack">
-            <h2 className="fw2-sec-title">补充框架提议队列 ({proposals.length})</h2>
-            <p className="fw2-sec-sub">严格模式下遇到框架未包含的场景，或需为特殊框架提议 05+ 专属画板时在此登记，评审采纳后进入下一版规范</p>
-          </div>
-          <button type="button" className="ep-button" data-testid="new-proposal-btn" onClick={onOpenProposalModal}>
-            <Plus size={14} />
-            提交补充框架提议
-          </button>
-        </div>
-
         {proposals.length === 0 ? (
-          <div className="fw2-empty-bar">
-            <span>当前无待审提议 · 严格模式下遇到框架未覆盖的通用场景时可随时发起补充。</span>
+          <div className="fw2-inline-proposal-bar fw2-empty-bar" data-testid="empty-proposal-inline-bar">
+            <div className="fw2-btn-row" style={{ gap: '0.5rem 0.75rem' }}>
+              <h2 className="fw2-sec-title">补充框架提议队列 (0)</h2>
+              <span className="dw-muted">当前无待审提议 · 严格模式遇到未覆盖场景或需扩充 05+ 画板时可发起补充</span>
+            </div>
+            <button type="button" className="ep-button" data-testid="new-proposal-btn" onClick={onOpenProposalModal}>
+              <Plus size={14} />
+              提交补充框架提议
+            </button>
           </div>
         ) : (
-          <div className="fw2-table-wrap fw2-table-wrap--borderless">
-            <table className="fw2-table fw2-table--responsive">
-              <thead>
-                <tr>
-                  <th scope="col">提议编号与标题</th>
-                  <th scope="col">归属画板</th>
-                  <th scope="col">来源稿件</th>
-                  <th scope="col">状态</th>
-                  <th scope="col" className="fw2-col-right">动作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {proposals.map(prop => (
-                  <tr key={prop.id}>
-                    <td data-label="提议编号与标题">
-                      <strong>
-                        <code>{prop.id}</code> {prop.title}
-                      </strong>
-                      <div className="dw-muted">{prop.summary}</div>
-                    </td>
-                    <td data-label="归属画板">
-                      <span className="fw2-chip">{prop.pillar}</span>
-                    </td>
-                    <td data-label="来源稿件">
-                      <div>{prop.fromDesign}</div>
-                      <small className="dw-muted fw2-nowrap">
-                        {prop.author} · {prop.createdAt}
-                      </small>
-                    </td>
-                    <td data-label="状态">
-                      <span
-                        className="fw2-stag"
-                        data-tone={prop.status === 'merged' ? 'ok' : prop.status === 'accepted' ? 'info' : 'warn'}
-                      >
-                        {prop.status === 'merged' ? prop.targetVersion : prop.status === 'accepted' ? '已采纳待发版' : '待评审'}
-                      </span>
-                    </td>
-                    <td data-label="动作" className="fw2-col-right">
-                      {prop.status === 'pending' ? (
-                        <button
-                          type="button"
-                          className="ep-button"
-                          data-testid={`accept-proposal-${prop.id}`}
-                          onClick={() => onAcceptProposal(prop.id)}
-                        >
-                          采纳进下一版
-                        </button>
-                      ) : (
-                        <span className="dw-muted">{prop.targetVersion}</span>
-                      )}
-                    </td>
+          <>
+            <div className="fw2-sec-head">
+              <div className="fw2-sec-heading-stack">
+                <h2 className="fw2-sec-title">补充框架提议队列 ({proposals.length})</h2>
+                <p className="fw2-sec-sub">严格模式下遇到框架未包含的场景，或需为特殊框架提议 05+ 专属画板时在此登记，评审采纳后进入下一版规范</p>
+              </div>
+              <button type="button" className="ep-button" data-testid="new-proposal-btn" onClick={onOpenProposalModal}>
+                <Plus size={14} />
+                提交补充框架提议
+              </button>
+            </div>
+            <div className="fw2-table-wrap fw2-table-wrap--borderless">
+              <table className="fw2-table fw2-table--responsive">
+                <thead>
+                  <tr>
+                    <th scope="col">提议编号与标题</th>
+                    <th scope="col">归属画板</th>
+                    <th scope="col">来源稿件</th>
+                    <th scope="col">状态</th>
+                    <th scope="col" className="fw2-col-right">动作</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {proposals.map(prop => (
+                    <tr key={prop.id}>
+                      <td data-label="提议编号与标题">
+                        <strong>
+                          <code>{prop.id}</code> {prop.title}
+                        </strong>
+                        <div className="dw-muted">{prop.summary}</div>
+                      </td>
+                      <td data-label="归属画板">
+                        <span className="fw2-chip">{prop.pillar}</span>
+                      </td>
+                      <td data-label="来源稿件">
+                        <div>{prop.fromDesign}</div>
+                        <small className="dw-muted fw2-nowrap">
+                          {prop.author} · {prop.createdAt}
+                        </small>
+                      </td>
+                      <td data-label="状态">
+                        <span
+                          className="fw2-stag"
+                          data-tone={prop.status === 'merged' ? 'ok' : prop.status === 'accepted' ? 'info' : 'warn'}
+                        >
+                          {prop.status === 'merged' ? prop.targetVersion : prop.status === 'accepted' ? '已采纳待发版' : '待评审'}
+                        </span>
+                      </td>
+                      <td data-label="动作" className="fw2-col-right">
+                        {prop.status === 'pending' ? (
+                          <button
+                            type="button"
+                            className="ep-button"
+                            data-testid={`accept-proposal-${prop.id}`}
+                            onClick={() => onAcceptProposal(prop.id)}
+                          >
+                            采纳进下一版
+                          </button>
+                        ) : (
+                          <span className="dw-muted">{prop.targetVersion}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 
@@ -6780,67 +7322,82 @@ function ProposalsAndHistoryView({
             <span className="dw-muted">仅当前生效的 v{activeAdopted} 以绿色高亮，其余历史版本静默归档</span>
           )}
         </div>
-        <div className="fw2-table-wrap fw2-table-wrap--borderless">
-          <table className="fw2-table fw2-table--responsive">
-            <thead>
-              <tr>
-                <th scope="col">版本</th>
-                <th scope="col">来源核验</th>
-                <th scope="col">发布时间与作者</th>
-                <th scope="col">本版演进摘要</th>
-                <th scope="col" className="fw2-col-right">采用状态</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...framework.versions].reverse().map(ver => {
-                const isCurrent = ver.version === activeAdopted;
-                const isEverAdopted = ver.adoption !== null && (!ver.charter || ver.charter.status === 'adopted');
-                const isHistoricalAdopted = isEverAdopted && !isCurrent;
-                const isPendingCandidate = ver.adoption === null && ver.version === latestVersion;
-                return (
-                  <tr key={ver.version} data-current={isCurrent || undefined}>
-                    <td data-label="版本">
-                      <strong className="fw2-mono fw2-nowrap" data-current={isCurrent || undefined}>
-                        v{ver.version}
-                      </strong>
-                    </td>
-                    <td data-label="来源核验" className="fw2-nowrap">
-                      <code>{ver.sourceCommit.slice(0, 8)}</code> · {ver.sourceVerification === 'git' ? 'Git 已核验' : '发布声明'}
-                    </td>
-                    <td data-label="发布时间与作者">
-                      <span className="fw2-nowrap">{ver.by}</span>
-                      <span className="dw-muted fw2-mono fw2-nowrap"> · {designDate(ver.at)}</span>
-                    </td>
-                    <td data-label="本版演进摘要">
-                      {ver.note ?? (ver.from ? '从已定稿的稿件提取' : '框架规范更新')}
-                      {ver.from && (
-                        <>
-                          {' · '}
-                          <Link
-                            className="ep-link"
-                            to={`/design?project=${encodeURIComponent(ver.from.projectId ?? framework.projectId)}&design=${encodeURIComponent(ver.from.designId)}&version=${ver.from.version}`}
-                          >
-                            {ver.from.designId} · V{ver.from.version}
-                          </Link>
-                        </>
-                      )}
-                    </td>
-                    <td data-label="采用状态" className="fw2-col-right">
-                      {isCurrent ? (
-                        <span className="dw-fw-status" data-state="adopted">当前采用</span>
-                      ) : isPendingCandidate ? (
-                        <span className="dw-fw-status" data-state="draft">待采用</span>
-                      ) : isHistoricalAdopted ? (
-                        <span className="fw2-ver-archived">历史已采用</span>
-                      ) : (
-                        <span className="fw2-ver-archived">未采用</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="fw2-ver-list" data-testid="framework-version-timeline">
+          {[...framework.versions].reverse().map(ver => {
+            const isCurrent = ver.version === activeAdopted;
+            const isEverAdopted = ver.adoption !== null && (!ver.charter || ver.charter.status === 'adopted');
+            const isHistoricalAdopted = isEverAdopted && !isCurrent;
+            const isPendingCandidate = ver.adoption === null && ver.version === latestVersion;
+            const fullNote = ver.note ?? (ver.from ? '从已定稿的稿件提取' : '框架规范更新');
+            const noteSummary = summarizeVersionNote(fullNote);
+            const isExpanded = Boolean(expandedVers[ver.version]);
+            const authorLabel = humanizePublisher(ver.by);
+            const verifyLabel = ver.sourceVerification === 'git' ? 'Git 已核验' : '发布声明';
+
+            return (
+              <article key={ver.version} className="fw2-ver-row" data-current={isCurrent || undefined}>
+                <span className="fw2-ver-badge fw2-mono" data-current={isCurrent || undefined}>
+                  v{ver.version}
+                </span>
+
+                <div className="fw2-ver-main">
+                  <div className="fw2-ver-head-line">
+                    <strong className="fw2-ver-headline">{isExpanded ? fullNote : noteSummary.headline}</strong>
+                    {noteSummary.tags.length > 0 && !isExpanded && (
+                      <span className="fw2-ver-tags">
+                        {noteSummary.tags.map(tag => (
+                          <span key={tag} className="fw2-ver-tag">
+                            {tag}
+                          </span>
+                        ))}
+                      </span>
+                    )}
+                  </div>
+                  <div className="fw2-ver-meta">
+                    <span className="fw2-mono">{designDate(ver.at)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span title={ver.by}>{authorLabel}</span>
+                    <span aria-hidden="true">·</span>
+                    <code>{ver.sourceCommit.slice(0, 8)}</code>
+                    <span>{verifyLabel}</span>
+                    {ver.from && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <Link
+                          className="ep-link"
+                          to={`/design?project=${encodeURIComponent(ver.from.projectId ?? framework.projectId)}&design=${encodeURIComponent(ver.from.designId)}&version=${ver.from.version}`}
+                        >
+                          {ver.from.designId} · V{ver.from.version}
+                        </Link>
+                      </>
+                    )}
+                    {noteSummary.hasMore && (
+                      <button
+                        type="button"
+                        className="fw2-ver-expand-btn"
+                        aria-expanded={isExpanded}
+                        onClick={() => setExpandedVers(prev => ({ ...prev, [ver.version]: !prev[ver.version] }))}
+                      >
+                        {isExpanded ? '收起说明' : '展开全文'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="fw2-ver-status">
+                  {isCurrent ? (
+                    <span className="dw-fw-status" data-state="adopted">当前采用</span>
+                  ) : isPendingCandidate ? (
+                    <span className="dw-fw-status" data-state="draft">待采用</span>
+                  ) : isHistoricalAdopted ? (
+                    <span className="fw2-ver-archived">历史已采用</span>
+                  ) : (
+                    <span className="fw2-ver-archived">未采用</span>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       </section>
     </div>
@@ -7421,6 +7978,23 @@ export function DesignFrameworkView({
           <div className="fw2-head-title">
             <FrameworkBadge id={framework.id} version={current.version} compact />
             <h1>{current.title}</h1>
+            {allFrameworks.length > 1 && (
+              <select
+                className="fw2-title-switcher"
+                aria-label="切换查看系统框架"
+                value={framework.id}
+                onChange={e => switchFramework(e.target.value)}
+              >
+                {allFrameworks.map(fw => {
+                  const head = fw.versions.at(-1)!;
+                  return (
+                    <option key={fw.id} value={fw.id}>
+                      {fw.id} v{head.version} · {head.title}
+                    </option>
+                  );
+                })}
+              </select>
+            )}
             {pendingVersion && !reviewing ? (
               <Link className="ep-button ep-button--primary fw-adopt-open" to={adoptionPath(framework, latest.version)}
                 onClick={() => setSelectedCustomNo(null)}>
@@ -7446,20 +8020,7 @@ export function DesignFrameworkView({
         </div>
 
         <div className="fw2-head-actions" id="framework-tools" data-expanded={showTools}>
-          {allFrameworks.length > 1 && (
-            <select aria-label="切换查看系统框架" value={framework.id} onChange={e => switchFramework(e.target.value)}>
-              {allFrameworks.map(fw => {
-                const head = fw.versions.at(-1)!;
-                return (
-                  <option key={fw.id} value={fw.id}>
-                    {fw.id} v{head.version} · {head.title}
-                  </option>
-                );
-              })}
-            </select>
-          )}
-
-          <ConstraintTriggerButton activeTier={effectiveTier} testId="detail-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
+          <ConstraintTriggerButton activeTier={effectiveTier} compact testId="detail-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
 
           <div ref={moreToolsRef} className="fw2-more-menu" data-open={moreToolsOpen || undefined}>
             <button
@@ -7470,7 +8031,7 @@ export function DesignFrameworkView({
               onClick={() => setMoreToolsOpen(open => !open)}
             >
               <MoreHorizontal size={14} />
-              更多工具
+              更多
               <ChevronDown size={13} />
             </button>
             {moreToolsOpen && (
