@@ -34,6 +34,8 @@ import { Router, type Request, type Response, json as expressJson, text as expre
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import type { StateService } from '../services/state.js';
+import type { SelfCheckDoc, SelfCheckItem } from '../services/self-check.js';
+import { SELF_CHECK_PATH } from '../services/self-check-path.js';
 import type { GitHubAppClient } from '../services/github-app-client.js';
 import { resolveActorFromRequest } from '../services/actor-resolver.js';
 import { buildZip } from '../utils/zip.js';
@@ -388,6 +390,31 @@ function sendReportContent(res: Response, format: ReportFormat, content: string)
   }
   res.setHeader('Content-Disposition', 'inline');
   res.send(content);
+}
+
+/** 只扩充控制面自检的成功响应。原处理器负责鉴权和采样，不能改动缓存或项目巡检。 */
+export function registerReportVideoCheck(app: Router, state: StateService) {
+  app.get(SELF_CHECK_PATH, (req, res, next) => {
+    if (req.query.projectInspection !== undefined) return next();
+    const send = res.json.bind(res);
+    res.json = (doc?: SelfCheckDoc) => {
+      if (res.statusCode !== 200 || doc?.serviceId !== 'cds' || !doc.checks) return send(doc);
+      const now = Date.now();
+      const failed = state.reportVideoDetectionFailedSince(now - 10 * 60_000);
+      const message = failed
+        ? '近十分钟有报告的视频标记识别失败，请检查解析线程并重新统计缺失标记。'
+        : '近十分钟未记录到报告写入时的视频识别失败。';
+      const item: SelfCheckItem = {
+        componentId: 'reports.video-detection', componentType: 'self', time: new Date(now).toISOString(),
+        observedUnit: 'flag', observedValue: failed ? 1 : 0, status: failed ? 'fail' : 'pass',
+        output: message, publicMessage: message,
+        'cds:monitor': { name: 'CDS · 报告视频识别', publicName: '报告视频识别', op: 'eq', value: 0,
+          intervalSeconds: 300, failuresToAlarm: 1, severity: 'P2', environment: 'production' },
+      };
+      return send({ ...doc, status: failed ? 'fail' : doc.status, checks: { ...doc.checks, [item.componentId]: item } });
+    };
+    next();
+  });
 }
 
 export function createReportsRouter(deps: ReportsRouterDeps): Router {

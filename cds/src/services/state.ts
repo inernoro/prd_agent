@@ -439,6 +439,11 @@ export class StateService {
    */
   private reportObjects: ReportObjectStore = createReportObjectStore();
   private readonly reportWrites = new Map<string, number>();
+  private lastVideoDetectionFailure?: number;
+
+  reportVideoDetectionFailedSince(since: number): boolean {
+    return this.lastVideoDetectionFailure !== undefined && this.lastVideoDetectionFailure >= since;
+  }
 
   isReportWritePending(id: string): boolean {
     return this.reportWrites.has(id);
@@ -7354,6 +7359,17 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     return meta;
   }
 
+  /** 识别结果独立于正文是否成功归档。null 表示识别失败，不能写成 false。 */
+  private async videoForReportWrite(content: string, format: 'html' | 'md'): Promise<boolean | null> {
+    try {
+      return await reportHasVideoAsync(content, format);
+    } catch {
+      this.lastVideoDetectionFailure = Date.now();
+      console.warn('[reports] 视频识别失败，标记留空。请检查解析线程并在恢复后重新统计缺失标记。');
+      return null;
+    }
+  }
+
   /**
    * Async variant of createAcceptanceReport — HTTP 请求路径必须用这个
    * （报告 HTML 可达 MB 级，同步写会阻塞单进程服务器）。
@@ -7361,7 +7377,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   async createAcceptanceReportAsync(
     input: Parameters<StateService['createAcceptanceReport']>[0],
   ): Promise<AcceptanceReportMeta> {
-    const meta = this.buildAcceptanceReportMeta(input, await reportHasVideoAsync(input.content, input.format));
+    const meta = this.buildAcceptanceReportMeta(input, await this.videoForReportWrite(input.content, input.format));
     // 顺序是有讲究的：先把正文写进对象存储，成功了才落元数据。
     // 反过来（先落元数据后传正文）一旦上传失败，就又造出一条点不开的幽灵记录——
     // 正是这次要根除的形状。上传抛错就整个归档失败，让调用方知道没存上。
@@ -7423,7 +7439,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   /** create 的元数据构建（sync/async 变体共享，无 IO）。 */
   private buildAcceptanceReportMeta(
     input: Parameters<StateService['createAcceptanceReport']>[0],
-    hasVideo: boolean,
+    hasVideo: boolean | null,
   ): AcceptanceReportMeta {
     if (!this.state.acceptanceReports) this.state.acceptanceReports = [];
     const now = new Date().toISOString();
@@ -7445,7 +7461,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       branchId: input.branchId ?? null,
       folderId,
       sizeBytes: Buffer.byteLength(input.content, 'utf8'),
-      hasVideo,
+      ...(hasVideo === null ? {} : { hasVideo }),
       verdict: input.verdict ?? null,
       tier: input.tier ?? null,
       defectCounts: input.defectCounts ?? null,
@@ -7494,9 +7510,11 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const meta = this.getAcceptanceReport(id);
     if (!meta) return null;
     const previousPath = this.reportFilePath(meta);
-    const source = updates.content ?? (updates.format && updates.format !== meta.format
-      ? this.readAcceptanceReportContent(id) : undefined);
-    const hasVideo = source === undefined ? undefined : reportHasVideo(source, updates.format ?? meta.format);
+    let hasVideo: boolean | null | undefined;
+    if (updates.content !== undefined || (updates.format !== undefined && updates.format !== meta.format)) {
+      const source = updates.content ?? this.readAcceptanceReportContent(id);
+      hasVideo = source === undefined ? null : reportHasVideo(source, updates.format ?? meta.format);
+    }
     if (typeof updates.title === 'string') meta.title = updates.title;
     let formatChanged = false;
     if (updates.format !== undefined && updates.format !== meta.format) {
@@ -7549,12 +7567,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
      * 所以先拍一张快照，IO 段失败就整组回滚，让内存回到这次 PATCH 之前。
      */
     this.reportWrites.set(id, (this.reportWrites.get(id) ?? 0) + 1);
-    let hasVideo: boolean | undefined;
+    let hasVideo: boolean | null | undefined;
     try {
       // 同一段代码在 HTML 中是播放器，在 Markdown 代码围栏里则只是示例。
-      const source = updates.content ?? (updates.format && updates.format !== meta.format
-        ? await this.readAcceptanceReportContentAsync(id) : undefined);
-      if (source !== undefined) hasVideo = await reportHasVideoAsync(source, updates.format ?? meta.format);
+      if (updates.content !== undefined || (updates.format !== undefined && updates.format !== meta.format)) {
+        const source = updates.content ?? await this.readAcceptanceReportContentAsync(id);
+        hasVideo = source === undefined ? null : await this.videoForReportWrite(source, updates.format ?? meta.format);
+      }
       const before = {
         title: meta.title, format: meta.format,
         objectKey: meta.objectKey, storage: meta.storage, sizeBytes: meta.sizeBytes,
@@ -7630,9 +7649,10 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   private applyAcceptanceReportFieldUpdates(
     meta: AcceptanceReportMeta,
     updates: Parameters<StateService['updateAcceptanceReport']>[1],
-    hasVideo: boolean | undefined,
+    hasVideo: boolean | null | undefined,
   ): void {
-    if (hasVideo !== undefined) meta.hasVideo = hasVideo;
+    if (hasVideo === null) delete meta.hasVideo;
+    else if (hasVideo !== undefined) meta.hasVideo = hasVideo;
     if (updates.classification !== undefined) meta.classification = updates.classification;
     if (updates.monitorEvent !== undefined) meta.monitorEvent = updates.monitorEvent;
     if (updates.verdict !== undefined) meta.verdict = updates.verdict;

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { StateService } from '../../src/services/state.js';
+import * as video from '../../src/services/report-video.js';
 import { ReportVideoBackfill, videoInventory } from '../../src/services/report-video-backfill.js';
 import type { AcceptanceReportMeta } from '../../src/types.js';
 
@@ -197,6 +198,31 @@ describe('历史报告视频标记', () => {
     expect(terminated).toHaveBeenCalledTimes(2);
     await state.updateAcceptanceReportAsync(row.id, { content: 'a'.repeat(40000) });
     expect(terminated).toHaveBeenCalledTimes(2);
+  });
+
+  it('识别器失败不阻止归档，也不把未知当作 false 或沿用替换前的标记', async () => {
+    const content = ' '.repeat(40000) + player;
+    const old = state.createAcceptanceReport({ title: '已有录屏', format: 'html', content: player });
+    const detect = vi.spyOn(video, 'reportHasVideoAsync').mockRejectedValue(new Error('video worker stopped'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const row = await state.createAcceptanceReportAsync({ title: '新录屏', format: 'html', content });
+    expect(row).not.toHaveProperty('hasVideo');
+    await state.updateAcceptanceReportAsync(old.id, { title: '仅标题' });
+    expect(old.hasVideo).toBe(true);
+    await state.updateAcceptanceReportAsync(old.id, { content: '<!--' + content + '-->' });
+    expect(old).not.toHaveProperty('hasVideo');
+    await state.flush();
+    expect(readDisk().every((item: AcceptanceReportMeta) => !Object.hasOwn(item, 'hasVideo'))).toBe(true);
+    expect(await state.readAcceptanceReportContentAsync(row.id)).toBe(content);
+    expect(await state.readAcceptanceReportContentAsync(old.id)).toBe('<!--' + content + '-->');
+    expect(detect).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(plan().missing).toBe(2);
+    expect((await apply())?.map(r => r.status)).toEqual(['unreadable', 'unreadable']);
+    expect(plan().missing).toBe(2);
+    detect.mockRestore();
+    await state.updateAcceptanceReportAsync(old.id, { content: player });
+    expect(old.hasVideo).toBe(true);
   });
 
   it('已落盘但确认丢失时保留标记，后续保存不会将其删除，显式重提交只核对保存', async () => {

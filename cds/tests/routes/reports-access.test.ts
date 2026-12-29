@@ -10,14 +10,17 @@
  * The gate normally stamps req.cdsProjectKey; here a tiny middleware simulates
  * it from an x-test-project-key header so we can exercise the router directly.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import express from 'express';
 import { StateService } from '../../src/services/state.js';
-import { createReportsRouter } from '../../src/routes/reports.js';
+import { createReportsRouter, registerReportVideoCheck } from '../../src/routes/reports.js';
+import { discoverMonitors } from '../../src/services/monitor-discovery.js';
+import { SELF_CHECK_PATH } from '../../src/services/self-check-path.js';
+import * as video from '../../src/services/report-video.js';
 import { buildReportsOverview } from '../../src/services/acceptance-overview.js';
 
 import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backing-store.js';
@@ -92,6 +95,13 @@ describe('Acceptance report routes — project-scoped key access', () => {
       }
       next();
     });
+    registerReportVideoCheck(app, service);
+    const cached = Object.freeze({ serviceId: 'cds', status: 'warn', checks: Object.freeze({ existing: { status: 'warn' } }) });
+    app.get(SELF_CHECK_PATH, (req, res) => {
+      if (req.query.denied) return res.status(401).json({ error: 'unauthorized' });
+      if (req.query.unavailable) return res.status(503).json({ ...cached, status: 'fail' });
+      return res.json(cached);
+    });
     app.use('/api', createReportsRouter({ stateService: service }));
     server = await new Promise((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -99,6 +109,7 @@ describe('Acceptance report routes — project-scoped key access', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await flushAllJsonStateStores();
     server?.close();
     delete process.env.CDS_CACHE_BASE;
@@ -113,6 +124,30 @@ describe('Acceptance report routes — project-scoped key access', () => {
     const res = await call(server, 'GET', `/api/reports/${reportB.id}`, { projectKey: 'proj-a' });
     expect(res.status).toBe(403);
     expect(res.body.error).toBe('project_mismatch');
+  });
+
+  it('视频识别失败进入自检并可被常设监控发现，鉴权、项目巡检和缓存不受影响', async () => {
+    const read = async (query = '') => (await call(server, 'GET', SELF_CHECK_PATH + query)).body;
+    const id = 'reports.video-detection';
+    const normal = await read();
+    expect(normal.status).toBe('warn');
+    expect(normal.checks[id]).toMatchObject({ status: 'pass', observedValue: 0 });
+    vi.spyOn(video, 'reportHasVideoAsync').mockRejectedValueOnce(new Error('worker failed'));
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    const created = await service.createAcceptanceReportAsync({ title: '模拟识别失败', format: 'html', content: '<video src="clip"/>' });
+    expect(created).not.toHaveProperty('hasVideo');
+    const failed = await read();
+    expect(failed.status).toBe('fail');
+    expect(failed.checks.existing).toEqual({ status: 'warn' });
+    expect(failed.checks[id]).toMatchObject({ status: 'fail', observedValue: 1 });
+    const parsed = discoverMonitors(failed, 'http://127.0.0.1:7000' + SELF_CHECK_PATH);
+    expect(parsed.monitors.find(m => m.componentId === id)).toMatchObject({ intervalSeconds: 300, failuresToAlarm: 1 });
+    expect(await read('?denied=1')).toEqual({ error: 'unauthorized' });
+    expect((await read('?unavailable=1')).checks[id]).toBeUndefined();
+    expect((await read('?projectInspection=proj-a')).checks[id]).toBeUndefined();
+    vi.mocked(Date.now).mockReturnValue(now + 600_001);
+    expect(await read()).toMatchObject({ status: 'warn', checks: { [id]: { status: 'pass', observedValue: 0 } } });
   });
 
   it('历史视频盘点和写入均校验身份、项目、版本及批次边界', async () => {

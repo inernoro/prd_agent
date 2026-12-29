@@ -72,7 +72,7 @@ import { createMongoIndexRouter } from './routes/mongo-indexes.js';
 import { createDbLedgerRouter } from './routes/db-ledger.js';
 import { createCacheRouter } from './routes/cache.js';
 import { createScheduledJobsRouter } from './routes/scheduled-jobs.js';
-import { createReportsRouter, createPublicReportShareRouter } from './routes/reports.js';
+import { createReportsRouter, createPublicReportShareRouter, registerReportVideoCheck } from './routes/reports.js';
 import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createImprovementAccess, createImprovementsRouter } from './routes/improvements.js';
 import { ImprovementsService, type ImprovementCommit } from './services/improvements.js';
@@ -6520,6 +6520,7 @@ export function createServer(deps: ServerDeps): express.Express {
 
   // CDS 自托管验收报告（HTML / Markdown）。挂在全局认证网关之后，CDS 登录态即可访问。
   // githubApp 用于 E4「验收回写 PR」（check-run / PR 评论）；未配置时回写端点返回 503。
+  registerReportVideoCheck(app, deps.stateService);
   app.use('/api', createReportsRouter({ stateService: deps.stateService, githubApp: githubAppClient }));
   const reviews = new CodeReviewService({
     state: deps.stateService, inputs: createCodeReviewInputs(),
