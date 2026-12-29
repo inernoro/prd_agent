@@ -1740,6 +1740,16 @@ function startInfrastructureHealthWatchdog(store: ServerEventLogSink | null): No
   return timer;
 }
 
+function resumeAfterMaintenance(state: StateService, store: ServerEventLogSink | null): void {
+  const draining = () => !dashboardHttpServer?.listening || shutdownInProgress || isSelfUpdateDraining(Date.now());
+  if (config.mode === 'executor' || draining()) return;
+  void resumeMaintenanceDeploys(state, {
+    draining, dispatch: defaultLocalhostDeploy(config, state),
+    record: (branchId, message) => store?.record({ category: 'system', severity: 'info', source: 'webhook-maintenance-retry',
+      action: 'webhook.maintenance-retry', branchId, message }),
+  }).catch(() => console.warn('[webhook] 部分项目的自更新补发记录持久化失败'));
+}
+
 function startBuildGateWatchdog(store: ServerEventLogSink | null, state: StateService): NodeJS.Timeout | null {
   let lastSeverity: ServerEventSeverity | null = null;
   let lastRecordedAt = 0;
@@ -1747,6 +1757,8 @@ function startBuildGateWatchdog(store: ServerEventLogSink | null, state: StateSe
   const sample = () => {
     try {
       if (config.mode !== 'executor' && !isSelfUpdateDraining(Date.now())) {
+        // 取消更新、释放闸门或队列迟到时也能恢复，不另设轮询器。
+        resumeAfterMaintenance(state, store);
         void requestArtifactWaitRefresh(branchOperationCoordinator);
         for (const pending of branchOperationCoordinator.drainReady()) dispatchBackgroundPendingWebhookDeploy(pending);
       }
@@ -1857,11 +1869,6 @@ function startStaleDeployDispatchReconciler(
       // action/source，否则卡死收敛的异常被误记成 `branch.deploy-dispatch.reconcile.failed`
       // +「stale webhook dispatch」文案，排障时张冠李戴（Bugbot Low）。
       if (isMaster) {
-        void resumeMaintenanceDeploys(state, {
-          draining: () => isSelfUpdateDraining(Date.now()), dispatch: defaultLocalhostDeploy(config, state),
-          record: (branchId, message) => store?.record({ category: 'system', severity: 'info', source: 'webhook-maintenance-retry',
-            action: 'webhook.maintenance-retry', branchId, message }),
-        }).catch(() => console.warn('[webhook] 部分项目的自更新补发记录持久化失败'));
         try {
           const reconciled = reconcileStaleDeployDispatches(state, {
             source: 'deploy-dispatch-reconciler.interval',
@@ -6272,6 +6279,8 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
     catch (err) { console.warn('[self-update] 监听时间写入失败', (err as Error).message); }
     void reconcileSelfUpdateAfterRestart();
     confirmMaintenanceBoot(config.repoRoot);
+    // 交接完成且本机部署端点已经监听，立即消费旧进程保存的请求。
+    resumeAfterMaintenance(stateService, activeServerEventLogStore);
     console.log(`  Dashboard:  http://localhost:${config.masterPort}`);
     console.log(`  Worker:     http://localhost:${config.workerPort}`);
     console.log(`  Bridge:     http://localhost:${config.masterPort}/api/bridge/ (HTTP polling)`);
