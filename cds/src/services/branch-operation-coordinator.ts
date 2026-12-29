@@ -1139,8 +1139,12 @@ export class BranchOperationCoordinator {
   }
 
   /** HTTP 派发失败或分支消失后释放凭据，迟到回调不能释放另一个代次。 */
-  releasePendingReplay(pending: PendingWebhookDeploy, reason: string): PendingWebhookDeploy[] {
+  failPendingReplay(pending: PendingWebhookDeploy, reason: string): void {
     this.cancelPendingReplayClaim(this.replayKey(pending), reason);
+  }
+
+  releasePendingReplay(pending: PendingWebhookDeploy, reason: string): PendingWebhookDeploy[] {
+    this.failPendingReplay(pending, reason);
     return this.drainReady(pending.branchId, pending.request.projectId);
   }
 
