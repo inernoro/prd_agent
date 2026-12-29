@@ -3425,7 +3425,8 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
       for (const svc of services) {
         if (svc.status === 'stopped' || svc.status === 'idle') svc.status = 'starting';
       }
-      stateService.save();
+      // 唤醒各阶段只改当前分支。一次无范围保存会迫使同一批写入复制整站状态。
+      stateService.save([{ kind: 'branches', id: branch.id }]);
 
       // Check the full branch before restarting any service. Insufficient
       // headroom is a retryable deferral that preserves the prior state.
@@ -3446,7 +3447,7 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
           branch.status = previousWake.status;
           branch.lastDeployStartedAt = previousWake.lastDeployStartedAt;
           for (const entry of previousWake.services) entry.svc.status = entry.status;
-          stateService.save();
+          stateService.save([{ kind: 'branches', id: branch.id }]);
           return;
         }
       }
@@ -3587,7 +3588,7 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
         } else {
           branch.status = 'idle';
         }
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: branch.id }]);
         activeServerEventLogStore?.record({
           category: 'system',
           severity: stillRunning.length > 0 ? 'error' : 'warn',
@@ -3636,12 +3637,13 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
             note: '预览访问自动唤醒（docker restart，未重建代码）',
           });
         } catch { /* activity log 是辅助手段，失败不影响主流程 */ }
-        stateService.save();
+        // recordDeployDuration 自行保存全局样本，活动日志由调用者与分支一起提交。
+        stateService.save([{ kind: 'branches', id: branch.id }, { kind: 'activityLogs' }]);
       } else {
         branchOperationFinalStatus = 'failed';
         branch.status = 'error';
         branch.errorMessage = `${failed.length} 个容器自动唤醒失败：${failed.join(', ')}`;
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: branch.id }]);
       }
     } catch (err) {
       const superseded = (err as Error).name === 'BranchOperationSupersededError';
@@ -3664,7 +3666,7 @@ if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
               fresh.status = 'error';
               fresh.errorMessage = `预览自动唤醒异常：${(err as Error).message}`;
             }
-            stateService.save();
+            stateService.save([{ kind: 'branches', id: fresh.id }]);
           }
         } catch { /* 状态恢复尽力而为，不掩盖原始错误 */ }
         throw err;
@@ -3827,10 +3829,10 @@ const autoLifecycleService = new AutoLifecycleService(
           const prev = prevSvcStatus.get(s.profileId);
           if (prev) s.status = prev;
         }
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: branch.id }]);
       };
       branch.status = 'stopping';
-      stateService.save();
+      stateService.save([{ kind: 'branches', id: branch.id }]);
 
       // 2026-05-14 Codex review P2 修复：cluster 部署下分支可能跑在远端
       // executor 上，master 本地没有它的容器。这里复刻手动 stop 路径的
@@ -3857,7 +3859,7 @@ const autoLifecycleService = new AutoLifecycleService(
         for (const svc of Object.values(branch.services)) {
           if (svc.status === 'running' || svc.status === 'starting') svc.status = 'stopping';
         }
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: branch.id }]);
         // 连接失败与"远端拒绝"分开处理，各自给准确错误信息，且不让
         // !ok 的 throw 被同一个 catch 二次包装成误导性的"无法连接"。
         let upstream: Awaited<ReturnType<typeof fetch>>;
@@ -3893,7 +3895,7 @@ const autoLifecycleService = new AutoLifecycleService(
         branch.heatState = 'cold';
         stateService.incrementBranchStat(slug, 'stopCount');
         branchOperationLease?.assertCurrent('auto-lifecycle stop before remote final save');
-        stateService.save();
+        saveBranchStop(stateService, branch, 'remote-stop');
         return;
       }
 
@@ -3986,7 +3988,7 @@ const autoLifecycleService = new AutoLifecycleService(
       branch.heatState = 'cold';
       stateService.incrementBranchStat(slug, 'stopCount');
       branchOperationLease?.assertCurrent('auto-lifecycle stop before final save');
-      stateService.save();
+      saveBranchStop(stateService, branch, 'local-stop');
       } catch (err) {
         branchOperationFinalStatus = 'failed';
         throw err;

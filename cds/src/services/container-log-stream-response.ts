@@ -32,7 +32,7 @@ export function serveContainerLogStream(req: Request, res: Response, deps: {
         profileId: service.profileId, containerName: service.containerName, status: service.status,
         logs: normalizeLogText(logs, 200), details: { masked: deps.mask, hostPort: service.hostPort },
       });
-      deps.stateService.save();
+      deps.stateService.save([{ kind: 'global' }]);
     } catch {
       try { deps.serverEventLogStore?.record({ category: 'container', severity: 'warn', source: 'container-logs-stream', action: 'container.logs.archive-failed', message: '日志尾部保存未确认，请查看容器日志并稍后重试。', branchId: branch.id, projectId: branch.projectId }); } catch { /* 响应收尾不因诊断存储异常中断 */ }
     }
