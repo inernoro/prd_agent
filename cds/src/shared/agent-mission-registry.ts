@@ -612,6 +612,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     goal: '交付设计稿件或框架版本，返回编号、版本和服务端回执。',
     requiredSkills: ['cds-design'],
     steps: ['读取 cds-design 技能，运行 cds/scripts/skill-fresh.mjs 检查版本，读取当前项目设计接入清单，缺发布授权时先申请',
+      '已有页面改版或视觉体验优化优先按 cds/reference/visual-contrast-workflow.md 在同主题设计草稿（BRD-*）新增 1:1 左旧右新对照纸张（附右上角红绿标显隐与深浅主题开关），自审并获拍板后再动业务源码或转正式稿',
       '发布框架时使用已有本项目设计发布授权，调用 cdscli --workspace-credential framework publish 或已确认使用同一凭据的 cds_design_framework_publish，按最新版本续发并回读回执',
       '框架首发和更新必读 cds-design 的「发布框架」。对比 adoptedVersion 写变更说明，沿用原框架编号，以 latestVersion 防止覆盖他人更新。交付 adoptionUrl 前用 design intake --check-default <系统编号> <框架编号> 核对目标系统',
       '首次采用且系统未绑定时，随链接询问是否一起设为系统默认，说明变化和新旧稿影响。成员确认采用后，仅在用户明确同意且回读仍未绑定时设置。已有默认不覆盖，模块单独设置优先。仅发布框架时转入完成核对，跳过出稿步骤',
