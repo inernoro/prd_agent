@@ -91,6 +91,20 @@ function checkEnv(a: Args, env: Env, config: InfraService, deploying: boolean) {
 
 // Both approval passes and the deployment callback resolve from current state.
 // Bind the actual app image and config, never a caller-provided connection string.
+function resolvedProfiles({ stateService, config }: Dependencies, branch: BranchEntry) {
+  return resolveBranchEnvLayers(stateService, branch, {
+    jwtIssuer: config.jwt.issuer, previewHost: config.previewDomain || config.rootDomains?.[0],
+  }).profiles;
+}
+
+function previewProfile(deps: Dependencies, branch: BranchEntry, profileId: string) {
+  const target = resolvedProfiles(deps, branch).find(p => p.effective.id === profileId);
+  if (!target || target.envError || target.isExtra) throw configError();
+  const image = target.effective.dockerImage;
+  const sha = /^[a-zA-Z0-9][a-zA-Z0-9_./:-]*:sha-([a-f0-9]{40})$/.exec(image)?.[1];
+  return { target, image, sha };
+}
+
 function snapshot(deps: Dependencies, a: Args, deploying: boolean) {
   const { stateService: state, config } = deps;
   const b = state.getBranch(a.branchId);
@@ -102,20 +116,14 @@ function snapshot(deps: Dependencies, a: Args, deploying: boolean) {
   const sql = service(state, a.projectId, a.resourceId);
   const appConfig = service(state, a.projectId, a.configResourceId);
   const redis = service(state, a.projectId, a.redisResourceId);
-  const resolve = (branch: BranchEntry) => resolveBranchEnvLayers(state, branch, {
-    jwtIssuer: config.jwt.issuer, previewHost: config.previewDomain || config.rootDomains?.[0],
-  }).profiles;
-  const target = resolve(b).find(p => p.effective.id === a.profileId);
-  if (!target || target.envError || target.isExtra) throw configError();
+  const { target, image, sha } = previewProfile(deps, b, a.profileId);
   const profile = target.effective;
-  const image = profile.dockerImage;
-  const sha = /^[a-zA-Z0-9][a-zA-Z0-9_./:-]*:sha-([a-f0-9]{40})$/.exec(image)?.[1];
   if (!sha || !profile.prebuiltImage || profile.command || profile.entrypoint !== undefined || profile.staticWeb) throw configError();
   const env = Object.fromEntries(target.provenance.map(v => [v.key, v.value]));
   checkEnv(a, env, appConfig, deploying);
   for (const other of state.getBranchesForProject(b.projectId)) {
     if (other.id === b.id) continue;
-    for (const p of resolve(other)) {
+    for (const p of resolvedProfiles(deps, other)) {
       const vars = Object.fromEntries(p.provenance.map(v => [v.key, v.value]));
       if (p.envError || references(vars, appConfig) || (vars.CDS_SQL_RESOURCE === a.resourceId &&
           vars.DatabaseMigration__TargetDatabase?.toLowerCase() === a.database.toLowerCase())) {
@@ -361,8 +369,7 @@ export async function previewSchema(deps: Dependencies, keys: Library) {
   check();
   const current = service(state, keys.projectId, keys.resourceId);
   if (current.containerName !== sql.containerName || current.createdAt !== sql.createdAt) throw changed();
-  const profile = state.getEffectiveProfilesForBranch(branch).find(p => p.id === keys.profileId);
-  const commitSha = profile?.dockerImage?.match(/:sha-([0-9a-f]{40})$/)?.[1];
+  const { sha: commitSha } = previewProfile(deps, branch, keys.profileId);
   const status = data.upgrade ? data.upgrade.stage === 'running' ? 'verify' :
     data.upgrade.expires > Date.now() ? 'approved' : 'expired' : data.lastUpgrade ? 'upgraded' : 'initialized';
   return { ...keys, ...schema, status, commitSha, readExpires: data.readExpires ?? data.expires,

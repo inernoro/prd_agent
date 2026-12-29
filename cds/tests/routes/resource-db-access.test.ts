@@ -1132,6 +1132,30 @@ describe('resource database access', () => {
         expect(drift.body.code).toBe('sqlserver_upgrade_drift');
       });
 
+      it.each(['分支覆盖', '部署模式模板'])('原库升级按%s选择提交，与审批使用相同镜像', async mode => {
+        const h = await initialized();
+        const nextSha = 'f'.repeat(40);
+        h.entry.githubCommitSha = 'b'.repeat(40);
+        h.entry.ciTargetSha = nextSha;
+        if (mode === '分支覆盖') {
+          h.entry.profileOverrides = { [args.profileId]: { dockerImage: 'registry/api:sha-' + nextSha } };
+        } else {
+          h.stateService.updateBuildProfile(args.profileId, {
+            deployModes: { fast: { label: '预构建', dockerImage: 'registry/api:sha-${CDS_COMMIT_SHA}', prebuilt: true } },
+          });
+          h.entry.profileOverrides = { [args.profileId]: { activeDeployMode: 'fast' } };
+        }
+        h.shell.addResponsePattern(/^docker image inspect .* 'registry\/api:sha-f{40}'$/, () =>
+          ({ exitCode: 0, stdout: imageId, stderr: '' }));
+        const result = await request(server!, 'GET', schemaUrl, undefined, project);
+        expect(result.status).toBe(200);
+        expect(result.body.commitSha).toBe(nextSha);
+        expect((await upgrade()).body.receipt.status).toBe('not_accepted');
+        const submission = await upgrade({ commitSha: result.body.commitSha });
+        expect(submission.body.receipt.status).toBe('pending');
+        expect(submission.body.request.args.databaseTarget.commitSha).toBe(nextSha);
+      });
+
       it('已绑定库增量：单次审批，过期旧授权可升级，部署前备份，复核结构后授予读权', async () => {
         const h = await initialized();
         vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2 * 86_400_000 });
