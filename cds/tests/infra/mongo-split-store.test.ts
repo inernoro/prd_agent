@@ -3279,3 +3279,44 @@ describe('启动配置迁移的保存边界', () => {
     await migrate(handle, false, seed.activityLogs!.p);
   });
 });
+
+it('清理待办登记和结清只更新全局文档，重启保留容器、网络、工作树和派生库的准确状态', async () => {
+  const handle = new FakeSplitHandle(), backing = new MongoSplitStateBackingStore(handle);
+  await backing.init();
+  const state = new StateService('/unused/state.json', undefined, backing);
+  state.load();
+  const at = '2026-07-21T00:00:00.000Z';
+  state.addProject({ id: 'repo', name: 'Repo', slug: 'repo', kind: 'git', createdAt: at, updatedAt: at });
+  state.save(); await state.flush();
+  const owner = { projectId: 'repo', requestedAt: at };
+  const snapshot = {
+    id: 'replica', profileId: 'api', memberId: '1', engine: 'mongo' as const,
+    sourceDb: 'base', dbName: 'copy', infraContainer: 'store', clonedAt: at,
+  };
+  const saves = vi.spyOn(backing, 'save');
+  try {
+    state.addContainerTeardownTombstones([{ ...owner, containerName: 'old', removeVolumes: true }]);
+    state.addNetworkTeardowns([{ projectId: 'repo', name: 'net' }]);
+    state.addDeletedProjectWorktreeBucket('repo');
+    state.addPendingReplicaDbDrop({ ...owner, snapshot });
+    await state.flush();
+    const pending = await coldState(handle);
+    expect(pending.pendingContainerTeardowns).toEqual([{ ...owner, containerName: 'old', removeVolumes: true }]);
+    expect(pending.pendingNetworkTeardowns).toEqual([{ projectId: 'repo', name: 'net' }]);
+    expect(pending.deletedProjectWorktreeBuckets?.[0].projectId).toBe('repo');
+    expect(pending.pendingReplicaDbDrops).toEqual([{ ...owner, snapshot }]);
+
+    state.removeContainerTeardownTombstone('old');
+    state.removeNetworkTeardown('net', 'repo');
+    state.removeDeletedProjectWorktreeBucket('repo');
+    state.removePendingReplicaDbDrop('copy', 'store');
+    await state.flush();
+    const cleared = await coldState(handle);
+    expect(cleared.pendingContainerTeardowns ?? []).toEqual([]);
+    expect(cleared.pendingNetworkTeardowns ?? []).toEqual([]);
+    expect(cleared.deletedProjectWorktreeBuckets ?? []).toEqual([]);
+    expect(cleared.pendingReplicaDbDrops ?? []).toEqual([]);
+    expect(cleared.projects?.map(p => p.id)).toContain('repo');
+    expect(saves.mock.calls.map(([, hints]) => hints)).toEqual(Array.from({ length: 8 }, () => [{ kind: 'global' }]));
+  } finally { saves.mockRestore(); await backing.close(); }
+});

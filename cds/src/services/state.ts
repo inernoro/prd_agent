@@ -2735,7 +2735,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       list.splice(idx, 1);
     }
     this.state.pendingContainerTeardowns = list;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   getContainerTeardownTombstones(): ContainerTeardownTombstone[] {
@@ -2748,7 +2748,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     for (const item of networks) {
       if (!list.some(n => n.name === item.name && n.projectId === item.projectId)) list.push(item);
     }
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   getNetworkTeardowns(): Array<{ name: string; projectId: string }> {
@@ -2758,7 +2758,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   removeNetworkTeardown(name: string, projectId: string): void {
     this.state.pendingNetworkTeardowns = (this.state.pendingNetworkTeardowns || [])
       .filter(n => n.name !== name || n.projectId !== projectId);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /**
@@ -2782,7 +2782,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       list.splice(idx, 1);
     }
     this.state.deletedProjectWorktreeBuckets = list;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   getDeletedProjectWorktreeBuckets(): DeletedProjectWorktreeTombstone[] {
@@ -2797,7 +2797,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (this.state.deletedProjectWorktreeBuckets.length === 0) {
       delete this.state.deletedProjectWorktreeBuckets;
     }
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /** 共享实例隔离库待清理台账（Codex 第二十五轮 P1）：drop 失败入队，收敛循环重试。 */
@@ -2807,7 +2807,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       list.push(item);
     }
     this.state.pendingReplicaDbDrops = list;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   getPendingReplicaDbDrops(): Array<{ snapshot: ReplicaDbSnapshot; projectId: string; requestedAt: string }> {
@@ -2819,14 +2819,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!list?.length) return;
     this.state.pendingReplicaDbDrops = list.filter((x) => !(x.snapshot.dbName === dbName && x.snapshot.infraContainer === infraContainer));
     if (this.state.pendingReplicaDbDrops.length === 0) delete this.state.pendingReplicaDbDrops;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   removeContainerTeardownTombstone(containerName: string): void {
     const list = this.state.pendingContainerTeardowns;
     if (!list?.length) return;
     this.state.pendingContainerTeardowns = list.filter((t) => t.containerName !== containerName);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /**
