@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { getEmergenceTree } from '@/services';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { Planet } from './Stars';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
@@ -53,11 +54,31 @@ export function forgetStop(user: string | undefined, tree: string) {
   if (!user) return;
   try { localStorage.setItem(storageKey(user), JSON.stringify(stopsOf(user).filter(item => item.tree !== tree))); } catch { /* 存储不可用 */ }
 }
-export function lastStop(user: string | undefined, history: EmergenceTreeSummary[]) {
-  for (const stop of stopsOf(user)) {
-    const tree = history.find(item => item.id === stop.tree && item.directions);
-    if (tree) return { ...stop, title: tree.title };
-  }
+type ResumeTree = Pick<EmergenceTreeSummary, 'id' | 'title' | 'directions'>;
+export function lastStop(user: string | undefined, history: ResumeTree[], older?: ResumeTree) {
+  const stop = stopsOf(user)[0];
+  if (!stop) return;
+  const tree = history.find(item => item.id === stop.tree) ?? older;
+  if (tree?.id === stop.tree && tree.directions) return { ...stop, title: tree.title };
+}
+
+/** 最近更新的几棵树不一定是刚才浏览的树。仅补读上次那棵，不用另一棵代替。 */
+export function useLastStop(user: string | undefined, history?: EmergenceTreeSummary[]) {
+  const [extra, setExtra] = useState<{ user: string; item: ResumeTree }>();
+  const id = history?.length && user ? stopsOf(user)[0]?.tree : undefined;
+  const missing = id && !history?.some(row => row.id === id) ? id : undefined;
+  useEffect(() => {
+    setExtra(undefined);
+    if (!user || !missing) return;
+    let active = true;
+    void getEmergenceTree(missing).then(result => {
+      if (!active || !result.success) return;
+      const { tree, nodes } = result.data;
+      setExtra({ user, item: { id: tree.id, title: tree.title, directions: nodes.length } });
+    }).catch(() => { /* 补读失败不影响最近列表和星系入口。 */ });
+    return () => { active = false; };
+  }, [user, missing]);
+  return user && id && history ? lastStop(user, history, extra?.user === user ? extra.item : undefined) : undefined;
 }
 export function ResumeStop({ stop, onOpen }: { stop: LastStop & { title: string }; onOpen: () => void }) {
   return <button type="button" className="emw-resume" data-testid="resume-stop" onClick={onOpen}>

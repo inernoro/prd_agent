@@ -16,7 +16,7 @@ import { systemDialog } from '@/lib/systemDialog';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { DirectionMap, DriveChip, ProbeMark } from './DirectionMap';
 import { pathTo, PRIMARY_WIDTH } from './treeLayout';
-import { forgetStop, HomeIdeas, lastStop, ResumeStop, saveStop, stopsOf } from './HomeIdeas';
+import { forgetStop, HomeIdeas, useLastStop, ResumeStop, saveStop, stopsOf } from './HomeIdeas';
 import { DirectionPanel } from './DirectionPanel';
 import { rememberEditor, resumeEditor, type Bookmark } from './drafts';
 import { HistoryDialog } from './HistoryDialog';
@@ -400,7 +400,7 @@ export function EmergenceWorkbench() {
   const past = useMemo(() => (history ?? []).filter(s => s.id !== session.id).slice(0, 4), [history, session.id]);
   const userId = useAuthStore(state => state.user?.userId);
   const [trailSlot, setTrailSlot] = useState<HTMLDivElement | null>(null);
-  const resume = mode === 'home' ? lastStop(userId, past) : undefined;
+  const resume = useLastStop(mode === 'home' && !historyError ? userId : undefined, history);
   const [highlight, mark] = useState<string>();
   const [trip, setTrip] = useState<Passage>();
   const finishTrip = useCallback(() => { setTrip(undefined); mark(undefined); }, []);

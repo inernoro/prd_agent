@@ -125,6 +125,16 @@ it('接着上次只对应当前账号仍有的记录', () => {
   sessionStorage.removeItem('emergence.stop.u');
 });
 
+it('上次探索不在最近列表时，不能跳到更早的树，补读后恢复上次的方向', () => {
+  const recent = Array.from({ length: 6 }, (_, i) => ({ id: 'r' + i, title: '最近' + i, directions: 3 }));
+  saveStop('reader', { tree: 'r0', node: 'first', depth: 1 });
+  const last = { tree: 'far', node: 'target', depth: 3 };
+  saveStop('reader', last);
+  expect(lastStop('reader', recent)).toBeUndefined();
+  expect(lastStop('reader', recent, recent[0])).toBeUndefined();
+  expect(lastStop('reader', recent, { id: 'far', title: '旧想法', directions: 9 })).toEqual({ ...last, title: '旧想法' });
+});
+
 it('每棵树分别记住方向和取景，重选不会抹掉镜头，删除后仍能回到另一棵', () => {
   const old = { tree: 'old', node: 'n', depth: 4, frame: { x: .34, y: .23, zoom: 1.19 } };
   const other = { tree: 'other', node: 'p', depth: 2 };
