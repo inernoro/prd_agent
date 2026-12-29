@@ -109,22 +109,45 @@ if db.exists():
  db_fd=os.open('backups.json',os.O_RDONLY|os.O_NOFOLLOW,dir_fd=root_fd)
  with os.fdopen(db_fd,'r') as source:state=json.load(source)
  if state.get('schema')!=1:raise ValueError('catalog-schema-unknown')
+def pinned_catalog():
+ current=os.stat('lock',dir_fd=root_fd,follow_symlinks=False)
+ original=os.fstat(lock)
+ if (original.st_dev,original.st_ino)!=(current.st_dev,current.st_ino) or directory(root)[1]!=root_identity:
+  raise ValueError('catalog-directory-replaced')
+ try:
+  v=os.stat('backups.json',dir_fd=root_fd,follow_symlinks=False)
+  if not stat.S_ISREG(v.st_mode):raise ValueError('catalog-alias')
+  return signature(v)+[v.st_ctime_ns]
+ except FileNotFoundError:return None
+planning=retention_scan
+if planning:
+ # The preview can never write. Reconcile builds its plan against one
+ # generation and defers all catalog edits until after the equality check.
+ generation=pinned_catalog()
+ fcntl.flock(lock,fcntl.LOCK_UN)
 def save():
+ if action=='preview':raise ValueError('preview-write-refused')
+ if planning:return
  if directory(root)[1]!=root_identity:raise ValueError('catalog-directory-replaced')
  temp='write-'+secrets.token_hex(12);fd=os.open(temp,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600,dir_fd=root_fd)
  with os.fdopen(fd,'w') as f:json.dump(state,f,separators=(',',':'));f.flush();os.fsync(f.fileno())
  os.replace(temp,'backups.json',src_dir_fd=root_fd,dst_dir_fd=root_fd);os.fsync(root_fd)
-def unlocked_proof(p,verify):
- global state
- # Integrity work must not prevent backup/restore leases from renewing.
+def release_catalog():
  fcntl.flock(lock,fcntl.LOCK_UN)
- try:return proof(p,verify)
- finally:
-  try:acquire_catalog(5,False)
-  except BaseException:os._exit(2) # Never let the caller continue with an unlocked, stale catalog.
+ return state.get('activeExecution')
+def resume_catalog(previous):
+ global state
+ try:
+  acquire_catalog(5,False)
+  pinned_catalog()
   fd=os.open('backups.json',os.O_RDONLY|os.O_NOFOLLOW,dir_fd=root_fd)
   with os.fdopen(fd) as f:state=json.load(f)
-  if state.get('schema')!=1:os._exit(2)
+  if state.get('schema')!=1 or (action=='reconcile' and state.get('activeExecution')!=previous):os._exit(2)
+ except BaseException:os._exit(2) # No caller may save a stale catalog after a failed reacquisition.
+def unlocked_proof(p,verify):
+ previous=release_catalog()
+ try:return proof(p,verify)
+ finally:resume_catalog(previous)
 def execution_owner(pid):
  try:
   p=pathlib.Path('/proc',str(pid));parts=(p/'stat').read_text().split(') ',1)[1].split()
@@ -393,6 +416,16 @@ for p,row in list(state['outputs'].items()):
   if action=='reconcile' and row['stage']=='created' and (row.get('closedAt') or now-row['createdAt']>DAY) and key(row['projectId'],row['serviceId']) not in leases:del state['outputs'][p];save()
   else:hold(p,'temporary-output-birth-or-parent-unconfirmed')
  except Exception as e:hold(p,str(e));out['scanStatus']='partial'
+if planning:
+ if action=='reconcile':acquire_catalog(0)
+ if generation!=pinned_catalog():
+  # A concurrent promotion, restore or lease wins. Discard the entire stale
+  # plan, including proofs that might otherwise trigger historical adoption.
+  out.update(scanStatus='partial',stopReason='catalog-changed-during-inventory',historicalCandidates=[],candidates=[],pending=[])
+  hold(str(root),'catalog-changed-during-inventory')
+  out['counts']={k:len(out[k]) for k in ['candidates','held','removed','failed','pending','unknown','policyConflicts']}
+  print(json.dumps(out));sys.exit(0)
+ planning=False
 maximum=max(0,min(20,int(req.get('maxRemovals',8))))
 ordered=sorted(out['candidates'],key=lambda r:r['path']);cursor=next((i for i,r in enumerate(ordered) if r['path']>state.get('scanAfterPath','')),0)
 ordered=ordered[cursor:]+ordered[:cursor];selected=ordered[:maximum]
@@ -419,13 +452,37 @@ if action=='reconcile':
  identifier=req.get('executionId') or secrets.token_hex(16)
  state['activeExecution']={'id':identifier,'startedAt':now,'owner':execution_owner(os.getpid())};save()
  verified_replacements={}
+ def refresh_references(row):
+  global mount_references
+  # Docker discovery can take multiple seconds. The read does not grant
+  # authority to delete. Reload the catalog before inspecting the result.
+  previous=release_catalog()
+  try:mount_references=backup_mount_references()
+  finally:resume_catalog(previous)
+  check()
+  path=row['path']
+  owner=key(row['projectId'],row['serviceId'])
+  if state['leases'].get(owner,{}).get('until',0)>req.get('nowMs',int(time.time()*1000)):
+   hold(path,'active-backup-or-restore-lease');return None
+  latest=state['outputs' if row.get('kind')=='temporary-output' else 'files'].get(path)
+  if latest!=row:raise ValueError('catalog-object-changed-during-verification')
+  return latest
+ def still_recoverable(row):
+  if row.get('offsiteHistoricalCopy'):
+   return offsite_proof(row['path'],row['signature']) and retained_recovery_points(row['projectId'],row['serviceId'],row['signature'][3])
+  if row.get('disposition','business-backup')=='reproducible-artifact' or (row.get('kind')=='temporary-output' and row['signature'][2]==0):return True
+  point=verified_replacements.get(lineage(row))
+  return (point and point['path']!=row['path'] and state['files'].get(point['path'])==point and
+          req.get('nowMs',int(time.time()*1000))-point['createdAt']<=MAX_AGE and
+          proof(point['path'])['signature']==point['signature'])
  for row_index,row in enumerate(selected):
   p=row['path'];parent=pathlib.Path(p).parent;fd=None
   state['scanAfterPath']=p;save()
   try:
    check();owner=key(row['projectId'],row['serviceId'])
    if mount_query_error:hold(p,'container-or-stopped-container-references-unconfirmed');continue
-   mount_references=backup_mount_references()
+   row=refresh_references(row)
+   if row is None:continue
    if backup_is_mounted(actual_location(row)):hold(p,'running-or-stopped-container-mount');continue
    group=lineage(row)
    if not row.get('offsiteHistoricalCopy') and row.get('disposition','business-backup')!='reproducible-artifact' and (row.get('kind')!='temporary-output' or row['signature'][2]>0):
@@ -436,7 +493,7 @@ if action=='reconcile':
       try:
        candidate=unlocked_proof(replacement['path'],'hash')
        latest=state['files'].get(replacement['path'])
-       if latest and candidate['signature']==latest['signature']==replacement['signature'] and candidate['sha256']==latest['sha256']==replacement['sha256'] and proof(replacement['path'])['signature']==candidate['signature']:valid=True;break
+       if latest and candidate['signature']==latest['signature']==replacement['signature'] and candidate['sha256']==latest['sha256']==replacement['sha256'] and proof(replacement['path'])['signature']==candidate['signature']:valid=latest;break
       except Exception:continue
      verified_replacements[group]=valid
     if not verified_replacements[group]:
@@ -454,7 +511,9 @@ if action=='reconcile':
    if row.get('offsiteHistoricalCopy') and (not evidence or evidence['sha256']!=q['sha256'] or not retained_recovery_points(row['projectId'],row['serviceId'],q['signature'][3])):
     hold(p,'historical-offsite-copy-needs-fresh-proof');continue
    if tuple(q['signature'][:2]) in live_files():hold(p,'file-still-open');continue
-   mount_references=backup_mount_references()
+   row=refresh_references(row)
+   if row is None:continue
+   if not still_recoverable(row):hold(p,'replacement-changed-during-inventory');continue
    if backup_is_mounted(physical):hold(p,'running-or-stopped-container-mount');continue
    expected_parent=tuple(row['parentIdentity']) if row.get('kind')=='temporary-output' else parents[str(parent)]
    if directory(parent)[1]!=expected_parent:raise ValueError('parent-directory-replaced')
@@ -469,9 +528,14 @@ if action=='reconcile':
    if signature(os.stat(quarantine,dir_fd=fd,follow_symlinks=False))!=row['signature']:raise ValueError('retirement-identity-unconfirmed')
    # A bind may have appeared while hashing or renaming. Once quarantined, new
    # users of the original name cannot acquire this inode. Keep on any doubt.
-   mount_references=backup_mount_references()
+   row=refresh_references(row)
+   if row is None:continue
    if backup_is_mounted(parent/quarantine):hold(p,'running-or-stopped-container-mount');continue
    if tuple(q['signature'][:2]) in live_files():hold(p,'file-still-open');continue
+   check()
+   if not still_recoverable(row):hold(p,'replacement-changed-during-inventory');continue
+   if directory(parent)[1]!=expected_parent:raise ValueError('parent-directory-replaced')
+   if signature(os.stat(quarantine,dir_fd=fd,follow_symlinks=False))!=row['signature']:raise ValueError('retirement-identity-unconfirmed')
    os.unlink(quarantine,dir_fd=fd);os.fsync(fd);del state['outputs' if row.get('kind')=='temporary-output' else 'files'][p]
    state.setdefault('retired',[]).append({'path':p,'sha256':row.get('sha256'),'at':now,**({'offsiteAuditId':evidence['auditId']} if evidence else {})});state['retired']=state['retired'][-2000:]
    save();out['removed'].append(p)

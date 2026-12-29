@@ -35,6 +35,65 @@ function fixture(mountProbe = ' return [] # Unit descriptor fixture; Docker moun
 }
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 describe('independent native backup retention', () => {
+  it.each(['preview','reconcile','before','validated','quarantined'] as const)(
+    'slow %s inventory never blocks promotion or overwrites concurrent leases', async stage => {
+      const f = fixture();
+      const old = f.backup('aging.gz', 20);
+      const temp = path.join(f.directory, '.tmp/new-round/source.gz');
+      const destination = path.join(f.directory, 'new-backup.gz');
+      fs.mkdirSync(path.dirname(temp), { recursive: true });
+      const foreground = { projectId: 'owned-project', serviceId: 'active-db' };
+      f.request({ ...foreground, action: 'output', path: temp, sourceFingerprint: 'b'.repeat(64) });
+      fs.writeFileSync(temp, gzipSync('fresh-data'));
+      const release = path.join(f.directory, '.gate');
+      const stopAfter = ['unused','start','before','validated','quarantined'].indexOf(stage);
+      const wait = [
+        " print('inventory',flush=True)",
+        " while not (pathlib.Path(req['directories'][0])/'.gate').exists():",
+        '  check();time.sleep(.01)',
+      ].join('\n');
+      const program = stopAfter < 0
+        ? f.program.replace('for name in req[\'directories\']:', "if True:\n" + wait + "\nfor name in req['directories']:")
+        : f.program.replace('def backup_mount_references():\n', `probes=0
+def backup_mount_references():
+ global probes
+ probes+=1
+ if probes==${stopAfter}:
+${wait.split('\n').map(line=>' '+line).join('\n')}
+`);
+      expect(program).not.toBe(f.program);
+      const child = spawn('python3', ['-c', program]);
+      const completed = once(child, 'close');
+      let text = '', err = '';
+      child.stdout.on('data', chunk => { text += String(chunk); });
+      child.stderr.on('data', chunk => { err += String(chunk); });
+      child.stdin.end(f.payload({ action: stage === 'preview' ? 'preview' : 'reconcile' }));
+      const lease = { projectId: 'owned-project', serviceId: 'retired-db', token: 'new-restore', kind: 'restore' };
+      try {
+        await Promise.race([once(child.stdout, 'data'),completed.then(() => { throw Error(err || 'probe missed'); })]);
+        expect(f.request({ action: 'promote-output', path: temp, destination }, 2000)).toEqual({ promoted: true });
+        expect(f.request({ action: 'lease', ...lease }, 2000)).toEqual({ leased: true });
+      } finally {
+        fs.writeFileSync(release, '');
+        await completed;
+      }
+      expect(err).toBe('');
+      const report = JSON.parse(text.trim().split('\n').at(-1)!);
+      expect(report.removed).toEqual([]);
+      if (stopAfter < 0) {
+        expect(report.scanStatus).toBe('partial');
+        expect(report.candidates).toEqual([]);
+        expect(report.stopReason).toBe('catalog-changed-during-inventory');
+      } else expect(report.held).toContainEqual({ path: old, reason: 'active-backup-or-restore-lease' });
+      const state = JSON.parse(fs.readFileSync(path.join(f.directory,'.cds-retention/backups.json'),'utf8'));
+      expect(state.activeExecution).toBeUndefined();
+      expect(state.outputs[temp].promotionTarget).toBe(destination);
+      expect(fs.existsSync(destination)).toBe(true);
+      expect(fs.existsSync(state.files[old].retiringPath || old)).toBe(true);
+      expect(f.request({ action: 'release', ...lease, requireCurrent: true })).toEqual({ released: true, continued: true });
+      expect(f.request({ action: 'reconcile' }).removed).toEqual([old]);
+      expect(fs.existsSync(destination)).toBe(true);
+    }, 15000);
   it.each(['backup', 'restore'])('checks the previous live %s lease under the catalog lock, including the final release', kind => {
     const f = fixture();
     const lease = { projectId: 'owner', serviceId: 'retired-db', token: 'first', kind };
