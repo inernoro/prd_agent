@@ -215,7 +215,7 @@ export function DesignQuestionActions({ item, actorId, canReview, canWrite, allo
           <button type="button" className="ep-button" data-action="judge-fail" disabled={busy || !note.trim()}
             onClick={() => void perform('acceptance.judge', { actual: note.trim(), state: 'failed' })}>没通过</button>
           <button type="button" className="ep-button ep-button--primary" data-action="judge-pass" disabled={busy || !note.trim()}
-            onClick={() => void perform('acceptance.judge', { actual: note.trim(), state: 'passed' })}>{item.result?.comparisonReview ? '接受差异' : '通过'}</button>
+            onClick={() => void perform('acceptance.judge', { actual: note.trim(), state: 'passed' })}>{item.result?.comparisonReview && item.wayId === 'compare' ? '接受差异' : '通过'}</button>
         </> : null}
       {canWrite && item.state !== 'returned' && <button type="button" className="ep-link"
         onClick={() => editor.update({ returning: !returning, note: '' })}>{returning ? '取消' : '这项写得不对'}</button>}
