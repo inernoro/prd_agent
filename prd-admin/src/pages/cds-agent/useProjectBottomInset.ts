@@ -10,14 +10,14 @@ export function projectBottomInset(area: Rect, bar: Rect) {
   return Math.min(88, Math.ceil(area.bottom - bar.top + 8));
 }
 
-export function useProjectBottomInset(mobile: boolean) {
+export function useProjectBottomInset() {
   const chat = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLElement>(null);
   const [insets, setInsets] = useState({ chat: 0, canvas: 0 });
 
   useLayoutEffect(() => {
     const left = chat.current, right = canvas.current;
-    if (mobile || !left || !right || typeof ResizeObserver === 'undefined') return;
+    if (!left || !right || typeof ResizeObserver === 'undefined') return;
     // CDS 是可选的预览挂件。只读取它的可见边界，不改变挂件位置或用户的收起偏好。
     let bar: Element | null | undefined;
     const update = () => {
@@ -41,14 +41,22 @@ export function useProjectBottomInset(mobile: boolean) {
       }
       update();
     };
-    const mount = new MutationObserver(connect);
+    // CDS 可能先插入空外壳，再挂载浮钮。只观察这两层，避免对话内容变化触发重算。
+    const widget = new MutationObserver(connect);
+    const trackWidget = () => {
+      widget.disconnect();
+      const root = document.getElementById('cds-widget');
+      if (root) widget.observe(root, { childList: true });
+      connect();
+    };
+    const mount = new MutationObserver(trackWidget);
     mount.observe(document.body, { childList: true });
-    connect();
-    return () => { mount.disconnect(); drag.disconnect(); resize.disconnect(); };
-  }, [mobile]);
+    trackWidget();
+    return () => { mount.disconnect(); widget.disconnect(); drag.disconnect(); resize.disconnect(); };
+  }, []);
 
   return {
-    chatInset: { ref: chat, style: { paddingBottom: mobile ? 0 : insets.chat } },
-    canvasInset: { ref: canvas, style: { paddingBottom: mobile ? 0 : insets.canvas } },
+    chatInset: { ref: chat, style: { paddingBottom: insets.chat } },
+    canvasInset: { ref: canvas, style: { paddingBottom: insets.canvas } },
   };
 }

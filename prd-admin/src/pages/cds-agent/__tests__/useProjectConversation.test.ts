@@ -308,6 +308,39 @@ it('离线仅展示本次返回的已提交页面，用户重连前快捷键、�
   expect(posts()).toEqual([]);
 });
 
+it('手机上延后挂入的 CDS 浮钮不会挡住查看改动，移走后恢复底距', async () => {
+  layout.isDesktop = false;
+  layout.isMobile = true;
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const widget = document.createElement('div');
+  widget.id = 'cds-widget';
+  document.body.append(widget);
+  try {
+    const item = {
+      fromCheckpoint: true, savedAt: '2026-12-29T09:52:00Z', revision: 'first', branch: initial.gitRef,
+      base: 'base', files: [{ path: 'README.md', diff: '+草稿' }],
+    };
+    await openDesk(() => ok({ item }));
+    const panel = host.querySelector<HTMLElement>('section[aria-label="作品预览"]')!;
+    panel.getBoundingClientRect = () => new DOMRect(16, 122, 358, 536);
+    const child = document.createElement('div');
+    child.id = 'cds-v13-widget';
+    const shadow = child.attachShadow({ mode: 'open' });
+    const ball = document.createElement('button');
+    ball.className = 'cds-bar';
+    ball.getBoundingClientRect = () => new DOMRect(16, 626.8125, 35.1875, 35.1875);
+    shadow.append(ball);
+    expect(panel.textContent).toContain('查看改动');
+    await act(async () => { widget.append(child); });
+    expect(panel.style.paddingBottom).toBe('40px');
+    await act(async () => { child.remove(); });
+    expect(panel.style.paddingBottom).toBe('0px');
+    expect(posts()).toEqual([]);
+  } finally {
+    widget.remove();
+  }
+});
+
 it('手机无快照时两个面板都能重连，恢复为空草稿后仍可开始第一次创作', async () => {
   layout.isDesktop = false;
   layout.isMobile = true;

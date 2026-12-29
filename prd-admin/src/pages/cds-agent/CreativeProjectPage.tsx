@@ -78,8 +78,8 @@ interface WorkspaceProps {
 }
 
 function Workspace({ session, chat, draft, actions, refresh, pending, posting, verified, retryBlocked, readBlocked }: WorkspaceProps) {
-  const { isDesktop, isMobile } = useBreakpoint();
-  const { chatInset, canvasInset } = useProjectBottomInset(isMobile);
+  const { isDesktop } = useBreakpoint();
+  const { chatInset, canvasInset } = useProjectBottomInset();
   const [query, setQuery] = useSearchParams();
   const [projectMenu, setProjectMenu] = useState(false);
   const githubStart = useLocation().state?.githubStart;
@@ -184,8 +184,8 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
       {!checkingDraft && <Button size="sm" disabled={locked} onClick={reload}>刷新对话</Button>}</div>}
     {(checkingDraft || readBlocked) && actions}
   </>;
-  // 外壳已处理底边和安全区。手机浮条在导航上方，宽屏仅实际被挡的列避让。
-  return <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-2 overflow-hidden max-md:[body:has(>#cds-v13-widget)_&]:pb-12 max-lg:[&_.map-btn]:min-h-11 max-lg:[&_.surface-segment]:min-h-11 px-2 pt-1 text-token-primary lg:flex-row lg:gap-6 lg:px-5 lg:pt-3" data-project-desk="">
+  // 外壳已处理底边和安全区。各尺寸只让出被预览挂件遮挡的部分。
+  return <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-2 overflow-hidden max-lg:[&_.map-btn]:min-h-11 max-lg:[&_.surface-segment]:min-h-11 px-2 pt-1 text-token-primary lg:flex-row lg:gap-6 lg:px-5 lg:pt-3" data-project-desk="">
     {!isDesktop && <div className="flex shrink-0 items-center justify-between gap-1">
       {chooseProject}
       <SegmentPills<Panel | 'chat'> className="min-w-0" ariaLabel="工作区" options={[
