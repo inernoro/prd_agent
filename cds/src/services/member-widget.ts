@@ -5,6 +5,7 @@ import { branchEvents, type BranchEventEnvelope } from './branch-events.js';
 import type { ClusterIdentityService } from './cluster-identity.js';
 import type { DeploymentRunService } from './deployment-run.js';
 import { branchDeliveryFacts } from './running-version.js';
+import { maintenanceDispatchView } from './webhook-maintenance-retry.js';
 import type { StateService } from './state.js';
 
 /** A published preview may read its own delivery status. This never installs a user,
@@ -42,7 +43,7 @@ export function serveMemberWidget(req: Request, res: Response, cluster: ClusterI
     const failure = previewDeployment?.failure;
     res.json({ ...(alternateConsole && { alternateConsole }), branches: [{
       id, branch: branch.branch, projectId, status, githubCommitSha, ciTargetSha, ciImageStatus, ciWorkflowConclusion,
-      lastDeployDispatchStatus, lastDeployDispatchCommitSha, lastDeployDispatchAt,
+      lastDeployDispatchStatus, lastDeployDispatchCommitSha, lastDeployDispatchAt, ...maintenanceDispatchView(branch),
       runningCommitSha, targetCommitSha, verifiedServingManifest, previewRuntime,
       previewDeployment: previewDeployment && { ...previewDeployment,
         failure: failure && { code: failure.code, owner: failure.owner, retryable: failure.retryable } },

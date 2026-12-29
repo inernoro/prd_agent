@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { BranchEntry } from '../../src/types.js';
+import type { BranchEntry, DeploymentRun } from '../../src/types.js';
+import { branchDeliveryFacts } from '../../src/services/running-version.js';
+import { branchEvents } from '../../src/services/branch-events.js';
+import { reconcileStaleDeployDispatches } from '../../src/services/deploy-dispatch-reconciler.js';
 import { SelfUpdateDeferredError, resumeMaintenanceDeploys, unresolvedWebhookDispatches } from '../../src/services/webhook-maintenance-retry.js';
 import { defaultLocalhostDeploy } from '../../src/routes/github-webhook.js';
 
@@ -15,6 +18,75 @@ function fixture() {
   return { branch, state, deps };
 }
 describe('自更新明确拒绝后的有界补发', () => {
+  it('排队超过派发巡检阈值，旧巡检不判中断也不触发另一条补发路径', async () => {
+    const { state, branch, deps } = fixture();
+    branch.lastDeployDispatchStatus = 'queued';
+    branch.maintenanceDeferredDeploy!.createdAt = branch.lastDeployDispatchAt = iso(-20);
+    expect(reconcileStaleDeployDispatches(state as any, { now: new Date(now), staleAfterMinutes: 15 })).toEqual([]);
+    expect(branch.lastDeployDispatchStatus).toBe('queued');
+    await resumeMaintenanceDeploys(state, deps);
+    expect(deps.dispatch).toHaveBeenCalledTimes(1);
+    expect(reconcileStaleDeployDispatches(state as any, { now: new Date(now), staleAfterMinutes: 15 })).toEqual([]);
+  });
+  it('升级前的排队记录按结构识别，清除旧错误，并以恢复派发时间计算超时', async () => {
+    const { branch, state, deps } = fixture();
+    branch.lastDeployDispatchError = '历史错误';
+    const view = () => branchDeliveryFacts(branch, { ...state, getDeploymentVersion: () => undefined } as any);
+    expect(view()).toMatchObject({ lastDeployDispatchStatus: 'queued', lastDeployDispatchError: undefined });
+    branch.githubCommitSha = 'next';
+    expect(view().lastDeployDispatchStatus).toBeUndefined();
+    branch.githubCommitSha = 'abc';
+    const events = vi.fn();
+    branchEvents.on('branch.updated', events);
+    try {
+      deps.dispatch.mockRejectedValueOnce(new SelfUpdateDeferredError('draining'));
+      await resumeMaintenanceDeploys(state, deps);
+      expect(branch.lastDeployDispatchStatus).toBe('queued');
+      expect(branch.lastDeployDispatchError).toBeUndefined();
+      await resumeMaintenanceDeploys(state, deps);
+      expect(branch.lastDeployDispatchAt).toBe(iso(0));
+      expect(events.mock.calls.map(([e]) => [e.branchId, e.patch.lastDeployDispatchStatus]))
+        .toEqual([['b', 'queued'], ['b', 'accepted']]);
+    } finally { branchEvents.off('branch.updated', events); }
+  });
+  it.each(['before', 'during'] as const)('部署已接收，领取 %s 出现同一提交的在途记录不重发', async timing => {
+    const { branch, state, deps } = fixture();
+    const run = { projectId: 'p', branchId: 'b', commitSha: 'abc', startedAt: iso(-1), status: 'preparing' } as DeploymentRun;
+    const runs = timing === 'before' ? [run] : [];
+    state.flush.mockImplementationOnce(async () => { runs.push(run); });
+    const backing = { ...state, getDeploymentRuns: () => runs };
+    await resumeMaintenanceDeploys(backing, deps);
+    await resumeMaintenanceDeploys(backing, deps);
+    expect(deps.dispatch).not.toHaveBeenCalled();
+    expect(branch.maintenanceDeferredDeploy).toBeUndefined();
+    expect(branch.lastDeployDispatchStatus).toBe('accepted');
+  });
+  it('其他项目、其他提交、单服务、上次的部署均不能吞掉本次排队', async () => {
+    const { branch, state, deps } = fixture();
+    const run = { projectId: 'p', branchId: 'b', commitSha: 'abc', startedAt: iso(-1) } as DeploymentRun;
+    const getDeploymentRuns = () => [{ ...run, projectId: 'x' }, { ...run, branchId: 'x' },
+      { ...run, commitSha: 'x' }, { ...run, profileId: 'web' }, { ...run, startedAt: iso(-6) }];
+    await resumeMaintenanceDeploys({ ...state, getDeploymentRuns }, deps);
+    expect(deps.dispatch).toHaveBeenCalledTimes(1);
+    expect(branch.lastDeployDispatchStatus).toBe('accepted');
+  });
+  it('领取写入期间再次排空，可以安全归还未发出的请求，恢复后只派发一次', async () => {
+    const { branch, state, deps } = fixture();
+    let draining = false;
+    state.flush.mockImplementationOnce(async () => { draining = true; });
+    await resumeMaintenanceDeploys(state, { ...deps, draining: () => draining });
+    expect(deps.dispatch).not.toHaveBeenCalled();
+    expect(branch.maintenanceDeferredDeploy).toMatchObject({ claimed: false, attempts: 0 });
+    await resumeMaintenanceDeploys(state, deps);
+    expect(deps.dispatch).toHaveBeenCalledTimes(1);
+  });
+  it('部署端已接收但终态落盘失败须上报，不能再次派发', async () => {
+    const { state, deps } = fixture();
+    state.flush.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('final flush'));
+    await expect(resumeMaintenanceDeploys(state, deps)).rejects.toThrow('final flush');
+    await resumeMaintenanceDeploys(state, deps);
+    expect(deps.dispatch).toHaveBeenCalledTimes(1);
+  });
   it('排空时不发；排空结束先持久化领取再发；成功后不重发', async () => {
     const { branch, state, deps } = fixture();
     await resumeMaintenanceDeploys(state, { ...deps, draining: () => true }); expect(deps.dispatch).not.toHaveBeenCalled();

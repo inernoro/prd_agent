@@ -37,6 +37,7 @@ export interface BranchCardPhaseInput {
   status: string;
   services?: Record<string, { status: string }>;
   buildQueue?: unknown;
+  maintenanceQueued?: boolean;
   ciImageStatus?: string;
   /** deployRuntime.prebuilt。缺省（SSE 推来的原始分支没有它）按 ciImageStatus 是否存在推断。 */
   prebuilt?: boolean;
@@ -128,6 +129,7 @@ export function branchCardPhase(input: BranchCardPhaseInput): BranchCardPhase | 
   if (input.status === 'stopping') {
     return single('stopping', '正在停止');
   }
+  if (input.maintenanceQueued) return single('queued', 'CDS 自更新 · 排队中');
   // 分支已判出错就是终态：服务可能还残留 building（排构建槽时失败，外层只改了分支状态），
   // 不能再按服务状态推出一个构建阶段、挂着计时器把失败操作藏起来（Codex P2，PR #1646）。
   if (input.status === 'error') return null;

@@ -28,6 +28,13 @@ const read = (relative: string): string => fs.readFileSync(path.join(WEB_SRC, re
 describe('branchCardPhase：阶段只来自真实状态', () => {
   const running = { api: { status: 'running' } };
 
+  it('自更新排队不编造构建名次，也不算已经开始部署', () => {
+    const phase = branchCardPhase({ status: 'running', services: running, maintenanceQueued: true });
+    expect(phase).toMatchObject({ key: 'queued', label: 'CDS 自更新 · 排队中', showStep: false });
+    expect(isDeployStartedPhase(phase!)).toBe(false);
+    expect(branchCardPhase({ status: 'running', services: running, maintenanceQueued: false })).toBeNull();
+  });
+
   it('运行中 / 已停止 / 出错 不在部署里，返回 null', () => {
     expect(branchCardPhase({ status: 'running', services: running })).toBeNull();
     expect(branchCardPhase({ status: 'idle', services: { api: { status: 'stopped' } } })).toBeNull();
