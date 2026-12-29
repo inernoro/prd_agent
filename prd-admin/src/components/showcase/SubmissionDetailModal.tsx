@@ -53,6 +53,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
   const [selectedTab, setRightTab] = useState('');
   useHistoryBackedView({
     param: 'workPhoto',
+    rememberPushedEntry: isMobile,
     value: expanded ? '1' : null,
     onExit: () => setExpanded(''),
     onRestore: value => {

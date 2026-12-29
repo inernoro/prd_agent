@@ -8,6 +8,7 @@ export function useWorkPreview(param: 'submission' | 'filmPreview', enabled = tr
   const [id, setId] = useState<string | null>(null);
   useHistoryBackedView({
     param,
+    rememberPushedEntry: mobile,
     value: mobile && enabled ? id : null,
     onExit: () => setId(null),
     onRestore: (value) => {

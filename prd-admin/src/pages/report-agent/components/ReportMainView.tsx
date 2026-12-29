@@ -189,6 +189,7 @@ export function ReportMainView() {
   // 右滑或浏览器返回先回列表，只有明确新建时才使用 'new'。
   useHistoryBackedView({
     param: 'report',
+    rememberPushedEntry: isMobile,
     value: showReportEditor ? (selectedReportId ?? 'new') : null,
     onExit: closeEditor,
     onRestore: (value) => handleEditReport(value === 'new' ? null : value),
