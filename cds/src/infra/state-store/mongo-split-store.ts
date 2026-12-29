@@ -1315,6 +1315,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     }
     if (this.unsavedAcceptanceTasks && kinds.has('global')) { kinds.add('acceptanceTasks'); idMap.set('acceptanceTasks', null); }
     for (const kind of kinds) {
+      const started = performance.now();
       const dirtyIds = idMap.get(kind) ?? null;
       switch (kind) {
         case 'projects': {
@@ -1372,7 +1373,11 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         case 'global':
           pending.globalRest = this.snapshotGlobal(live);
           break;
+        default:
+          continue;
       }
+      // 只记上面明确匹配的分区。外层 partial-clone 已计入卡顿，不重复归因。
+      recordMainThreadBreakdown('state.snapshot.slice.' + kind, performance.now() - started);
     }
     return pending;
   }

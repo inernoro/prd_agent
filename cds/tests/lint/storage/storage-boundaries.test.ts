@@ -1,4 +1,5 @@
 import { BSON } from 'mongodb';
+import * as diagnostics from '../../../src/services/main-thread-diagnostics.js';
 import policy from './policy.json';
 import { describe, expect, it, vi } from 'vitest';
 import { MongoSplitStateBackingStore } from '../../../src/infra/state-store/mongo-split-store.js';
@@ -32,6 +33,50 @@ describe('持久化架构验收', () => {
   const audit = (id: string) => ({
     id, at: 't', actor: 'test', branchId: 'test', action: 'save', scope: 'project', result: 'ok',
   } as const);
+
+  it('局部快照与分区编码分别计时，私有分区共用标签，读回仍保持隔离', async () => {
+    const { state, store, reopen } = await fixture();
+    const label = 'private-actor-canary';
+    const first = { id: 'one', payload: { branches: [label] } };
+    const secret = { id: 'private', composeYaml: label };
+    Object.assign(state.projects![0], { envChangeLog: [{ id: label }] });
+    Object.assign(state, { configSnapshots: [first], pendingImports: [secret],
+      peerPairingCodes: [], releasePreflights: { [label]: { id: label } }, [label]: [] });
+    const record = vi.spyOn(diagnostics, 'recordMainThreadBreakdown');
+    try {
+      store.save(state, [{ kind: 'projects', id: 'a' }, { kind: 'global' }]);
+      await store.flush();
+      const initial = record.mock.calls;
+      const labels = initial.map(([name]) => name);
+      expect(labels.filter(name => name.startsWith('state.snapshot.slice.')).sort()).toEqual([
+        'state.snapshot.slice.global', 'state.snapshot.slice.projects',
+      ]);
+      for (const item of ['configSnapshots', 'envChangeLog', 'releasePreflights']) {
+        expect(labels.filter(name => name === 'state.history.' + item)).toHaveLength(1);
+      }
+      expect(labels.filter(name => name === 'state.history.private')).toHaveLength(2);
+      expect(JSON.stringify(initial)).not.toMatch(/private-actor-canary|pendingImports|peerPairingCodes|composeYaml/);
+      for (const [name, ms, bytes] of initial) {
+        if (name.startsWith('state.history.')) {
+          expect(Number.isFinite(ms) && ms >= 0).toBe(true);
+          expect(bytes ?? 0).toBe(0);
+        }
+      }
+      record.mockClear();
+      state.nextPortIndex++;
+      store.save(state, [{ kind: 'global' }]);
+      await store.flush();
+      expect(record.mock.calls.some(([name]) => name === 'state.history.envChangeLog')).toBe(false);
+      expect(record.mock.calls.some(([name]) => name === 'state.history.configSnapshots')).toBe(true);
+      const saved = await reopen();
+      expect(saved.configSnapshots).toEqual([first]);
+      expect(saved.pendingImports).toEqual([secret]);
+      expect(saved.projects![0].envChangeLog).toEqual([{ id: label }]);
+      expect(saved.nextPortIndex).toBe(state.nextPortIndex);
+    } finally {
+      record.mockRestore();
+    }
+  });
 
   it('主控全局历史合读不串字段或私有数据，重复值与增量保存不丢', async () => {
     const { handle, store, state, reopen } = await fixture();
