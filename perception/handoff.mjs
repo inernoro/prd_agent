@@ -1,4 +1,5 @@
 // 复用自愈系统的租约、重试、事件存储和处理回执。只在原线路完成业务且独立复核后回写成功。
+import { setTimeout as delay } from 'node:timers/promises';
 import { HealingService } from '../cds/dist/services/healing.js';
 import { LocalHealingStore } from '../cds/dist/services/healing-store.js';
 import { fingerprint } from '../cds/dist/services/healing-queue.js';
@@ -8,6 +9,8 @@ import { ObservationError } from './map.mjs';
 const operation = 'MAP 文学创作 · 核验原模型自动恢复';
 const code = 'perception.literary.unavailable';
 const agentName = '文学创作原线路复核';
+// 与 MAP PerceptionHealth.ReadAsync 的跨读者缓存窗口一致。
+const focusCacheMs = 12_000;
 
 function signalFor(state) {
   return {
@@ -25,6 +28,21 @@ function signalFor(state) {
 export function handoff({ state, reader, filename, save, now = Date.now }) {
   const store = new LocalHealingStore(filename);
   let failure;
+
+  async function inspect(signal) {
+    const first = await reader.focus(signal);
+    if (signal?.aborted) throw new ObservationError('stale');
+    if (acceptFocus(state, first)) return first;
+    // 另一实例可能刚在本次预警前刷新了共享缓存。旧读数不计入工单，也不据此宣告断流。
+    // 仅在缓存仍有效时等到过期再读一次。过期、冻结或异常响应继续走正常故障处理。
+    const remaining = first.at + focusCacheMs - now();
+    if (remaining <= 0 || remaining > focusCacheMs) throw new ObservationError('stale');
+    await delay(remaining + 100, undefined, { signal });
+    const next = await reader.focus(signal);
+    if (signal?.aborted || !acceptFocus(state, next)) throw new ObservationError('stale');
+    return next;
+  }
+
   const service = new HealingService(store, {
     now,
     agent: {
@@ -46,8 +64,7 @@ export function handoff({ state, reader, filename, save, now = Date.now }) {
           ticket.startedAt = now();
           note(state, 'start', ticket.startedAt);
           await save();
-          const result = await reader.focus(stop);
-          if (stop.aborted || !acceptFocus(state, result)) throw new ObservationError('stale');
+          const result = await inspect(stop);
           return {
             area: 'application',
             finding: '检测到文学创作模型目录的可用性风险，已读取独立的专项探针。',
@@ -123,8 +140,7 @@ export function handoff({ state, reader, filename, save, now = Date.now }) {
     }
     // 独立于 CDS 页面定时运行。仅当自愈队列确认了本次处理才会改变探测频率。
     if (!state.focus || now() - state.focus.at >= nextGuardDelay(state)) {
-      const fresh = await reader.focus();
-      if (!acceptFocus(state, fresh)) throw new ObservationError('stale');
+      await inspect();
     }
     if (canConfirmRecovery(state)) {
       const at = state.focus.at;
