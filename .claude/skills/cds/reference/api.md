@@ -97,15 +97,15 @@
 | GET | `/api/projects/:id/planning?view=history` | 回顾已确认的决定，按决定日、确认日或录入日倒序，标明日期来源，不含提案、计划或债务 |
 | GET | `/api/projects/:id/planning/decisions` | `decision search` 按日常说法、适用对象查找已有记录，含提议中记录 |
 | GET | `/api/projects/:id/planning/capabilities` | `planning capabilities` |
-| POST | `/api/projects/:id/planning/decision-confirmations` | Agent 用 `decision request-confirmation` 提交提案编号与版本，获得一次性链接和请求编号 |
-| GET | `/api/projects/:id/planning/decision-confirmations/:proposalId?requestId=...` | 发起者用 `decision wait-confirmation` 查询原请求，无需链接票据 |
+| POST | `/api/projects/:id/planning/decision-confirmations` | Agent 用 `decision request-confirmation` 加 `--no-wait`，立即回复一次性链接并结束本轮 |
+| GET | `/api/projects/:id/planning/decision-confirmations/:proposalId?requestId=...` | 用户回复「可以了」后，发起者用 `decision wait-confirmation` 加 `--timeout 2` 查询原请求，无需链接票据 |
 | POST | `/api/projects/:id/planning/decision-confirmations/review` | 登录成员核对提案和当前身份，无写入 |
 | POST | `/api/projects/:id/planning/decision-confirmations/confirm` | 成员主动确认，服务端复核身份、项目、票据和版本，原子保存决定与确认结果 |
 | GET | `/api/projects/:id/planning/duplicates?title=...` | `debt duplicates --title` |
 | GET | `/api/projects/:id/planning/checkup` | `debt checkup` |
 | POST | `/api/projects/:id/planning/commands` | `planning submit --file`、`proposal create`、`debt create` |
 
-确认链接使用当前项目绑定的 CDS 主站。发起只传 `proposalId` 和 `expectedVersion`。`ticket` 只用于成员页核对和确认，不能代替登录。链接 15 分钟有效，同一提案再次发起会替换旧链接。等待用原 `requestId`，只有 `confirmed` 且回读到 `decisionId` 才代表此次确认成功。`handled` 表示已由其他路径处理，应核对原记录。
+确认链接使用当前项目绑定的 CDS 主站。发起只传 `proposalId` 和 `expectedVersion`。`ticket` 只用于成员页核对和确认，不能代替登录。链接 15 分钟有效，同一提案再次发起会替换旧链接。按[对话确认流程](../SKILL.md#在对话中确认决策)用原 `requestId` 回读，只有 `confirmed` 且回读到 `decisionId` 才代表此次确认成功。`handled` 表示已由其他路径处理，应核对原记录。
 
 项目内的技能可以提交结构化 `proposal.submit`。`skill`、`confidence` 和 `source.excerpt` 为可选字段，提案身份由 CDS 授权确定。同一来源编号和标题的同类新提案返回原有记录。待确认的债务提案可能含有 CDS 查出的 `suggest.dupOf`。
 

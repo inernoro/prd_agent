@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import select
 import subprocess
 import sys
@@ -447,6 +448,30 @@ class PlanningCliTest(unittest.TestCase):
         self.assertEqual((url.path, url.query), ("/confirm-decision", ""))
         self.assertEqual(parse_qs(url.fragment), {"ticket": ["x" * 43], "project": [PROJECT], "proposal": ["PRO-1"]})
         self.assertNotIn(KEY, result[0].stderr)
+
+    def test_skill_hands_off_the_link_before_reading_the_original_request(self):
+        skill = (CLI.parents[1] / "SKILL.md").read_text(encoding="utf-8")
+        section = skill.split("### 在对话中确认决策", 1)[1].split("\n### ", 1)[0]
+        issue, read = re.finditer(r"`(decision (?:request|wait)-confirmation [^`]+)`", section)
+        handoff = section[issue.end():read.start()]
+        self.assertIn("最终回复", handoff)
+        self.assertIn("回复「可以了」后", handoff)
+
+        def command(example, request_id=None):
+            values = {"<提案编号>": "PRO-1", "<版本>": "1", "<requestId>": request_id}
+            return [values.get(arg, arg) for arg in example.group(1).split()]
+
+        first = self.assert_ok(self.call(*command(issue)))
+        self.assertEqual(first["status"], "pending")
+        self.assertIn("confirmationUrl", first)
+        self.assertEqual([row[0] for row in self.requests], ["POST"])
+
+        resume = command(read, first["requestId"])
+        self.assertIn("--timeout", resume)
+        self.assertLessEqual(int(resume[resume.index("--timeout") + 1]), 2)
+        self.assertEqual(self.assert_ok(self.call(*resume))["decisionId"], "ADR-2")
+        self.assertEqual([row[0] for row in self.requests], ["POST", "GET"])
+        self.assertEqual(parse_qs(self.requests[-1][1].query), {"requestId": [first["requestId"]]})
 
     def test_decision_wait_resumes_only_with_the_right_request_and_does_not_assume_success(self):
         first = self.assert_ok(self.call("decision", "request-confirmation", "PRO-1", "--if-version", "1", "--no-wait"))
