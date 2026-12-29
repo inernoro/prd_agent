@@ -514,18 +514,10 @@ await serviceKeys.Indexes.CreateManyAsync(new[]
         // 存量库已有不含 Purpose 的同名索引；用途扩维必须用新名字做纯加法迁移。
         new CreateIndexOptions { Name = "idx_llmgw_service_key_tenant_workload_purpose" }),
 });
-await logs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
-    Builders<BsonDocument>.IndexKeys
-        .Ascending("TenantId")
-        .Descending("StartedAt")
-        .Ascending("_id"),
-    new CreateIndexOptions { Name = "idx_llmgw_logs_tenant_started_id" }));
-await logs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
-    Builders<BsonDocument>.IndexKeys
-        .Ascending("TenantId")
-        .Ascending("Operation")
-        .Descending("StartedAt"),
-    new CreateIndexOptions { Name = "idx_llmgw_logs_tenant_operation_started" }));
+await IndexAdvisory.ReportIfMissingAsync(logs, "idx_llmgw_logs_tenant_started_id",
+    "按时间翻页查询租户日志可能变慢，请在网关库核对 scripts/mongodb-indexes.js 的网关索引段");
+await IndexAdvisory.ReportIfMissingAsync(logs, "idx_llmgw_logs_tenant_operation_started",
+    "按操作类型筛选租户日志可能变慢，请在网关库核对 scripts/mongodb-indexes.js 的网关索引段");
 await logs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
     Builders<BsonDocument>.IndexKeys
         .Ascending("TenantId")
@@ -535,12 +527,8 @@ await logs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
         .Ascending("Environment")
         .Descending("StartedAt"),
     new CreateIndexOptions { Name = "idx_llmgw_logs_tenant_workload_started" }));
-await operationAudits.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
-    Builders<BsonDocument>.IndexKeys
-        .Ascending("TenantId")
-        .Ascending("Action")
-        .Descending("CreatedAt"),
-    new CreateIndexOptions { Name = "idx_llmgw_audits_tenant_action_created" }));
+await IndexAdvisory.ReportIfMissingAsync(operationAudits, "idx_llmgw_audits_tenant_action_created",
+    "按动作查询租户操作审计记录可能变慢，请在网关库核对 scripts/mongodb-indexes.js 的网关索引段");
 await logs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
     Builders<BsonDocument>.IndexKeys
         .Ascending("TenantId")
