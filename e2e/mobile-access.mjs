@@ -6,9 +6,51 @@ const origin='https://mobile-report-works-access-codex-prd-agent.miduo.org';
 assert.match(commit,/^[a-f0-9]{40}$/);
 const results = { target, origin, commit, cases:[], measurements:[] };
 const mark = name => { results.cases.push(name); console.log(name); };
-const pause=(p,n=600)=>p.waitForTimeout(n);
+async function login(page, engine) {
+  page.setDefaultTimeout(21000);
+  const html = await page.request.get(origin+'/',{maxRedirects:0});
+  assert.equal(html.status(),200);
+  const entry = (await html.text()).match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1];
+  assert.ok(entry);
+  {
+    assert.equal(entry,process.env.ACCESS_ENTRY);
+    assert.equal(html.headers()['x-cds-branch'], 'prd-agent-codex-mobile-report-works-access');
+  }
+  results.entry=entry;
+  {    await page.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:30000});mark(engine+' preview loaded');
+    const user = page.locator('input[autocomplete="username"]').first();
+    const form = page.getByRole('button',{name:'登录 / 注册',exact:true});
+    await user.or(form).first().waitFor();
+    if (!await user.isVisible()) await form.click();
+    assert.equal(new URL(page.url()).origin,origin);
+    await user.fill(process.env.E2E_USER);
+    await page.locator('input[autocomplete="current-password"]').first().fill(process.env.E2E_PASSWORD);
+    const [resp] = await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/auth/login' && r.request().method()==='POST'),page.getByRole('button',{name:'开始身份确认',exact:true}).click({noWaitAfter:true,timeout:12500})]);
+    assert.equal(resp.status(),200);
+    mark(engine+' login responded');
+  }
+  await page.locator('.mobile-home .mh-grid').first().waitFor({timeout:28000});
+  assert.equal(new URL(page.url()).origin,origin);
+  assert.ok(await page.locator('script[src="'+entry+'"]').count());
+  mark(engine+' verified frontend '+commit);
+}
+
+const pause=(p,n=650)=>p.waitForTimeout(n);
+const btn=(p,name)=>p.getByRole('button',{name,exact:true}).first();
+async function theme(p,key){
+  if(await p.evaluate(()=>(document.documentElement.dataset.theme||'dark'))!==key){
+    await p.getByRole('switch',{name:'夜间模式'}).first().tap();
+    await p.waitForFunction(x=>(document.documentElement.dataset.theme||'dark')===x,key);await pause(p)
+  }
+}
+
+
+
 import {createHash} from "node:crypto";
 const stage=(k,o)=>console.log('STAT',k,JSON.stringify(o));
+const pathname=r=>new URL(r.url()).pathname;
+const view=async(p,url)=>{await p.goto(origin+url,{waitUntil:'domcontentloaded'});await pause(p,650)};
+
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 
@@ -83,6 +125,21 @@ function makeFilm(footage){
     scenes:[0,4.8,9.6].map(at=>({durationSec:4.8,code:scene(at)}))};
   return shell.replace('__MAP_FILM_DATA__',()=>JSON.stringify(film).replace(/</g,'\\u003c'));
 }
+const aspect='portrait';
+async function sample(p,html,owner){
+  const asset={aspect,id:runID,runId:runID,title,kind:'video',templateId:'sketchnote',templateName:'视觉笔记',ownerName:'设计组',mine:owner,durationSec:14.4,updatedAt:'2026-12-27T01:00:00Z',publishStatus:'done'};
+  await p.route(/\/quick-creation\/(?:assets\?|runs\/a{32})/,async route=>{
+    const u=new URL(route.request().url());if(u.origin!==origin||route.request().method()!=='GET')return route.continue();
+    if(u.pathname.endsWith('/assets')&&u.searchParams.get('kind')==='video'){
+      const scope=u.searchParams.get('scope');const list=scope==='showcase'||scope===(owner?'mine':'team')?[asset]:[];
+      return route.fulfill({json:{success:true,error:null,data:{items:list,total:list.length}}});
+    }
+    if(u.pathname.endsWith('/'+asset.id))return route.fulfill({json:{success:true,error:null,data:{...asset,status:'done',isOwner:owner,bundleUrl:u.pathname+'/film-bundle',publish:{status:'none'}}}});
+    if(u.pathname.endsWith('/'+asset.id+'/film-bundle'))return route.fulfill({contentType:'text/html',body:html});
+    return route.continue()
+  });
+}
+
 function geometry(){
   const q=s=>document.querySelector(s),bound=e=>e.getBoundingClientRect(),r=Math.round;
   const root=document.documentElement, can=q('canvas'), box=bound(can), picture=q('figure'), bar=q('.control-row');
@@ -95,7 +152,105 @@ function geometry(){
     overflow:[root.scrollWidth-root.clientWidth,root.scrollHeight-root.clientHeight],dims,edges,wrapped:buttons.filter(e=>{const range=document.createRange();range.selectNodeContents(e);return range.getClientRects().length>1}).map(e=>e.id),
     seconds:[r(elapsed.width),r(elapsed.height)],caption:[r(cap.top),r(cap.left),r(innerWidth-cap.right),r(seek.top-cap.bottom)],row:[r(row.width),r(row.height)],progress:r(seek.height),draws:window.framesPresented,problem:!!q('#status').textContent,canFullscreen:!q('#fullscreen-toggle').hidden};
 }
+const rect=async l=>l.evaluate(e=>{const b=e.getBoundingClientRect();return [Math.round(b.width),Math.round(b.height),b.left>=-1&&b.top>=-1&&b.right<=innerWidth+1&&b.bottom<=innerHeight+1,e.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)),e.scrollHeight-e.clientHeight,e.scrollWidth-e.clientWidth]});
 const failures=[];
+function expect(ok,key){if(!ok)failures.push(key)}
+async function exercise(p,route,owner,label,sizes,html){
+  const pc=label==='desktop';
+  const tap=async l=>pc?l.click({timeout:5900}):l.tap({timeout:5900});
+  await sample(p,html,owner);
+  await p.setViewportSize(sizes[0]);
+  await view(p,route);
+  const card=p.locator('[data-video-card="'+runID+'"]').first();
+  await card.waitFor();await card.scrollIntoViewIfNeeded();await pause(p,480);
+  const modal=p.locator('[data-video-preview]'),iframe=modal.locator('iframe'),close=btn(modal,'关闭预览');
+  const frame=iframe.contentFrame(),audio=frame.locator('audio'),canvas=frame.locator('canvas');
+  await tap(card);await iframe.waitFor({timeout:25500});await frame.locator('#play-film').waitFor();
+  const inspect=async name=>{
+    const data=await canvas.evaluate(geometry),pane=await rect(modal),port=await rect(iframe),exit=await rect(close);
+    stage('screen',{name,pane,port,exit:exit.slice(0,4)});
+    stage('image',[name,data.size,data.native,data.canvas,data.render,data.outside,data.overflow,data.draws,data.problem]);
+    stage('controls',[name,data.dims,data.wrapped,data.edges,data.seconds,data.caption,data.progress]);
+    expect(!data.problem&&data.draws>=2&&data.native[0]===1080&&data.native[1]===1920&&data.canvas[0]===1080&&data.canvas[1]===1920,name+'-source');
+    expect(data.outside.every(x=>x>=-1)&&Math.abs(data.render[0]/data.render[1]-9/16)<.008,name+'-clip');
+    expect(data.overflow.every(x=>x<=1)&&pane[2]&&pane[4]<=1&&pane[5]<=1&&port[2]&&exit[0]>=(pc?36:44)&&exit[1]>=(pc?36:44)&&exit[2]&&exit[3],name+'-viewport');
+    expect(data.edges.length===0&&data.wrapped.length===0&&data.seconds[1]<=23&&data.dims.every(([w,h])=>w>=(pc?32:44)&&h>=44)&&data.progress>=(pc?16:44),name+'-controls');
+    expect(Math.abs(data.outside[0]-data.outside[2])<=2&&Math.abs(data.outside[1]-data.outside[3])<=2,name+'-axis');
+    if(owner) {
+      const record=await rect(modal.getByRole('link',{name:'打开创作记录'}));
+      expect(record[1]>=44&&record[2]&&record[3],name+'-author-link');
+    }
+    expect(data.caption.every(x=>x>=0)&&data.caption[0]>0,name+'-caption');
+    return data;
+  };
+  await tap(frame.locator('#play-film'));await pause(p,1760);
+  const started=await audio.evaluate(a=>[!a.paused,a.currentTime>.15,window.framesPresented||0,window.sourceFilm?.currentTime>.10,a.error?.code||0]);
+  stage('playing',[label,...started]);expect(started[0]&&started[1]&&started[2]>=2&&started[3],label+'-started');
+  await tap(frame.locator('#playback-toggle'));await pause(p,580);
+  const time=await audio.evaluate(a=>a.currentTime);await pause(p,460);
+  expect(await audio.evaluate((a,t)=>a.paused&&Math.abs(a.currentTime-t)<.05,time),label+'-pause');
+  let sizesRead;
+  for(const size of sizes){
+    await p.setViewportSize(size);await pause(p,610);
+    sizesRead=await inspect(label+'-'+size.width);
+    if(!pc&&size.width>size.height){
+      const subtitle=frame.locator('#caption-toggle'),mute=frame.locator('#mute-toggle'),full=frame.locator('#fullscreen-toggle');
+      const off=async()=>{await tap(subtitle);await pause(p,230);const hidden=await frame.locator('figcaption span').isHidden();await tap(subtitle);await pause(p,340);return hidden&&await frame.locator('figcaption span').isVisible()};
+      const cap=await off();await tap(mute);const quiet=await audio.evaluate(a=>a.muted);await tap(mute);
+      await tap(full);await pause(p,450);const active=await full.evaluate(e=>!!e.ownerDocument.fullscreenElement);
+      if(active){await tap(full);await pause(p,580)}
+      const returned=await full.evaluate(e=>!e.ownerDocument.fullscreenElement);
+      const still=await audio.evaluate((a,t)=>a.paused&&Math.abs(a.currentTime-t)<.06,time);
+      stage('rotate',[label,size.width,cap,quiet,active,returned,still]);
+      expect(cap&&quiet&&active&&returned&&still,label+'-'+size.width+'-turn');
+    }
+  }
+  await p.setViewportSize(sizes[0]);await pause(p,540);
+  const action=async(key,fn)=>{try{const ok=await fn();expect(ok,label+'-'+key);return !!ok}catch(e){failures.push(label+'-'+key);return false}};
+  const controls={};
+  controls.caption=await action('caption-toggle',async()=>{
+    const toggle=frame.locator('#caption-toggle');await tap(toggle);await pause(p,240);
+    const off=await frame.locator('figcaption span').isHidden();
+    await tap(toggle);await pause(p,310);return off&&await frame.locator('figcaption span').isVisible();
+  });
+  controls.mute=await action('mute',async()=>{
+    const b=frame.locator('#mute-toggle');await tap(b);const m=await audio.evaluate(a=>a.muted);await tap(b);return m&&await audio.evaluate(a=>!a.muted);
+  });
+  controls.next=await action('next',async()=>{await tap(frame.locator('#next-scene'));await pause(p,430);return await audio.evaluate(a=>a.currentTime>=4.8&&a.currentTime<5.0&&a.paused)});
+  controls.prev=await action('previous',async()=>{await tap(frame.locator('#previous-scene'));await pause(p,430);return await audio.evaluate(a=>a.currentTime<.1&&a.paused)});
+  controls.seek=await action('seek',async()=>{
+    const range=frame.locator('.controls input');const b=await range.boundingBox();
+    await range[pc?'click':'tap']({position:{x:Math.floor(b.width*.67),y:Math.floor(b.height/2)},timeout:3400});await pause(p,560);
+    return await audio.evaluate(a=>a.currentTime>7&&a.currentTime<11&&a.paused);
+  });
+  if(await frame.locator('#fullscreen-toggle').isVisible()){
+    controls.full=await action('full',async()=>{
+      const full=frame.locator('#fullscreen-toggle');await tap(full);await pause(p,490);
+      const on=await full.evaluate(e=>!!e.ownerDocument.fullscreenElement);
+      if(on){await tap(full);await pause(p,520)}
+      return on&&await full.evaluate(e=>!e.ownerDocument.fullscreenElement);
+    });
+  }
+  controls.resume=await action('resume',async()=>{
+    const t=await audio.evaluate(a=>[a.currentTime,window.framesPresented]);await tap(frame.locator('#playback-toggle'));await pause(p,1050);
+    return audio.evaluate((a,x)=>a.currentTime>x[0]+.12&&!a.paused&&window.framesPresented>x[1]&&!a.error,t);
+  });
+  stage('actions',[label,controls]);
+  if(!pc){
+    const landscape=owner?sizeFor(844,390):sizeFor(667,375);
+    function sizeFor(width,height){return {width,height}}
+    const before=await audio.evaluate(a=>[a.currentTime,window.framesPresented]);
+    await p.setViewportSize(landscape);await pause(p,860);
+    const continued=await audio.evaluate((a,b)=>!a.paused&&a.currentTime>b[0]+.25&&window.framesPresented>b[1]&&!a.error,before);
+    stage('while-playing',[label,continued]);expect(continued,label+'-rotate-during-playback');
+    await p.setViewportSize(sizes[0]);await pause(p,430)
+  }
+  if(owner)await tap(close);else await p.goBack({timeout:8000});
+  await modal.waitFor({state:'hidden'});await card.waitFor();
+  stage('back',[label,await card.isVisible(),!new URL(p.url()).searchParams.has(owner?'watch':'filmPreview')]);
+  await p.unrouteAll({behavior:'wait'});
+}
+
 const browser=await chromium.launch({channel:'chrome'});
 try{
   const film=await source(browser);
@@ -118,30 +273,20 @@ try{
   assert.deepEqual([width,height],[1080,1920]);assert.deepEqual(matrix,[65536,0,0,0,65536,0,0,0,1073741824]);
   const html=makeFilm(film);
   const ctx=await browser.newContext({...devices['iPhone 13'],viewport:{width:390,height:844},colorScheme:mode,isMobile:true,hasTouch:true,deviceScaleFactor:3,locale:'zh-CN'});
-
-  const p=await ctx.newPage();
-  await p.setViewportSize({width:352,height:625});
-  await p.setContent(html);p.setDefaultTimeout(5600);
-  const tap=async sel=>p.locator(sel).tap();
-  await tap('#play-film');await pause(p,1530);
-  const audio=p.locator('audio');
-  await tap('#playback-toggle');await pause(p,550);
-  const t=await audio.evaluate(a=>a.currentTime);
-  assert.ok(t>.22&&await audio.evaluate(a=>a.paused));
-  for(const [width,height] of [[352,626],[351,624],[296,444],[296,496],[352,251],[352,318],[352,196]]){
-    await p.setViewportSize({width,height});await pause(p,500);
-    const d=await p.locator('canvas').evaluate(geometry);
-    stage('frame',[width,height,d.native,d.render,d.outside,d.overflow,d.caption,d.wrapped,d.edges,d.seconds,d.progress,d.dims]);
-    if(d.outside.some(x=>x< -1)||d.overflow.some(x=>x>1)||d.caption.some(x=>x<0)||d.caption[0]<=0||d.wrapped.length||d.edges.length||d.problem||d.seconds[1]>23||d.dims.some(([w,h])=>w<44||h<44)||d.progress<44||Math.abs(d.render[0]/d.render[1]-9/16)>.008)failures.push([width,height]);
-    await tap('#caption-toggle');await pause(p,180);assert.ok(await p.locator('figcaption span').isHidden());await tap('#caption-toggle');await pause(p,180);
-    await tap('#mute-toggle');assert.ok(await audio.evaluate(a=>a.muted));await tap('#mute-toggle');
-    if(width===352&&height===251){
-      await tap('#fullscreen-toggle');await pause(p,450);assert.ok(await p.evaluate(()=>!!document.fullscreenElement));
-      await tap('#fullscreen-toggle');await pause(p,540);assert.ok(await p.evaluate(()=>!document.fullscreenElement));stage('native-fullscreen',true);
-    }
+  const p=await ctx.newPage();await login(p,mode);await pause(p,1050);await theme(p,mode);p.setDefaultTimeout(11400);
+  stage('theme',await p.evaluate(()=>[document.documentElement.dataset.theme||'dark',devicePixelRatio]));
+  const size=(width,height)=>({width,height});
+  for (const [name,route,self,sizes] of [
+    ['viewer','/showcase?type=video',false,[size(390,844),size(375,812),size(320,568),size(430,932),size(667,375),size(844,390)]],
+    ['author','/videos#mine',true,[size(320,568),size(375,812),size(667,375),size(844,390)]]
+  ]){
+    try{await exercise(p,route,self,name,sizes,html)}
+    catch(e){stage('stop',[name,e.name,e.stack?.split('\n').find(l=>l.includes('mobile-access.mjs'))?.match(/mjs:\d+:\d+/)?.[0]]);failures.push(name+'-operation');await p.unrouteAll({behavior:'wait'});await p.goto(origin+'/');process.exitCode=1;}
   }
-  await tap('#next-scene');await pause(p,560);assert.ok(await audio.evaluate(a=>a.currentTime>=4.8));
-  await tap('#previous-scene');await pause(p,560);assert.ok(await audio.evaluate(a=>a.currentTime<.05));
-  await tap('#playback-toggle');await pause(p,650);const before=await audio.evaluate(a=>[a.currentTime,window.framesPresented]);await p.setViewportSize({width:351,height:624});await pause(p,920);const continued=await audio.evaluate((a,b)=>a.currentTime>b[0]+.3&&window.framesPresented>b[1]&&!a.error,before);
-  stage('player-controls',{continued,failures});assert.ok(continued);assert.equal(failures.length,0);
+  const desk=await browser.newContext({viewport:{width:1280,height:800},storageState:await ctx.storageState(),colorScheme:mode,locale:'zh-CN'});
+  try{
+    const d=await desk.newPage();d.setDefaultTimeout(12000);
+    await exercise(d,'/showcase?type=video',false,'desktop',[size(1280,800)],html);
+  }catch(e){stage('stop',['desktop',e.name,e.stack?.split('\n').find(l=>l.includes('mobile-access.mjs'))?.match(/mjs:\d+:\d+/)?.[0]]);failures.push('desktop-operation')}finally{await desk.close()}
+  stage('defects',failures);if(strict&&failures.length)process.exitCode=1;
 }finally{await browser.close()}

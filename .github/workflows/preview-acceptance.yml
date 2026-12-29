@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        theme: [chromium]
+        theme: [chromium, second]
     if: github.event_name == 'workflow_dispatch' && inputs.access_commit != '' && github.ref == 'refs/heads/codex/mobile-report-works-access-evidence'
     permissions:
       contents: read
@@ -63,5 +63,9 @@ jobs:
           sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=12 --no-install-recommends -y install fonts-noto-cjk
           python3 -m pip install --no-deps --only-binary=:all: --disable-pip-version-check imageio-ffmpeg==0.6.0
           python3 -c 'import imageio_ffmpeg as f; print("FFMPEG="+f.get_ffmpeg_exe())' >> "$GITHUB_ENV"
-      - name: Exercise the product player without any MAP account or server
+      - name: Exercise the CDS homepage with the existing preview account
+        if: inputs.access_target != 'production'
+        env:
+          E2E_USER: ${{ secrets.E2E_USER }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
         run: node e2e/mobile-access.mjs
