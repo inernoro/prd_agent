@@ -722,8 +722,9 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
     f.values.pullDelay = 0.25;
     f.save();
     expect(f.request({ action: 'execute-pull', token: first.token, image, pullTimeoutMs: 20 }).recorded).toBe(false);
+    const overdue = Date.now() + 700_000;
     for (let index = 0; index < 5; index++) {
-      expect(f.request({ ...request, nowMs: now + 700_000 })).toEqual({ awaitingPullResult: true });
+      expect(f.request({ ...request, nowMs: overdue })).toEqual({ awaitingPullResult: true });
     }
     expect(f.request({ budgetBytes: 8192 }).pullBudget.reservedBytes).toBe(4096);
     expect(f.request({ ...request, image: 'registry.example/test:healthy' }).token).toBeTruthy();
@@ -741,7 +742,12 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
     f.values.images = [{ ...f.image([image]), RepoDigests: [digest, digest.replace('/test@', '/other@')],
       Config: { Env: ['PRIVATE=value'], Labels: { ...labels, private: 'value' } } }];
     f.save();
-    const later = { ...request, nowMs: now + 700_000 };
+    // The native pull starts on the host clock. A slow suite can spend
+    // over 100s between module initialization and this test.
+    expect(Number.isSafeInteger(historical.startedAt)).toBe(true);
+    const boundary = historical.startedAt + 600_000;
+    const later = { ...request, nowMs: boundary + 1 };
+    expect(f.request({ ...request, allowPendingFallback: true, nowMs: boundary })).toEqual({ awaitingPullResult: true });
     expect(f.request({ ...request, allowPendingFallback: true })).toEqual({ awaitingPullResult: true });
     expect(f.request(later)).toEqual({ awaitingPullResult: true });
     const offset = fs.readFileSync(f.calls, 'utf8').length;
