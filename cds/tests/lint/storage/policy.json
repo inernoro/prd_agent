@@ -64,12 +64,12 @@
     "location": "collection",
     "growth": "history",
     "collection": "cds_healing_issues",
-    "partition": "每个项目、分支、来源、操作、错误码及目标的组合按指纹独立成文档",
+    "partition": "每个项目、分支、来源、操作、错误码及目标的组合按指纹独立成文档。隔离修复按项目分库，单条任务内保存验证和送审回执",
     "maxBytes": 131072,
     "retentionDays": 30,
     "overflow": "reject-before-change",
-    "evidence": "每条最多保留 100 条证据、10 次领取、64 个批次标识、720 个五秒计数和 1440 个分钟计数。排队和诊断期间保留，其他状态按 purgeAt 过期。healing-mongo.test.ts 验证整日 17280 次异常的双窗口、滚动过期和含 _id 的 BSON 写入边界，超限保留上一版。",
-    "shape": "fa253502baa75d2ce4fa4b4035373a3bc712d60aa41626a05dfdbdbf8349dd7c"
+    "evidence": "每条最多保留 100 条证据、10 次领取、64 个批次标识、720 个五秒计数和 1440 个分钟计数。每次送审仅增加固定长度的提交标识、计数与 PR 编号。排队和诊断期间保留，其他状态按 purgeAt 过期。healing-mongo.test.ts 验证整日 17280 次异常的双窗口、回执占满历史时的容量、滚动过期和含 _id 的 BSON 写入边界，超限保留上一版。",
+    "shape": "684dddd6f4da4a94cfba1aeb5e83970aaf64853da94ee88bb3170123667b31e1"
   },
   "Mongo.src/services/ops-history.ts#flush.1": {
     "owner": "cds/services/ops-history",

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
-  dayCutoff, investigations, stopRoute, queryRoute, type HealingIssueSummary, type HealingLiveIssue, type HealingProposal,
+  dayCutoff, investigations, stopRoute, queryRoute, type HealingIssueSummary, type HealingLiveIssue, type HealingSubmission,
   type InvestigationCode, type InvestigationStatus, type ReviewProgress,
 } from '../shared/healing.js';
 import { fingerprint, HealingQueue, type HealingSignal } from './healing-queue.js';
@@ -46,6 +46,13 @@ export function configuredInvestigations() {
 
 const sequence: ReviewProgress[] = ['diagnosing', 'reproduced', 'verifying', 'verified'];
 
+function submission(sha: string, proof: HealingSubmission['proof']): HealingSubmission {
+  if (!proof || ![sha, proof.reproduction, proof.fix].every(value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)) ||
+    proof.reproduction === proof.fix || !Number.isSafeInteger(proof.assertions) || proof.assertions <= 0)
+    throw new Error('unverified_proposal');
+  return { sha, proof: { reproduction: proof.reproduction, fix: proof.fix, assertions: proof.assertions } };
+}
+
 export class HealingInvestigations {
   constructor(private readonly store: HealingStore, private readonly now = Date.now, private readonly project?: string) {}
 
@@ -84,7 +91,9 @@ export class HealingInvestigations {
     if (!stored || stored.projectId !== signal.projectId) return;
     const attempt = stored.history.at(-1);
     if (stored.state === 'diagnosed' && attempt?.diagnosis?.proposal) {
-      return { stage: 'submitted', pr: attempt.diagnosis.proposal };
+      const { number, sha, proof } = attempt.diagnosis.proposal;
+      if (!Number.isSafeInteger(number) || number <= 0) throw new Error('invalid_proposal');
+      return { stage: 'submitted', pr: { number, ...submission(sha, proof) } };
     }
     if (stored.state === 'diagnosing') return { stage: attempt?.progress ?? 'diagnosing' };
     if (stored.state === 'queued' || stored.state === 'needs-human') return { stage: stored.state };
@@ -108,6 +117,7 @@ export class HealingInvestigations {
     const { finding, nextStep, title } = investigations[code];
     const work = Object.freeze({ code, title, finding, nextStep, branches, occurrences, deployments });
     let index = 0;
+    let pending: HealingSubmission | undefined;
     return {
       id: task.id, attemptId: task.attemptId, work,
       renew: () => queue.heartbeat(lease),
@@ -119,16 +129,19 @@ export class HealingInvestigations {
         index++;
         return true;
       },
-      async submit(pr: HealingProposal) {
-        const proof = pr.proof;
-        if (sequence[index] !== 'verified' || !Number.isSafeInteger(pr.number) || pr.number <= 0 ||
-          !/^[a-f0-9]{40}$/.test(pr.sha) || proof && (!/^[a-f0-9]{40}$/.test(proof.reproduction) ||
-          !/^[a-f0-9]{40}$/.test(proof.fix) || !Number.isSafeInteger(proof.assertions) || proof.assertions <= 0))
+      async prepare(sha: string, proof: HealingSubmission['proof']) {
+        if (pending || sequence[index] !== 'verified') throw new Error('unverified_proposal');
+        const plan = submission(sha, proof);
+        if (!await queue.prepare(lease, plan)) return false;
+        pending = plan;
+        return true;
+      },
+      async submit(pr: { number: number; sha: string }) {
+        if (!pending || pending.sha !== pr.sha || !Number.isSafeInteger(pr.number) || pr.number <= 0)
           throw new Error('unverified_proposal');
         return queue.complete(lease, { area: 'infrastructure', finding, nextStep,
           evidence: `近 24 小时共 ${occurrences} 次，涉及 ${branches} 个分支，其中部署 ${deployments} 次。`,
-          proposal: { number: pr.number, sha: pr.sha,
-            ...(proof && { proof: { reproduction: proof.reproduction, fix: proof.fix, assertions: proof.assertions } }) } });
+          proposal: { number: pr.number, ...pending } });
       },
     };
   }

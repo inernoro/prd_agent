@@ -45,12 +45,12 @@ export const investigations = {
   },
 } as const;
 export type InvestigationCode = keyof typeof investigations;
-export type ReviewProgress = 'diagnosing' | 'reproduced' | 'verifying' | 'verified';
-export interface HealingProposal {
-  number: number;
+export type ReviewProgress = 'diagnosing' | 'reproduced' | 'verifying' | 'verified' | 'submitting';
+export interface HealingSubmission {
   sha: string;
-  proof?: { reproduction: string; fix: string; assertions: number };
+  proof: { reproduction: string; fix: string; assertions: number };
 }
+export interface HealingProposal extends HealingSubmission { number: number }
 export interface InvestigationStatus {
   stage: ReviewProgress | 'queued' | 'submitted' | 'needs-human';
   pr?: HealingProposal;
@@ -87,6 +87,7 @@ export interface HealingAttempt {
   observedCount: number;
   diagnosis?: HealingDiagnosis;
   progress?: ReviewProgress;
+  submission?: HealingSubmission;
 }
 
 export interface HealingIssueSummary {

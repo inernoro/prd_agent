@@ -19,7 +19,7 @@ import './healing.css';
 function RepairProgress({ stage, pr }: InvestigationStatus) {
   const labels = {
     queued: '等待编码 Agent 领取', diagnosing: '正在隔离环境复现', reproduced: '已复现，正在修复',
-    verifying: '正在复验原断言', verified: '隔离验证通过，等待送审', submitted: '已提交修复提案',
+    verifying: '正在复验原断言', verified: '隔离验证通过，等待送审', submitting: '正在核对送审回执', submitted: '已提交修复提案',
     'needs-human': '自动处理已暂停，需人工核对',
   };
   return <p className="heal-subtle">{labels[stage]}

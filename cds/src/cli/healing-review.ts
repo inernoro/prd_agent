@@ -76,6 +76,9 @@ export async function review(branch: string, base: string, claim: () => Promise<
     }
     await verifier.checkout(branch, head);
     await renew();
+    for (const { lease, reproduction, fix, failures } of verified) {
+      ensure(await lease.prepare(head, { reproduction, fix, assertions: failures.length }), 'lease_lost');
+    }
     publishing = true;
     const { number } = await request({ stage: 'publish', base: 'main', repo: 'inernoro/prd_agent', head, branch,
       changes: verified.map(({ lease, reproduction, fix, failures }) => ({
@@ -85,8 +88,8 @@ export async function review(branch: string, base: string, claim: () => Promise<
     await verifier.checkout(branch, head);
     const proposal = await verifier.readProposal(number, branch, head);
     await renew();
-    for (const { lease, reproduction, fix, failures } of verified) {
-      ensure(await lease.submit({ ...proposal, proof: { reproduction, fix, assertions: failures.length } }), 'lease_lost');
+    for (const { lease } of verified) {
+      ensure(await lease.submit(proposal), 'lease_lost');
       active.delete(lease);
     }
     return { processed: verified.length, ...proposal };

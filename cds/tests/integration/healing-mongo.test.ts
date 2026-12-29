@@ -56,11 +56,22 @@ describe.skipIf(!uri)('自愈中心 · 真实 MongoDB', () => {
       expect(lease.work).toMatchObject({ occurrences: 3, deployments: 3, branches: 1 });
       for (const step of ['reproduced', 'verifying', 'verified'] as const) expect(await lease.advance(step)).toBe(true);
       const pr = { number: 101, sha: 'e'.repeat(40) };
+      const proof = { reproduction: 'a'.repeat(40), fix: pr.sha, assertions: 3 };
+      expect(await lease.prepare(pr.sha, proof)).toBe(true);
       expect(await lease.submit(pr)).toBe(true);
       await b.observe([row], clock);
       expect(await a.claim(database)).toBeUndefined();
-      expect(await b.status(row)).toEqual({ stage: 'submitted', pr });
+      expect(await b.status(row)).toEqual({ stage: 'submitted', pr: { ...pr, proof } });
       expect((await open().service.list({})).matching).toBe(0);
+      const saved = await client.db(investigationDatabase(database)).collection('cds_healing_issues').findOne({});
+      expect(saved?.history[0].submission).toEqual({ sha: pr.sha, proof });
+      expect(saved?.purgeAt.getTime() - saved?.history[0].endedAt).toBe(30 * 86_400_000);
+      // Exercise the full document budget, including the atomic submission and the remote receipt.
+      const bins = (count: number, ms: number) => Array.from({ length: count }, (_, i) => [clock - i * ms, 1]);
+      const full = { ...saved, activity: bins(720, 5000), dayActivity: bins(1440, 60_000),
+        evidence: Array(100).fill(saved!.evidence[0]), history: Array(10).fill(saved!.history[0]),
+        recentBatches: Array(64).fill(randomUUID()) };
+      expect(BSON.serialize(full).byteLength).toBeLessThan(policy['Mongo.src/services/healing-store.ts#connect.1'].maxBytes);
     } finally {
       await Promise.all([producer.close(), a.close(), b.close()]);
       await client.db(investigationDatabase(database)).dropDatabase();

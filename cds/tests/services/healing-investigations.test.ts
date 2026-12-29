@@ -9,6 +9,7 @@ const at = Date.now();
 const stop = 'POST /branches/:id/stop';
 const query = 'POST /branches/:id/resources/:resourceId/data/mongo/command';
 const deployment = '分支部署';
+const proof = { reproduction: 'b'.repeat(40), fix: 'c'.repeat(40), assertions: 4 };
 function sample(code: string, operation: string, count: number, branchId = 'a', projectId = 'one'): HealingLiveIssue {
   return { id: branchId + code, projectId, branchId, source: operation === deployment ? 'deployment' : 'http',
     code, operation, state: 'watching', count, firstSeenAt: at - 100, lastSeenAt: at, attempts: 0,
@@ -132,6 +133,26 @@ describe('自愈调查和实时问题池分开记账', () => {
     expect((await store.list({})).matching).toBe(0);
   });
 
+  it('送审意图先落库，发布时进程中断必须先查回执，不能自动推送第二次', async () => {
+    let now = Date.now();
+    const store = new LocalHealingStore(null);
+    const queue = new HealingInvestigations(store, () => now);
+    await queue.observe([samples[0]], now);
+    const lease = (await queue.claim('one'))!;
+    for (const step of ['reproduced', 'verifying', 'verified'] as const) await lease.advance(step);
+    const sha = 'e'.repeat(40);
+    await expect(lease.prepare(sha, { ...proof, assertions: 0 })).rejects.toThrow();
+    expect(await lease.prepare(sha, proof)).toBe(true);
+    expect(await queue.status(samples[0])).toEqual({ stage: 'submitting' });
+    await expect(lease.submit({ number: 7, sha: 'a'.repeat(40) })).rejects.toThrow();
+    now += LEASE_MS + 1;
+    const restarted = new HealingInvestigations(store, () => now);
+    expect(await restarted.claim('one')).toBeUndefined();
+    expect(await lease.submit({ number: 7, sha })).toBe(false);
+    expect(await restarted.status(samples[0])).toEqual({ stage: 'needs-human' });
+    expect((await store.read(lease.id))?.history.at(-1)?.submission).toEqual({ sha, proof });
+  });
+
   it('过期的消费者不能交卷，提交回执不能伪装成恢复或因旧观测再次派单', async () => {
     let now = at;
     const store = new LocalHealingStore(null);
@@ -146,11 +167,17 @@ describe('自愈调查和实时问题池分开记账', () => {
     expect(await current.advance('reproduced')).toBe(true);
     expect(await current.advance('verifying')).toBe(true);
     expect(await current.advance('verified')).toBe(true);
+    await expect(current.submit(pr)).rejects.toThrow();
+    expect(await current.prepare(pr.sha, proof)).toBe(true);
     expect(await current.submit(pr)).toBe(true);
     await queue.observe([samples[0]], now);
     expect(await queue.claim('one')).toBeUndefined();
     expect(await queue.status(samples[0])).toMatchObject({ stage: 'submitted', pr });
     expect(await queue.status({ ...samples[0], projectId: 'other' })).toBeUndefined();
     expect(await queue.status(samples[0])).not.toHaveProperty('verifiedAt');
+    now += 86_400_000;
+    await queue.observe([{ ...samples[0], lastSeenAt: now, dayActivity: [[now, 1]] }], now);
+    expect(await queue.claim('one')).toBeUndefined();
+    expect(await queue.status(samples[0])).toMatchObject({ stage: 'submitted', pr: { ...pr, proof } });
   });
 });

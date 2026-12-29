@@ -228,7 +228,8 @@ try {
       const response = await route.fetch();
       const issue = await response.json();
       await route.fulfill({ response, json: { ...issue, investigation: {
-        stage: 'submitted', pr: { number: 123, sha: 'a'.repeat(40) },
+        stage: 'submitted', pr: { number: 123, sha: 'a'.repeat(40),
+          proof: { reproduction: 'b'.repeat(40), fix: 'a'.repeat(40), assertions: 4 } },
       } } });
     }, { times: 1 });
     await page.locator('.pulse-review details button').first().click();
