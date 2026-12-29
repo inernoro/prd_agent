@@ -1113,4 +1113,136 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     );
     expect(twoSysHubHtml).not.toContain('三大系统如何相得益彰');
   });
+
+  it('Wave 6 framework redesign: conclusion-first adoption, structured rule cards, single current-adopted version, and single-primary Hub', async () => {
+    // Publish two versions of FW-CDS-UI without embedded profile (mirroring live .design/cds-public-v3)
+    expect(
+      (
+        await publishFramework('FW-CDS-UI', 0, 'CDS 公共界面框架', {
+          colors: [{ name: 'Surface', light: '#FAF8F5', dark: '#181715' }],
+        })
+      ).status,
+    ).toBe(201);
+    expect((await postCommand('framework.adopt', { frameworkId: 'FW-CDS-UI', version: 1 })).status).toBe(201);
+
+    const v2Res = await fetch(`${api}/frameworks/publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'framework.publish',
+        requestId: randomUUID(),
+        frameworkId: 'FW-CDS-UI',
+        expectedVersion: 1,
+        title: 'CDS 公共界面框架',
+        sourceCommit: 'd1d9d05336830cba7731b75a82334c671347cf3a',
+        note: '收口第 5 波无横线与窄屏规范',
+        material: {
+          tokens: { colors: [{ name: 'Surface', light: '#FAF8F5', dark: '#181715' }] },
+          rules: '### R-01 公共导航\n复用实际系统壳体。\n\n### R-05 同面无横线\n禁止堆叠通栏横线。',
+          components: '## 标准组件\n卡片与工具栏。',
+        },
+      }),
+    });
+    expect(v2Res.status).toBe(201);
+    expect((await postCommand('framework.adopt', { frameworkId: 'FW-CDS-UI', version: 2 })).status).toBe(201);
+
+    const ws = await getWorkspace();
+    const cdsFw = ws.frameworks.find(f => f.id === 'FW-CDS-UI')!;
+
+    // 1. 01 交互原则 renders structured 2-col rule cards with R-01 / R-05 code pills
+    const principlesHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-CDS-UI&tab=principles`] },
+        createElement(DesignFrameworkView, { framework: cdsFw, tab: 'principles', onTab: () => {}, workspace: ws }),
+      ),
+    );
+    expect(principlesHtml).toContain('fw2-raw-rules-grid');
+    expect(principlesHtml).toContain('fw2-rule-code');
+    expect(principlesHtml).toContain('R-01');
+    expect(principlesHtml).toContain('公共导航');
+    expect(principlesHtml).toContain('R-05');
+
+    // 2. tab=adoption renders conclusion-first summary, suppresses duplicate adopted white box, removes duplicate constraint trigger, and sorts failed rows first
+    const baseVer = {
+      version: 1,
+      sourceCommit: 'a'.repeat(40),
+      sha256: '1'.repeat(64),
+      prototypeId: 'p1',
+      createdAt: '2026-12-20T00:00:00.000Z',
+      publisher: { id: 'u1', label: '林岚' },
+      rationale: '',
+      screens: [],
+      acceptance: [],
+      spec: {},
+      tags: [],
+      decisionIds: [],
+      resolves: {},
+      framework: 'FW-CDS-UI',
+      frameworkVersion: 1,
+    };
+    const draftDesign: DesignWorkspace['designs'][number] = {
+      id: 'DSN-DRAFT-01',
+      projectId,
+      comments: [],
+      runs: [],
+      versions: [{ ...baseVer, title: '普通设计中稿件' }],
+    };
+    const failedDesign: DesignWorkspace['designs'][number] = {
+      id: 'DSN-FAIL-01',
+      projectId,
+      frozen: 1,
+      comments: [],
+      runs: [{ id: 'run-1', version: 1, target: 'installed', verdict: 'failed', at: '2026-12-21T00:00:00.000Z', by: 'ci', items: [] }],
+      versions: [{ ...baseVer, title: '高危未通过稿件' }],
+    };
+    const adoptionHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-CDS-UI&tab=adoption`] },
+        createElement(DesignFrameworkView, {
+          framework: cdsFw,
+          tab: 'adoption',
+          onTab: () => {},
+          designs: [draftDesign, failedDesign],
+          workspace: { ...ws, designs: [draftDesign, failedDesign] },
+        }),
+      ),
+    );
+    expect(adoptionHtml).toContain('fw2-adopt-summary');
+    expect(adoptionHtml).toContain('2 / 2 份稿件落后于 v2');
+    expect(adoptionHtml).toContain('1 份未通过');
+    expect(adoptionHtml).not.toContain('adoption-open-meta-gov');
+    expect(adoptionHtml.indexOf('高危未通过稿件')).toBeLessThan(adoptionHtml.indexOf('普通设计中稿件'));
+
+    // 3. tab=history uses single current-adopted badge (v2 当前采用 vs v1 历史已采用), collapses 0 proposals to empty bar, and demotes proposal button
+    const historyHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-CDS-UI&tab=history`] },
+        createElement(DesignFrameworkView, { framework: cdsFw, tab: 'history', onTab: () => {}, workspace: ws }),
+      ),
+    );
+    expect(historyHtml).toContain('fw2-empty-bar');
+    expect(historyHtml).toContain('当前采用');
+    expect(historyHtml).toContain('历史已采用');
+    expect(historyHtml).not.toContain('ep-button--primary" data-testid="new-proposal-btn"');
+
+    // 4. Hub has ONLY 1 primary CTA and renders real CDS compact shell (never CUSTOM) even without embedded profile
+    const hubHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&view=frameworks`] },
+        createElement(DesignFrameworkHub, {
+          workspace: ws,
+          frameworks: [cdsFw],
+          designs: [draftDesign, failedDesign],
+          onSelectFramework: () => {},
+        }),
+      ),
+    );
+    expect([...hubHtml.matchAll(/ep-button--primary/g)]).toHaveLength(1);
+    expect(hubHtml).toContain('fw2-cds-real-shell');
+    expect(hubHtml).not.toContain('>CUSTOM<');
+  });
 });
