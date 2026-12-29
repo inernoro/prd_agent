@@ -342,8 +342,8 @@ internal static class QuickCreationBrowserPlayback
         .control-row button:hover,.control-row button[aria-pressed="true"]{background:#ffffff24}
         #elapsed{margin-right:auto;font-variant-numeric:tabular-nums}
 
-        /* 竖片转屏时画面会变窄，控件仍使用播放器可用宽度。时间和进度一行，六个触区独占下一行。 */
-        @media(pointer:coarse){
+        /* 手机转屏或竖片内框不足 320px 时，时间与进度同排，六个触区独占下一行。 */
+        @media(pointer:coarse),(max-width:319px){
           main:not(.capture) .portrait{
             --bar-width:min(100vw,28rem);
             --bar-bottom:max(4px,env(safe-area-inset-bottom,0px));
@@ -363,7 +363,7 @@ internal static class QuickCreationBrowserPlayback
           }
           main:not(.capture) .portrait figcaption span{display:inline-block;overflow-wrap:anywhere}
         }
-        @media(pointer:coarse) and (max-width:279px){
+        @media(max-width:279px){
           main:not(.capture) .portrait{--bar-height:132px}
           main:not(.capture) .portrait .control-row{display:grid;grid-template-columns:repeat(3,1fr)}
         }

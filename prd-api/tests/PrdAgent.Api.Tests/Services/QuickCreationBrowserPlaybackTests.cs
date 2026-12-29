@@ -109,7 +109,7 @@ public sealed class QuickCreationBrowserPlaybackTests
             hostedShell,
         })
         {
-            Assert.Contains("@media(pointer:coarse)", player);
+            Assert.Contains("@media(pointer:coarse),(max-width:319px)", player);
             Assert.Contains("main:not(.capture) .portrait .control-row button{min-width:44px;min-height:44px", player);
             Assert.Contains("main:not(.capture) .portrait .controls input{height:44px", player);
             Assert.Contains("aria-label=\"播放进度\"", player);
