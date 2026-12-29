@@ -741,19 +741,31 @@ function logFailureEvidence(started: number, result?: ExecResult, cause?: unknow
   }
   const stderr = typeof result.stderr === 'string' ? result.stderr : '';
   const stdout = typeof result.stdout === 'string' ? result.stdout : '';
-  const prefix = Buffer.from(stderr.slice(0, LOG_DIAGNOSTIC_LIMIT)).subarray(0, LOG_DIAGNOSTIC_LIMIT).toString('utf8').toLowerCase();
-  const match = [
+  const stdoutBytes = Buffer.byteLength(stdout);
+  const stderrBytes = Buffer.byteLength(stderr);
+  const perStream = LOG_DIAGNOSTIC_LIMIT / 2;
+  const tail = (value: string) => Buffer.from(value.slice(-perStream)).subarray(-perStream).toString('utf8').toLowerCase();
+  const signatures = [
     ['permission denied', 'permission_denied'], ['access denied', 'permission_denied'],
     ['cannot connect to the docker daemon', 'daemon_unreachable'], ['connection refused', 'daemon_unreachable'],
     ['timed out', 'timeout'], ['deadline exceeded', 'timeout'], ['i/o timeout', 'timeout'],
     ['no such container', 'container_not_found'], ['logging driver does not support reading', 'unsupported_driver'],
     ['no space left on device', 'storage_full'], ['too many open files', 'descriptor_limit'],
-  ].find(([phrase]) => prefix.includes(phrase));
-  const stderrBytes = Buffer.byteLength(stderr);
+  ] as const;
+  // The final line is often the only useful information. Inspect both tails
+  // before checking a known Docker error prefix, never keep the raw text.
+  const classify = (value: string) => {
+    const suffix = tail(value);
+    return signatures.find(([phrase]) => suffix.includes(phrase))
+      ?? signatures.find(([phrase]) => new RegExp('^(?:Error response from daemon: |docker: |daemon )?' + phrase, 'i').test(value));
+  };
+  const fromError = classify(stderr);
+  const match = fromError ?? classify(stdout);
   return { ...common, received: true, stage: 'command', exitCode: Number.isSafeInteger(result.exitCode) ? result.exitCode : null,
-    stderrBytes, stdoutBytes: Buffer.byteLength(stdout), sampleLimit: LOG_DIAGNOSTIC_LIMIT,
-    truncated: stderrBytes > LOG_DIAGNOSTIC_LIMIT, omitted: 'untrusted-command-output',
-    signature: match?.[1] ?? (stderrBytes ? 'unclassified' : 'empty_stderr'), diagnostic: match?.[0] };
+    stderrBytes, stdoutBytes, sampleLimit: LOG_DIAGNOSTIC_LIMIT,
+    truncated: stderrBytes > perStream || stdoutBytes > perStream, omitted: 'untrusted-command-output',
+    signature: match?.[1] ?? (stderrBytes || stdoutBytes ? 'unclassified' : 'empty_output'),
+    ...(match && { diagnostic: match[0], channel: fromError ? 'stderr' : 'stdout' }) };
 }
 
 export class ContainerLogReadError extends Error {
@@ -3872,6 +3884,8 @@ export class ContainerService {
       else this.serverEventLogStore?.record({ category: 'container', severity: 'warn', source: 'container-logs',
         action: missing ? 'container.logs.missing' : 'container.logs.unavailable', message: error.message,
         containerName, details: { observation, tail } });
+      // Observation retries depend on the typed cause and its queued/running clock.
+      if (cause instanceof ObservationExecutionError) throw cause;
       throw error;
     };
     let result: ExecResult;

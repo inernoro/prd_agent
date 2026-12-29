@@ -19522,7 +19522,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const requestId = (req as Request & { cdsRequestId?: string }).cdsRequestId || randomUUID();
     const started = Date.now();
     const unavailable = '暂时无法读取容器日志。请检查执行器状态并稍后重试。';
+    let failureObserved = false;
     const auditFailure = async (error: ContainerLogReadError) => {
+      failureObserved = true;
       if (!serverEventLogStore) return;
       const gone = error.reason === 'missing';
       const record: Parameters<ServerEventLogSink['record']>[0] = {
@@ -19553,7 +19555,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       logs = await containerService.getLogs(svc.runtimeKind === 'static' ? containerName : containerId || containerName, 500, auditFailure);
     } catch (error) {
       const failure = error instanceof ContainerLogReadError ? error : new ContainerLogReadError('unavailable');
-      if (!failure.observation) await auditFailure(failure);
+      if (!failureObserved) await auditFailure(failure);
       if (failure.reason !== 'missing') {
         res.status(503).json({ error: unavailable, code: 'runtime.logs_unavailable', retryable: true, requestId });
         return;

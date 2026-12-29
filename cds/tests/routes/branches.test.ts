@@ -2890,6 +2890,28 @@ describe('Branch Routes', () => {
       expect(row.details?.observation).not.toHaveProperty('stderrBytes');
       expect(archive()).toHaveLength(0);
     });
+    it('保留执行器错误类型和排队计时，API 按每次请求只记一份', async () => {
+      seed();
+      const timeout = new ObservationExecutionError('deadline');
+      timeout.timing = { phase: 'queued', timeoutMs: 7000, queuedMs: 7000, runningMs: 0 };
+      mock.addResponsePatternFirst(/docker logs/, () => { throw timeout; });
+      await expect(containerService.getLogs('log-api')).rejects.toBe(timeout);
+      expect((await read()).status).toBe(503);
+      expect(operationEvents.filter(r => r.action === 'container.logs.unavailable')).toHaveLength(1);
+    });
+    it.each(['stdout', 'stderr'])('从 %s 尾部识别失败且不保存原文', async channel => {
+      seed();
+      const secret = 'PRIVATE_FINAL_LINE';
+      const output = 'unknown '.repeat(5000) + '\n' + secret + ' no space left on device';
+      mock.addResponsePatternFirst(/docker logs/, () => ({ stdout: '', stderr: '', exitCode: 1, [channel]: output }));
+      expect((await read()).status).toBe(503);
+      const saved = operationEvents.filter(r => r.action === 'container.logs.unavailable');
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({ details: { observation: {
+        channel, truncated: true, diagnostic: 'no space left on device', signature: 'storage_full',
+      } } });
+      expect(JSON.stringify(saved)).not.toContain(secret);
+    });
     it('故障证据写入阻塞时有界返回，不重复插入，另一个服务仍可读', async () => {
       seed();
       let release!: () => void;
