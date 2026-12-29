@@ -168,7 +168,9 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
           || (tail.length === 2 && /^(debts|preview|evidence)$/i.test(tail[0])));
         const command = method === 'POST' && ((tail.length === 1 && /^(commands|import-preview)$/i.test(tail[0]))
           || (tail.length === 2 && /^checkup$/i.test(tail[0]) && /^read$/i.test(tail[1])));
-        if ((read || command) && checkProject(id)) { next(); return; }
+        const confirmation = !device && method === 'POST' && tail.length === 2
+          && /^decision-confirmations$/i.test(tail[0]) && /^(review|confirm)$/i.test(tail[1]);
+        if ((read || command || confirmation) && checkProject(id)) { next(); return; }
         res.status(404).json({ error: 'not_found', message: '没有可访问的工程规划项目' }); return;
       }
       if (action?.toLowerCase() === 'design') {
