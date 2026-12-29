@@ -1030,6 +1030,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
           onOpenTest={(id) => q.set({ open: `test-${id}`, tab: null, rt: null })}
           onOpenReplace={(id) => q.set({ open: `replace-${id}`, tab: null, rt: null })}
           onClaim={(platform) => void claimPlatform(platform)}
+          onToggle={(platform, enabled) => void toggle(platform, enabled)}
         />
         </>
       )}

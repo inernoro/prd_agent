@@ -34,6 +34,7 @@ export function MobileProvidersList({
   onOpenTest,
   onOpenReplace,
   onClaim,
+  onToggle,
 }: {
   rows: MobileProviderRowItem[];
   pocketGroups: PocketGroupItem[];
@@ -44,6 +45,7 @@ export function MobileProvidersList({
   onOpenTest: (platformId: string) => void;
   onOpenReplace: (platformId: string) => void;
   onClaim: (platform: PlatformItem) => void;
+  onToggle: (platform: PlatformItem, enabled: boolean) => void;
 }) {
   return (
     <div className="lg-mobile-only-list" data-a3="providers-mobile-list">
@@ -89,6 +91,7 @@ export function MobileProvidersList({
                 <span className="a3-mono">
                   {row.keyFingerprint || (row.keyStatus === 'missing' ? '未配置' : '已配置')}
                 </span>
+                {!p.enabled ? <span className="a3-t3">已停用</span> : null}
                 {row.calls24h && row.calls24h > 0 ? (
                   <span className="a3-num">24h {fmtCalls(row.calls24h)} 次</span>
                 ) : null}
@@ -161,9 +164,20 @@ export function MobileProvidersList({
                 </button>
                 {canWrite ? (
                   p.authority === 'llm_gateway' ? (
-                    <button type="button" className="a3-btn is-sm" onClick={() => onOpenReplace(p.id)}>
-                      <KeyRound className="a3-ic-sm" />{primaryLabel}
-                    </button>
+                    <>
+                      <button type="button" className="a3-btn is-sm" onClick={() => onOpenReplace(p.id)}>
+                        <KeyRound className="a3-ic-sm" />{primaryLabel}
+                      </button>
+                      <button
+                        type="button"
+                        className="a3-btn is-ghost is-sm"
+                        data-a3="mobile-provider-toggle"
+                        disabled={busyId === p.id}
+                        onClick={() => onToggle(p, !p.enabled)}
+                      >
+                        {p.enabled ? '停用' : '启用'}
+                      </button>
+                    </>
                   ) : (
                     <button type="button" className="a3-btn is-sm" disabled={busyId === p.id} onClick={() => onClaim(p)}>
                       <ShieldCheck className="a3-ic-sm" />认领

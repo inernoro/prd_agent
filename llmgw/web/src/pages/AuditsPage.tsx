@@ -408,10 +408,23 @@ function FilterSelect({
   format?: (v: string) => string;
   onChange: (value: string) => void;
 }) {
+  // 多个不同原始编码映射到同一中文名时（如 logical_model.create 与 logical-model.create），
+  // 追加括号原始编码区分，避免下拉中出现同名重复选项导致漏选别名记录。
+  const labelCounts = new Map<string, number>();
+  if (format) {
+    for (const x of options) {
+      const text = format(x);
+      labelCounts.set(text, (labelCounts.get(text) ?? 0) + 1);
+    }
+  }
   return (
     <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} style={selectStyle}>
       <option value="">{label}</option>
-      {options.map((x) => <option key={x} value={x}>{format ? format(x) : x}</option>)}
+      {options.map((x) => {
+        const text = format ? format(x) : x;
+        const display = format && (labelCounts.get(text) ?? 0) > 1 && text !== x ? `${text} (${x})` : text;
+        return <option key={x} value={x}>{display}</option>;
+      })}
     </select>
   );
 }

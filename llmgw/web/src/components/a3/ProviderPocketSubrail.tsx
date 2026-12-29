@@ -68,7 +68,8 @@ export function ProviderKeyCell({
   const summary = resolvePrimaryPocketSummary(groups);
   if (summary) {
     const { activeSlot, exhaustedSlot, totalPockets, allExhausted, allDisabled } = summary;
-    const fpText = activeSlot?.keyFingerprint || keyFingerprint || '多口袋已配置';
+    // 当前生效槽位缺少指纹时不得回落显示平台单密钥指纹，避免把平台密钥误标为当前在用口袋。
+    const fpText = activeSlot?.keyFingerprint || (activeSlot ? `${activeSlot.slot}号已配置` : '多口袋已配置');
     const refillCompact = exhaustedSlot ? compactRefillText(exhaustedSlot.refillScheduleText) : '';
     return (
       <div className="a3-vcell">

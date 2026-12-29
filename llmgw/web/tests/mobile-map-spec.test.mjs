@@ -104,6 +104,13 @@ test('评审修复回归守卫：移动端快捷新建参数、全耗尽/停用�
   const usagePage = read('src/pages/UsagePage.tsx');
   assert.ok(usagePage.includes('secondaryBills'), '预算页供应商实付账单必须展示除主币种外的其余币种汇总');
 
+  const mobileProvidersSrc = read('src/components/a3/MobileProvidersList.tsx');
+  assert.ok(mobileProvidersSrc.includes('mobile-provider-toggle'), '手机端供应方卡片必须保留启用/停用操作入口');
+  const subrailSrc = read('src/components/a3/ProviderPocketSubrail.tsx');
+  assert.ok(!subrailSrc.includes('activeSlot?.keyFingerprint || keyFingerprint'), '生效口袋缺指纹时不得回落展示平台单密钥指纹');
+  const auditsSrc = read('src/pages/AuditsPage.tsx');
+  assert.ok(auditsSrc.includes('labelCounts.get(text)'), '审计筛选下拉遇到同名别名编码时应追加原始编码区分');
+
   const { createServer } = await import('vite');
   const router = await import('react-router-dom');
   globalThis.__mobileSpecRouter = { ...router.default, ...router };
