@@ -1,14 +1,17 @@
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import type { PlanningActor, PlanningCheckupRead } from '../shared/engineering-planning.js';
 import type { EngineeringPlanningService } from '../services/engineering-planning.js';
-import { PlanningError, planningId, rejectPlanning } from '../services/engineering-planning-input.js';
+import { parseConfirmationRequest, parseConfirmationTicket, PlanningError, planningId, rejectPlanning } from '../services/engineering-planning-input.js';
 
 const route = '/projects/:projectId/planning';
 
 export function normalizedPlanningPath(value: unknown): string | undefined {
   const path = String(value ?? '').split('?')[0].replace(/^\/_cds\/api\//i, '/api/').replace(/\/+$/, '');
-  const match = path.match(/^\/api\/projects\/[^/]+\/planning(?:\/(capabilities|commands|decisions|changes|preview|debts|stats|evidence|duplicates|import-preview|checkup)(\/[^/]+)?)?$/i);
+  const match = path.match(/^\/api\/projects\/[^/]+\/planning(?:\/(capabilities|commands|decisions|decision-confirmations|changes|preview|debts|stats|evidence|duplicates|import-preview|checkup)(\/[^/]+)?)?$/i);
   if (!match) return undefined;
+  if (match[1]?.toLowerCase() === 'decision-confirmations' && ['/review', '/confirm'].includes(match[2]?.toLowerCase())) {
+    return '/api/projects/:projectId/planning/decision-confirmations' + match[2].toLowerCase();
+  }
   if (match[1]?.toLowerCase() === 'checkup' && match[2]?.toLowerCase() === '/read') return '/api/projects/:projectId/planning/checkup/read';
   return '/api/projects/:projectId/planning' + (match[1] ? '/' + match[1].toLowerCase() : '') + (match[2] ? '/:resourceId' : '');
 }
@@ -52,6 +55,27 @@ export function createEngineeringPlanningRouter(deps: {
     : await deps.service.board(projectId, actor, req.query.timeline === '1'))));
   router.get(`${route}/capabilities`, handler((_req, res, projectId, actor) => res.json(deps.service.capabilities(projectId, actor))));
   router.get(`${route}/decisions`, handler(async (req, res, projectId) => res.json(await deps.service.decisions(projectId, req.query))));
+  const confirmations = route + '/decision-confirmations';
+  const smallBody = express.json({ limit: '4kb' });
+  router.post(confirmations, smallBody, handler(async (req, res, projectId, actor) => {
+    const { proposalId, expectedVersion } = parseConfirmationRequest(req.body);
+    res.status(201).json(await deps.service.requestDecisionConfirmation(projectId, actor, proposalId, expectedVersion));
+  }));
+  router.get(confirmations + '/:proposalId', handler(async (req, res, projectId, actor) => {
+    res.json(await deps.service.decisionConfirmationStatus(projectId, actor,
+      planningId(req.params.proposalId, 'proposalId'), planningId(req.query.requestId, 'requestId')));
+  }));
+  for (const action of ['review', 'confirm'] as const) {
+    router.post(confirmations + '/' + action, smallBody, handler(async (req, res, projectId, actor) => {
+      if (!req.is('application/json') || (req.get('sec-fetch-site') && req.get('sec-fetch-site') !== 'same-origin')) {
+        return rejectPlanning(403, 'same_origin_required', '请在 CDS 确认页操作');
+      }
+      const { proposalId, ticket, memberId } = parseConfirmationTicket(req.body, action === 'confirm');
+      res.json(memberId === undefined
+        ? await deps.service.reviewDecisionConfirmation(projectId, actor, proposalId, ticket)
+        : await deps.service.confirmDecision(projectId, actor, proposalId, ticket, memberId));
+    }));
+  }
   if (deps.resolveChanges) router.get(`${route}/changes`, handler(async (req, res, projectId) => {
     const branchId = req.query.branchId === undefined ? undefined : planningId(req.query.branchId, 'branchId');
     const includeArchive = req.query.archive === '1';

@@ -89,7 +89,7 @@ describe('换号路径的清理', () => {
   });
 
   it('logout 也走同一个函数', () => {
-    const at = auth.indexOf('logout: () => {');
+    const at = auth.search(/\blogout:\s*\([^)]*\)\s*=>\s*\{/);
     expect(at).toBeGreaterThan(-1);
     expect(auth.slice(at, at + 300).includes('runUserScopedCleanup()')).toBe(true);
   });

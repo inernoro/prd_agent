@@ -904,6 +904,20 @@ var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "prdagent";
 var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "prdagent";
 
 builder.Services.AddSingleton(CdsSsoSettings.Read(builder.Configuration));
+builder.Services.AddSingleton<MapLoginSettings>();
+builder.Services.AddSingleton<MapLoginProof>();
+builder.Services.AddSingleton<IMapLoginStore, MapLoginStore>();
+builder.Services.AddSingleton(sp => new LoginChallenges(
+    sp.GetRequiredService<StackExchange.Redis.ConnectionMultiplexer>().GetDatabase(),
+    sp.GetRequiredService<MapLoginSettings>(), sp.GetRequiredService<IDataProtectionProvider>()));
+builder.Services.AddSingleton<GoogleLoginClient>();
+builder.Services.AddTransient<GoogleLoginAuditHandler>();
+builder.Services.AddHttpClient(nameof(GoogleLoginClient), client =>
+{
+    client.Timeout = OidcAuditHandler.RequestTimeout;
+    client.MaxResponseContentBufferSize = OidcAuditHandler.MaxResponseBytes;
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    .AddHttpMessageHandler<GoogleLoginAuditHandler>();
 builder.Services.AddSingleton<CdsSsoClient>();
 builder.Services.AddSingleton<CdsSsoSessions>();
 builder.Services.AddHttpContextAccessor();

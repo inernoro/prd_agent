@@ -71,6 +71,9 @@ describe('scrubParentSecretsFromEnv', () => {
       CDS_PASSWORD: 'parent-gate-leak',
       // 子实例专用凭据 → 清洗后重映射
       CDS_PREVIEW_USERNAME: 'child-admin',
+      CDS_IDENTITY_GOOGLE_PROJECT_ID: 'parent',
+      CDS_IDENTITY_GOOGLE_PREVIEW_CLIENT_ID: 'parent-only',
+      CDS_IDENTITY_GOOGLE_PRODUCTION_CLIENT_SECRET: 'parent-secret',
       CDS_PREVIEW_PASSWORD: 'child-gate',
       CDS_PUBLIC_BASE_URL: 'https://parent-cds.example',
       CDS_PREVIEW_PUBLIC_BASE_URL: 'https://preview-cds.example/some/path',
@@ -84,7 +87,8 @@ describe('scrubParentSecretsFromEnv', () => {
     };
     const scrubbed = scrubParentSecretsFromEnv(env);
     expect(scrubbed.sort()).toEqual([
-      'AI_ACCESS_KEY', 'CDS_JWT_SECRET', 'CDS_MONGO_URI', 'CDS_PASSWORD',
+      'AI_ACCESS_KEY', 'CDS_IDENTITY_GOOGLE_PREVIEW_CLIENT_ID', 'CDS_IDENTITY_GOOGLE_PRODUCTION_CLIENT_SECRET',
+      'CDS_IDENTITY_GOOGLE_PROJECT_ID', 'CDS_JWT_SECRET', 'CDS_MONGO_URI', 'CDS_PASSWORD',
       'CDS_PREVIEW_PASSWORD', 'CDS_PREVIEW_PUBLIC_BASE_URL',
       'CDS_PREVIEW_SSO_AUTHORIZATION_URL',
       'CDS_PREVIEW_SSO_CLIENT_SECRET', 'CDS_PREVIEW_SSO_TOKEN_URL', 'CDS_PUBLIC_BASE_URL',

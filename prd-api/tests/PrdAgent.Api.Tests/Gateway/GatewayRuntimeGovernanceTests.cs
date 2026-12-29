@@ -26,7 +26,7 @@ namespace PrdAgent.Api.Tests.Gateway;
 public sealed class GatewayRuntimeGovernanceTests
 {
     [Fact]
-    [Trait("Category", "Integration")]
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     public async Task ArchivedDetailFailuresReturnRecoverableError()
     {
         await using var scope = (await TryCreateDatabaseAsync())!;
@@ -56,7 +56,7 @@ public sealed class GatewayRuntimeGovernanceTests
     }
 
     [Fact]
-    [Trait("Category", "Integration")]
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     public async Task Initializer_RestartKeepsExpiredExecutionBodiesAndTemporaryStateTtl()
     {
         await using var scope = (await TryCreateDatabaseAsync())!;
@@ -89,6 +89,7 @@ public sealed class GatewayRuntimeGovernanceTests
             && index.GetValue("expireAfterSeconds", -1).ToInt64() == 0);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TaskBudget_ConcurrentRunsShareOneAtomicCapAndUnknownUsageIsNotFree()
     {
@@ -130,6 +131,7 @@ public sealed class GatewayRuntimeGovernanceTests
         stored.Reservations.Single().Status.ShouldBe("settled-unknown");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(0)]
     [InlineData(100)]
@@ -191,6 +193,7 @@ public sealed class GatewayRuntimeGovernanceTests
         decision.ErrorCode.ShouldBe("GATEWAY_RUNTIME_TASK_BUDGET_INPUT_INVALID");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TaskBudget_UnboundGrantWithoutOutputLimitStillEnforcesExpiry()
     {
@@ -215,6 +218,7 @@ public sealed class GatewayRuntimeGovernanceTests
         (await grants.Find(item => item.Id == grant.Id).SingleAsync()).CallCount.ShouldBe(0);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TaskBudget_BoundPptGrantWithoutCompletionContractIsRejectedBeforeCallCount()
     {
@@ -246,6 +250,7 @@ public sealed class GatewayRuntimeGovernanceTests
             .Find(item => item.Id == record.Id).SingleAsync()).Reservations.ShouldBeEmpty();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TaskBudget_DeterministicGrantRejectionRestoresFutureHoldAndCallSlot()
     {
@@ -281,6 +286,7 @@ public sealed class GatewayRuntimeGovernanceTests
         stored.Reservations.Single().Status.ShouldBe("released-before-send");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -319,6 +325,7 @@ public sealed class GatewayRuntimeGovernanceTests
         (await grants.Find(item => item.Id == grant.Id).SingleAsync()).CallCount.ShouldBe(1);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TaskBudget_FutureHoldCannotBeStolenByOutlineButBoundGenerationCanConsumeIt()
     {
@@ -360,6 +367,7 @@ public sealed class GatewayRuntimeGovernanceTests
             16m - stored.PptCompletion.GenerationAndRepairs.PerCallUpperUsd);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TaskBudget_ExpiredCompletionRejectsBeforeGrantCall()
     {
@@ -387,6 +395,7 @@ public sealed class GatewayRuntimeGovernanceTests
         (await grants.Find(item => item.Id == grant.Id).SingleAsync()).CallCount.ShouldBe(0);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TaskBudget_LongContextUsesHigherTierAndTrustedUsageSettlesWithoutCacheDiscount()
     {
@@ -427,6 +436,7 @@ public sealed class GatewayRuntimeGovernanceTests
         settled.Reservations.Single().Status.ShouldBe("settled");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TaskBudget_OutlineConvertAndManualShareScopeAndEachRetryNeedsANewReservation()
     {
@@ -497,6 +507,7 @@ public sealed class GatewayRuntimeGovernanceTests
         stored.ReservedUsd.ShouldBeGreaterThan(0m);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TaskBudget_RouteMismatchIsRejectedBeforeReservation()
     {
@@ -633,6 +644,7 @@ public sealed class GatewayRuntimeGovernanceTests
         result.Request.Context!.PromptPolicyId.ShouldBeNull();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task PromptPolicy_UsesVerifiedTenantAndTeamAndOnlyStoresMetadataInContext()
     {
@@ -663,6 +675,7 @@ public sealed class GatewayRuntimeGovernanceTests
         result.Request.Context.PromptPolicyHash.ShouldBe("hash-a");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task PromptPolicy_LatestDisabledVersionDoesNotFallBackToOlderEnabledVersion()
     {
@@ -683,6 +696,7 @@ public sealed class GatewayRuntimeGovernanceTests
         result.Request.ShouldBeSameAs(request);
         result.Request.Context!.PromptPolicyId.ShouldBeNull();
     }
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentBudgetReservations_CannotExceedMonthlyBudget()
     {
@@ -721,6 +735,7 @@ public sealed class GatewayRuntimeGovernanceTests
         month.SpentUsd.ShouldBe(0.6m);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentTenantBudgetReservations_AggregateAcrossAppCallers()
     {
@@ -758,6 +773,7 @@ public sealed class GatewayRuntimeGovernanceTests
         admissions.Where(x => x.Allowed).All(x => x.Scope == "tenant").ShouldBeTrue();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TenantBudgetReservations_AreIndependentAcrossTenants()
     {
@@ -792,6 +808,7 @@ public sealed class GatewayRuntimeGovernanceTests
         months.Single(x => x.TenantId == "tenant-b").ReservedUsd.ShouldBe(1m);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task AppCallerBudgetRejection_ReleasesTenantAggregateReservation()
     {
@@ -837,6 +854,7 @@ public sealed class GatewayRuntimeGovernanceTests
         compensated.Detail.ShouldBe("app-caller-budget-rejected");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentFirstMonthReservations_AllSucceedWhenBudgetHasCapacity()
     {
@@ -869,6 +887,7 @@ public sealed class GatewayRuntimeGovernanceTests
         month.SpentUsd.ShouldBe(0m);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ClientFailure_ReleasesBudgetReservation()
     {
@@ -897,6 +916,7 @@ public sealed class GatewayRuntimeGovernanceTests
         month.SpentUsd.ShouldBe(0m);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ServerFailure_KeepsBudgetReservationAsUnknown()
     {
@@ -929,6 +949,7 @@ public sealed class GatewayRuntimeGovernanceTests
         reservation.Status.ShouldBe("unknown");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CancelledUnknownOutcome_KeepsBudgetReservationAsUnknown()
     {
@@ -966,6 +987,7 @@ public sealed class GatewayRuntimeGovernanceTests
         reservation.Detail.ShouldBe("upstream-outcome-unknown");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DuplicateRawRequestId_HasSingleExecutionOwner()
     {
@@ -1021,6 +1043,7 @@ public sealed class GatewayRuntimeGovernanceTests
         first.ShouldNotBe(second);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task OversizedReplaySnapshot_DoesNotFailCompletedUpstreamCall()
     {
@@ -1061,6 +1084,7 @@ public sealed class GatewayRuntimeGovernanceTests
         stored.ErrorCode.ShouldBe("GATEWAY_REPLAY_RESPONSE_TOO_LARGE");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExpiredPendingReservation_DoesNotDecrementMonthThatWasNeverReserved()
     {
@@ -1101,6 +1125,7 @@ public sealed class GatewayRuntimeGovernanceTests
         month.ReservedUsd.ShouldBe(0m);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExpiredUnknownReservation_SettlesConservatively()
     {
@@ -1149,6 +1174,7 @@ public sealed class GatewayRuntimeGovernanceTests
         updated.SettledUsd.ShouldBe(0.6m);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LifecycleApply_RedactsAndDeletesExpiredDataForEveryTenant()
     {
@@ -1261,6 +1287,7 @@ public sealed class GatewayRuntimeGovernanceTests
             .CountDocumentsAsync(row => row.TenantId == "tenant-d"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedKey_RejectsCrossAppCallerAndWritesAudit()
     {
@@ -1319,6 +1346,7 @@ public sealed class GatewayRuntimeGovernanceTests
         auditCount.ShouldBe(1);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedKey_CanInferItsOnlyAppCallerForHeaderlessCompatibleClients()
     {
@@ -1431,6 +1459,7 @@ public sealed class GatewayRuntimeGovernanceTests
         wildcard.ResolvedAppCallerCode.ShouldBe(AppCallerRegistry.PageAgent.Generate);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LegacySharedKey_NeverAcceptsExternalSourceAndRecordsInventory()
     {
@@ -1460,6 +1489,7 @@ public sealed class GatewayRuntimeGovernanceTests
         usage.ShouldAllBe(x => x.TenantId == GatewayTenantDefaults.InternalTenantId);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LegacySharedKey_DeadlineAndRevocationFailClosed()
     {
@@ -1484,6 +1514,7 @@ public sealed class GatewayRuntimeGovernanceTests
         result.ErrorCode.ShouldBe("GATEWAY_LEGACY_KEY_REVOKED");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LegacySharedKey_ReadOnlyPreflightWorksDuringCutoverButHonorsDeadline()
     {
@@ -1524,6 +1555,7 @@ public sealed class GatewayRuntimeGovernanceTests
         expiredProbe.ErrorCode.ShouldBe("GATEWAY_LEGACY_KEY_REVOKED");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedMapKey_ReadOnlyPreflightUsesKeyIdentityAndNormalServiceKeyScope()
     {
@@ -1555,6 +1587,7 @@ public sealed class GatewayRuntimeGovernanceTests
         result.LegacySharedKey.ShouldBeFalse();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedSuccessorKey_ReadOnlyPreflightAndOrdinaryRouteDoNotIncrementCutoverEvidence()
     {
@@ -1605,6 +1638,7 @@ public sealed class GatewayRuntimeGovernanceTests
         cutover.LastSuccessorUsedAt.ShouldBeNull();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedSuccessorKey_IncrementsDualKeyObservationWithoutChangingIdentity()
     {
@@ -1658,6 +1692,7 @@ public sealed class GatewayRuntimeGovernanceTests
         cutover.LastSuccessorUsedAt.ShouldNotBeNull();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task NonProductionScopedKey_DoesNotIncrementLegacySuccessorObservation()
     {
@@ -1703,6 +1738,7 @@ public sealed class GatewayRuntimeGovernanceTests
         cutover.SuccessorObservationCounts.ContainsKey(record.Id).ShouldBeFalse();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ProductionCanaryKey_IsRejectedFromOrdinaryRuntimeDataPlane()
     {
@@ -1750,6 +1786,7 @@ public sealed class GatewayRuntimeGovernanceTests
         cutover.SuccessorObservationCounts.ContainsKey(record.Id).ShouldBeFalse();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ReleaseGateKey_AllowsOnlyReadOnlyPreflight()
     {
@@ -1786,6 +1823,7 @@ public sealed class GatewayRuntimeGovernanceTests
         preflight.Allowed.ShouldBeTrue();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CostImportScopeLock_SerializesTenantProviderTeamAndReleasesForRetry()
     {
@@ -1817,6 +1855,7 @@ public sealed class GatewayRuntimeGovernanceTests
         await CostImportScopeLock.ReleaseAsync(locks, otherTenant!, CancellationToken.None);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task SuccessorObservation_IgnoresTrafficOutsideLegacyCallerInventory()
     {
@@ -1862,6 +1901,7 @@ public sealed class GatewayRuntimeGovernanceTests
         cutover.SuccessorObservationCounts.ContainsKey(record.Id).ShouldBeFalse();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedKey_RevokedKeyReturns401WithAuditIdentityButNoSecret()
     {
@@ -1911,6 +1951,7 @@ public sealed class GatewayRuntimeGovernanceTests
         result.Detail.ShouldNotContain(record.KeyHash);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RequestExecution_SameIdentityIsIsolatedByTenant()
     {
@@ -1942,6 +1983,7 @@ public sealed class GatewayRuntimeGovernanceTests
         registry.Cancel("tenant-c", "shared-caller", "shared-request").ShouldBeFalse();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedKey_EmptyBindingsFailClosed()
     {
@@ -1978,6 +2020,7 @@ public sealed class GatewayRuntimeGovernanceTests
         denied.StatusCode.ShouldBe(403);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedKey_TenantDisabledIsRejectedImmediately()
     {
@@ -2009,6 +2052,7 @@ public sealed class GatewayRuntimeGovernanceTests
         result.ErrorCode.ShouldBe("GATEWAY_KEY_TENANT_INACTIVE");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedKey_TeamDisabledIsRejectedImmediately()
     {
@@ -2041,6 +2085,7 @@ public sealed class GatewayRuntimeGovernanceTests
         result.ErrorCode.ShouldBe("GATEWAY_KEY_TEAM_INACTIVE");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedKey_DisabledCreatorMembershipIsRejectedImmediately()
     {
@@ -2073,6 +2118,7 @@ public sealed class GatewayRuntimeGovernanceTests
         result.ErrorCode.ShouldBe("GATEWAY_KEY_OWNER_INACTIVE");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedKey_DeveloperRemovedFromTeamIsRejectedImmediately()
     {
@@ -2106,6 +2152,7 @@ public sealed class GatewayRuntimeGovernanceTests
         result.ErrorCode.ShouldBe("GATEWAY_KEY_OWNER_TEAM_DENIED");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedKey_CreatorDowngradedToViewerIsRejectedImmediately()
     {
@@ -2139,6 +2186,7 @@ public sealed class GatewayRuntimeGovernanceTests
         result.ErrorCode.ShouldBe("GATEWAY_KEY_OWNER_ROLE_DENIED");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedKey_CannotInvokeAppCallerOwnedByAnotherTeam()
     {
@@ -2176,6 +2224,7 @@ public sealed class GatewayRuntimeGovernanceTests
         result.ErrorCode.ShouldBe("GATEWAY_KEY_TEAM_MISMATCH");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedInvokeKey_CannotUseProfileTestScope()
     {
@@ -2211,6 +2260,7 @@ public sealed class GatewayRuntimeGovernanceTests
         denied.StatusCode.ShouldBe(403);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedKey_EnforcesSourceCidrFromServerConnection()
     {
@@ -2245,6 +2295,7 @@ public sealed class GatewayRuntimeGovernanceTests
         denied.ErrorCode.ShouldBe("GATEWAY_KEY_SOURCE_IP_DENIED");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedKey_EnforcesTenantScopedPerMinuteLimit()
     {
@@ -2293,6 +2344,7 @@ public sealed class GatewayRuntimeGovernanceTests
         window.Count.ShouldBe(2);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedKey_FirstMinuteConcurrentRequests_DoNotFailWithDuplicateWindow()
     {
@@ -2335,6 +2387,7 @@ public sealed class GatewayRuntimeGovernanceTests
         window.Count.ShouldBe(20);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedKey_ConcurrentLimitsAreIndependentAcrossTenantsAndAuditsKeepTenantId()
     {
@@ -2407,6 +2460,7 @@ public sealed class GatewayRuntimeGovernanceTests
         audits.Count(x => x["TenantId"] == "tenant-b").ShouldBe(15);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RuntimeGrant_IsRunScopedAtomicAndBoundToGatewayIdentity()
     {

@@ -103,7 +103,7 @@ const tabGroups: TabGroup[] = [
     // 这是谁、从哪来、谁能进：账号、密钥、权限、GitHub、外部系统
     label: '接入',
     items: [
-      { value: 'my-account', label: '我的账号', icon: ShieldCheck },
+      { value: 'my-account', label: '个人账号', icon: ShieldCheck },
       { value: 'auth', label: '登录方式', icon: KeyRound },
       { value: 'users', label: '账号与登录', icon: Users },
       // 2026-05-28 删:运维控制台 Tab 与弹窗审批流(OperatorApprovalModal)100%
@@ -541,8 +541,8 @@ export function CdsSettingsPage(): JSX.Element {
                 <TabsContent value="maintenance">
                   {activeTab === 'maintenance' ? (
                     <div className="space-y-3">
-                      <MaintenanceTab onToast={setToast} />
-                      <DisclosurePanel title="镜像与外观" subtitle="镜像加速和浏览器标签设置">
+                      <MaintenanceTab onToast={setToast} onOpenHistory={() => setActiveTab('update-history')} />
+                      <DisclosurePanel variant="borderless" title="镜像与外观" subtitle="镜像加速和浏览器标签设置">
                         <MirrorTab />
                       </DisclosurePanel>
                     </div>

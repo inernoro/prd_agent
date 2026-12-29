@@ -908,8 +908,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; tr
         {(!pickedPool?.enabled || !capabilitiesReady) && <p role="status" className="text-xs" style={{ color: 'var(--text-secondary)' }}>
           {!pickedPool?.enabled ? '请先选择已开放模型；管理员可在视觉创作首页配置默认模型。' : capabilityError || '正在读取模型能力…'}
         </p>}
-        {/* 分支预览的 CDS 浮标停靠在左下角，给参考图按钮留出点击空间。 */}
-        <div className="flex items-end gap-2 [body:has(#cds-v13-widget)_&]:pl-11">
+        <div className="flex items-end gap-2">
           <button
             type="button"
             className="h-10 w-10 shrink-0 inline-flex items-center justify-center rounded-xl active:opacity-70"
