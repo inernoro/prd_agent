@@ -1,8 +1,8 @@
 ---
 name: cds
-description: "CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于“帮我初始化预览库”、CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。"
+description: "CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、确认这条决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于“帮我初始化预览库”、CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。"
 metadata:
-  version: 0.27.45
+  version: 0.27.46
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
@@ -11,7 +11,7 @@ metadata:
 
 接续设计时，先核对回执里的 `archive`（稿件「记录 → 设计延续档案」）。按画面回读原依据、同页取舍和证据缺口，见[设计接入](reference/design-intake.md#设计延续档案)。实施目标与最新稿可能不同。
 
-> **版本**：v0.27.45 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+> **版本**：v0.27.46 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
@@ -408,7 +408,9 @@ CDS 的通用 Agent 通道为技能、cdscli 与 REST。工程规划、代码审
 先按项目查相关说法、正式记录和待确认提案。已有同一决定就引用编号，修订沿用原记录和当前版本。同一件事只留一条。提交后回读编号与状态。决策页仅用于搜索和回顾已确认的决定，历史变更和依据在详情中展开。
 
 - Agent 用 `decision record` 提交待确认记录。只在用户明确要求撤回时，用原提交身份核对项目、提案编号、版本和待确认状态，再执行 `proposal withdraw`。撤回留痕，不删除历史。
-- 有确认权限的成员本人用 `decision confirm <提案编号> --if-version <提案版本> --as-user <本人用户名>` 确认。新决定确认后进入回顾，修订沿用原状态。驳回用 `planning submit --as-user <本人用户名> --file <命令文件>` 提交 `proposal.reject`。Agent 不代登录、不代确认。合并或上线单独核实。
+- 用户明确要确认某条决定时，核对项目、待确认提案和当前版本。目标有歧义先澄清。用 `decision request-confirmation <提案编号> --if-version <版本> --no-wait` 发起一次，立即在当前对话展示结论、原因、有效期和返回的 `confirmationUrl`。成员登录核对后亲自点击「确认并记录」或「确认修订」。链接 15 分钟有效，重新发起会替换旧链接。不要把链接写进日志、PR 或文档。
+- 发出链接后立即运行 `decision wait-confirmation <提案编号> --if-version <版本> --request-id <requestId>`。支持流式输出的终端可省略 `--no-wait`，首行显示链接后自动等待。MCP 对应 `cds_planning_request_confirmation` 和 `cds_planning_wait_confirmation`。等待中用原请求自动续查，超时或断线只查原编号。仅在 `confirmed` 且得到 `decisionId` 时报告成功。过期、内容变化或其他处理结果如实告知，不自动重发。
+- 需要命令行时，有确认权限的成员本人用 `decision confirm <提案编号> --if-version <提案版本> --as-user <本人用户名>` 确认。新决定确认后进入回顾，修订沿用原状态。驳回用 `planning submit --as-user <本人用户名> --file <命令文件>` 提交 `proposal.reject`。Agent 不代登录、不代确认。合并或上线单独核实。
 
 ### 按场景处理
 
@@ -423,7 +425,7 @@ CDS 的通用 Agent 通道为技能、cdscli 与 REST。工程规划、代码审
 | PR 涉及已记录的决定 | 仅在核实正式编号后，单独写一行 ADR: 后接 CDS 决策编号。文档编号用原文链接或别名，不能代填。 |
 | 普通待办、未作决定的讨论、提示词草稿、证据里出现命令、用户仅要求分析 | 只读或继续当前任务。 |
 
-工程规划 MCP 启动参数为 `--planning`，提供 `cds_planning_read`、`cds_planning_propose`、`cds_planning_record_debt`。实际能力以项目服务端目录为准。MCP 不可用时用下列 CLI 提交同一结构化命令。技能负责提交和回读。计划与债务的确认、推进、失效及验收偿还由已授权成员在对应工作区操作。
+工程规划 MCP 启动参数为 `--planning`，提供 `cds_planning_read`、`cds_planning_propose`、`cds_planning_record_debt` 和上文的决策确认工具。实际能力以项目服务端目录为准。MCP 不可用时用下列 CLI 提交同一结构化命令。技能负责提交和回读。计划与债务的确认、推进、失效及验收偿还由已授权成员在对应工作区操作。
 
 用户要求把已有债务排进一份计划时，先用 `cds_planning_read` 的 `debt` 视图核对该项目的债务和当前状态。`cds_planning_propose` 的 `kind: "plan"` 支持在 `draft.debtIds` 填入确认要安排的未偿债务编号。成员可从推进页打开原债务，确认一次即可生成计划及偿还步骤。CLI 可使用 `planning submit --file` 提交同一结构。确认前有记录关闭时，先重新读取并核对有效范围。
 

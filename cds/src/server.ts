@@ -1611,6 +1611,10 @@ function buildApiLabelIndex() {
     [/^PUT \/projects\/[^/]+\/speed\/kind$/, '修改接口归类'],
     [/^GET \/projects\/[^/]+\/planning\/capabilities$/, '查看规划权限'],
     [/^GET \/projects\/[^/]+\/planning\/decisions$/, '检索决策'],
+    [/^POST \/projects\/[^/]+\/planning\/decision-confirmations$/, '发起决策确认'],
+    [/^GET \/projects\/[^/]+\/planning\/decision-confirmations\/[^/]+$/, '查询决策确认结果'],
+    [/^POST \/projects\/[^/]+\/planning\/decision-confirmations\/review$/, '核对待确认的决定'],
+    [/^POST \/projects\/[^/]+\/planning\/decision-confirmations\/confirm$/, '成员确认决定'],
     [/^GET \/projects\/[^/]+\/planning\/debts$/, '查询债务'],
     [/^GET \/projects\/[^/]+\/planning\/debts\/[^/]+$/, '查看债务详情'],
     [/^GET \/projects\/[^/]+\/planning\/duplicates$/, '查询疑似重复债务'],
@@ -2326,7 +2330,8 @@ export function projectKeyAllowsRequest(
   if (/^\/planning(?:\/|$)/.test(suffix)) {
     const path = normalizedPlanningPath(url);
     return Boolean(path && key.planningAccess && (read
-      || (key.planningAccess === 'propose' && method === 'POST' && path === '/api/projects/:projectId/planning/commands')));
+      || (key.planningAccess === 'propose' && method === 'POST'
+        && (path === '/api/projects/:projectId/planning/commands' || path === '/api/projects/:projectId/planning/decision-confirmations'))));
   }
   if (key.designAccess && method === 'POST' && suffix === '/access-requests') return true;
   if (/^\/agent-keys(?:\/|$)/.test(suffix)) {
@@ -2954,7 +2959,12 @@ export function createServer(deps: ServerDeps): express.Express {
   // 之前识别并脱敏；否则畸形或超限 JSON 会在 Express 解析阶段提前失败，
   // 让请求内容绕过路由级保护。匹配语义与 Express 默认的大小写/尾斜杠一致。
   app.use((req, res, next) => {
-    if (/^\/(?:login|connect-device|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
+    if (/^\/(?:login|connect-device|confirm-decision|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
+    if (/\/decision-confirmations(?:\/|$)/i.test(req.path)
+        && normalizedPlanningPath(req.originalUrl)?.startsWith('/api/projects/:projectId/planning/decision-confirmations')) {
+      res.locals.cdsSuppressRequestBodyLog = true;
+      if (req.method === 'GET') res.locals.cdsSuppressActivity = true;
+    }
     if ((req.method === 'GET' || req.method === 'HEAD') && /^\/api\/cds-system\/diagnostics\/(?:operation-hotspots|ops-trend|ops-events|ops-visits)\/?$/i.test(req.path)) {
       res.locals.cdsOperationHotspots = true;
     }

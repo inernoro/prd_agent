@@ -61,6 +61,19 @@ function version(value: unknown, field = 'expectedVersion'): number {
   return value;
 }
 
+export function parseConfirmationRequest(input: unknown) {
+  const data = object(input, 'request', ['proposalId', 'expectedVersion']);
+  return { proposalId: planningId(data.proposalId, 'proposalId'), expectedVersion: version(data.expectedVersion) };
+}
+
+export function parseConfirmationTicket(input: unknown, confirm: boolean) {
+  const data = object(input, 'request', confirm ? ['proposalId', 'ticket', 'memberId'] : ['proposalId', 'ticket']);
+  const ticket = data.ticket;
+  if (typeof ticket !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(ticket)) invalid('ticket', '请打开完整的确认链接');
+  return { proposalId: planningId(data.proposalId, 'proposalId'), ticket,
+    memberId: confirm ? planningText(data.memberId, 'memberId', 256) : undefined };
+}
+
 function collection<T>(value: unknown, field: string, parse: (row: unknown) => T, max = 32, min = 0): T[] {
   if (!Array.isArray(value) || value.length < min || value.length > max) invalid(field, `应为 ${min} 至 ${max} 项`);
   return value.map(parse);
