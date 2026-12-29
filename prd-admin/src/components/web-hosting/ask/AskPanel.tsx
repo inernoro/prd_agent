@@ -76,6 +76,12 @@ export default function AskPanel({
     if (status === 'done' || status === 'error' || status === 'idle') pendingDraft.current = undefined;
   }, [status]);
 
+  useEffect(() => {
+    if (!hidden || edit?.openRequest || isBusy || draft || !skill || status !== 'done') return;
+    const previous = messages.at(-2);
+    if (previous?.skill?.id === skill.id && previous.skill.kind === skill.kind) setSkill(undefined);
+  }, [hidden, edit?.openRequest, isBusy, draft, skill, messages, status]);
+
   // 几种「问不了」各有各的下一步，判定收在 resolveAskRefusal 里（有守卫）
   const refusal = resolveAskRefusal({ isAuthenticated, allowAnonymous, gateErrorCode: gateError?.code });
   // 被拒时输入区一并禁用：留一个能打字却发不出去的输入框，只会让人白写一段

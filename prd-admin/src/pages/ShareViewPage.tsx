@@ -2,6 +2,7 @@ import { MicroReplace } from '@/components/context-ask/MicroReplace';
 import { useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
 import { PublishedPreviewFrame } from '@/components/web-hosting/PublishedPreviewFrame';
 import { ReviewDiscussionIcon, ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from '@/components/web-hosting/ReviewReaderChrome';
+import { ReaderResizeHandle, useReaderSidebar } from '@/components/context-ask/ReaderSidebar';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from '@/components/web-hosting/ReviewSidebarResizeHandle';
 import { HostedCollectionEditor } from '@/components/web-hosting/HostedCollectionManager';
 import HostedShareCollection from '@/components/web-hosting/HostedShareCollection';
@@ -270,6 +271,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
   /** 打开过一次之后只藏不卸：卸载会丢掉对话和进行中的回答（见 AskPanel hidden 注释） */
   const [askEverOpened, setAskEverOpened] = useState(false);
   const reviewSidebar = useReviewSidebarWidth(readerWidth);
+  const askSidebar = useReaderSidebar(readerWidth);
   const [embeddedHtml, setEmbeddedHtml] = useState<{ siteUrl: string; html: string } | null>(null);
   /**
    * 取正文这一趟走到哪了 —— **必须带上它说的是哪个 siteUrl**。
@@ -998,7 +1000,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
           zIndex: pageFullscreen ? 2147483000 : undefined,
           display: 'grid',
           gridTemplateRows: isFullscreen ? 'minmax(0, 1fr)' : 'auto minmax(0, 1fr)',
-          gridTemplateColumns: !isFullscreen && (showComments || (showAsk && !textEdit.editing)) && sideBySide ? `minmax(0, 1fr) ${reviewSidebar.width}px` : 'minmax(0, 1fr)',
+          gridTemplateColumns: !isFullscreen && (showComments || (showAsk && !textEdit.editing)) && sideBySide ? `minmax(0, 1fr) ${showComments ? reviewSidebar.width : askSidebar.width}px` : 'minmax(0, 1fr)',
           overflow: 'hidden',
         }}
       >
@@ -1338,9 +1340,10 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
         {token && askEverOpened && (data.ask?.enabled || textEdit.edit) && (
           <aside className="review-sidebar review-b-surface" aria-label="提问"
             data-ask-visible={!textEdit.editing && showAsk && !isFullscreen && !review.historical || undefined}
-            style={{ position: 'relative', zIndex: 3, gridColumn: sideBySide ? 2 : 1, gridRow: 2, minHeight: 0, width: isMobile ? '100%' : reviewSidebar.width, justifySelf: 'end', height: '100%',
+            style={{ position: 'relative', zIndex: 3, gridColumn: sideBySide ? 2 : 1, gridRow: 2, minHeight: 0, width: isMobile ? '100%' : askSidebar.width, justifySelf: 'end', height: '100%',
               background: 'var(--ask-edit-background, var(--review-b-panel))',
               display: !textEdit.editing && showAsk && !isFullscreen && !review.historical ? 'flex' : 'none', flexDirection: 'column' }}>
+            {!isMobile && <ReaderResizeHandle {...askSidebar} />}
             {data.ask?.enabled ? <AskPanel hidden={textEdit.editing || !showAsk || isFullscreen || review.historical} source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
               title={site.title || data.title || '这个页面'} welcome={data.ask.welcome} openingQuestions={data.ask.openingQuestions ?? []}
               edit={textEdit.edit}

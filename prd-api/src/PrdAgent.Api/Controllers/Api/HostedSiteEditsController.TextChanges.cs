@@ -7,7 +7,7 @@ using PrdAgent.Core.Models;
 namespace PrdAgent.Api.Controllers.Api;
 
 public sealed record SiteTextChange(DateTime ContentVersion, int Offset, string? Original, string? Replacement,
-    string? UndoRevisionId, bool PrepareOnly = false, bool OnlyFragment = false);
+    string? UndoRevisionId, bool PrepareOnly = false, bool OnlyFragment = false, SiteChoiceChange? Choice = null);
 internal sealed record SiteTextFragment(int Offset, int Length, string Text);
 
 /// <summary>用 HTML 分词器的源坐标切片，不重排入口文档或覆盖相邻同名文本。</summary>
@@ -48,6 +48,7 @@ internal static class SiteTextChanges
 
     public static string Replace(string html, SiteTextChange patch, out TextChangeDetail detail)
     {
+        if (patch.Choice != null) return SiteChoices.Replace(html, patch, out detail);
         if (string.IsNullOrWhiteSpace(patch.Replacement) || patch.Replacement.Length > 8000 ||
             patch.Replacement.Contains('\0') || patch.Replacement.Trim() == patch.Original)
             throw new InvalidOperationException("请填写与原文不同的文字，最多 8000 字。");
@@ -65,6 +66,7 @@ internal static class SiteTextChanges
     {
         const string changed = "该处已变化，未覆盖后续修改。请在当前网页重新选择文字。";
         var change = target.TextChange ?? throw new InvalidOperationException(changed);
+        if (change.Kind == SiteChoices.Kind) return SiteChoices.Restore(html, target, previous, out detail);
         var current = Read(html);
         var old = Read(previous.Html).ElementAtOrDefault(change.Index);
         var selected = current.ElementAtOrDefault(change.Index);
@@ -86,8 +88,9 @@ internal static class SiteTextChanges
             + html[(selected.Offset + selected.Length)..];
     }
 
-    private static bool SameMarkup(string a, List<SiteTextFragment> left, string b, List<SiteTextFragment> right)
+    internal static bool SameMarkup(string a, List<SiteTextFragment> left, string b, List<SiteTextFragment> right)
     {
+        if (left.Count != right.Count) return false;
         int i = 0, j = 0;
         for (var n = 0; n < left.Count; n++)
         {
@@ -113,6 +116,7 @@ public sealed partial class HostedSiteEditsController
             {
                 current.ContentVersion,
                 fragments = SiteTextChanges.Read(current.Html).Select(f => new { f.Offset, f.Text }),
+                choices = SiteChoices.Read(current.Html),
             }));
         }
         catch (KeyNotFoundException) { return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "找不到可编辑的网页。")); }

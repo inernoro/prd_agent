@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import type { ChoiceHit } from '../context-ask/rewriteSelection';
 import { flushSync } from 'react-dom';
 import { buildApiUrl } from '@/services/real/webPages';
 import type { HostedSiteCommentAnchor, HostedSiteCommentDto } from '@/services/real/webPages';
@@ -8,7 +9,7 @@ export function withAnnotationRuntime(html: string, readingTop = 0): string {
   if (!html || /data-map-artifact-mode\s*=\s*["']declarative-only["']/i.test(html)
     || /http-equiv\s*=\s*["']content-security-policy["']/i.test(html)) return html;
   html = html.replace(/<script\b[^>]*\bdata-map-annotations\s*=\s*(["'])[^"']*\1[^>]*>[\s\S]*?<\/script\s*>/gi, '');
-  const url = new URL(buildApiUrl('/api/web-pages/annotation-runtime.js?v=25'), window.location.href);
+  const url = new URL(buildApiUrl('/api/web-pages/annotation-runtime.js?v=26'), window.location.href);
   const safeUrl = url.href.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const position = Number.isFinite(readingTop) && readingTop > 0 ? ` data-reading-top="${Math.round(readingTop)}"` : '';
   return `${html}<script data-map-annotations="v1"${position} src="${safeUrl}"></script>`;
@@ -34,7 +35,19 @@ function readOccurrence(value: unknown): Occurrence | undefined {
     return { index, total };
 }
 
-type EditPicker = (anchor: HostedSiteCommentAnchor | null, locate?: () => DOMRect | null, occurrence?: Occurrence) => void;
+function readChoice(value: unknown): ChoiceHit | undefined {
+  if (value == null) return;
+  const { first, total, type, labels } = value as Record<string, unknown>;
+  if (typeof first === 'number' && Number.isSafeInteger(first) && first >= 0
+    && typeof total === 'number' && Number.isSafeInteger(total) && total <= 2000
+    && (type === 'checkbox' || type === 'radio') && Array.isArray(labels)
+    && labels.length >= 2 && labels.length <= 80 && first + labels.length <= total
+    && labels.every(label => typeof label === 'string' && label.length > 0 && label.length <= 500))
+    return { first, total, type, labels };
+  return { unsupported: true };
+}
+
+type EditPicker = (anchor: HostedSiteCommentAnchor | null, locate?: () => DOMRect | null, occurrence?: Occurrence, choice?: ChoiceHit) => void;
 export type AnnotationDisplayMode = 'hidden' | 'standard' | 'bubble';
 export type AnnotationRect = { left: number; top: number; width: number; height: number };
 export type AnnotationPreview = { id: string; rect: AnnotationRect; obstacles: AnnotationRect[]; markers?: AnnotationRect[]; viewportPositioned?: boolean };
@@ -63,12 +76,12 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
   const siteId = site?.id ?? '', siteUrl = site?.siteUrl ?? '';
   const [enabled, setEnabled] = useState(false);
   const editPicker = useRef<EditPicker | null>(null);
-  const finishEditPick = useCallback((anchor: HostedSiteCommentAnchor | null, locate?: () => DOMRect | null, occurrence?: Occurrence) => {
+  const finishEditPick = useCallback((anchor: HostedSiteCommentAnchor | null, locate?: () => DOMRect | null, occurrence?: Occurrence, choice?: ChoiceHit) => {
     const fn = editPicker.current;
     if (!fn) return false;
     editPicker.current = null;
     setEnabled(false);
-    fn(anchor, locate, occurrence);
+    fn(anchor, locate, occurrence, choice);
     return true;
   }, []);
   const [displayMode, setDisplayMode] = useState<AnnotationDisplayMode>('bubble');
@@ -93,7 +106,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
   const [discussionActions, setDiscussionActions] = useState<HostedDiscussionActions | null>(null);
   const [canRewrite, setCanRewrite] = useState(false);
   const [selectionCandidate, setSelectionCandidate] = useState<{
-    anchor: HostedSiteCommentAnchor; rect: AnnotationRect; occurrence?: Occurrence; editId?: number;
+    anchor: HostedSiteCommentAnchor; rect: AnnotationRect; occurrence?: Occurrence; editId?: number; editText?: string;
   } | null>(null);
   const [documentScrollTop, setDocumentScrollTop] = useState<number | null>(null);
   const [documentTopInset, setDocumentTopInset] = useState(0);
@@ -233,7 +246,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
         const picked = typeof data.editText === 'string'
           ? { ...data.anchor, text: data.editText.length <= 8000 ? data.editText : '', elementText: '' } : data.anchor;
         if (editPicker.current && finishEditPick(picked, frame && isRect(rect) ? locateEdit(frame, rect, data.editId) : undefined,
-          readOccurrence(data.occurrence))) return;
+          readOccurrence(data.occurrence), readChoice(data.choice))) return;
         setDraftAnchor(data.anchor); setActiveId(null); setEnabled(false); openRef.current();
       }
       if (data.type === 'map-annotation-activate' && typeof data.id === 'string') {
@@ -259,7 +272,8 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
       if (data.type === 'map-annotation-reading') setReadingId(typeof data.id === 'string' && data.id.length <= 100 ? data.id : null);
       if (data.type === 'map-annotation-selection') {
         setSelectionCandidate(isAnnotationAnchor(data.anchor) && data.anchor.kind === 'text' && isRect(data.rect)
-          ? { anchor: data.anchor, rect: data.rect, occurrence: readOccurrence(data.occurrence), editId: data.editId } : null);
+          ? { anchor: data.anchor, rect: data.rect, occurrence: readOccurrence(data.occurrence), editId: data.editId,
+            editText: typeof data.editText === 'string' && data.editText.length <= 8000 ? data.editText : undefined } : null);
       }
       if (data.type === 'map-annotation-cancel' && !finishEditPick(null)) { setEnabled(false); openRef.current(); }
     };
@@ -354,7 +368,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
     const { rect, anchor, occurrence } = candidate;
     dismissSelection();
     // 缺少精确的节点位置时保留原文并让作者重选，不能用别处唯一出现的同一句来替代。
-    return { text: occurrence ? anchor.text.trim() : '', occurrence, locate: locateEdit(frame, rect, candidate.editId) };
+    return { text: occurrence ? (candidate.editText ?? anchor.text).trim() : '', occurrence, locate: locateEdit(frame, rect, candidate.editId) };
   }, [canRewrite, dismissSelection, frameRef, selectionCandidate, locateEdit]);
   const selectForEdit = useCallback((picked: EditPicker) => {
     editPicker.current = picked;

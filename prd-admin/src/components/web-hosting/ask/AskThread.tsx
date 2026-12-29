@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
+import { useReadableStream } from '@/components/streaming/useReadableStream';
 import { StreamingText } from '@/components/streaming/StreamingText';
 import { RotateCcw, Square } from 'lucide-react';
 import { askStreamingText } from './askStreamingText';
@@ -22,10 +23,11 @@ export function AskAnswer({ message, title, children }: {
   title?: string;
   children?: React.ReactNode;
 }) {
+  const visible = useReadableStream(message.content, !!message.streaming);
   return <div className="ask-answer">
     {message.thinking && <AskThinking text={message.thinking} streaming={!!message.streaming && !message.content} />}
     <StreamingText
-      text={message.streaming ? askStreamingText(message.content) : message.content}
+      text={message.streaming ? askStreamingText(visible) : visible}
       streaming={!!message.streaming}
       markdown
       cursor={false}
@@ -112,6 +114,7 @@ export default function AskThread({
   const followsBottom = useRef(true);
   const hasMessages = messages.length > 0;
   const lastQuestion = useRef<HTMLDivElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
   const latest = messages.at(-1);
   const turn = latest?.role === 'user' ? latest.id : messages.at(-2)?.id;
   const previousTurn = useRef(turn);
@@ -124,6 +127,8 @@ export default function AskThread({
       if (followsBottom.current) followLatest(el, lastQuestion.current);
     });
     observer.observe(el);
+    // 一批文字可能在两个网络分块之间显示，容器高度不变时也要跟随正文增长。
+    if (transcript.current) observer.observe(transcript.current);
     return () => observer.disconnect();
   }, [hasMessages, innerRef]);
 
@@ -187,7 +192,7 @@ export default function AskThread({
         />
       )}
 
-      <div style={{ flexShrink: 0 }}>
+      <div style={{ flexShrink: 0 }} ref={transcript}>
       {messages.map((m, index) => (
         // id 给历史面板做锚点：点一条历史要能滚回那一轮，而不是只把面板关掉
         <div key={m.id} id={`ask-msg-${m.id}`} ref={m.role === 'user' && m.id === turn ? lastQuestion : undefined}
@@ -229,12 +234,13 @@ export default function AskThread({
 }
 
 export function AskThinking({ text, streaming }: { text: string; streaming: boolean }) {
+  const visible = useReadableStream(text, streaming);
   const windowRef = useRef<HTMLDivElement>(null);
   const followsEnd = useRef(true);
   useLayoutEffect(() => {
     const element = windowRef.current;
     if (element && followsEnd.current) element.scrollTop = element.scrollHeight;
-  }, [text]);
+  }, [visible]);
 
   return <details className="ask-thinking" open>
     <summary>模型思考</summary>
@@ -242,7 +248,7 @@ export function AskThinking({ text, streaming }: { text: string; streaming: bool
       onScroll={({ currentTarget }) => {
         followsEnd.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 24;
       }}>
-      <StreamingText text={text} mode="typewriter" streaming={streaming} cursor={false} />
+      <StreamingText text={visible} mode="typewriter" streaming={streaming} cursor={false} />
     </div>
   </details>;
 }

@@ -49,18 +49,22 @@ export function useSiteTextEdit(review: HostedReview, enabled: boolean, mountEdi
     initialHit: request?.siteId === siteId ? request.hit : undefined,
     startOpen: request?.siteId === siteId && !!request.hit,
     onEditingChange: setEditing, onShowSource, reveal: bridge.revealText,
-    pickOnPage: bridge.ready ? picked => bridge.selectForEdit((anchor, locate, occurrence) => {
-      picked(anchor ? { text: (anchor.text || anchor.elementText).trim(), locate, occurrence } : null);
+    pickOnPage: bridge.ready ? picked => bridge.selectForEdit((anchor, locate, occurrence, choice) => {
+      picked(anchor ? { text: (anchor.text || anchor.elementText).trim(), locate, occurrence, choice } : null);
     }) : undefined,
     load: async () => {
       const result = await getSiteTextFragments(siteId);
       if (!result.success) throw new Error(result.error?.message || '无法读取网页，请刷新重试。');
       const { contentVersion, fragments } = result.data;
       return {
-        fragments,
+        fragments, choices: result.data.choices,
         reader: { source: { kind: 'web', id: siteId }, version: contentVersion },
         apply: async (fragment, start, end, replacement) => {
-          const saved = await publishTextChange(siteId, {
+          const group = fragment.choice;
+          const saved = await publishTextChange(siteId, group ? {
+            contentVersion, offset: group.offset,
+            choice: { first: group.first, count: group.labels.length, from: group.type, to: group.type === 'radio' ? 'checkbox' : 'radio' },
+          } : {
             contentVersion, offset: fragment.offset, original: fragment.text,
             replacement: fragment.text.slice(0, start) + replacement + fragment.text.slice(end),
           });

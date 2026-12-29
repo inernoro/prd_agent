@@ -269,7 +269,7 @@ export default function SiteEditStage({
     const canRollback = revision.status === 'published' && !revision.isCurrent;
     const change = revision.textChange;
     const latestAtPosition = change && ordered.slice(index + 1).reverse().find(item =>
-      item.status === 'published' && item.textChange?.index === change.index);
+      item.status === 'published' && item.textChange?.index === change.index && (item.textChange.kind ?? null) === (change.kind ?? null));
     const canRestoreText = change && !change.undo && revision.status === 'published'
       && (!latestAtPosition || latestAtPosition.textChange?.after === change.after);
     return (
@@ -288,7 +288,7 @@ export default function SiteEditStage({
             <div className="min-w-0">
               <p className="font-semibold">
                 {change ? [revision.versionLabel, change.undo ? '撤回 AI 改写' : 'AI 改写',
-                  '第 ' + (change.index + 1) + ' 段', revision.isCurrent ? '当前版' : null].filter(Boolean).join(' · ') : showIntro
+                  change.kind === 'choice' ? '选项组' : '第 ' + (change.index + 1) + ' 段', revision.isCurrent ? '当前版' : null].filter(Boolean).join(' · ') : showIntro
                   ? `网页已生成，用时 ${intro.durationText}`
                   : isFirst ? '最初的版本' : revisionLabel(revision)}
               </p>

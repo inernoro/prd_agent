@@ -1,11 +1,15 @@
 import { isReplaceSafe, resolveSelectionRange } from '../doc-browser/selectionEdit';
+import type { SiteChoiceGroup } from '@/services/real/webPages';
 import type { EditTarget } from './editMotion';
 import type { Fragment, TextSelection } from './MicroReplace';
 
 export class ReadOnlyEditSource extends Error {}
 
 /** 网页只回传可见文本及同文序号。写入用服务器快照里的原文和偏移，绝不信任 iframe 的源坐标。 */
+export type ChoiceHit = Pick<SiteChoiceGroup, 'first' | 'total' | 'type' | 'labels'> | { unsupported: true };
+
 export type TextHit = {
+  choice?: ChoiceHit;
   text: string;
   locate?: EditTarget;
   offset?: number;
@@ -18,8 +22,19 @@ export type ResolvedHit = {
   merged?: Fragment; lastIndex?: number;
 };
 
-export function resolveTextHit(fragments: Fragment[], hit: TextHit, documentText?: string): ResolvedHit | undefined {
+export function resolveTextHit(fragments: Fragment[], hit: TextHit, documentText?: string, choices?: SiteChoiceGroup[]): ResolvedHit | undefined {
   const { text, offset, occurrence, locate } = hit;
+  // 即使标签在文中只出现一次，控件也不能退回文字替换。
+  const choice = hit.choice;
+  if (choice) {
+    if ('unsupported' in choice) return;
+    const group = choices?.find(g => g.first === choice.first && g.total === choice.total && g.type === choice.type
+      && g.labels.length === choice.labels.length && g.labels.every((label, index) => label === choice.labels[index]));
+    if (!group) return;
+    const description = group.title + '（' + group.labels.length + ' 项）' + (group.type === 'radio' ? '单选' : '多选');
+    return { index: group.first, start: 0, end: description.length, locate,
+      merged: { offset: group.offset, text: description, choice: group } };
+  }
   if (!text.trim()) return;
   if (offset != null && documentText != null && !documentText.startsWith(text, offset)) return;
   const matches: ResolvedHit[] = [];

@@ -7,6 +7,8 @@ public sealed record TextChangeDetail(int Offset, int Index, string Before, stri
 {
     // 网页撤回后，下一次只能接着撤回此版本。不能用任意历史 ID 覆盖当前页。
     [JsonIgnore] public string? NextUndoRevisionId { get; init; }
+    // 结构变更的 Index 是控件序号，绝不能按正文片段去恢复。
+    public string? Kind { get; init; }
 }
 
 /// <summary>客户端只指明范围。用写入前后的正文核实选区外完全相同，再取整行供历史定位。</summary>

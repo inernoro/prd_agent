@@ -119,8 +119,9 @@ public sealed class ReadingSkillArchiveTests
         var handler = new ArchiveHandler(buffer.ToArray());
         var factory = new Mock<IHttpClientFactory>(MockBehavior.Strict);
         factory.Setup(x => x.CreateClient("SafeOutbound")).Returns(() => new HttpClient(handler));
-        var zipBytes = await MarketplaceSkillArchive.ReadAsync(item, new Mock<IAssetStorage>(MockBehavior.Strict).Object,
-            factory.Object, default);
+        var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+        storage.Setup(s => s.BuildUrlForKey(item.ZipKey)).Returns("/local-assets/" + item.ZipKey);
+        var zipBytes = await MarketplaceSkillArchive.ReadAsync(item, storage.Object, factory.Object, default);
         Assert.Equal(item.ZipUrl, handler.Requested?.AbsoluteUri);
         Assert.Equal(guide, ReadingSkills.ReadGuide(zipBytes));
     }

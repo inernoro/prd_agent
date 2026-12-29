@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useReadableStream } from '@/components/streaming/useReadableStream';
 import { useSelectionRewriteActions } from '../doc-browser/useSelectionRewriteActions';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useAuthStore } from '@/stores/authStore';
@@ -17,12 +18,14 @@ import { streamDirectChat } from '@/services/real/aiToolbox';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { AskThinking } from '../web-hosting/ask/AskThread';
 import { stripDuplicatedBlockPrefix, stripOuterFence } from '../doc-browser/selectionEdit';
+import type { SiteChoiceGroup } from '@/services/real/webPages';
+import { ChoicePreview } from './ChoicePreview';
 import { ReaderChecks, type CheckState } from './ReaderChecks';
 import type { ReaderSource } from '@/services/real/readerChecks';
 import { restoreQuote } from './readerResults';
 import './microReplace.css';
 
-export type Fragment = { text: string; offset: number };
+export type Fragment = { text: string; offset: number; choice?: SiteChoiceGroup };
 type Reveal = (paragraph: string) => void;
 export type TextSelection = Fragment & { locate?: EditTarget; reveal?: Reveal };
 export type AppliedEdit = {
@@ -31,6 +34,7 @@ export type AppliedEdit = {
 };
 export type EditSnapshot = {
   fragments: Fragment[];
+  choices?: SiteChoiceGroup[];
   documentText?: string;
   reader?: { source: ReaderSource; version: string };
   initial?: TextSelection;
@@ -62,7 +66,7 @@ type Props = EditOptions & {
   children?: (button: ReactNode, notice?: ReactNode, editor?: ReactNode) => ReactNode;
   skill?: { kind: 'market' | 'quick' | 'toolbox'; id: string };
 };
-type EditRecord = { index: number; changes: ReturnType<typeof editDiff> };
+type EditRecord = { index: number; choiceTitle?: string; changes: ReturnType<typeof editDiff> };
 type EditResult = EditRecord & { undone: boolean };
 type UndoStep = EditRecord & Pick<AppliedEdit, 'undo'>;
 
@@ -126,7 +130,7 @@ function EditNotice({ saved, reveal, undo, next, close, busy, frozen, error }: {
     <button type="button" className="micro-summary" aria-expanded={expanded} title="查看改动位置"
       onClick={() => {
         setExpanded(!expanded);
-        if (!expanded) reveal?.(paragraph.map(s => s.text).join(''));
+        if (!expanded && !saved.choiceTitle) reveal?.(paragraph.map(s => s.text).join(''));
       }}>
       <span role="status">{undone ? '已撤回' : '已替换'} · <strong><ChangeSummary parts={saved.changes} undone={undone} /></strong></span>
       <ChevronDown size={13} aria-hidden="true" />
@@ -136,7 +140,7 @@ function EditNotice({ saved, reveal, undo, next, close, busy, frozen, error }: {
       <Undo2 size={14}/>{busy ? '撤回中…' : undone ? '继续撤回' : '一键撤回'}</button>}
     <button type="button" aria-label="关闭修改结果" disabled={busy} onClick={close}><X size={14}/></button>
     {expanded && <div ref={detail} className="micro-location micro-detail">
-      <small>第 {saved.index + 1} 段 · </small>
+      <small>{saved.choiceTitle || '第 ' + (saved.index + 1) + ' 段'} · </small>
       {paragraph.map((seg, i) => seg.type === 'eq' ? seg.text : <mark key={i}>{seg.text}</mark>)}
     </div>}
     {error && <div role="alert">{error}</div>}
@@ -199,10 +203,12 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
   const item = selection?.merged ?? fragments[index];
   const original = item?.text.slice(start, end) ?? '';
   const running = busy === 'generating';
+  const visibleStream = useReadableStream(stream, running);
   const direct = manual || !canGenerate;
   const output = direct ? manualDraft ?? (generated || original) : generated;
   const setOutput = direct ? setManualDraft : setGenerated;
-  const replacement = output.trim();
+  const choice = item?.choice;
+  const replacement = choice ? original.slice(0, -2) + (choice.type === 'checkbox' ? '单选' : '多选') : output.trim();
   const changed = !!replacement && original !== replacement;
   const changes = useMemo(() => changed ? editDiff(item.text, start, end, replacement) : [],
     [changed, item, start, end, replacement]);
@@ -253,10 +259,11 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
       if (epoch.current !== token) return;
       stop.current = undefined;
       if (!hit) { close(); return; }
-      const selected = resolveTextHit(value.fragments, hit, value.documentText);
+      const selected = resolveTextHit(value.fragments, hit, value.documentText, value.choices);
       if (selected) choose(selected);
       else {
-        setError('这处文字无法唯一定位，请划选一段连续的原文。');
+        setError(hit.choice ? '无法核对这组选项。请选择同组的原生单选框或多选框，改标签文字可直接划选。'
+          : '这处文字无法唯一定位，请划选一段连续的原文。');
         pick(value);
       }
     }, message => { if (epoch.current === token) setError(message); });
@@ -275,10 +282,10 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
         setSaved(undefined);
       }
       setSnapshot(value); setBusy(null);
-      if (!value.fragments.length) { setError('没有可以改写的正文。'); return; }
+      if (!value.fragments.length && !value.choices?.length) { setError('没有可以改写的正文。'); return; }
       const hit = useSelection ? (value.initial ?? initialHit) : undefined;
       if (hit) {
-        const at = resolveTextHit(value.fragments, hit, value.documentText);
+        const at = resolveTextHit(value.fragments, hit, value.documentText, value.choices);
         if (at) { choose(at); return; }
         setError('原选区已经变化，请重新选择。');
       }
@@ -307,7 +314,7 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
 
   useLayoutEffect(() => {
     const container = area.current?.parentElement;
-    const highlight = area.current?.querySelector('mark,del,ins');
+    const highlight = area.current?.querySelector('.rewrite-compare,mark,del,ins');
     if (!container || !highlight || container.scrollHeight <= container.clientHeight) return;
     const rect = highlight.getBoundingClientRect(), view = container.getBoundingClientRect();
     if (rect.top < view.top || rect.top > view.bottom - 24) {
@@ -364,7 +371,7 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
       if (revert && nextUndo && history.current.version) {
         const version = await nextUndo.undo(history.current.version);
         history.current = { version, steps: version ? history.current.steps.slice(0, -1) : [] };
-        setSaved({ index: nextUndo.index, changes: nextUndo.changes, undone: true });
+        setSaved({ index: nextUndo.index, choiceTitle: nextUndo.choiceTitle, changes: nextUndo.changes, undone: true });
         onShowSource?.();
         setShowHistory(false);
         if (open) {
@@ -378,8 +385,9 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
         const { version, undo } = await snapshot.apply(item, start, end, replacement);
         motion.current?.complete();
         const steps = history.current.version === snapshot.reader?.version ? history.current.steps : [];
-        history.current = { version, steps: version ? [...steps.slice(-99), { index, changes, undo }] : [] };
-        setSaved({ index, changes, undone: false });
+        const change = { index, changes, choiceTitle: choice?.title };
+        history.current = { version, steps: version ? [...steps.slice(-99), { ...change, undo }] : [] };
+        setSaved({ ...change, undone: false });
         if (!children) onDismiss?.();
         else onShowSource?.();
         reset();
@@ -399,7 +407,7 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
       {open && selection && <div><small>{changed ? '待确认' : '正在改写'}</small>
         {changed ? <InlineChange parts={changes} /> : original}</div>}
       {live.slice().reverse().map((step, i) => <div key={live.length - i}>
-        <small>第 {step.index + 1} 段 · 已替换</small><InlineChange parts={step.changes} />
+        <small>{step.choiceTitle || '第 ' + (step.index + 1) + ' 段'} · 已替换</small><InlineChange parts={step.changes} />
       </div>)}
       {!open && nextUndo && <button type="button" className="micro-undo" disabled={frozen} onClick={undo}>
         <Undo2 size={14} />撤回上次</button>}
@@ -448,17 +456,17 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
       {selection ? <button type="button" aria-label="重选文字" title="重选文字" disabled={!!busy}
         onClick={() => { reset(); setSelection(undefined); if (snapshot) pick(snapshot); }}><ArrowLeft size={15}/></button>
         : <Crosshair size={16} aria-hidden="true" />}
-      {selection && !direct && canUsePresets ? <RewritePresets disabled={frozen} onPick={text => {
+      {selection && !choice && !direct && canUsePresets ? <RewritePresets disabled={frozen} onPick={text => {
         setInstruction(value => value.trim() ? text + '。' + value : text);
         field.current?.focus({ preventScroll: true });
-      }} /> : <strong>{selection && direct ? '直接改字' : 'AI 改写'}</strong>}
+      }} /> : <strong>{selection && direct && !choice ? '直接改字' : 'AI 改写'}</strong>}
       <span role="status">{selection ? changed ? '预览改动' : '已选文字'
-        : busy === 'loading' ? '正在读取原文…' : !snapshot ? '' : searching ? '定位原文' : '点选一段，或划选文字'}</span>
+        : busy === 'loading' ? '正在读取原文…' : !snapshot ? '' : searching ? '定位原文' : web && snapshot.choices?.length ? '点选段落、选项组或划词' : '点选一段，或划选文字'}</span>
       {!selection && !snapshot && error && <button type="button" aria-label="重试读取原文"
         disabled={frozen} onClick={() => void begin(!!startOpen)}><RefreshCw size={14}/>重试</button>}
       {!selection && snapshot && !searching && <button type="button" aria-label="搜索原文" title="搜索原文"
         onClick={() => { cancel(); setError(''); setSearching(true); }}><Search size={15}/></button>}
-      {selection && canGenerate && !rewriteError && <button type="button" disabled={frozen}
+      {selection && !choice && canGenerate && !rewriteError && <button type="button" disabled={frozen}
         onClick={switchMode}>{direct ? <Sparkles size={15}/> : <Pencil size={14}/>}
         {direct ? '用 AI 改写' : '直接改字'}</button>}
       {compactRecord && historyButton}
@@ -478,12 +486,12 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
       <div className="micro-preview" data-writing={busy === 'writing' || undefined}>
         <div className="micro-review">
           <div className="micro-location" ref={area} onMouseUp={refine} onTouchEnd={refine} aria-live="polite">
-            {!changed || (running && stream) ? <>
-              {item.text.slice(0,start)}<mark>{running && stream ? stream : original}</mark>{item.text.slice(end)}
+            {choice ? <ChoicePreview group={choice} /> : !changed || (running && visibleStream) ? <>
+              {item.text.slice(0,start)}<mark>{running && visibleStream ? visibleStream : original}</mark>{item.text.slice(end)}
             </> : <InlineChange parts={changes} />}
           </div>
-          {running && <RewriteProgress thinking={thinking} writing={!!stream}/>}
-          {changed && snapshot?.reader && !running && <ReaderChecks key={item.offset + ':' + start + ':' + end}
+          {running && <RewriteProgress thinking={thinking} writing={!!visibleStream}/>}
+          {changed && !choice && snapshot?.reader && !running && <ReaderChecks key={item.offset + ':' + start + ':' + end}
             source={snapshot.reader.source} draft={{ version: snapshot.reader.version, offset: item.offset,
               original: item.text, replacement: item.text.slice(0, start) + replacement + item.text.slice(end) }}
             disabled={!!busy} onState={setCheckState} canRestore={quote => !!restoreQuote(original, replacement, quote)}
@@ -496,7 +504,7 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
         {rewriteError}<button type="button" onClick={switchMode} disabled={frozen}>直接改字</button>
       </div>}
       {error && <div role="alert">{error}</div>}
-      <AskField inputRef={field} label={direct ? '替换为' : '修改要求'} value={direct ? output : instruction}
+      {!choice && <AskField inputRef={field} label={direct ? '替换为' : '修改要求'} value={direct ? output : instruction}
         placeholder={direct ? '直接输入替换文字' : changed ? '还要怎么改？' : '说说想怎么改'}
         maxLength={direct ? 8000 : 2000} onChange={value => {
           setError(''); setRewriteError('');
@@ -505,18 +513,18 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
         }}
         blocked={!!busy || disabled} busy={running} hideSend={direct}
         disabled={review || !instruction.trim()} sendLabel="发送修改要求" onSubmit={() => generate()}
-        onStop={() => { cancel(); setBusy(null); setStream(''); setThinking(''); }} />
+        onStop={() => { cancel(); setBusy(null); setStream(''); setThinking(''); }} />}
       {confirm && <div className="rewrite-actions">
         {!direct && previousRequest && <button type="button" disabled={frozen} onClick={() => generate(previousRequest)}>
           <RefreshCw size={13}/>换一种</button>}
-        <button type="button" disabled={frozen} title="复制改稿" aria-label="复制改稿" onClick={async () => {
+        {!choice && <button type="button" disabled={frozen} title="复制改稿" aria-label="复制改稿" onClick={async () => {
           try { await navigator.clipboard.writeText(replacement); setCopied(true); }
           catch { setError('复制失败，请选中文字手动复制。'); }
-        }}>{copied ? '已复制' : <Copy size={14}/>}</button>
+        }}>{copied ? '已复制' : <Copy size={14}/>}</button>}
         <button className="rewrite-cancel" type="button" disabled={busy === 'writing'} onClick={close}>取消</button>
         <Button variant="primary" size="sm" className="micro-apply" disabled={frozen || replacement.length > 8000}
           onClick={() => void write(false)}>
-          {busy === 'writing' ? '正在替换…' : web ? (confirmRisk ? '仍要发布' : '替换并发布') : (confirmRisk ? '仍然替换' : '替换原文')}
+          {busy === 'writing' ? '正在替换…' : choice ? (choice.type === 'radio' ? '改为多选并发布' : '改为单选并发布') : web ? (confirmRisk ? '仍要发布' : '替换并发布') : (confirmRisk ? '仍然替换' : '替换原文')}
         </Button>
       </div>}
       {!direct && model && <div className="context-ask-hint"><span>{model}</span></div>}

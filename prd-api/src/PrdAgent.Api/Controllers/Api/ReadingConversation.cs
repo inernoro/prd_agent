@@ -9,7 +9,6 @@ using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Database;
-using PrdAgent.Infrastructure.Services.AssetStorage;
 
 namespace PrdAgent.Api.Controllers.Api;
 
@@ -79,8 +78,7 @@ internal static class ReadingSkills
                 var services = context.RequestServices;
                 try
                 {
-                    var zip = await MarketplaceSkillArchive.ReadAsync(item, services.GetRequiredService<IAssetStorage>(),
-                        services.GetRequiredService<IHttpClientFactory>(), ct);
+                    var zip = await services.GetRequiredService<MarketplaceArchiveReader>().ReadAsync(item, ct);
                     text = ReadGuide(zip);
                 }
                 catch (Exception ex) when (ex is InvalidDataException or IOException or HttpRequestException or NotSupportedException

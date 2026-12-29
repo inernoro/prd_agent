@@ -630,3 +630,59 @@ it.each([['## ', '## 新标题'], ['1. ', '2. 新标题']])('知识库作者没�
     expect(apply).toHaveBeenCalledWith(fragment, prefix.length, fragment.text.length, '新标题');
   } finally { dispose(); }
 });
+
+it('失败后的自动回填不会串给下一个技能，手写改稿仍可与任意技能一起发送', async () => {
+  const { root, input, type, button, dispose } = editor();
+  const monthly = { kind: 'market' as const, id: '1', label: 'monthly-report' };
+  const board = { kind: 'market' as const, id: '2', label: 'goal-pipeline-board' };
+  const run = vi.fn();
+  function Reader() {
+    const [draft, setDraft] = useState('先算月增长');
+    const [skill, setSkill] = useState<import('../web-hosting/ask/askTypes').ReadingSkill | undefined>(monthly);
+    return <ContextAsk title="复盘" placeholder="请提问"
+      messages={[{ role: 'user', id: 'u', skill: monthly, content: '先算月增长' },
+        { role: 'assistant', id: 'a', content: '', error: '没有读取到技能包' }]} draft={draft} onDraft={setDraft}
+      localSkills={[monthly, board]} skill={skill} onSkill={setSkill} allowMarket={false} isBusy={false}
+      onPick={text => run(skill, text)} onCancel={vi.fn()} openingQuestions={[]} refusal={null}
+      onLogin={vi.fn()} onRetry={vi.fn()} phaseMessage="" elapsedSeconds={0} />;
+  }
+  function select(label: string) {
+    act(() => button('选择问答技能').click());
+    act(() => button(label).click());
+  }
+  try {
+    await act(async () => root.render(<Reader />));
+    select(board.label);
+    expect(input().value).toBe('');
+    expect(button('发送').disabled).toBe(false);
+    select(monthly.label);
+    expect(input().value).toBe('先算月增长');
+    type('先看延期事项');
+    select(board.label);
+    expect(run).not.toHaveBeenCalled();
+    act(() => button('发送').click());
+    expect(run).toHaveBeenCalledWith(board, '先看延期事项');
+  } finally { dispose(); }
+});
+
+it('检查项在同一个改写浮层中可试选，点发布才写入，不给模型发送控件源码', async () => {
+  const { root, el, button, dispose } = editor();
+  const group = { type: 'checkbox' as const, first: 0, total: 2, offset: 12, title: '检查项',
+    selected: [0, 1], disabled: [], labels: ['甲', '乙'], renamesFields: false };
+  const apply = vi.fn().mockResolvedValue({ version: 'v2', undo: vi.fn() });
+  try {
+    await act(async () => root.render(<MicroReplace sourceKey="web" web canGenerate startOpen
+      initialHit={{ choice: group, text: '甲' }} load={async () => ({ fragments: [], choices: [group], apply })} />));
+    const radios = el.querySelectorAll<HTMLInputElement>('.rewrite-choice input[type=radio]');
+    expect(radios.length).toBe(2);
+    expect(radios[0].checked).toBe(true);
+    act(() => radios[1].click());
+    expect(radios[0].checked).toBe(false);
+    expect(radios[1].checked).toBe(true);
+    expect(apply).not.toHaveBeenCalled();
+    await act(async () => button('改为单选并发布').click());
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply.mock.calls[0][0].choice).toEqual(group);
+    expect(streamDirectChat).not.toHaveBeenCalled();
+  } finally { dispose(); }
+});

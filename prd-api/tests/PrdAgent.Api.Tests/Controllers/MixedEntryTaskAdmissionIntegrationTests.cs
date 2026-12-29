@@ -30,6 +30,7 @@ using PrdAgent.Infrastructure.LlmGateway;
 using PrdAgent.Infrastructure.Security;
 using PrdAgent.Infrastructure.Services.AssetStorage;
 using PrdAgent.Infrastructure.Services.MarketplaceSkills;
+using PrdAgent.Api.Controllers.Api.MarketplaceSkills;
 using Shouldly;
 using Xunit;
 
@@ -212,7 +213,9 @@ public sealed class MixedEntryTaskAdmissionIntegrationTests
             return fixture;
         }
         internal MarketplaceSkillsController Marketplace() => Attach(new MarketplaceSkillsController(Business, _gateway, _accessor, _storage.Object,
-            new SkillZipMetadataExtractor(), _config, _factory.Object, NullLogger<MarketplaceSkillsController>.Instance, new MemoryCache(new MemoryCacheOptions())), nameof(MarketplaceSkillsController.Upload));
+            new SkillZipMetadataExtractor(), _config, new MarketplaceArchiveReader(_storage.Object, _factory.Object, Mock.Of<ICacheManager>(),
+                NullLogger<MarketplaceArchiveReader>.Instance, Mock.Of<Microsoft.Extensions.Hosting.IHostApplicationLifetime>()),
+            NullLogger<MarketplaceSkillsController>.Instance, new MemoryCache(new MemoryCacheOptions())), nameof(MarketplaceSkillsController.Upload));
         internal DefectAgentController Defect() => Attach(new DefectAgentController(Business, _gateway, NullLogger<DefectAgentController>.Instance,
             _storage.Object, Mock.Of<ICacheManager>(), null!, Mock.Of<IOpenPlatformService>(), _accessor, Mock.Of<IAgentApiKeyService>(), _config,
             _factory.Object, new DefectPolishService(_gateway, Business, NullLogger<DefectPolishService>.Instance), new AdminPushDispatchSignal(),

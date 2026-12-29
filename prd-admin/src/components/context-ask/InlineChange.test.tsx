@@ -67,3 +67,15 @@ it('只向可核对的落点演示，窗口移动即停止，减少动态效果�
     else Reflect.deleteProperty(Element.prototype, 'animate');
   }
 });
+
+it.each([
+  ['把一份骑行产品需求，变成可演示的作品', '让骑行需求从纸上走进演示现场'],
+  ['第一段。'.repeat(90) + '新的骑行计划', '第二段。'.repeat(85) + '按天气安排路线'],
+])('多处改动各自读得通，完整保留字符和方向', (before, after) => {
+  const el = review(before, after);
+  expect(el.querySelectorAll('.micro-arrow')).toHaveLength(0);
+  expect(el.querySelector('[data-side="del"] .rewrite-sentence')?.textContent).toBe(before);
+  expect(el.querySelector('[data-side="add"] .rewrite-sentence')?.textContent).toBe(after);
+  expect(el.querySelector('del')).not.toBeNull();
+  expect(el.querySelector('ins')).not.toBeNull();
+});
