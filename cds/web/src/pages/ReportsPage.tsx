@@ -243,6 +243,7 @@ export function ReportsPage(): JSX.Element {
 
   const [state, setState] = useState<ListState>({ status: 'loading' });
   const [projects, setProjects] = useState<ProjectLite[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
   const [folders, setFolders] = useState<ReportFolder[]>([]);
   const [activeProjectFilter, setActiveProjectFilter] = useState<ProjectFilter>('all');
   const [activeFolder, setActiveFolder] = useState<FolderFilter>('all');
@@ -479,9 +480,11 @@ export function ReportsPage(): JSX.Element {
   // 项目列表用于关联下拉 + 当前项目名展示（best-effort，失败不阻断）。
   useEffect(() => {
     let cancelled = false;
+    setProjectsLoading(true);
     apiRequest<{ projects?: ProjectLite[] }>('/api/projects')
       .then((res) => { if (!cancelled) setProjects(res.projects ?? []); })
-      .catch(() => { if (!cancelled) setProjects([]); });
+      .catch(() => { if (!cancelled) setProjects([]); })
+      .finally(() => { if (!cancelled) setProjectsLoading(false); });
     return () => { cancelled = true; };
   }, []);
 
@@ -948,7 +951,7 @@ export function ReportsPage(): JSX.Element {
                   ariaLabel="验收项目"
                   value={projectId}
                   projects={topBarProjectOptions}
-                  loading={state.status === 'loading' && projects.length === 0}
+                  loading={projectsLoading}
                   onChange={handleTopBarProjectChange}
                 />
               ),
