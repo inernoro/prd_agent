@@ -150,8 +150,17 @@ export function archiveLogView(state: StateService, branchId: string, target: ob
       && latest.logs === entry.logs) {
     return { archiveId: latest.id, reused: true };
   }
-  const created = state.appendContainerLogArchive(branchId, { ...entry, masked: true });
-  state.save([{ kind: 'global' }]);
-  recentViews.set(target, { archiveId: created.id, runtimeId });
-  return { archiveId: created.id, reused: false };
+  // A synchronous JSON save failure must not evict the last known good
+  // capture. This list is bounded. No await or shared-state copy here.
+  const before = prior.slice();
+  try {
+    const created = state.appendContainerLogArchive(branchId, { ...entry, masked: true });
+    state.save([{ kind: 'global' }]);
+    recentViews.set(target, { archiveId: created.id, runtimeId });
+    return { archiveId: created.id, reused: false };
+  } catch (error) {
+    const active = state.getContainerLogArchives(branchId);
+    active.splice(0, active.length, ...before);
+    throw error;
+  }
 }

@@ -2784,6 +2784,78 @@ describe('Branch Routes', () => {
     };
     const read = (profileId = 'api', query = '') => request(server, 'POST', endpoint + query, { profileId });
     const archive = () => stateService.getContainerLogArchives('log-watch');
+    it.each(['save', 'appendContainerLogArchive'] as const)('读取成功但 %s 抛错，结束响应并允许持久化重试', async op => {
+      seed();
+      const secret = 'synthetic-private-fixture';
+      const failure = Object.assign(new Error(secret), { code: 'ENOSPC' });
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      vi.spyOn(stateService, op).mockImplementationOnce(() => { throw failure; });
+      const result = await Promise.race([read(), new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('归档发生错误后未结束请求')), 1500).unref();
+      })]);
+      expect(result.status).toBe(500);
+      expect(result.body).toMatchObject({ code: 'runtime.logs_archive_failed', requestId: expect.any(String), retryable: true });
+      expect(archive()).toHaveLength(0);
+      const failures = events.mock.calls.map(([e]) => e).filter(e => e.action === 'container.logs.archive-failed');
+      expect(failures).toMatchObject([{ requestId: (result.body as any).requestId, details: { stage: 'archive', storageCode: 'ENOSPC' } }]);
+      expect(JSON.stringify([failures, result.body])).not.toContain(secret);
+      expect((await read()).status).toBe(200);
+      expect(archive()).toHaveLength(1);
+    });
+    it.each([0, 4, 17, 33, 260000])('裁剪点在多行凭据附近 %i 字节，归档与审计始终脱敏', async offset => {
+      seed();
+      const secret = 'fixture-private-body-7654321';
+      const events = vi.spyOn(serverEventLogStore, 'record');
+      const head = '-----BEGIN OPENSSH PRIVATE KEY-----\n';
+      const end = secret + '\n-----END OPENSSH PRIVATE KEY-----\nsafe-last-message\n';
+      const padding = 'y'.repeat(256 * 1024 + offset - head.length - end.length - 1) + '\n';
+      const start = 'x'.repeat(98) + '\n' + head;
+      vi.spyOn(containerService, 'streamLogs').mockImplementation((_name, data, close) => {
+        queueMicrotask(() => {
+          data(start.slice(0, 107)); data(start.slice(107)); data(padding); data(end);
+          close({ reason: 'closed' });
+        });
+        return new AbortController();
+      });
+      expect((await request(server, 'GET', endpoint + '-stream/api?unmask=1')).status).toBe(200);
+      const closed = events.mock.calls.map(([e]) => e).filter(e => e.action === 'container.logs.stream-closed');
+      expect(closed).toHaveLength(1);
+      expect(archive()[0]?.logs).toContain('safe-last-message');
+      expect(JSON.stringify([closed, archive()]).includes(secret)).toBe(false);
+    });
+    it('晚加入的日志查看者从私钥中间恢复，跨字节和行窗口继续遮蔽，清空后不串流', async () => {
+      const { BoundedLogTail } = await import('../../src/services/bounded-log-tail.js');
+      const { maskSecrets } = await import('../../src/services/secret-masker.js');
+      const original = '-----BEGIN RSA PRIVATE KEY-----\nfirst\nsecond\n';
+      for (const capacity of [12, 32, 58, 200]) {
+        const replay = new BoundedLogTail(capacity);
+        for (const c of original) replay.append(c);
+        const follower = new BoundedLogTail();
+        follower.append(replay.text(1));
+        follower.append('private-last-line\n');
+        expect(maskSecrets(follower.text(undefined, true))).not.toContain('private-last-line');
+        follower.append('-----END RSA PRIVATE KEY-----\nordinary\n');
+        const closed = maskSecrets(follower.text(undefined, true));
+        expect(closed).not.toContain('second');
+        expect(closed).toContain('ordinary');
+        replay.clear();
+        replay.append('normal\n');
+        expect(replay.text(1)).toBe('normal\n');
+      }
+    });
+    it('磁盘写满不会挤掉已保存的历史现场，异常信息不回显', async () => {
+      seed();
+      for (let i = 0; i < 10; i++) stateService.appendContainerLogArchive('log-watch', {
+        profileId: 'web', source: 'deploy-finalize', masked: true, logs: 'incident-' + i,
+      });
+      const ids = archive().map(x => x.id);
+      vi.spyOn(stateService, 'save').mockImplementationOnce(() => { throw new Error('readonly-private-path'); });
+      vi.spyOn(serverEventLogStore, 'record').mockImplementationOnce(() => { throw new Error('audit-private-path'); });
+      const response = await read();
+      expect(response.status).toBe(500);
+      expect(JSON.stringify(response.body)).not.toContain('private-path');
+      expect(archive().map(x => x.id)).toEqual(ids);
+    });
     it('双栏跟随每次仍读并审计，相同正文不挤掉故障现场或反复写入全局状态', async () => {
       const branch = seed();
       stateService.appendContainerLogArchive(branch.id, {

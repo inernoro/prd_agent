@@ -19549,47 +19549,66 @@ export function createBranchRouter(deps: RouterDeps): Router {
         })]);
       } finally { if (timer) clearTimeout(timer); }
     };
-    let logs: string;
-    let missing = false;
+    let stage: 'observation' | 'archive' = 'observation';
     try {
-      logs = await containerService.getLogs(svc.runtimeKind === 'static' ? containerName : containerId || containerName, 500, auditFailure);
-    } catch (error) {
-      const failure = error instanceof ContainerLogReadError ? error : new ContainerLogReadError('unavailable');
-      if (!failureObserved) await auditFailure(failure);
-      if (failure.reason !== 'missing') {
-        res.status(503).json({ error: unavailable, code: 'runtime.logs_unavailable', retryable: true, requestId });
+      let logs: string;
+      let missing = false;
+      try {
+        logs = await containerService.getLogs(svc.runtimeKind === 'static' ? containerName : containerId || containerName, 500, auditFailure);
+      } catch (error) {
+        const failure = error instanceof ContainerLogReadError ? error : new ContainerLogReadError('unavailable');
+        if (!failureObserved) await auditFailure(failure);
+        if (failure.reason !== 'missing') {
+          res.status(503).json({ error: unavailable, code: 'runtime.logs_unavailable', retryable: true, requestId });
+          return;
+        }
+        missing = true;
+        logs = `容器 ${containerName} 不存在，可能已被清理。请核对分支当前版本。`;
+      }
+      if (!current()) {
+        if (!missing) serverEventLogStore?.record({
+          category: 'container', severity: 'warn', source: 'container-logs-api', action: 'container.logs.changed',
+          message: '读取期间服务已切换，返回内容已丢弃。', projectId, branchId: id, profileId: name, containerName, requestId,
+          details: { bytes: Buffer.byteLength(logs), elapsedMs: Date.now() - started, omitted: 'target-changed' },
+        });
+        res.status(409).json({ error: '日志读取期间服务已切换，请刷新后查看。', code: 'runtime.logs_changed', retryable: true, requestId });
         return;
       }
-      missing = true;
-      logs = `容器 ${containerName} 不存在，可能已被清理。请核对分支当前版本。`;
-    }
-    if (!current()) {
-      if (!missing) serverEventLogStore?.record({
-        category: 'container', severity: 'warn', source: 'container-logs-api', action: 'container.logs.changed',
-        message: '读取期间服务已切换，返回内容已丢弃。', projectId, branchId: id, profileId: name, containerName, requestId,
-        details: { bytes: Buffer.byteLength(logs), elapsedMs: Date.now() - started, omitted: 'target-changed' },
+      // Unmasking is a response permission, never a storage policy.
+      const masked = maskSecretsText(logs, { mask: true });
+      const tail = new BoundedLogTail();
+      tail.append(masked);
+      const persisted = tail.text();
+      tail.clear();
+      stage = 'archive';
+      const archived = archiveLogView(stateService, id, viewTarget, containerId, {
+        projectId, profileId: name, containerName, hostPort, status, source: 'container-logs-api', logs: persisted,
+        ...(missing ? { message: 'container logs requested after container disappeared' } : {}),
       });
-      res.status(409).json({ error: '日志读取期间服务已切换，请刷新后查看。', code: 'runtime.logs_changed', retryable: true, requestId });
-      return;
+      if (!missing) serverEventLogStore?.record({
+        category: 'container', severity: 'info', source: 'container-logs-api', action: 'container.logs.read',
+        message: `container logs read via API for ${containerName}`,
+        projectId, branchId: id, profileId: name, containerName, status, requestId,
+        ...(!archived.reused ? { logs: normalizeLogText(persisted, 500) } : {}),
+        details: { masked: true, hostPort, ...archived, bytes: Buffer.byteLength(logs), elapsedMs: Date.now() - started },
+      });
+      res.json(logPayloadForHumanView(req, { logs: shouldMask(req) ? masked : logs }));
+    } catch (error) {
+      const cause = (error as NodeJS.ErrnoException | null)?.code;
+      const storageCode = typeof cause === 'string' && /^(ENOSPC|EACCES|EDQUOT|EROFS|EPERM|EIO)$/.test(cause) ? cause : 'unconfirmed';
+      const message = stage === 'archive' ? '日志已读取，但未能保存归档。请检查存储后重试。' : '日志诊断暂时不可用，请稍后重试。';
+      const code = stage === 'archive' ? 'runtime.logs_archive_failed' : 'runtime.logs_unavailable';
+      try {
+        serverEventLogStore?.record({
+          category: 'container', severity: 'error', source: 'container-logs-api',
+          action: stage === 'archive' ? 'container.logs.archive-failed' : 'container.logs.unavailable',
+          message, projectId, branchId: id, profileId: name, containerName, requestId,
+          details: { stage, storageCode, code, elapsedMs: Date.now() - started },
+        });
+      } catch { console.warn('[container-logs-api] diagnostic write failed', { stage, storageCode }); }
+      if (!res.headersSent) res.status(stage === 'archive' ? 500 : 503).json({ error: message, code, retryable: true, requestId });
+      else if (!res.writableEnded) res.end();
     }
-    // Unmasking is a response permission, never a storage policy.
-    const masked = maskSecretsText(logs, { mask: true });
-    const tail = new BoundedLogTail();
-    tail.append(masked);
-    const persisted = tail.text();
-    tail.clear();
-    const archived = archiveLogView(stateService, id, viewTarget, containerId, {
-      projectId, profileId: name, containerName, hostPort, status, source: 'container-logs-api', logs: persisted,
-      ...(missing ? { message: 'container logs requested after container disappeared' } : {}),
-    });
-    if (!missing) serverEventLogStore?.record({
-      category: 'container', severity: 'info', source: 'container-logs-api', action: 'container.logs.read',
-      message: `container logs read via API for ${containerName}`,
-      projectId, branchId: id, profileId: name, containerName, status, requestId,
-      ...(!archived.reused ? { logs: normalizeLogText(persisted, 500) } : {}),
-      details: { masked: true, hostPort, ...archived, bytes: Buffer.byteLength(logs), elapsedMs: Date.now() - started },
-    });
-    res.json(logPayloadForHumanView(req, { logs: shouldMask(req) ? masked : logs }));
   });
 
   router.get('/branches/:id/container-log-archives', (req, res) => {
