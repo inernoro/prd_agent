@@ -52,6 +52,46 @@ export function pathTo(s: Pick<Tree, 'directions'>, id: string | undefined): str
 /** 进来时展开哪一支：最近拆出来的那一条所在的那一层 */
 export const latestOpen = (s: Pick<Tree, 'directions'>) => [...s.directions].reverse().find(d => !inBand(d))?.parentId;
 
+/** 当前路径以及接下来可选的那一排。作品跟随所属方向，不会因为打开作品架而断线。 */
+export function branchLight(tree: Pick<Tree, 'directions'>, id?: string) {
+  const path = pathTo(tree, id);
+  const route = new Set<string>([ORIGIN]);
+  const visible = new Set<string>([ORIGIN]);
+  if (path.length) {
+    for (const key of path) {
+      route.add(key);
+      route.add(shelfOf(key));
+    }
+    for (const key of route) visible.add(key);
+    for (const kid of kidsOf(tree, path[path.length - 1])) {
+      visible.add(kid.id);
+      visible.add(shelfOf(kid.id));
+    }
+  }
+  return { path, route, visible };
+}
+
+/** 星图沿用画布的行列和分组。只压缩卡片阅读空间，不受折叠、临时拖拽和作品高度影响。 */
+export function constellation(tree: Tree, order: readonly string[], width: number, height: number) {
+  const grid = layoutTree({ directions: tree.directions, works: [] }, undefined, () => 108, undefined, true, order);
+  grid.delete('slot');
+  const points = new Map([...grid].map(([id, b]) => [id, { x: b.x + b.w / 2, y: b.y }]));
+  const xs = [...points.values()].map(p => p.x), top = Math.min(108, height * .22);
+  const bottom = Math.max(1, ...[...points.values()].map(p => p.y));
+  const left = Math.min(...xs), right = Math.max(...xs);
+  // 宽树要用足高度来分隔文字，深树要用足宽度来分隔兄弟，不能让一个维度挤掉另一维。
+  const column = Math.max(.001, Math.min(1.06, (width - 28) / (right - left + LANE)));
+  const foot = height >= 560 ? 94 : 62;
+  const row = Math.max(.001, Math.min(1.04, (height - top - foot) / bottom));
+  const zoom = Math.min(column, row);
+  for (const point of points.values()) {
+    point.x *= column / zoom;
+    point.y *= row / zoom;
+  }
+  const view = { x: (width - (left + right) * column) / 2, y: top + Math.max(0, height - top - foot - bottom * row) / 2, zoom };
+  return { points, view, column, row, roomy: foot === 94 && row > .6 && column >= .3 };
+}
+
 const FIT = { top: '14px', bottom: '22px', left: '20px', right: '20px' } as const;
 /* 卡片密的时候，底部留给停靠的操作条 */
 const DOCKED = { ...FIT, bottom: '88px' } as const;
@@ -156,6 +196,29 @@ export function reveal(view: Viewport, card: Frame, room: ViewRoom): Viewport {
 /* 还没量到时的估计值，第一帧以后就换成真实高度 */
 const GUESS = { origin: 236, card: 300, work: 70 };
 
+/** 只预留几何位置，没有标题、节点或边。实到的卡片从左到右占用这些位置。 */
+export type BranchPlan = { id: string; parent: string; expected: number };
+export const branchSeat = (runId: string, index: number) => `seat-${runId}-${index}`;
+
+/** 生成之初把父星和新一排同时带进视野，不跟着流式文本追焦。 */
+export function branchView(view: Viewport, parent: Box, row: (Box & { height: number })[], room: ViewRoom): Viewport {
+  if (!row.length || !room.width || !room.height) return view;
+  const left = Math.min(...row.map(p => p.x)), right = Math.max(...row.map(p => p.x + p.w));
+  const top = 60, bottom = room.height - room.below;
+  const floor = Math.max(...row.map(p => p.y + p.height)) + 10;
+  const fit = Math.min((room.width - 48) / (right - left), (bottom - top) / (floor - parent.y));
+  const zoom = Math.min(view.zoom, Math.max(READABLE / BODY, fit));
+  // 已经有多排子节点时，优先把这次新长的这一排放进窗口。
+  const center = (room.width - (left + right) * zoom) / 2;
+  // 已展开的邻支可能把新一排推到一侧。能同时容纳时，给父卡和右上角的小地图留出空间。
+  const minX = 20 - left * zoom, maxX = room.width - 20 - right * zoom;
+  const inset = Math.max(12, ...room.over.filter(o => o.b > top && o.l > room.width * .6).map(o => room.width - o.l + 12));
+  const x = Math.max(minX, Math.min(maxX, Math.max(18 - parent.x * zoom,
+    Math.min(center, room.width - inset - (parent.x + parent.w) * zoom))));
+  const y = Math.max(top - (row[0].y - ROW_GAP) * zoom, Math.min(top - parent.y * zoom, bottom - floor * zoom));
+  return { x, y, zoom };
+}
+
 /** 整理只记下拖过的同一排里的左右顺序。别的分支、后来新长的卡以及服务端的顺序都不变。 */
 export function tidyOrder(previous: readonly string[], directions: Direction[], boxes: Map<string, Box>, moved: ReadonlyMap<string, Turn>) {
   const rows = new Map<string, string[]>();
@@ -198,7 +261,7 @@ function balance(groups: { left: number; width: number }[]) {
   }
 }
 
-export function layoutTree(s: Tree, ghost: Direction | undefined, size: (id: string) => number | undefined, open?: string, all = false, order: readonly string[] = []) {
+export function layoutTree(s: Tree & { branch?: BranchPlan }, ghost: Direction | undefined, size: (id: string) => number | undefined, open?: string, all = false, order: readonly string[] = []) {
   const boxes = new Map<string, Box>();
   const tree: Tree = ghost ? { ...s, directions: [...s.directions, ghost] } : s;
   const h = (id: string, kind: keyof typeof GUESS) => size(id) ?? GUESS[kind];
@@ -248,18 +311,25 @@ export function layoutTree(s: Tree, ghost: Direction | undefined, size: (id: str
         if (!last || last.length >= 3 || last[0].runId !== kid.runId) rows.push([kid]);
         else last.push(kid);
       }
+      const plan = s.branch?.parent === parent.id ? s.branch : undefined;
+      if (plan && !rows.some(row => row[0].runId === plan.id)) rows.push([]);
       if (!rows.length) return [];
-      const width = Math.max(...rows.map(row => row.length)) * pitch - GAP;
+      const width = Math.max(plan?.expected ?? 0, ...rows.map(row => row.length)) * pitch - GAP;
       const left = boxes.get(parent.id)!.x + (LANE - width) / 2;
-      return [{ rows, width, left }];
+      return [{ rows, width, left, plan }];
     }).sort((a, b) => a.left + a.width / 2 - b.left - b.width / 2);
     balance(groups);
     const start = floor + ROW_GAP;
     level = [];
-    for (const { left, width, rows } of groups) {
+    for (const { left, width, rows, plan } of groups) {
       let y = start;
       rows.forEach((row, index) => {
-        const rowX = left + (width + GAP - row.length * pitch) / 2;
+        const pending = plan && (!row.length || row[0].runId === plan.id) ? plan : undefined;
+        const count = Math.max(row.length, pending?.expected ?? 0);
+        const rowX = left + (width + GAP - count * pitch) / 2;
+        if (pending) for (let i = row.length; i < count; i++) {
+          boxes.set(branchSeat(pending.id, i), { x: rowX + i * pitch, y, w: LANE, into: index ? { x: left - GAP / 2, y: start - ROW_GAP / 2 } : undefined });
+        }
         let bottom = y;
         sorted(row).forEach((kid, i) => {
           bottom = Math.max(bottom, place(kid.id, rowX + i * pitch, y));
