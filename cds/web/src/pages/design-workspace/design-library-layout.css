@@ -10,7 +10,7 @@
 .dw-right { margin-left: auto; }
 .dw-library-bar {
   position: sticky;
-  top: calc(-1 * var(--cds-main-pt, 0px));
+  top: 0;
   z-index: 18;
   margin-block-start: calc(-1 * var(--cds-main-pt, 0px));
   padding-block: 0.5rem 0.45rem;
@@ -32,7 +32,7 @@
 .db-rail-subitem { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 6px; text-align: start; }
 @media (min-width: 960px) {
   .db-library-shell[data-has-rail] { grid-template-columns: 204px minmax(0, 1fr); column-gap: 20px; }
-  .db-library-rail { position: sticky; top: 2.75rem; max-height: calc(100dvh - 6.75rem); overflow-y: auto; padding-inline-end: 4px; border-right: 0; }
+  .db-library-rail { position: sticky; top: 3.1rem; max-height: calc(100dvh - 6.75rem); overflow-y: auto; padding-inline-end: 4px; border-right: 0; }
   .db-rail-mobile-toggle { display: none; }
 }
 @media (max-width: 959px) {

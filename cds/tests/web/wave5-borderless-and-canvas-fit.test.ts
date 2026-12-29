@@ -18,6 +18,7 @@ describe('CDS Wave 5 borderless surface, tight canvas edge-fit, and 375px mobile
     expect(indexCss).toMatch(/\.cds-settings-rail\s*\{[\s\S]{0,200}border-right:\s*0/);
 
     const barRule = libCss.slice(libCss.indexOf('.dw-library-bar {'), libCss.indexOf('}', libCss.indexOf('.dw-library-bar {')));
+    expect(barRule).toContain('top: 0;');
     expect(barRule).toContain('padding-block: 0.5rem 0.45rem');
     expect(barRule).not.toContain('calc(var(--cds-main-pt)');
   });
@@ -40,6 +41,7 @@ describe('CDS Wave 5 borderless surface, tight canvas edge-fit, and 375px mobile
     const taskSkeleton = readRepo('cds/web/src/components/skeletons/TaskScheduleSkeleton.tsx');
     const taskTable = readRepo('cds/web/src/pages/task-center/TaskTable.tsx');
     const runTable = readRepo('cds/web/src/pages/task-center/RunTable.tsx');
+    const platformTasks = readRepo('cds/web/src/pages/task-center/PlatformTasks.tsx');
     const reports = readRepo('cds/web/src/pages/ReportsPage.tsx');
     const settingsPage = readRepo('cds/web/src/pages/CdsSettingsPage.tsx');
     const maintenance = readRepo('cds/web/src/pages/cds-settings/tabs/MaintenanceTab.tsx');
@@ -62,6 +64,9 @@ describe('CDS Wave 5 borderless surface, tight canvas edge-fit, and 375px mobile
     expect(taskTable).toContain("export const TASK_LINE = ''");
     expect(runTable).toContain('查看日志');
     expect(runTable).not.toContain('variant="outline" size="sm" aria-expanded={open}');
+    expect(platformTasks).toContain('space-y-1');
+    expect(platformTasks).toContain('rounded-lg px-2.5 py-2.5');
+    expect(platformTasks).not.toContain('TASK_LINE');
 
     // Reports & Acceptance
     expect(reports).toContain('max-lg:flex-nowrap max-lg:overflow-x-auto');
@@ -74,7 +79,10 @@ describe('CDS Wave 5 borderless surface, tight canvas edge-fit, and 375px mobile
     expect(maintenance).not.toContain('下方有最近');
     expect(maintenance).toContain('line-clamp-2 break-words sm:line-clamp-none sm:truncate');
     expect(overviewTab).toContain('rounded-lg bg-ok-soft/75');
+    expect(disclosure).toContain("variant = 'bordered'");
     expect(disclosure).toContain('cds-bl-card overflow-hidden');
+    expect(settingsPage).toContain('<DisclosurePanel variant="borderless"');
+    expect(maintenance).toContain('variant="borderless"');
   });
 
   it('syncs tight edge-breathing margins, borderless primitives, and mobilePrimary into CDS Design Spec and FW-CDS-UI templates', () => {

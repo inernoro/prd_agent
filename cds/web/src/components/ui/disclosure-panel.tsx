@@ -10,6 +10,7 @@ export function DisclosurePanel({
   children,
   actionLabel,
   tone = 'default',
+  variant = 'bordered',
   className,
   summaryClassName,
   contentClassName,
@@ -21,6 +22,7 @@ export function DisclosurePanel({
   children: ReactNode;
   actionLabel?: ReactNode;
   tone?: 'default' | 'danger';
+  variant?: 'bordered' | 'borderless';
   className?: string;
   summaryClassName?: string;
   contentClassName?: string;
@@ -31,19 +33,22 @@ export function DisclosurePanel({
   // 又不与用户手动收/展打架（受控同步，不会被 React 重渲染强行翻回）。
   const [open, setOpen] = useState(defaultOpen);
   const resolvedActionLabel = actionLabel ?? (open ? '收起' : '展开');
+  const borderless = variant === 'borderless';
   return (
     <details
       open={open}
       onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
       className={cn(
-        'cds-bl-card overflow-hidden',
-        tone === 'danger' ? 'ring-1 ring-destructive/25' : undefined,
+        borderless
+          ? cn('cds-bl-card overflow-hidden', tone === 'danger' ? 'ring-1 ring-destructive/25' : undefined)
+          : cn('overflow-hidden rounded-md border bg-card/70 shadow-sm', tone === 'danger' ? 'border-destructive/25' : 'border-border'),
         className,
       )}
     >
       <summary
         className={cn(
-          'flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm transition-colors hover:bg-[hsl(var(--surface-sunken))]/55 [&::-webkit-details-marker]:hidden',
+          'flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm transition-colors [&::-webkit-details-marker]:hidden',
+          borderless ? 'hover:bg-[hsl(var(--surface-sunken))]/55' : 'hover:bg-muted/20',
           summaryClassName,
         )}
       >
@@ -56,7 +61,7 @@ export function DisclosurePanel({
         </span>
         <span className="shrink-0 text-xs text-muted-foreground">{resolvedActionLabel}</span>
       </summary>
-      <div className={cn('px-4 pb-4 pt-1', contentClassName)}>{children}</div>
+      <div className={cn(borderless ? 'px-4 pb-4 pt-1' : 'border-t border-border px-4 py-4', contentClassName)}>{children}</div>
     </details>
   );
 }

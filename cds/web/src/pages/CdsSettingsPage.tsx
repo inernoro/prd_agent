@@ -542,7 +542,7 @@ export function CdsSettingsPage(): JSX.Element {
                   {activeTab === 'maintenance' ? (
                     <div className="space-y-3">
                       <MaintenanceTab onToast={setToast} onOpenHistory={() => setActiveTab('update-history')} />
-                      <DisclosurePanel title="镜像与外观" subtitle="镜像加速和浏览器标签设置">
+                      <DisclosurePanel variant="borderless" title="镜像与外观" subtitle="镜像加速和浏览器标签设置">
                         <MirrorTab />
                       </DisclosurePanel>
                     </div>
