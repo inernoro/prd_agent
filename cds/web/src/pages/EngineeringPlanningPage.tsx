@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { BookOpen, CalendarDays, ChartNoAxesColumn, ChevronDown, List, Maximize2, Minimize2, Plus, RefreshCw, Target, Terminal, Triangle } from 'lucide-react';
 import { AppShell, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
+import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
+import { resolveScopedProjectId, useGlobalProjectScope } from '@/lib/globalProjectScope';
+import { PlanningAllProjectsView } from './engineering-planning/PlanningAllProjectsView';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { EngineeringPlanningSkeleton } from '@/components/skeletons/MenuWorkspaceSkeletons';
 import { apiRequest } from '@/lib/api';
@@ -60,18 +63,24 @@ export function EngineeringPlanningPage() {
   const pending = useRef<{ projectId: string; input: string; requestId: string }>();
   const working = useRef(false);
   const previousEvolution = useRef<{ scope: string; data: PlanningStats }>();
+  const globalProjectScope = useGlobalProjectScope();
   const projects = usePlanningRead<WorkspaceProjectList>('/api/projects', reload);
   const demo = projects.data?.workspaceDemoProjectId !== undefined;
   const options = workspaceProjects(projects.data);
-  const activeProject = params.get('project') || options[0]?.id || '';
+  const urlProjectParam = params.get('project');
+  const itemId = params.get('item') || '';
+  const itemKind = params.get('kind') || '';
+  const scopedProject = resolveScopedProjectId(urlProjectParam, globalProjectScope);
+  const activeProject = demo
+    ? (urlProjectParam || options[0]?.id || '')
+    : (scopedProject || (itemId ? (options[0]?.id || '') : ''));
+  const allProjectsMode = !demo && !activeProject && !itemId && options.length > 0;
   const allowed = options.some(row => row.id === activeProject);
   const target = allowed ? planningPath(activeProject) : null;
   const requestedUtility = params.get('tools');
   const utility = !demo && (requestedUtility === 'cli' || requestedUtility === 'spec' || requestedUtility === 'changes')
     ? requestedUtility : null;
   const requestedView = params.get('view') as PlanningView | null;
-  const itemId = params.get('item') || '';
-  const itemKind = params.get('kind') || '';
   const selectUtility = (value: string) => change({ tools: value, item: '', kind: '' });
   // Older links from design requirements carry a record, without an explicit view.
   const baseView: PlanningView = requestedView && views.includes(requestedView)
@@ -134,14 +143,6 @@ export function EngineeringPlanningPage() {
   };
   const refresh = () => updateReload(value => value + 1);
   function refreshStats() { setStatsReload(value => value + 1); }
-  useEffect(() => {
-    if (params.get('project') || !activeProject) return;
-    setParams(current => {
-      const next = new URLSearchParams(current);
-      next.set('project', activeProject);
-      return next;
-    }, { replace: true });
-  }, [activeProject, params, setParams]);
   useEffect(() => {
     if (actionEntry && actionEntry.key !== actionKey) setActionEntry(undefined);
   }, [actionEntry, actionKey]);
@@ -239,8 +240,27 @@ export function EngineeringPlanningPage() {
   const activeLabel = options.find(row => row.id === activeProject);
   const projectLabel = activeLabel?.aliasName || activeLabel?.name || activeProject;
   const tabs: PlanningView[] = debtLevel ? ['debts', 'map', 'evolution'] : ['timeline', 'plan'];
-  const header = <TopBar left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '工程规划' },
-    ...(recap ? [] : [{ label: debtLevel ? '工程债务' : '落地计划' }]), { label: viewLabels[view] }]} />}
+  const header = <TopBar left={<Crumb items={[
+    { label: 'CDS', href: '/project-list' },
+    { label: '工程规划' },
+    {
+      label: '',
+      dropdown: (
+        <TopBarProjectSwitcher
+          ariaLabel="选择项目"
+          allowAll={!demo}
+          value={allowed ? activeProject : ''}
+          projects={options}
+          disabled={busy}
+          loading={projects.loading && !projects.data}
+          unavailableValue={Boolean(activeProject) && !allowed && !projects.loading}
+          placeholderLabel={options.length ? '选择可访问的项目' : '暂无项目'}
+          onChange={selectProject}
+        />
+      ),
+    },
+    ...(allProjectsMode ? [] : [...(recap ? [] : [{ label: debtLevel ? '工程债务' : '落地计划' }]), { label: viewLabels[view] }]),
+  ]} />}
     right={data && !recap && view !== 'timeline' ? <span className="ep-top-date">今天 {monthDay(data.today)}</span> : undefined} />;
   const initialLoading = (projects.loading && !projects.data)
     || (allowed && (recap ? history.loading && !history.data : board.loading && !data));
@@ -284,15 +304,12 @@ export function EngineeringPlanningPage() {
     <Workspace fluid className={`ep-workspace ep-view-${view}`}>
       <header className="ep-workhead ep-workhead--v1">
         <h1>工程规划</h1>
-        <label className="ep-project-picker"><span className="sr-only">选择项目</span>
-          <select aria-label="选择项目" value={activeProject} disabled={busy || !options.length} onChange={event => selectProject(event.target.value)}>
-            {!allowed && <option value={activeProject}>{options.length ? '选择可访问的项目' : '暂无项目'}</option>}
-            {options.map(row => <option value={row.id} key={row.id}>{row.aliasName || row.name}</option>)}
-          </select>
-        </label>
         {demo && <span className="ep-caption">只读演示</span>}
         {levels}
-        {recap ? allowed && <div className="ep-page-actions">
+        {allProjectsMode ? <div className="ep-page-actions">
+          <button className="ep-button ep-icon-button" type="button" aria-label="刷新全部项目工程规划"
+            title="刷新全部项目工程规划" onClick={refresh}><RefreshCw aria-hidden /></button>
+        </div> : recap ? allowed && <div className="ep-page-actions">
           <button className="ep-button ep-icon-button" type="button" disabled={history.loading} aria-label="刷新决策记录"
             title="刷新决策记录" onClick={refresh}><RefreshCw aria-hidden /></button>
         </div> : <div className="ep-page-actions">
@@ -322,6 +339,10 @@ export function EngineeringPlanningPage() {
       }}>查看此次导入</button></>}</p>}
       {!action && error && <p className="ep-error" role="alert">{error}</p>}
       {projects.error ? <ReadStatus loading={false} error={projects.error} onRetry={refresh} />
+        : allProjectsMode ? <PlanningAllProjectsView projects={options} reload={reload} onEnterProject={(nextProject, nextView) => {
+          setPages([]); setSearch(''); setNotice(''); setImportBatch(''); setError(''); setActionEntry(undefined);
+          change({ project: nextProject, view: nextView, branch: '', tag: '', tagMatch: '', q: '', item: '', kind: '', focus: '', priority: '', owner: '', source: '', status: '', sort: '', batch: '' });
+        }} />
         : !allowed ? projects.loading ? <ContentLoading variant="rows" label="加载授权项目" />
           : <PlanningEmpty>{activeProject ? '没有可访问的工程规划项目，请选择已授权的项目。' : demo ? '此预览未配置只读演示项目。' : '当前没有可查看的项目'}</PlanningEmpty>
           : recap ? <>

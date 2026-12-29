@@ -6,6 +6,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, ChevronDown, X } from 'lucide-react';
 import { AppShell, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
+import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
+import { resolveScopedProjectId, useGlobalProjectScope, writeGlobalProjectScope } from '@/lib/globalProjectScope';
 import { LoadingBlock } from '@/pages/cds-settings/components';
 import { HEALTH_GOAL, fmtMs, isSpeedKind, meetsGoal, okPercent, speedKinds, speedKindName, type SpeedItem, type SpeedKind, type SpeedOverview } from '../../../src/shared/speed';
 import { usePlanningRead } from './engineering-planning/planning-ui';
@@ -22,7 +24,8 @@ const REFRESH_MS = 30_000;
 
 export function PerfPage() {
   const [params, setParams] = useSearchParams();
-  const projectId = params.get('project') ?? '';
+  const globalProjectScope = useGlobalProjectScope();
+  const projectId = resolveScopedProjectId(params.get('project'), globalProjectScope);
   const openKey = params.get('api') ?? '';
   const openProject = params.get('of') ?? projectId;
   const [reload, setReload] = useState(0);
@@ -66,18 +69,35 @@ export function PerfPage() {
   const worst = projectId ? [...kinds].sort((a, b) => b.slow - a.slow)[0] : active[0];
 
   const options = list.data?.projects ?? [];
-  const shell = (body: ReactNode) => <AppShell active="improvements" topbar={<TopBar left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '持续优化' }]} />} />} wide>
+  const mergedOptions = useMemo(() => {
+    if (!projectId || options.some(p => p.id === projectId)) return options;
+    return [{ id: projectId, name: names.get(projectId) ?? projectId }, ...options];
+  }, [options, projectId, names]);
+  const shell = (body: ReactNode) => <AppShell active="improvements" topbar={<TopBar left={<Crumb items={[
+    { label: 'CDS', href: '/project-list' },
+    { label: '持续优化' },
+    {
+      label: '',
+      dropdown: (
+        <TopBarProjectSwitcher
+          ariaLabel="系统"
+          allLabel="全部项目"
+          value={projectId}
+          projects={mergedOptions}
+          loading={list.loading}
+          onChange={next => go({ project: next, kind: '', api: '', of: '' })}
+        />
+      ),
+    },
+    ...(inKind ? [{ label: speedKindName(inKind) }] : []),
+  ]} />} />} wide>
     <Workspace fluid className="sp">{body}</Workspace></AppShell>;
 
   if (!data && !read.error) return shell(<LoadingBlock label="正在读取接口耗时" />);
   return shell(<div className="sp-page" key={projectId + inKind}>
     <header className="sp-head">
-      {(projectId || inKind) && <button type="button" className="cds-bl-fill sp-btn sp-back" onClick={() => go({ project: '', kind: '', api: '', of: '' })}><ArrowLeft aria-hidden />全部系统</button>}
-      {inKind ? <h1>{speedKindName(inKind)}</h1> : <span className="sp-pick"><select aria-label="系统" value={projectId} onChange={e => go({ project: e.target.value, kind: '', api: '', of: '' })}>
-        <option value="">全部系统</option>
-        {projectId && !options.some(p => p.id === projectId) && <option value={projectId}>{names.get(projectId) ?? projectId}</option>}
-        {options.map(p => <option key={p.id} value={p.id}>{p.aliasName || p.name}</option>)}
-      </select></span>}
+      {(projectId || inKind) && <button type="button" className="cds-bl-fill sp-btn sp-back" onClick={() => { writeGlobalProjectScope(''); go({ project: '', kind: '', api: '', of: '' }); }}><ArrowLeft aria-hidden />全部项目</button>}
+      {inKind ? <h1>{speedKindName(inKind)}</h1> : null}
       {data?.recording && <button type="button" className="cds-bl-fill sp-btn sp-std-btn" onClick={() => setStandards(true)}>什么算慢</button>}
     </header>
     {!inKind && <MemoryProgress key={projectId} project={projectId} reload={reload} range={params.get('memory')}
