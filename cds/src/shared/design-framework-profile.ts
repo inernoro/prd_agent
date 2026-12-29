@@ -766,14 +766,41 @@ function extractColorsFromMaterial(material: DesignMaterial): ColorSwatchSpec[] 
   if (Array.isArray(raw)) {
     return raw
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-      .map((item, idx) => ({
-        name: typeof item.name === 'string' ? item.name : `色彩 ${idx + 1}`,
-        cssVar: typeof item.cssVar === 'string' ? item.cssVar : `--token-color-${idx + 1}`,
-        lightHex: typeof item.light === 'string' ? item.light : typeof item.lightHex === 'string' ? item.lightHex : '#E8620A',
-        darkHex: typeof item.dark === 'string' ? item.dark : typeof item.darkHex === 'string' ? item.darkHex : '#FF7A33',
-        use: typeof item.use === 'string' ? item.use : '框架登记色彩令牌',
-        contrast: typeof item.contrast === 'string' ? item.contrast : '双主题 >= 4.5:1',
-      }));
+      .map((item, idx) => {
+        const rawUse =
+          typeof item.use === 'string'
+            ? item.use.trim()
+            : typeof item.usage === 'string'
+              ? item.usage.trim()
+              : '';
+        const varFromUse = /^(--[\w-]+)(?:\s*[·:：\-–—]\s*(.*))?$/.exec(rawUse);
+        const cssVar =
+          typeof item.cssVar === 'string' && item.cssVar.trim()
+            ? item.cssVar.trim()
+            : varFromUse
+              ? varFromUse[1]
+              : `--token-color-${idx + 1}`;
+        const cleanUse = varFromUse ? (varFromUse[2]?.trim() || rawUse) : rawUse || '框架登记色彩令牌';
+        const fallbackVal = typeof item.value === 'string' ? item.value : undefined;
+        return {
+          name: typeof item.name === 'string' ? item.name : `色彩 ${idx + 1}`,
+          cssVar,
+          lightHex:
+            typeof item.light === 'string'
+              ? item.light
+              : typeof item.lightHex === 'string'
+                ? item.lightHex
+                : fallbackVal ?? '#E8620A',
+          darkHex:
+            typeof item.dark === 'string'
+              ? item.dark
+              : typeof item.darkHex === 'string'
+                ? item.darkHex
+                : fallbackVal ?? '#FF7A33',
+          use: cleanUse,
+          contrast: typeof item.contrast === 'string' ? item.contrast : '双主题 >= 4.5:1',
+        };
+      });
   }
   if (raw && typeof raw === 'object') {
     return Object.entries(raw as Record<string, unknown>)
@@ -788,6 +815,50 @@ function extractColorsFromMaterial(material: DesignMaterial): ColorSwatchSpec[] 
       }));
   }
   return [];
+}
+
+function bucketExtractedColors(colors: ColorSwatchSpec[]): {
+  primary: ColorSwatchSpec[];
+  neutral: ColorSwatchSpec[];
+  semantic: ColorSwatchSpec[];
+  special: ColorSwatchSpec[];
+} {
+  const primary: ColorSwatchSpec[] = [];
+  const neutral: ColorSwatchSpec[] = [];
+  const semantic: ColorSwatchSpec[] = [];
+  const special: ColorSwatchSpec[] = [];
+
+  for (const sw of colors) {
+    const v = sw.cssVar.toLowerCase();
+    const hasRealVar = v.startsWith('--') && !v.startsWith('--token-color-');
+    if (hasRealVar) {
+      if (/^--(?:series|chart)/.test(v)) {
+        special.push(sw);
+      } else if (/^--(?:ok|warn|bad|danger|error|info|status)/.test(v)) {
+        semantic.push(sw);
+      } else if (/^--(?:primary-foreground|surface|bg|hairline|border|foreground|muted|text)/.test(v)) {
+        neutral.push(sw);
+      } else if (/^--(?:primary|brand|accent)/.test(v)) {
+        primary.push(sw);
+      } else {
+        primary.push(sw);
+      }
+      continue;
+    }
+
+    const key = `${sw.name} ${sw.use}`.toLowerCase();
+    if (/图表|数据系列|专用/.test(key)) {
+      special.push(sw);
+    } else if (/主操作文字|背景|卡片|弹层|输入|内嵌|分隔|边框|正文|辅助文字|灰/.test(key)) {
+      neutral.push(sw);
+    } else if (/正常|成功|待确认|警告|异常|错误|状态前景|信息状态/.test(key) || sw.name.trim() === '信息') {
+      semantic.push(sw);
+    } else {
+      primary.push(sw);
+    }
+  }
+
+  return { primary, neutral, semantic, special };
 }
 
 function extractTypeFromMaterial(material: DesignMaterial): TypeScaleRow[] {
@@ -1117,26 +1188,11 @@ function synthesizeCustomFrameworkProfile(framework: DesignFramework, revision?:
     : `${title} 适用模块`;
 
   const rawMaterialPresent = hasRegisteredRawMaterial(material);
-  const primaryColors = extractedColors.length
-    ? extractedColors.slice(0, 4)
-    : rawMaterialPresent
-      ? []
-      : template.primaryColors;
-  const neutralColors = extractedColors.length
-    ? extractedColors.slice(4, 12)
-    : rawMaterialPresent
-      ? []
-      : template.neutralColors;
-  const semanticColors = extractedColors.length
-    ? extractedColors.slice(12, 16)
-    : rawMaterialPresent
-      ? []
-      : template.semanticColors;
-  const specialColors = extractedColors.length
-    ? extractedColors.slice(16, 20)
-    : rawMaterialPresent
-      ? []
-      : template.specialColors;
+  const bucketed = extractedColors.length ? bucketExtractedColors(extractedColors) : null;
+  const primaryColors = bucketed ? bucketed.primary : rawMaterialPresent ? [] : template.primaryColors;
+  const neutralColors = bucketed ? bucketed.neutral : rawMaterialPresent ? [] : template.neutralColors;
+  const semanticColors = bucketed ? bucketed.semantic : rawMaterialPresent ? [] : template.semanticColors;
+  const specialColors = bucketed ? bucketed.special : rawMaterialPresent ? [] : template.specialColors;
 
   const synthesized: DesignFrameworkProfile = {
     ...template,
