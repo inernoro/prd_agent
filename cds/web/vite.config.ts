@@ -141,7 +141,8 @@ export default defineConfig({
           while (id.includes('/src/') && !seen.has(id)) {
             seen.add(id);
             const info = graph.getModuleInfo(id);
-            if (!info || info.isEntry) return;
+            // Rollup 在分块时仍会遍历已裁掉的路由。强制分块可能引用已被移除的共享样式。
+            if (!info || info.isEntry || info.isIncluded === false) return;
             if (info.dynamicImporters.length) {
               if (info.importers.length || !info.dynamicallyImportedIds.length) return;
               return /\/src\/pages\/([\w-]+Page)\.tsx$/.exec(id)?.[1];
