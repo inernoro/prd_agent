@@ -114,6 +114,9 @@ test('评审修复回归守卫：移动端快捷新建参数、全耗尽/停用�
   assert.ok(auditsSrc.includes('当前筛选条件下暂无匹配的操作审计记录'), '带筛选条件无结果时应区分空态并提供清除筛选');
   const modelsSrc = read('src/pages/ModelsPage.tsx');
   assert.ok(modelsSrc.includes('data-a3="model-mobile-card"') && modelsSrc.includes('onChange={() => togglePick(m.id)}'), '手机端模型卡片应保留复选框以便批量维护');
+  const keysSrc = read('src/pages/ServiceKeysPage.tsx');
+  const mobileKeysChunk = keysSrc.slice(keysSrc.indexOf('data-a3="key-mobile-card"'));
+  assert.ok(mobileKeysChunk.includes('type="checkbox"') && mobileKeysChunk.includes('setPicked'), '手机端接入密钥卡片应保留复选框以便批量撤销与子集导出');
 
   const { createServer } = await import('vite');
   const router = await import('react-router-dom');

@@ -2258,6 +2258,21 @@ export function ServiceKeysPage() {
                     onClick={() => openDetailDrawer(k.id)}
                   >
                     <div className="lg-mcard-head">
+                      <input
+                        type="checkbox"
+                        className="a3-cb"
+                        aria-label={`选择 ${k.name}`}
+                        checked={picked.has(k.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() =>
+                          setPicked((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(k.id)) next.delete(k.id);
+                            else next.add(k.id);
+                            return next;
+                          })
+                        }
+                      />
                       <div className="lg-mcard-title-col">
                         <span className="lg-mcard-title">{k.name}</span>
                         <span className="lg-mcard-sub a3-mono">
