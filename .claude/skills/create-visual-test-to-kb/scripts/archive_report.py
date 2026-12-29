@@ -5357,6 +5357,68 @@ def resolve_visual_speed_segments(a, manifest_path):
     return _resolve_video_meta_field(a, manifest_path, "speedSegments")
 
 
+def resolve_visual_degradations(a, manifest_path):
+    """读取录屏元数据中的结构化探测降级记录，防止主探测器降级被静默吞掉。"""
+    if getattr(a, "no_video", False):
+        return []
+    candidates = []
+    if getattr(a, "video", None):
+        candidates.append(Path(a.video).with_suffix(".meta.json"))
+    mdir = Path(manifest_path).resolve().parent
+    candidates.append(mdir / "walkthrough.meta.json")
+    metas = []
+    for meta_file in candidates:
+        if meta_file.is_file():
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                if isinstance(meta, dict):
+                    metas.append(meta)
+                    break
+            except Exception:
+                pass
+    if not metas:
+        status_file = mdir / "video-status.json"
+        if status_file.is_file():
+            try:
+                st = json.loads(status_file.read_text(encoding="utf-8"))
+                meta = st.get("meta")
+                if isinstance(meta, dict):
+                    metas.append(meta)
+            except Exception:
+                pass
+    for meta in metas:
+        items = meta.get("degradations")
+        if isinstance(items, list) and items:
+            return [dict(item) for item in items if isinstance(item, dict)]
+        if meta.get("freezeDetectorDegraded") is True:
+            return [
+                {
+                    "detector": str(meta.get("freezeDetector") or "freezedetect-fallback"),
+                    "degraded": True,
+                    "reason": "录屏元数据标记静止探测器已降级（缺少详细 reason 字段）",
+                }
+            ]
+    return []
+
+
+def video_degradation_errors(degradations):
+    """将录屏探测器降级记录转为归档门禁阻断/告警项（遵循 AGENTS.md 降级必留痕与自动告警底线）。"""
+    errs = []
+    for item in degradations or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("degraded") is False:
+            continue
+        detector = str(item.get("detector") or "freezedetect-fallback")
+        stage = str(item.get("stage") or "video")
+        reason = str(item.get("reason") or "主静止探测异常").strip()
+        errs.append(
+            f"[视频探测降级] {stage} 阶段主探测失败并降级为 {detector}（{reason}），"
+            "可能影响小鼠标轨迹或单帧闪屏保留；请修复 FFmpeg 滤镜后重录，或逐帧人工复核后用 --force 显式放行"
+        )
+    return errs
+
+
 def check_walkthrough_verdict(verdict, cues):
     """防止把实录中明确记录的关键失败当成通过。兼容早期没有分级的字幕轨。"""
     for cue in cues:
@@ -6722,6 +6784,7 @@ def main():
         video_scene_switches = resolve_visual_scene_switches(a, a.manifest)
         video_subtitles = resolve_visual_subtitles(a, a.manifest)
         video_speed_segments = resolve_visual_speed_segments(a, a.manifest)
+        video_degradations = resolve_visual_degradations(a, a.manifest) if video_src else []
         if video_src:
             check_walkthrough_verdict(a.verdict, video_subtitles)
     except (OSError, ValueError) as error:
@@ -6739,6 +6802,7 @@ def main():
 
     # 准入校验：不达标直接拒收，不写库（--force 越权但告警）
     errs = validate_inputs(a, body, manifest, cfg)
+    errs.extend(video_degradation_errors(video_degradations))
     if errs:
         head = "准入校验未通过，已拒收（输入不对，输出不可能对）：" if not a.force else "准入校验未通过，但 --force 强行继续："
         print(head)

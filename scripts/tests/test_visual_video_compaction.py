@@ -621,6 +621,90 @@ class VisualVideoCompactionTests(unittest.TestCase):
             meta_half = json.loads(out_half_card.with_suffix(".meta.json").read_text(encoding="utf-8"))
             self.assertAlmostEqual(meta_half["subtitles"][0]["endSec"], 3.52, places=2)
 
+    def test_freeze_detector_degradation_records_status_warns_and_blocks_archive(self):
+        """回归保护（P1 降级留痕与自动告警）：主像素探测失败降级时必须保留原因、告警并被归档门禁拦住。"""
+        import io
+        from unittest import mock
+
+        class _FakeProc:
+            def __init__(self, err_fp):
+                self.stdout = io.BytesIO(b"")
+                if err_fp is not None:
+                    err_fp.write(b"No such filter: 'tblend'\n")
+                    err_fp.flush()
+
+            def wait(self):
+                return 1
+
+            def kill(self):
+                pass
+
+        with tempfile.TemporaryDirectory(prefix="test-freeze-degrade-") as tmp:
+            tdir = pathlib.Path(tmp)
+            fake_src = tdir / "clip.mp4"
+            fake_src.write_bytes(b"fake")
+
+            stderr_buf = io.StringIO()
+            with (
+                mock.patch.object(prepare_video.subprocess, "Popen", side_effect=lambda *a, **kw: _FakeProc(kw.get("stderr"))),
+                mock.patch.object(
+                    prepare_video,
+                    "_detect_freezes_ffmpeg_fallback",
+                    return_value=[(1.0, 4.0)],
+                ),
+                mock.patch.object(prepare_video.sys, "stderr", stderr_buf),
+            ):
+                freezes, status = prepare_video.detect_freezes_with_status(
+                    fake_src, 0.0, 5.0, sample_fps=25
+                )
+
+            self.assertEqual(freezes, [(1.0, 4.0)])
+            self.assertTrue(status["degraded"])
+            self.assertEqual(status["detector"], "freezedetect-fallback")
+            self.assertEqual(status["exitCode"], 1)
+            self.assertIn("No such filter: 'tblend'", status["stderr"])
+            self.assertIn("No such filter: 'tblend'", status["reason"])
+            self.assertIn("[WARN][freeze-detector-degraded]", stderr_buf.getvalue())
+
+            # 归档门禁必须读出 .meta.json 中的降级状态并自动生成阻断告警
+            video_file = tdir / "walkthrough.mp4"
+            video_file.write_bytes(b"mp4")
+            manifest_file = tdir / "manifest.json"
+            manifest_file.write_text("[]", encoding="utf-8")
+            video_file.with_suffix(".meta.json").write_text(
+                json.dumps(
+                    {
+                        "freezeDetector": "freezedetect-fallback",
+                        "freezeDetectorDegraded": True,
+                        "degradations": [{"stage": "source-clip", **status}],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            degradations = archive_report.resolve_visual_degradations(
+                SimpleNamespace(video=video_file, no_video=False),
+                manifest_file,
+            )
+            self.assertEqual(len(degradations), 1)
+            gate_errs = archive_report.video_degradation_errors(degradations)
+            self.assertEqual(len(gate_errs), 1)
+            self.assertIn("[视频探测降级]", gate_errs[0])
+            self.assertIn("No such filter: 'tblend'", gate_errs[0])
+
+            # 若主探测与 freezedetect 回退双双失败，绝不静默返回空列表
+            with (
+                mock.patch.object(prepare_video.subprocess, "Popen", side_effect=lambda *a, **kw: _FakeProc(kw.get("stderr"))),
+                mock.patch.object(
+                    prepare_video.subprocess,
+                    "run",
+                    return_value=SimpleNamespace(returncode=1, stdout="", stderr="No such filter: 'freezedetect'"),
+                ),
+                mock.patch.object(prepare_video.sys, "stderr", io.StringIO()),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "freezedetect 回退探测失败"):
+                    prepare_video.detect_freezes(fake_src, 0.0, 5.0, sample_fps=25)
+
 
 if __name__ == "__main__":
     unittest.main()

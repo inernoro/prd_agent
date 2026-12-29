@@ -243,6 +243,11 @@ def _detect_freezes_ffmpeg_fallback(
         encoding="utf-8",
         errors="replace",
     )
+    if proc.returncode != 0:
+        err_tail = (proc.stderr or "").strip()[-400:]
+        raise RuntimeError(
+            f"freezedetect 回退探测失败（exitCode={proc.returncode}）：{err_tail or '无 stderr 输出'}"
+        )
     log = (proc.stderr or "") + "\n" + (proc.stdout or "")
     freezes: list[tuple[float, float]] = []
     cur_start: float | None = None
@@ -274,15 +279,29 @@ def detect_freezes(
     sample_fps: int | None = None,
     pixel_diff_threshold: int = 12,
     min_changed_pixels: int = 4,
+    status_out: dict | None = None,
 ) -> list[tuple[float, float]]:
     """流式原帧率像素级局部运动静止探测：保护单帧闪屏、小鼠标移动与悬浮卡，且内存占用恒定 O(1)。
 
     改进要点：
     1. 默认按不低于原片帧率（24~60fps）做全帧 tblend 帧差，绝不在差分前降帧，完整保留 25fps 单帧闪白/报错；
     2. 采用 subprocess.Popen 逐帧流式读取（每帧固定 320x200 = 64KB），无论原片多长都不在内存缓存整段未压缩视频；
-    3. 统计变化幅度 >= pixel_diff_threshold 的真实像素数，免疫 H.264 ±2 压缩抖动且精准捕捉小鼠标与悬浮卡变化。
+    3. 统计变化幅度 >= pixel_diff_threshold 的真实像素数，免疫 H.264 ±2 压缩抖动且精准捕捉小鼠标与悬浮卡变化；
+    4. 主探测失败触发 freezedetect 降级时，完整保留 stderr 原因、打印可观测告警并写入结构化 status_out，杜绝静默降级。
     """
     if duration <= 0:
+        if status_out is not None:
+            status_out.update(
+                {
+                    "detector": "pixel-tblend",
+                    "degraded": False,
+                    "reason": "",
+                    "exitCode": 0,
+                    "stderr": "",
+                    "sampleFps": 0,
+                    "framesAnalyzed": 0,
+                }
+            )
         return []
     if sample_fps is None:
         probe_bin = ffprobe_bin or shutil.which("ffprobe") or "ffprobe"
@@ -297,67 +316,80 @@ def detect_freezes(
         f"tblend=all_mode=difference,"
         f"lut=y='if(gte(val,{int(pixel_diff_threshold)}),255,0)'"
     )
-    proc = subprocess.Popen(
-        [
-            ffmpeg_bin,
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-ss",
-            f"{start:.3f}",
-            "-t",
-            f"{duration:.3f}",
-            "-i",
-            str(source),
-            "-vf",
-            vf,
-            "-an",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "gray",
-            "pipe:1",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
     freezes: list[tuple[float, float]] = []
     cur_start_idx: int | None = None
     total_frames = 0
-    try:
-        assert proc.stdout is not None
-        while True:
-            chunk = proc.stdout.read(frame_bytes)
-            if len(chunk) < frame_bytes:
-                break
-            changed = chunk.count(255)
-            is_static = changed < min_changed_pixels
-            if is_static:
-                if cur_start_idx is None:
-                    cur_start_idx = total_frames
-            elif cur_start_idx is not None:
+    stderr_tail = ""
+    with tempfile.TemporaryFile(mode="w+b") as err_fp:
+        proc = subprocess.Popen(
+            [
+                ffmpeg_bin,
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                f"{start:.3f}",
+                "-t",
+                f"{duration:.3f}",
+                "-i",
+                str(source),
+                "-vf",
+                vf,
+                "-an",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "gray",
+                "pipe:1",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=err_fp,
+        )
+        try:
+            assert proc.stdout is not None
+            while True:
+                chunk = proc.stdout.read(frame_bytes)
+                if len(chunk) < frame_bytes:
+                    break
+                changed = chunk.count(255)
+                is_static = changed < min_changed_pixels
+                if is_static:
+                    if cur_start_idx is None:
+                        cur_start_idx = total_frames
+                elif cur_start_idx is not None:
+                    fs = cur_start_idx / eff_fps
+                    fe = min(duration, total_frames / eff_fps)
+                    if fe - fs >= min_freeze:
+                        freezes.append((round(fs, 3), round(fe, 3)))
+                    cur_start_idx = None
+                total_frames += 1
+            if cur_start_idx is not None:
                 fs = cur_start_idx / eff_fps
-                fe = min(duration, total_frames / eff_fps)
+                fe = min(duration, (total_frames + 1) / eff_fps)
                 if fe - fs >= min_freeze:
                     freezes.append((round(fs, 3), round(fe, 3)))
-                cur_start_idx = None
-            total_frames += 1
-        if cur_start_idx is not None:
-            fs = cur_start_idx / eff_fps
-            fe = min(duration, (total_frames + 1) / eff_fps)
-            if fe - fs >= min_freeze:
-                freezes.append((round(fs, 3), round(fe, 3)))
-    except Exception:
-        proc.kill()
-        raise
-    finally:
-        if proc.stdout is not None:
-            proc.stdout.close()
-        rc = proc.wait()
+        except Exception:
+            proc.kill()
+            raise
+        finally:
+            if proc.stdout is not None:
+                proc.stdout.close()
+            rc = proc.wait()
+        err_fp.seek(0, 2)
+        err_size = err_fp.tell()
+        err_fp.seek(max(0, err_size - 2048))
+        stderr_tail = err_fp.read().decode("utf-8", errors="replace").strip()
 
     if rc != 0 or total_frames < 2:
-        return _detect_freezes_ffmpeg_fallback(
+        reason = f"pixel-tblend 探测异常（exitCode={rc}, frames={total_frames}）"
+        if stderr_tail:
+            reason += f"：{stderr_tail[-400:]}"
+        print(
+            f"[WARN][freeze-detector-degraded] {reason}；已降级为 freezedetect 回退",
+            file=sys.stderr,
+        )
+        fallback_freezes = _detect_freezes_ffmpeg_fallback(
             source,
             start,
             duration,
@@ -365,7 +397,44 @@ def detect_freezes(
             min_freeze=min_freeze,
             ffmpeg_bin=ffmpeg_bin,
         )
+        if status_out is not None:
+            status_out.update(
+                {
+                    "detector": "freezedetect-fallback",
+                    "degraded": True,
+                    "reason": reason,
+                    "exitCode": int(rc),
+                    "stderr": stderr_tail[-400:],
+                    "sampleFps": eff_fps,
+                    "framesAnalyzed": total_frames,
+                }
+            )
+        return fallback_freezes
+    if status_out is not None:
+        status_out.update(
+            {
+                "detector": "pixel-tblend",
+                "degraded": False,
+                "reason": "",
+                "exitCode": 0,
+                "stderr": "",
+                "sampleFps": eff_fps,
+                "framesAnalyzed": total_frames,
+            }
+        )
     return freezes
+
+
+def detect_freezes_with_status(
+    source: Path,
+    start: float,
+    duration: float,
+    **kwargs,
+) -> tuple[list[tuple[float, float]], dict]:
+    """返回 (静止区间列表, 结构化探测状态)，便于调用方直接识别并告警降级路径。"""
+    status: dict = {}
+    freezes = detect_freezes(source, start, duration, status_out=status, **kwargs)
+    return freezes, status
 
 
 def compute_kept_intervals(
@@ -855,6 +924,7 @@ def compact_and_transcode(
     leading_blank_trimmed_sec = 0.0
     global_segments_for_first_clip: list[dict] = []
     speed_segments: list[dict] = []
+    detector_degradations: list[dict] = []
     cumulative_out_sec = 0.0
 
     unique_inputs: list[Path] = []
@@ -885,13 +955,20 @@ def compact_and_transcode(
 
         clip_segs: list[dict] = []
         if auto_compact and eff_len > max_static:
+            det_status: dict = {}
             freezes = detect_freezes(
                 source,
                 eff_start,
                 eff_len,
                 min_freeze=min(0.68, max_static * 0.85),
                 ffmpeg_bin=ffmpeg_bin,
+                ffprobe_bin=ffprobe_bin,
+                status_out=det_status,
             )
+            if det_status.get("degraded"):
+                detector_degradations.append(
+                    {"stage": "source-clip", "clipIndex": clip_idx, **det_status}
+                )
             if idle_mode == "accelerate":
                 clip_segs, acc_count = compute_accelerated_intervals(
                     eff_len,
@@ -1062,13 +1139,18 @@ def compact_and_transcode(
                 break
 
     compact_duration = probe_duration(output, ffprobe_bin=ffprobe_bin)
+    post_det_status: dict = {}
     post_freezes = detect_freezes(
         output,
         0.0,
         compact_duration,
         min_freeze=0.5,
         ffmpeg_bin=ffmpeg_bin,
+        ffprobe_bin=ffprobe_bin,
+        status_out=post_det_status,
     )
+    if post_det_status.get("degraded"):
+        detector_degradations.append({"stage": "post-transcode", **post_det_status})
     remapped_preserve = [
         (
             mapped(ps),
@@ -1192,6 +1274,9 @@ def compact_and_transcode(
         "burnedAccelBadge": will_burn_accel,
         "maxStaticRunSec": round(max_static_observed, 3),
         "maxStaticBudgetSec": max_static,
+        "freezeDetector": "freezedetect-fallback" if detector_degradations else "pixel-tblend",
+        "freezeDetectorDegraded": bool(detector_degradations),
+        "degradations": detector_degradations,
         "chapters": remapped_chapters,
         "sceneSwitches": remapped_switches,
         "subtitles": remapped_subtitles,
@@ -1298,6 +1383,11 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"无法生成录屏：{error}\n")
 
+    if meta.get("freezeDetectorDegraded"):
+        print(
+            f"[WARN][freeze-detector-degraded] 本次转码发生 {len(meta.get('degradations') or [])} 次静止探测降级，已写入 .meta.json 供归档门禁告警",
+            file=sys.stderr,
+        )
     print(meta["output"])
     return 0
 

@@ -1454,7 +1454,7 @@ export async function stepClick(page, outDir, stepNo, locator, name, caption, { 
   }
 }
 
-export async function stepHover(page, outDir, stepNo, locator, name, caption, { timeout = 10000, expectText, shape = 'circle', color = '#22c55e', settleMs = 380, holdMs = 0, allowStatic = false, intentText, intentBadge, ...shotOpts } = {}) {
+export async function stepHover(page, outDir, stepNo, locator, name, caption, { timeout = 10000, expectText, shape = 'circle', color = '#22c55e', settleMs = 380, holdMs = 0, allowStatic = false, intentText, intentBadge, verifyText, verifyBadge, verifyHoldMs = 1500, ...shotOpts } = {}) {
   await locator.first().waitFor({ state: 'visible', timeout }).catch(() => {});
   if (!shotOpts.skipReady) await waitForReady(page, { customLoaderSelectors: shotOpts.customLoaderSelectors });
   const cue = await announceIntent(page, intentText || caption, {
@@ -1467,16 +1467,27 @@ export async function stepHover(page, outDir, stepNo, locator, name, caption, { 
     if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, caption);
     else await briskSettle(page, settleMs);
     await box(page, locator, stepNo, { shape, color });
+    closeActiveIntent(page);
     const rec = await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, {
       expectText,
       ...shotOpts,
       skipReady: true,
       _suppressAutoSubtitle: true,
     });
+    if (verifyText !== false) {
+      await announceVerify(page, verifyText || caption, {
+        stepNo,
+        badge: verifyBadge || `重点核验 #${stepNo}`,
+        shotName: name,
+        status: shotOpts.failureEvidence ? 'fail' : 'pass',
+        marks: rec.marks || [],
+        holdMs: verifyHoldMs,
+      });
+    }
     await clearBoxes(page);
-    closeActiveIntent(page);
     return { ok: true, rec };
   } catch (err) {
+    await clearBoxes(page).catch(() => {});
     closeActiveIntent(page);
     return { ok: false, error: err?.message || String(err) };
   }

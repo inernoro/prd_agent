@@ -294,6 +294,7 @@ def render(
 
     clip_plans = []
     speed_segments = []
+    detector_degradations = []
     total_accelerated_count = 0
     cursor_out = card_sec
     chapters_by_shot = {ch["name"]: ch for ch in chapters if ch.get("name")}
@@ -328,7 +329,16 @@ def render(
                     min(clip_dur, post_end - start),
                 ))
                 cue_budgets.append((c, min_result_read, min_step_read, post_end))
-            freezes = detect_freezes(src, start, clip_dur, min_freeze=min(0.72, max_static * 0.85))
+            det_status: dict = {}
+            freezes = detect_freezes(
+                src,
+                start,
+                clip_dur,
+                min_freeze=min(0.72, max_static * 0.85),
+                status_out=det_status,
+            )
+            if det_status.get("degraded"):
+                detector_degradations.append({"stage": "walkthrough-clip", "clipIndex": i, **det_status})
             segs, acc_count = compute_accelerated_intervals(
                 clip_dur,
                 freezes,
@@ -493,6 +503,9 @@ def render(
             acceleratedIdleCount=total_accelerated_count,
             burnedAccelBadge=bool(coalesce_badge_windows(speed_segments)),
             speedSegments=speed_segments,
+            freezeDetector="freezedetect-fallback" if detector_degradations else "pixel-tblend",
+            freezeDetectorDegraded=bool(detector_degradations),
+            degradations=detector_degradations,
             crops=[run.get("crop") for run in plan["runs"]],
         )
         output.write_bytes(video.read_bytes())
