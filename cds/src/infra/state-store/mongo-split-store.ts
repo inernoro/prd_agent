@@ -1078,7 +1078,6 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         deploymentVersions: Object.fromEntries(deploymentVersionDocs.map((record) => [record.doc.id, record.doc])),
         ...(acceptanceTasks.length > 0 || restOfState.acceptanceTasks ? { acceptanceTasks } : {}),
       } as CdsState;
-      this.cache = rebuilt;
       record('mongo-rebuild', rebuildStarted);
       const cacheStarted = performance.now();
 
@@ -1111,6 +1110,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         rebuilt.releaseRuns = await this.windows.reopen(rebuilt.releaseRuns, overflow);
         record('mongo-release-windows', windowStarted);
       }
+      // A rejected history/window read must never expose an unverified partial state via load().
+      this.cache = rebuilt;
     }
     this.bootStages = stages;
     this.initialized = true;
