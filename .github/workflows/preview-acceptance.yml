@@ -6,8 +6,8 @@ on:
     inputs:
       access_target:
         type: choice
-        options: [production]
-        default: production
+        options: [preview]
+        default: preview
       access_commit:
         description: '本次验收的 MAP 完整前端版本号'
         type: string
@@ -320,7 +320,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        theme: [chromium]
+        theme: [chromium, second]
     if: github.event_name == 'workflow_dispatch' && inputs.access_commit != '' && github.ref == 'refs/heads/codex/mobile-report-works-access-evidence'
     permissions:
       contents: read
@@ -346,15 +346,39 @@ jobs:
           pnpm -C e2e install --frozen-lockfile --ignore-scripts
           pnpm -C e2e exec playwright install --only-shell chromium
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=18 install -y fonts-noto-cjk
-      - name: Use the existing production smoke account on the fixed MAP origin
-        if: inputs.access_target == 'production'
+      - name: Exercise the CDS homepage with the existing preview account
+        if: inputs.access_target != 'production'
         env:
-          STABLE_SMOKE_SIGNING_KEY_ID: ${{ vars.STABLE_SMOKE_PROD_SIGNING_KEY_ID }}
-          STABLE_SMOKE_SIGNING_PRIVATE_KEY: ${{ secrets.STABLE_SMOKE_PROD_SIGNING_PRIVATE_KEY }}
-          STABLE_SMOKE_USER: ${{ vars.STABLE_SMOKE_PROD_USER }}
-          STABLE_SMOKE_BASE_URL: ${{ vars.STABLE_SMOKE_PROD_BASE_URL }}
+          E2E_USER: ${{ secrets.E2E_USER }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+        run: node e2e/mobile-access.mjs
+
+  mobile-access-lint:
+    if: github.event_name == 'workflow_dispatch' && inputs.access_target == 'preview' && inputs.access_commit != '' && github.ref == 'refs/heads/codex/mobile-report-works-access-evidence'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: codex/mobile-report-works-access
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Lint changed mobile pages and tests
+        env:
+          EXPECTED: ${{ inputs.access_commit }}
         run: |
           set -euo pipefail
-          test "${STABLE_SMOKE_BASE_URL%/}" = 'https://map.ebcone.net'
-          test "$STABLE_SMOKE_USER" = stsmk_prod
-          bash scripts/stable-smoke-login.sh --base https://map.ebcone.net --return-url / | env -u STABLE_SMOKE_SIGNING_PRIVATE_KEY -u STABLE_SMOKE_SIGNING_KEY_ID node e2e/mobile-access.mjs
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          pnpm -C prd-admin install --frozen-lockfile
+          pnpm -C prd-admin exec eslint src/components/ui/UserAvatar.tsx src/components/ui/PersonAvatar.tsx src/components/ui/UserAvatar.test.tsx src/lib/avatar.ts src/pages/MobileHomePage.tsx src/lib/mobileEntries.ts src/lib/mobileEntries.test.ts src/pages/report-agent/ReportAgentPage.tsx src/pages/report-agent/components/ReportMainView.tsx src/pages/report-agent/components/DailyLogPanel.tsx src/pages/report-agent/components/DailyLogInline.tsx src/pages/report-agent/components/MyRecordsListPanel.tsx src/pages/report-agent/monthly/MonthlyReportListView.tsx src/pages/report-agent/components/ReportEditor.tsx src/pages/report-agent/components/ReportTableSectionView.tsx src/pages/report-agent/components/MobileReportRows.tsx src/pages/report-agent/ReportDetailPage.tsx src/components/showcase/WorkImage.tsx src/components/showcase/submissionMedia.ts src/components/showcase/useWorkPreview.ts src/components/showcase/ColleagueWorks.tsx src/components/showcase/SubmissionDetailModal.tsx src/components/showcase/ShowcaseGallery.tsx src/pages/video-library/VideoShelf.tsx src/components/showcase/MobileWorkImages.tsx src/components/showcase/submissionMedia.test.ts src/pages/report-agent/components/MobileReportRows.test.tsx src/components/mobile/pageTitle.ts src/layouts/AppShell.tsx src/pages/PortfolioShowcasePage.tsx src/pages/report-agent/components/SettingsPanel.tsx src/pages/report-agent/components/SettingsPanel.mobile.test.tsx src/pages/report-agent/components/TeamDashboard.tsx src/pages/report-agent/monthly/MonthlyChapterShell.tsx src/pages/report-agent/monthly/MonthlyReportDetailPage.tsx src/pages/report-agent/monthly/MonthlyReportEditorPage.tsx src/pages/report-agent/monthly/MonthlyTeamView.tsx src/pages/report-agent/components/MobileReportControls.tsx src/pages/report-agent/monthly/MonthlyReportListView.mobile.test.tsx src/components/showcase/useWorkPreview.ts src/hooks/useHistoryBackedView.ts src/hooks/__tests__/useHistoryBackedView.mobile.test.tsx src/components/ui/ImageLightbox.tsx src/pages/report-agent/components/TeamIssuesPanel.tsx src/pages/report-agent/components/MobileSubmissionProgress.tsx src/pages/report-agent/components/MobileSubmissionProgress.test.tsx src/components/showcase/MobileWorkImages.test.tsx src/pages/report-agent/components/WeekNavRail.tsx src/pages/report-agent/components/TeamDashboard.notificationTarget.test.tsx
+      - name: Build mobile report styles and production bundle
+        run: pnpm -C prd-admin build
+      - name: Check full admin lint
+        run: pnpm -C prd-admin lint
