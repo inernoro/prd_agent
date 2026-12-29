@@ -1857,7 +1857,7 @@ public static class GatewayHttpEndpoints
                                    body.EnablePromptCache,
                                    cancellation?.Token ?? CancellationToken.None))
                 {
-                    var data = "data: " + JsonSerializer.Serialize(chunk, jsonOpts) + "\n\n";
+                    var data = "data: " + GatewayClientStreamProtocol.Encode(chunk, jsonOpts) + "\n\n";
                     await http.Response.WriteAsync(data);
                     await http.Response.Body.FlushAsync();
                 }
