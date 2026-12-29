@@ -98,6 +98,61 @@ it('回收中新设备能核对和下载同一份文件，不能批准、同步�
   expect(host.textContent).toContain('容器已更换');
 });
 
+const restored = {
+  ...draft, container: 'two', volumeMounted: true, executionStatus: 'completed', savedAt: saved.savedAt,
+};
+
+it('回收确认带回已核对的同版工作卷，关闭旧核对框，避免重复读工作器', async () => {
+  vi.useFakeTimers();
+  openDraft.mockResolvedValueOnce(ok({ item: { ...saved, recovering: true } }));
+  checkRecovery.mockResolvedValueOnce(ok({ item: { revision: draft.revision, previous: 'one', current: 'two', draft: restored } }));
+  await render(false, { ...session, gitRef: draft.branch });
+  await click('查看改动');
+  expect(find('下载改动')).toBeDefined();
+  await act(async () => vi.advanceTimersByTimeAsync(4000));
+  expect(host.textContent).toContain('容器已更换');
+  expect(host.textContent).not.toMatch(/下载改动|批准并提交|回收容器/);
+  expect(host.querySelector('[data-verified="true"]')).not.toBeNull();
+  await click('查看改动');
+  expect(find('批准并提交')).toBeDefined();
+  expect(inspect).not.toHaveBeenCalled();
+  expect(recycle).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(checkRecovery).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { revision: 'other' }, { container: 'one' }, { volumeMounted: false }, { fromCheckpoint: true },
+  { branch: 'codex/other' }, { recovering: true }, { executionStatus: 'failed' }, { files: [] },
+])('回执草稿缺少原版本、挂载或新实例证据时重新核对 %j', async invalid => {
+  vi.useFakeTimers();
+  openDraft.mockResolvedValueOnce(ok({ item: { ...saved, recovering: true } }));
+  checkRecovery.mockResolvedValueOnce(ok({ item: {
+    revision: draft.revision, previous: 'one', current: 'two', draft: { ...restored, ...invalid },
+  } }));
+  inspect.mockResolvedValueOnce(fail('forbidden', 'unauthorized'));
+  await render(false, { ...session, gitRef: draft.branch });
+  await act(async () => vi.advanceTimersByTimeAsync(4000));
+  expect(inspect.mock.calls).toEqual([['mine']]);
+  expect(host.querySelector('[data-verified="true"]')).toBeNull();
+  expect(host.textContent).not.toMatch(/批准并提交|回收容器|容器已更换/);
+  expect(recycle).not.toHaveBeenCalled();
+});
+
+it('短期排队每四秒串行核对，长队列退避，任何阶段都不会再发回收', async () => {
+  vi.useFakeTimers();
+  openDraft.mockResolvedValueOnce(ok({ item: { ...saved, recovering: true } }));
+  checkRecovery.mockResolvedValue(ok({ pending: true }));
+  await render();
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(checkRecovery).toHaveBeenCalledTimes(15);
+  await act(async () => vi.advanceTimersByTimeAsync(14_999));
+  expect(checkRecovery).toHaveBeenCalledTimes(15);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(checkRecovery).toHaveBeenCalledTimes(16);
+  expect(recycle).not.toHaveBeenCalled();
+});
+
 it('保存证据缺失不能升级为可写草稿，重新连接被拒绝时也不能保留旧页面', async () => {
   openDraft.mockResolvedValueOnce(ok({ item: { ...saved, savedAt: null } }));
   inspect.mockResolvedValueOnce(ok({ item: { ...saved, workspaceUnavailable: true, warning: '原卷未就绪' } }))

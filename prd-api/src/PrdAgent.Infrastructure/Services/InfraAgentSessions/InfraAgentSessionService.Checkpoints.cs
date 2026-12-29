@@ -180,6 +180,11 @@ public partial class InfraAgentSessionService
     {
         if (_draftStorage == null) throw DraftConflict(SaveWarning);
         var bytes = await _draftStorage.ReadAsync(pointer, bypassCache, ct);
+        return ParseCopy(pointer, b, bytes);
+    }
+
+    private static WorkerDraft ParseCopy(ProjectDraftCheckpoint pointer, ProjectBinding b, byte[] bytes)
+    {
         var draft = ValidateDraft(JsonSerializer.Deserialize<WorkerDraft>(bytes, ProjectJson));
         if (draft.Files.Length == 0 || draft.ExecutionStatus != "completed" || ReviewId(b, draft) != pointer.Revision)
             throw DraftConflict("草稿版本已变化，请刷新原对话。");
@@ -213,7 +218,7 @@ public partial class InfraAgentSessionService
     }
 
     private async Task<WorkerDraft?> ReadOwnedCopyAsync(InfraAgentSession s, ProjectBinding binding,
-        ProjectDraftCheckpoint pointer, bool bypassCache, CancellationToken ct)
+        ProjectDraftCheckpoint pointer, bool bypassCache, CancellationToken ct, byte[]? openingCopy = null)
     {
         if (!IsCurrentDraft(s, pointer)) return null;
         WorkerDraft draft;
@@ -221,7 +226,9 @@ public partial class InfraAgentSessionService
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(7));
-            draft = await ReadCopyAsync(pointer, binding, bypassCache, timeout.Token);
+            draft = openingCopy != null && !bypassCache
+                ? ParseCopy(pointer, binding, openingCopy)
+                : await ReadCopyAsync(pointer, binding, bypassCache, timeout.Token);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -237,9 +244,37 @@ public partial class InfraAgentSessionService
         return draft;
     }
 
-    private async Task<ProjectDraftView?> SavedViewAsync(InfraAgentSession s, ProjectBinding binding, CancellationToken ct)
+    public async Task<(InfraAgentSessionView? Session, ProjectDraftView? SavedDraft)> OpenProjectSessionAsync(
+        string userId, string id, CancellationToken ct)
     {
-        if (s.DraftCheckpoint is not { } pointer || await ReadOwnedCopyAsync(s, binding, pointer, false, ct) is not { } draft)
+        var s = await FindOwnedSessionAsync(userId, id, ct);
+        if (s == null) return (null, null);
+        var session = ToView(s);
+        if (s.DraftCheckpoint is not { } pointer || !IsCurrentDraft(s, pointer)) return (session, null);
+        try
+        {
+            // 仅复用已经核验的密文。连接和版本复核慢时让对话先打开，沿用独立草稿请求。
+            if (_draftStorage?.TryReadOpeningCopy(pointer) is not { } bytes) return (session, null);
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            budget.CancelAfter(TimeSpan.FromMilliseconds(200));
+            var binding = BindingFor(s, await GetActiveConnectionAsync(s, budget.Token), s.CdsSessionId);
+            if (binding == null) return (session, null);
+            var saved = await SavedViewAsync(s, binding, budget.Token, bytes);
+            budget.Token.ThrowIfCancellationRequested();
+            return (session, saved);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogDebug("首次打开会话时未附带草稿 session={Session} type={Type}", id, ex.GetType().Name);
+            return (session, null);
+        }
+    }
+
+    private async Task<ProjectDraftView?> SavedViewAsync(InfraAgentSession s, ProjectBinding binding,
+        CancellationToken ct, byte[]? openingCopy = null)
+    {
+        if (s.DraftCheckpoint is not { } pointer
+            || await ReadOwnedCopyAsync(s, binding, pointer, false, ct, openingCopy) is not { } draft)
             return null;
         var recovering = s.ProjectRecovery is { Current: null };
         return new(binding.Branch, draft.Base, pointer.Revision,

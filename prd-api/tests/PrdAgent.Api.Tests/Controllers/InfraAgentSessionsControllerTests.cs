@@ -244,13 +244,17 @@ public class InfraAgentSessionsControllerTests
     {
         var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
         var request = approve ? new ProjectApproval("revision") : null;
-        service.Setup(x => x.ProjectDraftAsync("reader", "other", request, CancellationToken.None))
-            .ThrowsAsync(new InfraAgentSessionException(InfraAgentSessionErrorCodes.SessionNotFound, "会话不存在", 404));
+        var missing = new InfraAgentSessionException(InfraAgentSessionErrorCodes.SessionNotFound, "会话不存在", 404);
+        if (approve)
+            service.Setup(x => x.ProjectDraftAsync("reader", "other", request, CancellationToken.None)).ThrowsAsync(missing);
+        else
+            service.Setup(x => x.InspectProjectDraftAsync("reader", "other", CancellationToken.None)).ThrowsAsync(missing);
         var controller = BuildController(service.Object, "reader");
         var response = request == null
             ? await controller.GetProjectDraft("other", CancellationToken.None)
             : await controller.ApproveProjectDraft("other", request, CancellationToken.None);
         response.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(404);
+        service.VerifyAll();
     }
 
     [Fact]
@@ -258,7 +262,7 @@ public class InfraAgentSessionsControllerTests
     {
         var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
         var approval = new ProjectApproval("old");
-        service.Setup(x => x.ProjectDraftAsync("owner", "session", null, CancellationToken.None))
+        service.Setup(x => x.InspectProjectDraftAsync("owner", "session", CancellationToken.None))
             .ReturnsAsync(new ProjectDraftView("codex/app", "base", "new", [], null, null, null));
         service.Setup(x => x.ProjectDraftAsync("owner", "session", approval, CancellationToken.None))
             .ThrowsAsync(new InfraAgentSessionException("project_draft_conflict", "请刷新草稿", 409));
@@ -267,6 +271,7 @@ public class InfraAgentSessionsControllerTests
         service.Verify(x => x.ProjectDraftAsync("owner", "session", approval, CancellationToken.None), Times.Never);
         var res = await controller.ApproveProjectDraft("session", approval, CancellationToken.None);
         res.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(409);
+        service.VerifyAll();
     }
 
     [Theory]
@@ -644,6 +649,29 @@ public class InfraAgentSessionsControllerTests
         var result = await controller.Get("session-1", CancellationToken.None);
 
         result.ShouldBeOfType<NotFoundObjectResult>();
+    }
+
+    [Fact]
+    public async Task Get_OnlyProjectOpeningCanAttachAnOwnerVerifiedReadOnlyCopy()
+    {
+        var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var session = BuildSessionView("session-1", "user-1");
+        var copy = new ProjectDraftView("codex/test", "base", "new",
+            [new("readme.md", "+one")], null, null, null, SavedAt: DateTime.UtcNow, FromCheckpoint: true);
+        var ct = CancellationToken.None;
+        service.Setup(x => x.GetAsync("user-1", "session-1", ct)).ReturnsAsync(session);
+        service.Setup(x => x.OpenProjectSessionAsync("user-1", "session-1", ct)).ReturnsAsync((session, copy));
+        service.Setup(x => x.OpenProjectSessionAsync("user-1", "foreign", ct)).ReturnsAsync((null, null));
+        var controller = BuildController(service.Object, "user-1");
+        async Task<System.Text.Json.JsonElement> Get(bool optIn)
+        {
+            var result = (await controller.Get("session-1", ct, optIn)).ShouldBeOfType<OkObjectResult>();
+            return System.Text.Json.JsonSerializer.SerializeToElement(result.Value.ShouldBeOfType<ApiResponse<object>>().Data);
+        }
+        (await Get(false)).TryGetProperty("savedDraft", out _).ShouldBeFalse();
+        (await Get(true)).GetProperty("savedDraft").GetProperty("FromCheckpoint").GetBoolean().ShouldBeTrue();
+        (await controller.Get("foreign", ct, true)).ShouldBeOfType<NotFoundObjectResult>();
+        service.VerifyAll();
     }
 
     [Fact]

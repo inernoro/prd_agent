@@ -142,6 +142,7 @@ public sealed class InfraAgentDraftCheckpointTests
         var objects = new Dictionary<string, byte[]>();
         var reads = 0;
         var dropWrites = false;
+        var interruptRead = false;
         store.Setup(x => x.TryBuildContentAddressedKey(It.IsAny<byte[]>(), "application/json",
                 "web-hosting", "meta", "project-draft.json", ".json"))
             .Returns((byte[] body, string _, string _, string _, string _, string _) => Key(body));
@@ -154,7 +155,12 @@ public sealed class InfraAgentDraftCheckpointTests
                 return new StoredAsset("hash", "unused", body.Length, "application/json", key) { CreatedNew = true };
             });
         store.Setup(x => x.TryDownloadBytesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string key, CancellationToken _) => { reads++; return objects.GetValueOrDefault(key); });
+            .ReturnsAsync((string key, CancellationToken _) =>
+            {
+                reads++;
+                if (interruptRead) throw new TimeoutException();
+                return objects.GetValueOrDefault(key);
+            });
         store.Setup(x => x.DeleteByKeyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns((string key, CancellationToken _) => { objects.Remove(key); return Task.CompletedTask; });
         ProjectDraftStorage Fresh() => new(store.Object, info, keys, NullLogger<ProjectDraftStorage>.Instance);
@@ -167,23 +173,43 @@ public sealed class InfraAgentDraftCheckpointTests
             Assert.Equal(1, reads);
             Assert.DoesNotContain("private", Encoding.UTF8.GetString(objects[pointer.Key]));
             Assert.Equal(text, await initial.ReadAsync(pointer, false, ct));
+            Assert.Equal(text, initial.TryReadOpeningCopy(pointer));
+            Assert.Null(initial.TryReadOpeningCopy(pointer with { Provider = "local" }));
+            Assert.Null(initial.TryReadOpeningCopy(pointer with { Deployment = "elsewhere" }));
+            Assert.Null(initial.TryReadOpeningCopy(pointer with { Bytes = 256 * 1024 + 1 }));
+            Assert.Throws<InvalidDataException>(() => initial.TryReadOpeningCopy(pointer with { ContentHash = "inconsistent" }));
             Assert.Equal(1, reads);
         }
         using var recovered = Fresh();
+        Assert.Null(recovered.TryReadOpeningCopy(pointer));
+        Assert.Equal(1, reads);
         Assert.Equal(text, await recovered.ReadAsync(pointer, false, ct));
+        Assert.Equal(text, recovered.TryReadOpeningCopy(pointer));
         Assert.Equal(2, reads);
         await Assert.ThrowsAnyAsync<System.Security.Cryptography.CryptographicException>(
             () => recovered.ReadAsync(pointer with { Epoch = "other" }, false, ct));
         await Assert.ThrowsAsync<InvalidDataException>(() => recovered.ReadAsync(pointer with { Provider = "local" }, false, ct));
         await recovered.ReleaseAsync(pointer with { Key = "other/" + pointer.Key });
         store.Verify(x => x.DeleteByKeyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        // 新副本写入后读回超时，只能清理这次新增的对象，旧副本和旧指针仍可用。
+        interruptRead = true;
+        await Assert.ThrowsAsync<TimeoutException>(() => recovered.StoreAsync("next", Revision, null, text, ct));
+        Assert.Equal(pointer.Key, Assert.Single(objects).Key);
+        Assert.Equal(text, recovered.TryReadOpeningCopy(pointer));
+        await Assert.ThrowsAsync<TimeoutException>(() => recovered.ReadAsync(pointer, true, ct));
+        Assert.Null(recovered.TryReadOpeningCopy(pointer));
+        interruptRead = false;
+        Assert.Equal(text, await recovered.ReadAsync(pointer, true, ct));
         dropWrites = true;
         await Assert.ThrowsAsync<InvalidDataException>(() => recovered.StoreAsync("new", Revision, null, text, ct));
+        Assert.Equal(text, recovered.TryReadOpeningCopy(pointer));
         Assert.Equal(text, await recovered.ReadAsync(pointer, true, ct));
         objects[pointer.Key] = new byte[pointer.Bytes];
         await Assert.ThrowsAsync<InvalidDataException>(() => recovered.ReadAsync(pointer, true, ct));
+        Assert.Null(recovered.TryReadOpeningCopy(pointer));
         await Assert.ThrowsAsync<InvalidDataException>(() => recovered.ReadAsync(pointer, false, ct));
         await recovered.ReleaseAsync(pointer);
         Assert.Empty(objects);
+        Assert.Null(recovered.TryReadOpeningCopy(pointer));
     }
 }

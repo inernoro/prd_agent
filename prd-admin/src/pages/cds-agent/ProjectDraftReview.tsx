@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ProjectStudio } from './ProjectStudio';
 import { ProjectPreviewLink } from './ProjectPreviewLink';
 import { Button } from '@/components/design/Button';
 import { ResponsiveDialog as Dialog } from '@/components/ui/ResponsiveDialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { toUserReadableErrorMessage } from '@/lib/userReadableError';
-import { checkProjectRecovery, downloadProjectDraft, openProjectDraft, recycleProject, reviewProjectDraft, syncProjectDraftBase, type ProjectDraft, type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
+import { checkProjectRecovery, downloadProjectDraft, openProjectDraft, recycleProject, reviewProjectDraft, syncProjectDraftBase, type ProjectDraft, type ProjectRecovery, type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
 import { saveBlobAsFile } from '@/components/web-hosting/sourceDownload';
 import { canInspectFailedDraft } from './cloudProject';
+import { ok } from '@/types/api';
 
 // 仅展示服务端核准的完整公开入口，不用分支地址拼接，也不主动请求。
 function workspaceWakeUrl(value?: string | null) {
@@ -18,8 +19,9 @@ function workspaceWakeUrl(value?: string | null) {
   } catch { /* 地址异常时仍可手动重连。 */ }
 }
 
-export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, children }: {
+export function ProjectDraftReview({ session, openingDraft, onInsert, onReadBlocked, busy, children }: {
   session: InfraAgentSessionView;
+  openingDraft?: ProjectDraft;
   onInsert?: (text: string) => void;
   onReadBlocked?: (sessionId: string | null) => void;
   busy?: boolean;
@@ -51,6 +53,7 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
   const savedOnly = !!draft?.fromCheckpoint;
   const readOnly = savedOnly || readBlocked || failed || draft?.executionStatus === 'failed' || draft?.executionStatus === 'running';
   const version = [session.id, session.cdsSessionId, session.status, session.updatedAt, refresh].join('/');
+  const firstCopy = !refresh && openingDraft?.fromCheckpoint && openingDraft.branch === session.gitRef ? openingDraft : undefined;
   const pending = ready && loaded !== version;
   const open = !!examined && ready && !pending && examined === draft?.revision;
   const canSync = !readBlocked && !savedOnly && draft?.canSyncBase === true && !draft.recovering && !draft.commit
@@ -76,7 +79,8 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
     let timer: number | undefined;
     let checks = 0;
     const preferSaved = !refresh && !inspectFailed && editing.current !== session.id && session.connectionId.startsWith('project-');
-    const readDraft = preferSaved ? openProjectDraft : reviewProjectDraft;
+    const readDraft = !preferSaved ? reviewProjectDraft
+      : firstCopy ? () => Promise.resolve(ok({ item: firstCopy })) : openProjectDraft;
     const read = () => readDraft(session.id).then(result => {
       if (ignore) return;
       if (result.success) {
@@ -126,7 +130,20 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
       .finally(() => { if (!ignore) setLoaded(version); });
     void read();
     return () => { ignore = true; window.clearTimeout(timer); };
-  }, [session.id, session.connectionId, session.activeTurnStartedAt, session.status, version, ready, refresh, inspectFailed]);
+  }, [session.id, session.connectionId, session.activeTurnStartedAt, session.status, version, ready, refresh, inspectFailed, firstCopy]);
+
+  // 旧服务只返回回收回执，仍按原路径重读。只读核对框不能在恢复后直接变为审批框。
+  const acceptRecovery = useCallback((receipt: NonNullable<ProjectRecovery['item']>) => {
+    const { current, previous, revision, draft: live } = receipt;
+    setExamined('');
+    setRestored({ current, previous, revision });
+    setRecycleError('');
+    if (!live || live.revision !== revision || live.branch !== session.gitRef || live.container !== current
+      || !live.volumeMounted || live.executionStatus !== 'completed' || !live.savedAt || !live.files?.length
+      || live.workspaceUnavailable || live.fromCheckpoint || live.commit || live.recovering || live.canRecycle) return false;
+    setDraft(live);
+    return true;
+  }, [session.gitRef]);
 
   // 长时间排队不等于回收失败。恢复页面后也只核对同一份草稿，不重发回收或审批。
   const recoveryRevision = ready && !pending && !posting && (!readOnly || savedOnly && !failed && !readBlocked)
@@ -135,18 +152,16 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
   useEffect(() => {
     if (!recoveryRevision) { setWaiting(false); return; }
     const controller = new AbortController();
-    const deadline = Date.now() + 22 * 60_000;
+    const started = Date.now();
+    const deadline = started + 22 * 60_000;
     let timer: number | undefined;
-    let attempt = 0;
     setWaiting(true);
     const check = async () => {
       const result = await checkProjectRecovery(session.id, recoveryRevision, controller.signal).catch(() => null);
       if (controller.signal.aborted) return;
-      const item = result?.data?.item;
+      const item = result?.success ? result.data.item : null;
       if (item?.revision === recoveryRevision && item.current && item.previous && item.previous !== item.current) {
-        setRestored(item);
-        setRecycleError('');
-        setRefresh(n => n + 1);
+        if (!acceptRecovery(item)) setRefresh(n => n + 1);
         return;
       }
       const code = result?.error?.code?.toLowerCase();
@@ -157,7 +172,9 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
       }
       if ((result?.data?.pending || !result || code === 'project_recycle_unconfirmed' || code === 'network_error' || code === 'timeout')
         && Date.now() < deadline) {
-        timer = window.setTimeout(check, ++attempt < 5 ? 5000 : 15000);
+        // 首分钟保持串行短轮询，避免容器刚就绪就等满 15 秒。长队列或网络失败时退避。
+        const fast = result?.data?.pending && Date.now() - started < 60_000;
+        timer = window.setTimeout(check, fast ? 4000 : 15000);
         return;
       }
       setWaiting(false);
@@ -165,18 +182,20 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
     };
     timer = window.setTimeout(check, 4000);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [session.id, recoveryRevision]);
+  }, [session.id, recoveryRevision, acceptRecovery]);
 
   async function recycle() {
     if (readOnly || !ready || !draft || draft.revision !== recycling || pending || error || submitting.current || !draft.canRecycle) return;
     submitting.current = true;
     setOperation('recycle');
     setRecycleError('');
+    let accepted = false;
+    const generation = reviewGeneration.current;
     try {
       const result = draft.recovering
         ? await checkProjectRecovery(session.id, draft.revision)
         : await recycleProject(session.id, draft.revision);
-      if (result.data?.pending) return;
+      if (result.data?.pending || generation !== reviewGeneration.current) return;
       const item = result.success && result.data?.item;
       if (!item || item.revision !== draft.revision || !item.current || !item.previous || item.previous === item.current) {
         setRecycleError(!result.success && result.error.code.toLowerCase().startsWith('project_')
@@ -185,14 +204,14 @@ export function ProjectDraftReview({ session, onInsert, onReadBlocked, busy, chi
           : '尚未确认回收结果。请稍后核对原草稿，确认前暂停修改和提交。');
         return;
       }
-      setRestored(item);
+      accepted = acceptRecovery(item);
     } catch {
       setRecycleError('回收结果尚未确认。请稍后核对，未确认前暂停提交。');
     } finally {
       submitting.current = false;
       setOperation(undefined);
       setRecycling('');
-      setRefresh(n => n + 1);
+      if (!accepted && generation === reviewGeneration.current) setRefresh(n => n + 1);
     }
   }
 

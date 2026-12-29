@@ -722,8 +722,9 @@ export async function listInfraAgentSessions(limit = 50): Promise<ApiResponse<Li
   return await apiRequest<ListResp>(`${api.infraAgentSessions.list()}?limit=${limit}`, { method: 'GET' });
 }
 
-export function getInfraAgentSession(id: string, signal?: AbortSignal): Promise<ApiResponse<ItemResp>> {
-  return apiRequest<ItemResp>(api.infraAgentSessions.byId(encodeURIComponent(id)), {
+export function getInfraAgentSession(id: string, signal?: AbortSignal, includeSavedDraft = false) {
+  const url = api.infraAgentSessions.byId(encodeURIComponent(id));
+  return apiRequest<ItemResp & { savedDraft?: ProjectDraft }>(includeSavedDraft ? url + '?includeSavedDraft=true' : url, {
     method: 'GET', signal, timeoutMs: 15000,
   });
 }
@@ -1116,7 +1117,7 @@ export interface ProjectDraft {
 
 export interface ProjectRecovery {
   pending?: boolean;
-  item?: { previous: string; current: string; revision: string } | null;
+  item?: { previous: string; current: string; revision: string; draft?: ProjectDraft | null } | null;
 }
 
 export function recycleProject(id: string, revision: string) {

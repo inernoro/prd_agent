@@ -3,7 +3,7 @@ import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 import { listCodeProjects } from '@/services/real/infraConnections';
 import {
   getInfraAgentSession, listInfraAgentMessages, sendInfraAgentMessage, startInfraAgentSession,
-  type InfraAgentMessageView, type InfraAgentSessionView as Session, type ProjectExecutor,
+  type InfraAgentMessageView, type InfraAgentSessionView as Session, type ProjectDraft, type ProjectExecutor,
 } from '@/services/real/infraAgentSessions';
 import { useAuthStore } from '@/stores/authStore';
 import type { ApiError } from '@/types/api';
@@ -12,6 +12,7 @@ import { CLOUD_APP, projectLinks } from './cloudProject';
 
 interface Conversation {
   session: Session | null;
+  openingDraft?: ProjectDraft;
   messages: InfraAgentMessageView[];
   loading: boolean;
   busy: boolean;
@@ -120,23 +121,27 @@ export function useProjectConversation(id: string, userId: string): Conversation
       reading = true;
       try {
         let item = received;
+        let openingDraft: ProjectDraft | undefined;
         if (!item) {
-          const result = await getInfraAgentSession(id, signal);
+          // 只在首次进入时请求只读副本。刷新、轮询和发送前的核对均不复用。
+          const opening = session === null;
+          const result = await getInfraAgentSession(id, signal, opening);
           if (!result.success && !['session_not_found', 'permission_denied', 'unauthorized'].includes(result.error.code.toLowerCase())) {
             update({ error: notice || '暂时无法读取对话，请稍后刷新。' });
             return;
           }
           item = result.data?.item;
+          if (opening && result.success && result.data.savedDraft?.fromCheckpoint) openingDraft = result.data.savedDraft;
         }
         if (signal.aborted) return;
         if (!owns(item)) {
           session = null;
-          update({ session, messages: [], error: notice || unavailable, busy: false, progress: '' });
+          update({ session, openingDraft: undefined, messages: [], error: notice || unavailable, busy: false, progress: '' });
           return;
         }
         session = item;
         if (item.clientApp !== CLOUD_APP || item.isArchived) {
-          update({ session, messages: [], error: item.isArchived ? '对话已归档，请先恢复对话。' : '', busy: false, progress: '' });
+          update({ session, openingDraft: undefined, messages: [], error: item.isArchived ? '对话已归档，请先恢复对话。' : '', busy: false, progress: '' });
           return;
         }
 
@@ -146,7 +151,7 @@ export function useProjectConversation(id: string, userId: string): Conversation
           : item.status === 'failed' ? '正在核对本轮结果' : '正在修改';
         const error = notice || (live ? '' : blocked(item) ||
           (item.status === 'failed' ? turnError(item.lastError) : ''));
-        update({ session, error, progress: live ? phase + ' · 已用 ' + runtime.elapsedSeconds + ' 秒' : '' });
+        update({ session, openingDraft: live ? undefined : openingDraft, error, progress: live ? phase + ' · 已用 ' + runtime.elapsedSeconds + ' 秒' : '' });
         // 消息接口会同步远端记录。首次、接收、终态都读一次，运行中降低读取频率。
         if (immediate || !live || ++tick % 3 === 0) {
           const result = await listInfraAgentMessages(id, 500, signal);

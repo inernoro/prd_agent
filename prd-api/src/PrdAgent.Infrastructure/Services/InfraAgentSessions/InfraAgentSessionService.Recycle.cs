@@ -375,7 +375,15 @@ public partial class InfraAgentSessionService
                 request.Revision, ReviewId(binding, restored), restored.Files.Length, record);
             record.Current = current;
             await Save(record);
-            return new ProjectRecycleResult(record.Previous, current, record.Revision);
+            // 复用刚从新容器核验过的工作卷。返回文件前再次确认同一租约、项目授权和已保存版本。
+            var receipt = new ProjectRecycleResult(record.Previous, current, record.Revision);
+            var owner = await _db.InfraAgentSessions.Find(lease).FirstOrDefaultAsync(timeout.Token);
+            if (owner?.DraftCheckpoint is not { } copy || !IsCurrentDraft(owner, copy)
+                || owner.ProjectRecovery?.Current != current || copy.Revision != record.Revision
+                || BindingFor(owner, await GetActiveConnectionAsync(owner, timeout.Token), owner.CdsSessionId) != binding)
+                return receipt;
+            var view = DraftView(owner, binding, restored, null, null) with { SavedAt = copy.SavedAt };
+            return receipt with { Draft = view };
         }
         finally
         {

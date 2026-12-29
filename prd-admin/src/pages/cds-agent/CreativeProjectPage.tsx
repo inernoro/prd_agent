@@ -39,7 +39,7 @@ function Conversation({ id, userId }: { id: string; userId: string }) {
   if (!session) return chat.loading ? opening : <MissingProject retry={chat.refresh} />;
   if (session.isArchived) return <MissingProject archived />;
   if (!dedicated(session, userId)) return legacy;
-  return <ProjectDraftReview session={session} busy={chat.busy}>
+  return <ProjectDraftReview session={session} busy={chat.busy} openingDraft={chat.openingDraft}>
     {state => <Workspace {...state} chat={chat} session={session} />}
   </ProjectDraftReview>;
 }

@@ -1203,10 +1203,13 @@ public class InfraAgentSessionsController : ControllerBase
     }
 
     [HttpGet("{id}")]
-    public async Task<IActionResult> Get(string id, CancellationToken ct)
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Get(string id, CancellationToken ct, [FromQuery] bool includeSavedDraft = false)
     {
         var userId = this.GetRequiredUserId();
-        var item = await _service.GetAsync(userId, id, ct);
+        var (item, savedDraft) = includeSavedDraft
+            ? await _service.OpenProjectSessionAsync(userId, id, ct)
+            : (await _service.GetAsync(userId, id, ct), (ProjectDraftView?)null);
         if (item == null)
         {
             return NotFound(ApiResponse<object>.Fail(
@@ -1214,6 +1217,7 @@ public class InfraAgentSessionsController : ControllerBase
                 "会话不存在"));
         }
 
+        if (savedDraft != null) return Ok(ApiResponse<object>.Ok(new { item, savedDraft }));
         return Ok(ApiResponse<object>.Ok(new { item }));
     }
 

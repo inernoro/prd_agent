@@ -62,6 +62,14 @@ public sealed class ProjectDraftStorage(IAssetStorage storage, IAssetStorageRunt
         }
     }
 
+    // 打开对话只附带小型热副本。未命中时不在会话请求中拉取对象，也不延长原有缓存寿命。
+    internal byte[]? TryReadOpeningCopy(ProjectDraftCheckpoint pointer)
+    {
+        if (pointer.Bytes is <= 0 or > 256 * 1024 || !OwnsKey(pointer)
+            || !_verified.TryGetValue(pointer.Key, out byte[]? data) || data == null) return null;
+        return Decode(pointer, data);
+    }
+
     internal async Task<byte[]> ReadAsync(ProjectDraftCheckpoint pointer, bool bypassCache, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -72,13 +80,19 @@ public sealed class ProjectDraftStorage(IAssetStorage storage, IAssetStorageRunt
         else _verified.TryGetValue(pointer.Key, out data);
         var hit = data != null;
         data ??= await storage.TryDownloadBytesAsync(pointer.Key, ct);
-        if (data == null || data.Length != pointer.Bytes || Fingerprint(data) != pointer.ContentHash || Key(data) != pointer.Key)
-            throw new InvalidDataException("草稿内容不完整");
-        var plain = Protector(pointer.Epoch, pointer.Revision).Unprotect(
-            JsonSerializer.Deserialize<byte[]>(data) ?? throw new InvalidDataException("无效草稿"));
+        if (data == null) throw new InvalidDataException("草稿内容不完整");
+        var plain = Decode(pointer, data);
         if (!hit) _verified.Set(pointer.Key, data, new MemoryCacheEntryOptions
             { Size = data.Length, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(3) });
         return plain;
+    }
+
+    private byte[] Decode(ProjectDraftCheckpoint pointer, byte[] data)
+    {
+        if (data.Length != pointer.Bytes || Fingerprint(data) != pointer.ContentHash || Key(data) != pointer.Key)
+            throw new InvalidDataException("草稿内容不完整");
+        return Protector(pointer.Epoch, pointer.Revision).Unprotect(
+            JsonSerializer.Deserialize<byte[]>(data) ?? throw new InvalidDataException("无效草稿"));
     }
 
     internal async Task ReleaseAsync(ProjectDraftCheckpoint pointer)

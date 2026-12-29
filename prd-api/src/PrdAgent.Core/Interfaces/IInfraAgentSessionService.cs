@@ -7,7 +7,7 @@ public sealed record ProjectFileChange(string Path, string Diff, string? Preview
 public sealed record ProjectApproval(string Revision);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ProjectBaseSync([property: JsonRequired] string Revision);
-public sealed record ProjectRecycleResult(string Previous, string Current, string Revision);
+public sealed record ProjectRecycleResult(string Previous, string Current, string Revision, ProjectDraftView? Draft = null);
 public sealed record ProjectPreviewStatus(string Commit, string? PreviewUrl, bool Unavailable = false, string? Stage = null);
 public sealed record ProjectDraftView(string Branch, string Base, string Revision, ProjectFileChange[] Files,
     string? Commit, string? PreviewUrl, string? Warning,
@@ -52,6 +52,8 @@ public interface IInfraAgentSessionService
     Task<InfraAgentSessionView?> StartAsync(string userId, string id, StartInfraAgentSessionRequest request, CancellationToken ct);
 
     Task<InfraAgentSessionView?> GetAsync(string userId, string id, CancellationToken ct);
+    Task<(InfraAgentSessionView? Session, ProjectDraftView? SavedDraft)> OpenProjectSessionAsync(
+        string userId, string id, CancellationToken ct);
 
     Task<int> RecoverExpiredPrewarmsAsync(CancellationToken ct);
 

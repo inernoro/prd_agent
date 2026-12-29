@@ -23,6 +23,7 @@ vi.mock('../SourceWork', () => ({ useSourceWork: () => ({}) }));
 
 const id = 'a'.repeat(32);
 const path = '/api/infra-agent-sessions/' + id;
+const opening = path + '?includeSavedDraft=true';
 const missingRemote = 'CDS 请求失败：HTTP 404 [session_not_found] agent session not found';
 const initial = {
   id, userId: 'owner', clientApp: 'map-cloud-app', status: 'idle', connectionId: 'project-abc',
@@ -58,7 +59,7 @@ beforeEach(() => {
   current = { ...initial };
   allow = true;
   request.mockReset().mockImplementation(async (url: string, options: { method: string }) => {
-    if (url === path) return ok({ item: current });
+    if (url === path || url === opening) return ok({ item: current });
     if (url === '/api/infra-connections/projects') return ok({ configured: true, items: allow ? [project] : [] });
     if (url.startsWith(path + '/messages?')) return ok({ items: [
       { sessionId: id, content: current.status }, { sessionId: 'other', content: 'unrelated' },
@@ -246,6 +247,39 @@ const offline = {
   commit: 'a'.repeat(40), approvedPages: [{ path: 'index.html', previewHtml: '<h1>上次提交的课程</h1>' }],
   verifyPreview: true, wakeUrl: 'https://course.preview.example.org/healthz',
 };
+
+it('首次打开项目只读一次会话即可核对同版草稿，点继续编辑才读工作卷', async () => {
+  const draft = { revision: 'r1', branch: initial.gitRef, base: 'base',
+    files: [{ path: 'index.html', previewHtml: '<h1>云端文件</h1>', diff: '+云端文件' }] };
+  const normal = request.getMockImplementation()!;
+  request.mockImplementation(async (url, options) => url === opening
+    ? ok({ item: current, savedDraft: { ...draft, fromCheckpoint: true, savedAt: '2026-12-29T03:20:00Z' } })
+    : normal(url, options));
+  const inspect = vi.fn(() => ok({ item: draft }));
+  await openDesk(inspect);
+  expect(inspect).not.toHaveBeenCalled();
+  expect(host.querySelector('iframe')?.srcdoc).toContain('云端文件');
+  expect(host.textContent).toContain('已保存到云端');
+  expect(pageButton('做成视频').disabled).toBe(true);
+  expect(posts()).toHaveLength(0);
+  await act(async () => pageButton('继续编辑').click());
+  expect(inspect).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls.filter(([url]) => url.includes('/project-draft')).map(([url]) => url)).toEqual([path + '/project-draft']);
+  expect(host.textContent).not.toContain('已保存到云端');
+  expect(posts()).toHaveLength(0);
+});
+
+it.each(['wrong-branch', 'live', 'not-saved'])('不把不合格的随附草稿当作可审批文件 %s', async reason => {
+  const savedDraft = { branch: reason === 'wrong-branch' ? 'other' : current.gitRef,
+    fromCheckpoint: reason !== 'live', savedAt: reason === 'not-saved' ? null : '2026-12-29T03:20:00Z',
+    files: [{ path: 'index.html', previewHtml: '不能显示' }], revision: 'stale' };
+  const normal = request.getMockImplementation()!;
+  request.mockImplementation(async (url, options) => url === opening ? ok({ item: current, savedDraft }) : normal(url, options));
+  await openDesk(() => ok({ item: offline }));
+  expect(host.querySelector('iframe')?.srcdoc ?? '').not.toContain('不能显示');
+  expect(host.textContent).not.toMatch(/批准并提交|回收容器|继续编辑/);
+  expect(posts()).toHaveLength(0);
+});
 
 it('已保存的页面可读，聚焦输入才连接原工作区，未经连接不会发送或取稿', async () => {
   const draft = { revision: 'first', branch: initial.gitRef, base: 'base', files: [{ path: 'index.html', previewHtml: '<h1>课程草稿</h1>', diff: '+课程草稿' }] };
