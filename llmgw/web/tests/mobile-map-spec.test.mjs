@@ -191,6 +191,36 @@ test('评审修复回归守卫：移动端快捷新建参数、全耗尽/停用�
     assert.equal(disabledSummary?.activeSlot, null, '全停用口袋组不得把停用槽标成当前在用');
     assert.equal(disabledSummary?.allDisabled, true);
 
+    const groupDisabledSummary = subrail.resolvePrimaryPocketSummary([{
+      id: 'g4',
+      platformId: 'p1',
+      name: '组级停用但槽就绪',
+      isDefault: true,
+      enabled: false,
+      allExhausted: false,
+      pockets: [
+        { slot: 1, label: '主卡', keyFingerprint: 'sk-1…aaaa', state: 'ready', isActiveCurrent: false, refillScheduleText: '' },
+      ],
+    }]);
+    assert.equal(groupDisabledSummary?.activeSlot, null, '组级 enabled=false 时不得把 ready 槽误标为当前在用');
+    assert.equal(groupDisabledSummary?.groupDisabled, true);
+
+    const refillDueSummary = subrail.resolvePrimaryPocketSummary([{
+      id: 'g5',
+      platformId: 'p1',
+      name: '到点待试探组',
+      isDefault: true,
+      enabled: true,
+      allExhausted: false,
+      pockets: [
+        { slot: 1, label: '主卡', keyFingerprint: 'sk-1…aaaa', state: 'exhausted', isActiveCurrent: true, refillScheduleText: '每月 18 日' },
+      ],
+    }]);
+    assert.equal(refillDueSummary?.activeSlot?.slot, 1, '已到充值时间且后端判定 isActiveCurrent=true 的槽位应被沿用');
+
+    const mobileCss = read('src/components/a3/mobile-shell.css');
+    assert.ok(mobileCss.includes('.a3-bulk') && mobileCss.includes('74px + env(safe-area-inset-bottom'), '手机端批量条应抬升到五槽底栏之上避免遮挡');
+
     const drawer = await server.ssrLoadModule('/src/components/a3/AuditDetailDrawer.tsx');
     assert.match(
       drawer.summarizeAuditItem({ id: 'a1', action: 'map.preview-session-check', success: true, reason: 'active' }),

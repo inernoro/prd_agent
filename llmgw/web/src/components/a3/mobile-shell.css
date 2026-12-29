@@ -850,4 +850,13 @@
   .lg-mobile-hide-secondary {
     display: none !important;
   }
+
+  /* 手机端批量操作条（如上游模型批量维护）抬升到五槽底栏之上，避免与底部导航或安全区碰撞 */
+  .a3-bulk {
+    left: 12px;
+    right: 12px;
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    transform: none;
+    max-width: none;
+  }
 }

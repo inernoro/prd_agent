@@ -36,19 +36,24 @@ export function resolvePrimaryPocketSummary(groups: PocketGroupItem[]) {
   if (groups.length === 0) return null;
   const primary = groups.find((g) => g.isDefault) ?? groups[0];
   const pockets = primary.pockets ?? [];
-  const isUsable = (s: PocketSlotItem) => s.state !== 'exhausted' && s.state !== 'disabled';
-  const activeSlot =
-    pockets.find((s) => s.isActiveCurrent && isUsable(s))
-    ?? pockets.find((s) => isUsable(s))
-    ?? null;
-  const exhaustedSlot = pockets.find((s) => s.state === 'exhausted') ?? null;
-  const allDisabled = pockets.length > 0 && pockets.every((s) => s.state === 'disabled');
-  const allExhausted = primary.allExhausted || (pockets.length > 0 && pockets.every((s) => s.state === 'exhausted'));
+  const groupDisabled = primary.enabled === false;
+  const allDisabled = groupDisabled || (pockets.length > 0 && pockets.every((s) => s.state === 'disabled'));
+  const allExhausted = !groupDisabled && Boolean(primary.allExhausted);
+  // 严格沿用后端给出的组启停状态、allExhausted 与槽位 isActiveCurrent（含已到充值时间可试探的槽位），
+  // 不自行回落挑选未激活槽位，避免已停用组被误标为当前在用。
+  const activeSlot = groupDisabled || primary.allExhausted
+    ? null
+    : (pockets.find((s) => s.isActiveCurrent && s.state !== 'disabled')
+      ?? (primary.activePocketSlot != null
+        ? pockets.find((s) => s.slot === primary.activePocketSlot && s.state !== 'disabled') ?? null
+        : null));
+  const exhaustedSlot = pockets.find((s) => s.state === 'exhausted' && s.slot !== activeSlot?.slot) ?? null;
   return {
     primary,
     activeSlot,
     exhaustedSlot,
     totalPockets: pockets.length,
+    groupDisabled,
     allExhausted,
     allDisabled,
   };
@@ -67,7 +72,7 @@ export function ProviderKeyCell({
 }) {
   const summary = resolvePrimaryPocketSummary(groups);
   if (summary) {
-    const { activeSlot, exhaustedSlot, totalPockets, allExhausted, allDisabled } = summary;
+    const { activeSlot, exhaustedSlot, totalPockets, groupDisabled, allExhausted, allDisabled } = summary;
     // 当前生效槽位缺少指纹时不得回落显示平台单密钥指纹，避免把平台密钥误标为当前在用口袋。
     const fpText = activeSlot?.keyFingerprint || (activeSlot ? `${activeSlot.slot}号已配置` : '多口袋已配置');
     const refillCompact = exhaustedSlot ? compactRefillText(exhaustedSlot.refillScheduleText) : '';
@@ -78,6 +83,8 @@ export function ProviderKeyCell({
             <span className="a3-mono-main" data-a3="fingerprint">{fpText}</span>
             <span className="a3-t3 a3-small">· {activeSlot.slot}号在用</span>
           </span>
+        ) : groupDisabled ? (
+          <Tag>轮换组已停用</Tag>
         ) : allExhausted ? (
           <Tag tone="err">无可用口袋</Tag>
         ) : allDisabled ? (
@@ -85,12 +92,16 @@ export function ProviderKeyCell({
         ) : (
           <Tag tone="warn">无在用口袋</Tag>
         )}
-        {allExhausted ? (
+        {groupDisabled ? (
+          <small>当前轮换组已停用 · 未启用多口袋接力</small>
+        ) : allExhausted ? (
           <small className="a3-err">全部口袋耗尽 · 池已自动切他处</small>
         ) : allDisabled ? (
           <small>全部口袋已停用 · 当前无接力密钥</small>
         ) : !activeSlot ? (
           <small className="a3-warn">当前无可用口袋 · 请检查轮换组</small>
+        ) : activeSlot.state === 'exhausted' ? (
+          <small className="a3-warn">{activeSlot.slot}号已到充值时间 · 待探测归位</small>
         ) : exhaustedSlot ? (
           <small className="a3-warn">
             {exhaustedSlot.slot}号耗尽{refillCompact ? ` · ${refillCompact} 自动充` : ''}
