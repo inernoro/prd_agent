@@ -1,18 +1,35 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { Button } from '@/components/ui/button';
 import { useRetentionInspection } from './useRetentionInspection';
 import { apiRequest } from '@/lib/api';
+const ImageAdoptionReview = lazy(() => import('./ImageAdoptionReview').then(module => ({ default: module.ImageAdoptionReview })));
 type Row={identity:string;aliases?:string[];reason?:string;sizeBytesEstimate?:number;created?:string;digests?:string[];ownership?:{instanceId:string;projectId?:string;source:string};referenceSources?:Array<{kind:string;identity?:string;name?:string;instanceId?:string;reference?:string}>;referenceSourceCount?:number};
 type PullBudget={reservedBytes:number;overdueCount:number;overdueReservedBytes:number;availableBytes:number|null;peakBytes:number;headroom:'normal'|'low'|'blocked'|null;activeSlotCount?:number;slotLimit?:number;reconciliationCount?:number;diskReserveBytes?:number;filesystemAvailableBytes?:number};
 type Report={catalogError?:string;scanStatus:string;batchCoverage?:{inspected:number;catalog:number};enabled?:boolean;canExecute?:boolean;canAdopt?:boolean;pullBudget?:PullBudget;pullReservations?:Array<{identity:string;image:string;instanceId:string;confirmed:boolean;reservedBytesEstimate:number;reason:string;slotState?:'active'|'awaiting-reconciliation'|'reference-only';diagnostic?:{summary:string}}>;budgetBytes:number;imageBytesEstimate:number|null;protectedBytesEstimate:number|null;capacityGapEstimate:number|null;counts:Record<string,number|null>;candidates:Row[];held:Row[];unknown:Row[];filesystem?:{path:string;netAvailableBytesDelta:number|null}};
 const bytes=(n:number|null|undefined)=>typeof n==='number'&&Number.isFinite(n)?n>=1024**3?`${(n/1024**3).toFixed(2)} GiB`:n>=1024**2?`${(n/1024**2).toFixed(2)} MiB`:n>=1024?`${(n/1024).toFixed(2)} KiB`:`${n} 字节`:'未知';
-const reasons:Record<string,string>={'running-or-stopped-container-reference':'运行或停止容器仍引用','current-rollback-or-inflight-reference':'当前版本、必要回滚或在途部署引用','legacy-image-ownership-needs-review':'历史镜像尚无出生归属证明','other-master-has-not-published-rollback-pins':'其他实例尚未登记回滚引用','registry-recovery-reference-unconfirmed':'尚不能确认 registry 恢复来源','foreign-alias-needs-review':'新增别名归属待确认','explicit-protection':'显式保护','image-birth-identity-changed':'镜像身份变化'};
+const reasons:Record<string,string>={
+  'image-not-found':'宿主未找到该镜像',
+  'image-inspection-unconfirmed':'读取超时或镜像身份未确认',
+  'already-registered':'已有归属记录，不能重复登记',
+  'running-or-stopped-container-reference':'运行或停止容器仍引用','current-rollback-or-inflight-reference':'当前版本、必要回滚或在途部署引用','legacy-image-ownership-needs-review':'历史镜像尚无出生归属证明','other-master-has-not-published-rollback-pins':'其他实例尚未登记回滚引用','registry-recovery-reference-unconfirmed':'尚不能确认 registry 恢复来源','foreign-alias-needs-review':'新增别名归属待确认','explicit-protection':'显式保护','image-birth-identity-changed':'镜像身份变化'};
 export function ImageCachePanel(){
   const { execution: job, busy, canExecute, canAdopt, report, error, execute, refresh, cancel, canStop, reload,
-    seconds, stateOnly, history, loading, scanning } = useRetentionInspection<Report>('/api/janitor/tasks/images');
+    seconds, stateOnly, history, loading, scanning, mayReviewImages } = useRetentionInspection<Report>('/api/janitor/tasks/images');
   const [adopting, setAdopting] = useState<Row | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  if (reviewing && mayReviewImages) {
+    const suggestions = !history ? (report?.held ?? []).filter(item =>
+      item.reason === 'legacy-image-ownership-needs-review' && item.digests?.length).slice(0, 8).map(item => item.identity) : [];
+    return <Suspense fallback={<ContentLoading label="正在打开镜像归属核对" variant="inline" />}>
+      <ImageAdoptionReview bytes={bytes} reasons={reasons} suggestions={suggestions}
+        onClose={() => { setReviewing(false); void reload(); }}/>
+    </Suspense>;
+  }
   return <section className="space-y-3 rounded-lg border border-border-default p-4" data-testid="image-cache-panel"><h3 className="font-medium">宿主镜像总量与引用</h3><p className="text-sm text-text-secondary">同一镜像 ID 只计一次。回收效果以文件系统净变化为准。执行前复核全部容器、别名与 registry 中的相同内容，保留未知归属。</p>
+    {mayReviewImages && <Button size="sm" variant="outline" onClick={() => {
+      setAdopting(null); setReviewing(true);
+    }}>按项目核对历史镜像</Button>}
     {error && <Button size="sm" variant="outline" disabled={loading} onClick={() => void reload()}>重新读取执行状态</Button>}
     {loading ? <ContentLoading label="正在读取上次执行状态" variant="inline" /> : null}
     {stateOnly && <p className="text-sm text-text-secondary">{history
