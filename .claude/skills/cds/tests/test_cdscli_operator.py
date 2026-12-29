@@ -86,6 +86,39 @@ def site(tmp_path, monkeypatch, capsys):
         thread.join()
 
 
+def test_approval_reason_is_separate_from_executable_arguments(site):
+    args = ("operator", "request", "shell.run", "--args-file", str(site.file))
+    site.file.write_text(json.dumps({"command": "df -h /"}))
+    assert site.run(2, *args)["code"] == "invalid_request"
+    assert site.run(2, *args, "--purpose", "token=" + PRIVATE)["code"] == "invalid_request"
+    assert not site.calls
+    site.replies.extend([(200, {"ops": [{**OP, "id": "shell.run", "requiredArgs": ["command"]}], "ok": True}),
+                         (202, {"ok": True, "receipt": receipt("pending", opId="shell.run")})])
+    site.run(3, *args, "--purpose", "确认构建失败是否由磁盘余量不足引起")
+    assert site.calls[-1][2] == {"opId": "shell.run", "args": {"command": "df -h /"},
+                                 "purpose": "确认构建失败是否由磁盘余量不足引起"}
+
+
+def test_memory_and_paginated_mongo_reads_do_not_submit_operations(site):
+    target = ("b", "infra:mongodb", "--project", "p")
+    branch = (200, {"branch": {"projectId": "p"}})
+    resource = {"branchId": "b", "resourceId": "infra:mongodb"}
+    site.replies.extend([branch, (200, {**resource, "scope": "instance", "rssMiB": 183, "wiredTiger": {"dirtyBytes": 0}})])
+    assert site.run(0, "db", "mongo-memory", *target)["rssMiB"] == 183
+    assert site.calls[-1] == ("GET", "/api/branches/b/resources/infra%3Amongodb/data/mongo/memory", {})
+    args = ("db", "mongo-query", *target, "--database", "demo", "--input-file", str(site.file), "--pages", "3")
+    site.file.write_text("db.tasks.find({}).limit(100)")
+    page = {**resource, "database": "demo", "limit": 100}
+    site.replies.extend([branch, (200, {**page, "offset": 0, "documents": list(range(100)), "nextOffset": 100}),
+                         (200, {**page, "offset": 100, "documents": [100], "nextOffset": None})])
+    result = site.run(0, *args)
+    assert result["documents"] == list(range(101)) and result["pagesRead"] == 2
+    assert [data["offset"] for method, _, data in site.calls if method == "POST"] == [0, 100]
+    site.replies.extend([branch, (200, {**page, "documents": [0]})])
+    assert "未返回分页信息" in site.run(2, "--human", *args, "--offset", "100")
+    assert not any("/operator/" in url for _, url, _ in site.calls)
+
+
 def test_dynamic_discovery_and_exactly_one_submission(site):
     site.file.write_text(json.dumps({"item": PRIVATE}))
     site.replies.extend([(200, CATALOG), (200, CATALOG), (202, {"ok": True, "receipt": receipt("pending", opId="sample.future")})])

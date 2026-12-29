@@ -2,7 +2,7 @@
 name: cds
 description: "CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、确认这条决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。本对话发过决策确认链接后，用户回复「可以了」时回读原请求。也用于“帮我初始化预览库”、CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。"
 metadata:
-  version: 0.27.49
+  version: 0.27.50
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
@@ -11,7 +11,7 @@ metadata:
 
 接续设计时，先核对回执里的 `archive`（稿件「记录 → 设计延续档案」）。按画面回读原依据、同页取舍和证据缺口，见[设计接入](reference/design-intake.md#设计延续档案)。实施目标与最新稿可能不同。
 
-> **版本**：v0.27.49 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+> **版本**：v0.27.50 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
@@ -102,11 +102,15 @@ CDS 部署、拉取或创建分支前执行 `instance recommend`。一分钟负�
 
 ### 授权运维与审批回执
 
+任何申请先读[审批提示模板](reference/approval-prompts.md)，由智能体根据本次业务目标写清原因和预期结果，连同真实目标、动作、主要影响与有效期交接。不要让用户填技术参数。优先使用已有的专用只读能力。申请理由单独用 `--purpose` 传入，禁止在说明中填密钥、SQL、连接串或命令原文。`shell.run` 必填，不得用它替代可用的 MongoDB 翻页或内存诊断。
+
+同一发起凭据在同一目标、操作、执行参数完全相同时才可复用 7 天授权。说明不参与匹配。固定只读操作重复待批时沿用返回编号。告知用户为什么还需要批准，未查明时不能猜测。系统管理员可从「信息中心 → 有效的运维授权」查看到期时间，逐笔撤销。不得把 7 天解释成任意命令免审。
+
 收到运维、数据库建库或“提交了却没人看见”的请求，先核实原 CDS 站点与项目。能从现有凭据和回执核实的事情由 Agent 自行处理。仅在需要审批、目标有歧义或确实缺少权限时说明所需的人类操作。
 
 ```bash
 cdscli operator capabilities
-cdscli operator request <opId> --args-file <私有参数文件.json> --wait 60
+cdscli operator request <opId> --args-file <私有参数文件.json> --purpose "<本次原因与预期结果>" --wait 60
 cdscli operator status <requestId>
 cdscli operator wait <requestId> --timeout 60
 cdscli operator mine --limit 20
@@ -189,7 +193,7 @@ $CLI branch set-mode <branchId> <profileId> dev  # 单分支部署模式覆盖�
 $CLI db resources <branchId> --project <projectId>
 $CLI db tables <branchId> <resourceId> --project <projectId>
 $CLI db query <branchId> <resourceId> --project <projectId> --sql-file read.sql
-$CLI db execute <branchId> <resourceId> --project <projectId> --sql-file change.sql
+$CLI db execute <branchId> <resourceId> --project <projectId> --sql-file change.sql --purpose "<变更原因与预期结果>"
 $CLI db status <requestId>
 $CLI db wait <requestId> --timeout 60
 # query 复用只读工作台。execute 支持 MySQL/PostgreSQL 多条 SQL，在一条连接内执行。
@@ -201,8 +205,12 @@ $CLI db wait <requestId> --timeout 60
 
 # MongoDB：查询走只读通道；写入只提交固定动作 + JSON 的本次审批。
 $CLI db mongo-collections <branchId> <resourceId> --project <projectId> --database <database>
-$CLI db mongo-query <branchId> <resourceId> --project <projectId> --database <database> --input-file read.mongo
-$CLI db mongo-write <branchId> <resourceId> --project <projectId> --database <database> --input-file write.json
+$CLI db mongo-query <branchId> <resourceId> --project <projectId> --database <database> --input-file read.mongo --pages 3
+$CLI db mongo-memory <branchId> <resourceId> --project <projectId>
+# 核对内存先看实例进程 RSS、WiredTiger 缓存用量、上限、脏数据及累计页数。无需 SSH。
+# find 的 limit 是每页条数（1–100）。--pages 1–10，默认 1。按 nextOffset 传 --offset 续读。
+# 建议按唯一字段排序，翻页时数据变化可能影响结果。非 find 或自带 skip 的命令仅单次执行。
+$CLI db mongo-write <branchId> <resourceId> --project <projectId> --database <database> --input-file write.json --purpose "<变更原因与预期结果>"
 # read.mongo: db.getCollection("items").find({}).limit(20)
 # write.json: {"action":"insertOne","collection":"items","document":{"_id":"qa_1","qty":1}}
 # action 限 insertOne/updateMany/deleteMany/createCollection/dropCollection；不接收任意脚本。

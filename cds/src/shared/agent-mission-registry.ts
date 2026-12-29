@@ -357,7 +357,7 @@ export function getAgentCapabilitiesForMission(
 
 const READ_STARTUP_DEPENDENCIES = '先运行 cdscli scan --signals-only，再读启动源码和已有 Compose，沿配置源、命名空间、键名核对间接依赖（如 Apollo → Redis），只回报脱敏摘要';
 const DECLARE_PREVIEW_DEPENDENCIES = '按 cds-project-scan 声明依赖和隔离范围，确认同项目信任边界后才可使用项目私网专属依赖，预览用分支覆盖，禁止自动改动生产配置';
-const OPERATOR_FOLLOWUP = '如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。用户已授权的操作用 operator request <opId> --args-file <私有文件> --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。';
+const OPERATOR_FOLLOWUP = '如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。先按 approval-prompts.md 说明目标和影响。用户已授权的操作用 operator request <opId> --args-file <私有文件> --purpose "<本次用途及预期>" --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。';
 const VERIFY_PREVIEW_DEPENDENCIES = '固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本';
 
 /**
@@ -776,6 +776,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     goal: '为目标项目接入真实依赖服务，建立连接、健康和隔离验证。',
     steps: [READ_STARTUP_DEPENDENCIES, '查询 CDS 当前项目可用资源与连接元数据', DECLARE_PREVIEW_DEPENDENCIES,
       '选择复用、创建或外部接入方案，运行 cdscli verify',
+      '查 MongoDB 实例内存用 db mongo-memory，读多页用 db mongo-query --pages。复用项目读权限，无需申请主机命令。',
       '数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 的 db execute 只支持单条 CREATE DATABASE。独占空库的 EF Core 预览服务可查 database.sqlserver-preview，按 api.md 的 SQL Server 预览库初始化合同申请，迁移与样本由应用执行。已有预览库先用 db upgrade-plan 只读核验，按 api.md 的原库增量升级流程比较目标提交，仅获授权时提交一次升级审批。',
       OPERATOR_FOLLOWUP, VERIFY_PREVIEW_DEPENDENCIES],
     checks: ['不假定不存在的服务已经提供', '连接信息和密钥不进入对话', '项目级与共享资源作用域必须明确'],

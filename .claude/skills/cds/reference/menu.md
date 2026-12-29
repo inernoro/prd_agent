@@ -13,6 +13,8 @@
 | `/cds 部署这个分支`、`/cds 看预览地址` | 分支部署与预览 | `preview-url/SKILL.md`、`cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run`、`cdscli deployment-version` | 含删除、覆盖或回滚，执行前要明确授权 |
 | `/cds 改项目配置`、`/cds 改路由` | 项目设置 | `cds-project-scan/SKILL.md` | `cdscli scan`、`cdscli verify`、`cdscli project`、`cdscli env`、`cdscli key` | 含删除、覆盖或回滚，执行前要明确授权 |
 | `/cds 接数据库`、`/cds 接缓存` | 项目服务与依赖接入 | `preview-url/SKILL.md`、`cds-deploy-pipeline/SKILL.md`、`cds-project-scan/SKILL.md` | `cdscli branch`、`cdscli db` | 含删除、覆盖或回滚，执行前要明确授权 |
+| `/cds 查 MongoDB 内存`、`/cds MongoDB 继续翻页` | MongoDB 只读排查 | `reference/api.md`「MongoDB 只读排查」 | — | 见文档 |
+| `/cds 帮我写审批申请`、`/cds 为什么又要授权` | 提交时怎么写 | `reference/approval-prompts.md`「提交时怎么写」 | — | 见文档 |
 | `/cds 帮我初始化预览库`、`/cds 初始化 SQL Server 预览库` | SQL Server 预览库初始化 | `reference/api.md`「SQL Server 预览库初始化」 | — | 见文档 |
 | `/cds 设置环境变量`、`/cds 环境变量没生效` | 项目环境变量排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli project`、`cdscli env`、`cdscli key` | 会写入 |
 | `/cds 构建失败了` | 构建失败排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run` | 会写入 |
@@ -83,9 +85,10 @@
 2. 查询 CDS 当前项目可用资源与连接元数据
 3. 按 cds-project-scan 声明依赖和隔离范围，确认同项目信任边界后才可使用项目私网专属依赖，预览用分支覆盖，禁止自动改动生产配置
 4. 选择复用、创建或外部接入方案，运行 cdscli verify
-5. 数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 的 db execute 只支持单条 CREATE DATABASE。独占空库的 EF Core 预览服务可查 database.sqlserver-preview，按 api.md 的 SQL Server 预览库初始化合同申请，迁移与样本由应用执行。已有预览库先用 db upgrade-plan 只读核验，按 api.md 的原库增量升级流程比较目标提交，仅获授权时提交一次升级审批。
-6. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。用户已授权的操作用 operator request <opId> --args-file <私有文件> --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
-7. 固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本
+5. 查 MongoDB 实例内存用 db mongo-memory，读多页用 db mongo-query --pages。复用项目读权限，无需申请主机命令。
+6. 数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 的 db execute 只支持单条 CREATE DATABASE。独占空库的 EF Core 预览服务可查 database.sqlserver-preview，按 api.md 的 SQL Server 预览库初始化合同申请，迁移与样本由应用执行。已有预览库先用 db upgrade-plan 只读核验，按 api.md 的原库增量升级流程比较目标提交，仅获授权时提交一次升级审批。
+7. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。先按 approval-prompts.md 说明目标和影响。用户已授权的操作用 operator request <opId> --args-file <私有文件> --purpose "<本次用途及预期>" --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
+8. 固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本
 
 完成标准：依赖资源状态健康；应用连接成功；作用域和生命周期符合预期。
 
@@ -269,7 +272,7 @@
 2. 读取同一时间窗口的服务事件和容器状态
 3. 对重要接口做最小只读复现并记录 trace
 4. 将请求失败关联到鉴权、路由、依赖或应用错误
-5. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。用户已授权的操作用 operator request <opId> --args-file <私有文件> --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
+5. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。先按 approval-prompts.md 说明目标和影响。用户已授权的操作用 operator request <opId> --args-file <私有文件> --purpose "<本次用途及预期>" --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
 
 完成标准：异常请求已定位；关联事件和服务状态一致；复现或排除步骤可重复。
 
@@ -404,7 +407,7 @@
 步骤：
 1. 读取当前版本、目标版本和实例健康状态
 2. 确认更新来源、影响范围与回滚条件
-3. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。用户已授权的操作用 operator request <opId> --args-file <私有文件> --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
+3. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。先按 approval-prompts.md 说明目标和影响。用户已授权的操作用 operator request <opId> --args-file <私有文件> --purpose "<本次用途及预期>" --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
 4. 获得明确授权后执行更新或重启
 5. 验证版本、健康状态和公开入口
 

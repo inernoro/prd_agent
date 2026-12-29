@@ -77,13 +77,17 @@ function RequestTarget({ request }: { request: AccessRequest }): JSX.Element | n
 
 export function AccessRequestInbox({
   onCountChange,
-  placement = 'inline',
+  placement: defaultPlacement = 'inline',
+  inlineHost,
   queue = 'inbox',
 }: {
   onCountChange?: (count: number) => void;
   placement?: 'inline' | 'floating';
+  /** Move the same queue into the open information center, keeping busy and deferred state. */
+  inlineHost?: HTMLElement | null;
   queue?: 'inbox' | 'all';
 } = {}): JSX.Element | null {
+  const placement = inlineHost ? 'inline' : defaultPlacement;
   const location = useLocation();
   const [pending, setPending] = useState<AccessRequest[]>([]);
   const [receipts, setReceipts] = useState<AccessRequest[]>([]);
@@ -178,6 +182,7 @@ export function AccessRequestInbox({
         <Button variant="outline" size="sm" className="mt-2" onClick={() => void refresh()}>重试</Button>
       </section>
     );
+    if (inlineHost) return createPortal(errorNotice, inlineHost);
     return placement === 'floating' ? createPortal(errorNotice, document.body) : errorNotice;
   }
   if (count === 0 && !receipt) return null;
@@ -305,7 +310,7 @@ export function AccessRequestInbox({
 
   return (
     <>
-      {primarySurface}
+      {inlineHost ? createPortal(primarySurface, inlineHost) : primarySurface}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent

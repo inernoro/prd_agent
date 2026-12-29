@@ -13,7 +13,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Bot, ShieldCheck, ShieldX, Wrench } from 'lucide-react';
+import { AlertTriangle, ShieldCheck, ShieldX } from 'lucide-react';
+import { operatorReview } from '../../../src/shared/operator-review';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
@@ -31,7 +32,8 @@ interface PendingRequest {
   requestedBy: string;
   requestedFromIp?: string;
   requestedAt: string;
-  callerKey: string;
+  purpose?: string;
+  reuseNotice?: string;
   status: string;
 }
 
@@ -77,7 +79,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
   const deferred = useRef(new Set<string>());
   const unknownResults = useRef(new Set<string>());
   const [refreshError, setRefreshError] = useState('');
-  const [refreshGate] = useState(() => createApprovalPollingGate<{ pending: PendingRequest[]; alerts?: OperatorAlert[] }>());
+  const [refreshGate] = useState(() => createApprovalPollingGate<{ pending: PendingRequest[]; alerts?: OperatorAlert[]; grants?: OperatorInbox['grants'] }>());
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -85,7 +87,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
     // 仅能用写入结束后发出的新 GET 核验该次操作。
     const checkingIds = fresh ? new Set(unknownResults.current) : new Set<string>();
     try {
-      const read = (signal: AbortSignal) => apiRequest<{ pending: PendingRequest[]; alerts?: OperatorAlert[] }>(
+      const read = (signal: AbortSignal) => apiRequest<{ pending: PendingRequest[]; alerts?: OperatorAlert[]; grants?: OperatorInbox['grants'] }>(
         '/api/cds-system/operator/requests?view=inbox', { signal });
       const result = await (fresh ? refreshGate.runFresh(read) : refreshGate.run(read));
       if (!mounted.current) return;
@@ -98,7 +100,9 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
       const list = (data.pending || []).filter((r) => r.status === 'pending');
       setRequests(list);
       onInboxChange({
-        pending: list.map(({ id, opName, requestedAt }) => ({ id, opName, requestedAt })),
+        pending: list.map(item => ({ id: item.id, requestedAt: item.requestedAt, purpose: item.purpose,
+          opName: operatorReview(item.opId, item.args).title })),
+        grants: data.grants,
         alerts: data.alerts ?? [],
       });
       const activeIds = new Set(list.map(request => request.id));
@@ -183,57 +187,46 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
   const initPreview = pending.opId === 'database.sqlserver-preview';
   const restoreLogs = pending.opId === 'release.restore-logs';
   const index = pending.opId === 'maintenance.build-index' ? pending.args : undefined;
-  const visibleArgs = pending.args && Object.fromEntries(Object.entries(pending.args).filter(([key]) => key !== 'databaseTarget'));
+  const review = operatorReview(pending.opId, pending.args);
+  const command = pending.opId === 'shell.run' ? pending.args?.command : pending.opId === 'database.sql' && !createDatabase ? pending.args?.sql : undefined;
+  const write = pending.opId === 'database.mongo' ? pending.args?.write : undefined;
+  const executable = typeof command === 'string' ? command : write ? JSON.stringify(write, null, 2) : '';
+  const stamp = Date.parse(pending.requestedAt);
+  const issued = Number.isFinite(stamp) ? new Date(stamp).toLocaleString('zh-CN', { hour12: false }) : '';
+  const missing = !review.known || ((pending.opId === 'shell.run' || pending.opId === 'database.sql' && !createDatabase) && !executable.trim());
 
   return (
-    <Dialog open={!!pending} onOpenChange={(open) => { if (!open) deferPending(); }}>
+    <Dialog key={pending.id} open={!!pending} onOpenChange={(open) => { if (!open) deferPending(); }}>
       <DialogContent
         className="max-w-2xl overflow-hidden"
         style={{ maxHeight: 'min(47.5rem, calc(100dvh - 2rem))' }}
       >
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-warn" />
-            需要你的明确授权
+          <DialogTitle className="flex flex-wrap items-center gap-2 pr-5" aria-label="需要你的明确授权">
+            {review.title}
+            <span className={`inline-flex items-center gap-1 text-xs ${meta.tone}`}>
+              {meta.icon}{restoreLogs ? '补写日志' : meta.label}
+            </span>
           </DialogTitle>
-          <DialogDescription>
-            {requests.length > 1
-              ? `共 ${requests.length} 笔待授权。请核对当前申请编号后再决定。`
-              : 'AI 智能体正在等待你决定是否执行运维操作'}
+          <DialogDescription className="break-all">
+            {requests.length > 1 ? `共 ${requests.length} 笔待授权 · ` : ''}
+            {pending.requestedBy === 'ai' ? '智能体' : pending.requestedBy} · {issued} · 申请编号 <code className="select-all">{pending.id}</code>
           </DialogDescription>
         </DialogHeader>
 
-        <div className="rounded-lg border border-warn/35 bg-warn-soft p-4">
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-warn-soft">
-              <Bot className="h-5 w-5 text-warn" />
-            </div>
-            <div className="min-w-0 text-sm">
-              <div className="font-semibold text-foreground">
-                {pending.requestedBy} 请求执行“{pending.opName}”
-              </div>
-              <div className="mt-1 text-xs leading-5 text-muted-foreground">
-                发起者：<code className="font-mono">{pending.requestedBy}</code>
-            {pending.requestedFromIp ? <> · IP <code className="font-mono">{pending.requestedFromIp}</code></> : null}
-              </div>
-            </div>
+        <div key={pending.id} className="min-w-0 space-y-3 text-sm leading-6">
+          <div className="rounded-lg bg-muted/50 px-3 py-2">
+            <p className="break-all"><span className="text-muted-foreground">申请原因　</span>{pending.purpose || '发起方未说明具体原因，请先核对操作内容。'}</p>
+            <p className="break-all"><span className="text-muted-foreground">执行目标　</span>{review.target}</p>
+            <p><span className="text-muted-foreground">实际影响　</span>{review.impact}</p>
           </div>
-        </div>
-
-        <div className="space-y-3">
-          <div className="cds-surface-sunken cds-hairline rounded-md p-3">
-            <div className="mb-2 flex items-center gap-2">
-              <Wrench className="h-4 w-4 text-muted-foreground" />
-              <span className="text-sm font-semibold">{pending.opName}</span>
-              <span className={`ml-auto inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[0.6875rem] ${meta.tone}`}>
-                {meta.icon}
-                {restoreLogs ? '补写日志' : meta.label}
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-x-3 gap-y-1 break-all text-xs text-muted-foreground">
-              <code className="font-mono">{pending.opId}</code>
-              <span>申请编号 <code className="select-all font-mono">{pending.id}</code></span>
-            </div>
+          {executable && <div>
+            <p className="mb-1 text-xs font-medium">{pending.opId === 'shell.run' ? '执行命令' : write ? '写入内容' : '执行 SQL'}</p>
+            <pre dir="ltr" className="max-h-52 select-text overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 font-mono text-xs leading-5">{executable}</pre>
+            {executable.includes('***') && <p className="text-xs text-warn">部分内容可能已隐藏。无法核对时请拒绝并要求重新申请。</p>}
+          </div>}
+          {missing && <p role="alert" className="text-destructive">缺少可核对的执行内容，请联系发起方重新申请。</p>}
+          <div>
             {target ? <p className="mt-2 break-words text-xs" role="note">
               {createDatabase ? '仅创建 SQL Server 数据库' : '审批目标 · ' + target.runtime} · {target.database}{target.port ? ' · 端口 ' + target.port : ''} · 实例 {target.containerId?.slice(0, 12)}
             </p> : null}
@@ -264,26 +257,17 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
                 <code className="block break-all text-xs">{String(index.definition)}</code>
                 <p className="break-all text-xs">服务 {String(index.profileId)} · 清单 {String(index.catalogSha)}</p>
               </details>
-            </div> : restoreLogs ? <LogRestoreSummary args={pending.args ?? {}} /> : visibleArgs && Object.keys(visibleArgs).length > 0 ? (
-              <details className="mt-2" open={pending.opId.startsWith('database.') ? true : undefined}>
-                <summary className="cursor-pointer text-xs text-foreground/70">参数</summary>
-                <pre className="mt-1 max-h-40 whitespace-pre-wrap break-words overflow-auto rounded bg-background/50 p-2 text-[0.625rem]">
-                  {JSON.stringify(visibleArgs, null, 2)}
-                </pre>
-              </details>
-            ) : null}
+            </div> : restoreLogs ? <LogRestoreSummary args={pending.args ?? {}} /> : null}
           </div>
-
-          <p className="text-xs leading-5 text-muted-foreground">
-            关闭会收起当前这批提醒，不会批准或拒绝。可从信息中心按编号逐笔处理。<br />
-            选择「<strong>允许本次</strong>」只放行这一次请求。<br />
-            {index ? '完成后会回读索引并保留审计。结果未确认时请先查看建索引记录。' :
-              restoreLogs ? '仅补回缺失的日志前缀。请核对备份来源、发布编号、行号及摘要。主控重启后需要重新提交原文。' :
-              upgrade ? '批准后 24 小时内可交付一次迁移连接。批准不会自动部署。核验通过后，项目成员可按表查看 7 天。' :
-              initPreview ? '迁移成功后，项目成员可按表查看 7 天。请确认业务配置、数据库和登录名均已隔离。批准后 24 小时内可交付迁移配置。不会自动部署或开启迁移，窗口结束后需撤回迁移权限。' :
-              createDatabase ? '建库仅限本次。建表、写入数据和开放公网访问均不在本次授权范围内。' :
-              <>选择「<strong>授权 7 天</strong>」仅放行接下来 7 天内同一发起方、同一操作且参数完全相同的请求。更换目标或 SQL 需要重新批准。</>}
-          </p>
+          <div className="space-y-1 text-xs leading-5 text-muted-foreground">
+            {pending.reuseNotice && <p className="font-medium text-foreground">{pending.reuseNotice}</p>}
+            {index ? <p>完成后会回读索引并保留审计。结果未确认时请先查看建索引记录。</p> :
+              restoreLogs ? <p>主控重启后需要重新提交原文。</p> :
+              upgrade ? <p>批准后 24 小时内可交付一次迁移连接。核验通过后，项目成员可按表查看 7 天。</p> :
+              initPreview ? <p>批准后 24 小时内可交付迁移配置，不会自动部署或开启迁移。迁移成功后，项目成员可按表查看 7 天。</p> :
+              !review.once && !missing ? <p>选择 7 天授权，只有同一发起凭据再次执行相同操作、目标和参数时才免确认。可在信息中心提前撤销。</p> : null}
+            <p className="break-all">稍后处理会收起当前这批提醒，可在信息中心按编号查看。<br />{pending.opId}{pending.requestedFromIp && ` · 来源 ${pending.requestedFromIp}`}</p>
+          </div>
         </div>
 
         {pendingUnconfirmed ? <p role="alert" className="text-sm text-destructive">操作结果尚未确认：{actionError || '正在核验服务端实际状态'}。正在重新读取实际状态；确认仍待处理后才能再次决定。<Button type="button" variant="outline" size="sm" className="ml-2" onClick={() => void refresh(true)}>确认实际状态</Button></p> : null}
@@ -294,15 +278,15 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
           <Button type="button" variant="outline" onClick={reject} disabled={busy || pendingUnconfirmed}>
             拒绝
           </Button>
-          {!createDatabase && !initPreview && !upgrade && !restoreLogs && !index && <Button
+          {!review.once && !missing && <Button
             type="button"
-            variant={pending.opDanger === 'destructive' ? 'destructive' : 'outline'}
+            variant="outline"
             onClick={() => approve('session')}
             disabled={busy || pendingUnconfirmed}
           >
-            授权 7 天
+            {review.reuseLabel}授权 7 天
           </Button>}
-          <Button type="button" variant="default" onClick={() => approve('once')} disabled={busy || pendingUnconfirmed}>
+          <Button type="button" variant="default" onClick={() => approve('once')} disabled={busy || pendingUnconfirmed || missing}>
             允许本次
           </Button>
         </DialogFooter>

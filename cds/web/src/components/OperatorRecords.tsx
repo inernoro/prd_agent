@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import type { OperatorAlert, OperatorInbox } from '@/hooks/approvalPolling';
+import { OPEN_APPROVAL_INBOX, type OperatorAlert, type OperatorInbox } from '@/hooks/approvalPolling';
+import { apiRequest } from '@/lib/api';
 
 function readIds(key: string | undefined): string[] {
   if (!key) return [];
@@ -37,6 +38,21 @@ function stamp(value: string): string {
 export function OperatorRecords({ inbox, read, onReview }: {
   inbox: OperatorInbox; read: ReturnType<typeof useOperatorReadState>; onReview: (id: string) => void;
 }) {
+  const [revoking, setRevoking] = useState('');
+  const [notice, setNotice] = useState('');
+  async function revoke(id: string) {
+    setRevoking(id);
+    setNotice('');
+    try {
+      await apiRequest(`/api/cds-system/operator/grants/${encodeURIComponent(id)}/revoke`, { method: 'POST' });
+      setNotice('已撤销。下次执行需要重新申请，正在执行的操作不受影响。');
+    } catch {
+      setNotice('无法确认是否已撤销。请核对最新授权列表。');
+    } finally {
+      setRevoking('');
+      window.dispatchEvent(new Event(OPEN_APPROVAL_INBOX));
+    }
+  }
   return <>
     {inbox.pending.length > 0 && <section aria-label="运维操作待授权" className="rounded-md border border-warn/35 bg-warn-soft p-3 text-sm">
       <h3 className="font-medium">运维操作待授权 · {inbox.pending.length}</h3>
@@ -44,11 +60,28 @@ export function OperatorRecords({ inbox, read, onReview }: {
         className="mt-2 flex w-full items-center justify-between gap-2 border-t border-warn/30 pt-2 text-left"
         aria-label={`运维操作待授权 · ${item.opName} · ${item.id} · 查看请求`} onClick={() => onReview(item.id)}>
         <span className="min-w-0 break-words">{item.opName}
+          {item.purpose && <span className="block break-all text-xs">申请原因　{item.purpose}</span>}
           <span className="block break-all text-xs text-muted-foreground">{stamp(item.requestedAt)} · {item.id}</span>
         </span>
         <span className="shrink-0 text-primary">查看请求</span>
       </button>)}
     </section>}
+    {notice && <p role="status" className="text-xs">{notice}</p>}
+    {!!inbox.grants?.length && <details className="rounded-md bg-muted/40 p-3 text-xs">
+      <summary className="cursor-pointer font-medium">有效的运维授权 · {inbox.grants.length}</summary>
+      {inbox.grants.map(grant => <div key={grant.id} className="mt-3 flex items-center justify-between gap-2">
+        <div className="min-w-0 break-all">
+          <p className="font-medium">{grant.opName}</p>
+          {grant.purpose && <p>原申请原因　{grant.purpose}</p>}
+          {grant.autoApprovals !== undefined && <p>已免确认 {grant.autoApprovals} 次</p>}
+          <p className="text-muted-foreground">{grant.requestedBy || '历史授权'} · {grant.requestId || stamp(grant.approvedAt)}</p>
+          <p className="text-muted-foreground">{new Date(grant.expiresAt).toLocaleString('zh-CN', { hour12: false })} 到期</p>
+        </div>
+        <button type="button" className="shrink-0 rounded px-2 py-2 text-destructive hover:bg-muted" disabled={!!revoking}
+          aria-label={`撤销授权 · ${grant.opName} · ${grant.requestId || stamp(grant.approvedAt)}`}
+          onClick={() => void revoke(grant.id)}>{revoking === grant.id ? '撤销中' : '撤销授权'}</button>
+      </div>)}
+    </details>}
     {inbox.alerts.length > 0 && <section aria-label="运维申请异常" className="rounded-md border border-[hsl(var(--hairline))] p-3 text-sm">
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-medium">运维申请异常 · 近 24 小时</h3>

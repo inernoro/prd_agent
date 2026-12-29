@@ -17,10 +17,15 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
       import { MemoryRouter } from 'react-router-dom';
       import { SiteNoticeInbox } from './src/components/SiteNoticeInbox';
       import { OperatorApprovalModal } from './src/components/OperatorApprovalModal';
-      createRoot(document.getElementById('root')).render(<MemoryRouter>
-        <SiteNoticeInbox canReadAccessRequests includeOperations={false} />
-        <OperatorApprovalModal onInboxChange={() => {}} />
-      </MemoryRouter>);
+      import { useState } from 'react';
+      function Fixture() {
+        const [inbox, setInbox] = useState({ pending: [], alerts: [] });
+        return <>
+          <SiteNoticeInbox canReadAccessRequests includeOperations={false} operatorInbox={inbox} />
+          <OperatorApprovalModal onInboxChange={setInbox} />
+        </>;
+      }
+      createRoot(document.getElementById('root')).render(<MemoryRouter><Fixture /></MemoryRouter>);
     ` },
     alias: { '@': path.resolve('web/src') }, jsx: 'automatic', format: 'esm', bundle: true, write: false,
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
@@ -28,23 +33,28 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
   });
   const { css } = await web('postcss')([web('tailwindcss')({
     ...web('tailwindcss/loadConfig')(path.resolve('web/tailwind.config.js')),
-    content: ['web/src/components/{SiteNoticeInbox,AccessRequestInbox,OperatorApprovalModal,ui/dialog,ui/button}.tsx'],
+    content: ['web/src/components/{SiteNoticeInbox,AccessRequestInbox,OperatorApprovalModal,OperatorRecords,ui/dialog,ui/button}.tsx'],
   })]).process(await readFile('web/src/index.css', 'utf8'), { from: path.resolve('web/src/index.css') });
   const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
     ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
   try {
-    for (const first of ['project', 'operator', 'center', 'index', 'upgrade', 'upgrade-light']) {
+    for (const first of ['project', 'operator', 'center', 'index', 'upgrade', 'upgrade-light', 'shell', 'shell-light']) {
       const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
       page.setDefaultTimeout(6_000);
       const writes: string[] = [], errors: string[] = [];
       page.on('pageerror', e => errors.push(e.message));
       let release!: () => void;
+      let revoked = false;
       const second = new Promise<void>(resolve => { release = resolve; });
       await page.route('**/*', async route => {
         const r = route.request();
         const url = new URL(r.url());
         if (r.method() !== 'GET') {
-          writes.push(r.method());
+          writes.push(r.method() + ' ' + url.pathname);
+          if (first === 'shell' && url.pathname.endsWith('/operator/grants/grant-1/revoke')) {
+            revoked = true;
+            return route.fulfill({ json: { ok: true, revoked: true } });
+          }
           return route.abort();
         }
         if (r.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body:
@@ -76,8 +86,14 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
             args: { projectId:'prd-agent', branchId:'prd-agent-main', dbName:'demo', docCount:1_002_000,
               indexId:'apirequestlogs.idx_api_request_logs_running_deadline', revision:'private-fixture',
               definition:'{"key":{"Status":1}}', impact:'低峰确认', profileId:'api', catalogSha:'01' },
+          } : first.startsWith('shell') ? {
+            opId: 'shell.run', opName: '执行任意 shell 命令', opDanger: 'destructive',
+            args: { command: 'df -h /', other: 'private-fixture' },
+            purpose: '检查构建失败是否由根分区空间不足引起', reuseNotice: '已有授权的命令或参数与本次不同。',
           } : { opId: 'host.stats', opName: '主机概览', opDanger: 'safe' };
-          return route.fulfill({ json: { pending: [{ id: 'operation', status: 'pending', ...op,
+          const grants = first === 'shell' && !revoked ? [{ id: 'grant-1', requestId: 'original', requestedBy: 'fixture',
+            opName: '在 CDS 主机上执行命令', purpose: '核对先前构建占用', autoApprovals: 3, expiresAt: Date.now() + 86400000 }] : [];
+          return route.fulfill({ json: { grants, pending: [{ id: 'operation', status: 'pending', ...op,
             requestedBy: 'fixture', requestedAt: new Date().toISOString() }] } });
         }
         return route.fulfill({ json: {} });
@@ -89,6 +105,8 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
         const later = modal.getByRole('button', { name: '稍后处理', exact: true });
         await (first === 'operator' ? later : notice).waitFor();
         const center = page.getByTestId('cds-information-center-panel');
+        const inCenter = center.locator('section[aria-label="1 个授权申请需要处理"]');
+        const activeNotice = first === 'center' ? inCenter : notice;
         if (first === 'center') {
           // The positioned portal is still mounted if a request arrives while the panel is open.
           await page.getByRole('button', { name: /^信息中心/ }).tap();
@@ -96,8 +114,9 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
           expect(await center.evaluate(panel => panel.style.visibility)).toBe('visible');
         }
         release();
-        await notice.waitFor({ state: 'attached' });
+        await activeNotice.waitFor({ state: 'attached' });
         await later.waitFor();
+        expect(await activeNotice.isVisible()).toBe(false);
         expect(await notice.isVisible()).toBe(false);
         if (first === 'center') {
           await center.waitFor({ state: 'attached' });
@@ -124,6 +143,17 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
           expect(await modal.getByRole('button', { name: '允许本次' }).count()).toBe(1);
           expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
         }
+        if (first.startsWith('shell')) {
+          const text = await modal.innerText();
+          expect(text).toContain('根分区空间不足');
+          expect(text).toContain('当前 CDS 主机 / root');
+          expect(text).toContain('df -h /');
+          expect(text).toContain('已有授权的命令或参数与本次不同');
+          expect(text).toContain('同一命令授权 7 天');
+          expect(text).not.toContain('private-fixture');
+          expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+          if (process.env.CDS_APPROVAL_EVIDENCE) await page.screenshot({ path: path.join(process.env.CDS_APPROVAL_EVIDENCE, first + '.png') });
+        }
         if (first === 'index') {
           const text = await modal.innerText();
           expect(text).toContain('仅建 1 条');
@@ -135,10 +165,37 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
         }
         await later.tap();
         await modal.waitFor({ state: 'hidden' });
-        await notice.waitFor();
-        expect(await notice.innerText()).toContain('fixture');
+        await activeNotice.waitFor();
+        expect(await activeNotice.innerText()).toContain('fixture');
         if (first === 'center') await center.waitFor();
         expect(writes).toEqual([]);
+        if (first === 'shell') {
+          await page.getByRole('button', { name: /^信息中心/ }).tap();
+          const summary = center.getByText('有效的运维授权 · 1');
+          await summary.tap();
+          await inCenter.waitFor();
+          expect(await notice.count()).toBe(0);
+          expect(await page.getByRole('button', { name: '批准项目访问' }).count()).toBe(1);
+          await center.getByText('已免确认 3 次').waitFor();
+          expect(await center.innerText()).toContain('核对先前构建占用');
+          expect(await center.innerText()).not.toContain('df -h /');
+          if (process.env.CDS_APPROVAL_EVIDENCE) await page.screenshot({ path: path.join(process.env.CDS_APPROVAL_EVIDENCE, 'grants.png') });
+          await center.getByRole('button', { name: /^撤销授权.*original/ }).tap();
+          await summary.waitFor({ state: 'detached' });
+          expect(writes).toEqual(['POST /_cds/api/cds-system/operator/grants/grant-1/revoke']);
+          expect(await modal.isVisible()).toBe(false);
+        }
+        if (first === 'shell-light') {
+          await notice.getByRole('button', { name: '稍后在信息中心处理' }).tap();
+          await notice.waitFor({ state: 'detached' });
+          const bell = page.getByRole('button', { name: /^信息中心/ });
+          await bell.tap();
+          await inCenter.waitFor();
+          await bell.tap();
+          await center.waitFor({ state: 'detached' });
+          expect(await notice.count()).toBe(0);
+          expect(writes).toEqual([]);
+        }
         expect(errors).toEqual([]);
       } finally {
         release();

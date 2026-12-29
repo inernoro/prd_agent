@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.49"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.50"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -2017,6 +2017,19 @@ def _operator_args(filename: str) -> dict[str, Any]:
                           exit_code=2, status="not_accepted")
 
 
+def _approval_purpose(args: argparse.Namespace) -> dict:
+    # Distinct from execution args and never a source of permissions.
+    value = getattr(args, "purpose", None)
+    if value is None and getattr(args, "op_id", None) != "shell.run":
+        return {}
+    if (not value or not value.strip() or len(value) > 300 or
+            re.search(r"[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]|://\S+@|-----BEGIN .*PRIVATE KEY|"
+                      r"\b(?:password|passwd|token|secret|api[_-]?key)\s*[:=]", value, re.I)):
+        _operator_problem("invalid_request", "请由智能体用 --purpose 简述用途和预期结果（单行 1–300 字，不含凭据）。",
+                          "fix_request", exit_code=2, status="not_accepted")
+    return {"purpose": value.strip()}
+
+
 def cmd_operator(args: argparse.Namespace) -> None:
     action = args.operator_action
     timeout = _operator_timeout(args)  # 参数不合法时，必须在提交之前停止。
@@ -2033,6 +2046,7 @@ def cmd_operator(args: argparse.Namespace) -> None:
            note="仅查询当前凭据的近期回执。按编号核实结果，不能据此认定通知送达或自动重提。")
     if action == "capabilities":
         ok({"ops": _operator_capabilities()}, note="可申请的操作仍需 CDS 核对权限和审批。")
+    purpose = _approval_purpose(args)
     params = _operator_args(args.args_file)
     project = os.environ.get("CDS_PROJECT_ID", "").strip()
     if project and params.get("projectId", project) != project:
@@ -2049,7 +2063,7 @@ def cmd_operator(args: argparse.Namespace) -> None:
     if not required <= params.keys() <= required.union(capability["optionalArgs"]):
         _operator_problem("invalid_request", "参数与操作目录不一致，未提交。请核对必填和可选参数。", "fix_request",
                           exit_code=2, status="not_accepted")
-    payload = _operator_http("POST", _OPERATOR_BASE + "/request", body={"opId": args.op_id, "args": params})
+    payload = _operator_http("POST", _OPERATOR_BASE + "/request", body={"opId": args.op_id, "args": params, **purpose})
     data = _operator_receipt(payload, expected_op=args.op_id)
     if timeout and data["status"] in ("pending", "approved"):
         print(f"[WAIT] 原请求编号 {data['id']}，正在查询执行结果。", file=sys.stderr, flush=True)
@@ -2271,7 +2285,7 @@ def cmd_db_upgrade_plan(args: argparse.Namespace) -> None:
                 requestable=capability["requestable"]), note="仅核验原库和目标提交，未提交申请。")
     if not capability["requestable"]:
         _preview_block("请复用项目授权向原站提交升级。", "database_project_key_required")
-    payload = _operator_http("POST", _OPERATOR_BASE + "/request", body={"opId": op, "args": params})
+    payload = _operator_http("POST", _OPERATOR_BASE + "/request", body={"opId": op, "args": params, **_approval_purpose(args)})
     receipt = _operator_receipt(payload, expected_op=op, db=True)
     if timeout and receipt["status"] in ("pending", "approved"):
         print(f"[WAIT] 原请求编号 {receipt['id']}，正在查询执行结果。", file=sys.stderr, flush=True)
@@ -2337,6 +2351,35 @@ def cmd_db_preview_plan(args: argparse.Namespace) -> None:
        note="只读草稿，未申请或修改数据库。请从项目配置和迁移代码补齐缺项，另核对空库与外部使用方。")
 
 
+def _mongo_pages(args: argparse.Namespace, base: str, content: str) -> dict:
+    if not 1 <= args.pages <= 10 or not 0 <= args.offset <= 100_000:
+        die("只读翻页支持 1 至 10 页，起点为 0 至 100000 的整数。", code=2)
+    offset = args.offset
+    documents = []
+    for index in range(args.pages):
+        page = _call("POST", base + "/mongo/command", body={
+            "database": args.database, "command": content, "offset": offset,
+        }, timeout=45, protected=True)
+        if not isinstance(page, dict) or not isinstance(page.get("documents"), list):
+            die("MongoDB 没有返回有效结果，请核对站点版本。", code=3)
+        if "offset" not in page:
+            if not offset and args.pages == 1:
+                return page
+            die("站点未返回分页信息。请确认支持分页，并使用未指定 skip 的 find 查询。", code=2)
+        rows = page["documents"]
+        next_offset = page.get("nextOffset")
+        if (page["offset"] != offset or page.get("branchId") != args.branch
+                or page.get("resourceId") != args.resource or page.get("database") != args.database
+                or len(rows) > 100 or (next_offset is not None and
+                (type(next_offset) is not int or not rows or next_offset != offset + len(rows) or next_offset > 100_000))):
+            die("MongoDB 返回的目标或分页起点不一致，已停止续读。", code=3)
+        documents.extend(rows)
+        if next_offset is None:
+            break
+        offset = next_offset
+    return dict(page, documents=documents, offset=args.offset, pagesRead=index + 1)
+
+
 def cmd_db(args: argparse.Namespace) -> None:
     """复用数据库工作台与具体 SQL 审批，不获取数据库密码或自行提升权限。"""
     if args.db_action in ("status", "wait"):
@@ -2357,6 +2400,15 @@ def cmd_db(args: argparse.Namespace) -> None:
     base += f"/{urllib.parse.quote(args.resource, safe='')}/data"
     if args.db_action == "tables":
         ok(_call("GET", base + "/tables", timeout=30))
+    if args.db_action == "mongo-memory":
+        sample = _call("GET", base + "/mongo/memory", timeout=20, protected=True, quiet=True)
+        if not isinstance(sample, dict) or sample.get("scope") != "instance" or not isinstance(sample.get("wiredTiger"), dict):
+            if isinstance(sample, dict) and sample.get("status") == 403:
+                die("请核对项目访问权和 MongoDB 的 serverStatus 监控权限。", code=2)
+            die("未取得实例内存。请核对 CDS 版本、资源和实例运行状态，不需要提交主机命令。", code=3)
+        if sample.get("branchId") != args.branch or sample.get("resourceId") != args.resource:
+            die("内存指标来源与请求目标不一致。", code=3)
+        ok(sample, note="实例级采样。RSS 是进程常驻内存近似值，包含缓存，不能与 WiredTiger 用量相加。缺项不代表零。")
     if args.db_action == "mongo-collections":
         ok(_call("GET", base + "/mongo/collections?" + urllib.parse.urlencode({"database": args.database}), timeout=30))
     if args.db_action in ("mongo-query", "mongo-write"):
@@ -2365,7 +2417,7 @@ def cmd_db(args: argparse.Namespace) -> None:
             if not content.strip() or len(content) > 100_000:
                 die("MongoDB 输入不能为空，且不能超过 100KB", code=2)
             if args.db_action == "mongo-query":
-                ok(_call("POST", base + "/mongo/command", body={"database": args.database, "command": content}, timeout=45))
+                ok(_mongo_pages(args, base, content))
             write = json.loads(content)
             if not isinstance(write, dict):
                 die("MongoDB 写入文件必须为 JSON object", code=2)
@@ -2376,7 +2428,7 @@ def cmd_db(args: argparse.Namespace) -> None:
                 die("仅支持 insertOne/updateMany/deleteMany/createCollection/dropCollection；不执行任意 mongosh 脚本", code=2)
         except (OSError, ValueError, RecursionError):
             die("无法读取 MongoDB 文件。请核对 UTF-8 编码和文件格式。", code=2)
-        payload = _operator_http("POST", _OPERATOR_BASE + "/request", body={"opId": "database.mongo", "args": {
+        payload = _operator_http("POST", _OPERATOR_BASE + "/request", body={"opId": "database.mongo", **_approval_purpose(args), "args": {
             "projectId": project, "branchId": args.branch, "resourceId": args.resource, "write": write,
         }})
         _db_receipt(payload, expected_op="database.mongo")
@@ -2389,7 +2441,7 @@ def cmd_db(args: argparse.Namespace) -> None:
     if args.db_action == "query":
         ok(_call("POST", base + "/query", body={"sql": sql}, timeout=45))
     payload = _operator_http("POST", _OPERATOR_BASE + "/request", body={
-        "opId": "database.sql", "args": {
+        "opId": "database.sql", **_approval_purpose(args), "args": {
             "projectId": project, "branchId": args.branch, "resourceId": args.resource, "sql": sql,
         },
     })
@@ -15707,6 +15759,7 @@ def _build_parser() -> argparse.ArgumentParser:
     upgrade.add_argument("--read-table", action="append", default=[], help="新增获准查询的 dbo 表，可多次传入")
     upgrade.add_argument("--submit", action="store_true", help="向管理员提交一次升级申请，不触发部署")
     upgrade.add_argument("--wait", type=int, dest="timeout", help="等待本次审批的秒数")
+    upgrade.add_argument("--purpose", help="提交时由智能体说明用途和预期结果，不含凭据")
     upgrade.set_defaults(func=cmd_db_upgrade_plan)
     for action in ("resources", "tables", "query", "execute"):
         command = db.add_parser(action)
@@ -15714,18 +15767,26 @@ def _build_parser() -> argparse.ArgumentParser:
         command.add_argument("--project", required=True, help="明确的目标项目 ID")
         if action != "resources":
             command.add_argument("resource", help="数据库资源 ID（由 db resources 返回）")
+        if action == "execute":
+            command.add_argument("--purpose", help="本次数据库变更的用途和预期结果")
         if action in ("query", "execute"):
             sql_input = command.add_mutually_exclusive_group(required=True)
             sql_input.add_argument("--sql-file", help="UTF-8 SQL 文件（推荐）")
             sql_input.add_argument("--sql", help="不含凭据的 SQL")
         command.set_defaults(func=cmd_db)
-    for action in ("mongo-collections", "mongo-query", "mongo-write"):
+    for action in ("mongo-collections", "mongo-query", "mongo-memory", "mongo-write"):
         command = db.add_parser(action)
         command.add_argument("branch", help="CDS canonical branch id")
         command.add_argument("resource", help="MongoDB 资源 ID")
         command.add_argument("--project", required=True)
-        command.add_argument("--database", required=True, help="明确的目标 database")
-        if action != "mongo-collections":
+        if action != "mongo-memory":
+            command.add_argument("--database", required=True, help="明确的目标 database")
+        if action == "mongo-query":
+            command.add_argument("--pages", type=int, default=1, help="按 find 的 limit 续读 1 至 10 页，默认 1 页")
+            command.add_argument("--offset", type=int, default=0, help="从上次的 nextOffset 续读，默认 0")
+        if action == "mongo-write":
+            command.add_argument("--purpose", help="本次写入的用途和预期结果")
+        if action in ("mongo-query", "mongo-write"):
             command.add_argument("--input-file", required=True, help="UTF-8 文件：只读命令或结构化写入 JSON")
         command.set_defaults(func=cmd_db)
     operator = sub.add_parser("operator", help="查询可申请的运维操作、提交申请及恢复本人回执").add_subparsers(
@@ -15733,6 +15794,7 @@ def _build_parser() -> argparse.ArgumentParser:
     operator.add_parser("capabilities", help="查看当前身份可申请的操作和参数").set_defaults(func=cmd_operator)
     request = operator.add_parser("request", help="提交一项明确的运维申请，不自动重试")
     request.add_argument("op_id", help="来自 operator capabilities 的操作 ID")
+    request.add_argument("--purpose", help="智能体填写原因与预期结果，shell.run 必填。单行 1–300 字，不含凭据")
     request.add_argument("--args-file", required=True, help="私有 UTF-8 JSON 参数对象文件，无参数时内容为 {}")
     request.add_argument("--wait", dest="timeout", type=int, metavar="SECONDS", help="提交一次后仅查询原编号，最多等待 1 至 3600 秒")
     request.set_defaults(func=cmd_operator)

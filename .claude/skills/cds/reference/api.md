@@ -154,16 +154,25 @@ Agent 用 `decision record --title <结论> --why <原因> --ref <稳定来源>`
 | GET | `/api/infra/:id/logs` | 日志 |
 | GET | `/api/infra/:id/health` | 健康 |
 
+## MongoDB 只读排查
+
+以 `/api/branches/:branchId/resources/:resourceId/data/mongo` 为入口。先在目标项目执行 `db resources` 核对分支和资源。网页入口为「数据库 → 操作面板」。
+
+- `GET /memory` 对应 `db mongo-memory <branchId> <resourceId> --project <projectId>`。读取整个实例的进程 RSS（`serverStatus.mem.resident`，MiB 近似值），以及 WiredTiger 缓存的 `usedBytes`、`maxBytes`、`dirtyBytes` 和累计读写页数。核对 `sampledAt` 与 `partial`。缺项不当零，不把缓存与 RSS 相加，不归因到单个库。无监控权限时报告缺项，不索要 SSH。
+- `GET /documents`、`POST /command` 的 find 和 `POST /query` 支持 `offset`（0 至 100000）。每页 1 至 100 条，按 `nextOffset` 续读。`capped=true` 应缩小范围。`db mongo-query <branchId> <resourceId> --project <projectId> --database <db> --input-file read.mongo --pages 3` 最多读三页，默认一页，最多十页。可传 `--offset` 续读。find 必须有 limit，勿混用 skip。默认按 _id 排序，自订排序建议追加唯一字段。数据持续变化时分页不保证快照一致。
+
 ## 运维申请与本人回执
+
+申请时参照[审批提示模板](approval-prompts.md)。管理员在信息中心按到期时间和原申请编号撤销一笔有效授权，使用 `POST /api/cds-system/operator/grants/:id/revoke`。智能体不能代用户决定。
 
 | 方法 | 路径 | CLI 等价 |
 |------|------|----------|
 | GET | `/api/cds-system/operator/capabilities` | `operator capabilities` |
-| POST | `/api/cds-system/operator/request` | `operator request <opId> --args-file <私有参数文件.json> --wait 60`、`db execute`、`db mongo-write` |
+| POST | `/api/cds-system/operator/request` | `operator request <opId> --args-file <私有参数文件.json> --purpose "<用途及预期>" --wait 60`、`db execute`、`db mongo-write` |
 | GET | `/api/cds-system/operator/requests/:id` | `operator status <id>`、`operator wait <id> --timeout 60`。数据库也支持 `db status` 和 `db wait`。`shell.run` 的 `verification.stderrPresent=true` 仅表明有标准错误输出，按 `verify_result` 回读目标，勿重放 |
 | GET | `/api/cds-system/operator/mine?limit=20` | `operator mine --limit 20`，取本人最近 1 至 100 笔回执 |
 
-按当前凭据的 `ops[].requestable` 和参数清单选择操作。文件只含参数对象，CLI 组装 `{opId,args}`。数据库用目标项目凭据，绑定项目、分支、资源和具体操作。受管 SQL Server 的 `database.sql` 仅允许单次审批建库。`database.sqlserver-preview` 独立审批，适用于下述预览服务。
+按当前凭据的 `ops[].requestable` 和参数清单选择操作。文件只含参数对象，CLI 组装 `{opId,args,purpose}`。说明与执行参数分开，旧版可省略说明，公共 CLI 的 Shell 申请必填。数据库用目标项目凭据，绑定项目、分支、资源和具体操作。受管 SQL Server 的 `database.sql` 仅允许单次审批建库。`database.sqlserver-preview` 独立审批，适用于下述预览服务。
 
 HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全字段，旧版从 `request` 判断。仅 `completed` 报执行成功。待批和执行中继续按编号查询，回执不明时查本人记录，勿重放。详细恢复动作见[授权运维与审批回执](../SKILL.md#授权运维与审批回执)。机器无审批权限。
 
