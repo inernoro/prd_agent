@@ -1,3 +1,4 @@
+import { ExpiringReadCache } from '../services/expiring-read-cache.js';
 import { retiredExtraIds } from '../services/branch-retirement.js';
 import { assertExpressDefinition, githubExpressConflict, githubExpressLocked, hasExpressReceipt, isExpressTemplate, validExpressOverride, validExpressRuntime } from '../services/github-express-policy.js';
 import { ObservationExecutionError, OperationExecutionError } from '../services/isolated-shell-executor.js';
@@ -6021,7 +6022,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }),
     };
   }
-  const branchesListCache = new Map<string, { at: number; result: BranchesListResult }>();
+  // 过期后即使项目没有再访问，也要释放完整分支、资源和序列化结果。
+  const branchesListCache = new ExpiringReadCache<BranchesListResult>(BRANCHES_CACHE_TTL_MS, 32);
   const branchesListInflight = new Map<string, Promise<BranchesListResult>>();
 
   // Public URLs can be resolved after router creation. Keep both ends of
@@ -6374,13 +6376,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
     } else {
       const key = JSON.stringify([projectFilter, endpoints.consoleOrigin]);
       const cached = branchesListCache.get(key);
-      if (cached && Date.now() - cached.at < BRANCHES_CACHE_TTL_MS) {
-        result = cached.result;
+      if (cached) {
+        result = cached;
       } else {
         let inflight = branchesListInflight.get(key);
         if (!inflight) {
           inflight = computeBranchesListPayload({ projectFilter, live: false, requestId }, endpoints)
-            .then((r) => { branchesListCache.set(key, { at: Date.now(), result: r }); return r; })
+            .then((r) => { branchesListCache.set(key, r); return r; })
             .finally(() => { branchesListInflight.delete(key); });
           branchesListInflight.set(key, inflight);
         }
