@@ -1,4 +1,4 @@
-import { KeyRound, ShieldCheck, Zap } from 'lucide-react';
+import { KeyRound, MoreHorizontal, ShieldCheck, Zap } from 'lucide-react';
 import type { PlatformItem, PocketGroupItem } from '@/lib/types';
 import type { KeyStatus, KeyVerification, VerifyState } from '@/lib/keyLoopTypes';
 import { Dot, fmtCalls } from './kit';
@@ -35,6 +35,7 @@ export function MobileProvidersList({
   onOpenReplace,
   onClaim,
   onToggle,
+  onOpenMenu,
 }: {
   rows: MobileProviderRowItem[];
   pocketGroups: PocketGroupItem[];
@@ -46,6 +47,7 @@ export function MobileProvidersList({
   onOpenReplace: (platformId: string) => void;
   onClaim: (platform: PlatformItem) => void;
   onToggle: (platform: PlatformItem, enabled: boolean) => void;
+  onOpenMenu: (anchor: HTMLElement, platformId: string) => void;
 }) {
   return (
     <div className="lg-mobile-only-list" data-a3="providers-mobile-list">
@@ -184,6 +186,16 @@ export function MobileProvidersList({
                     </button>
                   </>
                 ) : null}
+                <button
+                  type="button"
+                  className="a3-iconbtn is-sm"
+                  aria-label="更多操作"
+                  data-a3="mobile-provider-more"
+                  style={{ marginLeft: 'auto' }}
+                  onClick={(e) => onOpenMenu(e.currentTarget, p.id)}
+                >
+                  <MoreHorizontal className="a3-ic-sm" />
+                </button>
               </div>
             </article>
           );

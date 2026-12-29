@@ -1031,6 +1031,10 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
           onOpenReplace={(id) => q.set({ open: `replace-${id}`, tab: null, rt: null })}
           onClaim={(platform) => void claimPlatform(platform)}
           onToggle={(platform, enabled) => void toggle(platform, enabled)}
+          onOpenMenu={(el, id) => {
+            const target = filteredRows.find((r) => r.p.id === id);
+            if (target) setMenu({ el, row: target });
+          }}
         />
         </>
       )}

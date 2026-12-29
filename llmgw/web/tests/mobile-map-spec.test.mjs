@@ -106,6 +106,7 @@ test('评审修复回归守卫：移动端快捷新建参数、全耗尽/停用�
 
   const mobileProvidersSrc = read('src/components/a3/MobileProvidersList.tsx');
   assert.ok(mobileProvidersSrc.includes('mobile-provider-toggle'), '手机端供应方卡片必须保留启用/停用操作入口');
+  assert.ok(mobileProvidersSrc.includes('mobile-provider-more'), '手机端供应方卡片必须接入完整行操作菜单（含删除/编辑/导入等）');
   const subrailSrc = read('src/components/a3/ProviderPocketSubrail.tsx');
   assert.ok(!subrailSrc.includes('activeSlot?.keyFingerprint || keyFingerprint'), '生效口袋缺指纹时不得回落展示平台单密钥指纹');
   const auditsSrc = read('src/pages/AuditsPage.tsx');
@@ -113,10 +114,10 @@ test('评审修复回归守卫：移动端快捷新建参数、全耗尽/停用�
   assert.ok(auditsSrc.includes('mergedOptions = value && !options.includes(value)'), '审计筛选下拉应保留不在元数据中的当前激活值');
   assert.ok(auditsSrc.includes('当前筛选条件下暂无匹配的操作审计记录'), '带筛选条件无结果时应区分空态并提供清除筛选');
   const modelsSrc = read('src/pages/ModelsPage.tsx');
-  assert.ok(modelsSrc.includes('data-a3="model-mobile-card"') && modelsSrc.includes('onChange={() => togglePick(m.id)}'), '手机端模型卡片应保留复选框以便批量维护');
+  assert.ok(modelsSrc.includes('data-a3="model-mobile-card"') && modelsSrc.includes('onChange={() => togglePick(m.id)}') && modelsSrc.includes('mobile-model-more'), '手机端模型卡片应保留复选框与更多操作菜单');
   const keysSrc = read('src/pages/ServiceKeysPage.tsx');
   const mobileKeysChunk = keysSrc.slice(keysSrc.indexOf('data-a3="key-mobile-card"'));
-  assert.ok(mobileKeysChunk.includes('type="checkbox"') && mobileKeysChunk.includes('setPicked'), '手机端接入密钥卡片应保留复选框以便批量撤销与子集导出');
+  assert.ok(mobileKeysChunk.includes('type="checkbox"') && mobileKeysChunk.includes('setPicked') && mobileKeysChunk.includes('mobile-key-more'), '手机端接入密钥卡片应保留复选框与更多操作菜单');
 
   const { createServer } = await import('vite');
   const router = await import('react-router-dom');

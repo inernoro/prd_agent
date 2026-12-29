@@ -1149,6 +1149,18 @@ export function ModelsPage() {
                           </span>
                         </div>
                         <StatusCell row={row} />
+                        <button
+                          type="button"
+                          className="a3-iconbtn is-sm"
+                          aria-label="更多操作"
+                          data-a3="mobile-model-more"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMenu({ el: e.currentTarget, row });
+                          }}
+                        >
+                          <MoreHorizontal className="a3-ic-sm" />
+                        </button>
                       </div>
                       <div className="lg-mcard-meta" onClick={(e) => e.stopPropagation()}>
                         <PriceCell row={row} canWrite={canWrite} onFill={() => openPricing(m.id)} />

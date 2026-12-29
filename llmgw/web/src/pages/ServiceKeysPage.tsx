@@ -2282,6 +2282,18 @@ export function ServiceKeysPage() {
                         </span>
                       </div>
                       <span className="lg-collection-key-status">{renderStatusCell(k)}</span>
+                      <button
+                        type="button"
+                        className="a3-iconbtn is-sm"
+                        aria-label="更多操作"
+                        data-a3="mobile-key-more"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setRowMenu({ el: e.currentTarget, k });
+                        }}
+                      >
+                        <MoreHorizontal className="a3-ic-sm" />
+                      </button>
                     </div>
                     <div className="lg-mcard-meta">
                       <span>
