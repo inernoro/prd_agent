@@ -2502,8 +2502,14 @@ public class ImageMasterController : ControllerBase
             var appCallerCode = AppCallerRegistry.LiteraryAgent.Content.Chat;
             // 用户指定的模型作为 expectedModel 提示 Gateway 调度
             var userModelId = (request?.ModelId ?? string.Empty).Trim();
-            var llmClient = _gateway.CreateClient(appCallerCode, "chat", includeThinking: true,
-                expectedModel: string.IsNullOrWhiteSpace(userModelId) ? null : userModelId);
+            var expected = string.IsNullOrWhiteSpace(userModelId) ? null : userModelId;
+            var preview = HttpContext.RequestServices?.GetService<PrdAgent.Api.Services.PerceptionHealth>();
+            // 预览使用相同的 Gateway 请求构造器，在 MAP 进程读取 /gw/v1/stream 的最终解析。
+            // 原 client-stream 仅传递展示名，不能判断是否换线。两条路径都只发一次业务请求。
+            ILLMClient llmClient = preview == null || expected == null
+                ? _gateway.CreateClient(appCallerCode, "chat", includeThinking: true, expectedModel: expected)
+                : new GatewayLLMClient(_gateway, appCallerCode, "chat", includeThinking: true,
+                    contextAccessor: _llmRequestContext, expectedModel: expected);
             var requestId = Guid.NewGuid().ToString("N");
             using var _ = _llmRequestContext.BeginScope(new LlmRequestContext(
                 RequestId: requestId,
@@ -2576,8 +2582,10 @@ public class ImageMasterController : ControllerBase
                 catch (Exception ex) when (ex.InnerException is OperationCanceledException) { clientDisconnected = true; }
             }
 
+            using var evidence = preview?.Recovery.Begin(userModelId);
             await foreach (var chunk in client.StreamGenerateAsync(systemPrompt, messages, false, CancellationToken.None))
             {
+                evidence?.Read(chunk);
                 // 思考过程：实时推送给前端展示
                 if (chunk.Type == "thinking" && !string.IsNullOrEmpty(chunk.Content))
                 {
@@ -2818,6 +2826,7 @@ public class ImageMasterController : ControllerBase
             // 重置 images 进度。旧配图不再删除：落库成功后盖上旧版本号归入「历史配图」。
             await PrdAgent.Api.Services.LiteraryIllustrationArchive.StampUnversionedAsync(_db, wid, ws.ArticleWorkflow?.Version ?? 0);
 
+            evidence?.Saved(extractedMarkers.Count, fallbackCount);
             _logger.LogInformation("GenerateArticleMarkers completed for workspace {WorkspaceId}, request {RequestId}, mode {Mode}, markers {MarkerCount}, source fallbacks {FallbackCount}, clientDisconnected {ClientDisconnected}",
                 wid, requestId, insertionMode, extractedMarkers.Count, fallbackCount, clientDisconnected);
 

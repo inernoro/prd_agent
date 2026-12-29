@@ -55,6 +55,10 @@ public class LLMAttachment
 /// </summary>
 public class LLMStreamChunk
 {
+    // 仅供发起本次请求的进程核验，不能透传到 SSE、客户端或请求日志。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public StreamRouteReceipt? RouteReceipt { get; init; }
+
     public IReadOnlyList<PrdAgent.Core.LlmGateway.GatewayBillingAlert> BillingAlerts { get; set; } = [];
 
     public string Type { get; set; } = string.Empty; // start, delta, done, error
@@ -73,3 +77,6 @@ public class LLMStreamChunk
     /// </summary>
     public string? ErrorCode { get; set; }
 }
+
+public sealed record StreamRouteReceipt(
+    string? PublicId, string Platform, string Model, bool HalfOpen, bool Fallback);

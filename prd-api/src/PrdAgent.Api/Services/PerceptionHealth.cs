@@ -18,6 +18,7 @@ internal sealed class PerceptionHealth
     {
         _revision = revision;
         _clock = clock;
+        Recovery = new LiteraryRecovery(clock);
     }
 
     internal static PerceptionHealth? Create(string? branch, string? scope, string? actualCommit, TimeProvider? clock = null)
@@ -29,7 +30,9 @@ internal sealed class PerceptionHealth
         return new PerceptionHealth(actualCommit, clock ?? TimeProvider.System);
     }
 
-    internal sealed record FocusSample(string Revision, DateTimeOffset CheckedAt, int Failures, LiteraryChatAvailability? LiteraryChat);
+    internal LiteraryRecovery Recovery { get; }
+    internal sealed record FocusSample(string Revision, DateTimeOffset CheckedAt, int Failures,
+        LiteraryChatAvailability? LiteraryChat, LiteraryRecovery.Receipt? Recovery);
 
     // 共享复查结果并拒绝并发排队。重复读到同一时间戳不构成第二次观测。
     internal async Task<FocusSample?> ReadAsync(
@@ -44,7 +47,8 @@ internal sealed class PerceptionHealth
             timeout.CancelAfter(TimeSpan.FromSeconds(6));
             var result = await read(timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
-            _last = new FocusSample(_revision, _clock.GetUtcNow(), result.FailureCount, result.LiteraryChat);
+            var proof = Recovery.Observe(result);
+            _last = new FocusSample(_revision, _clock.GetUtcNow(), result.FailureCount, result.LiteraryChat, proof);
             return _last;
         }
         finally { _gate.Release(); }

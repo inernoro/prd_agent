@@ -3,6 +3,7 @@ using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Services;
+using PrdAgent.Infrastructure.LlmGateway;
 using Xunit;
 
 namespace PrdAgent.Tests;
@@ -214,6 +215,25 @@ public class ModelCatalogContractProbeTests
         }
     }
 
+    [Fact]
+    public async Task PreviewStreamReceivesFinalPhysicalRouteFromGatewayAndProbesNeverExecute()
+    {
+        var gateway = new FakeGateway(healthStatus: "Unavailable");
+        var catalog = new FakeCatalog(false, healthStatus: "Unavailable");
+        var focus = await new ModelCatalogContractProbe(catalog, gateway).CheckLiteraryChatAsync(default);
+        var route = Assert.Single(focus.LiteraryRoutes);
+        Assert.DoesNotContain("provider-primary", System.Text.Json.JsonSerializer.Serialize(focus));
+        Assert.Empty(gateway.ResolveCalls);
+        var client = new GatewayLLMClient(gateway, AppCallerRegistry.LiteraryAgent.Content.Chat, "chat",
+            includeThinking: true, expectedModel: route.PublicId);
+        var chunks = new List<LLMStreamChunk>();
+        await foreach (var chunk in client.StreamGenerateAsync("system", [new() { Role = "user", Content = "test" }], false))
+            chunks.Add(chunk);
+        Assert.Equal(["start", "delta", "done"], chunks.Select(x => x.Type));
+        Assert.Equal(new StreamRouteReceipt(route.PublicId, route.Platform, route.Model, true, false), chunks[0].RouteReceipt);
+        Assert.DoesNotContain("RouteReceipt", System.Text.Json.JsonSerializer.Serialize(chunks));
+    }
+
     private sealed class FakeGateway(
         string? automaticPublicId = null,
         string healthStatus = "Healthy",
@@ -279,6 +299,8 @@ public class ModelCatalogContractProbeTests
                     {
                         ModelId = publicId,
                         PlatformId = "logical-model",
+                        ActualModelId = $"actual-{publicId}",
+                        ActualPlatformId = "provider-primary",
                         HealthStatus = healthStatus,
                     },
                 ],
@@ -292,7 +314,17 @@ public class ModelCatalogContractProbeTests
             [EnumeratorCancellation] CancellationToken ct = default)
         {
             await Task.CompletedTask;
-            yield break;
+            yield return GatewayStreamChunk.Start(new GatewayModelResolution
+            {
+                LogicalModelPublicId = request.ExpectedModel,
+                ActualPlatformId = "provider-primary",
+                ActualModel = $"actual-{request.ExpectedModel}",
+                OfferingId = "server-only",
+                Success = true,
+                HealthStatus = healthStatus,
+            });
+            yield return GatewayStreamChunk.Text("one");
+            yield return GatewayStreamChunk.Done("stop", null);
         }
 
         public Task<GatewayRawResponse> SendRawWithResolutionAsync(

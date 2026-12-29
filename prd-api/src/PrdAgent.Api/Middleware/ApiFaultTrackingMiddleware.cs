@@ -31,7 +31,10 @@ public sealed class ApiFaultTracker : ProcessFaultTracker
     internal void RecordSummary(HttpRequest request, int status, long elapsedMs)
     {
         if (request.Path.StartsWithSegments("/api/literary-agent")
-            || request.Path.StartsWithSegments("/api/open/literary"))
+            || request.Path.StartsWithSegments("/api/open/literary")
+            || (HttpMethods.IsPost(request.Method)
+                && request.Path.StartsWithSegments("/api/visual-agent/image-master/workspaces", out var suffix)
+                && suffix.Value?.Trim('/').Split('/') is [{ Length: > 0 }, "article", "generate-markers"]))
         {
             // 只统计这些路由的 HTTP 完成数，不能据此断言生成、保存或客户端体验成功。
             lock (_logLock)

@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Http;
+using PrdAgent.Core.Interfaces;
+using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using PrdAgent.Api.Middleware;
 using PrdAgent.Api.Services;
@@ -71,7 +73,13 @@ public sealed class PerceptionLogTests
         tracker.RecordSummary(ctx.Request, 502, 2);
         ctx.Request.Path = "/api/open/literary-test";
         tracker.RecordSummary(ctx.Request, 502, 2);
-        Assert.Equal(new ApiFaultTracker.LiteraryLog(2, 1), tracker.ReadLiteraryLog());
+        ctx.Request.Path = "/api/visual-agent/image-master/workspaces/doc/article/generate-markers";
+        tracker.RecordSummary(ctx.Request, 200, 2);
+        ctx.Request.Method = "POST";
+        tracker.RecordSummary(ctx.Request, 200, 2);
+        ctx.Request.Path = "/api/visual-agent/image-master/workspaces/doc/article/generate-markers/other";
+        tracker.RecordSummary(ctx.Request, 500, 2);
+        Assert.Equal(new ApiFaultTracker.LiteraryLog(3, 1), tracker.ReadLiteraryLog());
         Assert.Equal(0, tracker.ReadPollLog().Count);
     }
 
@@ -129,6 +137,93 @@ public sealed class PerceptionLogTests
         var next = await observer.ReadAsync(Read, default);
         Assert.True(next?.CheckedAt > one.CheckedAt);
         Assert.Equal(2, reads);
+    }
+
+    private static ModelCatalogContractProbeResult Sample(string health = "Unavailable", string platform = "provider-A")
+    {
+        var bad = health == "Unavailable";
+        return new(bad ? 1 : 0, 1, 2, "internal", [])
+        {
+            LiteraryChat = new(2, bad ? 1 : 2, bad ? 1 : 0, bad ? 1 : 0, true),
+            LiteraryRoutes = [new("public-model", platform, "actual-model", health, bad)],
+        };
+    }
+
+    private static LLMStreamChunk Start(string platform = "provider-A", bool halfOpen = true, bool fallback = false)
+        => new() { Type = "start", RouteReceipt = new("public-model", platform, "actual-model", halfOpen, fallback) };
+
+    [Fact]
+    public void RecoveryRequiresTheSameHalfOpenRouteAndCompletedPersistedWork()
+    {
+        var clock = new FixedTime();
+        var tracker = new LiteraryRecovery(clock);
+        Assert.Null(tracker.Begin("public-model"));
+        Assert.Equal("waiting", tracker.Observe(Sample())?.Phase);
+        Assert.Null(tracker.Begin("default"));
+        using var attempt = Assert.IsType<LiteraryRecovery.Attempt>(tracker.Begin("public-model"));
+        Assert.Null(tracker.Begin("public-model"));
+        Assert.Equal("running", tracker.Observe(Sample("Healthy"))?.Phase);
+        attempt.Read(Start());
+        attempt.Read(new() { Type = "delta", Content = "private" });
+        attempt.Read(new() { Type = "done" });
+        Assert.Equal("running", tracker.Observe(Sample("Healthy"))?.Phase);
+        attempt.Saved(1, 0);
+        Assert.Equal("delivered", tracker.Observe(Sample("Healthy", "provider-B"))?.Phase);
+        Assert.Equal("delivered", tracker.Observe(Sample("Degraded"))?.Phase);
+        var proof = tracker.Observe(Sample("Healthy"));
+        Assert.Equal("confirmed", proof?.Phase);
+        Assert.Equal(1, proof?.Markers);
+        Assert.DoesNotContain("provider-A", JsonSerializer.Serialize(new { proof, sample = Sample(), start = Start() }));
+        Assert.Equal("waiting", tracker.Observe(Sample())?.Phase);
+        Assert.Equal("waiting", tracker.Observe(Sample("Healthy"))?.Phase);
+        Assert.Null(new LiteraryRecovery(clock).Observe(Sample("Healthy")));
+    }
+
+    [Theory]
+    [InlineData("other-route")]
+    [InlineData("no-half-open")]
+    [InlineData("provider-fallback")]
+    [InlineData("local-fallback")]
+    [InlineData("no-resolution")]
+    [InlineData("empty")]
+    [InlineData("error")]
+    [InlineData("cutoff")]
+    [InlineData("not-saved")]
+    [InlineData("no-markers")]
+    public void AHealthySelectorCannotBackfillMissingBusinessEvidence(string fault)
+    {
+        var tracker = new LiteraryRecovery(new FixedTime());
+        tracker.Observe(Sample());
+        using (var attempt = Assert.IsType<LiteraryRecovery.Attempt>(tracker.Begin("public-model")))
+        {
+            if (fault != "no-resolution")
+                attempt.Read(Start(fault == "other-route" ? "provider-B" : "provider-A",
+                    fault != "no-half-open", fault == "provider-fallback"));
+            if (fault != "empty") attempt.Read(new() { Type = "delta", Content = "private" });
+            if (fault == "error") attempt.Read(new() { Type = "error" });
+            if (fault != "cutoff") attempt.Read(new() { Type = "done" });
+            if (fault != "not-saved") attempt.Saved(fault == "no-markers" ? 0 : 1, fault == "local-fallback" ? 1 : 0);
+        }
+        var result = tracker.Observe(Sample("Healthy"));
+        Assert.Equal(fault.EndsWith("fallback", StringComparison.Ordinal) ? "fallback" : "failed", result?.Phase);
+        Assert.Equal(0, result?.Markers);
+    }
+
+    [Fact]
+    public void StaleOrAmbiguousObservationsCannotArmOrReassignAnAttempt()
+    {
+        var clock = new FixedTime();
+        var tracker = new LiteraryRecovery(clock);
+        tracker.Observe(Sample() with { LiteraryChat = new(2, 0, 2, 2, false) });
+        Assert.Null(tracker.Begin("public-model"));
+        tracker.Observe(Sample());
+        for (var n = 0; n < 5; n++) clock.Advance();
+        Assert.Null(tracker.Begin("public-model"));
+        tracker.Observe(Sample());
+        using var old = Assert.IsType<LiteraryRecovery.Attempt>(tracker.Begin("public-model"));
+        Assert.Equal("waiting", tracker.Observe(Sample(platform: "provider-B"))?.Phase);
+        old.Dispose();
+        Assert.Equal("waiting", tracker.Observe(Sample("Healthy"))?.Phase);
     }
 
     private sealed class FixedTime : TimeProvider

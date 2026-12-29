@@ -185,6 +185,10 @@ public class GatewayLLMClient : ILLMClient
                 yield return new LLMStreamChunk
                 {
                     Type = "start",
+                    RouteReceipt = chunk.Resolution is { Success: true } r && !string.IsNullOrWhiteSpace(r.OfferingId)
+                        ? new(r.LogicalModelPublicId, r.ActualPlatformId, r.ActualModel,
+                            r.HealthStatus == "Unavailable", r.IsFallback)
+                        : null,
                     Model = chunk.Resolution?.ActualModel,
                     Platform = chunk.Resolution?.ActualPlatformName ?? chunk.Resolution?.ActualPlatformId,
                     BillingAlerts = chunk.Resolution?.BillingAlerts ?? [],

@@ -46,6 +46,7 @@ public sealed class ModelCatalogContractProbe
         ModelCatalogContractTarget[] targets, CancellationToken ct)
     {
         LiteraryChatAvailability? chat = null;
+        var routes = new List<LiteraryModelRoute>();
         var failures = new List<string>();
         var catalogEntries = 0;
 
@@ -145,6 +146,22 @@ public sealed class ModelCatalogContractProbe
                         continue;
                     }
 
+                    // 只在专项复查中保留两次独立读取都指向同一物理线路的身份。
+                    // 目录变更/租约切换期间宁缺勿误；不向健康接口输出内部标识。
+                    if (target == LiteraryChat && targets.Length == 1
+                        && runtimeByPublicId.TryGetValue(publicId, out var runtime)
+                        && runtime.Models is [var actual]
+                        && !string.IsNullOrWhiteSpace(member.ActualModelId)
+                        && !string.IsNullOrWhiteSpace(member.ActualPlatformId)
+                        && actual.ActualModelId == member.ActualModelId
+                        && actual.ActualPlatformId == member.ActualPlatformId
+                        && actual.HealthStatus == member.HealthStatus
+                        && actual.IsRecoveryProbeAvailable == member.IsRecoveryProbeAvailable)
+                    {
+                        routes.Add(new(publicId, member.ActualPlatformId, member.ActualModelId,
+                            member.HealthStatus, member.IsRecoveryProbeAvailable));
+                    }
+
                     if (!runtimeByPublicId.ContainsKey(publicId))
                     {
                         failures.Add($"{target.Label}:SELECTED_MODEL_UNRESOLVED");
@@ -204,7 +221,7 @@ public sealed class ModelCatalogContractProbe
             targets.Length,
             catalogEntries,
             output,
-            distinctFailures) { LiteraryChat = chat };
+            distinctFailures) { LiteraryChat = chat, LiteraryRoutes = routes };
     }
 }
 
@@ -218,7 +235,12 @@ public sealed record ModelCatalogContractProbeResult(
     IReadOnlyList<string> Failures)
 {
     public LiteraryChatAvailability? LiteraryChat { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<LiteraryModelRoute> LiteraryRoutes { get; init; } = [];
 }
+
+public sealed record LiteraryModelRoute(string PublicId, string Platform, string Model, string Health, bool Eligible);
 
 public sealed record LiteraryChatAvailability(
     int Total, int Available, int Unavailable, int ProbeEligible, bool? DefaultAvailable);
