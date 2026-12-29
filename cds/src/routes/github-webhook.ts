@@ -30,7 +30,7 @@ import { SelfUpdateDeferredError } from '../services/webhook-maintenance-retry.j
  *     Remove the link.
  */
 
-import { Router, type Request } from 'express';
+import { Router, type Request, type Response as ExpressResponse } from 'express';
 import { randomUUID } from 'node:crypto';
 import {
   WEBHOOK_SUPPORTED_EVENTS,
@@ -128,6 +128,13 @@ type RawBodyRequest = Request & { rawBody?: Buffer };
 // 事件清单与噪声判定的唯一定义在 services/github-webhook-noise.ts（2026-09-08 收敛），
 // 路由只引用，避免「清单一份、dispatcher 一份」各自漂移。
 const SUPPORTED_EVENTS = WEBHOOK_SUPPORTED_EVENTS;
+
+// Only this router can attest to a signed no-op. Request headers, activity
+// suppression and the more general HTTP-log filter are not audit permissions.
+const countedCiAcks = new WeakSet<ExpressResponse>();
+export function isCountedCiAck(res: ExpressResponse): boolean {
+  return res.statusCode === 200 && countedCiAcks.has(res);
+}
 
 /**
  * Deploy dispatch dedup window. When a GitHub App is subscribed to
@@ -410,6 +417,11 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
       // 服务器事件 + 离机审计 + HTTP 日志，8678 条/12h 占 master 一成时间）。
       outcome.cheapAck = true;
       noiseCounter.note(eventName, undefined, Date.now() - startedAt);
+      // Inside the verified, unsupported-event return only. If any of these
+      // events acquires a handler it automatically gets ordinary audit again.
+      if (eventName === 'workflow_job' || eventName === 'check_suite' || eventName === 'status') {
+        countedCiAcks.add(res);
+      }
       res.locals.cdsSkipHttpLog = true;
       res.setHeader('X-CDS-Suppress-Activity', '1');
       res.json({

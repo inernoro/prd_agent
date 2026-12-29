@@ -178,7 +178,7 @@ import { createLegacyCleanupRouter } from './routes/legacy-cleanup.js';
 import { createStorageModeRouter, type StorageModeContext } from './routes/storage-mode.js';
 import { createCommentTemplateRouter } from './routes/comment-template.js';
 import { createGithubOAuthRouter } from './routes/github-oauth.js';
-import { createGithubWebhookRouter, getWebhookNoiseStats } from './routes/github-webhook.js';
+import { createGithubWebhookRouter, getWebhookNoiseStats, isCountedCiAck } from './routes/github-webhook.js';
 import { buildGateStatus } from './services/build-gate.js';
 import { getEventLoopLag } from './services/event-loop-lag.js';
 import { getWorkloadCgroupStatus } from './services/workload-cgroup.js';
@@ -5941,6 +5941,9 @@ export function createServer(deps: ServerDeps): express.Express {
     );
     const actor = privatePlanningPath ? undefined : suppressRequestDetails ? 'human-admin' : resolveActorFromRequest(req);
     res.on('finish', () => {
+      // Signed CI notifications with no dispatch already feed the webhook
+      // counter. Keep individual audits for all failures and possible writes.
+      if (isCountedCiAck(res)) return;
       const status = res.statusCode || 200;
       const severity: ServerEventSeverity = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
       const fullPath = privatePlanningPath ?? redactHostedSitePreviewLog(`/api${req.path}`);
