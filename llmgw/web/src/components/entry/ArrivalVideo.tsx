@@ -14,6 +14,17 @@ function covers(ranges: TimeRanges, start: number, end: number) {
   return false;
 }
 
+function canDecodeTail(video: HTMLVideoElement, previous: number) {
+  if (!covers(video.seekable, previous, previous)) return false;
+  // A buffered range can end at the last sample's timestamp. For shorter
+  // ranges require both a buffered seek target and native load completion.
+  // Compare at media timestamp precision, including millisecond rounding.
+  const lastFrame = Math.max(previous, video.duration - FRAME_SECONDS - 0.001);
+  return covers(video.buffered, previous, lastFrame) ||
+    (video.networkState === video.NETWORK_IDLE && video.readyState === video.HAVE_ENOUGH_DATA &&
+      covers(video.buffered, previous, previous));
+}
+
 function createVideo(src: string) {
   const video = document.createElement('video');
   video.className = 'portrait-arrival';
@@ -96,15 +107,16 @@ export function ArrivalVideo({ src }: { src: string }) {
     // Check the actual clock twice, only after the nominal end. Re-decode one
     // frame at most once. Never advance the clock or manufacture an ended event.
     const checkTail = (sample?: number) => {
-      if (document.hidden || video.paused || video.seeking || video.ended) return;
+      if (finished || video.ended || video.dataset.playback !== 'playing') return;
       const position = video.currentTime;
-      if (sample === undefined || position > sample) {
-        tailTimer = window.setTimeout(() => checkTail(position), TAIL_SAMPLE_MS);
+      const previous = position - FRAME_SECONDS;
+      const eligible = !document.hidden && !video.paused && !video.seeking && previous >= 0 &&
+        video.duration - position <= TAIL_SAMPLE_MS / 1000 && canDecodeTail(video, previous);
+      if (!eligible || position !== sample) {
+        // Ignore invalid samples, but keep observing until fade or unmount.
+        tailTimer = window.setTimeout(() => checkTail(eligible ? position : undefined), TAIL_SAMPLE_MS);
         return;
       }
-      if (position !== sample || position < FRAME_SECONDS || video.duration - position > TAIL_SAMPLE_MS / 1000) return;
-      const previous = position - FRAME_SECONDS;
-      if (!covers(video.buffered, previous, video.duration) || !covers(video.seekable, previous, position)) return;
       video.dataset.playbackRecovery = 'tail-resync';
       console.warn('[gateway] 入场短片尾段已缓冲但播放停滞，重新解码上一帧');
       video.currentTime = previous;

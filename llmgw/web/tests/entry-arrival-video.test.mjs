@@ -27,19 +27,24 @@ test('网关入场短片仅在已缓冲的片尾停滞时重新同步一次', as
     window.HTMLMediaElement.prototype.load = () => {};
     let starts = 0;
     window.HTMLMediaElement.prototype.play = async () => { starts++; };
-    for (const mode of ['stalled', 'late-stall', 'progress', 'waiting', 'unseekable', 'paused', 'seeking', 'hidden', 'unmounted', 'ended']) {
+    const recoverable = ['stalled', 'late-stall', 'foreground', 'refilled', 'last-frame', 'loaded'];
+    for (const mode of [...recoverable, 'progress', 'waiting', 'unseekable', 'paused', 'seeking', 'hidden', 'unmounted', 'ended']) {
       await act(async () => root.render(React.createElement(ArrivalVideo, { key: mode, src: '/entry.mp4' })));
       const video = document.querySelector('video');
       const seeks = [];
       let position = 0;
+      let hidden = mode === 'hidden' || mode === 'foreground';
+      let bufferedEnd = ['waiting', 'refilled', 'loaded'].includes(mode) ? 1.45 : mode === 'last-frame' ? 95 / 60 : 1.6;
       const ranges = { length: 1, start: () => 0, end: () => 1.6 };
       Object.defineProperties(video, {
         currentTime: { get: () => position, set: value => { seeks.push(value); position = value; } },
         duration: { value: 1.6 }, paused: { value: mode === 'paused' }, seeking: { value: mode === 'seeking' },
-        buffered: { value: mode === 'waiting' ? { ...ranges, end: () => 1.45 } : ranges },
+        buffered: { value: { ...ranges, end: () => bufferedEnd } },
+        networkState: { value: mode === 'loaded' ? video.NETWORK_IDLE : video.NETWORK_LOADING },
+        readyState: { value: mode === 'loaded' ? video.HAVE_ENOUGH_DATA : video.HAVE_CURRENT_DATA },
         seekable: { value: mode === 'unseekable' ? { length: 0 } : ranges },
       });
-      Object.defineProperty(document, 'hidden', { configurable: true, value: mode === 'hidden' });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
       assert.equal(starts, 0);
       t.mock.timers.tick(16);
       assert.equal(starts, 1);
@@ -50,13 +55,15 @@ test('网关入场短片仅在已缓冲的片尾停滞时重新同步一次', as
       position = 1.433;
       signal('timeupdate');
       if (mode === 'ended') signal('ended');
-      for (let i = 0; i < 11; i++) {
+      for (let i = 0; i < 15; i++) {
         if (i === 2 && mode === 'unmounted') await act(async () => root.render(null));
+        if (i === 5 && mode === 'foreground') hidden = false;
+        if (i === 6 && mode === 'refilled') bufferedEnd = 1.6;
         if (i === 3 && mode === 'late-stall') position = 1.52;
-        if (mode === 'progress') position += 0.016;
+        if (mode === 'progress') position += 0.01;
         t.mock.timers.tick(100);
       }
-      const stalledAt = mode === 'stalled' ? 1.433 : mode === 'late-stall' ? 1.52 : 0;
+      const stalledAt = mode === 'late-stall' ? 1.52 : recoverable.includes(mode) ? 1.433 : 0;
       assert.deepEqual(seeks, stalledAt ? [stalledAt - 1 / 60] : [], mode);
       assert.equal(video.dataset.playbackRecovery, stalledAt ? 'tail-resync' : 'none', mode);
       if (mode === 'unmounted' || mode === 'ended') {
