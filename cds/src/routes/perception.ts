@@ -109,7 +109,24 @@ export function perceptionGuard(options: GuardOptions) {
       if (data.incident?.alertedAt && !data.incident.closedAt)
         return { ms, up: false, err: '两次独立盘查确认文学对话模型风险' };
       const latest = data.focus && data.focus.at > (data.sweep?.at ?? 0) ? data.focus : data.sweep;
-      if (!latest || latest.unavailable || latest.total !== latest.available || latest.defaultAvailable !== true)
+      // 旧告警持久化在监测中心。采集进程重建或换盘后，单独出现的健康目录没有原模型的业务凭证。
+      const pending = monitor.getRecord(customProbeTargetId(targets[1]))?.notification;
+      if (
+        pending?.open &&
+        (!data.incident?.closedAt ||
+          data.incident.closedAt < (pending.lastDownAttemptAt ?? 0) ||
+          !data.ready?.ok ||
+          data.incident.closedAt > at + 8_000)
+      )
+        return { ms, up: false, noData: true };
+      if (
+        !latest ||
+        at - latest.at > 150_000 ||
+        latest.unavailable ||
+        latest.failures ||
+        latest.total !== latest.available ||
+        latest.defaultAvailable !== true
+      )
         return { ms, up: false, noData: true };
       return { ms, up: true };
     },
@@ -120,6 +137,13 @@ export function perceptionGuard(options: GuardOptions) {
       const feed = event.targetId === customProbeTargetId(targets[0]);
       const id = 'perception:' + event.targetId + ':' + type + ':' + event.detectedAt;
       if (ledger.getByDedupeKey(id)) return;
+      const evidence = !feed && down ? await readPerception(directory, now()) : null;
+      const quota =
+        evidence?.status === 'live' &&
+        evidence.data.branch + '@' + evidence.data.revision === target &&
+        !evidence.data.fault &&
+        !evidence.data.incident?.closedAt &&
+        evidence.data.focus?.lastQuotaAt;
       const { record } = ledger.upsert({
         id,
         source: 'uptime',
@@ -132,10 +156,14 @@ export function perceptionGuard(options: GuardOptions) {
             ? '文学对话模型存在不可用项'
             : '文学对话模型目录已恢复',
         body: !down
-          ? '连续 10 分钟取得稳定读数，请查看感知页确认。'
+          ? feed
+            ? '连续 10 分钟取得稳定读数，请查看感知页确认。'
+            : '原模型已完成生成和保存，原线路复查通过并稳定 10 分钟。'
           : feed
             ? '无法持续核验 MAP 文学创作状态。请检查感知进程、绑定版本和最近一次采集。'
-            : '两次独立盘查均发现不可用项。请查看感知页的专项复查与自愈回执。',
+            : quota
+              ? '同一线路上次因额度用尽被拒。请核对当前额度，再用原模型发起真实创作。'
+              : '两次独立盘查均发现不可用项。请查看感知页的专项复查与自愈回执。',
         href: '/perception',
         actionLabel: '查看感知',
       });

@@ -78,7 +78,7 @@ describe('感知只读摘要', () => {
         },
       });
     let guard = make();
-    const turn = async (mode: 'fresh' | 'fault' | 'gap' | 'catalog' | 'other' | 'unknown', step = 5000) => {
+    const turn = async (mode: 'fresh' | 'fault' | 'gap' | 'catalog' | 'other' | 'unknown' | 'proven', step = 5000) => {
       time += step;
       const alert = mode === 'catalog';
       const feed = {
@@ -111,7 +111,50 @@ describe('感知只读摘要', () => {
             }
           : null,
       };
-      if (mode !== 'gap') await writeFile(file, JSON.stringify(feed));
+      const closedAt = now + 60_000;
+      const read =
+        mode === 'proven'
+          ? {
+              ...feed,
+              incident: {
+                firstAt: now,
+                detectedAt: now,
+                lastBadAt: now + 10_000,
+                alertedAt: now + 10_000,
+                strikes: 2,
+                firstGoodAt: closedAt - 15_000,
+                closedAt,
+              },
+              ticket: {
+                id: 'a'.repeat(64),
+                state: 'diagnosed',
+                attempts: 1,
+                readings: 3,
+                queuedAt: now + 12_000,
+                startedAt: now + 15_000,
+                appliedAt: now + 16_000,
+                firstProbeAt: now + 16_000,
+                verifiedAt: closedAt,
+              },
+              focus: {
+                total: 2,
+                available: 2,
+                unavailable: 0,
+                failures: 0,
+                defaultAvailable: true,
+                probeEligible: 0,
+                at: closedAt,
+                recovery: {
+                  phase: 'confirmed',
+                  observedAt: now + 15_000,
+                  startedAt: now + 20_000,
+                  completedAt: now + 30_000,
+                  markers: 1,
+                },
+              },
+            }
+          : feed;
+      if (mode !== 'gap') await writeFile(file, JSON.stringify(read));
       await guard.monitor.runCycle();
       await guard.monitor.flush();
     };
@@ -180,6 +223,26 @@ describe('感知只读摘要', () => {
       await g.turn('fresh', 60000);
       await vi.waitFor(() => expect(g.inbox.length).toBe(2));
       expect(g.outgoing).toEqual(['感知采集中断@on-call', '感知采集已恢复@on-call'].slice(0, wanted));
+    } finally {
+      await g.close();
+    }
+  });
+
+  it('重启后只读到健康目录不能发复联，原模型交付并稳定十分钟只通知一次', async () => {
+    const g = guardFixture({ preview: false });
+    try {
+      await g.turn('catalog');
+      await g.turn('catalog');
+      await vi.waitFor(() => expect(g.updates).toBe(1));
+      await g.restart();
+      for (let i = 0; i < 12; i++) await g.turn('fresh', 60_000);
+      expect(g.inbox).toHaveLength(1);
+      for (let i = 0; i < 10; i++) await g.turn('proven', 60_000);
+      expect(g.inbox).toHaveLength(1);
+      for (let i = 0; i < 3; i++) await g.turn('proven', 60_000);
+      await vi.waitFor(() => expect(g.updates).toBe(2));
+      expect(g.outgoing).toEqual(['文学对话模型存在不可用项@on-call', '文学对话模型目录已恢复@on-call']);
+      expect(g.inbox[0].body).toContain('原模型已完成生成和保存');
     } finally {
       await g.close();
     }

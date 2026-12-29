@@ -7,7 +7,7 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { emptySnapshot } from './analysis.mjs';
+import { emptySnapshot, restoreSnapshot } from './analysis.mjs';
 import { evidenceLog, mapReader, target } from './map.mjs';
 
 async function commit(file, data) {
@@ -80,7 +80,7 @@ node ../perception/self-preview.mjs 替代 node dist/index.js。
       if (error.code !== 'ENOENT') throw error;
       return null;
     });
-    const prior = previous && JSON.parse(previous);
+    const prior = previous && restoreSnapshot(JSON.parse(previous), isPerceptionSnapshot);
     if (prior && !isPerceptionSnapshot(prior)) throw new Error('invalid state');
     const state =
       prior && prior.branch === config.branch && prior.revision === config.revision
@@ -94,7 +94,7 @@ node ../perception/self-preview.mjs 替代 node dist/index.js。
     };
     if (state !== prior) await save();
     const filename = path.join(root, 'healing-' + config.revision + '.json');
-    const reader = mapReader(config, { audit: evidenceLog(root) });
+    const reader = mapReader(config, { audit: evidenceLog(root), readerToken: process.env.PERCEPTION_MAP_READ_TOKEN });
     worker = watcher({ state, reader, filename, save });
     let last = state.serial;
     while (!controller.signal.aborted) {

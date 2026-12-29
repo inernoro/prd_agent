@@ -1,13 +1,13 @@
-// 复用自愈系统的租约、重试、事件存储和处理回执。该队列只处理当前 MAP 测试版本的监测缺口。
+// 复用自愈系统的租约、重试、事件存储和处理回执。只在原线路完成业务且独立复核后回写成功。
 import { HealingService } from '../cds/dist/services/healing.js';
 import { LocalHealingStore } from '../cds/dist/services/healing-store.js';
 import { fingerprint } from '../cds/dist/services/healing-queue.js';
-import { acceptFocus, confirmRecovery, nextGuardDelay, note, MAX_GAP } from './analysis.mjs';
+import { acceptFocus, canConfirmRecovery, nextGuardDelay, note } from './analysis.mjs';
 import { ObservationError } from './map.mjs';
 
-const operation = 'MAP 文学创作 · 启用目录专项复查';
-const code = 'perception.literary.coverage_gap';
-const agentName = '文学创作监测修复';
+const operation = 'MAP 文学创作 · 核验原模型自动恢复';
+const code = 'perception.literary.unavailable';
+const agentName = '文学创作原线路复核';
 
 function signalFor(state) {
   return {
@@ -52,7 +52,7 @@ export function handoff({ state, reader, filename, save, now = Date.now }) {
             area: 'application',
             finding: '检测到文学创作模型目录的可用性风险，已读取独立的专项探针。',
             evidence: '专项复查读取 ' + result.total + ' 项，其中 ' + result.unavailable + ' 项不可用。',
-            nextStep: '按独立采样时间验证监测覆盖。上游恢复需要连续两次健康证据。',
+            nextStep: '网关限放真实请求。原线路生成并保存后，独立复查两次。',
           };
         } catch (error) {
           failure = error;
@@ -102,7 +102,6 @@ export function handoff({ state, reader, filename, save, now = Date.now }) {
       ticket.appliedAt = attempt.endedAt;
       note(state, 'guard', ticket.appliedAt, nextGuardDelay(state) / 1000);
     }
-    if (detail.lastSuccessAt) ticket.verifiedAt = detail.lastSuccessAt;
   }
 
   async function step() {
@@ -127,22 +126,17 @@ export function handoff({ state, reader, filename, save, now = Date.now }) {
       const fresh = await reader.focus();
       if (!acceptFocus(state, fresh)) throw new ObservationError('stale');
     }
-    const at = state.focus?.at;
-    if (
-      !ticket.verifiedAt &&
-      ticket.firstProbeAt &&
-      at - ticket.firstProbeAt >= 12_000 &&
-      at - ticket.firstProbeAt <= MAX_GAP
-    ) {
-      // success 只属于监测缺口。上游模型的业务恢复使用另外的判据。
+    if (canConfirmRecovery(state)) {
+      const at = state.focus.at;
       service.success(ticket.id, at);
       await service.flush();
       const receipt = await service.detail(ticket.id);
       if (receipt?.lastSuccessAt !== at) throw new ObservationError('queue');
       ticket.verifiedAt = at;
+      state.incident.closedAt = at;
       note(state, 'verified', at, ticket.readings);
+      note(state, 'restored', at, state.focus.available, state.focus.total);
     }
-    confirmRecovery(state);
   }
   return { step, close: () => service.close(), detail: (id) => service.detail(id) };
 }

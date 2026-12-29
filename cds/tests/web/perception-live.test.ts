@@ -66,7 +66,7 @@ function warning(s: Live) {
     startedAt: at - 16_500,
     appliedAt: at - 16_000,
     firstProbeAt: at - 16_100,
-    verifiedAt: at - 600,
+    verifiedAt: null,
   };
   s.focus = { ...sample, at: at - 600 };
 }
@@ -89,11 +89,32 @@ describe('实时感知的判据', () => {
     expect(label({ id: 1, at, kind: 'expedite', value: 1, extra: null })).toContain('5xx');
     expect(label({ id: 2, at, kind: 'expedite', value: 0, extra: 503 })).toContain('503');
   });
-  it('自愈核验只证明专项监测生效，单次健康读数也不消除预警', () => {
+  it('同线路上次的额度拒绝展示为待核对的历史证据，不能断言当前余额或关闭预警', () => {
     const f = feed();
     const s = f.data;
     warning(s);
-    expect(guardState(s)).toBe('监测缺口已修复');
+    const rejected = at - 86400000;
+    s.focus!.lastQuotaAt = rejected;
+    s.focus!.recovery = { phase: 'waiting', observedAt: at - 1_000, startedAt: null, completedAt: null, markers: 0 };
+    expect(guardState(s)).toBe('上次额度用尽 · 待核对');
+    expect(titleFor(f).sub).toContain('曾因额度用尽被拒');
+    expect(label({ id: 1, at, kind: 'quota', value: rejected, extra: null })).toContain('曾因额度用尽被拒');
+    expect(describeNodes(s, false).focus.hint).toContain('管理员');
+    expect(s.ticket!.verifiedAt).toBeNull();
+  });
+  it('原线路真实交付后两次复查才可解除预警，接手、替代和目录健康都不算自愈', () => {
+    const f = feed();
+    const s = f.data;
+    warning(s);
+    expect(guardState(s)).toBe('等待真实创作请求');
+    s.focus!.recovery = {
+      phase: 'fallback',
+      observedAt: at - 15_000,
+      startedAt: at - 12_000,
+      completedAt: at - 8_000,
+      markers: 0,
+    };
+    expect(guardState(s)).toBe('已降级 · 保留预警');
     expect(titleFor(f)).toMatchObject({ tag: '风险预警', tone: 'risk' });
     expect(titleFor(f).title).toContain('1 个模型不可用');
     expect(latest(s)).toBe(s.focus);
@@ -103,10 +124,15 @@ describe('实时感知的判据', () => {
     expect(latest(s)).toBe(s.sweep);
     expect(titleFor(f).tag).toBe('风险预警');
     s.focus.at = at + 16_000;
-    s.incident!.closedAt = s.focus.at;
+    s.focus.recovery = { ...s.focus.recovery!, phase: 'confirmed', markers: 1 };
+    s.incident!.firstGoodAt = s.focus.at;
+    expect(guardState(s)).toBe('原线路复查 1 / 2');
+    expect(titleFor(f).tag).toBe('待复核');
+    s.focus.at += 16_000;
+    s.incident!.closedAt = s.ticket!.verifiedAt = s.focus.at;
     expect(titleFor(f).tag).toBe('已恢复');
-    expect(guardState(s)).toBe('已恢复常规巡检');
-    expect(describeNodes(s, false).queue.label).toBe('已结束专项监测');
+    expect(guardState(s)).toBe('原模型已恢复');
+    expect(describeNodes(s, false).queue.label).toBe('原模型已恢复');
   });
   it('断流、缺失和版本变化都不能显示为实时健康', () => {
     const f = feed();
@@ -200,7 +226,7 @@ describe('实时感知网络按证据更新', () => {
     expect(routeFor(e).map((i) => lanes[i])).toEqual(['poll', 'catalog']);
     expect(routeFor({ ...e, value: 1 }).map((i) => lanes[i])).toEqual(['traffic', 'catalog']);
     f.data.events = [
-      { id: 3, at, kind: 'verified', value: null, extra: null },
+      { id: 3, at, kind: 'guard', value: 15, extra: null },
       { id: 2, at: at - 1000, kind: 'focus', value: 1, extra: 6 },
       e,
     ];
@@ -208,7 +234,19 @@ describe('实时感知网络按证据更新', () => {
     expect(graph.counts).toEqual([1, 1, 0, 2, 0, 1]);
     expect(graph.facts.filter((p) => p.row === 1).every((p) => p.reading.at === at - 1000)).toBe(true);
     expect(graph.ports[3].find((p) => p.key === 'chat.unavailable')?.value).toBe('不可用 1 项');
-    expect(graph.ports[5].find((p) => p.key === 'job.verified')?.on).toBe(true);
+    expect(graph.ports[5].find((p) => p.key === 'job.verified')?.on).toBe(false);
+    expect(graph.ports[5].find((p) => p.key === 'job.saved')?.on).toBe(false);
+    f.data.focus!.recovery = {
+      phase: 'delivered',
+      observedAt: at - 8000,
+      startedAt: at - 7000,
+      completedAt: at - 2000,
+      markers: 1,
+    };
+    const saved = liveScene(f);
+    expect(saved.ports[5].find((p) => p.key === 'job.saved')?.on).toBe(true);
+    expect(saved.ports[5].find((p) => p.key === 'job.verified')?.on).toBe(false);
+    expect(routeFor({ ...e, kind: 'saved' }).map((i) => lanes[i])).toEqual(['traffic', 'focus']);
     expect(graph.layout.risk.label).toContain('1 条预警');
   });
 });

@@ -22,7 +22,12 @@ function eventLabel(e: LiveEvent) {
     start: '自愈接手',
     guard: v + ' 秒复查',
     focus: v + '/' + x + ' 不可用',
-    verified: '监测生效',
+    quota: '历史额度拒绝',
+    attempt: '原模型生成',
+    saved: '已保存 ' + v + ' 项',
+    fallback: '使用替代结果',
+    failed: '保留预警',
+    verified: '原线路通过',
     restored: '已恢复',
     interrupted: '采集中断',
     resumed: '恢复采集',
@@ -200,7 +205,14 @@ export function liveMeters(
       const radius = Math.min(height * 0.339, inner * 0.105),
         cx = x + inner - radius - 7,
         cy = y + height * 0.49;
-      const reached = [i?.detectedAt, i?.alertedAt, j?.queuedAt, j?.startedAt, j?.appliedAt, j?.verifiedAt];
+      const reached = [
+        i?.detectedAt,
+        i?.alertedAt,
+        j?.startedAt,
+        s.focus?.recovery?.startedAt,
+        s.focus?.recovery?.markers,
+        j?.verifiedAt,
+      ];
       for (let k = 0; k < 48; k++) {
         const angle = (T * k) / 48 - PI / 2,
           num = Math.floor(k / 8);

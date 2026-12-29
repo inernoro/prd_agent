@@ -1,6 +1,6 @@
 import type { ObservationKind } from '../../../../src/shared/perception';
 import { wires, type FieldPoint } from './geometry';
-import { describe, intervalLabel, timeOf, type Feed, type Live } from './liveData';
+import { describe, guardState, intervalLabel, timeOf, type Feed, type Live } from './liveData';
 
 export const nodes = ['poll', 'ready', 'traffic', 'catalog', 'risk', 'queue', 'focus', 'customer'] as const;
 export type PointName = (typeof nodes)[number];
@@ -45,7 +45,7 @@ export function describeNodes(s: Live, inactive: boolean): Layout {
       i?.closedAt ? 'teal' : i?.alertedAt ? 'ember' : i ? 'gold' : c ? 'blue' : 'dim',
       i?.closedAt ? '预警已解除' : i?.alertedAt ? '风险预警' : i ? '弱信号' : '关联判断',
       i?.closedAt
-        ? '两次可用'
+        ? '原模型已恢复'
         : i?.alertedAt
           ? '2 次命中 · 1 条预警'
           : i
@@ -56,26 +56,24 @@ export function describeNodes(s: Live, inactive: boolean): Layout {
       '按同一测试分支、版本和业务目标关联。两次独立盘查命中才开单，未确认的单次波动不发恢复通知。',
     ),
     queue: v(
-      !j ? 'dim' : j.state === 'needs-human' ? 'ember' : j.appliedAt ? 'teal' : 'violet',
+      !j
+        ? 'dim'
+        : i?.closedAt
+          ? 'teal'
+          : j.state === 'needs-human' || f?.recovery?.phase === 'failed' || f?.recovery?.phase === 'fallback'
+            ? 'ember'
+            : 'violet',
       '自愈中心',
-      i?.closedAt
-        ? '已结束专项监测'
-        : j?.appliedAt
-          ? '专项探测已启用'
-          : j
-            ? j.state === 'queued'
-              ? '已入队'
-              : j.state === 'needs-human'
-                ? '待人工接手'
-                : '已接手'
-            : '等待预警',
-      '队列领取诊断租约，读取独立的专项探针。动作限于调整感知进程的复查频率，不切换业务模型。',
+      j ? guardState(s) : '等待预警',
+      '网关在冷却后放行一次真实请求。只有原线路完成生成并保存，再连续通过两次复查，才解除预警。',
     ),
     focus: v(
       !f ? 'dim' : f.unavailable ? 'gold' : f.available === f.total ? 'teal' : 'dim',
       '专项复查',
       f ? (j?.readings ?? 0) + ' 次 · ' + f.unavailable + ' 项不可用' : '尚未启动',
-      '单独复查文学对话目录。首次密集复查间隔为 15 秒，缓存命中不会增加次数。两次有效读数验证监测覆盖。',
+      f?.lastQuotaAt
+        ? '上次同线路的请求因额度用尽被拒。需要管理员核对当前额度，再验证原模型。'
+        : '核对原模型、供应商线路与保存结果。重复读取缓存、替代模型成功、使用原文补齐都不能证明原模型可用。',
     ),
     customer: v('dim', '客户反馈', '未接入', '还没有带时间戳的客户反馈，无法计算发现提前量。'),
   };
@@ -98,6 +96,11 @@ const routes: Record<ObservationKind, number[]> = {
   start: [5],
   guard: [5, 3],
   focus: [3],
+  quota: [3, 5],
+  attempt: [2, 5],
+  saved: [2, 3],
+  fallback: [2, 4],
+  failed: [2, 4],
   verified: [3, 5],
   restored: [3, 4],
   interrupted: [],
@@ -168,7 +171,7 @@ function readings(s: Live): FieldReading[][] {
       focus('chat.unavailable', f ? '不可用 ' + items(f.unavailable) : null),
       focus('probe.eligible', f ? '可复测 ' + items(f.probeEligible) : null),
       focus('chat.default', f?.defaultAvailable == null ? null : f.defaultAvailable ? '默认项可用' : '默认项不可用'),
-      source('focus', j?.verifiedAt)('probe.verified', j?.verifiedAt ? '监测已核验' : null),
+      source('focus', j?.verifiedAt)('probe.verified', j?.verifiedAt ? '原线路已恢复' : null),
     ],
     [
       source('risk', i?.detectedAt)('risk.first', i ? '首见 ' + timeOf(i.detectedAt) : null),
@@ -178,9 +181,18 @@ function readings(s: Live): FieldReading[][] {
       source('risk', i?.closedAt)('risk.closed', i?.closedAt ? '已关闭' : null),
     ],
     [
-      source('queue', j?.queuedAt)('queue.id', j ? '#' + j.id.slice(0, 8) : null),
-      source('queue', j?.startedAt)('job.start', j?.startedAt ? '接手 ' + timeOf(j.startedAt) : null),
-      source('queue', j?.appliedAt)('job.applied', j?.appliedAt ? '已补专项探针' : null),
+      source('queue', j?.startedAt ?? j?.queuedAt)(
+        'job.start',
+        j?.startedAt ? '接手 ' + timeOf(j.startedAt) : j ? '已入队' : null,
+      ),
+      source('queue', f?.recovery?.startedAt)(
+        'job.request',
+        f?.recovery?.startedAt ? '真实创作 ' + timeOf(f.recovery.startedAt) : null,
+      ),
+      source('queue', f?.recovery?.completedAt)(
+        'job.saved',
+        f?.recovery?.markers ? '已保存 ' + f.recovery.markers + ' 项' : null,
+      ),
       source('queue', j?.verifiedAt)('job.verified', j?.verifiedAt ? '已核验 ' + timeOf(j.verifiedAt) : null),
     ],
   ];

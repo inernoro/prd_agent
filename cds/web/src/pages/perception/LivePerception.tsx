@@ -4,7 +4,17 @@ import { MotionLink as Link } from '@/components/layout/RouteMotion';
 import { pageSkeletonForPath } from '@/components/skeletons/PageSkeletons';
 import { Button } from '@/components/ui/button';
 import { LiveNetwork } from './LiveNetwork';
-import { describe, guardState, intervalLabel, timeOf, titleFor, useLive, type Feed, type Live } from './liveData';
+import {
+  dayOf,
+  describe,
+  guardState,
+  intervalLabel,
+  timeOf,
+  titleFor,
+  useLive,
+  type Feed,
+  type Live,
+} from './liveData';
 import './network-palette.css';
 import './live.css';
 
@@ -243,16 +253,48 @@ export function HealingReceipt({ issue }: { issue: string | null }) {
             </section>
           );
         const offline = feed.status === 'stale' || !!s.fault;
+        const latest = s.focus?.recovery;
+        const proof = latest && latest.observedAt >= (s.incident?.firstAt ?? Infinity) ? latest : undefined;
+        const quotaAt = s.focus?.lastQuotaAt;
+        const saved = !!proof?.markers;
+        const failed = proof?.phase === 'failed' || proof?.phase === 'fallback';
         const records = [
-          ['关联预警', s.incident?.alertedAt, '同一版本两次盘查均发现文学对话目录存在不可用项。'],
-          ['自愈接手', j.startedAt, '诊断队列领取任务，按同一分支和版本读取专项探针。'],
+          ['关联预警', s.incident?.alertedAt, '两次独立盘查都发现文学对话模型不可用，合并为一次处置。'],
           [
-            '补充专项监测',
+            '自愈接手',
             j.appliedAt,
-            (s.sweep ? '目录建议每 ' + intervalLabel(s.sweep.declared) + ' 巡检。' : '') +
-              '文学对话增加 15 秒专项复查，持续异常时调为 30 秒。',
+            (s.sweep ? '常规巡检间隔 ' + intervalLabel(s.sweep.declared) + '。' : '') +
+              '已启用 15 秒专项复查，持续异常时调为 30 秒。',
           ],
-          ['核验监测效果', j.verifiedAt, '取得两个不同时间的有效读数，已写回自愈队列。'],
+          [
+            '原模型处理',
+            proof?.startedAt,
+            proof?.startedAt
+              ? 'MAP 收到一笔指定原模型的文学创作请求。'
+              : quotaAt
+                ? '请管理员核对供应商额度。额度可用后，用原模型发起一次真实创作。'
+                : s.focus?.probeEligible
+                  ? '冷却已结束，等待下一笔指定原模型的创作请求。'
+                  : '等待网关开放原线路。',
+          ],
+          [
+            '生成并保存',
+            saved ? proof?.completedAt : null,
+            saved
+              ? '原模型原线路生成了 ' + proof?.markers + ' 个配图标记，已保存。'
+              : failed
+                ? (proof?.phase === 'fallback' ? '使用了替代结果。' : '原线路未取得完整交付回执。') + '保留预警。'
+                : '须取得原线路完整输出和保存成功回执。',
+          ],
+          [
+            '独立复核',
+            j.verifiedAt,
+            j.verifiedAt
+              ? '原线路连续两次健康，已写回自愈队列。'
+              : s.incident?.firstGoodAt
+                ? '首次复查通过，等待第二次独立读数。'
+                : '保存后再复核两次，期间复发会重新计数。',
+          ],
         ] as const;
         return (
           <section className="ps-receipt" data-quiet={offline}>
@@ -269,7 +311,11 @@ export function HealingReceipt({ issue }: { issue: string | null }) {
             <h1>{offline ? '处置证据待更新' : guardState(s)}</h1>
             <p>
               {titleFor(feed).title}。
-              {s.incident?.closedAt ? '已结束本轮专项监测。' : '未改动模型配置，未发起生成请求。'}
+              {quotaAt
+                ? dayOf(quotaAt) + ' ' + timeOf(quotaAt) + '，同一线路的 MAP 请求因额度用尽被拒。当前额度尚未核实。'
+                : s.incident?.closedAt
+                  ? '已恢复常规巡检。'
+                  : '网关只用真实业务请求验证原线路，监测不会消耗模型额度。'}
             </p>
             <ol>
               {records.map(([title, at, description]) => (
@@ -278,7 +324,7 @@ export function HealingReceipt({ issue }: { issue: string | null }) {
                   <time>{timeOf(at)}</time>
                   <div>
                     <h2>{title}</h2>
-                    <p>{at ? description : '等待处理回执'}</p>
+                    <p>{description}</p>
                   </div>
                 </li>
               ))}

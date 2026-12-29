@@ -18,6 +18,8 @@ const clock = new Intl.DateTimeFormat('zh-CN', {
   minute: '2-digit',
   second: '2-digit',
 });
+const calendar = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric' });
+export const dayOf = (at: number) => calendar.format(at);
 export const timeOf = (at?: number | null) => (at ? clock.format(at) : '—');
 export const seconds = (a: number, b: number) => (Math.max(0, a - b) / 1000).toFixed(1) + ' 秒';
 export const faultMessage: Record<ObservationFault, string> = {
@@ -111,10 +113,24 @@ export function titleFor(feed: Feed) {
     return { tone: 'risk', tag: '采集中断', title: faultMessage[s.fault.code], sub: '保留上次观测，等待独立进程重试' };
   if (!latestModel)
     return { tone: 'cold', tag: '采集中', title: '正在核对文学创作链路', sub: '汇合探活日志、应用就绪状态和模型目录' };
-  if (s.incident?.closedAt && latestModel.available === latestModel.total && latestModel.defaultAvailable === true)
-    return { tone: 'ok', tag: '已恢复', title: '文学对话目录已恢复', sub: '连续两次专项检查通过，已恢复常规巡检' };
-  if (!latestModel.unavailable && s.incident?.alertedAt && !s.incident.closedAt)
-    return { tone: 'warm', tag: '待复核', title: '等待下一次独立复查', sub: '预警仍然保留，单次可用不足以确认恢复' };
+  if (
+    s.incident?.closedAt &&
+    s.ticket?.verifiedAt &&
+    latestModel.available === latestModel.total &&
+    latestModel.defaultAvailable === true
+  )
+    return { tone: 'ok', tag: '已恢复', title: '原模型已完成创作并保存', sub: '原线路连续两次复查通过，预警已解除' };
+  if (!latestModel.unavailable && s.incident?.alertedAt && !s.incident.closedAt) {
+    const saved = s.focus?.recovery?.markers;
+    return {
+      tone: 'warm',
+      tag: '待复核',
+      title: saved ? '已保存，等待原线路复核' : '等待原模型完成创作',
+      sub: saved
+        ? '原模型已保存 ' + saved + ' 个配图标记 · 原线路须连续通过两次复查'
+        : '目录读数不足以证明生成和保存成功，预警保留',
+    };
+  }
   if (latestModel.unavailable) {
     const confirmed = Boolean(s.incident?.alertedAt);
     const coverage = latestModel.available + ' / ' + latestModel.total + ' 项可用';
@@ -129,7 +145,10 @@ export function titleFor(feed: Feed) {
       tone: confirmed ? 'risk' : 'warm',
       tag: confirmed ? '风险预警' : '初次发现',
       title: '文学对话有 ' + latestModel.unavailable + ' 个模型不可用',
-      sub: coverage + ' · ' + primary + probe + (confirmed ? ' · 2 次盘查合并为 1 条预警' : ' · 等待独立复核'),
+      sub:
+        s.focus?.lastQuotaAt && latestModel === s.focus
+          ? coverage + ' · ' + primary + ' · 原线路 ' + dayOf(s.focus.lastQuotaAt) + '曾因额度用尽被拒'
+          : coverage + ' · ' + primary + probe + (confirmed ? ' · 2 次盘查合并为 1 条预警' : ' · 等待独立复核'),
     };
   }
   if (latestModel.total !== latestModel.available || latestModel.defaultAvailable !== true)
@@ -154,12 +173,17 @@ export function describe(e: Live['events'][number]) {
     expedite: v ? '文学接口新增 ' + v + ' 次 5xx，提前盘查' : '探活收到 HTTP ' + x + '，提前盘查',
     risk: '捕获文学对话目录风险',
     warning: '两次命中，合并为一条预警',
-    queue: '监测缺口已进入自愈队列',
+    queue: '原模型不可用，已进入自愈队列',
     start: '自愈中心接手，读取独立探针',
     guard: '已启用每 ' + v + ' 秒一次的专项复查',
     focus: '专项复查  ·  ' + v + ' / ' + x + ' 项不可用',
-    verified: '两次独立读数确认监测已生效',
-    restored: '连续两次可用，关闭原预警',
+    quota: v ? dayOf(v) + '原线路曾因额度用尽被拒' : '原线路曾因额度用尽被拒',
+    attempt: '文学创作向原模型发起请求',
+    saved: '原模型完成生成，已保存 ' + v + ' 个配图标记',
+    fallback: '本次使用了替代结果，原模型仍待核验',
+    failed: '缺少原线路完成凭证，保留预警',
+    verified: '原线路连续两次复查通过',
+    restored: '原模型已恢复，解除原预警',
     interrupted: '采集或复查证据中断',
     resumed: '已重新取得有效采样',
   }[e.kind];
@@ -174,10 +198,28 @@ export function intervalLabel(seconds: number) {
 export function guardState(s: Live) {
   const j = s.ticket;
   if (!j) return s.incident?.alertedAt ? '等待自愈中心接手' : '等待可处置的预警';
-  if (s.incident?.closedAt) return '已恢复常规巡检';
+  if (s.incident?.closedAt && j.verifiedAt) return '原模型已恢复';
   if (j.state === 'needs-human') return '复查失败，需要人工接手';
-  if (j.verifiedAt) return '监测缺口已修复';
-  if (j.appliedAt) return '专项复查已启用';
+  if (j.appliedAt) {
+    const receipt = s.focus?.recovery;
+    if (receipt && receipt.observedAt >= (s.incident?.firstAt ?? Infinity)) {
+      switch (receipt.phase) {
+        case 'running':
+          return '原模型处理中';
+        case 'fallback':
+          return '已降级 · 保留预警';
+        case 'failed':
+          return '未通过 · 保留预警';
+        case 'delivered':
+          return '已保存 · 待复核';
+        case 'confirmed':
+          return s.incident?.firstGoodAt ? '原线路复查 1 / 2' : '已保存 · 待复核';
+      }
+    }
+    if (s.focus?.lastQuotaAt) return '上次额度用尽 · 待核对';
+    if (s.focus?.probeEligible) return '等待真实创作请求';
+    return s.focus?.unavailable ? '等待网关开放原线路' : '缺少原模型回执';
+  }
   if (j.state === 'diagnosing') return '正在接入专项探针';
   return j.attempts ? '等待队列重试' : '已进入自愈队列';
 }

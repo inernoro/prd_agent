@@ -12,6 +12,11 @@ export const observationKinds = [
   'start',
   'guard',
   'focus',
+  'quota',
+  'attempt',
+  'saved',
+  'fallback',
+  'failed',
   'verified',
   'restored',
   'interrupted',
@@ -31,6 +36,15 @@ export const observationFaults = [
   'manual',
 ] as const;
 export type ObservationFault = (typeof observationFaults)[number];
+
+export const recoveryPhases = ['waiting', 'running', 'failed', 'fallback', 'delivered', 'confirmed'] as const;
+export interface RecoveryReceipt {
+  phase: (typeof recoveryPhases)[number];
+  observedAt: number;
+  startedAt: number | null;
+  completedAt: number | null;
+  markers: number;
+}
 
 export interface Reading {
   at: number;
@@ -63,7 +77,7 @@ export interface PerceptionSnapshot {
   } | null;
   ready: { at: number; ok: boolean } | null;
   sweep: (Reading & { declared: number; selectors: number; entries: number }) | null;
-  focus: Reading | null;
+  focus: (Reading & { recovery?: RecoveryReceipt; lastQuotaAt?: number }) | null;
   incident: {
     firstAt: number;
     detectedAt: number;
@@ -123,6 +137,40 @@ function fields(x: Record<string, unknown>, names: string) {
 }
 const modelKeys = 'at total available unavailable probeEligible defaultAvailable failures';
 
+export function isRecoveryReceipt(x: unknown, at: number): x is RecoveryReceipt {
+  if (
+    !record(x) ||
+    !fields(x, 'phase observedAt startedAt completedAt markers') ||
+    !oneOf(recoveryPhases, x.phase) ||
+    !n(x.observedAt) ||
+    !x.observedAt ||
+    x.observedAt > at ||
+    !n(x.markers)
+  )
+    return false;
+  if (x.phase === 'waiting') return x.startedAt === null && x.completedAt === null && x.markers === 0;
+  if (!n(x.startedAt) || x.startedAt < x.observedAt || x.startedAt > at || x.startedAt - x.observedAt > 60_000)
+    return false;
+  if (x.phase === 'running') return x.completedAt === null && x.markers === 0;
+  if (!n(x.completedAt) || x.completedAt < x.startedAt || x.completedAt > at) return false;
+  return x.phase === 'confirmed' || x.phase === 'delivered' ? x.markers > 0 : x.markers === 0;
+}
+
+// 两个时间点都须证明同一次真实保存后的原物理线路健康；目录数恢复不能替代业务凭证。
+export function hasBusinessProof(row: unknown, firstAt: number): boolean {
+  return (
+    record(row) &&
+    n(row.at) &&
+    row.unavailable === 0 &&
+    row.total === row.available &&
+    row.defaultAvailable === true &&
+    row.failures === 0 &&
+    isRecoveryReceipt(row.recovery, row.at) &&
+    row.recovery.phase === 'confirmed' &&
+    row.recovery.observedAt >= firstAt
+  );
+}
+
 export function isPerceptionSnapshot(x: unknown): x is PerceptionSnapshot {
   if (!record(x)) return false;
   if (
@@ -178,7 +226,26 @@ export function isPerceptionSnapshot(x: unknown): x is PerceptionSnapshot {
       (sweep.entries as number) < (sweep.total as number))
   )
     return false;
-  if (focus !== null && (!record(focus) || !fields(focus, modelKeys) || !reading(focus))) return false;
+  if (
+    focus !== null &&
+    (!record(focus) ||
+      !reading(focus) ||
+      !(
+        fields(focus, modelKeys) ||
+        (isRecoveryReceipt(focus.recovery, focus.at as number) &&
+          (fields(focus, modelKeys + ' recovery') ||
+            (fields(focus, modelKeys + ' recovery lastQuotaAt') &&
+              n(focus.lastQuotaAt) &&
+              focus.lastQuotaAt > 0 &&
+              focus.lastQuotaAt <= (focus.at as number) &&
+              (focus.at as number) - focus.lastQuotaAt <= 30 * 86_400_000 &&
+              focus.unavailable === 1 &&
+              focus.probeEligible === 1 &&
+              focus.failures === 1 &&
+              oneOf(['waiting', 'failed', 'fallback'], focus.recovery.phase))))
+      ))
+  )
+    return false;
   if (
     incident !== null &&
     (!record(incident) ||
@@ -196,10 +263,27 @@ export function isPerceptionSnapshot(x: unknown): x is PerceptionSnapshot {
       !oneOf(['watching', 'queued', 'diagnosing', 'diagnosed', 'needs-human'], ticket.state) ||
       typeof ticket.id !== 'string' ||
       !/^[0-9a-f]{64}$/.test(ticket.id) ||
-      !numbers(ticket, ['queuedAt', 'attempts', 'readings'], ['startedAt', 'appliedAt', 'firstProbeAt', 'verifiedAt']) ||
+      !numbers(
+        ticket,
+        ['queuedAt', 'attempts', 'readings'],
+        ['startedAt', 'appliedAt', 'firstProbeAt', 'verifiedAt'],
+      ) ||
       (ticket.verifiedAt !== null && (!ticket.appliedAt || (ticket.readings as number) < 2)))
   )
     return false;
+  if (record(incident) && incident.closedAt !== null) {
+    if (
+      !record(ticket) ||
+      !record(focus) ||
+      ticket.verifiedAt !== incident.closedAt ||
+      focus.at !== incident.closedAt ||
+      !n(incident.firstGoodAt) ||
+      !n(focus.at) ||
+      focus.at - incident.firstGoodAt < 12_000 ||
+      !hasBusinessProof(focus, incident.firstAt as number)
+    )
+      return false;
+  } else if (record(ticket) && ticket.verifiedAt !== null) return false;
   if (
     fault !== null &&
     (!record(fault) || !fields(fault, 'at code') || !n(fault.at) || !oneOf(observationFaults, fault.code))
@@ -214,6 +298,7 @@ export function isPerceptionSnapshot(x: unknown): x is PerceptionSnapshot {
         v.id === (x.serial as number) - i &&
         fields(v, 'id kind at value extra') &&
         oneOf(observationKinds, v.kind) &&
+        (v.kind !== 'quota' || (n(v.value) && v.value > 0 && n(v.at) && v.value <= v.at && v.extra === null)) &&
         numbers(v, ['id', 'at'], ['value', 'extra']),
     )
   );

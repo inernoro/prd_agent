@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:f
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { isPerceptionSnapshot } from '../../cds/dist/shared/perception.js';
-import { emptySnapshot, acceptFocus, acceptSweep, interruptChecks, MAX_GAP } from '../analysis.mjs';
+import { emptySnapshot, restoreSnapshot, acceptFocus, acceptSweep, interruptChecks, MAX_GAP } from '../analysis.mjs';
 import { evidenceLog, mapReader, target, parseLog, parseSweep, parseFocus, ObservationError } from '../map.mjs';
 import { watcher } from '../watch.mjs';
 
@@ -12,6 +12,16 @@ const revision = 'e'.repeat(40);
 const config = { revision, branch: 'prd-agent-feat-sensor', origin: 'https://preview.example.com' };
 const bad = { total: 4, available: 3, unavailable: 1, probeEligible: 0, defaultAvailable: true, failures: 1 };
 const good = { ...bad, available: 4, unavailable: 0, failures: 0 };
+const afterSave = (t) => ({
+  ...good,
+  recovery: {
+    observedAt: t,
+    startedAt: t + 500,
+    completedAt: t + 1_000,
+    phase: 'confirmed',
+    markers: 1,
+  },
+});
 const full = (at) => ({ ...bad, at, declared: 21600, selectors: 5, entries: 16 });
 const logs = (at) => ({
   at,
@@ -191,11 +201,11 @@ test('the real queue provides one lease and two fresh checks, resumes after rest
   assert.equal(s.ticket.verifiedAt, null);
   assert.ok(!acceptFocus(s, { ...good, at: s.focus.at }));
   await f.tick(16_000);
-  assert.equal(s.ticket.verifiedAt, s.focus.at);
+  assert.equal(s.ticket.verifiedAt, null);
   assert.equal(s.incident.closedAt, null);
   const first = await f.detail();
   assert.equal(first.history[0].status, 'completed');
-  assert.equal(first.lastSuccessAt, s.ticket.verifiedAt);
+  assert.ok(!first.lastSuccessAt);
   assert.equal(first.count, 1);
   await f.restart();
   await f.tick(2_000);
@@ -207,12 +217,86 @@ test('the real queue provides one lease and two fresh checks, resumes after rest
   f.setFocus(bad);
   await f.tick(16_000);
   assert.equal(s.incident.firstGoodAt, null);
-  f.setFocus(good);
+  f.setFocus(afterSave(s.focus.at));
   await f.tick(16_000);
+  assert.ok(s.incident.firstGoodAt);
+  assert.equal(s.ticket.verifiedAt, null);
   await f.tick(16_000);
-  assert.ok(s.incident.closedAt);
+  assert.equal(s.incident.closedAt, s.focus.at);
+  assert.equal(s.ticket.verifiedAt, s.focus.at);
+  assert.equal((await f.detail()).lastSuccessAt, s.incident.closedAt);
+  assert.equal(s.events.filter((e) => e.kind === 'saved').length, 1);
   assert.equal(s.events.filter((e) => e.kind === 'warning').length, 1);
   assert.equal(s.events.filter((e) => e.kind === 'restored').length, 1);
+});
+
+test('the receipt is a finite contract, strips untrusted extra fields and rejects impossible timelines', () => {
+  const now = Date.now(),
+    iso = (v) => new Date(v).toISOString();
+  const proof = {
+    observedAt: iso(now - 15_000),
+    startedAt: iso(now - 10_000),
+    completedAt: iso(now - 5_000),
+    phase: 'confirmed',
+    markers: 1,
+    text: 'private',
+  };
+  const read = (patch) =>
+    parseFocus(
+      { revision, checkedAt: iso(now), failures: 0, literaryChat: good, recovery: { ...proof, ...patch } },
+      revision,
+      now,
+    );
+  assert.equal(read({}).recovery.markers, 1);
+  assert.ok(!JSON.stringify(read({})).includes('private'));
+  for (const patch of [
+    { markers: 0 },
+    { startedAt: iso(now - 20_000) },
+    { phase: 'ok' },
+    { completedAt: null },
+    { markers: -1 },
+    { phase: 'fallback' },
+    { observedAt: iso(now + 40) },
+  ])
+    assert.throws(() => read(patch), { code: 'invalid' });
+});
+
+test('no success on catalog alone, fallback, old receipts, changing transactions or receipt loss', async (t) => {
+  const f = await fixture(t),
+    s = f.state;
+  await f.tick(0);
+  await f.tick(19_000);
+  await f.tick(4_000);
+  const start = s.focus.at;
+  const healthySweep = f.reader.sweep;
+  f.reader.sweep = async () => ({ ...(await healthySweep()), ...good });
+  const fallback = afterSave(start);
+  fallback.recovery = { ...fallback.recovery, phase: 'fallback', markers: 0 };
+  for (const sample of [
+    good,
+    good,
+    fallback,
+    afterSave(s.startedAt - 1000),
+    afterSave(start),
+    afterSave(start + 3000),
+    good,
+    afterSave(start + 3000),
+  ]) {
+    f.setFocus(sample);
+    await f.tick(31_000);
+    assert.equal(s.incident.closedAt, null);
+    assert.equal(s.ticket.verifiedAt, null);
+    assert.ok(!(await f.detail()).lastSuccessAt);
+  }
+  await f.tick(31_000);
+  assert.equal(s.incident.closedAt, s.focus.at);
+  assert.equal(s.events.filter((e) => e.kind === 'fallback').length, 1);
+  assert.ok(isPerceptionSnapshot(s));
+  const fake = structuredClone(s);
+  delete fake.focus.recovery;
+  assert.equal(isPerceptionSnapshot(fake), false);
+  fake.focus.recovery = { ...s.focus.recovery, secret: 'private' };
+  assert.equal(isPerceptionSnapshot(fake), false);
 });
 
 test('a failed independent check is not a completed repair and does not clear a warning', async (t) => {
@@ -288,7 +372,7 @@ test('a version change cannot deliver a recovery, and a new incident after recov
   await f.tick(4_000);
   await f.tick(16_000);
   const ticket = f.state.ticket.id;
-  f.setFocus(good);
+  f.setFocus(afterSave(f.state.focus.at));
   await f.tick(16_000);
   const readVersion = f.reader.version;
   await f.restart();
@@ -345,7 +429,7 @@ test('unhealthy HTTP 503 is a readiness observation and does not stop catalog in
   await f.tick(19_000);
   await f.tick(4_000);
   await f.tick(16_000);
-  assert.ok(f.state.ticket.verifiedAt);
+  assert.equal(f.state.ticket.verifiedAt, null);
   assert.equal(f.state.ready.ok, false);
   assert.equal(f.state.events.filter((e) => e.kind === 'ready').length, 1);
   for (const [status, body] of [
@@ -451,4 +535,97 @@ test('audit retention is bounded and a symlink cannot redirect evidence', async 
   await symlink(other, file);
   await assert.rejects(append({ attempt: 40 }));
   assert.equal(await readFile(other, 'utf8'), 'untouched');
+});
+
+test('a dedicated credential only reaches the pinned literary probe and never appears in the evidence journal', async () => {
+  const now = Date.now();
+  const iso = (d) => new Date(d).toISOString();
+  const token = 'c'.repeat(64);
+  const audit = [];
+  const source = {
+    revision,
+    checkedAt: iso(now),
+    failures: 1,
+    literaryChat: { ...bad, probeEligible: 1 },
+    lastQuotaAt: iso(now - 86_400_000),
+    recovery: { phase: 'waiting', observedAt: iso(now), startedAt: null, completedAt: null, markers: 0, body: token },
+  };
+  const get = (readerToken) =>
+    mapReader(config, {
+      now: () => now,
+      readerToken,
+      audit: async (item) => audit.push(item),
+      request: async (url, init) => {
+        const focus = url === config.origin + '/api/healthz/perception/literary';
+        assert.equal(init.headers.authorization, focus && readerToken ? 'Bearer ' + readerToken : undefined);
+        assert.equal(init.redirect, 'error');
+        assert.equal(init.credentials, 'omit');
+        return Response.json(focus ? source : { status: 'healthy' });
+      },
+    });
+  assert.throws(() => get('invalid'));
+  const reader = get(token);
+  await reader.ready();
+  const focus = await reader.focus();
+  assert.equal(focus.lastQuotaAt, now - 86_400_000);
+  assert.equal(focus.recovery.phase, 'waiting');
+  assert.equal(JSON.stringify([audit, focus]).includes(token), false);
+  const publicRead = await get(undefined).focus();
+  assert.equal(publicRead.recovery, undefined);
+  assert.equal(publicRead.lastQuotaAt, undefined);
+  for (const patch of [
+    { lastQuotaAt: iso(now + 1) },
+    { lastQuotaAt: iso(now - 31 * 86_400_000) },
+    { recovery: null },
+    { literaryChat: good, failures: 0 },
+    { literaryChat: bad },
+    { failures: 2 },
+  ])
+    assert.throws(() => parseFocus({ ...source, ...patch }, revision, now));
+});
+
+test('one historical quota clue stays dated and never clears a live incident', async (t) => {
+  const f = await fixture(t);
+  const s = f.state;
+  await f.tick(0);
+  await f.tick(19_000);
+  const historical = s.startedAt - 30_000;
+  f.setFocus({
+    ...bad,
+    probeEligible: 1,
+    lastQuotaAt: historical,
+    recovery: {
+      phase: 'waiting',
+      observedAt: s.startedAt,
+      startedAt: null,
+      completedAt: null,
+      markers: 0,
+    },
+  });
+  await f.tick(4_000);
+  await f.tick(16_000);
+  const clues = s.events.filter((e) => e.kind === 'quota');
+  assert.equal(clues.length, 1);
+  assert.equal(clues[0].value, historical);
+  assert.ok(clues[0].at > s.incident.alertedAt);
+  assert.equal(s.ticket.verifiedAt, null);
+  assert.equal(s.incident.closedAt, null);
+  for (const patch of [{ lastQuotaAt: s.focus.at + 1 }, { recovery: undefined }, { probeEligible: 0 }])
+    assert.equal(isPerceptionSnapshot({ ...s, focus: { ...s.focus, ...patch } }), false);
+});
+
+test('upgrading an old coverage success withdraws its claim and retains the open warning', async (t) => {
+  const f = await fixture(t);
+  for (const ms of [0, 19_000, 4_000, 16_000]) await f.tick(ms);
+  const raw = structuredClone(f.state);
+  raw.ticket.verifiedAt = raw.focus.at;
+  raw.events.unshift({ id: ++raw.serial, kind: 'verified', at: raw.focus.at, value: 2, extra: null });
+  assert.equal(isPerceptionSnapshot(raw), false);
+  const restored = restoreSnapshot(raw, isPerceptionSnapshot);
+  assert.ok(isPerceptionSnapshot(restored));
+  assert.equal(restored.incident.alertedAt, f.state.incident.alertedAt);
+  assert.equal(restored.ticket, null);
+  assert.equal(restored.focus, null);
+  assert.ok(!restored.events.some((e) => e.kind === 'verified'));
+  assert.equal(isPerceptionSnapshot(restoreSnapshot({ ...raw, unknown: 1 }, isPerceptionSnapshot)), false);
 });

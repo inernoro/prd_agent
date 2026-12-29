@@ -1,3 +1,5 @@
+import { hasBusinessProof } from '../cds/dist/shared/perception.js';
+
 // 事件时间来自 MAP 或队列。接收时间只用于过期检查和显示到达顺序。
 export const LOG_INTERVAL = 4_000;
 export const SWEEP_INTERVAL = 90_000;
@@ -25,6 +27,26 @@ export function emptySnapshot({ branch, revision }, now) {
   };
 }
 
+// 旧版把监测加密当作修复。迁移只能撤销旧结论，不能合成业务成功或丢弃未处理的预警。
+export function restoreSnapshot(raw, validate) {
+  if (validate(raw) || !raw?.ticket?.verifiedAt || !raw.incident || raw.focus?.recovery || !Array.isArray(raw.events))
+    return raw;
+  const candidate = {
+    ...raw,
+    incident: { ...raw.incident, firstGoodAt: null, closedAt: null },
+    ticket: { ...raw.ticket, verifiedAt: null },
+  };
+  if (!validate(candidate)) return raw;
+  candidate.events = candidate.events.filter((e) => !['verified', 'restored'].includes(e.kind));
+  candidate.serial = candidate.events.length;
+  candidate.events.forEach((e, i) => {
+    e.id = candidate.serial - i;
+  });
+  candidate.ticket = null;
+  candidate.focus = null;
+  return candidate;
+}
+
 export function note(state, kind, at, value = null, extra = null) {
   state.events = [{ id: ++state.serial, kind, at, value, extra }, ...state.events].slice(0, 48);
 }
@@ -36,7 +58,12 @@ export function acceptLogs(state, reading) {
   if (reading.lastAt && reading.lastAt > (prev?.lastAt ?? 0)) {
     note(state, 'poll', reading.lastAt, reading.status, reading.ms);
   }
-  if (!prev || prev.requests !== reading.requests || prev.literary !== reading.literary || prev.errors !== reading.errors) {
+  if (
+    !prev ||
+    prev.requests !== reading.requests ||
+    prev.literary !== reading.literary ||
+    prev.errors !== reading.errors
+  ) {
     note(state, 'traffic', reading.at, reading.requests, reading.literary);
   }
   if (reading.lastAt && reading.at - reading.lastAt > 150_000 && (!prev?.lastAt || prev.at - prev.lastAt <= 150_000))
@@ -47,16 +74,6 @@ export function acceptLogs(state, reading) {
 export function acceptReady(state, reading) {
   if (!state.ready || state.ready.ok !== reading.ok) note(state, 'ready', reading.at, Number(reading.ok));
   state.ready = reading;
-}
-
-function confirmsHealth(row) {
-  return (
-    row.unavailable === 0 &&
-    row.total > 0 &&
-    row.available === row.total &&
-    row.defaultAvailable === true &&
-    row.failures === 0
-  );
 }
 
 // 一次弱信号先展示。两个不同时间的全量盘查都命中才合并为一条预警。
@@ -118,35 +135,58 @@ export function acceptFocus(state, row) {
   )
     return false;
   const previous = state.focus?.at;
+  const previousQuota = state.focus?.lastQuotaAt;
+  const last = state.focus?.recovery;
   state.focus = row;
   job.readings++;
   note(state, 'focus', row.at, row.unavailable, row.total);
+  // 遇到历史证据时，关联时间取本次观测，拒绝时间仍保留原值。
+  if (row.lastQuotaAt && row.lastQuotaAt !== previousQuota) note(state, 'quota', row.at, row.lastQuotaAt);
   if (!previous || row.at - previous > MAX_GAP) {
     if (!job.verifiedAt) job.firstProbeAt = null;
     issue.firstGoodAt = null;
   }
   if (!job.firstProbeAt) job.firstProbeAt = row.at;
   if (row.unavailable) issue.lastBadAt = row.at;
-  // 只有专项复查能结束这次业务预警。HTTP 200、普通探活、第二次读缓存都不算。
-  if (!confirmsHealth(row)) issue.firstGoodAt = null;
-  else if (!issue.firstGoodAt) issue.firstGoodAt = row.at;
+  const proof = row.recovery;
+  // 业务完成可以比下一次轮询快，首次看到回执时按源时间补全开始和完成两个事件。
+  const current = proof && proof.observedAt >= issue.firstAt && proof.startedAt >= issue.firstAt;
+  if (current && proof.startedAt !== last?.startedAt) note(state, 'attempt', proof.startedAt);
+  if (current && proof.completedAt && proof.completedAt !== last?.completedAt) {
+    note(
+      state,
+      proof.markers ? 'saved' : proof.phase === 'fallback' ? 'fallback' : 'failed',
+      proof.completedAt,
+      proof.markers,
+    );
+  }
+  if (!hasBusinessProof(row, issue.firstAt) || !state.ready?.ok) issue.firstGoodAt = null;
+  else if (
+    !issue.firstGoodAt ||
+    last?.phase !== 'confirmed' ||
+    proof.startedAt !== last.startedAt ||
+    proof.observedAt !== last.observedAt ||
+    proof.completedAt !== last.completedAt ||
+    proof.markers !== last.markers
+  )
+    issue.firstGoodAt = row.at;
   return true;
 }
 
-export function confirmRecovery(state) {
+export function canConfirmRecovery(state) {
   const { incident: issue, focus, ticket } = state;
-  if (
+  return Boolean(
     issue?.alertedAt &&
-    !issue.closedAt &&
-    ticket?.verifiedAt &&
-    issue.firstGoodAt &&
-    focus &&
-    focus.at - issue.firstGoodAt >= 12_000 &&
-    confirmsHealth(focus)
-  ) {
-    issue.closedAt = focus.at;
-    note(state, 'restored', focus.at, focus.available, focus.total);
-  }
+      !issue.closedAt &&
+      ticket?.appliedAt &&
+      !ticket.verifiedAt &&
+      state.ready?.ok &&
+      issue.firstGoodAt &&
+      focus &&
+      focus.at - issue.firstGoodAt >= 12_000 &&
+      focus.at - issue.firstGoodAt <= MAX_GAP &&
+      hasBusinessProof(focus, issue.firstAt),
+  );
 }
 
 export function nextSweepDelay(state) {

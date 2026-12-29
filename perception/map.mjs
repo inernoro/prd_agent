@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, rename } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isRecoveryReceipt, recoveryPhases } from '../cds/dist/shared/perception.js';
 
 // 固定的 MAP 只读协议。地址和版本由运行方从 CDS 的预览记录指定，页面永远不能传入请求目标。
 export class ObservationError extends Error {
@@ -118,12 +119,40 @@ export function parseFocus(body, revision, now) {
   const chat = availability(body.literaryChat);
   const failures = count(body.failures);
   requireValue(!chat.unavailable || failures > 0);
-  return { at: time(body.checkedAt, now), ...chat, failures };
+  const at = time(body.checkedAt, now);
+  const row = { at, ...chat, failures };
+  const r = body.recovery;
+  if (r != null) {
+    // 时间戳与故障都来自同一 MAP 进程。绝不转送上游原对象。
+    const stamp = (v) => (v === null ? null : time(v, at, Infinity));
+    const proof = {
+      phase: r.phase,
+      observedAt: stamp(r.observedAt),
+      startedAt: stamp(r.startedAt),
+      completedAt: stamp(r.completedAt),
+      markers: count(r.markers),
+    };
+    requireValue(isRecoveryReceipt(proof, at));
+    row.recovery = proof;
+  }
+  if (body.lastQuotaAt != null) {
+    const rejectedAt = time(body.lastQuotaAt, at, 30 * 86_400_000);
+    requireValue(
+      rejectedAt <= at &&
+        chat.unavailable === 1 &&
+        chat.probeEligible === 1 &&
+        failures === 1 &&
+        ['waiting', 'failed', 'fallback'].includes(row.recovery?.phase),
+    );
+    row.lastQuotaAt = rejectedAt;
+  }
+  return row;
 }
 
 const limit = 192 * 1024;
 const timeoutMs = 12_000;
 const readyPath = '/api/health/ready';
+const focusPath = '/api/healthz/perception/literary';
 const hash = (input) => createHash('sha256').update(input).digest('hex');
 
 // 单一写者已有进程锁。摘要与审计权限独立，审计不下发给浏览器。
@@ -190,12 +219,24 @@ function excerpt(path, d) {
           catalog: pick(c, ['status', 'observedValue', 'targetCount', 'catalogEntryCount', 'time']),
           interval: field(c?.['cds:monitor']?.intervalSeconds),
         }
-      : { ...log, failures: field(c?.failures) }),
+      : { ...log, failures: field(c?.failures), lastQuotaAt: field(c?.lastQuotaAt) }),
+    ...(!deep && c?.recovery
+      ? {
+          recovery: {
+            ...pick(c.recovery, ['observedAt', 'startedAt', 'completedAt', 'markers']),
+            phase: recoveryPhases.includes(c.recovery.phase) ? c.recovery.phase : field(c.recovery.phase),
+          },
+        }
+      : {}),
     literaryChat: pick(c?.literaryChat, ['total', 'available', 'unavailable', 'probeEligible', 'defaultAvailable']),
   };
 }
 
-export function mapReader(config, { audit, now = Date.now, request = fetch } = {}) {
+export function mapReader(config, { audit, readerToken, now = Date.now, request = fetch } = {}) {
+  requireValue(
+    readerToken === undefined || (typeof readerToken === 'string' && /^[a-f0-9]{64}$/.test(readerToken)),
+    'configuration',
+  );
   requireValue(typeof audit === 'function', 'audit');
   const { branch, origin, revision } = config;
   const operations = new Map();
@@ -226,6 +267,7 @@ export function mapReader(config, { audit, now = Date.now, request = fetch } = {
           accept: 'application/health+json, application/json',
           'cache-control': 'no-cache',
           'user-agent': 'MAP-Perception/1.0',
+          ...(readerToken && path === focusPath ? { authorization: 'Bearer ' + readerToken } : {}),
         },
       });
       stage = 'read';
@@ -324,6 +366,15 @@ export function mapReader(config, { audit, now = Date.now, request = fetch } = {
         return { at: now(), ok: status === 200 };
       }),
     sweep: () => read('/api/healthz/deep', (d) => parseSweep(d, revision, now())),
-    focus: (signal) => read('/api/healthz/perception/literary', (d) => parseFocus(d, revision, now()), signal),
+    focus: (signal) =>
+      read(
+        focusPath,
+        (d) => {
+          // 无专用凭据时仅使用汇总。即使旧版本公开返回回执也不构成恢复证据。
+          if (!readerToken) return parseFocus({ ...d, recovery: null, lastQuotaAt: null }, revision, now());
+          return parseFocus(d, revision, now());
+        },
+        signal,
+      ),
   };
 }

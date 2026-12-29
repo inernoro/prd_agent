@@ -21,6 +21,7 @@ export function previewPlan(env, root = checkout) {
     PERCEPTION_MAP_SHA: revision,
     PERCEPTION_STATE: path.join(root, '.cds', 'perception'),
   };
+  if (env.PERCEPTION_MAP_READ_TOKEN !== undefined) observer.PERCEPTION_MAP_READ_TOKEN = env.PERCEPTION_MAP_READ_TOKEN;
   // A managed outbound proxy may be needed in a restricted runner. Do not forward
   // credentials embedded in a proxy URL or arbitrary Node runtime options.
   if (env.NODE_USE_ENV_PROXY === '1' && env.HTTPS_PROXY) {
