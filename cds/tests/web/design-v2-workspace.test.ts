@@ -4162,6 +4162,27 @@ describe('工程规划与设计 V2 前端回归', () => {
     }, { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   }, 25_000);
 
+  it('采用页缩到窄屏收起框架工具时同时关闭浮层，再次展开不残留旧菜单', async () => {
+    await withDesignBrowser(() => workspace, async (page, commands) => {
+      await page.goto(browserDesignUrl({ framework: frameworkId, version: '2', tab: 'adoption' }));
+      const trigger = page.getByRole('button', { name: '更多工具' });
+      const menu = page.getByRole('menu', { name: '更多工具' });
+      await trigger.waitFor();
+      await applyFixtureStyles(page, await layoutStyles(await page.content(), [
+        ...draftStyles, 'web/src/pages/design-workspace/design-framework-v2.css',
+      ]));
+      await trigger.click();
+      await menu.waitFor();
+      await page.setViewportSize({ width: 375, height: 812 });
+      await trigger.waitFor({ state: 'hidden' });
+      await expect.poll(() => menu.count()).toBe(0);
+      await page.getByRole('button', { name: '框架工具', exact: true }).click();
+      await trigger.waitFor();
+      expect(await trigger.getAttribute('aria-expanded')).toBe('false');
+      expect(commands).toHaveLength(0);
+    }, { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  }, 25_000);
+
   it('已发布框架待采用时可读，保留模块默认和稿件绑定，成员采用后才提示升级', async () => {
     const input = structuredClone(workspace);
     const candidate = input.frameworks[0].versions[1];
