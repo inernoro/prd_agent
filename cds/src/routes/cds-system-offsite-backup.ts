@@ -145,7 +145,7 @@ async function probeOffsite(
       secretAccessKey: value.secretAccessKey,
       prefix: value.prefix || 'cds-infra-backups',
     };
-    const result = await verify({ config, filePath, fileName: '_preflight-check.bin' });
+    const result = await verify({ config, filePath, fileName: '_preflight-check.bin', purpose: 'verification' });
     return { ok: true, objectKey: result.objectKey };
   } catch (err) {
     return { ok: false, message: (err as Error).message };

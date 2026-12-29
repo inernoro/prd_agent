@@ -1,3 +1,4 @@
+import { r2RequestMeter } from '../services/r2-request-meter.js';
 import { mongoReadMeter } from '../services/mongo-read-meter.js';
 import { libraryCheckpointStats } from '../services/design-library-checkpoint.js';
 /**
@@ -150,6 +151,7 @@ export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive,
       generatedAt: new Date(now).toISOString(),
       requests: getOperationHotspots(),
       database: mongoReadMeter.snapshot(),
+      r2: r2RequestMeter.snapshot(),
       libraryCheckpoints: libraryCheckpointStats(),
       thread: {
         current: threadWindow(thread.current),
