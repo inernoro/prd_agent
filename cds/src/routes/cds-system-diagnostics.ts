@@ -18,7 +18,7 @@ import os from 'node:os';
 import { Router, type Request, type Response } from 'express';
 
 import { getOperationHotspots } from '../services/operation-hotspots.js';
-import { getServiceHotspots, getLatestResourceUsage, getInfrastructureMemory } from '../services/resource-usage-sampler.js';
+import { getServiceHotspots, getLatestResourceUsage, getInfrastructureMemory, requestHostMemoryInventory } from '../services/resource-usage-sampler.js';
 import { getEventLoopLag } from '../services/event-loop-lag.js';
 import { getMainThreadDiagnostics } from '../services/main-thread-diagnostics.js';
 import {
@@ -64,6 +64,22 @@ const sectionLabels = new Map([
   ['state.snapshot.full-clone', '复制完整状态'], ['state.snapshot.partial-clone', '复制增量状态'],
   ['state.snapshot.global.fixed', '快照细分 · 全局配置'], ['state.snapshot.global.history', '快照细分 · 构建与容器日志'],
   ['state.snapshot.global.runs', '快照细分 · 发布与任务记录'],
+  ['state.snapshot.slice.projects', '增量快照 · 项目'], ['state.snapshot.slice.branches', '增量快照 · 分支'],
+  ['state.snapshot.slice.global', '增量快照 · 全局'], ['state.snapshot.slice.deploymentRuns', '增量快照 · 部署记录'],
+  ['state.snapshot.slice.deploymentVersions', '增量快照 · 部署版本'], ['state.snapshot.slice.selfUpdateHistory', '增量快照 · 更新历史'],
+  ['state.snapshot.slice.webhookDeliveries', '增量快照 · 推送回执'], ['state.snapshot.slice.activityLogs', '增量快照 · 活动日志'],
+  ['state.snapshot.slice.acceptanceTasks', '增量快照 · 验收任务'],
+  ['state.history.configSnapshots', '历史编码 · 配置快照'], ['state.history.envChangeLog', '历史编码 · 项目环境变更'],
+  ['state.history.globalEnvironmentChangeLog', '历史编码 · 全局环境变更'], ['state.history.private', '历史编码 · 受限记录'],
+  ['state.history.releaseRuns', '历史编码 · 发布流水'], ['state.history.releasePreflights', '历史编码 · 发布预检'],
+  ['state.history.agentRequestHistory', '历史编码 · 智能体申请'], ['state.history.scheduledJobRuns', '历史编码 · 定时任务'],
+  ['state.history.releaseBatches', '历史编码 · 发布批次'], ['state.history.releaseRunOverflow', '历史编码 · 归档发布流水'],
+  ['state.history.previewAddressAudit', '历史编码 · 预览地址变更'], ['state.history.identityHistory', '历史编码 · 项目标识变更'],
+  ['state.history.dataMigrations', '历史编码 · 数据迁移'], ['state.history.dbLedger', '历史编码 · 数据库账本'],
+  ['state.history.destructiveOps', '历史编码 · 高风险操作'], ['state.history.codeReviewTasks', '历史编码 · 代码评审'],
+  ['state.history.acceptanceReports', '历史编码 · 验收报告'], ['state.history.indexApplyAudits', '历史编码 · 索引审计'],
+  ['state.history.mcpMonitorAudits', '历史编码 · MCP 审计'], ['state.history.resourceCloneTasks', '历史编码 · 资源克隆'],
+  ['state.history.infraMaintenanceJobs', '历史编码 · 基础设施维护'], ['state.history.legacyDataCases', '历史编码 · 遗留数据处理'],
   ['state.snapshot.sanitize', '整理状态快照'], ['state.persist.serialize.global', '序列化全局状态'],
   ['state.persist.serialize.json-file', '写入本地状态'], ['state.persist.serialize.projects', '序列化项目'],
   ['state.persist.serialize.branches', '序列化分支'], ['state.persist.serialize.deploymentRuns', '序列化部署记录'],
@@ -144,6 +160,7 @@ export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive,
       builds,
       services: project ? getServiceHotspots(project) : null,
       infrastructure: project ? getInfrastructureMemory(project) : null,
+      hostMemory: requestHostMemoryInventory(now),
     });
   });
 

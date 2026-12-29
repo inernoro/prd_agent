@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
-import { Activity, ArrowUpRight, CircleAlert, Download, Timer, TriangleAlert } from 'lucide-react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { Activity, ArrowUpRight, Download, Timer } from 'lucide-react';
 import { clock, duration } from './time';
 import { download, eventTime, kindNames, metricNames, opsPeriods, periods, statusNames, titleOf,
   type Metric, type OpsEvent, type OpsEvents, type OpsKind, type OpsPeriod, type OpsTrend } from './ops';
@@ -8,6 +8,7 @@ import OpsPlot from './OpsPlot';
 import SignalBoard from './SignalBoard';
 
 type Props = {
+  liveStatus: ReactNode;
   live?:ReadResult<PerfHealth>; metric:Metric;
   trend?:ReadResult<OpsTrend>; list?:ReadResult<OpsEvents>; period:OpsPeriod; owner:boolean; projectId?:string;
   setPeriod:(p:OpsPeriod)=>void; show:(tab:string)=>void; verify:(id?:string)=>void;
@@ -18,11 +19,6 @@ const helper = {
   cpu:'各核非空闲时间占比，取采样区间均值',
   lag:'每个区间取主控事件循环 P99 的最高值',
   queued:'每个区间内观测到的最大排队数，短任务可能未被采到',
-};
-const labels:Record<string,string> = {
-  'load-critical':'主机负载超过可用核数','load-high':'主机负载偏高','slow-build':'构建耗时偏长',
-  'build-throttled-by-load':'构建并发已收紧','too-many-containers':'运行容器较多',
-  'event-loop-stalled':'主线程卡顿','event-loop-lagging':'主线程延迟偏高',
 };
 const asPercent = (n:number)=>Number(n.toFixed(1))+'%';
 const empty:OpsEvent[] = [];
@@ -54,7 +50,7 @@ function BuildTable({ data }: {data:PerfHealth['build']}) {
   </section>;
 }
 
-export default function OpsOverview({live,metric,trend,list,period,setPeriod,owner,projectId,show,verify}:Props) {
+export default function OpsOverview({liveStatus,live,metric,trend,list,period,setPeriod,owner,projectId,show,verify}:Props) {
   const [scope,setScope]=useState(false);
   const [filter,setFilter]=useState<OpsKind|'all'>('all');
   const [limit,more]=useState(6);
@@ -64,8 +60,7 @@ export default function OpsOverview({live,metric,trend,list,period,setPeriod,own
     [scope,list?.value,projectId]);
   const selectedIds=useMemo(()=>new Set(ids),[ids]);
   const match=events.filter(e=>ids.length?selectedIds.has(e.id):filter==='all'||e.kind===filter);
-  const data=live?.value, scheduler=data?.scheduler;
-  const warnings=[...(data?.warnings || [])].sort((a,b)=>Number(b.level==='critical')-Number(a.level==='critical'));
+  const data=live?.value;
   const info=trend?.value;
   const points=info?.points || [];
   const peak=points.length ? Math.max(...points.map(p=>p.peak)) : null;
@@ -119,30 +114,7 @@ export default function OpsOverview({live,metric,trend,list,period,setPeriod,own
         <p>{info && (info.persistence==='stored'?'已归档':info.persistence==='local'?'仅本进程采样':'归档暂不可用，仅展示本进程')}
           {info && ' · '+points.reduce((n,p)=>n+p.count,0)+' 次采样 · 空白为缺测'} · 点击标记查看操作</p>
       </section>}
-      <div className="ops-side">
-        <section className="ops-card">
-          <div className="ops-row"><h3><CircleAlert size={17}/>需要关注{data?' · '+warnings.length:''}</h3>
-            <button type="button" className="ops-link" onClick={()=>show('hotspots')}>资源热点 <ArrowUpRight size={14}/></button>
-          </div>
-          {data && !warnings.length && <p>当前没有健康告警</p>}
-          {!data && <p>等待健康数据</p>}
-          <div className="ops-issues">{warnings.map((w,i)=>{
-            const dest = w.code==='slow-build'?'builds':w.code==='too-many-containers'?'executors':'hotspots';
-            return <button key={i} type="button" data-severity={w.level} onClick={()=>dest==='builds'?
-              document.getElementById('ops-builds')?.scrollIntoView({block:'start'}):show(dest)}>
-              <TriangleAlert size={15}/><div><strong>{w.level==='critical'?'严重':'警告'} · {labels[w.code] || '调度器'}</strong>
-                <p>{w.message}</p></div><ArrowUpRight size={14}/>
-            </button>;
-          })}</div>
-        </section>
-        {scheduler && data && <section className="ops-card">
-          <div className="ops-row"><h3>预览调度</h3><span>{scheduler.enabled?'已启用':scheduler.wired?'已停用':'未接入'}</span></div>
-          <div className="ops-stat"><span>热分支 <b>{scheduler.hotCount}</b></span><span>运行容器 <b>{data.containers.running}</b></span>
-            <span>空闲回收 <b>{Math.round(scheduler.idleTTLSeconds/60)} 分</b></span></div>
-          <p>{scheduler.memoryCapacity?`按内存准入 · 已用 ${(scheduler.memoryCapacity.usedMB/1024).toFixed(1)} / ${(scheduler.memoryCapacity.limitMB/1024).toFixed(1)} GB`
-            :scheduler.memoryCapacity===null?'正在等待内存容量读数':'热分支上限 '+(scheduler.maxHotBranches || '不限')}</p>
-        </section>}
-      </div>
+      {liveStatus}
     </div>
     {owner && info && <SignalBoard key={period} projects={projects} trend={info} events={events} pick={pick} show={show} stale={!!trend?.issue}/>}
     {owner && <section tabIndex={-1} ref={feed} className="ops-card">

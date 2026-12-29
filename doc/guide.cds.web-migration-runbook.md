@@ -169,7 +169,7 @@ http://127.0.0.1:9900/settings/<projectId>
 | [doc/plan.cds.web-migration.md](./plan.cds.web-migration.md) | 更新 Week 章节勾选、进度日志和下一步 |
 | [doc/guide.cds.web-migration-runbook.md](./guide.cds.web-migration-runbook.md) | 如命令、路由或验收方式变化，同步更新 |
 | `cds/CLAUDE.md` | 如目录结构或迁移边界变化，同步更新 |
-| `changelogs/` | 新增日期碎片，写清用户可感知变化和验证 |
+| 提交与 PR | 写清用户可感知的变化与验证。长期交互约定附决策依据。 |
 
 ---
 

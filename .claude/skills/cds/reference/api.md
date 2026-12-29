@@ -94,6 +94,8 @@
 | 方法 | 路径 | CLI 等价 |
 |------|------|----------|
 | GET | `/api/projects/:id/planning` | `planning show`、`proposal list`、`decision show`、`pr list`、`pr show` |
+| GET | `/api/projects/:id/planning?view=history` | 回顾已确认的决定，按决定日、确认日或录入日倒序，标明日期来源，不含提案、计划或债务 |
+| GET | `/api/projects/:id/planning/decisions` | `decision search` 按日常说法、适用对象查找已有记录，含提议中记录 |
 | GET | `/api/projects/:id/planning/capabilities` | `planning capabilities` |
 | GET | `/api/projects/:id/planning/duplicates?title=...` | `debt duplicates --title` |
 | GET | `/api/projects/:id/planning/checkup` | `debt checkup` |
@@ -101,11 +103,13 @@
 
 项目内的技能可以提交结构化 `proposal.submit`。`skill`、`confidence` 和 `source.excerpt` 为可选字段，提案身份由 CDS 授权确定。同一来源编号和标题的同类新提案返回原有记录。待确认的债务提案可能含有 CDS 查出的 `suggest.dupOf`。
 
+Agent 用 `decision record --title <结论> --why <原因> --ref <稳定来源>` 先查重再提交 `proposal.submit`，可附 `--url` 和有原始依据的 `--occurred-on`。成员本人用 `decision confirm <提案编号> --if-version <版本> --as-user <本人用户名>` 提交 `proposal.confirm-decision`，新决定一次确认后进入回顾。`proposal.withdraw` 仅允许原 Agent 撤回自己待确认的决策提案，保留原因和事件。两者都要传 `proposalId`、`expectedVersion` 和 `requestId`。撤回还需 `reason`，回执状态为 `withdrawn`。
+
 决策提案可附上 `decisionChange`，指定同项目的 `decisionId`、`expectedVersion` 及 `change`（`amended` 或 `accepted`）。成员确认时再次核对当前版本，更新原决策并记录提案来源。债务草稿以 `module` 填写所属模块，`GET /api/projects/:id/planning/debts?module=...` 按同名模块筛选。
 
 普通登记遇到高度相似的债务会返回 `possible_duplicate` 和该项目的候选。核对后决定单独登记时，在 `debt.create` 提交 `distinction: { debtIds, reason }`。保存时系统会再核对候选，并把区别写入记录历史。
 
-有审批权限的项目成员在页面调用 `proposal.accept` 或 `proposal.reject`。确认疑似重复时发送 `as: 'hit'` 和页面显示的 `debtId`，服务器在原债追加一次踩坑。`as: 'new'` 表示明确新记一笔。
+计划和债务提案仍由有审批权限的项目成员在页面调用 `proposal.accept` 或 `proposal.reject`。确认疑似重复时发送 `as: 'hit'` 和页面显示的 `debtId`，服务器在原债追加一次踩坑。`as: 'new'` 表示明确新记一笔。
 
 ## 分支
 
@@ -150,22 +154,38 @@
 |------|------|----------|
 | GET | `/api/cds-system/operator/capabilities` | `operator capabilities` |
 | POST | `/api/cds-system/operator/request` | `operator request <opId> --args-file <私有参数文件.json> --wait 60`、`db execute`、`db mongo-write` |
-| GET | `/api/cds-system/operator/requests/:id` | `operator status <id>`、`operator wait <id> --timeout 60`。数据库也支持 `db status` 和 `db wait` |
+| GET | `/api/cds-system/operator/requests/:id` | `operator status <id>`、`operator wait <id> --timeout 60`。数据库也支持 `db status` 和 `db wait`。`shell.run` 的 `verification.stderrPresent=true` 仅表明有标准错误输出，按 `verify_result` 回读目标，勿重放 |
 | GET | `/api/cds-system/operator/mine?limit=20` | `operator mine --limit 20`，取本人最近 1 至 100 笔回执 |
 
 按当前凭据的 `ops[].requestable` 和参数清单选择操作。文件只含参数对象，CLI 组装 `{opId,args}`。数据库用目标项目凭据，绑定项目、分支、资源和具体操作。受管 SQL Server 的 `database.sql` 仅允许单次审批建库。`database.sqlserver-preview` 独立审批，适用于下述预览服务。
 
 HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全字段，旧版从 `request` 判断。仅 `completed` 报执行成功。待批和执行中继续按编号查询，回执不明时查本人记录，勿重放。详细恢复动作见[授权运维与审批回执](../SKILL.md#授权运维与审批回执)。机器无审批权限。
 
+### SQL Server 网页临时只读
+
+在目标项目的分支页打开「数据库」。按分支和资源名核对实例，点击「网页临时只读」，选库后可开启 5、15 或 30 分钟的查看权限。选择表后可以查看 10、25 或 50 行样本，并在已返回的行里筛选。结束访问、授权失效或服务重启后需重新开启。离开面板会请求结束，网络异常时由服务端按原期限收回。
+
+- 此入口仅限登录的个人账号，在原站访问由主控托管的 SQL Server。系统管理员可选该项目实例中在线的业务库。项目成员需有个人项目授权和当前预览分支有效的已授权预览记录，仅可查询已批准的表。主分支和生产相关资源仅限系统管理员。Git 项目的成员查表时，CDS 会读取仓库远端的默认分支。无法核实时暂停成员查询，仍可结束访问。网页查表不要求外部连接权限。记录到期、未完成迁移授权或实例变更时不会自动扩大权限。
+- 共享实例可能有多个业务库。核对目标库后再查看。仅支持由英文字母或下划线开头、含英文数字下划线的库名。结果仅预览前 50 个受支持的普通列，每格最多 256 个字符。空表、无权访问和当前无表是不同结果。
+- 不支持任意 T-SQL、写入、导出完整数据或 SQL Server 原生客户端通行证。网页访问不依赖公网直连，不会生成登录凭据。不要用项目密钥替代个人登录，也不要将查表需求转交建库审批。
+
 ### SQL Server 预览库初始化
 
 本入口面向使用 Apollo 业务配置、Redis 迁移锁和 EF Core 的 CdsPreview 服务。普通服务类型也可能是受管 SQL Server。控制面核对官方镜像、运行容器、项目及分支。数据面板的通用 SQL 浏览、任意脚本导入与本入口分开。
+
+用户只需说明“帮我初始化当前分支的预览库”。先核实使用 SQL Server，复用原项目绑定。仅咨询、排查或查看方案时止于只读检查，不提交申请。
+
+- Agent 运行 `cdscli db preview-plan`，默认匹配当前 Git 分支。用户已指定其他目标时，从当前项目查得实际 ID 后按需传 `--branch`、`--profile`。没有默认项目时用已核实的 `--project`。无需专用接入包，不让用户在模板之间做选择。
+- 检查覆盖当前项目的生效配置，包括休眠分支。遇到共享就先报告实际影响，例如“旧分支仍在使用这套配置。为了避免它连到新库，已暂停初始化，两个分支都没改。” 若没有隔离授权且需要用户决定，只问“要给当前分支单独配一套，保留旧分支原样吗？” 说明实际资源成本。已有隔离授权时直接在授权范围内办理。不要申请数据库写权限来处理配置问题。
+- `draft` 只表示已整理资料。由 Agent 用 `args` 起草，按 `unresolved` 从项目配置、建库回执、启动校验、迁移代码和业务查询补齐。不要把缺项列表或权限代码抛给用户。核对 Redis 实际绑定、业务登录名、归属属性和最小只读表清单。缺少证据时不猜测，不照抄示例，不默认授予所有迁移表的权限。把无法自行查清且影响本次操作的业务选择一次问清。
+- 仅在准备提交时处理缺少的权限。`requestable=false` 时先核实是否已在原项目工作区使用正确凭据。有待批申请就跟踪原编号。确实缺少项目授权时，按[原项目接入流程](auth.md)说明需谁批准、对应哪个项目和本次用途，不要求粘贴密钥或授予管理员权限。申请初始化与申请项目访问是两件事。
+- 用户已要求初始化、范围明确并完成以下核对时，由 Agent 将核实过的参数对象写入本地私有临时文件，提交一次并跟踪。用户和系统管理员只需了解实际影响，例如“给当前分支的空库建立迁移和查询账号。迁移完成后，查询账号只读指定的两张表。这一步不会启动迁移。” 按实际库名、建库方式与表数表述，不承诺部署或迁移已完成。
 
 初始化和迁移部署仅支持主控本机。分支归属远端执行器时不能申请。审批后若迁移部署被调度至远端，CDS 会在交接前拒绝，请选择主控本机重新部署同一提交。不要向执行器手动转交连接配置。
 
 1. 项目方核对分支独占配置与目标库、备份、所有消费者和休眠分支的唤醒路径，确认 Apollo 中的业务主从、登录和数据库与申请一致。共享时先隔离。CDS 检查其他分支生效环境中的配置服务地址和显式数据库绑定，无法发现外部消费者或代读 Apollo 的业务路由。
 2. 项目方准备本机已有 `:sha-<完整提交>` 镜像的服务，使用镜像默认启动命令。两项 .NET 环境为 `CdsPreview`，`current_env=cds`，`CDS_PROJECT_ID`、`CDS_BRANCH`、`CDS_SQL_RESOURCE` 对应项目、分支 ID 和资源 ID。`DatabaseMigration__Server` 为资源 ID 去掉 `infra:` 后加 `,1433`，`DatabaseMigration__TargetDatabase` 为库名，`DatabaseMigration__Enabled` 和 `DatabaseMigration__SeedEnabled` 均为 `false`。`apollo__MetaServer` 或 `apollo:MetaServer` 指向该项目的配置服务。服务现有 `DB_PASSWORD` 须满足 SQL Server 口令策略且为 8 至 128 个可打印 ASCII 字符。Redis 使用项目内 6379 端口与逻辑库 0。
-3. 项目 Agent 用 `operator capabilities` 核对 `requestable`。仅通过 `operator request database.sqlserver-preview --args-file preview.json --wait 60` 提交一次。系统所有者复核提交、空库、业务登录、归属、服务与表清单后只批准本次。`existing` 要求现有独占空库，`create` 要求库不存在。登录已存在、有用户对象、其他会话或库级扩展属性时停止，禁止自动清库、重置登录或重复建库。
+3. 项目 Agent 确认 `database.sqlserver-preview` 的 `requestable=true`。已有草稿记录了该值，换凭据后用 `operator capabilities` 复核。仅通过 `operator request database.sqlserver-preview --args-file preview.json --wait 60` 提交一次。系统管理员复核提交、空库、业务登录、归属、服务与表清单后只批准本次。`existing` 要求现有独占空库，`create` 要求库不存在。登录已存在、有用户对象、其他会话或库级扩展属性时停止，禁止自动清库、重置登录或重复建库。
 
 ```json
 {
@@ -177,7 +197,7 @@ HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全
 }
 ```
 
-4. 用 `db wait <原编号> --timeout 60` 查询。`completed` 且 `verification.prepared=true` 证明账号与归属已准备。业务登录此时无业务表权限。迁移登录仅在目标库获得建表、查看定义、修改 dbo 架构、引用、查询和插入权限。库级属性值为 `项目ID|分支ID|资源ID`。结果未知先核实数据库、账号及记录，建库与写入本地记录无法跨系统回滚。待批有误请系统所有者拒绝原编号。
+4. 用 `db wait <原编号> --timeout 60` 查询。`completed` 且 `verification.prepared=true` 证明账号与归属已准备。业务登录此时无业务表权限。迁移登录仅在目标库获得建表、查看定义、修改 dbo 架构、引用、查询和插入权限。库级属性值为 `项目ID|分支ID|资源ID`。结果未知先核实数据库、账号及记录，建库与写入本地记录无法跨系统回滚。待批有误请系统管理员拒绝原编号。
 5. 经部署授权后，在 24 小时内只对目标分支服务切换迁移开关，按需要启用合成样本。部署同一提交，CDS 校验原容器、库 GUID、登录 SID、归属、配置及镜像 ID 后，在运行时注入 `DatabaseMigration__Owner`、`DatabaseMigration__ConnectionString` 和 `DatabaseMigration__Redis`。私有绑定保存在主控数据目录 `sqlserver-preview/`，需按敏感数据保护。部署后最多等 60 秒，核对 `dbo.__EFMigrationsHistory` 和指定表后授予业务账号对象级 `SELECT`。未确认时检查迁移日志、历史与实际权限。
 6. 项目方验证首次迁移、同提交幂等重部署、重启及业务接口。管理员复核实际权限和样本数量。关闭两个开关并重新部署以移除运行时凭据，管理员收回临时迁移权限和登录。24 小时只限制再次注入，已运行的容器和现有 SQL 登录不会在到期时自动失效。更换镜像、数据库或配置后需重新核实绑定，禁止重放初始化。
 

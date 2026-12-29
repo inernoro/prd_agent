@@ -129,7 +129,180 @@ it('同一份长稿改用其他操作或换了材料时不复用旧请求', asyn
   expect(new Set(api.start.mock.calls.map(call => call[2])).size).toBe(3);
 });
 
-it('「问一句」按去除首尾空白后的长度校验，超限不建画布，缩短到边界只发一次', async () => {
+it('追问只提交所点的内容，成功或断线再打开也不清掉输入框里同文的草稿', async () => {
+  const draft = '怎样隔离两个接口？';
+  await current().open('t');
+  current().patch({ draft });
+  api.start.mockResolvedValueOnce(accepted).mockResolvedValueOnce({ success: false, error: { code: 'DISCONNECTED' } });
+  await current().ask('共享线程池会怎样影响员工端？', 'followUp');
+  expect(api.start.mock.calls[0][1]).toEqual({ kind: 'discuss', prompt: '共享线程池会怎样影响员工端？' });
+  expect(current().draft).toBe(draft);
+  await current().ask(draft, 'followUp');
+  expect(api.start.mock.calls[1][1]).toEqual({ kind: 'discuss', prompt: draft });
+  api.get.mockResolvedValueOnce({ success: true, data: {
+    tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [],
+    messages: [{ id: 'm', role: 'user', runId: 'new', text: draft, refs: [] }],
+  } });
+  await current().open('t');
+  expect(current().draft).toBe(draft);
+  expect(readDraft(draftKey('t'))?.text).toBe(draft);
+  expect(api.start).toHaveBeenCalledTimes(2);
+});
+
+it('断线后重开重试只复用同一追问的编号，收到回执后下一次另算', async () => {
+  const text = '怎么隔离客户流量？', follow = () => current().ask(text, 'followUp');
+  const lost = { success: false, error: { code: 'DISCONNECTED' } };
+  await current().open('t');
+  current().patch({ draft: text });
+  api.start.mockResolvedValueOnce(lost).mockResolvedValueOnce(lost).mockResolvedValueOnce(accepted).mockResolvedValue(rejected);
+  await follow();
+  current().patch({ draft: '新草稿' });
+  await current().ask('要预留多少连接？', 'followUp');
+  await current().open('t');
+  expect(api.start).toHaveBeenCalledTimes(2);
+  await follow();
+  await follow();
+  await follow();
+  const [first, other, retry, fresh, afterReject] = api.start.mock.calls.map(call => call[2]);
+  expect(first).toBeTruthy();
+  expect(retry).toBe(first);
+  expect(new Set([first, other, fresh, afterReject]).size).toBe(4);
+  expect(current().draft).toBe('新草稿');
+  expect(readDraft(draftKey('t'))?.text).toBe('新草稿');
+});
+
+it.each(['手写', '追问', '均未受理', '旧版无编号'])('同文手写和追问都断线，只确认实际入库的提交（%s）', async acceptedBy => {
+  const text = '压测该比较哪些指标？', follow = () => current().ask(text, 'followUp');
+  await current().open('t');
+  current().patch({ draft: text });
+  api.start.mockResolvedValue({ success: false, error: { code: 'DISCONNECTED' } });
+  await current().ask(text);
+  await follow();
+  const [manual, clicked] = api.start.mock.calls.map(call => call[2]);
+  const clientRequestId = acceptedBy === '追问' ? clicked : acceptedBy === '手写' ? manual : undefined;
+  const messages = acceptedBy === '均未受理' ? [] : [{ role: 'user', runId: 'r', text, clientRequestId }];
+  api.get.mockResolvedValue({ success: true, data: {
+    tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [], messages,
+    run: { id: 'r', kind: 'discuss', prompt: text, status: 'Running' },
+  } });
+  await current().open('t');
+  await current().open('t');
+  expect(current().draft).toBe(acceptedBy === '手写' ? '' : text);
+  expect(api.start).toHaveBeenCalledTimes(2);
+  useWorkbench.setState(s => ({ session: { ...s.session, run: undefined } }));
+  await follow();
+  const next = api.start.mock.calls[2][2];
+  if (acceptedBy === '追问') expect(next).not.toBe(clicked);
+  else expect(next).toBe(clicked);
+});
+
+it('追问重试区分材料范围，和同文的手动提问互不占用编号', async () => {
+  const text = '怎么限流？', follow = () => current().ask(text, 'followUp');
+  await current().open('t');
+  current().patch({ draft: text });
+  api.start.mockResolvedValue({ success: false, error: { code: 'TIMEOUT' } });
+  await current().ask(text);
+  await follow();
+  await current().ask(text);
+  await follow();
+  useWorkbench.setState(s => ({ session: { ...s.session, system: !s.session.system } }));
+  await follow();
+  const [manual, click, retryManual, retryClick, changed] = api.start.mock.calls.map(call => call[2]);
+  expect(retryManual).toBe(manual);
+  expect(retryClick).toBe(click);
+  expect(new Set([manual, click, changed]).size).toBe(3);
+  expect(current().draft).toBe(text);
+});
+
+it('再涌现超时后点同文追问，重开重试仍沿用原涌现编号', async () => {
+  const text = '扫码至少要留多少个连接？';
+  api.get.mockResolvedValue({ success: true, data: {
+    tree: { id: 't' }, canEdit: true, materials: [], works: [], messages: [],
+    nodes: [{ id: 'seed', nodeType: 'seed' }, {
+      id: 'card', parentId: 'seed', parentIds: ['seed'], title: '方向', nodeType: 'capability', runId: 'old',
+      description: '', bridgeAssumptions: [], missingCapabilities: [],
+    }],
+  } });
+  api.start.mockResolvedValueOnce({ success: false, error: { code: 'TIMEOUT' } })
+    .mockResolvedValueOnce(accepted).mockResolvedValueOnce(rejected);
+  await current().open('t', { discussion: true });
+  current().patch({ draft: text });
+  await current().launch();
+  await current().ask(text, 'followUp');
+  await current().open('t', { discussion: true });
+  expect(current().draft).toBe(text);
+  await current().launch();
+  expect(api.start.mock.calls.map(call => call[1].kind)).toEqual(['launch', 'discuss', 'launch']);
+  const [launch, followUp, retry] = api.start.mock.calls.map(call => call[2]);
+  expect(launch).toBeTruthy();
+  expect(followUp).not.toBe(launch);
+  expect(retry).toBe(launch);
+});
+
+it.each([
+  ['成功', accepted],
+  ['已受理', { success: false, error: { code: 'TASK_ALREADY_ACCEPTED' } }],
+] as const)('手动发送超时后，点同文追问的回执（%s）不能清掉原稿', async (_, receipt) => {
+  const text = '扫码至少要留多少个连接？', draft = '  ' + text + '\n';
+  await current().open('t');
+  current().patch({ draft });
+  api.start.mockResolvedValueOnce({ success: false, error: { code: 'TIMEOUT' } }).mockResolvedValueOnce(receipt);
+  await current().ask(draft);
+  api.get.mockResolvedValue({ success: true, data: {
+    tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [],
+    messages: [{ id: 'm', role: 'user', runId: 'follow-up', text, refs: [] }],
+  } });
+  await current().ask(text, 'followUp');
+  expect(api.start).toHaveBeenCalledTimes(2);
+  expect(current().draft).toBe(draft);
+  await current().open('t');
+  expect(current().draft).toBe(draft);
+  expect(readDraft(draftKey('t'))?.text).toBe(draft);
+  api.start.mockResolvedValueOnce({ success: false, error: { code: 'TIMEOUT' } });
+  await current().ask(draft);
+  expect(api.start.mock.calls[2][2]).toBe(api.start.mock.calls[0][2]);
+});
+
+it('同文追问已经成功，手动提交稍后入库仍能凭自己的编号清稿', async () => {
+  const text = '怎么限流？';
+  await current().open('t');
+  current().patch({ draft: text });
+  api.start.mockResolvedValueOnce({ success: false, error: { code: 'DISCONNECTED' } }).mockResolvedValueOnce(accepted);
+  await current().ask(text);
+  await current().ask(text, 'followUp');
+  const messages = api.start.mock.calls.map((call, i) => ({
+    role: 'user', runId: 'r' + i, text, clientRequestId: call[2],
+  }));
+  const data = { tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [] };
+  api.get.mockResolvedValueOnce({ success: true, data: { ...data, messages: [messages[1]] } });
+  await current().refresh();
+  expect(current().draft).toBe(text);
+  api.get.mockResolvedValueOnce({ success: true, data: { ...data, messages } });
+  await current().refresh();
+  expect(current().draft).toBe('');
+  expect(api.start).toHaveBeenCalledTimes(2);
+});
+
+it.each(['INVALID_FORMAT', 'DISCONNECTED'])('同文追问失败（%s）后，仍能核对上次超时的手动发送', async code => {
+  const text = '小文件需要排队吗？';
+  await current().open('t');
+  current().patch({ draft: text });
+  api.start.mockResolvedValueOnce({ success: false, error: { code: 'TIMEOUT' } })
+    .mockResolvedValueOnce({ success: false, error: { code } });
+  await current().ask(text);
+  await current().ask(text, 'followUp');
+  expect(current().draft).toBe(text);
+  api.get.mockResolvedValueOnce({ success: true, data: {
+    tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [],
+    messages: [{ id: 'm', role: 'user', runId: 'manual', text, refs: [], clientRequestId: api.start.mock.calls[0][2] }],
+  } });
+  await current().open('t');
+  expect(current().draft).toBe('');
+  expect(readDraft(draftKey('t'))).toBeUndefined();
+  expect(api.start).toHaveBeenCalledTimes(2);
+});
+
+it('发送问题按去除首尾空白后的长度校验，超限不建画布，缩短到边界只发一次', async () => {
   const full = '方'.repeat(1998) + '𠮷';
   const draft = '  ' + full + '田\n';
   api.start.mockResolvedValue(rejected);
@@ -151,7 +324,7 @@ it('「问一句」按去除首尾空白后的长度校验，超限不建画布�
   expect(current().draft).toBe('');
 });
 
-it('「问一句」超限的同一份长稿仍可完整提交给「开始涌现」', async () => {
+it('发送问题超限的同一份长稿仍可完整提交给「开始涌现」', async () => {
   const draft = '方'.repeat(199) + '𠮷' + '案'.repeat(1800);
   api.start.mockResolvedValue(rejected);
   current().patch({ draft });

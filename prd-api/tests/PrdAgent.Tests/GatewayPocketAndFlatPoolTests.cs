@@ -52,12 +52,51 @@ public sealed class GatewayPocketAndFlatPoolTests
         Assert.False(afterRefill[1].IsRefillTrial);
     }
 
+    [Fact]
+    public void 多口袋选路_支持最多6个槽位按序1到4接力与独立月度刷新日()
+    {
+        Assert.Equal(6, GatewayKeyPocketGroup.MaxPockets);
+        Assert.Equal(GatewayKeyPocketGroup.MaxPockets, PocketSchedulePolicy.MaxPockets);
+
+        var now = new DateTime(2026, 12, 28, 8, 0, 0, DateTimeKind.Utc);
+        var group = new GatewayKeyPocketGroup
+        {
+            Id = "pg-four",
+            Enabled = true,
+            Pockets =
+            [
+                new GatewayKeyPocketSlot { Slot = 4, Label = "陈洁", ApiKeyEncrypted = "enc-4", RefillSchedule = "monthly:23:00:00", State = "ready" },
+                new GatewayKeyPocketSlot { Slot = 2, Label = "公共机", ApiKeyEncrypted = "enc-2", RefillSchedule = "monthly:8:00:00", State = "exhausted", NextRefillAt = new DateTime(2027, 1, 7, 16, 0, 0, DateTimeKind.Utc) },
+                new GatewayKeyPocketSlot { Slot = 1, Label = "主key", ApiKeyEncrypted = "enc-1", RefillSchedule = "monthly:18:00:00", State = "exhausted", NextRefillAt = new DateTime(2027, 1, 17, 16, 0, 0, DateTimeKind.Utc) },
+                new GatewayKeyPocketSlot { Slot = 3, Label = "雅珊", ApiKeyEncrypted = "enc-3", RefillSchedule = "monthly:14:00:00", State = "ready" },
+            ],
+        };
+
+        // 1、2 号耗尽时顺延 3 -> 4
+        var mid = GatewayKeyPocketPolicy.SelectOrderedEligiblePockets(group, now);
+        Assert.Equal([3, 4], mid.Select(x => x.Pocket.Slot).ToArray());
+
+        // 1 月 8 日 00:00 UTC+8 到点：2 号先回血顶回最前（2 -> 3 -> 4），1 号仍在等 18 日
+        var jan8 = GatewayKeyPocketPolicy.SelectOrderedEligiblePockets(group, new DateTime(2027, 1, 7, 16, 0, 1, DateTimeKind.Utc));
+        Assert.Equal([2, 3, 4], jan8.Select(x => x.Pocket.Slot).ToArray());
+        Assert.True(jan8[0].IsRefillTrial);
+
+        // 1 月 18 日 00:00 UTC+8 到点：1 号回血归位首位（1 -> 2 -> 3 -> 4）
+        var jan18 = GatewayKeyPocketPolicy.SelectOrderedEligiblePockets(group, new DateTime(2027, 1, 17, 16, 0, 1, DateTimeKind.Utc));
+        Assert.Equal([1, 2, 3, 4], jan18.Select(x => x.Pocket.Slot).ToArray());
+        Assert.True(jan18[0].IsRefillTrial);
+    }
+
     [Theory]
     [InlineData("daily:10:00,18:00", 480, "2026-12-23T01:30:00Z", "2026-12-23T02:00:00Z")] // 09:30 -> 10:00 UTC+8
     [InlineData("daily:10:00,18:00", 480, "2026-12-23T03:00:00Z", "2026-12-23T10:00:00Z")] // 11:00 -> 18:00 UTC+8
     [InlineData("daily:10:00,18:00", 480, "2026-12-23T11:00:00Z", "2026-12-24T02:00:00Z")] // 19:00 -> 次日 10:00 UTC+8
     [InlineData("interval:6h", 480, "2026-12-23T03:00:00Z", "2026-12-23T09:00:00Z")]
     [InlineData("monthly:1:00:00", 480, "2026-12-23T03:00:00Z", "2026-12-31T16:00:00Z")] // 2027-01-01 00:00 UTC+8
+    [InlineData("monthly:8:00:00", 480, "2026-12-28T08:00:00Z", "2027-01-07T16:00:00Z")] // 2027-01-08 00:00 UTC+8
+    [InlineData("monthly:14:00:00", 480, "2026-12-28T08:00:00Z", "2027-01-13T16:00:00Z")] // 2027-01-14 00:00 UTC+8
+    [InlineData("monthly:18:00:00", 480, "2026-12-28T08:00:00Z", "2027-01-17T16:00:00Z")] // 2027-01-18 00:00 UTC+8
+    [InlineData("monthly:23:00:00", 480, "2026-12-28T08:00:00Z", "2027-01-22T16:00:00Z")] // 2027-01-23 00:00 UTC+8
     [InlineData("manual", 480, "2026-12-23T03:00:00Z", null)]
     public void 财务自动充值时间判据_数据面与控制台镜像逐例一致(
         string schedule,

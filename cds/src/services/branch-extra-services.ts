@@ -1,3 +1,4 @@
+import { retiredExtraIds } from './branch-retirement.js';
 /*
  * branch-extra-services — 分支级「临时额外服务」合并的纯函数 SSOT。
  *
@@ -53,9 +54,9 @@ export function isValidServiceSubdomain(sub: string): boolean {
  */
 export function mergeBranchProfiles(
   projectProfiles: BuildProfile[],
-  branch: Pick<BranchEntry, 'extraProfiles' | 'excludedProjectProfileIds'> | undefined,
+  branch: Pick<BranchEntry, 'extraProfiles' | 'excludedProjectProfileIds' | 'retiredExtraCount' | 'retiredExtraDigest'> | undefined,
 ): BuildProfile[] {
-  const extras = branch?.extraProfiles;
+  const extras = branch && activeExtraProfiles(branch);
   const excluded = new Set(branch?.excludedProjectProfileIds || []);
   if ((!extras || extras.length === 0) && excluded.size === 0) return projectProfiles;
   const seen = new Set(projectProfiles.map((p) => p.id));
@@ -71,12 +72,41 @@ export function mergeBranchProfiles(
 }
 
 /** Validate only explicitly isolated branches; legacy branches keep their existing behavior. */
+export function activeExtraProfiles(branch: Pick<BranchEntry, 'extraProfiles' | 'retiredExtraCount' | 'retiredExtraDigest'>): BuildProfile[] {
+  const extras = branch.extraProfiles || [];
+  const n = retiredExtraIds(branch).length;
+  return n ? extras.slice(0, -n) : extras;
+}
+
+/** Use only for actions / drift. Keep the complete inventory for stop, storage and ownership checks. */
+export function activeBranchServices(branch: Pick<BranchEntry, 'services' | 'extraProfiles' | 'retiredExtraCount' | 'retiredExtraDigest'>): BranchEntry['services'] {
+  const retired = retiredExtraIds(branch);
+  if (!retired?.length) return branch.services;
+  return Object.fromEntries(Object.entries(branch.services || {}).filter(([id, s]) =>
+    !retired.includes(id) && !retired.includes(s.profileId)));
+}
+
+export function confirmRetirementDeployment(branch: BranchEntry, profiles: readonly {id: string}[]): void {
+  if (!branch.retirementNeedsDeploy || !profiles.length) return;
+  const active = activeBranchServices(branch);
+  if (profiles.length === Object.keys(active).length && profiles.every(p => active[p.id]?.status === 'running')) {
+    delete branch.retirementNeedsDeploy;
+  }
+}
+
 export function assertBranchServiceIsolation(
   projectProfiles: BuildProfile[], branch: BranchEntry, infraIds: string[] = [], idSuffix = '',
+  runtimeValues?: (profile: BuildProfile) => readonly string[],
 ): void {
-  const excluded = branch.excludedProjectProfileIds;
-  if (excluded == null || (Array.isArray(excluded) && excluded.length === 0)) return;
+  const excluded = branch.excludedProjectProfileIds ?? [];
+  const retired = retiredExtraIds(branch);
+  if (Array.isArray(excluded) && excluded.length === 0 && Array.isArray(retired) && retired.length === 0) return;
   const baselineIds = new Set(projectProfiles.map(p => p.id));
+  if (!Array.isArray(retired) || new Set(retired).size !== retired.length
+    || retired.some(id => !isValidExtraProfileId(id) || baselineIds.has(id)
+      || branch.extraProfiles?.filter(p => p.id === id).length !== 1)) {
+    throw new Error('已退役的分支服务必须保留原声明，不能复用标识');
+  }
   if (!Array.isArray(excluded) || new Set(excluded).size !== excluded.length
     || excluded.some(id => !isValidExtraProfileId(id) || !baselineIds.has(id))) {
     throw new Error('分支排除清单必须是不重复的项目服务标识');
@@ -89,8 +119,23 @@ export function assertBranchServiceIsolation(
   if (!retained.length) throw new Error('分支至少保留一项服务');
   const ids = new Set(retained.map(p => p.id));
   const allowed = new Set([...ids, ...infraIds]);
+  // Host/service references have identifier boundaries. A longer unrelated key or token is not a reference.
+  const retiredNames = new Set(retired);
+  for (const id of retired) {
+    const base = idSuffix && id.endsWith(idSuffix) ? id.slice(0, -idSuffix.length) : '';
+    if (base && !ids.has(base)) retiredNames.add(base);
+  }
   for (const p of retained) {
+    if (retired.length) {
+      const values = runtimeValues?.(p) ?? Object.values({ ...p.env, ...branch.profileOverrides?.[p.id]?.env });
+      if (values.some(v => typeof v === 'string' && v.split(/[^a-zA-Z0-9_-]+/).some(token => retiredNames.has(token)))) {
+        throw new Error(`服务 ${p.id} 的环境配置仍引用已退役服务，请先对账`);
+      }
+    }
     for (const target of [...(p.dependsOn || []), ...(p.calls || [])]) {
+      if (retiredNames.has(target)) {
+        throw new Error(`服务 ${p.id} 仍引用已退役服务，请先调整依赖`);
+      }
       if (!allowed.has(target)) throw new Error(`服务 ${p.id} 仍引用已排除或不存在的服务 ${target}`);
     }
   }

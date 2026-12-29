@@ -7,7 +7,7 @@ import { namespaceAskCitations } from './askAnswerText';
 import { AskCitationExcerpt } from './AskCitationExcerpt';
 import { excerptText } from './citationNodes';
 import { askStreamingText } from './askStreamingText';
-import type { AskMessage } from './askTypes';
+import { questionText, type AskMessage } from './askTypes';
 
 export type AskExportFormat = 'html' | 'md';
 
@@ -52,17 +52,19 @@ const transcriptStyles = `
 `;
 
 function exportAnswerText(message: AskMessage) {
-  return message.streaming || message.error ? askStreamingText(message.content) : message.content;
+  return message.streaming || message.error || message.stopped ? askStreamingText(message.content) : message.content;
 }
 
 export function formatAskChat(title: string, messages: AskMessage[], format: AskExportFormat): string {
   const pageTitle = title.trim() || '网页托管';
-  const transcript = messages.filter((message) => message.content.trim());
+  const transcript = messages.map(message => message.role === 'user' && message.skill
+    ? { ...message, content: questionText(message.content, message.skill) } : message)
+    .filter(message => message.content.trim());
   if (format === 'md') {
     const heading = pageTitle.replace(/\s+/g, ' ').replace(/[\\`*_[\]<>#]/g, '\\$&');
     const turns = transcript.map((message, index) => {
       if (message.role === 'user') return `## 我\n\n${message.content}`;
-      const speaker = message.error ? 'AI 助手（回答未完成）' : 'AI 助手';
+      const speaker = message.stopped ? 'AI 助手（已停止）' : message.error ? 'AI 助手（回答未完成）' : 'AI 助手';
       return `## ${speaker}\n\n${namespaceAskCitations(exportAnswerText(message), index + 1)}`;
     });
     return [`# ${heading} · 聊天记录`, ...turns].join('\n\n') + '\n';
@@ -82,7 +84,7 @@ export function formatAskChat(title: string, messages: AskMessage[], format: Ask
       {transcript.map((message, index) => {
         const isQuestion = message.role === 'user';
         return <article className={`chat-message ${message.role}`} key={message.id}>
-          <div className="speaker">{isQuestion ? '我' : message.error ? 'AI 助手 · 回答未完成' : 'AI 助手'}</div>
+          <div className="speaker">{isQuestion ? '我' : message.stopped ? 'AI 助手 · 已停止' : message.error ? 'AI 助手 · 回答未完成' : 'AI 助手'}</div>
           <div className="bubble">{isQuestion ? message.content : <ExportAnswer content={exportAnswerText(message)} prefix={`answer-${index + 1}-`} />}</div>
         </article>;
       })}

@@ -18,7 +18,7 @@
 
 ## 不变量
 
+- 调用日志使用厂商官方型号，计费和路由依据独立留存。变更适配器、日志或费用投影须遵守[模型标识与计费分离](../.claude/rules/llm-gateway.md#模型标识与计费分离)并回归新旧凭证。
 - 不得通过目录迁移重命名 HTTP 路径、Mongo 集合、环境变量、镜像或容器。
 - `llmgw/serving` 只负责 host 装配与 HTTP 端点，核心实现仍由明确的 ProjectReference 复用。
 - Web 包管理器只允许 pnpm。
-- 任何代码变更必须写 changelog 碎片。

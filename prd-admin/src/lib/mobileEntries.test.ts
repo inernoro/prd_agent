@@ -19,6 +19,15 @@ describe('手机入口', () => {
     }
   });
 
+  it('山野手作图标的主体在高分屏直接绘制矢量，避免 WebKit 把整组投影和前景一起放大', () => {
+    const icons = import.meta.glob<string>('../assets/shanye/*.svg', { eager: true, query: '?raw', import: 'default' });
+    expect(Object.keys(icons).length).toBeGreaterThan(0);
+    for (const [name, svg] of Object.entries(icons)) {
+      expect(svg, name).toMatch(/<svg\b[^>]*\bviewBox=/);
+      expect(svg, name).not.toMatch(/<image\b|<(?:g|svg)\b[^>]*\bfilter\s*=/i);
+    }
+  });
+
   it('常用应用按选择顺序恢复，排除失效、重复和无权入口', () => {
     const visible = HOME_APPS.filter((app) => app.key !== 'record');
     const keys = ['record', 'my-assets', 'my-assets', 'obsolete', 'report-agent'];

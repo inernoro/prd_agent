@@ -1380,6 +1380,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     id?: string;
     title: string;
     mode?: 'document' | 'short-video';
+    sourceVisible?: boolean;
     selection?: import('@/components/context-ask/MicroReplace').TextSelection;
     initialInput?: string;
   } | null>(null);
@@ -1387,7 +1388,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
   const [readingDrafts] = useState(() => new Map<string, ReadingDraft>());
   const { width: readerWidth } = useBreakpoint();
   const dockAsk = !!reprocessTarget?.id && reprocessTarget.id === selectedEntryId
-    && reprocessTarget.mode !== 'short-video' && readerWidth >= 1200;
+    && !reprocessTarget.sourceVisible && !reprocessTarget.selection && reprocessTarget.mode !== 'short-video' && readerWidth >= 1200;
   useEffect(() => {
     setReprocessTarget(current => current?.id && current.id !== selectedEntryId ? null : current);
   }, [selectedEntryId]);
@@ -3250,6 +3251,11 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
             entryTitle={reprocessTarget.title}
             saveSelection={canWriteEntries && hasWritingPermission ? handleSaveContent : undefined}
             initialSelection={reprocessTarget.selection}
+            sourceVisible={reprocessTarget.sourceVisible}
+            onShowSource={dockAsk || reprocessTarget.selection ? undefined : () => {
+              setReprocessTarget(current => current?.id && current.id === reprocessTarget.id
+                ? { ...current, sourceVisible: true } : current);
+            }}
             storeId={storeId}
             initialMode={reprocessTarget.mode ?? 'document'}
             initialInput={reprocessTarget.initialInput}

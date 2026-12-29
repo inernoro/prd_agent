@@ -35,6 +35,7 @@ const selectors = {
   'release-approval': '[data-release-approval-skeleton]', 'project-monitor': '[data-project-status-skeleton]',
   'code-reviews': '[data-code-reviews-skeleton]',
   'engineering-planning': '[aria-label="加载工程规划"]',
+  perception: '[aria-label="正在载入感知网络"]',
   design: '[aria-label="正在读取设计工作区"]',
   dts: '[aria-label="正在加载数据同步"]',
 };
@@ -66,6 +67,11 @@ try {
       }
       if (!p.startsWith('/api/auth/')) { requests.push(p); await data.promise; }
       let payload = resolveFixture(p) ?? {};
+      // Older controllers can return HTTP 200 with no memory contract. Exercise the
+      // degraded path explicitly instead of racing the assertion with React's render.
+      if (p === '/api/speed/memory') payload = requestUrl.searchParams.get('period') === '1h'
+        ? { now:50, projects:1, current:{ waiting:1, unknown:0, measured:0, sampledAt:null, running:null,
+          longestMs:7000, serviceMiB:null, minDeficitMiB:123 }, timeline:null } : {};
       if (p === `/api/projects/${FIXTURE_PROJECT_ID}/planning` && requestUrl.searchParams.get('timeline') === '1') {
         payload = { ...payload, timeline: { debts: [], debtEvents: [] } };
       }
@@ -90,6 +96,7 @@ try {
     if (route === '/release-center/approval/:authorizationId?') route = '/release-center/approval?project=fixture-project&target=fixture-release-target';
     if (route === '/dts') route += '?project=fixture-project';
     const selector = selectors[scene.kind];
+    assert(Object.hasOwn(selectors, scene.kind), `${route}: missing loading selector for ${scene.kind}`);
     const result = { route, kind: scene.kind, errors, syntheticApis: true };
     async function inspect(label) {
       // Resolve and measure the current element in one browser tick: React may
@@ -114,46 +121,78 @@ try {
       // 这里比较的是代码与数据两段等待，身份须先生效；身份未到的时段由 loading-auth-pending-smoke 单独核对。
       if (scene.kind !== 'personal-settings') await page.locator('a.cds-rail-item[aria-label="发布中心"]').first().waitFor({ state: 'attached' });
       result.code = await inspect('code');
-      code.release();
-      await page.getByRole('status', { name: '页面加载中', exact: true }).waitFor({ state: 'hidden' });
-      await page.locator('main .cds-workspace .cds-loading-skeleton-line:visible').first().waitFor();
-      result.data = await inspect('data');
-      if (route.startsWith('/release-center/approval?')) {
-        const crumbs = page.getByRole('navigation', { name: '面包屑', exact: true });
-        assert(await crumbs.getByText('审批列表', { exact: true }).isVisible(), 'approval list lost its heading while loading');
-        assert.equal(await crumbs.getByRole('link', { name: '发布中心', exact: true }).getAttribute('href'), '/release-center?project=fixture-project&target=fixture-release-target');
-      }
-      await fs.writeFile(path.join(out, `pending-${scene.kind}.html`), await page.content());
-      result.sameShape = result.code.present && result.data.present && result.code.shape === result.data.shape;
-      result.maxGeometryDelta = result.code.present && result.data.present ? Math.max(...['x', 'y', 'width', 'height'].map(k => Math.abs(result.code[k] - result.data[k]))) : null;
-      if (!before) {
-        assert(result.sameShape, `${route}: code/data shape mismatch`);
-        // 复杂页面内有固定筛选/说明区；这里只对整页专用轮廓断言无位移。
-        if (['settings', 'project-settings', 'personal-settings', 'release-console', 'release-approval', 'project-monitor', 'projects',
-          'branches', 'topology', 'release-center', 'agent-table', 'monitor', 'relations', 'rows', 'branch-detail',
-          'code-reviews', 'engineering-planning', 'design', 'dts'].includes(scene.kind)) {
-          assert(result.maxGeometryDelta < 1, `${route}: initial skeleton moved ${result.maxGeometryDelta}`);
+      // 感知回放的采样随代码包加载。把接口继续拦住，验证不用等接口也能打开记录。
+      const localReplay = scene.kind === 'perception';
+      async function verifyViewport() {
+        if (!before) {
+          await page.emulateMedia({reducedMotion:'reduce'});
+          await page.getByRole('button',{name:'切换到黑天主题',exact:true}).click();
+          await page.setViewportSize({width:390,height:844});
+          assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${route}: horizontal overflow at 390`);
+          assert.equal(await page.locator('main .cds-loading-skeleton-line:visible').first().evaluate(e=>getComputedStyle(e).animationName),'none');
+          if (['settings','project-settings','release-console','topology','release-center','agent-table'].includes(scene.kind)) await page.screenshot({path:path.join(out,`after-${scene.kind}-dark390.jpg`)});
+          result.dark390ReducedMotion = true;
+          await page.setViewportSize({width:1440,height:940});
+          await page.emulateMedia({reducedMotion:'no-preference'});
+          await page.getByRole('button',{name:'切换到白天主题',exact:true}).click();
         }
       }
-      if (!before) {
-        await page.emulateMedia({reducedMotion:'reduce'});
-        await page.getByRole('button',{name:'切换到黑天主题',exact:true}).click();
-        await page.setViewportSize({width:390,height:844});
-        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${route}: horizontal overflow at 390`);
-        assert.equal(await page.locator('main .cds-loading-skeleton-line:visible').first().evaluate(e=>getComputedStyle(e).animationName),'none');
-        if (['settings','project-settings','release-console','topology','release-center','agent-table'].includes(scene.kind)) await page.screenshot({path:path.join(out,`after-${scene.kind}-dark390.jpg`)});
-        result.dark390ReducedMotion = true;
-        await page.setViewportSize({width:1440,height:940});
-        await page.emulateMedia({reducedMotion:'no-preference'});
-        await page.getByRole('button',{name:'切换到白天主题',exact:true}).click();
+      if (localReplay) {
+        assert(result.code.width > 0 && result.code.height > 0, 'the replay skeleton must be visible');
+        await verifyViewport();
+      }
+      code.release();
+      await page.getByRole('status', { name: '页面加载中', exact: true }).waitFor({ state: 'hidden' });
+      if (localReplay) {
+        const canvas = page.locator('main .cds-workspace canvas[role="group"]');
+        await canvas.waitFor();
+        await page.locator(`main .cds-workspace ${selector}`).waitFor({ state: 'hidden' });
+        await page.getByRole('navigation', { name: '感知回放操作', exact: true }).waitFor({ state: 'attached' });
+        await canvas.press('m');
+        const records = page.getByRole('dialog', { name: '部署记录', exact: true });
+        await records.waitFor();
+        await records.getByRole('button', { name: '关闭', exact: true }).click();
+        await records.waitFor({ state: 'hidden' });
+        result.interactiveBeforeData = true;
+      } else {
+        await page.locator('main .cds-workspace .cds-loading-skeleton-line:visible').first().waitFor();
+        result.data = await inspect('data');
+        if (route.startsWith('/release-center/approval?')) {
+          const crumbs = page.getByRole('navigation', { name: '面包屑', exact: true });
+          assert(await crumbs.getByText('审批列表', { exact: true }).isVisible(), 'approval list lost its heading while loading');
+          assert.equal(await crumbs.getByRole('link', { name: '发布中心', exact: true }).getAttribute('href'), '/release-center?project=fixture-project&target=fixture-release-target');
+        }
+        await fs.writeFile(path.join(out, `pending-${scene.kind}.html`), await page.content());
+        result.sameShape = result.code.present && result.data.present && result.code.shape === result.data.shape;
+        result.maxGeometryDelta = result.code.present && result.data.present ? Math.max(...['x', 'y', 'width', 'height'].map(k => Math.abs(result.code[k] - result.data[k]))) : null;
+        if (!before) {
+          assert(result.sameShape, `${route}: code/data shape mismatch`);
+          // 复杂页面内有固定筛选/说明区；这里只对整页专用轮廓断言无位移。
+          if (['settings', 'project-settings', 'personal-settings', 'release-console', 'release-approval', 'project-monitor', 'projects',
+            'branches', 'topology', 'release-center', 'agent-table', 'monitor', 'relations', 'rows', 'branch-detail',
+            'code-reviews', 'engineering-planning', 'design', 'dts'].includes(scene.kind)) {
+            assert(result.maxGeometryDelta < 1, `${route}: initial skeleton moved ${result.maxGeometryDelta}`);
+          }
+        }
+        await verifyViewport();
       }
       data.release();
       await page.locator(`main .cds-workspace ${selector}`).first().waitFor({ state: 'hidden', timeout: 15000 });
-      result.dataReplacedSkeleton = true;
+      if (localReplay) result.codeReplacedSkeleton = true;
+      else result.dataReplacedSkeleton = true;
       if (!before && scene.route === '/improvements') {
         // 旧地址转到 /perf，并读取接口快慢。
         assert(new URL(page.url()).pathname === '/perf', 'improvements must redirect to /perf');
         assert(requests.includes('/api/speed'), 'improvements must read the speed overview');
+        await page.getByText('内存数据暂时不可用', {exact:true}).waitFor();
+        await page.getByText('这台 CDS 还没开始记录', {exact:true}).waitFor();
+        assert(await page.getByRole('combobox',{name:'系统',exact:true}).isEnabled(), 'project switching must remain available');
+        const panel = page.getByRole('region',{name:'内存与启动'});
+        await panel.getByRole('button',{name:/看趋势/}).click();
+        await panel.getByText('内存历史暂时不可用。',{exact:true}).waitFor();
+        assert((await panel.innerText()).includes('123 MiB'), 'a null timeline must preserve the current deficit');
+        assert(requests.includes('/api/client-events'), 'invalid readings must leave a client event');
+        await panel.getByRole('button',{name:/收起/}).click();
       }
       if (!before && scene.kind === 'personal-settings') {
         await page.getByRole('heading', { name: '个人设置', exact: true }).waitFor();
@@ -168,14 +207,17 @@ try {
         await page.getByRole('heading', { name: '没有发布环境', exact: true }).waitFor();
       }
       if (!before && scene.kind === 'engineering-planning') {
-        await page.getByRole('region', { name: '工程规划时间线', exact: true }).waitFor();
-        const views = page.getByRole('navigation', { name: '决策视图', exact: true });
-        const timeline = views.getByRole('button', { name: '时间线', exact: true });
-        assert.equal(await timeline.getAttribute('aria-pressed'), 'true');
-        assert.equal(await views.getByRole('button').first().textContent(), await timeline.textContent());
-        await views.getByRole('button', { name: /^推进/ }).click();
+        const history = page.getByRole('region', { name: '决策回顾', exact: true });
+        await history.getByText('还没有确认过的决定。', { exact: true }).waitFor();
+        const levels = page.getByRole('navigation', { name: '工程规划分区', exact: true });
+        assert.equal(await levels.getByRole('button').first().textContent(), '决策记录');
+        assert.equal(await levels.getByRole('button', { name: '决策记录' }).getAttribute('aria-current'), 'true');
+        await levels.getByRole('button', { name: '落地计划', exact: true }).click();
         await page.getByRole('heading', { name: '待你确认', exact: true }).waitFor();
-        await page.getByRole('button', { name: /债务分支\s*未还 0 笔/ }).waitFor();
+        const views = page.getByRole('navigation', { name: '计划视图', exact: true });
+        await views.getByRole('button', { name: '进度时间线', exact: true }).click();
+        await page.getByRole('region', { name: '工程规划时间线', exact: true }).waitFor();
+        await levels.getByRole('button', { name: '工程债务', exact: true }).waitFor();
         result.debtMutationRefresh = await verifyEngineeringPlanningRefresh(browser, base, out);
         result.debtDetail = await verifyEngineeringPlanningDetail(browser, base, out);
         result.independentPlanApproval = await verifyEngineeringPlanningApproval(browser, base);
@@ -223,7 +265,8 @@ try {
     } catch (e) { await page.screenshot({path:path.join(out,`failure-${scene.kind}.jpg`)}); result.failure = String(e); result.requests = [...new Set(requests)]; await fs.writeFile(path.join(out, `failed-${scene.kind}.html`), await page.content()); }
     finally { code.release(); data.release(); await context.close(); }
     results.push(result);
-    console.log(`${result.failure ? 'FAIL' : 'PASS'} ${route} same=${result.sameShape} geometry=${result.maxGeometryDelta}`);
+    if (result.interactiveBeforeData && !result.failure) console.log(`PASS ${route} interactive while data pending`);
+    else console.log(`${result.failure ? 'FAIL' : 'PASS'} ${route} same=${result.sameShape} geometry=${result.maxGeometryDelta}`);
     if (result.failure) console.log(result.failure.slice(0,2000));
   }
   if (!before && !only) {

@@ -535,7 +535,7 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(varsHtml.indexOf('MongoDB')).toBeLessThan(varsHtml.indexOf('CDS_HOST'));
 
     // 6. 权限徽标完整区分 admin / developer / member，SSH 折叠面板不使用受控 open={Boolean(sshGuide)}，且单屏与对照双屏均接入就地重部署
-    expect(formatResourcePermissionRoleLabel('admin')).toBe('系统所有者');
+    expect(formatResourcePermissionRoleLabel('admin')).toBe('系统管理员');
     expect(formatResourcePermissionRoleLabel('developer')).toBe('开发者权限');
     expect(formatResourcePermissionRoleLabel('member')).toBe('只读成员');
     expect(formatResourcePermissionRoleLabel(null)).toBe('权限待确认');

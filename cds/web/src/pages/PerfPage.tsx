@@ -11,6 +11,7 @@ import { HEALTH_GOAL, fmtMs, isSpeedKind, meetsGoal, okPercent, speedKinds, spee
 import { usePlanningRead } from './engineering-planning/planning-ui';
 import { SpeedDetailDialog } from './perf/SpeedDetail';
 import { StandardsDialog } from './perf/SpeedStandards';
+import { MemoryProgress } from './perf/MemoryProgress';
 import { HealthRing, type RingPart } from './perf/HealthRing';
 import { OkCurve } from './perf/SpeedChart';
 import { SpeedLanes } from './perf/SpeedLanes';
@@ -79,6 +80,8 @@ export function PerfPage() {
       </select></span>}
       {data?.recording && <button type="button" className="cds-bl-fill sp-btn sp-std-btn" onClick={() => setStandards(true)}>什么算慢</button>}
     </header>
+    {!inKind && <MemoryProgress key={projectId} project={projectId} reload={reload} range={params.get('memory')}
+      select={memory => go({ memory })} />}
     {read.error && <p className="sp-error" role="alert">{read.error}</p>}
     {data && !data.recording && <Blank title="这台 CDS 还没开始记录" text="接上 Mongo 并打开访问日志后，会自动记下每个接口的耗时。" />}
     {data?.recording && items.length === 0 && <Blank title="还没有结论" text={few ? `${few} 个接口有人访问了，每个满 5 次就会出现在这里。` : '有人打开这个系统的预览后，接口耗时会自动出现在这里。'} />}

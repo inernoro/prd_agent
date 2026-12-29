@@ -11,7 +11,7 @@ export function createOwnedResourceRetentionRouter(service?: OwnedResourceLifecy
   router.use('/janitor/tasks', (req, res, next) => {
     if (!service) { res.status(503).json({ error: '验收资源清单未接入，占用未知。' });return; }
     if ((req as any).cdsProjectKey || (isAuthenticatedHuman(req) && !isHumanSystemOwner(req)) || (req.method !== 'GET' && !isHumanSystemOwner(req))) {
-      res.status(403).json({ error: '全局验收资源退役需要系统所有者操作，Agent不能自批。' });return;
+      res.status(403).json({ error: '全局验收资源退役需要系统管理员操作，Agent不能自批。' });return;
     }
     next();
   });
@@ -50,7 +50,7 @@ export function createOwnedResourceRetentionRouter(service?: OwnedResourceLifecy
   router.get('/janitor/tasks/data-cases', (_req, res) => res.json({ cases: state?.getLegacyDataCases() || [], notice: '仅记录归属与处置队列，不授予业务数据删除或生产迁移权限。' }));
   router.post('/janitor/tasks/data-cases/:id/confirm', async (req, res) => {
     const { disposition, note } = req.body || {};
-    if (!state || !['business-data', 'ephemeral-test', 'unknown'].includes(disposition) || typeof note !== 'string' || !note.trim() || note.length > 2000) { res.status(400).json({ error: '需要明确归属、处置说明及系统所有者身份。' });return; }
+    if (!state || !['business-data', 'ephemeral-test', 'unknown'].includes(disposition) || typeof note !== 'string' || !note.trim() || note.length > 2000) { res.status(400).json({ error: '需要明确归属、处置说明及系统管理员身份。' });return; }
     try {
       const entry = state.getLegacyDataCases().find(item => item.id === String(req.params.id));
       if (!entry || !worktreeBase || !entry.birthtimeMs || !Number.isSafeInteger(entry.device) || !Number.isSafeInteger(entry.inode)) throw new Error('identity-unconfirmed');

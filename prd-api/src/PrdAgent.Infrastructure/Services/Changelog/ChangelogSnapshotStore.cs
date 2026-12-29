@@ -15,6 +15,8 @@ namespace PrdAgent.Infrastructure.Services.Changelog;
 /// </summary>
 public interface IChangelogSnapshotStore
 {
+    Task RecordSourceAsync(ApiRequestLog audit, CancellationToken ct);
+
     /// <summary>读取某视图的最新快照（终身存量）；无则返回 null。</summary>
     Task<ChangelogSnapshot?> GetAsync(string key, CancellationToken ct = default);
 
@@ -48,6 +50,9 @@ public sealed class ChangelogSnapshotStore : IChangelogSnapshotStore
         _db = db;
         _logger = logger;
     }
+
+    public Task RecordSourceAsync(ApiRequestLog audit, CancellationToken ct) =>
+        _db.ApiRequestLogs.InsertOneAsync(audit, cancellationToken: ct);
 
     public async Task<ChangelogSnapshot?> GetAsync(string key, CancellationToken ct = default)
     {

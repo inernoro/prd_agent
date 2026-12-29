@@ -22,7 +22,7 @@ function passwordError(error: unknown, systemAccount: boolean): string {
       case 'system_password_approval_required': return '请用已指定的管理员通行密钥批准本次改密。';
       case 'system_password_stale': return '系统密码已变更，请重新登录后再发起。';
       case 'system_password_origin_invalid':
-      case 'system_password_human_required': return '请使用系统所有者账号登录 CDS 后重新发起改密。';
+      case 'system_password_human_required': return '请使用系统管理员账号登录 CDS 后重新发起改密。';
       case 'not_local_account': return '当前账号的密码由登录服务管理，请在那里修改。';
     }
     if (error.status === 401) return '登录已过期，请重新登录后再修改密码。';
@@ -101,7 +101,7 @@ export function PersonalSettingsPage(): JSX.Element {
         {pending ? <PersonalSettingsSkeleton /> : <div className="max-w-xl space-y-5 py-5">
           <h1 className="text-xl font-semibold">个人设置</h1>
           <Section title="修改密码" description={localAccount ? '修改当前本地账号的登录密码。修改后，请使用新密码重新登录。'
-            : systemAccount ? '由指定的系统所有者使用通行密钥批准本次改密。批准人和时间会记入用户操作痕迹。' : undefined}>
+            : systemAccount ? '由指定的系统管理员使用通行密钥批准本次改密。批准人和时间会记入用户操作痕迹。' : undefined}>
             {!status ? (
               <div className="space-y-3"><ErrorBlock message="暂时无法确认当前账号，请重新读取登录状态。" /><Button onClick={retry}>重新读取</Button></div>
             ) : identity && (localAccount || systemAccount) ? (
@@ -109,7 +109,7 @@ export function PersonalSettingsPage(): JSX.Element {
             ) : user?.authProvider === 'github' || user?.authProvider === 'sso' ? (
               <p className="text-sm text-muted-foreground">请在你登录 CDS 所用的账号服务里修改密码。</p>
             ) : (
-              <p className="text-sm text-muted-foreground">当前登录方式没有可在这里修改的密码。需要帮助时，请联系系统所有者。</p>
+              <p className="text-sm text-muted-foreground">当前登录方式没有可在这里修改的密码。需要帮助时，请联系系统管理员。</p>
             )}
           </Section>
         </div>}

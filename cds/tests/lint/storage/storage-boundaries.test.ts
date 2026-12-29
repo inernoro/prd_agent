@@ -1,4 +1,5 @@
 import { BSON } from 'mongodb';
+import * as diagnostics from '../../../src/services/main-thread-diagnostics.js';
 import policy from './policy.json';
 import { describe, expect, it, vi } from 'vitest';
 import { MongoSplitStateBackingStore } from '../../../src/infra/state-store/mongo-split-store.js';
@@ -29,6 +30,238 @@ async function fixture() {
 }
 
 describe('持久化架构验收', () => {
+  const audit = (id: string) => ({
+    id, at: 't', actor: 'test', branchId: 'test', action: 'save', scope: 'project', result: 'ok',
+  } as const);
+
+  it('局部快照与分区编码分别计时，私有分区共用标签，读回仍保持隔离', async () => {
+    const { state, store, reopen } = await fixture();
+    const label = 'private-actor-canary';
+    const first = { id: 'one', payload: { branches: [label] } };
+    const secret = { id: 'private', composeYaml: label };
+    Object.assign(state.projects![0], { envChangeLog: [{ id: label }] });
+    Object.assign(state, { configSnapshots: [first], pendingImports: [secret],
+      peerPairingCodes: [], releasePreflights: { [label]: { id: label } }, [label]: [] });
+    const record = vi.spyOn(diagnostics, 'recordMainThreadBreakdown');
+    try {
+      store.save(state, [{ kind: 'projects', id: 'a' }, { kind: 'global' }]);
+      await store.flush();
+      const initial = record.mock.calls;
+      const labels = initial.map(([name]) => name);
+      expect(labels.filter(name => name.startsWith('state.snapshot.slice.')).sort()).toEqual([
+        'state.snapshot.slice.global', 'state.snapshot.slice.projects',
+      ]);
+      for (const item of ['configSnapshots', 'envChangeLog', 'releasePreflights']) {
+        expect(labels.filter(name => name === 'state.history.' + item)).toHaveLength(1);
+      }
+      expect(labels.filter(name => name === 'state.history.private')).toHaveLength(2);
+      expect(JSON.stringify(initial)).not.toMatch(/private-actor-canary|pendingImports|peerPairingCodes|composeYaml/);
+      for (const [name, ms, bytes] of initial) {
+        if (name.startsWith('state.history.')) {
+          expect(Number.isFinite(ms) && ms >= 0).toBe(true);
+          expect(bytes ?? 0).toBe(0);
+        }
+      }
+      record.mockClear();
+      state.nextPortIndex++;
+      store.save(state, [{ kind: 'global' }]);
+      await store.flush();
+      expect(record.mock.calls.some(([name]) => name === 'state.history.envChangeLog')).toBe(false);
+      expect(record.mock.calls.some(([name]) => name === 'state.history.configSnapshots')).toBe(true);
+      const saved = await reopen();
+      expect(saved.configSnapshots).toEqual([first]);
+      expect(saved.pendingImports).toEqual([secret]);
+      expect(saved.projects![0].envChangeLog).toEqual([{ id: label }]);
+      expect(saved.nextPortIndex).toBe(state.nextPortIndex);
+    } finally {
+      record.mockRestore();
+    }
+  });
+
+  it('主控全局历史合读不串字段或私有数据，重复值与增量保存不丢', async () => {
+    const { handle, store, state, reopen } = await fixture();
+    const publicKeys = ['globalEnvironmentChangeLog', 'configSnapshots', 'dbLedger', 'destructiveOps',
+      'codeReviewTasks', 'acceptanceReports', 'agentRequestHistory', 'indexApplyAudits', 'mcpMonitorAudits',
+      'resourceCloneTasks', 'infraMaintenanceJobs', 'legacyDataCases'];
+    const values = Object.fromEntries(publicKeys.map((name, i) => [name,
+      i === 1 ? [{ id: name, payload: 'x'.repeat(18 * 256 * 1024) }] : [{ id: name }, { id: name }]]));
+    const privateLists = { pendingImports: [{ id: 'a', composeYaml: 'private-marker' }], peerPairingCodes: [] };
+    Object.assign(state, values, privateLists);
+    store.save(state);
+    await store.flush();
+    const calls: number[] = [];
+    const hidden: number[] = [];
+    let inflight = 0;
+    for (const [collection, histogram] of [[handle.history, calls], [handle.auth, hidden]] as const) {
+      const find = collection.find.bind(collection);
+      vi.spyOn(collection, 'find').mockImplementation((filter?: { _id?: { $in?: string[] } }) => ({
+        toArray: async () => {
+          expect(++inflight).toBe(1);
+          try {
+            const ids = filter?._id?.$in ?? [];
+            expect(ids.every(id => collection.docs.has(id))).toBe(true);
+            histogram.push(ids.length);
+            await Promise.resolve();
+            return await find(filter).toArray();
+          } finally { inflight--; }
+        },
+      }));
+    }
+    const saved = await reopen();
+    for (const [name, rows] of Object.entries({ ...values, ...privateLists })) {
+      expect((saved as any)[name]).toEqual(rows);
+    }
+    expect(Math.max(...calls, ...hidden)).toBeLessThanOrEqual(16);
+    expect(calls.length).toBeLessThanOrEqual(7);
+    expect(hidden.length).toBeLessThanOrEqual(2);
+    expect(JSON.stringify([...handle.history.docs.values()])).not.toContain('private-marker');
+    const updated = [...values.configSnapshots, { id: 'later' }];
+    Object.assign(saved, { configSnapshots: updated });
+    const incremental = new MongoSplitStateBackingStore(handle);
+    await incremental.init();
+    incremental.save(saved);
+    await incremental.flush();
+    const latest = await reopen();
+    for (const [name, rows] of Object.entries({ ...values, ...privateLists, configSnapshots: updated })) {
+      expect((latest as any)[name]).toEqual(rows);
+    }
+  });
+
+  it('主控全局历史同批读取失败不发布残缺快照，下一次独立加载仍能恢复', async () => {
+    const { handle, store, state, reopen } = await fixture();
+    const values = { configSnapshots: [{ id: 'one' }], dbLedger: [{ id: 'two' }] };
+    Object.assign(state, values);
+    store.save(state);
+    await store.flush();
+    const error = new Error('test-history-transport');
+    const read = vi.spyOn(handle.history, 'find').mockImplementationOnce(() => ({
+      toArray: async () => { throw error; },
+    }));
+    const failed = new MongoSplitStateBackingStore(handle);
+    await expect(failed.init()).rejects.toBe(error);
+    expect(failed.load()).toBeNull();
+    read.mockRestore();
+    expect(await reopen()).toMatchObject(values);
+  });
+
+  it('同批的全局字段指针互换或缺页均不能通过校验', async () => {
+    for (const kind of ['swap', 'missing']) {
+      const { handle, store, state, reopen } = await fixture();
+      Object.assign(state, { configSnapshots: [{ id: 'one' }], dbLedger: [{ id: 'two' }] });
+      store.save(state);
+      await store.flush();
+      const refs = (handle.global.docs.get('global')!.state as any).historyV1;
+      if (kind === 'swap') [refs.configSnapshots, refs.dbLedger] = [refs.dbLedger, refs.configSnapshots];
+      else handle.history.docs.delete(refs.configSnapshots);
+      await expect(reopen()).rejects.toThrow(/Incomplete or inconsistent/);
+    }
+  });
+
+  it('冷启动把同批项目历史合读，按所有者与字段校验，空页和重复记录不串项目', async () => {
+    const handle = new FakeSplitHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const projects = Array.from({ length: 33 }, (_, i) => ({
+      ...project('owner-' + i),
+      previewAddressAudit: [audit('event-' + i), audit('event-' + i)],
+      identityHistory: [],
+    }));
+    store.save({ ...emptyState(), projects });
+    await store.flush();
+    const expected = structuredClone(projects);
+    const sizes: number[] = [];
+    let reads = 0;
+    let peak = 0;
+    vi.spyOn(handle.history, 'find').mockImplementation((filter?: { _id?: { $in?: string[] } }) => ({
+      toArray: async () => {
+        const ids = filter?._id?.$in ?? [];
+        sizes.push(ids.length);
+        peak = Math.max(peak, ++reads);
+        await Promise.resolve();
+        reads--;
+        return ids.map(id => structuredClone(handle.history.docs.get(id)!)).reverse();
+      },
+    }));
+    const cold = new MongoSplitStateBackingStore(handle);
+    await cold.init();
+    expect(cold.load()!.projects).toStrictEqual(expected);
+    expect(peak).toBe(1);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(16);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(33 * 3);
+    expect(sizes.length).toBeLessThanOrEqual(9);
+    expect(cold.startupStages.map(row => row.name)).toEqual(expect.arrayContaining(['mongo-global-history', 'mongo-project-history']));
+  });
+
+  it('同批的错项目指针和缺页只隔离所属项目，不能影响后续读写', async () => {
+    const { handle, store, state } = await fixture();
+    for (const item of state.projects) {
+      item.previewAddressAudit = [audit(item.id)];
+    }
+    store.save(state);
+    await store.flush();
+    const root = (id: string) => (handle.projects.docs.get(id)!.doc as { historyV1: { previewAddressAudit: string } }).historyV1;
+    root('a').previewAddressAudit = root('c').previewAddressAudit;
+    const [page] = JSON.parse(handle.history.docs.get(root('b').previewAddressAudit)!.body);
+    handle.history.docs.delete(page);
+    const cold = new MongoSplitStateBackingStore(handle);
+    await cold.init();
+    const reopened = cold.load()!;
+    const [a, b, c] = reopened.projects!;
+    for (const row of [a, b]) {
+      expect(row.paused).toBe(true);
+      expect(row.previewAddressAudit).toBeUndefined();
+      expect(row).not.toHaveProperty('historyV1');
+      await expect(cold.flush(row.id)).rejects.toThrow('CDS history');
+    }
+    expect(c.previewAddressAudit).toEqual([audit('c')]);
+    expect(c.paused).not.toBe(true);
+    c.name = 'still writable';
+    cold.save(reopened, [{ kind: 'projects', id: c.id }]);
+    await cold.flush(c.id);
+    expect(handle.projects.docs.get(c.id)!.doc.name).toBe(c.name);
+    expect(handle.projects.docs.get('a')!.doc).toHaveProperty('historyV1');
+  });
+
+  it('同批长历史分页不超限，顺序恢复并保留后续增量保存', async () => {
+    const { handle, store, state, reopen } = await fixture();
+    for (const [i, owner] of state.projects.entries()) {
+      owner.envChangeLog = [{ ts: 't', op: 'set', keys: [owner.id.repeat(i ? 120 : 17 * 256 * 1024)] }];
+      owner.previewAddressAudit = [audit(owner.id)];
+    }
+    const expected = structuredClone(state.projects);
+    store.save(state);
+    await store.flush();
+    const calls: number[] = [];
+    vi.spyOn(handle.history, 'find').mockImplementation((filter?: { _id?: { $in?: string[] } }) => ({
+      toArray: async () => {
+        const ids = [...new Set(filter?._id?.$in ?? [])];
+        calls.push(filter?._id?.$in?.length ?? 0);
+        return ids.map(id => structuredClone(handle.history.docs.get(id)!)).reverse();
+      },
+    }));
+    const cold = new MongoSplitStateBackingStore(handle);
+    await cold.init();
+    const current = cold.load()!;
+    expect(current.projects).toStrictEqual(expected);
+    expect(Math.max(...calls)).toBe(16);
+    current.projects![2].previewAddressAudit!.push(audit('next'));
+    cold.save(current, [{ kind: 'projects', id: 'c' }]);
+    await cold.flush('c');
+    expect((await reopen()).projects).toStrictEqual(current.projects);
+  });
+
+  it('数据库传输失败会终止整次恢复，不能误报为项目缺页', async () => {
+    const { handle, store, state } = await fixture();
+    for (const item of state.projects) item.identityHistory = [];
+    store.save(state);
+    await store.flush();
+    const failure = new Error('test history transport offline');
+    vi.spyOn(handle.history, 'find').mockReturnValueOnce({ toArray: async () => { throw failure; } });
+    const cold = new MongoSplitStateBackingStore(handle);
+    await expect(cold.init()).rejects.toBe(failure);
+    expect(cold.startupStages).toEqual([]);
+  });
+
   it('空库首批让出执行权时，不能删除后来已单独确认的新项目', async () => {
     const handle = new FakeSplitHandle();
     const store = new MongoSplitStateBackingStore(handle);

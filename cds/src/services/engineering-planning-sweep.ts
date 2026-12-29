@@ -9,7 +9,9 @@ function lastSweepCutoff(now: Date) {
 }
 
 /** Process the latest Shanghai cutoff on startup, then run once at each daily cutoff. */
-export function startPlanningSweep({ projects, sweep, onError, now = () => new Date() }: {
+export function startPlanningSweep({ projects, sweep, onError, now = () => new Date(), deferFirstRun }: {
+  /** Only the initial catch-up can wait for dashboard handoff. */
+  deferFirstRun?: (start: () => void) => void;
   projects: () => Iterable<string>;
   sweep: (project: string, through: Date, signal: AbortSignal) => Promise<void>;
   onError: () => void;
@@ -18,12 +20,11 @@ export function startPlanningSweep({ projects, sweep, onError, now = () => new D
   const shutdown = new AbortController();
   const { signal } = shutdown;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let running: Promise<void>;
+  let running: Promise<void> | undefined;
   let currentCutoff = 0;
   const finished = new Set<string>();
 
-  function tick() {
-    const cutoff = lastSweepCutoff(now());
+  function tick(cutoff = lastSweepCutoff(now())) {
     if (cutoff !== currentCutoff) {
       currentCutoff = cutoff;
       finished.clear();
@@ -51,7 +52,13 @@ export function startPlanningSweep({ projects, sweep, onError, now = () => new D
     });
   }
 
-  tick();
+  // Capture before the handoff. If it crosses 06:00, tick schedules the new cutoff immediately afterwards.
+  const firstCutoff = lastSweepCutoff(now());
+  const start = () => {
+    if (!signal.aborted && !running) tick(firstCutoff);
+  };
+  if (deferFirstRun) deferFirstRun(start);
+  else start();
   return async () => {
     shutdown.abort();
     clearTimeout(timer);

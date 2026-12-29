@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { getLogs } from '@/lib/api';
-import { appDisplayName, gatewayRejection, DASH, fmtCompact, fmtCost, fmtMs, fmtShortTime, shortModelName, statusBadgeStyle, type ColumnDef } from '@/lib/logsHelpers';
+import { appDisplayName, gatewayRejection, DASH, fmtCompact, fmtCost, fmtMs, fmtShortTime, shortModelName, upstreamModelName, statusBadgeStyle, type ColumnDef } from '@/lib/logsHelpers';
+import { diagnoseFailure } from '@/lib/failureDiagnosis';
 import type { LlmLogListItem, LogsListParams, LogTaskSummary } from '@/lib/types';
 import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
 import { Button, Chip, Spinner } from './ui';
@@ -120,7 +121,7 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
   };
   const span = summary.running ? null : summary.elapsedMs;
   const other = summary.count - summary.failed - summary.running - summary.succeeded;
-  const model = anchor.logicalModelPublicId || anchor.model || DASH;
+  const model = upstreamModelName(anchor) || DASH;
   const provider = anchor.platformName || anchor.provider || DASH;
   const hasStatus = columns.some(c => c.key === 'status');
   const state = (
@@ -191,7 +192,7 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
           </div>
           {items.map(item => {
             const status = statusBadgeStyle(item.status, item.status === 'failed' && (item.statusCode ?? 0) < 400 ? null : item.statusCode);
-            const model = item.logicalModelPublicId || item.model;
+            const model = upstreamModelName(item) || DASH;
             const offset = Date.parse(item.startedAt) - Date.parse(anchor.startedAt);
             const duration = item.durationMs;
             return (
@@ -207,7 +208,12 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
                 </span>
                 <span>{fmtMs(duration)}</span>
                 <span>{item.inputTokens == null && item.outputTokens == null ? DASH : fmtCompact((item.inputTokens ?? 0) + (item.outputTokens ?? 0)) + ' Token'}</span>
-                <span>{status.quiet ? status.label : <Chip label={gatewayRejection(item)?.label ?? status.label} title={status.label} color={status.color} bg={status.bg} />}</span>
+                <span>{status.quiet ? status.label : (() => {
+                  const diag = item.status === 'failed' ? diagnoseFailure(item) : null;
+                  const label = gatewayRejection(item)?.label ?? diag?.shortLabel ?? status.label;
+                  const tip = diag ? `${diag.whatHappened}（${diag.ownerLabel}）` : status.label;
+                  return <Chip label={label} title={tip} color={status.color} bg={status.bg} />;
+                })()}</span>
                 <ChevronRight size={14} />
               </button>
             );

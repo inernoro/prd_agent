@@ -104,13 +104,18 @@ describe('用户日志独立读取与有界发送', () => {
     expect(f.streams.getStats().admitted).toBe(0); expect(ssePendingBudget.bytes).toBe(0);
   }, 15000);
   it('真实HTTP暂停读取不拖住正常查看者，12MiB末尾归档有界且明确截断', async () => {
-    const f = await routeFixture('fixture-fast'); const slow = await open(f.url, true); const fast = await open(f.url);
+    const f = await routeFixture('fixture-fast');
+    const save = vi.spyOn(f.state, 'save');
+    const slow = await open(f.url, true); const fast = await open(f.url);
     await until(() => fast.ended(), 1500); await until(() => f.hub.getStats().readers === 0);
     const archives = f.state.getContainerLogArchives('fixture-branch');
     if (process.env.CDS_USER_LOG_REFERENCE === '1') console.info(JSON.stringify({ archiveBytes: archives.map(x => x.byteLength), fastBytes: fast.bytes() }));
     expect(fast.bytes()).toBeGreaterThan(12 * 1024 * 1024);
     expect(archives.length).toBeGreaterThanOrEqual(1); expect(archives.every(x => x.byteLength <= 256 * 1024 + 128)).toBe(true);
     expect(archives.some(x => x.logs?.includes('FAST-END') && x.logs.includes('已截断'))).toBe(true);
+    // 日志尾部在 global.containerLogArchives 内，任一连接收尾都不应触发全站复制。
+    expect(save).toHaveBeenCalledTimes(archives.length);
+    for (const [hints] of save.mock.calls) expect(hints).toEqual([{ kind: 'global' }]);
     expect(f.events.some(e => e.action === 'container.logs.stream-backpressure')).toBe(true);
     expect(ssePendingBudget.bytes).toBe(0); slow.request.destroy();
   }, 20000);

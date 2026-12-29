@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { DatabasePassService } from '../../src/services/database-pass.js';
+import { createHumanProjectAccessMiddleware } from '../../src/middleware/human-project-access.js';
 import { createBranchRouter } from '../../src/routes/branches.js';
-import { attachSqlServerPreview, requiresLocalSqlServerPreview } from '../../src/services/sqlserver-preview.js';
+import { previewReadGrants, attachSqlServerPreview, requiresLocalSqlServerPreview } from '../../src/services/sqlserver-preview.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import { createOperatorConsoleRouter } from '../../src/routes/operator-console.js';
 import { cdsEventsBus } from '../../src/services/cds-events-bus.js';
@@ -122,6 +123,12 @@ function makeHarness(): {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
+    if (req.headers['x-test-session-admin'] === '1') {
+      Object.assign(req, {
+        cdsUser: { username: 'stored-admin', isSystemOwner: false, isAdministrator: true, authProvider: 'local', status: 'active' },
+        cdsSession: { id: 'local-session' },
+      });
+    }
     if (req.headers['x-test-cookie-auth'] === '1') {
       (req as any)._cdsCookieAuth = true;
       (req as any)._cdsBasicHumanAuth = true;
@@ -131,6 +138,9 @@ function makeHarness(): {
         authProvider: 'legacy',
       };
     }
+    if (req.headers['x-test-viewer']) {
+      Object.assign(req, { cdsUser: { id: 'viewer', status: 'active', authProvider: 'local' }, cdsSession: { id: 'signed-in' } });
+    }
     if (req.headers['x-test-project-key']) {
       (req as any).cdsProjectKey = { projectId: req.headers['x-test-project-key'] === '1' ? 'prd-agent' : 'other-project', keyId: 'test-key' };
     }
@@ -139,6 +149,7 @@ function makeHarness(): {
     }
     next();
   });
+  app.use(createHumanProjectAccessMiddleware(stateService));
   app.use('/api', createBranchRouter({ stateService, worktreeService, containerService, shell, config, sqlConsoleExecutor: sqlExecutor,
     registry: new ExecutorRegistry(stateService) }));
   return { tmpDir, config, stateService, shell, app, sqlExecutor };
@@ -965,9 +976,48 @@ describe('resource database access', () => {
       return { ...h, container, probe, create, stored, restore };
     }
 
-    async function approve(id: string, scope = 'once') {
+    it('网页只读查表复用项目授权和实名管理员身份，不能转授、写入或继续使用旧实例', async () => {
+      const h = await start();
+      const url = '/api/branches/main-branch/resources/infra%3Asales/data/sqlserver-read';
+      const admin = { 'x-test-session-admin': '1' };
+      const call = (payload: unknown, headers: Record<string, string> = owner) => request(server!, 'POST', url, payload, headers);
+      const catalog = { action: 'catalog' };
+      const open = { action: 'open', database: 'Preview_2026', minutes: 5 };
+      const data = { guid: '12345678-abcd-1234-abcd-123456789012', tables: [{ id: 7, schema: 'dbo', name: 'Items' }] };
+      h.create.mockImplementation(script => {
+        const value = script.includes('sys.databases') ? [{ name: 'Preview_2026' }]
+          : script.includes('sp_executesql') ? { columns: [{ name: 'Text', id: 1 }], rows: [{ 1: 'PRIVATE_ROW' }] } : data;
+        return { exitCode: 0, stderr: '', stdout: 'CDS_READ:' + Buffer.from(JSON.stringify(value), 'utf16le').toString('hex') };
+      });
+      for (const headers of [{}, project, badProject, { 'x-test-ai-session': '1' }, { 'x-test-viewer': '1' }]) {
+        expect((await call(catalog, headers)).status).toBe(403);
+      }
+      expect((await call({ ...open, sql: 'UPDATE Items SET x = 0' })).status).toBe(400);
+      expect((await call({ ...open, database: 'master' })).status).toBe(400);
+      expect((await call({ ...open, minutes: 31 })).status).toBe(400);
+      expect(h.create).not.toHaveBeenCalled();
+      for (const human of [owner, admin]) {
+        expect((await call(catalog, human)).body.databases).toEqual(['Preview_2026']);
+      }
+      const session = await call(open, admin);
+      expect(session.status).toBe(200);
+      expect(session.body).not.toHaveProperty('guid');
+      const read = { action: 'read', id: session.body.id, tableId: 7, limit: 10 };
+      expect((await call(read)).status).toBe(410);
+      expect((await call({ ...read, database: 'other' }, admin)).status).toBe(400);
+      expect((await call({ ...read, tableId: 8 }, admin)).status).toBe(400);
+      expect((await call({ ...read, limit: 100 }, admin)).status).toBe(400);
+      expect((await call(read, admin)).body.rows).toEqual([['PRIVATE_ROW']]);
+      h.container.id = 'b'.repeat(64);
+      expect((await call(read, admin)).status).toBe(410);
+      expect((await call({ action: 'close', id: read.id }, admin)).body).toEqual({ ended: true });
+      expect(JSON.stringify(h.stateService.getActivityLogs('prd-agent'))).not.toContain('PRIVATE_ROW');
+      expect(h.sqlExecutor).not.toHaveBeenCalled();
+    });
+
+    async function approve(id: string, scope = 'once', approver: Record<string, string> = owner) {
       const url = endpoint + 's/' + id;
-      expect((await request(server!, 'POST', url + '/approve', { scope }, owner)).status).toBe(200);
+      expect((await request(server!, 'POST', url + '/approve', { scope }, approver)).status).toBe(200);
       for (let i = 0; i < 50; i++) {
         const { body } = await request(server!, 'GET', url, undefined, project);
         if (['completed', 'failed'].includes(body.request.status)) return body;
@@ -1029,13 +1079,97 @@ describe('resource database access', () => {
         return { ...h, entry, env, runtime, attach, sql };
       }
 
+      it.each(['explicit', 'implicit'])('网页查表经项目授权中间件，只放行预览分支的已授权库表并响应撤销（%s）', async source => {
+        const h = await scenario();
+        h.entry.branch = 'feature/goose-migrations';
+        const root = source === 'implicit' ? h.config.repoRoot : path.join(h.tmpDir, 'linked-repo');
+        if (source === 'explicit') h.stateService.updateProject(args.projectId, { repoPath: root });
+        let remote = 'main';
+        let promoteOnRead = false;
+        h.shell.addResponsePattern(/^git ls-remote --symref origin HEAD$/, (_, options) => ({
+          exitCode: options?.cwd === root && remote ? 0 : 1, stderr: '',
+          stdout: remote ? `ref: refs/heads/${remote}\tHEAD\n${sha}\tHEAD\n` : '',
+        }));
+        const url = '/api/branches/main-branch/resources/infra%3Asales/data/';
+        const member = { 'x-test-viewer': '1' };
+        const call = (body: object, route = 'sqlserver-read') => request(server!, 'POST', url + route, body, member);
+        const catalog = { action: 'catalog' };
+        expect((await call(catalog)).body.error).toBe('human_project_forbidden');
+        h.stateService.addProjectGrant({
+          id: 'pg_viewer', projectId: args.projectId, principalId: 'human:viewer',
+          origin: 'approved', grantedAt: new Date().toISOString(),
+        });
+        expect((await call(catalog, 'query-write')).body.error).toBe('human_project_forbidden');
+        expect((await call(catalog, 'sqlserver-read/write')).body.error).toBe('human_project_forbidden');
+        expect((await call(catalog)).status).toBe(403);
+        const submission = await submitPreview();
+        await approve(submission.body.request.id);
+        h.env.DatabaseMigration__Enabled = 'true';
+        const afterStart = await h.attach(h.runtime());
+        await afterStart!();
+        expect(await call(catalog)).toMatchObject({ status: 200, body: { databases: [args.database] } });
+        const open = { action: 'open', database: args.database, minutes: 5 };
+        expect((await call({ ...open, database: 'Other' })).status).toBe(403);
+        h.create.mockImplementation(script => {
+          if (promoteOnRead && script.includes('sp_executesql')) remote = h.entry.branch;
+          const value = script.includes('sp_executesql')
+            ? { columns: [{ name: 'Id', id: 1 }], rows: [{ 1: '1' }] }
+            : { guid, tables: [{ id: 7, schema: 'dbo', name: 'Activity' }] };
+          const parts = Buffer.from(JSON.stringify(value), 'utf16le').toString('hex').match(/.{1,480}/g)!;
+          return { exitCode: 0, stderr: '', stdout: parts.map(part => 'CDS_READ:' + part).join('\n') };
+        });
+        const access = await call(open);
+        expect(access).toMatchObject({ status: 200 });
+        expect(h.create.mock.calls.at(-1)?.[0]).toContain("t.object_id IN (OBJECT_ID(N'[dbo].[Activity]', N'U'), OBJECT_ID(N'[dbo].[Extend]', N'U'))");
+        expect(access.body.tables).toEqual([{ id: 7, schema: 'dbo', name: 'Activity' }]);
+        const read = { action: 'read', id: access.body.id, tableId: 7, limit: 10 };
+        expect((await call({ ...read, tableId: 8 })).status).toBe(400);
+        expect((await call(read)).body.rows).toEqual([['1']]);
+        expect(h.create.mock.calls.at(-1)?.[0]).toContain("EXECUTE AS USER = N'preview_ro'");
+        expect((await call({ action: 'close', id: read.id })).body.ended).toBe(true);
+        expect((await call(read)).status).toBe(410);
+        const next = await call(open);
+        expect(next.status).toBe(200);
+        promoteOnRead = true;
+        const blocked = await call({ ...read, id: next.body.id });
+        expect(blocked.status).toBe(403);
+        expect(blocked.body).not.toHaveProperty('rows');
+        expect(remote).toBe(h.entry.branch);
+        promoteOnRead = false;
+        expect((await call(catalog)).status).toBe(403);
+        h.stateService.updateProject(args.projectId, { gitDefaultBranch: 'stale' });
+        expect((await call({ ...read, id: next.body.id })).status).toBe(403);
+        remote = '';
+        expect((await call(catalog)).status).toBe(409);
+        remote = 'main';
+        h.stateService.updateProject(args.projectId, { gitDefaultBranch: h.entry.branch });
+        expect((await call(catalog)).status).toBe(403);
+        expect((await call({ ...read, id: next.body.id })).status).toBe(403);
+        const privileged = await request(server!, 'POST', url + 'sqlserver-read', open, owner);
+        expect(privileged.status).toBe(200);
+        await request(server!, 'POST', url + 'sqlserver-read', { action: 'close', id: privileged.body.id }, owner);
+        h.stateService.updateProject(args.projectId, { gitDefaultBranch: 'develop' });
+        expect((await call(catalog)).status).toBe(200);
+        h.entry.branch = 'develop';
+        expect((await call(catalog)).status).toBe(403);
+        h.entry.branch = 'main';
+        expect((await call(catalog)).status).toBe(403);
+        h.entry.branch = 'feature/goose-migrations';
+        h.stateService.revokeProjectGrant('pg_viewer');
+        expect((await call({ ...read, id: next.body.id })).body.error).toBe('human_project_forbidden');
+      });
+
       it.each(['existing', 'create'])('仅按批准的提交交付，迁移后再授予指定表的查询，模式 %s', async mode => {
         const h = await scenario();
         const res = await submitPreview({ mode });
         expect(res.body.receipt).toMatchObject({ status: 'pending' });
         expect(h.sql()).not.toMatch(/CREATE (DATABASE|LOGIN)|GRANT /);
         h.restore();
-        const done = await approve(res.body.request.id, 'session');
+        const approver = mode === 'existing' ? { 'x-test-session-admin': '1' } : owner;
+        const inbox = await request(server!, 'GET', endpoint + 's?view=inbox', undefined, approver);
+        expect(inbox.body.pending).toContainEqual(expect.objectContaining({ id: res.body.request.id, opId }));
+        const done = await approve(res.body.request.id, 'session', approver);
+        expect(done.request.approvedBy).toBe(mode === 'existing' ? 'stored-admin' : 'owner');
         expect(done.receipt).toMatchObject({ status: 'completed', verification: { kind: 'sqlserver_preview', prepared: true } });
         expect(done.request.approvedScope).toBe('once');
         expect(h.sql().includes('CREATE DATABASE [preview_db]')).toBe(mode === 'create');
@@ -1055,7 +1189,10 @@ describe('resource database access', () => {
         expect(runtime.env.DatabaseMigration__ConnectionString).toContain('User ID=cds_migrate_');
         expect(runtime.env.DatabaseMigration__ConnectionString).not.toContain('private-secret');
         expect(h.sql()).not.toContain('GRANT SELECT ON OBJECT');
+        const grants = () => previewReadGrants(h.stateService, h.stateService.getBranch('main-branch')!, 'infra:sales');
+        expect(grants()).toEqual([]);
         await afterStart!();
+        expect(grants()).toMatchObject([{ database: 'preview_db', tables: ['dbo.Activity', 'dbo.Extend'], login: 'preview_ro' }]);
         expect(h.sql().match(/GRANT SELECT ON OBJECT::.*TO \[preview_ro\]/g)).toEqual([
           'GRANT SELECT ON OBJECT::[dbo].[Activity] TO [preview_ro]', 'GRANT SELECT ON OBJECT::[dbo].[Extend] TO [preview_ro]',
         ]);
@@ -2018,7 +2155,7 @@ describe('resource database access', () => {
     expect(computedMemberBypass.status).toBe(400);
   });
 
-  it('describes planned workbench capability for SQL Server and RabbitMQ resources', async () => {
+  it('describes read-only SQL Server and planned RabbitMQ workbenches', async () => {
     const harness = makeHarness();
     tmpDir = harness.tmpDir;
     harness.stateService.addInfraService({
@@ -2056,8 +2193,7 @@ describe('resource database access', () => {
     expect(sqlServer.status).toBe(200);
     expect(sqlServer.body.capability.runtimeKey).toBe('sqlserver');
     expect(sqlServer.body.capability.runtime).toBe('sql');
-    expect(sqlServer.body.capability.runner).toBe('planned');
-    expect(sqlServer.body.capability.defaultCommand).toContain('SELECT TOP 50');
+    expect(sqlServer.body.capability).toMatchObject({ runner: 'sqlserver-read', ready: true, writeSupported: false, defaultCommand: '' });
 
     expect(rabbit.status).toBe(200);
     expect(rabbit.body.capability.runtimeKey).toBe('rabbitmq');

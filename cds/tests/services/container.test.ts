@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import ts from 'typescript';
 import { clearContainerLifecycleIntentsForTest, findRecentContainerLifecycleIntent } from '../../src/services/container-diagnostics.js';
+import { computeCdsInstanceId } from '../../src/services/orphan-container-reaper.js';
 import { ContainerService, applyProfileOverride, resolveEffectiveProfile } from '../../src/services/container.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import type { CdsConfig, BranchEntry, BuildProfile, BuildProfileOverride, ServiceState } from '../../src/types.js';
@@ -1205,6 +1206,28 @@ describe('ContainerService', () => {
     });
 
 
+    it('重启只接受单个 Docker 名称或 ID，自动唤醒核实标签并绑定容器 ID',async()=>{
+      const context={projectId:'app',branchId:'app-main',profileId:'api',operation:'branch-auto-wake'};
+      const id='b'.repeat(64);
+      const row={id,managed:'true',type:'app',project:'app',branch:'app-main',profile:'api',
+        instance:computeCdsInstanceId(makeConfig().repoRoot)};
+      const before=mock.commands.length;
+      for (const input of ['', 'two words', '-option', 'line\nbreak']) {
+        expect(await service.restartServiceInPlace(input, undefined, context)).toBe(false);
+      }
+      expect(mock.commands).toHaveLength(before);
+      let result=JSON.stringify({...row,profile:'different'});
+      mock.addResponsePattern(/docker inspect --type container/,()=>({stdout:result,exitCode:0,stderr:''}));
+      expect(await service.restartServiceInPlace('app-api',undefined,context)).toBe(false);
+      expect(mock.commands.some(c=>c.startsWith('docker restart'))).toBe(false);
+      result=JSON.stringify(row);
+      mock.addResponsePattern(/^docker restart -- /,()=>({stdout:id,exitCode:0,stderr:''}));
+      vi.spyOn(service as any,'waitForContainerAlive').mockResolvedValue(undefined);
+      vi.spyOn(service as any,'captureContainerDiagnostics').mockResolvedValue({});
+      expect(await service.restartServiceInPlace('app-api',undefined,context)).toBe(true);
+      expect(mock.commands).toContain(`docker restart -- '${id}'`);
+    });
+
     it('records operationId on docker restart events', async () => {
       const records: Array<{ action: string; operationId?: string | null; branchId?: string | null; details?: Record<string, unknown> }> = [];
       service = new ContainerService(mock, makeConfig(), undefined, {
@@ -1218,12 +1241,12 @@ describe('ContainerService', () => {
         },
       }, undefined, undefined, unitBindMountInspector);
       vi.spyOn(service as any, 'waitForContainerAlive').mockResolvedValue(undefined);
-      mock.addResponse('docker inspect --format="{{.State.Status}}" cds-feature-a-api', {
+      mock.addResponse(`docker inspect --format="{{.State.Status}}" 'cds-feature-a-api'`, {
         stdout: 'exited',
         stderr: '',
         exitCode: 0,
       });
-      mock.addResponse('docker restart cds-feature-a-api', {
+      mock.addResponse("docker restart -- 'cds-feature-a-api'", {
         stdout: 'cds-feature-a-api',
         stderr: '',
         exitCode: 0,
@@ -1257,6 +1280,81 @@ describe('ContainerService', () => {
   });
 
   describe('remove (destroy — container deleted)', () => {
+    describe('清理已停止的损坏容器', () => {
+      const id = '1'.repeat(64);
+      const name = 'cds-feature-a-api';
+      const context = () => ({ assertCurrent: vi.fn(), projectId: 'default', branchId: 'feature-a', profileId: 'api', stoppedApp: { containerId: id } });
+      const stopped = { id, name: '/' + name, status: 'exited', running: false, restarting: false,
+        managed: 'true', type: 'app', instance: computeCdsInstanceId(makeConfig().repoRoot),
+        project: 'default', branch: 'feature-a', profile: 'api' };
+      const missing = (target: string) => ({ stdout: '', stderr: 'Error: No such object: ' + target, exitCode: 1 });
+      const ok = (value: object) => ({ stdout: JSON.stringify(value), stderr: '', exitCode: 0 });
+      const mutations = () => mock.commands.filter(c => /docker (stop|rm|kill|restart) /.test(c));
+
+      it('只按已确认停止的容器 ID 删除，不发 stop 或强制删除，删除后再次确认', async () => {
+        let deleted = false;
+        mock.addResponsePatternFirst(/docker inspect/, cmd => deleted ? missing(cmd.input?.includes(id) ? id : name) : ok(stopped));
+        mock.addResponsePatternFirst(/docker rm/, () => { deleted = true; return { stdout: id, stderr: '', exitCode: 0 }; });
+        await service.remove(name, context());
+        expect(mutations()).toEqual(['docker rm ' + id]);
+        expect(mock.commands.filter(c => c.includes('docker inspect')).length).toBeGreaterThanOrEqual(3);
+      });
+
+      it.each([{ running: true }, { status: 'created' }, { restarting: true }, { project: 'other' },
+        { id: '2'.repeat(64) }, { name: '/another' }, { instance: 'other' }, { profile: 'new' }, { type: 'infra' }])(
+        '不动未确认停止或身份不符的对象 %j', async patch => {
+          mock.addResponsePatternFirst(/docker inspect/, () => ok({ ...stopped, ...patch }));
+          await expect(service.remove(name, context())).rejects.toThrow();
+          expect(mutations()).toEqual([]);
+        });
+
+      it('清单返回后已启动时保留服务，Docker 拒绝删除不能算成功', async () => {
+        mock.addResponsePatternFirst(/docker inspect/, () => ok(stopped));
+        mock.addResponsePatternFirst(/docker rm/, () => ({ stdout: '', stderr: 'running', exitCode: 1 }));
+        await expect(service.remove(name, context())).rejects.toThrow();
+        expect(mutations()).toEqual(['docker rm ' + id]);
+      });
+
+      it('命令成功但仍可查询原容器时保持未确认', async () => {
+        mock.addResponsePatternFirst(/docker inspect/, () => ok(stopped));
+        mock.addResponsePatternFirst(/docker rm/, () => ({ stdout: id, stderr: '', exitCode: 0 }));
+        await expect(service.remove(name, context())).rejects.toThrow();
+        expect(mutations()).toEqual(['docker rm ' + id]);
+      });
+
+      it('只有名称与 ID 都准确报告不存在才按已清理处理', async () => {
+        mock.addResponsePatternFirst(/docker inspect/, cmd => missing(cmd.input?.includes(id) ? id : name));
+        await expect(service.remove(name, context())).resolves.toBeUndefined();
+        expect(mutations()).toEqual([]);
+      });
+
+      it('旧 ID 仍存在但名称已被修改，不能把名称消失当成安全清理', async () => {
+        mock.addResponsePatternFirst(/docker inspect/, cmd => cmd.input?.includes(id) ? ok({ ...stopped, name: '/renamed' }) : missing(name));
+        await expect(service.remove(name, context())).rejects.toMatchObject({ reason: 'identity_unconfirmed' });
+        expect(mutations()).toEqual([]);
+      });
+
+      it('检查命令返回残缺内容时不按不存在处理', async () => {
+        mock.addResponsePatternFirst(/docker inspect/, () => ({ stdout: 'partial', stderr: '', exitCode: 0 }));
+        await expect(service.remove(name, context())).rejects.toMatchObject({ reason: 'inspect_unavailable' });
+        expect(mutations()).toEqual([]);
+      });
+
+      it('其他容器的不存在回执、超时或接口异常均不算成功', async () => {
+        mock.addResponsePatternFirst(/docker inspect/, () => missing('other'));
+        await expect(service.remove(name, context())).rejects.toThrow();
+        expect(mutations()).toEqual([]);
+      });
+
+      it('保护已重新监听的静态服务', async () => {
+        const stop = vi.fn();
+        (service as any).staticSites = { has: () => true, inspect: () => undefined, stop };
+        await expect(service.remove(name, context())).rejects.toThrow();
+        expect(stop).not.toHaveBeenCalled();
+        expect(mock.commands).toEqual([]);
+      });
+    });
+
     it('docker stop then docker rm', async () => {
       mock.addResponsePattern(/docker stop/, () => ({ stdout: '', stderr: '', exitCode: 0 }));
       mock.addResponsePattern(/docker rm/, () => ({ stdout: '', stderr: '', exitCode: 0 }));

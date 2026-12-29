@@ -6,7 +6,7 @@ namespace PrdAgent.LlmGw.KeyPockets;
 public static class PocketSchedulePolicy
 {
     public const string CollectionName = "llmgw_key_pocket_groups";
-    public const int MaxPockets = 3;
+    public const int MaxPockets = 6;
 
     public static string PocketRoleLabel(int slot) => slot switch
     {

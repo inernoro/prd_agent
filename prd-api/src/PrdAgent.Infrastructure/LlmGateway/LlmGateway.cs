@@ -3040,7 +3040,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             ApplyOpenRouterAttribution(httpRequest, resolution.ApiUrl, request.AppCallerCode);
 
             // 5. 写入日志（开始）
-            logId = await StartRawLogAsync(request, gatewayResolution, endpoint, requestBodyForLog, startedAt, ct);
+            RecordSpeechIdentity(request, resolution, httpRequest, rawProviderAttempts[^1]);
+            logId = await StartRawLogAsync(request, gatewayResolution, endpoint, requestBodyForLog, startedAt, ct, rawProviderAttempts[^1]);
 
             // 6. 发送请求
             using var outboundClients = new UpstreamProxyClientScope(_httpClientFactory, IsExternalTenant(request.Context?.TenantId));
@@ -3055,7 +3056,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 "  Endpoint: {Endpoint}\n" +
                 "  IsMultipart: {IsMultipart}",
                 request.AppCallerCode,
-                resolution.ActualModel,
+                rawProviderAttempts[^1].Model,
                 resolution.ActualPlatformName ?? resolution.ActualPlatformId,
                 endpoint,
                 request.IsMultipart);
@@ -3139,6 +3140,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
                     AddPendingProviderAttempt(rawProviderAttempts, resolution, gatewayTransport,
                         $"pocket quota exhausted with HTTP {(int)response.StatusCode}, switched to pocket #{resolution.PocketSlot}");
+                    RecordSpeechIdentity(request, resolution, pocketRetryBuild.HttpRequest, rawProviderAttempts[^1]);
                     response.Dispose();
                     gatewayResolution = resolution.ToGatewayResolution(billingAlerts);
                     submitStartedAt = DateTime.UtcNow;
@@ -3279,6 +3281,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     };
                 }
 
+                RecordSpeechIdentity(request, resolution, nextBuild.HttpRequest, rawProviderAttempts[^1]);
                 if (providerLease is not null)
                 {
                     await providerLease.DisposeAsync();
@@ -3322,7 +3325,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     "  IsMultipart: {IsMultipart}\n" +
                     "  Attempt: {Attempt}/{AttemptCount}",
                     request.AppCallerCode,
-                    resolution.ActualModel,
+                    rawProviderAttempts[^1].Model,
                     resolution.ActualPlatformName ?? resolution.ActualPlatformId,
                     endpoint,
                     request.IsMultipart,
@@ -5663,19 +5666,39 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         return arr;
     }
 
+    private void RecordSpeechIdentity(GatewayRawRequest request, ModelResolutionResult resolution,
+        HttpRequestMessage wire, LlmProviderAttempt attempt)
+    {
+        if (IsSpeechRawRequest(request) && resolution.IsExchange &&
+            _transformerRegistry.Get(resolution.ExchangeTransformerType) is DoubaoTtsTransformer)
+        {
+            attempt.SpeechOfferingId = resolution.OfferingId;
+            DoubaoTtsTransformer.RecordIdentity(wire, resolution.ExchangeTransformerConfig, attempt);
+        }
+    }
+
     private async Task<string?> StartRawLogAsync(
         GatewayRawRequest request,
         GatewayModelResolution resolution,
         string endpoint,
         string requestBodyForLog,
         DateTime startedAt,
-        CancellationToken ct)
+        CancellationToken ct,
+        LlmProviderAttempt? sent = null)
     {
         if (_logWriter == null) return null;
 
         try
         {
             var isSpeech = IsSpeechRawRequest(request);
+            var attempts = BuildProviderAttempts(resolution, request.Context?.GatewayTransport ?? GatewayTransports.Http);
+            if (sent?.SpeechBillingResourceId is not null)
+            {
+                // 开始快照与后续会被更新的发送记录保持独立。
+                attempts[^1].Model = sent.Model;
+                attempts[^1].SpeechBillingResourceId = sent.SpeechBillingResourceId;
+                attempts[^1].SpeechOfferingId = sent.SpeechOfferingId;
+            }
             if (isSpeech) requestBodyForLog = RedactSpeechRequestForLog(requestBodyForLog);
             var redactedBody = request.IsMultipart
                 ? requestBodyForLog
@@ -5685,7 +5708,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 new LlmLogStart(
                     RequestId: request.Context?.RequestId ?? Guid.NewGuid().ToString("N"),
                     Provider: resolution.ActualPlatformName ?? resolution.ActualPlatformId,
-                    Model: resolution.ActualModel,
+                    Model: attempts[^1].Model ?? resolution.ActualModel,
                     LogicalModelId: resolution.LogicalModelId,
                     LogicalModelPublicId: resolution.LogicalModelPublicId,
                     OfferingId: resolution.OfferingId,
@@ -5733,7 +5756,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     ExchangeId: resolution.ExchangeId,
                     ExchangeName: resolution.ExchangeName,
                     ExchangeTransformerType: resolution.ExchangeTransformerType,
-                    ProviderAttempts: BuildProviderAttempts(resolution, request.Context?.GatewayTransport ?? GatewayTransports.Http),
+                    ProviderAttempts: attempts,
                     ImageReferences: request.Context?.ImageReferences,
                     IsFallback: resolution.IsFallback ? true : null,
                     FallbackReason: resolution.FallbackReason,
@@ -5937,7 +5960,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                         durationMs: durationMs,
                         error: statusCode >= 200 && statusCode < 300 ? null : TryExtractErrorMessage(responseBody) ?? $"HTTP {statusCode}"),
                     Provider: resolution.ActualPlatformName ?? resolution.ActualPlatformId,
-                    Model: resolution.ActualModel,
+                    Model: providerAttempts?.LastOrDefault() is { SpeechBillingResourceId: not null } speech
+                        ? speech.Model : resolution.ActualModel,
                     ApiBase: resolution.ApiUrl,
                     PlatformId: resolution.ActualPlatformId,
                     PlatformName: resolution.ActualPlatformName,

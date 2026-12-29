@@ -10,6 +10,13 @@ import { createInstanceCatalogRouter, previewAlternate } from './routes/instance
 import { internalPendingReplayAuth } from './services/internal-pending-replay-auth.js';
 import express from 'express';
 import { createApiIncidentRecorder } from './services/api-incidents.js';
+import { HealingService } from './services/healing.js';
+import { createHealingPreview } from './services/healing-preview.js';
+import { LocalHealingStore, MongoHealingStore } from './services/healing-store.js';
+import { healingSources } from './services/healing-sources.js';
+import { healingDayReader, relatedDeployments, type HealingLogStatus } from './services/healing-day.js';
+import { platformTasks } from './services/platform-tasks.js';
+import { canInspectHealing, createHealingRouter } from './routes/healing.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog, registryCredentialLogPath } from './services/hosted-site-preview-log-policy.js';
 import { describeRestartWait, getRestartWait, resolveRestartStatus } from './services/self-restart-wait.js';
 import crypto from 'node:crypto';
@@ -146,6 +153,8 @@ import { createCdsSystemConnectionsRouter } from './routes/cds-system-connection
 import { CLUSTER_MAP_SCOPES, clusterMapOrigin, sha256Hex, type PairingMember } from './services/connection/pairing-service.js';
 import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
 import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
+import { readMemoryProgress } from './services/memory-progress.js';
+import { monitorMemoryReport } from './services/memory-report-probe.js';
 import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
 import { ReadinessMonitor, RouteProbeTiming, expectedSpaPaths, probeRouteHttp, type RouteCheck } from './services/readiness-monitor.js';
@@ -202,7 +211,7 @@ import { createHostedSsoRouter, protectHostedSsoControlBrowser } from './routes/
 import { HostedSso } from './services/hosted-sso.js';
 import { buildAccountSignoutCookie } from './services/account-signout-proof.js';
 import { ACCOUNT_SIGNOUT_PROOF_COOKIE, LEGACY_SESSION_COOKIE, readBrowserCookie, sessionCookieName } from './services/browser-session-cookies.js';
-import { toPublicUser, type CdsUser } from './domain/auth.js';
+import { isSystemAdministrator, toPublicUser, type CdsUser } from './domain/auth.js';
 import {
   TICKET_SSO_COOKIE,
   buildTicketSsoSessionCookie,
@@ -230,7 +239,7 @@ import { ARTIFACT_VERIFICATION_SOURCE } from './shared/artifact-verification-met
 import { createProjectActivityRouter } from './routes/project-activity.js';
 import { createUserProjectAccessRouter } from './routes/user-project-access.js';
 import { resolveActorFromRequest } from './services/actor-resolver.js';
-import { selfUpdateCompletionAt, type StateService } from './services/state.js';
+import { MAX_DEPLOYMENT_RUNS_PER_PROJECT, selfUpdateCompletionAt, type StateService } from './services/state.js';
 import type { WorktreeService } from './services/worktree.js';
 import type { ContainerService } from './services/container.js';
 import type { ProxyService } from './services/proxy.js';
@@ -691,6 +700,8 @@ export interface ServerDeps {
   gracefulShutdown?: GracefulShutdownController;
   /** Resources must settle before the shared execution pools close. */
   registerResourceShutdown?: (close: () => Promise<void>) => void;
+  registerOpsHistoryCheck?: (check: (since: number) => Promise<boolean>) => void;
+  registerMemoryReportCheck?: (check: () => Promise<boolean>) => void;
   /** 同一服务器的维护owner、执行能力与纯状态/健康投影。 */
   selfMaintenanceRuntime?: SelfMaintenanceRuntime;
   /** Optional per-request persistent HTTP logger. Writes one Mongo document per request. */
@@ -701,6 +712,9 @@ export interface ServerDeps {
   agentActivityStore?: AgentActivityStore;
   /** Optional persistent diagnostics logger for container/docker/system events. */
   serverEventLogStore?: ServerEventLogSink | null;
+  healing?: HealingService;
+  healingLogStatus?: () => HealingLogStatus;
+  registerHealingHealth?: (read: HealingService['health']) => void;
   /** Serializes/fences branch container lifecycle writes. */
   branchOperationCoordinator?: BranchOperationCoordinator;
   /**
@@ -710,6 +724,7 @@ export interface ServerDeps {
   uptimeMonitor?: { getCycleHealth(): UptimeCycleHealth; getSummary?: UptimeMonitorService['getSummary'] } | null;
   routeProbeTiming?: RouteProbeTiming;
   onLocalDashboardReady?: () => void;
+  deferPlanningSweep?: (start: () => void) => void;
   /** 离机审计熔断状态（healthz 暴露） */
   offhostAudit?: { breakerState(): OffHostAuditBreakerState } | null;
 }
@@ -784,6 +799,9 @@ function isDatabasePassCredentialRequest(req: express.Request): boolean {
 
 function normalizedPrivateWorkspacePath(value: unknown) {
   const path = String(value ?? '').split('?')[0].replace(/^\/_cds\/api\//i, '/api/');
+  if (/^\/api\/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-read\/?$/i.test(path)) {
+    return '/api/branches/:id/resources/:resourceId/data/sqlserver-read';
+  }
   if (isImprovementPath(path)) return '/api/improvements';
   const environment = /^\/api\/env(?:\/(?:[^/]+))?\/?$/i.test(path) ? '/api/env' : undefined;
   const profile = /^\/api\/build-profiles(?:\/[^/]+)?\/?$/i.test(path) ? '/api/build-profiles'
@@ -799,6 +817,11 @@ function isImprovementPath(path: string): boolean {
 function requestPathForLogs(req: express.Request, res: express.Response): string {
   if (res.locals.cdsOperationHotspots) return req.path;
   const raw = req.originalUrl || req.url || '/';
+  if (/^\/(?:_cds\/)?api\/healing(?:\/|\?|$)/i.test(raw)) {
+    if (/\/healing\/observations(?:\/|\?|$)/i.test(raw)) return '/api/healing/observations';
+    if (/\/healing\/live(?:\/|\?|$)/i.test(raw)) return '/api/healing/live';
+    return /\/healing\/issues\/[^/?]/i.test(raw) ? '/api/healing/issues/:id' : '/api/healing/issues';
+  }
   const planning = normalizedPrivateWorkspacePath(raw);
   if (planning) return planning;
   if (/^\/api\/cluster\/identity\//i.test(raw)) return raw.split('?')[0];
@@ -998,6 +1021,7 @@ export function buildDesignReviewCandidatesList(
     id: string;
     status?: string;
     isSystemOwner?: boolean;
+    isAdministrator?: boolean;
     name?: string;
     username?: string;
     githubLogin?: string;
@@ -1007,12 +1031,12 @@ export function buildDesignReviewCandidatesList(
   basicSystemAccount?: { id: string; name?: string; username?: string } | null,
 ): Array<{ id: string; label: string }> {
   const candidates = users
-    .filter(user => user.status === 'active' && (Boolean(user.isSystemOwner) || isProjectMember(user, projectId)))
+    .filter(user => user.status === 'active' && (isSystemAdministrator(user) || isProjectMember(user, projectId)))
     .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin || user.id }));
   if (basicSystemAccount) {
     candidates.push({
       id: basicSystemAccount.id,
-      label: basicSystemAccount.name || basicSystemAccount.username || '系统所有者',
+      label: basicSystemAccount.name || basicSystemAccount.username || '系统管理员',
     });
   }
   return [...new Map(candidates.map(person => [person.id, person])).values()];
@@ -1052,6 +1076,7 @@ function buildApiLabelIndex() {
   // Static exact matches
   const staticMap: Record<string, string> = {
     'GET /speed': '查看接口快慢',
+    'GET /speed/memory': '查看内存排队与休眠趋势',
     'PUT /speed/standards': '修改速度标准',
     'GET /dts/capabilities': '查看同步能力',
     'GET /dts/connections': '列出数据连接',
@@ -1392,6 +1417,10 @@ function buildApiLabelIndex() {
     'GET /cds-system/diagnostics/ops-visits': '查看浏览器分版本耗时',
     'GET /cds-system/diagnostics/browser-evidence': '浏览器观测记录',
     'POST /client-performance': '页面性能观测',
+    'POST /healing/observations': '上报页面异常',
+    'GET /healing/live': '查看实时感知',
+    'GET /healing/issues': '查看自愈问题池',
+    'GET /healing/issues/:id': '查看只读诊断记录',
     'POST /cds-system/diagnostics/cpu-profile': '采样主线程CPU',
     'GET /state-stream': '订阅状态流',
     'GET /activity-stream': '订阅活动流',
@@ -1509,6 +1538,7 @@ function buildApiLabelIndex() {
 
   // Dynamic pattern matches (with :id params)
   const patterns: Array<[RegExp, string]> = [
+    [/^GET \/healing\/issues\/[^/]+$/, '查看只读诊断记录'],
     [/^GET \/projects\/[^/]+\/design$/, '查看设计工作区'],
     [/^GET \/projects\/[^/]+\/design\/reviewers$/, '查看可选评审人'],
     [/^GET \/projects\/[^/]+\/design\/artifacts\/[^/]+$/, '读取设计附件'],
@@ -1956,6 +1986,7 @@ function buildApiLabelIndex() {
     [/^GET \/branches\/[^/]+\/resources$/, '列出分支资源'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/database-passes$/, '列出分支数据库通行证'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/database-passes$/, '申请分支数据库通行证'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-read$/, '只读查表'],
     [/^GET \/bug-reports\/[^/]+\/attachments\/[^/]+$/, '查看缺陷截图'],
     [/^GET \/projects\/[^/]+\/activity\/[^/]+$/, '查看项目运行与验收'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/database-passes\/[^/]+\/activate$/, '激活分支数据库通行证'],
@@ -2653,7 +2684,7 @@ export function clusterAgentDiscovery(cluster: ClusterIdentityService, state: ()
 function sendClusterIdentityStatus(req: express.Request, res: express.Response, clusterIdentity: ClusterIdentityService) {
   const status = clusterIdentity.status();
   const context = trustedClusterIdentity(req);
-  if (context?.unavailableProjects && (context.user?.isSystemOwner || context.aiSession?.id === 'static')) {
+  if (context?.unavailableProjects && (isSystemAdministrator(context.user) || context.aiSession?.id === 'static')) {
     Object.assign(status, { unavailableProjects: context.unavailableProjects });
   }
   const projectId = (req as express.Request & { cdsProjectKey?: { projectId: string } }).cdsProjectKey?.projectId;
@@ -2671,6 +2702,25 @@ function sendClusterIdentityStatus(req: express.Request, res: express.Response, 
 export function createServer(deps: ServerDeps): express.Express {
   const app = express();
   const clusterIdentity = new ClusterIdentityService(deps.config.repoRoot, deps.stateService, deps.serverEventLogStore);
+  const planningMongoUri = process.env.CDS_STORAGE_MODE === 'json' ? undefined : process.env.CDS_MONGO_URI;
+  const workspaceStateDirectory = path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json'));
+  const healingPreview = isPreviewInstance() && process.env.CDS_HEALING !== '0' ? createHealingPreview() : undefined;
+  if (healingPreview) deps.registerResourceShutdown?.(() => healingPreview.close());
+  const healing = isPreviewInstance() ? undefined : deps.healing ?? (deps.registerResourceShutdown && deps.config.mode !== 'executor'
+    && clusterIdentity.getConfig()?.role !== 'member' && process.env.CDS_HEALING !== '0'
+    ? new HealingService(planningMongoUri
+      ? new MongoHealingStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db')
+      : new LocalHealingStore(path.join(workspaceStateDirectory, 'healing', 'issues.json')),
+    { paused: process.env.CDS_HEALING_AGENT === '0',
+      related: (task, at, day) => relatedDeployments(deps.stateService, task, at, day) }) : undefined);
+  const observations = healing && healingSources(healing, deps.stateService);
+  if (healing && observations) {
+    deps.registerHealingHealth?.(() => healing.health());
+    const unsubscribe = platformTasks.onFailure(observations.platform);
+    healing.start(healingDayReader(deps.stateService, platformTasks, deps.serverEventLogStore,
+      Date.now(), MAX_DEPLOYMENT_RUNS_PER_PROJECT, deps.healingLogStatus));
+    deps.registerResourceShutdown?.(async () => { unsubscribe(); await healing.close(); });
+  }
   const acceptanceTaskService = new AcceptanceTaskService(deps.stateService);
   const acceptanceLeaseReaper = startAcceptanceLeaseReaper(acceptanceTaskService);
   // 服务启动即收敛，支持测试/宿主关闭时清理定时器；不另造分布式任务队列。
@@ -2715,6 +2765,7 @@ export function createServer(deps: ServerDeps): express.Express {
     ),
   );
   const deploymentRunService = new DeploymentRunService(deps.stateService, {
+    onFailure: observations?.deployment,
     intentKeyDirectory: deps.stateFile ? path.dirname(deps.stateFile) : undefined,
     isExecutionWaiting: (run, now) => Boolean(run.operationId && run.operationGeneration !== undefined
       && (deploymentPhaseBudget.waitingOperation(run.operationId, run.operationGeneration)?.deadlineAt || 0) > now.getTime()),
@@ -2850,6 +2901,7 @@ export function createServer(deps: ServerDeps): express.Express {
   deps.registerResourceShutdown?.(async () => { hostCapacitySampling.stop(); hostCapacityObservation.stop(); });
   // 读写路由挂在下面全局认证网关之后（搜 createNoticesRouter），这里只做事件接线。
   const scheduledJobService = new ScheduledJobService({
+    onFailure: observations?.job,
     stateService: deps.stateService,
     shell: deps.shell,
     config: {
@@ -2904,7 +2956,8 @@ export function createServer(deps: ServerDeps): express.Express {
     if ((req.method === 'GET' || req.method === 'HEAD') && /^\/api\/cds-system\/diagnostics\/(?:operation-hotspots|ops-trend|ops-events|ops-visits)\/?$/i.test(req.path)) {
       res.locals.cdsOperationHotspots = true;
     }
-    if (res.locals.cdsOperationHotspots || /^\/api\/(?:client-performance|cds-system\/diagnostics\/browser-evidence)\/?$/i.test(req.path)) {
+    if (res.locals.cdsOperationHotspots || /^\/api\/healing(?:\/|$)/i.test(req.path)
+      || /^\/api\/(?:client-performance|cds-system\/diagnostics\/browser-evidence)\/?$/i.test(req.path)) {
       res.locals.cdsSuppressRequestBodyLog = true;
       res.locals.cdsSuppressRequestDetails = true;
       res.locals.cdsSkipHttpLog = true;
@@ -3245,7 +3298,7 @@ export function createServer(deps: ServerDeps): express.Express {
     });
   });
 
-  const recordIncident = createApiIncidentRecorder(deps.serverEventLogStore);
+  const recordIncident = createApiIncidentRecorder(deps.serverEventLogStore, Date.now, observations?.http);
   // Assign a request id before auth so 401/403/400 responses are also
   // traceable from browser Network details and systemd logs.
   app.use('/api', (req, res, next) => {
@@ -3579,8 +3632,6 @@ export function createServer(deps: ServerDeps): express.Express {
     const googleSecret = process.env.CDS_GOOGLE_CLIENT_SECRET;
     if (googleId && googleSecret) accountProviders.google = googleAccountOAuth(googleId, googleSecret);
   }
-  const planningMongoUri = process.env.CDS_STORAGE_MODE === 'json' ? undefined : process.env.CDS_MONGO_URI;
-  const workspaceStateDirectory = path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json'));
   const previewAccessStore: ProjectRevisionStore<PreviewAccessCommit> = planningMongoUri
     ? new MongoProjectRevisionStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_preview_access_requests')
     : new FileProjectRevisionStore(path.join(workspaceStateDirectory, 'preview-access'));
@@ -3590,7 +3641,7 @@ export function createServer(deps: ServerDeps): express.Express {
   const activeProjectMember = (user: CdsUser, projectId: string): boolean => {
     const state = deps.stateService;
     const principal = humanPrincipalId(user.id);
-    return user.status === 'active' && !user.isSystemOwner && !isHumanProjectGrantUpdatePending(state, principal)
+    return user.status === 'active' && !isSystemAdministrator(user) && !isHumanProjectGrantUpdatePending(state, principal)
       && state.getPrincipal(principal)?.status === 'active' && hasActiveGrant(state.getProjectGrants(), principal, projectId);
   };
   const projectMemberDirectory = async (projectId: string) => {
@@ -3634,7 +3685,7 @@ export function createServer(deps: ServerDeps): express.Express {
       if (person.owner && authMode === 'basic' && cdsUser && person.id === `basic:${cdsUser}`) return true;
       const user = await authService?.findUserById(person.id);
       if (!user || user.status !== 'active') return false;
-      if (user.isSystemOwner) return true;
+      if (isSystemAdministrator(user)) return true;
       const principal = humanPrincipalId(user.id);
       return !isHumanProjectGrantUpdatePending(state, principal) && state.getPrincipal(principal)?.status === 'active'
         && hasActiveGrant(state.getProjectGrants(), principal, projectId);
@@ -4858,14 +4909,9 @@ export function createServer(deps: ServerDeps): express.Express {
       canWriteConfig: (req) => {
         const request = req as typeof req & {
           _cdsCookieAuth?: boolean;
-          cdsUser?: { isSystemOwner?: boolean; authProvider?: string };
           cdsSession?: unknown;
         };
-        if (
-          request.cdsSession
-          && request.cdsUser?.isSystemOwner === true
-          && request.cdsUser.authProvider !== 'sso'
-        ) {
+        if (request.cdsSession && isHumanSystemOwner(req)) {
           return true;
         }
         if (authMode === 'basic') {
@@ -4889,7 +4935,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.put('/api/cluster/identity/config', async (req, res) => {
     res.locals.cdsSuppressRequestBodyLog = true;
     if (!isHumanSystemOwner(req) && resolveAiSession(req, deps.stateService)?.id !== 'static') {
-      res.status(403).json({ error: 'cluster_owner_required', message: '只有系统所有者可以配置集群身份，请联系系统所有者。' }); return;
+      res.status(403).json({ error: 'cluster_owner_required', message: '只有系统管理员可以配置集群身份，请联系系统管理员。' }); return;
     }
     try {
       if (req.body?.role === 'member' && clusterIdentity.getConfig()?.role !== 'member' && app.locals.dtsService) {
@@ -5017,7 +5063,7 @@ export function createServer(deps: ServerDeps): express.Express {
           githubLogin: sessionUser.githubLogin ?? null,
           name: sessionUser.name ?? sessionUser.githubLogin ?? sessionUser.username ?? null,
           avatarUrl: sessionUser.avatarUrl ?? null,
-          isSystemOwner: Boolean(sessionUser.isSystemOwner),
+          isSystemOwner: isHumanSystemOwner(req),
           role: sessionUser.isSystemOwner ? 'owner' : sessionUser.isAdministrator ? 'admin' : 'member',
           authProvider: sessionUser.authProvider ?? (authMode === 'github' ? 'github' : 'legacy'),
         }
@@ -5026,6 +5072,9 @@ export function createServer(deps: ServerDeps): express.Express {
         : null;
     res.json({
       improvementAccess: improvementAccess(req),
+      healingAccess: Boolean((healing || healingPreview) && authMode !== 'disabled' && canInspectHealing(req)
+        || healingPreview && publicWorkspacePreview()),
+      healingObservations: Boolean(healing && authMode !== 'disabled' && isAuthenticatedHuman(req)),
       approvalCapabilities: {
         operator: isHumanSystemOwner(req),
         accessRequests: authMode === 'disabled' || isHumanSystemOwner(req),
@@ -5047,10 +5096,10 @@ export function createServer(deps: ServerDeps): express.Express {
             : null,
       postLogoutRedirect: ssoIdentity ? '/login' : null,
       ...(passkeysEnabled(req) && sessionUser?.id && !ssoIdentity && sessionUser.authProvider !== 'legacy'
-        && (dashboardPasskeys || sessionUser.isSystemOwner)
+        && (dashboardPasskeys || isHumanSystemOwner(req))
         ? { canUsePasskeys: true } : {}),
       ...(hostedSiteLogin && acceptingHostSessions() && req.get('host')?.toLowerCase() === passkeyOrigin?.host
-        && sessionUser?.isSystemOwner && !ssoIdentity && sessionUser.authProvider !== 'legacy'
+        && sessionUser && isHumanSystemOwner(req) && !ssoIdentity && sessionUser.authProvider !== 'legacy'
         ? { hostedSiteSso: true } : {}),
       user,
     });
@@ -6350,14 +6399,20 @@ export function createServer(deps: ServerDeps): express.Express {
     masterPort: deps.config.masterPort,
   });
   app.use('/api', createCdsSystemTopologyRouter({ aggregator: topologyAggregator }));
+  app.use('/api', createHealingRouter(healing, authMode !== 'disabled', (req, candidate) => {
+    const project = deps.stateService.getProject(candidate);
+    return project && clusterHumanProjectAccess(req, deps.stateService, project.id) ? project.id : undefined;
+  }, healingPreview && { sample: healingPreview, publicMode: publicWorkspacePreview }));
   const archive = planningMongoUri && !isPreviewInstance() && process.env.CDS_BROWSER_EVIDENCE !== '0'
     ? new ExperienceArchive(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db') : undefined;
   app.locals.browserEvidence = Boolean(archive);
   if (archive) deps.registerResourceShutdown?.(() => archive.close());
   const operations = !isPreviewInstance() && deps.registerResourceShutdown
     ? new OpsHistory(() => deps.stateService.getState(), planningMongoUri,
-      process.env.CDS_MONGO_DB || 'cds_state_db', Boolean(archive), new SignalSampler(deps.config.repoRoot,controlTraffic)) : undefined;
+      process.env.CDS_MONGO_DB || 'cds_state_db', Boolean(archive), new SignalSampler(deps.config.repoRoot,controlTraffic),
+      deps.serverEventLogStore) : undefined;
   if (operations) {
+    if (planningMongoUri) deps.registerOpsHistoryCheck?.(since => operations.opsHistoryDegraded(since));
     operations.start();
     deps.registerResourceShutdown?.(() => operations.close());
   }
@@ -6507,7 +6562,7 @@ export function createServer(deps: ServerDeps): express.Express {
     }
     const session = await authService.validateSession(cookie(GH_SESSION_COOKIE) ?? null, { renew: false });
     return !!session && !!improvementAccess(req) && session.user.id === verifiedHumanAccountId(req)
-      && session.user.isSystemOwner === isHumanSystemOwner(req);
+      && isSystemAdministrator(session.user) === isHumanSystemOwner(req);
   }));
 
   // 持续优化：转发时自动计时，所有项目、所有分支默认都有，不需要任何配置。
@@ -6531,8 +6586,14 @@ export function createServer(deps: ServerDeps): express.Express {
     if (!project || project.mirror || (authMode !== 'disabled' && !actor?.permissions.includes('read'))) return { read: null, write: false };
     return { read: { id: project.id, name: project.aliasName || project.name }, write: authMode === 'disabled' || actor?.kind === 'human' };
   };
+  const reports = monitorMemoryReport(
+    (projects, includeHost, global, period) => readMemoryProgress(projects,includeHost,global,
+      () => deps.stateService.getAllBranches(),period,operations,deps.schedulerService),
+    () => deps.stateService.getProjects().filter(p => !p.mirror).map(p => p.id), !!operations, deps.serverEventLogStore);
+  deps.registerMemoryReportCheck?.(reports.healthy);
   app.use('/api', createSpeedRouter({
     service: speedService,
+    memory: reports.memory,
     projects: req => deps.stateService.getProjects().flatMap(p => speedAccess(req, p.id).read ?? []),
     access: speedAccess,
     canEditStandards: req => authMode === 'disabled' || isHumanSystemOwner(req),
@@ -6690,11 +6751,11 @@ export function createServer(deps: ServerDeps): express.Express {
         createDesignCaptureCache(path.join(deps.config.repoRoot, '.cds', 'design-captures'))) : undefined),
     reviewer: projectReviewerLookup(async id => {
       if (systemAccount && authMode === 'basic' && systemAccount.id === id) {
-        const owner = { id, label: systemAccount.name || systemAccount.username || '系统所有者' };
+        const owner = { id, label: systemAccount.name || systemAccount.username || '系统管理员' };
         return () => owner;
       }
       const user = await authService?.findUserById(id);
-      return projectId => user && user.status === 'active' && (user.isSystemOwner || activeProjectMember(user, projectId))
+      return projectId => user && user.status === 'active' && (isSystemAdministrator(user) || activeProjectMember(user, projectId))
         ? { id, label: user.name || user.username || user.githubLogin || user.id }
         : undefined;
     }),
@@ -6702,10 +6763,10 @@ export function createServer(deps: ServerDeps): express.Express {
       const state = deps.stateService;
       const collaboration = state.getProject(projectId)?.agentKeyCollaboration;
       const users = await authService?.listUsers() ?? [];
-      const people = users.filter(user => user.status === 'active' && (user.isSystemOwner || activeProjectMember(user, projectId)))
+      const people = users.filter(user => user.status === 'active' && (isSystemAdministrator(user) || activeProjectMember(user, projectId)))
         .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin || user.id, kind: 'person' as const }));
       if (systemAccount && authMode === 'basic') {
-        people.push({ id: systemAccount.id, label: systemAccount.name || systemAccount.username || '系统所有者', kind: 'person' });
+        people.push({ id: systemAccount.id, label: systemAccount.name || systemAccount.username || '系统管理员', kind: 'person' });
       }
       const agents = state.getAgentKeys(projectId)
         .filter(key => (collaboration || key.designAccess === 'feedback' || key.designAccess === 'publish')
@@ -6795,10 +6856,10 @@ export function createServer(deps: ServerDeps): express.Express {
           'CDS 收到的是实例凭据。请核对工作区自检回显的凭据类型，并检查网络代理是否替换了已获项目授权的凭据。');
       }
       const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
-      const user = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
+      const administrator = isHumanSystemOwner(req);
       if (actor) {
-        return { ...actor, steward: actor.kind === 'human' && isHumanSystemOwner(req),
-          feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true };
+        const steward = actor.kind === 'human' && administrator;
+        return { ...actor, steward, feedbackSupplement: steward };
       }
       // 画板随项目走、同仓联合项目共享且免申请 design-publish 权限：
       // 拥有本项目或任一同仓联合项目权限的人类成员与常规项目凭据，在 /boards* 与 /boards-mcp 上均自动获得画板访问与编辑权限（转为正式设计稿需求仍须目标项目 write 权限）。
@@ -6817,8 +6878,8 @@ export function createServer(deps: ServerDeps): express.Express {
               return {
                 ...jointActor,
                 permissions: ['read'],
-                steward: jointActor.kind === 'human' && isHumanSystemOwner(req),
-                feedbackSupplement: jointActor.kind === 'human' && user?.isAdministrator === true,
+                steward: jointActor.kind === 'human' && administrator,
+                feedbackSupplement: jointActor.kind === 'human' && administrator,
               };
             }
           }
@@ -6899,6 +6960,7 @@ export function createServer(deps: ServerDeps): express.Express {
     } catch { res.status(503).json({ message: '暂时无法读取设计评审通知' }); }
   });
   const stopPlanningSweep = startPlanningSweep({
+    deferFirstRun: deps.deferPlanningSweep,
     projects: () => clusterIdentity.getConfig()?.role === 'member' ? []
       : deps.stateService.getProjects().filter(project => !project.mirror).map(project => project.id),
     sweep: async (projectId, through, signal) => {
@@ -6946,7 +7008,7 @@ export function createServer(deps: ServerDeps): express.Express {
       .some(value => value && dtsHash(value) === actor.fingerprint);
     if (actor.kind === 'legacy-owner') return authEnabled && actor.id === cdsUser;
     const user = await authService?.findUserById(actor.id);
-    return Boolean(user?.status === 'active' && user.isSystemOwner);
+    return Boolean(user?.status === 'active' && isSystemAdministrator(user));
   }, undefined, { freeBytes: c => dtsManagedFreeBytes(deps.stateService, deps.shell, c) });
   app.locals.dtsService = dtsService;
   app.use('/api', createDtsRouter({ service: dtsService, state: deps.stateService, actor: dtsActor }));
@@ -7154,7 +7216,7 @@ export function createServer(deps: ServerDeps): express.Express {
         const token = readBrowserCookie(req.headers.cookie, sessionCookieName(GH_SESSION_COOKIE, hostSessionCookies));
         const session = await authService.validateSession(token ?? null, { renew: false });
         return Boolean(session && session.user.id === original.cdsUser?.id
-          && session.user.isSystemOwner === original.cdsUser?.isSystemOwner);
+          && isSystemAdministrator(session.user) === isSystemAdministrator(original.cdsUser));
       }
       if (original._cdsBasicHumanAuth) {
         const token = readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies));

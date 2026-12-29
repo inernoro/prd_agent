@@ -11,6 +11,7 @@ import type { ReactNode } from 'react';
 import { databaseFailure, type DatabaseFailure } from '@/lib/databaseFailure';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { DatabaseExecutionNotice } from '@/components/branch/DatabaseExecutionNotice';
+import { SqlServerWebReadPanel } from '@/components/branch/SqlServerWebReadPanel';
 import { DatabasePassPanel } from '@/components/branch/DatabasePassPanel';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { deferredPanel } from './DeferredPanel';
@@ -57,6 +58,7 @@ import {
   ResourceIcon,
   resourceAccessIcon,
   resourceKindLabel,
+  supportsBranchDatabase,
   resourceStatusLabel,
   type BranchResource,
   type BranchResourceInfraInput,
@@ -144,7 +146,8 @@ interface BranchDetailData {
   errorMessage?: string;
   currentVersionId?: string;
   deployRuntime?: {
-    kind: 'source' | 'release' | 'mixed';
+    kind: 'source' | 'release' | 'mixed' | 'inactive';
+    githubExpressLocked?: boolean;
     prebuilt?: boolean;
     label: string;
     title: string;
@@ -3517,7 +3520,7 @@ export function BranchDetailDrawer({
                         />
                       </Suspense>
                     ) : <section className="cds-surface-raised cds-hairline px-5 py-8 text-sm text-muted-foreground">
-                      副本管理仅系统所有者可用，请联系所有者配置副本、分流实测或数据库保护。已授权分支的部署、启停和资源只读查看仍可使用。
+                      副本管理仅系统管理员可用，请联系管理员配置副本、分流实测或数据库保护。已授权分支的部署、启停和资源只读查看仍可使用。
                     </section>}
                     {canManageConsole ? <BranchServiceMaintenanceBar
                       key={branch.id}
@@ -3774,7 +3777,7 @@ export function BranchDetailDrawer({
                         busyVersionId={versionBusyId}
                         disabled={Boolean(error || versions.error)}
                         onDeploy={(version, rollback) => void deployVersion(version, rollback)}
-                      /> : <p className="px-1 text-sm text-muted-foreground">{canManageConsole ? '版本记录尚未确认。' : '不可变部署版本仅系统所有者可用；你仍可部署此分支并查看上方运行历史。'}</p>
+                      /> : <p className="px-1 text-sm text-muted-foreground">{canManageConsole ? '版本记录尚未确认。' : '不可变部署版本仅系统管理员可用；你仍可部署此分支并查看上方运行历史。'}</p>
                     ) : null}
                   </div>
                 ) : null}
@@ -5261,7 +5264,7 @@ function resourcePermissionReason(permissions: ResourcePermissionSummary | null,
 }
 
 export function formatResourcePermissionRoleLabel(role: ResourcePermissionRole | string | null | undefined): string {
-  if (role === 'admin') return '系统所有者';
+  if (role === 'admin') return '系统管理员';
   if (role === 'developer') return '开发者权限';
   if (role === 'member') return '只读成员';
   return '权限待确认';
@@ -5314,6 +5317,7 @@ function resourceInitialDetailTab(
   requested?: BranchResourceDetailTab | null,
 ): BranchResourceDetailTab {
   if (!resource || !requested) return 'overview';
+  if (resource.runtime === 'SQL Server' && requested === 'backups') return 'overview';
   if (resource.kind === 'app' && (requested === 'data' || requested === 'backups')) return 'overview';
   return requested;
 }
@@ -5569,7 +5573,7 @@ function ResourceConsole({
                 const canQuickReplica = resource.source === 'app' && resource.kind === 'app' && !!onQuickReplica;
                 // 数据库保护罩入口：仅 database 类 infra 芯片；克隆中环绕脉冲动画
                 const infraId = resource.source === 'infra' ? ((resource.raw as { id?: string } | undefined)?.id ?? '') : '';
-                const canGuard = resource.source === 'infra' && resource.kind === 'database' && !!onDbGuard && !!infraId;
+                const canGuard = !!infraId && !!onDbGuard && supportsBranchDatabase(resource);
                 const guarding = !!infraId && !!dbGuardBusy?.[infraId];
                 return (
                   <span key={resource.id} className="relative inline-flex shrink-0">
@@ -5784,7 +5788,7 @@ function ResourceConsole({
               </div>
 
               <div className="flex gap-1 overflow-x-auto border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/25 px-3">
-                {tabs.map(([key, label]) => (
+                {tabs.filter(([key]) => key !== 'backups' || selectedResource.runtime !== 'SQL Server').map(([key, label]) => (
                   <button
                     key={key}
                     type="button"
@@ -5810,6 +5814,7 @@ function ResourceConsole({
                 {detailTab === 'connection' ? (
                   <ResourceConnection
                     resource={selectedResource}
+                    onRead={() => setDetailTab('data')}
                     permissions={currentPermissions}
                     externalBusy={resourceMutation === `${selectedResource.id}:external`}
                     resetBusy={resourceMutation === `${selectedResource.id}:credentials`}
@@ -5918,9 +5923,9 @@ export function ResourceOverview({
           ) : null}
           <Button type="button" size="sm" variant="outline" onClick={() => onSwitchTab('connection')}>
             <ExternalLink />
-            连接与本地通行证
+            {resource.runtime === 'SQL Server' ? '连接方式' : '连接与本地通行证'}
           </Button>
-          {resource.kind === 'database' ? (
+          {supportsBranchDatabase(resource) ? (
             <Button type="button" size="sm" variant="outline" onClick={() => onSwitchTab('backups')}>
               <Database />
               克隆与快照备份
@@ -6266,6 +6271,7 @@ export function ResourceTcpConnectionStatus({ capability }: { capability: Resour
 }
 
 function ResourceConnection({
+  onRead,
   resource,
   permissions,
   externalBusy,
@@ -6278,6 +6284,7 @@ function ResourceConnection({
 }: {
   resource: BranchResource;
   permissions: ResourcePermissionSummary | null;
+  onRead: () => void;
   externalBusy: boolean;
   resetBusy: boolean;
   injectBusy: boolean;
@@ -6303,6 +6310,7 @@ function ResourceConnection({
   const lastExternalOpenResourceIdRef = useRef(resource.id);
   const [promptDialog, setPromptDialog] = useState<ResourceConfirmDialogState | null>(null);
   const infraLocalOnly = resource.source === 'infra';
+  const sqlServer = resource.runtime === 'SQL Server';
   const [tcpCapability, setTcpCapability] = useState<ResourceTcpCapability | null>(null);
   useEffect(() => {
     setTcpCapability(null);
@@ -6320,13 +6328,14 @@ function ResourceConnection({
     help?: string;
     connectionScope?: 'external' | 'internal';
     copyLabel?: string;
+    addressOnly?: boolean;
   }> = [
-    { label: '内部地址', value: resource.internalUrl || '-', help: '仅 CDS 容器网络内可达，本地电脑不能直接使用。' },
+    { addressOnly: true, label: '内部地址', value: resource.internalUrl || '-', help: '仅 CDS 容器网络内可达，本地电脑不能直接使用。' },
     {
-      label: '外部地址',
+      addressOnly: true, label: '外部地址',
       value: externalEnabled ? externalAddress || '未开启' : '未开启公网访问，本地工具不可用',
       help: externalEnabled
-        ? '用于本地 redis-cli、DataGrip、RedisInsight 等工具连接。'
+        ? (sqlServer ? '请使用已有的 SQL Server 账号登录目标业务库。' : '用于本地 redis-cli、DataGrip、RedisInsight 等工具连接。')
         : '需要先在下方临时开启公网 TCP 访问，才能生成本地可用地址。',
     },
     {
@@ -6345,12 +6354,12 @@ function ResourceConnection({
       copyLabel: '复制容器内用',
       help: '只给同一 CDS 网络里的应用容器使用；本地电脑、DataGrip、redis-cli 不能直接使用。',
     },
-  ].filter((row) => !infraLocalOnly || externalEnabled || !row.label.startsWith('外部'));
+  ].filter(row => (!sqlServer || row.addressOnly) && (!infraLocalOnly || externalEnabled || !row.label.startsWith('外部')));
   useEffect(() => {
     setExternalError('');
     setSshGuide(null);
     setConnectionMessage(null);
-    setSshLocalPort(resource.runtime === 'PostgreSQL' ? '15432' : resource.runtime === 'MongoDB' ? '27018' : resource.runtime === 'Redis' ? '16379' : '13306');
+    setSshLocalPort(sqlServer ? '11433' : resource.runtime === 'PostgreSQL' ? '15432' : resource.runtime === 'MongoDB' ? '27018' : resource.runtime === 'Redis' ? '16379' : '13306');
     setAllowlistDraft(savedAllowlist);
     setTtlDraft(resource.externalAccess?.expiresAt ? '120' : '120');
   }, [resource.id, savedAllowlist, resource.externalAccess?.expiresAt]);
@@ -6419,7 +6428,13 @@ function ResourceConnection({
   }
   return (
     <div className="space-y-3">
-      {infraLocalOnly && resource.branchId && ['MySQL','PostgreSQL','MongoDB'].includes(resource.runtime) ? <DatabasePassPanel branchId={resource.branchId} resourceId={resource.id} allowed={canTemporaryExternal} onCopy={copyTextToClipboard} /> : null}
+      {sqlServer && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/50 p-3 text-xs">
+          <p className="max-w-prose leading-5">网页查表无需开放端口。SQL Server 暂不签发本地通行证，使用本地工具仍需已有数据库账号。</p>
+          <Button size="sm" onClick={onRead}>网页临时只读</Button>
+        </div>
+      )}
+      {infraLocalOnly && resource.branchId && supportsBranchDatabase(resource) ? <DatabasePassPanel branchId={resource.branchId} resourceId={resource.id} allowed={canTemporaryExternal} onCopy={copyTextToClipboard} /> : null}
       {rows.map((row) => (
         <div key={row.label} className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 p-3">
           <div className="mb-1 text-xs text-muted-foreground">{row.label}</div>
@@ -6463,21 +6478,23 @@ function ResourceConnection({
               <label className="grid gap-1">本地映射端口<input className="h-8 min-w-0 rounded-md border border-[hsl(var(--hairline))] bg-background px-2 font-mono" inputMode="numeric" value={sshLocalPort} onChange={(event) => { setSshLocalPort(event.target.value); setSshGuide(null); }} /></label>
             </div>
             <Button type="button" size="sm" variant="outline" disabled={sshBusy || !canInjectConnection} onClick={() => void generateSshGuide()}>
-              {sshBusy ? <Loader2 className="animate-spin" /> : <Terminal />}生成隧道命令与连接串
+              {sshBusy ? <Loader2 className="animate-spin" /> : <Terminal />}{sqlServer ? '生成隧道命令' : '生成隧道命令与连接串'}
             </Button>
             {!canInjectConnection ? <p className="text-muted-foreground">{resourcePermissionReason(permissions, 'connection-inject')}</p> : null}
             {sshGuide ? <div className="space-y-2">
               <p>1. 在本机终端执行并保持运行（关闭终端即断开隧道）：</p>
               <pre className="overflow-auto rounded border border-[hsl(var(--hairline))] bg-background p-2 font-mono">{sshGuide.sshCommand}</pre>
               <Button type="button" size="sm" variant="outline" onClick={() => void onCopy(sshGuide.sshCommand)}><Copy />复制 SSH 命令</Button>
+              {sqlServer ? <p>在 SSMS 中填写服务器 <code>127.0.0.1,{sshGuide.localPort}</code>，用已有账号登录并选择业务库。</p> : <>
               <p>2. 客户端连接 `127.0.0.1:{sshGuide.localPort}`，或直接复制完整连接串：</p>
               <code className="block break-all font-mono">{sshGuide.maskedConnectionString}</code>
               <Button type="button" size="sm" variant="outline" disabled={sshBusy} onClick={() => void generateSshGuide(true)}><Copy />复制本地连接串</Button>
+              </>}
             </div> : null}
           </div>
         </details>
       ) : null}
-      {(!tcpCapability?.passportEnabled || !['MySQL','PostgreSQL','MongoDB'].includes(resource.runtime) || externalEnabled) ? (
+      {(!tcpCapability?.passportEnabled || !supportsBranchDatabase(resource) || externalEnabled) ? (
         <details open={externalSectionOpen} onToggle={(e) => setExternalSectionOpen(e.currentTarget.open)} className="group rounded-md border border-warn/25 bg-warn-soft/75 text-xs leading-5 text-warn">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 font-semibold">
             <span>临时公网 TCP 白名单直连 {externalEnabled ? '（当前已开启）' : '（按需临时开启）'}</span>
@@ -6551,7 +6568,7 @@ function ResourceConnection({
           </div>
         </details>
       ) : null}
-      {resource.kind === 'database' ? (
+      {supportsBranchDatabase(resource) ? (
         <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-3 text-xs leading-5">
           <div className="mb-2 flex items-center justify-between gap-3">
             <div>
@@ -6609,7 +6626,7 @@ interface WorkbenchCommandResult {
 }
 
 type ResourceWorkbenchRuntime = 'sql' | 'document' | 'keyValue' | 'queue' | 'unsupported';
-type ResourceWorkbenchRunner = 'sql' | 'mongo' | 'redis-readonly' | 'planned';
+type ResourceWorkbenchRunner = 'sql' | 'sqlserver-read' | 'mongo' | 'redis-readonly' | 'planned';
 type WorkbenchResultMode = 'table' | 'json' | 'output';
 
 interface ResourceWorkbenchAdapter {
@@ -6659,17 +6676,17 @@ function resourceWorkbenchAdapter(resource: BranchResource): ResourceWorkbenchAd
   if (runtime === 'sqlserver') {
     return {
       runtime: 'sql',
-      runner: 'planned',
+      runner: 'sqlserver-read',
       label: 'SQL Server 工作台',
       treeLabel: '数据库 / schema / 表',
-      consoleLabel: 'T-SQL Console',
+      consoleLabel: '网页临时只读',
       commandLanguage: 'sql',
-      resultModes: ['table', 'json', 'output'],
-      defaultCommand: 'SELECT TOP 50 * FROM <table>;',
-      ready: false,
+      resultModes: ['table'],
+      defaultCommand: '',
+      ready: true,
       writeSupported: false,
-      note: '已纳入通用 SQL 工作台协议；执行器需要容器内 sqlcmd 或 mssql-tools 后接入。',
-      customPanels: ['schema', 'ddl', 'backup'],
+      note: '网页支持限时只读查表，不接受自由输入的 SQL。',
+      customPanels: [],
     };
   }
   if (runtime === 'mongodb') {
@@ -6738,6 +6755,7 @@ function resourceWorkbenchAdapter(resource: BranchResource): ResourceWorkbenchAd
 
 function ResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: BranchResource; onWorkbenchDismiss?: () => void }): JSX.Element {
   const adapter = resourceWorkbenchAdapter(resource);
+  if (adapter.runner === 'sqlserver-read') return <SqlServerWebReadPanel resource={resource} />;
   if (adapter.runner === 'redis-readonly') {
     return <RedisResourceDataPanel resource={resource} onWorkbenchDismiss={onWorkbenchDismiss} />;
   }
@@ -8187,7 +8205,7 @@ function SqlResourceDataPanel({ resource, adapter, onWorkbenchDismiss }: { resou
                 </div>
               </div>
             </details>
-          </section> : <p className="border-t border-[hsl(var(--hairline))] p-3 text-xs text-muted-foreground lg:col-span-2">普通账号仅支持只读查询；写入、初始化和迁移请联系系统所有者。</p>}
+          </section> : <p className="border-t border-[hsl(var(--hairline))] p-3 text-xs text-muted-foreground lg:col-span-2">普通账号仅支持只读查询；写入、初始化和迁移请联系系统管理员。</p>}
         </div>
   );
 
@@ -8842,9 +8860,12 @@ function ResourceSettingsPanel({ resource, permissions }: { resource: BranchReso
     });
   }
 
+  if (resource.runtime === 'SQL Server') {
+    return <p className="rounded-md bg-muted/50 p-3 text-sm">SQL Server 支持在「数据」中临时查表。当前不提供清空、删除或恢复业务库的操作。</p>;
+  }
   const supportsWriteSql = resource.runtime === 'MySQL' || resource.runtime === 'PostgreSQL';
-  const supportsClear = resource.kind === 'database' || resource.kind === 'cache';
-  const supportsDelete = resource.kind === 'database' && resource.runtime !== 'Redis';
+  const supportsClear = supportsBranchDatabase(resource) || resource.kind === 'cache';
+  const supportsDelete = supportsBranchDatabase(resource);
   const canClearData = resourcePermissionAllows(permissions, 'data-clear');
   const canDeleteResource = resourcePermissionAllows(permissions, 'resource-delete');
   const canWriteSql = resourcePermissionAllows(permissions, 'data-write');
@@ -9441,7 +9462,7 @@ export function VariablesPanel({
             <HelpCircle className="h-3.5 w-3.5" />
           </button>
           <span className="pointer-events-none absolute left-0 top-7 z-20 hidden w-72 rounded-md border border-[hsl(var(--hairline))] bg-popover p-3 text-xs leading-5 text-popover-foreground shadow-xl group-hover/help:block group-focus-within/help:block">
-            {canManageConsole ? '这里显示本分支部署时最终进入容器的变量。点击“编辑本分支”只会写入当前分支覆盖，不会修改项目变量；重新部署本分支后生效。' : '这里只读展示生效变量；修改或查看密钥请联系系统所有者。'}
+            {canManageConsole ? '这里显示本分支部署时最终进入容器的变量。点击“编辑本分支”只会写入当前分支覆盖，不会修改项目变量；重新部署本分支后生效。' : '这里只读展示生效变量；修改或查看密钥请联系系统管理员。'}
           </span>
         </span>
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label="按变量来源筛选" data-testid="env-source-filter-pills">
@@ -9477,7 +9498,7 @@ export function VariablesPanel({
       <div className="border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-4 py-2 text-[0.6875rem] leading-5 text-muted-foreground">
         当前编辑范围:<span className="mx-1 rounded border border-warn/35 bg-warn-soft px-1.5 py-0.5 font-medium text-warn">仅本分支</span>
         。分支覆盖优先级最高，左侧出现橙色“分支覆盖”即表示该 key 被当前分支改写。
-        {canManageConsole ? <>项目级默认值仍在 <a className="text-primary underline-offset-2 hover:underline" href={`/settings/${encodeURIComponent(projectId)}?tab=env`}>项目环境变量</a> 中维护。</> : '变量仅供查看，修改或查看密钥请联系系统所有者。'}
+        {canManageConsole ? <>项目级默认值仍在 <a className="text-primary underline-offset-2 hover:underline" href={`/settings/${encodeURIComponent(projectId)}?tab=env`}>项目环境变量</a> 中维护。</> : '变量仅供查看，修改或查看密钥请联系系统管理员。'}
       </div>
       {canManageConsole && editorOpen ? (
         <div className="border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/18 px-4 py-3">
@@ -9643,7 +9664,7 @@ export function VariablesPanel({
 
       <footer className="border-t border-[hsl(var(--hairline))] px-4 py-2 text-[0.6875rem] leading-5 text-muted-foreground">
         优先级:project &gt; global &gt; mirror &gt; cds-derived &gt; cds-builtin。同名 key 后写覆盖前写。
-        {canManageConsole ? '敏感值默认隐藏,点眼睛图标按条解锁。' : '敏感值保持隐藏，查看请联系系统所有者。'}
+        {canManageConsole ? '敏感值默认隐藏,点眼睛图标按条解锁。' : '敏感值保持隐藏，查看请联系系统管理员。'}
       </footer>
     </section>
   );
@@ -9708,7 +9729,7 @@ function EnvRow({
       </button>
       <span
         className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
-        title={effectiveIsSecret && !isRevealed ? (canRevealSecrets ? '点击右侧眼睛查看真实值' : '敏感值仅系统所有者可查看') : safeDisplayValue}
+        title={effectiveIsSecret && !isRevealed ? (canRevealSecrets ? '点击右侧眼睛查看真实值' : '敏感值仅系统管理员可查看') : safeDisplayValue}
       >
         {safeDisplayValue}
       </span>
@@ -9794,7 +9815,7 @@ function hasProfileOverrideFields(override: BuildProfileOverride): boolean {
   return Object.keys(compactProfileOverride(override)).length > 0;
 }
 
-function runtimeClass(kind?: 'source' | 'release' | 'mixed'): string {
+function runtimeClass(kind?: NonNullable<BranchDetailData['deployRuntime']>['kind']): string {
   if (kind === 'release') return 'border-ok/35 bg-ok/10 text-ok';
   if (kind === 'mixed') return 'border-violet-400/35 bg-violet-400/10 text-violet-700 dark:text-violet-300';
   return 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground';
@@ -9857,6 +9878,7 @@ export function SettingsPanel({
   const isError = branch.status === 'error';
   const isAnyBusy = busy !== null;
   const runtime = branch.deployRuntime;
+  const locked = runtime?.githubExpressLocked === true;
 
   return (
     <section className="space-y-4">
@@ -9867,8 +9889,9 @@ export function SettingsPanel({
               本分支运行模式
             </div>
             <div className="mt-1 text-xs text-muted-foreground">
-              {canManageConsole ? '这里写入当前分支的容器覆盖，不会修改项目 BuildProfile 或其它分支。'
-                : '配置仅供查看，修改运行模式或数据库隔离请联系系统所有者。'}
+              {locked ? 'GitHub 极速版 · 已锁定。所有分支使用 GitHub Actions 构建的镜像。'
+                : canManageConsole ? '这里写入当前分支的容器覆盖，不会修改项目 BuildProfile 或其它分支。'
+                : '配置仅供查看，修改运行模式或数据库隔离请联系系统管理员。'}
             </div>
           </div>
           <span
@@ -9910,7 +9933,7 @@ export function SettingsPanel({
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       <span className="font-mono">{profile.profileId}</span>
                       <span className={`rounded border px-1.5 py-0.5 ${hasBranchModeOverride ? 'border-warn/40 bg-warn-soft text-warn' : 'border-[hsl(var(--hairline))]'}`}>
-                        {hasBranchModeOverride ? '本分支覆盖' : '继承默认'}
+                        {locked ? '项目锁定' : hasBranchModeOverride ? '本分支覆盖' : '继承默认'}
                       </span>
                       {/* 数据库隔离来源必须一眼可辨：项目默认 vs 本分支覆盖（层级别再倒置） */}
                       <span
@@ -9924,20 +9947,26 @@ export function SettingsPanel({
                       </span>
                     </div>
                   </div>
-                  <select
-                    className="h-8 min-w-[9.5rem] rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))] px-2.5 text-xs font-medium text-foreground"
-                    value={activeMode}
-                    onChange={(event) => { if (canManageConsole) onSetProfileDeployMode(profile, event.target.value); }}
-                    disabled={!canManageConsole || entries.length === 0 || modeSavingProfileId === profile.profileId}
-                    title="只切换当前分支的这个容器"
-                  >
-                    <option value="">热加载 / 源码</option>
-                    {entries.map(([modeId, mode]) => (
-                      <option key={modeId} value={modeId}>
-                        {mode.label || modeId}
-                      </option>
-                    ))}
-                  </select>
+                  {locked ? (
+                    <span className="inline-flex h-8 items-center gap-1.5 text-xs font-medium" data-mode-lock="github">
+                      <Rocket aria-hidden className="h-3 w-3" />GitHub 极速版
+                    </span>
+                  ) : (
+                    <select
+                      className="h-8 min-w-[9.5rem] rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))] px-2.5 text-xs font-medium text-foreground"
+                      value={activeMode}
+                      onChange={(event) => { if (canManageConsole) onSetProfileDeployMode(profile, event.target.value); }}
+                      disabled={!canManageConsole || entries.length === 0 || modeSavingProfileId === profile.profileId}
+                      title="只切换当前分支的这个容器"
+                    >
+                      <option value="">热加载 / 源码</option>
+                      {entries.map(([modeId, mode]) => (
+                        <option key={modeId} value={modeId}>
+                          {mode.label || modeId}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <select
                     className="h-8 min-w-[11rem] rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))] px-2.5 text-xs font-medium text-foreground"
                     value={dbScopeOverride ?? ''}

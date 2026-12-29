@@ -186,6 +186,19 @@ export class DeploymentPhaseBudget {
     return availableMB !== null && availableMB < requiredMB;
   }
 
+  /** One live, satisfiable request. A retry has a new identity. Neither an
+   * unavailable counter nor a stale queue snapshot can relax the idle policy. */
+  blockedStartupWait(limitMB: number): string | undefined {
+    for (const request of this.waiting.get('start') || []) {
+      if (request.signal?.aborted || Date.now() - request.enqueuedAt > DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS
+        || request.memoryMB + this.headroomMB > limitMB) continue;
+      try { request.check?.(); } catch { continue; }
+      const {availableMB, requiredMB} = this.startupMemory(request.memoryMB, request.reservationKey);
+      if (availableMB !== null && availableMB < requiredMB) return request.waitId;
+    }
+    return undefined;
+  }
+
   hasStartupMemoryPressure(limitMB: number, requestedWakeMB?: number): boolean {
     const blocked = (memoryMB: number, key?: string) =>
       memoryMB + this.headroomMB <= limitMB && !this.memoryAllows(memoryMB, key);

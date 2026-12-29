@@ -114,9 +114,16 @@ describe('ProxyService preview auto-wake scoping', () => {
     expect(revive).not.toHaveBeenCalled();
   });
 
+  it.each(['embedded', 'master-local'])('wakes a scheduler-cooled local branch on %s', async (executorId) => {
+    addBranch({ executorId });
+    const revive = vi.fn(async () => {});
+    proxy.setOnReviveCooled(revive);
+    await proxy.handleRequest(makeReq(), makeRes());
+    expect(revive).toHaveBeenCalledTimes(1);
+  });
+
   it('does NOT fire for an executor-owned (remote) branch', async () => {
-    // executorId is set only for remote-executor branches; local docker restart
-    // can't reach off-master containers, so auto-wake must skip them.
+    // Local docker restart cannot reach off-master containers.
     addBranch({ executorId: 'executor-remote-1' });
     const revive = vi.fn(async () => {});
     proxy.setOnReviveCooled(revive);

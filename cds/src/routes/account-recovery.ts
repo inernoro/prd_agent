@@ -66,14 +66,14 @@ export function createAccountRecoveryRouters(auth: AuthService): { publicRouter:
     res.status(202).json({ accepted: true });
   });
 
-  function manager(op: (req: Request, res: Response, actor: CdsUser) => Promise<void>, owner = false) {
+  function manager(op: (req: Request, res: Response, actor: CdsUser) => Promise<void>) {
     return async (req: Request, res: Response): Promise<void> => {
       const actor = (req as Request & { cdsUser?: CdsUser }).cdsUser;
       if (!actor || !isAuthenticatedHuman(req) || actor.authProvider === 'sso') {
         res.status(401).json({ error: '请登录后查看恢复申请' });
         return;
       }
-      if (!isHumanSystemOwner(req) && (owner || !actor.isAdministrator)) {
+      if (!isHumanSystemOwner(req)) {
         res.status(403).json({ error: '当前账号不能处理此恢复申请' });
         return;
       }
@@ -89,17 +89,15 @@ export function createAccountRecoveryRouters(auth: AuthService): { publicRouter:
   async function load(id: string, actor: CdsUser) {
     const item = await store().get(id);
     const target = item?.action === ACTION ? await auth.findUserById(item.targetId) : null;
-    if (!item || !target || target.isSystemOwner || target.id === actor.id || (!actor.isSystemOwner && target.isAdministrator)) {
+    if (!item || !target || target.isSystemOwner || target.id === actor.id) {
       throw new AccountActionError(404, 'recovery_not_found', '当前管理范围没有此恢复申请');
     }
     return { request: effectiveAccountAction(item), target };
   }
 
-  managedRouter.get('/auth/recovery-requests', manager(async (_req, res, actor) => {
+  managedRouter.get('/auth/recovery-requests', manager(async (_req, res) => {
     const requests = await store().list({ action: ACTION }, 200);
-    const members = actor.isSystemOwner ? null : new Set((await auth.listUsers()).filter(user => accountRole(user) === 'member').map(user => user.id));
-    const visible = members ? requests.filter(request => request.targetRole === 'member' && members.has(request.targetId)) : requests;
-    res.json({ requests: visible.map(publicAccountAction) });
+    res.json({ requests: requests.map(publicAccountAction) });
   }));
 
   managedRouter.post('/auth/recovery-requests/:id/verify', manager(async (req, res, actor) => {
@@ -153,7 +151,7 @@ export function createAccountRecoveryRouters(auth: AuthService): { publicRouter:
       await store().transition({ ...executing, status: 'failed', decidedAt: new Date().toISOString(), failureCode: 'recovery_issue_failed' }, 'executing');
       throw error;
     }
-  }, true));
+  }));
 
   return { publicRouter, managedRouter };
 }

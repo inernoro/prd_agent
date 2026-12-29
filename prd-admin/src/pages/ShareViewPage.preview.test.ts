@@ -115,7 +115,7 @@ describe('分享页预览接线', () => {
     expect(source).toContain('<AskHeaderButton');
     expect(source).toContain('embedded />');
     // 讨论和提问共用右栏，同一时间只开一个
-    expect(source).toContain('(showComments || showAsk) && sideBySide');
+    expect(source).toContain('(showComments || (showAsk && !textEdit.editing)) && sideBySide');
     expect(source).toContain('if (showComments || review.historical) setShowAsk(false)');
     expect(source).toContain('onChange={discussion => { setShowAsk(false); setShowComments(discussion); }}');
   });

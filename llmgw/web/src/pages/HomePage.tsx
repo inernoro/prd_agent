@@ -14,6 +14,34 @@ import { buildLogDetailHref, buildLogRequestHref } from '@/lib/logNavigation';
 import { appDisplayName, fmtShortTime } from '@/lib/logsHelpers';
 import './HomePage.css';
 
+const ANOMALY_MUTE_STORAGE_KEY = 'llmgw.anomaly-mute.v1';
+const ANOMALY_MUTE_MS = 2 * 60 * 60 * 1000;
+
+function readMutedAnomalies(): Record<string, number> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(ANOMALY_MUTE_STORAGE_KEY) || '{}') as Record<string, number>;
+    const now = Date.now();
+    const cleaned: Record<string, number> = {};
+    for (const [k, until] of Object.entries(raw)) {
+      if (typeof until === 'number' && until > now) cleaned[k] = until;
+    }
+    return cleaned;
+  } catch {
+    return {};
+  }
+}
+
+function saveMutedAnomaly(clusterKey: string): Record<string, number> {
+  const next = { ...readMutedAnomalies(), [clusterKey]: Date.now() + ANOMALY_MUTE_MS };
+  try {
+    window.localStorage.setItem(ANOMALY_MUTE_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore storage quota */
+  }
+  return next;
+}
+
 function normalizeRange(raw: string | null): OverviewConsoleRange {
   if (raw === '7d') return '7d';
   if (raw === '30d') return '30d';
@@ -162,6 +190,7 @@ export function OverviewPage() {
 
   const [recent, setRecent] = useState<'all' | 'fail'>('all');
   const [dim, setDim] = useState<OverviewDistDimension>('caller');
+  const [mutedAnomalies, setMutedAnomalies] = useState<Record<string, number>>(() => readMutedAnomalies());
 
   const canReadLogs = canAccessPage(tenant, 'logs');
   const canUseQuickstart = canAccessPage(tenant, 'quickstart');
@@ -218,6 +247,10 @@ export function OverviewPage() {
     }
   };
 
+  const anomalyBanner = data.anomalyBanner && !(mutedAnomalies[data.anomalyBanner.clusterKey] > Date.now())
+    ? data.anomalyBanner
+    : null;
+
   return (
     <div className="a3-page" data-a3="overview-page" data-ready="true">
       <PageHead
@@ -249,6 +282,33 @@ export function OverviewPage() {
           </>
         }
       />
+
+      {anomalyBanner ? (
+        <div
+          className={`a3-notice ${anomalyBanner.ownerTone === 'err' ? 'is-err' : ''}`}
+          role="status"
+          data-testid="overview-anomaly-banner"
+        >
+          <Dot tone={anomalyBanner.ownerTone === 'err' ? 'err' : 'warn'} />
+          <span className="a3-grow">
+            <strong>{anomalyBanner.headline}</strong>
+            <span> · {anomalyBanner.detail}</span>
+          </span>
+          {canReadLogs ? (
+            <Link className="a3-link" to={anomalyBanner.logsHref}>查看原因</Link>
+          ) : null}
+          {anomalyBanner.actionLabel && anomalyBanner.actionTo ? (
+            <Link className="a3-link is-accent" to={anomalyBanner.actionTo}>{anomalyBanner.actionLabel}</Link>
+          ) : null}
+          <button
+            type="button"
+            className="a3-link is-sub"
+            onClick={() => setMutedAnomalies(saveMutedAnomaly(anomalyBanner.clusterKey))}
+          >
+            2 小时不再提醒
+          </button>
+        </div>
+      ) : null}
 
       <CalendarSpend key={JSON.stringify([tenant?.id, tenant?.role, user?.username])} canReadLogs={canReadLogs} />
 
@@ -448,6 +508,11 @@ export function OverviewPage() {
         <section>
           <div className="a3-blk-h">
             <h2>费用可信度</h2>
+            {trust.unpriced > 0 ? (
+              <Link className="a3-link is-accent" to="/settings?tab=pricing">
+                一键补齐单价<ArrowRight className="a3-ic-sm" />
+              </Link>
+            ) : null}
             <Link className="a3-link is-sub" to="/learn#cost">
               了解口径<ArrowRight className="a3-ic-sm" />
             </Link>
@@ -470,8 +535,8 @@ export function OverviewPage() {
           <div className="a3-blk-h">
             <h2>网关健康状态</h2>
             {canOpenGovernance ? (
-              <Link className="a3-link is-sub" to="/governance">
-                系统运维<ArrowRight className="a3-ic-sm" />
+              <Link className="a3-link is-sub" to="/governance#failover-check">
+                防中断检查<ArrowRight className="a3-ic-sm" />
               </Link>
             ) : null}
           </div>

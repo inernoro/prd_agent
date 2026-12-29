@@ -101,7 +101,7 @@ new() { Key = "{kebabName}Config", Label = "xxx", FieldType = "text", Required =
 
 ### Phase 6: 完成
 
-1. 创建 changelog 碎片：`changelogs/YYYY-MM-DD_{name}-executor.md`
+1. 用提交标题和 PR 说明执行器的用途与影响。涉及长期接口或权限取舍时关联已有决策，缺少依据时先提案。
 2. 向用户报告：
 
 ```
