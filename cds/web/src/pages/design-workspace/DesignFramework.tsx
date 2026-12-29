@@ -79,6 +79,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useCardGroupOrigin, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
 import { CdsGem } from '@/components/brand/CdsGem';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { useAnchoredPosition } from '@/components/ui/anchored-popover';
 import { apiRequest } from '@/lib/api';
 import { applyThemeMode } from '@/lib/theme';
 import type {
@@ -7072,6 +7073,10 @@ export function DesignFrameworkView({
   const [showCli, setShowCli] = useState(false);
   const [moreToolsOpen, setMoreToolsOpen] = useState(false);
   const moreToolsRef = useRef<HTMLDivElement>(null);
+  const moreToolsPanelRef = useRef<HTMLDivElement>(null);
+  const moreToolsPosition = useAnchoredPosition({
+    open: moreToolsOpen, anchorRef: moreToolsRef, panelRef: moreToolsPanelRef, widthRem: 12.5, align: 'end',
+  });
   const [metaGovOpen, setMetaGovOpen] = useState(false);
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [selectedCustomNo, setSelectedCustomNo] = useState<string | null>(null);
@@ -7474,7 +7479,7 @@ export function DesignFrameworkView({
               <ChevronDown size={13} />
             </button>
             {moreToolsOpen && (
-              <div className="fw2-more-popover" role="menu">
+              <div ref={moreToolsPanelRef} className="fw2-more-popover" role="menu" style={moreToolsPosition}>
                 {isLatestRevision ? (
                   <button
                     type="button"
