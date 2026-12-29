@@ -76,6 +76,16 @@ const works=p=>p.locator('.mobile-home .person-line');
 const nav=p=>p.getByRole('navigation',{name:'主导航'});
 const group=p=>p.locator('.surface-nav-tabs').first();
 const tab=(p,name)=>group(p).getByRole('button',{name,exact:true});
+const btn=(p,name)=>p.getByRole('button',{name,exact:true}).first();
+const dialog=(p,name)=>p.getByRole('dialog',{name,exact:true});
+const section=p=>p.getByRole('button',{name:/切换报告栏目/}).first();
+async function choose(p,name,label,snapshot) {
+  await btn(p,name).tap();
+  const sheet=dialog(p,name);await sheet.waitFor();
+  if(snapshot)await snapshot();
+  await btn(sheet,label).tap();
+  await sheet.waitFor({state:'hidden'});await pause(p,300);
+}
 const modal=p=>p.locator('[aria-label="作品详情"][role=dialog],body > .fixed.inset-0.z-\\[200\\]').last();
 const home=async p=>{await nav(p).getByRole('button',{name:/首页/}).first().tap();await p.locator('.mobile-home .mh-grid').first().waitFor();await pause(p)};
 async function readHome(p,engine){
@@ -95,13 +105,15 @@ async function save(p,name,delay=950){
   await pause(p,delay); await p.evaluate(()=>document.fonts.ready);
   const info=await p.evaluate(()=>{
     const clipped=[];
-    const main=document.querySelector('[aria-label="作品详情"],main')??document.body;
+    const main=document.querySelector('.mh-sheet[data-state=open]')??document.querySelector('[aria-label="作品详情"]')??document.querySelector('main')??document.body;
     for (const el of main.querySelectorAll('button,input,select,textarea,[role=button]')) {
       const rect=el.getBoundingClientRect();
       if(!rect.width||rect.bottom<0||rect.top>=innerHeight) continue;
       if(rect.left<-1 || rect.right>innerWidth+1)clipped.push([el.tagName,Math.round(rect.x),Math.round(rect.width),el.closest('.surface-nav-tabs')?'tab':'']);
     }
-    return {width:innerWidth,height:innerHeight,theme:document.documentElement.dataset.theme,clipped:clipped.slice(0,16),body:document.body.scrollWidth,route:location.pathname.split('/')[1],visible:!!document.body.innerText.trim(),broken:[...document.images].filter(i=>i.complete&&i.currentSrc&&!i.naturalWidth).length};
+    const area=Array.from(main.querySelectorAll('[data-work-content], [data-tour-id=report-overview] section, [data-testid=monthly-report-list] h3,textarea')).find(el=>el.getBoundingClientRect().height>0);
+    const taps=[...document.querySelectorAll('button[aria-label="报告快捷操作"],button[aria-label="作品更多"],button[aria-label="周次范围"],button[aria-label="选择月份"],button[aria-label="月报范围"],button[aria-label="周报更多"],button[aria-label^="切换报告栏目"],button[aria-label="选择团队"],button[aria-label="团队周次"]')].map(el=>{const r=el.getBoundingClientRect();return [el.getAttribute("aria-label"),r.width,r.height]});
+    return {taps,contentTop:area?.getBoundingClientRect().y,width:innerWidth,height:innerHeight,theme:document.documentElement.dataset.theme,clipped:clipped.slice(0,16),body:document.body.scrollWidth,route:location.pathname.split('/')[1],visible:!!document.body.innerText.trim(),broken:[...document.images].filter(i=>i.complete&&i.currentSrc&&!i.naturalWidth).length};
   });
   results.measurements.push({name,...info});
   await p.screenshot({path:join(out,name+'.png'),scale:'css',animations:'disabled'});
@@ -133,6 +145,7 @@ async function check(p,engine){
   async function part(name,fn) {
     try {await fn();mark(engine+' '+name+' passed')}
     catch(e){
+      console.error(engine,name,String(e.message).split('\n')[0].replace(/https?:\/\/[^ ]+/g,'[origin]').slice(0,92), e.stack?.split('\n').find(v=>v.includes('mobile-access.mjs'))?.trim());
       (results.failures??=[]).push([engine,name,e.name,(e.stack||'').split('\n').find(v=>v.includes('mobile-access.mjs'))?.replace(/.*mjs:/,'').slice(0,16)]);
       await snap('error-'+name,100).catch(()=>{});process.exitCode=1;
       await p.goto(origin+'/');await p.locator('.mobile-home .mh-grid').first().waitFor();await pause(p,1300)
@@ -160,9 +173,10 @@ async function check(p,engine){
     await snap('work-'+i+'-'+type,1900);
     if(type==='article') {
       assert.ok(await content.locator('.arena-markdown').evaluate(el=>el.innerText.trim().length>30));
-      if(!i)await evidence(p,engine,work.getByRole('button',{name:'正文',exact:true}),'02-article','打开文章直接阅读正文','正文','operation','work');
+      if(!i)await evidence(p,engine,work.getByRole('button',{name:'配图',exact:true}),'02-article','文章直接阅读，顶栏切换配图','配图','operation','work');
       const scroll=await content.evaluate(el=>{el.scrollTop=el.scrollHeight;return [el.scrollHeight,el.clientHeight,el.scrollTop]});
       assert.ok(scroll[0]<=scroll[1]+1||scroll[2]>0);
+      (results.articles??=[]).push([engine,i,scroll[2]]);
       await work.getByRole('button',{name:'配图',exact:true}).tap();
       await content.locator('img').first().waitFor({state:'attached'});
     }
@@ -176,8 +190,8 @@ async function check(p,engine){
     const count=await work.locator('[aria-label="图片暂不可用"]').count();
     (results.selected??=[]).push([engine,i,view,detail.relatedAssets.length,focus,!!primary,!!same,count,await content.getByText(/图片未加载/).count()]);
     await snap('gallery-'+i,250);
-    if(i===3 && primary)await evidence(p,engine,stage,'05-visual','点图片作品优先显示投稿原图，可切换和放大','提示词','result','work');
-    if(!i)await evidence(p,engine,work.getByRole('button',{name:'配图',exact:true}),'03-photos','正文切换配图，点击可放大','配图','result','work');
+    if(i===3 && primary)await evidence(p,engine,stage,'05-visual','点图片作品优先显示投稿原图，可切换和放大','1 /','result','work');
+    if(!i)await evidence(p,engine,work.getByRole('button',{name:'正文',exact:true}),'03-photos','配图可放大，顶栏返回正文','正文','result','work');
     if(primary){
       if(want)assert.ok(same);
       if(!i||type==='image'){
@@ -205,7 +219,18 @@ async function check(p,engine){
       await next.tap();await pause(p,400);
       assert.equal(await work.getByRole('button',{name:'查看第 2 张',exact:true}).getAttribute('aria-pressed'),'true')
     }
-    for (const label of ['提示词','参考图','水印']){await work.getByRole('button',{name:label,exact:true}).tap();await pause(p,180)}
+    for (const [label,val] of [['提示词','prompts'],['参考图','refImage'],['水印','watermark']]){
+      await btn(work,'作品更多').tap();const menu=dialog(p,'作品信息');await menu.waitFor();
+      if(!i&&val==='prompts')await snap('work-menu',440);
+      await btn(menu,label).tap();await menu.waitFor({state:'hidden'});await pause(p,200);
+      assert.equal(await content.getAttribute('data-work-content'),val);
+    }
+    if(type==='article'){
+      await btn(work,'正文').tap();await pause(p,550);
+      const restored=await content.evaluate(el=>el.scrollTop);
+      const oldPos=results.articles.at(-1)[2];results.articles.at(-1).push(restored);
+      assert.ok(Math.abs(oldPos-restored)<30);
+    }
     if(i===0)await p.goBack();else await work.getByRole('button',{name:'关闭作品'}).tap();
     await work.waitFor({state:'hidden'});await pause(p);
     assert.equal(new URL(p.url()).pathname,'/');
@@ -222,19 +247,25 @@ async function check(p,engine){
     await p.locator('.mobile-home [data-mobile-entry="report-agent"]').first().scrollIntoViewIfNeeded();
     await evidence(p,engine,p.locator('.mobile-home [data-mobile-entry="report-agent"]').first(),'06-report-entry','手机首页周报入口','常用应用','entry');
     await openWeek();
-    assert.equal(await tab(p,'周报').getAttribute('aria-pressed'),'true');
+    await section(p).waitFor();assert.match(await section(p).getAttribute('aria-label'),/当前周报/);
     await snap('week');
     await p.setViewportSize({width:320,height:568});await snap('week-320',400);await p.setViewportSize(small?{width:360,height:667}:{width:390,height:844});
     assert.ok(!await p.getByText('overdue',{exact:true}).count());
     const overview=p.locator('[data-tour-id=report-overview]');
     const card=overview.locator('section button').first();
     await card.waitFor();
-    await evidence(p,engine,card,'07-weeks','同一周的报告按团队区分，可按周筛选或写新周报','写周报','operation');
+    await evidence(p,engine,card,'07-weeks','同一周的报告按团队区分，可按周筛选或写新周报','全部周报','operation');
     const picker=p.getByLabel('周次范围',{exact:true});
-    await picker.selectOption({index:1});await pause(p,350);await picker.selectOption('all');await card.waitFor();
+    await picker.tap();const choices=dialog(p,'周次范围');await choices.waitFor();await snap('week-filter',460);
+    await choices.getByRole('button',{name:/本周/}).first().tap();await choices.waitFor({state:'hidden'});await pause(p,360);
+    await choose(p,'周次范围','全部周报');await card.waitFor();
     await card.tap();
     const back=p.getByRole('button',{name:'返回周报列表'}).first();
     await back.waitFor();await snap('editor');
+    if(await btn(p,'周报更多').count()){
+      await btn(p,'周报更多').tap();await snap('editor-more',520);
+      await btn(dialog(p,'周报操作'),'关闭').tap();await dialog(p,'周报操作').waitFor({state:'hidden'})
+    }
     const fields=p.locator('textarea[aria-label^="第 1 行"]');
     assert.ok(await fields.count()>=2);
     await evidence(p,engine,fields.first(),'08-fields','周报字段纵向排列，内容完整换行，点入可以聚焦','保存','result');
@@ -247,7 +278,8 @@ async function check(p,engine){
     await fields.last().tap();await pause(p,260);await fields.last().blur();
     await p.getByText('编辑列',{exact:true}).last().scrollIntoViewIfNeeded();
     await p.goBack();await card.waitFor();
-    const write=p.locator('[data-tour-id=report-template-picker]');
+    await btn(p,'报告快捷操作').tap();await snap('report-create',450);
+    const write=btn(p.getByRole('dialog'),'写周报');
     await write.tap();await p.getByLabel('所属团队',{exact:true}).first().waitFor();await snap('write');
     assert.ok(await p.getByRole('button',{name:'手动填写'}).isVisible());
     await back.tap();await card.waitFor();
@@ -285,21 +317,41 @@ async function check(p,engine){
   await part('tabs',async()=>{
     await openWeek();
     for (const [key,label] of [['monthly','月报'],['team','团队'],['settings','设置'],['day','日常记录']]){
-      await tab(p,label).tap();await snap(key,1300);
+      await section(p).tap();
+      const menu=dialog(p,'报告栏目');await menu.waitFor();
+      if(key==='monthly')await snap('sections',480);
+      await btn(menu,label).tap();await menu.waitFor({state:'hidden'});await snap(key,1650);
+      assert.ok((await section(p).getAttribute('aria-label')).includes('当前'+label));
       if(key==='monthly'){
-        await evidence(p,engine,p.locator('[data-testid=monthly-report-list]').getByRole('button',{name:/写.*月报|继续|查看/}).first(),'09-month','月报的月份选择和写月报按钮不再超出屏幕','我的月报','result');
+        await evidence(p,engine,p.locator('[data-testid=monthly-report-list]').getByRole('button',{name:/写.*月报|继续|查看/}).first(),'09-month','一个工具栏切换范围、团队和月份，空态直接写月报','我的月报','result');
         const box=await p.locator('[data-testid=monthly-report-list]').getByRole('button',{name:/写.*月报|继续|查看/}).first().boundingBox();
         assert.ok(box&&box.x+box.width<=p.viewportSize().width);
       }
       if(key==='monthly'){
         const scope=p.locator('[data-testid=monthly-report-list]');
         const size=p.viewportSize();await p.setViewportSize({width:320,height:568});await snap('monthly-320',440);await p.setViewportSize(size);
-        await scope.getByRole('button',{name:'团队月报',exact:true}).tap();await snap('month-team',1650);
-        await scope.getByRole('button',{name:'我的月报',exact:true}).tap();
+        await btn(p,'选择月份').tap();const months=dialog(p,'选择月份');await months.waitFor();await snap('months',360);
+        const dates=months.locator('button[aria-pressed]');assert.ok(await dates.count()>=12);
+        await dates.nth(1).tap();await months.waitFor({state:'hidden'});await pause(p,300);await btn(p,'选择月份').tap();await dates.first().tap();await months.waitFor({state:'hidden'});
+        await btn(scope,'选择团队').tap();const teamSheet=dialog(p,'选择团队');await teamSheet.waitFor();await btn(teamSheet,'关闭').tap();await teamSheet.waitFor({state:'hidden'});
+        await btn(p,'报告快捷操作').tap();await btn(p.getByRole('dialog'),'写月报').waitFor();await snap('monthly-create',420);
+        await btn(p.getByRole('dialog'),'关闭').tap();await pause(p,350);
+        await choose(p,'月报范围','团队月报');await snap('month-team',1650);
+        await btn(p,'团队月报月份').tap();await snap('month-team-period',480);await btn(dialog(p,'团队月报月份'),'关闭').tap();await pause(p,350);
+        await choose(p,'月报范围','我的月报');
+      }
+      if(key==='team'){
+        await btn(p,'团队更多').tap();await snap('team-more',470);await btn(dialog(p,'团队操作'),'关闭').tap();await pause(p,350);
+        await btn(p,'团队周次').tap();await snap('team-week',460);await btn(dialog(p,'团队周次'),'关闭').tap();await pause(p,350);
+        await btn(p,'问题').tap();await snap('team-issues',850);await btn(p,'团队周报').tap();
+        await btn(p,'选择团队').tap();await snap('team-list',420);
+        await btn(dialog(p,'选择团队'),'关闭').tap();await pause(p,350);
       }
       if(key==='day'){
         await p.getByLabel('前一天',{exact:true}).first().tap();await pause(p);await p.getByLabel('后一天',{exact:true}).first().tap();
-        await p.getByRole('button',{name:'我的记录',exact:true}).first().tap();await snap('records')
+        await p.getByRole('button',{name:'我的记录',exact:true}).first().tap();await snap('records');
+        await btn(p,'搜索和筛选记录').tap();await snap('records-filter',500);await btn(p,'最近 7 天').tap();await btn(p,'查看记录').tap();
+        await pause(p,450);await btn(p,'今日打点').tap();await btn(p,'前一天').waitFor()
       }
     }
     await home(p);
@@ -307,6 +359,7 @@ async function check(p,engine){
   await part('showcase',async()=>{
     await p.getByRole('button',{name:'作品广场',exact:true}).first().tap();
     await p.waitForURL(url=>url.pathname==='/showcase');await snap('showcase',1900);
+    await btn(p,'搜作品名或作者').tap();await snap('showcase-search',500);await btn(p,'关闭搜索').tap();await pause(p,350);
     const item=p.locator('.work-card-open').first();await item.tap();await content.waitFor();
     await snap('public',2600);
     await p.goBack();await work.waitFor({state:'hidden'});await item.waitFor();assert.equal(new URL(p.url()).pathname,'/showcase');
@@ -336,8 +389,8 @@ async function check(p,engine){
     await nav(p).getByRole('button',{name:'新建'}).tap();
     const sheet=p.getByRole('dialog',{name:'快速创建'});await sheet.waitFor();
     await sheet.getByRole('button',{name:/记日报/}).first().tap();
-    await p.waitForURL(url=>url.pathname==='/report-agent');await group(p).waitFor();await snap('quick-day',1800);
-    assert.equal(await tab(p,'日常记录').getAttribute('aria-pressed'),'true');await home(p);
+    await p.waitForURL(url=>url.pathname==='/report-agent');await section(p).waitFor();await snap('quick-day',1800);
+    assert.match(await section(p).getAttribute('aria-label'),/当前日常记录/);await home(p);
   });
   if(!small)await part('desktop',async()=>{
     const ctx=await p.context().browser().newContext({viewport:{width:1440,height:940},storageState:await p.context().storageState(),locale:'zh-CN'});
