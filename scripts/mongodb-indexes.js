@@ -1952,6 +1952,15 @@ if (gatewayCollectionInfos.length === 0 && !gatewayDbDeclared) {
       { name: "idx_llmgw_trace_" + field })
   }
   ensureCatalogIndex("llmrequestlogs",
+    { "TenantId": 1, "StartedAt": -1, "_id": 1 },
+    { name: "idx_llmgw_logs_tenant_started_id" })
+  ensureCatalogIndex("llmrequestlogs",
+    { "TenantId": 1, "Operation": 1, "StartedAt": -1 },
+    { name: "idx_llmgw_logs_tenant_operation_started" })
+  ensureCatalogIndex("llmgw_operation_audits",
+    { "TenantId": 1, "Action": 1, "CreatedAt": -1 },
+    { name: "idx_llmgw_audits_tenant_action_created" })
+  ensureCatalogIndex("llmrequestlogs",
     { "WriterInstanceId": 1, "Status": 1, "StartedAt": 1 },
     { name: "idx_llmgw_logs_writer_lifecycle" })
   ensureCatalogIndex("llmgw_log_writer_leases",

@@ -22,8 +22,12 @@ function TaskCost({ summary }: { summary: LogTaskSummary }) {
   // 旧接口只提供预算估算。未计价的零值不能当作实际免费。
   if (!costs) {
     const known = summary.costUsd != null && (summary.costUsd !== 0 || !missingCost);
-    return <span className="lg-task-cost"><strong>{known ? fmtCost(summary.costUsd, 'USD') : DASH}</strong>
-      <small>{missingCost ? missingCost + ' 条未计价' : '网关估算'}</small></span>;
+    return (
+      <span className="lg-task-cost" title={missingCost ? `${missingCost} 条未计价` : '网关估算'}>
+        <strong className="tabular">{known ? fmtCost(summary.costUsd, 'USD') : DASH}</strong>
+        {missingCost ? <small>{missingCost} 条未计价</small> : null}
+      </span>
+    );
   }
   const missing = missingCost ? missingCost + ' 条未计价' : '';
   const unused = noUsageCount ? noUsageCount + ' 条无可计价用量' : '';
@@ -32,8 +36,12 @@ function TaskCost({ summary }: { summary: LogTaskSummary }) {
     const label = cost.currency ? source : source + ' · 未知币种';
     const detail = [cost.providerCount && cost.providerCount + ' 条供应商实际',
       cost.estimatedCount && cost.estimatedCount + ' 条估算', missing, unused].filter(Boolean).join('，');
+    // 常规已知币种的估算金额不必每行重复显示「估算」（口径由表头「金额 ?」点击弹窗统一说明）；
+    // 仅供应商实际/混合或未知币种保留短标注，完整细分保留在悬停 title 中。
+    const showSubLabel = Boolean(cost.providerCount) || !cost.currency;
     return <span className="lg-task-cost" key={cost.currency ?? ''} title={detail}>
-      <strong>{fmtCost(cost.amount, cost.currency)}</strong><small>{label}</small>
+      <strong className="tabular">{fmtCost(cost.amount, cost.currency)}</strong>
+      {showSubLabel ? <small>{label}</small> : null}
     </span>;
   });
   return <span className="lg-task-costs">

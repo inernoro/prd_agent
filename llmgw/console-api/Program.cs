@@ -514,18 +514,14 @@ await serviceKeys.Indexes.CreateManyAsync(new[]
         // 存量库已有不含 Purpose 的同名索引；用途扩维必须用新名字做纯加法迁移。
         new CreateIndexOptions { Name = "idx_llmgw_service_key_tenant_workload_purpose" }),
 });
-await logs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
-    Builders<BsonDocument>.IndexKeys
-        .Ascending("TenantId")
-        .Descending("StartedAt")
-        .Ascending("_id"),
-    new CreateIndexOptions { Name = "idx_llmgw_logs_tenant_started_id" }));
-await logs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
-    Builders<BsonDocument>.IndexKeys
-        .Ascending("TenantId")
-        .Ascending("Operation")
-        .Descending("StartedAt"),
-    new CreateIndexOptions { Name = "idx_llmgw_logs_tenant_operation_started" }));
+await IndexAdvisory.ReportIfMissingAsync(
+    logs,
+    "idx_llmgw_logs_tenant_started_id",
+    "请求记录列表分页与时间倒序查询可能退化为较宽范围扫描，响应变慢");
+await IndexAdvisory.ReportIfMissingAsync(
+    logs,
+    "idx_llmgw_logs_tenant_operation_started",
+    "请求记录汇总与按操作类型筛查可能扫描更多历史日志，响应变慢");
 await logs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
     Builders<BsonDocument>.IndexKeys
         .Ascending("TenantId")
@@ -535,12 +531,10 @@ await logs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
         .Ascending("Environment")
         .Descending("StartedAt"),
     new CreateIndexOptions { Name = "idx_llmgw_logs_tenant_workload_started" }));
-await operationAudits.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
-    Builders<BsonDocument>.IndexKeys
-        .Ascending("TenantId")
-        .Ascending("Action")
-        .Descending("CreatedAt"),
-    new CreateIndexOptions { Name = "idx_llmgw_audits_tenant_action_created" }));
+await IndexAdvisory.ReportIfMissingAsync(
+    operationAudits,
+    "idx_llmgw_audits_tenant_action_created",
+    "操作审计隐藏系统巡检后的配置变更分页可能扫描更多历史审计记录，响应变慢");
 await logs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
     Builders<BsonDocument>.IndexKeys
         .Ascending("TenantId")

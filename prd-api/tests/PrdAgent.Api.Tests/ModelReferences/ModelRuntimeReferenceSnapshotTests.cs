@@ -50,7 +50,7 @@ public sealed class ModelRuntimeReferenceSnapshotTests
         Assert.Equal("public-id", snapshot.Entries.Single(x => x.ConsumerKey == "chat-agent.default").IdentityKind);
         Assert.Equal("default", snapshot.Entries.Single(x => x.ConsumerKey == "chat-agent.default").State);
         Assert.Equal("claude-3-5-sonnet-20241022", snapshot.Entries.Single(x => x.ConsumerKey == "llm.environment-fallback").Value);
-        Assert.Equal("gpt-5.6-sol", snapshot.Entries.Single(x => x.ConsumerKey == "sdk.openai.default").Value);
+        Assert.Equal("gpt-6.3-astra", snapshot.Entries.Single(x => x.ConsumerKey == "sdk.openai.default").Value);
         Assert.Equal("claude-3-5-sonnet-20241022", snapshot.Entries.Single(x => x.ConsumerKey == "sdk.claude.default").Value);
         Assert.All(snapshot.Entries.Where(x => x.ConsumerKey.StartsWith("design-artifact.")), x =>
         {

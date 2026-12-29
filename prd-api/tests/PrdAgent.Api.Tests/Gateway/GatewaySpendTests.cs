@@ -254,4 +254,19 @@ public sealed class GatewaySpendTests
         Assert.Equal("stale_currency", doc["CostStatus"].AsString);
         Assert.Equal(123m, doc["EstimatedCost"].ToDecimal());
     }
+
+    [Fact]
+    public void VendorReferenceAndSpeechRates_CoverDoubaoOpenAiSpeechAndAsrWithoutMixingCurrencies()
+    {
+        var json = GatewaySpend.Expression().ToJson();
+        Assert.DoesNotContain("service_tier", json);
+        Assert.Contains("doubao-seed-2-0-lite", json);
+        Assert.Contains("doubao-seed-2-0-(?:pro|code)", json);
+        Assert.Contains("doubao-1-5-vision-pro", json);
+        Assert.Contains("gpt-4o-mini-tts", json);
+        Assert.Contains("doubao-asr-stream", json);
+        Assert.Contains("audio_duration_ms", json);
+        Assert.Contains("input_chars", json);
+        Assert.Contains("stale_currency", json);
+    }
 }

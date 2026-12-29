@@ -672,8 +672,8 @@ for (const theme of ["light", "dark"])
       await page.locator(`nav a[href="/llmgw/${path}"]`).click();
     }
     await nav("platforms");
-    const providerEntry = page.locator('[data-a3="provider-row"]').first();
-    await providerEntry.locator("td:first-child").click();
+    const providerEntry = page.locator('[data-a3="provider-mobile-card"]').first();
+    await providerEntry.click();
     let pane = page.locator('[data-a3="provider-drawer"]');
     await pane.getByRole("tab", { name: "连接", exact: true }).click();
     await reachable(
@@ -683,9 +683,8 @@ for (const theme of ["light", "dark"])
     await expect(providerEntry).toBeFocused();
     await nav("service-keys");
     await page
-      .locator('[data-a3="key-row"]')
+      .locator('[data-a3="key-mobile-card"]')
       .first()
-      .locator("td:nth-child(2)")
       .click();
     pane = page.locator('[data-a3="key-drawer"]');
     await pane.getByRole("tab", { name: "轮换与使用", exact: true }).click();
