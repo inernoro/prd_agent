@@ -98,6 +98,11 @@
       "rule": "R-14",
       "from": "CDS 监控页的面板、筛选条和状态符号",
       "evidence": "cds/web/src/pages/status/monitor-workspace.css；.claude/rules/conclusion-before-numbers.md"
+    },
+    {
+      "rule": "R-15",
+      "from": "第 6.5 波注意力保护、渐进披露、顶栏同高度圆角统一与深色主题缩略图同步",
+      "evidence": "cds/web/src/pages/design-workspace/DesignFramework.tsx；cds/web/src/pages/design-workspace/design-framework-v2.css；cds/src/shared/design-framework-profile.ts；草稿 BRD-F3FAA1 sheet-9"
     }
   ],
   "moduleDiffs": [
