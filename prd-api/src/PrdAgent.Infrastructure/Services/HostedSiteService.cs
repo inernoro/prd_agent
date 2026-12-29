@@ -3475,7 +3475,7 @@ public class HostedSiteService : IHostedSiteService
                 FileCount = s.Files.Count,
                 PdfFilePaths = HostedSitePdfFiles.Paths(s),
                 CoverImageUrl = _storage.DirectFilms.Resolve(s.Id, s.CoverImageUrl),
-                PdfAssetUrl = TryBuildPdfAssetUrl(s),
+                PdfAssetUrl = TryBuildPdfAssetUrl(s, _storage),
                 // 前端据此跳过「取正文」——包装站没有可读的 HTML 正文，问了必被拒
                 WrappedAssetType = s.WrappedAssetType,
                 // 编辑权只有服务端算得出来，走编辑端点那同一道角色门；匿名访问恒为 false。
@@ -3570,13 +3570,10 @@ public class HostedSiteService : IHostedSiteService
     internal HostedSite? AttachDerivedFields(HostedSite? site)
     {
         if (site is null) return null;
-        site.PdfAssetUrl = TryBuildPdfAssetUrl(site);
+        PreparePreviewEntry(site, _storage);
         site.PdfFilePaths = HostedSitePdfFiles.Paths(site);
         site.ContentShape = HostedSiteContentShapeRules.Resolve(site);
         var version = EffectiveContentVersion(site);
-        var entryFile = (site.Files ?? []).FirstOrDefault(f => string.Equals(f.Path, site.EntryFile, StringComparison.OrdinalIgnoreCase));
-        if (entryFile != null && !string.IsNullOrWhiteSpace(entryFile.CosKey))
-            site.SiteUrl = AppendBridgeVersion(AppendVersion(_storage.BuildUrlForKey(entryFile.CosKey), version), site.SlideNavCompatVersion);
         foreach (var file in site.Files ?? new List<HostedSiteFile>())
         {
             file.Url = string.IsNullOrWhiteSpace(file.CosKey)
@@ -3602,9 +3599,18 @@ public class HostedSiteService : IHostedSiteService
         return sites;
     }
 
-    private string? TryBuildPdfAssetUrl(HostedSite site)
+    // 调用方已完成阅读鉴权。关联预览与站内预览共用当前存储入口，不生成或返回整份文件清单。
+    public static void PreparePreviewEntry(HostedSite site, IAssetStorage storage)
+    {
+        site.PdfAssetUrl = TryBuildPdfAssetUrl(site, storage);
+        var entry = (site.Files ?? []).FirstOrDefault(f => string.Equals(f.Path, site.EntryFile, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(entry?.CosKey))
+            site.SiteUrl = AppendBridgeVersion(AppendVersion(storage.BuildUrlForKey(entry.CosKey), EffectiveContentVersion(site)), site.SlideNavCompatVersion);
+    }
+
+    private static string? TryBuildPdfAssetUrl(HostedSite site, IAssetStorage storage)
         => IsPdfWrapperSite(site, out var pdf)
-            ? AppendVersion(_storage.BuildUrlForKey(pdf!.CosKey), EffectiveContentVersion(site))
+            ? AppendVersion(storage.BuildUrlForKey(pdf!.CosKey), EffectiveContentVersion(site))
             : null;
 
     // 计算缓存指纹用的内容版本：老文档无 ContentVersion（default）时回退到 CreatedAt

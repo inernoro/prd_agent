@@ -19,7 +19,6 @@ import {
   Video,
   Users,
   MoreHorizontal,
-  Play,
 } from 'lucide-react';
 import { QuickVideoJobLink, quickVideoJobLabel } from '@/pages/quick-creation-agent/QuickVideoLauncher';
 import type { QcSourceVideoJob } from '@/pages/quick-creation-agent/types';
@@ -37,6 +36,7 @@ import { CardIconAction, CardMoreButton, type CardMoreAction } from './SiteCardA
 import { resolveSiteForm, siteFormBadge, SITE_FORM_REGISTRY } from './siteFormRegistry';
 import { fmtSize } from './siteFormat';
 import RelatedDocumentsBar from './RelatedDocumentsBar';
+import { RelatedVideoPin } from './RelatedPreview';
 import { SiteCardMetrics } from './SiteCardMetrics';
 import type { RelatedSummary } from '@/services/real/relatedDocuments';
 import { WEB_HOSTING_UPLOAD_ACCEPT } from '@/lib/webHostingUploadLimits';
@@ -398,11 +398,8 @@ export function SiteCard({
                 onNavigate={onNavigateRelated ? item => onNavigateRelated(item.id) : undefined} />
             </div> : relatedNavigation}
             {/* 关联里有视频：单独一个「视频」标，点了直接看，不用先展开关联再找 */}
-            {relatedSummary?.video && !video && onNavigateRelated && <button type="button" data-no-drag data-site-card-video
-              className="inline-flex h-5 items-center gap-1 rounded-[var(--radius-tag)] px-1.5 text-[11px] font-medium backdrop-blur-md"
-              style={{ color: 'var(--text-primary)', background: 'var(--scrim-badge-bg)', border: '1px solid var(--scrim-badge-border)' }}
-              title={`看视频：${relatedSummary.video.title}`} aria-label={`看视频：${relatedSummary.video.title}`}
-              onClick={() => onNavigateRelated(relatedSummary.video!.id)}><Play size={10} fill="currentColor" />视频</button>}
+            {relatedSummary?.video && !video && onNavigateRelated &&
+              <RelatedVideoPin key={relatedSummary.video.id} siteId={site.id} video={relatedSummary.video} onNavigate={onNavigateRelated} />}
             {/* 视频还在做、或做好了还没挂进关联时才显示进度；挂进关联后由上面的「视频」标接替 */}
             {videoJob && !(videoJob.status === 'done' && relatedSummary?.video) && <QuickVideoJobLink job={videoJob} from="web-pages"
               className="h-5 max-w-[160px] truncate !py-0 text-[11px]" />}
