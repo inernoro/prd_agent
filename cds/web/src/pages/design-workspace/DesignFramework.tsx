@@ -4307,7 +4307,7 @@ function Artboard02DesignSpec({
     >
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
-          <span className="fw2-eyebrow-pill">{profile.eyebrow02}</span>
+          <span className="fw2-eyebrow-pill">{profile.eyebrow01}</span>
           <div className="fw2-btn-row">
             {copiedToken && (
               <span className="fw2-chip" data-ok="true" data-testid="copied-token-chip">
