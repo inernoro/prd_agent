@@ -68,7 +68,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
-  vi.clearAllMocks();
+  vi.resetAllMocks();
 });
 async function render(id = 'run') {
   await act(async () =>
@@ -249,4 +249,178 @@ it('网页图解的换行不能把 16:00 变成单独一行的 6:00', async () =
   const lines = [...container.querySelectorAll('figure tspan')].map(el => el.textContent);
   expect(lines).toContain('16:00前');
   expect(lines.join('')).toContain(phrase);
+});
+
+const sparseCourse = [
+  lesson.chapters[0],
+  { ...lesson.chapters[0], title: '分工', practice: undefined },
+  { ...lesson.chapters[1], title: '例外处置', basis: ['《流程》「复核条件」', '《流程》“暂停”', '作者裁定：等通知'] },
+];
+const original = '# 流程\n\n## 复核条件\n先核对备份，不得漏看历史项。\n\n## 暂停\n收到通知后再恢复。\n## 其他\n与本题无关。';
+async function sparse(media = false) {
+  const res = await vi.mocked(readInformationDeliveryArchive)('store', 'run');
+  if (!res.success) throw Error('测试数据无效');
+  Object.assign(res.data, {
+    course: JSON.stringify({ ...lesson, chapters: sparseCourse }),
+    media: media ? [{ format: 'video', chapters: sparseCourse.map((c, i) => ({ title: c.title, start: i * 10, duration: 10 })) }] : [],
+    sources: [{ title: '历史.md', kind: 'upload', contentHash: 'a', content: '# 历史\n## 暂停\n旧流程已停止。' },
+      { title: '条款.md', kind: 'upload', contentHash: 'b', content: original }],
+    authorDecisions: [{ id: 'd1', revision: 1, text: '备份副本也必须核查。' }],
+  });
+  vi.mocked(readInformationDeliveryArchive).mockResolvedValue(res);
+  await render();
+}
+const hasButton = (name: string) => [...container.querySelectorAll('button')].some(b => b.textContent === name && !b.closest('[hidden]'));
+const options = () => Array.from(container.querySelectorAll<HTMLButtonElement>('article [role=group] button'));
+async function reopen() {
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await render();
+}
+
+it('从图解直接练当前章，跳过无题章节，先做末题不能提前通过，错题可单独复练', async () => {
+  await sparse();
+  await click('分工');
+  expect(hasButton('练习这一步')).toBe(false);
+  await click('例外处置');
+  await click('练习这一步');
+  expect(container.querySelector('article h3')?.textContent).toBe('审核人先核对什么？');
+  expect(container.textContent).not.toContain('备份副本也必须核查。');
+  await click('直接放行');
+  await click('提交判断');
+  await reopen();
+  expect(options().every(b => b.disabled)).toBe(true);
+  expect(options()[1].getAttribute('aria-pressed')).toBe('true');
+  expect(container.querySelector('article')?.textContent).toContain('备份副本也必须核查。');
+  const refs = container.querySelector('[aria-label="本题原文摘录"]')!;
+  expect(refs.textContent).toContain('先核对备份，不得漏看历史项。');
+  expect(refs.textContent).toContain('收到通知后再恢复。');
+  expect(refs.textContent).not.toContain('旧流程');
+  expect(refs.textContent).not.toContain('与本题无关');
+  await click('重新判断');
+  await click('备份');
+  await click('提交判断');
+  expect(hasButton('查看练习结果')).toBe(false);
+  await click('下一题');
+  expect(container.textContent).toContain('收到100条');
+  await click('拆批并审核');
+  await click('提交判断');
+  await click('查看练习结果');
+  expect(container.textContent).toContain('改正后通过');
+  await click('只重练错题');
+  expect(container.textContent).toContain('审核人先核对什么');
+  expect(container.textContent).not.toContain('收到100条');
+  expect(container.querySelector('[aria-label="本题原文摘录"]')).toBeNull();
+  await reopen();
+  await click('备份');
+  await click('提交判断');
+  await click('查看练习结果');
+  expect(container.textContent).toContain('改正后通过');
+  expect(container.textContent).not.toContain('全程首次答对');
+  expect(container.textContent).toContain('已完成 1 道错题复练');
+});
+
+it('浏览器禁用存储时查原文仍保持同一题、错答、焦点、重试和所在章', async () => {
+  const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw Error('blocked'); });
+  const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw Error('blocked'); });
+  try {
+    await sparse();
+    await click('例外处置');
+    await click('练习这一步');
+    await click('直接放行');
+    await click('提交判断');
+    await act(async () => container.querySelector<HTMLElement>('article summary')!.click());
+    await click('打开原文与裁定');
+    expect(document.activeElement?.tagName).toBe('MARK');
+    expect(container.querySelector('details[open] pre')?.textContent).toBe(original);
+    expect(container.querySelector('pre mark')?.textContent).toContain('先核对备份');
+    await click('返回练习');
+    expect(document.activeElement?.textContent).toBe('审核人先核对什么？');
+    expect(hasButton('重新判断')).toBe(true);
+    await click('重新判断');
+    await click('备份');
+    await click('打开原文与裁定');
+    await click('返回练习');
+    expect(options()[0].getAttribute('aria-pressed')).toBe('true');
+    await click('提交判断');
+    expect(hasButton('下一题')).toBe(true);
+    await click('返回讲解');
+    expect(container.querySelector('article h3')?.textContent).toBe('例外处置');
+  } finally { get.mockRestore(); set.mockRestore(); }
+});
+
+it('视频真实进度跨到下一章时，取点击那一刻的题，不误进无题章或旧章', async () => {
+  URL.createObjectURL = vi.fn(() => 'blob:lesson');
+  URL.revokeObjectURL = vi.fn();
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  try {
+    vi.mocked(downloadInformationDeliveryMedia).mockResolvedValueOnce({
+      blob: new Blob(), fileName: 'lesson.mp4', contentType: 'video/mp4',
+    });
+    await sparse(true);
+    const video = container.querySelector('video')!;
+    const nav = container.querySelectorAll<HTMLButtonElement>('nav[aria-label="讲解章节"] button');
+    await act(async () => nav[1].click());
+    expect(hasButton('练习本章')).toBe(false);
+    await act(async () => nav[0].click());
+    Object.defineProperty(video, 'readyState', { value: 4 });
+    video.currentTime = 20.5;
+    await click('练习本章');
+    expect(container.querySelector('article h3')?.textContent).toBe('审核人先核对什么？');
+    expect(pause).toHaveBeenCalled();
+    expect(downloadInformationDeliveryMedia).toHaveBeenCalledTimes(1);
+  } finally { pause.mockRestore(); }
+});
+
+it('离开再点同一章不丢本次错题复练，也不显示之前的正确答案', async () => {
+  await render();
+  await click('练习这一步');
+  await click('直接导入');
+  await click('提交判断');
+  await click('重新判断');
+  await click('拆批并审核');
+  await click('提交判断');
+  await click('下一题');
+  await click('备份');
+  await click('提交判断');
+  await click('查看练习结果');
+  await click('只重练错题');
+  await click('直接导入');
+  await click('提交判断');
+  await click('返回讲解');
+  await click('练习这一步');
+  expect(hasButton('重新判断')).toBe(true);
+  expect(container.textContent).not.toContain('判断正确');
+  expect(container.textContent).toContain('错题复练');
+  await click('重新判断');
+  await click('拆批并审核');
+  await click('提交判断');
+  await click('查看练习结果');
+  await click('返回讲解');
+  await click('练习这一步');
+  expect(hasButton('提交判断')).toBe(true);
+  expect(container.textContent).not.toContain('判断正确');
+});
+
+it('同一路由切换身份，重新申请访问，不把上一位读者的内容或定位暴露给下一人', async () => {
+  await sparse();
+  await click('例外处置');
+  await click('练习这一步');
+  await click('直接放行');
+  await click('提交判断');
+  await act(async () => container.querySelector<HTMLElement>('article summary')!.click());
+  await click('打开原文与裁定');
+  actor = 'no-permission';
+  vi.mocked(readInformationDeliveryArchive).mockImplementationOnce(() => new Promise(() => {}));
+  await render();
+  expect(container.textContent).toContain('正在读取成品');
+  expect(container.textContent).not.toContain('先核对备份');
+  expect(container.querySelector('mark')).toBeNull();
+});
+
+it('从当前步骤进入课程练习，先判断正在读的这一章', async () => {
+  await sparse();
+  await click('例外处置');
+  await click('开始互动练习');
+  expect(container.querySelector('article h3')?.textContent).toBe('审核人先核对什么？');
 });

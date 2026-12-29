@@ -1,5 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/design/Button';
+import type { InformationDeliveryArchive } from '@/services/real/webPages';
+import { resolveCitations } from './deliveryCitations';
+import { blankPractice, remainingQuestions, restorePractice, wrongQuestions, type PracticeProgress } from './deliveryPractice';
 import './deliveryInteractiveLesson.css';
 
 type Scene = {
@@ -280,17 +283,37 @@ function LessonScene({ scene }: { scene: Scene }) {
   );
 }
 
-type Progress = {
-  index: number;
-  active: boolean;
-  answers: Record<number, { attempts: number; passed: boolean }>;
-  finished: boolean;
-};
-const blank = (): Progress => ({ index: 0, active: false, answers: {}, finished: false });
+export type PracticeRequest = { chapter?: number };
+type References = Pick<InformationDeliveryArchive, 'sources' | 'authorDecisions'>;
+
+function QuestionEvidence({ basis, references }: { basis: string[]; references: References }) {
+  const { sources, authorDecisions } = references;
+  const passages = resolveCitations(sources, basis);
+  const decisions = [...(authorDecisions ?? [])].sort((a, b) => b.revision - a.revision);
+  return (
+    <section aria-label="本题原文摘录" className="grid gap-3 text-sm leading-relaxed">
+      {!!decisions.length && <div>
+        <h4 className="font-semibold">作者裁定与补充{decisions.length > 1 && '（最新在前）'}</h4>
+        {decisions.map(d => <p className="mt-1 whitespace-pre-wrap" key={d.id}>{d.text}</p>)}
+        <p className="mt-2 text-token-secondary">下方保留原始条文。同一事项有冲突时，以作者最新明确裁定为准。</p>
+      </div>}
+      {passages.map(({ source, heading, start, end }) => (
+        <div key={source + ':' + start}>
+          <h4 className="font-semibold">{sources[source].title} · {heading}</h4>
+          <blockquote className="mt-1 whitespace-pre-wrap">{sources[source].content.slice(start, end).trim()}</blockquote>
+        </div>
+      ))}
+      {!passages.length && <p className="text-token-secondary">未能唯一定位原文段落，可展开本题依据，查看完整资料。</p>}
+    </section>
+  );
+}
+
 export function DeliveryInteractiveLesson({
   course,
   scope,
-  request = 0,
+  request,
+  references,
+  visible = true,
   onPracticeChange,
   onOpenSources,
   preview = false,
@@ -301,69 +324,72 @@ export function DeliveryInteractiveLesson({
   onOpenChapter?: (index: number) => void;
   course: InteractiveCourse;
   scope: string;
-  request?: number;
+  request?: PracticeRequest;
+  references?: References;
+  visible?: boolean;
   preview?: boolean;
   onPracticeChange?: (active: boolean) => void;
-  onOpenSources?: () => void;
+  onOpenSources?: (basis: string[]) => void;
 }) {
   const questions = course.chapters.filter((c): c is Chapter & { practice: Practice } => !!c.practice);
   const storageKey = 'map-delivery-practice:' + scope;
-  const [progress, setProgress] = useState<Progress>(() => {
-    if (preview) return blank();
-    try {
-      const value = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
-      if (
-        value &&
-        Number.isInteger(value.index) &&
-        value.index >= 0 &&
-        value.index < questions.length &&
-        typeof value.active === 'boolean' &&
-        value.answers &&
-        typeof value.answers === 'object'
-      ) {
-        const answers: Progress['answers'] = {};
-        for (const [key, entry] of Object.entries(value.answers)) {
-          const item = entry as Progress['answers'][number];
-          if (
-            Number.isInteger(Number(key)) &&
-            Number(key) >= 0 &&
-            Number(key) < questions.length &&
-            item &&
-            Number.isInteger(item.attempts) &&
-            item.attempts > 0 &&
-            typeof item.passed === 'boolean'
-          )
-            answers[Number(key)] = item;
-        }
-        return {
-          index: value.index,
-          active: value.active,
-          answers,
-          finished: !!value.finished && questions.every((_, i) => answers[i]?.passed),
-        };
-      }
-    } catch {
-      /* Browser storage is optional; the original remains on the server. */
-    }
-    return blank();
-  });
+  const [progress, setProgress] = useState<PracticeProgress>(() =>
+    preview ? blankPractice() : restorePractice(storageKey, questions.map(c => c.practice.choices.length)),
+  );
   const [selected, setSelected] = useState<number>();
-  const [feedback, setFeedback] = useState<'wrong' | 'correct' | 'retry'>();
+  const [retry, setRetry] = useState(false);
+  const questionTitle = useRef<HTMLHeadingElement>(null);
+  const questionArea = useRef<HTMLElement>(null);
+  const lastRequest = useRef<PracticeRequest>();
   const [chapter, setChapter] = useState(0);
+  const [chosenChapter, setChosenChapter] = useState(false);
+  const returnToChapter = useRef(false);
   const [showAnswers, setShowAnswers] = useState(false);
   const chapterTitle = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     if (!reading || reading.index < 0 || reading.index >= course.chapters.length) return;
     setChapter(reading.index);
+    setChosenChapter(true);
     chapterTitle.current?.focus();
     chapterTitle.current?.scrollIntoView?.({ block: 'start' });
   }, [reading, course.chapters.length]);
   useLayoutEffect(() => {
     onPracticeChange?.(progress.active);
+    if (!progress.active && returnToChapter.current) {
+      returnToChapter.current = false;
+      chapterTitle.current?.focus({ preventScroll: true });
+      chapterTitle.current?.scrollIntoView?.({ block: 'start' });
+    }
   }, [progress.active, onPracticeChange]);
+  const questionIndex = questions.findIndex(c => c === course.chapters[chapter]);
+  const startAt = useCallback((index: number) => {
+    if (index < 0) return;
+    setSelected(undefined);
+    setRetry(false);
+    setProgress(p => {
+      const inReview = !!p.review && !p.finished && wrongQuestions(p.answers, questions.length).includes(index);
+      const passed = inReview ? p.review?.[index]?.passed : p.answers[index]?.passed;
+      const repeat = passed
+        ? p.repeat?.index === index && !p.repeat.answers[index]?.passed ? p.repeat : { index, answers: {} }
+        : undefined;
+      return { ...p, index, repeat, active: true, finished: false };
+    });
+  }, [questions.length]);
   useLayoutEffect(() => {
-    if (request) setProgress((p) => ({ ...p, active: true }));
-  }, [request]);
+    if (!request || request === lastRequest.current) return;
+    lastRequest.current = request;
+    const requested = request.chapter;
+    const target = requested !== undefined
+      ? questions.findIndex(c => c === course.chapters[requested])
+      : chosenChapter && !progress.finished ? questionIndex : -1;
+    if (target >= 0) startAt(target);
+    else setProgress(p => ({ ...p, active: true }));
+  }, [request, questions, course.chapters, chosenChapter, questionIndex, progress.finished, startAt]);
+  useLayoutEffect(() => {
+    if (!progress.active || !visible) return;
+    (questionTitle.current ?? questionArea.current)?.focus({ preventScroll: true });
+    questionArea.current?.scrollIntoView?.({ block: 'start' });
+  }, [progress.active, progress.index, progress.finished, visible]);
   useEffect(() => {
     if (!preview) {
       try {
@@ -374,26 +400,40 @@ export function DeliveryInteractiveLesson({
     }
   }, [progress, storageKey, preview]);
   const current = questions[progress.index];
-  const answer = progress.answers[progress.index];
+  const answers = progress.repeat?.answers ?? progress.review ?? progress.answers;
+  const answer = answers[progress.index];
+  const locked = !!answer && !retry;
+  const choice = locked ? answer.choice : selected;
+  const missed = wrongQuestions(progress.answers, questions.length);
+  const pending = remainingQuestions(progress, questions.length);
   const mistakes = Object.values(progress.answers).reduce(
-    (n, p) => n + Math.max(0, p.attempts - (p.passed ? 1 : 0)),
-    0,
+    (n, p) => n + Math.max(0, p.attempts - (p.passed ? 1 : 0)), 0,
   );
-  const start = () => {
+  const start = () => setProgress(p => ({ ...p, active: true }));
+  const restart = (review: boolean) => {
+    setProgress(review
+      ? { ...progress, repeat: undefined, review: {}, index: missed[0], active: true, finished: false }
+      : { ...blankPractice(), active: true });
+    setRetry(false);
     setSelected(undefined);
-    setFeedback(undefined);
-    setProgress((p) => ({ ...p, active: true }));
   };
   if (progress.active && current)
     return (
-      <article aria-label="互动练习" className="grid gap-4 py-4 max-md:[&_button]:min-h-11">
+      <article ref={questionArea} tabIndex={-1} aria-label="互动练习" className="grid scroll-mt-3 gap-4 py-4 max-md:[&_button]:min-h-11">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-semibold">
             {progress.finished
               ? '练习结果'
-              : `按角色判断 · 第 ${progress.index + 1} / ${questions.length} 题`}
+              : progress.repeat ? '本章复练' : progress.review
+                ? `错题复练 · 第 ${missed.indexOf(progress.index) + 1} / ${missed.length} 题`
+                : `按角色判断 · 第 ${progress.index + 1} / ${questions.length} 题`}
           </h2>
-          <Button variant="secondary" onClick={() => setProgress((p) => ({ ...p, active: false }))}>
+          <Button variant="secondary" onClick={() => {
+            setChapter(course.chapters.indexOf(current));
+            setChosenChapter(false);
+            returnToChapter.current = true;
+            setProgress(p => ({ ...p, active: false }));
+          }}>
             返回讲解
           </Button>
         </div>
@@ -406,29 +446,32 @@ export function DeliveryInteractiveLesson({
               已完成 {questions.length} 道判断
               {mistakes ? `，共 ${mistakes} 次错误后重新核对依据。` : '，每题首次判断均正确。'}
             </p>
-            <Button
-              onClick={() => {
-                setProgress({ ...blank(), active: true });
-                setFeedback(undefined);
-                setSelected(undefined);
-              }}
-            >
-              重新练习
-            </Button>
+            {progress.review && <p>已完成 {missed.length} 道错题复练。上方保留首轮结果。</p>}
+            {!!missed.length && (
+              <div className="grid gap-2">
+                <h3 className="font-semibold">首轮需要改正的行动</h3>
+                {missed.map(i => <div key={i} className="py-1">
+                  <p>{questions[i].practice.question}</p>
+                  <p className="mt-1 text-token-secondary">{questions[i].practice.answer}</p>
+                </div>)}
+                <Button variant="primary" onClick={() => restart(true)}>只重练错题</Button>
+              </div>
+            )}
+            <Button onClick={() => restart(false)}>重新练习</Button>
           </>
         ) : (
           <>
             <p className="text-sm text-token-secondary">
               依据第 {course.chapters.indexOf(current) + 1} 章作判断
             </p>
-            <h3 className="text-xl font-semibold">{current.practice.question}</h3>
+            <h3 ref={questionTitle} tabIndex={-1} className="text-xl font-semibold">{current.practice.question}</h3>
             <div role="group" aria-label="选择你的行动" className="grid gap-2">
               {current.practice.choices.map((text, i) => (
                 <Button
                   key={i}
-                  variant={selected === i ? 'primary' : 'secondary'}
-                  aria-pressed={selected === i}
-                  disabled={feedback === 'wrong' || !!answer?.passed}
+                  variant={choice === i ? 'primary' : 'secondary'}
+                  aria-pressed={choice === i}
+                  disabled={locked}
                   className="min-h-11 h-auto justify-start whitespace-normal py-3 text-left"
                   onClick={() => setSelected(i)}
                 >
@@ -436,34 +479,32 @@ export function DeliveryInteractiveLesson({
                 </Button>
               ))}
             </div>
-            {(feedback === 'retry' || (!feedback && !answer)) && (
+            {!locked && (
               <Button
                 variant="primary"
                 disabled={selected === undefined}
                 onClick={() => {
                   if (selected === undefined) return;
                   const passed = selected === current.practice.correct;
-                  setProgress((p) => ({
-                    ...p,
-                    answers: {
-                      ...p.answers,
-                      [p.index]: { attempts: (p.answers[p.index]?.attempts ?? 0) + 1, passed },
-                    },
-                  }));
-                  setFeedback(passed ? 'correct' : 'wrong');
+                  const updated = { ...answers, [progress.index]: { attempts: (answer?.attempts ?? 0) + 1, passed, choice: selected } };
+                  setProgress(p => {
+                    if (p.repeat) return { ...p, repeat: { ...p.repeat, answers: updated } };
+                    return p.review ? { ...p, review: updated } : { ...p, answers: updated };
+                  });
+                  setRetry(false);
                 }}
               >
                 提交判断
               </Button>
             )}
-            {(feedback === 'wrong' || (!feedback && answer && !answer.passed)) && (
+            {locked && !answer.passed && (
               <div role="status">
                 <p>还未答对，请再核对条件和依据。</p>
                 <p className="my-2 text-token-secondary">{current.narration}</p>
                 <Button
                   variant="secondary"
                   onClick={() => {
-                    setFeedback('retry');
+                    setRetry(true);
                     setSelected(undefined);
                   }}
                 >
@@ -476,29 +517,31 @@ export function DeliveryInteractiveLesson({
                 <p role="status">判断正确。{current.practice.answer}</p>
                 <Button
                   onClick={() => {
-                    setFeedback(undefined);
+                    setRetry(false);
                     setSelected(undefined);
                     setProgress((p) =>
-                      p.index + 1 < questions.length
-                        ? { ...p, index: p.index + 1 }
-                        : { ...p, finished: true },
+                      pending.length
+                        ? { ...p, repeat: undefined, index: pending[0] }
+                        : { ...p, repeat: undefined, finished: true },
                     );
                   }}
                 >
-                  {progress.index + 1 < questions.length ? '下一题' : '查看练习结果'}
+                  {pending.length ? '下一题' : '查看练习结果'}
                 </Button>
               </>
             )}
+            {locked && !answer.passed && references && <QuestionEvidence basis={current.basis} references={references} />}
             {!!answer?.attempts && (
-              <details className="text-sm">
+              <details key={progress.index} className="text-sm">
                 <summary className="cursor-pointer py-3">就地核对本题依据</summary>
                 <ul className="space-y-2">
                   {current.basis.map((basis, i) => (
                     <li key={i}>{basis}</li>
                   ))}
                 </ul>
+                {answer.passed && references && <QuestionEvidence basis={current.basis} references={references} />}
                 {onOpenSources && (
-                  <Button variant="ghost" onClick={onOpenSources}>
+                  <Button variant="ghost" onClick={() => onOpenSources(current.basis)}>
                     打开原文与裁定
                   </Button>
                 )}
@@ -537,7 +580,7 @@ export function DeliveryInteractiveLesson({
             variant={chapter === i ? 'primary' : 'secondary'}
             className="h-auto max-w-full whitespace-normal py-2 text-left"
             aria-pressed={chapter === i}
-            onClick={() => setChapter(i)}
+            onClick={() => { setChapter(i); setChosenChapter(true); }}
           >
             {c.title}
           </Button>
@@ -548,11 +591,16 @@ export function DeliveryInteractiveLesson({
           <h3 ref={chapterTitle} tabIndex={-1} className="scroll-mt-4 text-xl font-semibold">
             {course.chapters[chapter].title}
           </h3>
-          {onOpenChapter && (
-            <Button variant="secondary" onClick={() => onOpenChapter(chapter)}>
-              定位本章讲解
-            </Button>
-          )}
+          <div className="mt-2 flex flex-wrap gap-2">
+            {onOpenChapter && (
+              <Button variant="secondary" onClick={() => onOpenChapter(chapter)}>
+                定位本章讲解
+              </Button>
+            )}
+            {!preview && questionIndex >= 0 && (
+              <Button variant="secondary" onClick={() => startAt(questionIndex)}>练习这一步</Button>
+            )}
+          </div>
           {course.chapters[chapter].scene ? (
             <LessonScene key={chapter} scene={course.chapters[chapter].scene!} />
           ) : (
@@ -572,7 +620,7 @@ export function DeliveryInteractiveLesson({
               <p key={i}>{s}</p>
             ))}
             {onOpenSources && (
-              <Button variant="ghost" onClick={onOpenSources}>
+              <Button variant="ghost" onClick={() => onOpenSources(course.chapters[chapter].basis)}>
                 查看原文与裁定
               </Button>
             )}
