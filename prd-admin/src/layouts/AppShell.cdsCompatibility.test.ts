@@ -28,9 +28,19 @@ describe('AppShell CDS preview compatibility', () => {
 
     const avoidBody = widgetSource.slice(avoidStart, fitStart);
     expect(avoidBody).toContain('[data-app-sidebar-account]');
-    expect(avoidBody).toContain('positions.push([r.right+12,ny])');
+    expect(avoidBody).toContain('positions.push([r.right+12,point[1]])');
+    expect(avoidBody).toContain('localObstacle(point[0],point[1],w,h,seen,cache)');
     expect(avoidBody).toContain("root.style.translate=dx||dy?dx+'px '+dy+'px':''");
     expect(globalsSource).not.toContain('[data-cds-widget-root]) [data-app-sidebar-account]');
+  });
+
+  it('预览浮窗不改变问答、录音、视觉创作和分页的布局', () => {
+    for (const file of ['styles/globals.css', 'components/context-ask/AskViewport.tsx',
+      'components/context-ask/contextAsk.css', 'pages/document-store/recording-deck.css',
+      'pages/visual-agent/MobileVisualAgentEditor.tsx']) {
+      const source = readFileSync(path.resolve(testDirectory, '..', file), 'utf8');
+      expect(source, file).not.toMatch(/cds-v13-widget|data-cds-widget-root|--ask-preview-/);
+    }
   });
 
   it('首屏挂载与状态刷新均触发 fitV13Panel 避让接线，CSS 默认的左下角不会压住侧栏账户区', () => {
