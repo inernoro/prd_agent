@@ -1,5 +1,10 @@
 export type MemoryPeriod = '1h' | '24h' | '7d';
+export const otherCoolingCauses = ['manual', 'api', 'idle', 'capacity', 'disk'] as const;
+export type OtherCoolingCause = typeof otherCoolingCauses[number];
+export type CoolingPair = { at:number; before:MemoryReading|null; after:MemoryReading|null };
 export type MemoryBucket = {
+  // Existing cooled/lastCooling fields count only memory or startup protection.
+  otherCooling?: Partial<Record<OtherCoolingCause, number>>;
   at:number; samples:number; waitingSamples:number; peak:number | null;
   freeMin:number | null; rssPeak:number | null; cooled:number;
 };
@@ -24,7 +29,8 @@ export interface MemoryReport {
     from:number; to:number; bucketMs:number;
     persistence:'stored'|'local'|'buffering'|'unavailable'; limited:boolean; truncated:boolean;
     points:MemoryBucket[];
-    lastCooling: { at:number; before:MemoryReading|null; after:MemoryReading|null } | null;
+    lastCooling: CoolingPair | null;
+    lastOtherCooling?: (CoolingPair & { cause: OtherCoolingCause }) | null;
   } | null;
 }
 
@@ -69,9 +75,13 @@ export function hasMemorySnapshot(v: MemoryReport | undefined | null): v is Memo
 export function hasMemoryHistory(t: MemoryReport['timeline'] | undefined): boolean {
   if (!t || !count(t.from) || !count(t.to) || t.to <= t.from || !count(t.bucketMs) || !t.bucketMs ||
       !Array.isArray(t.points) || t.points.length > 2048) return false;
-  const pair = t.lastCooling;
-  if (pair != null && (!count(pair.at) || ![pair.before, pair.after].every(r =>
-    r === null || (r && count(r.at) && reading(r.freeMiB) && reading(r.waiting))))) return false;
+  if (t.lastOtherCooling != null && !otherCoolingCauses.includes(t.lastOtherCooling.cause)) return false;
+  for (const pair of [t.lastCooling, t.lastOtherCooling]) {
+    if (pair != null && (!count(pair.at) || ![pair.before, pair.after].every(r =>
+      r === null || (r && count(r.at) && reading(r.freeMiB) && reading(r.waiting))))) return false;
+  }
   return t.points.every(p => p && count(p.at) && count(p.samples) && count(p.waitingSamples) &&
+    (p.otherCooling === undefined || (p.otherCooling && typeof p.otherCooling === 'object' && !Array.isArray(p.otherCooling)
+      && Object.entries(p.otherCooling).every(([key, n]) => otherCoolingCauses.includes(key as OtherCoolingCause) && count(n)))) &&
     count(p.cooled) && reading(p.peak) && reading(p.freeMin) && reading(p.rssPeak));
 }
