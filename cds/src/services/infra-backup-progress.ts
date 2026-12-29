@@ -2,6 +2,8 @@ import { lstat } from 'node:fs/promises';
 
 /** Scheduled MySQL dump only. Never include paths, credentials, SQL or worker output. */
 export interface ExportProgress {
+  memoryStatus?: 'disabled' | 'sampled' | 'partial' | 'unavailable';
+  memory?: import('./infra-backup-memory.js').MysqlExportMemory;
   elapsedMs?: number;
   observedBytes?: number;
   lastGrowthMs?: number;
@@ -21,7 +23,10 @@ export async function runMysqlExport<T>(
   path: string, normalMs: number,
   run: (options: { timeout: number; signal: AbortSignal }) => Promise<T>,
   progress: ExportProgress,
+  measureMemory = false,
 ): Promise<T> {
+  // The executor may reject without returning stderr. Keep that path observable.
+  progress.memoryStatus = measureMemory ? 'unavailable' : 'disabled';
   const start = performance.now();
   const elapsed = () => performance.now() - start;
   const maxMs = 2 * normalMs;
