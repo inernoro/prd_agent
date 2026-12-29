@@ -18,6 +18,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class NotificationIncidentLifecycleTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("llm-gateway-quota")]
     [InlineData("gateway-alert")]
@@ -86,6 +87,7 @@ public sealed class NotificationIncidentLifecycleTests
         Assert.Contains("不代表失败请求数", digest.Message);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExternalAudience_RequiresActiveHumanAdministratorAndCurrentPermission()
     {
@@ -108,6 +110,7 @@ public sealed class NotificationIncidentLifecycleTests
         Assert.False(await audience.CanReceiveAdminAsync("admin", default));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DuplicateSnapshots_KeepCountsAndAcknowledgement_RecoveryAndRecurrenceReopen()
     {
@@ -148,6 +151,7 @@ public sealed class NotificationIncidentLifecycleTests
         Assert.Equal(1, await db.Context.AdminNotifications.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RecoveryWithoutEvidence_IsRejected()
     {
@@ -161,6 +165,7 @@ public sealed class NotificationIncidentLifecycleTests
         Assert.Equal(0, await db.Context.AdminNotifications.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task Batch_UsesSnapshotAndLivePermission_ReportsPartialFailure_LeavesIncidentActive()
     {
@@ -195,6 +200,7 @@ public sealed class NotificationIncidentLifecycleTests
         Assert.Equal(3, await db.Context.AdminNotifications.CountDocumentsAsync(n => n.Status == "open"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LegacyGlobalPoolNotifications_RemainAdministratorOnly_EvenWithOldPersonalSection()
     {
@@ -220,6 +226,7 @@ public sealed class NotificationIncidentLifecycleTests
         Assert.Equal("personal", AdminNotificationSourceCatalog.ResolveSection("model-pool-probe", null, "u1"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task OperationalPermission_DoesNotExposeGatewayObjectsOrActions_WithoutGatewayPermission()
     {

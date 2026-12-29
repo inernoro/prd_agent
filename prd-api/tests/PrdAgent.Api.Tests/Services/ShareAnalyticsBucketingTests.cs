@@ -22,6 +22,7 @@ namespace PrdAgent.Api.Tests.Services;
 /// 所以这里必须打真 Mongo：$dateToString / $hour 的时区口径、以及「超过样本上限之后
 /// 时段图还准不准」，都只有真的跑一遍聚合才能证明。
 /// </summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class ShareAnalyticsBucketingTests
 {
     [Fact]

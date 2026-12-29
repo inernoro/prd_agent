@@ -242,12 +242,12 @@ public class GatewayMultipartHttpTests
         stored!.ShouldBe(bytes);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task HttpClient_WithGatewayData_WritesTenantManifestForServingRehydrate()
     {
         using var task = GatewayAuthorizedTaskFixture.EnterTask();
-        var testDatabase = await TryCreateDatabaseAsync();
-        if (testDatabase is null) return;
+        var testDatabase = await CreateDatabaseAsync();
         await using var scope = testDatabase;
         var storage = new MemoryAssetStorage();
         GatewayRawRequest? captured = null;
@@ -379,12 +379,12 @@ public class GatewayMultipartHttpTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedRawEndpoint_RejectsMultipartRefOwnedByAnotherTenantBeforeDownload()
     {
         using var task = GatewayAuthorizedTaskFixture.EnterTask();
-        var testDatabase = await TryCreateDatabaseAsync();
-        if (testDatabase is null) return;
+        var testDatabase = await CreateDatabaseAsync();
         await using var scope = testDatabase;
         var bytes = Encoding.UTF8.GetBytes("tenant-b-secret-image");
         const string key = "llmgw/multipart/tenant-b/image.png";
@@ -472,12 +472,12 @@ public class GatewayMultipartHttpTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedRawEndpoint_DoesNotCleanupUnverifiedRefsWhenInlineFilesBypassRehydration()
     {
         using var task = GatewayAuthorizedTaskFixture.EnterTask();
-        var testDatabase = await TryCreateDatabaseAsync();
-        if (testDatabase is null) return;
+        var testDatabase = await CreateDatabaseAsync();
         await using var scope = testDatabase;
         var victimBytes = Encoding.UTF8.GetBytes("tenant-b-secret-image");
         var inlineBytes = Encoding.UTF8.GetBytes("tenant-a-inline-image");
@@ -542,12 +542,12 @@ public class GatewayMultipartHttpTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ScopedRawEndpoint_IdempotencyIgnoresClientReportedTenantContext()
     {
         using var task = GatewayAuthorizedTaskFixture.EnterTask();
-        var testDatabase = await TryCreateDatabaseAsync();
-        if (testDatabase is null) return;
+        var testDatabase = await CreateDatabaseAsync();
         await using var scope = testDatabase;
         await scope.Context.Database.GetCollection<GatewayRequestExecutionRecord>("llmgw_request_executions")
             .Indexes.CreateOneAsync(new CreateIndexModel<GatewayRequestExecutionRecord>(
@@ -717,26 +717,19 @@ public class GatewayMultipartHttpTests
         return Convert.ToHexString(sha.ComputeHash(bytes)).ToLowerInvariant();
     }
 
-    private static async Task<TestDatabase?> TryCreateDatabaseAsync()
+    private static async Task<TestDatabase> CreateDatabaseAsync()
     {
         var connectionString = Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION")
                                ?? "mongodb://localhost:27017";
         var settings = MongoClientSettings.FromConnectionString(connectionString);
         settings.ServerSelectionTimeout = TimeSpan.FromSeconds(2);
         var client = new MongoClient(settings);
-        try
-        {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            await client.GetDatabase("admin").RunCommandAsync<BsonDocument>(
-                new BsonDocument("ping", 1),
-                cancellationToken: cts.Token);
-            var databaseName = $"llmgw_multipart_tenant_test_{Guid.NewGuid():N}";
-            return new TestDatabase(client, databaseName, new LlmGatewayDataContext(connectionString, databaseName));
-        }
-        catch
-        {
-            return null;
-        }
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        await client.GetDatabase("admin").RunCommandAsync<BsonDocument>(
+            new BsonDocument("ping", 1),
+            cancellationToken: cts.Token);
+        var databaseName = $"llmgw_multipart_tenant_test_{Guid.NewGuid():N}";
+        return new TestDatabase(client, databaseName, new LlmGatewayDataContext(connectionString, databaseName));
     }
 
     private sealed class CapturingHandler : HttpMessageHandler

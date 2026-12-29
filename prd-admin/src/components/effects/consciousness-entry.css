@@ -217,3 +217,10 @@ html[data-entry-arriving] .app-aurora { background: var(--cinema-night); }
 .cinema-login.is-standard .cinema-login-center { padding: 36px 36px 18px; width: min(400px, calc(100% - 32px)); margin: 80px 16px 130px; border-radius: var(--radius-dialog); background: var(--bg-card); box-shadow: var(--paper-lift-2); }
 .cinema-login.is-standard .cinema-login-status { color: var(--text-secondary); }
 .cinema-login.is-standard .cinema-login-status::after { display: none; }
+.cinema-login.is-standard .cinema-login-center:has(.login-methods) { margin-block: 24px; }
+@media (max-height: 760px) {
+  .cinema-login.is-standard .cinema-login-center:has(.login-methods) {
+    margin-block: 12px;
+    padding: 20px 24px 8px;
+  }
+}

@@ -16,6 +16,7 @@ namespace PrdAgent.Api.Tests.Mcp;
 
 public sealed class LiteraryMcpModelSelectionTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ApiKeyModelModePersistsAndFollowModeClearsFixedModel()
     {
@@ -52,6 +53,7 @@ public sealed class LiteraryMcpModelSelectionTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LiteraryAdapterInfoUsesLiteraryCatalogInsteadOfVisualPolicy()
     {
@@ -108,6 +110,7 @@ public sealed class LiteraryMcpModelSelectionTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FollowModeUsesPanelPreferenceAndReturnsLogicalPublicId()
     {
@@ -149,6 +152,7 @@ public sealed class LiteraryMcpModelSelectionTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FollowModeWithoutPreferenceUsesCurrentDefault()
     {
@@ -176,6 +180,7 @@ public sealed class LiteraryMcpModelSelectionTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FixedModeIgnoresPanelPreferenceAndUnavailableModelDoesNotFallback()
     {
@@ -215,6 +220,7 @@ public sealed class LiteraryMcpModelSelectionTests
         finally { await new MongoClient(connection).DropDatabaseAsync(name); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FixedModelMustSupportBothLiteraryScenarios()
     {
@@ -329,6 +335,7 @@ public sealed class LiteraryMcpModelSelectionTests
         gateway.VerifyNoOtherCalls();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("fixed", "selected")]
     [InlineData("preferred", "selected")]

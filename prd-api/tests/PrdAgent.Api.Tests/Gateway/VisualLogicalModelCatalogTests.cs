@@ -75,6 +75,7 @@ public sealed class VisualLogicalModelCatalogTests
         Assert.Null(GatewayImageModelCatalog.Describe(model));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(AppCallerRegistry.VisualAgent.Image.Text2Img)]
     [InlineData(AppCallerRegistry.VisualAgent.Image.Img2Img)]
