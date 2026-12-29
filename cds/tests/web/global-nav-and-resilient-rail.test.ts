@@ -353,10 +353,16 @@ describe('全站顶栏面包屑统一与设计左轨单行防折行契约', () =
     expect(perception).toContain("label: 'CDS'");
     expect(perception).not.toContain('<TopBarProjectSwitcher');
 
-    // 回归守卫：全项目发布总览显式展示读取失败且不把故障伪报成空状态
+    // 回归守卫：全项目发布总览显式展示读取失败且不把故障伪报成空状态，并兼容后端 success 状态中文显示与窄屏防叠字
     const releaseAll = readWeb('pages/release-center/ReleaseAllProjectsView.tsx');
     expect(releaseAll).toContain('release-all-projects-partial-error');
     expect(releaseAll).toContain('重试读取');
+    expect(releaseAll).toContain("status === 'success' || status === 'succeeded'");
+    expect(releaseAll).toContain('releaseActorLabel');
+    expect(releaseAll).toContain('flex-col gap-1.5');
+    // 回归守卫：全项目工程规划遵守 R-15 注意力保护，将 0 条记录项目收敛为单行可展开折叠条
+    const planningAll = readWeb('pages/engineering-planning/PlanningAllProjectsView.tsx');
+    expect(planningAll).toContain('planning-empty-projects-fold');
     // 回归守卫：任务中心兼容 ?project=all，工程规划兼容无 project 的 ?item= 深链，监控中心切换视图保留 ?project=
     expect(readWeb('pages/TaskSchedulePage.tsx')).toContain("toLowerCase() === 'all'");
     expect(readWeb('pages/EngineeringPlanningPage.tsx')).toContain("itemId ? (options[0]?.id || '') : ''");

@@ -50,7 +50,7 @@ export function TopBarProjectSwitcher({
   selectClassName,
   unavailableValue = false,
 }: TopBarProjectSwitcherProps): JSX.Element {
-  if (loading && projects.length === 0) {
+  if ((loading || (Boolean(value) && !unavailableValue)) && projects.length === 0) {
     return (
       <span
         className={cn('cds-loading-skeleton-panel cds-topbar-project-skeleton', className)}
