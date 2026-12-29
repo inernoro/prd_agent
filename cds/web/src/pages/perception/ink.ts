@@ -1,9 +1,25 @@
+export const clamp = (x: number, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+export const ease = (t: number) => clamp(t) ** 2 * (3 - 2 * clamp(t));
 export const PI = Math.PI,
   T = PI * 2;
 export const SANS = '"Inter Variable","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif';
-export const MONO = '"JetBrains Mono Variable","SFMono-Regular","Consolas","Noto Sans Mono","Noto Sans CJK SC",monospace';
+export const MONO =
+  '"JetBrains Mono Variable","SFMono-Regular","Consolas","Noto Sans Mono","Noto Sans CJK SC",monospace';
 
-export type TargetKind = 'menu' | 'toggle' | 'reset' | 'fact' | 'port' | 'tab' | 'hub' | 'samples' | 'step' | 'scrub';
+export type TargetKind =
+  | 'menu'
+  | 'toggle'
+  | 'reset'
+  | 'event'
+  | 'source'
+  | 'fact'
+  | 'port'
+  | 'tab'
+  | 'hub'
+  | 'samples'
+  | 'step'
+  | 'scrub';
 export type Target = {
   name: string;
   x: number;
@@ -38,7 +54,7 @@ export function readPalette(node: HTMLElement) {
     active: family('active'),
   };
 }
-export function layout(W: number, H: number) {
+export function layout(W: number, H: number, externalHeader = false) {
   const ratio = W / H,
     phone = ratio < 0.68,
     desk = ratio > 1.2,
@@ -55,7 +71,7 @@ export function layout(W: number, H: number) {
           : Math.max(1080, ratio * 1100),
     h = w / ratio;
   const pad = phone ? 17 : desk ? 24 : 26;
-  const top = phone ? 124 : desk ? 86 : 112;
+  const top = externalHeader ? 0 : phone ? 124 : desk ? 86 : 112;
   const foot = phone ? 59 : desk ? 33 : 44;
   const tabs = phone ? 146 : desk ? 58 : 76;
   const tables = short

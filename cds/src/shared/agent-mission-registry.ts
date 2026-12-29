@@ -165,6 +165,7 @@ const CDS_AGENT_CAPABILITY_SEEDS = [
   ['host-capacity-sampling', '只读容量采样', 'host-capacity-sampling.ts', 'system', 'human-only', 'write', 'guided', 'cds', '', '仅正常系统管理员可显式启用/暂停或立即采样；固定已知CDS目录，历史有界，不接受任意路径或命令，不执行清理，机器与项目凭据均不可配置'],
   ['speed', '接口快慢与提速建议', 'speed.ts', 'mixed', 'project', 'read-only', 'direct', 'cds', '', '项目 Agent Key 可读本项目的慢接口报告与慢因，数据由 CDS 转发时自动记下，不接受上传；接口归类仅限项目成员本人，全局标准仅限系统管理员。'],
   ['improvements', '持续优化报告', 'improvements.ts', 'system', 'human-only', 'write', 'guided', 'cds', '', '主站活跃成员可查看已发布的脱敏汇总，系统管理员可在原站发布。机器凭据和预览身份不可用。'],
+  ['perception', '感知', 'perception.ts', 'system', 'human-only', 'read-only', 'internal-only', 'cds', '', '仅启用身份认证时，系统所有者本人可查看 MAP 文学创作的实时摘要与自愈回执。读取不触发探测、生成或修复，不向机器凭据开放。'],
   ['healing', '自愈中心', 'healing.ts', 'system', 'human-only', 'write', 'internal-only', 'cds', '', '控制台仅上报脱敏分类，真实问题池仅系统管理员可读。隔离预览仅读样例。诊断任务由服务端内部领取，机器凭据不能读写队列或触发修复。'],
   ['host-capacity-observation', '宿主容量来源与增长', 'host-capacity-observation.ts', 'system', 'human-only', 'read-only', 'guided', 'cds', '', '仅正常系统管理员可查看宿主报告；项目凭据、普通成员、SSO及机器身份不能读取。只读缓存，不执行采集、清理或变更保留策略'],
   ['janitor-observation', '部署源码回收候选与保护原因', 'janitor-observation.ts', 'mixed', 'project', 'read-only', 'direct', 'cds', 'disk', '只读预览，不签发删除许可；项目 Key 只能盘点本项目，完整宿主盘点由系统管理员或既有全局只读授权执行；未知引用保持保护，分配块估计不代表实际释放'],

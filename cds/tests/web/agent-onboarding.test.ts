@@ -239,6 +239,14 @@ describe('CDS Agent 接入口令', () => {
       routeSource: 'healing.ts', scope: 'system', access: 'human-only', risk: 'write',
       agentUse: 'internal-only', mcpExposure: 'not-exposed',
     });
+    const perception = CDS_AGENT_CAPABILITY_DEFINITIONS.find(item => item.id === 'perception');
+    expect(perception).toMatchObject({
+      routeSource: 'perception.ts', scope: 'system', access: 'human-only', risk: 'read-only',
+      agentUse: 'internal-only', mcpExposure: 'not-exposed',
+    });
+    expect(perception?.cliFamily).toBeUndefined();
+    expect(perception?.mcpTools).toBeUndefined();
+    expect(perception?.note).toContain('系统所有者本人');
     const monitorOnboarding = CDS_AGENT_CAPABILITY_DEFINITIONS.find(item => item.id === 'monitor-onboarding');
     expect(monitorOnboarding).toMatchObject({ routeSource: 'monitor-onboarding.ts', scope: 'system', access: 'protocol-token', risk: 'write', agentUse: 'protocol-only', mcpExposure: 'not-exposed' });
     expect(monitorOnboarding?.cliFamily).toBeUndefined();
