@@ -2,6 +2,7 @@ import path from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import { review, type Adapter } from '../../src/cli/healing-review.js';
 import { publish, type PublishRequest } from '../../src/cli/healing-publish.js';
+import { responseFacts } from '../../src/cli/healing-github.js';
 import { changedFiles, confirmProposal, evaluateReport, outsideHandler, scopes } from '../../src/cli/healing-verification.js';
 import { HealingInvestigations } from '../../src/services/healing-investigations.js';
 import { LocalHealingStore } from '../../src/services/healing-store.js';
@@ -38,25 +39,35 @@ async function fixture() {
 }
 
 describe('隔离修复凭证', () => {
+  it('回读只保留核对所需事实，错误、原始请求头、标题和正文不能进入审计', () => {
+    const scope = { branch, head: fix, attempts: [] };
+    const headers = 'HTTP/2.0 200 OK\r\nX-Github-Request-Id: A12:0123\r\nSet-Cookie: private\r\nContent-Type: application/json\r\n\r\n';
+    const { facts } = responseFacts('confirm', headers + JSON.stringify({ ...remote, title: 'private', body: 'private' }), scope);
+    expect(facts).toMatchObject({ status: 200, requestId: 'A12:0123', contentType: 'application/json',
+      prs: [{ number: 19, sameHead: true, sameRepo: true, main: true }] });
+    expect(JSON.stringify(facts)).not.toContain('private');
+    expect(responseFacts('confirm', headers + 'private', scope).facts).toMatchObject({ format: 'invalid' });
+    expect(responseFacts('confirm', '', scope).facts).toMatchObject({ format: 'empty' });
+  });
   it('发布前核对主干和分支，创建丢失回执时只回读，已有同一 PR 时不推送', async () => {
-    const request: PublishRequest = { stage: 'publish', base: 'main', repo: 'inernoro/prd_agent',
+    const request: PublishRequest = { stage: 'publish', base: 'main', repo: 'inernoro/prd_agent', attempts: [],
       branch, head: fix, changes: [{ title: '任务执行繁忙', reproduction: red, fix, assertions: 2 }] };
     let refs = base + '\trefs/heads/main';
     let prs = '[]';
     const writes: string[] = [];
-    const run = async (bin: string, ...args: string[]) => {
-      if (bin === 'git' && args[0] === 'ls-remote') return refs;
-      if (bin === 'gh' && args[1] === 'list') return prs;
-      if (bin === 'git' && args[0] === 'push') {
+    const run = async (op: string, ...args: string[]) => {
+      if (op === 'refs' && args[0] === 'ls-remote') return refs;
+      if (op === 'list') return prs;
+      if (op === 'push' && args[0] === 'push') {
         expect(args).toEqual(['push', '--no-follow-tags', 'https://github.com/inernoro/prd_agent.git', fix + ':refs/heads/' + branch]);
         writes.push('push');
         refs += '\n' + fix + '\trefs/heads/' + branch;
         return '';
       }
-      if (bin === 'gh' && args[1] === 'create') {
+      if (op === 'create') {
         writes.push('create');
-        prs = JSON.stringify([{ number: 19, state: 'OPEN', baseRefName: 'main', headRefOid: fix }]);
-        throw new Error('timeout after successful write');
+        prs = JSON.stringify([remote]);
+        throw new Error('github_response_unconfirmed');
       }
       throw new Error('unexpected_command');
     };
@@ -68,14 +79,14 @@ describe('隔离修复凭证', () => {
     expect(writes).toEqual(['push', 'create']);
   });
   it('只接受连续的测试和修复，独立复验、回读远端后保留两次提交', async () => {
-    const { run, verifier, request, status } = await fixture();
+    const { run, verifier, request, status, lease } = await fixture();
     expect(await run()).toEqual({ processed: 1, number: 19, sha: fix });
     expect(request.mock.calls.map(([msg]) => msg.stage)).toEqual(['test', 'fix', 'publish']);
     expect(JSON.stringify(request.mock.calls)).not.toMatch(/private|projectId|branchId|requestId/);
     expect(verifier.checkCommit.mock.calls).toEqual([[branch, base, red, scope.tests, 'branch_stop_partial'],
       [branch, red, fix, scope.fixes, 'branch_stop_partial']]);
     expect(verifier.runChecks.mock.calls).toEqual([[scope.tests, 'baseline'], [[file]], [[file], [diagnostic]]]);
-    expect(verifier.readProposal).toHaveBeenCalledWith(19, branch, fix);
+    expect(verifier.readProposal).toHaveBeenCalledWith(19, branch, fix, [lease.attemptId]);
     expect(await status()).toEqual({ stage: 'submitted', pr: { number: 19, sha: fix,
       proof: { reproduction: red, fix, assertions: 1 } } });
   });

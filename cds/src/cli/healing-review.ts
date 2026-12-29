@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { openInvestigations, type InvestigationLease } from '../services/healing-investigations.js';
 import { HEARTBEAT_MS } from '../services/healing-queue.js';
 import { publish, type PublishRequest } from './healing-publish.js';
+import { auditDirectory } from './healing-github.js';
 import { checkout, checkCommit, ensure, git, readProposal, runChecks, scopes } from './healing-verification.js';
 
 type Lease = InvestigationLease;
@@ -82,13 +83,14 @@ export async function review(branch: string, base: string, claim: () => Promise<
       ensure(await lease.prepare(head, { reproduction, fix, assertions: failures.length }), 'lease_lost');
     }
     publishing = true;
-    const { number } = await request({ stage: 'publish', base: 'main', repo: 'inernoro/prd_agent', head, branch,
+    const attempts = verified.map(v => v.lease.attemptId);
+    const { number } = await request({ stage: 'publish', base: 'main', repo: 'inernoro/prd_agent', head, branch, attempts,
       changes: verified.map(({ lease, reproduction, fix, failures }) => ({
         title: lease.work.title, reproduction, fix, assertions: failures.length,
       })) });
     ensure(number && Number.isSafeInteger(number) && number > 0, 'missing_proposal');
     await verifier.checkout(branch, head);
-    const proposal = await verifier.readProposal(number, branch, head);
+    const proposal = await verifier.readProposal(number, branch, head, attempts);
     await renew();
     for (const { lease } of verified) {
       ensure(await lease.submit(proposal), 'lease_lost');
@@ -128,6 +130,7 @@ async function main() {
   const github = process.argv[3] === '--github';
   ensure(process.argv[2] === '--stdio' && process.argv.length === (github ? 4 : 3) && uri && project && base,
     'missing_review_configuration');
+  await auditDirectory();
   const desk = openInvestigations(uri, project);
   const channel = stdio();
   try {

@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { queryRoute, stopRoute, type InvestigationCode } from '../shared/healing.js';
+import { github, repo } from './healing-github.js';
 
 const execute = promisify(execFile);
-const repo = 'inernoro/prd_agent';
 const test = 'cds/tests/';
 const source = 'cds/src/';
 const shared = [source + 'shared/healing.ts', source + 'services/healing-sources.ts',
@@ -139,16 +139,15 @@ export async function runChecks(files: string[], expected?: string[] | 'baseline
 interface Ref { repo: { full_name: string }; ref: string; sha: string }
 export function confirmProposal(result: { number: number; state: string; draft: boolean; merged: boolean;
   auto_merge: unknown; base: Ref; head: Ref }, number: number, branch: string, sha: string) {
-  ensure(result.number === number && result.state === 'open' && !result.draft && !result.merged && !result.auto_merge &&
+  ensure(result.number === number && result.state === 'open' && result.draft === false && result.merged === false && result.auto_merge === null &&
     result.base.repo.full_name === repo && result.base.ref === 'main' && result.head.repo.full_name === repo &&
     result.head.ref === branch && result.head.sha === sha, 'proposal_mismatch');
   return { number, sha };
 }
 
 // The publishing adapter has separate GitHub write authority. The verifier only needs pull-request read access.
-export async function readProposal(number: number, branch: string, sha: string) {
+export async function readProposal(number: number, branch: string, sha: string, attempts: string[]) {
   ensure(Number.isSafeInteger(number) && number > 0, 'invalid_proposal');
-  const { stdout } = await execute('gh', ['api', '--hostname', 'github.com', 'repos/' + repo + '/pulls/' + number],
-    { timeout: 30_000 });
+  const stdout = await github({ branch, head: sha, attempts })('confirm', 'repos/' + repo + '/pulls/' + number);
   return confirmProposal(JSON.parse(stdout), number, branch, sha);
 }
