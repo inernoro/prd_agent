@@ -1,3 +1,4 @@
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useState, useEffect, useCallback, useRef, useMemo, type ClipboardEvent } from 'react';
 import {
@@ -1418,7 +1419,7 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                   }
 
                   // 编辑模式：chip 加 mini 默认勾选 + 右上角删除按钮（仅自定义）+ draggable
-                  if (showTagManager) {
+                  if (showTagManager && !isMobile) {
                     return (
                       <div
                         key={`tag-edit-wrap-${entry.kind}-${tag}`}
@@ -1510,7 +1511,7 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                   );
                 })}
                 {/* 编辑模式下，标签条末尾内联「新增自定义标签」输入框 */}
-                {showTagManager && (
+                {showTagManager && !isMobile && (
                   <input
                     className="w-44 px-2 py-1 rounded-lg text-[11px] outline-none"
                     style={{
@@ -1542,9 +1543,10 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                     border: `1px solid ${showTagManager ? 'rgba(16, 185, 129, 0.35)' : 'rgba(148, 163, 184, 0.14)'}`,
                   }}
                   onClick={() => setShowTagManager((v) => !v)}
-                  title={showTagManager ? '退出编辑并保存' : '进入编辑模式：拖动排序、勾默认、删除自定义标签'}
+                  aria-haspopup={isMobile ? 'dialog' : undefined} aria-expanded={isMobile ? showTagManager : undefined}
+                  title={isMobile ? undefined : showTagManager ? '退出编辑并保存' : '进入编辑模式：拖动排序、勾默认、删除自定义标签'}
                 >
-                  {showTagManager ? '保存' : '管理标签'}
+                  {showTagManager && !isMobile ? '保存' : '管理标签'}
                 </button>
                 </div>
               </div>
@@ -1553,13 +1555,14 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
               </div>}
               {hasTodoSelected && (
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>计划周次</span>
+                  <span className="text-[11px] max-md:text-sm" style={{ color: 'var(--text-muted)' }}>计划周次</span>
                   {todoPlanOptions.map((opt) => {
                     const isActive = opt.key === selectedTodoPlanTarget;
                     return (
                       <button
                         key={`todo-plan-${opt.key}`}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150"
+                        aria-pressed={isActive}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all duration-150 max-md:min-h-11 max-md:min-w-11 max-md:border-0! max-md:text-sm max-md:aria-pressed:font-semibold"
                         style={{
                           background: isActive ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
                           color: isActive ? 'var(--accent-fg-success)' : 'var(--text-muted)',
@@ -1573,12 +1576,65 @@ export function DailyLogPanel({ onRecords }: { onRecords?: () => void }) {
                   })}
                 </div>
               )}
-              {showTagManager && tagDraftTooLong && (
+                            {isMobile && (
+                <MobileBottomSheet title="管理标签" open={showTagManager}
+                  note="勾选的标签会在下次记录时自动选中。"
+                  onClose={() => { setShowTagManager(false); if (editingTagSource === 'manage') handleCancelInlineEditTag(); }}>
+                  <div className="px-5 pb-4 text-token-primary">
+                    {orderedTagEntries.map((entry, index) => {
+                      const key = entry.key;
+                      const custom = entry.kind === 'system' ? -1 : customTags.indexOf(key);
+                      const name = custom >= 0 ? key : CATEGORY_CONFIG[key]?.label || key;
+                      const previous = orderedTagEntries[index - 1];
+                      const next = orderedTagEntries[index + 1];
+                      if (custom >= 0 && editingTagSource === 'manage' && editingTagIdx === custom) return (
+                        <div key={`${entry.kind}-${key}`} className="flex min-h-14 items-center gap-1">
+                          <input aria-label="修改标签名称" value={editingTagDraft} autoFocus
+                            onChange={e => setEditingTagDraft(e.target.value)}
+                            className="min-h-11 min-w-0 flex-1 rounded-lg bg-token-nested px-2 text-base" />
+                          <button type="button" className="min-h-11 min-w-11 text-sm font-semibold" disabled={savingTags}
+                            onClick={() => void handleConfirmEditCustomTag()}>保存</button>
+                          <button type="button" className="min-h-11 min-w-11 text-sm text-token-secondary"
+                            onClick={handleCancelInlineEditTag}>取消</button>
+                        </div>
+                      );
+                      return (
+                        <div key={`${entry.kind}-${key}`} className="flex min-h-12 items-center">
+                          <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-[15px] font-medium">
+                            <input type="checkbox" className="size-4 shrink-0" checked={defaultTags.includes(key)}
+                              disabled={savingTags} onChange={() => void handleToggleDefaultTag(key)} />
+                            <span className="[overflow-wrap:anywhere]">{name}</span>
+                          </label>
+                          {custom >= 0 && <>
+                            <button type="button" aria-label={`修改${name}`} className="grid size-11 shrink-0 place-items-center" disabled={savingTags || editingTagSource === 'manage'}
+                              onClick={() => handleStartInlineEditTag(custom, 'manage')}><Pencil size={16} /></button>
+                            <button type="button" aria-label={`删除${name}`} className="grid size-11 shrink-0 place-items-center text-[color:var(--accent-fg-danger)]"
+                              disabled={savingTags || editingTagSource === 'manage'} onClick={() => { if (window.confirm(`删除标签“${name}”？`)) void handleDeleteCustomTag(custom); }}><Trash2 size={16} /></button>
+                          </>}
+                          <button type="button" className="grid size-11 shrink-0 place-items-center disabled:opacity-30" aria-label={`上移${name}`}
+                            disabled={savingTags || !previous} onClick={() => void handleReorderTag(key, previous.key)}><ChevronLeft size={17} className="rotate-90" /></button>
+                          <button type="button" className="grid size-11 shrink-0 place-items-center disabled:opacity-30" aria-label={`下移${name}`}
+                            disabled={savingTags || !next} onClick={() => void handleReorderTag(next.key, key)}><ChevronRight size={17} className="rotate-90" /></button>
+                        </div>
+                      );
+                    })}
+                    <div className="mt-3 flex items-center gap-2">
+                      <input aria-label="新增自定义标签" className="min-h-11 min-w-0 flex-1 rounded-lg bg-token-nested px-3 text-base placeholder:text-[color:var(--text-secondary)]"
+                        value={tagDraft} onChange={e => setTagDraft(e.target.value)} disabled={savingTags || tagLimitReached}
+                        placeholder={tagLimitReached ? `已达上限 ${MAX_CUSTOM_TAG_COUNT} 个` : '新增自定义标签'} />
+                      <button type="button" className="min-h-11 min-w-11 text-sm font-semibold disabled:opacity-50"
+                        disabled={savingTags || !canSubmitTagDraft} onClick={() => void handleAddCustomTag()}>添加</button>
+                    </div>
+                    {tagDraftTooLong && <p role="status" className="mt-1 text-sm text-[color:var(--accent-fg-danger)]">标签最多 {MAX_CUSTOM_TAG_LENGTH} 个字符</p>}
+                  </div>
+                </MobileBottomSheet>
+              )}
+              {showTagManager && !isMobile && tagDraftTooLong && (
                 <span className="text-[10px]" style={{ color: 'rgba(239, 68, 68, 0.9)' }}>
                   超出 {normalizedTagDraft.length - MAX_CUSTOM_TAG_LENGTH} 个字符
                 </span>
               )}
-              {showTagManager && (
+              {showTagManager && !isMobile && (
                 <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                   编辑中：勾选后设为默认；拖动标签可调整顺序；双击自定义标签可重命名；删除仅适用于自定义标签。
                 </div>

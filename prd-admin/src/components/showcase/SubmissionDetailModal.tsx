@@ -207,7 +207,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
             <button type="button" aria-label="关闭作品" onClick={onClose} className="grid size-11 shrink-0 place-items-center rounded-full hover-bg-soft">
               <ChevronLeft size={22} />
             </button>
-            <h2 className="m-0 min-w-0 flex-1 line-clamp-2 text-[17px] leading-snug font-semibold [overflow-wrap:anywhere]">{sub?.title || '作品详情'}</h2>
+            <h2 className="m-0 min-w-0 flex-1 truncate text-[17px] leading-snug font-semibold">{sub?.title || '作品详情'}</h2>
             {detail && alternate && (
               <button type="button" className="min-h-11 min-w-11 shrink-0 text-sm font-semibold text-token-primary active:opacity-60"
                 aria-label={alternate.label} onClick={() => switchView(alternate.value)}>
@@ -218,7 +218,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
               onClick={() => setMoreOpen(true)} className="grid size-11 shrink-0 place-items-center"><Ellipsis size={20} /></button>}
             <MobileBottomSheet open={moreOpen} onClose={() => setMoreOpen(false)} title="作品信息">
               <div className="px-5 pb-4">
-                <p className="pb-3 text-sm leading-relaxed text-token-secondary [overflow-wrap:anywhere]">{sub?.title}</p>
+                <p className="pb-3 text-base font-semibold leading-relaxed text-token-primary [overflow-wrap:anywhere]">{sub?.title}</p>
                 {mobileTabs.map(tab => (
                   <button type="button" key={tab.value} className="flex min-h-12 w-full items-center justify-between text-[15px] text-token-primary"
                     aria-pressed={rightTab === tab.value} onClick={() => switchView(tab.value)}>

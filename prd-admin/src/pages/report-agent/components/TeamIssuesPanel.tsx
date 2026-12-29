@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { ReportChoice } from './MobileReportControls';
 import { Filter } from 'lucide-react';
 import { getTeamIssuesView } from '@/services';
 import type { IssueOption, TeamIssueItem, TeamIssuesViewData } from '@/services/contracts/reportAgent';
@@ -168,7 +170,13 @@ function SegmentedFilter({
   onChange: (k: string) => void;
   isLight: boolean;
 }) {
+  const mobile = useIsMobile();
   if (options.length === 0) return null;
+  if (mobile) return (
+    <ReportChoice title={`选择问题${label}`} value={value} onChange={onChange}
+      className="max-w-[46%] font-medium text-token-primary"
+      items={[{ key: '', label: `全部${label}` }, ...options.map(opt => ({ key: opt.key, label: opt.label }))]} />
+  );
   return (
     <div className="flex items-center gap-1.5">
       <span className="text-[12px]" style={{ color: 'var(--text-muted)' }}>{label}</span>
@@ -206,7 +214,7 @@ function IssueChip({ option, kind }: { option: IssueOption; kind: 'category' | '
   const isCategory = kind === 'category';
   return (
     <span
-      className="inline-flex items-center text-[10px] px-1.5 py-0.5 rounded-full font-medium"
+      className="inline-flex items-center text-[10px] px-1.5 py-0.5 rounded-full font-medium max-md:border-0! max-md:bg-transparent! max-md:px-0 max-md:text-sm max-md:text-[color:var(--text-secondary)]!"
       style={{
         color: option.color || (isCategory ? 'var(--text-secondary)' : 'var(--accent-claude)'),
         background: isCategory ? 'rgba(51,65,85,0.08)' : 'var(--accent-claude-soft)',

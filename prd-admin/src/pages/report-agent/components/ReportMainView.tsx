@@ -247,7 +247,7 @@ export function ReportMainView() {
         <>
           <div className="flex items-center justify-between gap-3">
             <ReportChoice title="周次范围" value={weekFilterMode === 'all' ? 'all' : selectedWeekKey}
-              className="font-medium text-token-primary"
+              className="text-[15px]! font-semibold text-token-primary"
               items={[{ key: 'all', label: '全部周报' }, ...weekOptions.map(week => {
                 const key = getWeekKey(week);
                 const prefix = key === getWeekKey(now) ? '本周' : key === getWeekKey(prevWeek) ? '上周' : week.weekYear;
