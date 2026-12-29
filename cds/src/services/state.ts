@@ -438,7 +438,7 @@ export class StateService {
    * 幽灵报告。未配置对象存储时它 isConfigured()=false，写入方如实标 storage='local'。
    */
   private reportObjects: ReportObjectStore = createReportObjectStore();
-  private readonly reportWrites = new Map<string, number>();
+  private readonly reportWrites = new Map<string, Promise<void>>();
   private lastVideoDetectionFailure?: number;
 
   reportVideoDetectionFailedSince(since: number): boolean {
@@ -7556,19 +7556,17 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     id: string,
     updates: Parameters<StateService['updateAcceptanceReport']>[1],
   ): Promise<AcceptanceReportMeta | null> {
-    const meta = this.getAcceptanceReport(id);
-    if (!meta) return null;
-    const previousPath = this.reportFilePath(meta);
-    /*
-     * meta 就是 state 里那个**活对象**。下面任何一步抛出，路由会回 500 且不 save()，
-     * 但内存里的它已经被改过了：同一个进程里后续的列表与详情会读到那个被拒绝的标题；
-     * 格式更糟，reportFilePath 跟着扩展名走，本地缓存会去找另一个扩展名的文件、
-     * 或者拿旧对象配上新 MIME 端出去（Codex review 抓到）。
-     * 所以先拍一张快照，IO 段失败就整组回滚，让内存回到这次 PATCH 之前。
-     */
-    this.reportWrites.set(id, (this.reportWrites.get(id) ?? 0) + 1);
-    let hasVideo: boolean | null | undefined;
+    // 同一报告从取当前格式到保存标记都要按序执行。后续请求只等待完成，不继承前次错误。
+    const previous = this.reportWrites.get(id);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    this.reportWrites.set(id, pending);
     try {
+      if (previous) await previous;
+      const meta = this.getAcceptanceReport(id);
+      if (!meta) return null;
+      const previousPath = this.reportFilePath(meta);
+      let hasVideo: boolean | null | undefined;
       // 同一段代码在 HTML 中是播放器，在 Markdown 代码围栏里则只是示例。
       if (updates.content !== undefined || (updates.format !== undefined && updates.format !== meta.format)) {
         // 仅改格式时，补读正文只用于识别视频，读取失败不应阻止保存格式。
@@ -7579,6 +7577,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         });
         hasVideo = source === undefined ? null : await this.videoForReportWrite(source, updates.format ?? meta.format);
       }
+      /*
+       * meta 就是 state 里那个**活对象**。下面任何一步抛出，路由会回 500 且不 save()，
+       * 但内存里的它已经被改过了：同一个进程里后续的列表与详情会读到那个被拒绝的标题；
+       * 格式更糟，reportFilePath 跟着扩展名走，本地缓存会去找另一个扩展名的文件、
+       * 或者拿旧对象配上新 MIME 端出去（Codex review 抓到）。
+       * 所以先拍一张快照，IO 段失败就整组回滚，让内存回到这次 PATCH 之前。
+       */
       const before = {
         title: meta.title, format: meta.format,
         objectKey: meta.objectKey, storage: meta.storage, sizeBytes: meta.sizeBytes,
@@ -7589,14 +7594,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         Object.assign(meta, before);
         throw err;
       }
+      this.applyAcceptanceReportFieldUpdates(meta, updates, hasVideo);
+      this.save(HINT_GLOBAL);
+      return meta;
     } finally {
-      const pending = this.reportWrites.get(id)! - 1;
-      if (pending) this.reportWrites.set(id, pending);
-      else this.reportWrites.delete(id);
+      release();
+      if (this.reportWrites.get(id) === pending) this.reportWrites.delete(id);
     }
-    this.applyAcceptanceReportFieldUpdates(meta, updates, hasVideo);
-    this.save(HINT_GLOBAL);
-    return meta;
   }
 
   /** 异步更新的 IO 段：改标题/格式、重写正文、清理旧对象与旧缓存。抛出即由调用方回滚。 */

@@ -133,6 +133,49 @@ describe('历史报告视频标记', () => {
     expect(row.hasVideo).toBe(false);
   });
 
+  it('同一报告按顺序保存格式与正文，其他报告可同时写入', async () => {
+    const row = create('旧正文');
+    const other = create('另一份');
+    let release!: () => void;
+    const reading = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(state, 'readAcceptanceReportContentAsync').mockImplementationOnce(async () => {
+      await reading;
+      return '旧正文';
+    });
+    const detect = vi.spyOn(video, 'reportHasVideoAsync');
+
+    const format = state.updateAcceptanceReportAsync(row.id, { format: 'md' });
+    const content = state.updateAcceptanceReportAsync(row.id, { content: player });
+    try {
+      await state.updateAcceptanceReportAsync(other.id, { content: '已单独保存' });
+      expect(other.hasVideo).toBe(false);
+      expect(state.isReportWritePending(other.id)).toBe(false);
+      expect(state.isReportWritePending(row.id)).toBe(true);
+      expect(detect).not.toHaveBeenCalledWith(player, expect.anything());
+    } finally {
+      release();
+      await Promise.all([format, content]);
+    }
+
+    await state.flush();
+    expect(detect).toHaveBeenCalledWith(player, 'md');
+    expect(await state.readAcceptanceReportContentAsync(row.id)).toBe(player);
+    expect(readDisk().find((r: AcceptanceReportMeta) => r.id === row.id)).toMatchObject({ format: 'md', hasVideo: true });
+    expect(state.isReportWritePending(row.id)).toBe(false);
+  });
+
+  it('同一报告前次写入失败仍向调用方报错，后续写入继续执行', async () => {
+    const row = create('旧正文');
+    const put = vi.fn().mockRejectedValueOnce(new Error('write failed')).mockResolvedValue('saved.html');
+    state.setReportObjectStore({ isConfigured: () => true, get: vi.fn(), put, remove: vi.fn() });
+    const first = state.updateAcceptanceReportAsync(row.id, { format: 'md', content: '未保存' });
+    const second = state.updateAcceptanceReportAsync(row.id, { content: player });
+    await expect(first).rejects.toThrow('write failed');
+    await expect(second).resolves.toMatchObject({ format: 'html', hasVideo: true, objectKey: 'saved.html' });
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(state.isReportWritePending(row.id)).toBe(false);
+  });
+
   it('中断不提交在途结果，重试仍能识别，同一服务的批次之间也有限速', async () => {
     const row = create(player);
     const controller = new AbortController();
