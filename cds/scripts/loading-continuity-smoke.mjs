@@ -36,6 +36,7 @@ const selectors = {
   'code-reviews': '[data-code-reviews-skeleton]',
   'engineering-planning': '[aria-label="加载工程规划"]',
   design: '[aria-label="正在读取设计工作区"]',
+  perception: '[aria-label="正在载入感知网络"]',
   dts: '[aria-label="正在加载数据同步"]',
 };
 const gate = () => { let release; const promise = new Promise(r => release = r); return { promise, release }; };
@@ -49,6 +50,13 @@ try {
     let authRequests = 0;
     const chunk = path.basename(scene.page, '.tsx');
     await context.route(`**/assets/${chunk}-*.js`, async route => { await code.promise; await route.continue(); });
+    // 感知的历史记录打包在独立模块内。与远端数据一样，单独阻塞和释放这次读取。
+    if (scene.kind === 'perception') {
+      await context.route('**/assets/PerceptionHistory-*.js', async route => {
+        await data.promise;
+        await route.continue();
+      });
+    }
     await context.route('**/api/**', async route => {
       const requestUrl = new URL(route.request().url());
       const p = requestUrl.pathname.replace(/^\/_cds/, '');
@@ -136,7 +144,7 @@ try {
         // 复杂页面内有固定筛选/说明区；这里只对整页专用轮廓断言无位移。
         if (['settings', 'project-settings', 'personal-settings', 'release-console', 'release-approval', 'project-monitor', 'projects',
           'branches', 'topology', 'release-center', 'agent-table', 'monitor', 'relations', 'rows', 'branch-detail',
-          'code-reviews', 'engineering-planning', 'design', 'dts'].includes(scene.kind)) {
+          'code-reviews', 'engineering-planning', 'design', 'dts', 'perception'].includes(scene.kind)) {
           assert(result.maxGeometryDelta < 1, `${route}: initial skeleton moved ${result.maxGeometryDelta}`);
         }
       }
@@ -155,6 +163,9 @@ try {
       data.release();
       await page.locator(`main .cds-workspace ${selector}`).first().waitFor({ state: 'hidden', timeout: 15000 });
       result.dataReplacedSkeleton = true;
+      if (scene.kind === 'perception') {
+        await page.getByRole('group', { name: 'MAP 测试部署信号网络' }).waitFor();
+      }
       if (!before && scene.route === '/improvements') {
         // 旧地址转到 /perf，并读取接口快慢。
         assert(new URL(page.url()).pathname === '/perf', 'improvements must redirect to /perf');
