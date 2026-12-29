@@ -279,8 +279,13 @@ class WorkflowAptWiring(unittest.TestCase):
             condition = re.search(r'(?m)^    if: (.+)$', job[2])
             self.assertIsNotNone(condition, f'APT consumer {job[1]} must declare its change filter')
             outputs = set(re.findall(r'needs\.changes\.outputs\.([a-z_]+)', condition[1]))
+            # server_full combines the main branch condition and the service_tests path filter.
+            if 'server_full' in outputs:
+                self.assertRegex(source, r"(?m)^      server_full: .*steps\.filter\.outputs\.service_tests == 'true'")
+                outputs.remove('server_full')
+                outputs.add('service_tests')
             consumers.update(outputs - {'main_full'})
-        self.assertEqual(consumers, {'server', 'release_scripts', 'playwright_checks', 'cds'})
+        self.assertEqual(consumers, {'server', 'service_tests', 'release_scripts', 'playwright_checks', 'cds'})
         for section in consumers:
             block = re.search(rf'(?ms)^            {section}:\n(.*?)(?=^            [a-z_]+:)', source)
             self.assertIsNotNone(block)

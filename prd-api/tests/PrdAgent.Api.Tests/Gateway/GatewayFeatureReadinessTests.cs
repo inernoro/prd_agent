@@ -29,6 +29,7 @@ public sealed class GatewayFeatureReadinessTests
         "md-to-ppt-agent.outline::chat", "md-to-ppt-agent.html-generate::chat", "prd-agent-web.web-hosting.ask::chat",
     ];
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("authorization")]
     [InlineData("disabled-model")]

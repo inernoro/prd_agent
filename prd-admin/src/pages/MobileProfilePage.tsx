@@ -56,7 +56,7 @@ export default function MobileProfilePage() {
   })();
 
   const handleLogout = () => {
-    logout();
+    logout('manual');
     navigate('/home', { replace: true });
   };
 

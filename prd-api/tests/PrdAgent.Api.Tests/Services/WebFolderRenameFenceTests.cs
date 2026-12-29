@@ -13,6 +13,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class WebFolderRenameFenceTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 并发重命名等待同一把锁_不把重复键暴露给调用方()
     {
@@ -42,6 +43,7 @@ public sealed class WebFolderRenameFenceTests
         persisted[0].RenameFence.ShouldBe(8);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 新租约写入围栏后_过期租约不能再覆盖文件夹()
     {
@@ -75,6 +77,7 @@ public sealed class WebFolderRenameFenceTests
         persisted.RenameFence.ShouldBe(2);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 创建撞上重命名目标占用时_等待实体名称落定后再返回成功()
     {
@@ -126,6 +129,7 @@ public sealed class WebFolderRenameFenceTests
         WebFolderService.NormalizeName(persisted[0].Name).ShouldBe(normalizedTarget);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 新租约接管名称占用后_旧租约不能再次修复该占用()
     {
@@ -166,6 +170,7 @@ public sealed class WebFolderRenameFenceTests
         currentRepair.MatchedCount.ShouldBe(1);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 重命名进程退出且租约过期后_创建会回收悬空目标占用()
     {
@@ -207,6 +212,7 @@ public sealed class WebFolderRenameFenceTests
         WebFolderService.NormalizeName(created.Name).ShouldBe(normalizedName);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 历史冲突快照不能覆盖另一个操作已持有的名称占用()
     {
@@ -237,6 +243,7 @@ public sealed class WebFolderRenameFenceTests
         persistedClaim["FolderId"].AsString.ShouldBe("folder-concurrent-owner");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 创建与改名并发后_旧名称仍可创建且名称占用指向当前实体()
     {
@@ -275,6 +282,7 @@ public sealed class WebFolderRenameFenceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 无权更新不存在的文件夹_不创建重命名锁记录()
     {
@@ -291,6 +299,7 @@ public sealed class WebFolderRenameFenceTests
         lockCount.ShouldBe(0);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 删除与同名创建并发_不会复活旧实体形成重复文件夹()
     {
@@ -330,6 +339,7 @@ public sealed class WebFolderRenameFenceTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 并发创建同名文件夹_只保留获胜实体的锁并最终化名称占用()
     {
@@ -367,6 +377,7 @@ public sealed class WebFolderRenameFenceTests
         claim.Contains("Fence").ShouldBeFalse();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task 创建租约被接管后_旧围栏补偿不能删除新实体()
     {

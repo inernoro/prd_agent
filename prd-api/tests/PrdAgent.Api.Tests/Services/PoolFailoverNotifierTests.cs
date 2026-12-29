@@ -11,6 +11,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public class PoolFailoverNotifierTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -47,6 +48,7 @@ public class PoolFailoverNotifierTests
         (await testDb.Context.AdminNotifications.Find(_ => true).ToListAsync()).ShouldBeEmpty();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false, "pool-a")]
     [InlineData(true, "pool-a")]
@@ -106,6 +108,7 @@ public class PoolFailoverNotifierTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -153,6 +156,7 @@ public class PoolFailoverNotifierTests
         Assert.True(repeated.LastOccurredAt >= stored.LastOccurredAt);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(null, "fixture-model")]
     [InlineData("Bearer sk-fixture-secret", "fixture-model")]
@@ -169,6 +173,7 @@ public class PoolFailoverNotifierTests
         Assert.DoesNotContain("sk-fixture-secret", stored.Title + stored.Message);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("same-pool", true)]
     [InlineData("other-pool", true)]
@@ -202,6 +207,7 @@ public class PoolFailoverNotifierTests
         current.OccurrenceCount.ShouldBe(1);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task BillingAlerts_ArePersistedWithCauseAndDeduplicatedWithoutRawDiagnostics()
     {
@@ -217,6 +223,7 @@ public class PoolFailoverNotifierTests
         Assert.All(notices, x => { Assert.Equal(AdminNotificationSections.Admin, x.Section); Assert.Null(x.TargetUserId); Assert.Contains("备用线路已完成", x.Message); });
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task UserFailureAndRecovery_ShouldKeepPersonalTargetAcrossUpdates()
     {
@@ -247,6 +254,7 @@ public class PoolFailoverNotifierTests
         (await testDb.Context.AdminNotifications.Find(x => x.Id == original.Id).SingleAsync()).Status.ShouldBe("closed");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentFailuresAfterRecovery_OpenOnlyOneEpisodeAndCountEveryFailure()
     {
@@ -266,6 +274,7 @@ public class PoolFailoverNotifierTests
         current.RecoveredAt.ShouldBeNull();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RecoveryOfOnePool_CannotCloseOtherPoolOrUnattributedLegacyFailure()
     {
@@ -289,6 +298,7 @@ public class PoolFailoverNotifierTests
         (await testDb.Context.AdminNotifications.Find(x => x.Id == other.Id).SingleAsync()).Status.ShouldBe("open");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task GlobalPoolHealthNotifications_AreAdminOnlyAndKeepRecoveryEvidence()
     {

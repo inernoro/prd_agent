@@ -72,7 +72,7 @@ function compareRevisions(base: FrameworkRevision | undefined, next: FrameworkRe
   return { changes, rows, summary };
 }
 
-function CopyLink({ path }: { path: string }) {
+export function FrameworkCopyLink({ path }: { path: string }) {
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState('');
   return <>
@@ -97,13 +97,14 @@ function CopyLink({ path }: { path: string }) {
 }
 
 export function FrameworkAdoption({
-  framework, current, count, busy, onAdopt,
+  framework, current, count, busy, onAdopt, suppressAdoptedCard,
 }: {
   framework: DesignFramework;
   current: FrameworkRevision;
   count: number;
   busy?: boolean;
   onAdopt?: (version: number) => Promise<boolean>;
+  suppressAdoptedCard?: boolean;
 }) {
   const latest = framework.versions.at(-1)!;
   const adopted = adoptedFrameworkVersion(framework);
@@ -114,6 +115,7 @@ export function FrameworkAdoption({
   const impact = count ? '已绑定的 ' + count + ' 份稿件保留原版本。' : '已有稿件保持原样。';
   if (!comparison) {
     const active = current.version === adopted;
+    if (active && suppressAdoptedCard) return null;
     return <section className="fw-adopt fw-adopt-compact" aria-label="项目采用状态">
       <div>
         <h2>{active ? '项目正在采用 v' + adopted : '正在查看历史版本 v' + current.version}</h2>
@@ -121,7 +123,7 @@ export function FrameworkAdoption({
           : (adopted ? '当前采用 v' + adopted + '。' : '项目尚未采用这套框架。') + '历史版本只能查看。'}</p>
       </div>
       {latest.version !== current.version && <Link className="ep-link" to={adoptionPath(framework, latest.version)}>查看最新 v{latest.version}</Link>}
-      {active && <CopyLink key={link} path={link} />}
+      {active && <FrameworkCopyLink key={link} path={link} />}
     </section>;
   }
   const { changes, rows, summary } = comparison;
@@ -145,7 +147,7 @@ export function FrameworkAdoption({
               <Check aria-hidden="true" />确认采用 v{current.version}
             </button>
           : <p>请将版本链接交给有审批权限的项目成员确认。</p>}
-        <CopyLink key={link} path={link} />
+        <FrameworkCopyLink key={link} path={link} />
       </div>
     </div>
     {!!rows.length && <details key={link} className="fw-adopt-details">

@@ -2,12 +2,13 @@ import { useEntrySkinStore } from '@/stores/entrySkinStore';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Check, Circle, Eye, EyeOff, Lock } from 'lucide-react';
+import { Check, Circle, Eye, EyeOff, Fingerprint, Lock } from 'lucide-react';
 import { MapBrandMark } from '@/components/ui/MapBrandMark';
 import { takeReturnFragment } from '@/app/returnFragment';
 import { useAuthStore } from '@/stores/authStore';
 import { getCdsHostedLoginStatus, getHostedProjectAccounts, selectHostedProjectAccount, type HostedProjectAccount } from '@/services/real/auth';
 import { toast } from '@/lib/toast';
+import { beginGoogle, cancelPasskey, googleError, loginGoogle, loginPasskey, supportsPasskeys } from '@/services/real/loginMethods';
 import { completeCdsLogin, getAdminAuthzMe, getSsoOptions, login, loginWithMiduoPlanetToken, resetPassword } from '@/services';
 import { api } from '@/services/api';
 import type { SsoLoginOption } from '@/services/contracts/auth';
@@ -67,11 +68,16 @@ export default function LoginPage() {
   const setCdnBaseUrl = useAuthStore((s) => s.setCdnBaseUrl);
   const logout = useAuthStore((s) => s.logout);
   const isAuthed = useAuthStore((s) => s.isAuthenticated);
+  const autoLoginPaused = useAuthStore((s) => s.cdsAutoLoginPaused);
   const currentUsername = useAuthStore((s) => s.user?.username);
   const { state } = useLocation();
   const [searchParams] = useSearchParams();
   const verifyingBinding = isAuthed && (state?.cdsBindingReauth === true || searchParams.get('cdsBindingReauth') === '1');
   const cdsSsoResult = searchParams.get('cdsSso');
+  const googleResult = searchParams.get('googleLogin');
+  const googleRequest = useRef<ReturnType<typeof loginGoogle> | null>(null);
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [passkeyEnabled, setPasskeyEnabled] = useState(false);
   // Remember a definitive rejection even after removing the callback query.
   // Never make the same failed sign-in the primary action again.
   const [cdsRejection, setCdsRejection] = useState(cdsSsoResult === 'unbound' || cdsSsoResult === 'denied' ? cdsSsoResult : null);
@@ -80,6 +86,7 @@ export default function LoginPage() {
   const [projectAccounts, setProjectAccounts] = useState<HostedProjectAccount[] | null>(null);
   const [cdsEnabled, setCdsEnabled] = useState(false);
   const [cdsPanelBinding, setCdsPanelBinding] = useState(false);
+  const [projectLogin, setProjectLogin] = useState(false);
   const [cdsPreviewBindingCheck, setCdsPreviewBindingCheck] = useState(false);
   const hasEnterpriseCallback = ['ssoProvider', 'token', 'ssoToken', 'miduoToken'].some((key) => searchParams.has(key));
   /**
@@ -127,7 +134,7 @@ export default function LoginPage() {
   }, [returnUrlWithRef]);
   const [loading, setLoading] = useState(false);
   useEffect(() => { if (cinematic) void prepareEntryScene(); }, [cinematic]);
-  const completingLogin = useRef(false);
+  const completingLogin = useRef<number | null>(null);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -147,6 +154,7 @@ export default function LoginPage() {
       return false;
     }
   });
+  const defaultUsername = useRef(!rememberUsername && !verifyingBinding);
   const [error, setError] = useState<string | null>(null);
   const [ssoOptions, setSsoOptions] = useState<SsoLoginOption[]>([]);
   const [ssoLoading, setSsoLoading] = useState(false);
@@ -169,9 +177,9 @@ export default function LoginPage() {
   const canResetSubmit = useMemo(() => Boolean(newPassword.trim() && confirmPassword.trim()), [newPassword, confirmPassword]);
 
   useEffect(() => {
-    if (isAuthed && !verifyingBinding && !hasEnterpriseCallback && !cdsSsoResult && !completingLogin.current)
+    if (isAuthed && !verifyingBinding && !hasEnterpriseCallback && !cdsSsoResult && !googleResult && !completingLogin.current)
       navigate(resolveReturnUrl(), { replace: true });
-  }, [cdsSsoResult, hasEnterpriseCallback, isAuthed, navigate, resolveReturnUrl, verifyingBinding]);
+  }, [cdsSsoResult, googleResult, hasEnterpriseCallback, isAuthed, navigate, resolveReturnUrl, verifyingBinding]);
 
   useEffect(() => {
     if (searchParams.has('cdsChecked')) {
@@ -189,9 +197,15 @@ export default function LoginPage() {
         setSsoOptions(res.success ? res.data.items : []);
         setPasswordLoginDisabled(res.success ? res.data.passwordLoginDisabled : false);
         const options = res.success ? res.data : null;
+        setGoogleEnabled(options?.googleEnabled === true);
+        const canAutofill = options?.passkeyEnabled === true && supportsPasskeys();
+        setPasskeyEnabled(canAutofill);
+        if (canAutofill && defaultUsername.current)
+          setUsername(value => value === 'admin' ? '' : value);
         return getCdsHostedLoginStatus(options?.cdsEnabled === true, options?.cdsProjectStatusUrl).then(({ enabled: ready, panelBinding }) => {
           if (!alive) return;
           setCdsPanelBinding(panelBinding);
+          setProjectLogin(Boolean(options?.cdsProjectStatusUrl) && !panelBinding);
           setCdsPreviewBindingCheck(options?.cdsPreviewBindingCheck === true);
           // 仅核对站点授权。用户点击后再由 CDS 确认会话，避免打开登录页就离开 MAP。
           setCdsEnabled(ready);
@@ -256,7 +270,8 @@ export default function LoginPage() {
         stripCdsResult();
         return;
       }
-      await completeLogin(res.data.user, res.data.accessToken, res.data.refreshToken, res.data.sessionKey);
+      const admission = await completeLogin(res.data.user, res.data.accessToken, res.data.refreshToken, res.data.sessionKey);
+      if (alive && admission === 'rejected') stripCdsResult();
     }).catch(() => {
       if (!alive) return;
       setError('暂时无法完成 CDS 登录，请稍后重试。');
@@ -317,7 +332,8 @@ export default function LoginPage() {
           stripSsoCallbackParams();
           return;
         }
-        await completeLogin(res.data.user, res.data.accessToken, res.data.refreshToken, res.data.sessionKey);
+        const admission = await completeLogin(res.data.user, res.data.accessToken, res.data.refreshToken, res.data.sessionKey);
+        if (alive && admission === 'rejected') stripSsoCallbackParams();
       })
       .catch((e) => {
         if (!alive) return;
@@ -335,7 +351,7 @@ export default function LoginPage() {
   }, [searchParams]);
 
   const onSubmit = async () => {
-    if (!canSubmit || loading) return;
+    if (!canSubmit || loading || ssoLoading) return;
     if (passwordLoginDisabled && !emergency) {
       setError('当前环境已禁用密码登录，请使用 SSO 登录');
       return;
@@ -386,24 +402,29 @@ export default function LoginPage() {
     accessToken: string,
     refreshToken: string,
     sessionKey: string
-  ) => {
-    completingLogin.current = true;
+  ): Promise<'admitted' | 'rejected' | 'superseded'> => {
     setAuth(user, accessToken);
+    const epoch = useAuthStore.getState().authSessionEpoch;
+    completingLogin.current = epoch;
     setTokens(accessToken, refreshToken, sessionKey);
     setPermissionsLoaded(false);
 
     // 拉取后台权限（决定菜单/路由可见性与准入）
-    const authz = await getAdminAuthzMe().catch((cause: unknown) => {
-      completingLogin.current = false;
-      logout();
-      throw cause;
-    });
-    if (!authz.success) {
+    const authz = await getAdminAuthzMe().catch(() => null);
+    if (completingLogin.current !== epoch) return 'superseded';
+    const session = useAuthStore.getState();
+    if (session.authSessionEpoch !== epoch) {
+      completingLogin.current = null;
+      if (session.isAuthenticated) return 'superseded';
+      setError('登录已中断，请重新登录。');
+      return 'rejected';
+    }
+    if (!authz?.success) {
       // 若无 admin.access 权限，后端会 403，这里直接回到登录态
       logout();
-      completingLogin.current = false;
-      setError(authz.error?.message || '无权限进入管理后台');
-      return;
+      completingLogin.current = null;
+      setError(authz ? authz.error?.message || '无权限进入管理后台' : '暂时无法确认 MAP 后台访问权限，请重试。');
+      return 'rejected';
     }
     setPermissions(authz.data.effectivePermissions || []);
     setCdnBaseUrl(authz.data.cdnBaseUrl || '', authz.data.legacyCdnBaseUrl);
@@ -423,12 +444,89 @@ export default function LoginPage() {
     } catch {
       // ignore
     }
-    if (!mounted.current) return;
+    if (!mounted.current) return 'admitted';
     const destination = resolveReturnUrl();
     if (useEntrySkinStore.getState().skin === 'companion' && ['/', '/agent-launcher'].includes(destination.split(/[?#]/)[0])) {
       markConsciousnessArrival();
     }
     navigate(destination, { replace: true });
+    return 'admitted';
+  };
+
+  const canUseMethods = !verifyingBinding && !emergency && !showResetPassword
+    && !hasEnterpriseCallback && !cdsSsoResult && !googleResult && !isAuthed;
+  const autofillActive = canUseMethods && passkeyEnabled && !passwordLoginDisabled && !loading && !ssoLoading;
+  const finishLogin = useRef(completeLogin);
+  finishLogin.current = completeLogin;
+
+  useEffect(() => {
+    if (!autofillActive) return;
+    const controller = new AbortController();
+    void loginPasskey(controller.signal).then(async (result) => {
+      if (!result || controller.signal.aborted || completingLogin.current) return;
+      if (!result.success) { setError(result.error.message); return; }
+      setSsoLoading(true);
+      try {
+        const { user, accessToken, refreshToken, sessionKey } = result.data;
+        await finishLogin.current(user, accessToken, refreshToken, sessionKey);
+      } catch {
+        if (mounted.current) setError('暂时无法完成登录，请稍后重试。');
+      } finally { if (mounted.current) setSsoLoading(false); }
+    }).catch(() => {
+      if (!controller.signal.aborted) setError('通行密钥验证未完成，请重试或使用其他方式登录。');
+    });
+    return () => { controller.abort(); cancelPasskey(); };
+  }, [autofillActive]);
+
+  useEffect(() => {
+    if (!googleResult || cdsSsoResult || hasEnterpriseCallback || verifyingBinding) return;
+    const removeResult = () => {
+      const next = new URLSearchParams(searchParams);
+      next.delete('googleLogin');
+      navigate('/login' + (next.size ? '?' + next : ''), { replace: true });
+    };
+    if (googleResult !== 'complete') {
+      setError(googleError(googleResult));
+      removeResult();
+      return;
+    }
+    let active = true;
+    setSsoLoading(true);
+    googleRequest.current ??= loginGoogle();
+    void googleRequest.current.then(async (result) => {
+      if (!active) return;
+      if (!result.success) {
+        setError(result.error.message);
+        removeResult();
+        return;
+      }
+      const { user, accessToken, refreshToken, sessionKey } = result.data;
+      const admission = await finishLogin.current(user, accessToken, refreshToken, sessionKey);
+      if (active && admission === 'rejected') removeResult();
+    }).catch(() => {
+      if (active) { setError(googleError('unavailable')); removeResult(); }
+    }).finally(() => { if (active) setSsoLoading(false); });
+    return () => { active = false; };
+  }, [cdsSsoResult, googleResult, hasEnterpriseCallback, navigate, searchParams, verifyingBinding]);
+
+  const signIn = async (method: 'passkey' | 'google') => {
+    if (!canUseMethods || loading || ssoLoading) return;
+    setError(null);
+    setSsoLoading(true);
+    try {
+      if (method === 'google') {
+        const result = await beginGoogle(returnUrlWithRef);
+        if (!result.success) setError(result.error.message);
+        return;
+      }
+      const result = await loginPasskey();
+      if (!mounted.current || !result) return;
+      if (!result.success) { setError(result.error.message); return; }
+      const { user, accessToken, refreshToken, sessionKey } = result.data;
+      await completeLogin(user, accessToken, refreshToken, sessionKey);
+    } catch {
+      setError('暂时无法完成登录，请稍后重试。');
+    } finally { if (mounted.current) setSsoLoading(false); }
   };
 
   const onResetPassword = async () => {
@@ -460,7 +558,13 @@ export default function LoginPage() {
 
       // 重置密码成功，继续登录流程
       if (resetUserData) {
-        await completeLogin(resetUserData, resetAccessToken, resetRefreshToken, resetSessionKey);
+        const admission = await completeLogin(resetUserData, resetAccessToken, resetRefreshToken, resetSessionKey);
+        if (admission === 'rejected') {
+          // The password change already succeeded. Never ask the user to submit it again.
+          onBackToLogin();
+          setPassword('');
+          setError(message => '新密码已保存。' + (message || '请使用新密码登录。'));
+        }
       }
     } catch (e) {
       setResetError(e instanceof Error ? e.message : '重置密码失败');
@@ -539,18 +643,24 @@ export default function LoginPage() {
             canSubmit={canSubmit}
             rememberUsername={rememberUsername}
             ssoOptions={ssoOptions}
-            cdsEnabled={cdsEnabled && !verifyingBinding && cdsSsoResult !== 'complete'}
+            passkeyEnabled={canUseMethods && passkeyEnabled}
+            googleEnabled={canUseMethods && googleEnabled}
+            onSignIn={signIn}
+            cdsEnabled={cdsEnabled && !verifyingBinding && !googleResult && cdsSsoResult !== 'complete'}
             cdsRejection={cdsRejection}
             cdsPanelBinding={cdsPanelBinding}
             cdsPreviewBindingCheck={cdsPreviewBindingCheck}
-            ssoLoading={ssoLoading}
+            allowCdsIdentity={canUseMethods && !autoLoginPaused && !error && !password
+              && Array.from(searchParams.keys()).every(key => key === 'returnUrl')}
+            projectLogin={projectLogin}
+            ssoLoading={ssoLoading || loading}
             emergency={emergency}
             passwordLoginDisabled={passwordLoginDisabled || emergency}
             // 给 SSO 的必须是带 fragRef 的那份：它会被拼进外部地址。
             returnUrl={returnUrlWithRef}
             onError={setError}
-            onUsernameChange={setUsername}
-            onPasswordChange={setPassword}
+            onUsernameChange={(value) => { defaultUsername.current = false; setUsername(value); }}
+            onPasswordChange={(value) => { defaultUsername.current = false; setPassword(value); }}
             onRememberChange={setRememberUsername}
             onCancelVerification={verifyingBinding ? () => navigate(resolveReturnUrl(), { replace: true }) : undefined}
             onSubmit={onSubmit}
@@ -668,10 +778,15 @@ interface LoginCardProps {
   canSubmit: boolean;
   rememberUsername: boolean;
   ssoOptions: SsoLoginOption[];
+  passkeyEnabled: boolean;
+  googleEnabled: boolean;
+  onSignIn: (method: 'passkey' | 'google') => void;
   cdsEnabled: boolean;
   cdsRejection: string | null;
   cdsPanelBinding: boolean;
   cdsPreviewBindingCheck: boolean;
+  allowCdsIdentity: boolean;
+  projectLogin: boolean;
   ssoLoading: boolean;
   emergency: boolean;
   passwordLoginDisabled: boolean;
@@ -692,10 +807,15 @@ function LoginCard({
   canSubmit,
   rememberUsername,
   ssoOptions,
+  passkeyEnabled,
+  googleEnabled,
+  onSignIn,
   cdsEnabled,
   cdsRejection,
   cdsPanelBinding,
   cdsPreviewBindingCheck,
+  allowCdsIdentity,
+  projectLogin,
   ssoLoading,
   emergency,
   passwordLoginDisabled,
@@ -710,17 +830,22 @@ function LoginCard({
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
   const panelOwnsCdsLogin = cdsEnabled && !cdsRejection && cdsPanelBinding && !passwordLoginDisabled;
-  const [panelRejection, setPanelRejection] = useState<string | null>(null);
+  const [panelBinding, setPanelBinding] = useState<string | null>(null);
   useEffect(() => {
-    if (!panelOwnsCdsLogin) return;
+    if (!cdsPanelBinding) return;
     // A display hint only. The OIDC callback always verifies the actual account.
     const update = (event: Event) => {
       const state = (event as CustomEvent<unknown>).detail;
-      setPanelRejection(state === 'unbound' || state === 'denied' ? state : null);
+      setPanelBinding(state === 'unbound' || state === 'denied' || state === 'linked' ? state : null);
     };
     document.addEventListener('cds:binding-status', update);
     return () => document.removeEventListener('cds:binding-status', update);
-  }, [panelOwnsCdsLogin]);
+  }, [cdsPanelBinding]);
+  const panelRejection = panelBinding === 'linked' ? null : panelBinding;
+  // The extension can only initiate the same hosted sign-in the user can start by hand.
+  const identity = allowCdsIdentity && !ssoLoading && !cdsRejection
+    ? projectLogin ? 'project' : cdsPreviewBindingCheck && panelBinding === 'linked' ? 'linked' : undefined
+    : undefined;
   const reason = cdsRejection || (panelOwnsCdsLogin ? panelRejection : null);
   const showCdsLogin = cdsEnabled && !cdsRejection && !panelOwnsCdsLogin;
   const canSwitchCds = cdsEnabled && (!panelOwnsCdsLogin || Boolean(reason));
@@ -731,7 +856,7 @@ function LoginCard({
     </a>
   );
   const recovery = !error && reason;
-  const hasSso = showCdsLogin || (canSwitchCds && !recovery) || ssoOptions.length > 0;
+  const hasSso = googleEnabled || passkeyEnabled || showCdsLogin || (canSwitchCds && !recovery) || ssoOptions.length > 0;
   const buildSsoHref = (option: SsoLoginOption) => {
     if (!option.baseUrl || !option.appCode || !option.redirectUri) return '#';
     const baseUrl = normalizeAbsoluteHttpUrl(option.baseUrl, true);
@@ -767,9 +892,11 @@ function LoginCard({
         <p className="cinema-form-description" role="status">
           米多星球未返回手机号。请在 5 分钟内使用 MAP 账号密码登录。每个账号可成功登录 3 次，用完后需管理员解锁。没有密码请联系管理员设置临时密码。
         </p>
-      ) : passwordLoginDisabled && <p className="cinema-form-description">使用企业单点登录</p>}
+      ) : passwordLoginDisabled && <p className="cinema-form-description">
+        {passkeyEnabled || googleEnabled ? '使用已绑定的登录方式' : '使用企业单点登录'}
+      </p>}
       {panelOwnsCdsLogin && !ssoLoading && (
-        <a hidden href={cdsHref} data-cds-login-entry data-cds-project-account-selector
+        <a hidden href={cdsHref} data-cds-login-entry data-cds-project-account-selector data-cds-identity={identity}
           data-cds-binding-check={cdsPreviewBindingCheck ? api.auth.cdsBindingStatus() : undefined} />
       )}
 
@@ -782,8 +909,8 @@ function LoginCard({
                 label="用户名"
                 value={username}
                 onChange={onUsernameChange}
-                placeholder={emergency ? 'MAP 用户名' : 'admin'}
-                autoComplete="username"
+                placeholder={emergency ? 'MAP 用户名' : passkeyEnabled ? '输入用户名或选择通行密钥' : 'admin'}
+                autoComplete={passkeyEnabled ? 'username webauthn' : 'username'}
               />
             </div>
 
@@ -864,7 +991,7 @@ function LoginCard({
         {(!passwordLoginDisabled || emergency) && (
           <div>
             <div className="mt-2">
-              <SubmitButton onClick={onSubmit} disabled={!canSubmit || loading} loading={loading}>
+              <SubmitButton onClick={onSubmit} disabled={!canSubmit || loading || ssoLoading} loading={loading}>
                 {loading ? '正在确认身份…' : emergency ? '应急密码登录' : '开始身份确认'}
               </SubmitButton>
             </div>
@@ -875,6 +1002,20 @@ function LoginCard({
           <div>
             <div className="grid gap-2">
               {!passwordLoginDisabled && <p className="text-center text-[12px] text-token-muted">或</p>}
+              {(passkeyEnabled || googleEnabled) && (
+                <div className="login-methods grid grid-flow-col auto-cols-fr gap-2">
+                  {passkeyEnabled && (
+                    <button type="button" className="login-sso" disabled={ssoLoading} onClick={() => onSignIn('passkey')}>
+                      <Fingerprint size={17} aria-hidden />通行密钥
+                    </button>
+                  )}
+                  {googleEnabled && (
+                    <button type="button" className="login-sso" disabled={ssoLoading} onClick={() => onSignIn('google')}>
+                      Google 登录
+                    </button>
+                  )}
+                </div>
+              )}
               {ssoOptions.map((option) => {
                 const disabled = !option.baseUrl || !option.appCode || !option.redirectUri || !normalizeAbsoluteHttpUrl(option.baseUrl, true) || ssoLoading;
                 return (
@@ -892,7 +1033,8 @@ function LoginCard({
                 );
               })}
               {showCdsLogin && (
-                <a href={ssoLoading ? undefined : cdsHref} data-cds-login-entry data-cds-project-account-selector aria-disabled={ssoLoading} className="login-sso">
+                <a href={ssoLoading ? undefined : cdsHref} data-cds-login-entry data-cds-project-account-selector data-cds-identity={identity}
+                  data-cds-binding-check={cdsPreviewBindingCheck ? api.auth.cdsBindingStatus() : undefined} aria-disabled={ssoLoading} className="login-sso">
                   <Lock className="h-4 w-4" /> CDS 一键登录
                 </a>
               )}

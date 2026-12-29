@@ -114,7 +114,7 @@ import { databaseApprovalBinding } from '../services/database-approval-binding.j
 import { UnsupportedDatabaseApproval } from '../services/operator-approval.js';
 import { DatabaseApprovalError } from '../services/operator-receipt.js';
 import { SqlServerWebReads, WebReadError } from '../services/sqlserver-web-read.js';
-import { previewReadGrants, attachSqlServerPreview, requiresLocalSqlServerPreview, sqlServerPreviewOperation } from '../services/sqlserver-preview.js';
+import { previewReadGrants, attachSqlServerPreview, requiresLocalSqlServerPreview, sqlServerPreviewOperation, sqlServerUpgradeOperation, previewSchema } from '../services/sqlserver-preview.js';
 import { inspectSqlServerTarget, createSqlServerDatabase, resolveSqlServerCreation } from '../services/sqlserver-database-approval.js';
 import { operatorOpRegistry } from '../services/operator-console.js';
 import { explainMissingTable, foreignSchemaRefusal } from '../services/db-error-explain.js';
@@ -1901,7 +1901,7 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
         options.service.pendingRuntime = runtimeRef(target);
         options.stateService.save([{ kind: 'branches', id: options.entry.id }]); await options.stateService.flush(options.entry.projectId);
       }
-      let grantReads: (() => Promise<void>) | undefined;
+      let grantReads: Awaited<ReturnType<typeof attachSqlServerPreview>>;
       await options.containerService.runService(
         replacing ? replacementLaunchEntry(options.entry) : options.entry,
         options.profile,
@@ -1935,7 +1935,13 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
             grantReads = await attachSqlServerPreview(options, options.profile.id, runtime);
           },
         },
-      );
+      ).catch(async error => {
+        if (grantReads?.abort) {
+          await grantReads.abort();
+          throw new DatabaseApprovalError('sqlserver_upgrade_unknown');
+        }
+        throw error;
+      });
       if (grantReads) {
         options.onOutput?.('正在核对 SQL Server 预览库迁移历史和业务表。\n');
         await grantReads();
@@ -11229,6 +11235,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   operatorOpRegistry.register(sqlServerPreviewOperation({ shell, config, stateService }));
+  operatorOpRegistry.register(sqlServerUpgradeOperation({ shell, config, stateService }));
 
   operatorOpRegistry.register({
     id: 'database.sql',
@@ -11485,6 +11492,28 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (!remote) throw unknown();
     if (remote === branchName) throw new WebReadError(403, '仓库主干仅限系统管理员查看。');
   }
+
+  router.get('/branches/:id/resources/:resourceId/data/sqlserver-schema', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const branch = stateService.getBranch(req.params.id);
+    if (!branch || !hasProjectScopedOrCookieAuth(req, branch.projectId) || assertProjectAccess(req as any, branch.projectId)) {
+      res.status(403).json({ error: '请使用本项目凭据或系统管理员账号核验预览库。' });
+      return;
+    }
+    const { profile, database } = req.query;
+    if (typeof profile !== 'string' || typeof database !== 'string' || Object.keys(req.query).length !== 2) {
+      res.status(400).json({ error: '请指定已绑定的服务和预览库。' });
+      return;
+    }
+    try {
+      const result = await previewSchema({ shell, config, stateService }, { projectId: branch.projectId, branchId: branch.id,
+        profileId: profile, database, resourceId: decodeResourceId(req.params.resourceId) });
+      res.json(result);
+    } catch (error) {
+      if (error instanceof DatabaseApprovalError) res.status(409).json({ code: error.code, error: error.message });
+      else res.status(409).json({ error: '未能核验原库，请核对服务绑定和资源状态。' });
+    }
+  });
 
   const webReads = new SqlServerWebReads();
   router.post('/branches/:id/resources/:resourceId/data/sqlserver-read', async (req, res) => {
