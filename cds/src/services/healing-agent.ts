@@ -8,6 +8,10 @@ export interface DiagnosticAgent {
 type Finding = Omit<HealingDiagnosis, 'evidence'>;
 function finding({ source, operation, code }: HealingTask): Finding {
   if (source === 'http') {
+    if (code === 'cds.operation.busy') {
+      const { finding, nextStep } = investigations[code];
+      return { area: 'infrastructure', finding, nextStep };
+    }
     if (code === 'branch_stop_partial' || code === 'branch_stop_unconfirmed') return {
       area: 'infrastructure',
       finding: code === 'branch_stop_partial' ? investigations.branch_stop_partial.finding : '本次停止没有获得明确的成功回执。',

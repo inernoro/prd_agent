@@ -57,6 +57,11 @@ function terminalFailure(message: string, phase: string, serviceId?: string): De
     return { code, owner: 'cds', retryable: false, phase, serviceId, summary: message,
       evidenceRefs: [], suggestedAction: investigations[code].nextStep };
   }
+  if (message === '任务执行繁忙，请稍后重试。') {
+    const code = 'cds.operation.busy';
+    return { code, owner: 'cds', retryable: true, phase, serviceId, summary: message,
+      evidenceRefs: [], suggestedAction: investigations[code].nextStep };
+  }
 }
 
 function legacyTerminal(run: DeploymentRun) {

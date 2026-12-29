@@ -11832,6 +11832,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   router.post('/branches/:id/resources/:resourceId/data/mongo/command', async (req, res) => {
     const ctx = await resolveMongoDataResourceForRequest(req, res);
     if (!ctx) return;
+    res.locals.cdsIncidentTarget = { projectId: ctx.projectId, branchId: ctx.branch.id };
     let database = '';
     let command: { collection: string; verb: string; isWrite: boolean; script: string };
     try {
@@ -11856,6 +11857,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
       });
     } catch (err) {
       recordReadQuery(req, ctx, 'failed', `${ctx.resourceName} MongoDB command 失败：${(err as Error).message}`);
+      // Only the executor can establish rejection. Database output may contain the very same text.
+      if (err instanceof OperationExecutionError && err.code === 'capacity') {
+        res.locals.cdsIncidentCode = 'cds.operation.busy';
+        res.status(503).json({ code: res.locals.cdsIncidentCode, error: err.message });
+        return;
+      }
       res.status(500).json({ error: (err as Error).message });
     }
   });

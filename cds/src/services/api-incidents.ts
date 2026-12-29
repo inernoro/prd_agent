@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { ServerEventLogSink } from './server-event-log-store.js';
-import { stopRoute, type HealingEvidence } from '../shared/healing.js';
+import { queryRoute, stopRoute, type HealingEvidence } from '../shared/healing.js';
 
 type Issue = { id: string; first: number; last: number; reported: number; count: number; observation?: string };
 export interface ApiIncidentObserver {
@@ -18,6 +18,8 @@ const LIMIT = 256;
 // Keep live capture and historical replay on the same closed vocabulary. Never copy the original object.
 export function incidentFacts(method: unknown, route: unknown, status: unknown, value: unknown, counts: unknown):
   { code?: string; stop?: HealingEvidence['stop'] } {
+  if (method === 'POST' && route === queryRoute && status === 503 && value === 'cds.operation.busy')
+    return { code: value };
   if (method === 'POST' && route === stopRoute && status === 503 && counts && typeof counts === 'object') {
     const { confirmed, unconfirmed } = counts as Record<string, unknown>;
     if (typeof confirmed === 'number' && Number.isSafeInteger(confirmed) && confirmed >= 0 &&

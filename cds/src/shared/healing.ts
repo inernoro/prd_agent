@@ -42,7 +42,7 @@ export const investigations = {
     nextStep: '对照同项目受影响的查询和部署，核对拒绝阶段。不要重放命令、调整资源策略或提高并发。',
   },
 } as const;
-export const deploymentReason = (code: string) => code === 'runtime.network.unconfirmed'
+export const deploymentReason = (code: string) => code === 'runtime.network.unconfirmed' || code === 'cds.operation.busy'
   ? investigations[code] : deploymentReasons.get(code);
 export type InvestigationCode = keyof typeof investigations;
 export type ReviewProgress = 'diagnosing' | 'reproduced' | 'verifying' | 'verified' | 'submitting';

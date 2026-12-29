@@ -37,7 +37,7 @@ export function issueTitle(issue: HealingIssueSummary) {
   if (issue.source === 'job') return jobs[issue.code] ?? '计划任务未完成';
   if (issue.source === 'platform') return issue.operation === 'infra-backup' ? '基础设施备份任务失败' : '平台任务失败 · ' + issue.operation;
   if (issue.source === 'deployment') return deploymentReason(issue.code)?.title ?? deployments[issue.code] ?? '分支部署失败 · ' + issue.code;
-  if (issue.code === 'branch_stop_partial') return investigations.branch_stop_partial.title;
+  if (issue.code === 'branch_stop_partial' || issue.code === 'cds.operation.busy') return investigations[issue.code].title;
   if (issue.code === 'branch_stop_unconfirmed') return '服务停止未确认';
   if (issue.operation.endsWith('/backups')) {
     if (issue.code === 'backup_name_conflict') return '备份名称冲突';
