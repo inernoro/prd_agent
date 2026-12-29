@@ -7,7 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { DatabasePassService } from '../../src/services/database-pass.js';
 import { createBranchRouter } from '../../src/routes/branches.js';
-import { attachSqlServerPreview, requiresLocalSqlServerPreview } from '../../src/services/sqlserver-preview.js';
+import { previewReadGrants, attachSqlServerPreview, requiresLocalSqlServerPreview } from '../../src/services/sqlserver-preview.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import { createOperatorConsoleRouter } from '../../src/routes/operator-console.js';
 import { cdsEventsBus } from '../../src/services/cds-events-bus.js';
@@ -136,6 +136,9 @@ function makeHarness(): {
         isSystemOwner: true,
         authProvider: 'legacy',
       };
+    }
+    if (req.headers['x-test-viewer']) {
+      Object.assign(req, { cdsUser: { id: 'viewer', status: 'active', role: 'member' }, cdsSession: { id: 'signed-in' } });
     }
     if (req.headers['x-test-project-key']) {
       (req as any).cdsProjectKey = { projectId: req.headers['x-test-project-key'] === '1' ? 'prd-agent' : 'other-project', keyId: 'test-key' };
@@ -971,6 +974,45 @@ describe('resource database access', () => {
       return { ...h, container, probe, create, stored, restore };
     }
 
+    it('网页只读查表复用项目授权和实名管理员身份，不能转授、写入或继续使用旧实例', async () => {
+      const h = await start();
+      const url = '/api/branches/main-branch/resources/infra%3Asales/data/sqlserver-read';
+      const admin = { 'x-test-session-admin': '1' };
+      const call = (payload: unknown, headers: Record<string, string> = owner) => request(server!, 'POST', url, payload, headers);
+      const catalog = { action: 'catalog' };
+      const open = { action: 'open', database: 'Preview_2026', minutes: 5 };
+      const data = { guid: '12345678-abcd-1234-abcd-123456789012', tables: [{ id: 7, schema: 'dbo', name: 'Items' }] };
+      h.create.mockImplementation(script => {
+        const value = script.includes('sys.databases') ? [{ name: 'Preview_2026' }]
+          : script.includes('sp_executesql') ? { columns: [{ name: 'Text', id: 1 }], rows: [{ 1: 'PRIVATE_ROW' }] } : data;
+        return { exitCode: 0, stderr: '', stdout: 'CDS_READ:' + Buffer.from(JSON.stringify(value), 'utf16le').toString('hex') };
+      });
+      for (const headers of [{}, project, badProject, { 'x-test-ai-session': '1' }, { 'x-test-viewer': '1' }]) {
+        expect((await call(catalog, headers)).status).toBe(403);
+      }
+      expect((await call({ ...open, sql: 'UPDATE Items SET x = 0' })).status).toBe(400);
+      expect((await call({ ...open, database: 'master' })).status).toBe(400);
+      expect((await call({ ...open, minutes: 31 })).status).toBe(400);
+      expect(h.create).not.toHaveBeenCalled();
+      for (const human of [owner, admin]) {
+        expect((await call(catalog, human)).body.databases).toEqual(['Preview_2026']);
+      }
+      const session = await call(open, admin);
+      expect(session.status).toBe(200);
+      expect(session.body).not.toHaveProperty('guid');
+      const read = { action: 'read', id: session.body.id, tableId: 7, limit: 10 };
+      expect((await call(read)).status).toBe(410);
+      expect((await call({ ...read, database: 'other' }, admin)).status).toBe(400);
+      expect((await call({ ...read, tableId: 8 }, admin)).status).toBe(400);
+      expect((await call({ ...read, limit: 100 }, admin)).status).toBe(400);
+      expect((await call(read, admin)).body.rows).toEqual([['PRIVATE_ROW']]);
+      h.container.id = 'b'.repeat(64);
+      expect((await call(read, admin)).status).toBe(410);
+      expect((await call({ action: 'close', id: read.id }, admin)).body).toEqual({ ended: true });
+      expect(JSON.stringify(h.stateService.getActivityLogs('prd-agent'))).not.toContain('PRIVATE_ROW');
+      expect(h.sqlExecutor).not.toHaveBeenCalled();
+    });
+
     async function approve(id: string, scope = 'once', approver: Record<string, string> = owner) {
       const url = endpoint + 's/' + id;
       expect((await request(server!, 'POST', url + '/approve', { scope }, approver)).status).toBe(200);
@@ -1065,7 +1107,10 @@ describe('resource database access', () => {
         expect(runtime.env.DatabaseMigration__ConnectionString).toContain('User ID=cds_migrate_');
         expect(runtime.env.DatabaseMigration__ConnectionString).not.toContain('private-secret');
         expect(h.sql()).not.toContain('GRANT SELECT ON OBJECT');
+        const grants = () => previewReadGrants(h.stateService, h.stateService.getBranch('main-branch')!, 'infra:sales');
+        expect(grants()).toEqual([]);
         await afterStart!();
+        expect(grants()).toMatchObject([{ database: 'preview_db', tables: ['dbo.Activity', 'dbo.Extend'], login: 'preview_ro' }]);
         expect(h.sql().match(/GRANT SELECT ON OBJECT::.*TO \[preview_ro\]/g)).toEqual([
           'GRANT SELECT ON OBJECT::[dbo].[Activity] TO [preview_ro]', 'GRANT SELECT ON OBJECT::[dbo].[Extend] TO [preview_ro]',
         ]);
@@ -2028,7 +2073,7 @@ describe('resource database access', () => {
     expect(computedMemberBypass.status).toBe(400);
   });
 
-  it('describes planned workbench capability for SQL Server and RabbitMQ resources', async () => {
+  it('describes read-only SQL Server and planned RabbitMQ workbenches', async () => {
     const harness = makeHarness();
     tmpDir = harness.tmpDir;
     harness.stateService.addInfraService({
@@ -2066,8 +2111,7 @@ describe('resource database access', () => {
     expect(sqlServer.status).toBe(200);
     expect(sqlServer.body.capability.runtimeKey).toBe('sqlserver');
     expect(sqlServer.body.capability.runtime).toBe('sql');
-    expect(sqlServer.body.capability.runner).toBe('planned');
-    expect(sqlServer.body.capability.defaultCommand).toContain('SELECT TOP 50');
+    expect(sqlServer.body.capability).toMatchObject({ runner: 'sqlserver-read', ready: true, writeSupported: false, defaultCommand: '' });
 
     expect(rabbit.status).toBe(200);
     expect(rabbit.body.capability.runtimeKey).toBe('rabbitmq');

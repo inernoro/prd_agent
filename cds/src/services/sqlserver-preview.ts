@@ -159,6 +159,24 @@ function signature(state: StateService, data: RecordData) {
   return databaseApprovalBinding(privateDir(state), { purpose: 'preview-manifest', data }, '');
 }
 
+// A project role can use only the already-granted table set of this branch.
+// Never expose the manifest (including its migration material) to the browser.
+export function previewReadGrants(state: StateService, branch: BranchEntry, resourceId: string) {
+  return state.getEffectiveProfilesForBranch(branch).flatMap(profile => {
+    const file = recordFile(state, branch, profile.id);
+    if (!fs.existsSync(file)) return [];
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const data: RecordData = saved.data;
+    if (saved.signature !== signature(state, data)) throw changed();
+    const args = previewArgs(data.args);
+    if (!data.granted || data.expires <= Date.now() || args.resourceId !== resourceId
+        || args.projectId !== branch.projectId || args.branchId !== branch.id || args.profileId !== profile.id) return [];
+    return [{ database: args.database, guid: data.db.guid, resource: data.target.containerId,
+      ownerProperty: args.ownerProperty, owner: previewOwner(args), login: args.login, sid: data.db.businessSid,
+      tables: args.readTables, expiresAt: data.expires }];
+  });
+}
+
 function credential(state: StateService, target: Target, nonce: string) {
   return 'Cd9!' + databaseApprovalBinding(privateDir(state), { purpose: 'preview-login', target }, nonce);
 }

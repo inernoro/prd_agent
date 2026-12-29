@@ -1,3 +1,4 @@
+import { SqlServerWebReads } from '../../src/services/sqlserver-web-read.js';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -58,6 +59,8 @@ CREATE TABLE dbo.__EFMigrationsHistory (MigrationId nvarchar(150) NOT NULL PRIMA
 CREATE TABLE dbo.Activity (Id int NOT NULL PRIMARY KEY);
 CREATE TABLE dbo.Extend (Id int NOT NULL REFERENCES dbo.Activity(Id));
 CREATE TABLE dbo.Unrelated (Id int);
+CREATE TABLE dbo.[Test Table] ([tag.name] nvarchar(800), [missing] int, [computed] AS 42);
+INSERT dbo.[Test Table] VALUES (REPLICATE(NCHAR(27963), 500), NULL);
 CREATE INDEX IX_Extend_Id ON dbo.Extend (Id);
 EXEC sys.sp_addextendedproperty @name=N'MS_Description', @value=N'test', @level0type=N'SCHEMA', @level0name=N'dbo', @level1type=N'TABLE', @level1name=N'Activity', @level2type=N'COLUMN', @level2name=N'Id';
 INSERT dbo.Activity VALUES (1);
@@ -66,6 +69,25 @@ INSERT dbo.__EFMigrationsHistory VALUES ('Initial');`).exitCode).toBe(0);
       expect(read('SELECT * FROM dbo.Activity').exitCode).not.toBe(0);
       await grantPreviewReads(shell, p, db, guard);
       expect(read('SELECT * FROM dbo.Activity; SELECT * FROM dbo.Extend').exitCode).toBe(0);
+      const web = new SqlServerWebReads();
+      const root = { shell, containerId: id, scope: 'admin', check: guard, grants: null };
+      expect((await web.catalog(root)).databases).toContain(database);
+      const access = await web.open(root, database, 15);
+      expect(access.tables.map(t => t.name)).toContain('Unrelated');
+      const branch = { ...root, scope: 'project', grants: [{ database, guid: db.guid, resource: id,
+        ownerProperty: args.ownerProperty, owner: 'sample|test|infra:sql', login, sid: db.businessSid,
+        tables: args.readTables, expiresAt: Date.now() + 5 * 60_000 }] };
+      const limited = await web.open(branch, database, 5);
+      expect(limited.tables.map(t => t.name)).toEqual(['Activity', 'Extend']);
+      await expect(web.read(branch, limited.id, limited.tables[0].id, 10))
+        .resolves.toEqual({ columns: ['Id'], rows: [['1']] });
+      const unrelated = access.tables.find(t => t.name === 'Unrelated')!;
+      await expect(web.read(branch, limited.id, unrelated.id, 10)).rejects.toMatchObject({ status: 400 });
+      await expect(web.read(root, access.id, unrelated.id, 10)).resolves.toEqual({ columns: ['Id'], rows: [] });
+      const unicode = access.tables.find(t => t.name === 'Test Table')!;
+      expect(await web.read(root, access.id, unicode.id, 10)).toEqual({ columns: ['tag.name', 'missing'], rows: [['活'.repeat(256), null]] });
+      web.close(root.scope, access.id);
+      await expect(web.read(root, access.id, unrelated.id, 10)).rejects.toMatchObject({ status: 410 });
       for (const denied of ['INSERT dbo.Activity VALUES (2)', 'SELECT * FROM dbo.Unrelated',
         'SELECT * FROM dbo.__EFMigrationsHistory', 'CREATE TABLE dbo.Bad (Id int)']) expect(read(denied).exitCode).not.toBe(0);
       await expect(checkEmptyDatabase(shell, { ...p, mode: 'existing', login: 'other', migrationLogin: 'other_m' }, guard))

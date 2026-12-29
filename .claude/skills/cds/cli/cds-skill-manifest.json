@@ -1,6 +1,6 @@
 {
   "format": "agent-skills",
-  "version": "0.27.44",
+  "version": "0.27.45",
   "skills": [
     "cds",
     "cds-design",
@@ -11,7 +11,7 @@
     "preview-url"
   ],
   "files": {
-    "cds/SKILL.md": "e0d21d11305d8858b0dfdc7f226aaf795b9c5a30612f364d9f227e23b39dccba",
+    "cds/SKILL.md": "66e131b19d57caf5e1035d8a93dbce5d1fe5f8159c651b90043a3a2891ffdc30",
     "cds/cli/acceptance/.gitignore": "5875f28fb25c8a9449faa5ebb5100a488f79ea807932fb21fb52ce48fcab1db0",
     "cds/cli/acceptance/build_report_html.py": "332ef0716bfc531f3c815acc783695121fb1a6fe25c5001312b4cd34ff7ce9af",
     "cds/cli/acceptance/cds-harness.mjs": "be6a9af00cb5ae704a6f08f295795d3921d9f860447bf9b5dc207faf2e9cef75",
@@ -19,7 +19,7 @@
     "cds/cli/acceptance/design-browser.mjs": "1d2e474d5d4a6f93e34f78b52bae070b174a5cbb793871bf4be6e475dc997c97",
     "cds/cli/acceptance/driver.template.mjs": "8da890248268ecb8a578cb37bc3e8c645b916487690f7706d59f9965c38e8dd3",
     "cds/cli/acceptance/proxyroute.mjs": "9800de2267fa8c02aa34350c5c1fbc5652caaa77c65d4b789ec865c40022f8fb",
-    "cds/cli/cdscli.py": "8972d7ebd8e6531923e8ebc1c7fce535a35408ed6d592799d9885659bd859d59",
+    "cds/cli/cdscli.py": "edd502aec95ed38be5c155d172f5f0108c5a71270b45b3f3a7c5cffef004c8f0",
     "cds/cli/design-acceptance-policy.json": "b69c9a397a679b7738d8a3addef4fbd1571ed6bbfd0957eee359be9040eb899c",
     "cds/cli/design-acceptance-standard.mjs": "8d9bd9ff954afeac44c0ddfd548cdd8935c8bb389cb163450c535e6121a69ba2",
     "cds/cli/design-preview-contract.json": "135e409717d5458f2e80f23d752db7cf694dcc362acc59ad0bed105b55dbf4f4",
@@ -29,7 +29,7 @@
     "cds/cli/preview_apollo.py": "9ad774045818744796aa524c069bb0a68978a1d5d619c64b806ac152a063d7cc",
     "cds/cli/skill_update.py": "2a7d44166e3d205276559ed2e4acba76600bb55d23afe544ebc6601fa0f7e9d0",
     "cds/reference/acceptance-reports.md": "30be1c0e0acb912be38af05870350ef7a5bbba85b985f3772a95d4dbee76e2b9",
-    "cds/reference/api.md": "5f5e50e67e043211e85fb38f3646b3ecf372686a09b0aee71f8faf4fbd207876",
+    "cds/reference/api.md": "83b88882cc2cd1574e04ece44715a3f2d40f3a9550ad1fdf2d5556f20120a263",
     "cds/reference/auth.md": "8e90bd75cf5944a07c3559bab945294fea71a378eb4931723d09116858f80306",
     "cds/reference/design-intake.md": "7d67971eb21bf2dc24625efc8a640715232d8cf1f4d68fa6636654d5eea0b1bb",
     "cds/reference/design-loop.md": "876904972657fd1b7e2e58ef933eb233b207f4d1fd9ba74594126751d9e63557",
@@ -125,5 +125,5 @@
   },
   "updatePolicy": "reuse-existing",
   "updateProtocol": "cds-skill-update.v2",
-  "generatedAt": "2026-12-29T05:34:41.539590+00:00"
+  "generatedAt": "2026-12-29T07:40:28.284389+00:00"
 }
