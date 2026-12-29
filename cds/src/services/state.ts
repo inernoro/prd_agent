@@ -85,7 +85,7 @@ import { sealToken, unsealToken, isSealedSecret } from '../infra/secret-seal.js'
 import { pruneWebhookDeliveries, WEBHOOK_DELIVERY_GLOBAL_MAX } from './webhook-delivery-retention.js';
 import { sanitizeProfileOverride, resolveEffectiveProfile } from './container.js';
 import { normalizeCacheHostPath, resolveCacheBase } from './cache-paths.js';
-import { reportHasVideo } from './report-video.js';
+import { reportHasVideo, reportHasVideoAsync } from './report-video.js';
 import { createReportObjectStore, type ReportObjectStore } from './report-object-store.js';
 import { retireGeneratedCatalogCaches, mergeRetiredCatalogCaches } from './cache-catalog.js';
 import { isLegacySelfCache } from './legacy-self-cache.js';
@@ -7133,11 +7133,18 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       if (meta.storage !== 'object' || !meta.objectKey) return undefined;
       return (await this.reportObjects.get(meta.objectKey)) ?? undefined;
     }
-    const format = meta.format;
-    const rememberVideo = (body: string) => {
-      if (!Object.hasOwn(meta, 'hasVideo') && !this.viewedReportVideos.has(meta)
-          && format === meta.format && Buffer.byteLength(body) === meta.sizeBytes) {
-        this.viewedReportVideos.set(meta, reportHasVideo(body, format));
+    const { format, updatedAt } = meta;
+    const rememberVideo = async (body: string) => {
+      if (!Object.hasOwn(meta, 'hasVideo') && !this.viewedReportVideos.has(meta) && !this.isReportWritePending(id)
+          && format === meta.format && updatedAt === meta.updatedAt && Buffer.byteLength(body) === meta.sizeBytes) {
+        try {
+          const hasVideo = await reportHasVideoAsync(body, format);
+          if (!Object.hasOwn(meta, 'hasVideo') && !this.isReportWritePending(id)
+              && format === meta.format && updatedAt === meta.updatedAt) this.viewedReportVideos.set(meta, hasVideo);
+        } catch {
+          // 视频提示不决定正文能否读取。未确认的结果不能缓存为 false。
+          console.warn('[reports] 旧报告的视频标记识别失败，保留原正文和未确认状态', id);
+        }
       }
       return body;
     };
@@ -7355,7 +7362,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
      */
     createdAt?: string;
   }): AcceptanceReportMeta {
-    const meta = this.buildAcceptanceReportMeta(input);
+    const meta = this.buildAcceptanceReportMeta(input, reportHasVideo(input.content, input.format));
     fs.mkdirSync(this.getReportsBase(), { recursive: true });
     fs.writeFileSync(this.reportFilePath(meta), input.content, 'utf-8');
     // 同步路径只剩首启种子数据在用（对象存储是异步的，塞不进同步签名）。
@@ -7374,7 +7381,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   async createAcceptanceReportAsync(
     input: Parameters<StateService['createAcceptanceReport']>[0],
   ): Promise<AcceptanceReportMeta> {
-    const meta = this.buildAcceptanceReportMeta(input);
+    const meta = this.buildAcceptanceReportMeta(input, await reportHasVideoAsync(input.content, input.format));
     // 顺序是有讲究的：先把正文写进对象存储，成功了才落元数据。
     // 反过来（先落元数据后传正文）一旦上传失败，就又造出一条点不开的幽灵记录——
     // 正是这次要根除的形状。上传抛错就整个归档失败，让调用方知道没存上。
@@ -7436,6 +7443,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   /** create 的元数据构建（sync/async 变体共享，无 IO）。 */
   private buildAcceptanceReportMeta(
     input: Parameters<StateService['createAcceptanceReport']>[0],
+    hasVideo: boolean,
   ): AcceptanceReportMeta {
     if (!this.state.acceptanceReports) this.state.acceptanceReports = [];
     const now = new Date().toISOString();
@@ -7457,7 +7465,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       branchId: input.branchId ?? null,
       folderId,
       sizeBytes: Buffer.byteLength(input.content, 'utf8'),
-      hasVideo: reportHasVideo(input.content, input.format),
+      hasVideo,
       verdict: input.verdict ?? null,
       tier: input.tier ?? null,
       defectCounts: input.defectCounts ?? null,
@@ -7560,21 +7568,23 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
      * 或者拿旧对象配上新 MIME 端出去（Codex review 抓到）。
      * 所以先拍一张快照，IO 段失败就整组回滚，让内存回到这次 PATCH 之前。
      */
-    const before = {
-      title: meta.title, format: meta.format,
-      objectKey: meta.objectKey, storage: meta.storage, sizeBytes: meta.sizeBytes,
-    };
     this.reportWrites.set(id, (this.reportWrites.get(id) ?? 0) + 1);
     let hasVideo: boolean | undefined;
     try {
       // 同一段代码在 HTML 中是播放器，在 Markdown 代码围栏里则只是示例。
       const source = updates.content ?? (updates.format && updates.format !== meta.format
         ? await this.readAcceptanceReportContentAsync(id) : undefined);
-      if (source !== undefined) hasVideo = reportHasVideo(source, updates.format ?? meta.format);
-      await this.rewriteAcceptanceReportPayloadAsync(meta, updates, previousPath);
-    } catch (err) {
-      Object.assign(meta, before);
-      throw err;
+      if (source !== undefined) hasVideo = await reportHasVideoAsync(source, updates.format ?? meta.format);
+      const before = {
+        title: meta.title, format: meta.format,
+        objectKey: meta.objectKey, storage: meta.storage, sizeBytes: meta.sizeBytes,
+      };
+      try {
+        await this.rewriteAcceptanceReportPayloadAsync(meta, updates, previousPath);
+      } catch (err) {
+        Object.assign(meta, before);
+        throw err;
+      }
     } finally {
       const pending = this.reportWrites.get(id)! - 1;
       if (pending) this.reportWrites.set(id, pending);

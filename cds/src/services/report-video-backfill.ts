@@ -1,11 +1,9 @@
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Worker } from 'node:worker_threads';
 import { isCodeReviewReport } from '../shared/report-kind.js';
 import type { AcceptanceReportMeta } from '../types.js';
 import type { StateService } from './state.js';
-import { mayContainVideo, reportHasVideo } from './report-video.js';
+import { reportHasVideoAsync } from './report-video.js';
 
 export const VIDEO_BATCH_LIMIT = 5;
 export type VideoCandidate = { id: string; version: string };
@@ -33,32 +31,6 @@ export function videoInventory(state: StateService, projectId: string | null, af
   pending.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const candidates = pending.slice(0, limit).map(report => ({ id: report.id, version: versionOf(report) }));
   return { ...totals, byCategory, projectId, candidates, nextAfter: pending.length > limit ? candidates.at(-1)!.id : null };
-}
-
-// 大报告的 DOM 构建可能占用主线程几百毫秒。只在可能含播放器时启动一个有时限的工作线程。
-async function detect(content: string, format: AcceptanceReportMeta['format']): Promise<boolean> {
-  if (!mayContainVideo(content)) return false;
-  if (content.length < 32_768) return reportHasVideo(content, format);
-  const options = { workerData: { content, format }, execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 160 } };
-  let worker: Worker;
-  if (import.meta.url.endsWith('.ts')) {
-    const api = createRequire(import.meta.url).resolve('tsx/esm/api');
-    const entry = new URL('./report-video-worker.ts', import.meta.url).href;
-    const loader = `require(${JSON.stringify(api)}).tsImport(${JSON.stringify(entry)}, { parentURL: ${JSON.stringify(import.meta.url)} });`;
-    worker = new Worker(loader, { ...options, eval: true });
-  } else {
-    worker = new Worker(new URL('./report-video-worker.js', import.meta.url), options);
-  }
-  try {
-    return await new Promise<boolean>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('video detection timed out')), 5000);
-      worker.once('message', value => typeof value === 'boolean' ? resolve(value) : reject(new Error('invalid detection')));
-      worker.once('error', reject);
-      worker.once('exit', () => { clearTimeout(timer); reject(new Error('video worker stopped')); });
-    });
-  } finally {
-    await worker.terminate();
-  }
 }
 
 /** 由正在提供服务的 StateService 单写，禁止另起进程重写整个状态快照。 */
@@ -98,7 +70,7 @@ export class ReportVideoBackfill {
             results.push({ id, status: 'unreadable' });
             continue;
           }
-          ready.push({ report, candidate, hasVideo: await detect(content, report.format) });
+          ready.push({ report, candidate, hasVideo: await reportHasVideoAsync(content, report.format) });
         } catch {
           results.push({ id, status: 'unreadable' });
         }
@@ -119,7 +91,7 @@ export class ReportVideoBackfill {
       if (!applied.length) return results;
       try {
         this.state.save([{ kind: 'global' }]);
-        await this.state.flush();
+        await this.state.flush(null);
       } catch (error) {
         // 写入结果未知，不在内存中把本次标记冒充已确认的记录，也不覆盖后来的业务编辑。
         for (const { report, candidate, hasVideo } of applied) {

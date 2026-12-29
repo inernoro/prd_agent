@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { StateService } from '../../src/services/state.js';
 import { ReportVideoBackfill, videoInventory } from '../../src/services/report-video-backfill.js';
 import type { AcceptanceReportMeta } from '../../src/types.js';
@@ -163,6 +164,38 @@ describe('历史报告视频标记', () => {
     expect(cancelled).toBe(true);
     expect(report).not.toHaveProperty('hasVideo');
     expect(await apply({ ...plan(), candidates: [] })).toEqual([]);
+  });
+
+  it('回填只等待全局报告落盘，不受其他项目写入失败影响', async () => {
+    const row = create(player);
+    await state.flush();
+    const flush = state.flush.bind(state);
+    const confirm = vi.spyOn(state, 'flush').mockImplementation(async scope => {
+      if (scope !== null) throw new Error('unrelated project write failed');
+      await flush(scope);
+    });
+    expect(await apply()).toEqual([{ id: row.id, status: 'updated', hasVideo: true }]);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledWith(null);
+    expect(readDisk()[0].hasVideo).toBe(true);
+  });
+
+  it('异步新建、打开旧报告和替换大正文都在线程中识别视频', async () => {
+    const content = ' '.repeat(40000) + player;
+    const terminated = vi.spyOn(Worker.prototype, 'terminate');
+    const row = await state.createAcceptanceReportAsync({ title: '大报告', format: 'html', content });
+    expect(row.hasVideo).toBe(true);
+    expect(terminated).toHaveBeenCalledTimes(1);
+    delete row.hasVideo;
+    expect(await state.readAcceptanceReportContentAsync(row.id)).toBe(content);
+    expect(row).not.toHaveProperty('hasVideo');
+    expect(state.listAcceptanceReports()[0].hasVideo).toBe(true);
+    expect(terminated).toHaveBeenCalledTimes(2);
+    await state.updateAcceptanceReportAsync(row.id, { content: '<!--' + content + '-->' });
+    expect(row.hasVideo).toBe(false);
+    expect(terminated).toHaveBeenCalledTimes(3);
+    await state.updateAcceptanceReportAsync(row.id, { content: 'a'.repeat(40000) });
+    expect(terminated).toHaveBeenCalledTimes(3);
   });
 
   it('保存未确认时不返回已更新，也不覆盖后来的业务编辑', async () => {
