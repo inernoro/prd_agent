@@ -305,6 +305,18 @@ def render(
         session_cues = [c for c in cues if c["session"] == i + 1]
         if auto_accelerate_idle and clip_dur > max_static:
             preserve_ranges = []
+            # 合并录屏时间轴 video-timeline.json 中通过 holdStatic() 显式声明的原速保留区间
+            timeline_sidecar = src.with_name("video-timeline.json")
+            if timeline_sidecar.is_file():
+                try:
+                    tl_obj = json.loads(timeline_sidecar.read_text(encoding="utf-8"))
+                    for pr in tl_obj.get("preserveRanges") or []:
+                        ps = float(pr["startSec"]) - start
+                        pe = float(pr["endSec"]) - start
+                        if pe > 0.0 and ps < clip_dur and pe > ps:
+                            preserve_ranges.append((max(0.0, ps), min(clip_dur, pe)))
+                except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                    pass
             cue_budgets = []
             for c in session_cues:
                 # 保护操作前提示窗口 + 点击动作瞬间，确保操作提示不少于 0.8 秒

@@ -621,6 +621,29 @@ class VisualVideoCompactionTests(unittest.TestCase):
             meta_half = json.loads(out_half_card.with_suffix(".meta.json").read_text(encoding="utf-8"))
             self.assertAlmostEqual(meta_half["subtitles"][0]["endSec"], 3.52, places=2)
 
+            # 回归保护（Codex P2）：录屏同级 video-timeline.json 中的 preserveRanges（holdStatic 原速观察证据）
+            # 必须合入快进豁免，不得被闲置加速吞掉
+            (tdir / "video-timeline.json").write_text(
+                json.dumps(
+                    {
+                        "device": "desktop",
+                        "recordedAt": "2026-12-28T10:00:00+08:00",
+                        "preserveRanges": [{"startSec": 3.0, "endSec": 10.0, "reason": "延迟消失观察"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            try:
+                out_preserved = tdir / "demo_preserved.mp4"
+                prepare_walkthrough.render(plan, out_preserved, auto_accelerate_idle=True)
+                meta_pres = json.loads(out_preserved.with_suffix(".meta.json").read_text(encoding="utf-8"))
+                # 3.0..10.0s 共 7s 被显式原速保留后，成片应保留完整观察窗口（显著长于未保留时的 12.5s 上限）
+                self.assertGreater(meta_pres["compactDurationSec"], 14.0)
+                for seg in meta_pres["speedSegments"]:
+                    self.assertFalse(seg["rawStartSec"] < 9.9 and seg["rawEndSec"] > 3.1, f"accelerated preserved range: {seg}")
+            finally:
+                (tdir / "video-timeline.json").unlink(missing_ok=True)
+
     def test_freeze_detector_degradation_records_status_warns_and_blocks_archive(self):
         """回归保护（P1 降级留痕与自动告警）：主像素探测失败降级时必须保留原因、告警并被归档门禁拦住。"""
         import io
@@ -773,6 +796,52 @@ class VisualVideoCompactionTests(unittest.TestCase):
             auto_degs = archive_report.resolve_visual_degradations(args_auto, auto_manifest)
             self.assertEqual(len(auto_degs), 1)
             self.assertTrue(auto_degs[0]["degraded"])
+
+            # 回归保护（Bugbot + Codex）：当自定义文件名 custom.mp4 的同名 .meta.json 体积失配时，
+            # 应回退匹配 video-status.json 中体积吻合的 meta，并让 speedSegments 与 degradations 统一读取该绑定元数据
+            custom_dir = tdir / "custom_mp4_case"
+            custom_dir.mkdir()
+            custom_manifest = custom_dir / "manifest.json"
+            custom_manifest.write_text("[]", encoding="utf-8")
+            custom_mp4 = custom_dir / "custom.mp4"
+            custom_bytes = b"\x00\x00\x00\x18ftypmp42" + b"1" * 80
+            custom_mp4.write_bytes(custom_bytes)
+            # 同名 .meta.json 体积失配（过期）
+            custom_mp4.with_suffix(".meta.json").write_text(
+                json.dumps({"sizeBytes": 999999, "freezeDetectorDegraded": False, "speedSegments": []}),
+                encoding="utf-8",
+            )
+            # video-status.json 中的 meta 体积吻合且含 speedSegments 与降级状态
+            (custom_dir / "video-status.json").write_text(
+                json.dumps(
+                    {
+                        "status": "ok",
+                        "videoPath": str(custom_mp4),
+                        "meta": {
+                            "sizeBytes": len(custom_bytes),
+                            "freezeDetector": "freezedetect-fallback",
+                            "freezeDetectorDegraded": True,
+                            "degradations": [{"stage": "source-clip", **status}],
+                            "speedSegments": [{"startSec": 1.0, "endSec": 1.5, "rate": 6.0}],
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            args_custom = SimpleNamespace(
+                video=None,
+                video_note="",
+                video_fallback_note="",
+                no_video=False,
+                local_diagnostic=True,
+            )
+            src_custom, _, _, _ = archive_report.resolve_visual_video_bundle(
+                args_custom, custom_manifest, "local", "html"
+            )
+            self.assertTrue(src_custom.startswith("data:video/mp4;base64,"))
+            self.assertEqual(len(archive_report.resolve_visual_degradations(args_custom, custom_manifest)), 1)
+            self.assertEqual(len(archive_report.resolve_visual_speed_segments(args_custom, custom_manifest)), 1)
 
             # 回归保护（Bugbot）：--no-auto-compact 未启用静止探测时，后置复核也不调用 detect_freezes
             caps = prepare_video.detect_video_capabilities()

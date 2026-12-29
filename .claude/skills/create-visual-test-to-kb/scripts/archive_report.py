@@ -5145,6 +5145,26 @@ def read_video_attachment(path):
     return "data:video/mp4;base64," + base64.b64encode(data).decode("ascii")
 
 
+def _video_meta_matches_file(meta, vpath):
+    if not isinstance(meta, dict):
+        return False
+    if vpath is not None:
+        vp = Path(vpath)
+        if vp.is_file():
+            recorded_size = meta.get("sizeBytes")
+            if isinstance(recorded_size, (int, float)) and int(recorded_size) > 0:
+                if int(recorded_size) != vp.stat().st_size:
+                    return False
+    return True
+
+
+def _pick_matching_video_meta(vpath, *candidates):
+    for meta in candidates:
+        if _video_meta_matches_file(meta, vpath):
+            return meta
+    return None
+
+
 def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
     """统一视觉验收视频自动装配与环境能力优雅降级。
 
@@ -5263,7 +5283,7 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
             _bind_resolved_video(None, None)
             return "", "", [], explicit_fallback or reason or "实走录屏体积超过 5 MiB 上限，已自动降级为关键帧截图视图"
         src = read_video_attachment(vpath)
-        meta = _load_meta_for(vpath)
+        meta = _pick_matching_video_meta(vpath, _load_meta_for(vpath))
         _bind_resolved_video(vpath, meta)
         return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
 
@@ -5286,7 +5306,7 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
     if candidate_mp4.is_file() and not is_inside_repo(candidate_mp4) and candidate_mp4.stat().st_size <= CDS_VIDEO_CAP:
         try:
             src = read_video_attachment(candidate_mp4)
-            meta = _load_meta_for(candidate_mp4) or status_obj.get("meta")
+            meta = _pick_matching_video_meta(candidate_mp4, _load_meta_for(candidate_mp4), status_obj.get("meta"))
             _bind_resolved_video(candidate_mp4, meta)
             return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
         except ValueError:
@@ -5333,6 +5353,11 @@ def _resolve_video_meta_field(a, manifest_path, field_name):
 
     if getattr(a, "no_video", False):
         return []
+    if hasattr(a, "_resolved_video_meta"):
+        bound_meta = getattr(a, "_resolved_video_meta")
+        if isinstance(bound_meta, dict) and isinstance(bound_meta.get(field_name), list):
+            return entries(bound_meta)
+        return []
     candidates = []
     if getattr(a, "video", None):
         candidates.append(Path(a.video).with_suffix(".meta.json"))
@@ -5375,16 +5400,6 @@ def resolve_visual_degradations(a, manifest_path):
     if getattr(a, "no_video", False):
         return []
 
-    def _meta_matches_video(meta, vpath):
-        if not isinstance(meta, dict):
-            return False
-        if vpath is not None and vpath.is_file():
-            recorded_size = meta.get("sizeBytes")
-            if isinstance(recorded_size, (int, float)) and int(recorded_size) > 0:
-                if int(recorded_size) != vpath.stat().st_size:
-                    return False
-        return True
-
     def _extract_degradations(meta):
         if not isinstance(meta, dict):
             return []
@@ -5405,7 +5420,7 @@ def resolve_visual_degradations(a, manifest_path):
     if hasattr(a, "_resolved_video_meta"):
         bound_meta = getattr(a, "_resolved_video_meta")
         bound_path = getattr(a, "_resolved_video_path", None)
-        if not _meta_matches_video(bound_meta, bound_path):
+        if not _video_meta_matches_file(bound_meta, bound_path):
             return []
         return _extract_degradations(bound_meta)
 
@@ -5420,7 +5435,7 @@ def resolve_visual_degradations(a, manifest_path):
         if meta_file.is_file():
             try:
                 meta = json.loads(meta_file.read_text(encoding="utf-8"))
-                if _meta_matches_video(meta, vpath):
+                if _video_meta_matches_file(meta, vpath):
                     return _extract_degradations(meta)
             except Exception:
                 pass
@@ -5431,7 +5446,7 @@ def resolve_visual_degradations(a, manifest_path):
     if candidate_mp4.is_file() and meta_file.is_file():
         try:
             meta = json.loads(meta_file.read_text(encoding="utf-8"))
-            if _meta_matches_video(meta, candidate_mp4):
+            if _video_meta_matches_file(meta, candidate_mp4):
                 return _extract_degradations(meta)
         except Exception:
             pass
