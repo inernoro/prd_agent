@@ -1,32 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  Check,
-  ChevronRight,
-  Expand,
-  Minimize,
-  Radio,
-  RefreshCw,
-  ShieldCheck,
-  X,
-} from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Check, ScrollText, Expand, Minimize, Radio, RefreshCw, X } from 'lucide-react';
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
 import { pageSkeletonForPath } from '@/components/skeletons/PageSkeletons';
 import { Button } from '@/components/ui/button';
 import { LiveNetwork } from './LiveNetwork';
-import {
-  describe,
-  guardState,
-  intervalLabel,
-  latest,
-  seconds,
-  timeOf,
-  titleFor,
-  useLive,
-  type Feed,
-  type Live,
-} from './liveData';
+import { describe, guardState, intervalLabel, timeOf, titleFor, useLive, type Feed, type Live } from './liveData';
+import './network-palette.css';
 import './live.css';
 
 export function ReadSource({ children }: { children: (feed: Feed) => JSX.Element }) {
@@ -81,95 +60,18 @@ function Ledger({ events, expanded = false }: { events: Live['events']; expanded
   );
 }
 
-function Inset({ data: s }: { data: Live }) {
-  const m = latest(s);
-  const total = m?.total ?? 0;
+function SensorMark() {
   return (
-    <>
-      <div className="ps-row ps-smallTitle">
-        <h2>文学对话模型</h2>
-        <span className="cds-bl-pill">按目录项</span>
-      </div>
-      <div className="ps-bars" aria-hidden>
-        {Array.from({ length: Math.min(total, 96) }, (_, n) => (
-          <i
-            key={n}
-            data-state={m && n < m.available ? 'ok' : m && n < m.available + m.unavailable ? 'bad' : 'unknown'}
-          />
-        ))}
-      </div>
-      <div className="ps-tally">
-        <span>
-          <b>{m?.available ?? '—'}</b> 可用
-        </span>
-        <span>
-          <b>{m?.unavailable ?? '—'}</b> 不可用
-        </span>
-        <span>
-          <b>{m ? m.total - m.available - m.unavailable : '—'}</b> 未核实
-        </span>
-      </div>
-      <p className="ps-caption">
-        {s.sweep
-          ? '全量盘查覆盖 ' + s.sweep.selectors + ' 个场景、' + s.sweep.entries + ' 个目录项'
-          : '等待目录与运行时对照'}
-      </p>
-    </>
-  );
-}
-
-function guardCaption(s: Live, offline: boolean) {
-  if (offline) return '暂停判断，保留最后一份处置证据';
-  if (s.incident?.closedAt) return '模型目录已连续两次可用';
-  if (s.ticket?.verifiedAt) return latest(s)?.unavailable ? '模型仍有风险，继续复查' : '等待确认业务恢复';
-  if (s.ticket?.appliedAt) return '已取得首份读数，等待第二次独立复查';
-  return s.sweep ? '目录建议巡检间隔 ' + intervalLabel(s.sweep.declared) : '等待目录检查结果';
-}
-
-function Proof({ data: s, offline }: { data: Live; offline: boolean }) {
-  const j = s.ticket;
-  return (
-    <>
-      <div className="ps-row ps-smallTitle">
-        <h2>自愈处置</h2>
-        {j ? <code className="cds-bl-pill">#{j.id.slice(0, 8)}</code> : <span className="cds-bl-pill">尚无任务</span>}
-      </div>
-      <div className="ps-guard" data-confirmed={!!j?.verifiedAt && !offline}>
-        <ShieldCheck size={19} />
-        {offline ? '等待有效回执' : guardState(s)}
-      </div>
-      <p className="ps-caption">{guardCaption(s, offline)}</p>
-      {j && (
-        <Button asChild size="sm" className="ps-receiptLink">
-          <Link to={'/status?view=healing&panel=perception&issue=' + j.id}>
-            查看自愈回执 <ArrowUpRight aria-hidden />
-          </Link>
-        </Button>
-      )}
-    </>
-  );
-}
-
-function NextCheck({ feed }: { feed: Feed }) {
-  const s = feed.data;
-  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
-  const due = s.next?.at;
-  useEffect(() => {
-    if (!due || feed.status === 'stale') return;
-    // 依据服务端写入的实际检查期限，用单调时钟显示剩余时间。页面不派发检查。
-    const left = due - (s.asOf + feed.ageMs);
-    const begin = performance.now();
-    const tick = () => setSecondsLeft(Math.max(0, Math.ceil((left - (performance.now() - begin)) / 1000)));
-    tick();
-    const timer = window.setInterval(tick, 500);
-    return () => clearInterval(timer);
-  }, [s.asOf, feed.ageMs, due, feed.status]);
-  if (!s.next || secondsLeft === null || feed.status === 'stale') return null;
-  const text = { sweep: '全量盘查', focus: '专项复查', confirm: '第二次盘查', retry: '重新采集' }[s.next.kind];
-  return (
-    <div className="ps-next">
-      {text} <b>{secondsLeft > 0 ? secondsLeft + ' 秒后' : '读取中'}</b>
-    </div>
+    <svg viewBox="0 0 48 48" aria-hidden="true" className="ps-glyph">
+      <path d="M6 26L31 7L40 39Z" stroke="currentColor" strokeWidth="4.5" fill="none" />
+      <g fill="currentColor">
+        <circle cx="6" cy="26" r="6" />
+        <circle cx="31" cy="7" r="6" />
+        <circle cx="40" cy="39" r="6" />
+      </g>
+      <circle cx="26" cy="25" r="6" fill="var(--signal-cl0)" stroke="var(--signal-bg)" strokeWidth="2" />
+      <circle cx="26" cy="25" r="2" fill="var(--signal-bg)" />
+    </svg>
   );
 }
 
@@ -199,19 +101,45 @@ function Board({ feed }: { feed: Feed }) {
   return (
     <section className="ps-board" ref={root} data-quiet={inactive} aria-label="文学创作实时感知">
       <div className="cds-bl-toolbar ps-row ps-meta">
-        <div>
+        <div className="ps-brand">
+          <SensorMark />
+          <h1>感知系统</h1>
+          <strong lang="en">Perception</strong>
           <span className="cds-bl-pill ps-run">
             <i aria-hidden />
             {feed.status === 'stale' ? '已断流' : s.fault ? '待重试' : '实时'}
           </span>
-          <b>MAP</b>
-          <span className="ps-slash">/</span>文学创作
-          <span className="cds-bl-pill ps-env">测试分支</span>
         </div>
-        <div>
-          <code className="ps-version">{s.revision.slice(0, 8)}</code>
-          <span className="ps-zone">北京时间</span>
-          <time>{timeOf(s.asOf)}</time>
+        <span className="ps-guard" data-confirmed={!!s.ticket?.verifiedAt && !inactive} aria-live="polite">
+          {inactive ? '等待有效回执' : guardState(s)}
+        </span>
+        <div className="ps-tools">
+          <span className="ps-clock">
+            <time>{timeOf(s.asOf)}</time>
+            <small>北京时间</small>
+          </span>
+          <Button
+            ref={logBtn}
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label="查看记录"
+            className="cds-bl-fill ps-records"
+            onClick={() => showLogs(true)}
+            aria-haspopup="dialog"
+            aria-expanded={logs}
+          >
+            <ScrollText />
+            <span>查看记录</span>
+          </Button>
+          {s.ticket && (
+            <Button asChild size="sm" className="ps-receiptLink">
+              <Link to={'/status?view=healing&panel=perception&issue=' + s.ticket.id} aria-label="查看自愈回执">
+                <span>查看自愈回执</span>
+                <ArrowUpRight aria-hidden />
+              </Link>
+            </Button>
+          )}
           {document.fullscreenEnabled && (
             <Button
               type="button"
@@ -228,67 +156,19 @@ function Board({ feed }: { feed: Feed }) {
         </div>
       </div>
       <div className="ps-head" data-tone={title.tone}>
-        <div aria-live="polite">
-          <div className="ps-claim">
-            <h1>{title.title}</h1>
-            <span className="cds-bl-pill ps-state">{title.tag}</span>
-          </div>
-          <p>{denied ? '浏览器未允许全屏' : title.sub}</p>
+        <div className="ps-target">
+          <b>MAP</b>
+          <span className="ps-slash">/</span>文学创作
+          <span className="cds-bl-pill ps-env">测试分支</span>
+          <code className="ps-version">{s.revision.slice(0, 8)}</code>
         </div>
-        <div className="ps-aside">
-          {s.incident?.alertedAt && (
-            <div>
-              首次信号到预警 <b>{seconds(s.incident.alertedAt, s.incident.detectedAt)}</b>
-            </div>
-          )}
-          <div className="ps-lead">
-            客户发现提前量 <b>待验证</b>
-          </div>
-          <NextCheck feed={feed} />
+        <div className="ps-claim" aria-live="polite">
+          <small>{denied ? '浏览器未允许全屏' : title.sub}</small>
+          <strong>{title.title}</strong>
+          <span className="cds-bl-pill ps-state">{title.tag}</span>
         </div>
       </div>
       <LiveNetwork feed={feed} />
-      <div className="ps-panels">
-        <section className="ps-list">
-          <div className="ps-row ps-smallTitle">
-            <h2>信号日志</h2>
-            <Button
-              ref={logBtn}
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="cds-bl-fill"
-              onClick={() => showLogs(true)}
-              aria-haspopup="dialog"
-              aria-expanded={logs}
-            >
-              查看记录 <ChevronRight aria-hidden />
-            </Button>
-          </div>
-          <Ledger events={s.events.slice(0, 4)} />
-          {!s.events.length && <p className="ps-caption">等待第一条日志</p>}
-        </section>
-        <section>
-          <Inset data={s} />
-        </section>
-        <section>
-          <Proof data={s} offline={inactive} />
-        </section>
-      </div>
-      <div className="ps-row ps-foot">
-        <span>风起于青萍之末，浪成于微澜之间</span>
-        <span>
-          {s.logs
-            ? '探活 ' +
-              s.logs.polls +
-              ' 次 · 业务请求 ' +
-              s.logs.requests +
-              ' 次 · 最近 ' +
-              s.logs.minutes / 60 +
-              ' 小时'
-            : '等待日志窗口'}
-        </span>
-      </div>
       {logs && (
         <HistoryLog
           s={s}

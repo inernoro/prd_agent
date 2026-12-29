@@ -2,7 +2,7 @@ import { Play, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { channels, fmt, lead, roles, seconds, services, time } from './story';
 import type { Inspection, SignalPlayer } from './player';
-import type { Network } from './geometry';
+import type { Network } from './replayNetwork';
 
 export function describeSample(model: Network, panel: Inspection) {
   const { index, at, signal, gap } = panel;

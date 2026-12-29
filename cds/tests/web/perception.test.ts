@@ -10,7 +10,7 @@ import { isConsoleHref } from '../../web/src/components/layout/RouteMotion';
 import { loadingSceneForPath } from '../../web/src/components/skeletons/loadingScenes';
 import { pageSkeletonForPath } from '../../web/src/components/skeletons/PageSkeletons';
 import { PerceptionPage } from '../../web/src/pages/PerceptionPage';
-import { createNetwork } from '../../web/src/pages/perception/geometry';
+import { createNetwork } from '../../web/src/pages/perception/replayNetwork';
 import { describeSample } from '../../web/src/pages/perception/ReadingDetails';
 import { ports } from '../../web/src/pages/perception/ports';
 import { frame, duration, slot } from '../../web/src/pages/perception/story';

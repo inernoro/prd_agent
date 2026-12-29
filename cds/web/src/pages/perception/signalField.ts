@@ -1,40 +1,16 @@
-import type { Live } from './liveData';
+import type { ObservationKind } from '../../../../src/shared/perception';
+import { wires, type FieldPoint } from './geometry';
+import { describe, intervalLabel, timeOf, type Feed, type Live } from './liveData';
 
 export const nodes = ['poll', 'ready', 'traffic', 'catalog', 'risk', 'queue', 'focus', 'customer'] as const;
 export type PointName = (typeof nodes)[number];
-type Point = [number, number];
 type Ink = 'blue' | 'teal' | 'gold' | 'ember' | 'dim' | 'violet';
-export type Vertex = { x: number; y: number; r: number; tone: Ink; text: string; label: string; hint: string };
+export type Vertex = { tone: Ink; text: string; label: string; hint: string };
 export type Layout = Record<PointName, Vertex>;
-const wide: Record<PointName, Point> = {
-  poll: [0.087, 0.245],
-  ready: [0.277, 0.175],
-  traffic: [0.105, 0.675],
-  catalog: [0.302, 0.627],
-  risk: [0.507, 0.4],
-  queue: [0.714, 0.18],
-  focus: [0.903, 0.445],
-  customer: [0.716, 0.705],
-};
-const narrow: Record<PointName, Point> = {
-  poll: [0.236, 0.062],
-  ready: [0.759, 0.062],
-  traffic: [0.196, 0.274],
-  catalog: [0.8, 0.274],
-  risk: [0.5, 0.46],
-  queue: [0.225, 0.657],
-  focus: [0.77, 0.657],
-  customer: [0.5, 0.863],
-};
-
-export function makeLayout(s: Live, slim: boolean, inactive: boolean): Layout {
-  const pos = slim ? narrow : wide;
+export function describeNodes(s: Live, inactive: boolean): Layout {
   const { logs: l, incident: i, ticket: j, sweep: c, focus: f } = s;
   const late = l?.lastAt && l.at - l.lastAt > 150_000;
-  const v = (name: PointName, tone: Ink, text: string, label: string, hint: string): Vertex => ({
-    x: pos[name][0],
-    y: pos[name][1],
-    r: name === 'risk' ? 31 : name === 'catalog' || name === 'focus' ? 21 : 17,
+  const v = (tone: Ink, text: string, label: string, hint: string): Vertex => ({
     tone: inactive ? 'dim' : tone,
     text,
     label,
@@ -42,36 +18,31 @@ export function makeLayout(s: Live, slim: boolean, inactive: boolean): Layout {
   });
   return {
     poll: v(
-      'poll',
       !l?.lastAt ? 'dim' : late || (l.status ?? 0) >= 500 ? 'ember' : 'blue',
       '探活日志',
       l?.lastAt ? (late ? '日志已过期' : 'HTTP ' + l.status + ' · ' + l.ms + ' ms') : '未收到探活',
       'CDS 每分钟访问 MAP 根路径。收到响应说明进程可达，404 表示根路径不存在。此类请求单独计数。',
     ),
     ready: v(
-      'ready',
       !s.ready ? 'dim' : s.ready.ok ? 'teal' : 'ember',
       '应用就绪',
       s.ready ? (s.ready.ok ? '检查通过' : '未就绪') : '等待读取',
       '就绪检查回答应用能否接受请求。它没有逐个验证文学对话模型。',
     ),
     traffic: v(
-      'traffic',
       !l?.literary ? 'dim' : l.errors ? 'ember' : 'blue',
       '文学接口',
       l ? (l.literary ? l.literary + ' 次 · ' + l.errors + ' 次 5xx' : '暂无业务样本') : '等待日志',
       '仅汇总文学创作相关路由的 HTTP 完成日志。零样本不能证明用户体验正常。',
     ),
     catalog: v(
-      'catalog',
       !c ? 'dim' : c.unavailable ? 'gold' : c.available === c.total ? 'teal' : 'dim',
       '目录盘查',
       c ? c.unavailable + ' / ' + c.total + ' 项不可用' : '等待盘查',
       '按文学对话的稳定模型标识，逐项对照选择器与运行时目录。去重后的失配类型数不等于不可用项数。',
     ),
     risk: v(
-      'risk',
-      i?.closedAt ? 'teal' : i?.alertedAt ? 'ember' : i ? 'gold' : 'blue',
+      i?.closedAt ? 'teal' : i?.alertedAt ? 'ember' : i ? 'gold' : c ? 'blue' : 'dim',
       i?.closedAt ? '预警已解除' : i?.alertedAt ? '风险预警' : i ? '弱信号' : '关联判断',
       i?.closedAt
         ? '两次可用'
@@ -85,7 +56,6 @@ export function makeLayout(s: Live, slim: boolean, inactive: boolean): Layout {
       '按同一测试分支、版本和业务目标关联。两次独立盘查命中才开单，未确认的单次波动不发恢复通知。',
     ),
     queue: v(
-      'queue',
       !j ? 'dim' : j.state === 'needs-human' ? 'ember' : j.appliedAt ? 'teal' : 'violet',
       '自愈中心',
       i?.closedAt
@@ -102,218 +72,182 @@ export function makeLayout(s: Live, slim: boolean, inactive: boolean): Layout {
       '队列领取诊断租约，读取独立的专项探针。动作限于调整感知进程的复查频率，不切换业务模型。',
     ),
     focus: v(
-      'focus',
       !f ? 'dim' : f.unavailable ? 'gold' : f.available === f.total ? 'teal' : 'dim',
       '专项复查',
       f ? (j?.readings ?? 0) + ' 次 · ' + f.unavailable + ' 项不可用' : '尚未启动',
       '单独复查文学对话目录。首次密集复查间隔为 15 秒，缓存命中不会增加次数。两次有效读数验证监测覆盖。',
     ),
-    customer: v('customer', 'dim', '客户反馈', '未接入', '还没有带时间戳的客户反馈，无法计算发现提前量。'),
+    customer: v('dim', '客户反馈', '未接入', '还没有带时间戳的客户反馈，无法计算发现提前量。'),
   };
 }
 
-type Curve = [Point, Point, Point, Point];
-type Link = [PointName, PointName, number];
-const links: Link[] = [
-  ['poll', 'ready', -0.063],
-  ['poll', 'risk', -0.025],
-  ['traffic', 'catalog', 0.035],
-  ['traffic', 'risk', 0.118],
-  ['ready', 'risk', -0.13],
-  ['catalog', 'risk', 0.035],
-  ['risk', 'queue', -0.17],
-  ['queue', 'focus', -0.15],
-  ['focus', 'risk', 0.12],
-  ['risk', 'customer', 0.107],
-];
+// 主触手按视觉网络中的方位排序。就绪与客户反馈是输入，保留独立的查看入口。
+export const lanes = ['poll', 'catalog', 'traffic', 'focus', 'risk', 'queue'] as const;
+export type LiveEvent = Live['events'][number];
+const routes: Record<ObservationKind, number[]> = {
+  version: [0],
+  poll: [0],
+  gap: [0],
+  ready: [0],
+  traffic: [2],
+  sweep: [1],
+  expedite: [2, 1],
+  risk: [1, 4],
+  warning: [1, 4],
+  queue: [4, 5],
+  start: [5],
+  guard: [5, 3],
+  focus: [3],
+  verified: [3, 5],
+  restored: [3, 4],
+  interrupted: [],
+  resumed: [0],
+};
+export const routeFor = (e: LiveEvent) => (e.kind === 'expedite' && !e.value ? [0, 1] : routes[e.kind]);
+export const stopped = (feed: Feed) => feed.status === 'stale' || !!feed.data.fault;
+export const sameRun = (a: Live, b: Live) =>
+  a.startedAt === b.startedAt && a.branch === b.branch && a.revision === b.revision;
 
-const lerp = (x: number, y: number, f: number) => x + (y - x) * f;
-function spot([a, b, c, d]: Curve, t: number): Point {
-  const u = 1 - t,
-    j = u * u * u,
-    k = 3 * t * u * u,
-    l = 3 * t * t * u,
-    m = t * t * t;
-  return [a[0] * j + b[0] * k + c[0] * l + d[0] * m, a[1] * j + b[1] * k + c[1] * l + d[1] * m];
+export function newEvents(before: Feed | undefined, next: Feed) {
+  if (stopped(next)) return [];
+  const s = next.data;
+  // 初次打开时只有概览。仅跟随刚从源头产生的证据，不把留存记录表演成新事件。
+  if (!before || !sameRun(before.data, s) || stopped(before)) return [];
+  return s.events.filter((e) => e.id > before.data.serial).reverse();
 }
-function curve(a: Point, b: Point, bend: number, spread = 0, phase = 0): Curve {
-  const dx = b[0] - a[0],
-    dy = b[1] - a[1],
-    len = Math.max(1, Math.hypot(dx, dy));
-  const point = (t: number, offset: number): Point => [
-    lerp(a[0], b[0], t) - (dy * offset) / len,
-    lerp(a[1], b[1], t) + (dx * offset) / len,
-  ];
+
+export type FieldReading = { key: string; value: string; on: boolean; node: PointName; at?: number | null };
+function readings(s: Live): FieldReading[][] {
+  const { logs: l, sweep: m, ready, incident: i, focus: f, ticket: j } = s;
+  function source(node: PointName, at?: number | null) {
+    return (key: string, value?: string | null): FieldReading => ({
+      node,
+      key,
+      at,
+      value: value ?? '暂无证据',
+      on: value != null,
+    });
+  }
+  const poll = source('poll', l?.lastAt),
+    app = source('ready', ready?.at),
+    traffic = source('traffic', l?.at),
+    check = source('catalog', m?.at),
+    focus = source('focus', f?.at),
+    warn = source('risk', i?.alertedAt ?? i?.detectedAt);
+  const items = (n?: number) => (n == null ? null : n + ' 项');
+  const total = (n?: number) => (n == null ? null : n + ' 次');
   return [
-    a,
-    point(0.34 + 0.095 * Math.cos(phase), len * bend + spread),
-    point(0.69 + 0.08 * Math.sin(phase), len * bend * 0.74 + spread * 0.75),
-    b,
+    [
+      poll('root.http', l?.status == null ? null : 'HTTP ' + l.status),
+      poll('root.latency', l?.ms == null ? null : l.ms + ' ms'),
+      source('poll', l?.at)('probe.count', total(l?.polls)),
+      app('app.ready', ready ? (ready.ok ? '已就绪' : '未就绪') : null),
+      source('poll', s.versionAt)('map.version', s.versionAt ? s.revision.slice(0, 8) : null),
+    ],
+    [
+      check('selector.count', m ? m.selectors + ' 个场景' : null),
+      check('catalog.size', m ? '目录 ' + items(m.entries) : null),
+      check('chat.total', m ? '对话 ' + items(m.total) : null),
+      check('chat.available', m ? '可用 ' + items(m.available) : null),
+      check('chat.unavailable', m ? '不可用 ' + items(m.unavailable) : null),
+      check('chat.default', m?.defaultAvailable == null ? null : m.defaultAvailable ? '默认项可用' : '默认项不可用'),
+      check('probe.eligible', m ? '可复测 ' + items(m.probeEligible) : null),
+    ],
+    [
+      traffic('logs.window', l ? intervalLabel(l.minutes * 60) : null),
+      traffic('http.requests', l ? '全部 ' + total(l.requests) : null),
+      traffic('http.exception', l ? '例外 ' + total(l.exceptions) : null),
+      traffic('literary.http', l ? '文学 ' + total(l.literary) : null),
+      traffic('literary.5xx', l?.literary ? '5xx · ' + total(l.errors) : null),
+      source('customer')('customer.voc'),
+    ],
+    [
+      focus('probe.at', f ? timeOf(f.at) : null),
+      focus('probe.readings', f ? '已复查 ' + total(j?.readings) : null),
+      focus('chat.available', f ? '可用 ' + items(f.available) : null),
+      focus('chat.unavailable', f ? '不可用 ' + items(f.unavailable) : null),
+      focus('probe.eligible', f ? '可复测 ' + items(f.probeEligible) : null),
+      focus('chat.default', f?.defaultAvailable == null ? null : f.defaultAvailable ? '默认项可用' : '默认项不可用'),
+      source('focus', j?.verifiedAt)('probe.verified', j?.verifiedAt ? '监测已核验' : null),
+    ],
+    [
+      source('risk', i?.detectedAt)('risk.first', i ? '首见 ' + timeOf(i.detectedAt) : null),
+      warn('risk.strikes', i ? '命中 ' + total(i.strikes) : null),
+      source('risk', i?.alertedAt)('risk.alert', i?.alertedAt ? '预警 ' + timeOf(i.alertedAt) : null),
+      source('risk', i?.lastBadAt)('risk.last', i ? '最近异常 ' + timeOf(i.lastBadAt) : null),
+      source('risk', i?.closedAt)('risk.closed', i?.closedAt ? '已关闭' : null),
+    ],
+    [
+      source('queue', j?.queuedAt)('queue.id', j ? '#' + j.id.slice(0, 8) : null),
+      source('queue', j?.startedAt)('job.start', j?.startedAt ? '接手 ' + timeOf(j.startedAt) : null),
+      source('queue', j?.appliedAt)('job.applied', j?.appliedAt ? '已补专项探针' : null),
+      source('queue', j?.verifiedAt)('job.verified', j?.verifiedAt ? '已核验 ' + timeOf(j.verifiedAt) : null),
+    ],
   ];
 }
-function stroke(ctx: CanvasRenderingContext2D, [a, b, c, d]: Curve, color: string, alpha: number, width = 1) {
-  ctx.strokeStyle = color;
-  ctx.globalAlpha = alpha;
-  ctx.lineWidth = width;
-  ctx.beginPath();
-  ctx.moveTo(...a);
-  ctx.bezierCurveTo(...b, ...c, ...d);
-  ctx.stroke();
-}
-function glow(ctx: CanvasRenderingContext2D, [x, y]: Point, r: number, color: string, a: number) {
-  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-  g.addColorStop(0, color);
-  g.addColorStop(1, color + '00');
-  ctx.globalAlpha = a;
-  ctx.fillStyle = g;
-  ctx.fillRect(x - r, y - r, r * 2, r * 2);
-}
-function dot(ctx: CanvasRenderingContext2D, [x, y]: Point, r: number, color: string, a: number) {
-  ctx.fillStyle = color;
-  ctx.globalAlpha = a;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-}
 
-// 线束表示关系，只有日志、盘查或队列产生新读数才传递脉冲。布局保持固定，不做镜头旋转。
-export function paintField(
-  canvas: HTMLCanvasElement,
-  layout: Layout,
-  state: Live,
-  slim: boolean,
-  moved: Set<PointName>,
-  reduceMotion: boolean,
-) {
-  const { width: w, height: h } = canvas.getBoundingClientRect();
-  if (w < 1 || h < 1) return;
-  const ratio = Math.min(2, devicePixelRatio);
-  const bg = document.createElement('canvas');
-  bg.width = canvas.width = Math.round(w * ratio);
-  bg.height = canvas.height = Math.round(h * ratio);
-  const g = bg.getContext('2d'),
-    ctx = canvas.getContext('2d');
-  if (!g || !ctx) return;
-  const css = getComputedStyle(canvas);
-  const color = (key: PointName) => css.getPropertyValue('--ps-' + layout[key].tone).trim();
-  const xy = (key: PointName): Point => [layout[key].x * w, layout[key].y * h];
-  const scale = slim ? 0.82 : Math.min(1.25, Math.max(0.82, h / 490));
-  const livePaths: { path: Curve; ink: string }[] = [];
-  g.scale(ratio, ratio);
-  g.lineCap = 'round';
-  for (const [from, to, bend] of links) {
-    const a = xy(from),
-      b = xy(to);
-    const inactive = layout[from].tone === 'dim' || layout[to].tone === 'dim';
-    const ink = color(inactive && layout[from].tone !== 'dim' ? to : from);
-    const main = curve(a, b, bend);
-    if (inactive) {
-      g.setLineDash([3, 6]);
-      stroke(g, main, ink, 0.48, 1.1);
-      g.setLineDash([]);
-      continue;
-    }
-    const spread = Math.min(58 * scale, Math.hypot(b[0] - a[0], b[1] - a[1]) * 0.158);
-    const weight = from === 'catalog' || from === 'risk' || from === 'focus' ? 1 : 0.74;
-    for (let m = -14; m <= 14; m++) {
-      const t = m / 14,
-        angle = 4.3 * m + a[1];
-      const path = curve(a, b, bend, spread * (t * t * t + 0.22 * Math.sin(angle)), angle);
-      stroke(g, path, ink, weight * (0.08 + 0.12 * (1 - Math.abs(t))), m % 4 === 0 ? 0.95 : 0.58);
-      for (let q = 0; q < 3; q++) {
-        const p = 0.5 + 0.467 * Math.cos(1.43 * m + q * 3.71 + b[0]);
-        dot(g, spot(path, p), 0.55 + q * 0.2, ink, 0.25 + q * 0.11);
-      }
-    }
-    stroke(g, main, ink, 0.68 * weight, 1.1);
-    if (moved.has(from)) livePaths.push({ path: main, ink });
+export type LivePoint = FieldPoint & { reading: FieldReading };
+export function liveScene(feed: Feed) {
+  const s = feed.data,
+    quiet = stopped(feed),
+    layout = describeNodes(s, quiet);
+  const ports = readings(s);
+  const channels = lanes.map((k) => layout[k].text);
+  const traced = lanes.map((k) => layout[k].tone !== 'dim');
+  const facts: LivePoint[] = [];
+  // 窗口计数按点编码，点只引用窗口摘要。绝不补造请求时间、请求体、模型身份或故障。
+  // 每个计数设置绘制上限，显示和检查时仍然使用原始值。
+  function count(ch: number, svc: number, n = 0) {
+    const reading = ports[ch][svc];
+    for (let k = 0; k < Math.min(n, 360); k++) facts.push({ ch, svc, key: reading.key, row: -1, reading });
   }
-  // 模型的每个外圈刻度只对应一个实测目录项。灰色表示缺失的判据。
-  for (const key of nodes) {
-    const p = xy(key),
-      tone = layout[key].tone,
-      ink = color(key);
-    const r = layout[key].r * (slim ? 0.84 : 1);
-    const halo = (key === 'risk' ? 145 : 90) * scale;
-    glow(g, p, halo, ink, tone === 'dim' ? 0.04 : 0.17);
-    const extent = (key === 'risk' ? 125 : 82) * scale;
-    if (tone !== 'dim') {
-      // 曲线从不同深度收拢到同一节点，纹理不参与计数。
-      for (let i = 0; i < 34; i++) {
-        const alpha = i * 2.39996 + p[0] * 0.053;
-        const d = r + 8 + (extent - r - 8) * (0.51 + 0.49 * Math.sin(i * 4.7126 + key.length));
-        const tip: Point = [p[0] + d * Math.cos(alpha) * 1.21, p[1] + d * Math.sin(alpha) * 0.73];
-        if (tip[1] > p[1] + r && Math.abs(tip[0] - p[0]) < 70) continue;
-        const path = curve(p, tip, Math.sin(i * 9) * 0.26);
-        const near = i % 5 === 0;
-        stroke(g, path, ink, near ? 0.23 : 0.12, near ? 1 : 0.7);
-        const joint = spot(path, 0.72);
-        const end: Point = [tip[0] + Math.sin(i * 17) * 12, tip[1] + Math.cos(i * 11) * 10];
-        stroke(g, curve(joint, end, 0.13), ink, 0.17, 0.6);
-        dot(g, tip, near ? 1.65 : 0.83, ink, near ? 0.74 : 0.5);
-        dot(g, end, 0.8, ink, 0.34);
+  const l = s.logs,
+    m = s.sweep;
+  count(0, 2, l?.polls);
+  count(2, 1, l ? l.requests - l.literary : 0);
+  count(2, 3, l?.literary);
+  count(1, 0, m?.selectors);
+  count(1, 1, m ? m.entries - m.total : 0);
+  count(1, 2, m?.total);
+  count(3, 1, s.focus ? s.ticket?.readings : 0);
+  ports.forEach((group, ch) =>
+    group.forEach((reading, svc) => {
+      if (reading.on) facts.push({ ch, svc, key: reading.key, row: -1, reading });
+    }),
+  );
+  const samples = s.events.slice().reverse();
+  const counts = lanes.map(() => 0);
+  samples.forEach((e, row) => {
+    for (const ch of routeFor(e)) {
+      counts[ch]++;
+      const node = e.kind === 'ready' ? 'ready' : lanes[ch];
+      const reading: FieldReading = { key: e.kind, value: describe(e), node, at: e.at, on: true };
+      // 将每份盘查的目录项数映射到该次聚合读数，不能从聚合值推断单个模型身份。
+      if ((e.kind === 'focus' || e.kind === 'sweep') && e.extra != null) {
+        for (let unit = 0; unit < Math.min(e.extra, 32); unit++) {
+          facts.push({ ch, svc: -1, row, key: 'chat.total', reading });
+        }
       }
+      facts.push({ ch, svc: -1, row, key: e.kind, reading });
     }
-    const model = key === 'catalog' ? state.sweep : key === 'focus' ? state.focus : null;
-    const rings = key === 'risk' ? [r + 6, r + 13, r + 25] : [r + 6];
-    for (const [i, radius] of rings.entries()) {
-      g.beginPath();
-      g.strokeStyle = ink;
-      g.lineWidth = i === 0 ? 1.1 : 0.8;
-      g.globalAlpha = tone === 'dim' ? 0.27 : 0.5 - 0.13 * i;
-      g.arc(...p, radius, 0, Math.PI * 2);
-      g.stroke();
-    }
-    if (model) {
-      const ticks = Math.min(100, model.total);
-      for (let i = 0; i < ticks; i++) {
-        const angle = (Math.PI * 2 * i) / ticks - Math.PI / 2;
-        const col =
-          tone === 'dim'
-            ? ink
-            : css
-                .getPropertyValue(
-                  '--ps-' + (i < model.unavailable ? 'ember' : i < model.unavailable + model.available ? 'teal' : 'dim'),
-                )
-                .trim();
-        const end: Point = [p[0] + Math.cos(angle) * (r + 12), p[1] + Math.sin(angle) * (r + 12)];
-        dot(g, end, 2.8, col, 1);
-      }
-    }
+  });
+  const links: [number, number][] = [
+    [0, 1],
+    [2, 1],
+    [1, 4],
+    [4, 5],
+    [5, 3],
+    [3, 4],
+  ];
+  const placed = new Map<string, number>();
+  for (const p of facts) {
+    const eventId = samples[p.row]?.id ?? 0;
+    const base = [p.ch, p.svc, eventId].join('/');
+    const order = placed.get(base) ?? 0;
+    placed.set(base, order + 1);
+    p.seed = eventId ? 100000 + eventId * 256 + p.ch * 40 + order : p.ch * 11000 + (p.svc + 1) * 1000 + order;
   }
-  const started = performance.now();
-  let frame = 0;
-  function paint(at: number) {
-    if (!ctx) return;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = 1;
-    ctx.clearRect(0, 0, bg.width, bg.height);
-    ctx.drawImage(bg, 0, 0);
-    const f = Math.min(1, (at - started) / 2350);
-    if (reduceMotion || f >= 1 || !moved.size) return;
-    ctx.scale(ratio, ratio);
-    for (const { path, ink } of livePaths) {
-      const t = f * f * (3 - 2 * f);
-      for (let i = 25; i >= 0; i--) {
-        const frac = t - i * 0.005;
-        if (frac <= 0) continue;
-        dot(ctx, spot(path, frac), 2.7 - i * 0.096, ink, 0.93 - i * 0.036);
-      }
-      const end = spot(path, t);
-      glow(ctx, end, 14, ink, 0.79);
-      dot(ctx, end, 2.55, '#ffffff', 0.9);
-    }
-    for (const key of moved) {
-      const p = xy(key);
-      ctx.beginPath();
-      ctx.strokeStyle = color(key);
-      ctx.lineWidth = 1.5;
-      ctx.globalAlpha = 0.7 * (1 - f);
-      ctx.arc(...p, layout[key].r + 7 + f * 52 * scale, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    frame = requestAnimationFrame(paint);
-  }
-  paint(started);
-  return () => cancelAnimationFrame(frame);
+  const graph = wires({ facts, samples }, links);
+  return { channels, ports, layout, traced, facts, counts, graph, quiet, samples };
 }
+export type LiveScene = ReturnType<typeof liveScene>;
