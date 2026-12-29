@@ -1,40 +1,23 @@
 import assert from 'node:assert/strict';
 import { chromium, devices } from '@playwright/test';
 const { ACCESS_TARGET:target, ACCESS_COMMIT:commit } = process.env;
-assert.equal(target, 'preview');
-const origin='https://mobile-report-works-access-codex-prd-agent.miduo.org';
-assert.match(commit,/^[a-f0-9]{40}$/);
-const results = { target, origin, commit, cases:[], measurements:[] };
-const mark = name => { results.cases.push(name); console.log(name); };
-async function login(page, engine) {
-  page.setDefaultTimeout(21000);
-  const html = await page.request.get(origin+'/',{maxRedirects:0});
-  assert.equal(html.status(),200);
-  const entry = (await html.text()).match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1];
-  assert.ok(entry);
-  {
-    assert.equal(entry,process.env.ACCESS_ENTRY);
-    assert.equal(html.headers()['x-cds-branch'], 'prd-agent-codex-mobile-report-works-access');
-  }
-  results.entry=entry;
-  {    await page.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:30000});mark(engine+' preview loaded');
-    const user = page.locator('input[autocomplete="username"]').first();
-    const form = page.getByRole('button',{name:'登录 / 注册',exact:true});
-    await user.or(form).first().waitFor();
-    if (!await user.isVisible()) await form.click();
-    assert.equal(new URL(page.url()).origin,origin);
-    await user.fill(process.env.E2E_USER);
-    await page.locator('input[autocomplete="current-password"]').first().fill(process.env.E2E_PASSWORD);
-    const [resp] = await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/auth/login' && r.request().method()==='POST'),page.getByRole('button',{name:'开始身份确认',exact:true}).click({noWaitAfter:true,timeout:12500})]);
-    assert.equal(resp.status(),200);
-    mark(engine+' login responded');
-  }
-  await page.locator('.mobile-home .mh-grid').first().waitFor({timeout:28000});
-  assert.equal(new URL(page.url()).origin,origin);
-  assert.ok(await page.locator('script[src="'+entry+'"]').count());
-  mark(engine+' verified frontend '+commit);
+assert.equal(target,'production');
+const origin='https://map.ebcone.net';
+const mark=n=>console.log('STEP',n);
+async function login(page){
+  page.setDefaultTimeout(15000);
+  const v=await (await page.request.get(origin+'/api/version',{maxRedirects:0})).json();
+  assert.ok(v.actualCommit===commit);
+  const html=await page.request.get(origin+'/',{maxRedirects:0});
+  assert.ok(html.status()===200&&(await html.text()).includes('-'+commit+'.js'));
+  mark('public version '+commit);
+  let s='';for await (const chunk of process.stdin) s+=chunk;
+  const u=s.match(/登录地址:\s*(https:\/\/\S+)/)?.[1];
+  assert.ok(u&&new URL(u).origin===origin);
+  await page.goto(u,{waitUntil:'domcontentloaded',timeout:30000}).catch(()=>{throw Error('sign-in unavailable')});
+  await page.locator('.mobile-home').first().waitFor({timeout:26000});
+  assert.ok(new URL(page.url()).origin===origin);mark('signed in');
 }
-
 const pause=(p,n=650)=>p.waitForTimeout(n);
 const works=p=>p.locator('.mobile-home .person-line');
 const nav=p=>p.getByRole('navigation',{name:'主导航'});
@@ -92,6 +75,22 @@ async function workInfo(p,open){
   if(!urls.includes(s.coverUrl)&&s.coverUrl&&s.contentType!=='literary')urls.unshift(s.coverUrl);
   const fingerprint=alias(s.id), records=urls.map(u=>new URL(u,origin).href);
   stage("work-keys",{fingerprint,kind:s.contentType,n:records.length,distinct:new Set(records).size,assetNames:alias(urls.map(u=>new URL(u,origin).pathname.split('/').pop()).sort().join('|')),original:alias(data.relatedAssets.map(x=>x.id).sort().join('|')),delivery:groupBy(urls.map(classify)),cover:classify(s.coverUrl),coverMatches:urls.includes(s.coverUrl)});
+
+  const output=[];
+  for(const raw of [...new Set(records)]){
+    const u=new URL(raw);
+    if(u.protocol!=='https:'||!u.hostname.endsWith('.myqcloud.com')||u.search||u.username||u.password||u.port||!u.pathname.startsWith('/data/'))continue;
+    try{
+      const r=await fetch(u,{headers:{Range:'bytes=0-1023'},redirect:'manual',credentials:'omit',signal:AbortSignal.timeout(9600)});
+      const mime=r.headers.get('content-type')?.split(';')?.[0]??'';
+      const bytes=await r.body?.getReader().read();
+      const start=Buffer.from(bytes?.value||[]).subarray(0,1024);
+      const reason=start.toString().match(/<Code>(NoSuchKey|AccessDenied|NoSuchBucket|RequestTimeTooSkewed|InvalidObjectState|NoSuchObject|InvalidBucketName|SlowDown|InvalidRequest|Forbidden|MissingSecurityHeader|SignatureDoesNotMatch|RequestExpired)<\/Code>/)?.[1];
+      const shape=start.subarray(1,4).toString()==='PNG'?'PNG':start[0]===255&&start[1]===216?'JPEG':reason||'other';
+      output.push([r.status,/^(application\/xml|text\/(plain|xml|html)|image\/(jpeg|png|webp)|application\/octet-stream)$/.test(mime)?mime:'other',shape,Boolean(r.headers.get('x-cos-request-id'))].join('/'));
+    }catch{output.push('no response')}
+  }
+  stage('storage-response',{checked:output.length,totals:groupBy(output)});
   await pause(p,4300);
   const work=modal(p),controls=p.getByRole('button',{name:/^(图片未加载，点此重试|重新加载图片)$/}).first();
   const summary=async k=>{await Promise.allSettled(pending);
@@ -121,57 +120,30 @@ async function shelves(p){
   }
 }
 
-async function issues(p){
-  const teams=listen(p,/report-agent\/teams$/);
-  await view(p,'/report-agent?tab=team');
-  const choices=await teams;
-  stage('teams',[choices?.items?.length||0,choices?.code||0]);
-  if(!choices?.items?.length)return;
-  const issuesButton=btn(p,'问题'),wk=btn(p,'团队周次'),team=btn(p,'选择团队');
-  await issuesButton.waitFor();
-  const read=()=>listen(p,/teams\/[^/]+\/issues$/,8500);
-  const press=async fn=>{const res=read();await fn();const d=await res;await pause(p,330);return d};
-  let d=await press(()=>issuesButton.tap());
-  const visited=new Set(),found=new Set();
-  const processList=async (t,r)=>{
-    if(!r?.items){stage('issues-api',r?.code||'missing');return false}
-    const size=r.items.length;
-    stage('issues-range',[t,r.weekYear,r.weekNumber,size,r.categories?.length,r.statuses?.length]);
-    if(size>0){
-      const ctrl=btn(p,'选择问题分类'),visible=await ctrl.isVisible();
-      stage('issues-match',{year:r.weekYear,week:r.weekNumber,count:size,teamIndex:t,users:new Set(r.items.map(x=>x.userId)).size,category:visible?await bounds(ctrl):false,items:await p.locator('.mobile-report').count(),total:r.totalCount});
-      found.add(t);return true
+async function match(p,key){
+  const seen=new Set();let item=null,total;
+  const list=async r=>{
+    if(!/\/submissions\/public\/?$/.test(pathname(r))||r.status()!==200)return;
+    const data=await r.json().catch(()=>null);
+    if(!data?.success)return;
+    total=data.data.total;
+    for(const entry of data.data.items){
+      seen.add(entry.id);
+      if(alias(entry.id)===key)item=entry;
     }
-    return false
   };
-  const menu=dialog(p,'选择团队');
-  await team.tap();await menu.waitFor();await pause(p,370);
-  const rows=menu.locator('button[aria-pressed]'),total=await rows.count();
-  const first=await rows.evaluateAll(xs=>xs.findIndex(b=>b.getAttribute('aria-pressed')==='true'));
-  stage('selectable-teams',[total,first]);
-  await btn(menu,'关闭').tap();await menu.waitFor({state:'hidden'});await pause(p,390);
-  const start=d?.weekNumber||53,order=[first,...Array.from({length:total},(_,k)=>k).filter(k=>k!==first)];
-  for(const t of order.slice(0,6)){
-    if(t!==first){
-      await team.tap();await menu.waitFor();await pause(p,320);d=await press(()=>rows.nth(t).tap());
-      if(!d&&await issuesButton.isVisible())d=await press(()=>issuesButton.tap());
-    }
-    if(!d?.items||d.code===403)break;
-    if(await processList(t,d))return;
-    for(let offset=1;offset<=Math.min(start-1,15);offset++){
-      if(visited.size>55)return;
-      const week=start-offset;if(week===d?.weekNumber)continue;
-      const pane=dialog(p,'团队周次');await wk.tap();await pane.waitFor();await pause(p,240);
-      const select=pane.getByLabel('周次',{exact:true});
-      if(!visited.size)stage('week-select',await bounds(select));
-      const exists=await select.locator('option[value="'+week+'"]').count();
-      if(!exists){await btn(pane,'关闭').tap();await pane.waitFor({state:'hidden'});break}
-      d=await press(()=>select.selectOption(String(week)));await pane.waitFor({state:'hidden'});visited.add(t+'-'+week);
-      if(!d?.items){stage('issue-read-failed',d?.code||0);return}
-      if(await processList(t,d))return;
-    }
+  p.on('response',list);await view(p,'/showcase');
+  const cards=p.locator('button.work-card-open');await cards.first().waitFor({timeout:17000});await pause(p,1700);
+  for(let i=0;i<6&&!item&&seen.size<(total??1);i++){
+    await cards.last().scrollIntoViewIfNeeded();await pause(p,1250)
   }
-  stage('checked-weeks',visited.size)
+  p.off('response',list);
+  stage('matching-work',{checked:seen.size,total,matched:!!item});
+  if(!item)return;
+  const card=btn(p,'打开「'+item.title+'」');
+  if(await p.getByRole('button',{name:'打开「'+item.title+'」',exact:true}).count()!==1){stage('ambiguous',true);return}
+  await card.scrollIntoViewIfNeeded();await pause(p,680);
+  await workInfo(p,()=>card.tap());
 }
 
 const browser=await chromium.launch();
@@ -181,8 +153,7 @@ try{
  await job('login',async()=>{await login(p,'chromium');await pause(p,1400)});
  p.setDefaultTimeout(9000);
  if(!process.exitCode){
-   await job('original',async()=>{const row=works(p).nth(2);await row.scrollIntoViewIfNeeded();await workInfo(p,()=>row.tap())});
+   await job('public-work',()=>match(p,'6ebb75b411aa4139'));
    await job('watch',()=>shelves(p));
-   await job('team-view',()=>issues(p));
  }
 }finally{await browser.close()}
