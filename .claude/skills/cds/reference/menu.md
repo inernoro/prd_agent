@@ -83,7 +83,7 @@
 2. 查询 CDS 当前项目可用资源与连接元数据
 3. 按 cds-project-scan 声明依赖和隔离范围，确认同项目信任边界后才可使用项目私网专属依赖，预览用分支覆盖，禁止自动改动生产配置
 4. 选择复用、创建或外部接入方案，运行 cdscli verify
-5. 数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 的 db execute 只支持单条 CREATE DATABASE。独占空库的 EF Core 预览服务可查 database.sqlserver-preview，按 api.md 的 SQL Server 预览库初始化合同申请，迁移与样本由应用执行。
+5. 数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 的 db execute 只支持单条 CREATE DATABASE。独占空库的 EF Core 预览服务可查 database.sqlserver-preview，按 api.md 的 SQL Server 预览库初始化合同申请，迁移与样本由应用执行。已有预览库先用 db upgrade-plan 只读核验，按 api.md 的原库增量升级流程比较目标提交，仅获授权时提交一次升级审批。
 6. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。用户已授权的操作用 operator request <opId> --args-file <私有文件> --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
 7. 固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本
 
@@ -313,6 +313,7 @@
 | 你可以说 | 任务 | 先读 | 命令 | 风险 |
 | --- | --- | --- | --- | --- |
 | `/cds 设计一个 xx 的 Demo`、`/cds 做一个 xx 的原型`、`/cds 探索 xx 的前端方案`、`/cds 画一下 xx`、`/cds 在个人画板上画 xx`、`/cds 用 cds-demo 画 xx` | 零、Demo 与前端探索（免申权直落个人自由画板） | `reference/design-loop.md`「零、Demo 与前端探索（免申权直落个人自由画板）」 | — | 见文档 |
+| `/cds 优化 xx 页面`、`/cds 先出前后对照给我看`、`/cds 改 xx 界面体验`、`/cds 去横线改造`、`/cds 界面体检与改版` | 一、什么时候自动走先看草稿与前后对照 | `reference/visual-contrast-workflow.md`「一、什么时候自动走先看草稿与前后对照」 | — | 见文档 |
 | `/cds 帮我设计一个页面`、`/cds 为 xx 提出设计`、`/cds 改 xx 模块的设计`、`/cds 修复 xx 页面的设计`、`/cds 出一版新设计`、`/cds 接入设计框架`、`/cds 更新设计框架并同步给团队` | 发布设计稿件和框架 | `cds-design/SKILL.md`、`reference/design-loop.md` | `cdscli design`、`cdscli framework` | 会写入 |
 | `/cds 首次采用框架并设为系统默认`、`/cds 核对新稿默认框架` | 系统默认框架 | `reference/design-intake.md`「系统默认框架」 | — | 见文档 |
 | `/cds 帮我实现 DSN-xxx`、`/cds 按交接清单实现` | 六、实现方：按交接清单实现 | `reference/design-loop.md`「六、实现方：按交接清单实现」 | — | 见文档 |
@@ -323,17 +324,18 @@
 
 步骤：
 1. 读取 cds-design 技能，运行 cds/scripts/skill-fresh.mjs 检查版本，读取当前项目设计接入清单，缺发布授权时先申请
-2. 发布框架时使用已有本项目设计发布授权，调用 cdscli --workspace-credential framework publish 或已确认使用同一凭据的 cds_design_framework_publish，按最新版本续发并回读回执
-3. 框架首发和更新必读 cds-design 的「发布框架」。对比 adoptedVersion 写变更说明，沿用原框架编号，以 latestVersion 防止覆盖他人更新。交付 adoptionUrl 前用 design intake --check-default <系统编号> <框架编号> 核对目标系统
-4. 首次采用且系统未绑定时，随链接询问是否一起设为系统默认，说明变化和新旧稿影响。成员确认采用后，仅在用户明确同意且回读仍未绑定时设置。已有默认不覆盖，模块单独设置优先。仅发布框架时转入完成核对，跳过出稿步骤
-5. 以接入清单 requirements 中指定标识的已确认原文为输入；需要补充时，在同一需求内回复并提出具体问题
-6. 读取所属系统、模块、已采用的框架版本及该稿的未关闭反馈；有歧义先在原处澄清，再按稳定稿件键查重
-7. 按接入清单 acceptancePolicy 补齐各项验收手段、覆盖维度和不适用理由
-8. 用 cdscli design preview --dir 在与 CDS 相同的沙箱中检查画面，再把窗口尺寸、变更和待核对项写进交付资料
-9. 核对当前工作树，只在本地提交用户授权的稿件目录
-10. 发布前运行 CDS 技能的 scripts/design/release.mjs check，门禁不通过不发布
-11. 用 cdscli --workspace-credential design publish --private 或已确认使用同一凭据的 cds_design_publish 的 sourceMode=private 提交项目私有归档，回读稿件和版本，再用 release.mjs register --workspace-credential 登记版本
-12. 核对固定版本的交接检查回执，按失败步骤修正并在原稿续版
+2. 已有页面改版或视觉体验优化优先按 cds/reference/visual-contrast-workflow.md 在同主题设计草稿（BRD-*）新增 1:1 左旧右新对照纸张（附右上角红绿标显隐与深浅主题开关），自审并获拍板后再动业务源码或转正式稿
+3. 发布框架时使用已有本项目设计发布授权，调用 cdscli --workspace-credential framework publish 或已确认使用同一凭据的 cds_design_framework_publish，按最新版本续发并回读回执
+4. 框架首发和更新必读 cds-design 的「发布框架」。对比 adoptedVersion 写变更说明，沿用原框架编号，以 latestVersion 防止覆盖他人更新。交付 adoptionUrl 前用 design intake --check-default <系统编号> <框架编号> 核对目标系统
+5. 首次采用且系统未绑定时，随链接询问是否一起设为系统默认，说明变化和新旧稿影响。成员确认采用后，仅在用户明确同意且回读仍未绑定时设置。已有默认不覆盖，模块单独设置优先。仅发布框架时转入完成核对，跳过出稿步骤
+6. 以接入清单 requirements 中指定标识的已确认原文为输入；需要补充时，在同一需求内回复并提出具体问题
+7. 读取所属系统、模块、已采用的框架版本及该稿的未关闭反馈；有歧义先在原处澄清，再按稳定稿件键查重
+8. 按接入清单 acceptancePolicy 补齐各项验收手段、覆盖维度和不适用理由
+9. 用 cdscli design preview --dir 在与 CDS 相同的沙箱中检查画面，再把窗口尺寸、变更和待核对项写进交付资料
+10. 核对当前工作树，只在本地提交用户授权的稿件目录
+11. 发布前运行 CDS 技能的 scripts/design/release.mjs check，门禁不通过不发布
+12. 用 cdscli --workspace-credential design publish --private 或已确认使用同一凭据的 cds_design_publish 的 sourceMode=private 提交项目私有归档，回读稿件和版本，再用 release.mjs register --workspace-credential 登记版本
+13. 核对固定版本的交接检查回执，按失败步骤修正并在原稿续版
 
 完成标准：在服务端核对项目、来源提交和归档摘要；框架由有审批权限的成员确认采用。回读 adoptedVersion 与目标一致后报告已采用，另查系统默认和模块设置，说明新稿实际使用的框架。已有稿件保留原绑定；同稿修订可读回原编号和新增版本；把稿件地址交给用户（release.mjs register 会打印），稿件发布前不改正式代码。
 

@@ -1,0 +1,80 @@
+/* 与卡片使用同一个世界坐标系。转动和拖动交还给画布，星尘不接管指针。 */
+.emw-branch-fx, .emw-branch-flight { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; overflow: visible; }
+.emw-branch-source .emw-face > svg { animation: emw-breathe 2.3s ease-in-out infinite; }
+.emw-branch-source .emw-face::before, .emw-bud i::before, .emw-bud i::after {
+  content: ""; position: absolute; inset: -25% -52%; border: 1px solid currentColor;
+  border-radius: 50%; opacity: .68; transform: rotate(-22deg) scaleY(.29);
+  mask-image: linear-gradient(10deg, black 30%, transparent 52%, black 85%);
+}
+.emw-branch-source .emw-face::before { color: var(--planet); z-index: 1; animation: emw-branch-orbit 3.8s ease-in-out infinite alternate; }
+@keyframes emw-breathe { 50% { transform: scale(1.25); filter: drop-shadow(0 0 10px var(--planet)); } }
+@keyframes emw-branch-orbit { to { transform: rotate(-4deg) scaleY(.42); opacity: .96; } }
+
+/* 等待时只有流动的星尘与写入中的题目，收到节点后才出现那一颗行星。 */
+.emw-bud {
+  position: absolute; display: flex; align-items: center; gap: 16px; width: 210px;
+  transform: translate(-12px,-12px); color: var(--text-secondary); font-size: 14px;
+  animation: emw-node .5s ease-out both;
+}
+.emw-bud span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 24px; }
+.emw-bud i {
+  position: relative; flex: none; width: 24px; height: 24px; border-radius: 50%; color: var(--source);
+  background: radial-gradient(circle, var(--emw-paper) 3%, currentColor 12%, transparent 63%);
+  filter: drop-shadow(0 0 10px currentColor); animation: emw-bud 2.6s ease-in-out infinite alternate;
+}
+.emw-bud i::after { opacity: .32; inset: -60% -95%; border-style: dotted; }
+@keyframes emw-bud { to { transform: scale(1.22) rotate(36deg); } }
+.emw-bud-light, .emw-branch-seed {
+  position: absolute; top: 0; left: 0; offset-anchor: center; offset-rotate: 0deg; offset-distance: 0;
+}
+.emw-bud-light {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--emw-paper);
+  box-shadow: 0 0 7px 2px var(--source), 0 0 17px 5px var(--source);
+  animation: emw-bud-stream 2.6s ease-in-out infinite;
+}
+.emw-stream > svg { position: absolute; overflow: visible; fill: none; }
+.emw-stream path { stroke: var(--source); stroke-width: 1.6; stroke-linecap: round; }
+.emw-stream path:first-child {
+  opacity: .4; stroke-dasharray: 1; animation: emw-draw 1.6s ease-in-out both;
+}
+.emw-stream path + path {
+  stroke-dasharray: .14 1; filter: drop-shadow(0 0 5px var(--source));
+  animation: emw-bud-wake 2.6s ease-in-out infinite;
+}
+@keyframes emw-bud-wake {
+  from { stroke-dashoffset: .14; opacity: 0; }
+  14%,53% { opacity: .83; }
+  75%,to { stroke-dashoffset: -.86; opacity: 0; }
+}
+@keyframes emw-bud-stream {
+  0% { opacity: 0; offset-distance: 0; } 8% { opacity: 1; }
+  56% { opacity: .8; } 75%, 100% { offset-distance: 100%; opacity: 0; }
+}
+.emw-branch-flight > svg { position: absolute; overflow: visible; fill: none; }
+.emw-branch-flight path:first-child {
+  stroke: var(--tint); stroke-width: 1.6; animation: emw-wake-out 1.16s var(--wait) ease-in both;
+}
+@keyframes emw-wake-out { from { opacity: .36; } to { opacity: 0; } }
+.emw-branch-flight path + path {
+  stroke: var(--tint); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: .18 1;
+  filter: drop-shadow(0 0 5px var(--tint)); animation: emw-trail 1.16s var(--wait) cubic-bezier(.43,0,.35,1) both;
+}
+@keyframes emw-trail { from { stroke-dashoffset: .18; opacity: 0; } 12%,67% { opacity: .94; } to { stroke-dashoffset: -1; opacity: 0; } }
+.emw-branch-seed {
+  width: 28px; height: 28px; offset-path: var(--route); border-radius: 50%;
+  animation: emw-branch-journey 1.16s var(--wait) cubic-bezier(.43,0,.35,1) both;
+  filter: drop-shadow(0 0 7px var(--tint));
+}
+.emw-branch-seed > svg { display: block; width: 100%; height: 100%; }
+@keyframes emw-branch-journey {
+  0% { opacity: 0; offset-distance: 0; transform: scale(.72); }
+  8% { opacity: 1; transform: scale(.65); }
+  48% { transform: scale(.68); }
+  84% { offset-distance: 100%; transform: scale(1.14); opacity: 1; }
+  100% { offset-distance: 100%; transform: scale(1); opacity: 0; }
+}
+.emw-map .emw-branch-born > .emw-dir {
+  animation-duration: .37s; animation-delay: calc(var(--wait) + 910ms);
+}
+.emw-branch-born { animation: emw-enable-card .01s calc(var(--wait) + 930ms) step-end backwards; }
+@keyframes emw-enable-card { from { pointer-events: none; } }

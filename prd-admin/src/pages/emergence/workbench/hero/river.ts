@@ -14,6 +14,7 @@ import { Geometry, Mesh, Program, Texture, Triangle } from 'ogl';
 import { applyCommon, commonUniforms, FULLSCREEN_VERT, GLSL_COMMON, GLSL_FRAG_HEAD, GLSL_NOISE, GLSL_STAR, type Stage } from './engine';
 import type { RiverLine } from './lines';
 import type { Fx } from './types';
+import { editInk, inkPath, INK_FRAG, INK_PATH, INK_VERT, LIMIT as TYPED, type Letter } from './ink';
 
 const CELL = 96, EM = 66;
 /** 字的图集：红通道是清楚的字，绿通道是同一个字的虚影，用来做景深 */
@@ -50,7 +51,7 @@ class Atlas {
 }
 
 /* PRE：句子在入口外面先藏多远。TYPED：正在打的最多放多少字。ROOM：两批句子、前后两面、远处那层加起来最多多少个字 */
-const PRE = 0.03, TYPED = 40, ROOM = 1500;
+const PRE = 0.03, ROOM = 1500;
 
 /* 河的形状，字和光尘共用 */
 const RIVER = /* glsl */ `
@@ -93,10 +94,17 @@ float quietEdge(vec2 p, float feather){ float edge = min(min(p.x, uSize.x - p.x)
 /* 星面、尘粒和光丝都用同一个投影。近端遮住星面，远端被星面挡住。 */
 const INNER_ORBIT = /* glsl */ `
 uniform float uBloom;
+uniform float uGrowing;
+float forming(){ return uGrowing * smoothstep(.43, .96, uLaunch); }
+/* 星尘在标题上方渐隐，外侧保持完整的轨道。 */
+float captionSpace(vec2 p){
+  vec2 q = (p - uCore.xy) / uStarR;
+  return 1. - forming() * smoothstep(.97, 1.58, q.y) * (1. - smoothstep(1.55, 3.5, abs(q.x)));
+}
 float unfold(){ return smoothstep(.12, .84, uBloom); }
 float pulse(){ return exp(-pow(abs(uBloom - .235) * 10., 2.)) * min(1., uBloom * 16.); }
 float orbitRadius(){ return mix(1.58, 1.42, smoothstep(.36, .50, uGeom.z)); }
-float orbitStrength(){ return (1. - uIcon) * (1. - smoothstep(.0, .45, uLaunch)) * uIntro; }
+float orbitStrength(){ return (1. - uIcon) * (1. - smoothstep(.0, .45, uLaunch) + forming()) * uIntro; }
 float wave(float a, float r){
   return .085 * sin(2. * a + 1.7 * r - .14 * uTime) + .033 * cos(3. * a - 2.7 * r + .11 * uTime);
 }
@@ -109,6 +117,7 @@ vec2 branchEnd(vec2 side){
 const BODY = /* glsl */ `
 ${GLSL_COMMON}${GLSL_FRAG_HEAD}${GLSL_NOISE}${GLSL_STAR}
 uniform vec4 uGeom;
+uniform float uImpact;
 uniform float uStarR;
 uniform vec2 uTurn;   // 星体自转到哪了、表面流动到哪了
 ${INNER_ORBIT}
@@ -125,7 +134,7 @@ void main(){
   float rho = length(vec2(e.x, e.y / uGeom.z));
   float qz = quiet(p, 90.);
   vec3 col = BG;
-  float open = 1. - smoothstep(.0, .5, uLaunch) * .6;
+  float open = 1. - smoothstep(.0, .5, uLaunch) * .6 + forming() * .52;
   float orbit = orbitStrength() * (1. - spread);
   /* 星野向输入区淡出，保留字和卡片的净空。 */
   if (qz > 0. && uIcon < .5) {
@@ -139,7 +148,7 @@ void main(){
   /* 盘面被核照亮：贴近核的地方有一层很薄的光，顺着盘的方向 */
   float plane = (exp(-max(rho - 1., 0.) * 1.1) * .30 + exp(-rho * rho * .05) * .05) * open * smoothstep(.95, 1.2, rad);
   col += mix(vec3(1., .78, .48), vec3(.80, .22, .27), smoothstep(.9, 3.6, rho)) * plane * qz * uIntro * mix(1., .5, uIcon);
-  float lit = .05 * uNear + .22 * uPress + .05 * uTyping;
+  float lit = .10 * uNear + .22 * uPress + .05 * uTyping + .12 * uImpact;
   if (rad > 1. - 3. / R && rad < 2.5){
     float corona = coronaShort(q, uTime * .04, 1. + .5 * uNear + 1.2 * uPress);
     float d = max(rad - 1., 0.);
@@ -161,7 +170,7 @@ void main(){
     float a = atan(disk.y, disk.x + .00001), r = radius / (1. + .07 * front);
     float offset = r - orbitRadius() - wave(a, orbitRadius());
     float visible = max(smoothstep(.0, .35, front), smoothstep(.99, 1.12, rad) * .48);
-    float veil = orbit * visible * mix(qz, 1., 1. - smoothstep(1., 1.2, rad));
+    float veil = orbit * visible * mix(qz, 1., 1. - smoothstep(1., 1.2, rad)) * captionSpace(p);
     float belt = exp(-offset * offset * 13.);
     float ridge = exp(-abs(offset) * min(60., R * .65));
     col *= 1. - vec3(.31, .56, .68) * belt * veil;
@@ -204,9 +213,9 @@ attribute vec4 aDyn;       // 落点 x、y、要不要落、落点字号（打�
 uniform float uFlow;       // 河流到哪了（0..1 循环）
 uniform float uBloom;
 uniform float uSwap;       // 新的一批涌进来多少了
-uniform vec4 uTyped;       // 打出来的那句：第一个字在河里的位置、这句有多长（字宽）、有没有、空
-uniform vec2 uSource;
+${INK_PATH}
 uniform float uEm;
+uniform float uGrowing;
 varying vec2 vUv; varying vec4 vCol; varying float vBlur;
 void main(){
   float seat = aSlot.x, kind = aSlot.y, fresh = aSlot.z, backSide = aSlot.w, land = aDyn.z;
@@ -214,14 +223,12 @@ void main(){
   /* 这一句的句头走到哪了 */
   float h = fract(seat + uFlow + far * .5);
   float sh = h * (1. + ${PRE}) - ${PRE};
-  if (typed > .5) sh = uTyped.x;
   /* 转场：不落位的句子一口气流进核里 */
   float rush = smoothstep(.0, .42, uLaunch) * (1. - land);
   sh = mix(sh, max(sh, 1.03), rush * rush);
   float nh = turnsAt(sh), rhoH = rhoAt(nh), wide = far > .5 ? 1.5 : 1.;
   float emH = uEm * scaleAt(nh, rhoH);
   float lag = mix(aGlyph.z, aGlyph.w, backSide);
-  if (typed > .5) lag = mix(aGlyph.z, uTyped.y - aGlyph.z, backSide);
   /* 字按画面上的距离一个挨一个排；到了里面，字一个个脱开，有的抢在前头 */
   float eH = looseAt(nh);
   float n = nh + lag * emH / (uRun.x * rhoH) + eH * hash11(seat * 43. + aGlyph.z * 3.3) * .12;
@@ -242,10 +249,7 @@ void main(){
   colr = mix(colr, vec3(1., .86, .56), inner * .7 + e * .3);
   float dist = length(pos - uCore.xy);
   float focus = uPointer.z * exp(-dot(pos - uPointer.xy, pos - uPointer.xy) / (130. * 130.));
-  /* 让路：用户打出来的那句占着的一段，原来的句子淡掉 */
-  float nT = turnsAt(uTyped.x), nT1 = nT + uTyped.y * uEm * scaleAt(nT, rhoAt(nT)) / (uRun.x * rhoAt(nT));
-  float room = 1. - uTyped.z * (1. - typed) * (1. - far) * smoothstep(-.09, -.03, n - nT) * (1. - smoothstep(.03, .09, n - nT1));
-  float alpha = mix(1., .30, backSide) * side * tip * show * room;
+  float alpha = mix(1., .30, backSide) * side * tip * show;
   /* 一句话整句露出来以后才显形，不让人看到半截 */
   float nTail = nh + (aGlyph.z + aGlyph.w) * emH / (uRun.x * rhoH);
   /* 走完有字的几圈，整句很快化成光尘，不留半散的字；字小到看不清的也一样 */
@@ -260,13 +264,43 @@ void main(){
     alpha = .085 * side * tip * show * smoothstep(-.12, .0, n) * (1. - smoothstep(uPath.y * .7, uPath.y, n)) * quietBox(pos, uQuietA, 90.) * quietBox(pos, uQuietB, 90.) * quietEdge(pos, 90.) * uIntro * (1. - rush) * (1. - uIcon);
     vBlur = 2.; colr = mix(CREAM, vec3(1., .7, .5), .4);
   }
-  /* 打出来的字：从输入框飞进河里 */
+  // 前方一弧交给草稿。系统的介绍后退，汇聚时再让选中的材料接手。
+  float user = uTyped.y * (1. - smoothstep(.0, .42, uLaunch));
+  alpha *= 1. - user * mix(.58,.94,smoothstep(-uStarR, uStarR, pos.y - uCore.y));
+  if (uGrowing > .5) alpha *= 1. - smoothstep(.0, .17, uLaunch);
   if (typed > .5){
-    float age = (uTime - aDyn.w) / .9, k = clamp(age, 0., 1.); k = 1. - pow(1. - k, 3.);
-    vec2 lift = vec2(uStarR * .25, -uStarR * .3) * sin(k * 3.14159);
-    pos = mix(uSource, pos, k) + lift; b = normalize(mix(vec2(1., 0.), b, k)); size *= mix(.8, 1., k);
-    alpha = smoothstep(.0, .12, age) * mix(1., side * tip, k) * mix(1., .30, backSide) * (1. - smoothstep(.0, .07, e)) * (1. - rush) * uTyped.z * (aDyn.w > -50. ? 1. : 0.) * quietBox(pos, uQuietB, 40.) * mix(1., under, k);
-    vBlur = backSide * .5;
+    float age = uTime - aDyn.w, k = inkRise(age);
+    float lengthPx = uTyped.x * uInk.z;
+    float dx = aGlyph.z * uInk.z - max(lengthPx * .5, lengthPx - .5 * uInk.w);
+    float slope = inkSlope() - dx * .2 / uInk.w;
+    vec2 seatPos = uCore.xy + vec2(dx, inkHeight(dx));
+    // 短词整组随光流，长段与手机在近侧直接排开，不横穿标题。
+    float fan = smoothstep(.14, .94, k);
+    vec2 path = traceAt(k) + vec2((aGlyph.z - aDyn.x) * uInk.z * .69, 0.);
+    pos = mix(path, seatPos, fan);
+    pos.y -= sin(fan * 3.14159) * min(28.,uStarR * .35);
+    float reveal = smoothstep(.14,.32,age);
+    if (aDyn.y > 6. || uTyped.z > .5) {
+      pos = seatPos;
+      reveal = smoothstep(.34,.62,age - .23 * clamp(.5 + dx / uInk.w,0.,1.));
+      pos.y += (1. - reveal) * 7.;
+    }
+    float gather = smoothstep(.0, .29, uLaunch);
+    if (uGrowing > .5) {
+      // 保持每个字在近侧弧上的前后关系，从句末起依次卷入日冕。
+      float delay = .18 * clamp(.5 - dx / max(lengthPx,1.),0.,1.);
+      gather = smoothstep(.015, .42, uLaunch - delay);
+      vec2 arm = pos - uCore.xy;
+      float turn = gather * .84, c = cos(turn), s = sin(turn);
+      pos = uCore.xy + mat2(c,-s,s,c) * arm * (1. - gather);
+    } else pos = mix(pos, uCore.xy + vec2(dx * .34, .45 * uStarR), gather);
+    b = normalize(vec2(1., slope * k));
+    size = uInk.z * mix(.54, 1., k) * (1. - gather * .85);
+    float visible = smoothstep(.0, .44 * uInk.z, .5 * uInk.w - abs(dx));
+    alpha = reveal * visible * uTyped.y * (1. - gather) * step(-40.,aDyn.w);
+    colr = mix(vec3(1.,.69,.35),vec3(1.,.9,.69),k);
+    if (uGrowing > .5) colr = mix(colr, vec3(1., .62, .17), gather);
+    vBlur = (1. - k) * .42;
   }
   /* 转场：这几句逐字落到核两边站好，落稳以后让给页面上的字 */
   if (land > .5){
@@ -296,11 +330,12 @@ void main(){
 const DUST_VERT = /* glsl */ `
 ${GLSL_COMMON}${RIVER}
 ${INNER_ORBIT}
+${INK_PATH}
 attribute vec4 seed;
 uniform float uFlow, uSwap;
 varying vec4 vCol;
 void main(){
-  float rush = smoothstep(.0, .5, uLaunch);
+  float rush = smoothstep(.0, .5, uLaunch) * (1. - forming());
   float inner = step(seed.x, .42);
   float orbit = orbitStrength();
   float band = step(seed.x, .15) * (1. - uIcon);
@@ -359,6 +394,7 @@ void main(){
   alpha *= mix(1., .5, back) * (.35 + .65 * seed.w) * (outside + crossing * (.32 + .68 * band));
   alpha *= quietBox(pos, uQuietB, 70.) * quietEdge(pos, 70.) * uIntro * (1. - rush * rush) * mix(1., .7, uIcon) * (1. + .4 * uNear + .5 * uFed + 2. * uSwap * (1. - uSwap) + .8 * uTyping);
   /* 外侧仍然叠加星光。掠过亮面时用少许不透明度保住金色颗粒的层次。 */
+  alpha *= mix(1. - .94 * inkMask(pos) * (1. - rush) * (1. - smoothstep(.05,.56,uBloom)), captionSpace(pos), forming());
   float cover = crossing * clamp(alpha, 0., .9);
   vCol = vec4(mix(c, mix(GOLD, CREAM, seed.w), crossing) * alpha, cover * .68);
   vec2 clip = pos / uSize * 2. - 1.;
@@ -390,18 +426,20 @@ interface Strand { text: string; start: number }
 export function createRiver(stage: Stage, font: string): Fx {
   const { gl } = stage, atlas = new Atlas(font);
   const uniforms = { ...commonUniforms(), uGeom: { value: [3, 3, .38, -.1] }, uPath: { value: [2.2, 2.6, .86, 1.3] }, uWarp: { value: [0, 0, 0] }, uRun: { value: [400, .13, .3, 3.3] }, uStarR: { value: 80 }, uShrink: { value: .75 }, uTurn: { value: [0, 0] } };
-  const uBloom = { value: 0 };
-  const body = new Mesh(gl, { geometry: new Triangle(gl), program: new Program(gl, { vertex: FULLSCREEN_VERT, fragment: BODY, uniforms: { ...uniforms, uBloom }, depthTest: false, depthWrite: false }) });
+  const uBloom = { value: 0 }, uGrowing = { value: 0 };
+  const uImpact = { value: 0 };
+  const body = new Mesh(gl, { geometry: new Triangle(gl), program: new Program(gl, { vertex: FULLSCREEN_VERT, fragment: BODY, uniforms: { ...uniforms, uBloom, uImpact, uGrowing }, depthTest: false, depthWrite: false }) });
 
   /* 打出来的字排在最前面，后面是两批句子 */
-  const total = TYPED * 2 + ROOM, aGlyph = new Float32Array(total * 4), aSlot = new Float32Array(total * 4), aDyn = new Float32Array(total * 4), aTint = new Float32Array(total * 3);
-  for (let i = 0; i < TYPED * 2; i++) { aSlot.set([0, 2, 0, i < TYPED ? 0 : 1], i * 4); aDyn[i * 4 + 3] = -99; }
+  const total = TYPED + ROOM, aGlyph = new Float32Array(total * 4), aSlot = new Float32Array(total * 4), aDyn = new Float32Array(total * 4), aTint = new Float32Array(total * 3);
+  for (let i = 0; i < TYPED; i++) { aSlot.set([0, 2, 0, 0], i * 4); aDyn[i * 4 + 3] = -99; }
   const usage = gl.DYNAMIC_DRAW, geometry = new Geometry(gl, {
     position: { size: 2, data: new Float32Array([-.5, -.5, .5, -.5, .5, .5, -.5, .5]) }, index: { data: new Uint16Array([0, 1, 2, 0, 2, 3]) },
     aGlyph: { size: 4, instanced: 1, data: aGlyph, usage }, aSlot: { size: 4, instanced: 1, data: aSlot, usage }, aDyn: { size: 4, instanced: 1, data: aDyn, usage }, aTint: { size: 3, instanced: 1, data: aTint, usage },
   });
   const texture = new Texture(gl, { image: atlas.canvas, generateMipmaps: true, flipY: false, premultiplyAlpha: false, anisotropy: 8 });
-  const textU = { ...uniforms, uBloom, uAtlas: { value: texture }, uSource: { value: [0, 0] }, uFlow: { value: 0 }, uSwap: { value: 1 }, uTyped: { value: [0, 0, 0, 0] }, uEm: { value: 20 } };
+  const textU = { ...uniforms, uBloom, uAtlas: { value: texture }, uFlow: { value: 0 }, uSwap: { value: 1 }, uTyped: { value: [0, 0, 0, 0] }, uEm: { value: 20 },
+    uGrowing, uGap: { value: 0 }, uReturn: { value: 0 }, uInk: { value: [0, 0, 0, 0] }, uControls: { value: [0, 0, 0, 0] }, uEnds: { value: [0, 0, 0, 0] } };
   const program = new Program(gl, { vertex: GLYPH_VERT, fragment: GLYPH_FRAG, uniforms: textU, transparent: true, depthTest: false, depthWrite: false, cullFace: false });
   program.setBlendFunc(gl.ONE, gl.ONE);
   const text = new Mesh(gl, { geometry, program });
@@ -411,12 +449,20 @@ export function createRiver(stage: Stage, font: string): Fx {
   dustProgram.setBlendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   const dust = new Mesh(gl, { mode: gl.POINTS, geometry: new Geometry(gl, { seed: { size: 4, data: dseed } }), program: dustProgram });
 
+  const inkProgram = new Program(gl, { vertex: GLSL_COMMON + INK_PATH + INK_VERT, fragment: INK_FRAG, uniforms: textU, transparent: true, depthTest: false, depthWrite: false });
+  inkProgram.setBlendFunc(gl.ONE, gl.ONE);
+  const stream: number[] = [];
+  for (const [kind, count] of [920, 780, 350, 2, 2].entries()) {
+    for (let i = 0; i < count; i++) stream.push(i / (count - 1), rnd(), rnd(), kind);
+  }
+  const ink = new Mesh(gl, { mode: gl.POINTS, geometry: new Geometry(gl, { seed: { size: 4, data: new Float32Array(stream) } }), program: inkProgram });
+
   let now = 0, last = -1, still = false, flow = 0, turn = 0, surf = 0, swap = 1, life = 300;
   let warp = ellipseWarp(.36), warpFor = .36;
   type Tinted = { text: string; tint: [number, number, number] };
-  let current: Tinted[] = [], before: Tinted[] = [], strands: Strand[] = [], used = TYPED * 2;
-  /* 正在打的：整句都记着，河里只放最后 TYPED 个字 */
-  let typing: { ch: string; born: number }[] = [], typedLength = 0, typedOn = 0, typedAt = 0;
+  let current: Tinted[] = [], before: Tinted[] = [], strands: Strand[] = [], used = TYPED;
+  let typing: Letter[] = [], typedLength = 0, typedOn = 0, pulseAt = -10, active = 0, width = 0;
+  let focused = false, toEditorAt = -10;
 
   const put = (line: Tinted, seat: number, kind: number, fresh: number) => {
     const chars = [...line.text], offs: number[] = []; let off = 0;
@@ -434,7 +480,7 @@ export function createRiver(stage: Stage, font: string): Fx {
   const layOut = () => {
     /* 装不下了就整张重画：正在用的字都会再画一遍 */
     if (atlas.full([...current, ...before].reduce((n, l) => n + [...l.text].length, TYPED))) { atlas.clear(); writeTyped(); }
-    used = TYPED * 2; strands = [];
+    used = TYPED; strands = [];
     [before, current].forEach((list, fresh) => {
       list.forEach((line, i) => put(line, i / list.length, 0, fresh));
       /* 远处虚化的一层：还是同一批句子，放大、虚掉，只当纵深 */
@@ -449,10 +495,19 @@ export function createRiver(stage: Stage, font: string): Fx {
       const ch = shown[k]?.ch;
       const g = ch?.trim() ? atlas.get(ch) : undefined, half = g ? g.adv / 2 : .15;
       if (ch) off += half;
-      for (const back of [0, 1]) { const i = back * TYPED + k; aGlyph.set(g ? [g.col, g.row, off, 0] : [0, 0, -2, 0], i * 4); aDyn[i * 4 + 3] = g ? shown[k].born : -99; }
+      aGlyph.set(g ? [g.col, g.row, off, 0] : [0, 0, off, 0], k * 4);
+      aDyn[k * 4 + 3] = g ? shown[k].born : -99;
       if (ch) off += half + 0.07;
     }
+    for (let i = 0; i < shown.length;) {
+      let j = i + 1;
+      while (j < shown.length && shown[j].born === shown[i].born) j++;
+      const center = (aGlyph[i * 4 + 2] + aGlyph[(j - 1) * 4 + 2]) / 2;
+      for (let k = i; k < j; k++) { aDyn[k * 4] = center; aDyn[k * 4 + 1] = j - i; }
+      i = j;
+    }
     typedLength = off;
+    if (Math.abs(width - typedLength) > 6) width = typedLength;
   }
 
   return {
@@ -467,9 +522,12 @@ export function createRiver(stage: Stage, font: string): Fx {
       const rhoEnd = l.icon ? 1.5 : l.phone ? 2.4 : 3.4, turns = l.icon ? 1.6 : l.phone ? 1.7 : 2.6, st = .86;
       /* 出来时的角度要换算成匀速走的那把尺 */
       let lam = startTheta; for (let i = 0; i < 8; i++) lam -= (warp.theta(lam) - startTheta) * .8;
-      const turnBy = Math.max(-1, Math.min(1, (sig.pointer.x - l.core.x) / (2 * R))) * sig.pointer.on;
+      // 主星的轴线固定。指针只影响光晕和经过的文字，不改变星盘姿态。
       uBloom.value = sig.bloom * (1 - Math.min(1, sig.launch * 3));
-      uniforms.uGeom.value = [rhoEnd, rho0 - rhoEnd, tilt, -.22 + turnBy * .13 + .023 * Math.sin(sig.time * .24)];
+      // 收拢以后把同一片星盘转向观众。保留尘埃的相位，鼠标不再带动镜头。
+      const forming = l.growing ? Math.max(0, (sig.launch - .43) / .57) : 0;
+      const angle = -.22;
+      uniforms.uGeom.value = [rhoEnd, rho0 - rhoEnd, tilt * (1 - (l.phone ? .44 : .34) * forming), angle * (1 - forming) - .15 * forming];
       uniforms.uPath.value = [lam, turns, st, 1.3]; uniforms.uShrink.value = l.phone ? .35 : .75;
       uniforms.uWarp.value = warp.a; uniforms.uStarR.value = R;
       const em = l.icon ? R * .3 : l.phone ? 17 : Math.max(17, Math.min(23, R * .235));
@@ -479,18 +537,35 @@ export function createRiver(stage: Stage, font: string): Fx {
       /* 刚出来时每走完全程要经过多少像素：一圈的弧长乘上转过的圈数 */
       const track = Math.PI * 2 * (turns / (1.15 * st)) * warp.mean * rho0 * R;
       life = track / (l.icon ? 10 : l.phone ? 15 : 26);
-      flow += dt / life * (1 + 1.5 * sig.press); turn += dt * (.04 + .05 * sig.near); surf += dt * .05;
+      flow += dt / life * (1 + 1.5 * sig.press); turn += dt * .04; surf += dt * .05;
       if (swap < 1) { swap = still ? 1 : swap + (1 - swap) * (1 - Math.exp(-dt * 2.2)); if (swap > .995) { swap = 1; before = []; } }
       typedOn += ((typing.length ? 1 : 0) - typedOn) * (still ? 1 : 1 - Math.exp(-Math.min(dt, .1) * 6));
       uniforms.uTurn.value = [turn, surf];
       textU.uFlow.value = flow % 1; textU.uSwap.value = swap; textU.uEm.value = em;
-      textU.uSource.value = [l.source.x, l.source.y];
-      textU.uTyped.value = [.002 + (now - typedAt) / life, typedLength, typedOn, 0];
+      const step = still ? 1 : 1 - Math.exp(-dt * 12);
+      const intensity = typing.length ? 1 : l.focused ? .94 : .70;
+      if (l.focused && !focused && pulseAt < now - .1) toEditorAt = now;
+      focused = !!l.focused;
+      active += (intensity - active) * step;
+      width += (typedLength - width) * step;
+      const path = inkPath(l, width);
+      const idle = !typing.length && !focused;
+      const returning = idle || toEditorAt > pulseAt;
+      const age = idle ? (now % 5.8) * .55 : now - Math.max(toEditorAt, pulseAt);
+      uImpact.value = still || returning ? 0 : active * Math.exp(-18 * (age - .78) ** 2);
+      textU.uReturn.value = Number(returning);
+      uGrowing.value = Number(!!l.growing);
+      textU.uGap.value = path.gap;
+      textU.uEnds.value = path.ends;
+      textU.uControls.value = path.controls;
+      textU.uInk.value = [active * (1 - sig.bloom), age, path.em, path.width];
+      textU.uTyped.value = [width, typedOn, Number(l.phone), Number(still)];
       applyCommon(uniforms, sig, l, stage.pixelRatio());
       if (atlas.dirty) { texture.needsUpdate = true; atlas.dirty = false; }
       stage.renderer.render({ scene: body, sort: false });
       stage.renderer.render({ scene: dust, clear: false, sort: false });
-      if (used > TYPED * 2 || typing.length) stage.renderer.render({ scene: text, clear: false, sort: false });
+      if (active && !l.icon && sig.launch < .31) stage.renderer.render({ scene: ink, clear: false, sort: false });
+      if (used > TYPED || typedOn > .01) stage.renderer.render({ scene: text, clear: false, sort: false });
     },
     lines(list: RiverLine[], rgb) {
       const next = list.map((l): Tinted => {
@@ -503,20 +578,18 @@ export function createRiver(stage: Stage, font: string): Fx {
       layOut();
     },
     typed(value) {
-      const next = [...value.replace(/\s+/g, ' ').trimStart()];
-      let same = 0; while (same < typing.length && typing[same].ch === next[same]) same += 1;
-      if (same === next.length && same === typing.length) return 0;
-      const more = Math.max(0, next.length - typing.length);
-      if (!typing.length) typedAt = now;
-      typing = next.map((ch, i) => i < same ? typing[i] : { ch, born: still ? now - 9 : now });
+      const edit = editInk(typing, value, now, still);
+      if (!edit) return 0;
+      typing = edit.letters;
+      if (edit.added) pulseAt = now;
       /* 清空了：字留在原处一起淡掉 */
-      if (!next.length) return 0;
+      if (!typing.length) return 0;
       if (atlas.full(TYPED)) { atlas.clear(); layOut(); }
       writeTyped(); upload();
-      return more;
+      return edit.added;
     },
     land(strips) {
-      for (let i = TYPED * 2; i < used; i++) aDyn[i * 4 + 2] = 0;
+      for (let i = TYPED; i < used; i++) aDyn[i * 4 + 2] = 0;
       for (const strip of strips) {
         const strand = strands.find(s => s.text === strip.text);
         if (!strand) continue;
@@ -525,7 +598,7 @@ export function createRiver(stage: Stage, font: string): Fx {
       }
       geometry.attributes.aDyn.needsUpdate = true;
     },
-    dispose() { body.geometry.remove(); body.program.remove(); geometry.remove(); program.remove(); dust.geometry.remove(); dustProgram.remove(); gl.deleteTexture(texture.texture); },
+    dispose() { body.geometry.remove(); body.program.remove(); geometry.remove(); program.remove(); dust.geometry.remove(); dustProgram.remove(); ink.geometry.remove(); inkProgram.remove(); gl.deleteTexture(texture.texture); },
   };
 }
 const CREAM = [1, .953, .886];

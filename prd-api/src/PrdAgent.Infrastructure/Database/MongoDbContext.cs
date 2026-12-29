@@ -75,6 +75,8 @@ public class MongoDbContext
         _database.GetCollection<ProductPermissionConfiguration>("product_permission_configurations");
     public IMongoCollection<BsonDocument> ConsoleSsoTickets =>
         _database.GetCollection<BsonDocument>("console_sso_tickets");
+    public IMongoCollection<MapLoginBinding> MapLoginBindings =>
+        _database.GetCollection<MapLoginBinding>("map_login_bindings");
     public IMongoCollection<CdsSsoSession> CdsSsoSessions =>
         _database.GetCollection<CdsSsoSession>("cds_sso_sessions");
     public IMongoCollection<CdsSsoAccountBinding> CdsSsoAccountBindings =>

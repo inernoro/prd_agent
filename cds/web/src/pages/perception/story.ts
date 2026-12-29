@@ -1,4 +1,6 @@
+import { clamp, mix } from './ink';
 import { recordings } from './recordings';
+export { clamp, mix, ease } from './ink';
 
 export type Signal = {
   ch: number;
@@ -34,9 +36,6 @@ export const lead = (n: number, ms = false) =>
   Math.floor(n / 60000) + ' 分 ' + (ms ? ((n % 60000) / 1000).toFixed(3) : Math.floor((n % 60000) / 1000)) + ' 秒';
 export const duration = 34;
 export const stageTimes = [0, 2.65, 5.65, 8.7, 11.8, 14.95, 18.1, 21.95, 25.6, 29.85, duration];
-export const clamp = (x: number, a = 0, b = 1) => Math.max(a, Math.min(b, x));
-export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-export const ease = (t: number) => clamp(t) ** 2 * (3 - 2 * clamp(t));
 export const pad = (n: number) => String(n).padStart(2, '0');
 export const fmt = new Intl.NumberFormat('en-US').format;
 export const time = (at: number, ms = false) => new Date(at + 28800000).toISOString().slice(11, ms ? 23 : 19);

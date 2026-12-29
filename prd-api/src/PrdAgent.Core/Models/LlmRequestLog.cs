@@ -447,6 +447,10 @@ public class LlmProviderAttempt
     public int? StatusCode { get; set; }
     public long? DurationMs { get; set; }
     public string? Error { get; set; }
+    /// <summary>仅记录网关确认的账务分类码，独立于不同协议的错误文案。</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? BillingErrorCode { get; set; }
     public DateTime? EndedAt { get; set; }
 }
 

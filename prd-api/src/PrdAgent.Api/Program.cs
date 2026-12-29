@@ -904,6 +904,20 @@ var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "prdagent";
 var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "prdagent";
 
 builder.Services.AddSingleton(CdsSsoSettings.Read(builder.Configuration));
+builder.Services.AddSingleton<MapLoginSettings>();
+builder.Services.AddSingleton<MapLoginProof>();
+builder.Services.AddSingleton<IMapLoginStore, MapLoginStore>();
+builder.Services.AddSingleton(sp => new LoginChallenges(
+    sp.GetRequiredService<StackExchange.Redis.ConnectionMultiplexer>().GetDatabase(),
+    sp.GetRequiredService<MapLoginSettings>(), sp.GetRequiredService<IDataProtectionProvider>()));
+builder.Services.AddSingleton<GoogleLoginClient>();
+builder.Services.AddTransient<GoogleLoginAuditHandler>();
+builder.Services.AddHttpClient(nameof(GoogleLoginClient), client =>
+{
+    client.Timeout = OidcAuditHandler.RequestTimeout;
+    client.MaxResponseContentBufferSize = OidcAuditHandler.MaxResponseBytes;
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    .AddHttpMessageHandler<GoogleLoginAuditHandler>();
 builder.Services.AddSingleton<CdsSsoClient>();
 builder.Services.AddSingleton<CdsSsoSessions>();
 builder.Services.AddHttpContextAccessor();
@@ -1562,6 +1576,11 @@ foreach (var delegatable in PrdAgent.Core.Models.AgentUniverse.AgentCapabilityRe
 
 // 进程级未处理异常 / 真实请求计数（自检端点的观测值来源，规则 degradation-must-alarm）。
 builder.Services.AddSingleton<PrdAgent.Api.Middleware.ApiFaultTracker>();
+var perceptionHealth = PrdAgent.Api.Services.PerceptionHealth.Create(
+    PrdAgent.Core.Models.DeploymentScope.CurrentDurable,
+    PrdAgent.Core.Models.DeploymentScope.Current,
+    ReadBuildIdentity().ActualCommit);
+if (perceptionHealth != null) builder.Services.AddSingleton(perceptionHealth);
 
 // Agent Tools 注册表 + 反向调用入口（sidecar 收到 tool_use 后回调主服务）
 builder.Services.AddSingleton<PrdAgent.Core.Interfaces.IAgentToolRegistry,
@@ -1754,6 +1773,7 @@ app.MapGet("/health/assets/ready", AssetStorageReadiness);
 // 始终回 200：回 503 会让 CDS 先撞上状态码规则，错误退化成「HTTP 503 不在期望范围」，
 // 而不是「observedValue=3，期望 eq 0」——后者才排得动障。
 app.MapGet("/api/healthz/deep", DeepHealth).AllowAnonymous();
+perceptionHealth?.Map(app);
 // 逐笔交付只向已配置的预览采集器开放，不附加到公开健康检查。
 PrdAgent.Api.Services.ImageDeliveryMonitor.Create(
     PrdAgent.Core.Models.DeploymentScope.CurrentDurable,
@@ -2268,6 +2288,15 @@ static async Task<IResult> DeepHealth(
                     ["observedUnit"] = "count",
                     ["targetCount"] = modelCatalogResult.TargetCount,
                     ["catalogEntryCount"] = modelCatalogResult.CatalogEntryCount,
+                    // 不通过 output 解析目标或用去重后的失败种类臆测受影响模型数量。
+                    ["literaryChat"] = modelCatalogResult.LiteraryChat is { } chat ? new
+                    {
+                        total = chat.Total,
+                        available = chat.Available,
+                        unavailable = chat.Unavailable,
+                        probeEligible = chat.ProbeEligible,
+                        defaultAvailable = chat.DefaultAvailable,
+                    } : null,
                     ["status"] = modelCatalogResult.FailureCount == 0 ? "pass" : "fail",
                     ["time"] = now.ToString("o"),
                     ["output"] = modelCatalogResult.Output,

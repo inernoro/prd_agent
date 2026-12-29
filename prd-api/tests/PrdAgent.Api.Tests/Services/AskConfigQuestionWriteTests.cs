@@ -20,6 +20,7 @@ namespace PrdAgent.Api.Tests.Services;
 /// 会盖掉这期间生成好的题；更糟的是「提交的与库里的不一样」会被判成「他动过手」，从此把
 /// 站点钉成 manual，自动生成再也补不回来——两个后果都不会有任何测试自己变红。
 /// </summary>
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class AskConfigQuestionWriteTests
 {
     [Fact]

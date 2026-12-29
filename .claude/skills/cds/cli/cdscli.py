@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.46"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.48"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1668,7 +1668,7 @@ def cmd_branch_status(args: argparse.Namespace) -> None:
 
 
 _OPERATOR_BASE = "/api/cds-system/operator"
-_DB_OPS = ("database.sql", "database.mongo", "database.sqlserver-preview")
+_DB_OPS = ("database.sql", "database.mongo", "database.sqlserver-preview", "database.sqlserver-upgrade")
 _REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _OP_ID = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)+")
 # 旧站的 error、args、result 可能包含 SQL、凭据和原始输出。只解释已知的结构化状态。
@@ -1689,6 +1689,11 @@ _OPERATOR_REASONS = {
     "unknown_operation": "请用 operator capabilities 核对当前站点支持的操作。",
     "operator_queue_full": "审批队列已满，请等待队列释放。",
     "database_engine_unsupported": "当前站点不支持该数据库操作。SQL Server 建库需要支持此能力的控制面。",
+    "sqlserver_upgrade_binding": "请核对已初始化的原库绑定和服务，不要重建。",
+    "sqlserver_upgrade_drift": "请核对 EF 历史、结构清单和已授权表，保留原数据。",
+    "sqlserver_upgrade_active": "原升级待执行或待核实，请核对原回执和部署，勿重提。",
+    "sqlserver_upgrade_backup": "未确认原库备份，未交付迁移连接。请检查 SQL Server 存储。",
+    "sqlserver_upgrade_unknown": "升级结果待核实。请核对原库和授权，勿重复执行。",
     "sqlserver_preview_invalid": "只提交结构化预览库参数，核对库名、登录名、归属属性和 dbo 表名，勿提交凭据或 SQL。",
     "sqlserver_preview_config": "核对 CdsPreview 分支配置、提交镜像、迁移开关、业务配置和 Redis 资源。",
     "sqlserver_preview_local_only": "预览库初始化和迁移仅支持主控本机。请核对分支所在的执行器。",
@@ -1770,6 +1775,9 @@ def _operator_verification(raw, status, code):
     proof = raw.get("verification")
     if not isinstance(proof, dict) or status not in ("completed", "failed"):
         return None
+    if (raw["opId"] == "database.sqlserver-upgrade" and status == "completed"
+            and proof.get("kind") == "sqlserver_upgrade" and proof.get("prepared") is True):
+        return {"kind": "sqlserver_upgrade", "prepared": True}
     if (raw["opId"] == "database.sqlserver-preview" and status == "completed"
             and proof.get("kind") == "sqlserver_preview" and proof.get("prepared") is True):
         return {"kind": "sqlserver_preview", "prepared": True}
@@ -1857,7 +1865,7 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
             "nextAction": action, "message": message,
             "retryable": modern and raw.get("retryable") is True and status in ("expired", "not_accepted")}
     if ((modern and "verification" in raw and op in ("shell.run", "host.stats") and status in ("completed", "failed"))
-            or (op in ("shell.run", "release.restore-logs", "database.sqlserver-preview") and status == "completed")):
+            or (op in ("shell.run", "release.restore-logs", "database.sqlserver-preview", "database.sqlserver-upgrade") and status == "completed")):
         proof = _operator_verification(raw, status, code)
         if op == "shell.run" and legacy_exit == 0 and (not modern or "verification" not in raw):
             proof = {"kind": "process_exit", "exitCode": 0}
@@ -1876,6 +1884,8 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
                                 message="进程退出码为零，但有标准错误输出。请核实目标是否生效，勿直接重放。")
                 elif modern and raw.get("nextAction") == "verify_result":
                     data.update(nextAction="verify_result", message="命令已结束。请核实实际结果，勿直接重放。")
+            if proof["kind"] == "sqlserver_upgrade":
+                data["message"] = "已授权原库升级，尚未迁移。按获批提交开启迁移并部署，种子保持关闭，随后核验原库。"
             if proof["kind"] == "sqlserver_preview":
                 data["message"] = "预览库与账号已准备。请在授权窗口内按批准的提交部署，核实迁移、授权和业务结果。"
         elif status == "completed":
@@ -2061,6 +2071,10 @@ def _preview_read(path: str) -> dict[str, Any]:
         return result
     if isinstance(result, dict) and result.get("status") in (401, 403):
         _preview_block("当前身份无法读取项目配置，请先核对原工作区的项目授权。未提交申请。", "check_access")
+    if isinstance(result, dict) and result.get("status") == 409 and isinstance(result.get("body"), dict):
+        code = result["body"].get("code")
+        if isinstance(code, str) and code.startswith("sqlserver_") and code in _OPERATOR_REASONS:
+            _preview_block(_OPERATOR_REASONS[code], code)
     _preview_block("暂时无法完成只读检查，未提交申请。请核对站点后重查。", "check_unavailable")
 
 
@@ -2136,6 +2150,133 @@ def _preview_check_peers(project: str, peers: list[str], aliases: set[str], sql:
     if conflicts:
         _preview_block("初始化可能影响分支 " + "、".join(conflicts) + "。请先隔离，未提交申请。",
                        "sqlserver_preview_shared")
+
+
+def _upgrade_schema(history, tables):
+    def identifiers(items, pattern):
+        return (isinstance(items, list) and 0 < len(items) <= 1024
+                and all(isinstance(v, str) and re.fullmatch(pattern, v) for v in items)
+                and len(set(items)) == len(items))
+
+    if (not identifiers(history, r"[A-Za-z0-9_]{1,150}") or len(history) > 256 or sorted(history) != history
+            or not isinstance(tables, dict) or not 0 < len(tables) <= 256
+            or any(not re.fullmatch(r"dbo\.[A-Za-z_][A-Za-z0-9_]{0,127}", name)
+                   or name.lower() == "dbo.__efmigrationshistory"
+                   or not identifiers(cols, r"[A-Za-z_][A-Za-z0-9_]{0,127}") for name, cols in tables.items())):
+        _preview_block("请核对 EF 迁移顺序及 dbo 业务表和列的完整清单。", "sqlserver_upgrade_drift")
+
+
+def _upgrade_baseline(args, commit):
+    # Read the committed application schema, never execute repository code.
+    try:
+        root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"],
+                                            text=True, stderr=subprocess.DEVNULL).strip()).resolve()
+        def path_in_repo(filename):
+            return Path(filename).resolve().relative_to(root).as_posix()
+
+        def git(*params):
+            return subprocess.check_output(["git", "-C", str(root), *params],
+                                           text=True, stderr=subprocess.DEVNULL, timeout=15)
+        prefix = path_in_repo(args.migrations)
+        files = git("ls-tree", "--name-only", commit + ":" + prefix).splitlines()
+        history = sorted(n[:-3] for n in files if re.fullmatch(r"\d{14}_[A-Za-z0-9_]+\.cs", n))
+        tables = {}
+        for filename in args.baseline:
+            content = json.loads(git("show", commit + ":" + path_in_repo(filename)).lstrip("\ufeff"))
+            if content["Schema"] != "dbo":
+                raise ValueError()
+            for table in content["Tables"]:
+                name = "dbo." + table["Name"]
+                if name in tables:
+                    raise ValueError()
+                tables[name] = [c["Name"] for c in table["Columns"]]
+    except (subprocess.SubprocessError, OSError, KeyError, ValueError, TypeError):
+        _preview_block("请核对本地是否包含部署提交、该上下文的迁移目录和全部结构基线。未提交申请。")
+    _upgrade_schema(history, tables)
+    return history, tables
+
+
+def cmd_db_upgrade_plan(args: argparse.Namespace) -> None:
+    timeout = _operator_timeout(args)
+    project, branch, _ = _preview_target(args)
+    selected = [(p, e) for p, e in _preview_profiles(project, branch) if e.get("CDS_SQL_RESOURCE")
+                and e.get("DatabaseMigration__TargetDatabase") and (not args.profile or args.profile == p.get("profileId"))]
+    if len(selected) != 1:
+        _preview_block("请选择一个已绑定预览库的服务。")
+    profile, env = selected[0]
+    database = env["DatabaseMigration__TargetDatabase"]
+    resource = env["CDS_SQL_RESOURCE"]
+    if (env.get("CDS_PROJECT_ID") != project or env.get("CDS_BRANCH") != branch
+            or not re.fullmatch(r"infra:[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", resource)
+            or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", database)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", profile.get("profileId", ""))):
+        _preview_block("项目、服务与预览库绑定不一致。")
+    target = dict(projectId=project, branchId=branch, profileId=profile["profileId"], resourceId=resource, database=database)
+    query = urllib.parse.urlencode({"profile": target["profileId"], "database": database})
+    route = f"/api/branches/{branch}/resources/{urllib.parse.quote(resource, safe='')}/data/sqlserver-schema?{query}"
+    actual = _preview_read(route)
+    if any(actual.get(k) != v for k, v in target.items()):
+        _preview_block("返回的库与当前项目或分支不符。", "project_mismatch")
+    history, tables = actual.get("history"), actual.get("tables")
+    _upgrade_schema(history, tables)
+    commit = actual.get("commitSha")
+    phase = actual.get("status")
+    reads = actual.get("readTables")
+    authorized = actual.get("authorizedTables")
+    if (not isinstance(commit, str) or not re.fullmatch("[a-f0-9]{40}", commit)
+            or phase not in ("initialized", "upgraded", "approved", "verify", "expired")
+            or not all(isinstance(values, list) and all(isinstance(t, str) and t in tables for t in values)
+                       for values in (reads, authorized))):
+        _preview_block("原库迁移或授权信息不完整，请核对原始绑定。")
+    result = dict(**target, commitSha=commit, status=phase, history=history, tables=tables,
+                  tableCount=len(tables), columnCount=sum(map(len, tables.values())),
+                  readTables=reads, authorizedTables=authorized)
+    if type(actual.get("readExpires")) is int:
+        result["readExpires"] = actual["readExpires"]
+    for key, timestamp in (("upgrade", "expires"), ("lastUpgrade", "completedAt")):
+        proof = actual.get(key)
+        if isinstance(proof, dict) and type(proof.get(timestamp)) is int and isinstance(proof.get("commitSha"), str) \
+                and re.fullmatch("[a-f0-9]{40}", proof["commitSha"]):
+            result[key] = {name: proof[name] for name in ("commitSha", timestamp)}
+            if isinstance(proof.get("backupId"), str) and re.fullmatch("[a-f0-9]{32}", proof["backupId"]):
+                result[key]["backupId"] = proof["backupId"]
+    if not args.migrations and not args.baseline and not args.submit and not args.read_table:
+        ok(result, note=f"已核对 {database} 的 {len(history)} 条迁移记录和 {len(tables)} 张业务表。未提交申请。")
+    if not args.migrations or not args.baseline:
+        _preview_block("升级需要指定单个 EF 迁移目录和该上下文完整的结构基线。未提交申请。")
+    expected, columns = _upgrade_baseline(args, commit)
+    if (history != expected[:len(history)] or set(reads) != set(authorized)
+            or any(not set(cols).issubset(columns.get(name, [])) for name, cols in tables.items())):
+        _preview_block("原库历史、已授权表或现有列不匹配，停止升级。", "sqlserver_upgrade_drift")
+    additions = list(dict.fromkeys(authorized + args.read_table))
+    if len(additions) > 16 or any(t not in columns for t in additions):
+        _preview_block("请核对拟授权的表，含已有授权最多 16 张业务表。")
+    if phase in ("approved", "verify"):
+        _preview_block("已有升级获批或待核实。请检查原申请和部署，勿重复提交。", "sqlserver_upgrade_active")
+    if not expected[len(history):]:
+        if ({k: sorted(v) for k, v in tables.items()} != {k: sorted(v) for k, v in columns.items()}
+                or additions != authorized):
+            _preview_block("没有新增迁移，但结构或读权仍有差异，请单独核实。", "sqlserver_upgrade_drift")
+        ok(dict(result, pending=[]), note="结构与历史匹配，新增迁移 0 条，未提交申请。")
+    if any(env.get("DatabaseMigration__" + k) != "false" for k in ("Enabled", "SeedEnabled")):
+        _preview_block("申请升级前请核对迁移和种子开关均为关闭。")
+    op = "database.sqlserver-upgrade"
+    params = dict(**target, commitSha=commit, history=expected, tables=columns, readTables=additions)
+    capability = next((item for item in _operator_capabilities() if item["id"] == op), None)
+    if not capability or not capability["requiresProjectKey"] or set(capability["requiredArgs"]) != set(params):
+        _preview_block("当前站点尚未支持此增量升级合同，勿改用首次初始化。", "unsupported")
+    if not args.submit:
+        ok(dict(result, pending=expected[len(history):], proposedReadTables=additions,
+                targetTables=len(columns), targetColumns=sum(map(len, columns.values())),
+                requestable=capability["requestable"]), note="仅核验原库和目标提交，未提交申请。")
+    if not capability["requestable"]:
+        _preview_block("请复用项目授权向原站提交升级。", "database_project_key_required")
+    payload = _operator_http("POST", _OPERATOR_BASE + "/request", body={"opId": op, "args": params})
+    receipt = _operator_receipt(payload, expected_op=op, db=True)
+    if timeout and receipt["status"] in ("pending", "approved"):
+        print(f"[WAIT] 原请求编号 {receipt['id']}，正在查询执行结果。", file=sys.stderr, flush=True)
+        _operator_status(receipt["id"], timeout, op=op, db=True, last_status=receipt["status"])
+    _operator_finish(receipt, db=True)
 
 
 def cmd_db_preview_plan(args: argparse.Namespace) -> None:
@@ -15557,6 +15698,16 @@ def _build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--branch", help="CDS 分支 ID，默认匹配当前 Git 分支")
     plan.add_argument("--profile", help="多个服务绑定预览库时指定目标服务 ID")
     plan.set_defaults(func=cmd_db_preview_plan)
+    upgrade = db.add_parser("upgrade-plan", help="只读核对已绑定原库，比较提交中的 EF 历史和基线，显式提交才申请升级")
+    upgrade.add_argument("--project", help="默认当前项目")
+    upgrade.add_argument("--branch", help="默认当前分支")
+    upgrade.add_argument("--profile", help="目标服务 ID")
+    upgrade.add_argument("--migrations", help="当前上下文的 EF 迁移目录")
+    upgrade.add_argument("--baseline", action="append", default=[], help="结构基线 JSON，可多次传入")
+    upgrade.add_argument("--read-table", action="append", default=[], help="新增获准查询的 dbo 表，可多次传入")
+    upgrade.add_argument("--submit", action="store_true", help="向管理员提交一次升级申请，不触发部署")
+    upgrade.add_argument("--wait", type=int, dest="timeout", help="等待本次审批的秒数")
+    upgrade.set_defaults(func=cmd_db_upgrade_plan)
     for action in ("resources", "tables", "query", "execute"):
         command = db.add_parser(action)
         command.add_argument("branch", help="CDS canonical branch id")
@@ -16346,7 +16497,7 @@ def _refresh_installed_skills(args: argparse.Namespace) -> None:
     if (refreshed not in (None, "1") or os.environ.get("CDSCLI_NO_AUTO_UPDATE")
             or args.instance or args.cmd in {"instance", "version", "update", "connect", "init",
                                              "auth", "setup-check", "scan"}
-            or args.func in (cmd_design_preview, cmd_db_preview_plan)):
+            or args.func in (cmd_design_preview, cmd_db_preview_plan, cmd_db_upgrade_plan)):
         return
     root = Path(_workspace_root()).resolve()
     helper = Path(__file__).resolve().with_name("skill_update.py")

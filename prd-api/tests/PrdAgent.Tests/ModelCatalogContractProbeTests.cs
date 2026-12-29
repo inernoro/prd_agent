@@ -3,12 +3,28 @@ using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Services;
+using PrdAgent.Infrastructure.LlmGateway;
 using Xunit;
 
 namespace PrdAgent.Tests;
 
 public class ModelCatalogContractProbeTests
 {
+    [Fact]
+    public async Task LiteraryFocusReadsOnlyOneSelectorAndNeverClaimsRecoveryLease()
+    {
+        var catalog = new FakeCatalog(false, healthStatus: "Unavailable", duplicateDisplayNames: true);
+        var gateway = new FakeGateway(healthStatus: "Unavailable", includeSecondary: true);
+        var result = await new ModelCatalogContractProbe(catalog, gateway).CheckLiteraryChatAsync(default);
+
+        Assert.Equal(1, result.TargetCount);
+        Assert.Equal(2, result.CatalogEntryCount);
+        Assert.Equal(new LiteraryChatAvailability(2, 0, 2, 0, false), result.LiteraryChat);
+        Assert.Single(result.Failures, f => f.EndsWith(":MODEL_UNAVAILABLE", StringComparison.Ordinal));
+        Assert.Single(gateway.CatalogCalls);
+        Assert.Empty(gateway.ResolveCalls);
+    }
+
     [Fact]
     public async Task CheckAsync_PassesWhenEverySelectorUsesResolvablePublicId()
     {
@@ -22,6 +38,7 @@ public class ModelCatalogContractProbeTests
         Assert.Equal(5, result.TargetCount);
         Assert.Equal(5, result.CatalogEntryCount);
         Assert.Empty(result.Failures);
+        Assert.Equal(new LiteraryChatAvailability(1, 1, 0, 0, true), result.LiteraryChat);
         Assert.Equal(5, gateway.CatalogCalls.Count);
         Assert.Empty(gateway.ResolveCalls);
     }
@@ -66,6 +83,7 @@ public class ModelCatalogContractProbeTests
 
         Assert.Equal(5, result.FailureCount);
         Assert.Equal(0, result.CatalogEntryCount);
+        Assert.Null(result.LiteraryChat);
         Assert.All(result.Failures, failure => Assert.EndsWith(":CATALOG_EMPTY", failure));
         Assert.Empty(gateway.ResolveCalls);
     }
@@ -82,6 +100,7 @@ public class ModelCatalogContractProbeTests
         Assert.Equal(5, result.CatalogEntryCount);
         Assert.Equal(5, result.FailureCount);
         Assert.All(result.Failures, failure => Assert.EndsWith(":MODEL_UNAVAILABLE", failure));
+        Assert.Equal(new LiteraryChatAvailability(1, 0, 1, 0, false), result.LiteraryChat);
         Assert.Empty(gateway.ResolveCalls);
     }
 
@@ -196,6 +215,37 @@ public class ModelCatalogContractProbeTests
         }
     }
 
+    [Fact]
+    public async Task PreviewStreamReceivesFinalPhysicalRouteFromGatewayAndProbesNeverExecute()
+    {
+        var gateway = new FakeGateway(healthStatus: "Unavailable");
+        var catalog = new FakeCatalog(false, healthStatus: "Unavailable");
+        var focus = await new ModelCatalogContractProbe(catalog, gateway).CheckLiteraryChatAsync(default);
+        var route = Assert.Single(focus.LiteraryRoutes);
+        Assert.True(route.IsDefault);
+        Assert.DoesNotContain("provider-primary", System.Text.Json.JsonSerializer.Serialize(focus));
+        Assert.Empty(gateway.ResolveCalls);
+        var client = new GatewayLLMClient(gateway, AppCallerRegistry.LiteraryAgent.Content.Chat, "chat",
+            includeThinking: true, expectedModel: route.PublicId);
+        var chunks = new List<LLMStreamChunk>();
+        await foreach (var chunk in client.StreamGenerateAsync("system", [new() { Role = "user", Content = "test" }], false))
+            chunks.Add(chunk);
+        Assert.Equal(["start", "delta", "done"], chunks.Select(x => x.Type));
+        var expected = StreamRouteReceipt.Create(route.PublicId, route.Platform, route.Model, true, false);
+        Assert.Equal(expected, chunks[0].RouteReceipt);
+        var json = new System.Text.Json.JsonSerializerOptions();
+        var start = GatewayClientStreamProtocol.Encode(chunks[0], json);
+        var received = GatewayClientStreamProtocol.Decode(start, json);
+        Assert.Equal(expected, received?.RouteReceipt);
+        Assert.DoesNotContain("provider-primary", start);
+        Assert.DoesNotContain("server-only", start);
+        var previous = System.Text.Json.JsonSerializer.Serialize(chunks[0]);
+        Assert.Null(GatewayClientStreamProtocol.Decode(previous, json)?.RouteReceipt);
+        Assert.Equal(previous, System.Text.Json.JsonSerializer.Serialize(received));
+        Assert.DoesNotContain("RouteReceipt", System.Text.Json.JsonSerializer.Serialize(chunks));
+        Assert.Equal("one", GatewayClientStreamProtocol.Decode(GatewayClientStreamProtocol.Encode(chunks[1], json), json)?.Content);
+    }
+
     private sealed class FakeGateway(
         string? automaticPublicId = null,
         string healthStatus = "Healthy",
@@ -261,6 +311,8 @@ public class ModelCatalogContractProbeTests
                     {
                         ModelId = publicId,
                         PlatformId = "logical-model",
+                        ActualModelId = $"actual-{publicId}",
+                        ActualPlatformId = "provider-primary",
                         HealthStatus = healthStatus,
                     },
                 ],
@@ -274,7 +326,18 @@ public class ModelCatalogContractProbeTests
             [EnumeratorCancellation] CancellationToken ct = default)
         {
             await Task.CompletedTask;
-            yield break;
+            yield return GatewayStreamChunk.Start(new GatewayModelResolution
+            {
+                LogicalModelPublicId = request.ExpectedModel,
+                ActualPlatformId = "provider-primary",
+                ActualPlatformName = "Provider display label",
+                ActualModel = $"actual-{request.ExpectedModel}",
+                OfferingId = "server-only",
+                Success = true,
+                HealthStatus = healthStatus,
+            });
+            yield return GatewayStreamChunk.Text("one");
+            yield return GatewayStreamChunk.Done("stop", null);
         }
 
         public Task<GatewayRawResponse> SendRawWithResolutionAsync(

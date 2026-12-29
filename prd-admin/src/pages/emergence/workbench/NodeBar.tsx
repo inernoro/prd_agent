@@ -67,7 +67,8 @@ export function NodeBar({ direction }: { direction: Direction }) {
     const over = [...others, ...keep, own].reduce((n, o) => n + hit(box, o), 0), out = Math.max(0, 6 - t) + Math.max(0, t + BAR_H + 6 - height);
     return { l, t, side, over: over + out * w, cost: over + out * w + side * 260 + i * 40 };
   })).sort((a, b) => a.cost - b.cost);
-  const at = spots[0], dock = at.over > 90;
+  // 下方有分支时，卡片之间的空白是连线经过的地方。
+  const at = spots[0], dock = at.over > 90 || session.directions.some(d => d.parentId === direction.id);
   if (own.r < 0 || own.l > width || own.b < 0 || own.t > height) return null;
   return <div className="emw-bar" data-testid="node-bar" data-side={dock ? 'dock' : at.side ? 'below' : 'above'} key={`${direction.id}${dock}`} style={dock ? undefined : { width: w, transform: `translate(${Math.round(at.l)}px, ${Math.round(at.t)}px)` }}>
     <div>{dock && <strong><DirectionFace session={session} direction={direction} size={26} /><span>{direction.title}</span></strong>}<Outlets direction={direction} /></div></div>;

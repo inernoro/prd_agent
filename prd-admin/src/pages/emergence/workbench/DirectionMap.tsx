@@ -1,14 +1,17 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { BranchTrail, Constellation } from './BranchTrail';
+import { saveStop, stopsOf } from './HomeIdeas';
 import { getBezierPath, getViewportForBounds, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps, type Viewport } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Check, ChevronsDownUp, ChevronsUpDown, Compass, CornerDownRight, FileText, Maximize, MessagesSquare, Minus, PencilLine, Plus, ShieldCheck, ShoppingBag, Shuffle, Sparkles, Sprout, TriangleAlert, X } from 'lucide-react';
+import { Check, ChevronsDownUp, ChevronsUpDown, Compass, CornerDownRight, FileText, LocateFixed, Maximize, MessagesSquare, Minus, Orbit, PencilLine, Plus, ShieldCheck, ShoppingBag, Shuffle, Sparkles, TriangleAlert, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { useAuthStore } from '@/stores/authStore';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import type { EmergenceDrive, EmergenceLensKind, EmergenceRef, EmergenceRun, EmergenceWork } from '@/services/contracts/emergence';
 import { kindLabel, kindOf, PROBE_KINDS } from './probeKinds';
 import ContextMenu from '@/components/ui/ContextMenu';
-import { clip, cracksOf, DRIVE_REGISTRY, foundOf, goalRefs, growingAt, kidsOf, nearestParent, openPairs, ORIGIN, parentsOf, ROLE_REGISTRY, STANCE_REGISTRY, toneVar, triedOf, WORK_LABEL, type Direction, type Session } from './model';
+import { cracksOf, DRIVE_REGISTRY, foundOf, growingAt, kidsOf, nearestParent, openPairs, ORIGIN, parentsOf, ROLE_REGISTRY, STANCE_REGISTRY, toneVar, triedOf, WORK_LABEL, type Direction, type Session } from './model';
 import { isStill, useStill } from './hero/motion';
 import { ArmedHint } from './LensRail';
 import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './store';
@@ -17,7 +20,8 @@ import { NodeBar } from './NodeBar';
 import { Cracks, DreamFace } from './FlatArt';
 import { DreamAsk } from './DreamAsk';
 import { DirectionFace, planetOf, Sun } from './Stars';
-import { branchTurns, deferFraming, inBand, LANE, latestOpen, layoutTree, MIN_ZOOM, openingView, pathTo, PRIMARY_WIDTH, readingView, reveal, revealPrimary, revealResults, ROW_GAP, shelfOf, tidyOrder, wholeView, type Box } from './treeLayout';
+import { branchLight, branchSeat, branchTurns, branchView, constellation, deferFraming, inBand, LANE, latestOpen, layoutTree, MIN_ZOOM, openingView, pathTo, PRIMARY_WIDTH, readingView, reveal, revealPrimary, revealResults, shelfOf, tidyOrder, wholeView, type Box } from './treeLayout';
+import { BranchFlight, branchCurve, useBranchPlan } from './BranchFlight';
 
 /**
  * 整棵树都在这里：原点、方向、往下拆的、组合、设想，还有每个方向做成的作品。
@@ -70,37 +74,23 @@ export function DriveChip({ own }: { own: boolean }) {
 }
 
 /** 原点：一直陪着用户的那颗核，停在这里。点它看参考的原文，点下面那行回到讨论 */
-const OriginNode = memo(function OriginNode({ data, selected }: NodeProps & { data: { title: string; turns: number; count: number; articles: number; own: boolean } }) {
+const OriginNode = memo(function OriginNode({ data, selected }: NodeProps & { data: { title: string; articles: number; own: boolean } }) {
   const patch = useWorkbench(state => state.patch), armed = useWorkbench(state => state.armed);
   const session = useSession(), states = cracksOf(session, session.origin?.id);
   return <div className="emw-origin"><Asking id={session.origin?.id} />
     <button type="button" className="emw-sun nodrag" data-testid="sun" aria-pressed={Boolean(selected)} aria-label={`目标和参考的 ${data.articles} 份材料`} onClick={event => { if (armed) return; event.stopPropagation(); patch({ selected: selected ? undefined : 'origin' }); }}><Sun large />{states.length > 0 && <i className="emw-tree-crack" data-left={states.includes('open') || undefined} aria-hidden="true" />}<span><b>{data.articles}</b>份材料</span></button>
     <div className="emw-origin-title"><DriveChip own={data.own} /><h2>{data.title}</h2></div>
-    {data.own && <button type="button" className="emw-origin-back nodrag" onClick={event => { event.stopPropagation(); patch({ view: 'discussion', selected: undefined }); }}><MessagesSquare size={14} aria-hidden />{data.turns ? `来自 ${data.turns} 轮讨论，${data.count} 段原文` : data.count ? `来自 ${data.count} 段原文` : '回到讨论'}</button>}
-    <OriginGoals />
+    <div className="emw-origin-links nodrag">
+      <button type="button" data-testid="origin-details" aria-expanded={!!selected} onClick={event => { event.stopPropagation(); patch({ selected: selected ? undefined : ORIGIN }); }}><FileText size={14} aria-hidden />查看详情</button>
+      {data.own && <button type="button" onClick={event => { event.stopPropagation(); patch({ view: 'discussion', selected: undefined }); }}><MessagesSquare size={14} aria-hidden />回到讨论</button>}
+    </div>
     <Dock type="source" side={Position.Bottom} />
   </div>;
 });
 
 /**
- * 原点下面三行：你说想要的、材料里本来写的目标、两者没对上的地方。没对上的那一句往往才是真正要解决的矛盾，
- * 可以冲着它直接长一个方向。早先的原点没有这三样，就只写当时要做的那句或者最后问的那句
+ * 行星的亮面朝着核。挪动以后跟着变，粗到十五度一档，拖着走的时候不会一直重画。
  */
-function OriginGoals() {
-  const session = useSession(), busy = useWorkbench(s => s.busy), grow = useWorkbench(s => s.grow);
-  const o = session.origin;
-  if (!o) return null;
-  const asked = o.asked ?? (session.focus || [...session.messages].reverse().find(m => m.role === 'user')?.text);
-  if (!asked && !o.stated) return null;
-  return <dl className="emw-goals nodrag" data-testid="origin-goals" onClick={event => event.stopPropagation()}>
-    {asked && <div><dt>你说的</dt><dd data-testid="goal-asked">{clip(asked, 80)}</dd></div>}
-    {o.stated && <div><dt>文档里写的</dt><dd data-testid="goal-stated">{o.stated}</dd></div>}
-    {o.gap && <div data-gap><dt>没对上</dt><dd data-testid="goal-gap">{o.gap}
-      {session.canEdit && <button type="button" data-testid="grow-gap" disabled={busy || Boolean(runningOf(session))} onClick={() => void grow({ kind: 'root', prompt: o.gap })}><Sprout size={13} aria-hidden />冲着这个矛盾长一个方向</button>}</dd></div>}
-  </dl>;
-}
-
-/** 行星的亮面朝着核。挪动以后跟着变，粗到十五度一档，拖着走的时候不会一直重画 */
 function useLit(id: string) {
   return useStore(s => {
     const me = s.nodeLookup.get(id)?.internals.positionAbsolute, node = s.nodeLookup.get(ORIGIN), sun = node?.internals.positionAbsolute;
@@ -121,7 +111,11 @@ const DirectionNode = memo(function DirectionNode({ id, data, selected }: NodePr
   const { direction: d, tones, onPath } = data;
   const run = growingRun(session), mine = run?.nodeId === d.id;
   const kids = kidsOf(session, d.id).length, tried = triedOf(session, d.id), failed = tried?.find(r => r.held === false);
-  const explore = !kids && session.canEdit && <button type="button" className="nodrag" data-tour-id="emergence-explore-btn" disabled={busy || Boolean(run)} onClick={event => { event.stopPropagation(); void grow({ kind: 'explore', nodeId: d.id }); }} aria-label={`继续探索：${d.title}`}>{mine ? <MapSpinner size={13} /> : <Compass size={14} aria-hidden />}{mine ? '探索中' : '继续探索'}</button>;
+  const explore = !kids && session.canEdit && <button type="button" className="nodrag" data-tour-id="emergence-explore-btn" disabled={busy || Boolean(run)} onClick={event => {
+    event.stopPropagation();
+    if (useWorkbench.getState().selected && !selected) patch({ selected: d.id, reading: undefined });
+    void grow({ kind: 'explore', nodeId: d.id });
+  }} aria-label={`继续探索：${d.title}`}>{mine ? <MapSpinner size={13} /> : <Compass size={14} aria-hidden />}{mine ? '探索中' : '继续探索'}</button>;
   return <article className="emw-dir" data-planet={planetOf(session, d)} data-kind={d.kind} data-selected={selected || undefined} data-path={onPath || undefined} data-testid="direction-card" data-id={d.id}>
     <Dock type="target" side={Position.Top} style={TOP} />
     <ProbeFx id={d.id} /><Asking id={d.id} />
@@ -262,17 +256,9 @@ function JoinEdge({ sourceX: x, sourceY: y, targetX: tx, targetY: ty, data }: Ed
 /** 上一级到下一层：从卡片底边正中落下来，弯进下一张的行星 */
 function BranchEdge({ sourceX, sourceY, targetX, targetY, data }: EdgeProps) {
   const { out, into } = data as Pick<Box, 'out' | 'into'>;
-  const end = into?.y ?? targetY - ROW_GAP / 2;
-  const mid = (sourceY + targetY) / 2;
-  let path = `M${sourceX} ${sourceY}`;
-  if (!out && !into) path += `C${sourceX} ${mid} ${targetX} ${mid} ${targetX} ${targetY}`;
-  else {
-    if (out) path += `V${out.y}H${out.x}`;
-    path += `V${end}H${into?.x ?? targetX}`;
-    if (into) path += `V${targetY - ROW_GAP / 2}H${targetX}`;
-    path += `V${targetY}`;
-  }
-  return <path d={path} className="emw-strand" pathLength={1} style={{ stroke: data!.color as string }} />;
+  const path = `M${sourceX} ${sourceY}` + branchCurve({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }, out, into);
+  const delay = data?.delay as number | undefined;
+  return <path d={path} className="emw-strand" pathLength={1} style={{ stroke: data!.color as string, animationDelay: delay == null ? undefined : (475 + delay) + 'ms' }} />;
 }
 const nodeTypes = { origin: OriginNode, slot: SlotNode, emergence: DirectionNode, shelf: ShelfNode, ghost: GhostNode };
 const edgeTypes = { strand: StrandEdge, twig: TwigEdge, join: JoinEdge, branch: BranchEdge };
@@ -281,10 +267,10 @@ const tonesOf = (s: Session, refs: EmergenceRef[]) => { const all = [...new Set(
 const planetVar = (s: Session, d: Direction) => `var(--emw-planet-${planetOf(s, d)})`;
 
 /** 画布顶上一排：能往哪长、哪里还要处理、怎么展开、袋子里攒了几个 */
-function MapBar({ expandAll, onJump }: { expandAll: boolean; onJump: (id: string) => void }) {
+function MapBar({ depth, overview, toggle, onJump }: { depth: number; overview: boolean; toggle?: () => void; onJump: (id: string) => void }) {
   const session = useSession();
   const waiting = useWorkbench(state => state.busy), bagOpen = useWorkbench(state => state.bagOpen);
-  const { grow, patch, setExpandAll } = useWorkbench.getState();
+  const { grow, patch } = useWorkbench.getState();
   const combos = session.directions.filter(d => d.kind === 'combo').length, dreams = session.directions.filter(d => d.kind === 'dream').length;
   const pairs = openPairs(session).length, run = growingRun(session), busy = waiting || Boolean(run), own = session.canEdit;
   const targets = new Set(session.directions.map(d => d.id));
@@ -293,15 +279,18 @@ function MapBar({ expandAll, onJump }: { expandAll: boolean; onJump: (id: string
   const open = session.probes.filter(p => p.state === 'open' && targets.has(p.nodeId));
   const kept = session.directions.filter(d => d.kept).length;
   const [dreaming, setDreaming] = useState(false);
-  return <aside className="emw-tree emw-mapbar" aria-label="这棵树" data-testid="tree-card">
+  return <aside className="emw-tree emw-mapbar" aria-label="这棵树" data-testid="tree-card" data-survey={overview || undefined}>
     {own && <button type="button" data-testid="mix-combo" disabled={busy || !pairs} title={pairs ? '相邻的方向两两接成一件新的事' : combos ? `相邻的都接过了，已有 ${combos} 个组合` : '至少要两个方向'}
       onClick={() => void grow({ kind: 'combine' })}>{run?.kind === 'combine' ? <MapSpinner size={13} /> : <Shuffle size={14} aria-hidden />}{combos ? '把新方向也接起来' : '把方向接起来'}</button>}
     {own && <button type="button" data-testid="mix-dream" disabled={busy} title={dreams ? `已有 ${dreams} 个设想，再想一个` : '先不管现在能不能做到'}
       onClick={() => setDreaming(true)}>{run?.kind === 'dream' ? <MapSpinner size={13} /> : <Sparkles size={14} aria-hidden />}放开了想</button>}
     {open.length > 0 && <button type="button" className="emw-todo" data-testid="todo" title="追问出来、还没处理的问题。点一下跳到那张卡" onClick={() => onJump(open[0].nodeId === originId ? ORIGIN : open[0].nodeId)}><i aria-hidden />待处理 {open.length}</button>}
     <span className="emw-mapbar-gap" />
-    <button type="button" data-testid="expand-toggle" aria-pressed={expandAll} title={expandAll ? '只看选中的那一支，其余收起' : '每一支都展开'} onClick={() => setExpandAll(!expandAll)}>
-      {expandAll ? <ChevronsDownUp size={14} aria-hidden /> : <ChevronsUpDown size={14} aria-hidden />}{expandAll ? '只看选中的这一支' : '全部展开'}</button>
+    {toggle && <button type="button" data-testid="overview" className="emw-survey" aria-pressed={overview}
+      title={overview ? '回到刚才的位置和缩放比例' : '查看全图，包含已收起的方向'} onClick={toggle}>
+      {overview ? <LocateFixed size={16} aria-hidden /> : <Orbit size={16} aria-hidden />}
+      {overview ? depth ? `回到第 ${depth} 层` : '回到画布' : '看全局'}
+    </button>}
     {dreaming && <DreamAsk onClose={() => setDreaming(false)} />}
     <button type="button" className="emw-bag-btn" data-testid="bag" aria-expanded={bagOpen} data-count={kept} onClick={() => patch({ bagOpen: !bagOpen })}><ShoppingBag size={15} aria-hidden />好想法<b>{kept}</b></button>
   </aside>;
@@ -341,12 +330,12 @@ function Bag({ onJump }: { onJump: (id: string) => void }) {
 const cardSize = () => { const el = document.querySelector('.emw-tree'); return { width: 0, height: el ? el.clientHeight + 8 : 0 }; };
 
 /** 给新长出来的让位时，已有的卡滑过去，线跟着走；新卡直接落在自己的位置 */
-function useGlide(target: Map<string, Box>) {
+function useGlide(target: Map<string, Box>, arriving: boolean) {
   const [shown, setShown] = useState(target);
   const last = useRef(target);
   useEffect(() => {
     const from = last.current, start = performance.now();
-    const still = isStill() || ![...target].some(([id, b]) => { const a = from.get(id); return a && Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > 1; });
+    const still = arriving || isStill() || ![...target].some(([id, b]) => { const a = from.get(id); return a && Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > 1; });
     let frame = 0;
     const step = () => {
       const t = still ? 1 : Math.min(1, (performance.now() - start) / 380), k = 1 - (1 - t) ** 3;
@@ -356,7 +345,7 @@ function useGlide(target: Map<string, Box>) {
     };
     step();
     return () => cancelAnimationFrame(frame);
-  }, [target]);
+  }, [target, arriving]);
   const startAt = (positions: ReadonlyMap<string, { x: number; y: number }>) => {
     const from = new Map(last.current);
     for (const [id, at] of positions) if (from.has(id)) from.set(id, { ...from.get(id)!, ...at });
@@ -376,7 +365,8 @@ function readOrder(key: string | undefined): string[] {
 }
 
 type CanvasCapture = { nodes: ReadonlySet<string>; branch?: string; onFramed: () => void };
-type MapProps = { session: Session; narrow?: boolean; capture?: CanvasCapture };
+type MapProps = { session: Session; narrow?: boolean; capture?: CanvasCapture; preparing?: boolean; arriving?: boolean; trailSlot?: HTMLElement | null };
+const travel = (ms: number) => ({ duration: isStill() ? 0 : ms, interpolate: 'linear' as const, ease: (t: number) => t*t*t*(10 + t*(6*t - 15)) });
 
 function CaptureFrame({ ready }: { ready: () => void }) {
   const flow = useReactFlow();
@@ -397,7 +387,9 @@ function CaptureFrame({ ready }: { ready: () => void }) {
   return null;
 }
 
-function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { orderKey?: string }) {
+function MapInner({ session, narrow = false, capture, orderKey, preparing, arriving = false, trailSlot }: MapProps & { orderKey?: string }) {
+  const measuring = useRef(preparing);
+  measuring.current = preparing;
   const lit = useWorkbench(s => s.lit), selected = useWorkbench(s => s.selected), patch = useWorkbench(s => s.patch);
   const armed = useWorkbench(s => s.armed), probe = useWorkbench(s => s.probe);
   const expandAll = useWorkbench(s => s.expandAll), bagOpen = useWorkbench(s => s.bagOpen);
@@ -410,7 +402,9 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   const picked = session.directions.find(d => d.id === selected);
   const growing = growingRun(session);
   /* 占位卡的内容随着写随时在变，排版只看它挂在哪 */
-  const draft = growing ? growingAt(session) : undefined;
+  const plan = useBranchPlan(capture ? undefined : growing, session.directions);
+  const still = useStill();
+  const draft = growing && growing.kind !== 'explore' ? growingAt(session) : undefined;
   const spot = draft ? `${draft.id}|${draft.parentId}|${draft.parents?.join()}` : '';
   const latestDraft = useRef(draft); latestDraft.current = draft;
   const ghost = useMemo(() => spot ? latestDraft.current : undefined, [spot]);
@@ -424,24 +418,43 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     return row.length === 3 && row.every(d => d.parentId === ORIGIN) ? row.map(d => d.id) : undefined;
   }, [directions]);
   /* 展开哪一支：点到哪条就是哪条，正在往下想的那条先展开，都没有就停在最近拆出来的那一层。关掉右侧也不收起 */
-  const [chosen, setChosen] = useState(() => latestOpen(session));
+  const [chosen, setChosen] = useState(picked?.id);
+  const [survey, setSurvey] = useState<{ view: Viewport; width: number; height: number; selected?: string }>();
+  const deep = useMemo(() => directions.some(d => !inBand(d)), [directions]);
+  const chart = useMemo(() => survey && constellation({ directions, works: [] }, order, width, height), [survey, directions, order, width, height]);
+  const [leavingChart, setLeavingChart] = useState<typeof chart>();
+  const drawing = chart ?? (still ? undefined : leavingChart);
+  useEffect(() => {
+    if (chart || still) { setLeavingChart(chart); return; }
+    if (!leavingChart) return;
+    const timer = setTimeout(() => setLeavingChart(undefined), 360);
+    return () => clearTimeout(timer);
+  }, [chart, still, leavingChart]);
   const exploring = growing?.kind === 'explore' ? growing.nodeId : undefined;
   // 刷新生成结果时，右侧可能还在读上一级，不能让它收起刚展开的分支。
   useEffect(() => { if (selected && selected !== ORIGIN) setChosen(selected); }, [selected]);
   useEffect(() => { if (exploring) setChosen(exploring); }, [exploring]);
-  const open = capture ? capture.branch : exploring ?? chosen;
-  const target = useMemo(() => layoutTree({ directions, works }, ghost, id => sizes.get(id)?.height, open, expandAll, order), [directions, works, ghost, sizes, open, expandAll, order]);
-  const { shown: glide, startAt } = useGlide(target);
-  const { nodes, edges } = useMemo(() => {
+  const open = capture ? capture.branch : exploring ?? chosen ?? latestOpen(session);
+  const light = useMemo(() => branchLight({ directions }, exploring ?? (selected === ORIGIN ? undefined : chosen)), [directions, exploring, selected, chosen]);
+  const focused = !capture && !armed && !lit && (deep || !!exploring) && light.path.length > 0;
+  const target = useMemo(() => layoutTree({ directions, works, branch: plan }, ghost, id => sizes.get(id)?.height, open, expandAll, order), [plan, directions, works, ghost, sizes, open, expandAll, order]);
+  const { shown: glide, startAt } = useGlide(target, arriving);
+  const riding = useRef(arriving);
+  riding.current = arriving;
+  const { nodes, edges, boxes } = useMemo(() => {
     const boxes = capture ? target : new Map([...target].map(([id, b]) => [id, glide.get(id) ?? b]));
     /* 正在看某一段原文：没用到它的暗下去，通向它们的线也暗 */
     const dark = new Set(lit ? session.directions.filter(x => !lit.includes(x.id)).flatMap(x => [x.id, shelfOf(x.id)]) : []);
     const base = (id: string) => {
       const box = boxes.get(id) ?? { x: 0, y: 0, w: LANE };
-      return { id, position: moved.get(id) ?? { x: box.x, y: box.y }, measured: sizes.get(id), className: dark.has(id) ? 'emw-enter emw-dim' : 'emw-enter', style: { width: box.w } };
+      const subdued = focused && id !== ghost?.id && !light.visible.has(id);
+      const className = dark.has(id) ? 'emw-enter emw-dim' : subdued ? 'emw-enter emw-aside' : 'emw-enter';
+      return { id, position: moved.get(id) ?? { x: box.x, y: box.y }, measured: sizes.get(id), className, style: { width: box.w } };
     };
-    const nodes: Node[] = [{ ...base('origin'), type: 'origin', ariaLabel: `目标：${session.origin!.title}`, data: { title: session.origin!.title, turns: session.messages.filter(m => m.role === 'user').length, count: session.fed || goalRefs(session).length, articles: session.materials.length, own: session.canEdit }, selected: selected === 'origin' }];
+    const nodes: Node[] = [{ ...base('origin'), type: 'origin', ariaLabel: `目标：${session.origin!.title}`, data: { title: session.origin!.title, articles: session.materials.length, own: session.canEdit }, selected: selected === 'origin' }];
     const edges: Edge[] = [];
+    const arrivals = new Map(!plan || still ? [] : kidsOf(session, plan.parent, plan.id)
+      .filter(d => !plan.known.has(d.id)).map((d, i) => [d.id, i * 110]));
     const link = (d: Direction) => {
       /* 组合和设想从两条的侧面接过来；没展开的那几条不在画布上，线也不画 */
       /* 组合和设想只从离它最近的那一条接过来，其余几条写在卡上：一排卡之间拉几条线，必然从别的卡后面穿过去 */
@@ -454,12 +467,16 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
       /* 上一级下面挂着作品，线从作品架底下出来，不从架子上穿过去 */
       const shelf = boxes.has(shelfOf(parent.id));
       return edges.push({ id: `${parent.id}>${d.id}`, source: shelf ? shelfOf(parent.id) : parent.id, ...(shelf ? {} : { sourceHandle: 'c' }), target: d.id, type: 'branch',
-        data: { color: planetVar(session, parent), ...branchTurns(boxes, moved, parent.id, d.id) } });
+        data: { color: planetVar(session, parent), delay: arrivals.get(d.id), ...branchTurns(boxes, moved, parent.id, d.id) } });
     };
-    const path = new Set(pathTo(session, open));
+    const path = capture ? new Set(pathTo(session, open)) : light.route;
     for (const d of session.directions) {
       if (!target.has(d.id)) continue;
-      nodes.push({ ...base(d.id), type: 'emergence', ariaLabel: d.title, selected: selected === d.id, data: { direction: d, tones: tonesOf(session, d.refs), onPath: path.has(d.id) } satisfies DirectionData });
+      const node = base(d.id), delay = arrivals.get(d.id);
+      if (d.id === plan?.parent && !still) node.className += ' emw-branch-source';
+      nodes.push({ ...node, type: 'emergence', ariaLabel: d.title, selected: selected === d.id,
+        ...(delay != null && { className: node.className + ' emw-branch-born', style: { ...node.style, '--wait': `${delay}ms` } as CSSProperties }),
+        data: { direction: d, tones: tonesOf(session, d.refs), onPath: path.has(d.id) } satisfies DirectionData });
       link(d);
     }
     for (const d of session.directions) {
@@ -474,11 +491,16 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     }
     if (growing?.kind !== 'root' && session.canEdit) nodes.push({ ...base('slot'), type: 'slot', draggable: false, selectable: false, data: {} });
     if (capture) return {
+      boxes,
       nodes: nodes.filter(n => capture.nodes.has(n.id)),
       edges: edges.filter(e => capture.nodes.has(e.source) && capture.nodes.has(e.target)),
     };
-    return { nodes, edges: edges.map(e => dark.has(e.target) ? { ...e, className: 'emw-dim' } : e) };
-  }, [lit, session, selected, ghost, draft, growing, sizes, moved, target, glide, open, capture]);
+    return { boxes, nodes, edges: edges.map(e => {
+      if (dark.has(e.target)) return { ...e, className: 'emw-dim' };
+      if (!focused || e.target === ghost?.id) return e;
+      return { ...e, className: path.has(e.target) ? 'emw-route' : light.visible.has(e.target) ? '' : 'emw-aside' };
+    }) };
+  }, [plan, still, lit, session, selected, ghost, draft, growing, sizes, moved, target, glide, open, capture, focused, light]);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const measured = changes.filter(c => c.type === 'dimensions' && c.dimensions), dragged = changes.filter(c => c.type === 'position' && c.position);
@@ -517,13 +539,49 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   }, [store]);
   const bare = useCallback((view: Viewport, card: { l: number; t: number; r: number; b: number }) => reveal(view, card, viewRoom()), [viewRoom]);
   const shown = useCallback((view: Viewport, id?: string): Viewport => {
-    const { width, nodeLookup } = store.getState(), now = latest.current, node = id ? nodeLookup.get(id) : undefined, box = id ? now.target.get(id) : undefined;
+    const { width, height, nodeLookup } = store.getState(), now = latest.current, node = id ? nodeLookup.get(id) : undefined, box = id ? now.target.get(id) : undefined;
     if (!id || !box || !width) return view;
-    const at = held.current.get(id) ?? box, ring = 10, planet = node?.type === 'emergence' || node?.type === 'ghost' ? 34 : 0;
+    const at = held.current.get(id) ?? box, ring = 10, planet = node?.type === 'ghost' ? 34 : 0;
+    // 上下分栏时，先给上下工具条让位，选中的卡仍以阅读字号为下限。
+    if (height < 500 && now.dense && now.picked === id && node?.type === 'emergence') {
+      const cardH = now.sizes.get(id)?.height ?? 300;
+      const fit = Math.max(.8, (height - 148) / (cardH + 2 * ring));
+      if (view.zoom > fit) {
+        const center = at.x + box.w / 2;
+        view = { x: view.x + center * (view.zoom - fit), y: 50 - at.y * fit, zoom: fit };
+      }
+    }
     return bare(view, id === 'origin' ? { l: at.x + box.w / 2 - 62, t: at.y, r: at.x + box.w / 2 + 62, b: at.y + 138 }
       : { l: at.x - ring, t: at.y - ring - planet, r: at.x + box.w + ring, b: at.y + (now.sizes.get(id)?.height ?? 90) + ring });
   }, [store, bare]);
   const manual = useRef(false);
+  const reader = useAuthStore(s => s.user?.userId);
+  const [bookmark] = useState(() => !capture && !preparing && selected && session.canEdit
+    ? stopsOf(reader).find(m => m.tree === session.id && m.node === selected && m.frame) : undefined);
+  const restoring = useRef(bookmark?.frame);
+  // 记住卡片在画面里的相对位置。换了屏幕、节点高度或旁支后依然对准同一个方向。
+  useEffect(() => {
+    if (!reader || !session.canEdit || capture || survey || preparing || growing || !selected || selected === ORIGIN) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const save = () => {
+      timer = undefined;
+      const box = latest.current.target.get(selected), { transform: [tx, ty, zoom], width, height } = store.getState();
+      if (!box || !width || !height || restoring.current || latest.current.picked !== selected) return;
+      const pos = held.current.get(selected) ?? box;
+      const x = (tx + (pos.x + box.w / 2) * zoom) / width, y = (ty + pos.y * zoom) / height;
+      if (x <= 0 || x >= 1 || y < -.3 || y >= 1) return;
+      saveStop(reader, { tree: session.id, node: selected, depth: pathTo(latest.current, selected).length, frame: { x, y, zoom } });
+    };
+    // 触控板滚动不会稳定触发 onMoveEnd。只在镜头停稳后保存，跳过转场和全局取景。
+    const off = store.subscribe((next, prev) => {
+      if (riding.current || next.transform === prev.transform) return;
+      clearTimeout(timer);
+      timer = setTimeout(save, 180);
+    });
+    return () => { off(); if (timer) { clearTimeout(timer); save(); } };
+  }, [store, reader, session.id, session.canEdit, capture, survey, preparing, growing, selected]);
+  const navigating = useRef<string>();
+  const returning = useRef(false);
   const beforeOverview = useRef<number>();
   const resumeReading = useCallback((view: Viewport) => {
     const next = readingView(view, beforeOverview.current);
@@ -532,6 +590,7 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   }, []);
   /* 回看主方向时优先保留三张主卡。拖动后只让出当前卡，不抢回用户摆好的位置。 */
   const show = useCallback((id: string, down = true) => {
+    if (survey) return;
     const current = flow.getViewport(), view = down ? resumeReading(current) : current;
     const now = latest.current, at = now.target.get(id), height = (k: string) => now.sizes.get(k)?.height ?? 300;
     if (down && !manual.current && now.primaryIds?.includes(id)) {
@@ -544,10 +603,11 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     const card = shown(view, id), both = row.length ? bare(card, { l: Math.min(at!.x, ...row.map(b => b.x)) - 10, t: at!.y - 44, r: Math.max(at!.x + at!.w, ...row.map(b => b.x + b.w)) + 10, b: Math.max(...row.map(b => b.y + height(b.id))) + 10 }) : card;
     const next = shown(both, id) === both ? both : card;
     if (next !== current) void flow.setViewport(next, { duration: isStill() ? 0 : 260 });
-  }, [flow, shown, bare, viewRoom, resumeReading]);
+  }, [flow, shown, bare, viewRoom, resumeReading, survey]);
 
   /* 按最终位置取景，不按滑到一半的位置。 */
   const frame = useCallback((all = false) => {
+    if (survey) return;
     const { width, height } = store.getState(), now = latest.current;
     if (!width || !now.target.size) return;
     const room = { width, height, card: cardSize(), dense: now.dense }, size = (id: string) => now.sizes.get(id)?.height;
@@ -556,15 +616,29 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
       ? { ids: now.primaryIds, screen: viewRoom(true) } : undefined;
     // 窄窗在绘制前会收起自动展开的详情，首屏只看仍然选中的卡，忽略上次的焦点。
     const focus = primary && !now.dense ? now.picked : now.focus;
-    const start = all ? wholeView(boxes, size, room) : openingView(boxes, size, room, focus, primary);
+    // 首页星球长成的第一棵树必须让球和整排方向都留在镜头里。点选后沿用阅读视角。
+    const start = all || measuring.current ? wholeView(boxes, size, room) : openingView(boxes, size, room, focus, primary);
     const view = all || (now.picked && primary?.ids.includes(now.picked)) ? start : shown(start, now.picked);
-    void flow.setViewport(view, { duration: isStill() ? 0 : 420 });
-  }, [flow, store, shown, viewRoom]);
+    void flow.setViewport(view, { duration: isStill() || measuring.current || riding.current ? 0 : 420 });
+  }, [flow, store, shown, viewRoom, survey]);
 
   // 只跟随正在生成的这一轮。旧画布、同一方向上次的回答和缩略图都不跟随。
   const follow = useRef<{ id: string; parent?: string; selected?: string; previewed?: string }>();
   const viewEpoch = useRef(0);
   const runId = growing?.id;
+  useEffect(() => {
+    const saved = restoring.current;
+    if (!saved) return;
+    if (selected !== bookmark?.node || !selected || survey || runId || manual.current) { restoring.current = undefined; return; }
+    const box = target.get(selected);
+    if (!width || !height || !box || !sizes.has(selected)) return;
+    restoring.current = undefined;
+    manual.current = true;
+    returning.current = true;
+    requestAnimationFrame(() => { returning.current = false; });
+    const { x, y, zoom } = saved;
+    void flow.setViewport(shown({ x: x * width - (box.x + box.w / 2) * zoom, y: y * height - box.y * zoom, zoom }, selected));
+  }, [bookmark, target, sizes, selected, survey, runId, width, height, flow, shown]);
   useEffect(() => {
     if (capture || !runId) return;
     viewEpoch.current++;
@@ -576,6 +650,24 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     // 收起侧栏或重新打开正在探索的父卡仍在同一支，只有另选卡片才交还视野。
     if (selected && selected !== batch.parent && selected !== batch.selected) { follow.current = undefined; return; }
     if (selected) batch.selected = selected;
+    if (batch.parent && plan?.id === batch.id && runId) {
+      if (batch.previewed || !width || !height || !sizes.get(batch.parent)) return;
+      const parent = target.get(batch.parent);
+      if (!parent) return;
+      const children = kidsOf({ directions }, batch.parent, batch.id);
+      const seats = Array.from({ length: plan.expected }, (_, i) => {
+        const id = children[i]?.id ?? branchSeat(batch.id,i);
+        const seat = target.get(id);
+        return seat && { ...seat, height: sizes.get(id)?.height ?? 334 };
+      }).filter((b): b is Box & { height: number } => !!b);
+      if (!seats.length) return;
+      const room = viewRoom();
+      const next = branchView(resumeReading(flow.getViewport()), { ...parent, ...held.current.get(batch.parent) }, seats,
+        { ...room, below: selected ? 92 : 22 });
+      batch.previewed = plan.id;
+      void flow.setViewport(next, travel(980));
+      return;
+    }
     // 开始时露出正在写的卡，结束时按实际尺寸一次摆好整排。逐字更新不追着挪。
     if (runId && (!ghost || (batch.previewed && (batch.parent || batch.previewed === ghost.id)))) return;
     // 追问锁定父卡，追加主方向、组合和设想只看本轮的首排结果。
@@ -585,20 +677,23 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     // 停止或失败时，占位卡已经消失，不能让镜头停在空处。
     if (!row.length) { follow.current = undefined; frame(); return; }
     if (!width || !height || row.some(d => !target.has(d.id) || !sizes.get(d.id)?.height)) return;
-    const handle = requestAnimationFrame(() => {
+    const settle = () => {
       if (follow.current !== batch) return;
       const cards = row.map(({ id }) => ({ ...target.get(id)!, ...held.current.get(id), height: sizes.get(id)!.height }));
-      const view = flow.getViewport(), next = revealResults(resumeReading(view), cards, viewRoom());
+      const view = flow.getViewport(), room = viewRoom();
+      const next = revealResults(resumeReading(view), cards, batch.parent && !selected ? { ...room, below: 22 } : room);
       if (runId) batch.previewed = ghost?.id;
       else follow.current = undefined;
-      if (next !== view) void flow.setViewport(next, { duration: isStill() ? 0 : 320, interpolate: 'linear' });
-    });
+      if (next !== view) void flow.setViewport(next, { duration: isStill() ? 0 : batch.parent ? 680 : 320, interpolate: 'linear' });
+    };
+    if (batch.parent && plan && !runId && !still) return;
+    const handle = requestAnimationFrame(settle);
     return () => cancelAnimationFrame(handle);
-  }, [runId, capture, selected, directions, ghost, width, height, target, sizes, flow, viewRoom, frame, resumeReading]);
+  }, [plan, still, runId, capture, selected, directions, ghost, width, height, target, sizes, flow, viewRoom, frame, resumeReading]);
   useEffect(() => {
-    if (capture || follow.current) return;
+    if (capture || survey || follow.current || manual.current || restoring.current) return;
     return deferFraming(viewEpoch, 120, () => frame());
-  }, [scene, frame, capture]);
+  }, [scene, frame, capture, survey]);
   /* 手上拿着论点就追问它，没拿就打开它。点和键盘一样 */
   const take = (id: string, type?: string) => {
     if (type !== 'emergence' && type !== 'origin') return;
@@ -610,9 +705,23 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   };
   /* 换卡、聚焦分支或右侧开合时重新检查可见范围。流式刷新不能把镜头抢回父卡。 */
   useEffect(() => {
-    if (capture || !selected || follow.current) return;
+    if (returning.current) { returning.current = false; return; }
+    if (restoring.current) return;
+    if (capture || survey || !selected || follow.current) return;
+    if (navigating.current === selected) {
+      // 从星图跳到另一支时，先等侧栏和折叠分支完成排版，再用同一台相机直达。
+      return deferFraming(viewEpoch, 64, () => {
+        const box = latest.current.target.get(selected);
+        navigating.current = undefined;
+        if (!box) return;
+        const at = held.current.get(selected) ?? box;
+        const h = latest.current.sizes.get(selected)?.height ?? 290;
+        const view = { zoom: 1, x: width / 2 - at.x - box.w / 2, y: height / 2 - at.y - h / 2 };
+        void flow.setViewport(shown(view, selected), travel(750));
+      });
+    }
     return deferFraming(viewEpoch, 60, () => show(selected));
-  }, [selected, narrow, width, height, show, capture, expandAll]);
+  }, [selected, narrow, width, height, show, shown, capture, expandAll, survey, flow]);
   /* 键盘走到没露全的卡上也一样。浏览器自己滚的那一下会被画布弹回去 */
   const seek = (event: ReactFocusEvent<HTMLElement>) => {
     const el = event.target as HTMLElement, pane = event.currentTarget, id = el.closest<HTMLElement>('.react-flow__node')?.dataset.id;
@@ -621,6 +730,7 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   const cancelFollow = () => {
     viewEpoch.current++;
     follow.current = undefined;
+    navigating.current = undefined;
   };
   const stopFollowing = () => {
     cancelFollow();
@@ -634,6 +744,29 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     beforeOverview.current ??= flow.getZoom();
     frame(true);
   };
+  useEffect(() => {
+    if (chart && width && height) void flow.setViewport(chart.view, travel(740));
+  }, [chart, flow, width, height]);
+  // 侧栏仍然可用。从那里换方向或发起新一轮时，交回阅读镜头。
+  useEffect(() => {
+    if (!survey || (!follow.current && selected === survey.selected && !armed)) return;
+    if (selected && selected !== survey.selected) navigating.current = selected;
+    else beforeOverview.current = survey.view.zoom;
+    setSurvey(undefined);
+  }, [survey, selected, armed, runId]);
+  const toggleSurvey = () => {
+    stopFollowing();
+    if (!survey) {
+      if (armed) useWorkbench.getState().arm();
+      patch({ bagOpen: false });
+      setSurvey({ view: flow.getViewport(), width, height, selected });
+      return;
+    }
+    const view = { ...survey.view, x: survey.view.x + (width - survey.width) / 2, y: survey.view.y + (height - survey.height) / 2 };
+    returning.current = true;
+    setSurvey(undefined);
+    void flow.setViewport(view, travel(720));
+  };
   const tidy = () => {
     stopFollowing();
     if (!moved.size) return;
@@ -646,33 +779,47 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     }
   };
   /* 从顶栏或袋子跳到一张卡：选中它，镜头带过去 */
-  const jump = (id: string) => { setChosen(id); patch({ selected: id }); window.setTimeout(() => show(id), 80); };
+  const jump = (id: string) => {
+    stopFollowing();
+    setSurvey(undefined);
+    setChosen(id === ORIGIN ? undefined : id);
+    patch({ selected: id, reading: undefined, bagOpen: false });
+    if (id === selected && !survey) show(id);
+    else navigating.current = id;
+  };
 
   return (
     <>
-      <ReactFlow data-armed={armed ? '' : undefined} nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} nodeDragThreshold={5}
+      {trailSlot && deep && light.path.length > 0 && createPortal(<BranchTrail session={session} path={light.path} onJump={jump} />, trailSlot)}
+      <ReactFlow data-armed={armed ? '' : undefined} data-survey={survey ? '' : undefined} nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} nodeDragThreshold={5}
         onPointerDownCapture={event => { if (event.target instanceof Element && event.target.closest('.emw-mini')) stopFollowing(); }}
         onMoveStart={event => { if (event) stopFollowing(); }} onNodeDragStart={stopFollowing}
         onNodeClick={(_, node) => take(node.id, node.type)} onFocus={seek} autoPanOnNodeFocus={false}
         onKeyDown={event => { const el = event.target as HTMLElement; if (event.key !== 'Enter' || !el.classList.contains('react-flow__node') || !el.dataset.id) return; const node = nodes.find(n => n.id === el.dataset.id); if (node?.type === 'origin' && !armed) patch({ selected: ORIGIN }); else take(el.dataset.id, node?.type); }}
-        onPaneClick={() => patch({ selected: undefined })}
-        minZoom={capture ? .01 : MIN_ZOOM} maxZoom={2} proOptions={{ hideAttribution: true }} nodesConnectable={false}
+        onPaneClick={() => { if (!survey) patch({ selected: undefined }); }}
+        minZoom={chart ? Math.min(MIN_ZOOM, chart.view.zoom) : capture ? .01 : MIN_ZOOM} maxZoom={2} proOptions={{ hideAttribution: true }} nodesConnectable={false}
         panOnScroll panOnScrollSpeed={0.8} panOnDrag zoomOnScroll={false} zoomOnPinch zoomOnDoubleClick={false}
         zoomActivationKeyCode={['Meta', 'Control']} panActivationKeyCode="Space" selectionOnDrag={false}>
         {capture ? <CaptureFrame ready={capture.onFramed} />
+          : chart ? null
           : <MiniMap position="top-right" pannable zoomable={false} ariaLabel="小地图" className="emw-mini" nodeBorderRadius={30} maskColor="var(--emw-mini-mask)"
-            nodeColor={n => n.type === 'emergence' ? planetVar(session, (n.data as DirectionData).direction) : n.type === 'origin' ? 'var(--emw-core)' : 'var(--text-muted)'} />}
+            nodeColor={n => focused && !light.visible.has(n.id) ? 'var(--text-muted)' : n.type === 'emergence' ? planetVar(session, (n.data as DirectionData).direction) : n.type === 'origin' ? 'var(--emw-core)' : 'var(--text-muted)'} />}
+        {drawing && <Constellation chart={drawing} session={session} path={light.path} onJump={jump} />}
+        {plan && !still && !capture && !survey && <BranchFlight plan={plan} session={session} run={growing} boxes={boxes} moved={moved} sizes={sizes} />}
       </ReactFlow>
-      {!capture && <><MapBar expandAll={expandAll} onJump={jump} />
+      {!capture && <><MapBar depth={light.path.length} overview={!!survey} toggle={deep ? toggleSurvey : undefined} onJump={jump} />
       {bagOpen && <Bag onJump={jump} />}
-      {picked && session.canEdit && !armed && !probingRun(session) && <NodeBar direction={picked} />}
+      {picked && !survey && !plan && session.canEdit && !armed && !probingRun(session) && <NodeBar direction={picked} />}
       <ArmedHint />
-      <div className="emw-zoom" role="group" aria-label="画布">
+      {!survey && <div className="emw-zoom" role="group" aria-label="画布">
         <button type="button" aria-label="缩小" onClick={() => { stopFollowing(); void flow.zoomOut({ duration: isStill() ? 0 : 200 }); }}><Minus size={15} /></button>
         <button type="button" aria-label="放大" onClick={() => { stopFollowing(); void flow.zoomIn({ duration: isStill() ? 0 : 200 }); }}><Plus size={15} /></button>
-        <button type="button" aria-label="查看全图" title="查看全图" onClick={overview}><Maximize size={14} aria-hidden /></button>
+        {deep ? <button type="button" data-testid="expand-toggle" aria-pressed={expandAll} aria-label={expandAll ? '收起旁支' : '展开旁支'}
+          title={expandAll ? '收起旁支' : '展开旁支'} onClick={() => useWorkbench.getState().setExpandAll(!expandAll)}>
+          {expandAll ? <ChevronsDownUp size={15} aria-hidden /> : <ChevronsUpDown size={15} aria-hidden />}</button>
+          : <button type="button" aria-label="查看全图" title="查看全图" onClick={overview}><Maximize size={14} aria-hidden /></button>}
         <button type="button" data-testid="tidy" title="对齐卡片，保留同排的左右顺序" onClick={tidy}>整理</button>
-      </div>
+      </div>}
       </>}
     </>
   );

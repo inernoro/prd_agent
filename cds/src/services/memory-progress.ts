@@ -5,7 +5,7 @@ import { deploymentPhaseBudget, deploymentPreviewMemoryCapacity } from './deploy
 import type { SchedulerService } from './scheduler.js';
 import { getLatestResourceUsage, observedBranchMiB } from './resource-usage-sampler.js';
 
-import type { MemoryPeriod, MemoryReport, MemoryBucket, MemoryReading } from '../shared/memory-progress.js';
+import { otherCoolingCauses, type CoolingPair, type MemoryPeriod, type MemoryReport, type MemoryBucket, type OtherCoolingCause } from '../shared/memory-progress.js';
 export type { MemoryPeriod };
 // Sparse counts only, no branch names, operation ids, commands or request bodies.
 export type WaitCounts = { project: string; services: number; unknown: number };
@@ -47,25 +47,37 @@ export function memoryTimeline(input: MemoryHistory, period: MemoryPeriod, proje
     return b;
   };
   let limited = false;
-  const cooled = new Set<string>();
-  let latest: number | undefined;
+  const events = new Map<string, { at: number; cause: 'memory' | OtherCoolingCause }>();
   for (const branch of branches) {
     if (branch.mirror || !projects.has(branch.projectId || 'default')) continue;
     const receipts = branch.previewReclaims || [];
     if (receipts.length >= 20) limited = true;
     for (const receipt of receipts) {
-      if (receipt.result !== 'cooled' || !['memory','startup'].includes(receipt.cause)) continue;
+      if (receipt.result !== 'cooled') continue;
+      const cause = receipt.cause === 'startup' ? 'memory' : receipt.cause;
+      if (cause !== 'memory' && !otherCoolingCauses.includes(cause)) continue;
       const t = Date.parse(receipt.at);
       if (!Number.isFinite(t) || t < from || t >= to) continue;
       const key = JSON.stringify([branch.id, receipt.operationId || receipt.at]);
-      if (!cooled.has(key)) {
-        pick(t).cooled++;
-        cooled.add(key);
-        latest = Math.max(latest ?? t,t);
-      }
+      // Preserve the original count if duplicate receipts disagree about the trigger.
+      const prior = events.get(key);
+      if (!prior || (prior.cause !== 'memory' && cause === 'memory')) events.set(key, { at: t, cause });
     }
   }
-  const lastCooling = latest === undefined ? null : { at:latest, before:null as MemoryReading|null, after:null as MemoryReading|null };
+  let lastCooling: CoolingPair | null = null;
+  let lastOtherCooling: (CoolingPair & { cause: OtherCoolingCause }) | null = null;
+  for (const { at, cause } of events.values()) {
+    const bucket = pick(at);
+    if (cause === 'memory') {
+      bucket.cooled++;
+      if (!lastCooling || at > lastCooling.at) lastCooling = { at, before: null, after: null };
+    } else {
+      const counts = bucket.otherCooling ??= {};
+      counts[cause] = (counts[cause] ?? 0) + 1;
+      if (!lastOtherCooling || at > lastOtherCooling.at) lastOtherCooling = { at, cause, before: null, after: null };
+    }
+  }
+  const pairs = [lastCooling, lastOtherCooling];
   const seen = new Set<number>();
   for (const frame of input.frames) {
     if (!Number.isFinite(frame.at) || frame.at < from || frame.at >= to || seen.has(frame.at)) continue;
@@ -88,16 +100,17 @@ export function memoryTimeline(input: MemoryHistory, period: MemoryPeriod, proje
       b.peak = Math.max(b.peak ?? 0,waiting);
     }
     // Pair only observed adjacent readings within two minutes. Never interpolate across a restart.
-    if (lastCooling && frame.at !== lastCooling.at && Math.abs(frame.at - lastCooling.at) <= 120_000) {
-      const side = frame.at < lastCooling.at ? 'before' : 'after';
-      const prev = lastCooling[side];
+    for (const pair of pairs) {
+      if (!pair || frame.at === pair.at || Math.abs(frame.at - pair.at) > 120_000) continue;
+      const side = frame.at < pair.at ? 'before' : 'after';
+      const prev = pair[side];
       if (!prev || (side === 'before' ? prev.at < frame.at : frame.at < prev.at)) {
-        lastCooling[side] = { at:frame.at, waiting,
+        pair[side] = { at:frame.at, waiting,
           freeMiB:host && frame.freeRam != null && Number.isFinite(frame.freeRam) ? frame.freeRam : null };
       }
     }
   }
-  return { from,to,persistence,truncated,bucketMs,limited,lastCooling,points:[...buckets.values()].sort((a,b)=>a.at-b.at) };
+  return { from,to,persistence,truncated,bucketMs,limited,lastCooling,lastOtherCooling,points:[...buckets.values()].sort((a,b)=>a.at-b.at) };
 }
 
 export async function readMemoryProgress(projectIds: string[], host: boolean, global: boolean, branches: () => BranchEntry[],

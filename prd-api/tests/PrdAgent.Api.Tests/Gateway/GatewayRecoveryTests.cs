@@ -238,6 +238,7 @@ public class GatewayRecoveryTests
         Assert.Equal(expected, LlmGateway.StreamFirstOutputTimeoutSeconds(request, 30));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RecoveryAndUnknownOutcome_AreQueryableThroughRealMongoLogWriter()
     {
@@ -271,6 +272,7 @@ public class GatewayRecoveryTests
         Assert.Equal("model-a", failure.Model);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("pinned", false)]
     [InlineData("offering", false)]

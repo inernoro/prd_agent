@@ -16,7 +16,7 @@ import { resolveActorFromRequest } from '../services/actor-resolver.js';
 import { operatorApprovalService, OperatorQueueFull } from '../services/operator-approval.js';
 import { isAuthenticatedHuman, isHumanSystemOwner } from '../services/human-auth.js';
 import { trustedClusterIdentity } from '../services/cluster-identity-context.js';
-import { isDatabaseOp, SQLSERVER_PREVIEW, sqlServerPreviewArgs, messages, noRequestReceipt, operatorReceipt, unreadableReceipt } from '../services/operator-receipt.js';
+import { isDatabaseOp, SQLSERVER_PREVIEW, SQLSERVER_UPGRADE, sqlServerUpgradeArgs, sqlServerPreviewArgs, messages, noRequestReceipt, operatorReceipt, unreadableReceipt } from '../services/operator-receipt.js';
 import { assertProjectAccess } from './projects.js';
 import { PUBLISHED_INDEX, indexRequestKeys } from '../services/mongo-index-approval.js';
 
@@ -90,7 +90,8 @@ function agentCapabilities(req: OperatorCaller) {
   const createOnly = access?.canCreateProjects && Array.isArray(access.projects) && !access.projects.length;
   return operatorOpRegistry.list().map(({ id, name, danger }) => {
     const requiresProjectKey = isDatabaseOp(id);
-    const requiredArgs = id === SQLSERVER_PREVIEW ? [...sqlServerPreviewArgs]
+    const requiredArgs = id === SQLSERVER_UPGRADE ? [...sqlServerUpgradeArgs]
+      : id === SQLSERVER_PREVIEW ? [...sqlServerPreviewArgs]
       : requiresProjectKey ? ['projectId', 'branchId', 'resourceId', id === 'database.sql' ? 'sql' : 'write']
       : id === PUBLISHED_INDEX ? [...indexRequestKeys]
       : id === RESTORE_LOGS ? ['projectId', 'windows'] : id === 'shell.run' ? ['command'] : [];
@@ -314,7 +315,7 @@ export function createOperatorConsoleRouter(deps: {
       res.status(400).json({ ok: false, error: 'opId is required' });
       return;
     }
-    if (opId === RESTORE_LOGS || opId === SQLSERVER_PREVIEW || opId === PUBLISHED_INDEX) {
+    if (opId === RESTORE_LOGS || opId === SQLSERVER_PREVIEW || opId === SQLSERVER_UPGRADE || opId === PUBLISHED_INDEX) {
       res.status(403).json({ ok: false, error: 'separate_approval_required' });
       return;
     }

@@ -14,6 +14,7 @@ namespace PrdAgent.Api.Tests.Gateway;
 
 public sealed class GatewayConsoleTenantAccessTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task MapSsoTicket_ConcurrentConsumptionHasExactlyOneWinnerAndRejectsExpiredTicket()
     {
@@ -127,6 +128,7 @@ public sealed class GatewayConsoleTenantAccessTests
         GatewayConfigurationProvisioning.IsSafeExternalExchangeAddress(IPAddress.Parse(rawAddress)).ShouldBeTrue();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TenantProvisioningCompensation_RemovesEveryCatchablePartialStage()
     {
@@ -160,6 +162,7 @@ public sealed class GatewayConsoleTenantAccessTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task MemberProvisioningCompensation_PreservesConcurrentWinnerDirectory()
     {
@@ -186,6 +189,7 @@ public sealed class GatewayConsoleTenantAccessTests
         (await users.Find(x => x.Id == user.Id).SingleAsync()).TenantIds.ShouldContain("tenant-a");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task HardExitRepairer_RollsBackExpiredTenantAndMemberProvisioningByExactIds()
     {
@@ -270,6 +274,7 @@ public sealed class GatewayConsoleTenantAccessTests
         reclaimedMemberOperation.RepairToken.ShouldNotBe("crashed-repairer");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task Repairer_StaleGenerationCannotApplyBusinessWritesAfterTakeover()
     {
@@ -344,6 +349,7 @@ public sealed class GatewayConsoleTenantAccessTests
             .ActiveOwnerMembershipIds.ShouldBe([member.Id]);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task HardExitRepairer_DoesNotClaimProvisioningWhileLiveRequestRenewsLease()
     {
@@ -398,6 +404,7 @@ public sealed class GatewayConsoleTenantAccessTests
         (await tenants.CountDocumentsAsync(x => x.Id == "tenant-live")).ShouldBe(0);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task OwnerAuthority_ConcurrentRemovalsAtomicallyPreserveOneOwner()
     {
@@ -425,6 +432,7 @@ public sealed class GatewayConsoleTenantAccessTests
         tenant.OwnerFenceGeneration.ShouldBe(8);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task OwnerMutationRepairer_CompletesHardExitAfterAuthoritativeRemovalAndPromotion()
     {
@@ -484,6 +492,7 @@ public sealed class GatewayConsoleTenantAccessTests
         (await operations.CountDocumentsAsync(x => x.Status == "repaired")).ShouldBe(2);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task AdversarialMatrix_TwoTenantsTwoTeamsTwoUsersAndTwoKeysPerTeamStayIsolated()
     {
@@ -562,6 +571,7 @@ public sealed class GatewayConsoleTenantAccessTests
         forbiddenWrite.ModifiedCount.ShouldBe(0);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TeamScopedLogFilter_DeveloperOnlySeesAssignedTeam()
     {
@@ -585,6 +595,7 @@ public sealed class GatewayConsoleTenantAccessTests
         visible.Select(x => x["_id"].AsString).ShouldBe(["log-a"]);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TeamScopedLogFilter_OwnerSeesAllTeamsInTenantOnly()
     {
@@ -609,6 +620,7 @@ public sealed class GatewayConsoleTenantAccessTests
         visible.Select(x => x["_id"].AsString).ShouldBe(["log-a", "log-b"]);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TeamScopedLogFilter_ViewerWithoutTeamSeesOnlyOwnFederatedLogs()
     {
@@ -634,6 +646,7 @@ public sealed class GatewayConsoleTenantAccessTests
         visible.Select(x => x["_id"].AsString).ShouldBe(["own-gateway", "own-map"]);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task TenantContext_OldSecurityVersionIsRejectedAfterPasswordChange()
     {

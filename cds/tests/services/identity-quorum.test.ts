@@ -36,6 +36,83 @@ const authority: Authority = {
 const enrolled = { _id: 'lab', origin, enabled: true, membership: membershipDigest(authority), signingKeyId: 'lab-key', stateDatabase: 'state' };
 
 describe('identity-only authority', () => {
+  it.runIf(Number(process.versions.node.split('.')[0]) >= 22)('checks a production Google site using the replica snapshot without deployment credentials', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'cds-google-replica-'));
+    const quorum = new IdentityQuorum('unused', 'auth', 'rs', 'state');
+    const production = 'https://map.example.test';
+    const site = { origin: production, revision: 'rev1', deniedUserIds: [], suspended: false,
+      application: { loginPath: '/api/v1/auth/cds/start', callbackPath: '/api/v1/auth/cds/callback' } };
+    const target = { projectId: 'p', isEnabled: true, isCanonical: true, lifecycle: 'active',
+      environment: 'production', ssh: { healthcheckUrl: production + '/api/version' } };
+    const client = new MongoClient('mongodb://127.0.0.1:27017');
+    const db = client.db('auth');
+    const session = { startTransaction: vi.fn(), commitTransaction: vi.fn(), endSession: vi.fn() };
+    // Exercise IdentityQuorum.read and the actual replica router with a local driver double.
+    const readGlobal = vi.fn(async () => ({ state: { releaseTargets: { prod: target } } }));
+    const projects = vi.fn(() => ({ toArray: async () => [
+      { doc: { id: 'p', kind: 'git', productionHostedSso: site } },
+    ] }));
+    const collections = {
+      cds_global_state: { findOne: readGlobal },
+      cds_projects: { find: projects },
+      cds_branches: { find: () => ({ toArray: async () => [] }) },
+      cds_identity_authorities: { findOne: async () => enrolled },
+      cds_oidc_artifacts: { findOne: async ({ _id }: { _id: string }) => _id === 'signing-material' ? { _id } : null },
+    };
+    vi.spyOn(db, 'collection').mockImplementation((name: string) => collections[name as keyof typeof collections] as never);
+    vi.spyOn(db, 'command').mockResolvedValue({ setName: 'rs', isWritablePrimary: true, hosts: ['a', 'b', 'c'] });
+    vi.spyOn(client, 'db').mockReturnValue(db);
+    vi.spyOn(client, 'startSession').mockReturnValue(session as never);
+    vi.spyOn(quorum, 'client', 'get').mockReturnValue(client);
+    vi.spyOn(quorum, 'connect').mockResolvedValue(db);
+    try {
+      for (const name of ['AI_ACCESS_KEY', 'CDS_AI_ACCESS_KEY', 'CDS_PASSWORD']) vi.stubEnv(name, '');
+      vi.stubEnv('CDS_IDENTITY_GOOGLE_PROJECT_ID', 'p');
+      vi.stubEnv('CDS_IDENTITY_GOOGLE_PRODUCTION_CLIENT_ID', 'local-test-client');
+      vi.stubEnv('CDS_IDENTITY_GOOGLE_PRODUCTION_CLIENT_SECRET', 'local-test-secret');
+      await mkdir(path.join(root, '.cds'));
+      await writeFile(path.join(root, '.cds', 'cluster-identity.json'), JSON.stringify(authority));
+      const routesFile = path.join(root, 'routes.json');
+      await writeFile(routesFile, '[]');
+      const app = await createIdentityReplica(quorum, { origin, repoRoot: root, webDist: root, previewHost: 'example.test', routesFile });
+      expect(projects).toHaveBeenCalledWith({}, expect.objectContaining({ session,
+        projection: expect.objectContaining({ 'doc.productionHostedSso': 1 }) }));
+      expect(readGlobal).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ session,
+        projection: expect.objectContaining({ 'state.releaseTargets': { $arrayToObject: { $map: {
+          input: { $objectToArray: { $ifNull: ['$state.releaseTargets', {}] } }, as: 'target',
+          in: { k: '$$target.k', v: { projectId: '$$target.v.projectId', isEnabled: '$$target.v.isEnabled',
+            isCanonical: '$$target.v.isCanonical', environment: '$$target.v.environment', lifecycle: '$$target.v.lifecycle',
+            ssh: { healthcheckUrl: '$$target.v.ssh.healthcheckUrl' } } },
+        } } } }) }));
+      const server = app.listen(0, '127.0.0.1');
+      try {
+        await once(server, 'listening');
+        const address = server.address();
+        if (!address || typeof address === 'string') throw new Error('missing listener');
+        const query = new URLSearchParams({ client_id: 'cds-site:project:p',
+          redirect_uri: production + '/api/v1/auth/methods/google/callback' });
+        const ready = () => new Promise<string>((resolve, reject) => {
+          get({ host: '127.0.0.1', port: address.port, path: '/api/hosted-sso/google/ready?' + query,
+            headers: { Host: new URL(origin).host } }, response => {
+            let body = '';
+            response.setEncoding('utf8').on('data', chunk => { body += chunk; });
+            response.on('end', () => resolve(body));
+          }).on('error', reject);
+        });
+        expect(JSON.parse(await ready())).toEqual({ enabled: true });
+        target.isCanonical = false;
+        expect(JSON.parse(await ready())).toEqual({ enabled: false });
+        target.isCanonical = true;
+        site.suspended = true;
+        expect(JSON.parse(await ready())).toEqual({ enabled: false });
+      } finally { server.close(); }
+    } finally {
+      vi.unstubAllEnvs();
+      await client.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   // Boot the issuer only on its supported runtime. The route contract below
   // also runs in the Node 20 control-plane test suite.
   it.runIf(Number(process.versions.node.split('.')[0]) >= 22)('serves CLI standby discovery only for a current grant and only for its projects', async () => {
@@ -201,6 +278,12 @@ describe('identity-only authority', () => {
     }
     expect(identityEndpoint('GET', '/api/oidc/.well-known/openid-configuration')).toBe(true);
     expect(identityEndpoint('POST', '/api/oidc/token')).toBe(true);
+    for (const action of ['ready', 'authorize', 'callback']) {
+      expect(identityEndpoint('GET', '/api/hosted-sso/google/' + action)).toBe(true);
+      expect(identityEndpoint('POST', '/api/hosted-sso/google/' + action)).toBe(false);
+    }
+    expect(identityEndpoint('POST', '/api/hosted-sso/google/exchange')).toBe(true);
+    expect(identityEndpoint('GET', '/api/hosted-sso/google/exchange')).toBe(false);
     expect(identityEndpoint('GET', '/api/credentials/self-check')).toBe(true);
     expect(identityEndpoint('GET', '/api/cluster/identity/status')).toBe(true);
     expect(identityEndpoint('POST', '/api/cluster/identity/status')).toBe(false);
