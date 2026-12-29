@@ -134,7 +134,7 @@ export default function LoginPage() {
   }, [returnUrlWithRef]);
   const [loading, setLoading] = useState(false);
   useEffect(() => { if (cinematic) void prepareEntryScene(); }, [cinematic]);
-  const completingLogin = useRef(false);
+  const completingLogin = useRef<number | null>(null);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -270,8 +270,8 @@ export default function LoginPage() {
         stripCdsResult();
         return;
       }
-      await completeLogin(res.data.user, res.data.accessToken, res.data.refreshToken, res.data.sessionKey);
-      if (alive && !completingLogin.current) stripCdsResult();
+      const admission = await completeLogin(res.data.user, res.data.accessToken, res.data.refreshToken, res.data.sessionKey);
+      if (alive && admission === 'rejected') stripCdsResult();
     }).catch(() => {
       if (!alive) return;
       setError('暂时无法完成 CDS 登录，请稍后重试。');
@@ -332,8 +332,8 @@ export default function LoginPage() {
           stripSsoCallbackParams();
           return;
         }
-        await completeLogin(res.data.user, res.data.accessToken, res.data.refreshToken, res.data.sessionKey);
-        if (alive && !completingLogin.current) stripSsoCallbackParams();
+        const admission = await completeLogin(res.data.user, res.data.accessToken, res.data.refreshToken, res.data.sessionKey);
+        if (alive && admission === 'rejected') stripSsoCallbackParams();
       })
       .catch((e) => {
         if (!alive) return;
@@ -402,25 +402,29 @@ export default function LoginPage() {
     accessToken: string,
     refreshToken: string,
     sessionKey: string
-  ) => {
-    completingLogin.current = true;
+  ): Promise<'admitted' | 'rejected' | 'superseded'> => {
     setAuth(user, accessToken);
     const epoch = useAuthStore.getState().authSessionEpoch;
+    completingLogin.current = epoch;
     setTokens(accessToken, refreshToken, sessionKey);
     setPermissionsLoaded(false);
 
     // 拉取后台权限（决定菜单/路由可见性与准入）
     const authz = await getAdminAuthzMe().catch(() => null);
-    if (useAuthStore.getState().authSessionEpoch !== epoch) {
-      completingLogin.current = false;
-      return;
+    if (completingLogin.current !== epoch) return 'superseded';
+    const session = useAuthStore.getState();
+    if (session.authSessionEpoch !== epoch) {
+      completingLogin.current = null;
+      if (session.isAuthenticated) return 'superseded';
+      setError('登录已中断，请重新登录。');
+      return 'rejected';
     }
     if (!authz?.success) {
       // 若无 admin.access 权限，后端会 403，这里直接回到登录态
       logout();
-      completingLogin.current = false;
+      completingLogin.current = null;
       setError(authz ? authz.error?.message || '无权限进入管理后台' : '暂时无法确认 MAP 后台访问权限，请重试。');
-      return;
+      return 'rejected';
     }
     setPermissions(authz.data.effectivePermissions || []);
     setCdnBaseUrl(authz.data.cdnBaseUrl || '', authz.data.legacyCdnBaseUrl);
@@ -440,12 +444,13 @@ export default function LoginPage() {
     } catch {
       // ignore
     }
-    if (!mounted.current) return;
+    if (!mounted.current) return 'admitted';
     const destination = resolveReturnUrl();
     if (useEntrySkinStore.getState().skin === 'companion' && ['/', '/agent-launcher'].includes(destination.split(/[?#]/)[0])) {
       markConsciousnessArrival();
     }
     navigate(destination, { replace: true });
+    return 'admitted';
   };
 
   const canUseMethods = !verifyingBinding && !emergency && !showResetPassword
@@ -496,8 +501,8 @@ export default function LoginPage() {
         return;
       }
       const { user, accessToken, refreshToken, sessionKey } = result.data;
-      await finishLogin.current(user, accessToken, refreshToken, sessionKey);
-      if (!completingLogin.current) removeResult();
+      const admission = await finishLogin.current(user, accessToken, refreshToken, sessionKey);
+      if (active && admission === 'rejected') removeResult();
     }).catch(() => {
       if (active) { setError(googleError('unavailable')); removeResult(); }
     }).finally(() => { if (active) setSsoLoading(false); });
@@ -553,7 +558,13 @@ export default function LoginPage() {
 
       // 重置密码成功，继续登录流程
       if (resetUserData) {
-        await completeLogin(resetUserData, resetAccessToken, resetRefreshToken, resetSessionKey);
+        const admission = await completeLogin(resetUserData, resetAccessToken, resetRefreshToken, resetSessionKey);
+        if (admission === 'rejected') {
+          // The password change already succeeded. Never ask the user to submit it again.
+          onBackToLogin();
+          setPassword('');
+          setError(message => '新密码已保存。' + (message || '请使用新密码登录。'));
+        }
       }
     } catch (e) {
       setResetError(e instanceof Error ? e.message : '重置密码失败');
@@ -649,7 +660,7 @@ export default function LoginPage() {
             returnUrl={returnUrlWithRef}
             onError={setError}
             onUsernameChange={(value) => { defaultUsername.current = false; setUsername(value); }}
-            onPasswordChange={setPassword}
+            onPasswordChange={(value) => { defaultUsername.current = false; setPassword(value); }}
             onRememberChange={setRememberUsername}
             onCancelVerification={verifyingBinding ? () => navigate(resolveReturnUrl(), { replace: true }) : undefined}
             onSubmit={onSubmit}

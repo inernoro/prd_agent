@@ -295,6 +295,48 @@ describe('已绑定账号的登录方式', () => {
     api.getAdminAuthzMe.mockResolvedValue({ success: true, data: { effectivePermissions: ['admin.access'] } });
   });
 
+  it('已经输入密码时迟到的通行密钥选项保留用户名', async () => {
+    let options!: (value: unknown) => void;
+    api.getSsoOptions.mockImplementationOnce(() => new Promise(resolve => { options = resolve; }));
+    await mount();
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!, 'sample-secret');
+    await act(async () => options({ success: true, data: { items: [], passkeyEnabled: true } }));
+    expect(host.querySelector<HTMLInputElement>('input[autocomplete^="username"]')!.value).toBe('admin');
+    expect([...host.querySelectorAll('button')].find(b => b.textContent === '开始身份确认')!.disabled).toBe(false);
+  });
+
+  it('旧准入结果不提前完成另一轮登录', async () => {
+    const pending: Array<(value: unknown) => void> = [];
+    api.getAdminAuthzMe.mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+    await mount();
+    methods.loginPasskey.mockResolvedValueOnce(login).mockResolvedValueOnce(login);
+    const button = [...host.querySelectorAll('button')].find(b => b.textContent === '通行密钥')!;
+    await act(async () => { button.click(); button.click(); });
+    expect(pending).toHaveLength(2);
+    await act(async () => pending[0]({ success: false, error: { message: '过期' } }));
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    await act(async () => pending[1]({ success: true, data: { effectivePermissions: ['admin.access'] } }));
+    expect(navigation.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('完成改密后准入失败返回登录页，提示已保存并清空旧密码', async () => {
+    api.getSsoOptions.mockResolvedValueOnce({ success: true, data: { items: [] } });
+    api.login.mockResolvedValueOnce({ success: true, data: { ...login.data, mustResetPassword: true } });
+    api.resetPassword.mockResolvedValueOnce({ success: true });
+    api.getAdminAuthzMe.mockResolvedValueOnce({ success: false, error: { message: '暂无后台权限' } });
+    await mount();
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!, 'sample-secret');
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === '开始身份确认')!.click());
+    for (const field of host.querySelectorAll<HTMLInputElement>('input[autocomplete="new-password"]')) {
+      await fill(field, 'example-password-1');
+    }
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === '确认设置')!.click());
+    expect(host.textContent).toContain('新密码已保存。暂无后台权限');
+    expect(host.querySelector('input[autocomplete="new-password"]')).toBeNull();
+    expect(host.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!.value).toBe('');
+  });
+
   it('浏览器自动填充与主动选择都走同一权限检查', async () => {
     useAuthStore.getState().logout('manual');
     await mount('/login?returnUrl=%2Fsettings');
