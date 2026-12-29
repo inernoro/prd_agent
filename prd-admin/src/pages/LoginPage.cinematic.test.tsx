@@ -339,6 +339,30 @@ describe('已绑定账号的登录方式', () => {
     expect(navigation.navigate).toHaveBeenCalledWith('/', { replace: true });
   });
 
+  it('企业回调准入失败时移除登录参数并保留原目标', async () => {
+    sessionStorage.setItem('prd-miduo-sso-state', 'test-state');
+    api.loginWithMiduoPlanetToken.mockResolvedValueOnce(login);
+    api.getAdminAuthzMe.mockRejectedValueOnce(new Error('internal error'));
+    await mount('/login?ssoProvider=miduo-planet&token=test-token&state=test-state&returnUrl=%2Fsettings');
+    expect(host.textContent).toContain('暂时无法确认 MAP 后台访问权限');
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(navigation.navigate).toHaveBeenCalledWith('/login?returnUrl=%2Fsettings', { replace: true });
+  });
+
+  it('刷新恢复会话后通过权限检查才恢复自动登录，登出后的过期检查无效', async () => {
+    const store = useAuthStore.getState();
+    store.logout('manual');
+    store.login({ ...login.data.user, displayName: '测试', role: 'PM' }, login.data.accessToken);
+    store.setPermissionsLoaded(false);
+    await useAuthStore.persist.rehydrate();
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: true, cdsAutoLoginPaused: true });
+    store.setPermissionsLoaded(true);
+    expect(useAuthStore.getState().cdsAutoLoginPaused).toBe(false);
+    store.logout('manual');
+    store.setPermissionsLoaded(true);
+    expect(useAuthStore.getState().cdsAutoLoginPaused).toBe(true);
+  });
+
   it('Google 未绑定时保留返回目标，不兑换、不登录', async () => {
     await mount('/login?googleLogin=unbound&returnUrl=%2Fsettings');
     expect(host.textContent).toContain('未绑定 MAP');

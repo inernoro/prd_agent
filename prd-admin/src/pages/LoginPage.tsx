@@ -333,6 +333,7 @@ export default function LoginPage() {
           return;
         }
         await completeLogin(res.data.user, res.data.accessToken, res.data.refreshToken, res.data.sessionKey);
+        if (alive && !completingLogin.current) stripSsoCallbackParams();
       })
       .catch((e) => {
         if (!alive) return;
@@ -421,7 +422,6 @@ export default function LoginPage() {
       setError(authz ? authz.error?.message || '无权限进入管理后台' : '暂时无法确认 MAP 后台访问权限，请重试。');
       return;
     }
-    useAuthStore.setState({ cdsAutoLoginPaused: false });
     setPermissions(authz.data.effectivePermissions || []);
     setCdnBaseUrl(authz.data.cdnBaseUrl || '', authz.data.legacyCdnBaseUrl);
     setPermissionsLoaded(true);

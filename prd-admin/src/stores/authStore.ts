@@ -163,7 +163,12 @@ export const useAuthStore = create<AuthState>()(
       },
       setTokens: (token, refreshToken, sessionKey) => set({ token, refreshToken, sessionKey }),
       setPermissions: (permissions) => set({ permissions: Array.isArray(permissions) ? permissions : [] }),
-      setPermissionsLoaded: (loaded) => set({ permissionsLoaded: !!loaded }),
+      // The initial login and a page reload both finish admission here. A stale
+      // completion after logout must not cancel a manual pause.
+      setPermissionsLoaded: (loaded) => set((state) => ({
+        permissionsLoaded: !!loaded,
+        cdsAutoLoginPaused: loaded && state.isAuthenticated ? false : state.cdsAutoLoginPaused,
+      })),
       setIsRoot: (isRoot) => set({ isRoot: !!isRoot }),
       setMenuCatalog: (items) => set({ menuCatalog: Array.isArray(items) ? items : [], menuCatalogLoaded: true }),
       setMenuCatalogLoaded: (loaded) => set({ menuCatalogLoaded: !!loaded }),
