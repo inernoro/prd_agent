@@ -4524,6 +4524,25 @@ describe('Branch Routes', () => {
       expect(ps).not.toHaveBeenCalled();
     });
 
+    it.each(['master-preview', 'embedded'])('内嵌执行器 %s 仍对账和清理，采样期间换代则跳过', async executor => {
+      const row = seed('local-app', executor);
+      const next = seed('next-master', executor);
+      const ps = vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockImplementationOnce(async () => {
+        next.executorId = 'master-other';
+        return new Set();
+      }).mockResolvedValue(new Set());
+      const removal = vi.spyOn(containerService, 'remove').mockResolvedValue(undefined);
+      const live = await request(server, 'GET', '/api/branches?project=default&live=true');
+      expect(live.status).toBe(200);
+      expect(row.services.api.status).toBe('stopped');
+      expect(next.services.api.status).toBe('running');
+      const result = await request(server, 'POST', '/api/branches/cleanup-damaged-containers?project=default');
+      expect(result.body).toMatchObject({ removedCount: 1, skippedBusyCount: 0 });
+      expect(ps).toHaveBeenCalledTimes(2);
+      expect(removal).toHaveBeenCalledOnce();
+      expect(removal.mock.calls[0][0]).toBe('local-app-api');
+    });
+
     it('仅刷新远程分支时不等待故障中的本机 Docker', async () => {
       const remote = seed('remote', 'worker-a');
       const ps = vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(null);

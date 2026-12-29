@@ -5844,15 +5844,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const current = new Map<ServiceState | InfraService, () => boolean>();
     const local = new Map<BranchEntry, () => boolean>();
     for (const branch of branches) {
-      if (branch.executorId || branchOperationCoordinator?.getActiveOperations(branch.id).some(op => !op.cancelled)) continue;
-      const { id, status, projectId, lastDeployAt, lastStoppedAt } = branch;
+      if (isRemoteExecutorOwned(branch.executorId) || branchOperationCoordinator?.getActiveOperations(branch.id).some(op => !op.cancelled)) continue;
+      const { id, status, projectId, lastDeployAt, lastStoppedAt, executorId } = branch;
       const services = Object.entries(branch.services || {});
       for (const [, svc] of services) {
         const { containerName, containerId, status, hostPort, errorMessage } = svc;
         current.set(svc, () => svc.containerName === containerName && svc.containerId === containerId
           && svc.status === status && svc.hostPort === hostPort && svc.errorMessage === errorMessage);
       }
-      local.set(branch, () => stateService.getBranch(id) === branch && branch.projectId === projectId && !branch.executorId
+      local.set(branch, () => stateService.getBranch(id) === branch && branch.projectId === projectId
+        && branch.executorId === executorId && !isRemoteExecutorOwned(branch.executorId)
         && branch.status === status && branch.lastDeployAt === lastDeployAt && branch.lastStoppedAt === lastStoppedAt
         && !branchOperationCoordinator?.getActiveOperations(id).some(op => !op.cancelled)
         && services.length === Object.keys(branch.services || {}).length
@@ -6741,7 +6742,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
     for (const branch of branches) {
       if (!observation.unchanged(branch)) {
-        skippedBusy.push({ branchId: branch.id, reason: branch.executorId ? '远程执行器需在所属节点核实' : '分支正在操作或采样期间已变化' });
+        skippedBusy.push({ branchId: branch.id, reason: isRemoteExecutorOwned(branch.executorId) ? '远程执行器需在所属节点核实' : '分支正在操作或采样期间已变化' });
         continue;
       }
       let branchOperationLease: BranchOperationLease | null = null;
