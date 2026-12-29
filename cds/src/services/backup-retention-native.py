@@ -171,14 +171,22 @@ if action=='promote-output':
   os.fsync(source_fd);os.fsync(target_fd)
  finally:os.close(source_fd);os.close(target_fd)
  row['promotedAt']=now;save();print(json.dumps({'promoted':True}));sys.exit(0)
-if action=='lease':
+if lease_request:
  owner=key(req['projectId'],req['serviceId']);token=req['token'];old=state['leases'].get(owner)
- if old and old['until']>now and old['token']!=token:raise ValueError('backup-or-restore-lease-held')
- state['leases'][owner]={'token':token,'until':now+600000,'kind':req['kind']};save();print(json.dumps({'leased':True}));sys.exit(0)
-if action=='release':
- owner=key(req['projectId'],req['serviceId']);old=state['leases'].get(owner)
- if old and old['token']==req['token']:del state['leases'][owner];save()
- print(json.dumps({'released':True}));sys.exit(0)
+ # Acquire, renewal and final proof all run under the same catalog lock. Never
+ # silently replace an expired or missing lease after a lost response.
+ ack={}
+ if req.get('requireCurrent'):
+  if not old or old['token']!=token or old['kind']!=req['kind'] or old['until']<=now:
+   raise ValueError('lease-continuity-unconfirmed')
+  ack['continued']=True
+ if action=='lease':
+  if old and old['until']>now and old['token']!=token:raise ValueError('backup-or-restore-lease-held')
+  state['leases'][owner]={'token':token,'until':now+600000,'kind':req['kind']};save();ack['leased']=True
+ else:
+  if old and old['token']==token:del state['leases'][owner];save()
+  ack['released']=True
+ print(json.dumps(ack));sys.exit(0)
 if action=='register':
  p=str(pathlib.Path(req['path']));parent,_=directory(pathlib.Path(p).parent)
  if not any(parent==pathlib.Path(v) or pathlib.Path(v) in parent.parents for v in req['directories']):raise ValueError('outside-declared-backup-directories')
