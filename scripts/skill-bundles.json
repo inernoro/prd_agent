@@ -157,7 +157,7 @@
       "key": "pm-starter",
       "title": "pm-starter · 产品经理入门套装",
       "version": "1.0.0",
-      "description": "产品经理一条命令装齐：底座阶段护栏、需求验证、方案先行、风险评估、PRD 写作、文档规范、验收清单、交接对齐。含 sdd-init，装完直接把工作方法落到你的项目里。",
+      "description": "产品经理一条命令装齐：底座阶段护栏、需求验证、方案先行、界面改版先看 1:1 前后对照草稿、风险评估、PRD 写作、文档规范、验收清单、交接对齐。含 sdd-init，装完直接把工作方法落到你的项目里。",
       "roles": [
         "pm"
       ],
@@ -171,6 +171,7 @@
         "phase0-guard",
         "skill-validation",
         "cds-plan",
+        "cds-contrast",
         "product-document-generator",
         "doc-writer",
         "risk-matrix",
@@ -185,7 +186,7 @@
       "key": "dev-starter",
       "title": "dev-starter · 开发入门套装",
       "version": "1.0.0",
-      "description": "开发一条命令装齐：底座阶段护栏、方案先行、风险评估、多视角自查、代码卫生、Git 冲突解决、文档规范、交接对齐。含 sdd-init，装完直接把工作方法落到你的项目里。",
+      "description": "开发一条命令装齐：底座阶段护栏、方案先行、界面改版先看 1:1 前后对照草稿、风险评估、多视角自查、代码卫生、Git 冲突解决、文档规范、交接对齐。含 sdd-init，装完直接把工作方法落到你的项目里。",
       "roles": [
         "dev"
       ],
@@ -198,6 +199,7 @@
         "sdd-init",
         "phase0-guard",
         "cds-plan",
+        "cds-contrast",
         "risk-matrix",
         "human-verify",
         "code-hygiene",
@@ -215,7 +217,7 @@
       "key": "qa-starter",
       "title": "qa-starter · 测试与验收套装",
       "version": "1.0.0",
-      "description": "测试一条命令装齐：验收测试设计、验收场景编排、真人验收清单、浏览器取证归档、多视角挑刺、风险排序。含 sdd-init，装完直接把工作方法落到你的项目里。",
+      "description": "测试一条命令装齐：验收测试设计、验收场景编排、1:1 前后视觉对照走查、真人验收清单、浏览器取证归档、多视角挑刺、风险排序。含 sdd-init，装完直接把工作方法落到你的项目里。",
       "roles": [
         "qa"
       ],
@@ -227,6 +229,7 @@
       "includes": [
         "sdd-init",
         "phase0-guard",
+        "cds-contrast",
         "acceptance-test-design",
         "scope-check",
         "acceptance-scenario-orchestrator",

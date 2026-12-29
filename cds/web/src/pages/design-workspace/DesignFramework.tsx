@@ -8006,7 +8006,7 @@ export function DesignFrameworkView({
                   const head = fw.versions.at(-1)!;
                   return (
                     <option key={fw.id} value={fw.id}>
-                      {fw.id} v{head.version} · {head.title}
+                      {fw.id === framework.id ? '切换框架' : `${fw.id} v${head.version} · ${head.title}`}
                     </option>
                   );
                 })}
