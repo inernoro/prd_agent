@@ -37,6 +37,8 @@ import './status/monitor-fonts.css';
 import './status/monitor-design-fonts.css';
 import { Plus, RefreshCw } from 'lucide-react';
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace, useCanManageConsole } from '@/components/layout/AppShell';
+import { TopBarProjectSwitcher } from '@/components/layout/TopBarProjectSwitcher';
+import { resolveScopedProjectId, useAccessibleProjects, useGlobalProjectScope, writeGlobalProjectScope } from '@/lib/globalProjectScope';
 import { Button } from '@/components/ui/button';
 import { userErrorMessage } from '@/lib/userErrorMessage';
 import { createLatestWinsGate } from '@/lib/latest-wins';
@@ -121,6 +123,9 @@ export function StatusPage(): JSX.Element {
 function MonitoringPage(): JSX.Element {
   const canManageNotifications = useCanManageConsole();
   const [searchParams, setSearchParams] = useSearchParams();
+  const globalProjectScope = useGlobalProjectScope();
+  const activeProjectId = resolveScopedProjectId(searchParams.get('project'), globalProjectScope);
+  const { projects: accessibleProjects, loading: accessibleProjectsLoading } = useAccessibleProjects();
   const location = readStatusLocation(searchParams);
   const cardOrigin = useCardGroupOrigin(location.targetId ? 'monitor:' : undefined);
   const navigate = useSurfaceNavigate();
@@ -132,7 +137,11 @@ function MonitoringPage(): JSX.Element {
     if (!targetId || !incidentId) return undefined;
     return { targetId, incidentId, reportId: searchParams.get('report') ?? undefined, detectedAt: searchParams.get('detectedAt') ?? undefined };
   }, [searchParams]);
-  const [catalogProject, setCatalogProject] = useState<string | null>(null);
+  const [catalogProject, setCatalogProject] = useState<string | null>(() => activeProjectId || null);
+  useEffect(() => {
+    setCatalogProject(activeProjectId || null);
+    setScope((prev) => (prev.projectId === (activeProjectId || null) ? prev : { ...prev, projectId: activeProjectId || null }));
+  }, [activeProjectId]);
   const [environment, setEnvironment] = useState('all');
   const [subscriptionBusy, setSubscriptionBusy] = useState(false);
   const serviceNotice = !!workspaceEntry && searchParams.get('notice') === '1';
@@ -229,7 +238,16 @@ function MonitoringPage(): JSX.Element {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  const targets = summary?.targets ?? [];
+  const rawTargets = summary?.targets ?? [];
+  const targets = useMemo(
+    () => (activeProjectId ? rawTargets.filter((t) => t.projectId === activeProjectId) : rawTargets),
+    [rawTargets, activeProjectId],
+  );
+  const visibleIncidents = useMemo(() => {
+    if (!activeProjectId) return incidents;
+    const allowed = new Set(targets.map((t) => t.id));
+    return incidents.filter((inc) => allowed.has(inc.targetId));
+  }, [incidents, activeProjectId, targets]);
   // 主列表只放主站（自定义 + 生产）；分支按项目折成汇总行，明细进模态窗。
   const filtered = useMemo(() => filterTargets(mainSiteTargets(targets), filter), [targets, filter]);
   const branchGroups = useMemo(() => {
@@ -254,14 +272,14 @@ function MonitoringPage(): JSX.Element {
   );
   // 选中项优先在全量里找（筛选掉了也不丢详情）；没有选中时按「故障优先」挑一个。
   const selected = useMemo(() => {
-    const current = selectedId ? targets.find((t) => t.id === selectedId) : undefined;
-    if (location.targetId) return targets.find((t) => t.id === location.targetId) ?? null;
-    if (current) return current;
+    const current = selectedId ? rawTargets.find((t) => t.id === selectedId) : undefined;
+    if (location.targetId) return rawTargets.find((t) => t.id === location.targetId) ?? null;
+    if (current && (!activeProjectId || current.projectId === activeProjectId)) return current;
     const fallbackId = pickDefaultTargetId(filtered.length > 0 ? filtered : targets.filter((t) => t.status === 'down' || t.source !== 'branch'), null)
       ?? pickDefaultTargetId(targets, null);
     return fallbackId ? targets.find((t) => t.id === fallbackId) ?? null : null;
-  }, [targets, filtered, selectedId, location.targetId]);
-  const headline = useMemo(() => (summary ? buildMonitorHeadline(summary, incidents, now) : null), [summary, incidents, now]);
+  }, [rawTargets, targets, filtered, selectedId, location.targetId, activeProjectId]);
+  const headline = useMemo(() => (summary ? buildMonitorHeadline(summary, visibleIncidents, now) : null), [summary, visibleIncidents, now]);
 
   // 环境默认值只在「还没选过」时落一次：用户手动取消勾选后不许被下一轮轮询改回去。
   useEffect(() => {
@@ -273,13 +291,14 @@ function MonitoringPage(): JSX.Element {
 
   const onScope = useCallback((next: OwnerScope): void => {
     setScope(next);
+    writeGlobalProjectScope(next.projectId ?? '');
     try {
       localStorage.setItem(SCOPE_STORAGE_KEY, JSON.stringify({ projectId: next.projectId }));
     } catch {
       // 存不下就算了：这只是一个方便，不该因为它让页面出错。
     }
   }, []);
-  const ongoingCount = incidents.filter((i) => i.ongoing).length;
+  const ongoingCount = visibleIncidents.filter((i) => i.ongoing).length;
 
   const openTarget = useCallback((id: string): void => {
     setSearchParams({ target: id });
@@ -407,7 +426,33 @@ function MonitoringPage(): JSX.Element {
       active="status"
       topbar={(
         <TopBar
-          left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '监控中心' }]} />}
+          left={
+            <Crumb
+              items={[
+                { label: 'CDS', href: '/project-list' },
+                { label: '监控中心' },
+                {
+                  label: '',
+                  dropdown: (
+                    <TopBarProjectSwitcher
+                      ariaLabel="监控项目"
+                      value={activeProjectId}
+                      projects={accessibleProjects}
+                      loading={accessibleProjectsLoading}
+                      onChange={(next) => {
+                        const paramsNext = new URLSearchParams(searchParams);
+                        if (next) paramsNext.set('project', next);
+                        else paramsNext.delete('project');
+                        paramsNext.delete('target');
+                        setSearchParams(paramsNext, { replace: true });
+                        setCatalogProject(next || null);
+                      }}
+                    />
+                  ),
+                },
+              ]}
+            />
+          }
           center={<MonitorViewNav />}
           right={boardView === 'home' ? (
             <>
@@ -473,11 +518,11 @@ function MonitoringPage(): JSX.Element {
             </div>
           ) : workspaceEntry && serviceNotice ? (
             <div className="monitor-page-content" key={JSON.stringify(workspaceEntry)}>
-              <ServiceEventDetail entry={workspaceEntry} target={targets.find(t => t.id === workspaceEntry.targetId)}
+              <ServiceEventDetail entry={workspaceEntry} target={rawTargets.find(t => t.id === workspaceEntry.targetId)}
                 generatedAt={summary.generatedAt} now={now} readFailed={!!error} onBack={() => setBoardView('home')}
                 onService={() => { const params = new URLSearchParams(searchParams); params.delete('notice'); setSearchParams(params); }} />
             </div>
-          ) : workspaceEntry && !targets.some(t => t.id === workspaceEntry.targetId) ? (
+          ) : workspaceEntry && !rawTargets.some(t => t.id === workspaceEntry.targetId) ? (
             <div className="result-issue" role="status">这条通知关联的监控已移除，或当前账号没有查看权限。
               <Button variant="outline" onClick={() => setBoardView('home')}>返回监控总览</Button>
             </div>
@@ -485,16 +530,16 @@ function MonitoringPage(): JSX.Element {
             <>
               {proberLiveness(summary)?.stalled || !summary.enabled ? <div role="alert" className="rounded-lg border border-warn/40 bg-warn-soft p-4 text-warn">{summary.enabled ? '检查器未按时更新' : '检查器已关闭'}，下方为最近记录，不能据此确认当前业务正常。请在监控管理中排查检查器。</div> : null}
               <div key={`${boardView}:${location.targetId ?? ''}`} className={boardView === 'home' ? 'monitor-page-content' : 'status-home-content'}>
-              {boardView === 'home' && !workspaceEntry ? <BusinessResults summary={summary} now={now} environment={effectiveEnvironment} /> : null}
-              {boardView === 'home' ? <MonitorWorkspace readFailed={!!error} key={effectiveEnvironment} targets={workspaceTargets} now={now} summary={summary} incidents={incidents} entry={workspaceEntry} notificationTarget={workspaceEntry ? targets.find(target => target.id === workspaceEntry.targetId) : undefined} added={searchParams.toString() ? undefined : addedServices} onAddedSeen={() => setAddedServices(undefined)} onAdd={() => setWorkspacePanel({ panel: 'connect' })} onNotify={(targetId) => setWorkspacePanel({ panel: 'notify', targetId })} onManage={(targetId) => targetId ? openTarget(targetId) : setBoardView('owner')} onProbe={async (targetId) => { await probeTarget(targetId); await load(); }} onReload={() => void load()} /> :
-                boardView === 'catalog' ? <><BusinessResults summary={summary} now={now} project={catalogProject} /><MonitorCatalog targets={targets} now={now} projectId={catalogProject} onProject={setCatalogProject} onOpen={openTarget} /></> :
-                boardView === 'history' ? <div><h1>处理记录</h1><p className="status-home-muted mb-4">最近 100 条故障发生与恢复记录。立即检查会追加采样，只有达到恢复判据才会结束故障。</p><IncidentTimeline scrollMode="page" incidents={incidents} filter={incidentFilter} onFilter={setIncidentFilter} onOpenTarget={openTarget} /></div> :
+              {boardView === 'home' && !workspaceEntry ? <BusinessResults summary={summary} now={now} environment={effectiveEnvironment} project={activeProjectId || null} /> : null}
+              {boardView === 'home' ? <MonitorWorkspace readFailed={!!error} key={`${effectiveEnvironment}:${activeProjectId}`} targets={workspaceTargets} now={now} summary={summary} incidents={visibleIncidents} entry={workspaceEntry} notificationTarget={workspaceEntry ? rawTargets.find(target => target.id === workspaceEntry.targetId) : undefined} added={searchParams.toString() ? undefined : addedServices} onAddedSeen={() => setAddedServices(undefined)} onAdd={() => setWorkspacePanel({ panel: 'connect' })} onNotify={(targetId) => setWorkspacePanel({ panel: 'notify', targetId })} onManage={(targetId) => targetId ? openTarget(targetId) : setBoardView('owner')} onProbe={async (targetId) => { await probeTarget(targetId); await load(); }} onReload={() => void load()} /> :
+                boardView === 'catalog' ? <><BusinessResults summary={summary} now={now} project={catalogProject} /><MonitorCatalog targets={rawTargets} now={now} projectId={catalogProject} onProject={next => { setCatalogProject(next); writeGlobalProjectScope(next ?? ''); }} onOpen={openTarget} /></> :
+                boardView === 'history' ? <div><h1>处理记录</h1><p className="status-home-muted mb-4">最近 100 条故障发生与恢复记录。立即检查会追加采样，只有达到恢复判据才会结束故障。</p><IncidentTimeline scrollMode="page" incidents={visibleIncidents} filter={incidentFilter} onFilter={setIncidentFilter} onOpenTarget={openTarget} /></div> :
                 boardView === 'detail' ? <div className="status-home-detail">{selected ? <TargetDetail scrollMode="page" key={selected.id} target={selected} incidents={incidents} generatedAt={summary.generatedAt} now={now} actions={actions} busy={busy} onBack={() => cardOrigin ? navigate(cardOrigin) : setBoardView('catalog')} /> : <div className="status-home-panel"><h1>暂时无法查看这项监控</h1><p>该监控可能已删除，或当前账号没有访问权限。没有改为显示其他监控。</p><Button onClick={() => setBoardView('home')}>返回业务总览</Button></div>}{selected ? <div className="monitor-subscription-control"><span>{selected.collectionMembers ? '采集通道随已订阅指标展示' : selected.subscribed ? selected.overviewIncluded ? '已订阅到业务总览' : '已订阅，当前未启用或已排除，恢复检查后回到总览' : '尚未订阅到业务总览'}</span><Button size="sm" variant="outline" disabled={subscriptionBusy || !!selected.collectionMembers} onClick={() => void subscribe(selected.id, !selected.subscribed)}>{selected.collectionMembers ? '随指标订阅' : subscriptionBusy ? '保存中…' : selected.subscribed ? '取消订阅' : '订阅到总览'}</Button></div> : null}</div> : null}
               {boardView === 'owner' ? (
                 <div className="flex min-h-0 flex-col lg:flex-1">
                   <div className="monitor-management-header"><div><p>MONITORING / MANAGEMENT</p><h1>监控管理</h1><span>订阅决定总览展示，探测决定如何检查，通知决定发到哪里。</span></div><div className="monitor-management-actions"><span><b>{subscribedTargets.length}</b> 已订阅</span><span><b>{targets.length}</b> 探测目标</span><Button variant="outline" onClick={() => setBoardView('all')}>全部探测目标与基础设施</Button></div></div>
                   <OwnerBoard
-                    targets={targets}
+                    targets={rawTargets}
                     now={now}
                     prober={summary ? proberLiveness(summary) : null}
                     alarm={summary?.alarm}

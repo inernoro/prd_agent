@@ -1,0 +1,330 @@
+import { useEffect, useState } from 'react';
+import { ArrowRight, CheckCircle2, CircleAlert, Clock, Layers, Rocket } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { apiRequest } from '@/lib/api';
+import { writeGlobalProjectScope } from '@/lib/globalProjectScope';
+import { toFleetEnv } from '@/lib/releaseFleet';
+import { ReleaseCenterSkeleton } from '@/components/skeletons/ReleaseCenterSkeleton';
+import type { CenterResponse, ProjectLite, ReleaseRun } from './types';
+
+interface ProjectReleaseBundle {
+  project: ProjectLite;
+  center?: CenterResponse;
+  error?: string;
+}
+
+interface ReleaseAllProjectsViewProps {
+  projects: readonly ProjectLite[];
+  refreshToken: number;
+  onSelectProject: (projectId: string, section?: 'fleet' | 'config' | 'evidence') => void;
+  onOpenLogs: (run: ReleaseRun) => void;
+}
+
+function formatShortTime(iso?: string): string {
+  if (!iso) return '尚无记录';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  return new Date(ms).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+function healthLabel(health: string): { text: string; tone: 'ok' | 'bad' | 'warn' | 'muted' } {
+  if (health === 'healthy') return { text: '运行正常', tone: 'ok' };
+  if (health === 'failed') return { text: '探测异常', tone: 'bad' };
+  return { text: '未监测', tone: 'muted' };
+}
+
+/**
+ * 发布中心「全部项目」全景总览：
+ * 聚合当前账号有权限访问的所有项目的发布环境与最近发布动态，点击任意环境或项目即可直达单项目完整工作台。
+ */
+export function ReleaseAllProjectsView({
+  projects,
+  refreshToken,
+  onSelectProject,
+  onOpenLogs,
+}: ReleaseAllProjectsViewProps): JSX.Element {
+  const [bundles, setBundles] = useState<ProjectReleaseBundle[]>([]);
+  const [loading, setLoading] = useState(true);
+  const projectKey = projects.map((p) => p.id).join(',');
+
+  useEffect(() => {
+    let cancelled = false;
+    if (projects.length === 0) {
+      setBundles([]);
+      setLoading(false);
+      return undefined;
+    }
+    setLoading(true);
+    void Promise.allSettled(
+      projects.map(async (project) => {
+        const center = await apiRequest<CenterResponse>(
+          `/api/releases/center?project=${encodeURIComponent(project.id)}`,
+        );
+        return { project, center };
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      const next: ProjectReleaseBundle[] = results.map((res, idx) =>
+        res.status === 'fulfilled'
+          ? res.value
+          : {
+              project: projects[idx]!,
+              error: res.reason instanceof Error ? res.reason.message : '暂时无法读取',
+            },
+      );
+      setBundles(next);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectKey, refreshToken]);
+
+  if (loading && bundles.length === 0) {
+    return <ReleaseCenterSkeleton section="fleet" />;
+  }
+
+  const allEnvs = bundles.flatMap((bundle) =>
+    (bundle.center?.rows ?? []).map((row) => ({
+      project: bundle.project,
+      row,
+      fleet: toFleetEnv(row),
+    })),
+  );
+  const recentRuns = bundles
+    .flatMap((bundle) =>
+      (bundle.center?.runs ?? []).map((run) => ({
+        project: bundle.project,
+        run,
+        targetName:
+          bundle.center?.rows.find((r) => r.target.id === run.targetId)?.target.name ||
+          run.targetId,
+      })),
+    )
+    .sort((a, b) => Date.parse(b.run.startedAt || '') - Date.parse(a.run.startedAt || ''))
+    .slice(0, 12);
+
+  const healthyCount = allEnvs.filter((item) => item.fleet.health === 'healthy').length;
+  const unhealthyCount = allEnvs.filter((item) => item.fleet.health === 'failed').length;
+  const configuredProjects = bundles.filter((b) => (b.center?.rows.length ?? 0) > 0);
+  const emptyProjects = bundles.filter((b) => !b.error && (b.center?.rows.length ?? 0) === 0);
+
+  const enterProject = (projectId: string, section?: 'fleet' | 'config' | 'evidence') => {
+    writeGlobalProjectScope(projectId);
+    onSelectProject(projectId, section);
+  };
+
+  return (
+    <div className="space-y-6" data-testid="release-all-projects-overview">
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="cds-bl-card p-4">
+          <div className="text-xs text-muted-foreground">已接入项目</div>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-semibold tabular-nums">{configuredProjects.length}</span>
+            <span className="text-xs text-muted-foreground">/ {projects.length} 个可访问</span>
+          </div>
+        </div>
+        <div className="cds-bl-card p-4">
+          <div className="text-xs text-muted-foreground">发布环境总数</div>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-semibold tabular-nums">{allEnvs.length}</span>
+            <span className="text-xs text-muted-foreground">个线上与验收环境</span>
+          </div>
+        </div>
+        <div className="cds-bl-card p-4">
+          <div className="text-xs text-muted-foreground">健康状态</div>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-semibold tabular-nums text-[hsl(var(--ok-ink))]">
+              {healthyCount}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              正常{unhealthyCount > 0 ? ` · ${unhealthyCount} 异常` : ''}
+            </span>
+          </div>
+        </div>
+        <div className="cds-bl-card p-4">
+          <div className="text-xs text-muted-foreground">近期发布记录</div>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-semibold tabular-nums">{recentRuns.length}</span>
+            <span className="text-xs text-muted-foreground">条跨项目最新动态</span>
+          </div>
+        </div>
+      </section>
+
+      <section className="cds-bl-card p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold">全部项目环境矩阵</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              默认展示全部授权项目的线上与验收环境；点任一行进入该项目发布中心。
+            </p>
+          </div>
+          <span className="cds-bl-pill text-xs text-muted-foreground">
+            <Layers className="h-3.5 w-3.5" />
+            {allEnvs.length} 个环境
+          </span>
+        </div>
+
+        {allEnvs.length === 0 ? (
+          <div className="rounded-lg bg-[hsl(var(--surface-sunken))] p-6 text-center text-sm text-muted-foreground">
+            当前授权项目尚未配置发布环境。在上方切换任意项目即可添加首个站点发布环境。
+          </div>
+        ) : (
+          <div className="cds-bl-compact-list">
+            {allEnvs.map(({ project, row, fleet }) => {
+              const health = healthLabel(fleet.health);
+              const projectTitle = project.name || project.id;
+              return (
+                <button
+                  key={`${project.id}:${row.target.id}`}
+                  type="button"
+                  onClick={() => enterProject(project.id, 'fleet')}
+                  className="cds-bl-compact-row flex w-full flex-wrap items-center justify-between gap-3 px-3 py-2.5 text-left"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <span className="cds-bl-pill shrink-0 text-[0.72rem] font-medium">
+                      {projectTitle}
+                    </span>
+                    <span className="truncate text-sm font-medium text-foreground">
+                      {row.target.name}
+                    </span>
+                    {fleet.host || row.target.ssh?.healthcheckUrl ? (
+                      <span className="hidden truncate font-mono text-xs text-muted-foreground md:inline">
+                        {fleet.host || row.target.ssh?.healthcheckUrl}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3 text-xs">
+                    <span className="font-mono text-muted-foreground">
+                      {row.currentRun?.commitSha
+                        ? row.currentRun.commitSha.slice(0, 7)
+                        : '未发布'}
+                    </span>
+                    <span
+                      className={
+                        health.tone === 'ok'
+                          ? 'inline-flex items-center gap-1 rounded-full bg-[hsl(var(--ok-soft))] px-2 py-0.5 font-medium text-[hsl(var(--ok-ink))]'
+                          : health.tone === 'bad'
+                            ? 'inline-flex items-center gap-1 rounded-full bg-[hsl(var(--bad-soft))] px-2 py-0.5 font-medium text-[hsl(var(--bad))]'
+                            : 'inline-flex items-center gap-1 rounded-full bg-[hsl(var(--surface-sunken))] px-2 py-0.5 text-muted-foreground'
+                      }
+                    >
+                      {health.tone === 'ok' ? (
+                        <CheckCircle2 className="h-3 w-3" />
+                      ) : health.tone === 'bad' ? (
+                        <CircleAlert className="h-3 w-3" />
+                      ) : null}
+                      {health.text}
+                    </span>
+                    <span className="hidden text-muted-foreground sm:inline">
+                      {formatShortTime(row.currentRun?.finishedAt || row.currentRun?.startedAt)}
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {recentRuns.length > 0 ? (
+        <section className="cds-bl-card p-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold">跨项目最近发布</h2>
+            <span className="text-xs text-muted-foreground">按开始时间倒序</span>
+          </div>
+          <div className="cds-bl-compact-list">
+            {recentRuns.map(({ project, run, targetName }) => (
+              <div
+                key={`${project.id}:${run.releaseId}`}
+                className="cds-bl-compact-row flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="cds-bl-pill shrink-0 font-medium">
+                    {project.name || project.id}
+                  </span>
+                  <span className="truncate font-medium text-foreground">{targetName}</span>
+                  <span className="font-mono text-muted-foreground">
+                    {run.commitSha ? run.commitSha.slice(0, 7) : run.artifact?.branchName || run.branchId || '—'}
+                  </span>
+                  <span className="hidden truncate text-muted-foreground md:inline">
+                    {run.operator ? `· ${run.operator}` : ''}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span
+                    className={
+                      run.status === 'succeeded'
+                        ? 'text-[hsl(var(--ok-ink))] font-medium'
+                        : run.status === 'failed'
+                          ? 'text-[hsl(var(--bad))] font-medium'
+                          : 'text-muted-foreground'
+                    }
+                  >
+                    {run.status === 'succeeded'
+                      ? '发布成功'
+                      : run.status === 'failed'
+                        ? '发布失败'
+                        : run.status === 'running'
+                          ? '发布中'
+                          : run.status}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-muted-foreground">
+                    <Clock className="h-3 w-3" />
+                    {formatShortTime(run.startedAt)}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-xs"
+                    onClick={() => onOpenLogs(run)}
+                  >
+                    日志
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-xs"
+                    onClick={() => enterProject(project.id, 'evidence')}
+                  >
+                    进入
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {emptyProjects.length > 0 ? (
+        <section className="cds-bl-card p-5">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold">尚未配置发布环境的项目</h2>
+            <span className="text-xs text-muted-foreground">{emptyProjects.length} 个</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {emptyProjects.map(({ project }) => (
+              <Button
+                key={project.id}
+                size="sm"
+                variant="outline"
+                className="cds-bl-fill border-0"
+                onClick={() => enterProject(project.id, 'fleet')}
+              >
+                <Rocket className="h-3.5 w-3.5" />
+                {project.name || project.id}
+              </Button>
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </div>
+  );
+}

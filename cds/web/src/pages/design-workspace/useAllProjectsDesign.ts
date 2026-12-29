@@ -1,0 +1,212 @@
+import { useEffect, useState } from 'react';
+import { apiRequest } from '@/lib/api';
+import {
+  adoptedFrameworkVersion,
+  type DesignEntry,
+  type DesignFramework,
+  type DesignSystem,
+  type DesignViewerState,
+  type DesignWorkspace,
+} from '../../../../src/shared/design-workspace';
+import type { DesignBoardEntry } from '../../../../src/shared/design-board';
+import type { PlanningProject } from '../engineering-planning/planning-ui';
+import { designPath } from './design-ui';
+
+export interface AllProjectsDesignState {
+  loading: boolean;
+  error?: string;
+  workspace?: DesignWorkspace;
+  entryProjectMap: Record<string, { id: string; name: string }>;
+  frameworkProjectMap: Record<string, string>;
+  projectNamesById: Record<string, string>;
+}
+
+/**
+ * 合并当前用户所有授权项目的设计库摘要（用于设计页默认「全部项目」全景模式）。
+ * 每份稿件、草稿与框架均记录其真实所属项目 ID，点击即可进入对应项目详情，不越权、不混写。
+ */
+export function useAllProjectsDesign(
+  enabled: boolean,
+  options: readonly PlanningProject[],
+  reload: number,
+): AllProjectsDesignState {
+  const [state, setState] = useState<AllProjectsDesignState>({
+    loading: enabled && options.length > 0,
+    entryProjectMap: {},
+    frameworkProjectMap: {},
+    projectNamesById: {},
+  });
+  const optionKey = options.map(o => `${o.id}:${o.aliasName || o.name}`).join('|');
+
+  useEffect(() => {
+    if (!enabled || options.length === 0) {
+      setState({
+        loading: false,
+        entryProjectMap: {},
+        frameworkProjectMap: {},
+        projectNamesById: {},
+      });
+      return undefined;
+    }
+
+    let cancelled = false;
+    setState(prev => ({
+      ...prev,
+      loading: true,
+      error: undefined,
+    }));
+
+    const projectNamesById: Record<string, string> = {};
+    for (const opt of options) {
+      projectNamesById[opt.id] = opt.aliasName || opt.name || opt.id;
+    }
+
+    void Promise.allSettled(
+      options.map(async opt => {
+        const ws = await apiRequest<DesignWorkspace>(
+          `${designPath(opt.id)}?view=summary&projection=library&acceptance=detail`,
+        );
+        return { project: opt, workspace: ws };
+      }),
+    ).then(results => {
+      if (cancelled) return;
+      const loaded: Array<{ project: PlanningProject; workspace: DesignWorkspace }> = [];
+      let firstError: string | undefined;
+
+      for (const res of results) {
+        if (res.status === 'fulfilled' && res.value.workspace) {
+          loaded.push(res.value);
+        } else if (res.status === 'rejected' && !firstError) {
+          firstError = res.reason instanceof Error ? res.reason.message : '暂时无法读取设计项目';
+        }
+      }
+
+      if (loaded.length === 0) {
+        setState({
+          loading: false,
+          error: firstError ?? '暂时无法读取设计工作区，请稍后重试',
+          entryProjectMap: {},
+          frameworkProjectMap: {},
+          projectNamesById,
+        });
+        return;
+      }
+
+      const primary =
+        loaded.find(item => item.workspace.permissions?.write)?.workspace ??
+        loaded[0]!.workspace;
+
+      const entryProjectMap: Record<string, { id: string; name: string }> = {};
+      const frameworkProjectMap: Record<string, string> = {};
+      const designs: DesignEntry[] = [];
+      const seenDesignKeys = new Set<string>();
+      const boards: DesignBoardEntry[] = [];
+      const seenBoardKeys = new Set<string>();
+      const frameworkById = new Map<string, DesignFramework>();
+      const systemById = new Map<string, DesignSystem>();
+      const requirements: NonNullable<DesignWorkspace['requirements']> = [];
+      const ways: NonNullable<DesignWorkspace['ways']> = [];
+      const seenWayIds = new Set<string>();
+      const mergedViewer: DesignViewerState = {
+        designs: {},
+        briefs: {},
+      };
+
+      for (const { project, workspace } of loaded) {
+        const label = project.aliasName || project.name || project.id;
+        for (const entry of workspace.designs ?? []) {
+          const dedupeKey = `${project.id}:${entry.id}`;
+          if (seenDesignKeys.has(dedupeKey)) continue;
+          seenDesignKeys.add(dedupeKey);
+          designs.push(entry);
+          entryProjectMap[entry.id] = { id: project.id, name: label };
+        }
+        for (const board of workspace.boards ?? []) {
+          const ownerId = board.projectId || project.id;
+          const dedupeKey = `${ownerId}:${board.id}`;
+          if (seenBoardKeys.has(dedupeKey)) continue;
+          seenBoardKeys.add(dedupeKey);
+          boards.push(board.projectId ? board : { ...board, projectId: ownerId });
+        }
+        for (const fw of workspace.frameworks ?? []) {
+          const existing = frameworkById.get(fw.id);
+          const fwMaxVer = fw.versions.at(-1)?.version ?? 0;
+          const existingMaxVer = existing?.versions.at(-1)?.version ?? -1;
+          if (
+            !existing ||
+            (adoptedFrameworkVersion(fw) !== undefined && adoptedFrameworkVersion(existing) === undefined) ||
+            fwMaxVer > existingMaxVer
+          ) {
+            frameworkById.set(fw.id, fw);
+            frameworkProjectMap[fw.id] = project.id;
+          }
+        }
+        for (const sys of workspace.systems ?? []) {
+          const existing = systemById.get(sys.id);
+          if (!existing) {
+            systemById.set(sys.id, { ...sys, modules: [...sys.modules] });
+          } else {
+            const seenMod = new Set(existing.modules.map(m => m.id));
+            for (const mod of sys.modules) {
+              if (!seenMod.has(mod.id)) {
+                existing.modules.push(mod);
+                seenMod.add(mod.id);
+              }
+            }
+          }
+        }
+        for (const req of workspace.requirements ?? []) {
+          requirements.push(req);
+        }
+        for (const way of workspace.ways ?? []) {
+          if (!seenWayIds.has(way.id)) {
+            seenWayIds.add(way.id);
+            ways.push(way);
+          }
+        }
+        if (workspace.viewer) {
+          Object.assign(mergedViewer.designs, workspace.viewer.designs ?? {});
+          Object.assign(mergedViewer.briefs, workspace.viewer.briefs ?? {});
+          if (
+            workspace.viewer.firstVisitAt &&
+            (!mergedViewer.firstVisitAt || workspace.viewer.firstVisitAt < mergedViewer.firstVisitAt)
+          ) {
+            mergedViewer.firstVisitAt = workspace.viewer.firstVisitAt;
+          }
+          if (
+            workspace.viewer.lastVisitAt &&
+            (!mergedViewer.lastVisitAt || workspace.viewer.lastVisitAt > mergedViewer.lastVisitAt)
+          ) {
+            mergedViewer.lastVisitAt = workspace.viewer.lastVisitAt;
+          }
+        }
+      }
+
+      const mergedWorkspace: DesignWorkspace = {
+        ...primary,
+        designs,
+        boards,
+        frameworks: [...frameworkById.values()],
+        systems: [...systemById.values()],
+        requirements,
+        ways,
+        viewer: mergedViewer,
+        coverPending: loaded.some(item => item.workspace.coverPending),
+      };
+
+      setState({
+        loading: false,
+        workspace: mergedWorkspace,
+        entryProjectMap,
+        frameworkProjectMap,
+        projectNamesById,
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, optionKey, reload]);
+
+  return state;
+}

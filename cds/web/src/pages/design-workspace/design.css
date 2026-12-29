@@ -29,14 +29,13 @@
 .dw-workspace h2, .dw-workspace h3, .dw-workspace h4 { font-weight: 650; margin: 0; }
 .dw-workspace h2 { font-size: 15px; }
 .dw-workspace h3, .dw-workspace h4 { font-size: 14px; }
-.dw-workspace small, .dw-muted, .dw-crumb > span { color: var(--dw-muted); }
+.dw-workspace small, .dw-muted { color: var(--dw-muted); }
 :is(.dw-workspace, .dw-surface) small { font-size: 12px; font-weight: 450; }
 :is(.dw-workspace, .dw-surface, .dw-stage) :is(.ep-button, .ep-badge, .ep-icon-button, .dw-fw-badge, .dw-fw-badge code) { font-size: 12px; }
 :is(.dw-workspace, .dw-surface) .ep-link { color: var(--dw-link-ink); }
 .dw-modal .text-sm { font-size: max(12px, .875rem); }
-.dw-crumb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: 13px; }
-.dw-crumb > span { margin-inline: 3px; color: var(--dw-muted); }
-.dw-crumb a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.dw-crumb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dw-crumb a:hover { color: hsl(var(--primary-ink)); }
 .dw-tools svg, .dw-row > svg { width: 15px; height: 15px; flex: none; }
 .dw-head { min-height: 52px; margin-bottom: 3px; padding-block: 4px; }
 .dw-head--draft { display: grid; min-width: 0; margin: 0; padding-block: 0; border-bottom: 1px solid var(--dw-line); }
@@ -1105,17 +1104,30 @@
 .dw-dl-panel { min-width: 0; }
 
 /* 稿件与设计库导航 */
-.dw-crumb-desktop, .dw-crumb-mobile { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dw-crumb-desktop, .dw-crumb-mobile { display: inline-flex; align-items: center; gap: .62rem; min-width: 0; }
 .dw-crumb-mobile { display: none; }
 .dw-crumb-parent, .dw-crumb-mobile { overflow: hidden; text-overflow: ellipsis; }
-.dw-crumb-project,
-.dw-crumb-project-shell {
-  min-width: 0; max-width: min(12rem, 45vw); min-height: 28px;
-  color: hsl(var(--foreground)); background: hsl(var(--foreground) / .055); border: 0; box-shadow: none;
-  border-radius: 7px; font-weight: 600;
+.dw-crumb-desktop > [data-root] {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  font-size: 1.125rem;
+  color: hsl(var(--foreground));
+  font-weight: 680;
+  letter-spacing: -.035em;
 }
-.dw-crumb-project-shell:hover { background: hsl(var(--foreground) / .085); }
-.dw-crumb-project-shell > .dw-select-shell-display { padding: 2px 7px 2px 9px; gap: 5px; }
+.dw-crumb-desktop > [data-root] .cds-crumb-divider {
+  width: 1px;
+  height: 1.04rem;
+  transform: none;
+  border: 0;
+  opacity: 1;
+  margin-inline: .55rem .2rem;
+  background: hsl(var(--hairline));
+}
+@media (max-width: 767px) {
+  .dw-crumb-desktop > [data-root] { display: none; }
+}
 .dw-draft-tabbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 10px; min-width: 0; }
 .dw-draft-tabbar > .dw-tablinks { width: auto; flex: 0 1 auto; gap: clamp(12px, 1.6vw, 22px); overflow: visible; }
 .dw-draft-tabbar .dw-draft-actions { margin-inline-start: auto; }
