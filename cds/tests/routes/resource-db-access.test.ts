@@ -5,6 +5,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { runInNewContext } from 'node:vm';
+import { Long } from 'mongodb';
+import { mongoMemorySample, mongoMemoryScript } from '../../src/services/mongo-read.js';
 import { DatabasePassService } from '../../src/services/database-pass.js';
 import { createHumanProjectAccessMiddleware } from '../../src/middleware/human-project-access.js';
 import { createBranchRouter } from '../../src/routes/branches.js';
@@ -230,6 +233,26 @@ describe('resource database access', () => {
     expect(variants.filter(item => item.once)).toHaveLength(6);
     expect(variants.filter(item => item.read)).toHaveLength(3);
     expect(operatorReview('database.mongo', { write: { action: 'updateMany', filter: {} } }).impact).toContain('整个集合');
+  });
+
+  it('MongoDB 诊断脚本在 JSON 序列化前转换 BSON Long，保留超过 2 GiB 的缓存指标', () => {
+    const gib = 2 ** 30;
+    const cache = {
+      'bytes currently in the cache': Long.fromNumber(3 * gib),
+      'maximum bytes configured': Long.fromNumber(4 * gib),
+      'tracked dirty bytes in the cache': Long.ZERO,
+      'pages read into cache': Long.fromNumber(2 ** 34),
+      'pages written from cache': 73,
+    };
+    const db = { adminCommand: () => ({ mem: { resident: Long.fromNumber(3200) }, wiredTiger: { cache } }) };
+    // Execute the exact fixed script on driver values. A JSON-only fixture would miss the Long boundary.
+    const wire = runInNewContext(mongoMemoryScript, { db });
+    const result = mongoMemorySample(JSON.parse(wire));
+    expect(result).toMatchObject({ rssMiB: 3200, partial: false, wiredTiger: {
+      usedBytes: 3 * gib, maxBytes: 4 * gib, dirtyBytes: 0, pagesRead: 2 ** 34, pagesWritten: 73,
+    } });
+    const partial = runInNewContext(mongoMemoryScript, { db: { adminCommand: () => ({ mem: { resident: 1 } }) } });
+    expect(mongoMemorySample(JSON.parse(partial))).toMatchObject({ partial: true, wiredTiger: { maxBytes: null } });
   });
 
   it('MongoDB 内存仅返回实例指标，保留零值，不返回服务端原文或凭据', async () => {

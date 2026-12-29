@@ -2,13 +2,15 @@
 export const mongoMemoryScript = [
   'const status = db.adminCommand({serverStatus: 1});',
   'const cache = status.wiredTiger?.cache;',
+  // mongosh keeps BSON Long counters as objects. Normalize them before JSON loses their numeric type.
+  'const metric = v => typeof v === "number" ? v : (v?._bsontype === "Long" ? v.toNumber() : null);',
   'JSON.stringify({',
-  'residentMiB: status.mem?.resident,',
-  'usedBytes: cache?.["bytes currently in the cache"],',
-  'maxBytes: cache?.["maximum bytes configured"],',
-  'dirtyBytes: cache?.["tracked dirty bytes in the cache"],',
-  'pagesRead: cache?.["pages read into cache"],',
-  'pagesWritten: cache?.["pages written from cache"]',
+  'residentMiB: metric(status.mem?.resident),',
+  'usedBytes: metric(cache?.["bytes currently in the cache"]),',
+  'maxBytes: metric(cache?.["maximum bytes configured"]),',
+  'dirtyBytes: metric(cache?.["tracked dirty bytes in the cache"]),',
+  'pagesRead: metric(cache?.["pages read into cache"]),',
+  'pagesWritten: metric(cache?.["pages written from cache"])',
   '})',
 ].join(' ');
 
