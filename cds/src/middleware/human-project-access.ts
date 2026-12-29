@@ -243,7 +243,7 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
       // These existing console reads use POST for their query body. Their route
       // normalizers enforce read-only statements; all write/init routes stay denied.
       const resourceRead = method === 'POST' && action === 'resources' && segments[4] === 'data'
-        && ((segments.length === 6 && segments[5] === 'query')
+        && ((segments.length === 6 && (segments[5] === 'query' || (!device && segments[5] === 'sqlserver-read')))
           || (segments.length === 7 && segments[5] === 'mongo' && segments[6] === 'command'));
       if (method !== 'GET' && !branchWrite && !resourceRead) { deny(); return; }
       // A stream may stay open through revocation. Recheck before every chunk,

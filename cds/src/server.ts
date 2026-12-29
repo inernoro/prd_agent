@@ -799,6 +799,9 @@ function isDatabasePassCredentialRequest(req: express.Request): boolean {
 
 function normalizedPrivateWorkspacePath(value: unknown) {
   const path = String(value ?? '').split('?')[0].replace(/^\/_cds\/api\//i, '/api/');
+  if (/^\/api\/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-read\/?$/i.test(path)) {
+    return '/api/branches/:id/resources/:resourceId/data/sqlserver-read';
+  }
   if (isImprovementPath(path)) return '/api/improvements';
   const environment = /^\/api\/env(?:\/(?:[^/]+))?\/?$/i.test(path) ? '/api/env' : undefined;
   const profile = /^\/api\/build-profiles(?:\/[^/]+)?\/?$/i.test(path) ? '/api/build-profiles'
@@ -1983,6 +1986,7 @@ function buildApiLabelIndex() {
     [/^GET \/branches\/[^/]+\/resources$/, '列出分支资源'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/database-passes$/, '列出分支数据库通行证'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/database-passes$/, '申请分支数据库通行证'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/sqlserver-read$/, '只读查表'],
     [/^GET \/bug-reports\/[^/]+\/attachments\/[^/]+$/, '查看缺陷截图'],
     [/^GET \/projects\/[^/]+\/activity\/[^/]+$/, '查看项目运行与验收'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/database-passes\/[^/]+\/activate$/, '激活分支数据库通行证'],

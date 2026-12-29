@@ -11,6 +11,7 @@ import type { ReactNode } from 'react';
 import { databaseFailure, type DatabaseFailure } from '@/lib/databaseFailure';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { DatabaseExecutionNotice } from '@/components/branch/DatabaseExecutionNotice';
+import { SqlServerWebReadPanel } from '@/components/branch/SqlServerWebReadPanel';
 import { DatabasePassPanel } from '@/components/branch/DatabasePassPanel';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { deferredPanel } from './DeferredPanel';
@@ -57,6 +58,7 @@ import {
   ResourceIcon,
   resourceAccessIcon,
   resourceKindLabel,
+  supportsBranchDatabase,
   resourceStatusLabel,
   type BranchResource,
   type BranchResourceInfraInput,
@@ -5315,6 +5317,7 @@ function resourceInitialDetailTab(
   requested?: BranchResourceDetailTab | null,
 ): BranchResourceDetailTab {
   if (!resource || !requested) return 'overview';
+  if (resource.runtime === 'SQL Server' && requested === 'backups') return 'overview';
   if (resource.kind === 'app' && (requested === 'data' || requested === 'backups')) return 'overview';
   return requested;
 }
@@ -5570,7 +5573,7 @@ function ResourceConsole({
                 const canQuickReplica = resource.source === 'app' && resource.kind === 'app' && !!onQuickReplica;
                 // 数据库保护罩入口：仅 database 类 infra 芯片；克隆中环绕脉冲动画
                 const infraId = resource.source === 'infra' ? ((resource.raw as { id?: string } | undefined)?.id ?? '') : '';
-                const canGuard = resource.source === 'infra' && resource.kind === 'database' && !!onDbGuard && !!infraId;
+                const canGuard = !!infraId && !!onDbGuard && supportsBranchDatabase(resource);
                 const guarding = !!infraId && !!dbGuardBusy?.[infraId];
                 return (
                   <span key={resource.id} className="relative inline-flex shrink-0">
@@ -5785,7 +5788,7 @@ function ResourceConsole({
               </div>
 
               <div className="flex gap-1 overflow-x-auto border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/25 px-3">
-                {tabs.map(([key, label]) => (
+                {tabs.filter(([key]) => key !== 'backups' || selectedResource.runtime !== 'SQL Server').map(([key, label]) => (
                   <button
                     key={key}
                     type="button"
@@ -5811,6 +5814,7 @@ function ResourceConsole({
                 {detailTab === 'connection' ? (
                   <ResourceConnection
                     resource={selectedResource}
+                    onRead={() => setDetailTab('data')}
                     permissions={currentPermissions}
                     externalBusy={resourceMutation === `${selectedResource.id}:external`}
                     resetBusy={resourceMutation === `${selectedResource.id}:credentials`}
@@ -5919,9 +5923,9 @@ export function ResourceOverview({
           ) : null}
           <Button type="button" size="sm" variant="outline" onClick={() => onSwitchTab('connection')}>
             <ExternalLink />
-            连接与本地通行证
+            {resource.runtime === 'SQL Server' ? '连接方式' : '连接与本地通行证'}
           </Button>
-          {resource.kind === 'database' ? (
+          {supportsBranchDatabase(resource) ? (
             <Button type="button" size="sm" variant="outline" onClick={() => onSwitchTab('backups')}>
               <Database />
               克隆与快照备份
@@ -6267,6 +6271,7 @@ export function ResourceTcpConnectionStatus({ capability }: { capability: Resour
 }
 
 function ResourceConnection({
+  onRead,
   resource,
   permissions,
   externalBusy,
@@ -6279,6 +6284,7 @@ function ResourceConnection({
 }: {
   resource: BranchResource;
   permissions: ResourcePermissionSummary | null;
+  onRead: () => void;
   externalBusy: boolean;
   resetBusy: boolean;
   injectBusy: boolean;
@@ -6304,6 +6310,7 @@ function ResourceConnection({
   const lastExternalOpenResourceIdRef = useRef(resource.id);
   const [promptDialog, setPromptDialog] = useState<ResourceConfirmDialogState | null>(null);
   const infraLocalOnly = resource.source === 'infra';
+  const sqlServer = resource.runtime === 'SQL Server';
   const [tcpCapability, setTcpCapability] = useState<ResourceTcpCapability | null>(null);
   useEffect(() => {
     setTcpCapability(null);
@@ -6321,13 +6328,14 @@ function ResourceConnection({
     help?: string;
     connectionScope?: 'external' | 'internal';
     copyLabel?: string;
+    addressOnly?: boolean;
   }> = [
-    { label: '内部地址', value: resource.internalUrl || '-', help: '仅 CDS 容器网络内可达，本地电脑不能直接使用。' },
+    { addressOnly: true, label: '内部地址', value: resource.internalUrl || '-', help: '仅 CDS 容器网络内可达，本地电脑不能直接使用。' },
     {
-      label: '外部地址',
+      addressOnly: true, label: '外部地址',
       value: externalEnabled ? externalAddress || '未开启' : '未开启公网访问，本地工具不可用',
       help: externalEnabled
-        ? '用于本地 redis-cli、DataGrip、RedisInsight 等工具连接。'
+        ? (sqlServer ? '请使用已有的 SQL Server 账号登录目标业务库。' : '用于本地 redis-cli、DataGrip、RedisInsight 等工具连接。')
         : '需要先在下方临时开启公网 TCP 访问，才能生成本地可用地址。',
     },
     {
@@ -6346,12 +6354,12 @@ function ResourceConnection({
       copyLabel: '复制容器内用',
       help: '只给同一 CDS 网络里的应用容器使用；本地电脑、DataGrip、redis-cli 不能直接使用。',
     },
-  ].filter((row) => !infraLocalOnly || externalEnabled || !row.label.startsWith('外部'));
+  ].filter(row => (!sqlServer || row.addressOnly) && (!infraLocalOnly || externalEnabled || !row.label.startsWith('外部')));
   useEffect(() => {
     setExternalError('');
     setSshGuide(null);
     setConnectionMessage(null);
-    setSshLocalPort(resource.runtime === 'PostgreSQL' ? '15432' : resource.runtime === 'MongoDB' ? '27018' : resource.runtime === 'Redis' ? '16379' : '13306');
+    setSshLocalPort(sqlServer ? '11433' : resource.runtime === 'PostgreSQL' ? '15432' : resource.runtime === 'MongoDB' ? '27018' : resource.runtime === 'Redis' ? '16379' : '13306');
     setAllowlistDraft(savedAllowlist);
     setTtlDraft(resource.externalAccess?.expiresAt ? '120' : '120');
   }, [resource.id, savedAllowlist, resource.externalAccess?.expiresAt]);
@@ -6420,7 +6428,13 @@ function ResourceConnection({
   }
   return (
     <div className="space-y-3">
-      {infraLocalOnly && resource.branchId && ['MySQL','PostgreSQL','MongoDB'].includes(resource.runtime) ? <DatabasePassPanel branchId={resource.branchId} resourceId={resource.id} allowed={canTemporaryExternal} onCopy={copyTextToClipboard} /> : null}
+      {sqlServer && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/50 p-3 text-xs">
+          <p className="max-w-prose leading-5">网页查表无需开放端口。SQL Server 暂不签发本地通行证，使用本地工具仍需已有数据库账号。</p>
+          <Button size="sm" onClick={onRead}>网页临时只读</Button>
+        </div>
+      )}
+      {infraLocalOnly && resource.branchId && supportsBranchDatabase(resource) ? <DatabasePassPanel branchId={resource.branchId} resourceId={resource.id} allowed={canTemporaryExternal} onCopy={copyTextToClipboard} /> : null}
       {rows.map((row) => (
         <div key={row.label} className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 p-3">
           <div className="mb-1 text-xs text-muted-foreground">{row.label}</div>
@@ -6464,21 +6478,23 @@ function ResourceConnection({
               <label className="grid gap-1">本地映射端口<input className="h-8 min-w-0 rounded-md border border-[hsl(var(--hairline))] bg-background px-2 font-mono" inputMode="numeric" value={sshLocalPort} onChange={(event) => { setSshLocalPort(event.target.value); setSshGuide(null); }} /></label>
             </div>
             <Button type="button" size="sm" variant="outline" disabled={sshBusy || !canInjectConnection} onClick={() => void generateSshGuide()}>
-              {sshBusy ? <Loader2 className="animate-spin" /> : <Terminal />}生成隧道命令与连接串
+              {sshBusy ? <Loader2 className="animate-spin" /> : <Terminal />}{sqlServer ? '生成隧道命令' : '生成隧道命令与连接串'}
             </Button>
             {!canInjectConnection ? <p className="text-muted-foreground">{resourcePermissionReason(permissions, 'connection-inject')}</p> : null}
             {sshGuide ? <div className="space-y-2">
               <p>1. 在本机终端执行并保持运行（关闭终端即断开隧道）：</p>
               <pre className="overflow-auto rounded border border-[hsl(var(--hairline))] bg-background p-2 font-mono">{sshGuide.sshCommand}</pre>
               <Button type="button" size="sm" variant="outline" onClick={() => void onCopy(sshGuide.sshCommand)}><Copy />复制 SSH 命令</Button>
+              {sqlServer ? <p>在 SSMS 中填写服务器 <code>127.0.0.1,{sshGuide.localPort}</code>，用已有账号登录并选择业务库。</p> : <>
               <p>2. 客户端连接 `127.0.0.1:{sshGuide.localPort}`，或直接复制完整连接串：</p>
               <code className="block break-all font-mono">{sshGuide.maskedConnectionString}</code>
               <Button type="button" size="sm" variant="outline" disabled={sshBusy} onClick={() => void generateSshGuide(true)}><Copy />复制本地连接串</Button>
+              </>}
             </div> : null}
           </div>
         </details>
       ) : null}
-      {(!tcpCapability?.passportEnabled || !['MySQL','PostgreSQL','MongoDB'].includes(resource.runtime) || externalEnabled) ? (
+      {(!tcpCapability?.passportEnabled || !supportsBranchDatabase(resource) || externalEnabled) ? (
         <details open={externalSectionOpen} onToggle={(e) => setExternalSectionOpen(e.currentTarget.open)} className="group rounded-md border border-warn/25 bg-warn-soft/75 text-xs leading-5 text-warn">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 font-semibold">
             <span>临时公网 TCP 白名单直连 {externalEnabled ? '（当前已开启）' : '（按需临时开启）'}</span>
@@ -6552,7 +6568,7 @@ function ResourceConnection({
           </div>
         </details>
       ) : null}
-      {resource.kind === 'database' ? (
+      {supportsBranchDatabase(resource) ? (
         <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-3 text-xs leading-5">
           <div className="mb-2 flex items-center justify-between gap-3">
             <div>
@@ -6610,7 +6626,7 @@ interface WorkbenchCommandResult {
 }
 
 type ResourceWorkbenchRuntime = 'sql' | 'document' | 'keyValue' | 'queue' | 'unsupported';
-type ResourceWorkbenchRunner = 'sql' | 'mongo' | 'redis-readonly' | 'planned';
+type ResourceWorkbenchRunner = 'sql' | 'sqlserver-read' | 'mongo' | 'redis-readonly' | 'planned';
 type WorkbenchResultMode = 'table' | 'json' | 'output';
 
 interface ResourceWorkbenchAdapter {
@@ -6660,17 +6676,17 @@ function resourceWorkbenchAdapter(resource: BranchResource): ResourceWorkbenchAd
   if (runtime === 'sqlserver') {
     return {
       runtime: 'sql',
-      runner: 'planned',
+      runner: 'sqlserver-read',
       label: 'SQL Server 工作台',
       treeLabel: '数据库 / schema / 表',
-      consoleLabel: 'T-SQL Console',
+      consoleLabel: '网页临时只读',
       commandLanguage: 'sql',
-      resultModes: ['table', 'json', 'output'],
-      defaultCommand: 'SELECT TOP 50 * FROM <table>;',
-      ready: false,
+      resultModes: ['table'],
+      defaultCommand: '',
+      ready: true,
       writeSupported: false,
-      note: '已纳入通用 SQL 工作台协议；执行器需要容器内 sqlcmd 或 mssql-tools 后接入。',
-      customPanels: ['schema', 'ddl', 'backup'],
+      note: '网页支持限时只读查表，不接受自由输入的 SQL。',
+      customPanels: [],
     };
   }
   if (runtime === 'mongodb') {
@@ -6739,6 +6755,7 @@ function resourceWorkbenchAdapter(resource: BranchResource): ResourceWorkbenchAd
 
 function ResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: BranchResource; onWorkbenchDismiss?: () => void }): JSX.Element {
   const adapter = resourceWorkbenchAdapter(resource);
+  if (adapter.runner === 'sqlserver-read') return <SqlServerWebReadPanel resource={resource} />;
   if (adapter.runner === 'redis-readonly') {
     return <RedisResourceDataPanel resource={resource} onWorkbenchDismiss={onWorkbenchDismiss} />;
   }
@@ -8843,9 +8860,12 @@ function ResourceSettingsPanel({ resource, permissions }: { resource: BranchReso
     });
   }
 
+  if (resource.runtime === 'SQL Server') {
+    return <p className="rounded-md bg-muted/50 p-3 text-sm">SQL Server 支持在「数据」中临时查表。当前不提供清空、删除或恢复业务库的操作。</p>;
+  }
   const supportsWriteSql = resource.runtime === 'MySQL' || resource.runtime === 'PostgreSQL';
-  const supportsClear = resource.kind === 'database' || resource.kind === 'cache';
-  const supportsDelete = resource.kind === 'database' && resource.runtime !== 'Redis';
+  const supportsClear = supportsBranchDatabase(resource) || resource.kind === 'cache';
+  const supportsDelete = supportsBranchDatabase(resource);
   const canClearData = resourcePermissionAllows(permissions, 'data-clear');
   const canDeleteResource = resourcePermissionAllows(permissions, 'resource-delete');
   const canWriteSql = resourcePermissionAllows(permissions, 'data-write');

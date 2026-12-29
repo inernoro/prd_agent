@@ -364,6 +364,7 @@
 - [CDS 发布系统改进 · 计划](./plan.cds.release-system.md) `plan.cds.release-system`
 - [CDS 高可用运行验证 · 计划](./plan.cds.resilience-rollout.md) `plan.cds.resilience-rollout`
 - [CDS 服务关系与跨项目引用 · 计划](./plan.cds.service-relations.md) `plan.cds.service-relations`
+- [CDS 的 SQL Server 网页临时只读访问 · 计划](./plan.cds.sqlserver-web-read.md) `plan.cds.sqlserver-web-read`
 - [CDS 当前工作看板 · 计划](./plan.cds.status.md) `plan.cds.status`
 - [CDS 存储容量与项目隔离 · 计划](./plan.cds.storage-boundaries.md) `plan.cds.storage-boundaries`
 - [CDS 无横线表面规范收敛与分波次改造 · 计划](./plan.cds.borderless-surface.md) `plan.cds.borderless-surface`

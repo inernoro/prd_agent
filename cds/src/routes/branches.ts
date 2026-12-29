@@ -113,8 +113,9 @@ import { RESOURCE_TCP_PROXY_SCRIPT, resourceTcpAccessConfig } from '../services/
 import { databaseApprovalBinding } from '../services/database-approval-binding.js';
 import { UnsupportedDatabaseApproval } from '../services/operator-approval.js';
 import { DatabaseApprovalError } from '../services/operator-receipt.js';
-import { attachSqlServerPreview, requiresLocalSqlServerPreview, sqlServerPreviewOperation } from '../services/sqlserver-preview.js';
-import { createSqlServerDatabase, resolveSqlServerCreation } from '../services/sqlserver-database-approval.js';
+import { SqlServerWebReads, WebReadError } from '../services/sqlserver-web-read.js';
+import { previewReadGrants, attachSqlServerPreview, requiresLocalSqlServerPreview, sqlServerPreviewOperation } from '../services/sqlserver-preview.js';
+import { inspectSqlServerTarget, createSqlServerDatabase, resolveSqlServerCreation } from '../services/sqlserver-database-approval.js';
 import { operatorOpRegistry } from '../services/operator-console.js';
 import { explainMissingTable, foreignSchemaRefusal } from '../services/db-error-explain.js';
 import {
@@ -138,14 +139,14 @@ import { countReservedContainers } from '../services/resource-usage-sampler.js';
 import { getEventLoopLag } from '../services/event-loop-lag.js';
 import { recordMainThreadSection, timeMainThreadSection } from '../services/main-thread-diagnostics.js';
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
-import { isAuthenticatedHuman, isHumanSystemOwner } from '../services/human-auth.js';
+import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId, type HumanAuthContext } from '../services/human-auth.js';
 import { branchPinActor, createBranchPin, mayChangePin } from '../services/branch-pin.js';
 import { previewAlternate } from './instance-catalog.js';
 import { canRetryPreview } from '../services/preview-healing.js';
 import { branchDeliveryFacts, branchVersionFacts, confirmedRunningRevisionSha } from '../services/running-version.js';
 import { trustedAuthOrigin } from './passkeys.js';
 import { buildStandbyBranchConfiguration } from '../services/standby-mirror.js';
-import { canHumanAccessProject, isScopedHuman, profileForHumanView, branchForHumanView, resourceForHumanView, logPayloadForHumanView } from '../services/human-project-access.js';
+import { canHumanAccessProject, isScopedHuman, memberDeviceScope, profileForHumanView, branchForHumanView, resourceForHumanView, logPayloadForHumanView } from '../services/human-project-access.js';
 import { EVENT_LOOP_LAG_CRITICAL_MS, EVENT_LOOP_LAG_WARN_MS } from '../services/control-plane-pressure.js';
 import { runDeploymentLayers } from '../services/deploy-layer-runner.js';
 import { createDeployQueueTracker } from '../services/deploy-queue-tracker.js';
@@ -7698,6 +7699,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   function isProductionLikeResource(branch: BranchEntry, resource: UnifiedBranchResource): boolean {
+    // A repository's main line can have any name. Recheck it on every SQL Server web read.
+    if (resource.runtime === 'SQL Server' && isTrunkBranch(branch, stateService.getProject(branch.projectId || 'default'))) return true;
     const raw = `${branch.branch} ${resource.displayName} ${resource.serviceName}`.toLowerCase();
     return /\b(prod|production|main|master)\b/.test(raw);
   }
@@ -7795,7 +7798,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   interface ResourceWorkbenchCapability {
     runtimeKey: ResourceWorkbenchRuntimeKey;
     runtime: 'sql' | 'document' | 'keyValue' | 'queue' | 'unsupported';
-    runner: 'sql' | 'mongo' | 'redis-readonly' | 'planned';
+    runner: 'sql' | 'sqlserver-read' | 'mongo' | 'redis-readonly' | 'planned';
     treeLabel: string;
     consoleLabel: string;
     commandLanguage: 'sql' | 'mongo' | 'redis' | 'rabbitmq' | 'text';
@@ -7840,16 +7843,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return {
         runtimeKey,
         runtime: 'sql',
-        runner: 'planned',
+        runner: 'sqlserver-read',
         treeLabel: '数据库 / schema / 表',
-        consoleLabel: 'T-SQL Console',
+        consoleLabel: '网页临时只读',
         commandLanguage: 'sql',
-        resultModes: ['table', 'json', 'output'],
-        defaultCommand: 'SELECT TOP 50 * FROM <table>;',
-        ready: false,
+        resultModes: ['table'],
+        defaultCommand: '',
+        ready: true,
         writeSupported: false,
-        customPanels: ['schema', 'ddl', 'backup'],
-        note: '此工作台暂不支持 T-SQL。托管实例可由项目 Agent 单独申请建库，系统管理员批准后执行一次。',
+        customPanels: [],
+        note: '网页支持限时只读查表，不接受自由输入的 SQL。',
       };
     }
     if (runtimeKey === 'mongodb') {
@@ -11465,6 +11468,113 @@ export function createBranchRouter(deps: RouterDeps): Router {
     });
     stateService.save([{ kind: 'activityLogs' }]);
   }
+
+  // The saved gitDefaultBranch may predate a remote default-branch change.
+  // For project readers, verify HEAD without fetching or modifying any refs.
+  async function verifyWebReadBranch(branchName: string, repoRoot: string | undefined) {
+    const unknown = () => new WebReadError(409, '暂时无法确认 Git 主干，请核对项目仓库的连接后重试。');
+    if (!repoRoot || !branchName) throw unknown();
+    let remote: string | undefined;
+    try {
+      const auth = await gitAuthForRepo(repoRoot);
+      const result = await shell.exec('git ls-remote --symref origin HEAD', {
+        cwd: repoRoot, env: auth.env, timeout: 5000, executionLane: 'observation',
+      });
+      if (result.exitCode === 0) remote = /^ref: refs\/heads\/([^\s]+)\tHEAD\r?$/m.exec(result.stdout)?.[1];
+    } catch { throw unknown(); }
+    if (!remote) throw unknown();
+    if (remote === branchName) throw new WebReadError(403, '仓库主干仅限系统管理员查看。');
+  }
+
+  const webReads = new SqlServerWebReads();
+  router.post('/branches/:id/resources/:resourceId/data/sqlserver-read', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const user = (req as HumanAuthContext).cdsUser;
+    const admin = isHumanSystemOwner(req);
+    const accountId = verifiedHumanAccountId(req);
+    const account = accountId ? 'account:' + accountId : admin && user?.username ? 'legacy:' + user.username : '';
+    if (!account || (user?.status && user.status !== 'active') || 'cdsProjectKey' in req || '_aiSession' in req) {
+      res.status(403).json({ error: '请使用有权访问此项目的个人账号登录 CDS。' });
+      return;
+    }
+    const ctx = await resolveResourceForRequest(req, res);
+    if (!ctx) return;
+    const { branch, projectId, resourceId, resource } = ctx;
+    // This is a project console read. No external connection or TCP passport is issued.
+    // Each non-admin needs both a live personal project grant and the preview table grant.
+    const hasProjectAccess = () => canHumanAccessProject(req, stateService, projectId)
+      && (admin || (isScopedHuman(req) && !memberDeviceScope(req)));
+    if (!hasProjectAccess() || (!admin && isProductionLikeResource(branch, resource))) {
+      res.status(403).json({ error: '请核对个人项目授权。生产相关资源仅限系统管理员查看。' });
+      return;
+    }
+    if (isPreviewInstance() || branch.archive || branch.mirror || branch.deleting || isRemoteExecutorOwned(branch.executorId)
+        || resource.source !== 'infra' || resource.runtime !== 'SQL Server') {
+      res.status(409).json({ error: '网页只读访问仅支持当前主控托管的 SQL Server，请从原站打开运行中的分支。' });
+      return;
+    }
+    const scope = JSON.stringify([account, admin, projectId, branch.id, resourceId]);
+    const body = req.body ?? {};
+    const fields = {
+      catalog: ['action'], open: ['action', 'database', 'minutes'],
+      read: ['action', 'id', 'tableId', 'limit'], close: ['action', 'id'],
+    };
+    if (typeof body.action !== 'string' || !Object.hasOwn(fields, body.action)
+        || !isDeepStrictEqual(Object.keys(body).sort(), fields[body.action as keyof typeof fields].slice().sort())
+        || ('id' in body && typeof body.id !== 'string')) {
+      res.status(400).json({ error: '此入口只接受选库、查表和结束访问，不接受 SQL 文本。' });
+      return;
+    }
+    const action = body.action as keyof typeof fields;
+    const audit = (result: 'success' | 'failed') => recordReadQuery(req, { ...ctx, resourceName: resource.displayName },
+      result, 'SQL Server 网页只读 · ' + ({ catalog: '查看可选库', open: '开启', read: '查表', close: '结束' })[action]);
+    try {
+      if (action === 'close') {
+        const result = webReads.close(scope, body.id);
+        audit('success');
+        res.json(result);
+        return;
+      }
+      const service = structuredClone(getUnifiedResourceInternalRaw(resource) as InfraService);
+      if (service.projectId !== projectId || resourceId !== 'infra:' + service.id) throw new WebReadError(403, '目标实例不属于当前项目。');
+      const grants = admin ? null : previewReadGrants(stateService, branch, resourceId);
+      if (grants && !grants.length) throw new WebReadError(403, '此分支暂无有效的预览库读表授权，请联系项目管理员核对迁移和授权状态。');
+      const project = stateService.getProject(projectId);
+      const branchName = branch.branch;
+      const repoRoot = stateService.getProjectSourceRoot(projectId, config.repoRoot);
+      const gitProject = project?.kind === 'git';
+      const verifyBranch = !admin && gitProject ? () => verifyWebReadBranch(branchName, repoRoot) : undefined;
+      const check = () => {
+        const current = stateService.getBranch(branch.id);
+        const currentProject = stateService.getProject(projectId);
+        if (!hasProjectAccess() || !current || current.projectId !== projectId || current.archive || current.deleting || current.mirror
+            || current.branch !== branchName
+            || (!admin && (isProductionLikeResource(current, resource) || gitProject !== (currentProject?.kind === 'git')
+              || repoRoot !== stateService.getProjectSourceRoot(projectId, config.repoRoot)))
+            || isRemoteExecutorOwned(current.executorId) || !isDeepStrictEqual(service, stateService.getInfraServiceForProjectAndId(projectId, service.id))
+            || (grants && !isDeepStrictEqual(grants, previewReadGrants(stateService, current, resourceId)))) {
+          throw new WebReadError(410, '实例或授权已变化，请重新打开数据库。');
+        }
+      };
+      const containerId = await inspectSqlServerTarget(shell, service, computeCdsInstanceId(config.repoRoot));
+      check();
+      if (verifyBranch) {
+        await verifyBranch();
+        check();
+      }
+      const target = { shell, containerId, scope, check, grants, verifyBranch };
+      const result = action === 'catalog' ? await webReads.catalog(target)
+        : action === 'open' ? await webReads.open(target, body.database, body.minutes)
+        : await webReads.read(target, body.id, body.tableId, body.limit);
+      audit('success');
+      res.json(result);
+    } catch (error) {
+      audit('failed');
+      const message = error instanceof WebReadError || error instanceof DatabaseApprovalError
+        ? error.message : '无法确认只读访问状态，请刷新后重试。';
+      res.status(error instanceof WebReadError ? error.status : 409).json({ error: message });
+    }
+  });
 
   router.post('/branches/:id/resources/:resourceId/data/query', async (req, res) => {
     const ctx = await resolveSqlDataResourceForRequest(req, res);
