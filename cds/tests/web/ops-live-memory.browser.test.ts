@@ -132,3 +132,53 @@ it('手机展开休眠估算，区分已测占用和缺数，坏的读数只影�
     expect(errors).toEqual([]);
   } finally { await browser.close(); }
 }, 30_000);
+
+it('实际休眠分来源呈现，移动端定位到有回执的时段且不把人工请求算入内存保护', async () => {
+  const bundle = await build({
+    stdin: { resolveDir: path.resolve('web'), loader: 'tsx', contents: `
+      import { createRoot } from 'react-dom/client';
+      import { MemoryDetails } from './src/pages/perf/MemoryProgress';
+      const root = createRoot(document.getElementById('root'));
+      window.showTimeline = timeline => root.render(<section className="sp-memory"><MemoryDetails
+        report={{timeline,current:{waiting:0, longestMs:0, sampledAt:null}}} /></section>);
+    ` },
+    alias: { '@': path.resolve('web/src') }, define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+    loader: { '.css': 'css', '.svg': 'dataurl' }, jsx: 'automatic', bundle: true, write: false, outdir: 'out',
+  });
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  try {
+    const page = await browser.newPage({ viewport: { width: 360, height: 760 }, offline: true });
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.setContent('<meta name="viewport" content="width=device-width"><div id="root"></div>');
+    for (const f of bundle.outputFiles.filter(f => f.path.endsWith('.css'))) await page.addStyleTag({ content: f.text });
+    await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text });
+    const points = [0, 1, 2].map(i => ({ at: i * 60_000, samples: 1, waitingSamples: 0,
+      freeMin: 9043, rssPeak: 128, peak: 0, cooled: i === 0 ? 1 : 0 }));
+    const old = { from: 0, to: 180_000, bucketMs: 60_000, points, persistence: 'stored', limited: false,
+      lastCooling: { at: 15_000, before: null, after: null } };
+    const show = (value: unknown) => page.evaluate(v => (window as any).showTimeline(v), value);
+    await show({ ...old, points: [points[0], { ...points[1], otherCooling: { manual: 1, api: 2 } }, points[2]],
+      lastOtherCooling: { at: 70_000, cause: 'api', before: { at: 61_000, freeMiB: 10240, waiting: null },
+        after: { at: 78_000, freeMiB: 11264, waiting: 0 } } });
+    const jump = page.getByRole('button', { name: '定位最近一次休眠' });
+    await jump.waitFor({ timeout: 4000 });
+    await jump.click();
+    const text = await page.locator('body').innerText();
+    expect(text).toContain('内存保护 1 次');
+    expect(text).toContain('手动 1 次');
+    expect(text).toContain('接口 2 次');
+    expect(text).toContain('最近一次休眠 · 接口');
+    expect(text).toContain('10.0 GiB');
+    expect(text).toContain('11.0 GiB');
+    expect(await page.getByRole('slider').inputValue()).toBe('1');
+    expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+    await show(old);
+    await page.getByText(/最近一次内存休眠/).waitFor({ timeout: 3000 });
+    await jump.click();
+    expect(await page.getByRole('slider').inputValue()).toBe('0');
+    expect(await page.locator('body').innerText()).not.toContain('接口 2 次');
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}, 30_000);
