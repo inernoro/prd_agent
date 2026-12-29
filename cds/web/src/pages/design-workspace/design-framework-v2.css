@@ -5585,7 +5585,7 @@
   flex-shrink: 0;
 }
 
-.fw2-more-item:hover:not(:disabled) {
+.fw2-more-item:is(:hover, :focus-visible):not(:disabled) {
   background: hsl(var(--surface-sunken));
 }
 

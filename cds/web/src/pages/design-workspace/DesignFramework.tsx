@@ -7123,6 +7123,17 @@ export function DesignFrameworkView({
     setPropFrom(designs[0]?.id ? `${designs[0].id}` : `${framework.id} 关联模块`);
   }, [framework.id, revision?.version, designs]);
 
+  useEffect(() => {
+    const trigger = toolsButton.current;
+    if (!moreToolsOpen || !trigger) return;
+    // 采用页的工具栏会随布局收起，挂到 body 的菜单不会跟着隐藏。
+    const observer = new ResizeObserver(() => {
+      if (!trigger.getClientRects().length) setToolsFocus(false);
+    });
+    observer.observe(trigger);
+    return () => observer.disconnect();
+  }, [moreToolsOpen]);
+
   const allFrameworks = useMemo<Framework[]>(() => {
     const map = new Map<string, Framework>();
     for (const fw of workspace?.frameworks ?? []) map.set(fw.id, fw);
