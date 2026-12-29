@@ -101,9 +101,16 @@ function Inset({ data: s }: { data: Live }) {
   );
 }
 
+function guardCaption(s: Live, offline: boolean) {
+  if (offline) return '暂停判断，保留最后一份处置证据';
+  if (s.incident?.closedAt) return '模型目录已连续两次可用';
+  if (s.ticket?.verifiedAt) return latest(s)?.unavailable ? '模型仍有风险，继续复查' : '等待确认业务恢复';
+  if (s.ticket?.appliedAt) return '已取得首份读数，等待第二次独立复查';
+  return s.sweep ? '目录建议巡检间隔 ' + intervalLabel(s.sweep.declared) : '等待目录检查结果';
+}
+
 function Proof({ data: s, offline }: { data: Live; offline: boolean }) {
   const j = s.ticket;
-  const closed = s.incident?.closedAt;
   return (
     <>
       <div className="ps-row ps-smallTitle">
@@ -114,21 +121,7 @@ function Proof({ data: s, offline }: { data: Live; offline: boolean }) {
         <ShieldCheck size={19} />
         {offline ? '等待有效回执' : guardState(s)}
       </div>
-      <p className="ps-caption">
-        {offline
-          ? '暂停判断，保留最后一份处置证据'
-          : closed
-            ? '模型目录已连续两次可用'
-            : j?.verifiedAt
-              ? latest(s)?.unavailable
-                ? '模型仍有风险，继续复查'
-                : '等待确认业务恢复'
-              : j?.appliedAt
-                ? '已取得首份读数，等待第二次独立复查'
-                : s.sweep
-                  ? '目录建议巡检间隔 ' + intervalLabel(s.sweep.declared)
-                  : '等待目录检查结果'}
-      </p>
+      <p className="ps-caption">{guardCaption(s, offline)}</p>
       {j && (
         <Link className="ps-receiptLink" to={'/status?view=healing&panel=perception&issue=' + j.id}>
           查看自愈回执 <ArrowUpRight size={15} />
@@ -316,7 +309,7 @@ export function HealingReceipt({ issue }: { issue: string | null }) {
               <Link to="/perception">返回实时感知</Link>
             </section>
           );
-        const verified = !!j.verifiedAt && feed.status === 'live' && !s.fault;
+        const offline = feed.status === 'stale' || !!s.fault;
         const records = [
           ['关联预警', s.incident?.alertedAt, '同一版本两次盘查均发现文学对话目录存在不可用项。'],
           ['自愈接手', j.startedAt, '诊断队列领取任务，按同一分支和版本读取专项探针。'],
@@ -329,7 +322,7 @@ export function HealingReceipt({ issue }: { issue: string | null }) {
           ['核验监测效果', j.verifiedAt, '取得两个不同时间的有效读数，已写回自愈队列。'],
         ] as const;
         return (
-          <section className="ps-receipt">
+          <section className="ps-receipt" data-quiet={offline}>
             <Link to="/perception" className="ps-back">
               ← 返回感知
             </Link>
@@ -337,7 +330,7 @@ export function HealingReceipt({ issue }: { issue: string | null }) {
               <span>MAP · 文学创作 / 自愈回执</span>
               <code>#{j.id.slice(0, 12)}</code>
             </div>
-            <h1>{verified ? guardState(s) : feed.status === 'stale' || s.fault ? '处置证据待更新' : guardState(s)}</h1>
+            <h1>{offline ? '处置证据待更新' : guardState(s)}</h1>
             <p>
               {titleFor(feed).title}。{s.incident?.closedAt ? '已结束本轮专项监测。' : '未改动模型配置，未发起生成请求。'}
             </p>
