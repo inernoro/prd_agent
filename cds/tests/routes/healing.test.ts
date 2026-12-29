@@ -59,7 +59,8 @@ describe('自愈中心访问边界', () => {
   }
 
   function server(preview = false, withPast = false,
-    log: Pick<ServerDeps, 'serverEventLogStore' | 'healingLogStatus'> = {}) {
+    log: Pick<ServerDeps, 'serverEventLogStore' | 'healingLogStatus'> = {},
+    setup?: (state: StateService) => Partial<ServerDeps['containerService']>) {
     vi.stubEnv('CDS_AUTH_MODE', preview ? 'disabled' : 'basic');
     vi.stubEnv('CDS_PREVIEW_INSTANCE', preview ? '1' : '0');
     vi.stubEnv('CDS_SSO_ENABLED', '0');
@@ -83,7 +84,7 @@ describe('自愈中心访问边界', () => {
       ...log,
       stateService: state, shell, healing: service, registerResourceShutdown: close => cleanup.push(close),
       registerHealingHealth: read => { health = read; },
-      worktreeService: new WorktreeService(shell, root), containerService: {} as ServerDeps['containerService'],
+      worktreeService: new WorktreeService(shell, root), containerService: (setup?.(state) ?? {}) as ServerDeps['containerService'],
       proxyService: { getProxyLog: () => [], setOnProxyLog: () => {}, handleSwitchFromExpress() {} } as unknown as ServerDeps['proxyService'],
       bridgeService: {} as ServerDeps['bridgeService'],
       config: {
@@ -94,6 +95,34 @@ describe('自愈中心访问边界', () => {
     });
     return start(app);
   }
+
+  it.each([5, 0])('停止返回 503 时按本次操作区分已确认的 %i 个服务和未确认的服务', async confirmed => {
+    const stop = vi.fn(async ({ profileId }: { profileId: string }) => {
+      if (profileId === 'unconfirmed') throw new Error('private-daemon-message');
+    });
+    const request = await server(false, false, {}, state => {
+      const createdAt = new Date().toISOString();
+      const services = Object.fromEntries(['unconfirmed', ...Array.from({ length: confirmed }, (_, i) => 'web-' + i)]
+        .map(profileId => [profileId, { profileId, containerName: 'private-' + profileId, status: 'running', hostPort: 10200 }]));
+      state.addProject({ id: 'own', slug: 'own', name: 'Own', kind: 'git', createdAt, updatedAt: createdAt });
+      state.addBranch({ id: 'partial', projectId: 'own', branch: 'partial', status: 'running', worktreePath: root, createdAt, services });
+      return { stopRuntimeGroup: stop, getLogs: async () => '' };
+    });
+    const response = await request('/api/branches/partial/stop', { 'X-AI-Access-Key': 'fixture-key' }, {});
+    expect(response.status).toBe(503);
+    expect(stop).toHaveBeenCalledTimes(confirmed + 1);
+    const code = confirmed ? 'branch_stop_partial' : 'branch_stop_unconfirmed';
+    const result = await response.json();
+    expect(result).toMatchObject({ code, confirmed, unconfirmed: 1, failedServices: ['unconfirmed'] });
+    expect(result.error).not.toContain('重试');
+    await service.flush();
+    const page = await service.list({});
+    expect(page.issues).toMatchObject([{ code, projectId: 'own', branchId: 'partial', count: 1 }]);
+    const detail = await service.detail(page.issues[0].id);
+    expect(detail?.evidence).toMatchObject([{ status: 503, stop: { confirmed, unconfirmed: 1 } }]);
+    expect(JSON.stringify(detail)).not.toContain('private-');
+    expect(stop).toHaveBeenCalledTimes(confirmed + 1);
+  });
 
   it('无需访问看板，存储读写失效和丢弃观测可由常设自检发现，持续健康后通知恢复', async () => {
     await server();

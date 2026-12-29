@@ -8,7 +8,7 @@ import { dayCutoff, type HealingTask } from '../../src/shared/healing.js';
 import type { CdsState, DeploymentRun, ScheduledJobRun } from '../../src/types.js';
 import type { ServerEventRecord } from '../../src/services/server-event-log-store.js';
 import type { PlatformTaskView } from '../../src/services/platform-tasks.js';
-import { liveWindow, dayReport, orderLane } from '../../web/src/pages/status/healing-live.js';
+import { liveWindow, dayReport, orderLane, issueTitle } from '../../web/src/pages/status/healing-live.js';
 
 const hour = 3600_000;
 const now = Date.now();
@@ -54,6 +54,27 @@ afterEach(async () => {
 });
 
 describe('24 小时只读归集', () => {
+  it('历史停止失败只信本次操作的结构化计数，缺失、相互矛盾和其他 503 均不推测为部分完成', async () => {
+    const rows = [5, 0, -1, undefined, 3].map((confirmed, i) => {
+      const row = incident('7111baf' + i, 'failed', now - hour - i, i === 4 ? '/other' : '/branches/:id/stop');
+      row.projectId = 'one';
+      row.branchId = 'a';
+      row.operationId = 'chain-' + i;
+      Object.assign(row.details!, { status: 503, method: 'POST', code: 'branch_stop_partial',
+        stop: confirmed === undefined ? undefined : { confirmed, unconfirmed: 1, raw: 'private' } });
+      return row;
+    });
+    const service = open();
+    service.start(healingDayReader(state([]), tasks, { findRecent: async () => rows }, now));
+    const { issues } = await service.live();
+    const partial = issues.filter(item => item.code === 'branch_stop_partial');
+    expect(partial).toHaveLength(1);
+    expect(issueTitle(partial[0])).toBe('部分服务停止未确认');
+    const detail = await service.detail(partial[0].id, true);
+    expect(detail?.evidence[0].stop).toEqual({ confirmed: 5, unconfirmed: 1 });
+    expect(issues.filter(item => item.code === 'http_503')).toHaveLength(4);
+  });
+
   it('从运行账本还原部署，区分分支、原因、后续成功和核验，不写入、不领取、不泄露原文', async () => {
     const before = [deployment(4), deployment(3), deployment(2, 'b'), deployment(5, 'b', conflict),
       deployment(1, 'a', ''), deployment(25), deployment(0), deployment(6, 'a', 'private-code'),
