@@ -282,6 +282,21 @@ try {
     assert.equal(await input.inputValue(), '草稿');
     assert.equal(await page.evaluate(() => localStorage.getItem('cds-pos')), null);
   }, false, width);
+  await check('v13-pager-above-bottom-nav', async page => {
+    await page.evaluate(() => {
+      const pane = document.createElement('main');
+      pane.style.cssText = 'position:fixed;inset:0 8px 82px;display:flex;flex-direction:column;justify-content:flex-end';
+      pane.innerHTML = '<div style="height:45px;display:flex;align-items:center;justify-content:space-between"><span>第 1 页</span><button>下一页</button></div>';
+      const nav = document.createElement('nav');
+      nav.style.cssText = 'position:fixed;inset:auto 0 0;height:65px';
+      document.body.append(pane, nav);
+    });
+    await settle(page);
+    const badge = await geometry(page);
+    const pager = (await page.locator('main > div').boundingBox())!;
+    assert.ok(badge.y + badge.height + 6 <= pager.y, '星球避开底部导航后也不能挡住分页文字');
+    await page.getByRole('button', { name: '下一页' }).click();
+  });
   await check('v13-stacked-docks-and-reduced-motion', async page => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const anchor = await geometry(page);

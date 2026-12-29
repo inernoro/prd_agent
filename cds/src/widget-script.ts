@@ -1466,9 +1466,16 @@ ${previewSetupScript}
       for(var node=hit;node&&node!==document.body&&node!==document.documentElement;node=node.parentElement){
         var box=node.getBoundingClientRect();
         if(box.height>Math.min(240,window.innerHeight*.48))break;
-        if(node.matches(toolbar)||(box.width>=120&&box.height>=24&&
-          (box.bottom>=window.innerHeight-32||getComputedStyle(node).position==='fixed')&&
-          node.querySelector(action)))control=node;
+        if(node.matches(toolbar)){control=node;break;}
+        if(box.width<120||box.height<24)continue;
+        // A pager or transport can sit flush with the content pane just
+        // above the site's bottom navigation, including a non-clickable label.
+        var atFoot=box.bottom>=window.innerHeight-32||getComputedStyle(node).position==='fixed';
+        if(!atFoot&&box.height<=100&&node.parentElement){
+          var pane=node.parentElement.getBoundingClientRect();
+          atFoot=pane.height>box.height*2&&Math.abs(pane.bottom-box.bottom)<=12;
+        }
+        if(atFoot&&node.querySelector(action))control=node;
       }
       cache.set(hit,control);
       return control;
