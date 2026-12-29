@@ -107,7 +107,7 @@ import { AutoLifecycleService } from './services/auto-lifecycle.js';
 import { InfraFlapWatchdog } from './services/infra-flap-watchdog.js';
 import { InfraLifecycleWatcher } from './services/infra-lifecycle-watcher.js';
 import { BackupRetentionOperationError } from './services/backup-retention.js';
-import { mysqlMemoryObservation } from './services/infra-backup-memory.js';
+import { mysqlMemoryFindings, mysqlMemoryIssues, mysqlMemoryObservation } from './services/infra-backup-memory.js';
 import { runMysqlExport, type ExportProgress } from './services/infra-backup-progress.js';
 import { scheduleInfraBackups, startupInspector, StartupAuditUnavailable, verifyBackupResume, type BackupResume } from './services/infra-backup-resume.js';
 import { runBackupTargetWithLease } from './services/infra-backup-target.js';
@@ -1073,7 +1073,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
           if (t.kind === 'mysql') exportProgress = {};
           const r = exportProgress
             ? await runMysqlExport(out, INFRA_BACKUP_TIMEOUT_MS,
-              options => shell.exec(capped.command, { ...options, stdin: commandStdin }), exportProgress)
+              options => shell.exec(capped.command, { ...options, stdin: commandStdin }), exportProgress, measureMysqlMemory)
             : await shell.exec(capped.command, { timeout: INFRA_BACKUP_TIMEOUT_MS, stdin: commandStdin });
           if (exportProgress) Object.assign(exportProgress, mysqlMemoryObservation(measureMysqlMemory, r.stderr || ''));
           if (r.exitCode !== 0) {
@@ -1198,8 +1198,9 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
         ? `启动时保留 ${resumed.retained.length} 份已核对的副本，只重做缺口目标。${summarizeBackupRound(outcomes, plan.skipped.length)}`
         : summarizeBackupRound(outcomes, plan.skipped.length);
       const failed = outcomes.filter((o) => !o.ok);
-      const memoryGaps = outcomes.filter(o => o.exportProgress?.memoryStatus === 'partial'
-        || o.exportProgress?.memoryStatus === 'unavailable').length;
+      const previous = readPreviousBackupStamps(dir + '/' + INFRA_BACKUP_HEALTH_FILE);
+      const missingMemory = mysqlMemoryIssues(outcomes, resumed?.retained ?? [], previous.mysqlMemoryIssues);
+      const memoryGaps = missingMemory.length;
       if (memoryGaps) {
         const message = `${memoryGaps} 个 MySQL 导出进程的内存采样不完整，缺失值不能按 0 计算。备份结果另行核验。`;
         try {
@@ -1208,7 +1209,8 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
         } catch { console.warn('[infra-backup]', message); }
       }
       const coverageComplete = isBackupRoundHealthy(plan, [...(resumed?.retained || []), ...outcomes]);
-      platformTasks.report('infra-backup', coverageComplete ? 'success' : 'attention', summary);
+      platformTasks.report('infra-backup', coverageComplete && !memoryGaps ? 'success' : 'attention',
+        memoryGaps ? summary + ' · MySQL 内存采样不完整 ' + memoryGaps + ' 项' : summary);
       // 缺口有两种来源，落盘时必须合起来：计划阶段就知道备不了的（按服务类型判），
       // 和**跑完才知道只备到一部分**的（导出脚本自己报的范围限制，如 postgres 只导了
       // POSTGRES_DB 那一个库）。后者原来只挂在 outcome.note 上、没有任何判据读它，
@@ -1243,13 +1245,13 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
         //
         // 三个都遵守同一条：本轮没资格前进就**保留上一轮的值**，不抹成 null。
         // 「本地备份是 3 天前」可行动，「本地备份时间未知」只会让人怀疑监控本身。
-        const previous = readPreviousBackupStamps(`${dir}/${INFRA_BACKUP_HEALTH_FILE}`);
         // 本地这一份成没成，只看它是不是「本地就没导出来」。离机没上去（localOnly）
         // 不算本地失败——那份本地副本已经过 gzip 校验并转正，就在盘上。
         const localFailures = failed.filter((outcome) => !outcome.localOnly);
         const offsiteOnlyFailures = failed.filter((outcome) => outcome.localOnly);
         const health = {
           coverageComplete,
+          mysqlMemoryIssues: missingMemory,
           completedAt,
           nextFullAt: new Date(timer.next()).toISOString(),
           ...(resumed && { startupRetryAt: attemptedAt }),
@@ -1443,14 +1445,17 @@ function toBackupTargetRefs(list?: Array<{ id?: string; projectId?: string | nul
 }
 
 function readPreviousBackupStamps(healthFilePath: string): {
+  mysqlMemoryIssues?: unknown;
   localVerifiedAt: string | null;
   remoteVerifiedAt: string | null;
 } {
   try {
     const value = JSON.parse(fs.readFileSync(healthFilePath, 'utf8')) as {
       localVerifiedAt?: string | null; remoteVerifiedAt?: string | null; completedAt?: string | null;
+      mysqlMemoryIssues?: unknown;
     };
     return {
+      mysqlMemoryIssues: value.mysqlMemoryIssues,
       localVerifiedAt: value.localVerifiedAt || value.completedAt || null,
       remoteVerifiedAt: value.remoteVerifiedAt || null,
     };
@@ -1669,7 +1674,9 @@ function startPlatformDailyHealthCheck(store: ServerEventLogSink | null): NodeJS
         infra,
         infraExemptions: exemptions,
         platformStores,
-        backup: { lastCompletedAt, coverageGaps, failedTargets, offsiteOnlyTargets, supplementalFindings: supplementalBackupFindings(supplemental) },
+        backup: { lastCompletedAt, coverageGaps, failedTargets, offsiteOnlyTargets, supplementalFindings: [
+          ...supplementalBackupFindings(supplemental), ...mysqlMemoryFindings(value),
+        ] },
         lastRestoreDrillAt: null,
       });
 

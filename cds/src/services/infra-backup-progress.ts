@@ -23,7 +23,10 @@ export async function runMysqlExport<T>(
   path: string, normalMs: number,
   run: (options: { timeout: number; signal: AbortSignal }) => Promise<T>,
   progress: ExportProgress,
+  measureMemory = false,
 ): Promise<T> {
+  // The executor may reject without returning stderr. Keep that path observable.
+  progress.memoryStatus = measureMemory ? 'unavailable' : 'disabled';
   const start = performance.now();
   const elapsed = () => performance.now() - start;
   const maxMs = 2 * normalMs;

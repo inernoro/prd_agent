@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { buildMysqlDumpScript } from '../../src/services/infra-backup-schedule.js';
-import { monitorMysqlDump, mysqlMemoryObservation, parseMysqlExportMemory } from '../../src/services/infra-backup-memory.js';
+import { backupHealthFindings } from '../../src/services/platform-daily-health.js';
+import { buildMysqlDumpScript, isBackupRoundHealthy } from '../../src/services/infra-backup-schedule.js';
+import { monitorMysqlDump, mysqlMemoryFindings, mysqlMemoryIssues, mysqlMemoryObservation, parseMysqlExportMemory } from '../../src/services/infra-backup-memory.js';
 import { runMysqlExport, type ExportProgress } from '../../src/services/infra-backup-progress.js';
 
 const withStats = buildMysqlDumpScript({ measureMemory: true });
@@ -46,7 +47,8 @@ describe.runIf(process.platform === 'linux')('scheduled MySQL export · process 
       const idle = execute(dir, monitorMysqlDump('sleep 0.35'));
       const control = execute(dir, off);
       const progress: ExportProgress = {};
-      const observed = await runMysqlExport(join(dir, 'unused'), 9000, async () => execute(dir, withStats), progress);
+      const observed = await runMysqlExport(join(dir, 'unused'), 9000, async () => execute(dir, withStats), progress, true);
+      Object.assign(progress, mysqlMemoryObservation(true, observed.log));
       expect([idle.status, control.status, observed.status]).toEqual([0, 0, 0]);
       expect(control.log).not.toContain(marker);
       expect(observed.archive.equals(control.archive)).toBe(true);
@@ -108,4 +110,41 @@ it('keeps only unambiguous numerical samples and does not present missing proces
     log.replace('12 24 110', '0 0 0'), log.replace('102', '1000000000000')]) {
     expect(parseMysqlExportMemory(broken)).toBeUndefined();
   }
+});
+
+it('keeps unknown telemetry on executor errors and timeouts, distinct from disabled sampling', async () => {
+  for (const enabled of [true, false]) {
+    const progress: ExportProgress = {};
+    await expect(runMysqlExport('unused', 1000, async () => {
+      expect(progress.memoryStatus).toBe(enabled ? 'unavailable' : 'disabled');
+      throw new Error('cancelled');
+    }, progress, enabled)).rejects.toThrow('cancelled');
+    expect(progress.memoryStatus).toBe(enabled ? 'unavailable' : 'disabled');
+    expect(progress.elapsedMs).toBeDefined();
+    expect(mysqlMemoryIssues([{ id: 'db', projectId: 'p', exportProgress: progress }], [], undefined)).toHaveLength(enabled ? 1 : 0);
+  }
+  const stalled: ExportProgress = {};
+  await expect(runMysqlExport('unused', 30, ({signal}) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('aborted')));
+  }), stalled, true)).rejects.toThrow(/超时/);
+  expect(stalled).toMatchObject({ memoryStatus: 'unavailable', stopped: 'no-progress' });
+});
+
+it('a retained sampling gap alerts daily without failing a verified backup, then clears on a new complete sample', () => {
+  const db = { projectId: 'example', id: 'db' };
+  const partial = { ...db, ok: true, exportProgress: { memoryStatus: 'partial' as const } };
+  expect(isBackupRoundHealthy({ targets: [db], skipped: [] } as any, [partial])).toBe(true);
+  const issues = mysqlMemoryIssues([partial], [], undefined);
+  expect(mysqlMemoryIssues([], [{ ...db, projectId: 'unrelated' }], issues)).toEqual([]);
+  const health = JSON.parse(JSON.stringify({ mysqlMemoryIssues: mysqlMemoryIssues([], [db], issues) }));
+  const now = new Date();
+  const findings = backupHealthFindings({ now, lastRestoreDrillAt: null, backup: {
+    lastCompletedAt: now.toISOString(), coverageGaps: [], failedTargets: [], offsiteOnlyTargets: [],
+    supplementalFindings: mysqlMemoryFindings(health),
+  } });
+  expect(findings).toContainEqual(expect.objectContaining({ id: 'backup.mysql.memory.incomplete', severity: 'warn' }));
+  expect(mysqlMemoryFindings({})).toEqual([]);
+  expect(mysqlMemoryFindings({ mysqlMemoryIssues: mysqlMemoryIssues([
+    { ...db, exportProgress: { memoryStatus: 'sampled' } },
+  ], [], issues) })).toEqual([]);
 });

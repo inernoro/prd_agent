@@ -112,3 +112,25 @@ export function mysqlMemoryObservation(enabled: boolean, stderr: string) {
   if (!memory) return { memoryStatus: 'unavailable' as const };
   return { memory, memoryStatus: memory.server && memory.dump && memory.gzip ? 'sampled' as const : 'partial' as const };
 }
+
+type Target = { id: string; projectId?: string };
+type Outcome = Target & { exportProgress?: import('./infra-backup-progress.js').ExportProgress };
+const targetKey = (t: Target) => JSON.stringify([t.projectId, t.id]);
+
+/** A startup retry must not turn a missing observation for a retained export green. */
+export function mysqlMemoryIssues(outcomes: readonly Outcome[], retained: readonly Target[], previous: unknown) {
+  const carried = new Set(Array.isArray(previous) ? previous : []);
+  return [
+    ...retained.map(targetKey).filter(key => carried.has(key)),
+    ...outcomes.filter(o => o.exportProgress?.memoryStatus === 'partial'
+      || o.exportProgress?.memoryStatus === 'unavailable').map(targetKey),
+  ];
+}
+
+/** Independent daily-health criterion. Never changes backup coverage or recovery timestamps. */
+export function mysqlMemoryFindings(health: unknown) {
+  const issues = (health as { mysqlMemoryIssues?: unknown } | null)?.mysqlMemoryIssues;
+  if (!Array.isArray(issues) || !issues.length) return [];
+  return [{ id: 'backup.mysql.memory.incomplete', severity: 'warn' as const,
+    message: String(issues.length) + ' 个 MySQL 备份目标缺少完整的内存采样。请检查容器进程可见性和导出耗时。缺样不代表备份失败。' }];
+}
