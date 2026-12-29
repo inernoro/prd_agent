@@ -8,7 +8,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import scenes from '../../web/src/components/skeletons/loading-scenes.json';
 import { loadingSceneForPath } from '../../web/src/components/skeletons/loadingScenes';
-import { pageSkeletonForPath } from '../../web/src/components/skeletons/PageSkeletons';
+import { DecisionConfirmationSkeleton, pageSkeletonForPath } from '../../web/src/components/skeletons/PageSkeletons';
 import { AgentRequestsSkeleton, ReleaseCenterSkeleton, TopologyPageSkeleton } from '../../web/src/components/skeletons/WorkspaceSkeletons';
 import { ReleaseConsoleSkeleton } from '../../web/src/components/skeletons/ReleaseConsoleSkeleton';
 import { SettingsPageSkeleton } from '../../web/src/components/skeletons/SettingsSkeleton';
@@ -24,7 +24,7 @@ describe('加载场景登记由真实路由约束', () => {
   });
   it('所有控制台路由有明确登记，不能静默退回六方块', () => {
     const routes = [...fs.readFileSync(path.join(src, 'App.tsx'), 'utf8').matchAll(/<Route path="([^"]+)"/g)].map(m => m[1]);
-    const standalone = new Set(['/', '/login', '/activate', '/connect-device', '/auth/sso', '/preview-preparing', '/preview-access', '/hello', '/s/:token', '*']);
+    const standalone = new Set(['/', '/login', '/activate', '/connect-device', '/confirm-decision', '/auth/sso', '/preview-preparing', '/preview-access', '/hello', '/s/:token', '*']);
     expect(scenes.filter(s=>s.scope!=='standalone').map(s => s.route).sort()).toEqual(routes.filter(route => !standalone.has(route)).sort());
     expect(new Set(scenes.map(s => s.route)).size).toBe(scenes.length);
     for (const scene of scenes.filter(s=>s.scope!=='standalone')) {
@@ -80,6 +80,16 @@ describe('加载场景登记由真实路由约束', () => {
     }
     expect(render(pageSkeletonForPath('/task-schedule'))).not.toContain('功能巡检');
     expect(fs.readFileSync(path.join(src, 'components/skeletons/PageSkeletons.tsx'), 'utf8')).not.toContain('pages/reports/AcceptanceWorkspace');
+  });
+
+  it('独立确认页在核对提案前与代码加载期间都不提供确认操作', () => {
+    expect(loadingSceneForPath('/confirm-decision')).toMatchObject({
+      scope: 'standalone', workspace: 'standalone', page: 'pages/DecisionConfirmationPage.tsx',
+    });
+    const skeleton = pageSkeletonForPath('/confirm-decision');
+    expect(skeleton.type).toBe(DecisionConfirmationSkeleton);
+    expect(render(skeleton)).toContain('正在核对决定和登录账号');
+    expect(render(skeleton)).not.toMatch(/<(?:input|button)\b/);
   });
 
   it('独立登录和公开状态也登记并复用专用骨架', () => {

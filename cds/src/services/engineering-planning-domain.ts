@@ -9,7 +9,7 @@ import type {
 } from '../shared/engineering-planning.js';
 import { PlanningError, planningImportRow, rejectPlanning } from './engineering-planning-input.js';
 import { duplicateDebtMatcher, explicitlyDistinct, findSimilarDebts, projectProposalSuggestion, proposalTitleKey } from './engineering-planning-proposal-matching.js';
-import type { EngineeringPlanningCommandRequest, EngineeringPlanningCommit, PlanningEvidenceAsset } from './engineering-planning-store.js';
+import type { DecisionConfirmation, EngineeringPlanningCommandRequest, EngineeringPlanningCommit, PlanningEvidenceAsset } from './engineering-planning-store.js';
 import type { PlanningPullRequestSnapshot } from './engineering-planning-pull-requests.js';
 
 export type PlanningState = {
@@ -18,6 +18,7 @@ export type PlanningState = {
   decisions: Map<string, PlanningDecision>;
   plans: Map<string, PlanningPlan>;
   proposals: Map<string, PlanningProposal>;
+  decisionConfirmations?: Map<string, DecisionConfirmation>;
   events: PlanningEvent[];
   receipts: Map<string, EngineeringPlanningCommandRequest>;
   assets?: Map<string, PlanningEvidenceAsset & { revision: number }>;

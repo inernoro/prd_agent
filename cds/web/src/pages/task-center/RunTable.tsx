@@ -24,7 +24,7 @@ export function RunDetails({ run, job, onRecover }: { run: ScheduledJobRun; job?
             const Icon = step.status === 'success' ? CheckCircle2 : step.status === 'failed' ? XCircle : step.status === 'skipped' ? MinusCircle : CircleSlash;
             const code = step.httpStatus ? ` · ${step.httpStatus}` : step.exitCode !== undefined ? ` · exit ${step.exitCode}` : '';
             return (
-              <li key={step.index} className="flex min-w-0 items-center gap-2 rounded-[0.5625rem] border border-[hsl(var(--hairline))] px-2.5 py-1.5 text-[0.75rem]">
+              <li key={step.index} className="flex min-w-0 items-center gap-2 rounded-[0.5625rem] bg-[hsl(var(--surface-base))] px-2.5 py-1.5 text-[0.75rem]">
                 <Icon className={`h-3.5 w-3.5 shrink-0 ${step.status === 'success' ? 'text-ok' : step.status === 'failed' ? 'text-bad' : 'text-muted-foreground'}`} />
                 <span className="min-w-0 flex-1 truncate" title={step.name}>{step.index}. {step.name}</span>
                 <span className="shrink-0 cds-ident text-[0.6875rem] text-muted-foreground">{step.status === 'not-run' ? '未执行' : `${formatDuration(step.durationMs)}${code}`}</span>
@@ -69,11 +69,11 @@ export function RunRows({ runs, jobs, projectName, now, openId, onOpen, onSelect
   const byId = new Map(jobs.map((job) => [job.id, job]));
   const grid = { gridTemplateColumns: COLUMNS };
   return (
-    <>
-      <div className={`${TASK_LINE} grid gap-3 bg-[hsl(var(--surface-sunken))] px-[1.125rem] py-2 text-[0.6875rem] text-muted-foreground max-lg:hidden`} style={grid}>
+    <div className="px-2 pb-2">
+      <div className="grid gap-3 px-2.5 pb-1.5 pt-0.5 text-[0.6875rem] font-medium text-muted-foreground max-lg:hidden" style={grid}>
         <span>结果</span><span>任务</span><span>触发</span><span>步骤</span><span>时间</span><span>用时</span><span />
       </div>
-      <ul>
+      <ul className="space-y-0.5">
         {runs.map((run) => {
           const job = byId.get(run.jobId);
           const active = run.status === 'running' || run.status === 'queued';
@@ -82,7 +82,7 @@ export function RunRows({ runs, jobs, projectName, now, openId, onOpen, onSelect
             <Fragment key={run.id}>
               <li
                 data-run-row={run.id} style={grid}
-                className={`${TASK_LINE} grid items-center gap-x-3 gap-y-1 px-[1.125rem] py-2.5 text-[0.7812rem] max-lg:!grid-cols-[minmax(0,1fr)_auto] ${run.status === 'failed' ? 'bg-bad-soft' : ''}`}
+                className={`grid items-center gap-x-3 gap-y-1 rounded-lg px-2.5 py-2.5 text-[0.7812rem] transition-colors hover:bg-[hsl(var(--surface-sunken))]/70 max-lg:!grid-cols-[minmax(0,1fr)_auto] ${run.status === 'failed' ? 'bg-bad-soft' : ''}`}
               >
                 <span className={`flex items-center gap-1.5 ${INK[run.status]}`}>
                   {active ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <span className={`h-[0.4375rem] w-[0.4375rem] shrink-0 rounded-full ${statusTone(run.status)}`} />}
@@ -99,16 +99,16 @@ export function RunRows({ runs, jobs, projectName, now, openId, onOpen, onSelect
                 </span>
                 <span className="cds-ident text-[0.7188rem] text-muted-foreground max-lg:text-right">{releaseMoment(run.startedAt || run.queuedAt, now)}</span>
                 <span className="cds-ident text-[0.7188rem] text-muted-foreground max-lg:hidden">{active ? '进行中' : formatDuration(run.durationMs)}</span>
-                <span className="flex justify-end max-lg:col-span-2 max-lg:justify-start max-lg:pt-1 [&_button]:h-[1.8125rem] [&_button]:px-2.5 max-lg:[&_button]:h-10">
-                  <Button variant="outline" size="sm" aria-expanded={open} onClick={() => onOpen(open ? '' : run.id)}><ScrollText />日志</Button>
+                <span className="flex justify-end max-lg:col-span-2 max-lg:justify-start max-lg:pt-1 [&_button]:h-[1.8125rem] [&_button]:px-2 max-lg:[&_button]:h-9">
+                  <Button variant="ghost" size="sm" aria-expanded={open} className="text-primary hover:bg-[hsl(var(--surface-sunken))]" onClick={() => onOpen(open ? '' : run.id)}><ScrollText />查看日志</Button>
                 </span>
               </li>
-              {open ? <li data-run-detail={run.id} className={`${TASK_LINE} bg-[hsl(var(--surface-sunken))] px-[1.125rem] py-3`}><RunDetails run={run} job={job} onRecover={onRecover} /></li> : null}
+              {open ? <li data-run-detail={run.id} className="rounded-lg bg-[hsl(var(--surface-sunken))]/80 px-3 py-3"><RunDetails run={run} job={job} onRecover={onRecover} /></li> : null}
             </Fragment>
           );
         })}
       </ul>
-    </>
+    </div>
   );
 }
 

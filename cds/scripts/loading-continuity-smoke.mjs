@@ -35,6 +35,7 @@ const selectors = {
   'release-approval': '[data-release-approval-skeleton]', 'project-monitor': '[data-project-status-skeleton]',
   'code-reviews': '[data-code-reviews-skeleton]',
   'engineering-planning': '[aria-label="加载工程规划"]',
+  perception: '[aria-label="正在载入感知网络"]',
   design: '[aria-label="正在读取设计工作区"]',
   dts: '[aria-label="正在加载数据同步"]',
 };
@@ -95,6 +96,7 @@ try {
     if (route === '/release-center/approval/:authorizationId?') route = '/release-center/approval?project=fixture-project&target=fixture-release-target';
     if (route === '/dts') route += '?project=fixture-project';
     const selector = selectors[scene.kind];
+    assert(Object.hasOwn(selectors, scene.kind), `${route}: missing loading selector for ${scene.kind}`);
     const result = { route, kind: scene.kind, errors, syntheticApis: true };
     async function inspect(label) {
       // Resolve and measure the current element in one browser tick: React may
@@ -119,42 +121,65 @@ try {
       // 这里比较的是代码与数据两段等待，身份须先生效；身份未到的时段由 loading-auth-pending-smoke 单独核对。
       if (scene.kind !== 'personal-settings') await page.locator('a.cds-rail-item[aria-label="发布中心"]').first().waitFor({ state: 'attached' });
       result.code = await inspect('code');
-      code.release();
-      await page.getByRole('status', { name: '页面加载中', exact: true }).waitFor({ state: 'hidden' });
-      await page.locator('main .cds-workspace .cds-loading-skeleton-line:visible').first().waitFor();
-      result.data = await inspect('data');
-      if (route.startsWith('/release-center/approval?')) {
-        const crumbs = page.getByRole('navigation', { name: '面包屑', exact: true });
-        assert(await crumbs.getByText('审批列表', { exact: true }).isVisible(), 'approval list lost its heading while loading');
-        assert.equal(await crumbs.getByRole('link', { name: '发布中心', exact: true }).getAttribute('href'), '/release-center?project=fixture-project&target=fixture-release-target');
-      }
-      await fs.writeFile(path.join(out, `pending-${scene.kind}.html`), await page.content());
-      result.sameShape = result.code.present && result.data.present && result.code.shape === result.data.shape;
-      result.maxGeometryDelta = result.code.present && result.data.present ? Math.max(...['x', 'y', 'width', 'height'].map(k => Math.abs(result.code[k] - result.data[k]))) : null;
-      if (!before) {
-        assert(result.sameShape, `${route}: code/data shape mismatch`);
-        // 复杂页面内有固定筛选/说明区；这里只对整页专用轮廓断言无位移。
-        if (['settings', 'project-settings', 'personal-settings', 'release-console', 'release-approval', 'project-monitor', 'projects',
-          'branches', 'topology', 'release-center', 'agent-table', 'monitor', 'relations', 'rows', 'branch-detail',
-          'code-reviews', 'engineering-planning', 'design', 'dts'].includes(scene.kind)) {
-          assert(result.maxGeometryDelta < 1, `${route}: initial skeleton moved ${result.maxGeometryDelta}`);
+      // 感知回放的采样随代码包加载。把接口继续拦住，验证不用等接口也能打开记录。
+      const localReplay = scene.kind === 'perception';
+      async function verifyViewport() {
+        if (!before) {
+          await page.emulateMedia({reducedMotion:'reduce'});
+          await page.getByRole('button',{name:'切换到黑天主题',exact:true}).click();
+          await page.setViewportSize({width:390,height:844});
+          assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${route}: horizontal overflow at 390`);
+          assert.equal(await page.locator('main .cds-loading-skeleton-line:visible').first().evaluate(e=>getComputedStyle(e).animationName),'none');
+          if (['settings','project-settings','release-console','topology','release-center','agent-table'].includes(scene.kind)) await page.screenshot({path:path.join(out,`after-${scene.kind}-dark390.jpg`)});
+          result.dark390ReducedMotion = true;
+          await page.setViewportSize({width:1440,height:940});
+          await page.emulateMedia({reducedMotion:'no-preference'});
+          await page.getByRole('button',{name:'切换到白天主题',exact:true}).click();
         }
       }
-      if (!before) {
-        await page.emulateMedia({reducedMotion:'reduce'});
-        await page.getByRole('button',{name:'切换到黑天主题',exact:true}).click();
-        await page.setViewportSize({width:390,height:844});
-        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${route}: horizontal overflow at 390`);
-        assert.equal(await page.locator('main .cds-loading-skeleton-line:visible').first().evaluate(e=>getComputedStyle(e).animationName),'none');
-        if (['settings','project-settings','release-console','topology','release-center','agent-table'].includes(scene.kind)) await page.screenshot({path:path.join(out,`after-${scene.kind}-dark390.jpg`)});
-        result.dark390ReducedMotion = true;
-        await page.setViewportSize({width:1440,height:940});
-        await page.emulateMedia({reducedMotion:'no-preference'});
-        await page.getByRole('button',{name:'切换到白天主题',exact:true}).click();
+      if (localReplay) {
+        assert(result.code.width > 0 && result.code.height > 0, 'the replay skeleton must be visible');
+        await verifyViewport();
+      }
+      code.release();
+      await page.getByRole('status', { name: '页面加载中', exact: true }).waitFor({ state: 'hidden' });
+      if (localReplay) {
+        const canvas = page.locator('main .cds-workspace canvas[role="group"]');
+        await canvas.waitFor();
+        await page.locator(`main .cds-workspace ${selector}`).waitFor({ state: 'hidden' });
+        await page.getByRole('navigation', { name: '感知回放操作', exact: true }).waitFor({ state: 'attached' });
+        await canvas.press('m');
+        const records = page.getByRole('dialog', { name: '部署记录', exact: true });
+        await records.waitFor();
+        await records.getByRole('button', { name: '关闭', exact: true }).click();
+        await records.waitFor({ state: 'hidden' });
+        result.interactiveBeforeData = true;
+      } else {
+        await page.locator('main .cds-workspace .cds-loading-skeleton-line:visible').first().waitFor();
+        result.data = await inspect('data');
+        if (route.startsWith('/release-center/approval?')) {
+          const crumbs = page.getByRole('navigation', { name: '面包屑', exact: true });
+          assert(await crumbs.getByText('审批列表', { exact: true }).isVisible(), 'approval list lost its heading while loading');
+          assert.equal(await crumbs.getByRole('link', { name: '发布中心', exact: true }).getAttribute('href'), '/release-center?project=fixture-project&target=fixture-release-target');
+        }
+        await fs.writeFile(path.join(out, `pending-${scene.kind}.html`), await page.content());
+        result.sameShape = result.code.present && result.data.present && result.code.shape === result.data.shape;
+        result.maxGeometryDelta = result.code.present && result.data.present ? Math.max(...['x', 'y', 'width', 'height'].map(k => Math.abs(result.code[k] - result.data[k]))) : null;
+        if (!before) {
+          assert(result.sameShape, `${route}: code/data shape mismatch`);
+          // 复杂页面内有固定筛选/说明区；这里只对整页专用轮廓断言无位移。
+          if (['settings', 'project-settings', 'personal-settings', 'release-console', 'release-approval', 'project-monitor', 'projects',
+            'branches', 'topology', 'release-center', 'agent-table', 'monitor', 'relations', 'rows', 'branch-detail',
+            'code-reviews', 'engineering-planning', 'design', 'dts'].includes(scene.kind)) {
+            assert(result.maxGeometryDelta < 1, `${route}: initial skeleton moved ${result.maxGeometryDelta}`);
+          }
+        }
+        await verifyViewport();
       }
       data.release();
       await page.locator(`main .cds-workspace ${selector}`).first().waitFor({ state: 'hidden', timeout: 15000 });
-      result.dataReplacedSkeleton = true;
+      if (localReplay) result.codeReplacedSkeleton = true;
+      else result.dataReplacedSkeleton = true;
       if (!before && scene.route === '/improvements') {
         // 旧地址转到 /perf，并读取接口快慢。
         assert(new URL(page.url()).pathname === '/perf', 'improvements must redirect to /perf');
@@ -240,7 +265,8 @@ try {
     } catch (e) { await page.screenshot({path:path.join(out,`failure-${scene.kind}.jpg`)}); result.failure = String(e); result.requests = [...new Set(requests)]; await fs.writeFile(path.join(out, `failed-${scene.kind}.html`), await page.content()); }
     finally { code.release(); data.release(); await context.close(); }
     results.push(result);
-    console.log(`${result.failure ? 'FAIL' : 'PASS'} ${route} same=${result.sameShape} geometry=${result.maxGeometryDelta}`);
+    if (result.interactiveBeforeData && !result.failure) console.log(`PASS ${route} interactive while data pending`);
+    else console.log(`${result.failure ? 'FAIL' : 'PASS'} ${route} same=${result.sameShape} geometry=${result.maxGeometryDelta}`);
     if (result.failure) console.log(result.failure.slice(0,2000));
   }
   if (!before && !only) {

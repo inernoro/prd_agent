@@ -92,11 +92,11 @@ export function UpcomingTasks({ jobs, projectName, now, onSelectJob, onSeeAll }:
         <span className="flex-1" />
         <Button variant="ghost" size="sm" onClick={onSeeAll}>日程</Button>
       </div>
-      {events.length === 0 ? <p className={`${TASK_LINE} px-[1.125rem] py-6 text-xs text-muted-foreground`}>没有定时触发</p> : (
-        <ul>
+      {events.length === 0 ? <p className="px-[1.125rem] py-6 text-xs text-muted-foreground">没有定时触发</p> : (
+        <ul className="space-y-0.5 px-2 pb-2">
           {events.map((event) => (
-            <li key={`${event.job.id}:${event.at}`} className={TASK_LINE}>
-              <button type="button" onClick={() => onSelectJob(event.job)} className="flex w-full min-w-0 items-center gap-3 px-[1.125rem] py-2 text-left hover:bg-[hsl(var(--surface-sunken))]">
+            <li key={`${event.job.id}:${event.at}`}>
+              <button type="button" onClick={() => onSelectJob(event.job)} className="flex w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[hsl(var(--surface-sunken))]/75">
                 <span className="w-11 shrink-0 cds-ident text-[0.7812rem]">{clock(event.at)}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[0.7812rem] font-medium">{event.job.name}</span>
