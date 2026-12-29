@@ -200,6 +200,31 @@ describe('历史报告视频标记', () => {
     expect(terminated).toHaveBeenCalledTimes(2);
   });
 
+  it('仅改格式时视频识别读取失败仍可保存，不沿用旧标记或改写正文', async () => {
+    const row = create(player, { storage: 'object', objectKey: 'original.html' });
+    row.hasVideo = true;
+    fs.unlinkSync(file(row.id));
+    const get = vi.fn().mockRejectedValue(new Error('temporary object read failure'));
+    const put = vi.fn();
+    const remove = vi.fn();
+    state.setReportObjectStore({ isConfigured: () => true, get, put, remove });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const since = Date.now();
+
+    await state.updateAcceptanceReportAsync(row.id, { format: 'md' });
+    await state.flush();
+
+    expect(get).toHaveBeenCalledWith('original.html');
+    expect(put).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(row).not.toHaveProperty('hasVideo');
+    const [stored] = readDisk();
+    expect(stored).toMatchObject({ id: row.id, format: 'md', storage: 'object', objectKey: 'original.html' });
+    expect(stored).not.toHaveProperty('hasVideo');
+    expect(state.reportVideoDetectionFailedSince(since)).toBe(true);
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
   it('识别器失败不阻止归档，也不把未知当作 false 或沿用替换前的标记', async () => {
     const content = ' '.repeat(40000) + player;
     const old = state.createAcceptanceReport({ title: '已有录屏', format: 'html', content: player });

@@ -7571,7 +7571,12 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     try {
       // 同一段代码在 HTML 中是播放器，在 Markdown 代码围栏里则只是示例。
       if (updates.content !== undefined || (updates.format !== undefined && updates.format !== meta.format)) {
-        const source = updates.content ?? await this.readAcceptanceReportContentAsync(id);
+        // 仅改格式时，补读正文只用于识别视频，读取失败不应阻止保存格式。
+        const source = updates.content ?? await this.readAcceptanceReportContentAsync(id).catch(() => {
+          this.lastVideoDetectionFailure = Date.now();
+          console.warn('[reports] 切换格式时未能读取正文，视频标记留空。请检查对象存储并在恢复后重新统计缺失标记。');
+          return undefined;
+        });
         hasVideo = source === undefined ? null : await this.videoForReportWrite(source, updates.format ?? meta.format);
       }
       const before = {
