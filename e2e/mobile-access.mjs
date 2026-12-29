@@ -58,74 +58,50 @@ u.pathname.match(/^\/(api|assets?|public|data|uploads?|images?|visual-agent|lite
 u.search?'query':'plain',u.pathname.match(/[a-f0-9]{64}/i)?'content':'opaque'].join('/')}catch{return 'invalid'}};
 const nameOf=(e)=>[e.name,e.stack?.split('\n').find(s=>s.includes('mobile-access.mjs'))?.match(/mjs:\d+:\d+/)?.[0]];
 async function job(key,fn) {try{await fn();stage('done',key)}catch(e){stage('stop',[key,...nameOf(e)]);process.exitCode=1}}
-async function workInfo(p,open){
-  const images=new Map(),pending=[];
-  const onResponse=r=>{if (r.request().resourceType()!=='image')return;
-    const type=r.headers()['content-type']?.split(';')[0]||'unknown';
-    const record=[r.status(),/^image\/[a-z0-9+-]+$|^application\/(xml|json|octet-stream)$|^text\/(html|plain|xml)$/i.test(type)?type:'unknown'];
-    images.set(r.url(),record);
-    if(r.status()>=400&&/xml|json|plain/i.test(type)&&Number(r.headers()['content-length']||2048)<8192)pending.push(r.text().then(x=>{record.push(x.match(/(?:<Code>|"code":\s*")(NoSuchKey|NoSuchBucket|AccessDenied|ExpiredToken|RequestTimeTooSkewed|NotFound|NOT_FOUND|IMAGE_NOT_FOUND|UNAUTHORIZED|Forbidden|SignatureDoesNotMatch|InvalidAccessKeyId|ObjectNotFound)\b/i)?.[1]||'unclassified')}).catch(()=>{}));
-  };
-  p.on('response',onResponse);
-  p.on('requestfailed',r=>{if(r.resourceType()==='image'&&!images.has(r.url()))images.set(r.url(),[r.failure()?.errorText?.match(/net::ERR_[A-Z0-9_]+/)?.[0]||'http-error'])});
-  const receipt=listen(p,/\/submissions\/(?!public|mine|check)[a-zA-Z0-9_-]+\/?$/);
-  await open();const data=await receipt;
-  if(!data?.submission){stage('work-detail',data?.code??'none');return}
-  const s=data.submission, urls=data.relatedAssets.map(a=>a.url);
-  if(!urls.includes(s.coverUrl)&&s.coverUrl&&s.contentType!=='literary')urls.unshift(s.coverUrl);
-  const fingerprint=alias(s.id), records=urls.map(u=>new URL(u,origin).href);
-  stage("work-keys",{fingerprint,kind:s.contentType,n:records.length,distinct:new Set(records).size,assetNames:alias(urls.map(u=>new URL(u,origin).pathname.split('/').pop()).sort().join('|')),original:alias(data.relatedAssets.map(x=>x.id).sort().join('|')),delivery:groupBy(urls.map(classify)),cover:classify(s.coverUrl),coverMatches:urls.includes(s.coverUrl)});
-
-  const family=records.map(u=>new URL(u));
-  stage('stored-kind',{knownBucket:family.every(u=>u.hostname==='md-private-1251304948.cos.ap-guangzhou.myqcloud.com'),paths:groupBy(family.map(u=>u.pathname.match(/^\/data\/(visual-agent|literary-agent|imagegen|uploads|assets)\/(img|bin)\/[a-z2-7]{26}\.(png|jpeg|jpg|webp)$/)?.slice(1,3).join('/')||'other')),publicBase:[cdn,legacy].map(v=>v?classify(v):'absent'),createdMonth:(s.createdAt||'').match(/^\d{4}-\d{2}/)?.[0]});
-
-  await pause(p,5500);
-  stage('detail-decode',await p.locator('img').evaluateAll((els,urls)=>{const same=els.filter(e=>urls.includes(e.src));return {expected:urls.length,loaded:new Set(same.filter(e=>e.naturalWidth&&e.complete).map(e=>e.src)).size,failed:new Set(same.filter(e=>!e.naturalWidth&&e.complete).map(e=>e.src)).size}},records));
-  const work=modal(p),controls=p.getByRole('button',{name:/^(图片未加载，点此重试|重新加载图片)$/}).first();
-  const summary=async k=>{await Promise.allSettled(pending);
-    const hints=await p.locator('img').evaluateAll((arr,us)=>arr.filter(e=>us.includes(e.src)).map(e=>e.naturalWidth>0&&e.naturalHeight>0?'decoded':e.complete?'failed':'waiting'),records);
-    stage(k,{requests:groupBy(records.map(u=>(images.get(u)||['none']).join(' '))),ui:groupBy(hints),groupFailed:await p.getByText(/这组.*张图片暂时无法打开/).isVisible(),retry:await controls.isVisible()})
-  };await summary('work-image');
-  if(await controls.isVisible()){await controls.tap();await pause(p,5400);await summary('second-try')}
+async function historyCheck(p){
+  const pending=listen(p,/\/quick-creation\/works$/);
+  await view(p,'/quick-creation-agent');const data=await pending;
+  const videos=(data?.items||[]).filter(x=>x.kind==='video');
+  stage('video-history',{available:!!data?.items,status:data?.code,total:data?.total,visible:videos.length,ready:videos.filter(x=>['done','trial-ready','completed','ready'].includes(x.status)).length});
 }
-
-let cdn,legacy;
-async function match(p){
-  const pending=listen(p,/\/submissions\/public\/?$/);
-  await view(p,'/showcase');const list=(await pending)?.items||[];
-  const gallery=p.locator('button.work-card-open');await gallery.first().waitFor();await pause(p,2000);
-  const covers=[...new Set(list.map(x=>x.coverUrl).filter(Boolean).map(s=>new URL(s,origin)).filter(u=>u.protocol==='https:'&&!u.username&&!u.password&&(u.origin===origin||u.hostname.endsWith('.ebcone.net')||u.hostname.endsWith('.myqcloud.com')||u.hostname.endsWith('.miduo.org'))).map(u=>u.href))];
-  const counts=await p.evaluate(async srcs=>{
-    const totals={decoded:0,failed:0,timeout:0};
-    async function read(src){
-      const image=new Image();image.src=src;
-      const ok=await Promise.race([image.decode().then(()=>image.naturalWidth?'decoded':'failed').catch(()=>'failed'),new Promise(r=>setTimeout(()=>r('timeout'),11500))]);
-      totals[ok]++;
+async function availableTeams(p){
+  const answer=listen(p,/\/report-agent\/teams$/);
+  await view(p,'/report-agent?tab=team');const teams=await answer;
+  stage('teams',{available:!!teams?.items,code:teams?.code,count:teams?.items?.length});
+  if(!teams?.items?.length)return;
+  const tab=btn(p,'问题'),team=p.getByLabel('选择团队',{exact:true}),week=p.getByLabel('周次',{exact:true});
+  await tab.waitFor();await pause(p,900);
+  let checked=0;
+  for(let i=0;i<Math.min(3,await team.locator('option').count());i++){
+    if(i){await team.selectOption({index:i});await pause(p,950);}
+    if(!await tab.isVisible())break;
+    const read=async (fn)=>{let got=listen(p,/\/teams\/[^/]+\/issues$/,8000);await fn();let d=await got;await pause(p,670);return d};
+    let list=await read(()=>tab.tap());
+    if(!list?.items){stage('issue-response',list?.code||0);break}
+    const now=Number(await week.inputValue());
+    for(let j=0;j<12&&now-j>0;j++){
+      if(j)list=await read(()=>week.selectOption(String(now-j)));
+      if(!list?.items)break;checked++;
+      if(list.items.length>0){
+        stage('match',[checked,list.weekYear,list.weekNumber,list.items.length,list.categories?.length,list.statuses?.length]);
+        const row=p.getByText(list.items[0].content.slice(0,10),{exact:false}).first();
+        if(await row.isVisible()){await row.scrollIntoViewIfNeeded();stage('matched-content',await bounds(row))}
+        const cat=list.categories?.find(x=>x.key===list.items[0].categoryKey);
+        if(cat&&await btn(p,cat.label).isVisible()){const d=await read(()=>btn(p,cat.label).tap());stage('selected-filter',[!!d?.items,d?.items?.length]);}
+        return
+      }
     }
-    for(let i=0;i<srcs.length;i+=3)await Promise.all(srcs.slice(i,i+3).map(read));return totals;
-  },covers);
-  stage('cover-check',{returned:list.length,distinct:covers.length,...counts});
-  const one=list.find(x=>x.contentType==='visual'&&x.coverUrl&&x.title&&list.filter(t=>x.title===t.title).length===1);
-  if(one){const b=btn(p,'打开「'+one.title+'」');await b.scrollIntoViewIfNeeded();await pause(p,600);await workInfo(p,()=>b.tap());}
+  }
+  stage('official-team-weeks',checked);
 }
 const browser=await chromium.launch();
 try{
  const ctx=await browser.newContext({...devices['iPhone 13'],viewport:{width:375,height:812},isMobile:true,hasTouch:true,deviceScaleFactor:3,locale:'zh-CN'});
  const p=await ctx.newPage();
 
- let observed=0; p.on('response',async r=>{
-   if(pathname(r).endsWith('/authz/me')){
-     const d=(await r.json().catch(()=>null))?.data;
-     if(d){cdn=d.cdnBaseUrl;legacy=d.legacyCdnBaseUrl;}
-   }
-   if(pathname(r).endsWith('/submissions/public')&&!observed++){
-     const h=(await r.json().catch(()=>null))?.data?.items||[];
-     stage('work-order',{rank:h.findIndex(s=>alias(s.id)==='6ebb75b411aa4139'),n:h.length,type:groupBy(h.map(s=>classify(s.coverUrl)))});
-   }
- });
  await job('login',async()=>{await login(p,'chromium');await pause(p,1400)});
  p.setDefaultTimeout(9000);
  if(!process.exitCode){
-   await job('public-work',()=>match(p,'6ebb75b411aa4139'));
+   await job('records',()=>historyCheck(p));await job('team-issues',()=>availableTeams(p));
  }
 }finally{await browser.close()}
