@@ -54,7 +54,7 @@ it('历史模块挂起或返回空 400 时，内存准入和告警仍能查看�
       if (url.pathname.endsWith('/perf-health')) return route.fulfill({ json:{
         host:{loadPercent:39,cores:2,loadAvg1:0.8,memPercent:60}, containers:{running:5}, build:[],
         generatedAt:new Date().toISOString(),
-        scheduler:{wired:true,enabled:true,hotCount:2,idleTTLSeconds:86400,
+        scheduler:{wired:true,enabled:true,hotCount:2,idleTTLSeconds:requests >= 2 ? 61 : 86400,
           memoryCapacity: ++requests > 2 ? null : {usedMB:requests === 1 ? 2048 : 3072,limitMB:4096}},
         warnings:[{level:'warning', code:'build-throttled-by-load', message:'任务等待内存'}],
       } });
@@ -73,9 +73,12 @@ it('历史模块挂起或返回空 400 时，内存准入和告警仍能查看�
     await dialog.getByText(/按内存准入.*3\.0.*4\.0/).waitFor();
     expect(await dialog.getByText('预览调度',{exact:true}).count()).toBe(1);
     expect(await dialog.getByText(/空闲回收.*1440/).count()).toBe(1);
+    expect(await dialog.getByText(/热池记录/).count()).toBe(1);
+    expect(await dialog.getByText(/达到空闲门槛后，内存紧张才休眠/).count()).toBe(1);
     expect(requests).toBe(2);
     await dialog.getByRole('button', {name:'刷新',exact:true}).click();
     await dialog.getByText('正在等待内存容量读数').waitFor();
+    expect(await dialog.getByText(/空闲回收.*61 秒/).count()).toBe(1);
     expect(await dialog.getByText(/按内存准入/).count()).toBe(0);
     expect(history).toBe(1);
     await expect.poll(() => observations).toEqual([{ area:'other', code:'render' }]);
