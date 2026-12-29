@@ -18,15 +18,6 @@ const methods = vi.hoisted(() => ({
 vi.mock('@/services/real/loginMethods', async (original) => ({
   ...await original<typeof import('@/services/real/loginMethods')>(), ...methods,
 }));
-vi.mock('@/stores/authStore', async () => {
-  const { create } = await import('zustand');
-  return { useAuthStore: create((set) => ({
-    isAuthenticated: false,
-    login: () => set({ isAuthenticated: true }),
-    setTokens: vi.fn(), setPermissions: vi.fn(), setPermissionsLoaded: vi.fn(), setCdnBaseUrl: vi.fn(),
-    logout: () => set({ isAuthenticated: false }),
-  })) };
-});
 vi.mock('@/components/effects/entryMotion', () => ({ prepareEntryScene: () => new Promise(() => {}), profileEntryMotion: vi.fn() }));
 let host: HTMLDivElement;
 let root: Root;
@@ -305,6 +296,7 @@ describe('已绑定账号的登录方式', () => {
   });
 
   it('浏览器自动填充与主动选择都走同一权限检查', async () => {
+    useAuthStore.getState().logout('manual');
     await mount('/login?returnUrl=%2Fsettings');
     expect(host.querySelector('input[autocomplete="username webauthn"]')).not.toBeNull();
     expect(methods.loginPasskey).toHaveBeenCalledWith(expect.any(AbortSignal));
@@ -312,16 +304,29 @@ describe('已绑定账号的登录方式', () => {
     await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === '通行密钥')!.click());
     expect(methods.cancelPasskey).toHaveBeenCalled();
     expect(api.getAdminAuthzMe).toHaveBeenCalledTimes(1);
+    expect(useAuthStore.getState().cdsAutoLoginPaused).toBe(false);
     expect(navigation.navigate).toHaveBeenCalledWith('/settings', { replace: true });
   });
 
   it('通行密钥自动填充成功仍需 MAP 后台准入', async () => {
+    useAuthStore.getState().logout('manual');
     methods.loginPasskey.mockResolvedValueOnce(login);
     api.getAdminAuthzMe.mockResolvedValueOnce({ success: false, error: { message: '没有后台权限' } });
     await mount();
     expect(host.textContent).toContain('没有后台权限');
+    expect(useAuthStore.getState().cdsAutoLoginPaused).toBe(true);
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
     expect(navigation.navigate).not.toHaveBeenCalled();
+  });
+
+  it('Google 验证通过后单独提示后台准入故障，保留手动退出状态', async () => {
+    useAuthStore.getState().logout('manual');
+    methods.loginGoogle.mockResolvedValueOnce(login);
+    api.getAdminAuthzMe.mockRejectedValueOnce(new Error('internal error'));
+    await mount('/login?googleLogin=complete');
+    expect(host.textContent).toContain('暂时无法确认 MAP 后台访问权限');
+    expect(host.textContent).not.toContain('internal error');
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, cdsAutoLoginPaused: true });
   });
 
   it('Google 回调在 StrictMode 只兑换一次', async () => {

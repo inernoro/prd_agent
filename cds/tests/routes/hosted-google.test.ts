@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, linkSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GoogleSettings } from '../../src/services/google-settings.js';
@@ -105,11 +105,12 @@ async function start(site = sites[0]) {
   return { nonce, state, verifier, url, browser, path };
 }
 
-async function google(nonce: string, overrides: Record<string, unknown> = {}) {
+async function google(nonce: string, overrides: Record<string, unknown> = {}, wrongKey = false) {
   const { privateKey, publicKey } = await keys;
   const id_token = await new SignJWT({ nonce, sub: 'upstream-sub', email: 'member@example.com', email_verified: true,
     iss: 'https://accounts.google.com', aud: 'preview-client', ...overrides })
-    .setProtectedHeader({ alg: 'RS256', kid: 'test' }).setIssuedAt().setExpirationTime('3m').sign(privateKey);
+    .setProtectedHeader({ alg: 'RS256', kid: 'test' }).setIssuedAt().setExpirationTime('3m')
+    .sign(wrongKey ? (await generateKeyPair('RS256')).privateKey : privateKey);
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
     if (url === 'https://oauth2.googleapis.com/token') return Response.json({ id_token, access_token: 'never-return' });
     if (url === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json({ keys: [{ ...await exportJWK(publicKey), kid: 'test' }] });
@@ -228,6 +229,26 @@ describe.runIf(Number(process.versions.node.split('.')[0]) >= 22)('CDSIdentity G
     expect(JSON.parse((await request('ready?' + new URLSearchParams(prod))).body).enabled).toBe(true);
   });
 
+  it('recovers only the matching private link after interrupted node key publication', async () => {
+    vi.stubEnv('CDS_SECRET_KEY', '');
+    vi.stubEnv('CDS_IDENTITY_GOOGLE_PROJECT_ID', '');
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), 'google-key-')));
+    try {
+      const settings = new GoogleSettings(oidcStore, authority.origin, directory);
+      const saved = await settings.save('map', 'preview', input);
+      const folder = join(directory, '.cds', 'identity-google');
+      const file = join(folder, 'node.key');
+      const temporary = join(folder, '.' + 'a'.repeat(32));
+      linkSync(file, temporary);
+      expect(await settings.describe('map', 'preview')).toEqual(saved);
+      expect(existsSync(temporary)).toBe(false);
+      const unrelated = join(directory, '.' + 'a'.repeat(32));
+      linkSync(file, unrelated);
+      await expect(settings.describe('map', 'preview')).rejects.toThrow('Invalid credential file');
+      expect(existsSync(unrelated)).toBe(true);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+
   it('can restart without a manually configured sealing key, and isolates project and tier', async () => {
     vi.stubEnv('CDS_SECRET_KEY', '');
     vi.stubEnv('CDS_IDENTITY_GOOGLE_PROJECT_ID', '');
@@ -273,16 +294,21 @@ describe.runIf(Number(process.versions.node.split('.')[0]) >= 22)('CDSIdentity G
     const code = target.searchParams.get('code')!;
     expect(code).toHaveLength(43);
     const proof = { code, code_verifier: flow.verifier, ...sites[1] };
-    expect((await request('exchange', { Origin: authority.origin }, proof)).status).toBe(403);
+    const forbidden = await request('exchange', { Origin: authority.origin }, proof);
+    expect(forbidden.status).toBe(403);
+    expect(JSON.parse(forbidden.body)).toEqual({ error: 'access_denied' });
     expect((await request('exchange', {}, { ...proof, ...sites[0] })).status).toBe(400);
     expect((await request('exchange', {}, { ...proof, code_verifier: randomToken() })).status).toBe(400);
     const attempts = await Promise.all([request('exchange', {}, proof), request('exchange', {}, proof)]);
     expect(attempts.map(a => a.status).sort()).toEqual([200, 400]);
+    expect(JSON.parse(attempts.find(a => a.status === 400)!.body)).toEqual({ error: 'invalid_grant' });
     const result = JSON.parse(attempts.find(a => a.status === 200)!.body);
     expect(result).toEqual({ nonce: flow.nonce, maskedEmail: 'm***@example.com', sub: digest('["map","preview","upstream-sub"]') });
     const evidence = [...records.values()];
     expect(evidence).toMatchObject([{ model: 'GoogleAudit', status: 200, idTokenPresent: true },
-      { model: 'GoogleAudit', status: 200, keyCount: 1 }]);
+      { model: 'GoogleAudit', status: 200, keyCount: 1 },
+      { model: 'GoogleVerification', outcome: 'verified', fields: { sub: 'valid', nonce: 'valid' } }]);
+    expect(new Set(evidence.map(entry => entry._id.split(':')[1])).size).toBe(1);
     expect(JSON.stringify([response.headers.location, evidence, result])).not.toMatch(/test-secret|upstream-only|never-return|member@|upstream-sub/);
   });
 
@@ -333,7 +359,20 @@ describe.runIf(Number(process.versions.node.split('.')[0]) >= 22)('CDSIdentity G
       const target = new URL(res.headers.location!);
       expect(target.searchParams.has('code')).toBe(false);
       expect(target.searchParams.get('error')).toBe('unavailable');
+      const [claim] = Object.keys(overrides);
+      expect([...records.values()].at(-1)).toMatchObject({ model: 'GoogleVerification', outcome: 'invalid_claims',
+        fields: { [claim]: claim === 'sub' ? 'empty' : 'invalid' } });
+      expect(JSON.stringify([...records.values()])).not.toMatch(/other-client|upstream-sub|member@|never-return/);
     });
+
+  it('distinguishes rejected signatures from successful upstream responses without storing the token', async () => {
+    const flow = await start();
+    await google(flow.nonce, {}, true);
+    const res = await request(flow.path, flow.browser);
+    expect(new URL(res.headers.location!).searchParams.has('code')).toBe(false);
+    expect([...records.values()].at(-1)).toMatchObject({ model: 'GoogleVerification', outcome: 'invalid_signature' });
+    expect(JSON.stringify([...records.values()])).not.toMatch(/upstream-sub|member@|never-return|eyJ/);
+  });
 
   it('records a redacted failure and returns cancellations without exchanging a code', async () => {
     const cancelled = await start();
@@ -343,7 +382,8 @@ describe.runIf(Number(process.versions.node.split('.')[0]) >= 22)('CDSIdentity G
     const flow = await start();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ error: 'invalid_grant', description: 'private@example.org' }, { status: 400 })));
     await request(flow.path, flow.browser);
-    expect([...records.values()]).toMatchObject([{ model: 'GoogleAudit', status: 400, error: 'invalid_grant' }]);
+    expect([...records.values()]).toMatchObject([{ model: 'GoogleAudit', status: 400, error: 'invalid_grant' },
+      { model: 'GoogleVerification', outcome: 'token_response' }]);
     expect(JSON.stringify([...records.values()])).not.toContain('private@example.org');
   });
 });

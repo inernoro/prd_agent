@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { createLocalJWKSet, jwtVerify } from 'jose';
+import { createLocalJWKSet, errors, jwtVerify } from 'jose';
 import type { Collection } from 'mongodb';
 import type { OidcArtifact } from '../infra/auth-store/oidc-store.js';
 
@@ -42,6 +42,15 @@ async function readLimited(response: Response): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+function fieldStatus(value: unknown, valid: boolean) {
+  if (value === undefined) return 'missing';
+  if (value === null) return 'null';
+  if (typeof value !== 'string') return 'wrong_type';
+  if (!value) return 'empty';
+  if (!value.trim()) return 'blank';
+  return valid ? 'valid' : 'invalid';
+}
+
 // Both the control server and the standalone identity replica have this durable TTL store.
 // Keep only structural evidence. Never persist authorization codes, bearer tokens or claim values.
 export async function verifyGoogleCode(store: Collection<OidcArtifact>, client: GoogleClient, site: string,
@@ -77,24 +86,59 @@ export async function verifyGoogleCode(store: Collection<OidcArtifact>, client: 
     return data;
   }
 
-  const tokens = await request('token', new URLSearchParams({
-    grant_type: 'authorization_code', client_id: client.clientId, client_secret: client.secret,
-    redirect_uri: callback, code, code_verifier: verifier,
-  }));
-  if (typeof tokens.id_token !== 'string' || !tokens.id_token || tokens.id_token.length > 16384) throw new Error('google_token');
-  const keys = await request('keys');
-  if (!Array.isArray(keys.keys)) throw new Error('google_keys');
-  const { payload } = await jwtVerify(tokens.id_token, createLocalJWKSet({ keys: keys.keys }), {
-    algorithms: ['RS256'], issuer: ['https://accounts.google.com', 'accounts.google.com'],
-    audience: client.clientId, requiredClaims: ['sub', 'iat', 'exp', 'nonce'], clockTolerance: 15, maxTokenAge: '5m',
-  });
-  if (payload.nonce !== nonce || payload.aud !== client.clientId
-    || (payload.azp !== undefined && payload.azp !== client.clientId)
-    || typeof payload.sub !== 'string' || !/^[!-~]{1,255}$/.test(payload.sub)) throw new Error('google_claims');
-  const email = payload.email;
-  const verified = payload.email_verified === true || payload.email_verified === 'true';
-  const maskedEmail = verified && typeof email === 'string' && email.length <= 254 && /^[^@\s]+@[a-zA-Z0-9.-]+$/.test(email)
-    ? email[0] + '***' + email.slice(email.indexOf('@')) : undefined;
-  // Do not expose a cross-project identifier to previews. Never look up a MAP user by email.
-  return { sub: digest(JSON.stringify([client.project, client.environment, payload.sub])), maskedEmail };
+  let outcome = 'token_response';
+  const fields: Record<string, string> = {};
+  function describeClaims(payload: Record<string, unknown>) {
+    fields.iss = fieldStatus(payload.iss, payload.iss === 'https://accounts.google.com' || payload.iss === 'accounts.google.com');
+    fields.aud = fieldStatus(payload.aud, payload.aud === client.clientId);
+    fields.nonce = fieldStatus(payload.nonce, payload.nonce === nonce);
+    fields.azp = fieldStatus(payload.azp, payload.azp === client.clientId);
+    fields.sub = fieldStatus(payload.sub, typeof payload.sub === 'string' && /^[!-~]{1,255}$/.test(payload.sub));
+  }
+
+  try {
+    const tokens = await request('token', new URLSearchParams({
+      grant_type: 'authorization_code', client_id: client.clientId, client_secret: client.secret,
+      redirect_uri: callback, code, code_verifier: verifier,
+    }));
+    outcome = 'invalid_token';
+    const token = tokens.id_token;
+    fields.idToken = fieldStatus(token, typeof token === 'string' && token.length <= 16384);
+    if (typeof token !== 'string' || fields.idToken !== 'valid') throw new Error('google_token');
+    outcome = 'key_response';
+    const keys = await request('keys');
+    if (!Array.isArray(keys.keys)) throw new Error('google_keys');
+    outcome = 'signature_or_key';
+    const { payload } = await jwtVerify(token, createLocalJWKSet({ keys: keys.keys }), {
+      algorithms: ['RS256'], issuer: ['https://accounts.google.com', 'accounts.google.com'],
+      audience: client.clientId, requiredClaims: ['sub', 'iat', 'exp', 'nonce'], clockTolerance: 15, maxTokenAge: '5m',
+    });
+    describeClaims(payload);
+    outcome = 'invalid_claims';
+    if (payload.nonce !== nonce || payload.aud !== client.clientId
+      || (payload.azp !== undefined && payload.azp !== client.clientId)
+      || typeof payload.sub !== 'string' || fields.sub !== 'valid') throw new Error('google_claims');
+    const email = payload.email;
+    const verified = payload.email_verified === true || payload.email_verified === 'true';
+    const maskedEmail = verified && typeof email === 'string' && email.length <= 254 && /^[^@\s]+@[a-zA-Z0-9.-]+$/.test(email)
+      ? email[0] + '***' + email.slice(email.indexOf('@')) : undefined;
+    // Do not expose a cross-project identifier to previews. Never look up a MAP user by email.
+    outcome = 'verified';
+    return { sub: digest(JSON.stringify([client.project, client.environment, payload.sub])), maskedEmail };
+  } catch (error) {
+    if (error instanceof errors.JWTClaimValidationFailed || error instanceof errors.JWTExpired) {
+      describeClaims(error.payload);
+      outcome = ['iat', 'exp', 'nbf'].includes(error.claim) ? 'invalid_time' : 'invalid_claims';
+    } else if (error instanceof errors.JWSSignatureVerificationFailed) outcome = 'invalid_signature';
+    else if (error instanceof errors.JWTInvalid || error instanceof errors.JWSInvalid) outcome = 'invalid_token';
+    throw error;
+  } finally {
+    // No raw claims, tokens or exception text. Keep the decision linked to both upstream responses.
+    const decision = {
+      _id: 'GoogleVerification:' + requestId, model: 'GoogleVerification', requestId, site,
+      project: client.project, environment: client.environment, outcome, fields,
+      expiresAt: new Date(Date.now() + 7 * 86400_000),
+    };
+    await store.insertOne(decision);
+  }
 }

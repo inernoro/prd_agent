@@ -154,7 +154,8 @@ export const useAuthStore = create<AuthState>()(
         set((state) => ({
           ...(switchedUser ? INITIAL_STATE : {}),
           isAuthenticated: true,
-          cdsAutoLoginPaused: false,
+          // MAP still has to check admin access before a sign-in counts.
+          cdsAutoLoginPaused: state.cdsAutoLoginPaused,
           user,
           token,
           authSessionEpoch: state.authSessionEpoch + 1,

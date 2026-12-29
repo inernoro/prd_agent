@@ -63,7 +63,8 @@ it('移除必须二次确认且只提交选定的绑定编号', async () => {
   await click('取消');
   expect(service.removeLoginMethod).not.toHaveBeenCalled();
   await click('移除');
-  await click('确认移除');
+  const confirm = [...host.querySelectorAll('button')].find(b => b.textContent === '确认移除')!;
+  await act(async () => { confirm.click(); confirm.click(); });
   expect(service.removeLoginMethod).toHaveBeenCalledWith('local-id');
   expect(service.removeLoginMethod).toHaveBeenCalledTimes(1);
 });

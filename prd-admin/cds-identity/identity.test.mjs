@@ -18,10 +18,11 @@ test('The installer grants no site access or cookie permission by default', () =
 });
 
 async function visit({ mode = 'linked', href = entry, path = '/login', approved = site,
-  recent = false, frame = false, interrupt = false } = {}) {
+  recent = false, frame = false, interrupt = false, routes = [] } = {}) {
   let redirect;
   const listeners = {};
   const window = { addEventListener: (event, fn) => { listeners[event] = fn; } };
+  window.navigation = { addEventListener: window.addEventListener };
   window.top = frame ? {} : window;
   const location = Object.assign(new URL(path, site), { replace: url => { redirect = url; } });
   const link = { getAttribute: () => null, matches: () => true, isConnected: true, dataset: { cdsIdentity: mode }, href };
@@ -35,8 +36,20 @@ async function visit({ mode = 'linked', href = entry, path = '/login', approved 
     setTimeout() {}, clearTimeout() {}, MutationObserver: class { observe() {} disconnect() {} },
   });
   await new Promise(resolve => setImmediate(resolve));
+  for (const next of routes) {
+    location.href = new URL(next, site).href;
+    listeners.currententrychange();
+    await new Promise(resolve => setImmediate(resolve));
+  }
   return redirect;
 }
+
+test('A new SPA visit restarts the watcher but cleaning a callback URL does not', async () => {
+  assert.equal(await visit({ path: '/settings', routes: ['/login'] }), entry + '&useCurrentAccount=true');
+  const callback = '/login?googleLogin=unbound';
+  assert.equal(await visit({ path: callback, routes: ['/login'] }), undefined);
+  assert.equal(await visit({ path: callback, routes: ['/login', '/home', '/login'] }), entry + '&useCurrentAccount=true');
+});
 
 test('Linked previews use the current CDS account and preserve the local destination', async () => {
   assert.equal(await visit(), entry + '&useCurrentAccount=true');

@@ -271,6 +271,7 @@ export default function LoginPage() {
         return;
       }
       await completeLogin(res.data.user, res.data.accessToken, res.data.refreshToken, res.data.sessionKey);
+      if (alive && !completingLogin.current) stripCdsResult();
     }).catch(() => {
       if (!alive) return;
       setError('暂时无法完成 CDS 登录，请稍后重试。');
@@ -403,22 +404,24 @@ export default function LoginPage() {
   ) => {
     completingLogin.current = true;
     setAuth(user, accessToken);
+    const epoch = useAuthStore.getState().authSessionEpoch;
     setTokens(accessToken, refreshToken, sessionKey);
     setPermissionsLoaded(false);
 
     // 拉取后台权限（决定菜单/路由可见性与准入）
-    const authz = await getAdminAuthzMe().catch((cause: unknown) => {
+    const authz = await getAdminAuthzMe().catch(() => null);
+    if (useAuthStore.getState().authSessionEpoch !== epoch) {
       completingLogin.current = false;
-      logout();
-      throw cause;
-    });
-    if (!authz.success) {
+      return;
+    }
+    if (!authz?.success) {
       // 若无 admin.access 权限，后端会 403，这里直接回到登录态
       logout();
       completingLogin.current = false;
-      setError(authz.error?.message || '无权限进入管理后台');
+      setError(authz ? authz.error?.message || '无权限进入管理后台' : '暂时无法确认 MAP 后台访问权限，请重试。');
       return;
     }
+    useAuthStore.setState({ cdsAutoLoginPaused: false });
     setPermissions(authz.data.effectivePermissions || []);
     setCdnBaseUrl(authz.data.cdnBaseUrl || '', authz.data.legacyCdnBaseUrl);
     setPermissionsLoaded(true);

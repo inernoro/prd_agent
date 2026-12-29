@@ -16,6 +16,7 @@ export function LoginMethodsCard() {
   const [methods, setMethods] = useState<LoginMethods | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<string | null>(null);
   const [progress, setProgress] = useState('');
+  const changing = useRef(false);
   const [notice, setNotice] = useState('');
   const [revision, setRevision] = useState(0);
 
@@ -52,7 +53,8 @@ export function LoginMethodsCard() {
     ? <p className="mb-5 text-[13px] text-token-secondary" role="status">{progress || notice}</p> : null;
 
   async function change(method: 'google' | 'passkey' | LoginMethod) {
-    if (progress) return;
+    if (progress || changing.current) return;
+    changing.current = true;
     setPendingRemoval(null);
     setNotice('');
     setProgress(method === 'passkey' ? '请在设备上确认通行密钥…' : method === 'google' ? '正在前往 Google…' : '正在移除…');
@@ -69,7 +71,7 @@ export function LoginMethodsCard() {
       setRevision(value => value + 1);
     } catch {
       setNotice('暂时无法确认操作结果，请刷新查看。');
-    } finally { setProgress(''); }
+    } finally { changing.current = false; setProgress(''); }
   }
 
   const passkeysAllowed = methods.passkeyEnabled && supportsPasskeys();
@@ -106,7 +108,7 @@ export function LoginMethodsCard() {
             {pendingRemoval === item.bindingId && methods.verified && (
               <div className="flex w-full flex-wrap items-center gap-2 text-[12px] text-token-secondary">
                 <span>移除后将无法用它登录 MAP。</span>
-                <Button variant="danger" size="sm" onClick={() => void change(item)}>确认移除</Button>
+                <Button variant="danger" size="sm" disabled={!!progress} onClick={() => void change(item)}>确认移除</Button>
                 <Button size="sm" onClick={() => setPendingRemoval(null)}>取消</Button>
               </div>
             )}

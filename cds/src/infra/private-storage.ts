@@ -8,6 +8,23 @@ export function assertPrivate(stat: fs.Stats): void {
   }
 }
 
+// A crash between link() and unlink() can leave exactly one extra name.
+// Recover only the publisher's private temporary sibling for this same inode.
+function finishKeyPublication(file: string, stat: fs.Stats) {
+  const directory = path.dirname(file);
+  if (!privateDirectory(directory)) return;
+  for (const name of fs.readdirSync(directory)) {
+    if (!/^\.[a-f0-9]{32}$/.test(name)) continue;
+    const temporary = path.join(directory, name);
+    const sibling = fs.lstatSync(temporary, { throwIfNoEntry: false });
+    if (sibling?.isFile() && sibling.dev === stat.dev && sibling.ino === stat.ino) {
+      fs.rmSync(temporary, { force: true });
+      syncDirectory(directory);
+      return;
+    }
+  }
+}
+
 export function readPrivate(file: string): Buffer | undefined {
   let fd: number;
   try { fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); }
@@ -18,7 +35,8 @@ export function readPrivate(file: string): Buffer | undefined {
   try {
     const stat = fs.fstatSync(fd);
     assertPrivate(stat);
-    if (!stat.isFile() || stat.nlink !== 1) throw new Error('Invalid credential file');
+    if (stat.isFile() && stat.nlink === 2 && path.basename(file) === 'node.key') finishKeyPublication(file, stat);
+    if (!stat.isFile() || fs.fstatSync(fd).nlink !== 1) throw new Error('Invalid credential file');
     return fs.readFileSync(fd);
   } finally { fs.closeSync(fd); }
 }

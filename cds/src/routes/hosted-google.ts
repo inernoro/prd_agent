@@ -131,12 +131,13 @@ export function createHostedGoogleRouter({ sso, store, primaryHost, backChannel,
   }));
 
   router.post('/exchange', safe(async (req, res) => {
-    if (!backChannel(req) || !req.is('application/json')) { res.sendStatus(403); return; }
+    // MAP's audited OIDC client expects a JSON object on both success and rejection.
+    if (!backChannel(req) || !req.is('application/json')) { res.status(403).json({ error: 'access_denied' }); return; }
     const { client_id, redirect_uri, code, code_verifier } = req.body ?? {};
     const site = await resolve(client_id, redirect_uri);
-    if (!site || !isToken(code) || !isToken(code_verifier)) { res.sendStatus(400); return; }
+    if (!site || !isToken(code) || !isToken(code_verifier)) { res.status(400).json({ error: 'invalid_grant' }); return; }
     const ticket = await take(ticketKey(code, site.registration, digest(code_verifier)));
-    if (!ticket?.identity || !ticket.flow) { res.sendStatus(400); return; }
+    if (!ticket?.identity || !ticket.flow) { res.status(400).json({ error: 'invalid_grant' }); return; }
     res.json({ ...ticket.identity, nonce: ticket.flow.nonce });
   }));
   return router;
