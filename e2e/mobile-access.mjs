@@ -113,11 +113,16 @@ async function save(p,name,delay=950){
     }
     const area=Array.from(main.querySelectorAll('[data-work-content], [data-tour-id=report-overview] section, [data-testid=monthly-report-list] h3,textarea')).find(el=>el.getBoundingClientRect().height>0);
     const taps=[...document.querySelectorAll('button[aria-label="报告快捷操作"],button[aria-label="作品更多"],button[aria-label="周次范围"],button[aria-label="选择月份"],button[aria-label="月报范围"],button[aria-label="周报更多"],button[aria-label^="切换报告栏目"],button[aria-label="选择团队"],button[aria-label="团队周次"]')].map(el=>{const r=el.getBoundingClientRect();return [el.getAttribute("aria-label"),r.width,r.height]});
-    return {taps,contentTop:area?.getBoundingClientRect().y,width:innerWidth,height:innerHeight,theme:document.documentElement.dataset.theme,clipped:clipped.slice(0,16),body:document.body.scrollWidth,route:location.pathname.split('/')[1],visible:!!document.body.innerText.trim(),broken:[...document.images].filter(i=>i.complete&&i.currentSrc&&!i.naturalWidth).length};
+    const root=document.querySelector('[data-cds-widget-root]');
+    const guard=main.matches('.mh-sheet')&&root?[root.getAttribute('aria-hidden'),getComputedStyle(root).isolation]:null;
+    return {guard,taps,contentTop:area?.getBoundingClientRect().y,width:innerWidth,height:innerHeight,theme:document.documentElement.dataset.theme,clipped:clipped.slice(0,16),body:document.body.scrollWidth,route:location.pathname.split('/')[1],visible:!!document.body.innerText.trim(),broken:[...document.images].filter(i=>i.complete&&i.currentSrc&&!i.naturalWidth).length};
   });
   results.measurements.push({name,...info});
   await p.screenshot({path:join(out,name+'.png'),scale:'css',animations:'disabled'});
   mark(name);
+  assert.ok(info.taps.every(([,w,h])=>w>=44&&h>=44),name+' phone touch size');
+  assert.ok(info.body<=info.width+1,name+' page overflow');
+  if(info.guard) assert.deepEqual(info.guard,['true','isolate'],name+' preview overlay');
 }
 async function theme(p,key){
   if(await p.evaluate(()=>(document.documentElement.dataset.theme||'dark'))!==key){
@@ -199,6 +204,13 @@ async function check(p,engine){
         if(!i)await p.goBack();else await p.getByRole('button',{name:'关闭',exact:true}).last().tap();
         await content.waitFor();
         await p.getByRole('button',{name:'放大',exact:true}).last().waitFor({state:'hidden'});
+        if(!i) {
+          await pause(p,330);await p.goForward();await btn(p,'放大').waitFor();
+          assert.equal(new URL(p.url()).searchParams.get('workPhoto'),'1');
+          await snap('photo-forward',500);
+          await p.goBack();await btn(p,'放大').waitFor({state:'hidden'});
+          mark(engine+' forward restored photo');
+        }
       }
     } else {
       const retry=content.getByText(/图片未加载/);
@@ -248,7 +260,9 @@ async function check(p,engine){
     await evidence(p,engine,p.locator('.mobile-home [data-mobile-entry="report-agent"]').first(),'06-report-entry','手机首页周报入口','常用应用','entry');
     await openWeek();
     await section(p).waitFor();assert.match(await section(p).getAttribute('aria-label'),/当前周报/);
-    await snap('week');
+    await snap('week');const weekSize=p.viewportSize();
+    await p.setViewportSize({width:375,height:812});await snap('week-375',330);
+    await p.setViewportSize(weekSize);
     await p.setViewportSize({width:320,height:568});await snap('week-320',400);await p.setViewportSize(small?{width:360,height:667}:{width:390,height:844});
     assert.ok(!await p.getByText('overdue',{exact:true}).count());
     const overview=p.locator('[data-tour-id=report-overview]');
@@ -306,7 +320,10 @@ async function check(p,engine){
     (results.weekReturn??=[]).push([engine,bottom,returned]);
     assert.ok(bottom>100&&Math.abs(bottom-returned)<25);
     const middle=await overview.evaluate(el=>el.scrollTop=Math.round(el.scrollTop/2));
-    await pause(p,360);await p.goForward();await back.waitFor();await pause(p,750);
+    await pause(p,360);
+    await section(p).tap();await dialog(p,'报告栏目').waitFor();await pause(p,440);
+    await p.goForward();await dialog(p,'报告栏目').waitFor({state:'hidden'});await back.waitFor();await pause(p,750);
+    assert.equal(await section(p).count(),0);mark(engine+' forward restored editor with no overlay');
     await p.goBack();await card.waitFor();await pause(p,980);
     await waitForList();
     const restored=await overview.evaluate(el=>el.scrollTop);
@@ -329,7 +346,7 @@ async function check(p,engine){
       }
       if(key==='monthly'){
         const scope=p.locator('[data-testid=monthly-report-list]');
-        const size=p.viewportSize();await p.setViewportSize({width:320,height:568});await snap('monthly-320',440);await p.setViewportSize(size);
+        const size=p.viewportSize();await p.setViewportSize({width:375,height:812});await snap('monthly-375',380);await p.setViewportSize({width:320,height:568});await snap('monthly-320',440);await p.setViewportSize(size);
         await btn(p,'选择月份').tap();const months=dialog(p,'选择月份');await months.waitFor();await snap('months',360);
         const dates=months.locator('button[aria-pressed]');assert.ok(await dates.count()>=12);
         await dates.nth(1).tap();await months.waitFor({state:'hidden'});await pause(p,300);await btn(p,'选择月份').tap();await dates.first().tap();await months.waitFor({state:'hidden'});
