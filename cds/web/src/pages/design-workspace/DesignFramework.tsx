@@ -8044,6 +8044,7 @@ export function DesignFrameworkView({
               type="button"
               ref={toolsButton}
               className="ep-button fw2-more-trigger"
+              aria-label="更多工具"
               aria-haspopup="menu"
               aria-expanded={moreToolsOpen}
               aria-controls={moreToolsOpen ? toolsMenuId : undefined}
