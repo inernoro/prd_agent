@@ -144,6 +144,7 @@ export function useRetentionInspection<T extends Preview>(path: Endpoint) {
 
   return {
     execution, busy, canExecute, canAdopt, canStop, mayManageData, error, seconds,
+    mayReviewImages: !busy && !error && snapshot?.canAdopt === true,
     execute: () => post('reconcile'), cancel: () => post('cancel'),
     refresh: () => !busy && read('preview', execution),
     reload: () => !pending && read('state'),

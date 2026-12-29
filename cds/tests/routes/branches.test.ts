@@ -7363,6 +7363,42 @@ describe('Branch Routes', () => {
       } finally { release(); await requestArtifactWaitRefresh(branchOperationCoordinator); }
     });
 
+    it('同批后项仍在核验时，已就绪项已由分支路由交回原入口', async () => {
+      const first = 'a'.repeat(40), second = 'b'.repeat(40);
+      for (const [id, sha] of [['handoff-first', first], ['handoff-second', second]]) {
+        stateService.addBranch({ id, projectId: 'default', branch: id, worktreePath: path.join(tmpDir, id),
+          status: 'idle', createdAt: new Date().toISOString(), githubCommitSha: sha, ciTargetSha: sha, services: {} });
+        const pending = branchOperationCoordinator.begin({ branchId: id, projectId: 'default', kind: 'deploy',
+          trigger: 'manual', source: 'api.deploy-branch', commitSha: sha, commitPinned: true, configHash: 'cfg' },
+        { waitForArtifacts: true });
+        branchOperationCoordinator.rememberDeploymentInput(pending.operationId, pending.generation, {
+          profiles: [{ id: 'api', name: 'API', dockerImage: 'ghcr.io/owned/api:sha-' + sha, prebuiltImage: true,
+            workDir: '.', command: '', containerPort: 3000 }],
+          profileOverrides: undefined, configuredEnv: {}, targetCommitSha: sha, ciTargetSha: sha, configHash: 'cfg',
+          artifactAdmission: { state: 'waiting', targetCommitSha: sha, checkedAt: '', reason: 'missing', artifacts: [] },
+        });
+      }
+      const sent: string[] = [];
+      let beforeSecondFinished: string[] = [];
+      const post = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+        sent.push(new URL(String(url)).pathname);
+        return new Response(null, { status: 200 });
+      });
+      const inspect = vi.spyOn(containerService, 'inspectDeploymentArtifacts').mockImplementation(async (_profiles, sha) => {
+        if (sha === second) {
+          await new Promise<void>(resolve => setImmediate(resolve));
+          beforeSecondFinished = [...sent];
+        }
+        return { state: 'ready', targetCommitSha: sha, checkedAt: new Date().toISOString(), artifacts: [] };
+      });
+      try {
+        await requestArtifactWaitRefresh(branchOperationCoordinator);
+        expect(sent).toEqual(['/api/branches/handoff-first/deploy', '/api/branches/handoff-second/deploy']);
+        expect(beforeSecondFinished).toEqual(sent.slice(0, 1));
+        expect(branchOperationCoordinator.drainReady()).toEqual([]);
+      } finally { inspect.mockRestore(); post.mockRestore(); }
+    });
+
     it.each(['/deploy', '/deploy/api'])('增量镜像%s从真实准入入口复用A而原任务/版本仍锁定B', async endpoint => {
       const A = 'a'.repeat(40), B = 'b'.repeat(40), content = `sha256:${'c'.repeat(64)}`;
       const scope = ['prd-api/**', '.github/workflows/branch-image.yml'];
