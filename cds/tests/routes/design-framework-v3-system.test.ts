@@ -1138,7 +1138,8 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
         note: '收口第 5 波无横线与窄屏规范',
         material: {
           tokens: { colors: [{ name: 'Surface', light: '#FAF8F5', dark: '#181715' }] },
-          rules: '### R-01 公共导航\n复用实际系统壳体。\n\n### R-05 同面无横线\n禁止堆叠通栏横线。',
+          rules:
+            '### R-01 公共导航\n复用实际系统壳体。\n\n```md\n### R-99 代码块内示例标题不应拆卡\n```\n\n### R-05 同面无横线\n禁止堆叠通栏横线。',
           components: '## 标准组件\n卡片与工具栏。',
         },
       }),
@@ -1159,9 +1160,11 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     );
     expect(principlesHtml).toContain('fw2-raw-rules-grid');
     expect(principlesHtml).toContain('fw2-rule-code');
+    expect(principlesHtml).toContain('2 条已生效');
     expect(principlesHtml).toContain('R-01');
     expect(principlesHtml).toContain('公共导航');
     expect(principlesHtml).toContain('R-05');
+    expect(principlesHtml).not.toContain('fw2-rule-code">R-99');
 
     // 2. tab=adoption renders conclusion-first summary, suppresses duplicate adopted white box, removes duplicate constraint trigger, and sorts failed rows first
     const baseVer = {

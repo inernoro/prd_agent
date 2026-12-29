@@ -1,4 +1,5 @@
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
+import { marked } from 'marked';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   Activity,
@@ -3503,10 +3504,10 @@ interface ParsedRawRuleCard {
 }
 
 function parseRawRuleCards(markdown: string): { intro: string; cards: ParsedRawRuleCard[] } {
-  const lines = markdown.split(/\r?\n/);
-  const introLines: string[] = [];
+  const tokens = marked.lexer(markdown);
+  const introChunks: string[] = [];
   const cards: ParsedRawRuleCard[] = [];
-  let current: { heading: string; bodyLines: string[] } | null = null;
+  let current: { heading: string; bodyChunks: string[] } | null = null;
 
   const flush = () => {
     if (!current) return;
@@ -3515,24 +3516,39 @@ function parseRawRuleCards(markdown: string): { intro: string; cards: ParsedRawR
     cards.push({
       id: `${cards.length}-${rawHeading}`,
       ...(shortMatch ? { shortCode: shortMatch[1].toUpperCase(), title: shortMatch[2].trim() } : { title: rawHeading }),
-      body: current.bodyLines.join('\n').trim(),
+      body: current.bodyChunks.join('').trim(),
     });
   };
 
-  for (const line of lines) {
-    const headingMatch = /^#{2,4}\s+(.+)$/.exec(line.trim());
-    if (headingMatch) {
+  for (const token of tokens) {
+    if (token.type === 'heading' && token.depth >= 2 && token.depth <= 4) {
       flush();
-      current = { heading: headingMatch[1], bodyLines: [] };
+      current = { heading: token.text, bodyChunks: [] };
     } else if (current) {
-      current.bodyLines.push(line);
+      current.bodyChunks.push(token.raw);
     } else {
-      introLines.push(line);
+      introChunks.push(token.raw);
     }
   }
   flush();
 
-  return { intro: introLines.join('\n').trim(), cards };
+  if (cards.length === 0) {
+    const tableRules = designFrameworkRules(markdown);
+    if (tableRules.size > 0) {
+      let idx = 0;
+      for (const [ruleId, row] of tableRules) {
+        const shortCode = /^R-\d{1,3}$/i.test(ruleId) ? ruleId.toUpperCase() : undefined;
+        cards.push({
+          id: `${idx++}-${ruleId}`,
+          ...(shortCode ? { shortCode, title: row.name || ruleId } : { title: `${ruleId} ${row.name}`.trim() }),
+          body: 'method' in row && row.method ? row.method : '',
+        });
+      }
+      return { intro: '', cards };
+    }
+  }
+
+  return { intro: introChunks.join('').trim(), cards };
 }
 
 function Artboard01Principles({
@@ -5965,7 +5981,7 @@ function GovernanceAndAdoptionView({
   onSaveBinding: (updated: ModuleGovernanceBinding) => Promise<boolean> | boolean;
   onOpenProposalModal: (fromDesign?: string) => void;
 }) {
-  const [adoptFilter, setAdoptFilter] = useState<'all' | 'attention' | 'severe'>('all');
+  const [adoptFilter, setAdoptFilter] = useState<'all' | 'failed' | 'review' | 'attention' | 'severe'>('all');
   const [govScope, setGovScope] = useState<'framework' | 'overrides' | 'all'>(() =>
     bindings.some(b => b.primaryFramework === framework.id && b.targetType === '模块') ? 'framework' : 'all',
   );
@@ -6010,7 +6026,10 @@ function GovernanceAndAdoptionView({
   }, [framework.id, designs, adopted]);
 
   const adoptStats = useMemo(() => {
+    let matched = 0;
     let outdated = 0;
+    let ahead = 0;
+    let unknown = 0;
     let failed = 0;
     let review = 0;
     let severe = 0;
@@ -6024,14 +6043,23 @@ function GovernanceAndAdoptionView({
       if (st === 'failed') failed += 1;
       else if (st === 'review') review += 1;
       const v = binding.frameworkVersion;
-      if (adopted !== undefined && v !== undefined && v < adopted) {
+      if (v === undefined) {
+        unknown += 1;
+      } else if (adopted !== undefined && v < adopted) {
         outdated += 1;
         if (adopted - v >= 5) severe += 1;
         if (oldestVer === undefined || v < oldestVer) oldestVer = v;
+      } else if (adopted !== undefined && v === adopted) {
+        matched += 1;
+      } else if (adopted !== undefined && v > adopted) {
+        ahead += 1;
       }
     }
     return {
       total: bound.length,
+      matched,
+      ahead,
+      unknown,
       businessCount: bound.length - exampleCount,
       exampleCount,
       outdated,
@@ -6044,6 +6072,12 @@ function GovernanceAndAdoptionView({
   }, [bound, adopted, exampleDesignIds]);
 
   const visibleBound = useMemo(() => {
+    if (adoptFilter === 'failed') {
+      return bound.filter(({ entry }) => designStatus(entry) === 'failed');
+    }
+    if (adoptFilter === 'review') {
+      return bound.filter(({ entry }) => designStatus(entry) === 'review');
+    }
     if (adoptFilter === 'attention') {
       return bound.filter(({ entry }) => {
         const st = designStatus(entry);
@@ -6153,7 +6187,15 @@ function GovernanceAndAdoptionView({
                 ? `已采用 v${adopted} · 当前暂无已绑定稿件`
                 : adoptStats.outdated > 0
                   ? `${adoptStats.outdated} / ${adoptStats.total} 份稿件落后于 v${adopted}`
-                  : `全部 ${adoptStats.total} 份稿件已对齐 v${adopted}`}
+                  : adoptStats.matched === adoptStats.total
+                    ? `全部 ${adoptStats.total} 份稿件已对齐 v${adopted}`
+                    : [
+                        `已对齐 v${adopted}：${adoptStats.matched} / ${adoptStats.total} 份`,
+                        adoptStats.ahead > 0 ? `${adoptStats.ahead} 份试用新版` : '',
+                        adoptStats.unknown > 0 ? `${adoptStats.unknown} 份版本未登记` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
             </strong>
             <div className="fw2-adopt-pills">
               {adoptStats.failed > 0 && (
@@ -6161,8 +6203,8 @@ function GovernanceAndAdoptionView({
                   type="button"
                   className="fw2-risk-chip"
                   data-tone="danger"
-                  aria-pressed={adoptFilter === 'attention'}
-                  onClick={() => setAdoptFilter(prev => (prev === 'attention' ? 'all' : 'attention'))}
+                  aria-pressed={adoptFilter === 'failed'}
+                  onClick={() => setAdoptFilter(prev => (prev === 'failed' ? 'all' : 'failed'))}
                 >
                   {adoptStats.failed} 份未通过
                 </button>
@@ -6172,8 +6214,8 @@ function GovernanceAndAdoptionView({
                   type="button"
                   className="fw2-risk-chip"
                   data-tone="warn"
-                  aria-pressed={adoptFilter === 'attention'}
-                  onClick={() => setAdoptFilter(prev => (prev === 'attention' ? 'all' : 'attention'))}
+                  aria-pressed={adoptFilter === 'review'}
+                  onClick={() => setAdoptFilter(prev => (prev === 'review' ? 'all' : 'review'))}
                 >
                   {adoptStats.review} 份待评审
                 </button>
@@ -6752,7 +6794,8 @@ function ProposalsAndHistoryView({
             <tbody>
               {[...framework.versions].reverse().map(ver => {
                 const isCurrent = ver.version === activeAdopted;
-                const isHistoricalAdopted = Boolean(ver.adoption) && !isCurrent;
+                const isEverAdopted = ver.adoption !== null && (!ver.charter || ver.charter.status === 'adopted');
+                const isHistoricalAdopted = isEverAdopted && !isCurrent;
                 const isPendingCandidate = ver.adoption === null && ver.version === latestVersion;
                 return (
                   <tr key={ver.version} data-current={isCurrent || undefined}>

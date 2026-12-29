@@ -6190,6 +6190,21 @@
     padding: 0.75rem;
   }
 
+  .fw2-adopt-table-borderless table,
+  .fw2-adopt-table-borderless tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .fw2-adopt-table-borderless thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
   .fw2-adopt-table-borderless tbody tr {
     display: flex;
     flex-wrap: wrap;
