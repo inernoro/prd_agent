@@ -1918,7 +1918,7 @@ main.cds-main {
   min-width: 0;
   max-width: min(19rem, 30vw);
   height: 2.125rem;
-  padding: 0 1.85rem 0 0.6875rem;
+  padding: 0 2.25rem 0 0.6875rem;
   border-radius: 0.5625rem;
   border: 1px solid var(--db-line);
   background-color: var(--db-card-alt);

@@ -36,7 +36,9 @@ test('普通项目成员不能通过环境接入读取系统服务器列表',asy
   const systemReads:string[]=[];
   page.on('request',request=>{if(new URL(request.url()).pathname==='/api/cds-system/remote-hosts')systemReads.push(request.url());});
   await page.goto(`http://127.0.0.1:5273/release-center?project=${target.projectId}`);
-  await expect(page.getByRole('heading',{name:'此页面仅系统所有者可用',exact:true})).toBeVisible();
+  const denied = page.locator('[role="alert"][data-access-boundary="system-admin"]');
+  await expect(denied.getByRole('heading',{name:'此页面仅系统管理员可用',exact:true})).toBeVisible();
+  await expect(denied.getByRole('link',{name:'返回项目列表'})).toHaveAttribute('href','/project-list');
   expect(systemReads).toEqual([]);
 });
 
@@ -1005,18 +1007,23 @@ for (const width of [390, 1440])
       const originalInk = await page.locator(".gateway-intent-heading").evaluate(el => getComputedStyle(el).color);
       await setTheme(otherTheme);
       expect(await page.locator(".gateway-intent-heading").evaluate(el => getComputedStyle(el).color)).not.toBe(originalInk);
-      await navigateTo("概览");
+      // 概览和对话都会读取这两个接口。逐页等到正文收完，避免把上页迟到的响应当成下页已就绪。
+      const readAfterNavigation = async (navigate: () => Promise<unknown>) => {
+        const read = (path: string) => page.waitForResponse(response =>
+          response.request().method() === "GET" && new URL(response.url()).pathname === path,
+        );
+        const [organization, spend] = await Promise.all([
+          read("/llmgw/gw/organization"), read("/llmgw/gw/spend"), navigate(),
+        ]);
+        expect(organization.status()).toBe(200);
+        expect(await organization.json()).toMatchObject({ success: true, data: { tenant: { id: "t1" } } });
+        expect(spend.status()).toBe(200);
+        expect(await spend.json()).toMatchObject({ success: true });
+      };
+      await readAfterNavigation(() => navigateTo("概览"));
       await expect(page.locator("html")).toHaveAttribute("data-theme", otherTheme);
-      const readOrganization = () => page.waitForResponse(response =>
-        response.request().method() === "GET" && new URL(response.url()).pathname === "/llmgw/gw/organization",
-      );
-      // SPA navigation can retain an earlier network-idle state. Wait for the new organization read before reloading.
-      const [openedOrganization] = await Promise.all([readOrganization(), navigateTo("对话")]);
-      expect(openedOrganization.status()).toBe(200);
-      expect(await openedOrganization.json()).toMatchObject({ success: true, data: { tenant: { id: "t1" } } });
-      const [reloadedOrganization] = await Promise.all([readOrganization(), page.reload()]);
-      expect(reloadedOrganization.status()).toBe(200);
-      expect(await reloadedOrganization.json()).toMatchObject({ success: true, data: { tenant: { id: "t1" } } });
+      await readAfterNavigation(() => navigateTo("对话"));
+      await readAfterNavigation(() => page.reload());
       await expect(page.locator("html")).toHaveAttribute("data-theme", otherTheme);
       await expect(page.locator(".gateway-quickstart-stage")).toHaveCSS("color-scheme", otherTheme);
       await setTheme(theme);

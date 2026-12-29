@@ -11,10 +11,11 @@ import { listReprocessAgents } from '@/services/real/documentStore';
 import { listToolboxItems } from '@/services/real/aiToolbox';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import AskThread from '../web-hosting/ask/AskThread';
-import type { ReadingSkill } from '../web-hosting/ask/askTypes';
+import { useImeSubmit } from '@/hooks/useImeSubmit';
+import { hasQuestion, type ReadingSkill } from '../web-hosting/ask/askTypes';
 import './contextAsk.css';
 
-export type SkillOption = ReadingSkill & { detail?: string; origin?: '内置' | '自建' };
+export type SkillOption = ReadingSkill & { detail?: string; origin?: '内置' | '自建' | '海鲜市场' };
 
 type MenuAgent = Pick<ReprocessAgent, 'id' | 'key' | 'label' | 'description' | 'visibility'>;
 
@@ -60,14 +61,14 @@ type Props = ComponentProps<typeof AskThread> & {
 /** 阅读问答的公共交互。宿主负责数据源、权限与流式传输，特殊成果物可自行渲染。 */
 export function ContextAsk({
   visible = true, cursor, draft, onDraft, placeholder, hint, beforeInput, actions, edit, inputId, inputLabel, sendLabel,
-  inputRef, blocked, disableSend, maxLength, skill, onSkill, localSkills, allowMarket = true, ...thread
+  inputRef, blocked, disableSend, maxLength, skill, onSkill, localSkills, allowMarket = true, onCancel, ...thread
 }: Props) {
   const internal = useRef<HTMLTextAreaElement>(null);
   const field = inputRef ?? internal;
   const [trigger, setTrigger] = useState<{ start: number; end: number } | null>(null);
   const [filter, setFilter] = useState('');
   const tools = useRef<HTMLDivElement>(null);
-  const disabled = blocked || disableSend || thread.isBusy || !draft.trim();
+  const disabled = blocked || disableSend || thread.isBusy || !hasQuestion(draft, skill);
   const dismissed = useRef<string>();
   const canEdit = !!edit;
   useLayoutEffect(() => {
@@ -99,7 +100,7 @@ export function ContextAsk({
     if (trigger) {
       const first = tools.current?.querySelector<HTMLButtonElement>('.context-skill-results button');
       if (first) { first.click(); return; }
-      // 等候候选时不把半截命令当成问题发出。没有匹配项时，允许按普通文本提交。
+      // 候选加载期间不把半截命令当成问题。零匹配的普通文本仍可以发送。
       if (!filter || tools.current?.querySelector('.context-skill-results[aria-busy=true]')) return;
     }
     send();
@@ -110,10 +111,16 @@ export function ContextAsk({
     setFilter(query);
   };
   const choose = (item?: ReadingSkill) => {
-    if (trigger) onDraft(draft.slice(0, trigger.start) + draft.slice(trigger.end));
+    const position = trigger && trigger.end > trigger.start ? trigger.start : field.current?.selectionStart;
+    if (item && trigger && trigger.end > trigger.start) onDraft(draft.slice(0, trigger.start) + draft.slice(trigger.end));
     onSkill?.(item && { id: item.id, kind: item.kind, label: item.label });
     setTrigger(null);
-    requestAnimationFrame(() => field.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      const el = field.current;
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      if (position != null) el.setSelectionRange(position, position);
+    });
   };
 
   const input = (toggle?: ReactNode, notice?: ReactNode) => (
@@ -130,15 +137,15 @@ export function ContextAsk({
         close={closeSkills} />}
       {(onSkill || actions || toggle) && <div className="context-ask-tools">
         {onSkill && <button type="button" aria-label="选择问答技能" title="输入 @ 或 / 选择技能"
-          aria-expanded={!!trigger} disabled={thread.isBusy || blocked}
+          aria-expanded={!!trigger} data-selected={skill ? '' : undefined} disabled={thread.isBusy || blocked}
           onClick={() => trigger ? closeSkills() : open(0, 0, '')}>
           <AtSign size={14} /><span>{skill?.label ?? '引用技能'}</span>
         </button>}
         {skill && <button type="button" aria-label="移除技能" disabled={thread.isBusy} onClick={() => choose()}><X size={13} /></button>}
         {actions}{toggle}
       </div>}
-      <AskField inputRef={field} id={inputId} label={inputLabel} placeholder={placeholder} value={draft}
-        maxLength={maxLength} blocked={blocked} busy={thread.isBusy} disabled={disabled}
+      <AskField inputRef={field} id={inputId} label={inputLabel} placeholder={skill && !thread.isBusy ? '直接发送，或补充要求' : placeholder} value={draft}
+        maxLength={maxLength} blocked={blocked} busy={thread.isBusy} onStop={onCancel} disabled={disabled || !!trigger}
         sendLabel={sendLabel} onEnter={enter} onSubmit={send}
         onChange={(value, end) => {
           onDraft(value);
@@ -206,13 +213,20 @@ function SkillMenu({ local, query, search, selected, onSelect, close, autoFocus,
     setRemote([]);
     const timer = window.setTimeout(async () => {
       try {
-        const scopes = market ? ['all' as const] : ['mine' as const, 'favorites' as const];
+        const scopes: ('all' | 'mine' | 'favorites')[] = market ? ['all'] : ['mine', 'favorites'];
+        if (!market && query.trim()) scopes.push('all');
         const results = await Promise.all(scopes.map(scope => listMarketplaceSkillsReal({ scope, keyword: query.trim() })));
         if (!live) return;
-        const items = results.flatMap(r => r.success ? r.data.items : []).filter(t => t.hasSkillMd && t.kind !== 'bundle');
-        setRemote(Array.from(new Map(items.map(t => [t.id, {
-          kind: 'market' as const, id: t.id, label: t.title, detail: t.description,
-        }])).values()));
+        const found = new Map<string, SkillOption>();
+        results.forEach((result, index) => {
+          if (!result.success) return;
+          for (const item of result.data.items) {
+            if (!item.hasSkillMd || item.kind === 'bundle' || found.has(item.id)) continue;
+            found.set(item.id, { kind: 'market', id: item.id, label: item.title, detail: item.description,
+              origin: !market && scopes[index] === 'all' ? '海鲜市场' : undefined });
+          }
+        });
+        setRemote([...found.values()]);
         setFailed(results.some(r => !r.success));
       } catch { if (live) setFailed(true); }
       finally { if (live) setBusy(false); }
@@ -223,6 +237,7 @@ function SkillMenu({ local, query, search, selected, onSelect, close, autoFocus,
   const items = market ? remote : [...mine, ...remote];
   const counts = new Map<string, number>();
   for (const t of items) counts.set(t.label.trim(), (counts.get(t.label.trim()) ?? 0) + 1);
+  const chooseFirst = useImeSubmit(() => { if (items[0]) onSelect(items[0]); });
   return <section className="context-skills surface-popover" aria-label="引用问答技能">
     <div className="context-ask-tools">
       <button type="button" aria-pressed={!market} onClick={() => setMarket(false)}>我的技能</button>
@@ -230,19 +245,17 @@ function SkillMenu({ local, query, search, selected, onSelect, close, autoFocus,
       <button style={{marginLeft:'auto'}} type="button" aria-label="关闭技能列表" onClick={close}><X size={15} /></button>
     </div>
     <label><Search size={14} /><input autoFocus={autoFocus} placeholder="搜索技能" value={query}
-      onChange={e => search(e.target.value)} onKeyDown={e => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing && items[0]) { e.preventDefault(); onSelect(items[0]); }
-      }} /></label>
+      onChange={e => search(e.target.value)} {...chooseFirst} /></label>
     <div className="context-skill-results" aria-busy={busy}>
       {items.map(t => <button type="button" key={t.kind + t.id} onClick={() => onSelect(t)}>
         <strong>{t.label}</strong>
-        {(counts.get(t.label.trim()) ?? 0) > 1 && <span className="text-xs text-token-secondary">
+        {(t.origin === '海鲜市场' || (counts.get(t.label.trim()) ?? 0) > 1) && <span className="text-xs text-token-secondary">
           {' · '}{t.origin ?? (t.kind === 'market' ? '海鲜市场' : t.kind === 'quick' ? '知识库' : '百宝箱')}
         </span>}
         {selected?.kind === t.kind && selected.id === t.id && <Check size={13} />}
         {t.detail?.trim() && t.detail.trim() !== t.label.trim() && <small>{t.detail}</small>}</button>)}
       {busy ? <MapSpinner size={14}/> : failed ? <small>部分技能未加载，请稍后重试。</small> : !items.length && <small>没有匹配的技能</small>}
     </div>
-    <small>{market ? '临时引用技能说明，不会收藏或安装。' : '输入 @ 或 / 也能选技能，随时切换或移除。'}</small>
+    <small>{market ? '选择后可直接发送或补充要求，不会收藏或安装。' : '输入 @ 或 / 选技能，按发送才调用。'}</small>
   </section>;
 }

@@ -8,7 +8,8 @@ import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import type {
   HealingAttempt, HealingIssue, HealingLive, HealingOverview, HealingSource, HealingState,
 } from '../../../../src/shared/healing';
-import { HealingFlow, number, sourcesByKey, statesByKey } from './HealingFlow';
+import { deploymentReason, pastOnly } from '../../../../src/shared/healing';
+import { HealingFlow, number, sourcesByKey, stageLabel, statesByKey } from './HealingFlow';
 import { useSearchParams } from 'react-router-dom';
 import { Dialog, DialogBody, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { issueTitle as title } from './healing-live';
@@ -106,6 +107,9 @@ function Attempt({ attempt }: { attempt: HealingAttempt }) {
 
 function Detail({ issue, onProject }: { issue: HealingIssue; onProject: (projectId: string) => void }) {
   const latest = issue.history.at(-1);
+  const archived = pastOnly(issue);
+  const reason = issue.source === 'deployment' && deploymentReason(issue.code);
+  const afterClaim = issue.count - (issue.pastCount ?? 0) - (latest?.observedCount ?? 0);
   const result = issue.state === 'diagnosed' ? latest?.diagnosis : undefined;
   const prompt = {
     watching: '五分钟内出现三次同类异常后进入诊断队列。',
@@ -117,22 +121,27 @@ function Detail({ issue, onProject }: { issue: HealingIssue; onProject: (project
   return <>
     <div className="heal-detail-heading">
       <div className="heal-split"><b className="heal-priority" data-rank={issue.priority}>P{issue.priority}</b>
-        <StateBadge state={issue.state} /></div>
+        <span className="heal-badge" data-state={issue.state}>{stageLabel(issue)}</span></div>
       <h3>{title(issue)}</h3>
       <code>{issue.operation} · {issue.code}</code>
     </div>
     <section className="heal-diagnosis">
-      <h4><ShieldCheck size={18} />{result ? '只读诊断结果' : '诊断进度'}</h4>
-      <p>{result?.finding ?? prompt[issue.state]}</p>
+      <h4><ShieldCheck size={18} />{archived ? '历史观察' : result ? '只读诊断结果' : '诊断进度'}</h4>
+      {!!issue.pastCount && <p>含 {number(issue.pastCount)} 次历史异常，只供回看，未重新派单。</p>}
+      {archived ? reason && <><p>{reason.finding}</p><strong>建议核对</strong><p>{reason.nextStep}</p></>
+        : <p>{result?.finding ?? prompt[issue.state]}</p>}
       {result && <><p className="heal-subtle">{result.evidence}</p><strong>建议核对</strong><p>{result.nextStep}</p></>}
-      {!!issue.attempts && latest && issue.count > latest.observedCount && <p>领取后又记录到 {number(issue.count - latest.observedCount)} 次异常。</p>}
+      {!!issue.attempts && latest && afterClaim > 0 && <p>领取后又记录到 {number(afterClaim)} 次异常。</p>}
       {issue.nextAt !== undefined && <p>{issue.state === 'diagnosing' ? '租约到期' : '最早可领取'} {when(issue.nextAt)}</p>}
-      {issue.lastSuccessAt !== undefined && <p>{issue.lastSuccessAt >= issue.lastSeenAt ? '后续请求成功' : '上次成功后又出现失败'} · {when(issue.lastSuccessAt)}</p>}
-      <p className="heal-subtle">仅分析脱敏证据，未执行修复或验证恢复。</p>
+      {issue.lastSuccessAt !== undefined && <p>{issue.lastSuccessAt > issue.lastSeenAt
+        ? issue.source === 'deployment' ? '同一分支后续部署成功，可能涉及其他版本' : '后续请求成功'
+        : '上次成功后又出现失败'} · {when(issue.lastSuccessAt)}</p>}
+      {issue.verifiedAt ? <p>原计划任务的产物或发布结果已核验恢复 · {when(issue.verifiedAt)}</p>
+        : <p className="heal-subtle">仅分析脱敏证据，未执行修复或验证恢复。</p>}
     </section>
     <dl className="heal-facts">
       <dt>来源</dt><dd>{sourcesByKey[issue.source]}</dd>
-      <dt>所属项目</dt><dd>{issue.projectId
+      <dt>所属项目</dt><dd>{archived ? issue.projectId || '未记录' : issue.projectId
         ? <button onClick={() => onProject(issue.projectId!)} title="筛选此项目">{issue.projectId}</button> : 'CDS 全局'}</dd>
       {issue.branchId && <><dt>分支</dt><dd>{issue.branchId}</dd></>}
       <dt>首次发生</dt><dd>{when(issue.firstSeenAt)}</dd>
@@ -141,10 +150,10 @@ function Detail({ issue, onProject }: { issue: HealingIssue; onProject: (project
     </dl>
     <section className="heal-history">
       <h4>处理记录</h4>
-      {!issue.history.length ? <p>尚无领取记录</p> : <ol>{issue.history.slice().reverse().map(attempt =>
+      {!issue.history.length ? <p>{archived ? '历史记录未进入实时诊断队列' : '尚无领取记录'}</p> : <ol>{issue.history.slice().reverse().map(attempt =>
         <Attempt key={attempt.id} attempt={attempt} />)}</ol>}
     </section>
-    <details className="heal-evidence">
+    <details className="heal-evidence" open={archived || undefined}>
       <summary>脱敏证据 · 最近 {issue.evidence.length} 次</summary>
       <ol>{issue.evidence.slice().reverse().map((event, index) => <li key={index}>
         <time>{when(event.at)}</time>
@@ -280,7 +289,7 @@ function LiveBoard({ onPool }: { onPool: (projectId?: string) => void }) {
   const openPool = useCallback(() => onPool(), [onPool]);
   const { current, busy } = useRead<HealingLive>(denied ? undefined : '/api/healing/live', revision, deny, 2_000, paused);
   const { current: detail } = useRead<HealingIssue>(
-    !denied && selected ? '/api/healing/issues/' + selected : undefined, revision, deny, paused ? 0 : 5_000);
+    !denied && selected ? '/api/healing/issues/' + selected + '?view=live' : undefined, revision, deny, paused ? 0 : 5_000);
   if (denied) return <p role="alert">当前会话已无法读取问题池。请重新登录。</p>;
   if (!current?.data) return current?.error
     ? <div role="alert" className="heal-empty">{current.error}<Button onClick={refresh} disabled={busy}>重试</Button></div>

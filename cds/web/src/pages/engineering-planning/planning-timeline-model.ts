@@ -160,8 +160,8 @@ export function timelineCauses(board: PlanningBoard, items: readonly TimeItem[],
   }
   const soon = items.filter(row => row.open && row.due && !row.late && days(today, row.due) <= 7 && row.lane !== 'decision').sort((a, b) => a.due!.localeCompare(b.due!));
   if (soon.length) out.push({ key: soon[0].key, tone: 'info', keys: soon.map(row => row.key), text: `一周内到期 ${soon.length} 项：${soon.slice(0, 3).map(row => `${row.id}（${monthDay(row.due!)}）`).join('、')}` });
-  const proposals = board.proposals.filter(row => row.status === 'pending').length;
-  if (proposals) out.push({ key: 'proposals', tone: 'info', keys: [], text: `${proposals} 条提议等确认，在「推进」里处理` });
+  const proposals = board.proposals.filter(row => row.status === 'pending' && row.kind !== 'decision').length;
+  if (proposals) out.push({ key: 'proposals', tone: 'info', keys: [], text: `${proposals} 条提议等确认，在「看板」里处理` });
   return out;
 }
 

@@ -3,7 +3,8 @@ import {
   Activity, Bot, CircleCheck, CircleDashed, Clock3, Cog, Fingerprint, Globe2,
   Layers3, ListRestart, Monitor, Rocket, Server, ShieldAlert, Timer, type LucideIcon,
 } from 'lucide-react';
-import type { HealingOverview, HealingSource, HealingState } from '../../../../src/shared/healing';
+import type { HealingIssueSummary, HealingOverview, HealingSource, HealingState } from '../../../../src/shared/healing';
+import { displayStage } from './healing-live';
 
 type Point<T> = [T, string, LucideIcon, string];
 const sources: Point<HealingSource>[] = [
@@ -22,6 +23,11 @@ const states: Point<HealingState>[] = [
 ];
 export const sourcesByKey = Object.fromEntries(sources.map(([key, label]) => [key, label])) as Record<HealingSource, string>;
 export const statesByKey = Object.fromEntries(states.map(([key, label]) => [key, label])) as Record<HealingState, string>;
+export const stageNames = { ...statesByKey, verified: '核验恢复', past: '历史观察', followed: '后续成功' };
+export function stageLabel(row: HealingIssueSummary) {
+  const stage = displayStage(row);
+  return stage === 'queued' && row.attempts ? '等待重试' : stageNames[stage];
+}
 export const number = (value: number) => value.toLocaleString('zh-CN');
 const ink = (token: string) => 'hsl(var(--' + token + '))';
 const tone = (token: string) => ({ '--heal-tone': ink(token) }) as CSSProperties;

@@ -10,6 +10,7 @@ import { chromium } from 'playwright';
 import { createHealingRouter } from '../src/routes/healing.ts';
 import { LocalHealingStore } from '../src/services/healing-store.ts';
 import { HealingService } from '../src/services/healing.ts';
+import { healingDayReader } from '../src/services/healing-day.ts';
 import { HealingQueue } from '../src/services/healing-queue.ts';
 import { localDiagnosticAgent } from '../src/services/healing-agent.ts';
 import { resolveFixture, isEventStream } from './fixtures/mobile-layout-fixtures.mjs';
@@ -189,6 +190,13 @@ try {
   assert.deepEqual(faults, []);
   await player.close();
   console.log('queue transfers, pause/resume, scope, details, stale data and permission loss OK');
+  const past = ['a', 'b', 'a'].map((branchId, i) => ({
+    id: 'dr_' + String(i).padStart(24, '0'), branchId, projectId: 'earlier', status: 'failed',
+    finishedAt: new Date(at - (i + 1) * 3600_000).toISOString(), failure: { code: 'cds.start.memory_timeout' },
+  }));
+  service.start(healingDayReader({
+    getState: () => ({ branches: { a: {}, b: {} }, deploymentRuns: past }),
+  }, { list: () => [{ name: '基础设施健康', status: 'attention' }] }, null, at));
   for (const [width, height, theme] of [[1440, 960, 'dark'], [1280, 768, 'light'], [1024, 768, 'dark'],
     [768, 1024, 'light'], [390, 844, 'light'], [320, 680, 'dark']]) {
     const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
@@ -206,9 +214,20 @@ try {
     await page.evaluate(() => document.fonts.ready);
     await take('-live');
     const spill = await page.evaluate(() => [...document.querySelectorAll(
-      '.cds-main, .pulse-screen, .pulse-list-tools, .pulse-metrics, .pulse-lane, .pulse-heading, .pulse-ticket',
+      '.cds-main, .pulse-screen, .pulse-list-tools, .pulse-metrics, .pulse-lane, .pulse-heading, .pulse-ticket, .pulse-day',
     )].filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.className));
     assert.deepEqual(spill, [], 'live overflow ' + width);
+    assert.equal(await page.locator('.pulse-period b').innerText(), '24 小时');
+    await page.locator('.pulse-day').getByText('1 项需关注').waitFor();
+    await page.getByLabel('搜索问题').fill('启动等待内存超时');
+    assert.deepEqual(await page.locator('.pulse-metrics strong').allInnerTexts(), ['3', '2', '1']);
+    await page.getByRole('button', { name: '查看 24 小时感知与成效' }).click();
+    await page.locator('.pulse-review summary').filter({ hasText: '启动等待内存超时 · 2 个分支 · 3 次' }).waitFor();
+    await page.locator('.pulse-review details button').first().click();
+    await page.getByText('历史记录未进入实时诊断队列', { exact: true }).waitFor();
+    assert.equal(await page.locator('.heal-evidence li').count(), 2);
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
     await page.getByLabel('搜索问题').fill('7111bafc');
     assert.equal(await page.locator('[data-issue]').count(), 1);
     assert.equal(await page.locator('.pulse-metrics strong').first().innerText(), '100');
@@ -255,6 +274,17 @@ try {
       await take('-detail');
       await page.getByRole('button', { name: '返回列表' }).click();
       await page.locator('.heal-list').waitFor();
+    }
+    if (width === 1280 || width === 320) {
+      const quiet = { ...await service.live(), issues: [] };
+      await page.route('**/api/healing/live', route => route.fulfill({ json: quiet }));
+      await page.goto(origin + '/status?view=healing');
+      await page.locator('.pulse-task-table [data-status=attention]').getByText('基础设施健康').waitFor();
+      assert.deepEqual(await page.locator('.pulse-metrics strong').allInnerTexts(), ['0', '0', '0']);
+      assert.equal(await page.locator('[data-issue]').count(), 0);
+      await page.getByLabel('搜索问题').fill('内存');
+      await page.locator('.pulse-table').getByText('没有匹配的问题').waitFor();
+      assert.equal(await page.locator('.pulse-task-table').count(), 0);
     }
     assert.deepEqual(errors, []);
     await page.close();

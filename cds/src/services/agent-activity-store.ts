@@ -1,3 +1,4 @@
+import { ExpiringReadCache } from './expiring-read-cache.js';
 import { randomUUID } from 'node:crypto';
 import { MongoClient, type Collection } from 'mongodb';
 import type { DesignAuthor } from '../shared/design-workspace.js';
@@ -85,7 +86,7 @@ export class MongoAgentActivityStore implements AgentActivityStore {
   private dropped = 0;
   private writes = 0;
   private lastAt = 0;
-  private readonly latestCache = new Map<string, { until: number; value: Awaited<ReturnType<AgentActivityStore['latest']>> }>();
+  private readonly latestCache = new ExpiringReadCache<Awaited<ReturnType<AgentActivityStore['latest']>>>(5_000, 64);
   private constructor(private readonly client: MongoClient, private readonly collection: Collection<Stored>) {}
 
   static async connect(uri: string, databaseName: string): Promise<MongoAgentActivityStore> {
@@ -154,7 +155,7 @@ export class MongoAgentActivityStore implements AgentActivityStore {
 
   async latest(projectId: string) {
     const cached = this.latestCache.get(projectId);
-    if (cached && cached.until > Date.now()) return cached.value;
+    if (cached) return cached;
     await this.chain;
     const rows = await this.collection.aggregate<{ _id: string; last: Stored; activeAt: Date | null }>([
       { $match: { projectId } }, { $addFields: { reading: { $eq: ['$kind', 'read'] } } }, { $sort: { reading: 1, at: -1 } },
@@ -163,11 +164,11 @@ export class MongoAgentActivityStore implements AgentActivityStore {
     ]).toArray();
     const value = new Map(rows.map(row => [row._id, { last: MongoAgentActivityStore.view(row.last),
       ...(row.activeAt ? { activeAt: row.activeAt.toISOString() } : {}) }]));
-    this.latestCache.set(projectId, { until: Date.now() + 5_000, value });
+    this.latestCache.set(projectId, value);
     return value;
   }
 
-  async close() { await this.chain; await this.client.close(); }
+  async close() { this.latestCache.clear(); await this.chain; await this.client.close(); }
 }
 
 /** 连不上 MongoDB 时退到内存并告警：读写记录是辅助，不能挡住 CDS 启动。 */

@@ -1125,6 +1125,35 @@ describe('Executor /exec/deploy', () => {
     expect(entry!.status).toBe('idle');
   });
 
+  it('rejects stale plans and deploys only the surviving services while preserving stopped retirement identities', async () => {
+    const now = new Date().toISOString();
+    const projectId = 'realproj', branchId = 'realproj-retired', branchName = 'feature/retired';
+    stateService.addProject({ id: projectId, slug: projectId, name: 'Real', kind: 'git', createdAt: now, updatedAt: now });
+    const api = { id: 'api', name: 'API', projectId, dockerImage: 'node', workDir: '.', command: 'node server.js', containerPort: 3000 };
+    const extra = { ...api, id: 'old-slot' };
+    const held = { profileId:extra.id,containerName:'cds-realproj-retired-old-slot',containerId:'7'.repeat(64),hostPort:12000,status:'stopped' as const };
+    stateService.addBuildProfile(api);
+    const b: BranchEntry = { id:branchId,projectId,branch:branchName,worktreePath:path.join(tmpDir,'worktrees',projectId,branchId),
+      status:'idle',services:{[extra.id]:structuredClone(held)},extraProfiles:[extra],createdAt:now };
+    stateService.addBranch(b);
+    stateService.setBranchServiceIsolation(branchId,{expectedRevision:stateService.getBranchServiceIsolationRevision(b),
+      excludedProjectProfileIds:[],retireExtraProfileIds:[extra.id]});
+    mock.commands.length=0;
+    const send=(profiles:typeof api[])=>postSse(server,'/exec/deploy',{branchId,branchName,projectId,profiles,env:{}});
+    for (const payload of [[api,extra],[]]) {
+      const old=await send(payload);
+      expect(old.events.find(e=>e.event==='error')?.data?.accepted).toBe(false);
+      expect(b.retirementNeedsDeploy).toBe(true);
+    }
+    const fresh=await send([api]);
+    expect(fresh.events.find(e=>e.event==='error')?.data?.message).toBeUndefined();
+    expect(fresh.events.some(e=>e.event==='complete')).toBe(true);
+    expect(b.services.api?.status).toBe('running');
+    expect(b.retirementNeedsDeploy).toBeUndefined();
+    expect(b.services[extra.id]).toEqual(held);
+    expect(mock.commands.some(x=>x.includes(held.containerName)||x.includes(held.containerId))).toBe(false);
+  });
+
   it('threads operationId/requestId from master into executor docker run events', async () => {
     const result = await postSse(server, '/exec/deploy', {
       branchId: 'realproj-op-trace',

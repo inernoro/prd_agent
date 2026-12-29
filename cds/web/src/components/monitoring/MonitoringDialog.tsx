@@ -2,10 +2,12 @@ import { Component, lazy, Suspense, useContext, useEffect, useRef, useState, typ
 import { Activity, ChartNoAxesCombined, Cpu, Gauge, RefreshCw, ScrollText, Server, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { observeBrowserFailure } from '@/lib/healing-observations';
 import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import { ConsoleAuthContext } from '@/lib/consoleAuthContext';
 import type { OpsEvents, OpsPeriod, OpsTrend } from '../../../../src/shared/ops-history';
 import { historyBase, useOpsRead, type PerfHealth } from './useMonitoringData';
+import { OpsLiveStatus } from './OpsLiveStatus';
 import { Snapshot } from './OpsSnapshot';
 import type { Metric } from './metrics';
 import './operations.css';
@@ -41,11 +43,16 @@ const builtIns = [
   ['executors','执行器',Server], ['activity','活动',Activity], ['logs','日志中心',ScrollText],
 ] as const;
 
-class PanelGuard extends Component<{children:ReactNode; detail?:boolean},{failed:boolean}> {
+class PanelGuard extends Component<{children:ReactNode; fallback?:ReactNode},{failed:boolean}> {
   state = {failed:false};
   static getDerivedStateFromError() { return {failed:true}; }
+  componentDidCatch(error: unknown) {
+    // Local boundaries also need to reach the opt-in, deduplicated failure collector.
+    observeBrowserFailure('render', error);
+  }
   render() {
-    return this.state.failed ? <p role="alert">{this.props.detail?'历史与操作未能加载，请刷新浏览器重试。':'此页未能加载。可查看其他页签，或刷新浏览器获取最新版本。'}</p> : this.props.children;
+    if (!this.state.failed) return this.props.children;
+    return this.props.fallback ?? <p role="alert">此页未能加载。可查看其他页签，或刷新浏览器获取最新版本。</p>;
   }
 }
 
@@ -134,6 +141,7 @@ function Performance({takeHealth,refresh,period,setPeriod,owner,projectId,show,v
   const list=useOpsRead<OpsEvents>(owner?historyBase+'events?period='+period:undefined,refresh,30000);
   const [metric,select]=useState<Metric>('load');
   const data=live?.value;
+  const liveStatus = <OpsLiveStatus data={data} show={show}/>;
   return <div className="ops-overview">
     <div className="ops-heading"><h2>运行概览</h2><span className="ops-mute">全站主机
       {data && ' · '+new Date(data.generatedAt).toLocaleTimeString('zh-CN',{hour12:false})+' 更新'}</span>
@@ -141,9 +149,9 @@ function Performance({takeHealth,refresh,period,setPeriod,owner,projectId,show,v
     {live?.issue && <p role="alert">{live.issue}{data?'，以下为上次采样':''}</p>}
     {data?<Snapshot live={data} trend={trend?.value} metric={metric} select={select}/>:
       !live?.issue && <div className="ops-pending" role="status">正在读取实时负载…</div>}
-    <PanelGuard detail>
-      <Suspense fallback={<div className="ops-pending" role="status">正在读取历史与操作…</div>}>
-        <Overview {...{live,trend,list,metric,period,setPeriod,owner,projectId,show,verify}}/>
+    <PanelGuard fallback={<>{liveStatus}<p role="alert">历史与操作未能加载，请刷新浏览器重试。</p></>}>
+      <Suspense fallback={<>{liveStatus}<div className="ops-pending" role="status">正在读取历史与操作…</div></>}>
+        <Overview {...{liveStatus,live,trend,list,metric,period,setPeriod,owner,projectId,show,verify}}/>
       </Suspense>
     </PanelGuard>
   </div>;

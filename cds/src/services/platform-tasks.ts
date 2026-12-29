@@ -37,6 +37,7 @@ export interface PlatformTaskOutcome {
 interface Entry {
   definition: PlatformTaskDefinition;
   registeredAt: number;
+  nextAt?: () => number;
   running: boolean;
   startedAt?: number;
   finishedAt?: number;
@@ -60,8 +61,9 @@ export class PlatformTaskRegistry {
   }
 
   /** 登记并包一层计时。返回的函数交给原来的定时器；它从不抛错。 */
-  track(definition: PlatformTaskDefinition, run: () => void | Promise<void>): () => Promise<void> {
+  track(definition: PlatformTaskDefinition, run: () => void | Promise<void>, nextAt?: () => number): () => Promise<void> {
     const entry = this.register(definition);
+    entry.nextAt = nextAt;
     return async () => {
       // 上一轮还没完：原任务自己会跳过，这里不能把正在跑的那一轮的起点改掉。
       if (entry.running) { await Promise.resolve().then(run).catch(() => undefined); return; }
@@ -111,7 +113,7 @@ export class PlatformTaskRegistry {
         lastStartedAt: external ? undefined : iso(entry.startedAt),
         lastFinishedAt: external?.at || iso(entry.finishedAt),
         durationMs: !external && !entry.running && entry.startedAt !== undefined && entry.finishedAt !== undefined ? entry.finishedAt - entry.startedAt : undefined,
-        nextRunAt: new Date(this.nextTick(entry)).toISOString(),
+        nextRunAt: new Date(entry.nextAt?.() ?? this.nextTick(entry)).toISOString(),
         runs: entry.runs,
         failures: entry.failures,
       };

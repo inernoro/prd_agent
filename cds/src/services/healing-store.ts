@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { BSON, MongoClient, type Collection, type Filter } from 'mongodb';
 import type { HealingIssue, HealingIssueSummary, HealingOverview, HealingSource, HealingState } from '../shared/healing.js';
-import { HEALING_SLOT_MS, HEALING_LIVE_LIMIT, healingCutoff, type HealingLiveIssue, type HealingSlot } from '../shared/healing.js';
+import { DAY_SLOT_MS, dayCutoff, HEALING_SLOT_MS, HEALING_LIVE_LIMIT, healingCutoff, type HealingLiveIssue, type HealingSlot } from '../shared/healing.js';
 import { mongoReadMeter } from './mongo-read-meter.js';
 
 // A problem, its pending task, the current lease and its outcomes have ONE atomic
@@ -11,6 +11,8 @@ import { mongoReadMeter } from './mongo-read-meter.js';
 export interface HealingRow extends HealingIssue {
   activity?: HealingSlot[];
   incompleteBefore?: number;
+  dayActivity?: HealingSlot[];
+  dayIncompleteBefore?: number;
   revision: number;
   rankAt?: number;
   leaseHash?: string;
@@ -25,6 +27,8 @@ export interface HealingQuery {
   page?: number;
 }
 export type HealingPage = Omit<HealingOverview, 'collector'>;
+/** Internal join keys for reconciling retained runs. Never spread these into the live API. */
+export type RecentIssue = HealingLiveIssue & { references?: string[] };
 type LiveLease = { at: number; hash: string };
 export interface HealingStore {
   read(id: string): Promise<HealingRow | undefined>;
@@ -32,7 +36,7 @@ export interface HealingStore {
   save(row: HealingRow, lease?: LiveLease): Promise<boolean>;
   next(now: number, projectId?: string): Promise<HealingRow | undefined>;
   list(filter: HealingQuery): Promise<HealingPage>;
-  recent(): Promise<HealingLiveIssue[]>;
+  recent(): Promise<RecentIssue[]>;
   close(): Promise<void>;
 }
 
@@ -59,6 +63,35 @@ export function issueSummary(row: HealingRow): HealingIssueSummary {
     firstSeenAt, lastSeenAt, lastSuccessAt, nextAt, queuedAt, attempts, lastRequestId };
 }
 
+const minute = (at: number) => Math.floor(at / DAY_SLOT_MS) * DAY_SLOT_MS;
+
+function daily(row: HealingRow, events: { at: number }[], last: number) {
+  const cutoff = dayCutoff(last);
+  const bins = new Map(row.dayActivity);
+  let missing = row.dayIncompleteBefore;
+  const add = (at: number, n = 1) => {
+    const key = minute(at);
+    bins.set(key, (bins.get(key) ?? 0) + n);
+  };
+  if (!row.dayActivity) {
+    // Older rows have authoritative short counters and up to 100 pieces of evidence.
+    // Only use evidence outside those counters. Never add a total with no timestamp.
+    const short = new Map(row.activity);
+    for (const [at, n] of short) add(at, n);
+    for (const { at } of row.evidence) {
+      if (!short.has(Math.floor(at / HEALING_SLOT_MS) * HEALING_SLOT_MS)) add(at);
+    }
+    if (row.count > [...bins.values()].reduce((sum, n) => sum + n, 0)) {
+      missing = bins.size ? Math.min(...bins.keys()) : row.lastSeenAt;
+    }
+  }
+  for (const event of events) add(event.at);
+  return {
+    dayActivity: [...bins].filter(([at]) => at >= cutoff).sort(([a], [b]) => a - b),
+    dayIncompleteBefore: missing !== undefined && missing >= cutoff ? missing : undefined,
+  };
+}
+
 /** A sparse counter per five seconds, persisted by the same CAS as the batch.
  * Rebuild old installations from retained evidence without inventing missing timestamps. */
 export function countActivity(row: HealingRow, events: { at: number }[]) {
@@ -76,17 +109,22 @@ export function countActivity(row: HealingRow, events: { at: number }[]) {
   for (const event of events) { add(event); last = Math.max(last, event.at); }
   const cutoff = healingCutoff(last);
   return {
+    ...daily(row, events, last),
     activity: [...bins].filter(([at]) => at >= cutoff).sort(([a], [b]) => a - b),
     incompleteBefore: incompleteBefore && incompleteBefore >= cutoff ? incompleteBefore : undefined,
   };
 }
 
-function liveIssue(row: HealingRow): HealingLiveIssue {
+function liveIssue(row: HealingRow): RecentIssue {
   const last = row.history.at(-1);
   const counters = row.activity
-    ? { activity: row.activity, incompleteBefore: row.incompleteBefore }
+    ? { activity: row.activity, incompleteBefore: row.incompleteBefore, ...(row.dayActivity
+      ? { dayActivity: row.dayActivity, dayIncompleteBefore: row.dayIncompleteBefore }
+      : daily(row, [], row.lastSeenAt)) }
     : countActivity(row, []);
-  return { ...issueSummary(row), ...counters, startedAt: last?.startedAt, endedAt: last?.endedAt };
+  return { ...issueSummary(row), ...counters, startedAt: last?.startedAt, endedAt: last?.endedAt,
+    diagnosedAt: row.history.slice().reverse().find(item => item.status === 'completed')?.endedAt,
+    references: row.evidence.flatMap(e => e.runId ? [e.runId] : e.requestId ? [e.requestId + '/' + e.at] : []) };
 }
 
 type Doc = HealingRow & { _id: string };
@@ -177,7 +215,7 @@ export class MongoHealingStore implements HealingStore {
       ...(requestId && { 'evidence.requestId': requestId }) };
     const [rows, matching, buckets] = await Promise.all([
       mongoReadMeter.read(COLLECTION, collection.find(match, {
-        projection: { evidence: 0, history: 0, recentBatches: 0, leaseHash: 0, activity: 0 },
+        projection: { evidence: 0, history: 0, recentBatches: 0, leaseHash: 0, activity: 0, dayActivity: 0 },
         sort: state === 'queued' ? { rankAt: 1, _id: 1 } : { lastSeenAt: -1, _id: 1 },
         skip: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE,
       })),
@@ -194,7 +232,9 @@ export class MongoHealingStore implements HealingStore {
     const rows = await mongoReadMeter.read(COLLECTION, collection.find({}, {
       projection: { id: 1, source: 1, projectId: 1, branchId: 1, operation: 1, code: 1, priority: 1, state: 1,
         count: 1, firstSeenAt: 1, lastSeenAt: 1, lastSuccessAt: 1, nextAt: 1, queuedAt: 1, attempts: 1,
-        lastRequestId: 1, 'history.startedAt': 1, 'history.endedAt': 1, 'evidence.at': 1, activity: 1, incompleteBefore: 1 },
+        lastRequestId: 1, 'history.startedAt': 1, 'history.endedAt': 1, 'history.status': 1,
+        'evidence.at': 1, 'evidence.runId': 1, 'evidence.requestId': 1, activity: 1, incompleteBefore: 1,
+        dayActivity: 1, dayIncompleteBefore: 1 },
       sort: { lastSeenAt: -1, _id: 1 }, limit: HEALING_LIVE_LIMIT + 1,
     }));
     return rows.map(liveIssue);

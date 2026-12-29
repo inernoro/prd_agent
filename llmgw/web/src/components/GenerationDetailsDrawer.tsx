@@ -170,12 +170,25 @@ function ImageResponseGallery({ detail }: { detail: LlmLogDetail }) {
 
 function RouterTracePanel({ detail }: { detail: LlmLogDetail }) {
   const trace = detail.routerTrace;
+  const actual = upstreamModelName(detail);
+  const requested = trace?.requestedModel || detail.expectedModel;
+  const route = trace?.logicalModelPublicId || detail.logicalModelPublicId;
+  const routeId = trace?.logicalModelId || detail.logicalModelId;
+  // 只有明确命中同一个路由的请求值才合并。真正的跨型号回退仍并排显示请求与实际型号。
+  const routeAlias = route && requested === route && route !== actual ? route : null;
   const steps = trace?.steps?.length
     ? trace.steps
     : [
-        { order: 1, stage: 'provider', label: 'actual model', value: upstreamModelName(detail), status: 'info' },
+        { order: 1, stage: 'provider', label: 'actual model', value: actual, status: 'info' },
         { order: 2, stage: 'transport', label: 'transport', value: detail.transport, status: 'info' },
       ].filter((step) => step.value);
+  const visibleSteps = routeAlias ? steps.filter(step => {
+    if (step.status !== 'info') return true;
+    if (step.stage === 'policy' && step.label === 'requested model') return step.value !== routeAlias;
+    if (step.stage === 'model' && step.label === 'logical model')
+      return step.value !== routeAlias && step.value !== `${routeAlias} (${routeId})`;
+    return true;
+  }) : steps;
   return (
     <div
       style={{
@@ -203,16 +216,23 @@ function RouterTracePanel({ detail }: { detail: LlmLogDetail }) {
         <TraceMini label="入口" value={trace?.ingressProtocol || detail.ingressProtocol} />
         <TraceMini label="运行 ID" value={trace?.runId || detail.runId} mono />
         <TraceMini label="路由策略" value={trace?.modelPolicy || detail.modelPolicy || trace?.mode || detail.modelResolutionType} />
-        <TraceMini label="请求指定值" value={trace?.requestedModel || detail.expectedModel} mono />
-        <TraceMini label="路由标识" value={trace?.logicalModelPublicId || detail.logicalModelPublicId || trace?.logicalModelId || detail.logicalModelId} mono />
+        {!routeAlias && <TraceMini label="请求指定值" value={requested} mono />}
+        {!routeAlias && <TraceMini label="路由标识" value={route || routeId} mono />}
         <TraceMini label="Offering" value={trace?.offeringId || detail.offeringId} mono />
-        <TraceMini label="实际模型" value={upstreamModelName(detail)} mono />
+        <TraceMini label="实际模型" value={actual} mono />
         <TraceMini label="请求模型池" value={trace?.modelPoolId || detail.modelPoolId} mono />
         <TraceMini label="实际模型池" value={trace?.modelGroupName || detail.modelGroupName || trace?.modelGroupId || detail.modelGroupId} />
         <TraceMini label="Provider" value={trace?.platformName || detail.platformName || trace?.platformId || detail.platformId} />
       </div>
+      {routeAlias && (
+        <details key={detail.id} className="pg-details" style={{ margin: '0 0 10px' }}>
+          <summary><ChevronRight size={14} className="pg-details-chev" aria-hidden="true" />查看原始路由标识</summary>
+          <TraceMini label="请求原值与路由标识" value={routeAlias} mono />
+          {routeId && <TraceMini label="路由 ID" value={routeId} mono />}
+        </details>
+      )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        {steps.map((step) => {
+        {visibleSteps.map((step) => {
           const warning = step.status === 'warning' || step.stage === 'fallback';
           return (
             <div key={`${step.order}-${step.stage}-${step.label}`} style={{ display: 'grid', gridTemplateColumns: '78px 120px minmax(0, 1fr)', gap: 8, alignItems: 'start' }}>

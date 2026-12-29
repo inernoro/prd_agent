@@ -407,3 +407,159 @@ describe('主控接管前恢复存活历史', () => {
     expect(order.every((index, i) => index >= 0 && (!i || index > order[i - 1]))).toBe(true);
   });
 });
+
+describe('暂停监控历史按需恢复', () => {
+  const day = 86400000, clock = 20 * day;
+  const id = 'cold::api';
+  function history() {
+    const { fp, config } = fixture(0);
+    const state = { getAllBranches: () => [] };
+    const samples = Array.from({ length: 300 }, (_, i) => ({
+      t: clock - 2 * day + i, up: i % 2 === 0, ms: i + 12, code: i % 2 ? 504 : 200,
+    }));
+    const cold = { id, branchId: 'cold', projectId: 'unit', profileId: 'api', probeKind: 'url',
+      name: 'cold target', status: 'paused', daily: [], incidents: [], firstSeenAt: 1,
+      samples, lastSample: samples.at(-1), consecutiveSuccesses: 0, consecutiveFailures: 0 };
+    const source = {
+      version: 1, savedAt: 1, targets: [cold, ...[1, 2, 3].map(k => ({ ...cold, id: 'drop' + k, samples: [] }))],
+    };
+    const start = (now: () => number = () => clock) => {
+      fs.writeFileSync(fp, JSON.stringify(source));
+      return new UptimeMonitorService({ config, state, now });
+    };
+    const save = async (monitor: UptimeMonitorService, k: number) => {
+      expect(monitor.forgetTarget('drop' + k)).toBe(true);
+      await monitor.flush();
+      return JSON.parse(fs.readFileSync(fp, 'utf8')).targets[0];
+    };
+    return { start, save, samples, cold, config, state, fp };
+  }
+  it('复用旧样本，摘要不唤醒，v1 文件、详细历史和重启保持一致', async () => {
+    const { start, save, samples, config, state, fp } = history();
+    const monitor = start();
+    const summary = monitor.getSummary(8).targets.find(t => t.id === id);
+    const first = await save(monitor, 1);
+    expect(first.samples).toEqual(samples);
+    const record = (monitor as unknown as { records: Map<string, object> }).records.get(id)!;
+    const getter = Object.getOwnPropertyDescriptor(record, 'samples')!.get;
+    expect(getter).toBeTypeOf('function');
+    expect(monitor.getSummary(8).targets.find(t => t.id === id)).toEqual(summary);
+    expect(await save(monitor, 2)).toEqual(first);
+    expect(Object.getOwnPropertyDescriptor(record, 'samples')!.get).toBe(getter);
+    const bytes = fs.readFileSync(fp);
+    const preparedHistory = await UptimeMonitorService.prepareHistory(config);
+    const restored = new UptimeMonitorService({ config, state, preparedHistory, now: () => clock });
+    expect(restored.getRecord(id)?.samples).toEqual(samples);
+    expect(monitor.getHistory(id, 7 * day, 5)?.recentSamples).toEqual(samples.slice(-20).reverse());
+    expect(monitor.getHistory(id, day, 5)).toEqual(restored.getHistory(id, day, 5));
+    expect(monitor.getRecord(id)?.samples).toEqual(samples);
+    expect(fs.readFileSync(fp)).toEqual(bytes);
+  });
+
+  it('时钟回拨到采样边界时完整恢复，最新采样不假设有序', async () => {
+    const { start, save, samples } = history();
+    let now = clock;
+    samples[3].t = clock - day - 1;
+    const monitor = start(() => now);
+    await save(monitor, 1);
+    expect(monitor.getSummary(2).targets.find(t => t.id === id)?.sampleCount24h).toBe(0);
+    now -= 1;
+    expect(monitor.getSummary(2).targets.find(t => t.id === id)?.sampleCount24h).toBe(1);
+    expect((await save(monitor, 2)).samples).toEqual(samples);
+  });
+
+  it('已交给调用方的数组继续原地更新，最近采样与未脱敏的旧字段不会进入冷副本', async () => {
+    const { start, save, samples } = history();
+    Object.assign(samples[1], { extra: 'sensitive-legacy', observation: { results: [] } });
+    const monitor = start();
+    const record = monitor.getRecord(id)!;
+    const old = record.samples;
+    await save(monitor, 1);
+    old[7].code = 499;
+    expect((await save(monitor, 2)).samples[7].code).toBe(499);
+    expect(record.samples).toBe(old);
+    samples[11].t = clock - day;
+    const recent = start();
+    const saved = await save(recent, 1);
+    expect(JSON.stringify(saved)).not.toContain('sensitive-legacy');
+    expect(recent.getSummary(2).targets.find(t => t.id === id)?.sampleCount24h).toBe(1);
+    expect(saved.samples[11]).toEqual(samples[11]);
+  });
+
+  it('恢复探测后更新的是同一个有界台账，历史样本不丢失或重复', async () => {
+    const { start, save, samples } = history();
+    const monitor = start();
+    await save(monitor, 1);
+    const sample = { t: clock, up: true, ms: 8, code: 200 };
+    const api = monitor as unknown as { applySample(target: object, sample: object): void };
+    api.applySample({ id, branchId: 'cold', profileId: 'api', source: 'branch', projectId: 'unit', probeKind: 'url', name: 'cold target' }, sample);
+    expect((await save(monitor, 2)).samples).toEqual([...samples, sample]);
+    expect(monitor.getRecord(id)?.samples.at(-1)).toEqual(sample);
+    expect(monitor.getSummary(2).targets.find(t => t.id === id)?.sampleCount24h).toBe(1);
+  });
+
+  it('不复用从磁盘读取的敏感原文，保留中间字段和多字节字符的顺序', async () => {
+    const { start, save, cold, fp, samples } = history();
+    Object.assign(samples[0], { confidential: 'private-value' });
+    Object.assign(samples[2], { err: '上游响应超时' });
+    Object.assign(cold, { extension: { note: '转义"}],"samples":[' } });
+    const monitor = start();
+    const saved = await save(monitor, 1);
+    const first = fs.readFileSync(fp, 'utf8');
+    expect(first).not.toContain('private-value');
+    expect(Object.keys(saved)).toEqual([...Object.keys(cold), 'source']);
+    expect(saved.samples[2].err).toBe('上游响应超时');
+    expect(saved.extension.note).toBe('转义"}],"samples":[');
+    expect((await save(monitor, 2))).toEqual(saved);
+    const record = monitor.getRecord(id)!;
+    record.samples[3].ms = 999;
+    expect((await save(monitor, 3)).samples[3].ms).toBe(999);
+  });
+
+  it('单项目标转码异常时保留数组和正常写入，不把样本写到日志', async () => {
+    const { start, save, samples } = history();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const stringify = JSON.stringify;
+    const spy = vi.spyOn(JSON, 'stringify').mockImplementation(value => {
+      if (Array.isArray(value) && value.length === samples.length) throw new Error('sensitive-fixture');
+      return stringify(value);
+    });
+    const monitor = start();
+    spy.mockRestore();
+    expect(warn).toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('sensitive-fixture');
+    expect((await save(monitor, 1)).samples).toEqual(samples);
+  });
+
+  it('底层分段短写跨过 UTF-8 边界仍可完整恢复，零写入拒绝替换旧文件并可重试', async () => {
+    const { start, samples, fp } = history();
+    Object.assign(samples[1], { err: '缓存暂时不可用' });
+    const monitor = start();
+    const original = fs.readFileSync(fp);
+    const open = fs.promises.open.bind(fs.promises);
+    let zero = true, calls = 0;
+    const spy = vi.spyOn(fs.promises, 'open').mockImplementation(async (...args) => {
+      const handle = await open(...args);
+      const writev = handle.writev.bind(handle);
+      vi.spyOn(handle, 'writev').mockImplementation(async buffers => {
+        calls++;
+        if (zero) return { bytesWritten: 0, buffers };
+        const raw = Buffer.concat(buffers.map(buffer =>
+          Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength)));
+        const cut = raw.indexOf('缓存');
+        const { bytesWritten } = await writev([raw.subarray(0, cut >= 0 ? cut + 1 : 1024)]);
+        return { bytesWritten, buffers };
+      });
+      return handle;
+    });
+    monitor.forgetTarget('drop1');
+    await expect(monitor.flush()).rejects.toThrow(/写入未前进/);
+    expect(fs.readFileSync(fp)).toEqual(original);
+    expect(fs.readdirSync(path.dirname(fp))).toEqual([path.basename(fp)]);
+    zero = false;
+    await monitor.flush();
+    spy.mockRestore();
+    expect(calls).toBeGreaterThan(3);
+    expect(JSON.parse(fs.readFileSync(fp, 'utf8')).targets[0].samples).toEqual(samples);
+  });
+});

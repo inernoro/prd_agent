@@ -309,7 +309,7 @@ describe('GitHub webhook route', () => {
     expect(deployCalls).toEqual([{ branchId: 'sample-feature-x', commitSha: 'deadbeef01234567890abcdef1234567890abcde' }]);
     // JSON 存储会忽略 hints。单独核对派发中、已接收和响应结束后的投递历史。
     const dispatch = [{ kind: 'branches', id: res.body.branchId }, { kind: 'global' }];
-    expect(save.mock.calls.slice(-3).map(([hints]) => hints)).toEqual([dispatch, dispatch, [{ kind: 'webhookDeliveries' }]]);
+    expect(save.mock.calls.slice(-3).map(([hints]) => hints)).toEqual([dispatch, dispatch, [{ kind: 'webhookDeliveries', id: stateService.getGithubWebhookDeliveries(1)[0].id }]]);
   });
 
   it('filters a signed dependabot push before branch creation and deploy dispatch', async () => {
@@ -388,7 +388,7 @@ describe('GitHub webhook route', () => {
     expect(stateService.getActivityLogs('pDispatch')[0]).toMatchObject({ type: 'deploy-failed', branchId: branch!.id });
     const dispatch = [{ kind: 'branches', id: branch!.id }, { kind: 'global' }];
     expect(save.mock.calls.slice(-3).map(([hints]) => hints)).toEqual([
-      dispatch, [...dispatch, { kind: 'activityLogs' }], [{ kind: 'webhookDeliveries' }],
+      dispatch, [...dispatch, { kind: 'activityLogs' }], [{ kind: 'webhookDeliveries', id: stateService.getGithubWebhookDeliveries(1)[0].id }],
     ]);
   });
 

@@ -51,6 +51,7 @@ import subprocess
 import sys
 import time
 import tempfile
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -60,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.42"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.45"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1774,8 +1775,13 @@ def _operator_verification(raw, status, code):
         return {"kind": "sqlserver_preview", "prepared": True}
     if raw["opId"] == "shell.run" and proof.get("kind") == "process_exit":
         value = proof.get("exitCode")
+        if "stderrPresent" in proof and type(proof["stderrPresent"]) is not bool:
+            return None
         if type(value) is int and abs(value) < 2 ** 53 and (value == 0) == (status == "completed"):
-            return {"kind": "process_exit", "exitCode": value}
+            result = {"kind": "process_exit", "exitCode": value}
+            if proof.get("stderrPresent") is True:
+                result["stderrPresent"] = True
+            return result
     if raw["opId"] == "release.restore-logs" and proof.get("kind") == "release_log_window":
         runs, restored = proof.get("runs"), proof.get("restored")
         if (status == "completed" and proof.get("checked") is True and type(runs) is int and
@@ -1821,6 +1827,8 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
             status, code = "not_accepted", raw.get("preflightReason")
         else:
             code = "rejection_unknown"
+    shell_warning = False
+    legacy_exit = None
     if op == "shell.run" and status == "completed" and (not modern or "result" in legacy):
         result = legacy.get("result")
         details = result.get("details") if isinstance(result, dict) else None
@@ -1829,6 +1837,10 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
             status, code = "unknown", "execution_unknown"
         elif exit_code != 0:
             status, code = "failed", "shell_exit_nonzero"
+        else:
+            legacy_exit = exit_code
+            stderr = details.get("stderr")
+            shell_warning = isinstance(stderr, str) and bool(stderr.strip())
     default_code, action, message = _OPERATOR_STATES[status]
     if status == "expired" and code == "release_log_source_expired" and op == "release.restore-logs":
         message = "主控重启，待核对的日志原文已清除，未执行。请用原始备份重新申请。"
@@ -1845,8 +1857,10 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
             "nextAction": action, "message": message,
             "retryable": modern and raw.get("retryable") is True and status in ("expired", "not_accepted")}
     if ((modern and "verification" in raw and op in ("shell.run", "host.stats") and status in ("completed", "failed"))
-            or (op in ("release.restore-logs", "database.sqlserver-preview") and status == "completed")):
+            or (op in ("shell.run", "release.restore-logs", "database.sqlserver-preview") and status == "completed")):
         proof = _operator_verification(raw, status, code)
+        if op == "shell.run" and legacy_exit == 0 and (not modern or "verification" not in raw):
+            proof = {"kind": "process_exit", "exitCode": 0}
         if proof is not None and op == "shell.run" and "result" in legacy:
             result = legacy["result"]
             details = result.get("details") if isinstance(result, dict) else None
@@ -1855,6 +1869,13 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
                 proof = None
         if proof is not None:
             data["verification"] = proof
+            if proof["kind"] == "process_exit" and status == "completed":
+                if shell_warning or proof.get("stderrPresent"):
+                    proof["stderrPresent"] = True
+                    data.update(nextAction="verify_result", retryable=False,
+                                message="进程退出码为零，但有标准错误输出。请核实目标是否生效，勿直接重放。")
+                elif modern and raw.get("nextAction") == "verify_result":
+                    data.update(nextAction="verify_result", message="命令已结束。请核实实际结果，勿直接重放。")
             if proof["kind"] == "sqlserver_preview":
                 data["message"] = "预览库与账号已准备。请在授权窗口内按批准的提交部署，核实迁移、授权和业务结果。"
         elif status == "completed":
@@ -4552,9 +4573,49 @@ def _planning_proposal_payload(args: argparse.Namespace, project: str) -> dict[s
         if not 0 <= args.confidence <= 1:
             die("请填写 0 到 1 之间的把握度")
         body["confidence"] = args.confidence
+    return _planning_proposal_request(body, project, args.request_id)
+
+
+def _planning_proposal_request(body: dict[str, Any], project: str, request_id: str | None) -> dict[str, Any]:
     material = json.dumps([project, body], sort_keys=True, ensure_ascii=False).encode()
-    body["requestId"] = args.request_id or "proposal:" + hashlib.sha256(material).hexdigest()
-    return body
+    return {**body, "requestId": request_id or "proposal:" + hashlib.sha256(material).hexdigest()}
+
+
+def _decision_record(args: argparse.Namespace, board: dict[str, Any]) -> dict[str, Any]:
+    def key(text: str) -> str:
+        return " ".join(unicodedata.normalize("NFKC", text).lower().split())
+
+    title, why, ref = args.title.strip(), args.why.strip(), args.ref.strip()
+    if not title or not why or not ref:
+        die("请写明定了什么、为什么和稳定来源")
+    draft = {"title": title, "rationale": why}
+    source = {"type": "manual", "ref": ref}
+    if args.url:
+        source["url"] = args.url
+    if args.occurred_on:
+        if not args.url:
+            die("注明决定日期时请用 --url 附上原始依据")
+        draft["provenance"] = {"level": "original", "url": args.url, "occurredOn": args.occurred_on}
+
+    # A previous receipt may still say pending after someone handled the proposal.
+    # Prefer the live project state, and never turn an edit into a new decision.
+    for field in ("decisions", "proposals"):
+        if not isinstance(board.get(field), list):
+            die("决策或提案列表不完整，请核对项目后重试")
+        for row in board[field]:
+            if field == "proposals" and row.get("kind") != "decision":
+                continue
+            item = row["draft"] if field == "proposals" else row
+            names = [item["title"], *item.get("aliases", [])]
+            if row.get("source", {}).get("ref") != ref and all(key(name) != key(title) for name in names):
+                continue
+            if field == "proposals" and row.get("source") == source and item == draft and not row.get("decisionChange"):
+                ok({"projectId": board["projectId"], "result": row, "reused": True})
+            die("已有相同来源或标题的记录，请核对编号，修订沿用原记录",
+                code=2, extra={"errorCode": "decision_exists", "id": row["id"], "status": row.get("status")})
+
+    return _planning_proposal_request({"type": "proposal.submit", "kind": "decision", "source": source, "draft": draft},
+                                      board["projectId"], args.request_id)
 
 
 def _planning_duplicate_candidates(items: Any) -> list[dict[str, Any]]:
@@ -4689,6 +4750,18 @@ def cmd_planning(args: argparse.Namespace) -> None:
                 valid = valid and isinstance(ids, list) and all(isinstance(debt_id, str) and debt_id.strip() for debt_id in ids)
         else:
             valid = isinstance(result.get("id"), str) or isinstance(result.get("items"), list)
+        if body["type"] in ("proposal.withdraw", "proposal.confirm-decision"):
+            withdrawn = body["type"] == "proposal.withdraw"
+            valid = (result.get("id") == body["proposalId"] and result.get("kind") == "decision"
+                     and result.get("status") == ("withdrawn" if withdrawn else "accepted")
+                     and result.get("version") == body["expectedVersion"] + 1)
+            if not withdrawn:
+                record = result.get("result")
+                valid = valid and isinstance(record, dict) and record.get("kind") == "decision" and bool(record.get("id"))
+        if args.cmd == "decision" and args.planning_action == "record":
+            valid = (valid and result.get("kind") == "decision" and result.get("source") == body["source"]
+                     and result.get("draft") == body["draft"] and not result.get("decisionChange")
+                     and result.get("status") in ("pending", "accepted", "rejected", "withdrawn"))
         if not isinstance(receipt.get("reused"), bool) or not valid:
             die("CDS 返回的工程规划回执不完整")
         ok(receipt)
@@ -4808,6 +4881,21 @@ def cmd_planning(args: argparse.Namespace) -> None:
         for field in ("proposals", "decisions", "plans", "events", "pullRequests"):
             scoped_rows(board, field)
         ok(board)
+    if (args.cmd, action) in (("proposal", "withdraw"), ("decision", "confirm")):
+        if not args.id.strip() or args.if_version < 1:
+            die("请提供有效的决策提案编号和当前版本")
+        command = {"type": "proposal.withdraw" if action == "withdraw" else "proposal.confirm-decision",
+                   "proposalId": args.id.strip(), "expectedVersion": args.if_version}
+        if action == "withdraw":
+            if not args.reason.strip():
+                die("请说明为什么撤回")
+            command["reason"] = args.reason.strip()
+        submit(_planning_proposal_request(command, project, args.request_id))
+    if args.cmd == "decision" and action == "record":
+        board = request("GET", "")
+        scoped_rows(board, "decisions")
+        scoped_rows(board, "proposals")
+        submit(_decision_record(args, board))
     if args.cmd == "proposal" and action == "create":
         submit(_planning_proposal_payload(args, project))
     if args.cmd == "proposal":
@@ -4984,17 +5072,33 @@ def _register_planning_parser(sub: Any) -> None:
         parser.add_argument("--path")
         parser.add_argument("--as-user", help="由当前成员登录后查询一键登录入口")
 
-    proposal = sub.add_parser("proposal", help="待确认提案：提交草稿与查询").add_subparsers(dest="planning_action", required=True)
-    decision = sub.add_parser("decision", help="查询工程决策").add_subparsers(dest="planning_action", required=True)
+    proposal = sub.add_parser("proposal", help="提交、查询提案或撤回自己的待确认决策提案").add_subparsers(dest="planning_action", required=True)
+    decision = sub.add_parser("decision", help="在对话中记录和查询项目决策，成员可亲自确认").add_subparsers(dest="planning_action", required=True)
     pulls = sub.add_parser("pr", help="查询与工程规划关联的拉取请求").add_subparsers(dest="planning_action", required=True)
     subject_kinds = ("feature", "config", "preview", "module")
-    for routes, actions in ((proposal, ("create", "list")), (decision, ("search", "show")), (pulls, ("list", "show"))):
+    for routes, actions in ((proposal, ("create", "list", "withdraw")), (decision, ("search", "show", "record", "confirm")),
+                            (pulls, ("list", "show"))):
         for action in actions:
             parser = routes.add_parser(action)
             parser.set_defaults(func=cmd_planning)
             parser.add_argument("--project", help="CDS 项目 ID，默认当前仓库绑定项目")
-            if routes is decision:
-                if action == "search":
+            if action in ("withdraw", "confirm"):
+                parser.add_argument("id", help="决策提案编号")
+                parser.add_argument("--if-version", required=True, type=int, help="从 proposal list 核对的提案版本")
+                parser.add_argument("--request-id")
+                if action == "withdraw":
+                    parser.add_argument("--reason", required=True)
+                else:
+                    parser.add_argument("--as-user", required=True, help="有权限的成员本人交互登录并确认记录")
+            elif routes is decision:
+                if action == "record":
+                    parser.add_argument("--title", required=True, help="一句话说清定了什么")
+                    parser.add_argument("--why", required=True, help="用日常语言解释为什么")
+                    parser.add_argument("--ref", required=True, help="标识同一次决定的稳定来源，重试时保持一致")
+                    parser.add_argument("--url", help="原始依据链接")
+                    parser.add_argument("--occurred-on", help="原始依据载明的决定日期，格式 YYYY-MM-DD")
+                    parser.add_argument("--request-id")
+                elif action == "search":
                     parser.add_argument("--q")
                     parser.add_argument("--subject-kind", choices=subject_kinds)
                     parser.add_argument("--subject-ref")
@@ -5006,7 +5110,7 @@ def _register_planning_parser(sub: Any) -> None:
                 else:
                     parser.add_argument("number", type=int)
             elif action == "list":
-                parser.add_argument("--status", choices=("pending", "accepted", "rejected", "all"), default="pending")
+                parser.add_argument("--status", choices=("pending", "accepted", "rejected", "withdrawn", "all"), default="pending")
             else:
                 parser.add_argument("--kind", required=True, choices=("debt", "decision", "plan"))
                 parser.add_argument("--title", required=True)

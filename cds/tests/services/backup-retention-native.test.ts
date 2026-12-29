@@ -1,3 +1,6 @@
+import { BackupRetentionService } from '../../src/services/backup-retention.js';
+import { ShellExecutor } from '../../src/services/shell-executor.js';
+import type { StateService } from '../../src/services/state.js';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -32,6 +35,194 @@ function fixture(mountProbe = ' return [] # Unit descriptor fixture; Docker moun
 }
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 describe('independent native backup retention', () => {
+  it.each(['preview','reconcile','before','validated','quarantined'] as const)(
+    'slow %s inventory never blocks promotion or overwrites concurrent leases', async stage => {
+      const f = fixture();
+      const old = f.backup('aging.gz', 20);
+      const temp = path.join(f.directory, '.tmp/new-round/source.gz');
+      const destination = path.join(f.directory, 'new-backup.gz');
+      fs.mkdirSync(path.dirname(temp), { recursive: true });
+      const foreground = { projectId: 'owned-project', serviceId: 'active-db' };
+      f.request({ ...foreground, action: 'output', path: temp, sourceFingerprint: 'b'.repeat(64) });
+      fs.writeFileSync(temp, gzipSync('fresh-data'));
+      const release = path.join(f.directory, '.gate');
+      const stopAfter = ['unused','start','before','validated','quarantined'].indexOf(stage);
+      const wait = [
+        " print('inventory',flush=True)",
+        " while not (pathlib.Path(req['directories'][0])/'.gate').exists():",
+        '  check();time.sleep(.01)',
+      ].join('\n');
+      const program = stopAfter < 0
+        ? f.program.replace('for name in req[\'directories\']:', "if True:\n" + wait + "\nfor name in req['directories']:")
+        : f.program.replace('def backup_mount_references():\n', `probes=0
+def backup_mount_references():
+ global probes
+ probes+=1
+ if probes==${stopAfter}:
+${wait.split('\n').map(line=>' '+line).join('\n')}
+`);
+      expect(program).not.toBe(f.program);
+      const child = spawn('python3', ['-c', program]);
+      const completed = once(child, 'close');
+      let text = '', err = '';
+      child.stdout.on('data', chunk => { text += String(chunk); });
+      child.stderr.on('data', chunk => { err += String(chunk); });
+      child.stdin.end(f.payload({ action: stage === 'preview' ? 'preview' : 'reconcile' }));
+      const lease = { projectId: 'owned-project', serviceId: 'retired-db', token: 'new-restore', kind: 'restore' };
+      try {
+        await Promise.race([once(child.stdout, 'data'),completed.then(() => { throw Error(err || 'probe missed'); })]);
+        expect(f.request({ action: 'promote-output', path: temp, destination }, 2000)).toEqual({ promoted: true });
+        expect(f.request({ action: 'lease', ...lease }, 2000)).toEqual({ leased: true });
+      } finally {
+        fs.writeFileSync(release, '');
+        await completed;
+      }
+      expect(err).toBe('');
+      const report = JSON.parse(text.trim().split('\n').at(-1)!);
+      expect(report.removed).toEqual([]);
+      if (stopAfter < 0) {
+        expect(report.scanStatus).toBe('partial');
+        expect(report.candidates).toEqual([]);
+        expect(report.stopReason).toBe('catalog-changed-during-inventory');
+      } else expect(report.held).toContainEqual({ path: old, reason: 'active-backup-or-restore-lease' });
+      const state = JSON.parse(fs.readFileSync(path.join(f.directory,'.cds-retention/backups.json'),'utf8'));
+      expect(state.activeExecution).toBeUndefined();
+      expect(state.outputs[temp].promotionTarget).toBe(destination);
+      expect(fs.existsSync(destination)).toBe(true);
+      expect(fs.existsSync(state.files[old].retiringPath || old)).toBe(true);
+      expect(f.request({ action: 'release', ...lease, requireCurrent: true })).toEqual({ released: true, continued: true });
+      expect(f.request({ action: 'reconcile' }).removed).toEqual([old]);
+      expect(fs.existsSync(destination)).toBe(true);
+    }, 15000);
+  it('rejects volatile sources before daemon lookup and requires a stable daemon ID for either reader', () => {
+    const f = fixture();
+    const script = f.program.replace("action=req['action']", `
+def sample(args,**kwargs):
+ if args[1]=='info':
+  if req.get('volatile'):raise ValueError('daemon-lookup-must-not-run')
+  return subprocess.CompletedProcess(args,0,stdout=json.dumps(req.get('badInfo')),stderr='')
+ if args[1]!='inspect' or '--format' in args:raise ValueError('unexpected-request')
+ host={'Tmpfs':{'/data':'rw'}} if req['volatile']=='host' else {}
+ mounts=[{'Type':'tmpfs','RW':True}] if req['volatile']=='mount' else []
+ return subprocess.CompletedProcess(args,0,stdout=json.dumps([{'Id':'id','Name':'/db','Mounts':mounts,'HostConfig':host}]),stderr='')
+subprocess.run=sample
+action=req['action']`);
+    const ask = (args: Record<string, unknown>) => () => {
+      try {
+        execFileSync('python3', ['-c', script], {
+          input: f.payload({ action: 'source', containerName: 'db', volatile: false, ...args }),
+          encoding: 'utf8', timeout: 15_000, stdio: 'pipe',
+        });
+      } catch (error) {
+        // execFileSync includes the Python source in its message. Match only the terminal error.
+        throw new Error(String((error as { stderr?: unknown }).stderr).trim().split('\n').at(-1));
+      }
+    };
+    for (const volatile of ['host', 'mount']) {
+      expect(ask({ volatile })).toThrow(/backup-source-volatile-mount-lineage-unconfirmed/);
+    }
+    for (const badInfo of [[], { ID: 'nested' }, null, '', 3, ' ']) {
+      expect(ask({ badInfo })).toThrow(/backup-daemon-unconfirmed/);
+      expect(ask({ action: 'cadence', targets: [{ containerName: 'db' }], badInfo })).toThrow(/backup-daemon-unconfirmed/);
+    }
+  });
+  it('startup cadence only accepts matching, verified, live automatic recovery points and leaves the catalog untouched', () => {
+    const f = fixture();
+    const script = f.program.replace("action=req['action']", `
+def sample(args,**kwargs):
+ if args[1]=='info':
+  value=json.dumps({'ID':'fixture-daemon'} if args[-1]=='{{json .}}' else 'fixture-daemon')
+ elif args[1]=='inspect':
+  value={'Id':req.get('fakeId','original-id'),'Name':'/fixture','Mounts':[],'HostConfig':{},'Running':req.get('fakeRunning',True)}
+  if '--format' in args:
+   if args[-2:]!=['--','fixture']:raise ValueError('argument-mismatch')
+   # As with docker inspect, a dot lookup on an omitted HostConfig.Tmpfs is an error.
+   template=args[args.index('--format')+1]
+   if '{{json (index .HostConfig "Tmpfs")}}' not in template:raise ValueError('strict-template-rejected-optional-field')
+   value['HostConfig']={'Tmpfs':req.get('fakeTmpfs')}
+   value=json.dumps(value)
+  else:value=json.dumps([value])
+ else:raise ValueError('unexpected-operation')
+ return subprocess.CompletedProcess(args,0,stdout=value,stderr='')
+subprocess.run=sample
+action=req['action']`);
+    const ask = (args: Record<string, unknown>) => JSON.parse(execFileSync('python3', ['-c', script], {
+      input: f.payload(args), encoding: 'utf8', timeout: 15_000, stdio: 'pipe',
+    }));
+    const source = ask({ action: 'source', containerName: 'fixture' }).sourceFingerprint;
+    expect(source).toMatch(/^[a-f0-9]{64}$/);
+    const fileName = 'owner--db-auto-20261229T010000Z.archive.gz';
+    const file = path.join(f.directory, fileName);
+    const data = gzipSync(Buffer.from('temporary fixture'));
+    fs.writeFileSync(file, data);
+    const t = { projectId: 'owner', id: 'db', fileName, bytes: data.length, containerName: 'fixture',
+      sha256: createHash('sha256').update(data).digest('hex') };
+    const proof = { action: 'cadence', targets: [t] };
+    const catalog = path.join(f.directory, '.cds-retention', 'backups.json');
+    expect(ask(proof).confirmed).toBeUndefined();
+    expect(fs.existsSync(path.dirname(catalog))).toBe(false);
+    const register = { action: 'register', origin: 'automatic', projectId: 'owner', serviceId: 'db',
+      path: file, sourceFingerprint: source, sourceComplete: false };
+    f.request(register);
+    expect(() => ask(proof)).toThrow();
+    f.request({ ...register, sourceComplete: true });
+    const snapshot = fs.readFileSync(catalog);
+    expect(ask(proof)).toEqual({ confirmed: 1 });
+    expect(ask({ ...proof, fakeTmpfs: {} })).toEqual({ confirmed: 1 });
+    expect(() => ask({ ...proof, fakeTmpfs: { '/data': 'rw' } })).toThrow();
+    for (const changes of [{ fakeId: 'replaced-id' }, { fakeRunning: false }, { instanceId: 'other' },
+      { targets: [t, t] }, { targets: [] }]) {
+      expect(() => ask({ ...proof, ...changes })).toThrow();
+    }
+    for (const changes of [{ projectId: 'other' }, { id: 'other' }, { containerName: '-flag' },
+      { fileName: '../' + fileName }, { bytes: 1 }, { sha256: '0'.repeat(64) }, { stateDatabase: 'wrong' }]) {
+      expect(() => ask({ ...proof, targets: [{ ...t, ...changes }] })).toThrow();
+    }
+    expect(fs.readFileSync(catalog)).toEqual(snapshot);
+    const lease = { projectId: t.projectId, serviceId: t.id, kind: 'restore', token: 'active' };
+    f.request({ action: 'lease', ...lease });
+    expect(() => ask(proof)).toThrow();
+    f.request({ action: 'release', ...lease });
+    expect(ask(proof).confirmed).toBe(1);
+    fs.renameSync(file, file + '.old'); fs.writeFileSync(file, data);
+    expect(() => ask(proof)).toThrow();
+    fs.unlinkSync(file); fs.symlinkSync(file + '.old', file);
+    expect(() => ask(proof)).toThrow();
+    expect(fs.readFileSync(file + '.old')).toEqual(data);
+  });
+  it.each(['backup', 'restore'])('checks the previous live %s lease under the catalog lock, including the final release', kind => {
+    const f = fixture();
+    const lease = { projectId: 'owner', serviceId: 'retired-db', token: 'first', kind };
+    const renew = { ...lease, action: 'lease', requireCurrent: true };
+    const release = { ...renew, action: 'release' };
+    expect(() => f.request(renew)).toThrow();
+    expect(f.request({ ...lease, action: 'lease' })).toEqual({ leased: true });
+    expect(() => f.request({ ...renew, token: 'wrong' })).toThrow();
+    expect(() => f.request({ ...release, kind: 'different' })).toThrow();
+    expect(f.request({ ...renew, nowMs: now + 599_999 })).toEqual({ leased: true, continued: true });
+    expect(() => f.request({ ...renew, nowMs: now + 1_199_999 })).toThrow();
+    expect(() => f.request({ ...release, nowMs: now + 1_199_999 })).toThrow();
+    const next = { ...lease, token: 'second', nowMs: now + 1_200_000 };
+    expect(f.request({ ...next, action: 'lease' })).toEqual({ leased: true });
+    expect(() => f.request({ ...release, nowMs: next.nowMs })).toThrow();
+    expect(f.request({ ...release, ...next })).toEqual({ released: true, continued: true });
+    expect(() => f.request({ ...renew, ...next })).toThrow();
+  });
+
+  it('checks the previous live lease through the real service and native catalog, rejects overlapping restore', async () => {
+    const { directory } = fixture();
+    const state = { resourceRetirementJournal: () => undefined } as unknown as StateService;
+    const service = new BackupRetentionService({ shell: new ShellExecutor(), state, repoRoot: directory, instanceId: 'fixture' });
+    const restore = () => service.withLease(directory, 'owned-project', 'db', 'restore', async () => 'restored');
+    await expect(service.withLease(directory, 'owned-project', 'db', 'backup', async () => {
+      await expect(restore()).rejects.toMatchObject({ diagnostic: { action: 'lease', failureKind: 'native-exit' } });
+      return 'exported';
+    })).resolves.toBe('exported');
+    await expect(restore()).resolves.toBe('restored');
+    const catalog = JSON.parse(fs.readFileSync(path.join(directory, '.cds-retention', 'backups.json'), 'utf8'));
+    expect(catalog.leases).toEqual({});
+  });
+
   // Run the actual native retention program and real file checks. Only Docker's
   // read-only inventory is simulated. A stopped container can mount a parent.
   function inspectInventory(scenario: string) {

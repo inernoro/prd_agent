@@ -51,6 +51,7 @@ import { auditApiLabels, createServer, installSpaFallback, resolveApiLabel } fro
 import { createClusterRouter } from '../../src/routes/cluster.js';
 import { createSchedulerRouter } from '../../src/scheduler/routes.js';
 import { StateService } from '../../src/services/state.js';
+import { EngineeringPlanningService } from '../../src/services/engineering-planning.js';
 import { registryStore } from '../../src/services/registry-access.js';
 import { MemoryAuthStore } from '../../src/infra/auth-store/memory-store.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
@@ -247,6 +248,35 @@ describe('Server route ordering (regression)', () => {
     expect(resolveApiLabel('POST', '/api/code-reviews/cr1/delivery/retry')).toBe('重试投递代码评审结果');
   });
 
+  it('主控未就绪不开始工程巡检，深探失败保留 503，兜底启动三项任务一次', async () => {
+    const removals = vi.spyOn(EngineeringPlanningService.prototype, 'sweepRecordedRemovals').mockResolvedValue(undefined);
+    const files = vi.spyOn(EngineeringPlanningService.prototype, 'scanGithubFileAnchors').mockResolvedValue(0);
+    const pairs = vi.spyOn(EngineeringPlanningService.prototype, 'sweepDuplicatePairs').mockResolvedValue(undefined);
+    try {
+      const ready = vi.fn();
+      let release!: () => void;
+      const app = buildRealServerWithEvents([], state => {
+        const createdAt = new Date().toISOString();
+        state.addProject({ id: 'check', slug: 'check', name: 'check', kind: 'git', createdAt, updatedAt: createdAt });
+      }, undefined, { deferPlanningSweep: start => { release = start; }, onLocalDashboardReady: ready });
+      server = await startServer(app);
+      const probe = await request(server, '/healthz?probe=routes');
+      expect(probe.status).toBe(503);
+      expect(ready).not.toHaveBeenCalled();
+      expect(removals).not.toHaveBeenCalled();
+      release();
+      release();
+      await vi.waitFor(() => expect(pairs).toHaveBeenCalled());
+      for (const step of [removals, files, pairs]) {
+        expect(step.mock.calls.filter(([id]) => id === 'check')).toHaveLength(1);
+      }
+    } finally {
+      removals.mockRestore();
+      files.mockRestore();
+      pairs.mockRestore();
+    }
+  });
+
   it('直连健康路径变体脱敏但保留真实故障状态，并兼容显式诊断与深探', async () => {
     const app = buildRealServerWithEvents([]);
     server = await startServer(app);
@@ -324,6 +354,7 @@ describe('Server route ordering (regression)', () => {
     events: ServerEventRecord[],
     setupState?: (stateService: StateService) => void,
     authStore?: MemoryAuthStore,
+    handoff?: Pick<Parameters<typeof createServer>[0], 'deferPlanningSweep' | 'onLocalDashboardReady'>,
   ): express.Express {
     const stateFile = path.join(tmpDir, 'state.json');
     const stateService = new StateService(stateFile);
@@ -369,6 +400,7 @@ describe('Server route ordering (regression)', () => {
       config: makeConfig({ repoRoot: tmpDir, worktreeBase: path.join(tmpDir, 'worktrees') }),
       serverEventLogStore,
       authStore,
+      ...handoff,
     });
   }
 

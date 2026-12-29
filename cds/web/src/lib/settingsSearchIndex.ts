@@ -100,12 +100,12 @@ export const SYSTEM_SETTINGS_INDEX: SettingsIndexEntry[] = [
   // —— 调度器（运行时策略）——
   {
     id: 'sys:scheduler:idle-ttl',
-    label: '空闲自动下线时长',
-    hint: '调度器 · 分支闲置多久后剔除保活、停止变灰',
+    label: '常规空闲门槛',
+    hint: '调度器 · 预览休眠的空闲条件，持续等内存时可能缩短',
     tab: 'scheduler',
     scope: 'system',
     keywords: [
-      '保活', '剔除保活', '剔除', '空闲', '闲置', '空闲下线', '自动下线', '下线',
+      '休眠', '睡眠', '空闲自动下线时长', '保活', '剔除保活', '剔除', '空闲', '闲置', '空闲下线', '自动下线', '下线',
       '冷却', '降温', '回收', '自动停止', '停止分支', '空闲超时', '空闲时长',
       '30分钟', '30 分钟', '分钟', 'idle', 'idlettl', 'idle ttl', 'ttl',
       'keepalive', 'keep-alive', 'lru', 'reap', '调度器',
@@ -122,7 +122,7 @@ export const SYSTEM_SETTINGS_INDEX: SettingsIndexEntry[] = [
   {
     id: 'sys:scheduler:max-hot',
     label: '最大热分支数',
-    hint: '调度器 · 同时保活的分支上限，超出按 LRU 驱逐',
+    hint: '调度器 · 仅固定容量模式限制保活分支数',
     tab: 'scheduler',
     scope: 'system',
     keywords: ['热分支', '最大热分支', '分支上限', '保活上限', 'hot', 'lru', '驱逐', 'max hot', '并发分支'],

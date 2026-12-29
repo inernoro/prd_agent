@@ -139,11 +139,7 @@ public static class GatewaySpend
                     { "$eq":["$ExchangeTransformerType","doubao-tts"] }, { "$eq":["$PriceCurrency","CNY"] },
                     { "$eq":[{ "$ifNull":["$EstimatedCost",null] },null] },
                     { "$eq":[{ "$ifNull":["$PricePerCall",null] },null] },
-                    { "$not":[{ "$in":["$CostStatus",["stale_currency","unpriced"]] }] },
-                    { "$regexMatch": { "input": { "$convert": { "input": "$ApiBase", "to": "string", "onError": "", "onNull": "" } },
-                        "regex": { "$cond": [{ "$eq": ["$Model", "doubao-seed-tts-3.0"] },
-                            "^https://voice\\.cn-beijing\\.volces\\.com(:443)?(/|$)",
-                            "^https://openspeech\\.bytedance\\.com(:443)?(/|$)"] }, "options":"i" } }
+                    { "$not":[{ "$in":["$CostStatus",["stale_currency","unpriced"]] }] }
                 ] }
                 """), SpeechPrice()),
             Case(BsonDocument.Parse("""{"$and":[{"$or":["$$eligible","$$proxy"]},"$$hasUsage"]}"""), ReferencePrice()),
@@ -178,21 +174,41 @@ public static class GatewaySpend
     private static BsonDocument SpeechPending() =>
         Result("speech_pending", "语音合成缺少可核对的计费字数或对应单价，未计入消费");
 
+    // 仅旧凭证缺少资源快照时保留当时的认定条件。不能在重试时取前一次资源，
+    // 也不能把已检查但无法确认的资源（空串）、并发版或复刻音色当成字符版。
+    private static BsonDocument SpeechBillingResource() => Let(new()
+    {
+        { "last", BsonDocument.Parse("""
+            { "$cond": [ { "$isArray": "$ProviderAttempts" }, { "$arrayElemAt": ["$ProviderAttempts", -1] }, null ] }
+            """) }
+    }, BsonDocument.Parse("""
+        { "$ifNull": ["$$last.SpeechBillingResourceId", { "$switch": { "branches": [
+            { "case": { "$and": [
+                { "$eq": ["$Model", "doubao-tts-1.0"] },
+                { "$regexMatch": { "input": { "$convert": { "input": "$Provider", "to": "string", "onError": "", "onNull": "" } },
+                    "regex": "字符版" } }
+            ] }, "then": "seed-tts-1.0" },
+            { "case": { "$eq": ["$Model", "seed-tts-2.0"] }, "then": "seed-tts-2.0" },
+            { "case": { "$eq": ["$Model", "doubao-seed-tts-3.0"] }, "then": "volc.seedtts3.default" }
+        ], "default": null } }] }
+        """));
+
     // https://docs.volcengine.com/docs/doubao-voice/billing-instructions
-    // 仅按豆包字符版回执 text_words 和精确型号估算。请求体长度含配置、文本等非计费字段，
-    // 不能替代回执。并发版和复刻音色没有相同的收费依据，不能套用字符版公开价。
-    private static BsonDocument SpeechPrice() => Let(new()
+    // 按末次计费资源和厂商回执 text_words 估算。请求体长度不能替代回执。
+    private static BsonDocument SpeechPrice() => Let(new() { { "resource", SpeechBillingResource() } }, Let(new()
     {
         { "characterRate", BsonDocument.Parse("""
             { "$switch": { "branches": [
-                { "case": { "$and": [
-                    { "$eq": ["$Model", "doubao-tts-1.0"] },
-                    { "$regexMatch": { "input": { "$convert": { "input": "$Provider", "to": "string", "onError": "", "onNull": "" } },
-                        "regex": "字符版" } }
-                ] }, "then": 5 },
-                { "case": { "$eq": ["$Model", "seed-tts-2.0"] }, "then": 3 },
-                { "case": { "$eq": ["$Model", "doubao-seed-tts-3.0"] }, "then": NumberDecimal("1.5") }
+                { "case": { "$eq": ["$$resource", "seed-tts-1.0"] }, "then": 5 },
+                { "case": { "$eq": ["$$resource", "seed-tts-2.0"] }, "then": 3 },
+                { "case": { "$eq": ["$$resource", "volc.seedtts3.default"] }, "then": NumberDecimal("1.5") }
             ], "default": null } }
+            """) },
+        { "officialHost", BsonDocument.Parse("""
+            { "$regexMatch": { "input": { "$convert": { "input": "$ApiBase", "to": "string", "onError": "", "onNull": "" } },
+                "regex": { "$cond": [{ "$eq": ["$$resource", "volc.seedtts3.default"] },
+                    "^https://voice\\.cn-beijing\\.volces\\.com(:443)?(/|$)",
+                    "^https://openspeech\\.bytedance\\.com(:443)?(/|$)"] }, "options":"i" } }
             """) },
         { "receipt", BsonDocument.Parse("""
             { "$regexFind": {
@@ -200,7 +216,7 @@ public static class GatewaySpend
                 "regex": "\"usage\"\\s*:\\s*\\{\\s*\"text_words\"\\s*:\\s*([1-9][0-9]{0,8})\\s*\\}"
             } }
             """) }
-    }, If(BsonDocument.Parse("""{"$and":[{"$ne":["$$receipt",null]},{"$ne":["$$characterRate",null]}]}"""),
+    }, If(BsonDocument.Parse("""{"$and":["$$officialHost",{"$ne":["$$receipt",null]},{"$ne":["$$characterRate",null]}]}"""),
         Let(new() { { "words", BsonDocument.Parse("""{"$toDecimal":{"$arrayElemAt":["$$receipt.captures",0]}}""") } },
             BsonDocument.Parse("""
                 {
@@ -210,7 +226,7 @@ public static class GatewaySpend
                     "cny":{ "$divide": [{ "$multiply": ["$$words", "$$characterRate"] }, 10000] }
                 }
                 """)),
-        SpeechPending()));
+        SpeechPending())));
 
     // 旧非流式回执只提取用量数字。流式正文不是计价证据，服务档位仅读结构化字段。
     private static BsonDocument Capture(string field)

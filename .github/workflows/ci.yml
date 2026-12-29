@@ -149,6 +149,7 @@ jobs:
             cds:
               - 'cds/**'
               - 'cds-instances.json'
+              - 'scripts/mongodb-indexes.js'
               - 'scripts/ci/normalize-ubuntu-apt-sources.py'
               - '.github/workflows/ci.yml'
               # 下面两份是 cds/tests 里守卫的被守文件：全量用例只在这个 job 跑，
@@ -717,6 +718,14 @@ jobs:
           dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
             --filter 'FullyQualifiedName~GatewayRuntimeGovernanceTests.Initializer_RestartKeepsExpiredExecutionBodiesAndTemporaryStateTtl|FullyQualifiedName~GatewayRuntimeGovernanceTests.ArchivedDetailFailuresReturnRecoverableError'
 
+      - name: Verify speech model identity and billing in isolated MongoDB
+        env:
+          LLMGW_TRACE_TEST_MONGO: ${{ env.MONGODB_TEST_CONNECTION }}
+        run: |
+          dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
+            --filter 'FullyQualifiedName=PrdAgent.Api.Tests.Gateway.LogModelIdentityTests.Mongo_PreservesReceiptsAndGroupsOnlyTheMatchingSpeechVersion' \
+            --logger 'console;verbosity=detailed' -- RunConfiguration.TreatNoTestsAsError=true
+
       - name: Verify Emergence launch replay in isolated MongoDB
         run: |
           dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
@@ -996,7 +1005,8 @@ jobs:
         shard: [1, 2, 3, 4, 5]
     # Playwright 1.59 的系统依赖尚不支持 ubuntu-latest 正在迁移的 Ubuntu 26。
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    # 浏览器重分片可能在用例完成、上传证据时达到 6 分钟。为收尾留出余量，不重跑整个分片。
+    timeout-minutes: 8
     defaults:
       run:
         working-directory: cds
@@ -1007,6 +1017,8 @@ jobs:
         with:
           # 停止演练回归读取固定历史基线，浅克隆没有该提交。
           fetch-depth: 0
+          # 同预构建门禁。保留全部历史，按需取基线文件，避免五次下载无关的历史文件。
+          filter: blob:none
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4

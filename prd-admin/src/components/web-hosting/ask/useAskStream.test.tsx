@@ -203,3 +203,77 @@ it('技能跟随重试，切换站点清空会话及上一站点的追问', asyn
     expect(hook!.messages).toEqual([]);
   } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
+
+it('只有技能时发真实空问题，重试携带原技能，下一轮保留问答且不重复附加技能', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const skill = { kind: 'market' as const, id: 'm', label: 'monthly-report' };
+  const frames = (event: string, data: object) => new Response(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
+    { headers: { 'Content-Type': 'text/event-stream' } });
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(frames('error', { message: '暂时不可用' }))
+    .mockResolvedValueOnce(frames('done', { text: '本月完成 12 项' }))
+    .mockResolvedValueOnce(frames('done', { text: '余下两项' }));
+  vi.stubGlobal('fetch', fetcher);
+  let hook: ReturnType<typeof useAskStream>;
+  function Harness() { hook = useAskStream({ mode: 'site', siteId: 'site' }); return null; }
+  const root = createRoot(document.createElement('div'));
+  try {
+    act(() => root.render(<Harness />));
+    await act(async () => { await hook.ask('  '); });
+    expect(fetcher).not.toHaveBeenCalled();
+    await act(async () => { await hook.ask('', undefined, skill); });
+    await act(async () => { await hook.retry(); });
+    await act(async () => { await hook.ask('剩余多少？'); });
+    const bodies = fetcher.mock.calls.map(([, init]) => JSON.parse(init.body));
+    expect(bodies).toHaveLength(3);
+    for (const body of bodies.slice(0, 2)) {
+      expect(body.question).toBe('');
+      expect(body.readingSkill).toEqual({ kind: 'market', id: 'm' });
+      expect(body.history).toEqual([]);
+    }
+    expect(bodies[2].history).toEqual([{ role: 'user', content: '@monthly-report' }, { role: 'assistant', content: '本月完成 12 项' }]);
+    expect(bodies[2].readingSkill).toBeUndefined();
+  } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
+it('主动停止时清掉完整和半截引用，不接受晚到的完成事件，重发沿用原技能', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const skill = { kind: 'market' as const, id: 'm', label: 'monthly-report' };
+  const chunk = (event: string, text: string) => new TextEncoder().encode(
+    `event: ${event}\ndata: ${JSON.stringify({ text })}\n\n`,
+  );
+  let feed: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({ start(c) { feed = c; } });
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }))
+    .mockResolvedValueOnce(new Response(chunk('done', '完整月报'), { headers: { 'Content-Type': 'text/event-stream' } }));
+  vi.stubGlobal('fetch', fetcher);
+  let hook: ReturnType<typeof useAskStream>;
+  function Harness() { hook = useAskStream({ mode: 'site', siteId: 'site' }); return null; }
+  const root = createRoot(document.createElement('div'));
+  try {
+    act(() => root.render(<Harness />));
+    let pending: Promise<void>;
+    await act(async () => { pending = hook.ask('', undefined, skill); });
+    await act(async () => { feed.enqueue(chunk('typing', '已交付 24 项[引用:4][引用:5][引')); });
+    expect(hook!.messages.at(-1)?.streaming).toBe(true);
+    act(() => hook.cancel());
+    expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
+    await act(async () => {
+      feed.enqueue(chunk('done', '不应展示的旧结果'));
+      feed.close();
+      await pending;
+    });
+    expect(hook!.status).toBe('idle');
+    expect(hook!.messages.at(-1)).toMatchObject({ stopped: true, streaming: false, content: '已交付 24 项' });
+    expect(hook!.messages.at(-1)?.error).toBeUndefined();
+    await act(async () => { await hook.retry(); });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({
+      question: '', readingSkill: { kind: 'market', id: 'm' }, history: [],
+    });
+    expect(hook!.messages).toHaveLength(2);
+    expect(hook!.messages.at(-1)?.content).toBe('完整月报');
+    expect(hook!.messages.at(-1)?.stopped).toBeUndefined();
+  } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
+});

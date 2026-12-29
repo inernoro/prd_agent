@@ -92,6 +92,7 @@ describe('View parity smoke test (list + topology)', () => {
   let server: http.Server;
   let stateService: StateService;
   let serverEvents: Array<Omit<ServerEventRecord, '_id' | 'ts'> & { ts?: Date | string }>;
+  let inventoryUnavailable = false;
   let dockerProbeCalls: { isRunning: number; getRunningContainerNames: number; listContainers: number };
 
   const resetReadPathProbes = () => {
@@ -196,25 +197,22 @@ describe('View parity smoke test (list + topology)', () => {
       },
     };
     const branchOperationCoordinator = new BranchOperationCoordinator(serverEventLogStore);
-    // Stub just enough ContainerService surface for the routes we hit.
-    // /api/infra calls isRunning() to reconcile status with Docker —
-    // we hard-wire "not running" so the seeded status stays authoritative.
-    // /api/branches uses getRunningContainerNames() (batched perf path) —
-    // empty set ≡ "no containers running" for the mock.
-    const stubContainer = {
+    // 使用真实容器服务。仅在执行器输入端区分成功的空清单和查询失败。
+    shell.addResponsePattern(/^docker ps --format "\{\{\.Names\}\}"$/, () => {
+      dockerProbeCalls.getRunningContainerNames++;
+      return inventoryUnavailable ? { exitCode: 1, stdout: '', stderr: 'inventory offline' }
+        : { exitCode: 0, stdout: '', stderr: '' };
+    });
+    const stubContainer = Object.assign(new ContainerService(shell, config), {
       isRunning: async () => {
         dockerProbeCalls.isRunning++;
         return false;
-      },
-      getRunningContainerNames: async () => {
-        dockerProbeCalls.getRunningContainerNames++;
-        return new Set<string>();
       },
       listContainers: async () => {
         dockerProbeCalls.listContainers++;
         return [];
       },
-    } as unknown as ContainerService;
+    });
 
     const app = express();
     app.use(express.json());
@@ -341,6 +339,21 @@ describe('View parity smoke test (list + topology)', () => {
       expect(res.body.branches.some((branch: any) => branch.id === branchId)).toBe(true);
       expect(dockerProbeCalls.getRunningContainerNames).toBe(0);
       expectNoLifecycleEvents();
+    });
+
+    it('Docker 不可读保留现状，列表和拓扑仍可被动读取', async () => {
+      resetReadPathProbes();
+      inventoryUnavailable = true;
+      try {
+        const failed = await requestJson(server, 'GET', '/api/branches?project=default&live=true');
+        expect(failed.status).toBe(503);
+        expect(failed.body.code).toBe('runtime.inventory_unavailable');
+        const passive = await requestJson(server, 'GET', '/api/branches?project=default&live=false&fresh=1');
+        expect(passive.status).toBe(200);
+        expect(passive.body.branches.find((b: { id: string }) => b.id === branchId).services.api.status).toBe('running');
+        expect(dockerProbeCalls.getRunningContainerNames).toBe(1);
+        expectNoLifecycleEvents();
+      } finally { inventoryUnavailable = false; }
     });
 
     it('GET /api/branches?project=default&live=true makes the operator-requested Docker probe explicit', async () => {

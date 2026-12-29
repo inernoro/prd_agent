@@ -344,10 +344,9 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
     token && readsSingleSite && !fixedRevisionId && !data!.sites[0].wrappedAssetType ? { mode: 'share', token, siteId: data.sites[0].id, password: password || undefined } : null,
     () => setShowComments(true), handleOwnerSitePublished, { dualColumn: true, pinOpensDiscussion: isMobile });
   const textEdit = useSiteTextEdit(review, !!readsSingleSite && data?.sites[0]?.viewerCanEdit === true && !data.sites[0].wrappedAssetType,
-    !sideBySide, open => {
-      if (open) { setShowComments(false); setAskEverOpened(true); }
-      setShowAsk(open);
-    });
+    () => {
+      setShowComments(false); setAskEverOpened(true);
+    }, isMobile ? () => setShowAsk(false) : undefined);
   useEffect(() => { if (showComments || review.historical) setShowAsk(false); }, [showComments, review.historical]);
   const pdfDownload = useHostedPdfDownload(review.historical || data?.sites.length !== 1 ? null : { ...data.sites[0], ...review.liveSite },
     token ? { token, password: password || undefined } : undefined, reviewFrameRef);
@@ -999,7 +998,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
           zIndex: pageFullscreen ? 2147483000 : undefined,
           display: 'grid',
           gridTemplateRows: isFullscreen ? 'minmax(0, 1fr)' : 'auto minmax(0, 1fr)',
-          gridTemplateColumns: !isFullscreen && (showComments || showAsk) && sideBySide ? `minmax(0, 1fr) ${reviewSidebar.width}px` : 'minmax(0, 1fr)',
+          gridTemplateColumns: !isFullscreen && (showComments || (showAsk && !textEdit.editing)) && sideBySide ? `minmax(0, 1fr) ${reviewSidebar.width}px` : 'minmax(0, 1fr)',
           overflow: 'hidden',
         }}
       >
@@ -1177,7 +1176,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
           )}
         </div>
         <div id={documentPanelId} role={readerTabs ? 'tabpanel' : mobileFilm ? 'region' : undefined} aria-label={mobileFilm ? '影片' : undefined} aria-labelledby={readerTabs ? `${documentPanelId}-tab` : undefined}
-          aria-hidden={isMobile && (showComments || showAsk) && !isFullscreen ? true : undefined}
+          aria-hidden={isMobile && (showComments || (showAsk && !textEdit.editing)) && !isFullscreen ? true : undefined}
           className="review-document-stage" style={{ position: 'relative', minHeight: 0, minWidth: 0, gridColumn: 1, gridRow: isFullscreen ? 1 : 2, background: 'var(--review-b-paper)' }}>
           <AnnotationModeBar annotations={annotations} onCancel={() => setShowComments(true)} />
           {pageFullscreen && (
@@ -1239,7 +1238,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
             allow="fullscreen"
             allowFullScreen
           />
-          <AnnotationBubble annotations={annotations} hidden={isFullscreen || showComments || isMobile} />
+          <AnnotationBubble annotations={annotations} onRewrite={textEdit.onRewrite} hidden={isFullscreen || showComments || isMobile} />
           {/* 既没有取回的正文、也没有入口地址 —— iframe 会停在 about:blank，
               用户看到的就是标题栏下面一片白、控制台一条错都没有，无从判断发生了什么。
               这种时候必须把「为什么是空的」说出来（no-rootless-tree / expectation-management）。 */}
@@ -1338,11 +1337,11 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
         {/* 提问面板：从页头右上角的「提问」打开，占右栏、不浮在网页上 */}
         {token && askEverOpened && (data.ask?.enabled || textEdit.edit) && (
           <aside className="review-sidebar review-b-surface" aria-label="提问"
-            data-ask-visible={showAsk && !isFullscreen && !review.historical || undefined}
+            data-ask-visible={!textEdit.editing && showAsk && !isFullscreen && !review.historical || undefined}
             style={{ position: 'relative', zIndex: 3, gridColumn: sideBySide ? 2 : 1, gridRow: 2, minHeight: 0, width: isMobile ? '100%' : reviewSidebar.width, justifySelf: 'end', height: '100%',
               background: 'var(--ask-edit-background, var(--review-b-panel))',
-              display: showAsk && !isFullscreen && !review.historical ? 'flex' : 'none', flexDirection: 'column' }}>
-            {data.ask?.enabled ? <AskPanel hidden={!showAsk || isFullscreen || review.historical} source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
+              display: !textEdit.editing && showAsk && !isFullscreen && !review.historical ? 'flex' : 'none', flexDirection: 'column' }}>
+            {data.ask?.enabled ? <AskPanel hidden={textEdit.editing || !showAsk || isFullscreen || review.historical} source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
               title={site.title || data.title || '这个页面'} welcome={data.ask.welcome} openingQuestions={data.ask.openingQuestions ?? []}
               edit={textEdit.edit}
               allowAnonymous={data.ask.allowAnonymous} isMobile={isMobile} onClose={() => setShowAsk(false)} embedded />

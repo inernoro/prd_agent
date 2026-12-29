@@ -78,6 +78,194 @@ describe('SchedulerService', () => {
     if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
+  describe('持续排队时的分级休眠', () => {
+    const projectId = 'memory-test';
+    const cap: PreviewMemoryCapacity = { scope:'host',totalMB:96550,limitMB:82067.5,usedMB:80950 };
+    const live = new Set<string>();
+    let demand: string | undefined;
+    let read: () => Promise<PreviewMemoryCapacity | null>;
+    const earlier = (hours: number) => new Date(clock.now() - hours * 3600_000).toISOString();
+    function preview(id: string, hours: number, overrides: Partial<BranchEntry> = {}) {
+      const b = makeBranch(id,'running',{projectId,createdAt:earlier(48),lastAccessedAt:earlier(hours),
+        services:{api:{profileId:'api',status:'running',containerName:id,hostPort:24000,containerId:id}},
+        ...overrides});
+      stateService.addBranch(b);
+      live.add(id);
+      return b;
+    }
+    async function minutes(n: number) {
+      for (let i=0;i<n;i++) { clock.advance(60_000); await scheduler.tick(); }
+    }
+    beforeEach(() => {
+      scheduler.setIdleTTLSeconds(86400);
+      live.clear();
+      demand='wait-1';
+      read=async () => cap;
+      stateService.addProject({id:projectId,slug:projectId,name:'Test',kind:'git',createdAt:earlier(120),updatedAt:earlier(1)});
+      scheduler.setRuntimePresenceProvider(()=>live);
+      scheduler.setMemoryCapacityProvider(()=>read(),()=>true,()=>demand);
+      scheduler.setCoolFn(async id=>{
+        cooled.push(id);
+        live.delete(id);
+        const b = stateService.getBranch(id)!;
+        b.status='idle';
+        b.services.api.status='stopped';
+      });
+    });
+
+    it('休眠估算使用同一套压力门槛，排除保护、近期操作及其他项目，不推动调度', async () => {
+      const a = preview('a', 25);
+      const b = preview('b', 15);
+      preview('c', 4.5);
+      preview('d', 2.5);
+      preview('active', 30, { lastReadyAt:earlier(1) });
+      preview('pin', 26, { pinnedByUser:true });
+      preview('hidden', 48, { projectId:'other' });
+      preview('recent', 1);
+      let reads = 0;
+      scheduler.setPreviewActivitySource(async () => {
+        reads++;
+        return {version:1, startedAt:clock.now()-30_000, generatedAt:clock.now(), branches:[]};
+      }, () => false, clock.now()-15_000);
+      const measure = vi.fn((value: BranchEntry) => value.id === 'c' ? null : 20);
+      const estimate = () => scheduler.sleepEstimate(new Set([projectId]),measure)!;
+      expect(estimate().status).toBe('unknown');
+      expect(measure).not.toHaveBeenCalled();
+      await scheduler.readPreviewActivityStatus();
+      const report = estimate();
+      expect(report.status).toBe('enabled');
+      expect(report.tiers.map(t=>[t.waitSeconds,t.idleSeconds,t.candidates,t.measured,t.observedMiB])).toEqual([
+        [0,86400,1,1,20],[120,43200,2,2,40],[300,14400,3,2,null],[600,7200,4,3,null],
+      ]);
+      expect(measure.mock.calls.map(([item])=>item.id).sort()).toEqual(['a','b','c','d']);
+      expect(JSON.stringify(report)).not.toMatch(/memory-test|hidden|projectId|branchId/);
+      expect(scheduler.getSnapshot().lastCooling).toBeUndefined();
+      scheduler.touch(a.id);
+      scheduler.pin(b.id);
+      scheduler.setIdleTTLSeconds(3 * 3600);
+      expect(estimate().tiers.map(t=>[t.waitSeconds,t.candidates])).toEqual([[0,1],[600,2]]);
+      clock.advance(121_000);
+      expect(estimate().tiers.every(t=>t.candidates === null && t.observedMiB === null)).toBe(true);
+      scheduler.setEnabled(false);
+      expect(estimate().status).toBe('disabled');
+      expect(reads).toBe(1);
+      expect(cooled).toEqual([]);
+    });
+
+    it('只按持续内存阻塞逐级降温，常规 24 小时优先、每次一个、恢复即停', async () => {
+      preview('normal',26);
+      preview('twelve',12.9);
+      preview('four',4.1);
+      preview('two',2.08);
+      preview('recent',1);
+      await scheduler.tick();
+      expect(cooled).toEqual(['normal']);
+      await minutes(1);
+      expect(cooled).toEqual(['normal']);
+      await minutes(1);
+      expect(cooled).toEqual(['normal','twelve']);
+      expect(scheduler.getSnapshot().lastCooling).toMatchObject({trigger:'startup',idleSeconds:43200,
+        configuredIdleSeconds:86400,blockedSeconds:120,outcome:'cooled'});
+      await minutes(3);
+      expect(cooled).toEqual(['normal','twelve','four']);
+      await minutes(5);
+      expect(cooled).toEqual(['normal','twelve','four','two']);
+      expect(scheduler.getSnapshot().config.idleTTLSeconds).toBe(86400);
+      demand=undefined;
+      preview('not-needed',16);
+      await minutes(3);
+      expect(cooled).toHaveLength(4);
+      expect(stateService.getBranch('two')?.services.api.containerId).toBe('two');
+    });
+
+    it.each(['master-local', 'embedded'])('持续阻塞时只允许有本机运行证据的 %s 分支', async executorId => {
+      preview('remote', 18, { executorId: 'worker-other' });
+      preview('mirror', 17, { mirror: {} as NonNullable<BranchEntry['mirror']> });
+      preview('redirect', 16, { remoteDeployment: {} as NonNullable<BranchEntry['remoteDeployment']> });
+      preview('local', 15, { executorId });
+      await scheduler.tick();
+      await minutes(2);
+      expect(cooled).toEqual(['local']);
+    });
+
+    it('不沿用前一笔任务的等待时间，读数缺失和时间断档后重新计算', async () => {
+      preview('eligible',14);
+      await scheduler.tick();
+      await minutes(1);
+      demand='wait-2';
+      await minutes(2);
+      read=async()=>null;
+      await minutes(1);
+      read=async()=>cap;
+      await minutes(2);
+      clock.advance(10*60_000);
+      await scheduler.tick();
+      expect(cooled).toEqual([]);
+      await minutes(2);
+      expect(cooled).toEqual(['eligible']);
+    });
+
+    it('登记保护、最近推送、运行不确定、归档、远端和在途操作均不可提前休眠', async () => {
+      preview('main',20);
+      preview('pinned',19,{pinnedByUser:true});
+      preview('deploy',18,{lastDeployAt:earlier(0.5)});
+      preview('push',18,{lastPushAt:earlier(0.5)});
+      preview('busy',18);
+      preview('unseen',17,{lastAccessedAt:undefined});
+      preview('remote',17,{executorId:'remote'});
+      preview('recent',1);
+      preview('partial',17).services.api.status='starting';
+      preview('stale',17);
+      live.delete('stale');
+      preview('archived',17,{archive:{archivedAt:earlier(16),retireAt:earlier(-96),reason:'old',actor:'test'}});
+      scheduler.setOperationProtection(id=>id==='busy');
+      await scheduler.tick();
+      await minutes(11);
+      expect(cooled).toEqual([]);
+      stateService.updateProject(projectId,{paused:true});
+      preview('paused',16);
+      await minutes(1);
+      expect(cooled).toEqual([]);
+    });
+
+    it.each(['visited','recovered','lease','disabled','unseen'])('最后一次读数期间发生 %s 时不下发停机', async change=>{
+      const b=preview('candidate',18);
+      await scheduler.tick();
+      await minutes(1);
+      let calls=0;
+      read=async()=>{
+        if (++calls===2) {
+          if(change==='visited') scheduler.touch(b.id);
+          if(change==='recovered') demand=undefined;
+          if(change==='lease') scheduler.setOperationProtection(()=>true);
+          if(change==='disabled') scheduler.setEnabled(false);
+          if(change==='unseen') delete b.lastAccessedAt;
+        }
+        return cap;
+      };
+      await minutes(1);
+      expect(calls).toBe(2);
+      expect(cooled).toEqual([]);
+      expect(b.status).toBe('running');
+    });
+
+    it('缺少实际请求、不可满足的请求和未知内存均不视为可提前休眠的需求', async () => {
+      let available=Number.NaN;
+      const budget=new DeploymentPhaseBudget(()=>available);
+      const req=new AbortController();
+      const pending=budget.acquire('start',{branchId:'queued'},{memoryMB:512,signal:req.signal});
+      try {
+        expect(budget.blockedStartupWait(8192)).toBeUndefined();
+        available=1117;
+        expect(budget.blockedStartupWait(1000)).toBeUndefined();
+        expect(budget.blockedStartupWait(8192)).toBeTruthy();
+        available=1536;
+        expect(budget.blockedStartupWait(8192)).toBeUndefined();
+      } finally { req.abort();await pending.catch(()=>undefined); }
+      expect(budget.blockedStartupWait(8192)).toBeUndefined();
+    });
+  });
+
   // ── touch ──
 
   describe('touch', () => {

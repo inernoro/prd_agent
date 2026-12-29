@@ -87,7 +87,18 @@ test('调用全貌的健康与降级状态可用同一展示值进行检索', ()
   assert.equal(collectionPage(routes, '停用', traceRouteStatus, 1, 10).items[0].id, 'c');
 });
 
-const { offeringParticipationStatus } = await import('../src/lib/modelDetailIdentity.ts');
+const { offeringParticipationStatus, detailRouteTarget } = await import('../src/lib/modelDetailIdentity.ts');
+
+test('从语音请求查看上游线路时，只给命中的交换站展示当次实际型号', () => {
+  const route = { id: 'r1', targetKind: 'exchange', targetId: 'ex1', targetName: '豆包语音', upstreamModelId: 'doubao-tts-1.0' };
+  const request = { offeringId: 'r1', model: 'seed-tts-1.0' };
+  assert.deepEqual(detailRouteTarget(route, request), { name: request.model, fromRequest: true });
+  assert.deepEqual(detailRouteTarget({ ...route, id: 'r2' }, request), { name: route.targetName, fromRequest: false });
+  assert.deepEqual(detailRouteTarget(route, { ...request, offeringId: '' }), { name: route.targetName, fromRequest: false });
+  assert.equal(detailRouteTarget({ ...route, id: 'r2', targetName: 'ex1' }, request).name, '交换站');
+  assert.equal(detailRouteTarget(route, null).name, 'doubao-tts-1.0', '配置页保留原值');
+  assert.equal(detailRouteTarget({ ...route, targetKind: 'model', upstreamModelId: 'other' }, request).name, 'other');
+});
 test('线路开关启用但上游已停用时，状态必须警告不可参与，不能绿色报启用', () => {
   const status = offeringParticipationStatus({ enabled: true, skipReason: '上游那个模型被停用了', healthStatus: 0 });
   assert.equal(status.label, '不可参与');

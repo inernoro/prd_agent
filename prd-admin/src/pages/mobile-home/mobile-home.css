@@ -87,7 +87,16 @@
 .mh-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 3px -8px 0; row-gap: 19px; }
 .mh-app { display: flex; flex-direction: column; align-items: center; position: relative; min-width: 0; gap: 7px; font-size: 13px; line-height: 18px; font-weight: 500; }
 .mh-icon { display: block; position: relative; width: var(--mh-size, 52px); height: var(--mh-size, 52px); flex: none; }
-.mh-icon img { display: block; position: absolute; inset: -4%; width: 108%; height: 108%; max-width: none; object-fit: contain; }
+/* 各档图标只向外扩 2px，保持原来的布局盒和热区。 */
+.mh-icon img {
+  display: block;
+  position: absolute;
+  inset: -2px;
+  width: calc(100% + 4px);
+  height: calc(100% + 4px);
+  max-width: none;
+  object-fit: contain;
+}
 .mh-check, .mh-badge { position: absolute; top: -3px; right: calc(50% - 33px); display: grid; place-items: center; height: 21px; min-width: 21px; background: var(--mh-paper); border-radius: var(--radius-panel); box-shadow: 0 0 0 2px var(--mh-bg), inset 0 0 0 1px var(--mh-hair); }
 .mh-app[aria-pressed=true] .mh-check, .mh-badge { color: var(--mh-paper); background: var(--mh-accent); }
 .mh-badge { padding: 0 4px; font-size: 11px; }

@@ -60,7 +60,7 @@ function useRailSelectionMotion(layer: { current: HTMLElement | null }, snapshot
 }
 
 /** Text stays in the host. The uploaded document provides only the anchor geometry. */
-export function AnnotationBubble({ annotations, hidden = false }: { annotations: HostedAnnotations; hidden?: boolean }) {
+export function AnnotationBubble({ annotations, hidden = false, onRewrite }: { annotations: HostedAnnotations; hidden?: boolean; onRewrite?: () => void }) {
   const summaryId = useId();
   const canvas = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -199,15 +199,19 @@ export function AnnotationBubble({ annotations, hidden = false }: { annotations:
   }, [getDocumentScroll, scrollDocument, dualColumn, visible, shift, above, below]);
 
   const candidate = annotations.dualColumn && !annotations.enabled && !annotations.draftAnchor
-    && annotations.discussionActions?.canReply ? annotations.selectionCandidate : null;
+    && (annotations.discussionActions?.canReply || onRewrite) ? annotations.selectionCandidate : null;
   const selectionAction = candidate ? <div className="annotation-selection-action" style={{
     '--annotation-selection-left': `${Math.max(8, candidate.rect.left + candidate.rect.width - 48)}px`,
-    '--annotation-selection-top': `${Math.max(topInset + 4, candidate.rect.top - 40)}px`,
+    '--annotation-selection-top': `${candidate.rect.top >= topInset + 52
+      ? candidate.rect.top - 48
+      : Math.max(topInset + 4, candidate.rect.top + candidate.rect.height + 6)}px`,
   } as CSSProperties}>
     <span className="annotation-selection-quote">已选「{candidate.anchor.text}」</span>
     <button type="button" className="annotation-selection-cancel" onClick={annotations.dismissSelection}>取消</button>
-    <button type="button" className="annotation-selection-confirm" aria-label="批注所选文字"
-      onMouseDown={event => event.preventDefault()} onClick={annotations.acceptSelection}>批注</button>
+    {annotations.discussionActions?.canReply && <button type="button" className="annotation-selection-confirm" aria-label="批注所选文字"
+      onMouseDown={event => event.preventDefault()} onClick={annotations.acceptSelection}>批注</button>}
+    {onRewrite && <button type="button" className="annotation-rewrite" onMouseDown={event => event.preventDefault()}
+      onClick={onRewrite}>AI 改写</button>}
   </div> : null;
   const occupied: AnnotationRect[] = [];
   // A resized card fits around the cards whose dimensions have not changed.

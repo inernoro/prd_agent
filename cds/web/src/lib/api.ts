@@ -100,7 +100,7 @@ function looksTransient(res: Response, parsed: unknown, requestId?: string): boo
 function isListSnapshot(path: string): boolean {
   return path === '/api/projects?view=cards'
     || /^\/api\/projects\/[a-zA-Z0-9_-]+\?view=branch-list(?:&projection=header)?$/.test(path)
-    || /^\/api\/branches\?project=[a-zA-Z0-9_-]+&view=cards&live=false&fresh=0$/.test(path);
+    || /^\/api\/branches\?project=[a-zA-Z0-9_-]+&view=cards&live=false&fresh=0(?:&archives=rows)?$/.test(path);
 }
 
 export async function apiRequest<T = unknown>(

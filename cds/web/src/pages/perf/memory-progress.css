@@ -1,0 +1,44 @@
+.sp-memory { display: grid; gap: 1rem; min-width: 0; font-size: .875rem; }
+.sp-memory-toggle, .sp-memory-toolbar, .sp-memory-key, .sp-memory-values, .sp-memory-axis { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem 1.25rem; }
+.sp-memory-toggle { text-align: left; padding: .75rem 0; cursor: pointer; color: inherit; }
+.sp-memory-toggle span { display: inline-flex; gap: .45rem; align-items: center; font-weight: 550; }
+.sp-memory-toggle > span:last-child { color: hsl(var(--muted-foreground)); margin-left: auto; }
+.sp-memory-toggle[aria-expanded="true"] > span:last-child svg { transform: rotate(180deg); }
+.sp-memory strong, .sp-memory-bar { color: hsl(var(--ok)); fill: currentColor; }
+.sp-memory [data-wait="true"], .sp-memory [data-wait="true"] .sp-memory-bar { color: hsl(var(--bad)); }
+.sp-memory small { font-size: .8rem; line-height: 1.55; }
+.sp-memory .sp-memory-toolbar, .sp-memory-axis { justify-content: space-between; }
+.sp-memory-toolbar button { padding: .35rem .65rem; border-radius: .45rem; cursor: pointer; color: hsl(var(--muted-foreground)); }
+.sp-memory-toolbar button[aria-pressed="true"] { color: hsl(var(--foreground)); background: hsl(var(--foreground) / .08); }
+.sp-memory-toggle:hover span:last-child, .sp-memory-toolbar button:hover { color: hsl(var(--foreground)); }
+.sp-memory-detail { display: grid; gap: .55rem; grid-template-columns: minmax(0,1fr); min-width: 0; font-variant-numeric: tabular-nums; }
+.sp-memory-detail input { width: 100%; height: 1rem; min-width: 0; accent-color: hsl(var(--foreground)); cursor: pointer; }
+.sp-memory-key { margin-top: .5rem; }
+.sp-memory-key > small:last-child { margin-left: auto; }
+.sp-memory-chart { width: 100%; height: 5.75rem; }
+.sp-memory-values b { white-space: nowrap; }
+.sp-memory-last { justify-self: start; color: hsl(var(--foreground)); text-decoration: underline; text-underline-offset: .22rem; cursor: pointer; }
+@media (max-width: 660px) {
+  .sp-memory-toggle, .sp-memory-key { gap: .4rem .65rem; }
+  .sp-memory-toggle small { order: 4; flex-basis: 100%; }
+  .sp-memory-key > small:last-child { margin-left: 0; }
+  .sp-memory-key > b { width: 100%; }
+}
+
+.sp-memory-pair { display: grid; gap: .35rem; padding: .75rem 0; font-variant-numeric: tabular-nums; }
+.sp-memory-pair p { margin: 0; overflow-wrap: anywhere; }
+
+.sp-memory-sleep { display: grid; gap: .4rem; padding: .5rem 0; border-block: 1px solid hsl(var(--hairline)); }
+.sp-memory-sleep .sp-memory-key { margin: 0; gap: .25rem 1rem; }
+.sp-memory-sleep table { width: 100%; font-size: .8125rem; line-height: 1.5; }
+.sp-memory-sleep th { font-weight: 500; color: hsl(var(--muted-foreground)); }
+.sp-memory-sleep :is(td, th) { text-align: end; padding: .25rem 0 .25rem .35rem; }
+.sp-memory-sleep :is(td, th):first-child { text-align: start; padding-left: 0; }
+.sp-memory-sleep tbody tr:hover { background: hsl(var(--foreground) / .035); }
+.sp-memory-detail { container-type: inline-size; }
+.sp-memory-sleep .sp-memory-key > small:last-child { margin-left: 0; }
+@container (min-width: 45rem) {
+  .sp-memory-sleep { grid-template-columns: minmax(19rem, 25rem) minmax(21rem, 32rem); column-gap: 2rem; align-items: start; }
+  .sp-memory-sleep > :not(table) { grid-column: 1; }
+  .sp-memory-sleep table { grid-area: 1 / 2 / 4 / 3; }
+}

@@ -38,6 +38,8 @@ export interface IndexPlan {
   dbName: string;
   checkedAt: string;
   catalogPath: string;
+  catalogSha?: string;
+  catalogSource?: 'published' | 'branch' | 'project';
   revision: string;
   catalogError: string | null;
   totals: { declared: number; present: number; missing: number; ready: number; blocked: number };
@@ -215,6 +217,10 @@ function BranchIndexes({ branchId, onToast }: { branchId: string; onToast?: (m: 
           <div className="text-sm text-foreground">{state.plan.headline}</div>
           <div className="text-[0.6875rem] text-muted-foreground">
             库 {state.plan.dbName} · 清单 {state.plan.totals.declared} 条，已建 {state.plan.totals.present} 条 · {new Date(state.plan.checkedAt).toLocaleString('zh-CN')} 检查
+            {state.plan.catalogSha && state.plan.catalogSource && <span data-index-catalog-source={state.plan.catalogSource}>
+              {' · '}{state.plan.catalogSource === 'published' ? '随 CDS 发布的主干清单' : state.plan.catalogSource === 'branch' ? '分支工作区清单' : '项目目录清单'}
+              {' '}<code>{state.plan.catalogSha}</code>
+            </span>}
           </div>
 
           {failure && <p role="alert" className="break-words text-xs text-destructive">{failure}</p>}

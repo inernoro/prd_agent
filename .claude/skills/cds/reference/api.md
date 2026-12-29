@@ -94,6 +94,8 @@
 | 方法 | 路径 | CLI 等价 |
 |------|------|----------|
 | GET | `/api/projects/:id/planning` | `planning show`、`proposal list`、`decision show`、`pr list`、`pr show` |
+| GET | `/api/projects/:id/planning?view=history` | 回顾已确认的决定，按决定日、确认日或录入日倒序，标明日期来源，不含提案、计划或债务 |
+| GET | `/api/projects/:id/planning/decisions` | `decision search` 按日常说法、适用对象查找已有记录，含提议中记录 |
 | GET | `/api/projects/:id/planning/capabilities` | `planning capabilities` |
 | GET | `/api/projects/:id/planning/duplicates?title=...` | `debt duplicates --title` |
 | GET | `/api/projects/:id/planning/checkup` | `debt checkup` |
@@ -101,11 +103,13 @@
 
 项目内的技能可以提交结构化 `proposal.submit`。`skill`、`confidence` 和 `source.excerpt` 为可选字段，提案身份由 CDS 授权确定。同一来源编号和标题的同类新提案返回原有记录。待确认的债务提案可能含有 CDS 查出的 `suggest.dupOf`。
 
+Agent 用 `decision record --title <结论> --why <原因> --ref <稳定来源>` 先查重再提交 `proposal.submit`，可附 `--url` 和有原始依据的 `--occurred-on`。成员本人用 `decision confirm <提案编号> --if-version <版本> --as-user <本人用户名>` 提交 `proposal.confirm-decision`，新决定一次确认后进入回顾。`proposal.withdraw` 仅允许原 Agent 撤回自己待确认的决策提案，保留原因和事件。两者都要传 `proposalId`、`expectedVersion` 和 `requestId`。撤回还需 `reason`，回执状态为 `withdrawn`。
+
 决策提案可附上 `decisionChange`，指定同项目的 `decisionId`、`expectedVersion` 及 `change`（`amended` 或 `accepted`）。成员确认时再次核对当前版本，更新原决策并记录提案来源。债务草稿以 `module` 填写所属模块，`GET /api/projects/:id/planning/debts?module=...` 按同名模块筛选。
 
 普通登记遇到高度相似的债务会返回 `possible_duplicate` 和该项目的候选。核对后决定单独登记时，在 `debt.create` 提交 `distinction: { debtIds, reason }`。保存时系统会再核对候选，并把区别写入记录历史。
 
-有审批权限的项目成员在页面调用 `proposal.accept` 或 `proposal.reject`。确认疑似重复时发送 `as: 'hit'` 和页面显示的 `debtId`，服务器在原债追加一次踩坑。`as: 'new'` 表示明确新记一笔。
+计划和债务提案仍由有审批权限的项目成员在页面调用 `proposal.accept` 或 `proposal.reject`。确认疑似重复时发送 `as: 'hit'` 和页面显示的 `debtId`，服务器在原债追加一次踩坑。`as: 'new'` 表示明确新记一笔。
 
 ## 分支
 
@@ -150,12 +154,20 @@
 |------|------|----------|
 | GET | `/api/cds-system/operator/capabilities` | `operator capabilities` |
 | POST | `/api/cds-system/operator/request` | `operator request <opId> --args-file <私有参数文件.json> --wait 60`、`db execute`、`db mongo-write` |
-| GET | `/api/cds-system/operator/requests/:id` | `operator status <id>`、`operator wait <id> --timeout 60`。数据库也支持 `db status` 和 `db wait` |
+| GET | `/api/cds-system/operator/requests/:id` | `operator status <id>`、`operator wait <id> --timeout 60`。数据库也支持 `db status` 和 `db wait`。`shell.run` 的 `verification.stderrPresent=true` 仅表明有标准错误输出，按 `verify_result` 回读目标，勿重放 |
 | GET | `/api/cds-system/operator/mine?limit=20` | `operator mine --limit 20`，取本人最近 1 至 100 笔回执 |
 
 按当前凭据的 `ops[].requestable` 和参数清单选择操作。文件只含参数对象，CLI 组装 `{opId,args}`。数据库用目标项目凭据，绑定项目、分支、资源和具体操作。受管 SQL Server 的 `database.sql` 仅允许单次审批建库。`database.sqlserver-preview` 独立审批，适用于下述预览服务。
 
 HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全字段，旧版从 `request` 判断。仅 `completed` 报执行成功。待批和执行中继续按编号查询，回执不明时查本人记录，勿重放。详细恢复动作见[授权运维与审批回执](../SKILL.md#授权运维与审批回执)。机器无审批权限。
+
+### SQL Server 网页临时只读
+
+在目标项目的分支页打开「数据库」。按分支和资源名核对实例，点击「网页临时只读」，选库后可开启 5、15 或 30 分钟的查看权限。选择表后可以查看 10、25 或 50 行样本，并在已返回的行里筛选。结束访问、授权失效或服务重启后需重新开启。离开面板会请求结束，网络异常时由服务端按原期限收回。
+
+- 此入口仅限登录的个人账号，在原站访问由主控托管的 SQL Server。系统管理员可选该项目实例中在线的业务库。项目成员需有个人项目授权和当前预览分支有效的已授权预览记录，仅可查询已批准的表。主分支和生产相关资源仅限系统管理员。Git 项目的成员查表时，CDS 会读取仓库远端的默认分支。无法核实时暂停成员查询，仍可结束访问。网页查表不要求外部连接权限。记录到期、未完成迁移授权或实例变更时不会自动扩大权限。
+- 共享实例可能有多个业务库。核对目标库后再查看。仅支持由英文字母或下划线开头、含英文数字下划线的库名。结果仅预览前 50 个受支持的普通列，每格最多 256 个字符。空表、无权访问和当前无表是不同结果。
+- 不支持任意 T-SQL、写入、导出完整数据或 SQL Server 原生客户端通行证。网页访问不依赖公网直连，不会生成登录凭据。不要用项目密钥替代个人登录，也不要将查表需求转交建库审批。
 
 ### SQL Server 预览库初始化
 

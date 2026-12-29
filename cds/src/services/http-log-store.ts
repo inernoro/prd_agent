@@ -103,12 +103,18 @@ export interface HttpLogStoreOptions {
   connectTimeoutMs?: number;
 }
 
+type SelfCheckHttpRow = Pick<HttpLogRecord, 'method' | 'path' | 'status' | 'durationMs'>;
+
+type MasterWindow = { requests: number; serverErrors: number; durations: number[] };
+
 export interface HttpLogSink {
+  masterSelfCheckSummary?(since: Date, limit: number): Promise<MasterWindow | null>;
   record(record: Omit<HttpLogRecord, '_id' | 'ts'> & { ts?: Date | string }): void;
   beginActive?(record: Omit<ActiveHttpRequestRecord, 'id' | 'startedAt' | 'ageMs'> & { startedAt?: Date | string }): string;
   completeActive?(id: string): void;
   findActive?(filter?: HttpActiveRequestFilter): ActiveHttpRequestRecord[];
   findRecent?(filter?: HttpRecentLogFilter): Promise<HttpLogRecord[]>;
+  findRecentForSelfCheck?(filter: HttpRecentLogFilter): Promise<SelfCheckHttpRow[]>;
   /** 持续优化计时：每条转发请求都并进接口直方图，与日志抽样无关。 */
   speed?: SpeedRecorder;
 }
@@ -799,8 +805,8 @@ export class HttpLogStore {
     return true;
   }
 
-  async findRecent(filter: HttpRecentLogFilter = {}): Promise<HttpLogRecord[]> {
-    if (!this.collection) return [];
+  private recentCursor(filter: HttpRecentLogFilter) {
+    if (!this.collection) return null;
     const query: Record<string, unknown> = {};
     if (filter.requestId) query.requestId = filter.requestId;
     if (filter.host) query.host = filter.host;
@@ -829,7 +835,65 @@ export class HttpLogStore {
     const sort: Sort = filter.sort === 'duration'
       ? { durationMs: -1 as const, ts: -1 as const }
       : { ts: -1 as const };
-    return await mongoReadMeter.read('http-history', this.collection.find(query).sort(sort).limit(limit));
+    return this.collection.find(query).sort(sort).limit(limit);
+  }
+
+  async findRecent(filter: HttpRecentLogFilter = {}): Promise<HttpLogRecord[]> {
+    const cursor = this.recentCursor(filter);
+    return cursor ? mongoReadMeter.read('http-history', cursor) : [];
+  }
+
+  /** Count the same bounded recent window on Mongo. The only values needed
+   * outside the database are individual finite GET /api/branches durations.
+   * Do not round, bin or approximate the P95 tail. */
+  async masterSelfCheckSummary(since: Date, limit: number): Promise<MasterWindow | null> {
+    if (!this.collection) throw new Error('HTTP 日志库尚未连接，巡检暂时无法读取');
+    // Test adapters and legacy stores may only implement the projection read.
+    if (typeof this.collection.aggregate !== 'function') return null;
+    const count = Math.max(1, Math.min(Number.isFinite(limit) ? Math.trunc(limit) : 5000, 5000));
+    const status = { $convert: {
+      input: { $cond: [{ $eq: [{ $type: '$status' }, 'string'] }, { $trim: { input: '$status' } }, '$status'] },
+      to: 'double', onError: null, onNull: null,
+    } };
+    // $indexOfBytes rejects non-string values. Missing legacy paths must
+    // not drop the other rows from the request/error totals.
+    const path = { $cond: [{ $eq: [{ $type: '$path' }, 'string'] }, '$path', ''] };
+    const pipeline = [
+      { $match: { layer: 'master', ts: { $gte: since } } },
+      { $sort: { ts: -1 } },
+      { $limit: count },
+      { $group: {
+        _id: null,
+        requests: { $sum: 1 },
+        // Keep numeric comparison semantics for old string-valued status codes.
+        serverErrors: { $sum: { $cond: [{ $gte: [status, 500] }, 1, 0] } },
+        durations: { $push: { $cond: [{ $and: [
+          { $eq: ['$method', 'GET'] }, { $isNumber: '$durationMs' },
+          { $or: [{ $eq: ['$path', '/api/branches'] }, { $eq: [{ $indexOfBytes: [path, '/api/branches?'] }, 0] }] },
+        ] }, '$durationMs', '$$REMOVE'] } },
+      } },
+      { $project: { _id: 0, requests: 1, serverErrors: 1, durations: 1 } },
+    ];
+    const rows = await mongoReadMeter.read('http-self-check',
+      this.collection.aggregate<MasterWindow>(pipeline, { allowDiskUse: false, maxTimeMS: 1800 }));
+    if (rows.length === 0) return { requests: 0, serverErrors: 0, durations: [] };
+    const result = rows[0];
+    if (rows.length !== 1 || !Number.isInteger(result.requests) || result.requests < 1 ||
+        result.requests > count || !Number.isInteger(result.serverErrors) || result.serverErrors < 0 ||
+        result.serverErrors > result.requests || !Array.isArray(result.durations) || result.durations.length > result.requests ||
+        result.durations.some(value => typeof value !== 'number')) {
+      throw new Error('HTTP 巡检聚合结果不完整');
+    }
+    return result;
+  }
+
+  async findRecentForSelfCheck(filter: HttpRecentLogFilter): Promise<SelfCheckHttpRow[]> {
+    const cursor = this.recentCursor(filter);
+    if (!cursor) throw new Error('HTTP 日志库尚未连接，巡检暂时无法读取');
+    // 与详情共用筛选、排序和上限。只在数据库端挑出巡检需要的字段。
+    return mongoReadMeter.read('http-self-check', cursor.project<SelfCheckHttpRow>({
+      _id: 0, method: 1, path: 1, status: 1, durationMs: 1,
+    }));
   }
 
   async flush(): Promise<void> {
@@ -872,17 +936,20 @@ export class HttpLogStore {
   }
 
   private async pruneByCount(): Promise<void> {
-    if (!this.collection) return;
+    const collection = this.collection;
+    if (!collection) return;
     try {
-      const count = await this.collection.countDocuments();
-      if (count <= this.maxDocuments) return;
+      // 精确计算超额条数。空过滤走内建主键索引，避免每轮把日志正文读进缓存。
+      const count = await mongoReadMeter.count('http-prune-count', () =>
+        collection.countDocuments({}, { hint: '_id_' }));
+      if (collection !== this.collection || count <= this.maxDocuments) return;
       const overflow = count - this.maxDocuments;
-      const old = await mongoReadMeter.read('http-prune', this.collection
+      const old = await mongoReadMeter.read('http-prune', collection
         .find({}, { projection: { _id: 1 } })
         .sort({ ts: 1 })
         .limit(overflow));
-      if (old.length > 0) {
-        await this.collection.deleteMany({ _id: { $in: old.map((doc) => doc._id) } });
+      if (collection === this.collection && old.length > 0) {
+        await collection.deleteMany({ _id: { $in: old.map((doc) => doc._id) } });
       }
     } catch (err) {
       console.warn(`[http-log] prune failed: ${(err as Error).message}`);

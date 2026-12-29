@@ -1220,7 +1220,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       stateService.setEnvMeta(project.id, envMeta);
     }
     if (applied.length > 0) {
-      stateService.save();
+      stateService.save([{ kind: 'projects', id: project.id }, { kind: 'global' }]);
     }
     if (provision) { provision.assertCurrent();await stateService.flush();provision.assertCurrent(); }
     return applied;
@@ -1363,7 +1363,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     for (const profile of profiles) {
       stateService.addBuildProfile(profile);
     }
-    stateService.save();
+    stateService.save([{ kind: 'projects', id: project.id }, { kind: 'global' }]);
     sendEvent('progress', {
       line: `[profile] 已按所选应用服务创建 ${profiles.length} 个构建配置: ${profiles.map((profile) => profile.name).join('、')}`,
     });
@@ -1564,7 +1564,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       });
     }
 
-    stateService.save();
+    stateService.save([{ kind: 'projects', id: project.id }, { kind: 'global' }]);
     sendEvent('progress', {
       line: `[detect] 完成：${appliedProfiles.length} 个构建配置 · ${appliedInfra.length} 个基础设施 · ${appliedEnvKeys.length} 个环境变量`,
     });
@@ -1611,7 +1611,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       ...(defaultCacheMountsFor(detection.dockerImage) ? { cacheMounts: defaultCacheMountsFor(detection.dockerImage) } : {}),
     };
     stateService.addBuildProfile(profile);
-    stateService.save();
+    stateService.save([{ kind: 'projects', id: project.id }, { kind: 'global' }]);
     sendEvent('progress', {
       line: `[profile] 已创建构建配置 ${profile.id} (${profile.name}): ${profile.dockerImage} · ${profile.command}`,
     });

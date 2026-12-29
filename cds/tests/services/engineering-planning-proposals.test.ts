@@ -72,6 +72,91 @@ describe('engineering planning proposal review', () => {
     }]);
   });
 
+  it('只允许原 Agent 按版本撤回待确认的决策提案，重试保留一条审计事件', async () => {
+    const submit = { type: 'proposal.submit', requestId: 'recap-original', kind: 'decision', source,
+      draft: { title: '导出完成后再通知', rationale: '无需在页面等待' } };
+    const proposalId = recordId(await planning.command(project, author, submit));
+    const command = { type: 'proposal.withdraw', proposalId, requestId: 'recap-withdraw', expectedVersion: 1, reason: '与已有记录重复' };
+    for (const other of [{ ...author, id: 'other' }, { ...reviewer, id: author.id },
+      { ...author, permissions: ['read'] as PlanningActor['permissions'] }]) {
+      await expect(planning.command(project, other, command)).rejects.toMatchObject({ status: 403 });
+    }
+    await expect(planning.command(otherProject, author, command)).rejects.toMatchObject({ status: 404 });
+    for (const patch of [{ expectedVersion: undefined }, { reason: ' ' }, { author: author.id }]) {
+      await expect(planning.command(project, author, { ...command, ...patch })).rejects.toMatchObject({ status: 400 });
+    }
+    await expect(planning.command(project, author, { ...command, expectedVersion: 2 })).rejects.toMatchObject({ status: 409 });
+    const debt = await propose('recap-debt-draft', '导出操作触发重复网络请求');
+    await expect(planning.command(project, author, { ...command, proposalId: recordId(debt) })).rejects.toMatchObject({ status: 403 });
+    const withdrawn = await planning.command(project, { ...author, label: '新名称' }, command);
+    expect(withdrawn.result).toMatchObject({ id: proposalId, status: 'withdrawn', version: 2, reason: command.reason,
+      author: { id: author.id }, handledBy: { id: author.id, label: '新名称' } });
+    const reopened = open();
+    expect(await reopened.command(project, author, command)).toMatchObject({ reused: true, result: withdrawn.result });
+    await expect(reopened.command(project, reviewer, { type: 'proposal.accept', requestId: 'recap-too-late', proposalId }))
+      .rejects.toMatchObject({ status: 409 });
+    expect(await reopened.command(project, author, { ...submit, requestId: 'recap-resubmit' }))
+      .toMatchObject({ reused: true, result: { status: 'withdrawn' } });
+    const board = await reopened.board(project, author);
+    expect(board.events.filter(row => row.type === 'withdrawn')).toMatchObject([{ entityId: proposalId,
+      actor: { id: author.id }, note: command.reason, proposal: { id: proposalId, source } }]);
+    expect(board.proposals.filter(row => row.status === 'pending').map(row => row.id)).toEqual([recordId(debt)]);
+    expect(board.decisions).toEqual([]);
+  });
+
+  it('共享项目写权限不包含采纳决定，直接写入也不能代成员确认', async () => {
+    const collaborator: PlanningActor = { ...author, permissions: reviewer.permissions, projectCollaborator: true };
+    const decisionId = recordId(await planning.command(project, reviewer, { type: 'decision.create', requestId: 'draft-recap',
+      title: '只在导出完成时通知', source }));
+    const command = { type: 'decision.change', change: 'accepted', decisionId, expectedVersion: 1,
+      requestId: 'adopt-recap', reason: '成员已核对' };
+    await expect(planning.command(project, collaborator, command)).rejects.toMatchObject({ status: 403 });
+    expect((await planning.decisionHistory(project)).decisions).toEqual([]);
+    await planning.command(project, reviewer, command);
+    for (const change of ['amended', 'deprecated']) {
+      await expect(planning.command(project, collaborator, { ...command, requestId: 'direct-' + change,
+        expectedVersion: 2, change, reason: '直接更改已确认的决定' })).rejects.toMatchObject({ status: 403 });
+    }
+    expect((await planning.decisionHistory(project)).decisions).toMatchObject([{ id: decisionId,
+      day: '2026-11-20', dateSource: 'acceptance' }]);
+  });
+
+  it('确认记录早于看板的最近 250 个事件，仍保留确认日，不用推测日期代替', async () => {
+    const at = '2026-11-19T16:05:00Z';
+    const decision = { id: 'earlier', projectId: project, version: 2, title: '只在导出完成时通知',
+      source: { type: 'manual' as const, ref: 'export' }, status: 'accepted' as const,
+      createdAt: '2026-11-03T00:00:00Z', updatedAt: at,
+      provenance: { level: 'inferred' as const, url: source.url, occurredOn: '2025-03-01', basis: '旧记录只注明了月份' } };
+    const accepted = { id: 'adopted', projectId: project, entity: 'decision' as const, entityId: decision.id,
+      type: 'accepted' as const, at, actor: reviewer };
+    const rest = Array.from({ length: 250 }, (_, i) => ({ ...accepted, id: 'later-' + i, type: 'reviewed' as const }));
+    const service = new EngineeringPlanningService({
+      read: async (_, after) => after ? [] : [{ projectId: project, revision: 1, decisions: [decision], plans: [],
+        proposals: [], debts: [], events: [accepted, ...rest] }],
+      append: async () => { throw new Error('只读回顾不能写入'); },
+    });
+    const board = await service.board(project, author);
+    expect(board.events.some(event => event.type === 'accepted')).toBe(false);
+    expect(board.decisions[0].acceptedAt).toBe(at);
+    expect((await service.decisionHistory(project)).decisions).toMatchObject([{ id: decision.id,
+      day: '2026-11-20', dateSource: 'acceptance' }]);
+  });
+
+  it('成员与 Agent 同时确认和撤回，只有一次状态变更能生效', async () => {
+    const proposalId = recordId(await planning.command(project, author, { type: 'proposal.submit', kind: 'decision', source,
+      requestId: 'recap-race-submit', draft: { title: '后台导出' } }));
+    const results = await Promise.allSettled([
+      planning.command(project, author, { type: 'proposal.withdraw', proposalId, requestId: 'recap-race-withdraw',
+        expectedVersion: 1, reason: '已有同类记录' }),
+      planning.command(project, reviewer, { type: 'proposal.confirm-decision', proposalId, requestId: 'recap-race-confirm', expectedVersion: 1 }),
+    ]);
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find(result => result.status === 'rejected')).toMatchObject({ reason: { status: 409 } });
+    const board = await open().board(project, author);
+    expect(board.proposals[0].version).toBe(2);
+    expect(board.decisions).toHaveLength(board.proposals[0].status === 'accepted' ? 1 : 0);
+  });
+
   it('keeps one proposal for the same source and title even after rejection, while allowing another finding from that source', async () => {
     const first = await propose('fixture-first', '导出操作触发重复网络请求');
     expect(first.result).not.toHaveProperty('confidence');

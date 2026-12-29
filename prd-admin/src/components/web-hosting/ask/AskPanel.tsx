@@ -1,6 +1,7 @@
 import type { EditOptions } from '../../context-ask/MicroReplace';
+import { hasQuestion, matchesQuestion } from './askTypes';
 import { useRef, useCallback, useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { Globe2, X } from 'lucide-react';
 import { AskHeading } from '../../context-ask/AskHeading';
 import { ASK_REFUSAL_REGISTRY, resolveAskRefusal } from './askRefusal';
 import { ReaderLibrary, ReaderCheckTool } from '../../context-ask/ReaderChecks';
@@ -61,7 +62,7 @@ export default function AskPanel({
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   }, []);
-  const [editing, setEditing] = useState(false);
+
   const userId = useAuthStore(s => s.user?.userId);
   const [draft, setDraft] = useState('');
   const pendingDraft = useRef<string>();
@@ -92,13 +93,16 @@ export default function AskPanel({
   const submit = useCallback(
     (text: string) => {
       const q = text.trim();
-      if (!q || isBusy || blocked) return;
+      if (!hasQuestion(q, skill) || isBusy || blocked) return;
       pendingDraft.current = draft === text ? draft : undefined;
       setDraft(current => current === text ? '' : current);
-      if (skill) void ask(q, undefined, skill);
+      // 未编辑就重发时恢复原回合，不再追加一条相同的问题。
+      if (messages.at(-1)?.stopped && matchesQuestion(messages.at(-2), q, skill)) {
+        void retry();
+      } else if (skill) void ask(q, undefined, skill);
       else void ask(q);
     },
-    [ask, isBusy, blocked, skill, draft],
+    [ask, isBusy, blocked, skill, draft, messages, retry],
   );
 
   const author = source.mode === 'site' && canEditSite && canWrite && isAuthenticated;
@@ -134,11 +138,11 @@ export default function AskPanel({
     >
       {!embedded && !isMobile && <AskResizeHandle width={clampAskWidth(chatWidth, viewportWidth)} viewportWidth={viewportWidth} onWidth={setChatWidth} />}
       {/* 顶栏：模型名必须可见（ai-model-visibility 规则第 1 条） */}
-      <AskHeading subtitle={model ? [model.model, model.platform].filter(Boolean).join(' · ') : title}>
+      <AskHeading source="当前网页" icon={<Globe2 size={15} className="shrink-0 text-token-secondary" />} subtitle={model ? [model.model, model.platform].filter(Boolean).join(' · ') : title}>
         {/* 还剩几次。放顶栏而不是消息区顶部：消息区会随对话滚走，而「还能问几次」
             恰恰是问到第三条时最需要看见的。读不到就整块不渲染——宁可不说，
             也不给一个编的数（no-rootless-tree）。 */}
-        {!editing && quota && (
+        {quota && (
           <div
             title="两层独立计数：站点每日总量 + 你这一小时的额度"
             style={{
@@ -152,8 +156,8 @@ export default function AskPanel({
             你这小时剩 {quota.visitorRemaining} / {quota.visitorLimit}
           </div>
         )}
-        {!editing && <ReaderCheckTool />}
-        {!editing && messages.length > 0 && <AskExportMenu title={title} messages={messages} busy={isBusy} />}
+        <ReaderCheckTool />
+        {messages.length > 0 && <AskExportMenu title={title} messages={messages} busy={isBusy} />}
         {!embedded && (
           <button
             onClick={onClose}
@@ -199,7 +203,11 @@ export default function AskPanel({
         isBusy={isBusy}
         phaseMessage={phaseMessage}
         elapsedSeconds={elapsedSeconds}
-        onCancel={cancel}
+        onCancel={() => {
+          const pending = pendingDraft.current ?? messages.at(-2)?.content;
+          if (pending) setDraft(current => current || pending);
+          cancel();
+        }}
         visible={!hidden}
         draft={draft}
         onDraft={setDraft}
@@ -209,7 +217,7 @@ export default function AskPanel({
         skill={skill}
         onSkill={isAuthenticated ? setSkill : undefined}
         actions={actions}
-        edit={edit && { ...edit, onEditingChange: setEditing }}
+        edit={edit}
         beforeInput={status === 'error' && gateError && !blocked &&
           <div role="alert" className="mb-1 break-words text-xs text-token-error">{gateError.message}</div>}
         hint="回答仅依据本页内容"
