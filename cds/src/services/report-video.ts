@@ -25,7 +25,7 @@ export function reportHasVideo(content: string, format: 'html' | 'md' = 'html'):
   return false;
 }
 
-// 同时限制浏览、编辑和回填占用的解析线程数，避免批量导出时为每份正文同时建线程。
+// 新建、编辑和显式回填共享并发上限。读取和导出不调用识别器。
 const waiting: Array<() => void> = [];
 let running = 0;
 

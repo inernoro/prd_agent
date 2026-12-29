@@ -38,7 +38,7 @@ describe('历史报告视频标记', () => {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   });
 
-  it('只读统计按验收中心口径分组，不读正文、不将浏览提示或已存 false 计作待写值', async () => {
+  it('只读统计按验收中心口径分组，不读正文、不将已存 false 计作待写值', async () => {
     const report = create(player);
     create('event', { monitorEvent: { eventId: 'e', state: 'open', targetId: 't', snapshots: [] } });
     create('audit', { reportType: 'code-review' });
@@ -180,7 +180,7 @@ describe('历史报告视频标记', () => {
     expect(readDisk()[0].hasVideo).toBe(true);
   });
 
-  it('异步新建、打开旧报告和替换大正文都在线程中识别视频', async () => {
+  it('异步新建和替换大正文在线程中识别视频，多次读取旧正文从不启动解析', async () => {
     const content = ' '.repeat(40000) + player;
     const terminated = vi.spyOn(Worker.prototype, 'terminate');
     const row = await state.createAcceptanceReportAsync({ title: '大报告', format: 'html', content });
@@ -188,28 +188,65 @@ describe('历史报告视频标记', () => {
     expect(terminated).toHaveBeenCalledTimes(1);
     delete row.hasVideo;
     expect(await state.readAcceptanceReportContentAsync(row.id)).toBe(content);
+    expect(await state.readAcceptanceReportContentAsync(row.id)).toBe(content);
     expect(row).not.toHaveProperty('hasVideo');
-    expect(state.listAcceptanceReports()[0].hasVideo).toBe(true);
-    expect(terminated).toHaveBeenCalledTimes(2);
+    expect(state.listAcceptanceReports()[0]).not.toHaveProperty('hasVideo');
+    expect(terminated).toHaveBeenCalledTimes(1);
     await state.updateAcceptanceReportAsync(row.id, { content: '<!--' + content + '-->' });
     expect(row.hasVideo).toBe(false);
-    expect(terminated).toHaveBeenCalledTimes(3);
+    expect(terminated).toHaveBeenCalledTimes(2);
     await state.updateAcceptanceReportAsync(row.id, { content: 'a'.repeat(40000) });
-    expect(terminated).toHaveBeenCalledTimes(3);
+    expect(terminated).toHaveBeenCalledTimes(2);
   });
 
-  it('保存未确认时不返回已更新，也不覆盖后来的业务编辑', async () => {
+  it('已落盘但确认丢失时保留标记，后续保存不会将其删除，显式重提交只核对保存', async () => {
     const row = create(player);
     await state.flush();
-    vi.spyOn(state, 'flush').mockRejectedValueOnce(new Error('unconfirmed'));
-    await expect(apply()).rejects.toThrow('unconfirmed');
-    expect(row).not.toHaveProperty('hasVideo');
+    const original = plan();
+    const read = vi.spyOn(state, 'readReportForVideoBackfill');
+    const flush = state.flush.bind(state);
+    vi.spyOn(state, 'flush').mockImplementationOnce(async scope => {
+      await flush(scope);
+      throw new Error('unconfirmed');
+    });
+    await expect(apply(original)).rejects.toThrow('unconfirmed');
+    expect(readDisk()[0].hasVideo).toBe(true);
+    expect(row.hasVideo).toBe(true);
+    expect(plan()).toMatchObject({ missing: 0, unconfirmed: 1, candidates: original.candidates });
+    state.save();
+    await state.flush();
+    expect(readDisk()[0].hasVideo).toBe(true);
+    expect(await apply(original)).toEqual([{ id: row.id, status: 'updated', hasVideo: true }]);
+    expect(read).toHaveBeenCalledOnce();
+    expect(plan()).toMatchObject({ missing: 0, unconfirmed: 0, candidates: [] });
+  });
+
+  it('保存前报错仍可显式确认 false，确认前不谎报完成', async () => {
+    const row = create('仅文字');
+    await state.flush();
+    const original = plan();
+    vi.spyOn(state, 'save').mockImplementationOnce(() => { throw new Error('unconfirmed'); });
+    await expect(apply(original)).rejects.toThrow('unconfirmed');
+    expect(readDisk()[0]).not.toHaveProperty('hasVideo');
+    expect(plan()).toMatchObject({ missing: 0, unconfirmed: 1 });
+    expect(await apply()).toEqual([{ id: row.id, status: 'updated', hasVideo: false }]);
+    expect(readDisk()[0].hasVideo).toBe(false);
+    expect(plan().unconfirmed).toBe(0);
+  });
+
+  it('未确认的写入不会覆盖后来的业务编辑，旧请求不可重复生效', async () => {
+    const row = create(player);
+    await state.flush();
+    const original = plan();
     vi.spyOn(state, 'flush').mockImplementationOnce(async () => {
       row.title = '并发修改';
       row.hasVideo = false;
       throw new Error('unconfirmed');
     });
     await expect(apply()).rejects.toThrow('unconfirmed');
+    expect(row.hasVideo).toBe(false);
+    expect(plan()).toMatchObject({ unconfirmed: 0, candidates: [] });
+    expect(await apply(original)).toEqual([{ id: row.id, status: 'changed' }]);
     expect(row.hasVideo).toBe(false);
   });
 });

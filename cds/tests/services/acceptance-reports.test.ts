@@ -77,14 +77,14 @@ describe('StateService acceptance reports', () => {
     expect(hasVideo()).toBe(true);
   });
 
-  it('历史报告打开后可在清单中识别，列表不依赖逐条读取正文', async () => {
+  it('旧报告的清单始终反映元数据，浏览正文不会更新标记', async () => {
     const meta = await service.createAcceptanceReportAsync({
       title: '早期验收', format: 'html', content: '<video src="recording"></video>',
     });
     delete meta.hasVideo;
     expect(service.listAcceptanceReports()[0].hasVideo).toBeUndefined();
-    await service.readAcceptanceReportContentAsync(meta.id);
-    expect(service.listAcceptanceReports()[0].hasVideo).toBe(true);
+    expect(await service.readAcceptanceReportContentAsync(meta.id)).toBe('<video src="recording"></video>');
+    expect(service.listAcceptanceReports()[0]).not.toHaveProperty('hasVideo');
     service.save();
     await service.flush();
     expect(JSON.parse(fs.readFileSync(stateFile, 'utf8')).acceptanceReports[0]).not.toHaveProperty('hasVideo');

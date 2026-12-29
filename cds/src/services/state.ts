@@ -438,8 +438,6 @@ export class StateService {
    * 幽灵报告。未配置对象存储时它 isConfigured()=false，写入方如实标 storage='local'。
    */
   private reportObjects: ReportObjectStore = createReportObjectStore();
-  // 浏览的临时提示不进入持久化快照，不能让一次 GET 或无关 save 改写历史报告。
-  private readonly viewedReportVideos = new WeakMap<AcceptanceReportMeta, boolean>();
   private readonly reportWrites = new Map<string, number>();
 
   isReportWritePending(id: string): boolean {
@@ -7060,10 +7058,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (updatedSince) {
       filtered = filtered.filter((r) => (r.updatedAt || r.createdAt) > updatedSince);
     }
-    return filtered.map(report => {
-      const viewed = this.viewedReportVideos.get(report);
-      return viewed !== undefined && !Object.hasOwn(report, 'hasVideo') ? { ...report, hasVideo: viewed } : report;
-    }).sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+    return [...filtered].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
   }
 
   getAcceptanceReport(id: string): AcceptanceReportMeta | undefined {
@@ -7133,24 +7128,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       if (meta.storage !== 'object' || !meta.objectKey) return undefined;
       return (await this.reportObjects.get(meta.objectKey)) ?? undefined;
     }
-    const { format, updatedAt } = meta;
-    const rememberVideo = async (body: string) => {
-      if (!Object.hasOwn(meta, 'hasVideo') && !this.viewedReportVideos.has(meta) && !this.isReportWritePending(id)
-          && format === meta.format && updatedAt === meta.updatedAt && Buffer.byteLength(body) === meta.sizeBytes) {
-        try {
-          const hasVideo = await reportHasVideoAsync(body, format);
-          if (!Object.hasOwn(meta, 'hasVideo') && !this.isReportWritePending(id)
-              && format === meta.format && updatedAt === meta.updatedAt) this.viewedReportVideos.set(meta, hasVideo);
-        } catch {
-          // 视频提示不决定正文能否读取。未确认的结果不能缓存为 false。
-          console.warn('[reports] 旧报告的视频标记识别失败，保留原正文和未确认状态', id);
-        }
-      }
-      return body;
-    };
     // 本地盘现在只是读缓存：命中就用，未命中不代表正文没了。
     try {
-      return rememberVideo(await fs.promises.readFile(this.reportFilePath(meta), 'utf-8'));
+      return await fs.promises.readFile(this.reportFilePath(meta), 'utf-8');
     } catch {
       // 落到对象存储——这才是正文的权威地址。
     }
@@ -7176,7 +7156,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
       await fs.promises.rm(cachePath, { force: true, recursive: true }).catch(() => {});
     }
-    return rememberVideo(content);
+    return content;
   }
 
   /**

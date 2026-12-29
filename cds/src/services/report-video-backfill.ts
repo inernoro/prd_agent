@@ -12,9 +12,16 @@ type Result = { id: string; status: 'changed' | 'unreadable' | 'updated'; hasVid
 const versionOf = (report: AcceptanceReportMeta) =>
   createHash('sha256').update(JSON.stringify(report)).digest('hex');
 
+// 写入失败与确认回执丢失不可区分。只追踪本进程写过且版本未变的对象，不删除可能已落盘的标记。
+const receipts = new WeakMap<AcceptanceReportMeta, { before: string; after: string }>();
+function unconfirmed(report: AcceptanceReportMeta) {
+  const receipt = receipts.get(report);
+  if (receipt && receipt.after === versionOf(report)) return receipt;
+}
+
 export function videoInventory(state: StateService, projectId: string | null, after: string, limit: number) {
-  // 统计持久字段，不使用列表中浏览产生的临时提示。游标不依赖剩余数量或可变的排序时间。
-  const counts = () => ({ total: 0, missing: 0 });
+  // 缺失与待确认分开统计。游标不依赖剩余数量或可变的排序时间。
+  const counts = () => ({ total: 0, missing: 0, unconfirmed: 0 });
   const byCategory = { monitor: counts(), codeReview: counts(), other: counts() };
   const totals = counts();
   const pending: AcceptanceReportMeta[] = [];
@@ -23,13 +30,20 @@ export function videoInventory(state: StateService, projectId: string | null, af
     const group = report.monitorEvent ? byCategory.monitor : isCodeReviewReport(report) ? byCategory.codeReview : byCategory.other;
     group.total++;
     totals.total++;
-    if (Object.hasOwn(report, 'hasVideo')) continue;
-    group.missing++;
-    totals.missing++;
+    if (Object.hasOwn(report, 'hasVideo')) {
+      if (!unconfirmed(report)) continue;
+      group.unconfirmed++;
+      totals.unconfirmed++;
+    } else {
+      group.missing++;
+      totals.missing++;
+    }
     if (report.id > after) pending.push(report);
   }
   pending.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  const candidates = pending.slice(0, limit).map(report => ({ id: report.id, version: versionOf(report) }));
+  const candidates = pending.slice(0, limit).map(report => ({
+    id: report.id, version: unconfirmed(report)?.before ?? versionOf(report),
+  }));
   return { ...totals, byCategory, projectId, candidates, nextAfter: pending.length > limit ? candidates.at(-1)!.id : null };
 }
 
@@ -43,9 +57,9 @@ export class ReportVideoBackfill {
   private current(projectId: string | null, candidate: VideoCandidate) {
     const report = this.state.getAcceptanceReport(candidate.id);
     if (!report || (projectId !== null && report.projectId !== projectId)
-        || Object.hasOwn(report, 'hasVideo') || this.state.isReportWritePending(candidate.id)
-        || versionOf(report) !== candidate.version) return;
-    return report;
+        || this.state.isReportWritePending(candidate.id)) return;
+    const version = Object.hasOwn(report, 'hasVideo') ? unconfirmed(report)?.before : versionOf(report);
+    return version === candidate.version ? report : undefined;
   }
 
   async apply(projectId: string | null, candidates: VideoCandidate[], signal: AbortSignal) {
@@ -61,6 +75,11 @@ export class ReportVideoBackfill {
         if (wait > 0) await delay(Math.ceil(wait), undefined, { signal });
         const report = this.current(projectId, candidate);
         if (!report) { results.push({ id, status: 'changed' }); continue; }
+        // 只有显式重提原来的版本才能再次确认。既不重新解析，也不重写现有的值。
+        if (report.hasVideo !== undefined) {
+          ready.push({ report, candidate, hasVideo: report.hasVideo });
+          continue;
+        }
         this.nextRead = performance.now() + 500;
         try {
           const readSignal = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
@@ -85,24 +104,18 @@ export class ReportVideoBackfill {
           results.push({ id: candidate.id, status: 'changed' });
           continue;
         }
-        report.hasVideo = hasVideo;
+        if (!Object.hasOwn(report, 'hasVideo')) {
+          report.hasVideo = hasVideo;
+          receipts.set(report, { before: candidate.version, after: versionOf(report) });
+        }
         applied.push(item);
       }
       if (!applied.length) return results;
-      try {
-        this.state.save([{ kind: 'global' }]);
-        await this.state.flush(null);
-      } catch (error) {
-        // 写入结果未知，不在内存中把本次标记冒充已确认的记录，也不覆盖后来的业务编辑。
-        for (const { report, candidate, hasVideo } of applied) {
-          if (report.hasVideo === hasVideo && versionOf({ ...report, hasVideo: undefined }) === candidate.version) {
-            delete report.hasVideo;
-          }
-        }
-        throw error;
-      }
-      for (const { report, hasVideo } of applied) {
-        const current = this.state.getAcceptanceReport(report.id);
+      this.state.save([{ kind: 'global' }]);
+      await this.state.flush(null);
+      for (const { report, candidate, hasVideo } of applied) {
+        const current = this.current(projectId, candidate);
+        receipts.delete(report);
         results.push(current === report && current.hasVideo === hasVideo
           ? { id: report.id, status: 'updated', hasVideo }
           : { id: report.id, status: 'changed' });
