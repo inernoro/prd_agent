@@ -101,13 +101,44 @@ function encode(plan: HistoryPlan, field: Field, rows: Iterable<unknown>, previo
 export class HistoryIntegrityError extends Error {}
 function invalid() { return new HistoryIntegrityError('Incomplete or inconsistent CDS history'); }
 
-async function* readPages(collection: ISplitMongoCollection<HistoryPart>, plan: HistoryPlan, field: Field,
+type ReadParts = (ids: string[]) => Promise<Parts>;
+
+function readFrom(collection: ISplitMongoCollection<HistoryPart>): ReadParts {
+  return async ids => {
+    const docs = await collection.find({ _id: { $in: ids } }).toArray();
+    return new Map(docs.map(doc => [doc._id, doc]));
+  };
+}
+
+/**
+ * Project roots and short histories usually ask for one part at a time.
+ * Combine independent requests up to the existing page limit before issuing
+ * one query. A transport failure rejects all waiting reads, never an empty map.
+ */
+function batchProjectReads(read: ReadParts): ReadParts {
+  let open: { keys: string[]; result: Promise<Parts> } | undefined;
+  let previous: Promise<unknown> = Promise.resolve();
+  return ids => {
+    if (!open || open.keys.length + ids.length > BATCH) {
+      const keys: string[] = [];
+      const result = previous.then(() => {
+        if (open?.keys === keys) open = undefined;
+        return read(keys);
+      });
+      open = { keys, result };
+      previous = result;
+    }
+    open.keys.push(...ids);
+    return open.result;
+  };
+}
+
+async function* readPages(read: ReadParts, plan: HistoryPlan, field: Field,
   ids: string[], depth = 0): AsyncGenerator<string> {
   if (depth > 6 || ids.length > FANOUT || !ids.every(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id))) throw invalid();
   for (let i = 0; i < ids.length; i += BATCH) {
     const batch = ids.slice(i, i + BATCH);
-    const docs = await collection.find({ _id: { $in: batch } }).toArray();
-    const byId = new Map(docs.map(doc => [doc._id, doc]));
+    const byId = await read(batch);
     for (const id of batch) {
       const doc = byId.get(id);
       if (!doc || typeof doc.body !== 'string' || part(plan.owner, field, doc.kind, doc.body)._id !== id) throw invalid();
@@ -115,7 +146,7 @@ async function* readPages(collection: ISplitMongoCollection<HistoryPart>, plan: 
       if (doc.kind === 'index') {
         const children = JSON.parse(doc.body);
         if (!Array.isArray(children)) throw invalid();
-        yield* readPages(collection, plan, field, children, depth + 1);
+        yield* readPages(read, plan, field, children, depth + 1);
       } else if (depth && doc.kind === 'page') {
         plan.pages.get(field)!.push(doc);
         yield doc.body;
@@ -262,7 +293,20 @@ export class StateHistory {
   // A quarantined project may expose current settings, never internal pointers.
   hideReferences(stored: object) { delete (stored as Stored).historyV1; }
 
-  async reopen(input: object, projectId?: string) {
+  async reopenProjects(projects: Project[], quarantine: (project: Project) => void) {
+    const read = batchProjectReads(readFrom(this.history));
+    for (let i = 0; i < projects.length; i += BATCH) {
+      const owners = projects.slice(i, i + BATCH);
+      const results = await Promise.allSettled(owners.map(p => this.reopen(p, p.id, read)));
+      results.forEach((result, index) => {
+        if (result.status === 'fulfilled') return;
+        if (!(result.reason instanceof HistoryIntegrityError)) throw result.reason;
+        quarantine(owners[index]);
+      });
+    }
+  }
+
+  async reopen(input: object, projectId?: string, readProjectParts?: ReadParts) {
     const stored = input as Stored & Partial<Record<Field, unknown>>;
     const plan = makePlan(projectId);
     const allowed: readonly Field[] = projectId === undefined ? [...globalFields, ...registers, ...ledgers, 'migrationAuth'] : projectFields;
@@ -283,11 +327,13 @@ export class StateHistory {
           if (!empty) throw invalid();
         }
       }
-      const collection = privateFields.has(field) ? this.currentAuth : this.history;
+      // A shared lookup never crosses into private history. Validate each result
+      // against this owner and field even if another project requested the same id.
+      const read = privateFields.has(field) ? readFrom(this.currentAuth) : readProjectParts ?? readFrom(this.history);
       plan.pages.set(field, []);
       const rows: unknown[] = [];
       let partial = '';
-      for await (const page of readPages(collection, plan, field, [refs[field]!])) {
+      for await (const page of readPages(read, plan, field, [refs[field]!])) {
         const lines = page.split('\n');
         lines[0] = partial + lines[0];
         partial = lines.pop()!;
