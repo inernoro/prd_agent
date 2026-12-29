@@ -113,59 +113,166 @@ async function theme(p,key){
     await p.waitForFunction(x=>(document.documentElement.dataset.theme||'dark')===x,key);await pause(p)
   }
 }
+
+const evidence=async(p,engine,el,name,title,expectText,stage,id='report')=>{
+  if(engine!=='chromium')return;
+  await box(p,el,title);
+  try{
+    await shot(p,out,name,title+'。核对当前入口、操作区和结果。',{theme:await p.evaluate(()=>document.documentElement.dataset.theme||'dark'),expectText,environment:target,commit,mobilePathId:id,mobileStage:stage,breadcrumb:'MAP / 手机首页 / '+(id==='report'?'周报':'大家最近做的'),module:id==='report'?'周报':'作品',allowBlockingOverlay:id==='work'});
+  }finally{await clearBoxes(p)}
+};
 async function check(p,engine){
-  p.setDefaultTimeout(13000);
+  p.setDefaultTimeout(12000);
   await readHome(p,engine);
-  if(prod){ mark(engine+' inspected production avatar responses and rendered states only');return }
+  if(prod) return;
   const small=engine==='webkit';
   await p.setViewportSize(small?{width:360,height:667}:{width:390,height:844});
   await theme(p,small?'light':'dark');
   const snap=(key,delay)=>save(p,engine+'-'+key,delay);
-  if(await works(p).count()){
-    await works(p).first().scrollIntoViewIfNeeded();await snap('home');
-    for(let i=0;i<await works(p).count();i++){
-      const item=works(p).nth(i);
-      const type=await item.locator('.person-line-text').evaluate(el=>el.textContent.includes('写了')?'article':'image');
-      await item.tap(); await modal(p).waitFor();await snap('work-'+i+'-'+type,4700);
-      const m=modal(p);
-      if(type==='article'){
-        const article=m.getByRole('button',{name:'正文',exact:true});
-        if(await article.count()){await article.first().tap();await snap('content-'+i)}
+  const work=modal(p),content=work.locator('[data-work-content]');
+  async function part(name,fn) {
+    try {await fn();mark(engine+' '+name+' passed')}
+    catch(e){
+      (results.failures??=[]).push([engine,name,e.name,(e.stack||'').split('\n').find(v=>v.includes('mobile-access.mjs'))?.replace(/.*mjs:/,'').slice(0,16)]);
+      await snap('error-'+name,100).catch(()=>{});process.exitCode=1;
+      await p.goto(origin+'/');await p.locator('.mobile-home .mh-grid').first().waitFor();await pause(p,1300)
+    }
+  }
+  const rowCount=await works(p).count();
+  assert.ok(rowCount>0);
+  await works(p).first().scrollIntoViewIfNeeded();await snap('home');
+  await evidence(p,engine,works(p).first(),'01-home','首页查看同事作品','大家最近做的','entry','work');
+  for(let i=0;i<rowCount;i++)await part('work-'+i,async()=>{
+    const item=works(p).nth(i);
+    const type=await item.locator('.person-line-text').evaluate(el=>el.textContent.includes('写了')?'article':'image');
+    await item.scrollIntoViewIfNeeded();
+    const old=await p.locator('.mobile-home').evaluate(el=>el.scrollTop);
+    const resp=p.waitForResponse(r=>new URL(r.url()).pathname.match(/^\/api\/submissions\/[^/]+$/)&&!r.url().endsWith('/public'));
+    await item.tap(); await content.waitFor();
+    const detail=(await (await resp).json()).data;
+    const view=await content.getAttribute('data-work-content');
+    assert.equal(view,type);
+    await snap('work-'+i+'-'+type,1900);
+    if(type==='article') {
+      assert.ok(await content.locator('.arena-markdown').evaluate(el=>el.innerText.trim().length>30));
+      if(!i)await evidence(p,engine,work.getByRole('button',{name:'正文',exact:true}),'02-article','打开文章直接阅读正文','正文','operation','work');
+      const scroll=await content.evaluate(el=>{el.scrollTop=el.scrollHeight;return [el.scrollHeight,el.clientHeight,el.scrollTop]});
+      assert.ok(scroll[0]<=scroll[1]+1||scroll[2]>0);
+      await work.getByRole('button',{name:'配图',exact:true}).tap();
+      await content.locator('img').first().waitFor({state:'attached'});
+    }
+    const stage=content.locator('button[aria-label="放大查看作品"] img').first();
+    await pause(p,2600);
+    let primary=await stage.count()&&await stage.evaluate(el=>el.complete&&el.naturalWidth>0);
+    if(!primary){await pause(p,3200);primary=await stage.count()&&await stage.evaluate(el=>el.complete&&el.naturalWidth>0)}
+    const focus=detail.relatedAssets.findIndex(a=>a.id===detail.submission.imageAssetId);
+    const want=type==='article'?detail.relatedAssets[0]?.url:(detail.relatedAssets[focus]?.url||detail.submission.coverUrl);
+    const same=primary && !!want && new URL(await stage.getAttribute('src'),origin).pathname===new URL(want,origin).pathname;
+    const count=await work.locator('[aria-label="图片暂不可用"]').count();
+    (results.selected??=[]).push([engine,i,view,detail.relatedAssets.length,focus,!!primary,!!same,count,await content.getByText(/图片未加载/).count()]);
+    await snap('gallery-'+i,250);
+    if(!i)await evidence(p,engine,work.getByRole('button',{name:'配图',exact:true}),'03-photos','正文切换配图，点击可放大','配图','result','work');
+    if(primary){
+      if(want)assert.ok(same);
+      if(!i||type==='image'){
+        await stage.tap();await p.getByRole('button',{name:'放大',exact:true}).last().tap();await pause(p,400);
+        if(!i)await p.goBack();else await p.getByRole('button',{name:'关闭',exact:true}).last().tap();
+        await content.waitFor();
+        await p.getByRole('button',{name:'放大',exact:true}).last().waitFor({state:'hidden'});
       }
-      const media=await m.evaluate(el=>[...el.querySelectorAll('img')].slice(0,5).map(img=> {
-        const url=new URL(img.src);return [url.hostname.endsWith('.miduo.org')||url.hostname.endsWith('.ebcone.net')?url.hostname:'external',url.pathname.split('/').slice(1,5).map(s=>s.replace(/[a-z0-9]{8,}/gi,'*').replace(/[^-a-zA-Z*._]/g,'').slice(0,20)),!!url.search,img.complete,img.naturalWidth]
-      }));
-      (results.media??=[]).push([engine,i,media]);
-      await modal(p).locator('button').first().tap();await modal(p).waitFor({state:'hidden'});await pause(p,240)
+    } else assert.equal(await content.getByText(/图片未加载/).count(),1);
+    const next=work.getByRole('button',{name:'下一张',exact:true});
+    if(await next.count()){
+      await next.tap();await pause(p,400);
+      assert.equal(await work.getByRole('button',{name:'查看第 2 张',exact:true}).getAttribute('aria-pressed'),'true')
     }
-  }
-  const video=p.locator('[data-video-shelf="showcase"] button').first();
-  if(await video.isVisible()){await video.tap();await pause(p);if(await p.locator('[data-video-preview]').count()){await snap('video',1800);await p.getByRole('button',{name:'关闭预览'}).tap()}else await p.keyboard.press('Escape')}
-  await p.locator('.mobile-home [data-mobile-entry="report-agent"]').first().tap();
-  await p.waitForURL(url=>url.pathname==='/report-agent');await group(p).waitFor();await snap('landing',2300);
-  for(const [key,label] of [['week','周报'],['monthly','月报'],['team','团队'],['settings','设置'],['day','日常记录']]){
-    if(!await tab(p,label).count())continue;
-    await tab(p,label).tap();await snap(key,1450);
-    if(key==='week')results.week={enabled:await p.locator('[data-tour-id="report-template-picker"]').isEnabled({timeout:1100}).catch(()=>false),cards:await p.locator('[data-tour-id="report-overview"] button').count()};
-    if(key==='week'){
-      const card=p.locator('[data-tour-id=report-overview] [title][class*=cursor-pointer]').first();
-      if(await card.count()){await card.tap();await snap('editor',2150);await p.goBack();await p.locator('[data-tour-id=report-overview]').waitFor()}
-      const write=p.locator('[data-tour-id=report-template-picker]');
-      if(await write.count()&&await write.isEnabled()){await write.tap();await snap('write',1750);await p.goBack();await p.locator('[data-tour-id=report-overview]').waitFor()}
+    for (const label of ['提示词','参考图','水印']){await work.getByRole('button',{name:label,exact:true}).tap();await pause(p,180)}
+    if(i===0)await p.goBack();else await work.getByRole('button',{name:'关闭作品'}).tap();
+    await work.waitFor({state:'hidden'});await pause(p);
+    assert.equal(new URL(p.url()).pathname,'/');
+    const after=await p.locator('.mobile-home').evaluate(el=>el.scrollTop);
+    (results.returnScroll??=[]).push([engine,i,old,after]);
+    assert.ok(Math.abs(after-old)<24);
+  });
+  const openWeek=async()=>{
+    await p.locator('.mobile-home [data-mobile-entry="report-agent"]').first().tap();
+    await p.waitForURL(url=>url.pathname==='/report-agent');
+    await p.locator('[data-tour-id=report-overview]').waitFor();await pause(p,1400)
+  };
+  await part('reports',async()=>{
+    await p.locator('.mobile-home [data-mobile-entry="report-agent"]').first().scrollIntoViewIfNeeded();
+    await evidence(p,engine,p.locator('.mobile-home [data-mobile-entry="report-agent"]').first(),'04-report-entry','手机首页周报入口','常用应用','entry');
+    await openWeek();
+    assert.equal(await tab(p,'周报').getAttribute('aria-pressed'),'true');
+    await snap('week');
+    const overview=p.locator('[data-tour-id=report-overview]');
+    const card=overview.locator('section button').first();
+    await card.waitFor();
+    await evidence(p,engine,card,'05-weeks','同一周的报告按团队打开','写周报','operation');
+    const picker=p.getByLabel('周次范围',{exact:true});
+    await picker.selectOption({index:1});await pause(p,350);await picker.selectOption('all');await card.waitFor();
+    await card.tap();
+    const back=p.getByRole('button',{name:'返回周报列表'}).first();
+    await back.waitFor();await snap('editor');
+    const fields=p.locator('textarea[aria-label^="第 1 行"]');
+    assert.ok(await fields.count()>=2);
+    await evidence(p,engine,fields.first(),'06-fields','周报表格逐项阅读和填写','保存','result');
+    const data=await fields.evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return [r.left,r.right,el.scrollWidth-el.clientWidth,el.scrollHeight-el.clientHeight]}));
+    assert.ok(data.every(([x,y,w,h])=>x>=0&&y<=p.viewportSize().width+1&&w<=2&&h<=3));
+    await fields.last().tap();await pause(p,260);await fields.last().blur();
+    await p.getByText('编辑列',{exact:true}).last().scrollIntoViewIfNeeded();
+    await p.goBack();await card.waitFor();
+    const write=p.locator('[data-tour-id=report-template-picker]');
+    await write.tap();await p.getByLabel('所属团队',{exact:true}).first().waitFor();await snap('write');
+    assert.ok(await p.getByRole('button',{name:'手动填写'}).isVisible());
+    await back.tap();await card.waitFor();
+    await overview.evaluate(el=>el.scrollTop=el.scrollHeight);
+    await pause(p,400);
+    const last=await overview.locator('section button').last().boundingBox();
+    assert.ok(last&&last.y+last.height<=p.viewportSize().height-58);await snap('last',100);
+    await home(p);
+  });
+  await part('tabs',async()=>{
+    await openWeek();
+    for (const [key,label] of [['monthly','月报'],['team','团队'],['settings','设置'],['day','日常记录']]){
+      await tab(p,label).tap();await snap(key,1300);
+      if(key==='monthly'){
+        const box=await p.locator('[data-testid=monthly-report-list]').getByRole('button',{name:/写.*月报|继续|查看/}).first().boundingBox();
+        assert.ok(box&&box.x+box.width<=p.viewportSize().width);
+      }
+      if(key==='day'){
+        await p.getByLabel('前一天',{exact:true}).first().tap();await pause(p);await p.getByLabel('后一天',{exact:true}).first().tap();
+        await p.getByRole('button',{name:'我的记录',exact:true}).first().tap();await snap('records')
+      }
     }
-    if(key==='day'){
-      const records=p.getByRole('button',{name:'我的记录',exact:true});
-      if(await records.count()){await records.first().tap();await snap('records')}
-    }
-  }
-  await home(p);
-  const gallery=p.getByRole('button',{name:'作品广场',exact:true}).first();
-  if(await gallery.count()){await gallery.tap();await p.waitForURL(url=>url.pathname==='/showcase');await snap('showcase',1900);await home(p)}
-  await nav(p).getByRole('button',{name:'新建'}).tap();
-  const sheet=p.getByRole('dialog',{name:'快速创建'});
-  await sheet.waitFor();
-  await sheet.getByRole('button',{name:/记日报/}).first().tap();
-  await p.waitForURL(url=>url.pathname==='/report-agent');await group(p).waitFor();await snap('quick-day',2000);
+    await home(p);
+  });
+  await part('showcase',async()=>{
+    await p.getByRole('button',{name:'作品广场',exact:true}).first().tap();
+    await p.waitForURL(url=>url.pathname==='/showcase');await snap('showcase',1900);
+    const item=p.locator('.work-card-open').first();await item.tap();await content.waitFor();
+    await snap('public',2600);
+    await p.goBack();await work.waitFor({state:'hidden'});await item.waitFor();assert.equal(new URL(p.url()).pathname,'/showcase');await home(p);
+  });
+  await part('quick',async()=>{
+    await nav(p).getByRole('button',{name:'新建'}).tap();
+    const sheet=p.getByRole('dialog',{name:'快速创建'});await sheet.waitFor();
+    await sheet.getByRole('button',{name:/记日报/}).first().tap();
+    await p.waitForURL(url=>url.pathname==='/report-agent');await group(p).waitFor();await snap('quick-day',1800);
+    assert.equal(await tab(p,'日常记录').getAttribute('aria-pressed'),'true');await home(p);
+  });
+  if(!small)await part('desktop',async()=>{
+    const ctx=await p.context().browser().newContext({viewport:{width:1440,height:940},storageState:await p.context().storageState(),locale:'zh-CN'});
+    try{
+      const desk=await ctx.newPage();desk.setDefaultTimeout(16000);
+      await desk.goto(origin+'/report-agent?tab=report');
+      const card=desk.locator('[data-tour-id=report-overview] [title][class*=cursor-pointer]').first();
+      await card.waitFor();await save(desk,'desktop-list');
+      await card.click();await desk.locator('table textarea').first().waitFor();await save(desk,'desktop-editor');
+      await desk.goto(origin+'/showcase');await desk.locator('.work-card-open').first().click();
+      await modal(desk).locator('[data-work-content=prompts]').waitFor();await save(desk,'desktop-showcase',2700);
+    }finally{await ctx.close()}
+  })
 }
 for(const [engine,client,device] of [['webkit',webkit,'iPhone 13'],['chromium',chromium,'Pixel 5']]){
   const browser=await client.launch();

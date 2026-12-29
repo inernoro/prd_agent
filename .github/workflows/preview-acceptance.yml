@@ -372,3 +372,29 @@ jobs:
           name: mobile-access
           path: ${{ runner.temp }}/access/
           retention-days: 7
+
+  mobile-access-lint:
+    if: github.event_name == 'workflow_dispatch' && inputs.access_target == 'preview' && inputs.access_commit != '' && github.ref == 'refs/heads/codex/mobile-report-works-access-evidence'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: codex/mobile-report-works-access
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Lint changed mobile pages and tests
+        env:
+          EXPECTED: ${{ inputs.access_commit }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          pnpm -C prd-admin install --frozen-lockfile
+          pnpm -C prd-admin exec eslint src/components/ui/UserAvatar.tsx src/components/ui/PersonAvatar.tsx src/components/ui/UserAvatar.test.tsx src/lib/avatar.ts src/pages/MobileHomePage.tsx src/lib/mobileEntries.ts src/lib/mobileEntries.test.ts src/pages/report-agent/ReportAgentPage.tsx src/pages/report-agent/components/ReportMainView.tsx src/pages/report-agent/components/DailyLogPanel.tsx src/pages/report-agent/components/DailyLogInline.tsx src/pages/report-agent/components/MyRecordsListPanel.tsx src/pages/report-agent/monthly/MonthlyReportListView.tsx src/pages/report-agent/components/ReportEditor.tsx src/pages/report-agent/components/ReportTableSectionView.tsx src/pages/report-agent/components/MobileReportRows.tsx src/pages/report-agent/ReportDetailPage.tsx src/components/showcase/WorkImage.tsx src/components/showcase/submissionMedia.ts src/components/showcase/useWorkPreview.ts src/components/showcase/ColleagueWorks.tsx src/components/showcase/SubmissionDetailModal.tsx src/components/showcase/ShowcaseGallery.tsx src/pages/video-library/VideoShelf.tsx src/components/showcase/MobileWorkImages.tsx src/components/showcase/submissionMedia.test.ts src/pages/report-agent/components/MobileReportRows.test.tsx
