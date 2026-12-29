@@ -84,8 +84,8 @@ const schemas = {
 const permissions = { cds_planning_read: 'read', cds_planning_propose: 'propose', cds_planning_record_debt: 'write',
   cds_planning_request_confirmation: 'propose', cds_planning_wait_confirmation: 'propose' };
 const descriptions = {
-  cds_planning_request_confirmation: '用户明确要确认某条决策时发起一次。把标题、原因和 confirmationUrl 交给成员本人，然后立即用 cds_planning_wait_confirmation 回读。新链接会替换旧链接。',
-  cds_planning_wait_confirmation: '只查询原申请。pending 时自动用同一 requestId 继续等待，不重复发起。仅在 confirmed 且有 decisionId 时报告成员已确认。',
+  cds_planning_request_confirmation: '用户明确要确认某条决策时发起一次。保留原请求编号 requestId、提案和版本。立即用本轮最终回复发送 confirmationUrl、标题、原因和到期时间，提示成员本人确认后回复「可以了」。结束本轮，不等待或轮询。新链接会替换旧链接。',
+  cds_planning_wait_confirmation: '仅在用户针对确认链接回复「可以了」后，用原提案、版本和 requestId 查询，seconds 设为 2。pending 时告知仍待确认，停止查询，不自动续查或重发。仅在 confirmed 且有 decisionId 时报告成员已确认。',
   cds_planning_read: '读当前 CDS 项目的推进、债务、证据与历史或演进。decisions 按日常说法及适用对象检索，changes 读配置变更事实，duplicates 按标题查找疑似重复。项目随已授权凭据确定。',
   cds_planning_propose: '提交债务、决策或计划草稿。仅在用户要求记录或已决定长期做法时提交决策。先查已有决定和提案，用 title 写一句结论、rationale 写一句原因，避免按 PR 或文档批量补录。计划可附本项目的未偿债务编号。由成员确认。',
   cds_planning_record_debt: '用户明确要求登记这笔债务时使用。用户确认另记且给出区别时，提交已核对的候选编号和说明。返回正式债务编号。重试沿用原 requestId 与内容。',
