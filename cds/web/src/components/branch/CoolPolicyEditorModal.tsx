@@ -61,7 +61,7 @@ export function CoolPolicyEditorModal({ onClose }: { onClose: () => void }): JSX
     }
   };
   return createPortal(
-    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-[hsl(var(--scrim)/0.5)] p-4" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label="设置降温条件" className="w-full max-w-sm rounded-xl border border-[hsl(var(--hairline))] bg-background p-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-1 text-sm font-semibold">设置降温条件</div>
         <p className="mb-3 text-xs text-muted-foreground">

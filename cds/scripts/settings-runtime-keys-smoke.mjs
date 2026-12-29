@@ -50,9 +50,23 @@ export async function verifyRuntimeAndKeys(browser,base,out,{baseline=false,expe
    schedulerGate=new Promise(resolve=>releaseScheduler=resolve);await page.getByRole('button',{name:'保存冷却规则',exact:true}).click();assert(await page.getByRole('spinbutton',{name:'常规空闲门槛（分钟）'}).isDisabled());assert.equal(writes.length,1);assert.equal(writes[0].path,'/api/scheduler/config');releaseScheduler();schedulerGate=null;
    await cooling.getByText('已确认值 20 分钟，允许 1–1440 分钟。',{exact:true}).waitFor();assert.equal(await page.getByRole('spinbutton',{name:'工作区保留天数'}).inputValue(),'6');
    await page.getByRole('button',{name:'保存过期删除规则',exact:true}).click();await page.getByRole('button',{name:'保存删除规则',exact:true}).click();await removal.getByText(/保存被拒绝/).waitFor();assert.equal(writes.length,2);assert(await cooling.getByText('已确认值 20 分钟，允许 1–1440 分钟。',{exact:true}).isVisible());results.push({case:'independent-save-success-and-known-rejection-preserve-both-drafts',pass:true});
+   // Reproduce a value originally set in seconds, then a whole-minute edit
+   // whose response is lost. Only a matching second read resolves it.
+   if(!expectLostPolicy){
+    scheduler.config.idleTTLSeconds=61;
+    await page.getByRole('button',{name:'重新读取冷却规则',exact:true}).click();
+    await cooling.getByText(/当前 61 秒/).waitFor();
+   }
    schedulerReadOverride=structuredClone(scheduler);failScheduler=500;await page.getByRole('spinbutton',{name:'常规空闲门槛（分钟）'}).fill('25');schedulerGate=new Promise(resolve=>releaseScheduler=resolve);const delayedResponse=page.waitForResponse(response=>response.request().method()==='PUT'&&new URL(response.url()).pathname==='/api/scheduler/config');await page.getByRole('button',{name:'保存冷却规则',exact:true}).click();await open('access-keys');await page.evaluate(()=>{const originalNow=Date.now;Date.now=()=>originalNow()+31*60*1000;});releaseScheduler();schedulerGate=null;await delayedResponse;await open('scheduler');await page.getByRole('spinbutton',{name:'常规空闲门槛（分钟）'}).waitFor();if(expectLostPolicy){const kept=await cooling.getByRole('alert').filter({hasText:'保存结果未确认'}).count()>0;const result={case:'policy-unmounted-31min-late-unknown-is-not-lost',pass:kept,actualDraft:await page.getByRole('spinbutton',{name:'常规空闲门槛（分钟）'}).inputValue()};assert.equal(result.pass,false);await fs.writeFile(path.join(out,'policy-baseline-results.json'),JSON.stringify({provenance:'deterministic-fixture-current-policy-before-session-retention',results:[result],writes,errors},null,2));return [result];}await cooling.getByText(/保存结果未确认，请重新读取/).waitFor();results.push({case:'policy-unmounted-31min-late-unknown-retains-original-request-and-other-draft',pass:true});assert(await page.getByRole('button',{name:'保存冷却规则',exact:true}).isDisabled());assert(!(await page.getByRole('button',{name:'保存过期删除规则',exact:true}).isDisabled()));
    await open('access-keys');await open('scheduler');await cooling.getByRole('alert').filter({hasText:'保存结果未确认'}).waitFor();assert.equal(await page.getByRole('spinbutton',{name:'工作区保留天数'}).inputValue(),'6');results.push({case:'policy-unknown-and-other-draft-survive-real-tab-roundtrip',pass:true});
    await page.getByRole('button',{name:'重新读取冷却规则',exact:true}).click();await cooling.getByText(/保存结果未确认，请重新读取/).waitFor();assert(await page.getByRole('button',{name:'保存冷却规则',exact:true}).isDisabled());schedulerReadOverride=null;await page.getByRole('button',{name:'重新读取冷却规则',exact:true}).click();await cooling.getByText('已确认值 25 分钟，允许 1–1440 分钟。',{exact:true}).waitFor();assert.equal(await page.getByRole('spinbutton',{name:'工作区保留天数'}).inputValue(),'6');results.push({case:'unknown-policy-isolated-readback-no-repeat-other-draft-intact',pass:true});
+   if(!expectLostPolicy){
+    assert.equal(writes.filter(x=>x.path==='/api/scheduler/config').length,2);
+    assert.equal(writes.filter(x=>x.path==='/api/scheduler/config').at(-1).body.idleTTLSeconds,1500);
+    assert.equal(await cooling.getByRole('alert').count(),0);
+    assert.equal(await cooling.getByText(/草稿未保存|保存结果未确认/).count(),0);
+    results.push({case:'whole-minute-edit-from-seconds-confirmed-by-actual-submission',pass:true});
+   }
    await page.getByRole('spinbutton',{name:'工作区保留天数'}).fill('');await page.getByRole('button',{name:'保存过期删除规则',exact:true}).click();await removal.getByText(/过期删除天数必须/).waitFor();assert.equal(await page.getByRole('dialog').count(),0);results.push({case:'invalid-retention-does-not-open-destructive-confirmation-or-write',pass:true});
   }
   await open('access-keys');await page.getByText('fixture-key-00',{exact:false}).first().waitFor();

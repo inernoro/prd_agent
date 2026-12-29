@@ -69,7 +69,7 @@ const inputClass =
 
 type SchedulerDraft = { enabled: boolean; minutes: string; exactSeconds?: number; maxHot: string | null };
 type JanitorDraft = { enabled: boolean; days: string };
-type PolicyState<S, D> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ok'; scope: object | null; snapshot: S; saved: D; draft: D; readError: string; saveError: string; unknown: boolean; unconfirmed?: D };
+type PolicyState<S, D> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ok'; scope: object | null; snapshot: S; saved: D; draft: D; readError: string; saveError: string; unknown: boolean; unconfirmed?: { submitted: D; body: object } };
 const equalDraft = <D,>(left: D, right: D) => JSON.stringify(left) === JSON.stringify(right);
 function schedulerDraft(snapshot: SchedulerSnapshot): SchedulerDraft {
   // The disconnected state has no editable controls. Do not invent defaults.
@@ -111,15 +111,31 @@ function useRuntimePolicy<S extends { config?: object | null }, D extends object
       const snapshot = await apiRequest<S>(readPath, { signal });
       if (signal.aborted) return;
       const saved = normalize(snapshot);
-      setState(current => current.status === 'ok' && current.scope === scope && preserve
-        ? { ...current, snapshot, saved, draft: equalDraft(current.draft, current.saved) ? saved : current.draft, readError: '', saveError: current.unknown && !equalDraft(saved, current.unconfirmed) ? current.saveError : '', unknown: current.unknown && !equalDraft(saved, current.unconfirmed) }
-        : { status: 'ok', scope, snapshot, saved, draft: saved, readError: '', saveError: '', unknown: false });
+      setState(current => {
+        if (current.status !== 'ok' || current.scope !== scope || !preserve) {
+          return { status: 'ok', scope, snapshot, saved, draft: saved, readError: '', saveError: '', unknown: false };
+        }
+        // Compare the actual payload. The editor may also keep a seconds
+        // value for an earlier setting that no longer applies to this edit.
+        const pending = current.unconfirmed;
+        let matched = false;
+        if (current.unknown && pending && snapshot.config) {
+          try { matched = equalDraft(serialize(saved), pending.body); }
+          catch { /* A partial or invalid read cannot confirm a write. */ }
+        }
+        const unknown = current.unknown && !matched;
+        const unchanged = current.unknown && pending
+          ? matched && equalDraft(current.draft, pending.submitted)
+          : equalDraft(current.draft, current.saved);
+        return { ...current, snapshot, saved, draft: unchanged ? saved : current.draft, readError: '',
+          saveError: unknown ? current.saveError : '', unknown, unconfirmed: unknown ? pending : undefined };
+      });
     } catch (err) {
       if (signal.aborted) return;
       const message = err instanceof Error ? err.message : String(err);
       setState(current => current.status === 'ok' && current.scope === scope && preserve ? { ...current, readError: message } : { status: 'error', message });
     }
-  }, [beginRead, normalize, readPath, scope]);
+  }, [beginRead, normalize, readPath, scope, serialize]);
   useEffect(() => { void load(true); }, [load]);
   const update = (patch: Partial<D>) => setState(current => current.status === 'ok' && current.scope === scope ? { ...current, draft: { ...current.draft, ...patch }, saveError: current.unknown ? current.saveError : '' } : current);
   async function save(): Promise<void> {
@@ -135,11 +151,11 @@ function useRuntimePolicy<S extends { config?: object | null }, D extends object
       if (alive.current && currentScope.current === requestScope) beginRead.cancel();
       const saved = normalize(snapshot);
       if (!equalDraft(serialize(saved), body)) throw new Error('回执与本次修改不一致');
-      setState(current => current.status === 'ok' && current.scope === requestScope ? { ...current, snapshot, saved, draft: equalDraft(current.draft, submitted) ? saved : current.draft, readError: '', saveError: '', unknown: false } : current);
+      setState(current => current.status === 'ok' && current.scope === requestScope ? { ...current, snapshot, saved, draft: equalDraft(current.draft, submitted) ? saved : current.draft, readError: '', saveError: '', unknown: false, unconfirmed: undefined } : current);
       if (alive.current && currentScope.current === requestScope) onToast(`${name}已保存并立即生效`);
     } catch (err) {
       const unknown = !(err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408);
-      setState(current => current.status === 'ok' && current.scope === requestScope ? { ...current, unknown, unconfirmed: unknown ? submitted : undefined, saveError: `${unknown ? '保存结果未确认，请重新读取核对，勿重复提交' : '保存被拒绝'}：${err instanceof Error ? err.message : String(err)}。当前草稿已保留。` } : current);
+      setState(current => current.status === 'ok' && current.scope === requestScope ? { ...current, unknown, unconfirmed: unknown ? { submitted, body } : undefined, saveError: `${unknown ? '保存结果未确认，请重新读取核对，勿重复提交' : '保存被拒绝'}：${err instanceof Error ? err.message : String(err)}。当前草稿已保留。` } : current);
     } finally { setBusy(false); }
   }
   useEffect(() => {
