@@ -237,7 +237,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
             lastPhoto.current = { submission: submissionId, index };
             setSelectedAssetIndex(index);
             setExpanded(url);
-          } : undefined} />
+          } : undefined} />}
         {loading ? (
           <div className="flex-1 flex items-center justify-center">
             <MapSectionLoader />
