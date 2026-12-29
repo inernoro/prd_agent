@@ -227,6 +227,7 @@ export function Drawer({ title, badge, idline, tabs, tab, onTab, onClose, childr
       <div className="a3-scrim" onClick={onClose} />
       <aside className="a3-drawer" role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : '详情'} ref={ref} tabIndex={-1} data-a3={testid} data-ready="true" style={wide ? { width: 'min(640px, 100vw)' } : undefined}>
         <div className="a3-dr-head">
+          <div className="lg-drawer-grip" aria-hidden="true"><span /></div>
           <div className="a3-dr-row1"><h2>{title}</h2>{badge}<button type="button" className="a3-iconbtn is-sm" aria-label="关闭详情" data-a3="drawer-close" onClick={onClose}><X className="a3-ic" /></button></div>
           {idline ? <div className="a3-idline">{idline}</div> : null}
           {tabs ? (

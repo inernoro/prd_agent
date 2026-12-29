@@ -10,13 +10,205 @@
 .a3-provider-maint {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   flex-wrap: wrap;
-  margin: 0 32px 28px;
+  margin: 20px 32px 28px;
   padding-top: 14px;
   border-top: 1px solid var(--a3-line-soft);
   font-size: var(--fs-secondary);
   color: var(--a3-t2);
+}
+
+.a3-maint-sep {
+  color: var(--border-strong);
+  user-select: none;
+}
+
+.a3-maint-link {
+  color: var(--a3-t2);
+  font-size: var(--fs-secondary);
+  text-decoration: none;
+}
+
+.a3-maint-link:hover {
+  color: var(--text-primary);
+}
+
+/* 方案 A：供应方主行纯平双行 + 横跨全宽的极轻口袋接力子轨（零彩色实底药丸） */
+.a3-pv-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.a3-pv-identity .a3-vcell {
+  min-width: 0;
+}
+
+.a3-pv-identity .a3-main {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.a3-key-inline {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.a3-table tr.a3-row.is-has-subrail td {
+  border-bottom: 0;
+}
+
+.a3-table tr.a3-pocket-subrail-row td {
+  padding: 0 32px 10px 64px;
+  border-bottom: 0;
+  background: var(--bg-surface);
+  vertical-align: top;
+}
+
+.a3-table tr.a3-pocket-subrail-row.is-last td {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--a3-line-soft);
+}
+
+.a3-subrail {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  padding-top: 10px;
+  border-top: 1px dashed var(--a3-line-soft);
+}
+
+.a3-subrail-meta {
+  flex: 0 0 184px;
+  padding-right: 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.a3-subrail-name {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.a3-subrail-name:hover {
+  color: var(--text-primary);
+}
+
+.a3-subrail-meta > span {
+  font-size: var(--fs-caption);
+  line-height: 1.3;
+  color: var(--a3-t3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.a3-subrail-slots {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  border-left: 1px solid var(--a3-line-soft);
+}
+
+.a3-subrail-slot {
+  border: 0;
+  background: transparent;
+  padding: 4px 14px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: background 0.12s ease;
+}
+
+.a3-subrail-slot + .a3-subrail-slot {
+  border-left: 1px solid var(--a3-line-soft);
+  border-radius: 0;
+}
+
+.a3-subrail-slot:hover {
+  background: var(--bg-hover);
+}
+
+.a3-subrail-slot-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-secondary);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.a3-subrail-slot-top .a3-dot {
+  margin-right: 0;
+  flex-shrink: 0;
+}
+
+.a3-subrail-role {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.a3-subrail-slot.is-idle .a3-subrail-role {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.a3-subrail-state {
+  font-size: var(--fs-caption);
+  line-height: 1.25;
+  color: var(--a3-t3);
+}
+
+.a3-subrail-slot.is-warn .a3-subrail-state {
+  color: var(--warn-text);
+}
+
+.a3-subrail-slot.is-active .a3-subrail-state {
+  color: var(--ok);
+}
+
+.a3-subrail-slot-sub {
+  font-size: var(--fs-caption);
+  line-height: 1.3;
+  color: var(--a3-t3);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.a3-subrail-ops {
+  flex: 0 0 116px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-left: 12px;
+  white-space: nowrap;
 }
 
 .a3-provider-maint summary {
