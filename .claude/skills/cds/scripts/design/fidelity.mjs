@@ -417,6 +417,48 @@ function compareFingerprints(srcFp, candFp, candPlainText, declaredDeviations, o
       actual: `横向溢出 ${candFp.horizontalOverflowPx}px`,
     });
   }
+  if (typeof srcFp.heavyBottomBarCount === 'number' && typeof candFp.heavyBottomBarCount === 'number'
+    && srcFp.heavyBottomBarCount === 0 && candFp.heavyBottomBarCount >= 1) {
+    structureScore -= 10;
+    rawDrifts.push({
+      id: 'layout-extra-bottom-bar',
+      dimension: 'layout',
+      severity: 'warning',
+      summary: `源草稿无底部固定操作条，候选页面额外新增了 ${candFp.heavyBottomBarCount} 条底部通栏/悬浮操作条`,
+      expected: '0 条底部固定通栏操作条',
+      actual: `${candFp.heavyBottomBarCount} 条底部固定操作条`,
+    });
+  }
+  if (typeof srcFp.mainFilterControlCount === 'number' && typeof candFp.mainFilterControlCount === 'number') {
+    const extraThreshold = Math.max(srcFp.mainFilterControlCount + 4, Math.ceil(srcFp.mainFilterControlCount * 2));
+    if (candFp.mainFilterControlCount >= extraThreshold) {
+      structureScore -= 10;
+      rawDrifts.push({
+        id: 'layout-extra-controls',
+        dimension: 'layout',
+        severity: 'warning',
+        summary: `候选页面比源草稿多出 ${candFp.mainFilterControlCount - srcFp.mainFilterControlCount} 个主区筛选/切换控件，疑似偷偷引入多余筛选药丸或工具条`,
+        expected: `约 ${srcFp.mainFilterControlCount} 个主区筛选/切换控件`,
+        actual: `${candFp.mainFilterControlCount} 个主区筛选/切换控件`,
+      });
+    }
+  }
+  if (typeof srcFp.clippedCellCount === 'number' && typeof candFp.clippedCellCount === 'number'
+    && srcFp.clippedCellCount === 0 && candFp.clippedCellCount >= 1) {
+    const severeClip = candFp.clippedCellCount >= 3;
+    structureScore -= severeClip ? 18 : 10;
+    const sampleText = Array.isArray(candFp.clippedCellSamples) && candFp.clippedCellSamples.length > 0
+      ? `（如：${candFp.clippedCellSamples.slice(0, 3).join('、')}）`
+      : '';
+    rawDrifts.push({
+      id: 'layout-table-cell-clip',
+      dimension: 'layout',
+      severity: severeClip ? 'error' : 'warning',
+      summary: `候选页面检出 ${candFp.clippedCellCount} 处表格单元格内容硬裁切${sampleText}`,
+      expected: '0 处无省略号硬裁切或动作按钮越界单元格',
+      actual: `${candFp.clippedCellCount} 处硬裁切单元格`,
+    });
+  }
   if (typeof srcFp.chartBarCount === 'number' && srcFp.chartBarCount >= 12 && typeof candFp.chartBarCount === 'number') {
     const barDiffRatio = Math.abs(srcFp.chartBarCount - candFp.chartBarCount) / srcFp.chartBarCount;
     if (barDiffRatio >= 0.35) {
@@ -1031,6 +1073,84 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
     }
 
     const horizontalOverflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
+
+    // 反向冗余控件检测 1：统计主内容区（排除左侧导航栏）中的筛选/切换控件数量，防止实现偷偷堆出多余筛选药丸或下拉框
+    const sidebarSet = new Set(leftSidebars);
+    const insideSidebar = el => {
+      for (const sb of sidebarSet) {
+        if (sb.contains(el)) return true;
+      }
+      return false;
+    };
+    const isCdsFloatingWidget = el => Boolean(
+      el.closest('[data-cds-preview-widget], [id*="cds-preview"]')
+      || /CDS[，, ]/i.test(el.getAttribute('aria-label') || ''),
+    );
+    const filterRoot = [...document.querySelectorAll('main')].find(isVisible) ?? document.body;
+    const filterSelectors = 'select, input[type="search"], [role="combobox"], [role="tab"], button[aria-pressed]';
+    const seenFilterEls = new Set();
+    let mainFilterControlCount = 0;
+    for (const el of filterRoot.querySelectorAll(filterSelectors)) {
+      if (!isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el) || seenFilterEls.has(el)) continue;
+      seenFilterEls.add(el);
+      mainFilterControlCount += 1;
+    }
+    for (const inp of filterRoot.querySelectorAll('input[type="text"], input:not([type])')) {
+      if (!isVisible(inp) || insideSidebar(inp) || seenFilterEls.has(inp)) continue;
+      const ph = (inp.getAttribute('placeholder') || '') + ' ' + (inp.getAttribute('aria-label') || '');
+      if (/搜|筛|过滤|查找|search|filter/i.test(ph)) {
+        seenFilterEls.add(inp);
+        mainFilterControlCount += 1;
+      }
+    }
+
+    // 反向冗余控件检测 2：检测贴底厚重固定/吸底操作条（宽度 >= 45% 视口，排除小悬浮胶囊）
+    let heavyBottomBarCount = 0;
+    for (const el of [...document.querySelectorAll('footer, div, section, aside')].slice(0, 320)) {
+      if (!isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el)) continue;
+      const s = getComputedStyle(el);
+      if (s.position !== 'fixed' && s.position !== 'sticky') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < vw * 0.45 || r.height < 36 || r.height > 140) continue;
+      if (r.bottom < vh - 28 || r.top < vh * 0.55) continue;
+      const hasInteractive = el.querySelector('button, a[href], input, select') !== null;
+      const hasVisibleBg = s.backgroundColor && s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent';
+      if (hasInteractive && hasVisibleBg) {
+        heavyBottomBarCount += 1;
+      }
+    }
+
+    // 表格单元格局部硬裁切检测：识别无 ellipsis 省略号的硬切文本，以及单元格内操作按钮越界
+    let clippedCellCount = 0;
+    const clippedCellSamples = [];
+    for (const cell of [...document.querySelectorAll('th, td, [role="columnheader"], [role="cell"]')].slice(0, 160)) {
+      if (!isVisible(cell)) continue;
+      const s = getComputedStyle(cell);
+      if (s.overflowX === 'auto' || s.overflowX === 'scroll') continue;
+      const clipBox = s.overflowX === 'hidden' || s.overflowX === 'clip';
+      const cellRect = cell.getBoundingClientRect();
+      let clipped = false;
+      if (clipBox && cell.clientWidth > 0 && (cell.scrollWidth - cell.clientWidth) > 3 && s.textOverflow !== 'ellipsis') {
+        clipped = true;
+      }
+      if (!clipped && clipBox) {
+        for (const action of cell.querySelectorAll('button, a[href]')) {
+          if (!isVisible(action)) continue;
+          const ar = action.getBoundingClientRect();
+          if (ar.right > cellRect.right + 2 || ar.left < cellRect.left - 2) {
+            clipped = true;
+            break;
+          }
+        }
+      }
+      if (clipped) {
+        clippedCellCount += 1;
+        if (clippedCellSamples.length < 4) {
+          const sample = cleanText(cell).slice(0, 24);
+          if (sample) clippedCellSamples.push(sample);
+        }
+      }
+    }
     const plainBody = (document.body.innerText || '').replace(/\s+/g, ' ').trim();
     const rawLeakMatch = /(?:```(?:json|html|ts|js)|\bsk-[A-Za-z0-9]{16,}\b|\bBearer\s+[A-Za-z0-9._-]{16,}\b|\{"[a-zA-Z0-9_]+":)/i.exec(plainBody);
     const regions = {
@@ -1167,6 +1287,10 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       unstyledUaButtonCount: nativeButtons.size,
       nativeDetailsCount,
       horizontalOverflowPx,
+      mainFilterControlCount,
+      heavyBottomBarCount,
+      clippedCellCount,
+      clippedCellSamples,
       rawLeakHit: rawLeakMatch ? rawLeakMatch[0].slice(0, 32) : '',
       regions,
       chartBarCount,
@@ -1195,6 +1319,10 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       unstyledUaButtonCount: live.unstyledUaButtonCount,
       nativeDetailsCount: live.nativeDetailsCount,
       horizontalOverflowPx: live.horizontalOverflowPx,
+      mainFilterControlCount: live.mainFilterControlCount,
+      heavyBottomBarCount: live.heavyBottomBarCount,
+      clippedCellCount: live.clippedCellCount,
+      ...(live.clippedCellSamples.length > 0 ? { clippedCellSamples: live.clippedCellSamples } : {}),
       chartBarCount: live.chartBarCount,
       sectionCount: live.sectionCount,
       columnEstimate: live.columnEstimate,
@@ -1281,8 +1409,8 @@ function buildVisualChecksFromRealCapture({ screen, slot, width, height, candFp,
         : `实拍检出 0 个未样式化原生按钮，但本轮尚未逐行测量同行控件顶底边 <= 1px 对齐，暂标缺证据。`,
     },
     'V-03': {
-      status: !scrimErr && overflowPx <= 2 ? 'passed' : 'failed',
-      evidence: `遮罩与裁切测量：全屏暗色遮罩=${candFp.hasBackdropScrim ? 1 : 0}，横向溢出=${overflowPx}px，原生黑三角=${candFp.nativeDetailsCount ?? 0}。`,
+      status: !scrimErr && overflowPx <= 2 && (candFp.clippedCellCount ?? 0) === 0 ? 'passed' : 'failed',
+      evidence: `遮罩与裁切测量：全屏暗色遮罩=${candFp.hasBackdropScrim ? 1 : 0}，横向溢出=${overflowPx}px，表格硬裁切=${candFp.clippedCellCount ?? 0}处，原生黑三角=${candFp.nativeDetailsCount ?? 0}。`,
     },
     'V-04': {
       status: overflowPx <= 2 ? 'passed' : 'failed',
