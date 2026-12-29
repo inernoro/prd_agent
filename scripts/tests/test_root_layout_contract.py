@@ -58,6 +58,8 @@ ALLOWED_ROOT_DIRECTORIES = {
     "doc",
     "e2e",
     "llmgw",
+    # 独立感知进程，消费 MAP 预览摘要并交付给 CDS 自愈队列。
+    "perception",
     "prd-admin",
     "prd-api",
     "scripts",
