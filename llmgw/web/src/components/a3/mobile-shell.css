@@ -864,4 +864,11 @@
     transform: none;
     max-width: none;
   }
+
+  /* 手机矮屏或横屏下更多操作菜单限制视口高度并允许内部滚动，避免底部停用/删除项被裁切 */
+  .a3-menu {
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
 }
