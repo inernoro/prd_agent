@@ -1066,11 +1066,14 @@ export async function getSite(id: string): Promise<ApiResponse<HostedSite>> {
 }
 
 /** 读取站点入口 HTML 原文（服务端代理，绕开 CORS）。供知识库「从网页托管导入」使用。 */
-export async function getSiteContent(id: string, options?: { preview?: boolean; codeFilm?: boolean; signal?: AbortSignal }): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; html: string }>> {
+export async function getSiteContent(id: string, options?: { preview?: boolean; codeFilm?: boolean; signal?: AbortSignal; relatedFrom?: string }): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; html: string }>> {
   const path = api.webPages.content(encodeURIComponent(id));
   const audio = options?.codeFilm && preferredFilmAudio();
+  const query = new URLSearchParams({ preview: 'true' });
+  if (audio) query.set('filmAudio', audio);
+  if (options?.relatedFrom) query.set('relatedFrom', options.relatedFrom);
   return readHostedFilm<{ siteId: string; title: string; contentType: string; html: string }>(
-    signal => apiRequest(options?.preview ? `${path}?preview=true${audio ? '&filmAudio=' + audio : ''}` : path, { method: 'GET', signal: signal ?? options?.signal }),
+    signal => apiRequest(options?.preview ? `${path}?${query}` : path, { method: 'GET', signal: signal ?? options?.signal }),
     options?.codeFilm ? options.signal : undefined);
 }
 
@@ -1698,8 +1701,10 @@ export async function getShareSiteContent(
   password?: string,
   signal?: AbortSignal,
   codeFilm = false,
+  relatedFrom?: string,
 ): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>> {
   const params = new URLSearchParams();
+  if (relatedFrom) params.set('relatedFrom', relatedFrom);
   const audio = codeFilm && preferredFilmAudio();
   if (audio) params.set('filmAudio', audio);
   if (siteId) params.set('siteId', siteId);

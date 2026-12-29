@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
+using PrdAgent.Infrastructure.Services;
 using PrdAgent.Infrastructure.Services.AssetStorage;
 
 namespace PrdAgent.Api.Controllers.Api;
@@ -32,27 +33,59 @@ public partial class WebPagesController
         var resolved = await _siteService.ResolveShareSiteAsync(token, siteId, password, userId);
         if (resolved.Error != null) return MapCommentError(resolved.Error, resolved.HttpStatus, resolved.ErrorCode, resolved.RetryAfterSeconds);
         if (resolved.Site == null || resolved.Share == null) return RelatedNotFound();
-        var allowed = resolved.Share.SiteIds.ToHashSet(StringComparer.Ordinal);
-        if (resolved.Share.SiteId != null) allowed.Add(resolved.Share.SiteId);
-        return await RelatedViewAsync(resolved.Site, userId, allowed, token, resolved.Share.CollectionId != null ? resolved.Share : null);
+        return await RelatedViewAsync(resolved.Site, userId, resolved.Share.TargetSiteIds().ToHashSet(StringComparer.Ordinal), token, resolved.Share);
     }
 
-    private async Task<IActionResult> RelatedViewAsync(HostedSite current, string? userId, HashSet<string> sharedIds, string? shareToken = null, WebPageShareLink? collectionShare = null, HostedDocumentGroup? contextGroup = null)
+    // 只扩展当前网页的手动关联预览。合集、固定版本、评论链接不成为新的授权入口。
+    private static bool CanFollowManualLinks(WebPageShareLink share) =>
+        share is { CollectionId: null, CollectionSnapshot: null, FixedRevision: null, ShareType: "single" }
+        && share.TargetSiteIds().Count == 1;
+
+    private async Task<Dictionary<string, HostedSite>> ReadManualMembersAsync(HostedSite source, HostedDocumentGroup? group, IEnumerable<string> requested)
+    {
+        var permitted = new Dictionary<string, HostedSite>(StringComparer.Ordinal);
+        if (group == null || string.IsNullOrWhiteSpace(source.OwnerUserId) || group.OwnerUserId != source.OwnerUserId
+            || !group.SiteIds.Contains(source.Id) || _privateSources == null || _reviewStorage == null) return permitted;
+        var ids = requested.Intersect(group.SiteIds, StringComparer.Ordinal).Where(id => id != source.Id).ToList();
+        if (ids.Count == 0) return permitted;
+        var ct = HttpContext.RequestAborted;
+        var members = await _db.HostedSites.Find(x => ids.Contains(x.Id) && x.OwnerUserId == source.OwnerUserId).ToListAsync(ct);
+        if (members.Count == 0) return permitted;
+        // 关联操作不能代替私有知识来源的独立发布确认。无权继承时不泄露标题、封面或文件地址。
+        var report = await _privateSources.InspectSitesAsync(members, ct);
+        var protectedIds = report.Items.Select(item => item.SiteId).ToHashSet(StringComparer.Ordinal);
+        foreach (var member in members.Where(x => !protectedIds.Contains(x.Id)))
+        {
+            HostedSiteService.PreparePreviewEntry(member, _reviewStorage);
+            permitted[member.Id] = member;
+        }
+        return permitted;
+    }
+
+    private async Task<HostedSite?> ResolveManualPreviewAsync(HostedSite source, string? targetId)
+    {
+        if (string.IsNullOrWhiteSpace(targetId) || source.Id == targetId) return null;
+        var group = await _db.HostedDocumentGroups.Find(x => x.SiteIds.Contains(source.Id)).FirstOrDefaultAsync(HttpContext.RequestAborted);
+        return (await ReadManualMembersAsync(source, group, [targetId])).GetValueOrDefault(targetId);
+    }
+
+    private async Task<IActionResult> RelatedViewAsync(HostedSite current, string? userId, HashSet<string> sharedIds, string? shareToken = null, WebPageShareLink? share = null, HostedDocumentGroup? contextGroup = null)
     {
         Response.Headers.CacheControl = "no-store";
+        var collectionShare = share?.CollectionId != null ? share : null;
         var group = contextGroup ?? (collectionShare == null
             ? await _db.HostedDocumentGroups.Find(x => x.SiteIds.Contains(current.Id)).FirstOrDefaultAsync()
             : new HostedDocumentGroup { SiteIds = HostedCollectionRules.OrderedIds(collectionShare.TargetSiteIds(), collectionShare.MainSiteId),
                 MainSiteId = collectionShare.MainSiteId ?? string.Empty, OwnerUserId = collectionShare.CreatedBy });
-        var ids = group?.SiteIds ?? new List<string> { current.Id };
-        var visible = new List<HostedSite>();
-        foreach (var id in ids.Distinct(StringComparer.Ordinal))
+        var ids = (group?.SiteIds ?? [current.Id]).Distinct(StringComparer.Ordinal).ToList();
+        var direct = new Dictionary<string, HostedSite>(StringComparer.Ordinal);
+        foreach (var id in ids)
         {
-            // 原分享明确授权的成员可见；其他成员必须通过独立账号权限。
+            // 独立可读时保留原有完整阅读体验，不能把随文预览权传给评论发现或其他写接口。
             var item = id == current.Id ? current
                 : sharedIds.Contains(id) ? await _db.HostedSites.Find(x => x.Id == id).FirstOrDefaultAsync()
                 : userId == null ? null : await _siteService.GetByIdAsync(id, userId, CancellationToken.None);
-            if (item != null) visible.Add(item);
+            if (item != null) direct[id] = item;
         }
         var canManage = contextGroup == null && collectionShare == null && userId != null && current.OwnerUserId == userId && (group == null || group.OwnerUserId == userId);
         if (canManage && group != null)
@@ -60,12 +93,16 @@ public partial class WebPagesController
             var existing = await _db.HostedSites.Find(x => group.SiteIds.Contains(x.Id)).ToListAsync();
             canManage = existing.All(x => x.OwnerUserId == userId);
         }
-        var manualSites = visible.ToList();
+        var inherited = contextGroup == null && (share == null || CanFollowManualLinks(share))
+            ? await ReadManualMembersAsync(current, group, ids.Except(direct.Keys))
+            : new Dictionary<string, HostedSite>();
+        var manualSites = ids.Select(id => direct.GetValueOrDefault(id) ?? inherited.GetValueOrDefault(id)).OfType<HostedSite>().ToList();
         var mainSiteId = (contextGroup != null || collectionShare != null || manualSites.Count > 1)
             && manualSites.Any(x => x.Id == group?.MainSiteId) ? group?.MainSiteId : null;
+        var visible = direct.Values.ToList();
         var mentions = await RelatedCommentMentionsAsync(current, visible, userId, sharedIds);
-        // 手动成员沿用作者保存的顺序；评论自动发现的文档由上一步附加在末尾。
-        var ordered = visible;
+        var ordered = manualSites.Concat(visible.Where(x => !ids.Contains(x.Id)));
+        bool ViaShare(string id) => shareToken != null && (sharedIds.Contains(id) || inherited.ContainsKey(id));
         return Ok(ApiResponse<object>.Ok(new
         {
             contextLabel = collectionShare != null || contextGroup != null ? "合集成员" : "关联文档",
@@ -75,24 +112,26 @@ public partial class WebPagesController
             hasPermissionDifferences = canManage && manualSites.Any(x => !HostedDocumentPermissionPolicy.SamePageAccess(current, x)),
             items = ordered.Select(x => new
             {
-                x.Id, x.Title, x.Description, x.UpdatedAt, x.Tags,
+                x.Id, x.Title, x.Description, x.UpdatedAt,
+                Tags = inherited.ContainsKey(x.Id) ? null : x.Tags,
                 isManual = ids.Contains(x.Id),
                 canEditTags = userId != null && x.OwnerUserId == userId,
                 mentions = mentions.GetValueOrDefault(x.Id) ?? new(),
-                preview = new { x.Id, x.SiteUrl, x.EntryFile, x.WrappedAssetType, x.IsCodeVideo,
+                preview = new { x.Id, x.SiteUrl, x.EntryFile, x.WrappedAssetType, x.IsCodeVideo, x.PdfAssetUrl,
+                    relatedFromSiteId = inherited.ContainsKey(x.Id) ? current.Id : null,
                     // 已授权的关联影片只附轻量的内嵌选帧，避免展开菜单就下载完整双音轨。
                     coverImageUrl = x.IsCodeVideo && (x.CoverImageUrl?.StartsWith("data:image/webp;base64,", StringComparison.Ordinal) == true
                         || x.CoverImageUrl?.StartsWith(FilmPosters.Prefix, StringComparison.Ordinal) == true)
                         ? (_reviewStorage?.DirectFilms).Resolve(x.Id, x.CoverImageUrl) : null,
                     contentShape = HostedSiteContentShapeRules.Resolve(x), x.RequiresPreviewBridge,
-                    useShareAccess = shareToken != null && sharedIds.Contains(x.Id) },
+                    useShareAccess = ViaShare(x.Id) },
                 // 视频单独标出来：阅读页把它钉在标题旁，列表不再拿文档名当视频的标签。
                 isVideo = x.IsVideo,
                 isMain = x.Id == mainSiteId,
                 // 不创建公开便捷链，不向其它页面传播当前分享凭证。
-                href = shareToken != null && sharedIds.Contains(x.Id)
-                    ? $"/s/wp/{Uri.EscapeDataString(shareToken)}?siteId={Uri.EscapeDataString(x.Id)}"
-                    : $"/web-pages?openSite={Uri.EscapeDataString(x.Id)}",
+                href = ViaShare(x.Id)
+                    ? $"/s/wp/{Uri.EscapeDataString(shareToken!)}?siteId={Uri.EscapeDataString(x.Id)}"
+                    : inherited.ContainsKey(x.Id) ? null : $"/web-pages?openSite={Uri.EscapeDataString(x.Id)}",
             }),
         }));
     }

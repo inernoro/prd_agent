@@ -19,7 +19,7 @@ function useRelatedNavigation(onNavigate: ((item: RelatedDocument) => void) | un
   const navigate = (event: React.MouseEvent, item: RelatedDocument, isLink: boolean) => {
     const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
     if (isLink && modified) return;
-    if (onNavigate && !modified) { event.preventDefault(); onNavigate(item); }
+    if (onNavigate && (!modified || item.preview?.relatedFromSiteId)) { event.preventDefault(); onNavigate(item); }
     else if (!isLink) void siteWindow.open(item.id);
     onClose();
   };
@@ -118,7 +118,7 @@ export function RelatedDocumentContent({ siteId, data, error = '', loading, sour
                   </Card>
                   {item.href?.startsWith('/s/') ? <a className="related-open-new-tab" href={item.href} target="_blank" rel="noopener noreferrer" data-no-drag
                     aria-label={`在新标签页打开：${item.title}`} title="在新标签页打开" onClick={event => event.stopPropagation()}><ExternalLink size={12} /></a>
-                    : <button type="button" className="related-open-new-tab" data-no-drag disabled={siteWindow.opening}
+                    : !item.preview?.relatedFromSiteId && <button type="button" className="related-open-new-tab" data-no-drag disabled={siteWindow.opening}
                       aria-label={`在新标签页打开：${item.title}`} title="在新标签页打开" onClick={event => { event.stopPropagation(); void siteWindow.open(item.id); }}>
                       {siteWindow.opening ? <MapSpinner size={12} /> : <ExternalLink size={12} />}</button>}
                   {item.canEditTags && <button type="button" className="related-tag-edit" aria-label={`编辑标签：${item.title}`} title="编辑文档标签"

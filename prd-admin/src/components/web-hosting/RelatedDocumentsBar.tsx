@@ -12,6 +12,7 @@ import { HOSTED_SITE_PERMISSIONS_CHANGED, getRelatedCandidates, getRelatedDocume
 import { updateSite } from '@/services/real/webPages';
 import { getCollectionContexts, previewCollectionPermissions, syncCollectionPermissions } from '@/services/real/hostedCollections';
 import { RelatedDocumentContent, RelatedReaderList } from './RelatedDocumentContent';
+import { RelatedPreviewDialog } from './RelatedPreview';
 import { CollectionContextPanel } from './CollectionContextPanel';
 import './RelatedDocumentsBar.css';
 
@@ -28,6 +29,7 @@ export default function RelatedDocumentsBar({ siteId, source, onNavigate, varian
   const [loading, setLoading] = useState(true);
   const [badgeOpen, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const [preview, setPreview] = useState<RelatedDocument | null>(null);
   const [tagTarget, setTagTarget] = useState<RelatedDocument | null>(null);
   const [manage, setManage] = useState(false);
   const [permissions, setPermissions] = useState(false);
@@ -82,7 +84,7 @@ export default function RelatedDocumentsBar({ siteId, source, onNavigate, varian
     else { setData(null); setError(result.error?.message || '关联文档加载失败'); }
   }, [siteId, token, password]);
   const invalidate = useCallback(() => { generation.current++; }, []);
-  useLayoutEffect(() => { setData(null); setLoading(true); setOpen(false); setPinned(false); }, [siteId, token, password, authToken]);
+  useLayoutEffect(() => { setData(null); setPreview(null); setLoading(true); setOpen(false); setPinned(false); }, [siteId, token, password, authToken]);
   useEffect(() => {
     if (active) void refresh();
     return () => { invalidate(); clearTimeout(closeTimer.current); };
@@ -105,7 +107,7 @@ export default function RelatedDocumentsBar({ siteId, source, onNavigate, varian
   };
   const openManager = (next = data) => { setData(next); close(); setManage(true); };
   const openPermissions = (next = data) => { setData(next); close(); setPermissions(true); };
-  if (variant === 'badge' && !hasBadge && !menuAnchor && !manage && !permissions && !tagTarget) return null;
+  if (variant === 'badge' && !hasBadge && !menuAnchor && !manage && !permissions && !tagTarget && !preview) return null;
   const compact = variant !== 'bar';
   const relatedItems = data?.items.filter(item => item.id !== siteId) ?? [];
   const relatedCount = relatedItems.length;
@@ -116,12 +118,18 @@ export default function RelatedDocumentsBar({ siteId, source, onNavigate, varian
   const warn = variant === 'toolbar' && data?.canManage && data.hasPermissionDifferences;
   const badgeTitle = collectionsEnabled ? `查看${siteTitle ? '「' + siteTitle + '」的' : ''}关联：文档、视频与所属合集`
     : summary ? `${summary.isMain ? '主文档 · ' : ''}关联 ${summary.count} 份文档：${summary.titles.join('、')}` : undefined;
+  const navigate = onNavigate || data?.items.some(item => item.preview?.relatedFromSiteId) || collectionsEnabled
+    ? (item: RelatedDocument) => {
+        if (item.preview?.relatedFromSiteId === siteId) setPreview(item);
+        else if (onNavigate) onNavigate(item);
+        else if (item.href) window.open(item.href, '_blank', 'noopener');
+      } : undefined;
   const VideoPin = video?.href?.startsWith('/s/') ? 'a' : 'button';
   return <div className={`related-documents-bar related-variant-${variant}`} aria-label="关联文档导航" data-no-drag>
     {/* 这篇有视频：钉在关联前面，点了直接看 */}
     {variant === 'toolbar' && video && <VideoPin className="related-video-pin" title={`看视频：${video.title}`}
       href={VideoPin === 'a' ? video.href : undefined} type={VideoPin === 'button' ? 'button' : undefined}
-      onClick={(event: React.MouseEvent) => { if (onNavigate && !(event.metaKey || event.ctrlKey)) { event.preventDefault(); onNavigate(video); } else if (VideoPin === 'button') window.open(video.href ?? `/web-pages?openSite=${encodeURIComponent(video.id)}`, '_blank'); }}>
+      onClick={(event: React.MouseEvent) => { if (navigate && (VideoPin === 'button' || !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey))) { event.preventDefault(); navigate(video); } else if (VideoPin === 'button') window.open(video.href ?? `/web-pages?openSite=${encodeURIComponent(video.id)}`, '_blank'); }}>
       <Play size={12} fill="currentColor" /><span>看视频</span></VideoPin>}
     {(variant !== 'badge' || hasBadge) && <button ref={anchor} type="button" className="related-trigger" title={warn ? '关联文档权限不一致，展开查看' : badgeTitle}
       aria-description={warn ? '关联文档权限不一致，展开可查看差异' : undefined} style={warn ? { color: 'var(--accent-fg-warning)' } : undefined}
@@ -148,15 +156,16 @@ export default function RelatedDocumentsBar({ siteId, source, onNavigate, varian
         ...(reviewReader ? { background: 'var(--review-b-popover)', boxShadow: '0 12px 24px #0003, 0 2px 5px #0002' } : {}) }}>
       <div id={menuId} ref={panel} tabIndex={-1} role="dialog" aria-label="关联文档" onPointerDown={event => { event.stopPropagation(); setPinned(true); }} onPointerEnter={keepOpen} onPointerLeave={leave}
         onFocusCapture={keepOpen} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) leave(); }}>
-        {collectionsEnabled ? <CollectionContextPanel key={siteId + authToken} siteId={siteId} maxHeight={maxHeight - 2} onSplitChange={setSplit} onClose={close} onNavigate={onNavigate}
+        {collectionsEnabled ? <CollectionContextPanel key={siteId + authToken} siteId={siteId} maxHeight={maxHeight - 2} onSplitChange={setSplit} onClose={close} onNavigate={navigate}
           onManage={next => openManager(next)} onPermissions={next => openPermissions(next)} onTagEdit={item => { close(); setTagTarget(item); }} />
           : reviewReader ? <RelatedReaderList items={relatedItems} data={data} error={error} maxHeight={maxHeight - 2}
-            onReload={() => void refresh()} onManage={() => openManager()} onPermissions={() => openPermissions()} onNavigate={onNavigate} onClose={close} />
+            onReload={() => void refresh()} onManage={() => openManager()} onPermissions={() => openPermissions()} onNavigate={navigate} onClose={close} />
           : <RelatedDocumentContent key={siteId + token} siteId={siteId} maxHeight={maxHeight - 2} source={source} data={data} error={error} loading={loading} compact={compact}
             onReload={() => { setLoading(true); void refresh(); }} onManage={() => openManager()} onPermissions={() => openPermissions()}
-            onTagEdit={item => { close(); setTagTarget(item); }} onNavigate={onNavigate} onClose={close} />}
+            onTagEdit={item => { close(); setTagTarget(item); }} onNavigate={navigate} onClose={close} />}
       </div>
     </AnchoredMenu>
+    {preview && <RelatedPreviewDialog siteId={siteId} target={preview} source={source} onClose={() => setPreview(null)} />}
     {manage && data?.canManage && <RelatedDocumentsManager key={siteId} siteId={siteId} data={data} onClose={() => setManage(false)} onSaved={next => { setData(next); setManage(false); window.dispatchEvent(new Event('hosted-relations-changed')); }} />}
     {tagTarget && <RelatedTagsDialog item={tagTarget} onClose={() => setTagTarget(null)} onSaved={async () => { await refresh(); setTagTarget(null); }} />}
     {permissions && data?.canManage && <RelatedPermissionsDialog siteId={siteId} onClose={() => { setPermissions(false); void refresh(); }} />}
@@ -196,7 +205,7 @@ function RelatedDocumentsManager({ siteId, data, onClose, onSaved }: {
   const relatedCount = draft.filter(item => item.id !== siteId).length;
   const available = candidates.filter(item => item.id !== siteId && !draft.some(selected => selected.id === item.id) && item.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   return <Dialog open onOpenChange={open => { if (!open && !saving) onClose(); }} title="管理关联文档" maxWidth={680} zIndex={1000}
-    description="选择同组文件并指定一份主文档。关联关系不会改变任何文件的权限。"
+    description="读者打开组内任一网页，就能预览其他关联内容。受保护的私有资料除外。独立分享和编辑权限不变。"
     content={<div className="related-manager"><div className="related-section-label">已关联 {relatedCount} / 89<span>星标设为主文档</span></div>
       <div className="related-selected-list" style={{ maxHeight: '30dvh', overflowY: 'auto', minHeight: 0 }}>
         {draft.map((item, index) => <div className="related-selected-row" key={item.id}>

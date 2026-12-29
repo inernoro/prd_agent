@@ -2,7 +2,7 @@ using MongoDB.Bson.Serialization.Attributes;
 
 namespace PrdAgent.Core.Models;
 
-/// <summary>阅读导航关系，不授予任何成员文档的访问权限。</summary>
+/// <summary>作者手动建立的关联。同一作者的成员随当前网页只读预览，不改变独立分享、评论或编辑权限。</summary>
 [BsonIgnoreExtraElements]
 public class HostedDocumentGroup
 {

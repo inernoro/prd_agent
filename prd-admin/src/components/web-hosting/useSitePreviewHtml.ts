@@ -37,10 +37,11 @@ export interface SitePreviewHtmlSite {
   contentShape?: 'self-contained-html' | 'multi-file';
   requiresPreviewBridge?: boolean;
   shareAccess?: { token: string; password?: string };
+  relatedFromSiteId?: string;
 }
 
 function cacheKey(site: SitePreviewHtmlSite) {
-  return `${site.shareAccess?.token ?? 'account'}::${site.shareAccess?.password ?? ''}::${site.id}::${!!site.isCodeVideo}::${site.siteUrl}::${site.contentShape ?? ''}::${site.wrappedAssetType ?? ''}::${shouldFetchPreviewHtml(site)}`;
+  return `${site.shareAccess?.token ?? 'account'}::${site.shareAccess?.password ?? ''}::${site.relatedFromSiteId ?? ''}::${site.id}::${!!site.isCodeVideo}::${site.siteUrl}::${site.contentShape ?? ''}::${site.wrappedAssetType ?? ''}::${shouldFetchPreviewHtml(site)}`;
 }
 
 function loadSrcDoc(site: SitePreviewHtmlSite, key: string): PreviewRead {
@@ -50,10 +51,12 @@ function loadSrcDoc(site: SitePreviewHtmlSite, key: string): PreviewRead {
   const controller = site.isCodeVideo ? new AbortController() : undefined;
   const task = (async (): Promise<CacheEntry> => {
     try {
-      const filmOptions: [signal?: AbortSignal, codeFilm?: boolean] = controller ? [controller.signal, true] : [];
+      const relatedFrom = site.relatedFromSiteId;
+      const filmOptions: [signal?: AbortSignal, codeFilm?: boolean, relatedFrom?: string] =
+        relatedFrom ? [controller?.signal, !!controller, relatedFrom] : controller ? [controller.signal, true] : [];
       const res = site.shareAccess
         ? await getShareSiteContent(site.shareAccess.token, site.id, site.shareAccess.password, ...filmOptions)
-        : await getSiteContent(site.id, controller ? { preview: true, codeFilm: true, signal: controller.signal } : { preview: true });
+        : await getSiteContent(site.id, { preview: true, ...(controller && { codeFilm: true, signal: controller.signal }), ...(relatedFrom && { relatedFrom }) });
       if (res.success && res.data?.html) {
         const html = res.data.html;
         // 打包型 SPA（入口是外链 module 脚本）必须留在直链：srcDoc 的不透明源会让模块脚本
@@ -75,7 +78,7 @@ function loadSrcDoc(site: SitePreviewHtmlSite, key: string): PreviewRead {
     if (inflight.get(key) !== read) return;
     inflight.delete(key);
     // 成片内含完整音轨，关闭后释放。重开时取回最新选帧、配音及重试结果。
-    if (!site.isCodeVideo && !result.error) cache.set(key, result);
+    if (!site.isCodeVideo && !site.relatedFromSiteId && !result.error) cache.set(key, result);
   });
   return read;
 }

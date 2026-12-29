@@ -17,7 +17,7 @@ export interface RelatedDocument {
   canEditTags?: boolean;
   tags?: string[];
   mentions?: Array<{ commentId: string; authorName: string; sourceSiteId: string; sourceTitle: string; label: string }>;
-  preview?: { id: string; siteUrl: string; entryFile: string; isCodeVideo?: boolean; coverImageUrl?: string | null; wrappedAssetType?: string; contentShape?: 'self-contained-html' | 'multi-file'; requiresPreviewBridge?: boolean; useShareAccess: boolean };
+  preview?: { id: string; siteUrl: string; entryFile: string; relatedFromSiteId?: string; pdfAssetUrl?: string; isCodeVideo?: boolean; coverImageUrl?: string | null; wrappedAssetType?: string; contentShape?: 'self-contained-html' | 'multi-file'; requiresPreviewBridge?: boolean; useShareAccess: boolean };
 }
 export interface RelatedDocuments {
   contextLabel?: string;
@@ -79,7 +79,7 @@ export interface RelatedSummary {
   isMain: boolean;
   titles: string[];
   /** 关联里的第一个视频（不含自己）；旧接口没有这个字段 */
-  video?: { id: string; title: string } | null;
+  video?: { id: string; title: string; relatedFromSiteId?: string } | null;
 }
 export function getRelatedSummaries(siteIds: string[]) {
   return apiRequest<{ items: Record<string, RelatedSummary> }>(`/api/web-pages/related-documents/summaries?${new URLSearchParams({ siteIds: siteIds.join(',') })}`);
