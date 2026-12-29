@@ -114,7 +114,7 @@ async function save(p,name,delay=950){
     const area=Array.from(main.querySelectorAll('[data-work-content], [data-tour-id=report-overview] section, [data-testid=monthly-report-list] h3,textarea')).find(el=>el.getBoundingClientRect().height>0);
     const taps=[...document.querySelectorAll('button[aria-label="报告快捷操作"],button[aria-label="作品更多"],button[aria-label="周次范围"],button[aria-label="选择月份"],button[aria-label="月报范围"],button[aria-label="周报更多"],button[aria-label^="切换报告栏目"],button[aria-label="选择团队"],button[aria-label="团队周次"]')].map(el=>{const r=el.getBoundingClientRect();return [el.getAttribute("aria-label"),r.width,r.height]});
     const root=document.querySelector('[data-cds-widget-root]');
-    const guard=main.matches('.mh-sheet')&&root?[root.getAttribute('aria-hidden'),getComputedStyle(root).isolation]:null;
+    const guard=main.matches('.mh-sheet')&&root?[root.getAttribute('aria-hidden'),getComputedStyle(root).isolation,getComputedStyle(root).display]:null;
     return {guard,taps,contentTop:area?.getBoundingClientRect().y,width:innerWidth,height:innerHeight,theme:document.documentElement.dataset.theme,clipped:clipped.slice(0,16),body:document.body.scrollWidth,route:location.pathname.split('/')[1],visible:!!document.body.innerText.trim(),broken:[...document.images].filter(i=>i.complete&&i.currentSrc&&!i.naturalWidth).length};
   });
   results.measurements.push({name,...info});
@@ -122,7 +122,7 @@ async function save(p,name,delay=950){
   mark(name);
   assert.ok(info.taps.every(([,w,h])=>w>=44&&h>=44),name+' phone touch size');
   assert.ok(info.body<=info.width+1,name+' page overflow');
-  if(info.guard) assert.deepEqual(info.guard,['true','isolate'],name+' preview overlay');
+  if(info.guard) assert.deepEqual(info.guard,['true','isolate','block'],name+' preview overlay');
 }
 async function theme(p,key){
   if(await p.evaluate(()=>(document.documentElement.dataset.theme||'dark'))!==key){
@@ -147,6 +147,30 @@ async function check(p,engine){
   await theme(p,small?'light':'dark');
   const snap=(key,delay)=>save(p,engine+'-'+key,delay);
   const work=modal(p),content=work.locator('[data-work-content]');
+  async function waitPrimary(i) {
+    const ready=content.locator('button[aria-label="放大查看作品"] img');
+    const error=content.getByText('图片未加载，点此重试',{exact:true});
+    const primary=ready.or(error).first();
+    const start=Date.now();
+    if(i===3) {
+      await pause(p,550);
+      if(await btn(p,'正在加载图片').count())await snap('image-loading',0);
+    }
+    try{await primary.waitFor({state:'visible',timeout:16500})}
+    catch(e){
+      if(!await btn(p,'重新加载图片').isVisible())throw e;
+      await snap('image-slow-'+i,80);
+      await btn(p,'重新加载图片').tap();
+      await primary.waitFor({state:'visible',timeout:30000});
+    }
+    (results.imageTimings??=[]).push([engine,i,Date.now()-start,await ready.count()]);
+    if(i===2){
+      const thumbs=content.locator('button[aria-label^="查看第 "]');
+      await thumbs.last().scrollIntoViewIfNeeded();
+      await content.locator('[aria-label="图片暂不可用"]').nth(8).waitFor({state:'attached',timeout:23000});
+      await thumbs.first().scrollIntoViewIfNeeded();
+    }else assert.ok(await ready.count(),engine+' expected original image in work '+i);
+  }
   async function part(name,fn) {
     try {await fn();mark(engine+' '+name+' passed')}
     catch(e){
@@ -175,6 +199,7 @@ async function check(p,engine){
     const detail=(await (await resp).json()).data;
     const view=await content.getAttribute('data-work-content');
     assert.equal(view,type);
+    if(type==='image')await waitPrimary(i);
     await snap('work-'+i+'-'+type,1900);
     if(type==='article') {
       assert.ok(await content.locator('.arena-markdown').evaluate(el=>el.innerText.trim().length>30));
@@ -183,7 +208,7 @@ async function check(p,engine){
       assert.ok(scroll[0]<=scroll[1]+1||scroll[2]>0);
       (results.articles??=[]).push([engine,i,scroll[2]]);
       await work.getByRole('button',{name:'配图',exact:true}).tap();
-      await content.locator('img').first().waitFor({state:'attached'});
+      await waitPrimary(i);
     }
     const stage=content.locator('button[aria-label="放大查看作品"] img').first();
     await pause(p,2600);
@@ -383,6 +408,7 @@ async function check(p,engine){
     await p.waitForURL(url=>url.pathname==='/showcase');await snap('showcase',1900);
     await btn(p,'搜作品名或作者').tap();await snap('showcase-search',500);await btn(p,'关闭搜索').tap();await pause(p,350);
     const item=p.locator('.work-card-open').first();await item.tap();await content.waitFor();
+    if(await content.getAttribute('data-work-content')==='image')await waitPrimary('public');
     await snap('public',2600);
     await p.goBack();await work.waitFor({state:'hidden'});await item.waitFor();assert.equal(new URL(p.url()).pathname,'/showcase');
     await p.locator('[data-tour-id=showcase-tabs]').getByText('视频',{exact:true}).tap();
