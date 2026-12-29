@@ -14,7 +14,7 @@ import { Field, tone } from './pieces';
 import { ProbeList } from './Probes';
 import { ScopePicker } from './ScopePicker';
 import { DirectionFace } from './Stars';
-import { growingRun, useSession, useWorkbench } from './store';
+import { growingRun, runningOf, useSession, useWorkbench } from './store';
 
 /** 一份材料先列这么多段，再多的点开看 */
 const PAGE = 30;
@@ -60,6 +60,22 @@ function Paragraphs({ material, pinned, onPin }: { material: EmergenceMaterial; 
  * 点开花盘看到的：我要做什么，参考了哪几份、每一段被谁用了、哪些还没人用。
  * 底部可以再长一个主方向：说一句想要什么，或者直接用没人用的段落。
  */
+/** 对照原话和材料时再展开阅读，原点只占一个标题的位置。 */
+function OriginGoals() {
+  const session = useSession(), busy = useWorkbench(s => s.busy), grow = useWorkbench(s => s.grow);
+  const o = session.origin;
+  if (!o) return null;
+  const asked = o.asked ?? (session.focus || [...session.messages].reverse().find(m => m.role === 'user')?.text);
+  const showAsked = asked && asked.trim() !== o.title.trim();
+  if (!showAsked && !o.stated && !o.gap) return null;
+  return <dl className="emw-goals" data-testid="origin-goals">
+    {showAsked && <div><dt>你的原话</dt><dd data-testid="goal-asked">{asked}</dd></div>}
+    {o.stated && <div><dt>材料里的目标</dt><dd data-testid="goal-stated">{o.stated}</dd></div>}
+    {o.gap && <div><dt>两者的分歧</dt><dd data-testid="goal-gap">{o.gap}
+      {session.canEdit && <Button variant="secondary" size="sm" data-testid="grow-gap" disabled={busy || Boolean(runningOf(session))} onClick={() => void grow({ kind: 'root', prompt: o.gap })}><Sprout size={13} aria-hidden />从这里长一个方向</Button>}</dd></div>}
+  </dl>;
+}
+
 export function OriginPanel({ onClose }: { onClose: () => void }) {
   const session = useSession();
   const patch = useWorkbench((s) => s.patch), grow = useWorkbench((s) => s.grow), setGoal = useWorkbench((s) => s.setGoal), waiting = useWorkbench((s) => s.busy);
@@ -79,6 +95,7 @@ export function OriginPanel({ onClose }: { onClose: () => void }) {
       <header><Sun /><h2>我要做什么</h2><Button variant="ghost" size="sm" aria-label="收起目标" onClick={onClose}><X size={16} /></Button></header>
       <div className="emw-panel-body">
         <div className="emw-goal"><Field key={session.origin?.title} label="目标" quiet long required maxLength={60} testId="goal" value={session.origin?.title ?? session.title} disabled={!session.canEdit} onSave={(goal) => void setGoal(goal)} /></div>
+        <OriginGoals />
         <ProbeList target={session.origin?.id} />
         {session.origin?.id && <NoteList title="整棵树都带着" nodeId={session.origin.id} own={session.origin.notes} />}
         <h3 className="emw-roots-title">参考的原文</h3>

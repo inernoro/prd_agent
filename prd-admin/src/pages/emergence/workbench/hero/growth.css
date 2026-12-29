@@ -1,0 +1,90 @@
+/* 发起动作与工作台用同一个原点。交接前保留画布的尺寸，让 React Flow 按最终大小排版。 */
+/* 写入本棵树的历史深链时，工作台已经在展示进度。离开工作台仍由全局导航接管。 */
+body:has(.emw[data-held], .emw[data-sprout]) .map-navigation-progress { visibility: hidden; }
+.emw[data-mode=home] .emw-hero h1 span { transition: color .38s ease-out, text-shadow .55s ease-out; }
+.emw[data-mode=home] .emw-hero:has(.emw-question textarea:not(:placeholder-shown)) h1 span:first-child {
+  color: color-mix(in srgb,var(--text-primary) 76%,var(--emw-blast-core));
+  text-shadow: 0 0 .38em color-mix(in srgb,var(--emw-blast) 39%,transparent);
+}
+.emw[data-mode=home] .emw-hero:has([data-testid=compose-launch]:enabled:is(:hover,:focus-visible)) h1 span + span,
+.emw[data-mode=home][data-held] .emw-hero h1 span + span {
+  color: var(--emw-blast-core); text-shadow: 0 0 .45em color-mix(in srgb,var(--emw-blast) 46%,transparent);
+}
+.emw[data-sprout] {
+  --growth-tree: 0; --growth-tools: 0; --growth-handover: 0;
+}
+.emw[data-sprout] .emw-home {
+  position: absolute; inset: 56px 0 0; pointer-events: none; overflow: hidden;
+  animation: emw-release-home .52s ease-in forwards;
+}
+.emw[data-sprout] .emw-home h1 { visibility: hidden; }
+.emw[data-sprout] .emw-home .emw-recent { opacity: 0; }
+.emw[data-sprout] .emw-home .emw-compose { transform-origin: right center; animation: emw-release-input .45s cubic-bezier(.45,0,.8,.4) forwards; }
+.emw[data-held][data-mode=home] .emw-hero > div:first-child { opacity: 1; }
+.emw[data-held][data-mode=home] .emw-compose { transition: opacity .35s; opacity: .66; }
+@keyframes emw-release-input { to { transform: scale(.05,.18); opacity: 0; } }
+@keyframes emw-release-home { to { opacity: 0; visibility: hidden; } }
+
+.emw[data-mode=gather][data-sprout=still][data-phase] .emw-core {
+  top: var(--growth-y); left: var(--growth-x); width: var(--growth-d); transform: translate(-50%,-50%);
+  transition: none; opacity: 1;
+}
+.emw[data-mode=gather][data-sprout=live][data-phase] .emw-core { opacity: 0; transition: none; }
+.emw[data-sprout] .emw-hero-fx { opacity: calc(1 - var(--growth-handover)); }
+.emw[data-sprout] .emw-sky { opacity: var(--growth-handover); will-change: opacity; }
+.emw[data-mode=gather][data-sprout] .emw-sky :is(path,circle) { opacity: .28; transition: none; }
+.emw[data-sprout] :is(.emw-canvas, .emw-top-actions) { pointer-events: none; }
+/* 整树在阅读标题时先栅格化，亮度不超过一个色阶。保持单个合成层，移动途中不再逐张首绘。 */
+.emw[data-sprout] .emw-canvas { opacity: max(.003,var(--growth-tree)); will-change: opacity; }
+.emw[data-sprout] .emw-top-actions { opacity: var(--growth-tools); }
+.emw[data-sprout] .emw-sun { opacity: var(--growth-handover); }
+
+.emw-grow, .emw-growing-part, .emw-growing-part > svg {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none;
+}
+.emw-grow { z-index: 2; isolation: isolate; }
+.emw-grow :is(.emw-idea-glyph,.emw-new-planet,.emw-new-title,.emw-idea-caption) {
+  position: absolute; left: 0; top: 0; margin: 0; opacity: 0; will-change: transform,opacity; text-align: center;
+}
+.emw-idea-glyph { line-height: 1.12; color: var(--text-primary); }
+.emw-idea-glyph[data-gold] { color: var(--emw-blast-core); text-shadow: 0 0 .5em color-mix(in srgb, var(--emw-blast) 65%,transparent); }
+.emw-idea-caption {
+  font-weight: 500; font-size: clamp(19px, min(1.84vw, 3.55vh), 32px); line-height: 1.42;
+  max-width: min(66%, 28em); width: max-content;
+  color: color-mix(in srgb, var(--text-primary) 88%, var(--emw-blast-core));
+  letter-spacing: .035em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; text-wrap: balance; overflow-wrap: anywhere;
+}
+.emw-growing-part { color: var(--planet); }
+.emw-growing-part > svg { opacity: 0; }
+.emw-new-planet {
+  width: 80px; height: 80px; border-radius: 50%;
+  box-shadow: 0 0 45px color-mix(in srgb, var(--planet) 30%, transparent);
+}
+.emw-new-title {
+  width: 25%; color: var(--text-primary); font-size: clamp(16px,1.4vw,26px); font-weight: 610; line-height: 1.32;
+  text-wrap: balance; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+.emw-idea-status {
+  position: absolute; bottom: 3%; left: 10%; width: 80%; display: grid; gap: 3px; text-align: center;
+  justify-items: center; color: var(--text-secondary); font-size: 14px; opacity: 0;
+}
+.emw-idea-status > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; max-width: 100%; }
+.emw-idea-status > div { display: flex; align-items: center; justify-content: center; gap: 12px; color: var(--text-muted); font-size: 13px; min-height: 32px; }
+.emw-idea-status button { pointer-events: auto; }
+.emw[data-sprout=still] .emw-grow * { animation: none; }
+@media (height < 625px) {
+  .emw-idea-caption { font-size: 18px; -webkit-line-clamp: 1; }
+  .emw-new-title { font-size: 14px; -webkit-line-clamp: 1; }
+  .emw-idea-status { bottom: 1%; }
+}
+@media (width <= 767px) {
+  .emw[data-mode=gather][data-sprout=live][data-phase] .emw-core { opacity: var(--growth-handover); }
+  .emw[data-mode=gather][data-sprout=live] .emw-core > img { opacity: 1; }
+  .emw[data-mode=gather][data-sprout=live] .emw-core > .emw-star-bare { opacity: 0; }
+  .emw[data-sprout] .emw-home { top: 0; }
+  .emw[data-sprout] .emw-home .emw-compose { transform-origin: 92% 0; }
+  .emw-idea-caption { font-size: clamp(16px, 4.9vw, 19px); }
+  .emw-new-title { width: 28%; font-size: 14px; -webkit-line-clamp: 3; }
+  .emw-idea-status { font-size: 12px; }
+}

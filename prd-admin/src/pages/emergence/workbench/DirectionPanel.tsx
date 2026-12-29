@@ -4,6 +4,8 @@ import { Button } from '@/components/design/Button';
 import { TraceDialog } from '@/components/emergence/Handoff';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
+import { BranchTrail } from './BranchTrail';
+import { pathTo } from './treeLayout';
 import type { EmergenceNote, EmergenceNoteKind, EmergenceWork, InheritedNote } from '@/services/contracts/emergence';
 import { foundOf, kidsOf, NOTE_LABEL, ORIGIN, parentsOf, triedOf, WORK_LABEL, type Direction } from './model';
 import { Evidence, Field, Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
@@ -99,6 +101,7 @@ export function DirectionPanel({ direction, onClose }: { direction: Direction; o
     <div className="emw-panel" data-testid="direction-panel" data-direction={direction.id}>
       <header><DirectionFace session={session} direction={direction} size={34} /><h2>{direction.title}</h2><Button variant="ghost" size="sm" aria-label="收起方向" onClick={onClose}><X size={16} /></Button></header>
       <div className="emw-panel-body">
+        {isMobile && up && <BranchTrail session={session} path={pathTo(session, direction.id)} onJump={id => patch({ selected: id })} />}
         <section className="emw-facts" aria-label="现在的情况">
           <p><StatusChip direction={direction} /><Score label="价值" value={direction.value} /><Score label="难度" value={direction.difficulty} /></p>
           {up && <div className="emw-from" data-testid="panel-up">{direction.wish ? `${direction.wishKind ? `按${NOTE_LABEL[direction.wishKind]}` : '照'}「${direction.wish}」长自` : '拆自'}{go(up)}</div>}
