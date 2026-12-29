@@ -116,7 +116,7 @@ async function theme(p,key){
 
 const evidence=async(p,engine,el,name,title,expectText,stage,id='report')=>{
   if(engine==='webkit')name='1'+name.slice(1);
-  await box(p,el,title.split(/[，。]/)[0].slice(0,16));
+  await box(p,el,name.endsWith('-month') ? '写月报' : title.split(/[，。]/)[0].slice(0,8));
   try{
     await shot(p,out,name,title,{theme:await p.evaluate(()=>document.documentElement.dataset.theme||'dark'),expectText,environment:target,commit,mobilePathId:id+'-'+engine,mobileStage:stage,breadcrumb:'MAP / 手机首页 / '+(id==='report'?'周报':'大家最近做的'),module:id==='report'?'周报':'作品',allowBlockingOverlay:id==='work'});
   }finally{await clearBoxes(p)}
