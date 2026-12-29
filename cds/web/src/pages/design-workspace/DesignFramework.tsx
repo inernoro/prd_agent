@@ -535,20 +535,24 @@ function isMobileFramework(profile: DesignFrameworkProfile): boolean {
 }
 
 function frameworkBrandStyle(profile: DesignFrameworkProfile): CSSProperties {
-  const p0 = profile.palettes.primary[0]?.lightHex || profile.livePreview.accentHex;
-  const p1 = profile.palettes.primary[1]?.lightHex || p0;
-  const p2 = profile.palettes.primary[2]?.lightHex || profile.livePreview.accentHex || p0;
-  const p3 = profile.palettes.primary[3]?.lightHex || profile.palettes.primary[0]?.softLightHex;
-  const n0 = profile.palettes.neutral[0]?.lightHex;
-  const n1 = profile.palettes.neutral[1]?.lightHex;
-  const n2 = profile.palettes.neutral[2]?.lightHex;
-  const n3 = profile.palettes.neutral[3]?.lightHex;
-  const n4 = profile.palettes.neutral[4]?.lightHex;
-  const n5 = profile.palettes.neutral[5]?.lightHex;
-  const n6 = profile.palettes.neutral[6]?.lightHex;
-  const sOk = profile.palettes.semantic[0]?.lightHex;
-  const sWarn = profile.palettes.semantic[1]?.lightHex;
-  const sDanger = profile.palettes.semantic[2]?.lightHex;
+  const brandPrimary = profile.palettes.primary.filter(sw => !/^--primary-foreground$/i.test(sw.cssVar));
+  const p0 = brandPrimary[0]?.lightHex || profile.livePreview.accentHex;
+  const p1 = brandPrimary[1]?.lightHex || p0;
+  const p2 = brandPrimary[2]?.lightHex || profile.livePreview.accentHex || p0;
+  const p3 = brandPrimary[3]?.lightHex || brandPrimary[0]?.softLightHex;
+  const stageNeutral = profile.palettes.neutral.filter(sw => !/^--(?:primary-foreground|status-ink)$/i.test(sw.cssVar));
+  const pickNeutral = (pattern: RegExp, fallbackIdx: number) =>
+    stageNeutral.find(sw => pattern.test(sw.cssVar))?.lightHex ?? stageNeutral[fallbackIdx]?.lightHex;
+  const n0 = pickNeutral(/^--(?:surface-base|bg-base|background)$/i, 0);
+  const n1 = pickNeutral(/^--(?:surface-raised|bg-card|card)$/i, 1);
+  const n2 = pickNeutral(/^--(?:hairline|border-faint|border)$/i, 2);
+  const n3 = pickNeutral(/^--(?:hairline-strong|border-subtle|surface-sunken)$/i, 3);
+  const n4 = pickNeutral(/^--(?:foreground|text-primary)$/i, 4);
+  const n5 = pickNeutral(/^--(?:text-secondary|muted-foreground)$/i, 5);
+  const n6 = pickNeutral(/^--(?:muted-foreground|text-muted)$/i, 6);
+  const sOk = profile.palettes.semantic.find(sw => /^--(?:ok|success)/i.test(sw.cssVar))?.lightHex ?? profile.palettes.semantic[0]?.lightHex;
+  const sWarn = profile.palettes.semantic.find(sw => /^--(?:warn|warning)/i.test(sw.cssVar))?.lightHex ?? profile.palettes.semantic[1]?.lightHex;
+  const sDanger = profile.palettes.semantic.find(sw => /^--(?:bad|danger|destructive|error)/i.test(sw.cssVar))?.lightHex ?? profile.palettes.semantic[2]?.lightHex;
   const onBrand = profile.systemKey === 'cds' ? 'rgb(16, 19, 25)' : 'rgb(255, 255, 255)';
 
   return {

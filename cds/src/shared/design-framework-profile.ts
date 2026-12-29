@@ -829,17 +829,30 @@ function bucketExtractedColors(colors: ColorSwatchSpec[]): {
   const special: ColorSwatchSpec[] = [];
 
   for (const sw of colors) {
-    const key = `${sw.cssVar} ${sw.name} ${sw.use}`.toLowerCase();
-    if (/--series|--chart|图表|数据系列|专用/.test(key)) {
+    const v = sw.cssVar.toLowerCase();
+    const hasRealVar = v.startsWith('--') && !v.startsWith('--token-color-');
+    if (hasRealVar) {
+      if (/^--(?:series|chart)/.test(v)) {
+        special.push(sw);
+      } else if (/^--(?:ok|warn|bad|danger|error|info|status)/.test(v)) {
+        semantic.push(sw);
+      } else if (/^--(?:primary-foreground|surface|bg|hairline|border|foreground|muted|text)/.test(v)) {
+        neutral.push(sw);
+      } else if (/^--(?:primary|brand|accent)/.test(v)) {
+        primary.push(sw);
+      } else {
+        primary.push(sw);
+      }
+      continue;
+    }
+
+    const key = `${sw.name} ${sw.use}`.toLowerCase();
+    if (/图表|数据系列|专用/.test(key)) {
       special.push(sw);
-    } else if (/--ok|--warn|--bad|--danger|--error|--info|--status|正常|成功|待确认|警告|异常|错误|信息|状态前景/.test(key)) {
+    } else if (/主操作文字|背景|卡片|弹层|输入|内嵌|分隔|边框|正文|辅助文字|灰/.test(key)) {
+      neutral.push(sw);
+    } else if (/正常|成功|待确认|警告|异常|错误|状态前景|信息状态/.test(key) || sw.name.trim() === '信息') {
       semantic.push(sw);
-    } else if (/--primary-foreground|主操作文字/.test(key)) {
-      neutral.push(sw);
-    } else if (/--primary|--brand|--accent|主操作|主色|品牌|强调/.test(key)) {
-      primary.push(sw);
-    } else if (/--surface|--bg|--hairline|--border|--foreground|--muted|--text|背景|卡片|弹层|输入|内嵌|分隔|边框|正文|文字|灰/.test(key)) {
-      neutral.push(sw);
     } else {
       primary.push(sw);
     }

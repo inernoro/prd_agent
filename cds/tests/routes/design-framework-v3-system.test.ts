@@ -1253,6 +1253,11 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     const richTokens = {
       colors: [
         { name: '工作区背景', light: 'hsl(30 28% 96%)', dark: 'hsl(222 14% 6%)', use: '--surface-base · 页面底层' },
+        { name: '卡片和弹层', light: 'hsl(0 0% 100%)', dark: 'hsl(222 12% 13%)', use: '--surface-raised · 抬升表面' },
+        { name: '输入和内嵌区', light: 'hsl(30 24% 91%)', dark: 'hsl(222 16% 4%)', use: '--surface-sunken · 凹陷表面' },
+        { name: '分隔线', light: 'hsl(30 15% 84%)', dark: 'hsl(222 10% 18%)', use: '--hairline · 细边界' },
+        { name: '正文', light: 'hsl(24 20% 15%)', dark: 'hsl(240 6% 90%)', use: '--foreground · 正文和标签' },
+        { name: '辅助文字', light: 'hsl(24 10% 40%)', dark: 'hsl(240 4% 60%)', use: '--muted-foreground · 描述和次级信息' },
         { name: '主操作', light: 'hsl(24 90% 50%)', dark: 'hsl(24 100% 60%)', use: '--primary · 主操作和主要焦点' },
         { name: '主操作文字', light: 'hsl(0 0% 100%)', dark: 'hsl(0 0% 100%)', use: '--primary-foreground · 主操作背景上的文本' },
         { name: '正常', light: 'hsl(161 94% 30%)', dark: 'hsl(158 64% 52%)', use: '--ok · 状态标记' },
@@ -1300,9 +1305,17 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     const cdsFw = ws.frameworks.find(f => f.id === 'FW-CDS-UI')!;
     const resolved = resolveFrameworkProfile(cdsFw, cdsFw.versions[0]);
 
-    // 1. Semantic color bucketing extracts real CSS variable names (zero --token-color-*) and keeps --primary-foreground out of primaryColors
+    // 1. Semantic color bucketing extracts real CSS variable names (zero --token-color-*) and keeps --primary-foreground out of primaryColors & stage muted text
     expect(resolved.primaryColors.map(c => c.cssVar)).toEqual(['--primary']);
-    expect(resolved.neutralColors.map(c => c.cssVar)).toEqual(['--surface-base', '--primary-foreground']);
+    expect(resolved.neutralColors.map(c => c.cssVar)).toEqual([
+      '--surface-base',
+      '--surface-raised',
+      '--surface-sunken',
+      '--hairline',
+      '--foreground',
+      '--muted-foreground',
+      '--primary-foreground',
+    ]);
     expect(resolved.semanticColors.map(c => c.cssVar)).toEqual(['--ok']);
     expect(resolved.specialColors.map(c => c.cssVar)).toEqual(['--series-1']);
 
@@ -1369,6 +1382,8 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     );
     expect(componentsHtml).toContain('fw2-comp-grid');
     expect(componentsHtml).toContain('data-testid="toggle-raw-components-doc"');
+    expect(componentsHtml).toContain('--fw-stage-muted:hsl(24 10% 40%)');
+    expect(componentsHtml).not.toContain('--fw-stage-muted:hsl(0 0% 100%)');
 
     // 6. 04 states renders live core feedback state specimens even for raw-material frameworks and drops broken 01 tab label
     const statesHtml = renderToStaticMarkup(
