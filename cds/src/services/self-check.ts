@@ -153,19 +153,21 @@ export async function readHttpSelfCheckStats(store: HttpLogSink | null, initiali
   if (!read) return null;
   // 上限 5000 条：30 分钟里超过这个量的实例，统计会截到最近 5000 条，
   // 比例仍然成立，只是样本量少报——宁可少报也不拉整个集合。
-  const rows = await read({ layer: 'master', since: new Date(sinceMs), limit: 5000, sort: 'recent' });
+  const since = new Date(sinceMs);
+  const summary = await store.masterSelfCheckSummary?.(since, 5000);
+  const rows = summary ? [] : await read({ layer: 'master', since, limit: 5000, sort: 'recent' });
   // 恢复流可能给浏览器200，但原上游失败必须被常设监控读到；有限查询不扫描整个集合。
   const streamErrors = await read({ layer: 'forwarder', minStatus: 500,
     pathContains: '/_cds/api/', since: new Date(nowMs - 6 * 60 * 60_000), limit: 5000, sort: 'recent' });
-  const branches = rows
+  const branches = (summary?.durations ?? rows
     .filter((r) => r.method === 'GET' && (r.path === '/api/branches' || r.path.startsWith('/api/branches?')))
-    .map((r) => r.durationMs)
+    .map((r) => r.durationMs))
     .filter((ms) => Number.isFinite(ms));
   const sorted = [...branches].sort((a, b) => a - b);
   const p95 = sorted.length === 0 ? null : sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1))];
   return {
-    requests: rows.length,
-    serverErrors: rows.filter((r) => r.status >= 500).length,
+    requests: summary?.requests ?? rows.length,
+    serverErrors: summary?.serverErrors ?? rows.filter((r) => r.status >= 500).length,
     branchesP95Ms: p95,
     branchesRequests: branches.length,
     widgetStreamFailures: streamErrors.filter(r => /^\/_cds\/api\/(?:branches\/stream|activity-stream)(?:\?|$)/.test(r.path)).length,
