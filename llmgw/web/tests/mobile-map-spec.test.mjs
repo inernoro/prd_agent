@@ -220,6 +220,7 @@ test('评审修复回归守卫：移动端快捷新建参数、全耗尽/停用�
 
     const mobileCss = read('src/components/a3/mobile-shell.css');
     assert.ok(mobileCss.includes('.a3-bulk') && mobileCss.includes('74px + env(safe-area-inset-bottom'), '手机端批量条应抬升到五槽底栏之上避免遮挡');
+    assert.ok(!mobileCss.includes('flex-wrap: nowrap !important;'), '手机端操作审计工具栏允许换行，避免分段控件把筛选按钮挤出视口');
 
     const drawer = await server.ssrLoadModule('/src/components/a3/AuditDetailDrawer.tsx');
     assert.match(

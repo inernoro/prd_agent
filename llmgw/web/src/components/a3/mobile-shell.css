@@ -830,11 +830,16 @@
   }
 
   .lg-audits-toolbar {
-    flex-wrap: nowrap !important;
+    flex-wrap: wrap !important;
+  }
+
+  .lg-audits-toolbar > .a3-seg {
+    flex: 1 0 100%;
+    max-width: 100%;
   }
 
   .lg-audits-toolbar > input {
-    flex: 1 1 auto !important;
+    flex: 1 1 140px !important;
     width: auto !important;
     min-width: 0 !important;
     height: 40px !important;
