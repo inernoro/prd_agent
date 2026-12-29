@@ -6,8 +6,8 @@ on:
     inputs:
       access_target:
         type: choice
-        options: [preview]
-        default: preview
+        options: [production]
+        default: production
       access_commit:
         description: '本次验收的 MAP 完整前端版本号'
         type: string
@@ -346,9 +346,15 @@ jobs:
           pnpm -C e2e install --frozen-lockfile --ignore-scripts
           pnpm -C e2e exec playwright install --only-shell chromium
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=18 install -y fonts-noto-cjk
-      - name: Exercise the CDS homepage with the existing preview account
-        if: inputs.access_target != 'production'
+      - name: Use the existing production smoke account on the fixed MAP origin
+        if: inputs.access_target == 'production'
         env:
-          E2E_USER: ${{ secrets.E2E_USER }}
-          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
-        run: node e2e/mobile-access.mjs
+          STABLE_SMOKE_SIGNING_KEY_ID: ${{ vars.STABLE_SMOKE_PROD_SIGNING_KEY_ID }}
+          STABLE_SMOKE_SIGNING_PRIVATE_KEY: ${{ secrets.STABLE_SMOKE_PROD_SIGNING_PRIVATE_KEY }}
+          STABLE_SMOKE_USER: ${{ vars.STABLE_SMOKE_PROD_USER }}
+          STABLE_SMOKE_BASE_URL: ${{ vars.STABLE_SMOKE_PROD_BASE_URL }}
+        run: |
+          set -euo pipefail
+          test "${STABLE_SMOKE_BASE_URL%/}" = 'https://map.ebcone.net'
+          test "$STABLE_SMOKE_USER" = stsmk_prod
+          bash scripts/stable-smoke-login.sh --base https://map.ebcone.net --return-url / | env -u STABLE_SMOKE_SIGNING_PRIVATE_KEY -u STABLE_SMOKE_SIGNING_KEY_ID node e2e/mobile-access.mjs
