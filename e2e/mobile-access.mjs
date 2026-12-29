@@ -200,6 +200,7 @@ async function check(p,engine){
     if(primary){
       if(want)assert.ok(same);
       if(!i||type==='image'){
+        const photoBase=await p.evaluate(()=>window.history.state?.idx);
         await stage.tap();await p.getByRole('button',{name:'放大',exact:true}).last().tap();await pause(p,400);
         if(!i)await p.goBack();else await p.getByRole('button',{name:'关闭',exact:true}).last().tap();
         await content.waitFor();
@@ -208,7 +209,9 @@ async function check(p,engine){
           await pause(p,330);await p.goForward();await btn(p,'放大').waitFor();
           assert.equal(new URL(p.url()).searchParams.get('workPhoto'),'1');
           await snap('photo-forward',500);
-          await p.goBack();await btn(p,'放大').waitFor({state:'hidden'});
+          await p.getByRole('button',{name:'关闭',exact:true}).last().tap();await btn(p,'放大').waitFor({state:'hidden'});
+          await pause(p,350);
+          (results.closedHistory??=[]).push([engine,'photo',photoBase,await p.evaluate(()=>window.history.state?.idx)]);
           mark(engine+' forward restored photo');
         }
       }
@@ -321,10 +324,12 @@ async function check(p,engine){
     assert.ok(bottom>100&&Math.abs(bottom-returned)<25);
     const middle=await overview.evaluate(el=>el.scrollTop=Math.round(el.scrollTop/2));
     await pause(p,360);
+    const editorBase=await p.evaluate(()=>window.history.state?.idx);
     await section(p).tap();await dialog(p,'报告栏目').waitFor();await pause(p,440);
     await p.goForward();await dialog(p,'报告栏目').waitFor({state:'hidden'});await back.waitFor();await pause(p,750);
     assert.equal(await section(p).count(),0);mark(engine+' forward restored editor with no overlay');
-    await p.goBack();await card.waitFor();await pause(p,980);
+    await back.tap();await card.waitFor();await pause(p,980);
+    (results.closedHistory??=[]).push([engine,'report',editorBase,await p.evaluate(()=>window.history.state?.idx)]);
     await waitForList();
     const restored=await overview.evaluate(el=>el.scrollTop);
     (results.weekHistory??=[]).push([engine,middle,restored]);assert.ok(Math.abs(middle-restored)<25);
@@ -408,6 +413,10 @@ async function check(p,engine){
     await sheet.getByRole('button',{name:/记日报/}).first().tap();
     await p.waitForURL(url=>url.pathname==='/report-agent');await section(p).waitFor();await snap('quick-day',1800);
     assert.match(await section(p).getAttribute('aria-label'),/当前日常记录/);await home(p);
+  });
+  await part('history-index',async()=>{
+    const closed=results.closedHistory?.filter(v=>v[0]===engine)||[];
+    assert.equal(closed.length,2);assert.ok(closed.every(v=>Number.isInteger(v[2]) && v[2]===v[3]),'after forward and close the history index should match');
   });
   if(!small)await part('desktop',async()=>{
     const ctx=await p.context().browser().newContext({viewport:{width:1440,height:940},storageState:await p.context().storageState(),locale:'zh-CN'});
