@@ -1121,6 +1121,8 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
   main { padding: 24px; max-width: 1100px; margin: 0 auto; }
   header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
   button.primary { background: #7c3aed; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+  .tabs button { background: #e2e8f0; border: 0; border-radius: 999px; padding: 6px 12px; }
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   th, td { text-align: left; padding: 10px 12px; }
 </style></head>
@@ -1130,6 +1132,10 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
       <h1>常用模型单价</h1>
       <button type="button" class="primary">按参考价一键填好</button>
     </header>
+    <div class="tabs">
+      <button type="button">全部</button>
+      <button type="button">文本</button>
+    </div>
     <table>
       <thead><tr><th>模型名称</th><th>近 30 天调用</th><th>操作</th></tr></thead>
       <tbody><tr><td>doubao-tts-1.0</td><td>1.1k 次</td><td><a href="#edit">去模型页</a></td></tr></tbody>
@@ -1138,7 +1144,43 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
 </body>
 </html>`;
 
-    // 劣化实现页：偷偷加了 6 个多余筛选药丸 + 1 条厚重吸底操作条 + 3 处无 ellipsis 的表格单元格硬裁切
+    // 洁净且补全 ARIA + 首屏下方含正常 top-sticky 分节条的候选页：不得因补 role="tab"/aria-pressed 或首屏外 sticky 工具栏被误报
+    const accessibleCleanLiveHtml = `<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head><meta charset="utf-8" /><style>
+  body { margin: 0; background: #f8fafc; color: #0f172a; font-family: sans-serif; }
+  main { padding: 24px; max-width: 1100px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  button.primary { background: #7c3aed; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+  .tabs button { background: #e2e8f0; border: 0; border-radius: 999px; padding: 6px 12px; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { text-align: left; padding: 10px 12px; }
+  .below-fold-sticky { margin-top: 1100px; position: sticky; top: 0; height: 56px; background: #ffffff; display: flex; align-items: center; gap: 12px; padding: 0 16px; }
+  .below-fold-sticky button { background: #e2e8f0; border: 0; border-radius: 6px; padding: 6px 12px; }
+</style></head>
+<body>
+  <main>
+    <header>
+      <h1>常用模型单价</h1>
+      <button type="button" class="primary">按参考价一键填好</button>
+    </header>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" aria-pressed="true">全部</button>
+      <button type="button" role="tab" aria-pressed="false">文本</button>
+    </div>
+    <table>
+      <thead><tr><th>模型名称</th><th>近 30 天调用</th><th>操作</th></tr></thead>
+      <tbody><tr><td>doubao-tts-1.0</td><td>1.1k 次</td><td><a href="#edit">去模型页</a></td></tr></tbody>
+    </table>
+    <section class="below-fold-sticky"><button type="button">分节筛选</button></section>
+  </main>
+</body>
+</html>`;
+
+    // 劣化实现页：额外堆出 7 个冗余筛选控件 + 位于 >350 个 DOM 节点末尾的厚重吸底操作条 + 位于第 170+ 单元格之后的 3 处无 ellipsis 硬裁切
+    const fillerDivs = '<div class="pad-node"></div>'.repeat(350);
+    const fillerRows = '<tr><td>ok</td><td>1</td><td><a href="#ok">ok</a></td></tr>'.repeat(60);
     const bloatedLiveHtml = `<!doctype html>
 <html lang="zh-CN" data-theme="light">
 <head><meta charset="utf-8" /><style>
@@ -1150,6 +1192,7 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
   .extra-filters button { background: #e2e8f0; border: 0; border-radius: 999px; padding: 6px 12px; }
   table { width: 320px; border-collapse: collapse; table-layout: fixed; }
   th, td { text-align: left; padding: 6px; width: 64px; white-space: nowrap; overflow: hidden; }
+  .pad-node { display: none; }
   .heavy-bottom-bar { position: fixed; left: 0; right: 0; bottom: 0; height: 64px; background: #ffffff; border-top: 1px solid #cbd5e1; display: flex; align-items: center; justify-content: flex-end; padding: 0 24px; gap: 12px; }
 </style></head>
 <body>
@@ -1160,15 +1203,21 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
     </header>
     <div class="extra-filters">
       <button type="button" aria-pressed="true">全部</button>
-      <button type="button" aria-pressed="false">仅文本</button>
+      <button type="button" aria-pressed="false">文本</button>
       <button type="button" aria-pressed="false">仅语音</button>
       <button type="button" aria-pressed="false">仅图像</button>
       <button type="button" aria-pressed="false">高耗费</button>
+      <button type="button" aria-pressed="false">仅禁用</button>
+      <button type="button" aria-pressed="false">最近报错</button>
       <select aria-label="额外排序"><option>默认排序</option></select>
     </div>
+    ${fillerDivs}
     <table>
-      <thead><tr><th>超长未省略表头名称展示</th><th>近三十天调用总量统计</th><th>管理操作入口列</th></tr></thead>
-      <tbody><tr><td>doubao-tts-1.0-very-long-identifier</td><td>1123456 次调用</td><td><a href="#edit">打开模型配置页</a></td></tr></tbody>
+      <thead><tr><th>名称</th><th>调用</th><th>操作</th></tr></thead>
+      <tbody>
+        ${fillerRows}
+        <tr><td>doubao-tts-1.0-very-long-identifier</td><td>1123456 次调用超长无省略</td><td><a href="#edit">打开模型配置详情页入口</a></td></tr>
+      </tbody>
     </table>
     <div class="heavy-bottom-bar">
       <button type="button" class="primary">批量导出全部数据</button>
@@ -1191,7 +1240,7 @@ describe('草稿到正式稿全链路保真闭环（Phase 1-3）', () => {
     const server = http.createServer((req, res) => {
       const p = (req.url ?? '/').split('?')[0];
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(p === '/bloated' ? bloatedLiveHtml : cleanProtoHtml);
+      res.end(p === '/bloated' ? bloatedLiveHtml : accessibleCleanLiveHtml);
     });
     await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok));
     const port = (server.address() as { port: number }).port;

@@ -1074,7 +1074,8 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
 
     const horizontalOverflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
 
-    // 反向冗余控件检测 1：统计主内容区（排除左侧导航栏）中的筛选/切换控件数量，防止实现偷偷堆出多余筛选药丸或下拉框
+    // 反向冗余控件检测 1：统计主内容区（排除左侧导航栏与 CDS 预览控件）的筛选/切换控件数量，
+    // 同时覆盖原生表单控件、ARIA 控件以及无 ARIA 属性的原型顶部工具条按钮，避免给实现补无障碍属性反而被误报
     const sidebarSet = new Set(leftSidebars);
     const insideSidebar = el => {
       for (const sb of sidebarSet) {
@@ -1087,43 +1088,77 @@ async function extractLiveDomFingerprint(page, width, height, fallbackTitle) {
       || /CDS[，, ]/i.test(el.getAttribute('aria-label') || ''),
     );
     const filterRoot = [...document.querySelectorAll('main')].find(isVisible) ?? document.body;
-    const filterSelectors = 'select, input[type="search"], [role="combobox"], [role="tab"], button[aria-pressed]';
     const seenFilterEls = new Set();
     let mainFilterControlCount = 0;
-    for (const el of filterRoot.querySelectorAll(filterSelectors)) {
-      if (!isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el) || seenFilterEls.has(el)) continue;
+    const addFilterEl = el => {
+      if (!isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el) || seenFilterEls.has(el)) return;
       seenFilterEls.add(el);
       mainFilterControlCount += 1;
+    };
+    for (const el of filterRoot.querySelectorAll('select, input[type="search"], [role="combobox"]')) {
+      addFilterEl(el);
     }
     for (const inp of filterRoot.querySelectorAll('input[type="text"], input:not([type])')) {
-      if (!isVisible(inp) || insideSidebar(inp) || seenFilterEls.has(inp)) continue;
       const ph = (inp.getAttribute('placeholder') || '') + ' ' + (inp.getAttribute('aria-label') || '');
-      if (/搜|筛|过滤|查找|search|filter/i.test(ph)) {
-        seenFilterEls.add(inp);
-        mainFilterControlCount += 1;
+      if (/搜|筛|过滤|查找|search|filter/i.test(ph)) addFilterEl(inp);
+    }
+    const isInDataRows = el => Boolean(el.closest('table, tbody, tr, [role="grid"], [role="row"]'));
+    const isInBottomBar = el => {
+      let cur = el;
+      while (cur && cur !== document.body) {
+        const cs = getComputedStyle(cur);
+        if ((cs.position === 'fixed' || cs.position === 'sticky') && cur.getBoundingClientRect().top >= vh * 0.55) {
+          return true;
+        }
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+    // 顶部筛选/页签控件不依赖 role="tab" 或 aria-pressed：同一位置无论原型用的是 button 还是无 ARIA 的 tab/seg 子项，
+    // 只要在数据区上方（y <= 280）或明确属于 tablist/toolbar/filter 容器内，都以同等口径计数
+    for (const el of filterRoot.querySelectorAll('button, [role="tab"], [role="tablist"] > a, [role="tablist"] > span, [class*="tabs"] > a, [class*="tabs"] > span, [class*="seg"] > span')) {
+      if (!isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el) || seenFilterEls.has(el)) continue;
+      if (isInDataRows(el) || isInBottomBar(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 260 || r.height > 56) continue;
+      const inToolbarOrTabs = Boolean(el.closest('[role="tablist"], [role="toolbar"], [class*="filter"], [class*="toolbar"], [class*="tabs"], [class*="seg"]'));
+      if (inToolbarOrTabs || r.top <= 280) {
+        addFilterEl(el);
       }
     }
 
-    // 反向冗余控件检测 2：检测贴底厚重固定/吸底操作条（宽度 >= 45% 视口，排除小悬浮胶囊）
+    // 反向冗余控件检测 2：全量扫描可见的底部固定/底部吸附厚操作条（排除首屏下方尚未吸附的顶部 sticky 元素，
+    // 且不截断在 DOM 前 320 个节点，避免致密页面漏检 DOM 末尾的吸底操作条）
     let heavyBottomBarCount = 0;
-    for (const el of [...document.querySelectorAll('footer, div, section, aside')].slice(0, 320)) {
-      if (!isVisible(el) || insideSidebar(el) || isCdsFloatingWidget(el)) continue;
+    const countedBottomBars = [];
+    for (const el of document.querySelectorAll('footer, div, section, aside')) {
+      if (insideSidebar(el) || isCdsFloatingWidget(el)) continue;
+      if (countedBottomBars.some(parent => parent.contains(el))) continue;
       const s = getComputedStyle(el);
       if (s.position !== 'fixed' && s.position !== 'sticky') continue;
+      if (!isVisible(el)) continue;
+      if (s.position === 'sticky') {
+        // 仅统计底部吸附（明确设置了 bottom 偏移），排除文档流下方的 position: sticky; top: 0 分节标题/工具栏
+        const bottomPx = Number.parseFloat(s.bottom);
+        if (s.bottom === 'auto' || Number.isNaN(bottomPx) || bottomPx > 48) continue;
+      }
       const r = el.getBoundingClientRect();
       if (r.width < vw * 0.45 || r.height < 36 || r.height > 140) continue;
-      if (r.bottom < vh - 28 || r.top < vh * 0.55) continue;
+      // 必须确实处于当前可视视口底部区域（排除首屏之外 r.top >= vh 或 r.bottom > vh + 24 的元素）
+      if (r.bottom < vh - 28 || r.bottom > vh + 24 || r.top < vh * 0.55 || r.top >= vh) continue;
       const hasInteractive = el.querySelector('button, a[href], input, select') !== null;
       const hasVisibleBg = s.backgroundColor && s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent';
       if (hasInteractive && hasVisibleBg) {
         heavyBottomBarCount += 1;
+        countedBottomBars.push(el);
       }
     }
 
-    // 表格单元格局部硬裁切检测：识别无 ellipsis 省略号的硬切文本，以及单元格内操作按钮越界
+    // 表格单元格局部硬裁切检测：全量扫描所有可见表格单元格（不截断在前 160 个节点），
+    // 识别无 ellipsis 省略号的硬切文本以及单元格内操作按钮越界
     let clippedCellCount = 0;
     const clippedCellSamples = [];
-    for (const cell of [...document.querySelectorAll('th, td, [role="columnheader"], [role="cell"]')].slice(0, 160)) {
+    for (const cell of document.querySelectorAll('th, td, [role="columnheader"], [role="cell"]')) {
       if (!isVisible(cell)) continue;
       const s = getComputedStyle(cell);
       if (s.overflowX === 'auto' || s.overflowX === 'scroll') continue;
