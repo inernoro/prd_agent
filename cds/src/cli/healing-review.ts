@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { openInvestigations, type InvestigationLease } from '../services/healing-investigations.js';
 import { HEARTBEAT_MS } from '../services/healing-queue.js';
+import { publish, type PublishRequest } from './healing-publish.js';
 import { checkout, checkCommit, ensure, git, readProposal, runChecks, scopes } from './healing-verification.js';
 
 type Lease = InvestigationLease;
@@ -14,8 +15,7 @@ type Verified = { lease: Lease; reproduction: string; fix: string; files: string
 type Response = { head?: string; number?: number };
 type Request =
   | { stage: 'test' | 'fix'; base: string; task: Lease['work']; allowed: string[] }
-  | { stage: 'publish'; base: 'main'; head: string; branch: string; repo: 'inernoro/prd_agent';
-      changes: { title: string; reproduction: string; fix: string; assertions: number }[] };
+  | PublishRequest;
 export type Adapter = (message: Request) => Promise<Response>;
 
 export async function review(branch: string, base: string, claim: () => Promise<Lease | undefined>, request: Adapter,
@@ -47,12 +47,14 @@ export async function review(branch: string, base: string, claim: () => Promise<
       active.add(lease);
       const task = lease.work;
       const { tests, fixes } = scopes[task.code];
+      await verifier.runChecks(tests, 'baseline');
+      await verifier.checkout(branch, head);
       const commit = async (stage: 'test' | 'fix', allowed: string[]) => {
         await renew();
         const { head: next } = await request({ stage, base: head, task, allowed: [...allowed] });
         ensure(next && /^[a-f0-9]{40}$/.test(next), 'missing_commit');
         await renew();
-        const files = await verifier.checkCommit(branch, head, next, allowed);
+        const files = await verifier.checkCommit(branch, head, next, allowed, task.code);
         head = next;
         return files;
       };
@@ -121,12 +123,17 @@ export function stdio() {
 }
 
 async function main() {
+  ensure(process.env.CDS_HEALING_AGENT !== '0' && process.env.CDS_HEALING !== '0', 'review_disabled');
   const { CDS_HEALING_REVIEW_URI: uri, CDS_HEALING_REVIEW_PROJECT: project, CDS_HEALING_REVIEW_BASE: base } = process.env;
-  ensure(process.argv[2] === '--stdio' && uri && project && base, 'missing_review_configuration');
+  const github = process.argv[3] === '--github';
+  ensure(process.argv[2] === '--stdio' && process.argv.length === (github ? 4 : 3) && uri && project && base,
+    'missing_review_configuration');
   const desk = openInvestigations(uri, project);
   const channel = stdio();
   try {
-    const result = await review(await git('branch', '--show-current'), base, () => desk.claim(project), channel.request);
+    const adapter: Adapter = message => github && message.stage === 'publish'
+      ? publish(message, base) : channel.request(message);
+    const result = await review(await git('branch', '--show-current'), base, () => desk.claim(project), adapter);
     process.stdout.write(JSON.stringify({ stage: 'done', ...result }) + '\n');
   } finally {
     channel.close();

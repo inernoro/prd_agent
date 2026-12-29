@@ -21,7 +21,7 @@
     "audit:ui": "node ../scripts/audit-cds-ui-regressions.mjs",
     "smoke:mobile-layout": "node scripts/mobile-layout-smoke.mjs",
     "smoke:healing": "tsx scripts/healing-smoke.mjs",
-    "healing:review": "tsx src/cli/healing-review.ts",
+    "healing:review": "flock -n \"$(git rev-parse --git-common-dir)/cds-healing-review.lock\" tsx src/cli/healing-review.ts",
     "smoke:branch-lifecycle": "node scripts/branch-lifecycle-smoke.mjs",
     "smoke:mobile-layout:offline": "node scripts/mobile-layout-smoke.mjs --offline",
     "smoke:card-navigation": "node scripts/card-navigation-smoke.mjs",

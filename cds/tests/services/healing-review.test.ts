@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import { review, type Adapter } from '../../src/cli/healing-review.js';
-import { changedFiles, confirmProposal, evaluateReport, scopes } from '../../src/cli/healing-verification.js';
+import { publish, type PublishRequest } from '../../src/cli/healing-publish.js';
+import { changedFiles, confirmProposal, evaluateReport, outsideHandler, scopes } from '../../src/cli/healing-verification.js';
 import { HealingInvestigations } from '../../src/services/healing-investigations.js';
 import { LocalHealingStore } from '../../src/services/healing-store.js';
 import type { HealingLiveIssue } from '../../src/shared/healing.js';
@@ -37,22 +38,53 @@ async function fixture() {
 }
 
 describe('隔离修复凭证', () => {
+  it('发布前核对主干和分支，创建丢失回执时只回读，已有同一 PR 时不推送', async () => {
+    const request: PublishRequest = { stage: 'publish', base: 'main', repo: 'inernoro/prd_agent',
+      branch, head: fix, changes: [{ title: '任务执行繁忙', reproduction: red, fix, assertions: 2 }] };
+    let refs = base + '\trefs/heads/main';
+    let prs = '[]';
+    const writes: string[] = [];
+    const run = async (bin: string, ...args: string[]) => {
+      if (bin === 'git' && args[0] === 'ls-remote') return refs;
+      if (bin === 'gh' && args[1] === 'list') return prs;
+      if (bin === 'git' && args[0] === 'push') {
+        expect(args).toEqual(['push', '--no-follow-tags', 'https://github.com/inernoro/prd_agent.git', fix + ':refs/heads/' + branch]);
+        writes.push('push');
+        refs += '\n' + fix + '\trefs/heads/' + branch;
+        return '';
+      }
+      if (bin === 'gh' && args[1] === 'create') {
+        writes.push('create');
+        prs = JSON.stringify([{ number: 19, state: 'OPEN', baseRefName: 'main', headRefOid: fix }]);
+        throw new Error('timeout after successful write');
+      }
+      throw new Error('unexpected_command');
+    };
+    await expect(publish(request, red, run)).rejects.toThrow('main_changed');
+    expect(writes).toEqual([]);
+    expect(await publish(request, base, run)).toEqual({ number: 19 });
+    expect(await publish(request, base, run)).toEqual({ number: 19 });
+    await expect(publish({ ...request, head: red }, base, run)).rejects.toThrow('remote_branch_changed');
+    expect(writes).toEqual(['push', 'create']);
+  });
   it('只接受连续的测试和修复，独立复验、回读远端后保留两次提交', async () => {
     const { run, verifier, request, status } = await fixture();
     expect(await run()).toEqual({ processed: 1, number: 19, sha: fix });
     expect(request.mock.calls.map(([msg]) => msg.stage)).toEqual(['test', 'fix', 'publish']);
     expect(JSON.stringify(request.mock.calls)).not.toMatch(/private|projectId|branchId|requestId/);
-    expect(verifier.checkCommit.mock.calls).toEqual([[branch, base, red, scope.tests], [branch, red, fix, scope.fixes]]);
-    expect(verifier.runChecks.mock.calls).toEqual([[[file]], [[file], [diagnostic]]]);
+    expect(verifier.checkCommit.mock.calls).toEqual([[branch, base, red, scope.tests, 'branch_stop_partial'],
+      [branch, red, fix, scope.fixes, 'branch_stop_partial']]);
+    expect(verifier.runChecks.mock.calls).toEqual([[scope.tests, 'baseline'], [[file]], [[file], [diagnostic]]]);
     expect(verifier.readProposal).toHaveBeenCalledWith(19, branch, fix);
     expect(await status()).toEqual({ stage: 'submitted', pr: { number: 19, sha: fix,
       proof: { reproduction: red, fix, assertions: 1 } } });
   });
   it('无法复现、租约失效、复验失败均不能发起提案', async () => {
-    for (const reason of ['red', 'lease', 'green']) {
+    for (const reason of ['baseline', 'red', 'lease', 'green']) {
       const { lease, verifier, run, request } = await fixture();
       if (reason === 'lease') vi.spyOn(lease, 'renew').mockResolvedValue(false);
       else {
+        if (reason !== 'baseline') verifier.runChecks.mockResolvedValueOnce([diagnostic]);
         if (reason === 'green') verifier.runChecks.mockResolvedValueOnce([diagnostic]);
         verifier.runChecks.mockRejectedValueOnce(new Error('unproven'));
       }
@@ -73,9 +105,16 @@ describe('隔离修复凭证', () => {
     for (const raw of ['', line.replace(' M\t', ' D\t'), line.replace(':100644 100644', ':100644 120000'),
       line.replace(file, 'cds/src/services/scheduler.ts')]) expect(() => changedFiles(raw, scope.tests)).toThrow();
     expect(() => changedFiles(line, scope.fixes)).toThrow();
+    const text = "  router.post('/branches/:id/stop', async (req, res) => {\n    stop();\n  });\n  restart();";
+    const outside = (value: string) => outsideHandler(value, 'branch_stop_partial');
+    expect(outside(text)).toBe(outside(text.replace('stop();', 'record();')));
+    expect(outside(text)).not.toBe(outside(text.replace('restart();', 'other();')));
+    expect(() => outsideHandler(text, 'cds.operation.busy')).toThrow();
+    expect(() => outsideHandler(text, 'runtime.network.unconfirmed')).toThrow();
   });
   it('环境中断、没有断言失败、跳过或漏跑相同断言都不算验证', () => {
     const failures = evaluateReport(report('failed'), [file], 1);
+    expect(() => evaluateReport(report('failed'), [file], 1, 'baseline')).toThrow();
     expect(evaluateReport(report('passed'), [file], 0, failures)).toEqual(failures);
     expect(() => evaluateReport(report('failed', 'Timeout'), [file], 1)).toThrow();
     expect(() => evaluateReport(report('passed'), [file], 0)).toThrow();

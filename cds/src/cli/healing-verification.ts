@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { InvestigationCode } from '../shared/healing.js';
+import { queryRoute, stopRoute, type InvestigationCode } from '../shared/healing.js';
 
 const execute = promisify(execFile);
 const repo = 'inernoro/prd_agent';
@@ -21,10 +21,10 @@ export const scopes = {
   branch_stop_partial: { tests: [...http, day], fixes: [...routes, ...shared] },
   'runtime.network.unconfirmed': {
     tests: [test + classifier + '.test.ts', day, test + 'services/service-replacement-container.test.ts'],
-    fixes: [source + classifier + '.ts', source + 'services/service-runtime.ts', source + 'services/container.ts', ...shared],
+    fixes: [source + classifier + '.ts', ...shared],
   },
   'cds.operation.busy': {
-    tests: [...http, day, test + classifier + '.test.ts', test + 'routes/branches.test.ts'],
+    tests: [...http, day, test + classifier + '.test.ts'],
     fixes: [...routes, ...shared, source + classifier + '.ts'],
   },
 } satisfies Record<InvestigationCode, { tests: string[]; fixes: string[] }>;
@@ -55,11 +55,28 @@ export function changedFiles(raw: string, allowed: string[]) {
   return files;
 }
 
-export async function checkCommit(branch: string, parent: string, head: string, allowed: string[]) {
+// branches.ts is shared with deployment and lifecycle management. Restrict even an allowed change to its own handler.
+export function outsideHandler(text: string, code: InvestigationCode) {
+  const route = code === 'branch_stop_partial' ? stopRoute : code === 'cds.operation.busy' ? queryRoute : undefined;
+  ensure(route, 'outside_review_scope');
+  const signature = "  router.post('" + route + "', async (req, res) => {";
+  const start = text.indexOf(signature);
+  const end = text.indexOf('\n  });', start);
+  ensure(start >= 0 && start === text.lastIndexOf(signature) && end > start, 'unknown_handler');
+  return text.slice(0, start + signature.length) + text.slice(end);
+}
+
+export async function checkCommit(branch: string, parent: string, head: string, allowed: string[], code: InvestigationCode) {
   await checkout(branch, head);
   ensure(await git('show', '-s', '--format=%P', head) === parent, 'unexpected_commit_parent');
   await git('diff', '--check', parent, head);
-  return changedFiles(await git('diff', '--raw', '--no-renames', '--no-abbrev', parent, head), allowed);
+  const files = changedFiles(await git('diff', '--raw', '--no-renames', '--no-abbrev', parent, head), allowed);
+  if (files.includes(routes[0])) {
+    const outside = async (sha: string) => outsideHandler((await execute('git', ['cat-file', 'blob', sha + ':' + routes[0]],
+      { timeout: 10_000, maxBuffer: 3_000_000 })).stdout, code);
+    ensure(await outside(parent) === await outside(head), 'outside_review_scope');
+  }
+  return files;
 }
 
 interface Report {
@@ -70,7 +87,7 @@ interface Report {
   }> }>;
 }
 
-export function evaluateReport(report: Report, files: string[], exit: number, expected?: string[]) {
+export function evaluateReport(report: Report, files: string[], exit: number, expected?: string[] | 'baseline') {
   const green = expected !== undefined;
   const remaining = new Set(files);
   const passed = new Set<string>();
@@ -82,11 +99,15 @@ export function evaluateReport(report: Report, files: string[], exit: number, ex
       const key = name + '\n' + item.fullName;
       if (item.status === 'passed') passed.add(key);
       if (item.status !== 'failed') continue;
-      ensure(item.failureMessages.some(m => /^AssertionError\b/.test(m)), 'non_assertion_failure');
+      ensure(item.failureMessages.length && item.failureMessages.every(m => /^AssertionError\b/.test(m)), 'non_assertion_failure');
       failed.add(key);
     }
   }
   ensure(!remaining.size && report.numFailedTests === failed.size, 'incomplete_test_results');
+  if (expected === 'baseline') {
+    ensure(exit === 0 && report.success && !failed.size && passed.size, 'baseline_failure');
+    return [...passed];
+  }
   if (green) {
     ensure(exit === 0 && report.success && !failed.size && expected.length &&
       expected.every(name => passed.has(name)), 'regression_not_verified');
@@ -97,7 +118,7 @@ export function evaluateReport(report: Report, files: string[], exit: number, ex
 }
 
 /** Only fixed commands and files selected from the scope above. The coding agent never supplies argv or test results. */
-export async function runChecks(files: string[], expected?: string[]) {
+export async function runChecks(files: string[], expected?: string[] | 'baseline') {
   const home = await mkdtemp(path.join(tmpdir(), 'healing-check-'));
   try {
     const report = path.join(home, 'result.json');
