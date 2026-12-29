@@ -202,6 +202,12 @@ export default function ReportAgentPage() {
     return () => setHeader(null);
   }, [isMobile, setHeader, title, sectionsOpen, editorOpen]);
 
+  const handleDefaultTabChange = (tab: DefaultTabKey) => {
+    // 保存的是下次进入时的栏目。初始请求晚到或跨过手机断点时，都留在当前设置页。
+    window.sessionStorage.setItem('report-agent:session-landed', '1');
+    setDefaultTabPref(tab);
+  };
+
   const selectTab = (key: string) => {
     setSectionsOpen(false);
     setActiveTab(key as typeof activeTab);
@@ -251,7 +257,7 @@ export default function ReportAgentPage() {
         {currentTab === 'report' && <ReportMainView />}
         {currentTab === 'monthly' && <MonthlyReportListView />}
         {currentTab === 'team' && <TeamDashboard />}
-        {currentTab === 'settings' && <SettingsPanel defaultTab={defaultTabPref === null ? hasTeamWorkspace ? 'team' : 'report' : defaultTabPref} onDefaultTabChange={setDefaultTabPref} />}
+        {currentTab === 'settings' && <SettingsPanel defaultTab={defaultTabPref === null ? hasTeamWorkspace ? 'team' : 'report' : defaultTabPref} onDefaultTabChange={handleDefaultTabChange} />}
       </div>
     </div>
   );

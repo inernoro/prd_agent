@@ -31,11 +31,12 @@ vi.mock('./WebhookSettingsPanel', () => ({ WebhookSettingsPanel: () => null }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
+function Parent() {
+  const [tab, setTab] = useState<DefaultTabKey>('team');
+  return <SettingsPanel defaultTab={tab} onDefaultTabChange={setTab} />;
+}
+
 it('手机默认栏目在连续保存和返回详情时沿用新选择，不用旧请求覆盖', async () => {
-  function Parent() {
-    const [tab, setTab] = useState<DefaultTabKey>('team');
-    return <SettingsPanel defaultTab={tab} onDefaultTabChange={setTab} />;
-  }
   const host = document.createElement('div');
   const root = createRoot(host);
   const pick = async (text: string) => {
@@ -58,19 +59,22 @@ it('手机默认栏目在连续保存和返回详情时沿用新选择，不用�
   }
 });
 
-it('PC 保存默认登录页时留在原有设置面板，不改写父页落地偏好', async () => {
-  const change = vi.fn();
+it('PC 保存偏好后收窄到手机仍留在设置页，详情和概览都显示新选择', async () => {
   const host = document.createElement('div');
   const root = createRoot(host);
   vi.mocked(useIsMobile).mockReturnValue(false);
   try {
-    await act(async () => root.render(<SettingsPanel defaultTab="team" onDefaultTabChange={change} />));
+    await act(async () => root.render(<Parent />));
     await act(async () => [...host.querySelectorAll('div')].find(e => e.textContent === '自定义登录页面')!.click());
     const report = [...host.querySelectorAll('button')].find(e => e.textContent?.includes('直接查看 / 创建周报'));
     await act(async () => report!.click());
     expect(updateMyDefaultTab).toHaveBeenLastCalledWith({ tab: 'report' });
-    expect(change).not.toHaveBeenCalled();
     expect(host.textContent).toContain('自定义登录页面');
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    await act(async () => root.render(<Parent />));
+    expect(host.querySelector('[aria-pressed="true"]')?.textContent).toBe('周报');
+    await act(async () => [...host.querySelectorAll('button')].find(e => e.textContent === '返回设置')!.click());
+    expect([...host.querySelectorAll('span')].some(e => e.textContent === '周报')).toBe(true);
   } finally {
     await act(async () => root.unmount());
     vi.mocked(useIsMobile).mockReturnValue(true);
