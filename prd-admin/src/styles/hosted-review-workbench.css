@@ -151,7 +151,6 @@
 .review-workbench[data-review-layout="mobile"] .review-reader-icon,
 .review-workbench[data-review-layout="mobile"] .review-reader-source,
 .review-workbench[data-review-layout="mobile"] .review-reader-portrait,
-.review-workbench[data-review-layout="mobile"] .review-reader-toolbar .related-video-pin,
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .related-trigger > span:not(.related-count),
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .related-trigger > svg:last-child:not(:first-child),
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .review-ask-trigger > svg:not([role="status"]),
@@ -166,6 +165,16 @@
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .share-topbar-btn.review-ask-trigger,
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .related-trigger {
   min-width: 44px; min-height: 44px; padding: 0; justify-content: center;
+}
+/* 手机保留一键播放。图标和关联数各有独立热区，文字仍供读屏使用。 */
+.review-workbench[data-review-layout="mobile"] .review-reader-toolbar .related-video-pin {
+  position: relative; flex: none; justify-content: center;
+  width: 44px; height: 44px; padding: 0; border: 7px solid transparent;
+  background-clip: padding-box; border-radius: var(--radius-card);
+}
+.review-workbench[data-review-layout="mobile"] .review-reader-toolbar .related-video-pin > svg { width: 16px; height: 16px; }
+.review-workbench[data-review-layout="mobile"] .review-reader-toolbar .related-video-pin > span {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
 }
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .related-trigger { position: relative; gap: 0; }
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .related-count {

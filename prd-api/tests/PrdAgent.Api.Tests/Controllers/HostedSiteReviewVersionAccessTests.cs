@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
 using PrdAgent.Api.Controllers.Api;
+using PrdAgent.Api.Services;
 using PrdAgent.Core.Interfaces;
 using Xunit;
 using MongoDB.Driver;
@@ -162,6 +163,169 @@ public class HostedSiteReviewVersionAccessTests
             var candidates = Assert.IsType<ApiResponse<object>>(Assert.IsType<OkObjectResult>(await controller.RelatedCandidates("site", null)).Value);
             using var candidatesJson = JsonDocument.Parse(JsonSerializer.Serialize(candidates.Data));
             Assert.Empty(candidatesJson.RootElement.GetProperty("items").EnumerateArray());
+        });
+    }
+
+    [Theory]
+    [Trait("Category", "Integration")]
+    [InlineData(null)]
+    [InlineData("other-reader")]
+    [InlineData("team-reader")]
+    public async Task RelatedDocuments_ExistingSharePreviewsManualVideoWithoutNewShareOrAccountRights(string? viewer)
+    {
+        await WithReviewDb(async db =>
+        {
+            HostedSite Member(string id)
+            {
+                var site = ReviewSite();
+                site.Id = site.Title = id;
+                site.Files[0].CosKey = id + ".html";
+                return site;
+            }
+            var page = Member("page");
+            page.SharedTeamIds = ["team"];
+            var video = Member("video");
+            video.WrappedAssetType = "video";
+            var film = Member("film");
+            film.SourceType = "quick-creation";
+            film.SourceRef = "code-film:demo";
+            var differentOwner = Member("different-owner");
+            differentOwner.OwnerUserId = "someone-else";
+            var sensitive = Member("protected");
+            sensitive.PublishedRevisionId = "missing-published-pointer";
+            await db.HostedSites.InsertManyAsync([page, video, film, differentOwner, sensitive, Member("mentioned"), Member("new-film")]);
+            await db.WebPageShareLinks.InsertOneAsync(new WebPageShareLink {
+                Token = "existing", SiteId = page.Id, CreatedBy = "owner", Visibility = "public",
+                AccessLevel = "password", Password = "reading",
+            });
+            await db.HostedDocumentGroups.InsertOneAsync(new HostedDocumentGroup {
+                OwnerUserId = "owner", SiteIds = ["page", "video", "film", "protected"], MainSiteId = "page",
+            });
+            await db.HostedSiteComments.InsertManyAsync(new[] { page, film }.Select(site => new HostedSiteComment {
+                SiteId = site.Id, AuthorUserId = "owner", AuthorName = "作者", Content = "/web-pages?openSite=mentioned",
+                ContentVersion = HostedSiteCommentRules.VersionKey(site.ContentVersion),
+            }));
+            var teams = new Mock<ITeamService>(MockBehavior.Strict);
+            teams.Setup(x => x.GetMyTeamIdsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string user, CancellationToken _) => user == "team-reader" ? new List<string> { "team" } : new List<string>());
+            teams.Setup(x => x.GetMyWebHostingTeamRolesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string user, CancellationToken _) => user == "team-reader"
+                    ? new Dictionary<string, string> { ["team"] = "viewer" } : new Dictionary<string, string>());
+            var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+            storage.Setup(x => x.BuildUrlForKey(It.IsAny<string>())).Returns((string key) => "/local-assets/" + key);
+            var bytes = QuickCreationBrowserPlayback.BuildHostedHtml("讲解", """{"version":1,"aac":"AUDIO","scenes":[]}"""u8.ToArray());
+            storage.Setup(s => s.TryOpenReadByKeyAsync("film.html", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => new AssetReadHandle(new MemoryStream(bytes), "text/html", bytes.Length));
+            var service = new HostedSiteService(db, storage.Object, null!, new SharePasswordService(), teams.Object, null!, null!, null!, NullLogger<HostedSiteService>.Instance);
+            using var provider = new ServiceCollection().AddSingleton<IConfiguration>(new ConfigurationBuilder().Build()).BuildServiceProvider();
+            var controller = new WebPagesController(service, null!, null!, db, teams.Object, null!,
+                new HostedSitePrivateSourceGate(new MongoHostedSitePrivateSourceStore(db)), storage.Object)
+            { ControllerContext = ReviewController(service, db, storage.Object, viewer).ControllerContext };
+            controller.HttpContext.RequestServices = provider;
+            controller.Request.Host = new HostString("map.example.test");
+            using var body = new MemoryStream();
+            controller.Response.Body = body;
+            JsonElement Data(IActionResult result) => JsonSerializer.SerializeToElement(
+                Assert.IsType<ApiResponse<object>>(Assert.IsType<OkObjectResult>(result).Value).Data, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            async Task<IActionResult> Open(string id, string password = "reading") =>
+                await controller.GetShareSiteContent("existing", id, password, "page");
+
+            if (viewer != "team-reader")
+            {
+                Assert.IsType<UnauthorizedObjectResult>(await controller.GetShareRelatedDocuments("existing", "page", null));
+                Assert.IsType<UnauthorizedObjectResult>(await Open("film", "wrong"));
+            }
+            else Assert.IsType<OkObjectResult>(await controller.GetShareRelatedDocuments("existing", "page", null));
+            // 旧版只建立导航关系。更新前发出的单页分享在作者确认前仍只展示原网页。
+            Assert.Single(Data(await controller.GetShareRelatedDocuments("existing", "page", "reading")).GetProperty("items").EnumerateArray());
+            Assert.IsType<NotFoundObjectResult>(await Open("film"));
+            if (viewer == "team-reader")
+            {
+                Assert.Single(Data(await controller.GetRelatedDocuments("page")).GetProperty("items").EnumerateArray());
+                Assert.IsType<NotFoundObjectResult>(await controller.GetSiteContent("film", true, "page"));
+            }
+            var owner = ReviewController(service, db, storage.Object, "owner");
+            owner.HttpContext.RequestServices = provider;
+            owner.Request.Host = controller.Request.Host;
+            var old = Data(await owner.GetRelatedDocuments("page"));
+            Assert.True(old.GetProperty("readerPreviewPending").GetBoolean());
+            List<string> ids = ["page", "video", "film", "protected"];
+            if (viewer != null)
+                Assert.IsType<NotFoundObjectResult>(await controller.SaveRelatedDocuments("page", new(ids, "page", 1, true)));
+            var unchanged = Data(await owner.SaveRelatedDocuments("page", new(ids, "page", 1)));
+            Assert.True(unchanged.GetProperty("readerPreviewPending").GetBoolean());
+            Assert.IsType<NotFoundObjectResult>(await Open("film"));
+            Assert.IsType<ConflictObjectResult>(await owner.SaveRelatedDocuments("page", new(ids, "page", 1, true)));
+            var confirmed = Data(await owner.SaveRelatedDocuments("page", new(ids, "page", 2, true)));
+            Assert.False(confirmed.GetProperty("readerPreviewPending").GetBoolean());
+
+            // 自动加入的影片不在已确认名单中。即使名单里混入别人的成员，仍要核对所有者。
+            await db.HostedDocumentGroups.UpdateOneAsync(x => x.MainSiteId == "page", Builders<HostedDocumentGroup>.Update
+                .AddToSetEach(x => x.SiteIds, new[] { "different-owner", "new-film" })
+                .AddToSet(x => x.ReaderPreviewSiteIds, "different-owner"));
+            var data = Data(await controller.GetShareRelatedDocuments("existing", "page", "reading"));
+            Assert.False(data.GetProperty("canManage").GetBoolean());
+            var items = data.GetProperty("items").EnumerateArray().ToList();
+            Assert.Equal(new[] { "page", "video", "film" }, items.Select(x => x.GetProperty("id").GetString()));
+            foreach (var item in items.Skip(1))
+            {
+                Assert.True(item.GetProperty("isVideo").GetBoolean());
+                Assert.False(item.GetProperty("canEditTags").GetBoolean());
+                Assert.Empty(item.GetProperty("mentions").EnumerateArray());
+                var preview = item.GetProperty("preview");
+                Assert.True(preview.GetProperty("useShareAccess").GetBoolean());
+                Assert.Equal("page", preview.GetProperty("relatedFromSiteId").GetString());
+                var id = item.GetProperty("id").GetString();
+                Assert.StartsWith("/local-assets/" + id + ".html", preview.GetProperty("siteUrl").GetString());
+                Assert.Equal("/s/wp/existing?siteId=" + id, item.GetProperty("href").GetString());
+            }
+            // 仅可从有效的原网页进入，原有分享范围及关联目标的独立权限均不变。
+            Assert.IsType<NotFoundObjectResult>(await controller.GetShareSiteContent("existing", "film", "reading"));
+            Assert.IsType<NotFoundObjectResult>(await controller.GetShareRelatedDocuments("existing", "film", "reading"));
+            foreach (var id in new[] { "different-owner", "new-film", "mentioned", "protected", "page", "missing" })
+                Assert.IsType<NotFoundObjectResult>(await Open(id));
+            Assert.IsType<EmptyResult>(await Open("film"));
+            using (var result = JsonDocument.Parse(body.ToArray()))
+                Assert.Contains("AUDIO", result.RootElement.GetProperty("data").GetProperty("html").GetString());
+            Assert.Equal(1, await db.WebPageShareLinks.CountDocumentsAsync(_ => true));
+            if (viewer != null)
+            {
+                Assert.Null(await service.GetByIdAsync("film", viewer, CancellationToken.None));
+                Assert.IsType<NotFoundObjectResult>(await controller.GetSiteContent("film", false, "page"));
+                if (viewer == "team-reader")
+                {
+                    var summary = Data(await controller.RelatedSummaries("page,film")).GetProperty("items");
+                    Assert.Equal(2, summary.GetProperty("page").GetProperty("count").GetInt32());
+                    Assert.Equal("page", summary.GetProperty("page").GetProperty("video").GetProperty("relatedFromSiteId").GetString());
+                    Assert.False(summary.TryGetProperty("film", out _));
+                    Assert.Equal(3, Data(await controller.GetRelatedDocuments("page")).GetProperty("items").GetArrayLength());
+                    Assert.IsType<EmptyResult>(await controller.GetSiteContent("film", true, "page"));
+                }
+                else Assert.IsType<NotFoundObjectResult>(await controller.GetSiteContent("film", true, "page"));
+            }
+            await db.WebPageShareLinks.UpdateOneAsync(x => x.Token == "existing", Builders<WebPageShareLink>.Update.Set(x => x.ShareType, "collection"));
+            Assert.IsType<NotFoundObjectResult>(await Open("film"));
+            Assert.Single(Data(await controller.GetShareRelatedDocuments("existing", "page", "reading")).GetProperty("items").EnumerateArray());
+            await db.WebPageShareLinks.UpdateOneAsync(x => x.Token == "existing", Builders<WebPageShareLink>.Update
+                .Set(x => x.ShareType, "single").Set(x => x.ExpiresAt, DateTime.UtcNow.AddHours(-1)));
+            Assert.IsType<BadRequestObjectResult>(await Open("film"));
+            await db.WebPageShareLinks.UpdateOneAsync(x => x.Token == "existing", Builders<WebPageShareLink>.Update
+                .Set(x => x.ExpiresAt, null).Set(x => x.IsRevoked, true));
+            Assert.IsType<NotFoundObjectResult>(await Open("film"));
+            await db.WebPageShareLinks.UpdateOneAsync(x => x.Token == "existing", Builders<WebPageShareLink>.Update.Set(x => x.IsRevoked, false));
+            await db.HostedDocumentGroups.DeleteOneAsync(x => x.MainSiteId == "page");
+            Assert.IsType<NotFoundObjectResult>(await Open("film"));
+            Assert.Single(Data(await controller.GetShareRelatedDocuments("existing", "page", "reading")).GetProperty("items").EnumerateArray());
+
+            // 新版明确保存后，已发出的原分享立即生效。旧客户端移除再添加也不能恢复已移除的授权。
+            Assert.IsType<OkObjectResult>(await owner.SaveRelatedDocuments("page", new(ids, "page", 0, true)));
+            Assert.Equal(3, Data(await controller.GetShareRelatedDocuments("existing", "page", "reading")).GetProperty("items").GetArrayLength());
+            Assert.IsType<OkObjectResult>(await owner.SaveRelatedDocuments("page", new(["page", "video"], "page", 1)));
+            Assert.IsType<OkObjectResult>(await owner.SaveRelatedDocuments("page", new(ids, "page", 2)));
+            Assert.IsType<NotFoundObjectResult>(await Open("film"));
+            Assert.Equal(2, Data(await controller.GetShareRelatedDocuments("existing", "page", "reading")).GetProperty("items").GetArrayLength());
+            Assert.IsType<OkObjectResult>(await owner.SaveRelatedDocuments("page", new(ids, "page", 3, false)));
+            Assert.Single(Data(await controller.GetShareRelatedDocuments("existing", "page", "reading")).GetProperty("items").EnumerateArray());
         });
     }
 
