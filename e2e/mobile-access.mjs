@@ -168,7 +168,7 @@ async function exercise(p,route,owner,label,sizes,html){
   await tap(card);await iframe.waitFor({timeout:25500});await frame.locator('#play-film').waitFor();
   const cdp=pc?null:await p.context().newCDPSession(p);
   const setInsets=async(left,right,bottom,top=0)=>{
-    await cdp.send('Emulation.setSafeAreaInsets',{insets:{left,right,bottom,top}});
+    await cdp.send('Emulation.setSafeAreaInsetsOverride',{insets:{left,right,bottom,top}});
     await pause(p,310);
   };
   const boundary=async(name)=>{
