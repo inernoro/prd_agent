@@ -24,9 +24,9 @@ export interface BackupRetentionReport {
 export class BackupRetentionOperationError extends Error {
   constructor(readonly diagnostic: {
     action: string; failureKind: 'transport' | 'native-exit' | 'output-budget' | 'invalid-result';
-    exitCode: number | null; transportCode?: OperationExecutionError['code']; phase?: 'queued' | 'running'; nativeException?: string; errno?: number; nativeLines?: number[];
+    exitCode: number | null; stage?: 'renew'; transportCode?: OperationExecutionError['code']; phase?: 'queued' | 'running'; nativeException?: string; errno?: number; nativeLines?: number[];
   }) {
-    super(`备份资源核查未确认（${diagnostic.action}，${diagnostic.failureKind}，exit=${diagnostic.exitCode ?? 'unknown'}${diagnostic.nativeException ? `，${diagnostic.nativeException}` : ''}${diagnostic.errno == null ? '' : `，errno=${diagnostic.errno}`}${diagnostic.nativeLines?.length ? `，native-lines=${diagnostic.nativeLines.join('/')}` : ''}），相关文件已保留。`);
+    super(`备份资源核查未确认（${diagnostic.action}${diagnostic.stage ? ' 续期' : ''}，${diagnostic.failureKind}，exit=${diagnostic.exitCode ?? 'unknown'}${diagnostic.nativeException ? `，${diagnostic.nativeException}` : ''}${diagnostic.errno == null ? '' : `，errno=${diagnostic.errno}`}${diagnostic.nativeLines?.length ? `，native-lines=${diagnostic.nativeLines.join('/')}` : ''}），相关文件已保留。`);
     this.name = 'BackupRetentionOperationError';
   }
 }
@@ -175,18 +175,16 @@ export class BackupRetentionService {
     await this.run(directory, { ...request, action: 'lease' });
     let renewal: Promise<void> | undefined;
     let failure: unknown;
-    let missed = 0;
-    let transportCode: string | undefined;
     const timer = setInterval(() => {
       // A slow call already owns this tick. Never build an unbounded queue of old renewals.
       if (renewal) return;
       renewal = this.run(directory, { ...request, action: 'lease', requireCurrent: true })
         .catch(error => {
-          const info = error instanceof BackupRetentionOperationError ? error.diagnostic : undefined;
-          if (info?.failureKind === 'transport' && info.transportCode && ['capacity', 'deadline', 'unavailable'].includes(info.transportCode)) {
-            missed++;
-            transportCode = info.transportCode;
-          } else failure ??= error;
+          // A successful release proves ownership, not healthy communication.
+          // Keep the first failure visible to the target, health file and standing monitor.
+          failure ??= error instanceof BackupRetentionOperationError
+            ? new BackupRetentionOperationError({ ...error.diagnostic, stage: 'renew' })
+            : error;
         }).finally(() => { renewal = undefined; });
     }, 60_000);
     timer.unref();
@@ -199,11 +197,6 @@ export class BackupRetentionService {
       // the export, restore or release are safe when that evidence is absent.
       await this.run(directory, { ...request, action: 'release', requireCurrent: true });
       if (failure) throw failure;
-      if (missed) this.options.audit?.record({
-        category: 'system', severity: 'warn', source: 'infra-backup', action: 'infra.backup.lease-transport-recovered',
-        projectId, serviceId, message: '保护租约续期通信异常，已在释放时核实原租约仍有效。',
-        details: { kind, missed, transportCode },
-      });
     }
   }
   async inspect(dryRun = true, maxRemovals = 8): Promise<BackupRetentionReport | ReclaimSkip> {

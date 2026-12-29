@@ -69,22 +69,20 @@ describe('backup lease continuity', () => {
     const run = (fn: () => Promise<number>) => svc.withLease('/owned', 'p', 'db', 'backup', fn);
     return { calls, record, run };
   }
-  it.each([1, 2])('accepts a missed heartbeat only after the same live lease is proven, %d ticks', async ticks => {
+  it.each(['capacity', 'deadline', 'unavailable'] as const)('reports a missed %s heartbeat even after a later valid renewal and release', async code => {
     const { run, calls, record } = harness(async (_r, n) => {
-      if (n === 2) throw new OperationExecutionError('capacity');
+      if (n === 2) throw new OperationExecutionError(code);
       return undefined;
     });
-    const work = vi.fn(async () => { await vi.advanceTimersByTimeAsync(ticks * 60_000); return 42; });
-    await expect(run(work)).resolves.toBe(42);
+    const work = vi.fn(async () => { await vi.advanceTimersByTimeAsync(120_000); return 42; });
+    const error = await run(work).catch(e => e);
+    expect(error).toBeInstanceOf(BackupRetentionOperationError);
+    expect(error.diagnostic).toMatchObject({ action: 'lease', stage: 'renew', failureKind: 'transport', transportCode: code });
+    expect(JSON.stringify(error.diagnostic)).not.toContain(calls[0].token);
     expect(work).toHaveBeenCalledTimes(1);
-    expect(calls).toHaveLength(ticks + 2);
+    expect(calls.map(r => r.action)).toEqual(['lease', 'lease', 'lease', 'release']);
     expect(calls.slice(1).every(r => r.requireCurrent && r.token === calls[0].token)).toBe(true);
-    expect(calls.at(-1)?.action).toBe('release');
-    expect(record).toHaveBeenCalledWith(expect.objectContaining({
-      severity: 'warn', action: 'infra.backup.lease-transport-recovered',
-      details: expect.objectContaining({ missed: 1, transportCode: 'capacity' }),
-    }));
-    expect(JSON.stringify(record.mock.calls)).not.toContain(calls[0].token);
+    expect(record).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
   it('coalesces slow ticks, waits for the active proof and never queues a heartbeat after release', async () => {
@@ -127,14 +125,11 @@ describe('backup lease continuity', () => {
     await expect(run(work)).rejects.toMatchObject({ diagnostic: { action: 'lease', failureKind: 'invalid-result' } });
     expect(work).not.toHaveBeenCalled();
   });
-  it('audits a recovered lease even if the single operation itself failed', async () => {
-    const { run, calls, record } = harness(async (_r, n) => {
-      if (n === 2) throw new OperationExecutionError('deadline');
-      return undefined;
-    });
+  it('does not swallow an export failure when the lease is healthy', async () => {
+    const { run, calls, record } = harness(async () => undefined);
     const error = new Error('test-export-error');
     await expect(run(async () => { await vi.advanceTimersByTimeAsync(60_000); throw error; })).rejects.toBe(error);
-    expect(record).toHaveBeenCalledWith(expect.objectContaining({ action: 'infra.backup.lease-transport-recovered' }));
+    expect(record).not.toHaveBeenCalled();
     expect(calls.map(r => r.action)).toEqual(['lease', 'lease', 'release']);
   });
   it('does not trust unknown transport codes or include their text in diagnostics', async () => {
@@ -143,7 +138,7 @@ describe('backup lease continuity', () => {
       return undefined;
     });
     const failure = await run(async () => { await vi.advanceTimersByTimeAsync(60_000); return 42; }).catch(error => error);
-    expect(failure.diagnostic).toEqual({ action: 'lease', failureKind: 'transport', exitCode: null });
+    expect(failure.diagnostic).toEqual({ action: 'lease', stage: 'renew', failureKind: 'transport', exitCode: null });
     expect(record).not.toHaveBeenCalled();
   });
   it('does not treat a transport failure on the final release as a missed heartbeat', async () => {
