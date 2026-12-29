@@ -142,7 +142,7 @@ export default function AskPanel({
       role="dialog"
       aria-label="向我提问"
     >
-      {!embedded && !isMobile && <AskResizeHandle width={clampAskWidth(chatWidth, viewportWidth)} viewportWidth={viewportWidth} onWidth={setChatWidth} />}
+      {!embedded && !isMobile && <AskResizeHandle width={clampAskWidth(chatWidth, viewportWidth)} viewportWidth={viewportWidth} onWidth={setChatWidth} onReset={() => setChatWidth()} />}
       {/* 顶栏：模型名必须可见（ai-model-visibility 规则第 1 条） */}
       <AskHeading source="当前网页" icon={<Globe2 size={15} className="shrink-0 text-token-secondary" />} subtitle={model ? [model.model, model.platform].filter(Boolean).join(' · ') : title}>
         {/* 还剩几次。放顶栏而不是消息区顶部：消息区会随对话滚走，而「还能问几次」
