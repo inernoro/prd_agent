@@ -409,6 +409,18 @@ class VisualVideoCompactionTests(unittest.TestCase):
             self.assertLessEqual(freezes[0][1], 2.25)
             self.assertGreaterEqual(freezes[1][0], 3.75)
 
+            # 默认 trim 路径使用的内置 freezedetect（高灵敏度阈值）同样不能吞掉小光标移动段
+            out_trim_cursor = tdir / "cursor_trim.mp4"
+            meta_trim_cursor = prepare_video.compact_and_transcode(
+                [(raw_src, 0.0, 6.0)],
+                out_trim_cursor,
+                auto_compact=True,
+                strip_leading_blank=False,
+            )
+            self.assertEqual(meta_trim_cursor["idleMode"], "trim")
+            self.assertEqual(meta_trim_cursor["freezeDetector"], "freezedetect")
+            self.assertGreaterEqual(meta_trim_cursor["compactDurationSec"], 2.3)
+
     def test_pixel_freeze_detector_catches_single_frame_flash_at_25fps(self):
         """回归保护（PR Review P2）：25fps 原片中仅持续 1 帧（40ms）的闪白/报错不得被降帧漏检。"""
         caps = prepare_video.detect_video_capabilities()

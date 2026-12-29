@@ -308,7 +308,7 @@ def detect_freezes(
             source,
             start,
             duration,
-            noise=noise,
+            noise=min(noise, 0.0002),
             min_freeze=min_freeze,
             ffmpeg_bin=ffmpeg_bin,
         )
