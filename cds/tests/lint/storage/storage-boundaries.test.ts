@@ -29,6 +29,115 @@ async function fixture() {
 }
 
 describe('持久化架构验收', () => {
+  const audit = (id: string) => ({
+    id, at: 't', actor: 'test', branchId: 'test', action: 'save', scope: 'project', result: 'ok',
+  } as const);
+
+  it('冷启动把同批项目历史合读，按所有者与字段校验，空页和重复记录不串项目', async () => {
+    const handle = new FakeSplitHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const projects = Array.from({ length: 33 }, (_, i) => ({
+      ...project('owner-' + i),
+      previewAddressAudit: [audit('event-' + i), audit('event-' + i)],
+      identityHistory: [],
+    }));
+    store.save({ ...emptyState(), projects });
+    await store.flush();
+    const expected = structuredClone(projects);
+    const sizes: number[] = [];
+    let reads = 0;
+    let peak = 0;
+    vi.spyOn(handle.history, 'find').mockImplementation((filter?: { _id?: { $in?: string[] } }) => ({
+      toArray: async () => {
+        const ids = filter?._id?.$in ?? [];
+        sizes.push(ids.length);
+        peak = Math.max(peak, ++reads);
+        await Promise.resolve();
+        reads--;
+        return ids.map(id => structuredClone(handle.history.docs.get(id)!)).reverse();
+      },
+    }));
+    const cold = new MongoSplitStateBackingStore(handle);
+    await cold.init();
+    expect(cold.load()!.projects).toStrictEqual(expected);
+    expect(peak).toBe(1);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(16);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(33 * 3);
+    expect(sizes.length).toBeLessThanOrEqual(9);
+    expect(cold.startupStages.map(row => row.name)).toEqual(expect.arrayContaining(['mongo-global-history', 'mongo-project-history']));
+  });
+
+  it('同批的错项目指针和缺页只隔离所属项目，不能影响后续读写', async () => {
+    const { handle, store, state } = await fixture();
+    for (const item of state.projects) {
+      item.previewAddressAudit = [audit(item.id)];
+    }
+    store.save(state);
+    await store.flush();
+    const root = (id: string) => (handle.projects.docs.get(id)!.doc as { historyV1: { previewAddressAudit: string } }).historyV1;
+    root('a').previewAddressAudit = root('c').previewAddressAudit;
+    const [page] = JSON.parse(handle.history.docs.get(root('b').previewAddressAudit)!.body);
+    handle.history.docs.delete(page);
+    const cold = new MongoSplitStateBackingStore(handle);
+    await cold.init();
+    const reopened = cold.load()!;
+    const [a, b, c] = reopened.projects!;
+    for (const row of [a, b]) {
+      expect(row.paused).toBe(true);
+      expect(row.previewAddressAudit).toBeUndefined();
+      expect(row).not.toHaveProperty('historyV1');
+      await expect(cold.flush(row.id)).rejects.toThrow('CDS history');
+    }
+    expect(c.previewAddressAudit).toEqual([audit('c')]);
+    expect(c.paused).not.toBe(true);
+    c.name = 'still writable';
+    cold.save(reopened, [{ kind: 'projects', id: c.id }]);
+    await cold.flush(c.id);
+    expect(handle.projects.docs.get(c.id)!.doc.name).toBe(c.name);
+    expect(handle.projects.docs.get('a')!.doc).toHaveProperty('historyV1');
+  });
+
+  it('同批长历史分页不超限，顺序恢复并保留后续增量保存', async () => {
+    const { handle, store, state, reopen } = await fixture();
+    for (const [i, owner] of state.projects.entries()) {
+      owner.envChangeLog = [{ ts: 't', op: 'set', keys: [owner.id.repeat(i ? 120 : 17 * 256 * 1024)] }];
+      owner.previewAddressAudit = [audit(owner.id)];
+    }
+    const expected = structuredClone(state.projects);
+    store.save(state);
+    await store.flush();
+    const calls: number[] = [];
+    vi.spyOn(handle.history, 'find').mockImplementation((filter?: { _id?: { $in?: string[] } }) => ({
+      toArray: async () => {
+        const ids = [...new Set(filter?._id?.$in ?? [])];
+        calls.push(filter?._id?.$in?.length ?? 0);
+        return ids.map(id => structuredClone(handle.history.docs.get(id)!)).reverse();
+      },
+    }));
+    const cold = new MongoSplitStateBackingStore(handle);
+    await cold.init();
+    const current = cold.load()!;
+    expect(current.projects).toStrictEqual(expected);
+    expect(Math.max(...calls)).toBe(16);
+    current.projects![2].previewAddressAudit!.push(audit('next'));
+    cold.save(current, [{ kind: 'projects', id: 'c' }]);
+    await cold.flush('c');
+    expect((await reopen()).projects).toStrictEqual(current.projects);
+  });
+
+  it('数据库传输失败会终止整次恢复，不能误报为项目缺页', async () => {
+    const { handle, store, state } = await fixture();
+    for (const item of state.projects) item.identityHistory = [];
+    store.save(state);
+    await store.flush();
+    const failure = new Error('test history transport offline');
+    vi.spyOn(handle.history, 'find').mockReturnValueOnce({ toArray: async () => { throw failure; } });
+    const cold = new MongoSplitStateBackingStore(handle);
+    await expect(cold.init()).rejects.toBe(failure);
+    expect(cold.startupStages).toEqual([]);
+  });
+
   it('空库首批让出执行权时，不能删除后来已单独确认的新项目', async () => {
     const handle = new FakeSplitHandle();
     const store = new MongoSplitStateBackingStore(handle);

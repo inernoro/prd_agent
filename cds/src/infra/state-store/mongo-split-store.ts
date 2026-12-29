@@ -1094,17 +1094,14 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       });
       record('mongo-serialized-cache', cacheStarted);
       if (this.history) {
-        await this.history.reopen(rebuilt);
+        const history = this.history;
+        await measure('mongo-global-history', () => history.reopen(rebuilt));
         this.quarantined.clear();
-        for (const project of rebuilt.projects ?? []) {
-          try { await this.history.reopen(project, project.id); }
-          catch (error) {
-            if (!(error instanceof HistoryIntegrityError)) throw error;
-            this.quarantined.add(project.id);
-            this.history.hideReferences(project);
-            project.paused = true;
-          }
-        }
+        await measure('mongo-project-history', () => history.reopenProjects(rebuilt.projects ?? [], project => {
+          this.quarantined.add(project.id);
+          history.hideReferences(project);
+          project.paused = true;
+        }));
       }
       // Project the exact on-disk suffix before replacing it with the verified window in memory.
       const overflow = (rebuilt as GlobalRest).releaseRunOverflow;
