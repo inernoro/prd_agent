@@ -13,6 +13,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed partial class GatewayIncidentEpisodeDeliveryTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RecoveryThenConcurrentReopen_SendsOneNewEpisode_AndKeepsHistory()
     {
@@ -50,6 +51,7 @@ public sealed partial class GatewayIncidentEpisodeDeliveryTests
         Assert.Contains(original.Id + ":episode:1", receipts.SelectMany(l => l.CoveredNotificationDeliveryKeys));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("accepted", false)]
     [InlineData("accepted", true)]
@@ -90,6 +92,7 @@ public sealed partial class GatewayIncidentEpisodeDeliveryTests
         Assert.Equal(before, after);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -124,6 +127,7 @@ public sealed partial class GatewayIncidentEpisodeDeliveryTests
         Assert.Equal(2, await f.Db.AdminPushDeliveryLogs.CountDocumentsAsync(_ => true));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task CurrentEpisodeUnconfirmed_IsNotReplayedAfterRestartOrWindowExpiry()
     {
@@ -140,6 +144,7 @@ public sealed partial class GatewayIncidentEpisodeDeliveryTests
         Assert.All(await f.Db.AdminPushDeliveryLogs.Find(_ => true).ToListAsync(), l => Assert.Equal("unconfirmed", l.DeliveryState));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task NewSubscriptionBaselinesCurrentEpisode_WithoutCoveringFutureRecoveryEpisode()
     {

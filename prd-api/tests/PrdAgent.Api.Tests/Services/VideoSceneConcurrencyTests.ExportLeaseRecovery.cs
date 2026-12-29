@@ -18,6 +18,7 @@ namespace PrdAgent.Api.Tests.Services;
 
 public partial class VideoSceneConcurrencyTests
 {
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("expired", true)]
     [InlineData("active", false)]
@@ -57,6 +58,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Equal(task.OwnerAdminId,saved.OwnerAdminId);Assert.Equal(task.DeploymentSlug,saved.DeploymentSlug);
         Assert.Empty(test.AssetStorage.Invocations);Assert.Empty(test.VideoClient.Invocations);
     }
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExportHolder_OldRevisionMustNeverAutomaticallyClaimNewRevisionTask()
     {
@@ -77,6 +79,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.AssetStorage.Invocations);Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("queued",true)]
     [InlineData("legacy-queued",true)]
@@ -126,6 +129,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.VideoClient.Invocations);Assert.Empty(test.AssetStorage.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExportHolder_ReclaimedIdentityRejectsEveryLateWriteAndDoesNotMintTaskOrPermit()
     {
@@ -160,6 +164,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.VideoClient.Invocations);Assert.Empty(test.AssetStorage.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExportHolder_CreateGapLinksOnlyOriginalTaskBeforeClaimAndNormalRepeatReturnsIt()
     {
@@ -181,6 +186,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.VideoClient.Invocations);Assert.Empty(test.AssetStorage.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExportHolder_OwnerCancellationTerminatesOnlyOwnedActiveExportsAndRetainsCompletedOutput()
     {
@@ -202,6 +208,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.VideoClient.Invocations);Assert.Empty(test.AssetStorage.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(VideoExportTaskStatus.Failed)]
     [InlineData(VideoExportTaskStatus.Cancelled)]
@@ -240,6 +247,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.AssetStorage.Invocations);Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExportHolder_CompletedHandoffGapDoesNotConsumeReceiptBeforeParentMoves()
     {
@@ -269,6 +277,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.AssetStorage.Invocations);Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("cancelled")]
     [InlineData("deleted")]
@@ -305,6 +314,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.AssetStorage.Invocations);Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -351,6 +361,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.AssetStorage.Invocations);Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExportHolder_InterruptedReexportRepairsOriginalProjectBeforeClaim()
     {
@@ -392,6 +403,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.AssetStorage.Invocations);Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExportHolder_LateLinkNeverReopensProjectAlreadyCompletedBySameTask()
     {
@@ -436,6 +448,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.AssetStorage.Invocations);Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExportHolder_LosingQueuedReaderNeverReopensTaskAlreadyFailedByWinner()
     {
@@ -484,6 +497,7 @@ public partial class VideoSceneConcurrencyTests
         Assert.Empty(test.AssetStorage.Invocations);Assert.Empty(test.VideoClient.Invocations);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExportHolder_LateParentProgressCannotCrossNewHolderFence()
     {

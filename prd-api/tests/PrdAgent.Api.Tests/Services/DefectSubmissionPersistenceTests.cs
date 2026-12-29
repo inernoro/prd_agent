@@ -29,6 +29,7 @@ public sealed class DefectSubmissionPersistenceTests
         DefectSubmissionPersistence.RequestId("create", "owner", " ").ShouldBeNull();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LostCreateResponse_AndConcurrentReplay_ReturnOneDurableDraft()
     {
@@ -47,6 +48,7 @@ public sealed class DefectSubmissionPersistenceTests
         recovered.CreationFingerprint.ShouldBe("first"); // 控制器据此返回409，同键异内容不能覆盖已存内容。
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ParallelAttachments_AndLostResponseReplay_KeepAllFilesExactlyOnce()
     {
@@ -65,6 +67,7 @@ public sealed class DefectSubmissionPersistenceTests
         replay.Attachments.Count.ShouldBe(16);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentSubmit_ClaimsSideEffectsOnce_AndPreservesConcurrentAttachments()
     {
@@ -90,6 +93,7 @@ public sealed class DefectSubmissionPersistenceTests
         (await fixture.Collection.Find(x => x.Id == draft.Id).SingleAsync()).Status.ShouldBe(DefectStatus.Processing);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task SaveDraft_RechecksRevisionAndStatus_WithoutOverwritingAttachments()
     {
@@ -114,6 +118,7 @@ public sealed class DefectSubmissionPersistenceTests
         (await DefectSubmissionPersistence.UpdateDraftAsync(fixture.Collection, saved, update, default)).ShouldBeNull();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task LegacyDraftWithoutRevision_RemainsEditableAndSubmittable()
     {
@@ -125,6 +130,7 @@ public sealed class DefectSubmissionPersistenceTests
         (await DefectSubmissionPersistence.TrySubmitAsync(fixture.Collection, draft, default)).ShouldNotBeNull();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task Controller_RetryConflictAndRecovery_PersistEditedFieldsAndRejectStateRollback()
     {
@@ -201,6 +207,7 @@ public sealed class DefectSubmissionPersistenceTests
         (await fixture.Collection.Find(x => x.Id == draft.Id).SingleAsync()).SubmittedAt.ShouldBeNull();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task Controller_AttachmentStorageFailure_ReturnsSafeTypedErrorAndPreservesDraft()
     {
@@ -234,6 +241,7 @@ public sealed class DefectSubmissionPersistenceTests
         current.Attachments.ShouldBeEmpty();
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("read")]
     [InlineData("comment")]
@@ -275,6 +283,7 @@ public sealed class DefectSubmissionPersistenceTests
         if (writer == "severity") saved.Severity.ShouldBe(DefectSeverity.Critical);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task StateWrite_PreservesNewAttachmentAndIndependentMetadata_AndConsumesSnapshot()
     {
@@ -300,6 +309,7 @@ public sealed class DefectSubmissionPersistenceTests
         (await fixture.Collection.Find(x => x.Id == defect.Id).SingleAsync()).Status.ShouldBe(DefectStatus.Processing);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task AwaitingRoundTrip_ActualBlockEndpointRejectsOldSubmitAndEdit_ThenAllowsFreshEdit()
     {
@@ -330,6 +340,7 @@ public sealed class DefectSubmissionPersistenceTests
         final.EditRevision.ShouldBe(4);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task StateWrite_RejectsSnapshotOlderThanSavedDraft()
     {

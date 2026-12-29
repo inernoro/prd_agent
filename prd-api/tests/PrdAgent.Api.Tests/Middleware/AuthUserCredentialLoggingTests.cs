@@ -30,6 +30,9 @@ public sealed class AuthUserCredentialLoggingTests
     [InlineData("/api/v1/auth/reset-password")]
     [InlineData("/api/v1/auth/change-password")]
     [InlineData("/api/v1/auth/miduo-planet/login")]
+    [InlineData("/api/v1/auth/methods/google/callback")]
+    [InlineData("/api/v1/auth/methods/passkeys/create")]
+    [InlineData("/api/v1/auth/methods/passkeys/login")]
     [InlineData("/API/V1/AUTH/LOGIN")]
     [InlineData("/api/users")]
     [InlineData("/api/users/")]
@@ -59,6 +62,24 @@ public sealed class AuthUserCredentialLoggingTests
     [InlineData("/api/agent-toolsmith")]
     public void AdjacentRoutesKeepTheirExistingDiagnostics(string path)
         => Assert.False(RequestLogRedactionProbe.CarriesCredential(path));
+
+    [Fact]
+    public async Task GoogleCallbackExcludesAuthorizationQueryFromSharedLog()
+    {
+        var fixture = new LogFixture();
+        var context = NewContext("/api/v1/auth/methods/google/callback", false);
+        context.Request.Method = "GET";
+        context.Request.QueryString = new QueryString("?code=" + FakeToken + "&state=" + FakePassword);
+        await new RequestResponseLoggingMiddleware(ctx =>
+        {
+            ctx.Response.Redirect("/login?googleLogin=complete");
+            return Task.CompletedTask;
+        }, NullLogger<RequestResponseLoggingMiddleware>.Instance, fixture.Db, fixture.Cache.Object).InvokeAsync(context);
+        var entry = Assert.Single(fixture.Completed);
+        Assert.True(string.IsNullOrEmpty(entry.Query));
+        Assert.DoesNotContain(FakeToken, JsonSerializer.Serialize(entry));
+        Assert.DoesNotContain(FakePassword, JsonSerializer.Serialize(entry));
+    }
 
     [Theory]
     [InlineData("/api/v1/auth/login", 200, false)]

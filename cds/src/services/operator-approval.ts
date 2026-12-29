@@ -32,7 +32,7 @@ import { PUBLISHED_INDEX, prepareIndexRequest } from './mongo-index-approval.js'
 import type { IShellExecutor } from '../types.js';
 import type { StateService } from './state.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
-import { SQLSERVER_PREVIEW, isDatabaseOp, DatabaseApprovalError, interruptedMessage, messages, operatorReceipt, type ExecutionReason, type PreflightReason } from './operator-receipt.js';
+import { SQLSERVER_UPGRADE, SQLSERVER_PREVIEW, isDatabaseOp, DatabaseApprovalError, interruptedMessage, messages, operatorReceipt, type ExecutionReason, type PreflightReason } from './operator-receipt.js';
 export { DatabaseApprovalError } from './operator-receipt.js';
 
 /**
@@ -52,7 +52,7 @@ function argsHashFor(args: Record<string, unknown> | undefined): string {
 }
 
 function onceOnly(req: PendingRequest): boolean {
-  if (req.opId === RESTORE_LOGS || req.opId === SQLSERVER_PREVIEW || req.opId === PUBLISHED_INDEX) return true;
+  if (req.opId === RESTORE_LOGS || req.opId === SQLSERVER_PREVIEW || req.opId === SQLSERVER_UPGRADE || req.opId === PUBLISHED_INDEX) return true;
   const target = req.args?.databaseTarget as { runtime?: string } | undefined;
   return req.opId === 'database.sql' && target?.runtime === 'sqlserver';
 }

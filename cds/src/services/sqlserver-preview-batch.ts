@@ -33,14 +33,14 @@ export function previewOwner(a: PreviewArgs) {
   return [a.projectId, a.branchId, a.resourceId].join('|');
 }
 
-type Plan = PreviewArgs & { containerId: string; migrationLogin: string };
+export type Plan = PreviewArgs & { containerId: string; migrationLogin: string };
 export interface PreparedDatabase { guid: string; businessSid: string; migrationSid: string }
 
 // Use a single local connection. Never include sqlcmd output (including errors
 // echoing part of a batch) in an approval, a deploy log or an API response.
-async function batch(shell: IShellExecutor, id: string, sql: string, beforeStart: () => void, write = false) {
+export async function batch(shell: IShellExecutor, id: string, sql: string, beforeStart: () => void, write = false) {
   const failure = write ? 'sqlserver_preview_unknown' : 'sqlserver_preview_conflict';
-  const result = await sqlServerClient(shell, id, beforeStart, `exec "$client" -S tcp:127.0.0.1,1433 -d master -U sa -C -b -x -l 5 -t 75 -h -1 -W <<'CDS_BATCH'
+  const result = await sqlServerClient(shell, id, beforeStart, `exec "$client" -S tcp:127.0.0.1,1433 -d master -U sa -C -b -x -l 5 -t 75 -h -1 -w 4096 -W <<'CDS_BATCH'
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 SET LOCK_TIMEOUT 5000;
@@ -93,7 +93,7 @@ SELECT 'CDS_EMPTY:' + CONVERT(varchar(36), @dbid);`;
   return guid;
 }
 
-function literal(password: string) {
+export function literal(password: string) {
   // sqlcmd uses a quoted here-document with substitution disabled. In particular,
   // no credential can terminate a line or introduce a client command.
   if (!/^[\x20-\x7e]{8,128}$/.test(password)) throw new DatabaseApprovalError('sqlserver_preview_config');
@@ -135,7 +135,7 @@ SELECT 'CDS_PREPARED:' + CONVERT(varchar(36), @dbid) + ':' + @business + ':' + @
   return { guid, businessSid, migrationSid };
 }
 
-function verify(p: Plan, db: PreparedDatabase) {
+export function verify(p: Plan, db: PreparedDatabase) {
   if (!guidPattern.test(db.guid) || ![db.businessSid, db.migrationSid].every(s => /^[a-f0-9]{32}$/i.test(s))) throw conflict();
   return `IF NOT EXISTS (SELECT 1 FROM sys.database_recovery_status WHERE database_id = DB_ID() AND database_guid = '${db.guid}')
   OR NOT EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 0 AND name = N'${p.ownerProperty}'
@@ -156,12 +156,13 @@ SELECT 'CDS_BOUND';`, beforeStart);
 
 // EF owns the schema. No DDL triggers and no schema-wide business role. Wait
 // for the first migration and all declared base tables, then grant atomically.
-export async function grantPreviewReads(shell: IShellExecutor, p: Plan, db: PreparedDatabase, beforeStart: () => void) {
+export async function grantPreviewReads(shell: IShellExecutor, p: Plan, db: PreparedDatabase, beforeStart: () => void,
+  proof?: { ready: string; validate: string }) {
   const tables = p.readTables.map(name => `[dbo].[${name.slice(4)}]`);
   const missing = ['[dbo].[__EFMigrationsHistory]', ...tables].map(t => `OBJECT_ID(N'${t}', N'U') IS NULL`).join(' OR ');
   const wait = `USE [${p.database}];
 DECLARE @deadline datetime2 = DATEADD(second, 60, SYSUTCDATETIME());
-WHILE ${missing} OR NOT EXISTS (SELECT 1 FROM sys.partitions
+WHILE ${missing}${proof ? ' OR NOT ' + proof.ready : ''} OR NOT EXISTS (SELECT 1 FROM sys.partitions
   WHERE object_id = OBJECT_ID(N'[dbo].[__EFMigrationsHistory]', N'U') AND index_id IN (0, 1) AND rows > 0)
 BEGIN
   IF SYSUTCDATETIME() >= @deadline THROW 51000, 'Waiting for EF', 1;
@@ -176,6 +177,7 @@ BEGIN TRANSACTION;
 ${verify(p, db)}
 IF ${missing} OR NOT EXISTS (SELECT 1 FROM [dbo].[__EFMigrationsHistory])
   THROW 51000, 'Missing migration', 1;
+${proof?.validate ?? ''}
 ${tables.map(t => `GRANT SELECT ON OBJECT::${t} TO [${p.login}];`).join('\n')}
 COMMIT TRANSACTION;
 SELECT 'CDS_READS_GRANTED';`;

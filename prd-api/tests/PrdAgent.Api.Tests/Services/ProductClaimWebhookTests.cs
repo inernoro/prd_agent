@@ -60,6 +60,7 @@ public class ProductClaimWebhookTests
         Assert.False(ProductClaimWebhookPayload.IsValidWebhook(TestUrl.Replace("https://", "http://", StringComparison.Ordinal)));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ActualTIssuanceQueuesCanonicalSnapshotAndWorkerSendsOnceToSelectedOwner()
     {
@@ -84,6 +85,7 @@ public class ProductClaimWebhookTests
         Assert.Single(f.Http.Bodies);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task MissingOldIdentitySendsUnchangedNoticeWithoutMentionAndNeverResendsAfterLogin()
     {
@@ -106,6 +108,7 @@ public class ProductClaimWebhookTests
         Assert.Single(f.Http.Bodies);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FormalClaimWithoutIdentitySendsUnchangedAndCancelledTaskNeverSends()
     {
@@ -127,6 +130,7 @@ public class ProductClaimWebhookTests
         Assert.Single(f.Http.Bodies);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(true, "void", "【版本作废】", "原版本号保留")]
     [InlineData(false, "delete", "【版本删除】", "后续按保留的记录发号")]
@@ -157,6 +161,7 @@ public class ProductClaimWebhookTests
         Assert.Contains(result, content);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -171,6 +176,7 @@ public class ProductClaimWebhookTests
         Assert.Equal("13800000001", Assert.Single(payload.RootElement.GetProperty("text").GetProperty("mentioned_mobile_list").EnumerateArray()).GetString());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task UnknownExternalResultRetainsNumberAndCannotAutomaticallySendAgain()
     {
@@ -186,6 +192,7 @@ public class ProductClaimWebhookTests
         Assert.IsType<ConflictObjectResult>(await f.Controller().Retry("T", "t"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task IssuedVersionRetainsDeploymentBlockWithoutCreatingASendableTask()
     {
@@ -209,6 +216,7 @@ public class ProductClaimWebhookTests
         Assert.Empty(f.Http.Bodies);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task FormalVersionRecordsMissingWebhookWhenDeliveryIsEnabled()
     {
@@ -224,6 +232,7 @@ public class ProductClaimWebhookTests
         Assert.Empty(f.Http.Bodies);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task AdminConfigEncryptsAndMasksSecretPreservesItOnBlankSaveAndPreviewCannotWrite()
     {
@@ -248,6 +257,7 @@ public class ProductClaimWebhookTests
         Assert.IsType<OkObjectResult>(await f.Controller().Save(new SaveProductClaimWebhook { Url = TestUrl, Enabled = true }));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("T")]
     [InlineData("V")]
@@ -284,6 +294,7 @@ public class ProductClaimWebhookTests
         Assert.IsType<ConflictObjectResult>(await f.Controller().DebugNotify(kind, id));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DebugModePausesExistingPendingAndRestrictsManualDispatchAndPreview()
     {
@@ -301,6 +312,7 @@ public class ProductClaimWebhookTests
         Assert.IsType<ConflictObjectResult>(await f.Controller().DebugNotify("T", "t"));
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DefaultBootstrapEncryptsEnablesAndPreservesOtherSettingsWithoutSending()
     {
@@ -321,6 +333,7 @@ public class ProductClaimWebhookTests
         Assert.False(await f.BootstrapAsync());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task AdministratorReplacementAndDisabledStateSurviveReseedingAndRestart()
     {
@@ -347,6 +360,7 @@ public class ProductClaimWebhookTests
         Assert.Empty(f.Http.Bodies);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ExplicitEmptyDisabledConfigurationAlsoPreventsDefaultInitialization()
     {
@@ -360,6 +374,7 @@ public class ProductClaimWebhookTests
         Assert.Null(saved.ProtectedUrl);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task PreviewCannotConsumeProductionSeedOrChangeSharedConfiguration()
     {
@@ -372,6 +387,7 @@ public class ProductClaimWebhookTests
         Assert.Empty(f.Http.Bodies);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentBootstrapsOnlyInitializeOnceAndInvalidSeedNeverChangesConfiguration()
     {
@@ -386,6 +402,7 @@ public class ProductClaimWebhookTests
         Assert.Empty(f.Http.Bodies);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task PreviouslyBlockedNoticeIsNotReplayedWhenNewClaimsCanSend()
     {
@@ -417,6 +434,7 @@ public class ProductClaimWebhookTests
     }
 
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -447,6 +465,7 @@ public class ProductClaimWebhookTests
         Assert.Single(f.Http.Bodies);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ProviderFailureDoesNotUndoIssuedNumberAndNeverAutomaticallyRetries()
     {
@@ -466,6 +485,7 @@ public class ProductClaimWebhookTests
         Assert.Single(f.Http.Bodies);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ManualSendWorksWithoutWorkerAndConcurrentClicksOnlyDeliverOnce()
     {
@@ -482,6 +502,7 @@ public class ProductClaimWebhookTests
         Assert.Single(f.Http.Bodies);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("unknown")]
     [InlineData("blocked")]
@@ -497,6 +518,7 @@ public class ProductClaimWebhookTests
         Assert.Empty(f.Http.Bodies);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task DirectDebugSendsImmediatelyAndFailedRetryReportsProviderErrorCode()
     {
@@ -515,6 +537,7 @@ public class ProductClaimWebhookTests
         Assert.Equal("sent", (await f.Db.ProductInitiations.Find(x => x.Id == "t").SingleAsync()).ClaimNotification!.Status);
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task InvalidProtectionKeyReportsActionableFailureWithoutOutboundRequest()
     {
@@ -530,6 +553,7 @@ public class ProductClaimWebhookTests
     }
 
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(null, "automatic")]
     [InlineData("   ", "automatic")]
@@ -585,6 +609,7 @@ public class ProductClaimWebhookTests
     }
 
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("internal")]
     [InlineData("formal")]

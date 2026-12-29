@@ -12,6 +12,7 @@ using Xunit;
 
 namespace PrdAgent.Api.Tests.Gateway;
 
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class GatewayPinnedRegistryModelTests
 {
     [Fact]

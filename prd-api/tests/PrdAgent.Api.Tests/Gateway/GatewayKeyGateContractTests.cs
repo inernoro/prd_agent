@@ -374,6 +374,7 @@ public class GatewayKeyGateContractTests
         chunks.ShouldHaveSingleItem().ErrorCode.ShouldBe("GATEWAY_RUNTIME_TASK_BUDGET_EXCEEDED");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task NativeResponses_PptManualCompletionContract_ReachesOneFakeProviderThroughMongoCounter()
     {
@@ -432,6 +433,7 @@ public class GatewayKeyGateContractTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -529,6 +531,7 @@ public class GatewayKeyGateContractTests
         finally { await client.DropDatabaseAsync(databaseName); }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Theory]
     [InlineData("missing-completion", GatewayPptCompletionPhases.Generation)]
     [InlineData("insufficient-hold", GatewayPptCompletionPhases.Generation)]
@@ -1451,6 +1454,7 @@ public class GatewayKeyGateContractTests
 
     private const string GatewayKey = "correct-gateway-key";
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task RecognizedDeniedKey_WritesTenantScopedWorkloadLogWithoutSecretMaterial()
     {
@@ -1497,6 +1501,7 @@ public class GatewayKeyGateContractTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task AuthorizedFailureWithoutClientRequestId_DoesNotDuplicateLifecycleLog()
     {
@@ -1597,6 +1602,7 @@ public class GatewayKeyGateContractTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentTeamDiscovery_OnlyOwnerTeamReachesUpstream()
     {
@@ -1703,6 +1709,7 @@ public class GatewayKeyGateContractTests
             + "说明一批请求耗时接近一分钟，先查运行环境为何这么慢。");
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentAppCallerRateLimit_IsTenantScopedAndOnlyAdmittedRequestsReachFakeUpstream()
     {
@@ -1793,6 +1800,7 @@ public class GatewayKeyGateContractTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ConcurrentTenantRateLimit_AggregatesAppCallersAndEmitsBothLimitLayers()
     {
@@ -3192,6 +3200,7 @@ public class GatewayKeyGateContractTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task ResolvePreview_DeniesOtherTeamWithoutMutatingAppCallerActivity()
     {
@@ -4399,6 +4408,7 @@ public class GatewayKeyGateContractTests
         }
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task QuickstartDryRun_UsesChatAndVisionAcrossFourProtocolsWithoutCallingUpstream()
     {

@@ -16,6 +16,7 @@ using Xunit;
 
 namespace PrdAgent.Api.Tests.Controllers;
 
+[Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
 public sealed class LiteraryAgentReferenceImageIsolationTests
 {
     [Fact]

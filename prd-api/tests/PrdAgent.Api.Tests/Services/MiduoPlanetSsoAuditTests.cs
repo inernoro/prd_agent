@@ -87,6 +87,7 @@ public sealed class MiduoPlanetSsoAuditTests
         Assert.Equal("response_capture_limit", doc.RootElement.GetProperty("truncationReason").GetString());
     }
 
+    [Trait("Category", TestCategories.Integration), Trait("CIService", "MongoDB")]
     [Fact]
     public async Task MongoAudit_ShouldPersistPreparationAndFinalEvidenceAndExposeItByParentRequestId()
     {
