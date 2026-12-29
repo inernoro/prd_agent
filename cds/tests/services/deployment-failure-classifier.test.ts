@@ -18,6 +18,18 @@ function runWithError(message: string, detail?: Record<string, unknown>): Deploy
 }
 
 describe('classifyDeploymentFailure', () => {
+  it('部署任务繁忙与 MongoDB 未运行、普通脚本错误、之前的执行日志分开', () => {
+    const message = '任务执行繁忙，请稍后重试。';
+    const prior = runWithError(message);
+    const failure = classifyDeploymentFailure({ message, phase: 'deploy' });
+    expect(failure).toMatchObject({ code: 'cds.operation.busy', owner: 'cds', summary: message });
+    expect(failure.suggestedAction).toContain('不要重放命令');
+    for (const other of ['MongoDB 服务当前未运行（status=error）', '脚本失败 ' + message, '任务执行超时，请核对实际结果后再继续。']) {
+      expect(classifyDeploymentFailure({ message: other, phase: 'deploy', run: prior }).code).not.toBe('cds.operation.busy');
+    }
+    expect(classifyDeploymentFailure({ message, phase: 'build' }).code).not.toBe('cds.operation.busy');
+  });
+
   const network = '旧服务网络关系无法确认，保持旧入口';
   it.each(['deploy', 'deploy-profile'])('旧服务主网络不明时给出明确核对步骤，不能靠重试放行 %s', phase => {
     const failure = classifyDeploymentFailure({ phase, message: network, run: runWithError('error TS2307') });

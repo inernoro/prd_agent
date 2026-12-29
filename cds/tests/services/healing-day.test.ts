@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HealingService } from '../../src/services/healing.js';
+import { HealingInvestigations } from '../../src/services/healing-investigations.js';
 import { healingDayReader, projectDay, relatedDeployments } from '../../src/services/healing-day.js';
 import { deploymentSignal, jobSignal } from '../../src/services/healing-sources.js';
 import { LocalHealingStore, countActivity, type HealingRow } from '../../src/services/healing-store.js';
@@ -54,6 +55,33 @@ afterEach(async () => {
 });
 
 describe('24 小时只读归集', () => {
+  it('繁忙的两次查询和一次部署只在同项目归为一单，排除停服、伪造路由和其他项目', async () => {
+    const run = deployment(1, 'deployment', 'deploy.unknown');
+    run.phase = 'deploy';
+    run.failure!.summary = '任务执行繁忙，请稍后重试。';
+    const rows = ['query-a', 'query-b', 'down', 'other-project', 'other-route'].map((branchId, i) => {
+      const row = incident('7111baf' + i, 'failed', now - hour - i * 50_000, i === 4 ? '/other' :
+        '/branches/:id/resources/:resourceId/data/mongo/command');
+      row.projectId = i === 3 ? 'other' : 'one';
+      row.branchId = branchId;
+      row.operationId = 'chain-' + i;
+      Object.assign(row.details!, { status: i === 2 ? 500 : 503, method: 'POST', code: 'cds.operation.busy' });
+      return row;
+    });
+    const service = open();
+    service.start(healingDayReader(state([run]), tasks, { findRecent: async () => rows }, now));
+    const { issues } = await service.live();
+    const busy = issues.filter(r => r.projectId === 'one' && r.code === 'cds.operation.busy');
+    expect(busy).toHaveLength(3);
+    expect(busy.map(issueTitle)).toEqual(Array(3).fill('任务执行繁忙'));
+    const desk = new HealingInvestigations(new LocalHealingStore(null), () => now, 'one');
+    await desk.observe(issues, now);
+    expect((await desk.claim('one'))?.work).toMatchObject({ branches: 3, occurrences: 3, deployments: 1 });
+    expect(await desk.claim('one')).toBeUndefined();
+    expect(await desk.claim('other')).toBeUndefined();
+    await desk.close();
+  });
+
   it('旧网络失败在近一天、实时回调和跨分支统计中按同一原因读取，旧账本不变', async () => {
     const runs = [deployment(1, 'a', 'deploy.unknown'), deployment(2, 'b', 'deploy.unknown'),
       deployment(3, 'c', 'deploy.unknown', now - hour, 'other')];
