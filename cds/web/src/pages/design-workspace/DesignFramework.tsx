@@ -734,6 +734,7 @@ function LiveSystemShellSnapshot({
       >
         {mobile ? (
           <div
+            className="fw2-mobile-compact-stage"
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
@@ -3754,8 +3755,8 @@ function Artboard01Principles({
     [parsedRawRules],
   );
 
-  const toggleRuleCard = (id: string) => {
-    setExpandedRuleIds(prev => ({ ...prev, [id]: !prev[id] }));
+  const toggleRuleCard = (id: string, currentlyOpen: boolean) => {
+    setExpandedRuleIds(prev => ({ ...prev, [id]: !currentlyOpen }));
   };
 
   return (
@@ -3834,7 +3835,7 @@ function Artboard01Principles({
                 <div className="fw2-raw-rules-grid">
                   {visibleRawCards.map(card => {
                     const summary = summarizeRawRuleBody(card.body);
-                    const isOpen = !summary.hasMore || expandAllRules || Boolean(expandedRuleIds[card.id]);
+                    const isOpen = !summary.hasMore || (card.id in expandedRuleIds ? expandedRuleIds[card.id] : expandAllRules);
                     return (
                       <article key={card.id} className="fw2-rule-card" data-expanded={isOpen || undefined}>
                         <div className="fw2-rule-card-head">
@@ -3847,7 +3848,7 @@ function Artboard01Principles({
                               type="button"
                               className="fw2-rule-toggle"
                               aria-expanded={isOpen}
-                              onClick={() => toggleRuleCard(card.id)}
+                              onClick={() => toggleRuleCard(card.id, isOpen)}
                             >
                               <span>{isOpen ? '收起' : '细则'}</span>
                               <ChevronDown size={13} style={isOpen ? { transform: 'rotate(180deg)' } : undefined} />
@@ -4256,6 +4257,7 @@ function Artboard02DesignSpec({
   const [showRawTokens, setShowRawTokens] = useState(false);
   useEffect(() => {
     setShowRawTokens(false);
+    setManualSwatchMode(null);
   }, [profile.id, revision?.version]);
   const rawOnly = hasRawMaterialWithoutProfile(revision);
   const hasPalettes =
@@ -5138,6 +5140,7 @@ function Artboard03Components({
   const [showRawComponentsDoc, setShowRawComponentsDoc] = useState(false);
   useEffect(() => {
     setShowRawComponentsDoc(false);
+    setManualStageTheme(null);
   }, [profile.id, revision?.version]);
   const rawComponentsExpanded = isShortRawComponents || showRawComponentsDoc;
   const specimens = profile.componentSpecimens;
@@ -5219,7 +5222,7 @@ function Artboard03Components({
 
       {profile.disabledSections?.['03.components'] ? (
         <SectionExemptionBanner sectionKey="03.components" label="标准业务组件集" disabledSections={profile.disabledSections} />
-      ) : activeTier === 'strict' && !rawOnly ? (
+      ) : activeTier === 'strict' ? (
         <CommercialUiCatalog profile={profile} stageTheme={stageTheme} onChangeStageTheme={setManualStageTheme} />
       ) : (
         <div className="fw2-comp-grid">
@@ -5465,6 +5468,9 @@ function Artboard04UniversalStates({
   const [manualStageTheme, setManualStageTheme] = useState<'light' | 'dark' | null>(null);
   const stageTheme = manualStageTheme ?? docTheme;
   const [looseShowAllStates, setLooseShowAllStates] = useState(false);
+  useEffect(() => {
+    setManualStageTheme(null);
+  }, [profile.id, revision?.version]);
   const mobile = isMobileFramework(profile);
   const rawOnly = hasRawMaterialWithoutProfile(revision);
   const visibleStates =
@@ -7204,10 +7210,16 @@ function summarizeVersionNote(rawNote: string): { headline: string; tags: string
   if (/16:10|实拍/.test(clean)) pushTag('16:10 实拍');
   if (/画板|沙盒/.test(clean)) pushTag('多画板');
 
-  const firstClause = clean.split(/[；;。]/)[0]?.trim() || clean;
-  const hasMore = clean.length > 82 && clean !== firstClause;
-  const headline =
-    firstClause.length > 74 ? `${firstClause.slice(0, 72).replace(/[（(，、:\s]+$/, '')}…` : firstClause;
+  const clauses = clean
+    .split(/(?<=[；;。])\s*/)
+    .map(s => s.trim())
+    .filter(Boolean);
+  const firstClause = clauses[0] ?? clean;
+  const needsClip = firstClause.length > 74;
+  const headline = needsClip
+    ? `${firstClause.slice(0, 72).replace(/[（(，、:\s]+$/, '')}…`
+    : firstClause;
+  const hasMore = needsClip || clauses.length > 1;
   return { headline, tags, hasMore };
 }
 

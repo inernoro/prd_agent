@@ -1254,6 +1254,7 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
       colors: [
         { name: '工作区背景', light: 'hsl(30 28% 96%)', dark: 'hsl(222 14% 6%)', use: '--surface-base · 页面底层' },
         { name: '主操作', light: 'hsl(24 90% 50%)', dark: 'hsl(24 100% 60%)', use: '--primary · 主操作和主要焦点' },
+        { name: '主操作文字', light: 'hsl(0 0% 100%)', dark: 'hsl(0 0% 100%)', use: '--primary-foreground · 主操作背景上的文本' },
         { name: '正常', light: 'hsl(161 94% 30%)', dark: 'hsl(158 64% 52%)', use: '--ok · 状态标记' },
         { name: '图表系列 1', light: 'hsl(21 90% 48%)', dark: 'hsl(21 90% 48%)', use: '--series-1 · 数据图表序列' },
       ],
@@ -1299,25 +1300,37 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     const cdsFw = ws.frameworks.find(f => f.id === 'FW-CDS-UI')!;
     const resolved = resolveFrameworkProfile(cdsFw, cdsFw.versions[0]);
 
-    // 1. Semantic color bucketing extracts real CSS variable names (zero --token-color-*) and places them in correct groups
+    // 1. Semantic color bucketing extracts real CSS variable names (zero --token-color-*) and keeps --primary-foreground out of primaryColors
     expect(resolved.primaryColors.map(c => c.cssVar)).toEqual(['--primary']);
-    expect(resolved.neutralColors.map(c => c.cssVar)).toEqual(['--surface-base']);
+    expect(resolved.neutralColors.map(c => c.cssVar)).toEqual(['--surface-base', '--primary-foreground']);
     expect(resolved.semanticColors.map(c => c.cssVar)).toEqual(['--ok']);
     expect(resolved.specialColors.map(c => c.cssVar)).toEqual(['--series-1']);
 
-    // 2. Detail header moves framework switcher inline left (.fw2-title-switcher) and renders compact right constraint trigger
+    // 2. Detail header moves framework switcher inline left (.fw2-title-switcher), renders compact right constraint trigger,
+    // and keeps 展开全文 even for short multi-sentence notes (<83 chars)
+    const fwShortMultiNote: DesignWorkspace['frameworks'][number] = {
+      ...cdsFw,
+      versions: [
+        ...cdsFw.versions,
+        {
+          ...cdsFw.versions[0],
+          version: 2,
+          note: '首项变更。另一个必须保留的变更说明',
+        },
+      ],
+    };
     const historyHtml = renderToStaticMarkup(
       createElement(
         MemoryRouter,
         { initialEntries: [`/design?project=${projectId}&framework=FW-CDS-UI&tab=history`] },
-        createElement(DesignFrameworkView, { framework: cdsFw, tab: 'history', onTab: () => {}, workspace: ws }),
+        createElement(DesignFrameworkView, { framework: fwShortMultiNote, tab: 'history', onTab: () => {}, workspace: ws }),
       ),
     );
     expect(historyHtml).toContain('fw2-title-switcher');
     expect(historyHtml).toContain('约束 · 宽松');
     expect(historyHtml).toContain('data-testid="empty-proposal-inline-bar"');
     expect(historyHtml).toContain('data-testid="framework-version-timeline"');
-    expect(historyHtml).toContain('展开全文');
+    expect([...historyHtml.matchAll(/展开全文/g)]).toHaveLength(2);
 
     // 3. 01 principles protects attention with 1-sentence human lead + keyword pills + expand toggle on verbose rules
     const principlesHtml = renderToStaticMarkup(

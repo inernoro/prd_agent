@@ -6839,7 +6839,7 @@
   --fw-brand: hsl(263 85% 76%);
 }
 
-[data-theme='dark'] .fw2-shell-mockup--compact[data-sys='mobile'] {
+[data-theme='dark'] .fw2-mobile-compact-stage {
   --fw-stage-bg: hsl(var(--surface-base));
   --fw-stage-card: hsl(var(--surface-raised));
   --fw-stage-ink: hsl(var(--foreground));
