@@ -46,7 +46,9 @@ it('MongoDB 工作台按需读实例内存，集合和已执行的 find 都能�
       const errors: string[] = [], queries: { command: string; offset: number }[] = [];
       let samples = 0;
       const exerciseReload = width === 1440 && theme === 'light';
-      let written = false;
+      let written = false, lateCommit = false;
+      let finishWrite!: () => void;
+      const writeGate = new Promise<void>(resolve => { finishWrite = resolve; });
       let completeTree!: () => void;
       const treeGate = new Promise<void>(resolve => { completeTree = resolve; });
       page.on('pageerror', error => errors.push(error.message));
@@ -65,9 +67,16 @@ it('MongoDB 工作台按需读实例内存，集合和已执行的 find 都能�
             await treeGate;
             return route.fulfill({ json: { collections: [{ name: 'history' }, { name: 'inventory' }] } });
           }
-          return route.fulfill({ json: { collections: written ? [{ name: 'orders' }, { name: 'new_items' }] : [{ name: 'orders' }] } });
+          const collections = [{ name: 'orders' }];
+          if (written) collections.push({ name: 'new_items' });
+          if (lateCommit) collections.push({ name: 'late_items' });
+          return route.fulfill({ json: { collections } });
         }
         if (exerciseReload && action === 'write') {
+          if (written) {
+            await writeGate;
+            lateCommit = true;
+          }
           written = true;
           return route.fulfill({ json: { action: 'insertOne', result: { acknowledged: true } } });
         }
@@ -154,6 +163,30 @@ it('MongoDB 工作台按需读实例内存，集合和已执行的 find 都能�
           await button('inventory').waitFor();
           expect(await page.getByText('查询结果已保留').isVisible()).toBe(true);
           expect(await editor.inputValue()).toBe('db.inventory.find({}).limit(1)');
+
+          // Begin another write, leave and return before the commit. It must invalidate the new tree too.
+          const demo = page.getByRole('button', { name: /demo/ });
+          await demo.click();
+          await page.getByText('订单 1', { exact: true }).waitFor();
+          await form.locator('summary').click();
+          await form.getByPlaceholder(/^collection/).fill('late_items');
+          const sent = page.waitForRequest('**/data/mongo/write');
+          await activate('执行写入');
+          await sent;
+          await page.getByRole('button', { name: /archive/ }).click();
+          await button('history').waitFor();
+          await demo.click();
+          await button('new_items').waitFor();
+          expect(await button('late_items').count()).toBe(0);
+          const recent = 'db.orders.find({paid: false}).limit(50)';
+          await editor.fill(recent);
+          await activate('执行');
+          await activate('下一页');
+          await page.getByText('订单 51', { exact: true }).waitFor();
+          finishWrite();
+          await button('late_items').waitFor();
+          expect(await editor.inputValue()).toBe(recent);
+          expect(await page.getByText('订单 51', { exact: true }).isVisible()).toBe(true);
         }
         await activate('关闭工作台');
         await button('操作面板').waitFor();
@@ -161,7 +194,7 @@ it('MongoDB 工作台按需读实例内存，集合和已执行的 find 都能�
       } catch (error) {
         if (errors.length) throw new Error(errors.join(', '));
         throw error;
-      } finally { completeTree(); await page.close(); }
+      } finally { completeTree(); finishWrite(); await page.close(); }
     }
   } finally { await browser.close(); }
 }, 120_000);

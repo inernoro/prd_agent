@@ -7027,14 +7027,15 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
     ? `/api/branches/${encodeURIComponent(resource.branchId)}/resources/${encodeURIComponent(resource.id)}/data/mongo`
     : '';
 
-  const currentRead = useRef(0);
+  type DocumentRead = { collection: string; query?: string; offset: number };
+  const currentRead = useRef<DocumentRead | null>(null);
   const currentCollections = useRef(0);
   const editedCommand = useRef(false);
   const selectDatabase = useCallback((database: string) => {
     if (database === selectedDatabaseRef.current) return;
     selectedDatabaseRef.current = database;
     ++currentCollections.current;
-    ++currentRead.current;
+    currentRead.current = null;
     editedCommand.current = false;
     setSelectedDatabase(database);
     setSelectedCollection('');
@@ -7060,7 +7061,8 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
 
   const readPage = useCallback(async (database: string, collection: string, query?: string, offset = 0) => {
     if (!basePath || !database || (!collection && !query)) return;
-    const version = ++currentRead.current;
+    const version = { collection, query, offset };
+    currentRead.current = version;
     setCommandState({ status: 'loading', documents: [] });
     try {
       type Result = MongoCommandState & { collection?: string; kind?: string };
@@ -7080,19 +7082,26 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
     }
   }, [basePath]);
 
-  const loadCollections = useCallback(async (database: string, preferredCollection?: string) => {
-    if (!basePath || !database) return;
+  const loadCollections = useCallback(async (database: string, afterWrite?: { collection: string; view: DocumentRead | null }) => {
+    if (!basePath || !database || database !== selectedDatabaseRef.current) return;
     // Refresh the tree independently. A newer page selection wins without cancelling the tree update.
     const version = ++currentCollections.current;
-    const pageVersion = ++currentRead.current;
+    const pageVersion = currentRead.current;
     setCollectionsState(current => ({ ...current, status: 'loading', message: undefined }));
-    setCommandState({ status: 'idle', documents: [] });
     try {
       const res = await apiRequest<{ database?: string; collections: MongoCollectionSummary[] }>(`${basePath}/collections?database=${encodeURIComponent(database)}`);
       if (version !== currentCollections.current) return;
       const collections = res.collections || [];
       setCollectionsState({ status: 'ok', collections, database });
       if (pageVersion !== currentRead.current) return;
+      const preferredCollection = afterWrite?.collection;
+      // Returning to this database still needs a fresh tree. Keep any new selection or executed query.
+      if (afterWrite && pageVersion && pageVersion !== afterWrite.view) {
+        if (!pageVersion.query && pageVersion.collection === preferredCollection) {
+          void readPage(database, pageVersion.collection, undefined, pageVersion.offset);
+        }
+        return;
+      }
       const nextCollection = preferredCollection && collections.some((item) => item.name === preferredCollection)
         ? preferredCollection
         : collections[0]?.name || '';
@@ -7138,12 +7147,12 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
       setWriteState({ status: 'error', message: 'JSON 解析失败：请检查 document / filter / update 是否为合法 JSON' });
       return;
     }
-    const treeVersion = currentCollections.current;
+    const view = currentRead.current;
     setWriteState({ status: 'loading' });
     try {
       const res = await apiRequest<{ action: string; result: unknown }>(`${basePath}/write`, { method: 'POST', body });
       setWriteState({ status: 'ok', result: res.result });
-      if (treeVersion === currentCollections.current) void loadCollections(selectedDatabase, coll);
+      void loadCollections(selectedDatabase, { collection: coll, view });
     } catch (err) {
       setWriteState({ status: 'error', failure: databaseFailure(err, 'mongo') });
     }
