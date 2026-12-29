@@ -4420,6 +4420,171 @@ describe('Branch Routes', () => {
     });
   });
 
+  describe('运行清单缺失隔离', () => {
+    function seed(id = 'live-local', executorId?: string) {
+      stateService.addBranch({ id, executorId, projectId: 'default', branch: id, worktreePath: path.join(tmpDir, id),
+        status: 'running', services: { api: { profileId: 'api', containerName: id + '-api', hostPort: 18450, status: 'running' } },
+        createdAt: new Date().toISOString() });
+      return stateService.getBranch(id)!;
+    }
+    function infra(id: string) {
+      stateService.addInfraService({ id, projectId: 'default', name: id, dockerImage: 'mongo', status: 'running', env: {},
+        volumes: [], hostPort: 13450, containerPort: 27017, containerName: 'db-' + id, createdAt: new Date().toISOString() });
+      return stateService.getInfraService(id)!;
+    }
+
+    it.each([
+      '/api/branches?project=default&live=true',
+      '/api/branches/live-local/resources?live=1',
+      '/api/infra?project=default&live=1',
+      '/api/branches/cleanup-damaged-containers?project=default',
+    ])('Docker 不能确认时 %s 不得改账或触发清理', async url => {
+      const row = seed();
+      row.services.test = { profileId: 'test', containerName: 'test-stale', hostPort: 19001, status: 'error' };
+      const db = infra('primary');
+      const before = structuredClone([row, db]);
+      const save = vi.spyOn(stateService, 'save');
+      const ps = vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(null);
+      const removal = vi.spyOn(containerService, 'remove').mockResolvedValue(undefined);
+      const live = await request(server, url.includes('cleanup') ? 'POST' : 'GET', url);
+      expect(live.status).toBe(503);
+      expect(live.body).toMatchObject({ code: 'runtime.inventory_unavailable', retryable: true });
+      expect(ps).toHaveBeenCalledOnce();
+      expect([row, db]).toEqual(before);
+      expect(removal).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+      const passive = await request(server, 'GET', '/api/branches?project=default');
+      expect(passive.status).toBe(200);
+      expect((passive.body as any).branches[0].services.api.status).toBe('running');
+      expect(ps).toHaveBeenCalledOnce();
+    });
+
+    it('异常抛出不泄漏执行器细节，第二次显式刷新独立恢复', async () => {
+      const row = seed();
+      vi.spyOn(containerService, 'getRunningContainerNamesSnapshot')
+        .mockRejectedValueOnce(new Error('PRIVATE_ARG')).mockResolvedValueOnce(new Set());
+      const save = vi.spyOn(stateService, 'save');
+      const path = '/api/branches?project=default&live=true';
+      const failed = await request(server, 'GET', path);
+      expect(failed.status).toBe(503);
+      expect(JSON.stringify(failed.body)).not.toContain('PRIVATE_ARG');
+      expect(row.status).toBe('running');
+      expect(save).not.toHaveBeenCalled();
+      const ok = await request(server, 'GET', path);
+      expect(ok.status).toBe(200);
+      expect(row.services.api.status).toBe('stopped');
+      expect(save).toHaveBeenCalledTimes(1); expect(save).toHaveBeenCalledWith([{ kind: 'branches', id: row.id }]);
+    });
+
+    it('本机对账不影响远程执行器、静态监听或采样期间已换代的服务', async () => {
+      const remote = seed('remote', 'worker-a');
+      const replaced = seed('changed');
+      const local = seed('local-app');
+      const site = seed('static-web');
+      site.services.api.runtimeKind = 'static';
+      const db = infra('other');
+      vi.spyOn(containerService, 'getRunningStaticServiceNames').mockReturnValue(new Set(['static-web-api']));
+      vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockImplementation(async () => {
+        replaced.services.api.containerName = 'new-deploy';
+        return new Set();
+      });
+      const save = vi.spyOn(stateService, 'save');
+      const ok = await request(server, 'GET', '/api/branches?project=default&live=true');
+      expect(ok.status).toBe(200);
+      expect([remote, replaced, site].map(b => b.services.api.status)).toEqual(['running', 'running', 'running']);
+      expect(local.services.api.status).toBe('stopped');
+      expect(db.status).toBe('running');
+      expect(save).toHaveBeenCalledTimes(1); expect(save).toHaveBeenCalledWith([{ kind: 'branches', id: local.id }]);
+    });
+
+    it('基础设施只采一次且不做逐服务串行检查，无变更不请求全量保存', async () => {
+      const dbs = Array.from({ length: 10 }, (_, n) => infra('primary-' + n));
+      const names = new Set(dbs.map(d => d.containerName));
+      const ps = vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(names);
+      const inspect = vi.spyOn(containerService, 'isRunning').mockResolvedValue(true);
+      const save = vi.spyOn(stateService, 'save');
+      const path = '/api/infra?project=default&live=true';
+      expect((await request(server, 'GET', path)).status).toBe(200);
+      expect(ps).toHaveBeenCalledOnce();
+      expect(inspect).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+      names.delete(dbs[2].containerName);
+      expect((await request(server, 'GET', path)).status).toBe(200);
+      expect(dbs.filter(s => s.status === 'stopped')).toEqual([dbs[2]]);
+      expect(save).toHaveBeenCalledTimes(1); expect(save).toHaveBeenCalledWith([{ kind: 'global' }]);
+    });
+
+    it('批量清理不含不可见分支的跳过记录，也不采样其他项目', async () => {
+      seed('hidden');
+      const ps = vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(null);
+      const response = await request(server, 'POST', '/api/branches/cleanup-damaged-containers',
+        undefined, { 'X-Test-Resolved-Source': 'other-project' });
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({ removedCount: 0, skippedBusy: [], skippedRunning: [] });
+      expect(ps).not.toHaveBeenCalled();
+    });
+
+    it.each(['master-preview', 'embedded'])('内嵌执行器 %s 仍对账和清理，采样期间换代则跳过', async executor => {
+      const row = seed('local-app', executor);
+      const next = seed('next-master', executor);
+      const ps = vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockImplementationOnce(async () => {
+        next.executorId = 'master-other';
+        return new Set();
+      }).mockResolvedValue(new Set());
+      const removal = vi.spyOn(containerService, 'remove').mockResolvedValue(undefined);
+      const live = await request(server, 'GET', '/api/branches?project=default&live=true');
+      expect(live.status).toBe(200);
+      expect(row.services.api.status).toBe('stopped');
+      expect(next.services.api.status).toBe('running');
+      const result = await request(server, 'POST', '/api/branches/cleanup-damaged-containers?project=default');
+      expect(result.body).toMatchObject({ removedCount: 1, skippedBusyCount: 0 });
+      expect(ps).toHaveBeenCalledTimes(2);
+      expect(removal).toHaveBeenCalledOnce();
+      expect(removal.mock.calls[0][0]).toBe('local-app-api');
+    });
+
+    it('仅刷新远程分支时不等待故障中的本机 Docker', async () => {
+      const remote = seed('remote', 'worker-a');
+      const ps = vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(null);
+      const response = await request(server, 'GET', '/api/branches?project=default&branch=remote&live=1');
+      expect(response.status).toBe(200);
+      expect(remote.services.api.status).toBe('running');
+      expect(ps).not.toHaveBeenCalled();
+    });
+
+    it('同名基础设施换代时不覆盖旧对象或新对象', async () => {
+      const original = infra('replace');
+      const next = structuredClone(original);
+      vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockImplementation(async () => {
+        const rows = stateService.getInfraServices();
+        rows[rows.indexOf(original)] = next;
+        return new Set();
+      });
+      const save = vi.spyOn(stateService, 'save');
+      expect((await request(server, 'GET', '/api/infra?project=default&live=true')).status).toBe(200);
+      expect(original.status).toBe('running');
+      expect(next.status).toBe('running');
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('项目凭证不指定项目也仅核对和返回自己可见的设施，跨项目不得采样', async () => {
+      const foreign = infra('private');
+      const own = infra('owned');
+      own.projectId = 'proj-a';
+      const ps = vi.spyOn(containerService, 'getRunningContainerNamesSnapshot').mockResolvedValue(new Set());
+      const key = { 'X-Test-Key': 'A' };
+      const rejected = await request(server, 'GET', '/api/infra?project=default&live=true', undefined, key);
+      expect(rejected.status).toBe(403);
+      expect(ps).not.toHaveBeenCalled();
+      const response = await request(server, 'GET', '/api/infra?live=true', undefined, key);
+      expect(response.status).toBe(200);
+      expect((response.body as any).services.map((s: { id: string }) => s.id)).toEqual(['owned']);
+      expect(ps).toHaveBeenCalledOnce();
+      expect(foreign.status).toBe('running');
+      expect(own.status).toBe('stopped');
+    });
+  });
+
   describe('POST /api/branches/cleanup-damaged-containers', () => {
     it('removes only non-running damaged services and records branch operations', async () => {
       const now = new Date().toISOString();
