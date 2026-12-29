@@ -36,12 +36,12 @@ jobs:
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          INPUT_HASH: 5bb010cbbbd5cef8fbdc971ef3d77955f82753f84b9f009557897f74245b00aa
+          INPUT_HASH: 9d3db31a294c6d6445f9463781d3514af77272e94edb3909d6c8744a7aafe3cb
         run: node .github/native-display/envelope.cjs receive "$env:RUNNER_TEMP"
       - name: Capture using real Chrome windows at both native display scales with client sizing
         shell: pwsh
         env:
-          RETURN_KEY: MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAzUaKfwwmdrXixyeAbf3MsiXGgRLZSYlj1Ipe4nstcGSJz4J4t/iG4YD7QGSNUmnSv9CIaj3/B+pORPjz6WqqN1G613Q68ze310aHcHZp/R9jnLbMcivcbyRIsgIeNi8SVdAJR0PF7tp/oWdwrBRvJvnJ8zGoHqO7pt1ptuSFwpqoZQUCPhBYohESp5G3SZUZWETaNXrdcvdiWC3zqAOf/Iwl1FC7cL++6PaFmAbN/IVCRJYif2RiuB5und69JhWDSYf4slp8D9YYjLlqiMG08pA64g/SJun5meHxzbbVNOMIWr5Q4H+p8S8S1A7SE94cH7lXcx5yFaIgVgan86IJ5faW2E75z0eFHqVKqrQOP3AFd0il/Vuogbc0kboxav+hiHtUiXhJo+oXgA+SVr4p85PIYywJQlvE+yXvuZmRCsrJT+OZoc/gv3eM+FkVslOBjj81aebaWiFSejN7xcxas0B2GNUNXV0EaP2tWys7yuIPjwbQGT/LXf93e17bjTVTAgMBAAE=
+          RETURN_KEY: MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAsIbAJ0pr5wXwJqcw1uYCwZZjNPr4VzXPr+I/L1ORrKElkcQxYVrgnRgxyVI+XT4w4BF3vBIqohTFAUdBBUQsDQs2GZ2P+vse3DuVJgCj8CafjAV8AwDEY/SxukXa2SEShUi+1qBDahqeDPKwsvVFaXIGi7Vs8379Zcg7BodsC5oosHCNvAjSmdygnj3it1tLTpKM5xANjwLLbzbL9MsoNDeUJ4VUgSXNHZqupxxq99U+kF4u+R3h+UCrj459twgzP+/2npyUOYGP7YSOg8YJ3ovkQh0DEkX/rRfLnEAsm8FmNrPFdTzc/HrkoSMgjkYIyAT8Wb+747JvrrB9XwRG/I5Zodo7X192vN+ikAxOBxIWyOAzr1eD1OLgJ/BoJq8DcwfbTFnMHRy9lZPolqKQm+e7EfGM7sOVKKkiIVE6vJbp2gfKLvyeTJSgdDsSip7OPRlJRNesN4gHQ5MKl1Kw3BPBj+Bbq07iXEmqZBtnWO/bULj4ohuArDIOA7GSoX8DAgMBAAE=
         run: |
           $ErrorActionPreference='Stop'
           Set-Location (Join-Path $env:RUNNER_TEMP 'probe')
