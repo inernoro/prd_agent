@@ -2,6 +2,7 @@ import React, { type ReactNode } from 'react';
 import { CircleAlert, RefreshCw, RotateCcw } from 'lucide-react';
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
 import { Button } from '@/components/ui/button';
+import { reportDashboardRenderError } from '@/lib/client-diagnostics';
 import { isDynamicImportFailure, triggerChunkAutoReload } from '@/lib/chunkReload';
 
 export interface RouteContentErrorBoundaryProps {
@@ -35,7 +36,8 @@ export class RouteContentErrorBoundary extends React.Component<
     return { error, autoReloading: false };
   }
 
-  componentDidCatch(error: Error): void {
+  componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    reportDashboardRenderError(error, info.componentStack || undefined);
     if (isDynamicImportFailure(error) && triggerChunkAutoReload()) {
       this.setState({ autoReloading: true });
     }

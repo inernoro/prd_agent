@@ -101,6 +101,7 @@ describe('CSS 预加载与懒加载分块静默自愈（防页面异常与左轨
     expect(errIdx).toBeGreaterThan(chromeIdx);
     expect(outletIdx).toBeGreaterThan(errIdx);
     expect(boundary).toContain('prevProps.resetKey !== this.props.resetKey');
+    expect(boundary).toContain('reportDashboardRenderError');
     expect(boundary).toContain('isDynamicImportFailure');
     expect(boundary).toContain('triggerChunkAutoReload');
   });

@@ -12,9 +12,16 @@ import type { DesignBoardEntry } from '../../../../src/shared/design-board';
 import type { PlanningProject } from '../engineering-planning/planning-ui';
 import { designPath } from './design-ui';
 
+export interface FailedDesignProject {
+  id: string;
+  name: string;
+  error: string;
+}
+
 export interface AllProjectsDesignState {
   loading: boolean;
   error?: string;
+  failedProjects: FailedDesignProject[];
   workspace?: DesignWorkspace;
   /** 以 DesignEntry 对象引用为键，彻底避免跨项目同名 ID 碰撞 */
   entryProjectByRef: WeakMap<DesignEntry, { id: string; name: string }>;
@@ -30,6 +37,7 @@ export function useAllProjectsDesign(
 ): AllProjectsDesignState {
   const [state, setState] = useState<AllProjectsDesignState>(() => ({
     loading: enabled && options.length > 0,
+    failedProjects: [],
     entryProjectByRef: new WeakMap(),
     entryProjectMap: {},
     frameworkProjectMap: {},
@@ -41,6 +49,7 @@ export function useAllProjectsDesign(
     if (!enabled || options.length === 0) {
       setState({
         loading: false,
+        failedProjects: [],
         entryProjectByRef: new WeakMap(),
         entryProjectMap: {},
         frameworkProjectMap: {},
@@ -71,13 +80,20 @@ export function useAllProjectsDesign(
     ).then(results => {
       if (cancelled) return;
       const loaded: Array<{ project: PlanningProject; workspace: DesignWorkspace }> = [];
+      const failedProjects: FailedDesignProject[] = [];
       let firstError: string | undefined;
 
-      for (const res of results) {
+      for (let i = 0; i < results.length; i += 1) {
+        const res = results[i]!;
+        const opt = options[i]!;
         if (res.status === 'fulfilled' && res.value.workspace) {
           loaded.push(res.value);
-        } else if (res.status === 'rejected' && !firstError) {
-          firstError = res.reason instanceof Error ? res.reason.message : '暂时无法读取设计项目';
+        } else {
+          const msg = res.status === 'rejected' && res.reason instanceof Error
+            ? res.reason.message
+            : '暂时无法读取设计项目';
+          if (!firstError) firstError = msg;
+          failedProjects.push({ id: opt.id, name: opt.aliasName || opt.name || opt.id, error: msg });
         }
       }
 
@@ -85,6 +101,7 @@ export function useAllProjectsDesign(
         setState({
           loading: false,
           error: firstError ?? '暂时无法读取设计工作区，请稍后重试',
+          failedProjects,
           entryProjectByRef: new WeakMap(),
           entryProjectMap: {},
           frameworkProjectMap: {},
@@ -171,8 +188,26 @@ export function useAllProjectsDesign(
           }
         }
         if (workspace.viewer) {
-          Object.assign(mergedViewer.designs, workspace.viewer.designs ?? {});
-          Object.assign(mergedViewer.briefs, workspace.viewer.briefs ?? {});
+          for (const [designId, viewed] of Object.entries(workspace.viewer.designs ?? {})) {
+            const prev = mergedViewer.designs[designId];
+            if (!prev) {
+              mergedViewer.designs[designId] = { ...viewed };
+            } else {
+              const fbAt = [prev.feedbackAt ?? '', viewed.feedbackAt ?? ''].sort().at(-1);
+              const recAt = [prev.recordAt ?? '', viewed.recordAt ?? ''].sort().at(-1);
+              mergedViewer.designs[designId] = {
+                version: Math.max(prev.version, viewed.version),
+                ...(fbAt ? { feedbackAt: fbAt } : {}),
+                ...(recAt ? { recordAt: recAt } : {}),
+              };
+            }
+          }
+          for (const [briefKey, seenAt] of Object.entries(workspace.viewer.briefs ?? {})) {
+            const prev = mergedViewer.briefs[briefKey];
+            if (!prev || seenAt > prev) {
+              mergedViewer.briefs[briefKey] = seenAt;
+            }
+          }
           if (
             workspace.viewer.firstVisitAt &&
             (!mergedViewer.firstVisitAt || workspace.viewer.firstVisitAt < mergedViewer.firstVisitAt)
@@ -202,6 +237,7 @@ export function useAllProjectsDesign(
 
       setState({
         loading: false,
+        failedProjects,
         workspace: mergedWorkspace,
         entryProjectByRef,
         entryProjectMap,

@@ -1000,7 +1000,7 @@ export function DesignWorkspacePage() {
     } finally {
       releaseSideMutationLock(bKey);
     }
-  }, [acquireSideMutationLock, boardId, demo, effectiveBoardProject, project, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, allProjectsMode, boardId, demo, effectiveBoardProject, project, rawBoards, refreshWorkspace, releaseSideMutationLock]);
 
   const mergeBoardFromLibrary = useCallback(async (sourceBoardId: string, targetBoardId: string): Promise<boolean> => {
     const targetProject = (allProjectsMode ? rawBoards.find(b => b.id === targetBoardId)?.projectId : undefined) || effectiveBoardProject || project;
@@ -1054,7 +1054,7 @@ export function DesignWorkspacePage() {
       releaseSideMutationLock(sourceLockKey);
       releaseSideMutationLock(targetLockKey);
     }
-  }, [acquireSideMutationLock, demo, effectiveBoardProject, ensureCleanBoardBeforeSideAction, project, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, allProjectsMode, demo, effectiveBoardProject, ensureCleanBoardBeforeSideAction, project, rawBoards, refreshWorkspace, releaseSideMutationLock]);
 
   const clearSheetUrlParam = useCallback(() => {
     setParams(
@@ -1679,7 +1679,7 @@ export function DesignWorkspacePage() {
     const mark = viewedDesign && viewedVersion ? { kind: 'design', designId: viewedDesign, version: viewedVersion,
       ...(viewedFeedback ? { feedbackAt: viewedFeedback } : {}), ...(viewedRecord ? { recordAt: viewedRecord } : {}) }
       : viewedBrief && viewedBriefAt ? { kind: 'brief', designKey: viewedBrief, sharedAt: viewedBriefAt }
-        : viewingLibrary ? { kind: 'library' } : undefined;
+        : viewingLibrary && !allProjectsMode ? { kind: 'library' } : undefined;
     if (!mark) return;
     if (viewedDesign && viewedVersion || viewedBrief && viewedBriefAt) {
       setRead(current => {
@@ -1699,10 +1699,14 @@ export function DesignWorkspacePage() {
     const controller = new AbortController();
     void apiRequest<{ projectId: string; viewer: DesignViewerState }>(designPath(project) + '/viewed',
       { method: 'POST', body: mark, signal: controller.signal }).then(result => {
-      if (!controller.signal.aborted && result.projectId === project) setRead({ key: readKey, viewer: result.viewer });
+      if (!controller.signal.aborted && result.projectId === project) {
+        setRead(cur => (cur && cur.key === readKey && allProjectsMode
+          ? { key: readKey, viewer: { ...cur.viewer, designs: { ...cur.viewer.designs, ...result.viewer.designs }, briefs: { ...cur.viewer.briefs, ...result.viewer.briefs } } }
+          : { key: readKey, viewer: result.viewer }));
+      }
     }).catch(() => {});
     return () => controller.abort();
-  }, [readKey, project, serverReading, viewedDesign, viewedVersion, viewedFeedback, viewedRecord, viewedBrief, viewedBriefAt, viewingLibrary]);
+  }, [allProjectsMode, readKey, project, serverReading, viewedDesign, viewedVersion, viewedFeedback, viewedRecord, viewedBrief, viewedBriefAt, viewingLibrary]);
   const objectScope = entry?.scope ?? activeBoard?.scope ?? requirement?.scope;
   const objectSystem = workspace?.systems?.find(row => row.id === objectScope?.systemId);
   const objectModule = objectSystem?.modules.find(row => row.id === objectScope?.moduleId);
@@ -2872,6 +2876,14 @@ export function DesignWorkspacePage() {
       </p>
       : waysLibrary ? <DesignWays workspace={workspace} way={params.get('way') ?? undefined}
         types={params.get('types') === '1'} canWrite={Boolean(permissions?.write)} onChange={fields => onChange(fields, true)} /> : <>
+        {allProjectsMode && allProjectsDesign.failedProjects.length > 0 && (
+          <div role="alert" data-testid="design-all-projects-partial-error" className="ep-error mb-3 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              有 {allProjectsDesign.failedProjects.length} 个项目的设计库读取失败（{allProjectsDesign.failedProjects.map(p => `${p.name}：${p.error}`).join('；')}），下方仅展示已读通项目的稿件与草稿。
+            </span>
+            <button type="button" className="ep-button" onClick={refreshWorkspace}>重试读取</button>
+          </div>
+        )}
         <DesignLibrary workspace={workspace} boards={boards} kindFilter={kindFilter} query={query} onChange={changeLibrary} mode={mode}
           allProjectsMode={allProjectsMode}
           entryProjectByRef={allProjectsMode ? allProjectsDesign.entryProjectByRef : undefined}
