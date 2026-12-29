@@ -39,8 +39,9 @@ it('MongoDB 工作台按需读实例内存，集合和已执行的 find 都能�
   const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
     ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
   try {
-    for (const [theme, width] of [['light', 390], ['dark', 1280]] as const) {
-      const page = await browser.newPage({ viewport: { width, height: 844 } });
+    for (const [theme, width, height] of [['light', 375, 812], ['dark', 390, 844], ['light', 1440, 900], ['dark', 1440, 900]] as const) {
+      const mobile = width < 1024;
+      const page = await browser.newPage({ viewport: { width, height }, hasTouch: mobile });
       page.setDefaultTimeout(7000);
       const errors: string[] = [], queries: { command: string; offset: number }[] = [];
       let samples = 0;
@@ -73,29 +74,45 @@ it('MongoDB 工作台按需读实例内存，集合和已执行的 find 都能�
       try {
         await page.goto('https://cds.example.test/branches');
         const button = (name: string) => page.getByRole('button', { name, exact: true });
-        await button('操作面板').click();
+        const activate = async (name: string) => {
+          const control = button(name);
+          if (!mobile) return control.click();
+          const size = await control.evaluate(node => [node.offsetWidth, node.offsetHeight]);
+          expect(Math.min(...size), name).toBeGreaterThanOrEqual(44);
+          await control.tap();
+        };
+        await activate('操作面板');
         await page.getByText('订单 1', { exact: true }).waitFor();
         expect(samples).toBe(0);
-        await button('查看实例内存 · RSS / WiredTiger').click();
+        await activate('查看实例内存 · RSS / WiredTiger');
         const panel = page.getByRole('region', { name: 'MongoDB 实例内存' });
         await panel.getByText('约 185 MiB').waitFor();
         expect(await panel.innerText()).toContain('64 MiB / 256 MiB');
         expect(await panel.innerText()).toContain('0 MiB');
-        if (process.env.CDS_APPROVAL_EVIDENCE) await page.screenshot({ path: path.join(process.env.CDS_APPROVAL_EVIDENCE, 'mongo-' + theme + '.png') });
-        await button('下一页').click();
+        expect(await panel.innerText()).toContain('25%');
+        const details = panel.locator('summary');
+        await details.click();
+        expect(await panel.innerText()).toContain('读入 57');
+        await details.click();
+        if (process.env.CDS_APPROVAL_EVIDENCE) await page.screenshot({ path: path.join(process.env.CDS_APPROVAL_EVIDENCE, (mobile ? 'mongo-' : 'mongo-wide-') + theme + '.png') });
+        await activate('下一页');
         await page.getByText('订单 51', { exact: true }).waitFor();
         expect(await button('下一页').isDisabled()).toBe(true);
-        await button('上一页').click();
+        expect(await page.locator('tbody tr').first().locator('td').first().innerText()).toBe('51');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        await activate('上一页');
         await page.getByText('订单 1', { exact: true }).waitFor();
-        await button('执行').click();
-        await button('下一页').click();
+        await activate('执行');
+        await activate('下一页');
         await page.getByText('订单 51', { exact: true }).waitFor();
         expect(queries.map(q => q.offset)).toEqual([0, 50]);
         expect(queries[1].command).toBe(queries[0].command);
-        await button('刷新实例内存').click();
+        await activate('刷新实例内存');
         await panel.getByRole('alert').waitFor();
         expect(await panel.innerText()).not.toContain('185 MiB');
         expect(await page.getByRole('dialog').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await activate('关闭工作台');
+        await button('操作面板').waitFor();
         expect(errors).toEqual([]);
       } catch (error) {
         if (errors.length) throw new Error(errors.join(', '));
@@ -103,4 +120,4 @@ it('MongoDB 工作台按需读实例内存，集合和已执行的 find 都能�
       } finally { await page.close(); }
     }
   } finally { await browser.close(); }
-}, 90_000);
+}, 120_000);

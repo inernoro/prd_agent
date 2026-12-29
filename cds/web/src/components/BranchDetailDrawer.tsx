@@ -6979,7 +6979,7 @@ function ResourceWorkbenchModal({
             <div className="truncate text-sm font-semibold">{title}</div>
             <div className="mt-0.5 truncate font-mono text-[0.6875rem] text-muted-foreground">{subtitle}</div>
           </div>
-          <Button type="button" size="sm" variant="ghost" onClick={onClose} aria-label="关闭工作台">
+          <Button type="button" size="sm" variant="ghost" className="max-lg:min-h-[44px] max-lg:min-w-[44px]" onClick={onClose} aria-label="关闭工作台">
             <X />
           </Button>
         </div>
@@ -7162,22 +7162,22 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
   }, [collectionsState.collections, databasesState.databases, selectedDatabase, trimmedMongoFilter]);
 
   const workbenchBody = (
-        <div className="flex min-h-0 flex-col text-sm lg:grid lg:h-full lg:grid-cols-[20rem_minmax(0,1fr)]">
-          <aside className="flex min-h-0 flex-col border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/25 lg:border-b-0 lg:border-r">
-            <div className="border-b border-[hsl(var(--hairline))] px-3 py-3">
+        <div className="flex min-h-0 min-w-0 flex-col text-sm lg:grid lg:h-full lg:grid-cols-[20rem_minmax(0,1fr)] max-lg:[&_button]:min-h-[44px] max-lg:[&_button]:min-w-[44px] max-lg:[&_summary]:min-h-[44px] max-lg:[&_summary]:py-3 max-lg:[&_input]:min-h-[44px] max-lg:[&_select]:min-h-[44px]">
+          <aside className="flex min-h-0 min-w-0 flex-col bg-[hsl(var(--surface-sunken))]/40 lg:overflow-y-auto">
+            <div className="shrink-0 px-3 py-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold">数据库 / collection</div>
                   <div className="mt-0.5 truncate font-mono text-[0.6875rem] text-muted-foreground" title={formatResourceHeadingWithPort(resource)}>{formatResourceHeadingWithPort(resource)}</div>
                 </div>
-                <Button type="button" size="sm" variant="outline" disabled={databasesState.status === 'loading'} onClick={() => void loadDatabases()}>
+                <Button type="button" size="sm" variant="ghost" aria-label="刷新数据库列表" disabled={databasesState.status === 'loading'} onClick={() => void loadDatabases()}>
                   <RefreshCw className={databasesState.status === 'loading' ? 'animate-spin' : ''} />
                 </Button>
               </div>
               <MongoMemory base={basePath} />
               {configuredDatabaseNotice ? <div className="mt-2 rounded-md border border-[hsl(var(--hairline))] bg-background/55 px-2 py-1.5 text-[0.6875rem] text-muted-foreground">{configuredDatabaseNotice}</div> : null}
               {Boolean(mongoTreeFilter) || databasesState.databases.length > 3 || collectionsState.collections.length > 5 ? (
-                <div className="relative mt-2 flex h-7 items-center rounded-md border border-[hsl(var(--hairline))] bg-background px-2 focus-within:border-primary">
+                <div className="relative mt-2 flex h-7 items-center max-lg:h-[44px] rounded-md border border-[hsl(var(--hairline))] bg-background px-2 focus-within:border-primary">
                   <Search className="mr-1.5 h-3 w-3 shrink-0 text-muted-foreground" />
                   <input
                     type="search"
@@ -7273,8 +7273,8 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
           </aside>
 
           <main className="flex min-h-0 min-w-0 flex-col lg:grid lg:grid-rows-[15.3125rem_auto_minmax(0,1fr)]">
-            <section className="flex min-h-0 flex-col overflow-hidden border-b border-[hsl(var(--hairline))] bg-background/30">
-              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[hsl(var(--hairline))] px-3 py-2">
+            <section className="flex min-h-0 flex-col overflow-hidden bg-background/30">
+              <div className="flex shrink-0 items-center justify-between gap-3 px-3 pt-2">
                 <div className="min-w-0">
                   <div className="text-xs font-semibold">MongoDB Console<span className="ml-1.5 rounded-sm bg-muted px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">只读</span></div>
                   <div className="mt-0.5 truncate font-mono text-[0.6875rem] text-muted-foreground">{mongoTargetText}</div>
@@ -7285,7 +7285,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                 </Button>
               </div>
               <div
-                className="min-h-0 flex-1 overflow-y-auto p-3"
+                className="min-h-0 p-3 lg:flex-1 lg:overflow-y-auto"
                 style={{ overscrollBehavior: 'contain' }}
                 onKeyDown={(event) => {
                   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -7348,7 +7348,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
             <span className="font-mono text-muted-foreground">
               {mongoTargetText} · {formatResourceHeadingWithPort(resource)}
             </span>
-            <Button type="button" size="sm" variant="outline" onClick={() => setWorkbenchOpen(true)}>
+            <Button type="button" size="sm" variant="outline" className="max-lg:min-h-[44px]" onClick={() => setWorkbenchOpen(true)}>
               <Maximize2 />
               全屏工作台
             </Button>
@@ -7480,8 +7480,8 @@ function MongoDocumentsView({
   const activeMode: WorkbenchResultMode = viewMode === 'table' && !hasDocuments ? 'output' : viewMode;
 
   return (
-    <div className="grid min-h-[18.75rem] grid-rows-[auto_minmax(0,1fr)] bg-background/20 lg:min-h-0">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--hairline))] bg-background/30 px-3 py-2">
+    <div className="grid min-h-[18.75rem] min-w-0 grid-rows-[auto_minmax(0,1fr)] bg-background/20 max-lg:max-h-[65dvh] lg:min-h-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-background/30 px-3 py-2">
         <div className="min-w-0">
           <div className="text-xs font-semibold">结果</div>
           <div className="mt-0.5 truncate font-mono text-[0.6875rem] text-muted-foreground">
@@ -7489,18 +7489,18 @@ function MongoDocumentsView({
           </div>
         </div>
         {state.limit && state.offset !== undefined && (state.offset > 0 || state.nextOffset != null || state.capped) && <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" variant="outline" disabled={!state.offset}
+          <Button type="button" size="sm" variant="secondary" className="max-lg:text-[13px]" disabled={!state.offset}
             onClick={() => onPage(Math.max(0, state.offset! - state.limit!))}>上一页</Button>
-          <Button type="button" size="sm" variant="outline" disabled={state.nextOffset == null}
+          <Button type="button" size="sm" variant="secondary" className="max-lg:text-[13px]" disabled={state.nextOffset == null}
             onClick={() => onPage(state.nextOffset!)}>下一页</Button>
           {state.capped && <span className="text-xs text-warn">已到翻页上限，请缩小范围。</span>}
         </div>}
-        <div className="flex items-center gap-1 rounded-md border border-[hsl(var(--hairline))] bg-background/70 p-1">
+        <div className="flex items-center gap-1 rounded-md bg-muted/50 p-1">
           {(['table', 'json', 'output'] as const).map((mode) => (
             <button
               key={mode}
               type="button"
-              className={`inline-flex h-7 items-center gap-1.5 rounded px-2 text-[0.6875rem] transition-colors ${activeMode === mode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+              className={`inline-flex h-8 items-center gap-1.5 rounded px-2 text-xs transition-colors max-lg:text-[13px] ${activeMode === mode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}
               onClick={() => onViewModeChange(mode)}
             >
               {mode === 'table' ? <Table2 className="h-3.5 w-3.5" /> : mode === 'json' ? <Braces className="h-3.5 w-3.5" /> : <Terminal className="h-3.5 w-3.5" />}
@@ -7511,7 +7511,7 @@ function MongoDocumentsView({
       </div>
 
       {state.status === 'loading' ? <ContentLoading label="读取文档结果" variant="table" /> : activeMode === 'table' && hasDocuments ? (
-        <MongoDocumentTable documents={state.documents} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} />
+        <MongoDocumentTable offset={state.offset ?? 0} documents={state.documents} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} />
       ) : activeMode === 'json' ? (
         <pre className="min-h-0 overflow-auto p-3 font-mono text-xs leading-5">
           {highlightedCode(jsonText, 'json')}
@@ -7526,10 +7526,12 @@ function MongoDocumentsView({
 }
 
 function MongoDocumentTable({
+  offset,
   documents,
   selectedIndex,
   onSelectIndex,
 }: {
+  offset: number;
   documents: unknown[];
   selectedIndex: number;
   onSelectIndex: (index: number) => void;
@@ -7537,7 +7539,7 @@ function MongoDocumentTable({
   const columns = mongoDocumentColumns(documents);
   return (
     <div className="min-h-0 overflow-auto">
-      <table className="w-full min-w-[57.5rem] text-left text-xs">
+      <table className="w-full text-left text-xs tabular-nums max-lg:text-[13px] lg:min-w-[57.5rem]">
         <thead className="sticky top-0 z-10 bg-[hsl(var(--surface-sunken))] text-muted-foreground">
           <tr>
             <th className="w-12 px-3 py-2 font-medium">#</th>
@@ -7556,10 +7558,10 @@ function MongoDocumentTable({
               <tr
                 // eslint-disable-next-line react/no-array-index-key
                 key={rowIndex}
-                className={`cursor-pointer border-t border-[hsl(var(--hairline))] ${active ? 'bg-primary/10 text-foreground' : 'hover:bg-[hsl(var(--surface-sunken))]/70'}`}
+                className={`cursor-pointer max-lg:h-[44px] ${active ? 'bg-primary/10 text-foreground' : 'hover:bg-[hsl(var(--surface-sunken))]/70'}`}
                 onClick={() => onSelectIndex(rowIndex)}
               >
-                <td className="px-3 py-2 font-mono text-muted-foreground">{rowIndex + 1}</td>
+                <td className="px-3 py-2 font-mono text-muted-foreground">{offset + rowIndex + 1}</td>
                 {columns.map((column) => (
                   <td key={`${rowIndex}-${column}`} className="max-w-[17.5rem] truncate px-3 py-2 font-mono text-muted-foreground" title={mongoValuePreview(row[column])}>
                     {mongoValuePreview(row[column])}

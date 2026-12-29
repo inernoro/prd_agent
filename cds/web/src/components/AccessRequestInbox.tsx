@@ -215,7 +215,7 @@ export function AccessRequestInbox({
 
   const primaryCard = primary ? (
     <section
-      className="relative w-full overflow-hidden rounded-xl border border-warn/45
+      className="relative w-full overflow-hidden rounded-xl border border-warn/45 max-lg:[&_button]:min-h-[44px] max-lg:[&_button]:whitespace-normal max-lg:[&_button]:h-auto
                  bg-[hsl(var(--surface-raised))] shadow-2xl"
       role={placement === 'floating' ? 'alert' : 'region'}
       aria-live={placement === 'floating' ? 'assertive' : 'off'}

@@ -38,8 +38,11 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
   const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
     ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
   try {
-    for (const first of ['project', 'operator', 'center', 'index', 'upgrade', 'upgrade-light', 'shell', 'shell-light']) {
-      const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    for (const first of ['project', 'operator', 'center', 'index', 'upgrade', 'upgrade-light', 'shell', 'shell-light', 'shell-wide', 'shell-wide-light', 'shell-long']) {
+      const wide = first.startsWith('shell-wide');
+      const viewport = wide ? { width: 1440, height: 900 } : first === 'shell-long' ? { width: 320, height: 568 }
+        : first.startsWith('shell') ? { width: 375, height: 812 } : { width: 390, height: 844 };
+      const page = await browser.newPage({ viewport, hasTouch: true });
       page.setDefaultTimeout(6_000);
       const writes: string[] = [], errors: string[] = [];
       page.on('pageerror', e => errors.push(e.message));
@@ -88,7 +91,7 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
               definition:'{"key":{"Status":1}}', impact:'低峰确认', profileId:'api', catalogSha:'01' },
           } : first.startsWith('shell') ? {
             opId: 'shell.run', opName: '执行任意 shell 命令', opDanger: 'destructive',
-            args: { command: 'df -h /', other: 'private-fixture' },
+            args: { command: first === 'shell-long' ? 'df -h /' + 'long-file-name-'.repeat(160) + 'END' : 'df -h /', other: 'private-fixture' },
             purpose: '检查构建失败是否由根分区空间不足引起', reuseNotice: '已有授权的命令或参数与本次不同。',
           } : { opId: 'host.stats', opName: '主机概览', opDanger: 'safe' };
           const grants = first === 'shell' && !revoked ? [{ id: 'grant-1', requestId: 'original', requestedBy: 'fixture',
@@ -101,7 +104,7 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
       try {
         await page.goto('https://cds.example.test/project-list');
         const notice = page.getByTestId('cds-access-request-floating').locator('section');
-        const modal = page.getByRole('dialog', { name: '需要你的明确授权', exact: true });
+        const modal = page.getByRole('dialog', { name: /^需要你的明确授权/ });
         const later = modal.getByRole('button', { name: '稍后处理', exact: true });
         await (first === 'operator' ? later : notice).waitFor();
         const center = page.getByTestId('cds-information-center-panel');
@@ -143,9 +146,31 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
           expect(await modal.getByRole('button', { name: '允许本次' }).count()).toBe(1);
           expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
         }
+        if (!wide) {
+          const sizes = await modal.locator('button').evaluateAll(buttons => buttons.map(b => [b.textContent, b.offsetWidth, b.offsetHeight]));
+          expect(sizes.filter(([, w, h]) => Number(w) < 44 || Number(h) < 44)).toEqual([]);
+        }
         if (first.startsWith('shell')) {
           const text = await modal.innerText();
           expect(text).toContain('根分区空间不足');
+          expect(await modal.getAttribute('aria-labelledby')).toBeTruthy();
+          if (first === 'shell-long') {
+            const content = modal.locator('pre');
+            await content.focus();
+            await page.keyboard.press('End');
+            await content.evaluate(el => { el.scrollTop = el.scrollHeight; });
+            expect(await content.evaluate(el => el.scrollTop > 0 && el.scrollWidth <= el.clientWidth)).toBe(true);
+            expect(await content.textContent()).toMatch(/END$/);
+            await modal.locator('summary').last().scrollIntoViewIfNeeded();
+            const title = modal.locator('h2');
+            await expect(title.evaluate(el => {
+              const rect = el.getBoundingClientRect();
+              return rect.top >= 0 && rect.bottom < window.innerHeight;
+            })).resolves.toBe(true);
+            const grant = modal.getByRole('button', { name: '同一命令授权 7 天' });
+            expect(await grant.evaluate(el => el.getBoundingClientRect().bottom <= window.innerHeight)).toBe(true);
+            expect(await grant.locator('span').evaluate(el => el.offsetHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1)).toBe(true);
+          }
           expect(text).toContain('当前 CDS 主机 / root');
           expect(text).toContain('df -h /');
           expect(text).toContain('已有授权的命令或参数与本次不同');
@@ -175,6 +200,7 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
           await summary.tap();
           await inCenter.waitFor();
           expect(await notice.count()).toBe(0);
+          expect(await center.locator('button, summary').evaluateAll(nodes => nodes.filter(n => n.offsetHeight > 0 && n.offsetHeight < 44).map(n => n.textContent))).toEqual([]);
           expect(await page.getByRole('button', { name: '批准项目访问' }).count()).toBe(1);
           await center.getByText('已免确认 3 次').waitFor();
           expect(await center.innerText()).toContain('核对先前构建占用');
@@ -205,4 +231,4 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
   } finally {
     await browser.close();
   }
-}, 75_000);
+}, 120_000);

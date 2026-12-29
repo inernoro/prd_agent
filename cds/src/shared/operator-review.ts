@@ -6,7 +6,7 @@ const fixed = {
   'nginx.reload': ['重新加载网关配置', '新配置将影响通过此网关的服务。执行后请核对路由和连接。'],
   'nginx.disable-upstream-keepalive': ['关闭网关到 cds_master 的连接复用', '修改 Nginx 配置并检查、重载。新建连接次数可能增加。'],
   'cds.migrate-to-supervisor': ['切换 CDS 启动管理方式', '停用原 systemd 服务，改用后台守护进程并写入开机任务。可能中断服务。'],
-  'shell.run': ['在 CDS 主机上执行命令', '以 root 身份运行，可能修改文件、数据或服务。请核对完整命令，系统无法保证它只读。'],
+  'shell.run': ['在 CDS 主机上执行命令', '可能修改文件、数据或服务。请核对命令，系统无法保证只读。'],
   'maintenance.build-index': ['创建已发布的 MongoDB 索引', '构建索引会占用数据库资源。'],
   'release.restore-logs': ['补回缺失的发布日志', '仅补回已核对的日志前缀，保留现有发布状态。'],
   'database.sqlserver-upgrade': ['升级已绑定的 SQL Server 预览库', '将迁移与当前提交绑定，批准不会自动部署。'],
@@ -50,7 +50,7 @@ export function operatorReview(opId: string, args: Record<string, unknown> = {})
   return {
     title: template?.[0] ?? '核对未识别的操作', target: scope, impact: template?.[1] ?? '暂时无法确认影响，请先核实操作类型。',
     read, once, known: !!template,
-    reuseLabel: opId === 'shell.run' ? '同一命令' : opId === 'database.sql' ? '同库同一 SQL'
-      : opId === 'database.mongo' ? '同集合、同动作与数据' : '同一操作',
+    reuseLabel: opId === 'shell.run' ? '同一命令' : opId === 'database.sql' ? '同一 SQL'
+      : opId === 'database.mongo' ? '同一写入' : '同一操作',
   };
 }
