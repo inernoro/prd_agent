@@ -47,6 +47,7 @@ beforeEach(() => {
   actor = 'reader';
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   localStorage.clear();
+  sessionStorage.clear();
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -88,7 +89,7 @@ async function click(text: string) {
 }
 it('真实阅读器入口练习不提前泄题，错答阻止继续、给依据并区分改正后通过', async () => {
   await render();
-  await click('开始互动练习');
+  await click('练习本章');
   expect(container.textContent).not.toContain('每批小于100，先备份');
   expect(container.querySelector('article')?.textContent).not.toContain('执行人：拆批');
   expect(container.querySelector('iframe')).toBeNull();
@@ -109,7 +110,7 @@ it('真实阅读器入口练习不提前泄题，错答阻止继续、给依据�
 });
 it('刷新恢复练习题与错答次数，稿件之间互不串进度', async () => {
   await render();
-  await click('开始互动练习');
+  await click('练习本章');
   await click('拆批并审核');
   await click('提交判断');
   await click('下一题');
@@ -119,7 +120,7 @@ it('刷新恢复练习题与错答次数，稿件之间互不串进度', async (
   expect(container.textContent).toContain('审核人先核对什么');
   await render('other');
   expect(container.textContent).not.toContain('审核人先核对什么');
-  expect(container.textContent).toContain('开始互动练习');
+  expect(container.textContent).toContain('练习本章');
 });
 it('首次全部答对另记结果，图解真实点数不改原文', async () => {
   await render();
@@ -127,7 +128,7 @@ it('首次全部答对另记结果，图解真实点数不改原文', async () =
   expect(container.querySelector('[data-split-count="100"]')).toBeTruthy();
   expect(container.textContent).not.toContain('50 + 50');
   expect(container.querySelector('[data-split-count="100"]')?.querySelectorAll('circle')).toHaveLength(0);
-  await click('开始互动练习');
+  await click('练习本章');
   await click('拆批并审核');
   await click('提交判断');
   await click('下一题');
@@ -137,13 +138,13 @@ it('首次全部答对另记结果，图解真实点数不改原文', async () =
   expect(container.textContent).toContain('全程首次答对');
   expect(container.textContent).not.toContain('改正后通过');
   await click('返回讲解');
-  await click('浏览网页');
+  await mode('web');
   expect(container.querySelector('iframe')?.srcdoc).toContain('<p>原文不变</p>');
 });
 
 it('身份隔离并且作者可以主动核对答案', async () => {
   await render();
-  await click('开始互动练习');
+  await click('练习本章');
   await click('拆批并审核');
   await click('提交判断');
   await click('下一题');
@@ -152,7 +153,7 @@ it('身份隔离并且作者可以主动核对答案', async () => {
   root = createRoot(container);
   await render();
   expect(container.textContent).not.toContain('审核人先核对什么');
-  expect(container.textContent).toContain('开始互动练习');
+  expect(container.textContent).toContain('练习本章');
   await act(async () =>
     root.render(<InformationDeliveryWorkFile path="assets/delivery.json" content={JSON.stringify(lesson)} />),
   );
@@ -195,17 +196,14 @@ it('v2开页有直接视频，进入练习暂停并隐藏讲稿', async () => {
   });
   await render();
   expect(container.querySelector('video')).toBeTruthy();
-  await act(async () =>
-    container.querySelectorAll<HTMLButtonElement>('nav[aria-label="讲解章节"] button')[1].click(),
-  );
-  await click('查看本章步骤与练习');
+  await chapter(1);
   expect(document.activeElement?.textContent).toBe('审核人：确认');
-  await act(async () =>
-    container.querySelectorAll<HTMLButtonElement>('nav[aria-label="图解章节"] button')[0].click(),
-  );
-  await click('查看本章步骤与练习');
+  await mode('steps');
   expect(container.querySelector('article h3')?.textContent).toBe('审核人：确认');
-  await click('开始互动练习');
+  await chapter(0);
+  await mode('video');
+  expect(container.querySelector('article h3')?.textContent).toBe('执行人：拆批');
+  await click('练习本章');
   expect(pause).toHaveBeenCalled();
   expect(container.querySelector('video')?.closest('[hidden]')).toBeTruthy();
   expect(container.querySelector('article')?.textContent).not.toContain('每批小于100，先备份');
@@ -280,10 +278,10 @@ async function reopen() {
 
 it('从图解直接练当前章，跳过无题章节，先做末题不能提前通过，错题可单独复练', async () => {
   await sparse();
-  await click('分工');
-  expect(hasButton('练习这一步')).toBe(false);
-  await click('例外处置');
-  await click('练习这一步');
+  await chapter(1);
+  expect(hasButton('练习本章')).toBe(false);
+  await chapter(2);
+  await click('练习本章');
   expect(container.querySelector('article h3')?.textContent).toBe('审核人先核对什么？');
   expect(container.textContent).not.toContain('备份副本也必须核查。');
   await click('直接放行');
@@ -325,8 +323,8 @@ it('浏览器禁用存储时查原文仍保持同一题、错答、焦点、重�
   const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw Error('blocked'); });
   try {
     await sparse();
-    await click('例外处置');
-    await click('练习这一步');
+    await chapter(2);
+    await click('练习本章');
     await click('直接放行');
     await click('提交判断');
     await act(async () => container.querySelector<HTMLElement>('article summary')!.click());
@@ -359,10 +357,9 @@ it('视频真实进度跨到下一章时，取点击那一刻的题，不误进�
     });
     await sparse(true);
     const video = container.querySelector('video')!;
-    const nav = container.querySelectorAll<HTMLButtonElement>('nav[aria-label="讲解章节"] button');
-    await act(async () => nav[1].click());
+    await chapter(1);
     expect(hasButton('练习本章')).toBe(false);
-    await act(async () => nav[0].click());
+    await chapter(0);
     Object.defineProperty(video, 'readyState', { value: 4 });
     video.currentTime = 20.5;
     await click('练习本章');
@@ -374,7 +371,7 @@ it('视频真实进度跨到下一章时，取点击那一刻的题，不误进�
 
 it('离开再点同一章不丢本次错题复练，也不显示之前的正确答案', async () => {
   await render();
-  await click('练习这一步');
+  await click('练习本章');
   await click('直接导入');
   await click('提交判断');
   await click('重新判断');
@@ -388,7 +385,7 @@ it('离开再点同一章不丢本次错题复练，也不显示之前的正确�
   await click('直接导入');
   await click('提交判断');
   await click('返回讲解');
-  await click('练习这一步');
+  await click('练习本章');
   expect(hasButton('重新判断')).toBe(true);
   expect(container.textContent).not.toContain('判断正确');
   expect(container.textContent).toContain('错题复练');
@@ -397,15 +394,15 @@ it('离开再点同一章不丢本次错题复练，也不显示之前的正确�
   await click('提交判断');
   await click('查看练习结果');
   await click('返回讲解');
-  await click('练习这一步');
+  await click('练习本章');
   expect(hasButton('提交判断')).toBe(true);
   expect(container.textContent).not.toContain('判断正确');
 });
 
 it('同一路由切换身份，重新申请访问，不把上一位读者的内容或定位暴露给下一人', async () => {
   await sparse();
-  await click('例外处置');
-  await click('练习这一步');
+  await chapter(2);
+  await click('练习本章');
   await click('直接放行');
   await click('提交判断');
   await act(async () => container.querySelector<HTMLElement>('article summary')!.click());
@@ -418,9 +415,126 @@ it('同一路由切换身份，重新申请访问，不把上一位读者的内�
   expect(container.querySelector('mark')).toBeNull();
 });
 
-it('从当前步骤进入课程练习，先判断正在读的这一章', async () => {
+it('从当前步骤查原文后进入练习，先判断正在读的这一章', async () => {
   await sparse();
-  await click('例外处置');
-  await click('开始互动练习');
+  await chapter(2);
+  await mode('sources');
+  expect(container.querySelector('mark')?.textContent).toContain('先核对备份');
+  await mode('steps');
+  await click('练习本章');
   expect(container.querySelector('article h3')?.textContent).toBe('审核人先核对什么？');
+});
+
+async function choose(label: string, value: string) {
+  const select = container.querySelector<HTMLSelectElement>('select[aria-label="' + label + '"]')!;
+  expect(select, label).toBeTruthy();
+  await act(async () => {
+    select.value = value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+const chapter = (index: number) => choose('切换章节', String(index));
+const mode = (value: string) => choose('阅读方式', value);
+
+it('同一屏只有一份章节和一个练习入口，正文在练习前可读，不同时摆两份图文', async () => {
+  await render();
+  const heading = container.querySelector('article h3')!;
+  expect(heading.textContent).toBe(lesson.chapters[0].title);
+  const action = container.querySelector('[aria-label="本章讲解"]')!;
+  expect(action?.textContent).toBe(lesson.chapters[0].narration);
+  expect(container.querySelectorAll('nav')).toHaveLength(1);
+  expect(container.querySelectorAll('select[aria-label="切换章节"] option')).toHaveLength(2);
+  const practice = [...container.querySelectorAll('button')].filter(b => b.textContent?.includes('练习'));
+  expect(practice.map(b => b.textContent)).toEqual(['练习本章']);
+  expect(action.compareDocumentPosition(practice[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(container.querySelectorAll('.map-btn-primary')).toHaveLength(1);
+  await chapter(1);
+  expect(container.querySelector('[aria-label="本章讲解"]')?.textContent).toBe('审核人批准');
+  await mode('web');
+  expect(container.querySelector('iframe')).toBeTruthy();
+  expect(hasButton('练习本章')).toBe(false);
+  await mode('steps');
+  expect(container.querySelector('article h3')?.textContent).toBe(lesson.chapters[1].title);
+});
+
+it('章节不重复，音频、视频、图文切换保留同一章，无题章直接读下一章，查证时不后台播放', async () => {
+  URL.createObjectURL = vi.fn(() => 'blob:lecture');
+  URL.revokeObjectURL = vi.fn();
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  try {
+    vi.mocked(downloadInformationDeliveryMedia).mockResolvedValue({ blob: new Blob(), fileName: 'media', contentType: 'video/mp4' });
+    const res = await vi.mocked(readInformationDeliveryArchive)('store', 'run');
+    if (!res.success) throw Error();
+    res.data.course = JSON.stringify({ ...lesson, chapters: sparseCourse });
+    res.data.media = (['video','audio'] as const).map(format => ({
+      format, chapters: sparseCourse.map((c, i) => ({ title: c.title, start: i * (format === 'video' ? 10 : 11), duration: 10 })),
+    }));
+    vi.mocked(readInformationDeliveryArchive).mockResolvedValue(res);
+    await render();
+    expect(container.querySelectorAll('nav')).toHaveLength(1);
+    expect(container.querySelector('figure')).toBeNull();
+    await chapter(1);
+    expect(hasButton('练习本章')).toBe(false);
+    await click('下一章');
+    expect(container.querySelector('video')!.currentTime).toBeGreaterThan(20);
+    await mode('audio');
+    const audio = container.querySelector('audio')!;
+    act(() => audio.dispatchEvent(new Event('loadedmetadata')));
+    expect(audio.currentTime).toBe(22);
+    pause.mockClear();
+    await mode('sources');
+    expect(pause).toHaveBeenCalled();
+    expect(audio.closest('[hidden]') || !audio.isConnected).toBeTruthy();
+    expect(hasButton('练习本章')).toBe(false);
+    await mode('steps');
+    expect(container.querySelector('article h3')?.textContent).toBe('例外处置');
+    await mode('video');
+    const v = container.querySelector('video')!;
+    act(() => v.dispatchEvent(new Event('loadedmetadata')));
+    expect(v.currentTime).toBeGreaterThan(20);
+    await click('练习本章');
+    await click('备份');
+    await click('提交判断');
+    await click('下一题');
+    await click('返回讲解');
+    expect(container.querySelector('article h3')?.textContent).toBe('执行人：拆批');
+    expect(v.currentTime).toBe(0);
+    expect([...container.querySelectorAll('button')].filter(b => b.textContent?.includes('练习'))).toHaveLength(1);
+  } finally { pause.mockRestore(); }
+});
+
+it('在章尾展开依据立即暂停，原文定位到展开时这一章，可就地返回', async () => {
+  URL.createObjectURL = vi.fn(() => 'blob:lesson');
+  URL.revokeObjectURL = vi.fn();
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  try {
+    vi.mocked(downloadInformationDeliveryMedia).mockResolvedValueOnce({ blob: new Blob(), fileName: 'a.mp4', contentType: 'video/mp4' });
+    await sparse(true);
+    await chapter(2);
+    const v = container.querySelector('video')!;
+    Object.defineProperty(v, 'readyState', { value: 4 });
+    Object.defineProperty(v, 'paused', { value: false });
+    const details = container.querySelector<HTMLDetailsElement>('details.delivery-reading-basis')!;
+    pause.mockClear();
+    await act(async () => details.querySelector('summary')!.click());
+    expect(pause).toHaveBeenCalled();
+    await click('查看原文与裁定');
+    expect(container.querySelector('mark')?.textContent).toContain('先核对备份');
+    await click('返回讲解');
+    expect(container.querySelector('article h3')?.textContent).toBe('例外处置');
+    expect(container.querySelector('video')).toBe(v);
+    expect(downloadInformationDeliveryMedia).toHaveBeenCalledTimes(1);
+  } finally { pause.mockRestore(); }
+});
+
+it('首轮全对后重练并答错，显示本次纠错且不改写首轮成绩，刷新仍然区分', async () => {
+  await render();
+  for (const name of ['练习本章', '拆批并审核', '提交判断', '下一题', '备份', '提交判断', '查看练习结果',
+    '返回讲解', '练习本章', '直接放行', '提交判断', '重新判断', '备份', '提交判断', '查看练习结果']) await click(name);
+  for (let i = 0; i < 2; i++) {
+    if (i) await reopen();
+    expect(container.textContent).toContain('本章复练改正后通过');
+    expect(container.textContent).toContain('首轮全部答对');
+    expect(container.textContent).not.toContain('全程首次答对');
+  }
 });

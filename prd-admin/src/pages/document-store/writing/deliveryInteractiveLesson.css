@@ -39,3 +39,38 @@
     animation: none;
   }
 }
+
+/* One chapter and one action. The reading order stays intact on narrow screens. */
+.delivery-reading {
+  width: min(100%, 47.5rem);
+  margin-inline: auto;
+  display: grid;
+  grid-template-areas: "intro" "visual" "actions";
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+}
+.delivery-reading-intro { grid-area: intro; }
+.delivery-reading-visual { grid-area: visual; container-type: inline-size; }
+/* Leave room beneath the square film for the browser controls, clear of its captions. */
+.delivery-lesson-video {
+  --frame: min(100cqi, 54dvh, 31rem);
+  width: var(--frame);
+  height: calc(var(--frame) + 4rem);
+  object-fit: contain;
+  object-position: top center;
+}
+.delivery-reading-actions { grid-area: actions; }
+.delivery-reading-basis[open] { flex-basis: 100%; }
+.delivery-reading .delivery-lesson-scene { margin-block: 0; }
+.delivery-reading .delivery-lesson-scene svg { max-width: none; }
+@media (min-width: 1024px) {
+  .delivery-reading {
+    width: 100%;
+    grid-template-areas: "visual intro" "visual actions";
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: clamp(2rem, 5vw, 4.5rem);
+    row-gap: 1.75rem;
+  }
+  .delivery-reading-visual { align-self: start; }
+}

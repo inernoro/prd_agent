@@ -84,7 +84,7 @@ export function interactiveCourse(content: string): InteractiveCourse | null {
   }
 }
 
-function LessonScene({ scene }: { scene: Scene }) {
+export function LessonScene({ scene }: { scene: Scene }) {
   const [replay, setReplay] = useState(0);
   const count = Number(scene.value);
   const dotCount = Number.isInteger(count) && count >= 2 && count <= 400 ? count : 0;
@@ -283,7 +283,7 @@ function LessonScene({ scene }: { scene: Scene }) {
   );
 }
 
-export type PracticeRequest = { chapter?: number };
+export type PracticeRequest = { chapter: number };
 type References = Pick<InformationDeliveryArchive, 'sources' | 'authorDecisions'>;
 
 function QuestionEvidence({ basis, references }: { basis: string[]; references: References }) {
@@ -317,11 +317,9 @@ export function DeliveryInteractiveLesson({
   onPracticeChange,
   onOpenSources,
   preview = false,
-  reading,
-  onOpenChapter,
+  onReturn,
 }: {
-  reading?: { index: number };
-  onOpenChapter?: (index: number) => void;
+  onReturn?: (index: number) => void;
   course: InteractiveCourse;
   scope: string;
   request?: PracticeRequest;
@@ -342,26 +340,10 @@ export function DeliveryInteractiveLesson({
   const questionArea = useRef<HTMLElement>(null);
   const lastRequest = useRef<PracticeRequest>();
   const [chapter, setChapter] = useState(0);
-  const [chosenChapter, setChosenChapter] = useState(false);
-  const returnToChapter = useRef(false);
   const [showAnswers, setShowAnswers] = useState(false);
-  const chapterTitle = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => {
-    if (!reading || reading.index < 0 || reading.index >= course.chapters.length) return;
-    setChapter(reading.index);
-    setChosenChapter(true);
-    chapterTitle.current?.focus();
-    chapterTitle.current?.scrollIntoView?.({ block: 'start' });
-  }, [reading, course.chapters.length]);
   useLayoutEffect(() => {
     onPracticeChange?.(progress.active);
-    if (!progress.active && returnToChapter.current) {
-      returnToChapter.current = false;
-      chapterTitle.current?.focus({ preventScroll: true });
-      chapterTitle.current?.scrollIntoView?.({ block: 'start' });
-    }
   }, [progress.active, onPracticeChange]);
-  const questionIndex = questions.findIndex(c => c === course.chapters[chapter]);
   const startAt = useCallback((index: number) => {
     if (index < 0) return;
     setSelected(undefined);
@@ -378,13 +360,9 @@ export function DeliveryInteractiveLesson({
   useLayoutEffect(() => {
     if (!request || request === lastRequest.current) return;
     lastRequest.current = request;
-    const requested = request.chapter;
-    const target = requested !== undefined
-      ? questions.findIndex(c => c === course.chapters[requested])
-      : chosenChapter && !progress.finished ? questionIndex : -1;
-    if (target >= 0) startAt(target);
-    else setProgress(p => ({ ...p, active: true }));
-  }, [request, questions, course.chapters, chosenChapter, questionIndex, progress.finished, startAt]);
+    // Only an explicit, matching chapter can start an archived exercise.
+    startAt(questions.findIndex(c => c === course.chapters[request.chapter]));
+  }, [request, questions, course.chapters, startAt]);
   useLayoutEffect(() => {
     if (!progress.active || !visible) return;
     (questionTitle.current ?? questionArea.current)?.focus({ preventScroll: true });
@@ -428,10 +406,10 @@ export function DeliveryInteractiveLesson({
                 ? `错题复练 · 第 ${missed.indexOf(progress.index) + 1} / ${missed.length} 题`
                 : `按角色判断 · 第 ${progress.index + 1} / ${questions.length} 题`}
           </h2>
-          <Button variant="secondary" onClick={() => {
-            setChapter(course.chapters.indexOf(current));
-            setChosenChapter(false);
-            returnToChapter.current = true;
+          <Button variant="ghost" onClick={() => {
+            const index = course.chapters.indexOf(current);
+            if (preview) setChapter(index);
+            else onReturn?.(index);
             setProgress(p => ({ ...p, active: false }));
           }}>
             返回讲解
@@ -440,11 +418,13 @@ export function DeliveryInteractiveLesson({
         {progress.finished ? (
           <>
             <p role="status" className="text-xl font-semibold">
-              {mistakes ? '改正后通过' : '全程首次答对'}
+              {progress.repeat
+                ? (answer?.attempts ?? 0) > 1 ? '本章复练改正后通过' : '本章复练首次答对'
+                : mistakes ? '改正后通过' : '全程首次答对'}
             </p>
             <p>
-              已完成 {questions.length} 道判断
-              {mistakes ? `，共 ${mistakes} 次错误后重新核对依据。` : '，每题首次判断均正确。'}
+              首轮已完成 {questions.length} 道判断
+              {mistakes ? `，共 ${mistakes} 次错误后重新核对依据。` : '，首轮全部答对。'}
             </p>
             {progress.review && <p>已完成 {missed.length} 道错题复练。上方保留首轮结果。</p>}
             {!!missed.length && (
@@ -467,16 +447,19 @@ export function DeliveryInteractiveLesson({
             <h3 ref={questionTitle} tabIndex={-1} className="text-xl font-semibold">{current.practice.question}</h3>
             <div role="group" aria-label="选择你的行动" className="grid gap-2">
               {current.practice.choices.map((text, i) => (
-                <Button
+                <button
                   key={i}
-                  variant={choice === i ? 'primary' : 'secondary'}
+                  type="button"
                   aria-pressed={choice === i}
                   disabled={locked}
-                  className="min-h-11 h-auto justify-start whitespace-normal py-3 text-left"
+                  className="flex min-h-11 items-start gap-3 py-2 text-left leading-relaxed enabled:hover:underline"
                   onClick={() => setSelected(i)}
                 >
+                  <span aria-hidden className={choice === i
+                    ? 'mt-1 size-4 shrink-0 rounded-full border-[5px] border-[var(--accent-primary)]'
+                    : 'mt-1 size-4 shrink-0 rounded-full border border-current'} />
                   {text}
-                </Button>
+                </button>
               ))}
             </div>
             {!locked && (
@@ -522,7 +505,7 @@ export function DeliveryInteractiveLesson({
                     setProgress((p) =>
                       pending.length
                         ? { ...p, repeat: undefined, index: pending[0] }
-                        : { ...p, repeat: undefined, finished: true },
+                        : { ...p, finished: true },
                     );
                   }}
                 >
@@ -551,6 +534,8 @@ export function DeliveryInteractiveLesson({
         )}
       </article>
     );
+  // The reader owns chapter navigation, media and the single practice action.
+  if (!preview) return null;
   return (
     <article className="grid gap-5 py-3" aria-label="动态讲解与练习">
       <div className="flex flex-wrap items-center gap-3">
@@ -580,7 +565,7 @@ export function DeliveryInteractiveLesson({
             variant={chapter === i ? 'primary' : 'secondary'}
             className="h-auto max-w-full whitespace-normal py-2 text-left"
             aria-pressed={chapter === i}
-            onClick={() => { setChapter(i); setChosenChapter(true); }}
+            onClick={() => setChapter(i)}
           >
             {c.title}
           </Button>
@@ -588,19 +573,9 @@ export function DeliveryInteractiveLesson({
       </nav>
       {course.chapters[chapter] && (
         <section>
-          <h3 ref={chapterTitle} tabIndex={-1} className="scroll-mt-4 text-xl font-semibold">
+          <h3 tabIndex={-1} className="scroll-mt-4 text-xl font-semibold">
             {course.chapters[chapter].title}
           </h3>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {onOpenChapter && (
-              <Button variant="secondary" onClick={() => onOpenChapter(chapter)}>
-                定位本章讲解
-              </Button>
-            )}
-            {!preview && questionIndex >= 0 && (
-              <Button variant="secondary" onClick={() => startAt(questionIndex)}>练习这一步</Button>
-            )}
-          </div>
           {course.chapters[chapter].scene ? (
             <LessonScene key={chapter} scene={course.chapters[chapter].scene!} />
           ) : (

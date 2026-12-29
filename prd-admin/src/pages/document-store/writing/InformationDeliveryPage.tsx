@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { BookOpen, FileText, Library, Upload } from 'lucide-react';
+import { ArrowLeft, BookOpen, ChevronDown, FileText, Headphones, Library, List, MonitorPlay, Upload } from 'lucide-react';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { Button } from '@/components/design/Button';
 import type { KnowledgeEntrySelection } from '@/components/knowledge/KnowledgeEntryPicker';
@@ -25,7 +25,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { deliveryVoiceProgress, waitForDeliveryVoice } from './deliverySpeech';
 import { deliveryNarrationParts } from './deliveryNarration';
 import { resolveCitations, type SourcePassage } from './deliveryCitations';
-import { DeliveryInteractiveLesson, interactiveCourse, type PracticeRequest } from './DeliveryInteractiveLesson';
+import { DeliveryInteractiveLesson, interactiveCourse, LessonScene, type InteractiveCourse, type PracticeRequest } from './DeliveryInteractiveLesson';
 import { deliveryQuestions, draftCitation, draftPageCitations } from './deliveryQuestions';
 import { writingKnowledgeHref, writingMediaTimeReached } from './writingView';
 
@@ -1101,25 +1101,12 @@ function InformationDeliveryReader({ storeId, runId }: { storeId: string; runId:
   const sourcesHeading = useRef<HTMLHeadingElement>(null);
   const openChapter = useRef<OpenChapter>(null);
   const [reading, setReading] = useState<{ index: number }>();
-  const [practiceActive, setPracticeActive] = useState(false);
-  const [practiceRequest, setPracticeRequest] = useState<PracticeRequest>();
   const [passages, setPassages] = useState<SourcePassage[]>([]);
   const showSources = (basis: string[] = []) => {
     setPassages(result ? resolveCitations(result.sources, basis) : []);
     setView('sources');
   };
-  const practice = (chapter?: number) => {
-    setView('course');
-    setPracticeRequest({ chapter });
-  };
-  const actorId = useAuthStore(state => state.user?.userId);
-  const mediaArea = useRef<HTMLDivElement>(null);
   const lesson = useMemo(() => result && interactiveCourse(result.course), [result]);
-  const practiceChanged = useCallback((active: boolean) => {
-    if (active) mediaArea.current?.querySelectorAll('video,audio').forEach(node => (node as HTMLMediaElement).pause());
-    if (!active) setPracticeRequest(undefined);
-    setPracticeActive(active);
-  }, []);
   const readChapter = (index: number) => {
     setView('course');
     setReading({ index });
@@ -1136,6 +1123,9 @@ function InformationDeliveryReader({ storeId, runId }: { storeId: string; runId:
     });
     return () => { active = false; };
   }, [storeId, runId]);
+  if (result && lesson?.chapters.length && !lesson.openQuestions.length) {
+    return <GuidedReader storeId={storeId} runId={runId} result={result} lesson={lesson} />;
+  }
   return <main className={pageClass}>
     <div className="mx-auto max-w-4xl">
       <Link className="inline-flex min-h-11 items-center text-sm text-token-secondary underline md:min-h-6" to={writingKnowledgeHref(storeId)}>返回知识库</Link>
@@ -1143,24 +1133,14 @@ function InformationDeliveryReader({ storeId, runId }: { storeId: string; runId:
       {!result && !error && <p role="status" className="mt-4">正在读取成品</p>}
       {result && <div className="mt-4">
         <h1 className="text-2xl font-semibold">{result.title || '信息传递'}</h1>
-        {lesson && !practiceActive && <div className="my-4 flex flex-wrap items-center gap-3">
-          <Button variant="primary" disabled={!lesson.chapters.some(c => c.practice)} onClick={() => practice()}>开始互动练习</Button>
-          <span className="text-sm text-token-secondary">按角色选择行动，核对条件后继续。</span>
-        </div>}
-        {!practiceActive && view !== 'sources' && <ReaderDecisions decisions={result.authorDecisions} onSources={() => showSources()} />}
-        <div ref={mediaArea} hidden={practiceActive}>{!!result.media?.length && <DeliveryMediaPreview storeId={storeId} runId={runId} media={result.media} course={result.course}
-          chapterControl={openChapter} onReadChapter={readChapter} autoOpen={!!lesson}
-          canPractice={lesson ? index => !!lesson.chapters[index]?.practice : undefined} onPractice={practice} />}</div>
-        {practiceActive && view !== 'course' && <div className="sticky top-0 z-10 bg-[var(--bg-primary)] py-2">
-          <Button onClick={() => setView('course')}>返回练习</Button>
-        </div>}
-        {!practiceActive && <SegmentPills<'course' | 'web' | 'sources'> className="my-4" ariaLabel="成品阅读方式" value={view} onChange={next => { setReading(undefined); setPassages([]); setView(next); }}
-          options={[{ value: 'course', label: '按教程阅读' }, { value: 'web', label: '浏览网页' }, { value: 'sources', label: '查看原文' }]} />}
+        {view !== 'sources' && <ReaderDecisions decisions={result.authorDecisions} onSources={() => showSources()} />}
+        {!!result.media?.length && <DeliveryMediaPreview storeId={storeId} runId={runId} media={result.media} course={result.course}
+          chapterControl={openChapter} onReadChapter={readChapter} />}
+        <SegmentPills<'course' | 'web' | 'sources'> className="my-4" ariaLabel="成品阅读方式" value={view} onChange={next => { setReading(undefined); setPassages([]); setView(next); }}
+          options={[{ value: 'course', label: '按教程阅读' }, { value: 'web', label: '浏览网页' }, { value: 'sources', label: '查看原文' }]} />
         <section className={cardClass}>
-          {(view === 'course' || lesson) && <div hidden={view !== 'course'}>
-            <CoursePreview content={result.course} onOpenSources={showSources} references={result} visible={view === 'course'}
-              practiceRequest={practiceRequest} onPracticeChange={practiceChanged} practiceScope={JSON.stringify([actorId, storeId, runId, result.resultHash])} reading={reading} media={result.media ?? undefined} onOpenChapter={(entry, index) => openChapter.current?.(entry, index)} />
-          </div>}
+          {view === 'course' && <CoursePreview content={result.course} onOpenSources={showSources}
+            reading={reading} media={result.media ?? undefined} onOpenChapter={(entry, index) => openChapter.current?.(entry, index)} />}
           {view === 'web' && <DeliveryHtml content={result.html} />}
           {view === 'sources' && <>
             <h2 ref={sourcesHeading} tabIndex={-1} className="text-lg font-semibold">原文与作者裁定</h2>
@@ -1189,12 +1169,7 @@ function deliverySeekTime(entry: InformationDeliveryMedia, index: number) {
   return chapter.start + Math.min(halfFrame, Math.max(0, end - chapter.start) / 2);
 }
 
-function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, onReadChapter, autoOpen = false, canPractice, onPractice }: {
-  canPractice?: (index: number) => boolean; onPractice?: (index: number) => void;
-  autoOpen?: boolean;
-  chapterControl?: Ref<OpenChapter>; onReadChapter?: (index: number) => void;
-  storeId: string; runId: string; media: InformationDeliveryMedia[]; course?: string;
-}) {
+function useDeliveryPlayer(storeId: string, runId: string) {
   const [selected, setSelected] = useState<InformationDeliveryMedia>();
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(false);
@@ -1204,8 +1179,6 @@ function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, o
   const request = useRef(0);
   useEffect(() => () => { request.current += 1; }, []);
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
-  const actorId = useAuthStore(state => state.user?.userId);
-  const positionKey = JSON.stringify(['map-delivery-chapter', actorId, storeId, runId]);
   const startAt = useRef(0);
   const open = useCallback(async (entry: InformationDeliveryMedia, index = 0) => {
     const current = ++request.current;
@@ -1226,35 +1199,17 @@ function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, o
       if (current === request.current) setLoading(false);
     }
   }, [storeId, runId]);
-  useEffect(() => {
-    if (selected) return;
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(positionKey) ?? 'null');
-      const entry = media.find(item => item.format === saved?.format);
-      if (entry && Number.isInteger(saved.index) && entry.chapters[saved.index]) {
-        void open(entry, saved.index);
-      } else if (autoOpen && media.length) void open(media.find(item => item.format === 'video') ?? media[0]);
-    } catch { /* Reading does not require persistent browser storage. */ }
-  }, [media, positionKey, selected, open, autoOpen]);
   const restoreTime = (element: HTMLMediaElement) => {
     if (startAt.current > 0) element.currentTime = startAt.current;
     startAt.current = 0;
   };
-  const controls = useRef<HTMLElement>(null);
   const seek = (entry: InformationDeliveryMedia, index: number) => {
-    if (!player.current || !entry.chapters[index]) return;
+    if (!entry.chapters[index]) return;
     const target = deliverySeekTime(entry, index);
     startAt.current = target;
-    player.current.currentTime = target;
+    if (player.current) player.current.currentTime = target;
     setTime(target);
   };
-  useImperativeHandle(chapterControl, () => (entry, index) => {
-    if (!entry.chapters[index]) return;
-    if (selected?.format === entry.format && url) seek(entry, index);
-    else void open(entry, index);
-    controls.current?.focus();
-    controls.current?.scrollIntoView?.({ block: 'start' });
-  });
   const mediaFailed = (element: HTMLMediaElement) => {
     if (player.current !== element) return;
     setUrl('');
@@ -1268,6 +1223,246 @@ function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, o
     const element = player.current;
     return element && element.readyState >= 1 && !element.error ? chapterAt(element.currentTime) : active;
   };
+  const syncTime = () => {
+    if (player.current && player.current.readyState >= 1) setTime(player.current.currentTime);
+  };
+  const pause = (force = false) => {
+    if (player.current && (force || !player.current.paused)) player.current.pause();
+    syncTime();
+  };
+  const renderPlayer = (videoClass = 'max-h-[60vh] w-full rounded-lg') => !url ? null : (selected?.format === 'video'
+      ? <video className={videoClass} controls playsInline src={url}
+          onError={event => mediaFailed(event.currentTarget)}
+          ref={(element) => { player.current = element; }} onLoadedMetadata={event => restoreTime(event.currentTarget)}
+          onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)} />
+      : <audio className="w-full" controls src={url}
+          onError={event => mediaFailed(event.currentTarget)}
+          ref={(element) => { player.current = element; }} onLoadedMetadata={event => restoreTime(event.currentTarget)}
+          onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)} />);
+  return { selected, status, loading, url, time, active, currentChapter, pause, open, seek, renderPlayer };
+}
+
+type LessonMode = InformationDeliveryFormat | 'steps';
+type ReaderMode = LessonMode | 'web' | 'sources';
+
+function GuidedReader({ storeId, runId, result, lesson }: {
+  storeId: string; runId: string; result: InformationDeliveryArchive; lesson: InteractiveCourse;
+}) {
+  const actorId = useAuthStore(state => state.user?.userId);
+  const scope = JSON.stringify([actorId, storeId, runId, result.resultHash]);
+  const positionKey = JSON.stringify(['map-delivery-chapter', actorId, storeId, runId]);
+  const { chapters } = lesson;
+  const media = useMemo(() => (result.media ?? []).filter(entry =>
+    entry.chapters.length === chapters.length && chapters.every((c, i) => c.title === entry.chapters[i].title)
+  ), [result, chapters]);
+  const [initial] = useState(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(positionKey) ?? 'null');
+      if (Number.isInteger(saved?.index) && chapters[saved.index] &&
+        (saved.format === 'steps' || media.some(m => m.format === saved.format))) {
+        return { mode: saved.format as LessonMode, index: Number(saved.index) };
+      }
+    } catch { /* A blocked storage area must not disable playback. */ }
+    return { mode: media.find(m => m.format === 'video')?.format ?? media[0]?.format ?? 'steps', index: 0 };
+  });
+  const [mode, setMode] = useState<ReaderMode>(initial.mode);
+  const lastMode = useRef<LessonMode>(initial.mode);
+  const [textIndex, setTextIndex] = useState(initial.index);
+  const [practicing, setPracticing] = useState(false);
+  const [request, setRequest] = useState<PracticeRequest>();
+  const [passages, setPassages] = useState<SourcePassage[]>([]);
+  const [checking, setChecking] = useState(false);
+  const sourcesHeading = useRef<HTMLHeadingElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const top = useRef<HTMLElement>(null);
+  const focusChapter = useRef(false);
+  const player = useDeliveryPlayer(storeId, runId);
+  const { selected, open, active, currentChapter, status, loading, renderPlayer, pause, seek } = player;
+  const showingMedia = mode === 'video' || mode === 'audio';
+  const reading = showingMedia || mode === 'steps';
+  const studying = reading && !practicing;
+  const progress = showingMedia && selected?.format === mode;
+  const index = progress && active >= 0 ? active : textIndex;
+  const chapter = chapters[index];
+  const atClick = () => {
+    const actual = progress ? currentChapter() : -1;
+    return actual >= 0 ? actual : index;
+  };
+  useEffect(() => {
+    const entry = media.find(item => item.format === initial.mode);
+    if (entry) void open(entry, initial.index);
+  }, [initial, media, open]);
+  useEffect(() => {
+    if (!reading) return;
+    try { sessionStorage.setItem(positionKey, JSON.stringify({ format: mode, index })); }
+    catch { /* The current chapter is still available in memory. */ }
+  }, [index, mode, reading, positionKey]);
+  useLayoutEffect(() => {
+    if (!practicing && reading && focusChapter.current) {
+      focusChapter.current = false;
+      heading.current?.focus({ preventScroll: true });
+      if (top.current) top.current.scrollTop = 0;
+    }
+  });
+  useEffect(() => {
+    if ((checking || mode === 'sources') && !passages.length) sourcesHeading.current?.focus();
+  }, [checking, mode, passages]);
+
+  const go = (next: number, returning = false) => {
+    if (index === next && !returning) return;
+    setTextIndex(next);
+    if (progress && (!returning || atClick() !== next)) seek(selected, next);
+    focusChapter.current = true;
+  };
+  const changeMode = (next: ReaderMode, basis?: string[]) => {
+    const target = basis?.length ? index : atClick();
+    if (mode !== 'web' && mode !== 'sources') lastMode.current = mode;
+    if (next !== 'web' && next !== 'sources') focusChapter.current = true;
+    pause(true);
+    setTextIndex(target);
+    setMode(next);
+    setPassages(next === 'sources' ? resolveCitations(result.sources, basis ?? chapters[target].basis) : []);
+    const entry = media.find(m => m.format === next);
+    if (entry) {
+      if (selected?.format !== next || (!loading && !player.url)) void open(entry, target);
+      else if (currentChapter() !== target) seek(entry, target);
+    }
+    if (top.current) top.current.scrollTop = 0;
+  };
+  const checkAnswer = (basis: string[]) => {
+    setPassages(resolveCitations(result.sources, basis));
+    setChecking(true);
+  };
+  const practice = () => {
+    const target = atClick();
+    pause(true);
+    // A click at an automatic chapter boundary must not open a different question.
+    if (!chapters[target]?.practice) return;
+    setRequest({ chapter: target });
+  };
+  const practiceChanged = useCallback((value: boolean) => {
+    if (!value) setRequest(undefined);
+    setPracticing(value);
+  }, []);
+  const cue = progress ? selected.chapters[index]?.cues?.slice().reverse().find(c => writingMediaTimeReached(player.time, c.start)) : undefined;
+  const next = index + 1 < chapters.length ? index + 1 : undefined;
+  const stepMode = mode === 'steps';
+  const ModeIcon = mode === 'video' ? MonitorPlay : mode === 'audio' ? Headphones : BookOpen;
+  const labels = { video: '视频讲解', audio: '音频讲解', steps: '图文步骤', web: '浏览网页', sources: '查看原文' };
+  const modes: ReaderMode[] = [...media.map(m => m.format), 'steps'];
+  if (result.html) modes.push('web');
+  modes.push('sources');
+  const showSource = checking || mode === 'sources';
+  return <main className={pageClass} ref={top}>
+    <div className="mx-auto min-w-0 max-w-5xl [overflow-wrap:anywhere]">
+      <header className="flex items-center justify-between gap-3">
+        <Link to={writingKnowledgeHref(storeId)} className="inline-flex min-h-11 items-center gap-2 text-sm text-token-secondary hover:underline">
+          <ArrowLeft aria-hidden size={16} />返回知识库
+        </Link>
+        {!practicing && <label className="relative inline-flex min-h-11 shrink-0 items-center gap-2 text-sm text-token-secondary focus-within:underline">
+          <ModeIcon aria-hidden size={17} />{labels[mode]}<ChevronDown aria-hidden size={15} />
+          <select aria-label="阅读方式" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" value={mode}
+            onChange={e => changeMode(e.currentTarget.value as ReaderMode)}>
+            {modes.map(m => <option key={m} value={m}>{labels[m]}</option>)}
+          </select>
+        </label>}
+      </header>
+      <h1 className="mt-3 text-xl font-semibold tracking-tight md:mt-6 md:text-3xl">{result.title || '信息传递'}</h1>
+      {!practicing && !showSource && <ReaderDecisions decisions={result.authorDecisions} onSources={() => changeMode('sources', [])} />}
+      <div hidden={!reading || practicing} className="mt-5 md:mt-9">
+        <div className="delivery-reading">
+          {studying && <article aria-label="动态讲解与练习" className="delivery-reading-intro">
+            <nav aria-label="讲解章节" className="mb-2 flex items-center text-sm font-medium text-[var(--accent-primary)]">
+              {chapters.length > 1 ? <label className="relative inline-flex min-h-11 items-center gap-2 focus-within:underline md:min-h-8">
+                <List aria-hidden size={16} />第 {index + 1} / {chapters.length} 章<ChevronDown aria-hidden size={14} />
+                <select aria-label="切换章节" className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  value={index} onChange={e => go(Number(e.currentTarget.value))}>
+                  {chapters.map((item, i) => <option value={i} key={i}>{i + 1}. {item.title}</option>)}
+                </select>
+              </label> : '第 1 章'}
+            </nav>
+            <h3 tabIndex={-1} ref={heading} className="mb-3 text-2xl font-semibold tracking-tight md:mb-5 md:text-3xl">{chapter.title}</h3>
+            <p aria-label="本章讲解" className="whitespace-pre-line text-base leading-loose md:text-lg md:leading-loose">
+              {cue ? <>{chapter.narration.slice(0, cue.offset)}<span aria-label="本段字幕">{chapter.narration.slice(cue.offset, cue.offset + cue.length)}</span>{chapter.narration.slice(cue.offset + cue.length)}</> : chapter.narration}
+            </p>
+          </article>}
+          <div className="delivery-reading-visual">
+            <div hidden={stepMode}>
+              {status && <div role="status" className="flex min-h-24 items-center justify-center gap-3 text-sm text-token-secondary">
+                {loading && <span aria-hidden className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}
+                {status}
+                {!loading && selected && <Button size="sm" onClick={() => void open(selected, index)}>重试</Button>}
+              </div>}
+              {renderPlayer('delivery-lesson-video mx-auto block rounded-xl')}
+            </div>
+            {studying && stepMode && (chapter.scene ? <LessonScene key={index} scene={chapter.scene} /> :
+              <p role="alert" className="text-sm text-token-secondary">本章图解数据不完整，请按讲稿阅读并由作者核对。</p>)}
+          </div>
+          {studying && <div className="delivery-reading-actions">
+            {stepMode && <ol aria-label="本章步骤" className="mb-4 list-decimal space-y-2 pl-5 leading-relaxed">
+              {chapter.steps.map((s, i) => <li key={i}>{s}</li>)}
+            </ol>}
+            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+              <details key={index} className="delivery-reading-basis min-w-0 text-sm">
+                <summary className="min-h-11 cursor-pointer py-3 text-token-secondary" onClick={event => {
+                  if (showingMedia && !event.currentTarget.closest('details')?.open) pause();
+                }}>{stepMode ? '本章依据' : '步骤与依据'}</summary>
+                {!stepMode && <ol className="mb-3 list-decimal space-y-2 pl-5 text-base leading-relaxed">
+                  {chapter.steps.map((s, i) => <li key={i}>{s}</li>)}
+                </ol>}
+                {chapter.basis.map((line, i) => <p key={i} className="mb-2 leading-relaxed">{line}</p>)}
+                <button type="button" className="min-h-11 underline" onClick={() => changeMode('sources', chapter.basis)}>查看原文与裁定</button>
+              </details>
+              {chapter.practice ? <Button variant="primary" onClick={practice}>练习本章</Button> :
+                next !== undefined && <Button variant="primary" onClick={() => go(next)}>下一章</Button>}
+            </div>
+          </div>}
+        </div>
+      </div>
+      <div hidden={checking} className="mx-auto max-w-3xl">
+        <DeliveryInteractiveLesson course={lesson} scope={scope} references={result} request={request}
+          visible={!checking} onOpenSources={checkAnswer} onPracticeChange={practiceChanged} onReturn={i => go(i, true)} />
+      </div>
+      {mode === 'web' && <div className="mt-5"><DeliveryHtml content={result.html} /></div>}
+      {showSource && <section className="mx-auto mt-4 max-w-3xl">
+        <div className="sticky top-0 z-10 bg-[var(--bg-primary)] py-2">
+          <Button variant="ghost" onClick={() => checking ? setChecking(false) : changeMode(lastMode.current)}>
+            {checking ? '返回练习' : '返回讲解'}
+          </Button>
+        </div>
+        <h2 ref={sourcesHeading} tabIndex={-1} className="mb-4 text-xl font-semibold">原文与作者裁定</h2>
+        <ReaderDecisions decisions={result.authorDecisions} />
+        <DeliverySources sources={result.sources} passages={passages} />
+      </section>}
+    </div>
+  </main>;
+}
+
+function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, onReadChapter }: {
+  chapterControl?: Ref<OpenChapter>; onReadChapter?: (index: number) => void;
+  storeId: string; runId: string; media: InformationDeliveryMedia[]; course?: string;
+}) {
+  const { selected, status, loading, url, time, active, currentChapter, pause, open, seek, renderPlayer } = useDeliveryPlayer(storeId, runId);
+  const actorId = useAuthStore(state => state.user?.userId);
+  const positionKey = JSON.stringify(['map-delivery-chapter', actorId, storeId, runId]);
+  useEffect(() => {
+    if (selected) return;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(positionKey) ?? 'null');
+      const entry = media.find(item => item.format === saved?.format);
+      if (entry && Number.isInteger(saved.index) && entry.chapters[saved.index]) {
+        void open(entry, saved.index);
+      }
+    } catch { /* Reading does not require persistent browser storage. */ }
+  }, [media, positionKey, selected, open]);
+  const controls = useRef<HTMLElement>(null);
+  useImperativeHandle(chapterControl, () => (entry, index) => {
+    if (!entry.chapters[index]) return;
+    if (selected?.format === entry.format && url) seek(entry, index);
+    else void open(entry, index);
+    controls.current?.focus();
+    controls.current?.scrollIntoView?.({ block: 'start' });
+  });
   useEffect(() => {
     if (!selected || !url || active < 0) return;
     try {
@@ -1276,15 +1471,10 @@ function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, o
   }, [positionKey, selected, url, active]);
   const chapters = useMemo(() => course ? parseCourse(course)?.chapters : undefined, [course]);
   const transcript = chapters?.[active];
-  const goToCurrentChapter = (practice: boolean) => {
+  const goToCurrentChapter = () => {
     const index = currentChapter();
-    if (player.current) {
-      if (!player.current.paused) player.current.pause();
-      setTime(player.current.currentTime);
-    }
-    if (!chapters?.[index] || selected?.chapters[index]?.title !== chapters[index].title) return;
-    if (practice && canPractice?.(index)) onPractice?.(index);
-    else onReadChapter?.(index);
+    pause();
+    if (chapters?.[index] && selected?.chapters[index]?.title === chapters[index].title) onReadChapter?.(index);
   };
   const cue = selected?.chapters[active]?.cues?.slice().reverse().find(item => writingMediaTimeReached(time, item.start));
   const subtitle = cue && transcript?.narration.slice(cue.offset, cue.offset + cue.length);
@@ -1294,7 +1484,7 @@ function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, o
       onClick={() => {
         const sameFormat = selected?.format === entry.format;
         if (sameFormat && url) {
-          player.current?.focus();
+          controls.current?.querySelector<HTMLElement>('video,audio')?.focus();
           return;
         }
         // Chapter offsets differ between MP3 and MP4. Follow the chapter, never copy seconds.
@@ -1305,15 +1495,7 @@ function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, o
       {entry.format === 'video' ? '打开视频教程' : '打开音频讲解'}
     </Button>)}</div>
     {status && <p role="status" className="text-sm text-token-secondary">{status}</p>}
-    {url && (selected?.format === 'video'
-      ? <video className="max-h-[60vh] w-full rounded-lg" controls playsInline src={url}
-          onError={event => mediaFailed(event.currentTarget)}
-          ref={(element) => { player.current = element; }} onLoadedMetadata={event => restoreTime(event.currentTarget)}
-          onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)} />
-      : <audio className="w-full" controls src={url}
-          onError={event => mediaFailed(event.currentTarget)}
-          ref={(element) => { player.current = element; }} onLoadedMetadata={event => restoreTime(event.currentTarget)}
-          onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)} />)}
+    {renderPlayer()}
     {url && subtitle && <p className="rounded-lg bg-token-nested p-3 leading-relaxed" aria-label="本段字幕">{subtitle}</p>}
     {url && <nav aria-label="讲解章节" className="flex flex-wrap gap-2">
       {selected?.chapters.map((chapter, index) => <Button key={index} variant="secondary" size="sm"
@@ -1322,12 +1504,9 @@ function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, o
     </nav>}
     {url && transcript && onReadChapter && selected?.chapters[active]?.title === transcript.title &&
       <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" onClick={() => goToCurrentChapter(false)}>
+        <Button variant="secondary" onClick={goToCurrentChapter}>
           查看本章步骤{transcript.practice?.question ? '与练习' : ''}
         </Button>
-        {onPractice && canPractice?.(active) && (
-          <Button variant="secondary" onClick={() => goToCurrentChapter(true)}>练习本章</Button>
-        )}
       </div>}
     {url && transcript && <details className="rounded-lg border border-token-subtle p-3 text-sm">
       <summary className="cursor-pointer py-3 md:py-1">本章讲稿与依据</summary>
@@ -1415,9 +1594,8 @@ function parseCourse(content: string, draft = false): DeliveryCourse | null {
   }
 }
 
-function CoursePreview({ content, onOpenSources, references, visible, draft, questionsInForm, reading, media, onOpenChapter, practiceScope, practiceRequest, onPracticeChange, authorPreview }: {
-  references?: InformationDeliveryArchive; visible?: boolean;
-  authorPreview?: boolean; practiceScope?: string; practiceRequest?: PracticeRequest; onPracticeChange?: (active: boolean) => void;
+function CoursePreview({ content, onOpenSources, draft, questionsInForm, reading, media, onOpenChapter, authorPreview }: {
+  authorPreview?: boolean;
   reading?: { index: number }; media?: InformationDeliveryMedia[]; onOpenChapter?: OpenChapter;
   content: string; onOpenSources?: (basis: string[]) => void; draft?: boolean; questionsInForm?: boolean;
 }) {
@@ -1427,16 +1605,9 @@ function CoursePreview({ content, onOpenSources, references, visible, draft, que
     heading.current?.focus();
     heading.current?.scrollIntoView?.({ block: 'start' });
   }, [reading]);
-  const interactive = interactiveCourse(content);
-  if (interactive && !draft && !interactive.openQuestions.length) return (
-    <DeliveryInteractiveLesson key={practiceScope ?? content} course={interactive} scope={practiceScope ?? 'author-preview'}
-      preview={!!authorPreview} references={references} visible={visible} request={practiceRequest} reading={reading}
-      onPracticeChange={onPracticeChange} onOpenSources={onOpenSources}
-      onOpenChapter={onOpenChapter && media?.length ? index => {
-        const matching = media.filter(item => item.chapters[index]?.title === interactive.chapters[index]?.title);
-        const entry = matching.find(item => item.format === 'video') ?? matching[0];
-        if (entry) onOpenChapter(entry, index);
-      } : undefined} />
+  const interactive = authorPreview && !draft && interactiveCourse(content);
+  if (interactive && !interactive.openQuestions.length) return (
+    <DeliveryInteractiveLesson key={content} course={interactive} scope="author-preview" preview />
   );
   const course = parseCourse(content, draft);
   if (!course) return <p role="status" className="text-sm text-token-secondary">课程文件还在写入，完整后即可阅读</p>;

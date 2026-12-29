@@ -48,7 +48,8 @@ export function restorePractice(key: string, choices: number[]): PracticeProgres
     const repeat = saved.repeat?.index === saved.index && answers[saved.index]?.passed
       ? { index: saved.index as number, answers: read(saved.repeat.answers, [saved.index]) } : undefined;
     const progress = { answers, review, repeat, active: saved.active, index: saved.index, finished: false };
-    progress.finished = !repeat && saved.finished === true && !remainingQuestions(progress, choices.length).length;
+    progress.finished = saved.finished === true && (!repeat || !!repeat.answers[saved.index]?.passed)
+      && !remainingQuestions(progress, choices.length).length;
     return progress;
   } catch {
     return blankPractice();
