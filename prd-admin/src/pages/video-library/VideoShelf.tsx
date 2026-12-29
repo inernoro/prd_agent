@@ -35,11 +35,11 @@ export function VideoPreview({ runId, onClose }: { runId: string; onClose: () =>
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[100] bg-[var(--modal-overlay)]" />
-        <Dialog.Content aria-describedby={undefined} data-video-preview style={{ maxHeight: 'calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom))' }} className="fixed left-1/2 top-1/2 z-[101] flex overflow-y-auto overscroll-contain w-[min(960px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-3xl border border-token-subtle bg-[var(--bg-secondary)] text-token-primary shadow-2xl max-md:rounded-2xl max-md:border-0">
-          <div className="flex items-center justify-between gap-3 border-b border-token-subtle p-4 max-md:h-12 max-md:shrink-0 max-md:border-0 max-md:py-0 max-md:pr-1">
+        <Dialog.Content aria-describedby={undefined} data-video-preview style={{ maxHeight: 'calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom))' }} className="fixed left-1/2 top-1/2 z-[101] flex overflow-y-auto overscroll-contain w-[min(960px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-3xl border border-token-subtle bg-[var(--bg-secondary)] text-token-primary shadow-2xl">
+          <header className="flex items-center justify-between gap-3 border-b border-token-subtle p-4">
             <Dialog.Title className="m-0 min-w-0 truncate text-base font-semibold">{run?.title ?? '视频预览'}</Dialog.Title>
-            <Dialog.Close aria-label="关闭预览" className="inline-flex size-9 max-md:size-11 shrink-0 items-center justify-center rounded-lg hover-bg-soft"><X size={18} /></Dialog.Close>
-          </div>
+            <Dialog.Close aria-label="关闭预览" className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg hover-bg-soft"><X size={18} /></Dialog.Close>
+          </header>
           <div className="shrink-0 md:min-h-36">
             {error ? (
               <div role="status" className="flex flex-wrap items-center gap-3 p-5 text-sm text-token-secondary">
@@ -62,11 +62,11 @@ export function VideoPreview({ runId, onClose }: { runId: string; onClose: () =>
             )}
           </div>
           {run?.bundleUrl && run.isOwner && (
-            <div className="px-4 pb-4 max-md:pb-2">
-              <Link className="inline-flex min-h-9 max-md:min-h-11 max-md:font-medium items-center gap-1.5 text-sm text-token-secondary hover:text-token-primary" to={`/quick-creation-agent?run=${encodeURIComponent(run.id)}&from=videos`}>
+            <footer className="px-4 pb-4">
+              <Link className="inline-flex min-h-9 items-center gap-1.5 text-sm text-token-secondary hover:text-token-primary" to={`/quick-creation-agent?run=${encodeURIComponent(run.id)}&from=videos`}>
                 打开创作记录<ArrowRight size={15} aria-hidden />
               </Link>
-            </div>
+            </footer>
           )}
         </Dialog.Content>
       </Dialog.Portal>

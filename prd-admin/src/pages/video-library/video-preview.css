@@ -2,7 +2,24 @@
   height: min(67dvh, 590px, max(144px, calc(100dvh - 152px)));
 }
 
-@media (max-width: 767px) {
+/* 手机转横屏会越过 768px，短屏触控设备仍需保留关闭和返回的触区。 */
+@media (max-width: 767px), (pointer: coarse) and (max-height: 520px) {
+  [data-video-preview] {
+    border: 0;
+    border-radius: 1rem;
+  }
+
+  [data-video-preview] > header {
+    flex: none;
+    height: 48px;
+    padding: 0 4px 0 16px;
+    border: 0;
+  }
+
+  [data-video-preview] > header button { width: 44px; height: 44px; }
+  [data-video-preview] > footer { padding-bottom: 8px; }
+  [data-video-preview] > footer a { min-height: 44px; font-weight: 500; }
+
   /* 播放器按片幅决定高度。扣除上下留白、标题、作者入口和安全区，避免竖片需要滚动。 */
   .video-preview-frame {
     --frame-space: calc(100dvh - 24px - 48px - var(--owner-space, 0px) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
@@ -16,6 +33,13 @@
   }
 
   .video-preview-frame[data-aspect="portrait"] {
-    max-width: calc(var(--frame-space) * 9 / 16);
+    /* 只限制高度。影片在内部等比居中，字幕和工具栏可使用画面两侧的空间。 */
+    max-width: 22rem;
+    height: min(var(--frame-space), calc((100vw - 24px) * 16 / 9), calc(22rem * 16 / 9));
+  }
+
+  .video-preview-frame[data-aspect="portrait"] [data-qc="browser-player"],
+  .video-preview-frame[data-aspect="portrait"] iframe {
+    height: 100%;
   }
 }
