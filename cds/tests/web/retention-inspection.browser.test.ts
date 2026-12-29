@@ -200,6 +200,12 @@ it('历史镜像按项目只读预检，逐项选择与导出，遇到变化不�
     const ids = ['a','b','c','d'].map(c => 'sha256:' + c.repeat(64));
     const submitted: any[] = [], unexpected: string[] = [];
     const errors: string[] = [];
+    const gate = () => {
+      let release!: () => void;
+      const wait = new Promise<void>(resolve => { release = resolve; });
+      return { wait, release };
+    };
+    const lookup = gate(), batch = gate(), byId = gate(), first = gate(), second = gate();
     let owner = true, transportLost = false;
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', async route => {
@@ -208,9 +214,14 @@ it('历史镜像按项目只读预检，逐项选择与导出，遇到变化不�
       if (u.pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' });
       const key = u.pathname.replace(/^.*\/api\/janitor\/tasks\/images/, '');
       if (key === '/state') return route.fulfill({ json: { canExecute: false, canAdopt: owner, execution: null } });
-      if (key === '/owners') return route.fulfill({ json: { projects: [{ id: 'p', name: 'One' }, { id: 'q', name: 'Two' }] } });
+      if (key === '/owners') {
+        await lookup.wait;
+        return route.fulfill({ json: { projects: [{ id: 'p', name: 'One' }, { id: 'q', name: 'Two' }] } });
+      }
       if (key === '/adopt/preview') {
         const { projectId, identities, historyOffset } = req.postDataJSON();
+        if (historyOffset === 0) await batch.wait;
+        if (historyOffset === undefined) await byId.wait;
         if (historyOffset !== undefined) {
           const lookups = Array.from({ length: historyOffset === 0 ? 8 : 1 }, (_, i) => ({
             source: 'fixture/item' + i + '@' + ids[0], reason: 'image-not-found',
@@ -226,6 +237,7 @@ it('历史镜像按项目只读预检，逐项选择与导出，遇到变化不�
         const body = req.postDataJSON();
         submitted.push(body);
         if (transportLost) return route.abort();
+        await (body.identity === ids[0] ? first : second).wait;
         if (body.identity === ids[1]) return route.fulfill({ status: 409, json: { code: 'review-image-changed', error: '别名变化' } });
         return route.fulfill({ json: { identity: body.identity, registered: true, deletionAuthorized: false, registryAuditId: 'test-audit' } });
       }
@@ -236,10 +248,20 @@ it('历史镜像按项目只读预检，逐项选择与导出，遇到变化不�
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await button('按项目核对历史镜像').click();
+    const timer = page.getByRole('timer');
+    const ticking = () => page.waitForFunction(() => /已等 [1-9]\d* 秒/.test(document.querySelector('[role=timer]')?.textContent || ''));
+    await page.getByText('正在读取可选项目').waitFor();
+    expect(await timer.innerText()).toContain('上限 15 秒');
+    lookup.release();
     const project = page.getByLabel('拟归属项目');
     await project.selectOption('p');
     await button('从项目历史查找').click();
+    await page.getByText(/只读预检 · 第 1 批 · 最多 8 个来源/).waitFor();
+    expect(await timer.innerText()).toContain('上限 35 秒');
+    await ticking();
+    batch.release();
     await page.getByText('来源 1–8 / 9', { exact: true }).waitFor();
+    expect(await timer.count()).toBe(0);
     await button('下一批').click();
     await page.getByText('来源 9–9 / 9', { exact: true }).waitFor();
     expect(await button('下一批').isDisabled()).toBe(true);
@@ -250,6 +272,8 @@ it('历史镜像按项目只读预检，逐项选择与导出，遇到变化不�
     await input.fill(ids.join('\n'));
     const check = (index: number) => page.getByLabel('核对 ' + ids[index], { exact: true });
     await button('只读预检').click();
+    await page.getByText('只读预检 · 本批 4 项').waitFor();
+    byId.release();
     await check(0).waitFor();
     expect(await check(0).isChecked()).toBe(false);
     expect(await check(3).isDisabled()).toBe(true);
@@ -269,7 +293,15 @@ it('历史镜像按项目只读预检，逐项选择与导出，遇到变化不�
     await page.getByLabel(/已逐项核对/).check();
     expect(submitted).toEqual([]);
     await confirm.click();
+    await page.getByText('核对归属并登记 · 第 1 / 2 项').waitFor();
+    expect(await timer.innerText()).toContain('上限 110 秒');
+    await ticking();
+    first.release();
+    await page.getByText('核对归属并登记 · 第 2 / 2 项').waitFor();
+    expect(await timer.innerText()).toContain('上限 110 秒');
+    second.release();
     await page.getByText('预检后有变化，未登记').waitFor();
+    expect(await timer.count()).toBe(0);
     expect(submitted.map(x => [x.identity, x.projectId, x.reviewProjectId])).toEqual([[ids[0],'q','q'],[ids[1],'q','q']]);
     expect(await confirm.count()).toBe(0);
     const download = page.waitForEvent('download');
@@ -289,6 +321,7 @@ it('历史镜像按项目只读预检，逐项选择与导出，遇到变化不�
     await confirm.click();
     await page.getByText('未提交', { exact: true }).waitFor();
     expect(submitted.map(x => x.identity)).toEqual([ids[0],ids[1],ids[0]]);
+    expect(await timer.count()).toBe(0);
     owner = false;
     await button('返回镜像总量与引用').click();
     await page.getByText(/打开本页不会扫描宿主/).waitFor();

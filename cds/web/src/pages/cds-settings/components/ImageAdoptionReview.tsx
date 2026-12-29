@@ -18,6 +18,31 @@ const field = 'min-h-11 min-w-0 w-full rounded-md bg-muted px-3 py-2 text-foregr
 const eligible = (row: Row) => idPattern.test(row.identity) && row.reason === review && row.created && Array.isArray(row.aliases) && row.digests?.length;
 const idPattern = /^sha256:[a-f0-9]{64}$/;
 
+const timeoutMs = { owners: 15_000, preview: 35_000, save: 110_000 } as const;
+type Pending = { stage: keyof typeof timeoutMs; label: string; startedAt: number };
+
+// 只有这一行每秒更新。预检是一次批量请求，后端回包前没有单项进度。
+function ReviewWait({ stage, label, startedAt }: Pending) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const tick = () => setElapsed(Math.floor((performance.now() - startedAt) / 1000));
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+  const limit = timeoutMs[stage] / 1000;
+  return <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+    <span role="status" className="inline-flex items-center gap-2">
+      <span aria-hidden="true" className="size-3 shrink-0 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin" />
+      {label}
+    </span>
+    <span role="timer" className="text-xs tabular-nums text-muted-foreground">
+      已等 {elapsed} 秒 · {stage === 'save' ? '本项' : '本次'}等待上限 {limit} 秒
+      {elapsed < limit ? '，最多再等 ' + (limit - elapsed) + ' 秒' : '，正在结束等待'}
+    </span>
+  </div>;
+}
+
 function exportReview(preview: Preview, at: string, results: Record<string, Result>) {
   const data = { projectId: preview.projectId, history: preview.history, previewedAt: at, exportedAt: new Date().toISOString(),
     items: preview.items.map(({ identity, reason, created, aliases, digests, sizeBytesEstimate, projectVersionCount }) =>
@@ -41,18 +66,20 @@ export function ImageAdoptionReview({ onClose, reasons, suggestions, bytes }: {
   const [evidence, setEvidence] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [results, setResults] = useState<Record<string, Result>>({});
-  const [busy, setBusy] = useState<'preview' | 'save' | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const busy = pending?.stage;
   const [error, setError] = useState('');
   const active = useRef<AbortController | null>(null);
   const stop = useRef(false);
   useEffect(() => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    setPending({ stage: 'owners', label: '正在读取可选项目', startedAt: performance.now() });
+    const timer = setTimeout(() => controller.abort(), timeoutMs.owners);
     let disposed = false;
     void apiRequest<{ projects: Project[] }>(endpoint + '/owners', { signal: controller.signal })
       .then(response => { if (!disposed) setProjects(response.projects); })
       .catch(() => { if (!disposed) setError('无法读取项目，请返回后重试。'); })
-      .finally(() => clearTimeout(timer));
+      .finally(() => { clearTimeout(timer); if (!disposed) setPending(null); });
     return () => {
       disposed = true; clearTimeout(timer); controller.abort();
       stop.current = true; active.current?.abort(); active.current = null;
@@ -72,8 +99,11 @@ export function ImageAdoptionReview({ onClose, reasons, suggestions, bytes }: {
   async function inspect(historyOffset?: number) {
     if (active.current || !projectId || (historyOffset === undefined && !valid)) return;
     const request = active.current = new AbortController();
-    const timer = setTimeout(() => request.abort(), 35000);
-    reset(); setBusy('preview');
+    const timer = setTimeout(() => request.abort(), timeoutMs.preview);
+    reset();
+    const batch = historyOffset === undefined ? '本批 ' + identities.length + ' 项'
+      : '第 ' + (1 + historyOffset / 8) + ' 批 · 最多 8 个来源';
+    setPending({ stage: 'preview', label: '只读预检 · ' + batch, startedAt: performance.now() });
     try {
       const data = await apiRequest<Preview>(endpoint + '/adopt/preview', {
         method: 'POST', retryTransient: false, signal: request.signal, body: historyOffset === undefined ? { projectId, identities } : { projectId, historyOffset },
@@ -95,7 +125,7 @@ export function ImageAdoptionReview({ onClose, reasons, suggestions, bytes }: {
       if (active.current === request) setError('未取得本项目完整的预检结果，请核对权限、项目和宿主状态。没有提交登记。');
     } finally {
       clearTimeout(timer);
-      if (active.current === request) { active.current = null; setBusy(null); }
+      if (active.current === request) { active.current = null; setPending(null); }
     }
   }
 
@@ -104,14 +134,15 @@ export function ImageAdoptionReview({ onClose, reasons, suggestions, bytes }: {
     const rows = preview.items.filter(row => eligible(row) && selected.includes(row.identity));
     if (!rows.length || rows.length !== selected.length) return;
     const request = active.current = new AbortController();
-    stop.current = false; setBusy('save');
+    stop.current = false;
     const report = (id: string, result: Result) => setResults(previous => ({ ...previous, [id]: result }));
     try {
-      for (const { identity, created, aliases, digests } of rows) {
+      for (const [index, { identity, created, aliases, digests }] of rows.entries()) {
         if (active.current !== request) break;
         if (stop.current || request.signal.aborted) { report(identity, { status: 'skipped' }); continue; }
         report(identity, { status: 'saving' });
-        const timer = setTimeout(() => request.abort(), 110000);
+        setPending({ stage: 'save', label: '核对归属并登记 · 第 ' + (index + 1) + ' / ' + rows.length + ' 项', startedAt: performance.now() });
+        const timer = setTimeout(() => request.abort(), timeoutMs.save);
         try {
           const receipt = await apiRequest<{ registered: boolean; identity: string; deletionAuthorized: boolean; registryAuditId?: string }>(
             endpoint + '/adopt', { method: 'POST', retryTransient: false, signal: request.signal, body: {
@@ -132,7 +163,7 @@ export function ImageAdoptionReview({ onClose, reasons, suggestions, bytes }: {
         } finally { clearTimeout(timer); }
       }
     } finally {
-      if (active.current === request) { active.current = null; setBusy(null); setConfirmed(false); setEvidence(''); }
+      if (active.current === request) { active.current = null; setPending(null); setConfirmed(false); setEvidence(''); }
     }
   }
 
@@ -145,7 +176,7 @@ export function ImageAdoptionReview({ onClose, reasons, suggestions, bytes }: {
     <label className="grid min-w-0 gap-1">拟归属项目
       <select className={field} disabled={!!busy || !projects} value={projectId}
         onChange={e => { reset(); setInput(''); setProject(e.target.value); }}>
-        <option value="">{projects ? '请选择项目' : '正在读取项目'}</option>
+        <option value="">{projects ? '请选择项目' : error ? '读取失败' : '正在读取项目'}</option>
         {projects?.map(p => <option key={p.id} value={p.id}>{p.name} · {p.id}</option>)}
       </select>
     </label>
@@ -168,7 +199,7 @@ export function ImageAdoptionReview({ onClose, reasons, suggestions, bytes }: {
         onClick={() => { reset(); setInput(suggestions.join('\n')); }}>填入本次盘点前 {suggestions.length} 项</Button>}
       </div>
     </details>
-    {busy === 'preview' && <p role="status">正在核对镜像和容器引用，未发起登记。</p>}
+    {pending && pending.stage !== 'save' && <ReviewWait key={pending.label} {...pending} />}
     {preview && <>
       <div className="flex flex-wrap items-center gap-2">
         {history && <>
@@ -226,6 +257,7 @@ export function ImageAdoptionReview({ onClose, reasons, suggestions, bytes }: {
         </label>
         <Button size="sm" disabled={!!busy || !confirmed || !evidence.trim()} onClick={() => void register()}>确认登记 {selected.length} 项</Button>
       </>}
+      {pending?.stage === 'save' && <ReviewWait key={pending.label} {...pending} />}
       {busy === 'save' && <Button size="sm" variant="outline" onClick={() => { stop.current = true; setError('当前项核对结束后停止。'); }}>停止后续登记</Button>}
     </>}
     {error && <p role="alert" className="text-bad">{error}</p>}
