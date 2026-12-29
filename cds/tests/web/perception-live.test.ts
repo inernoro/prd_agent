@@ -138,6 +138,19 @@ describe('实时感知的判据', () => {
     expect(guardState(s)).toBe('原模型已恢复');
     expect(describeNodes(s, false).queue.label).toBe('原模型已恢复');
   });
+  it('专项复查与自愈中心随本次业务回执更新，发起、失败和保存均不等于已恢复', () => {
+    const s = feed().data;
+    warning(s);
+    const run = { observedAt: at - 15_000, startedAt: at - 10_000, completedAt: null, markers: 0 };
+    s.focus!.recovery = { ...run, phase: 'running' };
+    expect(guardState(s)).toBe('原模型处理中');
+    s.focus!.recovery = { ...run, phase: 'failed', completedAt: at - 9_000 };
+    expect(guardState(s)).toBe('未通过 · 保留预警');
+    s.focus!.recovery = { ...run, phase: 'delivered', startedAt: at - 8_000, completedAt: at - 2_000, markers: 1 };
+    expect(guardState(s)).toBe('已保存 · 待复核');
+    expect(describeNodes(s, false).queue.label).toBe(guardState(s));
+  });
+
   it('核验交接只包含本次可见的原模型、历史时间和动作，证据过期或结案后禁用', () => {
     const f = feed();
     const s = f.data;

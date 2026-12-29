@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { describeNodes, lanes, stopped, type PointName } from './signalField';
 import { LiveCanvas, type Overlay, type Selection } from './liveCanvas';
-import { type Feed, type Live, timeOf } from './liveData';
+import { type Feed, guardState, type Live, timeOf } from './liveData';
 
 function sourceFor(key: PointName, s: Live) {
   const { logs, sweep, incident, ticket, focus } = s;
@@ -29,7 +29,7 @@ function sourceFor(key: PointName, s: Live) {
     focus: [
       '/api/healthz/perception/literary',
       timeOf(focus?.at),
-      focus ? '允许恢复探测 ' + focus.probeEligible + ' 项 · 尚未发起模型推理' : '未取得专项读数',
+      focus ? '可复测 ' + focus.probeEligible + ' 项 · ' + guardState(s) : '未取得专项读数',
     ],
     customer: ['VOC', '—', '发现提前量待验证'],
   }[key];
