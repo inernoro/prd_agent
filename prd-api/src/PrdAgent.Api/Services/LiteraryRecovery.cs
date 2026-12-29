@@ -10,19 +10,29 @@ namespace PrdAgent.Api.Services;
 internal sealed class LiteraryRecovery(TimeProvider clock)
 {
     internal sealed record Receipt(string Phase, DateTimeOffset ObservedAt, DateTimeOffset? StartedAt = null,
-        DateTimeOffset? CompletedAt = null, int Markers = 0);
+        DateTimeOffset? CompletedAt = null, int Markers = 0, string? ModelCode = null);
+
+    // 只取文学选择器中已发布的逻辑编码。物理模型、平台和上游日志均不得作为显示名称的后备。
+    internal static string? DisplayCode(string id)
+    {
+        var parts = id.Split('/');
+        return parts.Length is 1 or 2 && parts.All(p => p.Length is > 0 and <= 64
+            && char.IsAsciiLetterOrDigit(p[0])
+            && p.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-')) ? id : null;
+    }
 
     private readonly object _gate = new();
     private LiteraryModelRoute? _route;
     private Receipt? _receipt;
     private DateTimeOffset _eligibleAt;
+    private bool _requireHalfOpen;
     private Attempt? _active;
 
     internal LiteraryModelRoute? Candidate(Receipt? receipt)
     {
         lock (_gate)
             return receipt is { Phase: "waiting" or "failed" or "fallback" } && receipt == _receipt
-                && _eligibleAt != DateTimeOffset.MinValue ? _route : null;
+                && _requireHalfOpen && _eligibleAt != DateTimeOffset.MinValue ? _route : null;
     }
 
     internal Receipt? Observe(ModelCatalogContractProbeResult snapshot)
@@ -41,24 +51,29 @@ internal sealed class LiteraryRecovery(TimeProvider clock)
                 {
                     _route = candidate;
                     _active = null;
-                    _receipt = new("waiting", now);
+                    _receipt = new("waiting", now, ModelCode: DisplayCode(candidate.PublicId));
                 }
+                _requireHalfOpen = true;
                 _eligibleAt = now;
             }
             else
             {
                 _eligibleAt = DateTimeOffset.MinValue;
+                _requireHalfOpen = false;
             }
 
             if (_route is null || _receipt is null) return null;
+            // 同一公开 ID 换成员、删池、变为降级状态均不能替代原线路恢复。
+            var same = snapshot.FailureCount == 0 && health is { Unavailable: 0, DefaultAvailable: true }
+                && health.Total == health.Available && snapshot.LiteraryRoutes.Count(
+                    r => r.PublicId == _route.PublicId && r.Platform == _route.Platform
+                        && r.Model == _route.Model && r.Health == "Healthy" && !r.Eligible) == 1;
             if (_receipt.Phase is "delivered" or "confirmed")
-            {
-                // 同一公开 ID 换成员、删池、变为降级状态均不能替代原线路恢复。
-                var same = snapshot.FailureCount == 0 && health is { Unavailable: 0, DefaultAvailable: true }
-                    && health.Total == health.Available && snapshot.LiteraryRoutes.Count(
-                        r => r.PublicId == _route.PublicId && r.Platform == _route.Platform
-                            && r.Model == _route.Model && r.Health == "Healthy" && !r.Eligible) == 1;
                 _receipt = _receipt with { Phase = same ? "confirmed" : "delivered" };
+            else if (same && _active is null)
+            {
+                // 同线路可能先被其他业务恢复。仍需一次新的文学创作交付，不能永远等待下一次熔断。
+                _eligibleAt = now;
             }
             return _receipt;
         }
@@ -71,9 +86,9 @@ internal sealed class LiteraryRecovery(TimeProvider clock)
             var now = clock.GetUtcNow();
             if (_route is null || _receipt is null || _active != null || _route.PublicId != publicId
                 || now < _eligibleAt || now - _eligibleAt > TimeSpan.FromSeconds(60)) return null;
-            _receipt = new("running", _eligibleAt, now);
+            _receipt = new("running", _eligibleAt, now, ModelCode: _receipt.ModelCode);
             _eligibleAt = DateTimeOffset.MinValue;
-            return _active = new Attempt(this, _route);
+            return _active = new Attempt(this, _route, _requireHalfOpen);
         }
     }
 
@@ -88,7 +103,7 @@ internal sealed class LiteraryRecovery(TimeProvider clock)
         }
     }
 
-    internal sealed class Attempt(LiteraryRecovery owner, LiteraryModelRoute route) : IDisposable
+    internal sealed class Attempt(LiteraryRecovery owner, LiteraryModelRoute route, bool requireHalfOpen) : IDisposable
     {
         private bool _matched, _hasOutput, _done, _invalid, _started, _fallback;
         internal void Read(LLMStreamChunk chunk)
@@ -101,7 +116,7 @@ internal sealed class LiteraryRecovery(TimeProvider clock)
                     _started = true;
                     var r = chunk.RouteReceipt;
                     _fallback = r?.Fallback == true;
-                    _matched = r == StreamRouteReceipt.Create(route.PublicId, route.Platform, route.Model, true, false);
+                    _matched = r == StreamRouteReceipt.Create(route.PublicId, route.Platform, route.Model, requireHalfOpen, false);
                     break;
                 case "delta":
                     if (_matched && !string.IsNullOrWhiteSpace(chunk.Content)) _hasOutput = true;

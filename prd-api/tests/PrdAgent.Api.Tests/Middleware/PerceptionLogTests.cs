@@ -263,6 +263,39 @@ public sealed class PerceptionLogTests
         Assert.Null(new LiteraryRecovery(clock).Observe(Sample("Healthy")));
     }
 
+    [Fact]
+    public void AnotherBusinessCanRepairTheRouteButOnlyNewLiteraryWorkConfirmsDelivery()
+    {
+        var tracker = new LiteraryRecovery(new FixedTime());
+        Assert.Null(tracker.Observe(Sample("Healthy")));
+        Assert.Null(tracker.Begin("public-model"));
+        Assert.Equal("public-model", tracker.Observe(Sample())?.ModelCode);
+        tracker.Observe(Sample("Healthy", "provider-B"));
+        Assert.Null(tracker.Begin("public-model"));
+        tracker.Observe(Sample("Degraded"));
+        Assert.Null(tracker.Begin("public-model"));
+        var healthy = tracker.Observe(Sample("Healthy"));
+        Assert.Equal("waiting", healthy?.Phase);
+        Assert.Null(tracker.Candidate(healthy));
+        using var work = Assert.IsType<LiteraryRecovery.Attempt>(tracker.Begin("public-model"));
+        work.Read(Start(halfOpen: false));
+        work.Read(new() { Type = "delta", Content = "result" });
+        work.Read(new() { Type = "done" });
+        work.Saved(1, 0);
+        var proof = tracker.Observe(Sample("Healthy"));
+        Assert.Equal("confirmed", proof?.Phase);
+        Assert.Equal("public-model", proof?.ModelCode);
+        Assert.Null(tracker.Begin("public-model"));
+    }
+
+    [Fact]
+    public void LogicalCodeForTheRestrictedReaderMustBeAShortCatalogIdentifier()
+    {
+        Assert.Equal("model/published-1.2", LiteraryRecovery.DisplayCode("model/published-1.2"));
+        foreach (var value in new[] { "a/b/c", "../path", "secret text", "https://other", "x\n", "", new string('x', 65) })
+            Assert.Null(LiteraryRecovery.DisplayCode(value));
+    }
+
     [Theory]
     [InlineData("other-route")]
     [InlineData("no-half-open")]

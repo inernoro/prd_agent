@@ -186,7 +186,8 @@ public class GatewayLLMClient : ILLMClient
                 {
                     Type = "start",
                     RouteReceipt = _appCallerCode == PrdAgent.Core.Models.AppCallerRegistry.LiteraryAgent.Content.Chat
-                        && chunk.Resolution is { Success: true } r && !string.IsNullOrWhiteSpace(r.OfferingId)
+                        && chunk.Resolution is { Success: true, HealthStatus: "Unavailable" or "Healthy" } r
+                        && !string.IsNullOrWhiteSpace(r.OfferingId)
                         ? StreamRouteReceipt.Create(r.LogicalModelPublicId, r.ActualPlatformId, r.ActualModel,
                             r.HealthStatus == "Unavailable", r.IsFallback)
                         : null,
