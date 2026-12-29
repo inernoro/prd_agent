@@ -123,7 +123,8 @@ export function perceptionGuard(options: GuardOptions) {
         !latest ||
         at - latest.at > 150_000 ||
         latest.unavailable ||
-        latest.failures ||
+        // 全量盘查的失败数包含生图、视频等场景，只有专项复查的失败数属于文学对话。
+        (latest === data.focus && latest.failures > 0) ||
         latest.total !== latest.available ||
         latest.defaultAvailable !== true
       )

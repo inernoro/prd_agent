@@ -52,6 +52,8 @@ describe('感知只读摘要', () => {
     await rm(directory, { recursive: true, force: true });
   });
 
+  type SweepChanges = Partial<NonNullable<PerceptionSnapshot['sweep']>>;
+
   function guardFixture({ preview = true, sent = true, recipient = 'on-call' } = {}) {
     let time = now,
       changes = 0,
@@ -78,7 +80,11 @@ describe('感知只读摘要', () => {
         },
       });
     let guard = make();
-    const turn = async (mode: 'fresh' | 'fault' | 'gap' | 'catalog' | 'other' | 'unknown' | 'proven', step = 5000) => {
+    const turn = async (
+      mode: 'fresh' | 'fault' | 'gap' | 'catalog' | 'other' | 'unknown' | 'proven',
+      step = 5000,
+      sweep: SweepChanges = {},
+    ) => {
       time += step;
       const alert = mode === 'catalog';
       const feed = {
@@ -98,6 +104,7 @@ describe('感知只读摘要', () => {
           declared: 21600,
           entries: 6,
           selectors: 4,
+          ...sweep,
         },
         incident: alert
           ? {
@@ -243,6 +250,30 @@ describe('感知只读摘要', () => {
       await vi.waitFor(() => expect(g.updates).toBe(2));
       expect(g.outgoing).toEqual(['文学对话模型存在不可用项@on-call', '文学对话模型目录已恢复@on-call']);
       expect(g.inbox[0].body).toContain('原模型已完成生成和保存');
+    } finally {
+      await g.close();
+    }
+  });
+
+  it('原模型交付后只用文学对话盘查计时，其他场景的故障不阻断复联', async () => {
+    const g = guardFixture({ preview: false });
+    try {
+      await g.turn('catalog');
+      await g.turn('catalog');
+      await vi.waitFor(() => expect(g.updates).toBe(1));
+      // 专项复查在结案时冻结，之后只有全量盘查更新。文学目录缺项或默认模型不可用仍须重新计时。
+      const otherFailures = { failures: 2 };
+      const tick = (changes: SweepChanges = {}) => g.turn('proven', 60_000, { ...otherFailures, ...changes });
+      for (let i = 0; i < 9; i++) await tick();
+      await tick({ available: 1 });
+      for (let i = 0; i < 9; i++) await tick();
+      await tick({ available: 1, unavailable: 1, defaultAvailable: false, failures: 3 });
+      for (let i = 0; i < 10; i++) await tick();
+      expect(g.inbox).toHaveLength(1);
+      await tick();
+      await vi.waitFor(() => expect(g.updates).toBe(2));
+      await tick();
+      expect(g.outgoing).toEqual(['文学对话模型存在不可用项@on-call', '文学对话模型目录已恢复@on-call']);
     } finally {
       await g.close();
     }
