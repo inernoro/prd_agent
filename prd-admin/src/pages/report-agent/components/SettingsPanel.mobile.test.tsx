@@ -4,9 +4,10 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import type { DefaultTabKey } from '@/services/contracts/reportAgent';
 import { getMyDefaultTab, updateMyDefaultTab } from '@/services';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { SettingsPanel } from './SettingsPanel';
 
-vi.mock('@/hooks/useBreakpoint', () => ({ useIsMobile: () => true }));
+vi.mock('@/hooks/useBreakpoint', () => ({ useIsMobile: vi.fn(() => true) }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/services', () => ({
   getMyDefaultTab: vi.fn(async () => ({ success: true, data: { tab: 'team' } })),
@@ -54,5 +55,25 @@ it('手机默认栏目在连续保存和返回详情时沿用新选择，不用�
     expect(getMyDefaultTab).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+it('PC 保存默认登录页时留在原有设置面板，不改写父页落地偏好', async () => {
+  const change = vi.fn();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  vi.mocked(useIsMobile).mockReturnValue(false);
+  try {
+    await act(async () => root.render(<SettingsPanel defaultTab="team" onDefaultTabChange={change} />));
+    await act(async () => [...host.querySelectorAll('div')].find(e => e.textContent === '自定义登录页面')!.click());
+    const report = [...host.querySelectorAll('button')].find(e => e.textContent?.includes('直接查看 / 创建周报'));
+    await act(async () => report!.click());
+    expect(updateMyDefaultTab).toHaveBeenLastCalledWith({ tab: 'report' });
+    expect(change).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('自定义登录页面');
+  } finally {
+    await act(async () => root.unmount());
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    vi.clearAllMocks();
   }
 });

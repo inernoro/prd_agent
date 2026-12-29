@@ -238,7 +238,7 @@ function DefaultTabSettingPanel({ defaultTab, onDefaultTabChange }: Preference) 
     const res = await updateMyDefaultTab({ tab: next });
     setSaving(false);
     if (res.success) {
-      onDefaultTabChange?.(next);
+      if (mobile) onDefaultTabChange?.(next);
       toast.success(mobile ? '已保存默认栏目' : '已保存默认登录页面');
     } else {
       setSelection(prev);
