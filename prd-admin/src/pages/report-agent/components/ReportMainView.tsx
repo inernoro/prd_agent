@@ -1,5 +1,5 @@
 import { useShallow } from 'zustand/react/shallow';
-import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
@@ -169,22 +169,18 @@ export function ReportMainView() {
 
   const listRef = useRef<HTMLDivElement>(null);
   const savedScroll = useRef(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!showReportEditor && listRef.current) listRef.current.scrollTop = savedScroll.current;
   }, [showReportEditor]);
 
-  const handleCreateReport = useCallback(() => {
-    savedScroll.current = listRef.current?.scrollTop ?? 0;
-    setEditingReportId(null);
-    setShowReportEditor(true);
-  }, [setShowReportEditor]);
-
-  const handleEditReport = useCallback((id: string) => {
-    savedScroll.current = listRef.current?.scrollTop ?? 0;
+  // 浏览器前进与手动打开走同一个入口，始终记录最近一次离开列表的位置。
+  const handleEditReport = useCallback((id: string | null) => {
+    if (listRef.current) savedScroll.current = listRef.current.scrollTop;
     setEditingReportId(id);
-    setSelectedReportId(id);
+    if (id) setSelectedReportId(id);
     setShowReportEditor(true);
   }, [setSelectedReportId, setShowReportEditor]);
+  const handleCreateReport = () => handleEditReport(null);
 
   // 列表 -> 周报编辑器是全屏切换，必须进浏览器历史：右滑/浏览器返回 = 关编辑器回列表。
   // 新建（editingReportId 为 null）用哨兵值 'new' 承载。
@@ -196,15 +192,7 @@ export function ReportMainView() {
       setEditingReportId(null);
       void loadReports();
     },
-    onRestore: (v) => {
-      if (v === 'new') {
-        setEditingReportId(null);
-      } else {
-        setEditingReportId(v);
-        setSelectedReportId(v);
-      }
-      setShowReportEditor(true);
-    },
+    onRestore: (value) => handleEditReport(value === 'new' ? null : value),
   });
 
   // 兼容旧入口：外部派发的 'report-agent:open-daily-log' 事件改为切到顶级「日常记录」Tab
