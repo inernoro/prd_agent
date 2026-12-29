@@ -87,7 +87,15 @@ function geometry(){
   const q=s=>document.querySelector(s),bound=e=>e.getBoundingClientRect(),r=Math.round;
   const root=document.documentElement, can=q('canvas'), box=bound(can), picture=q('figure'), bar=q('.control-row');
   const buttons=[...bar.querySelectorAll('button:not([hidden])')];
-  const dims=buttons.map(e=>{const failures=[];
+  const dims=buttons.map(e=>{const rect=bound(e);return [r(rect.width),r(rect.height)]});
+  const edges=buttons.filter(e=>{const b=bound(e);return b.left<-.51||b.top<-.51||b.right>innerWidth+1||b.bottom>innerHeight+1||!e.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))}).map(e=>e.id);
+  const text=q('figcaption span'),cap=bound(text),seek=bound(q('.controls input'));
+  const elapsed=bound(q('#elapsed')),row=bound(bar),v=window.sourceFilm;
+  return {size:[innerWidth,innerHeight],native:[v?.videoWidth,v?.videoHeight],canvas:[can.width,can.height],render:[r(box.width),r(box.height)],outside:[r(box.left),r(box.top),r(innerWidth-box.right),r(innerHeight-box.bottom)],
+    overflow:[root.scrollWidth-root.clientWidth,root.scrollHeight-root.clientHeight],dims,edges,wrapped:buttons.filter(e=>{const range=document.createRange();range.selectNodeContents(e);return range.getClientRects().length>1}).map(e=>e.id),
+    seconds:[r(elapsed.width),r(elapsed.height)],caption:[r(cap.top),r(cap.left),r(innerWidth-cap.right),r(seek.top-cap.bottom)],row:[r(row.width),r(row.height)],progress:r(seek.height),draws:window.framesPresented,problem:!!q('#status').textContent,canFullscreen:!q('#fullscreen-toggle').hidden};
+}
+const failures=[];
 const browser=await chromium.launch({channel:'chrome'});
 try{
   const film=await source(browser);
