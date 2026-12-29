@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { Button } from '@/components/ui/button';
 import { useRetentionInspection } from './useRetentionInspection';
 import { apiRequest } from '@/lib/api';
@@ -14,7 +15,7 @@ export function AcceptanceRetentionPanel() {
   const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const submitting = useRef(false);
-  async function confirm(id: string, data: FormData) {
+  async function recordDataDisposition(id: string, data: FormData) {
     if (submitting.current || busy || !mayManageData) return;
     submitting.current = true;
     setSaving(true);
@@ -51,8 +52,8 @@ export function AcceptanceRetentionPanel() {
   return <section className="space-y-3 rounded-lg border border-border-default p-4" data-testid="acceptance-retention-panel">
     <h3 className="font-medium">验收资源退役与历史数据处置</h3>
     <p className="text-sm text-text-secondary">新任务在创建前登记临时数据、容器、卷与启动器，租约结束后由独立回收器对账。历史数据库保留，需先确认归属、备份和恢复方案。</p>
-        {error && <Button size="sm" variant="outline" disabled={loading} onClick={() => void reload()}>重新读取执行状态</Button>}
-    {loading && <p role="status" className="text-sm text-text-secondary">正在读取上次执行状态…</p>}
+    {error && <Button size="sm" variant="outline" disabled={loading} onClick={() => void reload()}>重新读取执行状态</Button>}
+    {loading ? <ContentLoading label="正在读取上次执行状态" variant="inline" /> : null}
     {stateOnly && <p className="text-sm text-text-secondary">{history
       ? '上次执行记录可能只保留了部分明细，重新预览后才能回收。'
       : '打开本页不会扫描宿主。点击预览可核对最新资源与引用。'}</p>}
@@ -65,6 +66,6 @@ export function AcceptanceRetentionPanel() {
     {caseError && <p role="alert" className="text-sm text-bad">{caseError}
       <Button size="sm" variant="outline" onClick={() => setRevision(x => x + 1)}>重读历史数据</Button>
     </p>}
-    <div className="space-y-2 text-sm">{cases.map(row=><div key={row.id} className="rounded border border-border-default p-2"><p className="break-all">{row.projectId} / {row.dataIdentity}</p><p>{label[row.status]||row.status}{row.note?`：${row.note}`:''}</p>{mayManageData&&<form className="flex flex-wrap gap-2" onSubmit={event=>{event.preventDefault();void confirm(row.id, new FormData(event.currentTarget));}}><select name="disposition" aria-label="数据用途" className="rounded border bg-transparent"><option value="unknown">归属未确认</option><option value="business-data">业务数据</option><option value="ephemeral-test">可退役测试数据</option></select><input name="note" aria-label="归属与处置说明" placeholder="填写归属及待完成的备份、恢复验证" required maxLength={2000} className="min-w-48 flex-1 rounded border bg-transparent px-2"/><Button disabled={busy || saving} type="submit" variant="outline" size="sm">登记处置，不删除数据</Button></form>}</div>)}</div>
+    <div className="space-y-2 text-sm">{cases.map(row=><div key={row.id} className="rounded border border-border-default p-2"><p className="break-all">{row.projectId} / {row.dataIdentity}</p><p>{label[row.status]||row.status}{row.note?`：${row.note}`:''}</p>{mayManageData&&<form className="flex flex-wrap gap-2" onSubmit={event=>{event.preventDefault();void recordDataDisposition(row.id, new FormData(event.currentTarget));}}><select name="disposition" aria-label="数据用途" className="rounded border bg-transparent"><option value="unknown">归属未确认</option><option value="business-data">业务数据</option><option value="ephemeral-test">可退役测试数据</option></select><input name="note" aria-label="归属与处置说明" placeholder="填写归属及待完成的备份、恢复验证" required maxLength={2000} className="min-w-48 flex-1 rounded border bg-transparent px-2"/><Button disabled={busy || saving} type="submit" variant="outline" size="sm">登记处置，不删除数据</Button></form>}</div>)}</div>
   </section>;
 }

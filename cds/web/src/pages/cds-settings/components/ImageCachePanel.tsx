@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { Button } from '@/components/ui/button';
 import { useRetentionInspection } from './useRetentionInspection';
 import { apiRequest } from '@/lib/api';
@@ -12,8 +13,8 @@ export function ImageCachePanel(){
     seconds, stateOnly, history, loading, scanning } = useRetentionInspection<Report>('/api/janitor/tasks/images');
   const [adopting, setAdopting] = useState<Row | null>(null);
   return <section className="space-y-3 rounded-lg border border-border-default p-4" data-testid="image-cache-panel"><h3 className="font-medium">宿主镜像总量与引用</h3><p className="text-sm text-text-secondary">同一镜像 ID 只计一次。回收效果以文件系统净变化为准。执行前复核全部容器、别名与 registry 中的相同内容，保留未知归属。</p>
-        {error && <Button size="sm" variant="outline" disabled={loading} onClick={() => void reload()}>重新读取执行状态</Button>}
-    {loading && <p role="status" className="text-sm text-text-secondary">正在读取上次执行状态…</p>}
+    {error && <Button size="sm" variant="outline" disabled={loading} onClick={() => void reload()}>重新读取执行状态</Button>}
+    {loading ? <ContentLoading label="正在读取上次执行状态" variant="inline" /> : null}
     {stateOnly && <p className="text-sm text-text-secondary">{history
       ? '上次执行记录可能只保留了部分明细，重新预览后才能回收。'
       : '打开本页不会扫描宿主。点击预览可核对最新镜像与引用。'}</p>}
