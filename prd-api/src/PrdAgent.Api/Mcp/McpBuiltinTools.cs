@@ -119,6 +119,7 @@ public static partial class McpBuiltinTools
 
     // 模型协议的标准路径与内部业务路由共享同一 MVC action，模型出口只允许经受控网关执行。
     // 原文件上传和协议别名也必须使用同一份配额和调用记录。
+    internal const string HostedPartRoute = "/api/open/web-pages/chunk-uploads/{uploadId}/part";
     private static readonly (string Method, string Path, string Tool)[] AlternateTransports =
     [
         ("GET", "/api/defect-agent/defects/{id}/messages", "map_defect_messages"),
@@ -130,6 +131,7 @@ public static partial class McpBuiltinTools
         ("POST", "/api/defect-agent/defects/{id}/attachments", "map_defect_get_upload_info"),
         ("POST", "/api/open/web-pages/upload", "map_web_publish_page"),
         ("POST", "/api/open/web-pages/pages/{siteId}/reupload", "map_web_update_page"),
+        ("POST", HostedPartRoute, "map_web_start_upload"),
     ];
 
     private static McpToolDef? MatchAlternateTransport(string method, string path, bool template)
@@ -703,16 +705,49 @@ public static partial class McpBuiltinTools
             },
         },
 
-        // 文件与分享管理：原文件走 multipart，结构化操作继续走 MCP。
+        // 文件与分享管理：原文件走 multipart 或二进制分片，结构化操作继续走 MCP。
+        new McpToolDef
+        {
+            Name = "map_web_start_upload",
+            Description = "开始或恢复 ZIP、视频分片上传。视频最大 2 GiB，ZIP 最大 5000 MiB。更新须指定原 siteId，保留分享链接。重试复用 clientRequestId。凭 uploadId 调 map_web_get_upload_info 获取分片地址和缺片信息。",
+            RequiredScope = McpCapabilityCatalog.ScopeWebPagesWrite,
+            Method = "POST", PathTemplate = "/api/open/web-pages/chunk-uploads",
+            RejectUnknownArguments = true,
+            Params = new List<McpToolParam>
+            {
+                new() { Name = "fileName", In = "body", Required = true, Description = "原文件名，含扩展名" },
+                new() { Name = "fileSize", In = "body", Type = "integer", Required = true, Description = "原文件字节数" },
+                new() { Name = "sha256", In = "body", Required = true, Description = "原文件的 64 位十六进制 SHA-256" },
+                new() { Name = "siteId", In = "body", Description = "原址更新必填，只有明确新建时才省略" },
+                new() { Name = "title", In = "body", Description = "新站标题" },
+                new() { Name = "description", In = "body", Description = "新站描述" },
+                new() { Name = "folder", In = "body", Description = "新站文件夹" },
+                new() { Name = "tags", In = "body", Type = "array", ItemsType = "string", Description = "新站标签" },
+                new() { Name = "clientRequestId", In = "body", Required = true, Description = "本次上传唯一标识，断线或响应丢失复用原值" },
+            },
+        },
+        new McpToolDef
+        {
+            Name = "map_web_complete_upload",
+            Description = "所有分片收到后提交校验和保存，重复提交不会另建版本。继续用 map_web_get_upload_info(uploadId) 查到 saved，核对 siteId。",
+            RequiredScope = McpCapabilityCatalog.ScopeWebPagesWrite,
+            Method = "POST", PathTemplate = "/api/open/web-pages/chunk-uploads/{uploadId}/complete",
+            RejectUnknownArguments = true,
+            Params = new List<McpToolParam>
+            {
+                new() { Name = "uploadId", In = "path", Required = true, Description = "map_web_start_upload 返回的任务 ID" },
+            },
+        },
         new McpToolDef
         {
             Name = "map_web_get_upload_info",
-            Description = "取得原文件上传地址和十分钟短期凭证。更新时传 siteId。客户端用 multipart 上传原文件。",
+            Description = "查询上传能力。直传最多 29 MiB，更新传 siteId。更大视频或 ZIP 调 map_web_start_upload，再传 uploadId 获取进度、已收分片及十分钟凭证。",
             RequiredScope = McpCapabilityCatalog.ScopeWebPagesWrite,
             Method = "GET", PathTemplate = "/api/open/web-pages/upload-info",
             Params = new List<McpToolParam>
             {
                 new() { Name = "siteId", In = "query", Type = "string", Required = false, Description = "要替换的原站 ID；新建时不传" },
+                new() { Name = "uploadId", In = "query", Description = "分片任务 ID，查询进度或续签凭证" },
             },
         },
         new McpToolDef
@@ -829,7 +864,7 @@ public static partial class McpBuiltinTools
         new McpToolDef
         {
             Name = "map_web_list_shares",
-            Description = "列出当前用户创建的分享，包含已撤销条目。可按站点筛选；读回实际可见范围、到期时间、链接状态。",
+            Description = "列出当前用户创建的分享，可按站点筛选。用原链接匹配 shareUrl 和 siteIds。isFixedVersion 为 true 的分享固定在指定版本，不随原站更新。",
             RequiredScope = McpCapabilityCatalog.ScopeWebPagesRead,
             Method = "GET", PathTemplate = "/api/open/web-pages/shares",
             Params = new List<McpToolParam>
