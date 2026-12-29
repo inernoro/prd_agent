@@ -7,7 +7,10 @@ import {
 import type { BackupRetentionService } from './backup-retention.js';
 import type { BackupHealthRecord } from './backup-panel.js';
 
-import type { VerifiedRemoteBackup } from './infra-backup-r2.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { inspectR2BackupObject, type R2BackupConfig, type VerifiedRemoteBackup } from './infra-backup-r2.js';
+import type { ServerEventLogSink } from './server-event-log-store.js';
+import { createExternalResponseAudit } from './standby-response-audit.js';
 
 type Receipt = {
   id: string; projectId: string; fileName: string; remoteObjectKey: string; sha256: string; bytes: number;
@@ -34,8 +37,9 @@ export interface BackupResume {
   retry: BackupTarget[];
   retained: BackupOutcome[];
   retainedBytes: number;
+  syncDeadline: () => Promise<void>;
 }
-type Candidate = BackupResume & {
+type Candidate = Omit<BackupResume, 'syncDeadline'> & {
   targets: (Receipt & { containerName: string; stateDatabase?: string })[];
 };
 export function previousAutomaticCopies(plan: BackupPlan, health: RecordOnDisk, options: {
@@ -112,21 +116,92 @@ export function previousAutomaticCopies(plan: BackupPlan, health: RecordOnDisk, 
   return { due, completedAt, retry, retained, targets, retainedBytes };
 }
 
+// Link all attempts to the same startup round. If the durable read-back
+// fails, finish only the HEADs already in progress and fall back to the
+// original full schedule without trusting any remote result.
+export class StartupAuditUnavailable extends Error {
+  constructor() { super('启动备份核对缺少可回读的离机响应审计'); }
+}
+type InspectCopy = (fileName: string, copy: Receipt) => Promise<VerifiedRemoteBackup>;
+
+export function startupInspector(options: {
+  config: R2BackupConfig; store: ServerEventLogSink | null; roundId: string;
+  instanceId?: string; repoRoot?: string; fetchImpl?: typeof fetch;
+}): InspectCopy {
+  const { config, roundId, store } = options;
+  let blocked = false;
+  let build: Promise<string | null> | undefined;
+  const unavailable = () => { blocked = true; return new StartupAuditUnavailable(); };
+  return async (fileName, copy) => {
+    if (blocked) throw unavailable();
+    const webBuildSha = await (build ??= options.repoRoot
+      ? fs.readFile(path.join(options.repoRoot, 'cds/web/dist/.build-sha'), 'utf8')
+        .then(v => /^[a-f0-9]{40}$/.test(v.trim()) ? v.trim() : null, () => null)
+      : Promise.resolve(null));
+    const scope = { projectId: copy.projectId, remoteProjectId: 'r2', businessRequestId: roundId,
+      serviceId: copy.id, policy: 'startup-automatic-copy', dryRun: false, webBuildSha,
+      instanceFingerprint: options.instanceId ? createHash('sha256').update(options.instanceId).digest('hex') : null };
+    const audit = createExternalResponseAudit(store, scope, { source: 'infra-backup-r2',
+      action: 'infra.backup.offsite.response', message: '启动时核对自动备份离机副本' });
+    try { audit.assertAvailable(); } catch { throw unavailable(); }
+    return inspectR2BackupObject({ config, fileName, fetchImpl: async (url, init) => {
+      if (blocked) throw unavailable();
+      const started = Date.now();
+      let res: Response | undefined;
+      let error: string | undefined;
+      try {
+        res = await (options.fetchImpl ?? fetch)(url, init);
+        return res;
+      } catch (err) {
+        error = init?.signal?.aborted || (err instanceof Error && err.name === 'TimeoutError') ? 'head-timeout' : 'head-transport';
+        throw err;
+      } finally {
+        const sizeText = res?.headers.get('content-length'), size = Number(sizeText);
+        const digest = res?.headers.get('x-amz-meta-sha256')?.trim().toLowerCase();
+        const validSize = Number.isSafeInteger(size) && size > 0, validHash = !!digest && /^[a-f0-9]{64}$/.test(digest);
+        const quality = (v: string | null | undefined, valid: boolean) =>
+          v == null ? 'missing' : v === '' ? 'empty' : !v.trim() ? 'blank' : valid ? 'valid' : 'invalid';
+        const decision = !res ? 'no-response' : !res.ok ? 'offsite-http-error'
+          : !validSize || !validHash ? 'invalid-metadata'
+          : size !== copy.bytes || digest !== copy.sha256 ? 'offsite-copy-mismatch' : 'success';
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const receipt = audit.record({ peerId: 'r2', url: new URL(String(url)).origin, method: 'HEAD',
+            startedAt: new Date(started).toISOString(), durationMs: Date.now() - started, timeoutMs: 8000,
+            responseReceived: !!res, httpStatus: res?.status ?? null, contentType: res?.headers.get('content-type') ?? null,
+            upstreamRequestId: res?.headers.get('x-amz-request-id') ?? res?.headers.get('cf-ray') ?? null,
+            parseState: res ? 'json' : 'no-response', text: res ? '' : undefined, error,
+            json: res ? { size: validSize ? size : null, digest: validHash ? 'sha256:' + digest : null,
+              code: 'size-' + quality(sizeText, validSize) + '/digest-' + quality(digest, validHash) } : undefined,
+            localDecision: decision, secrets: [config.secretAccessKey, config.accessKeyId] });
+          // A stalled event store cannot hold the backup schedule indefinitely.
+          await Promise.race([receipt, new Promise<never>((_, reject) => {
+            deadline = setTimeout(() => reject(unavailable()), 5000);
+          })]);
+        } catch { throw unavailable(); }
+        finally { if (deadline) clearTimeout(deadline); }
+      }
+    } });
+  };
+}
+
 // A previous receipt alone does not prove that the current bucket has a
 // copy. Recheck metadata in bounded parallel groups without reading a dump.
 // If one object is missing, only its target must be added to the retry set.
-async function checkOffsite(candidate: Candidate, plan: BackupPlan, inspect: (fileName: string) => Promise<VerifiedRemoteBackup>) {
+async function checkOffsite(candidate: Candidate, plan: BackupPlan, inspect: InspectCopy) {
   const deadline = Date.now() + 20_000;
   const missing = new Set<string>();
   let cursor = 0;
+  let fatal: StartupAuditUnavailable | undefined;
   const worker = async () => {
-    while (cursor < candidate.targets.length) {
+    while (!fatal && cursor < candidate.targets.length) {
       const target = candidate.targets[cursor++];
       if (Date.now() < deadline) {
         try {
-          const copy = await inspect(target.fileName);
+          const copy = await inspect(target.fileName, target);
           if (copy.objectKey === target.remoteObjectKey && copy.bytes === target.bytes && copy.sha256 === target.sha256) continue;
-        } catch {
+        } catch (error) {
+          if (error instanceof StartupAuditUnavailable) { fatal = error; return; }
           // Never propagate storage request details. A failed check cannot postpone this target.
         }
       }
@@ -134,6 +209,7 @@ async function checkOffsite(candidate: Candidate, plan: BackupPlan, inspect: (fi
     }
   };
   await Promise.all(Array.from({ length: Math.min(3, candidate.targets.length) }, worker));
+  if (fatal) throw fatal;
   if (missing.size) {
     const restore = new Set([...missing, ...candidate.retry.map(idOf)]);
     candidate.retry = plan.targets.filter(target => restore.has(idOf(target)));
@@ -171,7 +247,7 @@ export async function verifyBackupResume(input: {
   current: () => boolean;
   onFallback?: (stage: 'health-record' | 'receipts-or-deadline' | 'plan-changed' | 'offsite' |
     'catalog' | 'health-changed' | 'deadline') => void;
-  inspect: (fileName: string) => Promise<VerifiedRemoteBackup>;
+  inspect: InspectCopy;
 }): Promise<BackupResume | null> {
   const fallback = (stage: Parameters<NonNullable<typeof input.onFallback>>[0]) => {
     input.onFallback?.(stage);
@@ -190,7 +266,29 @@ export async function verifyBackupResume(input: {
   if (!input.current()) return fallback('plan-changed');
   if (candidate.due <= Date.now() + Math.max(1, candidate.retry.length) * 30 * 60_000) return fallback('deadline');
   const { due, completedAt, retry, retained, retainedBytes } = candidate;
-  return { due, completedAt, retry, retained, retainedBytes };
+  // No export will write a new health record when everything is reusable.
+  // Only replace the exact record just checked. Preserve every other field,
+  // including previous failure/coverage data and the actual success times.
+  const syncDeadline = async () => {
+    if (retry.length) throw new Error('待补做目标仍未完成，不能单独更新时间');
+    const nextFullAt = new Date(due).toISOString();
+    const health = JSON.parse(record) as RecordOnDisk;
+    if (health.nextFullAt === nextFullAt) return;
+    const target = path.join(input.directory, INFRA_BACKUP_HEALTH_FILE);
+    const tmp = target + '.' + randomUUID() + '.tmp';
+    const file = await fs.open(tmp, 'wx', 0o600);
+    try {
+      try {
+        await file.writeFile(JSON.stringify({ ...health, nextFullAt }) + '\n');
+        await file.sync();
+      } finally { await file.close(); }
+      if (await latestRecord(input.directory, input.candidates) !== record || !input.current()) {
+        throw new Error('核对期间备份健康记录或目标已变化，未改写原记录');
+      }
+      await fs.rename(tmp, target);
+    } finally { await fs.rm(tmp, { force: true }); }
+  };
+  return { due, completedAt, retry, retained, retainedBytes, syncDeadline };
 }
 
 /** Advance the periodic timer only. Subsequent triggers remain independent

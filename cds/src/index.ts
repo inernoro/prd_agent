@@ -88,7 +88,7 @@ import { IMAGE_CACHE_DISK_RESERVE_BYTES, ImageCacheGovernance, collectImageCache
 import { rememberReclaim } from './services/preview-reclaim.js';
 import { startReclaimSchedule } from './services/reclaim-lock.js';
 import { beginOffsiteBackup } from './services/ops-signals.js';
-import { inspectR2BackupObject, r2BackupConfigFromEnv, uploadAndVerifyR2Backup } from './services/infra-backup-r2.js';
+import { r2BackupConfigFromEnv, uploadAndVerifyR2Backup } from './services/infra-backup-r2.js';
 import { evaluateInfrastructureHealth, infrastructureContainerHealth } from './services/infrastructure-health.js';
 import {
   externalPortAuditConfigFromEnv,
@@ -108,7 +108,7 @@ import { InfraFlapWatchdog } from './services/infra-flap-watchdog.js';
 import { InfraLifecycleWatcher } from './services/infra-lifecycle-watcher.js';
 import { BackupRetentionOperationError } from './services/backup-retention.js';
 import { runMysqlExport, type ExportProgress } from './services/infra-backup-progress.js';
-import { scheduleInfraBackups, verifyBackupResume, type BackupResume } from './services/infra-backup-resume.js';
+import { scheduleInfraBackups, startupInspector, StartupAuditUnavailable, verifyBackupResume, type BackupResume } from './services/infra-backup-resume.js';
 import { runBackupTargetWithLease } from './services/infra-backup-target.js';
 import { BridgeService } from './services/bridge.js';
 import { buildPreviewUrlForProject } from './services/comment-template.js';
@@ -841,10 +841,12 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
       // never makes an old artifact newer. Never reuse a failed target.
       let resumed: BackupResume | null = null;
       const offsite = firstAttempt ? r2BackupConfigFromEnv() : null;
+      const roundId = holder.roundId;
       if (offsite) {
         try {
           const candidate = await verifyBackupResume({
-            inspect: fileName => inspectR2BackupObject({ config: offsite, fileName }),
+            inspect: startupInspector({ config: offsite, roundId, store,
+              repoRoot: config.repoRoot, instanceId: config.storageInstanceId }),
             directory: dir, candidates, plan, retention: backupRetentionService,
             startupDelay: INFRA_BACKUP_STARTUP_DELAY_MS, prefix: offsite.prefix,
             stateDatabase: process.env.CDS_MONGO_URI ? process.env.CDS_MONGO_DB || 'cds_state_db' : undefined,
@@ -852,7 +854,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
             onFallback: stage => store?.record({
               category: 'system', severity: 'info', source: 'infra-backup', action: 'infra.backup.startup-full',
               message: '启动时未复用上一轮副本，将按完整清单执行备份。',
-              details: { stage, targetCount: plan.targets.length },
+              details: { roundId, stage, targetCount: plan.targets.length },
             }),
           });
           if (candidate && timer.advance(candidate.due)) resumed = candidate;
@@ -860,7 +862,8 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
           store?.record({
             category: 'system', severity: 'warn', source: 'infra-backup', action: 'infra.backup.resume-unconfirmed',
             message: '缺少可信的上轮凭据，按完整清单执行本轮备份。',
-            details: error instanceof BackupRetentionOperationError ? error.diagnostic : { stage: 'startup-verify' },
+            details: { roundId, ...(error instanceof BackupRetentionOperationError ? error.diagnostic
+              : { stage: error instanceof StartupAuditUnavailable ? 'offsite-audit' : 'startup-verify' }) },
           });
         }
       }
@@ -878,11 +881,12 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
         const message = `已核对 ${resumed.retained.length} 份现有副本，未重复导出。待补 ${work.length} 项，覆盖缺口 ${coverageGaps.length} 项。下轮完整备份 ${due}。`;
         store?.record({
           category: 'system', severity: attention ? 'warn' : 'info', source: 'infra-backup',
-          action: 'infra.backup.resumed', message, details: { previousCompletedAt: resumed.completedAt, due,
+          action: 'infra.backup.resumed', message, details: { roundId, previousCompletedAt: resumed.completedAt, due,
             retainedCount: resumed.retained.length, retainedBytes: resumed.retainedBytes, retryCount: work.length,
             coverageGapCount: coverageGaps.length },
         });
         if (!work.length) {
+          await resumed.syncDeadline();
           platformTasks.report('infra-backup', attention ? 'attention' : 'success', message);
           return;
         }
@@ -1286,14 +1290,14 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): ReturnType<type
         store?.record({
           category: 'system', severity: 'warn', source: 'infra-backup',
           action: 'infra.backup.partial-failure', message: summary, status: 'warn',
-          details: { mode: resumed ? 'startup-retry' : 'full', outcomes, skipped: plan.skipped, coverageGaps: allCoverageGaps, directory: dir },
+          details: { roundId, mode: resumed ? 'startup-retry' : 'full', outcomes, skipped: plan.skipped, coverageGaps: allCoverageGaps, directory: dir },
         });
       } else {
         console.log(`[infra-backup] ${summary}`);
         store?.record({
           category: 'system', severity: 'info', source: 'infra-backup',
           action: 'infra.backup.completed', message: summary, status: 'info',
-          details: { mode: resumed ? 'startup-retry' : 'full', outcomes, skipped: plan.skipped, directory: dir },
+          details: { roundId, mode: resumed ? 'startup-retry' : 'full', outcomes, skipped: plan.skipped, directory: dir },
         });
       }
     } catch (err) {

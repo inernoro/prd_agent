@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { backupCoverageGaps, INFRA_BACKUP_HEALTH_FILE, INFRA_BACKUP_INTERVAL_MS, planInfraBackups } from '../../src/services/infra-backup-schedule.js';
-import { previousAutomaticCopies, scheduleInfraBackups, verifyBackupResume } from '../../src/services/infra-backup-resume.js';
+import { previousAutomaticCopies, scheduleInfraBackups, verifyBackupResume, startupInspector } from '../../src/services/infra-backup-resume.js';
 import { PlatformTaskRegistry } from '../../src/services/platform-tasks.js';
 import { buildBackupPanel } from '../../src/services/backup-panel.js';
 
@@ -196,4 +196,102 @@ describe('startup backup cadence', () => {
     expect(view.lastRoundAt).toBe(at(38));
     expect(view.verdict.tone).not.toBe('ok');
   });
+});
+
+describe('启动副本核对的离机响应证据', () => {
+  const fileName = 'archive-auto-20261229T040000Z.archive.gz', digest = 'c'.repeat(64);
+  const config = { endpoint: 'https://store.invalid', bucket: 'internal', prefix: 'private-prefix',
+    accessKeyId: 'test-access-fixture', secretAccessKey: 'test-secret-fixture' };
+  const copy = { id:'mysql-db', projectId:'p1', fileName, remoteObjectKey:config.prefix+'/'+fileName, sha256:digest, bytes:84 };
+  const headers = { 'content-length':'84','x-amz-meta-sha256':digest, 'x-amz-request-id':'req-123', 'set-cookie':'blocked-cookie' };
+  function setup(transport: typeof fetch, loseEvidence = false) {
+    const events: any[] = [];
+    const trace: string[] = [];
+    const fetchImpl: typeof fetch = (...args) => { trace.push('head'); return transport(...args); };
+    const store = {
+      recordImmediate: async (event: unknown) => { trace.push('save'); events.push(event); },
+      findRecent: async () => { trace.push('verify'); return loseEvidence ? [] : events; },
+    };
+    const inspect = startupInspector({ config, store: store as never, roundId: 'bk-42', fetchImpl, instanceId:'local' });
+    return { events, trace, check: () => inspect(fileName, copy) };
+  }
+  it.each([200, 403, 404, 503, 0])('先持久化、回读，再按结果处理 HEAD %i', async status => {
+    const { events, trace, check } = setup(async (_, init) => {
+      expect(init?.method).toBe('HEAD');
+      if (!status) throw new DOMException('test-secret-fixture', 'TimeoutError');
+      return new Response(null, { status, headers });
+    });
+    if (status === 200) await expect(check()).resolves.toMatchObject({ bytes:84, sha256:digest });
+    else await expect(check()).rejects.toBeTruthy();
+    expect(trace).toEqual(['head','save','verify']);
+    expect(events[0]).toMatchObject({ projectId:'p1', action:'infra.backup.offsite.response',
+      details:{ businessRequestId:'bk-42', serviceId:'mysql-db', method:'HEAD', responseReceived:!!status,
+        httpStatus:status || null, upstreamRequestId:status ? 'req-123' : null, timeoutMs:8000 } });
+    expect(events[0].details.localDecision === 'success').toBe(status===200);
+    if (!status) expect(events[0].details.error).toContain('timeout');
+    const text=JSON.stringify(events);
+    for (const unsafe of [config.accessKeyId, config.secretAccessKey, config.prefix, 'blocked-cookie', fileName]) {
+      expect(text).not.toContain(unsafe);
+    }
+  });
+  it('内容摘要不符不可写成核对成功。审计证据不可回读时不接受正确的响应', async () => {
+    const wrong = setup(async () => new Response(null, { headers:{ ...headers, 'x-amz-meta-sha256':'f'.repeat(64) } }));
+    await wrong.check();
+    expect(wrong.events[0].details.localDecision).toBe('offsite-copy-mismatch');
+    const unavailable = setup(async () => new Response(null, { headers }), true);
+    await expect(unavailable.check()).rejects.toThrow('审计');
+    expect(unavailable.trace).toEqual(['head','save','verify']);
+    await expect(unavailable.check()).rejects.toThrow('审计');
+    expect(unavailable.trace).toHaveLength(3);
+  });
+  it('审计超时退出并停止继续发起离机核对', async () => {
+    vi.useFakeTimers();
+    const fetchImpl = vi.fn(async () => new Response(null, { headers }));
+    const store = { recordImmediate: () => new Promise<void>(() => {}), findRecent: async () => [] };
+    const inspect = startupInspector({ config, store: store as never, roundId:'bk-42', fetchImpl });
+    const failed = expect(inspect(fileName, copy)).rejects.toThrow('审计');
+    await vi.advanceTimersByTimeAsync(5100);
+    await failed;
+    await expect(inspect(fileName, copy)).rejects.toThrow('审计');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+  it('审计不可用不发出 HEAD', async () => {
+    const fetchImpl = vi.fn();
+    const inspect = startupInspector({ config, store: null, roundId: 'bk-42', fetchImpl });
+    await expect(inspect(fileName, copy)).rejects.toThrow('审计');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+it('全部复用时只推进面板截止时间，保留成功和缺口记录，不覆盖并发变化', async () => {
+  vi.useFakeTimers({ now:start + 75 * MIN, toFake:['Date'] });
+  const { plan, health, options } = sample();
+  const before = { ...health, coverageGaps:backupCoverageGaps(plan), nextFullAt:at(360) };
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(),'backup-deadline-'));
+  dirList.push(directory);
+  const file = path.join(directory, INFRA_BACKUP_HEALTH_FILE);
+  fs.writeFileSync(file, JSON.stringify(before), { mode:0o600 });
+  const check = () => verifyBackupResume({
+    ...options, plan, directory, candidates:[directory], current: () => true,
+    retention: { confirmAutomaticCopies: async () => true },
+    inspect: async fileName => {
+      const row = health.objects.find(r => r.fileName === fileName)!;
+      return { objectKey:row.remoteObjectKey, bytes:row.bytes, sha256:row.sha256 };
+    },
+  });
+  const resumed = await check();
+  expect(resumed?.retry).toEqual([]);
+  await resumed!.syncDeadline();
+  const saved = JSON.parse(fs.readFileSync(file,'utf8'));
+  expect(saved).toEqual({ ...before, nextFullAt:at(350) });
+  const panel = buildBackupPanel({ projectId:'a', files:[], now:new Date(at(75)), health:saved });
+  expect(panel.nextRoundEstimatedAt).toBe(at(350));
+  expect(panel.lastRoundAt).toBe(before.completedAt);
+  fs.writeFileSync(file, JSON.stringify(before));
+  const parallel = await check();
+  const updated = JSON.stringify({ ...before, completedAt:at(72) });
+  fs.writeFileSync(file, updated);
+  await expect(parallel!.syncDeadline()).rejects.toThrow();
+  expect(fs.readFileSync(file,'utf8')).toBe(updated);
+  expect(fs.readdirSync(directory)).toEqual([INFRA_BACKUP_HEALTH_FILE]);
 });
