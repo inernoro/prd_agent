@@ -52,7 +52,10 @@ def query(args):
  p=subprocess.run(['docker',*args],capture_output=True,text=True,timeout=8)
  if p.returncode:raise ValueError('backup-source-query-unconfirmed')
  return json.loads(p.stdout)
-def source_id(value,daemon):
+def require_daemon(value):
+ if not isinstance(value,str) or not value.strip():raise ValueError('backup-daemon-unconfirmed')
+ return value
+def source_id(value,daemon=None):
  mounts=value.get('Mounts')
  # Docker 20 omits --tmpfs entries from Mounts on some hosts. A container ID
  # survives restart while its tmpfs does not, so it cannot prove this lineage.
@@ -69,13 +72,17 @@ def source_id(value,daemon):
    data.append([mount['Type'],mount.get('Destination'),birth])
   elif mount.get('Type')=='tmpfs':raise ValueError('backup-source-volatile-mount-lineage-unconfirmed')
   else:raise ValueError('backup-source-driver-unconfirmed')
+ # Check the mount lineage before any extra Docker call. A failed info query
+ # must not obscure a known volatile source in the standalone adapter.
+ if daemon is None:
+  info=query(['info','--format','{{json .ID}}'])
+  daemon=require_daemon(info)
  source={'daemon':daemon,'data':sorted(data),'layer':value['Id'] if not data else None}
  return hashlib.sha256(json.dumps(source,sort_keys=True).encode()).hexdigest()
 if action=='source':
  rows=query(['inspect',req['containerName']])
  if not isinstance(rows,list) or len(rows)!=1 or (rows[0].get('Name','').removeprefix('/')!=req['containerName'].removeprefix('/') and rows[0].get('Id')!=req['containerName']):raise ValueError('backup-source-identity-unconfirmed')
- info=query(['info','--format','{{json .}}'])
- print(json.dumps({'sourceFingerprint':source_id(rows[0],info['ID'])}));sys.exit(0)
+ print(json.dumps({'sourceFingerprint':source_id(rows[0])}));sys.exit(0)
 if action=='cadence':
  # One read-only Docker sample, before taking the catalog lock. Do not read
  # container environment, commands, credentials or file contents.
@@ -83,9 +90,9 @@ if action=='cadence':
  if not 0<len(wanted)<=128:raise ValueError('backup-target-count-unconfirmed')
  names=[t['containerName'] for t in wanted]
  if len(set(names))!=len(names) or any(not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*',n) for n in names):raise ValueError('backup-source-name-unconfirmed')
- fmt='{"Id":{{json .Id}},"Name":{{json .Name}},"Mounts":{{json .Mounts}},"HostConfig":{"Tmpfs":{{json .HostConfig.Tmpfs}}},"Running":{{json .State.Running}}}'
- daemon=query(['info','--format','{{json .ID}}'])
- if not daemon:raise ValueError('backup-daemon-unconfirmed')
+ # Docker omits HostConfig.Tmpfs on ordinary containers. Strict dot access fails the entire batch.
+ fmt='{"Id":{{json .Id}},"Name":{{json .Name}},"Mounts":{{json .Mounts}},"HostConfig":{"Tmpfs":{{json (index .HostConfig "Tmpfs")}}},"Running":{{json .State.Running}}}'
+ daemon=require_daemon(query(['info','--format','{{json .ID}}']))
  inspected=subprocess.run(['docker','inspect','--type','container','--format',fmt,'--',*names],capture_output=True,text=True,timeout=8)
  rows=[json.loads(line) for line in inspected.stdout.splitlines() if line.strip()]
  sources={}

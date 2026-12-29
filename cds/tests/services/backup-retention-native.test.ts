@@ -94,6 +94,38 @@ ${wait.split('\n').map(line=>' '+line).join('\n')}
       expect(f.request({ action: 'reconcile' }).removed).toEqual([old]);
       expect(fs.existsSync(destination)).toBe(true);
     }, 15000);
+  it('rejects volatile sources before daemon lookup and requires a stable daemon ID for either reader', () => {
+    const f = fixture();
+    const script = f.program.replace("action=req['action']", `
+def sample(args,**kwargs):
+ if args[1]=='info':
+  if req.get('volatile'):raise ValueError('daemon-lookup-must-not-run')
+  return subprocess.CompletedProcess(args,0,stdout=json.dumps(req.get('badInfo')),stderr='')
+ if args[1]!='inspect' or '--format' in args:raise ValueError('unexpected-request')
+ host={'Tmpfs':{'/data':'rw'}} if req['volatile']=='host' else {}
+ mounts=[{'Type':'tmpfs','RW':True}] if req['volatile']=='mount' else []
+ return subprocess.CompletedProcess(args,0,stdout=json.dumps([{'Id':'id','Name':'/db','Mounts':mounts,'HostConfig':host}]),stderr='')
+subprocess.run=sample
+action=req['action']`);
+    const ask = (args: Record<string, unknown>) => () => {
+      try {
+        execFileSync('python3', ['-c', script], {
+          input: f.payload({ action: 'source', containerName: 'db', volatile: false, ...args }),
+          encoding: 'utf8', timeout: 15_000, stdio: 'pipe',
+        });
+      } catch (error) {
+        // execFileSync includes the Python source in its message. Match only the terminal error.
+        throw new Error(String((error as { stderr?: unknown }).stderr).trim().split('\n').at(-1));
+      }
+    };
+    for (const volatile of ['host', 'mount']) {
+      expect(ask({ volatile })).toThrow(/backup-source-volatile-mount-lineage-unconfirmed/);
+    }
+    for (const badInfo of [[], { ID: 'nested' }, null, '', 3, ' ']) {
+      expect(ask({ badInfo })).toThrow(/backup-daemon-unconfirmed/);
+      expect(ask({ action: 'cadence', targets: [{ containerName: 'db' }], badInfo })).toThrow(/backup-daemon-unconfirmed/);
+    }
+  });
   it('startup cadence only accepts matching, verified, live automatic recovery points and leaves the catalog untouched', () => {
     const f = fixture();
     const script = f.program.replace("action=req['action']", `
@@ -104,6 +136,10 @@ def sample(args,**kwargs):
   value={'Id':req.get('fakeId','original-id'),'Name':'/fixture','Mounts':[],'HostConfig':{},'Running':req.get('fakeRunning',True)}
   if '--format' in args:
    if args[-2:]!=['--','fixture']:raise ValueError('argument-mismatch')
+   # As with docker inspect, a dot lookup on an omitted HostConfig.Tmpfs is an error.
+   template=args[args.index('--format')+1]
+   if '{{json (index .HostConfig "Tmpfs")}}' not in template:raise ValueError('strict-template-rejected-optional-field')
+   value['HostConfig']={'Tmpfs':req.get('fakeTmpfs')}
    value=json.dumps(value)
   else:value=json.dumps([value])
  else:raise ValueError('unexpected-operation')
@@ -132,6 +168,8 @@ action=req['action']`);
     f.request({ ...register, sourceComplete: true });
     const snapshot = fs.readFileSync(catalog);
     expect(ask(proof)).toEqual({ confirmed: 1 });
+    expect(ask({ ...proof, fakeTmpfs: {} })).toEqual({ confirmed: 1 });
+    expect(() => ask({ ...proof, fakeTmpfs: { '/data': 'rw' } })).toThrow();
     for (const changes of [{ fakeId: 'replaced-id' }, { fakeRunning: false }, { instanceId: 'other' },
       { targets: [t, t] }, { targets: [] }]) {
       expect(() => ask({ ...proof, ...changes })).toThrow();
