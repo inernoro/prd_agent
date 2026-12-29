@@ -67,11 +67,8 @@ const home=async p=>{
     const navButtons=Array.from(n?.querySelectorAll('button')||[]).filter(el=>el.getBoundingClientRect().width>0);
     const centers=navButtons.map(el=>{const box=el.getBoundingClientRect();return el.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));});
     const wrap=document.querySelector('[data-cds-widget-root]');
-    const dock=host?.shadowRoot?.querySelector('.cds');
-    const box=el=>{if(!el)return null;const rect=el.getBoundingClientRect(),st=getComputedStyle(el);return [st.display,st.position,st.pointerEvents,st.contain,st.translate,st.marginBottom,st.bottom,st.top,st.height,rect.bottom,rect.top,st.zIndex]};
-    const alerts=[...document.querySelectorAll('[role=menu],[aria-haspopup=menu],[role=alert],[role=status],[aria-live=polite],[aria-live=assertive]')].map(el=>[el.getAttribute('role'),Math.round(el.getBoundingClientRect().top),Math.round(el.getBoundingClientRect().bottom)]).filter(t=>t[2]>600);
-    console.log('box info',JSON.stringify({dockTop,wrap:box(wrap),host:box(host),dock:box(dock),nav:box(n),alerts}));
-    return {above,live,centers,nav:!!n,hidden:!!b?.closest('[aria-hidden=true]'),hit:!!b?.contains(hit),
+    const wrapper=wrap&&[getComputedStyle(wrap).display,Math.round(wrap.getBoundingClientRect().bottom),Math.round(dockTop)];
+    return {wrapper,above,live,centers,nav:!!n,hidden:!!b?.closest('[aria-hidden=true]'),hit:!!b?.contains(hit),
       top:hit?.tagName,widget:!!hit?.closest('[data-cds-widget-root]'),button:!!hit?.closest('button'),
       over:!!hit?.closest('[role=dialog],.mh-overlay,.mh-sheet'),pe:getComputedStyle(document.body).pointerEvents,
       row:rect&&Math.round(rect.y),w:innerWidth,h:innerHeight,modal:document.querySelectorAll('.mh-sheet,[role=dialog]').length};
@@ -79,7 +76,7 @@ const home=async p=>{
   const before=await info();console.log('home action',JSON.stringify(before));
   try{await go.tap({timeout:5300})}catch(err){console.log('stalled home',JSON.stringify(await info()));throw err}
   await p.locator('.mobile-home .mh-grid').first().waitFor();await pause(p);
-  assert.equal(before.hit,true);assert.ok(before.above===null||before.above>=0);assert.ok(before.centers.length>=5&&before.centers.every(Boolean));
+  assert.equal(before.hit,true);assert.ok(before.above!==null&&before.above>=0);assert.equal(before.live,true);assert.equal(before.wrapper[1],before.wrapper[2]);assert.ok(before.centers.length>=5&&before.centers.every(Boolean));
 };
 async function readHome(p,engine){
   await pause(p,1700);
@@ -263,7 +260,172 @@ async function check(p,engine){
     await btn(extras,'关闭').tap();await extras.waitFor({state:'hidden'});
     await back.tap();await card.waitFor();await pause(p,800);checkstate('write-return',await card.count());await home(p);
   });
+  await part('month',async()=>{
+    await start();await change('月报');
+    const scope=p.locator('[data-testid=monthly-report-list]'),settle=async()=>{await scope.getByText('正在加载月报…').first().waitFor({state:'hidden'});await scope.locator('h3,button:has-text("查看"),button:has-text("继续")').first().waitFor()};
+    await settle();await measureStep('month');
+    const months=await waitSheet('选择月份');const dates=months.locator('button[aria-pressed]');await measureStep('month-options',90);
+    const expected=eqmonth(await label(dates.nth(1)));await dates.nth(1).tap();await months.waitFor({state:'hidden'});await settle();await pause(p,460);
+    const team=btn(scope,'选择团队');
+    if(await team.count()){
+      const teams=await waitSheet('选择团队'),alternate=teams.locator('button[aria-pressed=false]').first();
+      if(await alternate.count()){await alternate.tap()}else await btn(teams,'关闭').tap();
+      await teams.waitFor({state:'hidden'});
+    }
+    await measureStep('previous');await p.setViewportSize({width:320,height:568});await measureStep('short',430);await p.setViewportSize(size);await pause(p,440);
+    const wantTeam=await team.count()?await label(team):'',wantMonth=await label(btn(scope,'选择月份'));
+    checkstate('monthSelection',[expected,eqmonth(wantMonth),await scope.getByText(/月还没有月报/).count()]);
+    if(await btn(p,'报告快捷操作').isEnabled({timeout:2200}).catch(()=>false)){
+      await btn(p,'报告快捷操作').tap();
+      const d=p.getByRole('dialog').filter({hasText:/写\s*\d+\s*月月报/}).first();await d.waitFor();await measureStep('month-menu');
+      const menu=await label(d);checkstate('monthMenu',[menu.includes(wantTeam),menu.includes(wantMonth)]);await btn(d,'关闭').tap();await d.waitFor({state:'hidden'});
+    }
+    await choose(p,'月报范围','团队月报');
+    const sectionM=p.locator('section[aria-label="月报提交情况"]');await sectionM.waitFor();await measureStep('team-month',850);
+    const curr=await label(btn(p,'团队月报月份'));
+    checkstate('monthTap',[curr===wantMonth,eqmonth(curr),expected]);assert.equal(curr,wantMonth);
+    await pendingList('月报');
+    await choose(p,'月报范围','我的月报');await settle();await measureStep('month-return');
+    checkstate('monthReturn',[!wantTeam||wantTeam===await label(team),wantMonth===await label(btn(scope,'选择月份'))]);await home(p);
+  });
+  await part('team',async()=>{
+    await start();await change('团队');await p.locator('section[aria-label="周报提交情况"]').waitFor();await measureStep('team',650);
+    await pendingList('周报');
+    await btn(p,'问题').tap();await measureStep('issues',1140);assert.equal(await p.locator('section[aria-label="周报提交情况"]').count(),0);await btn(p,'团队周报').tap();
+    await btn(p,'团队更多').tap();const more=dialog(p,'团队操作');await more.waitFor();await pause(p,440);await measureStep('team-menu',60);await btn(more,'团队成员').tap();await more.waitFor({state:'hidden'});
+    const members=p.getByText('团队成员',{exact:true}).first();await members.waitFor();await measureStep('members',750);
+    const drawer=members.locator('xpath=ancestor::div[contains(@class,"fixed")][1]');
+    checkstate('members',[await drawer.count(),/待交|已交|待提交|已提交/.test(await drawer.innerText()),await drawer.getByText(/成员数/).count()]);
+    await members.locator('xpath=../..').locator('button').first().tap();await members.waitFor({state:'hidden'});await pause(p,350);await home(p);
+  });
 
+  await part('daily',async()=>{
+    await start();await change('日常记录');const field=p.locator('textarea[placeholder*="做了什么"]').first();await field.waitFor();await measureStep('day',800);
+    const tagSheet=await waitSheet('管理标签');const tagInput=tagSheet.getByRole('textbox',{name:'新增自定义标签'});
+    await tagInput.waitFor();await measureStep('manage-tags',550);
+    const move=tagSheet.getByRole('button',{name:/^上移/});
+    assert.ok(await move.count()>0);assert.equal(await move.first().isDisabled(),true);
+    await tagInput.fill('整理资料');assert.equal(await btn(tagSheet,'添加').isEnabled(),true);
+    await tagInput.fill('');await tagInput.blur();await btn(tagSheet,'关闭').tap();await tagSheet.waitFor({state:'hidden'});
+    checkstate('tag-commands',true);
+    const add=btn(p,'添加记录');
+    assert.equal(await field.inputValue(),'');
+    await field.tap();await field.fill('核对月报模板，整理本周交付记录。');await measureStep('typed');
+    const hint=p.getByText('先选一个标签，再添加记录',{exact:true});await hint.waitFor();
+    checkstate('hint-gap',Math.round((await hint.boundingBox()).y-(await field.boundingBox()).y-(await field.boundingBox()).height));
+    const during=await waitSheet('管理标签');await during.getByRole('textbox',{name:'新增自定义标签'}).waitFor();
+    await btn(during,'关闭').tap();await during.waitFor({state:'hidden'});await pause(p,360);
+    assert.equal(await field.inputValue(),'核对月报模板，整理本周交付记录。');
+    checkstate('text-after-tag-manager',true);
+    const locked=await add.isDisabled();const pick=p.getByText('开发',{exact:true}).first();await pick.tap();await pause(p,400);
+    checkstate('daily',[locked,await add.isEnabled()]);await measureStep('tagged',180);
+    await pick.tap();assert.equal(await field.inputValue(),'核对月报模板，整理本周交付记录。');await field.fill('');await field.blur();await pause(p,450);
+    await btn(p,'我的记录').tap();await btn(p,'搜索和筛选记录').waitFor();await measureStep('records',1000);
+    const d=await waitSheet('搜索和筛选记录');await btn(d,'最近 7 天').tap();await pause(p,670);
+    await d.locator('input[placeholder*="工作内容"]').first().fill('月报');
+    await measureStep('search-day',310);await btn(d,'查看记录').tap();await pause(p,950);
+    await d.waitFor({state:'hidden'});await measureStep('found-day',650);
+    checkstate('found',[(await label(btn(p,'搜索和筛选记录'))).includes('月报'),(await label(btn(p,'搜索和筛选记录'))).includes('7天'),await btn(p,'清除筛选').isVisible()]);
+    assert.ok((await label(btn(p,'搜索和筛选记录'))).includes('月报')&&(await label(btn(p,'搜索和筛选记录'))).includes('7天'));
+    if(await btn(p,'清除筛选').isVisible()){await btn(p,'清除筛选').tap();await measureStep('reset',900);checkstate('reset',[(await label(btn(p,'搜索和筛选记录'))).includes('30天'),!await btn(p,'清除筛选').isVisible()])}
+    await btn(p,'今日打点').tap();await field.waitFor();await home(p)
+  });
+  await part('settings',async()=>{
+    await start();await change('设置');const open=p.getByText('默认打开的栏目',{exact:true}).first();await open.waitFor();await measureStep('settings',720);await open.tap();
+    const ret=p.getByRole('button',{name:/返回设置/}).first();await ret.waitFor();await measureStep('setting-detail',1150);checkstate('default-item',await p.locator('section button[aria-pressed=true]').count());await ret.tap();
+    await ret.waitFor({state:'hidden'});await open.waitFor();await open.tap();await ret.waitFor();await pause(p,440);
+    assert.equal(await p.locator('section button[aria-pressed=true]').count(),1);
+    await ret.tap();await open.waitFor();await home(p);
+  });
+  await part('read',async()=>{
+    await works(p).first().scrollIntoViewIfNeeded();await measureStep('feed',900);
+    const first=works(p).filter({hasText:'写了'}).first();const scroll0=await p.locator('.mobile-home').evaluate(e=>e.scrollTop);
+    await first.tap();const doc=content.locator('.arena-markdown');await doc.waitFor();await measureStep('article',1000);
+    if(engine==='chromium'){
+      const c=await p.context().newCDPSession(p);
+      for(let i=0;i<=12;i++){
+        await c.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',touchPoints:[{x:185,y:630-30*i}]});
+        await pause(p,34)
+      }
+      await pause(p,150);await c.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await c.detach();
+    }else{const lines=doc.locator('p');if(await lines.count()>4)await lines.nth(4).scrollIntoViewIfNeeded();else await doc.locator('*').last().scrollIntoViewIfNeeded()}
+    await pause(p,500);const old=await content.evaluate(el=>el.scrollTop);await measureStep('reading',120);
+    await btn(work,'配图').tap();const img=content.locator('button[aria-label="放大查看作品"] img').first();await img.waitFor({timeout:29000});
+    await btn(work,'下一张').tap();await img.waitFor({timeout:22000});await measureStep('picture',800);
+    const picked=await btn(work,'查看第 2 张').getAttribute('aria-pressed');await img.tap();
+    await p.getByRole('button',{name:'放大',exact:true}).last().tap();await measureStep('zoom',540);
+    const n=await content.locator('button[aria-label^="查看第 "]').count();
+    await p.getByText('2 / '+n,{exact:true}).last().waitFor();
+    const sizes=await Promise.all(['放大','缩小','复位','关闭'].map(async name=>{let {width,height}=await p.getByRole('button',{name,exact:true}).last().boundingBox();return [width,height]}));
+    checkstate('zoom',[n,...sizes]);
+    assert.ok(sizes.every(([w,h])=>w>=44&&h>=44));
+    await btn(p,'下一张 (→)').tap();await p.getByText('3 / '+n,{exact:true}).last().waitFor();await measureStep('zoom-next',1150);
+    await p.setViewportSize({width:320,height:568});await measureStep('zoom-short',510);await p.setViewportSize(size);
+    await p.goBack();await btn(p,'放大').waitFor({state:'hidden'});await content.waitFor();await pause(p,490);
+    assert.equal(await btn(work,'查看第 3 张').getAttribute('aria-pressed'),'true');await measureStep('photo-back');
+    checkstate('zoom-return',true);
+    await btn(work,'正文').tap();await doc.waitFor();await measureStep('return',800);
+    const now=await content.evaluate(el=>el.scrollTop);checkstate('article-return',[old,now]);
+    const infoPanel=await waitSheetByButton('作品更多','作品信息');await infoPanel.locator('p').first().waitFor();await measureStep('information',400);
+    await btn(infoPanel,'关闭').tap();await infoPanel.waitFor({state:'hidden'});await pause(p,360);
+    await btn(work,'关闭作品').tap();await work.waitFor({state:'hidden'});await pause(p,700);
+    checkstate('read',[old,now,picked,scroll0,await p.locator('.mobile-home').evaluate(e=>e.scrollTop)]);assert.equal(now,old);
+  });
+  await part('missing',async()=>{
+    const row=works(p).nth(2);await row.scrollIntoViewIfNeeded();await row.tap();await content.waitFor();
+    const retry=content.getByRole('button',{name:/^(图片未加载，点此重试|重新加载图片)$/}).first(),main=content.locator('button[aria-label="放大查看作品"] img').first();
+    await retry.or(main).first().waitFor({timeout:27500});await measureStep('missing',2700);
+    if(await retry.isVisible()){
+      await retry.tap();await pause(p,1400);await retry.or(main).first().waitFor({timeout:25000});
+      const thumbs=content.locator('button[aria-label^="查看第 "]');
+      const group=content.getByText(/这组.*张图片暂时无法打开/);
+      await group.or(main).first().waitFor({timeout:18000});
+      if(await group.isVisible())assert.equal(await thumbs.count(),0);
+      await measureStep('retried',1150);
+    }
+    checkstate('retry',[await retry.isVisible(),await main.isVisible(),await content.locator('[aria-label="图片暂不可用"]').count(),await content.getByText(/这组.*张图片暂时无法打开/).isVisible(),await content.getByText('创作提示词',{exact:true}).first().isVisible()]);
+    await btn(work,'关闭作品').tap();await work.waitFor({state:'hidden'});await pause(p,530);
+  });
+  await part('find',async()=>{
+    await btn(p,'作品广场').tap();await p.waitForURL(url=>url.pathname==='/showcase');const item=p.locator('.work-card-open').first();
+    await item.waitFor();await measureStep('grid',1350);
+    const menu=p.locator('button[aria-label^="更多操作「"]').first();
+    if(await menu.isVisible()){
+      await menu.tap();const actions=dialog(p,'作品操作');await actions.waitFor();await measureStep('work-options');checkstate('options',[await btn(actions,'撤下作品').isVisible(),await p.locator('.work-card-withdraw:visible').count()]);
+      await btn(actions,'关闭').tap();await actions.waitFor({state:'hidden'});
+    }
+    const title=await item.getAttribute('aria-label');const term=title.slice(3,-1).trim().slice(0,4);assert.ok(term);
+    await btn(p,'搜作品名或作者').tap();const input=p.getByPlaceholder('搜作品名或作者').first();await input.fill(term);
+    await pause(p,1700);const result=btn(p,title);await result.waitFor();await measureStep('filtered',480);
+    await result.tap();await content.waitFor();await measureStep('public',2700);
+    await p.goBack();await work.waitFor({state:'hidden'});await pause(p,800);
+    checkstate('find',[await input.isVisible()&&await input.inputValue()===term,await result.isVisible()]);
+    await measureStep('kept',150);
+    if(await btn(p,'关闭搜索').isVisible())await btn(p,'关闭搜索').tap();
+    await p.locator('[data-tour-id=showcase-tabs]').getByText('视频',{exact:true}).tap();
+    const shelf=p.locator('[data-video-shelf=showcase]').first();await shelf.waitFor();await shelf.getByText('正在读取视频').waitFor({state:'hidden'});await measureStep('videos',1000);
+    checkstate('video',await shelf.locator('li button').count());
+    if(await btn(shelf,'看全部作品').isVisible()){
+      await btn(shelf,'看全部作品').tap();await item.waitFor();await measureStep('video-back',1000);checkstate('video-back',true);
+    }
+    await home(p);checkstate('widget-returns',await p.locator('#cds-v13-widget').evaluate(el=>[getComputedStyle(el).visibility,getComputedStyle(el).pointerEvents,getComputedStyle(el).opacity]).catch(()=>null));
+  });
+  if(!small)await part('desktop',async()=>{
+    const ctx=await p.context().browser().newContext({viewport:{width:1440,height:940},storageState:await p.context().storageState(),locale:'zh-CN'});
+    try{
+      const desk=await ctx.newPage();desk.setDefaultTimeout(16000);
+      await desk.goto(origin+'/report-agent?tab=report');
+      const card=desk.locator('[data-tour-id=report-overview] [title][class*=cursor-pointer]').first();
+      await card.waitFor();await measureDOM(desk,'desktop-list');
+      await card.click();await desk.locator('table textarea').first().waitFor();await measureDOM(desk,'desktop-editor');
+      await desk.goto(origin+'/report-agent?tab=report');await card.waitFor();
+      await tab(desk,'月报').click();await measureDOM(desk,'desktop-monthly',1600);
+      await tab(desk,'团队').click();await measureDOM(desk,'desktop-team',2100);
+      await tab(desk,'日常记录').click();await measureDOM(desk,'desktop-day',1600);
+      await desk.goto(origin+'/showcase');await desk.locator('.work-card-open').first().click();
+      await modal(desk).locator('[data-work-content=prompts]').waitFor();await measureDOM(desk,'desktop-showcase',2700);
+    }finally{await ctx.close()}
+  })
 }
 const engine=process.env.MAP_THEME;
 assert.ok(['chromium','second'].includes(engine));
@@ -271,7 +433,6 @@ assert.ok(['chromium','second'].includes(engine));
   const browser=await chromium.launch();
   const ctx=await browser.newContext({...devices['iPhone 13'],locale:'zh-CN',isMobile:true,hasTouch:true,deviceScaleFactor:3});
   const page=await ctx.newPage();
-  page.on('console',m=>{if(m.text().startsWith('box info '))console.log(m.text())});
   let signed=false;
   let timer;
   try { await Promise.race([login(page,engine),new Promise((_,fail)=>{timer=setTimeout(()=>fail(Error('home not ready')),48000)})]); signed=true; clearTimeout(timer); await check(page,engine); }
