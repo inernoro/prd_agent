@@ -38,7 +38,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           INPUT_HASH: 5bb010cbbbd5cef8fbdc971ef3d77955f82753f84b9f009557897f74245b00aa
         run: node .github/native-display/envelope.cjs receive "$env:RUNNER_TEMP"
-      - name: Capture using real Chrome windows at two native display scales
+      - name: Capture using real Chrome windows at both native display scales with client sizing
         shell: pwsh
         env:
           RETURN_KEY: MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAzUaKfwwmdrXixyeAbf3MsiXGgRLZSYlj1Ipe4nstcGSJz4J4t/iG4YD7QGSNUmnSv9CIaj3/B+pORPjz6WqqN1G613Q68ze310aHcHZp/R9jnLbMcivcbyRIsgIeNi8SVdAJR0PF7tp/oWdwrBRvJvnJ8zGoHqO7pt1ptuSFwpqoZQUCPhBYohESp5G3SZUZWETaNXrdcvdiWC3zqAOf/Iwl1FC7cL++6PaFmAbN/IVCRJYif2RiuB5und69JhWDSYf4slp8D9YYjLlqiMG08pA64g/SJun5meHxzbbVNOMIWr5Q4H+p8S8S1A7SE94cH7lXcx5yFaIgVgan86IJ5faW2E75z0eFHqVKqrQOP3AFd0il/Vuogbc0kboxav+hiHtUiXhJo+oXgA+SVr4p85PIYywJQlvE+yXvuZmRCsrJT+OZoc/gv3eM+FkVslOBjj81aebaWiFSejN7xcxas0B2GNUNXV0EaP2tWys7yuIPjwbQGT/LXf93e17bjTVTAgMBAAE=

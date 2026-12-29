@@ -8,11 +8,15 @@ async function layout(page,pct) {
  const session=await page.context().newCDPSession(page)
  const win=await session.send('Browser.getWindowForTarget')
  const w=Math.round(1280*100/pct),h=Math.round(800*100/pct)
- for(let attempt=0;attempt<5;attempt++){
+ let width=w+16,height=h+96
+ await session.send('Browser.setContentsSize',{windowId:win.windowId,width:w,height:h}).catch(()=>null)
+ await wait(400)
+ for(let attempt=0;attempt<12;attempt++){
    const m=await metrics(page)
+   console.log('AUDIT inner',attempt,m.w,m.h)
    if(m.w===w&&m.h===h)break
-   const {bounds}=await session.send('Browser.getWindowBounds',{windowId:win.windowId})
-   await session.send('Browser.setWindowBounds',{windowId:win.windowId,bounds:{left:6,top:6,width:bounds.width+w-m.w,height:bounds.height+h-m.h}})
+   if(attempt>0){width+=w-m.w;height+=h-m.h}
+   await session.send('Browser.setWindowBounds',{windowId:win.windowId,bounds:{left:6,top:6,width,height}})
    await wait(380)
  }
  const m=await metrics(page)
