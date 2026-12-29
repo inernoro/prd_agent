@@ -143,7 +143,8 @@ export default defineConfig({
             const info = graph.getModuleInfo(id);
             if (!info || info.isEntry) return;
             if (info.dynamicImporters.length) {
-              if (info.importers.length || !info.dynamicallyImportedIds.length) return;
+              // 独立入口可能已裁掉整个懒加载页面及其样式。不要给被裁掉的页面强制创建孤立分块。
+              if (!info.isIncluded || info.importers.length || !info.dynamicallyImportedIds.length) return;
               return /\/src\/pages\/([\w-]+Page)\.tsx$/.exec(id)?.[1];
             }
             if (info.importers.length !== 1) return;

@@ -188,6 +188,49 @@ async function fixture(t) {
   };
 }
 
+test('another observer’s cached sample before the alert is neither a receipt nor an interruption', async (t) => {
+  const f = await fixture(t);
+  await f.tick(0);
+  await f.tick(19_000);
+  const s = f.state;
+  const cached = { ...afterSave(s.incident.firstAt), at: s.incident.alertedAt - 7_950 };
+  const fresh = f.reader.focus;
+  let reads = 0;
+  f.reader.focus = async () => (++reads === 1 ? cached : fresh());
+  await f.tick(4_000);
+  assert.equal(reads, 2);
+  assert.equal(s.ticket.attempts, 1);
+  assert.equal(s.ticket.readings, 1);
+  assert.equal(s.focus.unavailable, 1);
+  assert.equal(s.incident.firstGoodAt, null);
+  assert.equal(s.ticket.verifiedAt, null);
+  assert.equal(s.events.filter((e) => e.kind === 'warning').length, 1);
+  assert.equal(s.events.filter((e) => ['interrupted', 'saved', 'verified', 'restored'].includes(e.kind)).length, 0);
+});
+
+test('a frozen focus timestamp gets at most one cache retry and a truly stale source gets none', async (t) => {
+  for (const [age, expected] of [
+    [11_950, 2],
+    [45_000, 1],
+  ]) {
+    const f = await fixture(t);
+    await f.tick(0);
+    await f.tick(19_000);
+    const stamp = f.state.incident.alertedAt + 4_000 - age;
+    let reads = 0;
+    f.reader.focus = async () => {
+      reads++;
+      return { ...good, at: stamp };
+    };
+    await f.failTick(4_000);
+    assert.equal(reads, expected);
+    assert.equal(f.state.fault.code, 'stale');
+    assert.equal(f.state.ticket.readings, 0);
+    assert.equal(f.state.ticket.appliedAt, null);
+    assert.equal(f.state.incident.closedAt, null);
+  }
+});
+
 test('the real queue provides one lease and two fresh checks, resumes after restart and pairs recovery', async (t) => {
   const f = await fixture(t);
   const s = f.state;
