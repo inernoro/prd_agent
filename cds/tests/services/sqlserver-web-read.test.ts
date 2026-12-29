@@ -54,11 +54,13 @@ describe('SQL Server 网页只读访问', () => {
 
   it('仅允许当前分支授权的库和表，授权结束时间可缩短网页访问', async () => {
     const { reads, target, exec } = fixture();
-    target.grants = [{ resource: target.containerId, database: 'preview', guid: meta.guid, tables: ['dbo.Activity'],
+    target.grants = [{ resource: target.containerId, database: 'preview', guid: meta.guid, tables: ['dbo.activity'],
       login: 'reader', ownerProperty: 'Owner', owner: 'demo|feature|infra:sql', sid: 'd'.repeat(32), expiresAt: Date.now() + 5000 }];
     expect(await reads.catalog(target)).toEqual({ databases: ['preview'] });
     await expect(reads.open(target, 'other', 5)).rejects.toMatchObject({ status: 403 });
+    exec.mockResolvedValueOnce(output({ ...meta, tables: [meta.tables[0]] }));
     const access = await reads.open(target, 'preview', 15);
+    expect(exec.mock.calls[0][1]?.stdin).toContain("OBJECT_ID(N'[dbo].[activity]', N'U')");
     expect(access.expiresAt).toBe(Date.now() + 5000);
     expect(access.tables).toEqual([meta.tables[0]]);
     await expect(reads.read(target, access.id, 5, 10)).rejects.toMatchObject({ status: 400 });

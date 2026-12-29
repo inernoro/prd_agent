@@ -29,7 +29,7 @@
     "cds/cli/preview_apollo.py": "9ad774045818744796aa524c069bb0a68978a1d5d619c64b806ac152a063d7cc",
     "cds/cli/skill_update.py": "2a7d44166e3d205276559ed2e4acba76600bb55d23afe544ebc6601fa0f7e9d0",
     "cds/reference/acceptance-reports.md": "30be1c0e0acb912be38af05870350ef7a5bbba85b985f3772a95d4dbee76e2b9",
-    "cds/reference/api.md": "da419bd3458b80b046b99d52afc8c5aa622aa30aeb619313e63df4aa4f96dd6f",
+    "cds/reference/api.md": "7e3168ea80a17b1d9fb2d50d951b791db95c012e05254810fc6d2672e167d295",
     "cds/reference/auth.md": "8e90bd75cf5944a07c3559bab945294fea71a378eb4931723d09116858f80306",
     "cds/reference/design-intake.md": "7d67971eb21bf2dc24625efc8a640715232d8cf1f4d68fa6636654d5eea0b1bb",
     "cds/reference/design-loop.md": "876904972657fd1b7e2e58ef933eb233b207f4d1fd9ba74594126751d9e63557",
@@ -125,5 +125,5 @@
   },
   "updatePolicy": "reuse-existing",
   "updateProtocol": "cds-skill-update.v2",
-  "generatedAt": "2026-12-29T08:06:08.277303+00:00"
+  "generatedAt": "2026-12-29T08:23:55.202704+00:00"
 }

@@ -1082,6 +1082,12 @@ describe('resource database access', () => {
       it('网页查表经项目授权中间件，只放行预览分支的已授权库表并响应撤销', async () => {
         const h = await scenario();
         h.entry.branch = 'feature/goose-migrations';
+        h.stateService.updateProject(args.projectId, { repoPath: h.tmpDir });
+        let remote = 'main';
+        h.shell.addResponsePattern(/^git ls-remote --symref origin HEAD$/, (_, options) => ({
+          exitCode: options?.cwd === h.tmpDir && remote ? 0 : 1, stderr: '',
+          stdout: remote ? `ref: refs/heads/${remote}\tHEAD\n${sha}\tHEAD\n` : '',
+        }));
         const url = '/api/branches/main-branch/resources/infra%3Asales/data/';
         const member = { 'x-test-viewer': '1' };
         const call = (body: object, route = 'sqlserver-read') => request(server!, 'POST', url + route, body, member);
@@ -1105,12 +1111,13 @@ describe('resource database access', () => {
         h.create.mockImplementation(script => {
           const value = script.includes('sp_executesql')
             ? { columns: [{ name: 'Id', id: 1 }], rows: [{ 1: '1' }] }
-            : { guid, tables: [{ id: 7, schema: 'dbo', name: 'Activity' }, { id: 8, schema: 'dbo', name: 'Other' }] };
+            : { guid, tables: [{ id: 7, schema: 'dbo', name: 'Activity' }] };
           const parts = Buffer.from(JSON.stringify(value), 'utf16le').toString('hex').match(/.{1,480}/g)!;
           return { exitCode: 0, stderr: '', stdout: parts.map(part => 'CDS_READ:' + part).join('\n') };
         });
         const access = await call(open);
         expect(access).toMatchObject({ status: 200 });
+        expect(h.create.mock.calls.at(-1)?.[0]).toContain("t.object_id IN (OBJECT_ID(N'[dbo].[Activity]', N'U'), OBJECT_ID(N'[dbo].[Extend]', N'U'))");
         expect(access.body.tables).toEqual([{ id: 7, schema: 'dbo', name: 'Activity' }]);
         const read = { action: 'read', id: access.body.id, tableId: 7, limit: 10 };
         expect((await call({ ...read, tableId: 8 })).status).toBe(400);
@@ -1120,6 +1127,13 @@ describe('resource database access', () => {
         expect((await call(read)).status).toBe(410);
         const next = await call(open);
         expect(next.status).toBe(200);
+        remote = h.entry.branch;
+        expect((await call(catalog)).status).toBe(403);
+        h.stateService.updateProject(args.projectId, { gitDefaultBranch: 'stale' });
+        expect((await call({ ...read, id: next.body.id })).status).toBe(403);
+        remote = '';
+        expect((await call(catalog)).status).toBe(409);
+        remote = 'main';
         h.stateService.updateProject(args.projectId, { gitDefaultBranch: h.entry.branch });
         expect((await call(catalog)).status).toBe(403);
         expect((await call({ ...read, id: next.body.id })).status).toBe(403);

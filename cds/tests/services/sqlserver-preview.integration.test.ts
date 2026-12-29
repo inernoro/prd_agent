@@ -45,9 +45,9 @@ it.runIf(process.env.CDS_TEST_SQLSERVER_PREVIEW === '1')('真实 SQL Server 创�
       const business = secret() + "'$(user)", migration = secret();
       const args = previewArgs({ projectId: 'sample', branchId: 'test', profileId: 'api', resourceId: 'infra:sql',
         configResourceId: 'infra:config', redisResourceId: 'infra:redis', database, login, mode,
-        ownerProperty: 'SamplePreviewOwner', readTables: ['dbo.Activity', 'dbo.Extend'] });
+        ownerProperty: 'SamplePreviewOwner', readTables: [mode === 'create' ? 'dbo.activity' : 'dbo.Activity', 'dbo.Extend'] });
       const p = { ...args, migrationLogin, containerId: id };
-      if (mode === 'existing') expect(sql('sa', admin, 'master', `CREATE DATABASE [${database}]`).exitCode).toBe(0);
+      if (mode === 'existing') expect(sql('sa', admin, 'master', `CREATE DATABASE [${database}] COLLATE Latin1_General_100_CS_AS`).exitCode).toBe(0);
       const approved = await checkEmptyDatabase(shell, p, guard);
       const db = await prepareDatabase(shell, p, approved, guard, business, migration);
       await verifyPreviewDatabase(shell, p, db, guard);
@@ -79,6 +79,10 @@ INSERT dbo.__EFMigrationsHistory VALUES ('Initial');`).exitCode).toBe(0);
         tables: args.readTables, expiresAt: Date.now() + 5 * 60_000 }] };
       const limited = await web.open(branch, database, 5);
       expect(limited.tables.map(t => t.name)).toEqual(['Activity', 'Extend']);
+      if (mode === 'existing') {
+        const mismatch = { ...branch, grants: [{ ...branch.grants[0], tables: ['dbo.activity'] }] };
+        expect((await web.open(mismatch, database, 5)).tables).toEqual([]);
+      }
       await expect(web.read(branch, limited.id, limited.tables[0].id, 10))
         .resolves.toEqual({ columns: ['Id'], rows: [['1']] });
       const unrelated = access.tables.find(t => t.name === 'Unrelated')!;

@@ -33,7 +33,6 @@ async function run(target: WebReadTarget, sql: string, check = target.check) {
 SET NOCOUNT ON;
 SET LOCK_TIMEOUT 3000;
 SET DEADLOCK_PRIORITY LOW;
-DECLARE @result nvarchar(max);
 ${sql}
 IF @result IS NULL OR DATALENGTH(@result) > 2000000 THROW 51000, 'Unavailable result', 1;
 DECLARE @hex varchar(max) = CONVERT(varchar(max), CONVERT(varbinary(max), @result), 2), @pos int = 1;
@@ -57,7 +56,11 @@ CDS_READ
 function readGuard(database: string, grant?: Grant, expectedGuid?: string) {
   const id = expectedGuid ?? grant?.guid;
   if (id !== undefined && !guid.test(id)) throw expired();
+  // Start a fresh batch in the target database. Its variables and literals must
+  // share a collation even when master and the preview database differ.
   let sql = `USE [${safeDatabase(database)}];
+GO
+DECLARE @result nvarchar(max);
 DECLARE @db uniqueidentifier = (SELECT database_guid FROM sys.database_recovery_status WHERE database_id = DB_ID());
 IF DB_ID() <= 4 OR @db IS NULL ${id ? `OR @db <> '${id}'` : ''} THROW 51000, 'Target changed', 1;
 `;
@@ -67,7 +70,7 @@ IF DB_ID() <= 4 OR @db IS NULL ${id ? `OR @db <> '${id}'` : ''} THROW 51000, 'Ta
     sql += `IF NOT EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 0 AND name = N'${grant.ownerProperty}'
     AND CONVERT(varbinary(max), CONVERT(nvarchar(1000), value)) = CONVERT(varbinary(max), N'${grant.owner}'))
   OR NOT EXISTS (SELECT 1 FROM sys.database_principals p JOIN sys.sql_logins l ON l.sid = p.sid
-    WHERE p.sid = 0x${grant.sid} AND p.name = N'${grant.login}' AND l.name = p.name AND l.is_disabled = 0
+    WHERE p.sid = 0x${grant.sid} AND p.name = N'${grant.login}' AND l.name COLLATE DATABASE_DEFAULT = p.name AND l.is_disabled = 0
     AND IS_SRVROLEMEMBER('sysadmin', l.name) = 0)
   THROW 51000, 'Grant changed', 1;
 EXECUTE AS USER = N'${grant.login}' WITH NO REVERT;
@@ -79,15 +82,27 @@ EXECUTE AS USER = N'${grant.login}' WITH NO REVERT;
 const tables = `FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id
 WHERE t.is_ms_shipped = 0 AND t.is_external = 0 AND t.is_filetable = 0`;
 
+// Resolve signed approval names in the target database, just as grantPreviewReads does.
+// A case-sensitive catalog must never match a differently cased object.
+function approvedTables(grant?: Grant): string {
+  if (!grant) return '';
+  if (!grant.tables.length || grant.tables.length > 16) throw expired();
+  const ids = grant.tables.map(name => {
+    if (!/^dbo\.[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) throw expired();
+    return `OBJECT_ID(N'[dbo].[${name.slice(4)}]', N'U')`;
+  });
+  return ` AND t.object_id IN (${ids.join(', ')})`;
+}
+
 // No query text, schema name, table name or column name is interpolated from the request.
 // Resolve quoted identifiers from the current database only. Skip executable expressions
 // and unsupported types. Limit the size before serializing results.
-function sample(table: SqlWebTable, limit: number) {
+function sample(table: SqlWebTable, limit: number, grant?: Grant) {
   if (!Number.isSafeInteger(table.id) || !webReadLimits.some(n => n === limit)) throw invalid();
   const binary = (value: string) => '0x' + Buffer.from(value, 'utf16le').toString('hex');
   return `DECLARE @table nvarchar(517), @cols nvarchar(max), @names nvarchar(max), @rows nvarchar(max);
 SELECT @table = QUOTENAME(s.name) + N'.' + QUOTENAME(t.name)
-${tables} AND t.object_id = ${table.id}
+${tables}${approvedTables(grant)} AND t.object_id = ${table.id}
   AND CONVERT(varbinary(256), s.name) = ${binary(table.schema)}
   AND CONVERT(varbinary(256), t.name) = ${binary(table.name)};
 IF @table IS NULL THROW 51000, 'Table changed', 1;
@@ -122,7 +137,8 @@ export class SqlServerWebReads {
       if (!databases.length) throw expired();
       return { databases: [...new Set(databases)] };
     }
-    const items = await run(target, `SET @result = COALESCE((SELECT name FROM sys.databases
+    const items = await run(target, `DECLARE @result nvarchar(max);
+      SET @result = COALESCE((SELECT name FROM sys.databases
       WHERE database_id > 4 AND state = 0 AND source_database_id IS NULL ORDER BY name FOR JSON PATH), N'[]');`);
     if (!Array.isArray(items)) throw unavailable();
     const databases = items.flatMap(d => {
@@ -138,12 +154,11 @@ export class SqlServerWebReads {
     if (grant && grant.expiresAt <= Date.now()) throw expired();
     if (target.grants && !grant) throw new WebReadError(403, '此分支没有该库的只读授权。');
     const result = await run(target, readGuard(name, grant) + `SET @result = (SELECT @db AS guid, JSON_QUERY(COALESCE((
-      SELECT t.object_id AS id, s.name AS [schema], t.name AS name ${tables}
+      SELECT t.object_id AS id, s.name AS [schema], t.name AS name ${tables}${approvedTables(grant)}
       ORDER BY s.name, t.name FOR JSON PATH), N'[]')) AS tables FOR JSON PATH, WITHOUT_ARRAY_WRAPPER);`);
     if (!guid.test(result?.guid) || !Array.isArray(result.tables)) throw unavailable();
     const allowed = result.tables.filter((t: SqlWebTable) => Number.isSafeInteger(t.id)
-      && typeof t.schema === 'string' && typeof t.name === 'string'
-      && (!grant || (t.schema === 'dbo' && grant.tables.includes('dbo.' + t.name))));
+      && typeof t.schema === 'string' && typeof t.name === 'string');
     const now = Date.now();
     if (this.sessions.size >= 512) throw new WebReadError(429, '当前只读访问较多，请稍后重试。');
     const expiresAt = Math.min(now + minutes * 60_000, grant?.expiresAt ?? Infinity);
@@ -175,7 +190,7 @@ export class SqlServerWebReads {
     check();
     const table = current.tables.find(t => t.id === tableId);
     if (!table) throw invalid();
-    const result = await run(target, readGuard(current.database, current.grant, current.guid) + sample(table, limit), check);
+    const result = await run(target, readGuard(current.database, current.grant, current.guid) + sample(table, limit, current.grant), check);
     if (!Array.isArray(result?.columns) || !Array.isArray(result.rows)) throw unavailable();
     const cols: { name: string; id: number }[] = result.columns;
     return { columns: cols.map(c => c.name), rows: result.rows.map((row: Record<number, string | null>) => cols.map(c => row[c.id])) };

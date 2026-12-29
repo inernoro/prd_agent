@@ -11468,6 +11468,23 @@ export function createBranchRouter(deps: RouterDeps): Router {
     stateService.save([{ kind: 'activityLogs' }]);
   }
 
+  // The saved gitDefaultBranch may predate a remote default-branch change.
+  // For project readers, verify HEAD without fetching or modifying any refs.
+  async function verifyWebReadBranch(branchName: string, repoRoot: string | undefined) {
+    const unknown = () => new WebReadError(409, '暂时无法确认 Git 主干，请核对项目仓库的连接后重试。');
+    if (!repoRoot || !branchName) throw unknown();
+    let remote: string | undefined;
+    try {
+      const auth = await gitAuthForRepo(repoRoot);
+      const result = await shell.exec('git ls-remote --symref origin HEAD', {
+        cwd: repoRoot, env: auth.env, timeout: 5000, executionLane: 'observation',
+      });
+      if (result.exitCode === 0) remote = /^ref: refs\/heads\/([^\s]+)\tHEAD\r?$/m.exec(result.stdout)?.[1];
+    } catch { throw unknown(); }
+    if (!remote) throw unknown();
+    if (remote === branchName) throw new WebReadError(403, '仓库主干仅限系统管理员查看。');
+  }
+
   const webReads = new SqlServerWebReads();
   router.post('/branches/:id/resources/:resourceId/data/sqlserver-read', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -11521,10 +11538,18 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (service.projectId !== projectId || resourceId !== 'infra:' + service.id) throw new WebReadError(403, '目标实例不属于当前项目。');
       const grants = admin ? null : previewReadGrants(stateService, branch, resourceId);
       if (grants && !grants.length) throw new WebReadError(403, '此分支暂无有效的预览库读表授权，请联系项目管理员核对迁移和授权状态。');
+      const project = stateService.getProject(projectId);
+      const branchName = branch.branch;
+      const repoRoot = project?.repoPath || (project?.legacyFlag ? config.repoRoot : undefined);
+      const gitProject = project?.kind === 'git';
+      if (!admin && gitProject) await verifyWebReadBranch(branchName, repoRoot);
       const check = () => {
         const current = stateService.getBranch(branch.id);
+        const currentProject = stateService.getProject(projectId);
         if (!hasProjectAccess() || !current || current.projectId !== projectId || current.archive || current.deleting || current.mirror
-            || (!admin && isProductionLikeResource(current, resource))
+            || current.branch !== branchName
+            || (!admin && (isProductionLikeResource(current, resource) || gitProject !== (currentProject?.kind === 'git')
+              || repoRoot !== (currentProject?.repoPath || (currentProject?.legacyFlag ? config.repoRoot : undefined))))
             || isRemoteExecutorOwned(current.executorId) || !isDeepStrictEqual(service, stateService.getInfraServiceForProjectAndId(projectId, service.id))
             || (grants && !isDeepStrictEqual(grants, previewReadGrants(stateService, current, resourceId)))) {
           throw new WebReadError(410, '实例或授权已变化，请重新打开数据库。');
