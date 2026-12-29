@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { DatabasePassService } from '../../src/services/database-pass.js';
+import { createHumanProjectAccessMiddleware } from '../../src/middleware/human-project-access.js';
 import { createBranchRouter } from '../../src/routes/branches.js';
 import { previewReadGrants, attachSqlServerPreview, requiresLocalSqlServerPreview } from '../../src/services/sqlserver-preview.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
@@ -138,7 +139,7 @@ function makeHarness(): {
       };
     }
     if (req.headers['x-test-viewer']) {
-      Object.assign(req, { cdsUser: { id: 'viewer', status: 'active', role: 'member' }, cdsSession: { id: 'signed-in' } });
+      Object.assign(req, { cdsUser: { id: 'viewer', status: 'active', authProvider: 'local' }, cdsSession: { id: 'signed-in' } });
     }
     if (req.headers['x-test-project-key']) {
       (req as any).cdsProjectKey = { projectId: req.headers['x-test-project-key'] === '1' ? 'prd-agent' : 'other-project', keyId: 'test-key' };
@@ -148,6 +149,7 @@ function makeHarness(): {
     }
     next();
   });
+  app.use(createHumanProjectAccessMiddleware(stateService));
   app.use('/api', createBranchRouter({ stateService, worktreeService, containerService, shell, config, sqlConsoleExecutor: sqlExecutor,
     registry: new ExecutorRegistry(stateService) }));
   return { tmpDir, config, stateService, shell, app, sqlExecutor };
@@ -1076,6 +1078,54 @@ describe('resource database access', () => {
         const sql = () => h.create.mock.calls.map(([input]) => input).join('\n');
         return { ...h, entry, env, runtime, attach, sql };
       }
+
+      it('网页查表经项目授权中间件，只放行预览分支的已授权库表并响应撤销', async () => {
+        const h = await scenario();
+        h.entry.branch = 'feature/goose-migrations';
+        const url = '/api/branches/main-branch/resources/infra%3Asales/data/';
+        const member = { 'x-test-viewer': '1' };
+        const call = (body: object, route = 'sqlserver-read') => request(server!, 'POST', url + route, body, member);
+        const catalog = { action: 'catalog' };
+        expect((await call(catalog)).body.error).toBe('human_project_forbidden');
+        h.stateService.addProjectGrant({
+          id: 'pg_viewer', projectId: args.projectId, principalId: 'human:viewer',
+          origin: 'approved', grantedAt: new Date().toISOString(),
+        });
+        expect((await call(catalog, 'query-write')).body.error).toBe('human_project_forbidden');
+        expect((await call(catalog, 'sqlserver-read/write')).body.error).toBe('human_project_forbidden');
+        expect((await call(catalog)).status).toBe(403);
+        const submission = await submitPreview();
+        await approve(submission.body.request.id);
+        h.env.DatabaseMigration__Enabled = 'true';
+        const afterStart = await h.attach(h.runtime());
+        await afterStart!();
+        expect(await call(catalog)).toMatchObject({ status: 200, body: { databases: [args.database] } });
+        const open = { action: 'open', database: args.database, minutes: 5 };
+        expect((await call({ ...open, database: 'Other' })).status).toBe(403);
+        h.create.mockImplementation(script => {
+          const value = script.includes('sp_executesql')
+            ? { columns: [{ name: 'Id', id: 1 }], rows: [{ 1: '1' }] }
+            : { guid, tables: [{ id: 7, schema: 'dbo', name: 'Activity' }, { id: 8, schema: 'dbo', name: 'Other' }] };
+          const parts = Buffer.from(JSON.stringify(value), 'utf16le').toString('hex').match(/.{1,480}/g)!;
+          return { exitCode: 0, stderr: '', stdout: parts.map(part => 'CDS_READ:' + part).join('\n') };
+        });
+        const access = await call(open);
+        expect(access).toMatchObject({ status: 200 });
+        expect(access.body.tables).toEqual([{ id: 7, schema: 'dbo', name: 'Activity' }]);
+        const read = { action: 'read', id: access.body.id, tableId: 7, limit: 10 };
+        expect((await call({ ...read, tableId: 8 })).status).toBe(400);
+        expect((await call(read)).body.rows).toEqual([['1']]);
+        expect(h.create.mock.calls.at(-1)?.[0]).toContain("EXECUTE AS USER = N'preview_ro'");
+        expect((await call({ action: 'close', id: read.id })).body.ended).toBe(true);
+        expect((await call(read)).status).toBe(410);
+        const next = await call(open);
+        expect(next.status).toBe(200);
+        h.entry.branch = 'main';
+        expect((await call(catalog)).status).toBe(403);
+        h.entry.branch = 'feature/goose-migrations';
+        h.stateService.revokeProjectGrant('pg_viewer');
+        expect((await call({ ...read, id: next.body.id })).body.error).toBe('human_project_forbidden');
+      });
 
       it.each(['existing', 'create'])('仅按批准的提交交付，迁移后再授予指定表的查询，模式 %s', async mode => {
         const h = await scenario();

@@ -145,7 +145,7 @@ import { canRetryPreview } from '../services/preview-healing.js';
 import { branchDeliveryFacts, branchVersionFacts, confirmedRunningRevisionSha } from '../services/running-version.js';
 import { trustedAuthOrigin } from './passkeys.js';
 import { buildStandbyBranchConfiguration } from '../services/standby-mirror.js';
-import { canHumanAccessProject, isScopedHuman, profileForHumanView, branchForHumanView, resourceForHumanView, logPayloadForHumanView } from '../services/human-project-access.js';
+import { canHumanAccessProject, isScopedHuman, memberDeviceScope, profileForHumanView, branchForHumanView, resourceForHumanView, logPayloadForHumanView } from '../services/human-project-access.js';
 import { EVENT_LOOP_LAG_CRITICAL_MS, EVENT_LOOP_LAG_WARN_MS } from '../services/control-plane-pressure.js';
 import { runDeploymentLayers } from '../services/deploy-layer-runner.js';
 import { createDeployQueueTracker } from '../services/deploy-queue-tracker.js';
@@ -11480,7 +11480,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const ctx = await resolveResourceForRequest(req, res);
     if (!ctx) return;
     const { branch, projectId, resourceId, resource } = ctx;
-    if (!admin && !requireResourcePermission(req, res, 'external-temporary-access', branch, resource)) return;
+    // This is a project console read. No external connection or TCP passport is issued.
+    // Each non-admin needs both a live personal project grant and the preview table grant.
+    const hasProjectAccess = () => canHumanAccessProject(req, stateService, projectId)
+      && (admin || (isScopedHuman(req) && !memberDeviceScope(req)));
+    if (!hasProjectAccess() || (!admin && isProductionLikeResource(branch, resource))) {
+      res.status(403).json({ error: '请核对个人项目授权。生产相关资源仅限系统管理员查看。' });
+      return;
+    }
     if (isPreviewInstance() || branch.archive || branch.mirror || branch.deleting || isRemoteExecutorOwned(branch.executorId)
         || resource.source !== 'infra' || resource.runtime !== 'SQL Server') {
       res.status(409).json({ error: '网页只读访问仅支持当前主控托管的 SQL Server，请从原站打开运行中的分支。' });
@@ -11514,7 +11521,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (grants && !grants.length) throw new WebReadError(403, '此分支暂无有效的预览库读表授权，请联系项目管理员核对迁移和授权状态。');
       const check = () => {
         const current = stateService.getBranch(branch.id);
-        if (!current || current.projectId !== projectId || current.archive || current.deleting || current.mirror
+        if (!hasProjectAccess() || !current || current.projectId !== projectId || current.archive || current.deleting || current.mirror
+            || (!admin && isProductionLikeResource(current, resource))
             || isRemoteExecutorOwned(current.executorId) || !isDeepStrictEqual(service, stateService.getInfraServiceForProjectAndId(projectId, service.id))
             || (grants && !isDeepStrictEqual(grants, previewReadGrants(stateService, current, resourceId)))) {
           throw new WebReadError(410, '实例或授权已变化，请重新打开数据库。');
