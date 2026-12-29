@@ -317,12 +317,17 @@ jobs:
           retention-days: 14
 
   mobile-access:
+    strategy:
+      fail-fast: false
+      matrix:
+        theme: [chromium, second]
     if: github.event_name == 'workflow_dispatch' && inputs.access_commit != '' && github.ref == 'refs/heads/codex/mobile-report-works-access-evidence'
     permissions:
       contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
+      MAP_THEME: ${{ matrix.theme }}
       ACCESS_TARGET: ${{ inputs.access_target }}
       ACCESS_ENTRY: ${{ inputs.access_entry }}
       ACCESS_COMMIT: ${{ inputs.access_commit }}
@@ -339,7 +344,7 @@ jobs:
       - name: Prepare mobile browsers in CI
         run: |
           pnpm -C e2e install --frozen-lockfile --ignore-scripts
-          pnpm -C e2e exec playwright install --with-deps chromium webkit
+          pnpm -C e2e exec playwright install --with-deps chromium
           sudo apt-get install -y fonts-noto-cjk
       - name: Exercise the CDS homepage with the existing preview account
         if: inputs.access_target != 'production'

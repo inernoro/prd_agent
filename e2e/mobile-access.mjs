@@ -106,7 +106,7 @@ async function save(p,name,delay=950){
     const area=Array.from(main.querySelectorAll('[data-work-content], [data-tour-id=report-overview] section, [data-testid=monthly-report-list] h3,textarea')).find(el=>el.getBoundingClientRect().height>0);
     const taps=[...document.querySelectorAll('button[aria-label="报告快捷操作"],button[aria-label="作品更多"],button[aria-label="周次范围"],button[aria-label="选择月份"],button[aria-label="月报范围"],button[aria-label="周报更多"],button[aria-label^="切换报告栏目"],button[aria-label="选择团队"],button[aria-label="团队周次"]')].map(el=>{const r=el.getBoundingClientRect();return [el.getAttribute("aria-label"),r.width,r.height]});
     const root=document.querySelector('[data-cds-widget-root]');
-    const guard=document.querySelector('.mh-sheet,[data-mobile-work]')&&root?[root.getAttribute('aria-hidden'),getComputedStyle(root).isolation,getComputedStyle(root).display]:null;
+    const guard=document.querySelector('.mh-sheet,[data-mobile-work]')&&root?[getComputedStyle(root).visibility,getComputedStyle(root).pointerEvents,getComputedStyle(root).display]:null;
     return {guard,taps,contentTop:area?.getBoundingClientRect().y,width:innerWidth,height:innerHeight,theme:document.documentElement.dataset.theme,clipped:clipped.slice(0,16),body:document.body.scrollWidth,route:location.pathname.split('/')[1],visible:!!document.body.innerText.trim(),broken:[...document.images].filter(i=>i.complete&&i.currentSrc&&!i.naturalWidth).length};
   });
   results.measurements.push({name,...info});
@@ -119,8 +119,17 @@ async function save(p,name,delay=950){
     const fields=types.filter(t=>t.key==='placeholder'),min=fields.length?Math.min(...fields.map(i=>i.cr)):null;
     if(min!=null)console.log('input hint',name,min);
   }
+  if (/-(team|issues|team-month|weeks|write|grid|typed|editor|day|search-day|setting-detail|article|zoom|manage-tags|missing)$/.test(name)) {
+    const metrics = new Set();
+    for(const row of types) {
+      const kind=['week-team','updated','card-title','card-meta','placeholder','团队周报','问题','必填','查看记录','放大','缩小','复位','已提交','article','所属团队','周报模板','写周报','添加记录','开发','默认打开的栏目'].includes(row.key)?row.key:row.key.startsWith('还有')?'pending':row.key.startsWith('先选')?'hint':row.key.startsWith('已填')?'filled':null;
+      if(kind)metrics.add([kind,row.sz,row.wt,row.cr].join('/'));
+    }
+    console.log('style metrics',name,[...metrics].slice(0,16).join(' '));
+  }
+  if(info.clipped.length>0) console.log('offscreen controls',name,info.clipped.length);
   if(info.guard) {
-    const failure=info.guard[2]!=='none' && info.guard.join(',')!=='true,isolate,block';
+    const failure=info.guard[0]!=='hidden'||info.guard[1]!=='none'||info.guard[2]==='none';
     if(failure){process.exitCode=1;(results.previewDefects??=[]).push({name,guard:info.guard});console.warn('preview widget above dialog',name)}
   }
 }
@@ -180,6 +189,7 @@ async function check(p,engine){
   const checkstate=(key,value)=>{(results.stories??=[]).push([engine,key,value]);};
   checkstate('viewport',await p.evaluate(()=>[innerWidth,innerHeight,devicePixelRatio,navigator.maxTouchPoints]));
   async function part(name,fn) {
+    let watchdog=setTimeout(()=>{console.error('Page unresponsive',engine,name);process.exit(3)},90000);
     try {await fn();mark(engine+' '+name+' recorded');void 0}
     catch(e){
       console.error(engine,name,e.name,e.stack?.split('\n').find(s=>s.includes('mobile-access.mjs'))?.trim());
@@ -187,6 +197,7 @@ async function check(p,engine){
       await snap('error-'+name,100).catch(()=>{});process.exitCode=1;
       await p.goto(origin+'/',{waitUntil:'domcontentloaded'});await p.locator('.mobile-home .mh-grid').first().waitFor();await pause(p,1300)
     }
+    finally{clearTimeout(watchdog)}
   }
 
   const overview=p.locator('[data-tour-id=report-overview]');
@@ -204,8 +215,8 @@ async function check(p,engine){
   };
   const label=async(el)=>(await el.innerText()).replace(/\s+/g,'');
   const eqmonth=s=>s.replace(/[^0-9]/g,'');
-  const waitSheet=async n=>{await btn(p,n).tap();const d=dialog(p,n);await d.waitFor();await pause(p,440);return d};
-  const waitSheetByButton=async (n,t)=>{await btn(p,n).tap();const d=dialog(p,t);await d.waitFor();await pause(p,430);return d};
+  const waitSheet=async n=>{console.log('open sheet',n);await btn(p,n).tap();const d=dialog(p,n);await d.waitFor();await pause(p,440);return d};
+  const waitSheetByButton=async (n,t)=>{console.log('open sheet',t);await btn(p,n).tap();const d=dialog(p,t);await d.waitFor();await pause(p,430);return d};
   async function pendingList(kind) {
     const bar=p.locator('section[aria-label="'+kind+'提交情况"]');await bar.waitFor();
     const pending=btn(bar,'查看'+kind+'待交名单');
@@ -220,7 +231,7 @@ async function check(p,engine){
   }
   await part('late',async()=>{
     await snap('home');await start();await change('周报');await card.waitFor();await snap('weeks');
-    const sheet=await waitSheet('周次范围');
+    const sheet=await waitSheet('周次范围');await snap('week-menu',300);
     await sheet.getByRole('button',{name:/上周/}).first().tap();await sheet.waitFor({state:'hidden'});
     await card.waitFor();await snap('due');
     const original=await card.innerText();
@@ -292,6 +303,13 @@ async function check(p,engine){
 
   await part('daily',async()=>{
     await start();await change('日常记录');const field=p.locator('textarea[placeholder*="做了什么"]').first();await field.waitFor();await snap('day',800);
+    const tagSheet=await waitSheet('管理标签');const tagInput=tagSheet.getByRole('textbox',{name:'新增自定义标签'});
+    await tagInput.waitFor();await snap('manage-tags',550);
+    const move=tagSheet.getByRole('button',{name:/^上移/});
+    assert.ok(await move.count()>0);assert.equal(await move.first().isDisabled(),true);
+    await tagInput.fill('整理资料');assert.equal(await btn(tagSheet,'添加').isEnabled(),true);
+    await tagInput.fill('');await tagInput.blur();await btn(tagSheet,'关闭').tap();await tagSheet.waitFor({state:'hidden'});
+    checkstate('tag-commands',true);
     const add=btn(p,'添加记录');
     assert.equal(await field.inputValue(),'');
     await field.tap();await field.fill('核对月报模板，整理本周交付记录。');await snap('typed');
@@ -299,7 +317,7 @@ async function check(p,engine){
     checkstate('hint-gap',Math.round((await hint.boundingBox()).y-(await field.boundingBox()).y-(await field.boundingBox()).height));
     const locked=await add.isDisabled();const pick=p.getByText('开发',{exact:true}).first();await pick.tap();await pause(p,400);
     checkstate('daily',[locked,await add.isEnabled()]);await snap('tagged',180);
-    await pick.tap();await field.fill('');await field.blur();await pause(p,450);
+    await pick.tap();assert.equal(await field.inputValue(),'核对月报模板，整理本周交付记录。');await field.fill('');await field.blur();await pause(p,450);
     await btn(p,'我的记录').tap();await btn(p,'搜索和筛选记录').waitFor();await snap('records',1000);
     const d=await waitSheet('搜索和筛选记录');await btn(d,'最近 7 天').tap();await pause(p,670);
     await d.locator('input[placeholder*="工作内容"]').first().fill('月报');
@@ -344,6 +362,8 @@ async function check(p,engine){
     checkstate('zoom-return',true);
     await btn(work,'正文').tap();await doc.waitFor();await snap('return',800);
     const now=await content.evaluate(el=>el.scrollTop);
+    const infoPanel=await waitSheetByButton('作品更多','作品信息');await infoPanel.locator('p').first().waitFor();await snap('information',400);
+    await btn(infoPanel,'关闭').tap();await infoPanel.waitFor({state:'hidden'});await pause(p,360);
     await btn(work,'关闭作品').tap();await work.waitFor({state:'hidden'});await pause(p,700);
     checkstate('read',[old,now,picked,scroll0,await p.locator('.mobile-home').evaluate(e=>e.scrollTop)]);
   });
@@ -382,7 +402,7 @@ async function check(p,engine){
     if(await btn(shelf,'看全部作品').isVisible()){
       await btn(shelf,'看全部作品').tap();await item.waitFor();await snap('video-back',1000);checkstate('video-back',true);
     }
-    await home(p);checkstate('widget-returns',await p.locator('[data-cds-widget-root]').evaluate(el=>getComputedStyle(el).display).catch(()=>null));
+    await home(p);checkstate('widget-returns',await p.locator('[data-cds-widget-root]').evaluate(el=>[getComputedStyle(el).visibility,getComputedStyle(el).pointerEvents]).catch(()=>null));
   });
   if(!small)await part('desktop',async()=>{
     const ctx=await p.context().browser().newContext({viewport:{width:1440,height:940},storageState:await p.context().storageState(),locale:'zh-CN'});
@@ -401,7 +421,7 @@ async function check(p,engine){
     }finally{await ctx.close()}
   })
 }
-for(const [engine,client,device] of [['chromium',chromium,'Pixel 5'],['second',chromium,'iPhone 13']]){
+for(const [engine,client,device] of [['chromium',chromium,'Pixel 5'],['second',chromium,'iPhone 13']].filter(([code])=>code===process.env.MAP_THEME)){
   
   const browser=await client.launch();
   let page;
