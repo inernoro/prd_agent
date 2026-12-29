@@ -279,21 +279,21 @@ def detect_freezes(
     sample_fps: int | None = None,
     pixel_diff_threshold: int = 12,
     min_changed_pixels: int = 4,
+    detector: str = "pixel-tblend",
     status_out: dict | None = None,
 ) -> list[tuple[float, float]]:
-    """流式原帧率像素级局部运动静止探测：保护单帧闪屏、小鼠标移动与悬浮卡，且内存占用恒定 O(1)。
+    """静止区间探测：默认 trim 路径采用全 FFmpeg 内置的 freezedetect（稳态零依赖）；显式加速模式启用流式原帧率 tblend 像素帧差。
 
     改进要点：
-    1. 默认按不低于原片帧率（24~60fps）做全帧 tblend 帧差，绝不在差分前降帧，完整保留 25fps 单帧闪白/报错；
-    2. 采用 subprocess.Popen 逐帧流式读取（每帧固定 320x200 = 64KB），无论原片多长都不在内存缓存整段未压缩视频；
-    3. 统计变化幅度 >= pixel_diff_threshold 的真实像素数，免疫 H.264 ±2 压缩抖动且精准捕捉小鼠标与悬浮卡变化；
-    4. 主探测失败触发 freezedetect 降级时，完整保留 stderr 原因、打印可观测告警并写入结构化 status_out，杜绝静默降级。
+    1. `detector="freezedetect"` 直接调用内置 freezedetect，不依赖 tblend/lut 扩展滤镜，适配精简版 Linux/Docker FFmpeg；
+    2. `detector="pixel-tblend"` 按原片帧率（24~60fps）做逐帧流式（每帧 64KB）像素帧差，保护小鼠标与单帧闪屏；
+    3. `pixel-tblend` 失败降级时保留 stderr 原因、打印可观测告警并写入结构化 status_out，杜绝静默降级。
     """
     if duration <= 0:
         if status_out is not None:
             status_out.update(
                 {
-                    "detector": "pixel-tblend",
+                    "detector": detector,
                     "degraded": False,
                     "reason": "",
                     "exitCode": 0,
@@ -303,6 +303,28 @@ def detect_freezes(
                 }
             )
         return []
+    if detector == "freezedetect":
+        freezes = _detect_freezes_ffmpeg_fallback(
+            source,
+            start,
+            duration,
+            noise=noise,
+            min_freeze=min_freeze,
+            ffmpeg_bin=ffmpeg_bin,
+        )
+        if status_out is not None:
+            status_out.update(
+                {
+                    "detector": "freezedetect",
+                    "degraded": False,
+                    "reason": "",
+                    "exitCode": 0,
+                    "stderr": "",
+                    "sampleFps": 0,
+                    "framesAnalyzed": 0,
+                }
+            )
+        return freezes
     if sample_fps is None:
         probe_bin = ffprobe_bin or shutil.which("ffprobe") or "ffprobe"
         eff_fps = _probe_source_fps(source, ffprobe_bin=probe_bin)
@@ -887,7 +909,7 @@ def compact_and_transcode(
     output: Path,
     *,
     auto_compact: bool = True,
-    idle_mode: str = "accelerate",
+    idle_mode: str = "trim",
     accel_rate: float = 6.0,
     max_accel_span: float = 0.50,
     burn_accel_badge: bool = True,
@@ -901,7 +923,7 @@ def compact_and_transcode(
     action_times: list[float] | None = None,
     overwrite: bool = False,
 ) -> dict:
-    """核心剪辑与转码管线：支持超 1s 闲置自动快进+右上角徽标烧录（默认）与传统裁切模式。"""
+    """核心剪辑与转码管线：默认沿用稳定的静止裁切模式（trim），可选开启闲置快进与徽标模式（accelerate）。"""
     output = output.resolve()
     if output.suffix.lower() != ".mp4" or _is_inside_git_repo(output):
         raise ValueError("输出须为 Git 仓库外的 MP4 文件")
@@ -955,6 +977,7 @@ def compact_and_transcode(
         )
 
         clip_segs: list[dict] = []
+        active_detector = "pixel-tblend" if idle_mode == "accelerate" else "freezedetect"
         if auto_compact and eff_len > max_static:
             used_freeze_detector = True
             det_status: dict = {}
@@ -965,6 +988,7 @@ def compact_and_transcode(
                 min_freeze=min(0.68, max_static * 0.85),
                 ffmpeg_bin=ffmpeg_bin,
                 ffprobe_bin=ffprobe_bin,
+                detector=active_detector,
                 status_out=det_status,
             )
             if det_status.get("degraded"):
@@ -1141,6 +1165,7 @@ def compact_and_transcode(
                 break
 
     compact_duration = probe_duration(output, ffprobe_bin=ffprobe_bin)
+    post_detector = "pixel-tblend" if idle_mode == "accelerate" else "freezedetect"
     if used_freeze_detector:
         post_det_status: dict = {}
         post_freezes = detect_freezes(
@@ -1150,6 +1175,7 @@ def compact_and_transcode(
             min_freeze=0.5,
             ffmpeg_bin=ffmpeg_bin,
             ffprobe_bin=ffprobe_bin,
+            detector=post_detector,
             status_out=post_det_status,
         )
         if post_det_status.get("degraded"):
@@ -1282,7 +1308,7 @@ def compact_and_transcode(
         "freezeDetector": (
             "disabled"
             if not used_freeze_detector
-            else ("freezedetect-fallback" if detector_degradations else "pixel-tblend")
+            else ("freezedetect-fallback" if detector_degradations else post_detector)
         ),
         "freezeDetectorDegraded": bool(detector_degradations),
         "degradations": detector_degradations,
@@ -1322,7 +1348,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--max-static", type=float, default=0.85, help="允许保留的最大连续静止秒数（默认 0.85s，确保 < 1.0s）")
     parser.add_argument("--keep-static", type=float, default=0.35, help="超长闲置段保留的起势停顿秒数（默认 0.35s）")
-    parser.add_argument("--idle-mode", choices=("accelerate", "trim"), default="accelerate", help="超 1s 闲置等待处理方式：accelerate 快进并加徽标（默认）或 trim 直接裁切")
+    parser.add_argument("--idle-mode", choices=("accelerate", "trim"), default="trim", help="超 1s 闲置等待处理方式：trim 稳定裁切（默认）或 accelerate 快进并加徽标（可选）")
     parser.add_argument("--accel-rate", type=float, default=6.0, help="闲置等待默认快进倍率（默认 6x，超长闲置自动提速以守住单段上限）")
     parser.add_argument("--max-accel-span", type=float, default=0.50, help="单段闲置快进在成片中的最长驻留秒数（默认 0.50s）")
     parser.add_argument("--no-accel-badge", action="store_true", help="不在画面右上角烧录闲置快进提示徽标（仅输出 speedSegments 元数据）")
