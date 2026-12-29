@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiUrl } from '@/lib/api';
 import { ChevronDown, MemoryStick } from 'lucide-react';
-import { validSleepEstimate, hasMemoryHistory, hasMemorySnapshot, type MemoryReport, type MemoryPeriod } from '../../../../src/shared/memory-progress';
+import { otherCoolingCauses, type OtherCoolingCause, type MemoryBucket, validSleepEstimate, hasMemoryHistory, hasMemorySnapshot, type MemoryReport, type MemoryPeriod } from '../../../../src/shared/memory-progress';
 import { usePlanningRead } from '../engineering-planning/planning-ui';
 import './memory-progress.css';
 
@@ -84,6 +84,19 @@ function SleepPanel({estimate}:{estimate:NonNullable<MemoryReport['current']['sl
   </section>;
 }
 
+const causeLabel: Record<OtherCoolingCause, string> = {
+  manual: '手动', api: '接口', idle: '空闲', capacity: '分支上限', disk: '磁盘保护',
+};
+function extraCounts(points: MemoryBucket[]) {
+  return otherCoolingCauses.flatMap(cause => {
+    const count = points.reduce((n, p) => n + (p.otherCooling?.[cause] ?? 0), 0);
+    return count ? [causeLabel[cause] + ' ' + count + ' 次'] : [];
+  });
+}
+function hasOther(p: MemoryBucket) {
+  return !!p.otherCooling && otherCoolingCauses.some(cause => (p.otherCooling?.[cause] ?? 0) > 0);
+}
+
 export function MemoryDetails({report}:{report:MemoryReport}) {
   const {current:c,timeline:t} = report;
   const [at,setAt] = useState<number>();
@@ -92,9 +105,12 @@ export function MemoryDetails({report}:{report:MemoryReport}) {
   const blocked = points.reduce((n,p)=>n+p.waitingSamples,0);
   const cooled = points.reduce((n,p)=>n+p.cooled,0);
   const maximum = Math.max(1,...points.map(p=>p.peak ?? 0));
-  const pair = t?.lastCooling;
+  const extra = extraCounts(points);
+  const recent = t?.lastOtherCooling;
+  const other = recent && (!t?.lastCooling || recent.at > t.lastCooling.at) ? recent : null;
+  const pair = other ?? t?.lastCooling;
   const active = points.find(p=>p.at===at) ?? points.at(-1);
-  const last = points.filter(p=>p.cooled).at(-1);
+  const last = points.filter(p=>p.cooled || hasOther(p)).at(-1);
   const host = points.filter(p=>p.freeMin!=null);
   const low = host.reduce((a,b)=>a.freeMin! < b.freeMin! ? a : b,host[0]);
   return <div className="sp-memory-detail">
@@ -103,7 +119,8 @@ export function MemoryDetails({report}:{report:MemoryReport}) {
       {c.budget && <span>{c.budget.scope==='host'?'主机':'Docker'}启动预算余量 <b>{ram(c.budget.headroomMiB)}</b></span>}
       {c.minDeficitMiB!=null && <span>最小缺口 <b>{ram(c.minDeficitMiB)}</b></span>}
       {low && <span>主机最低可用 <b>{ram(low.freeMin!)}</b></span>}
-      {t && <span>内存休眠回执 <b>{cooled} 次</b></span>}
+      {t && <span>内存保护 <b>{cooled} 次</b></span>}
+      {extra.map(line => <span key={line}>{line}</span>)}
     </div>
     <small>{c.sampledAt != null
       ? time(c.sampledAt)+' 采到 '+c.measured+' / '+c.running+' 个分支容器的内存。'
@@ -112,7 +129,7 @@ export function MemoryDetails({report}:{report:MemoryReport}) {
       ? <SleepPanel estimate={c.sleep} />
       : <small role="status">休眠估算暂时不可用。</small>)}
     {pair && <div className="sp-memory-pair">
-      <b>{time(pair.at)} 最近一次内存休眠</b>
+      <b>{time(pair.at)} {other ? '最近一次休眠 · ' + causeLabel[other.cause] : '最近一次内存休眠'}</b>
       <small>两分钟内相邻采样，其他任务也会影响结果。</small>
       {(['before','after'] as const).map(key=>{
         const r = pair[key];
@@ -126,7 +143,7 @@ export function MemoryDetails({report}:{report:MemoryReport}) {
       <div className="sp-memory-key">
         <b>等待服务峰值</b>
         <small>{samples ? '出现排队 '+blocked+' / '+samples+' 次采样'+(samples<100?' · 小样本':'') : '这一时段还没有排队采样'}</small>
-        <small>圆点标记休眠，留白表示缺测</small>
+        <small>圆点为内存保护{extra.length > 0 && '，菱形为其他休眠'}，留白表示缺测</small>
       </div>
       <svg className="sp-memory-chart" viewBox="0 0 840 80" preserveAspectRatio="none" role="img" aria-label="等待内存的服务数和已确认休眠">
         {points.map(p=>{
@@ -136,7 +153,8 @@ export function MemoryDetails({report}:{report:MemoryReport}) {
           return <g key={p.at} onPointerEnter={()=>setAt(p.at)} data-wait={!!p.peak}>
             <rect x={x} y="0" width={w} height="80" fill="transparent"/>
             {p.peak!=null && <rect className="sp-memory-bar" x={x} y={77-height} width={Math.max(1,w-1)} height={height} rx="1" />}
-            {p.cooled>0 && <circle cx={x+w/2} cy="8" r="4" fill="currentColor"/>}
+            {p.cooled>0 && <circle cx={x+w/2} cy="6" r="4" fill="currentColor"/>}
+            {hasOther(p) && <path transform={`translate(${x+w/2} 16)`} d="M0 -4 L4 0 L0 4 L-4 0 Z" fill="none" stroke="currentColor" />}
           </g>;
         })}
       </svg>
@@ -144,7 +162,8 @@ export function MemoryDetails({report}:{report:MemoryReport}) {
       {active && <>
         <input type="range" min={0} max={points.length-1} value={points.indexOf(active)}
           aria-label="查看内存时间点" aria-valuetext={time(active.at)} onChange={e=>setAt(points[Number(e.currentTarget.value)]?.at)}/>
-        <p>{time(active.at)} 起 · {active.peak==null?'缺少排队读数':'最多 '+active.peak+' 个等待'} · 休眠 {active.cooled} 次
+        <p>{time(active.at)} 起 · {active.peak==null?'缺少排队读数':'最多 '+active.peak+' 个等待'} · 内存保护 {active.cooled} 次
+          {hasOther(active) && ' · ' + extraCounts([active]).join(' · ')}
           {active.freeMin!=null && ' · 主机最低可用 '+ram(active.freeMin)}
           {active.rssPeak!=null && ' · 主控 RSS 峰值 '+ram(active.rssPeak)}</p>
       </>}
